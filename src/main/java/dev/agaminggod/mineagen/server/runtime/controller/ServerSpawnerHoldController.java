@@ -807,6 +807,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 		if (siteLooks > 0) shieldInput.release();
 		if (bestCell == null) {
 			if (SpawnerHold.KILL_BOX && target == null) {
+				TickResult boxed = adoptBoxedCell(player, seen, deck, now);
+				if (boxed != null) return boxed;
 				BlockPos closerDeck = closerDeckCell(player, deck);
 				double dist = Math.sqrt(player.blockPosition().distSqr(spawner));
 				if (SpawnerHold.canApproachSpawner(sitesFailed, approachTries, dist, closerDeck != null)) {
@@ -926,7 +928,53 @@ public final class ServerSpawnerHoldController implements ServerController {
 
 	private static boolean carveable(BlockState block) {
 		return block.is(Blocks.NETHERRACK) || block.is(Blocks.NETHER_BRICKS) || block.is(Blocks.NETHER_BRICK_FENCE)
-				|| block.is(Blocks.BASALT) || block.is(Blocks.BLACKSTONE);
+				|| block.is(Blocks.BASALT) || block.is(Blocks.BLACKSTONE)
+				|| block.is(Blocks.COBBLESTONE) || block.is(Blocks.COBBLED_DEEPSLATE) || block.is(Blocks.DIRT);
+	}
+
+	/**
+	 * When emergency cover (such as default-blaze-cover) boxed the body in beside the spawner, no open doorway exists
+	 * for chooseSite; adopt the current cell and mine a carveable cover doorway open toward the spawner.
+	 */
+	private TickResult adoptBoxedCell(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, Set<BlockPos> deck, long now) {
+		BlockPos feet = player.blockPosition();
+		if (deck.size() > 2 || triedSites.contains(feet) || !player.onGround()) return null;
+		int dx = feet.getX() - spawner.getX(), dy = feet.getY() - spawner.getY(), dz = feet.getZ() - spawner.getZ();
+		if (!SpawnerHold.boxInRange(Math.hypot(dx, dz), dy)) return null;
+		if (!solid(player, seen, feet.below()) && !player.level().getBlockState(feet.below()).isCollisionShapeFullBlock(player.level(), feet.below())) return null;
+		Direction bestDir = null;
+		int bestScore = Integer.MIN_VALUE;
+		for (Direction dir : Direction.Plane.HORIZONTAL) {
+			BlockPos doorway = feet.relative(dir);
+			if (doorway.equals(spawner) || doorway.above().equals(spawner)) continue;
+			boolean blocked = false;
+			boolean ok = true;
+			for (BlockPos at : List.of(doorway, doorway.above())) {
+				if (open(player, seen, at)) continue;
+				BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
+				if (state == null || !carveable(state) || !protection.mayModifyBlock(player, player.level(), at)) { ok = false; break; }
+				blocked = true;
+			}
+			if (!ok || !blocked) continue;
+			int toward = (spawner.getX() - feet.getX()) * dir.getStepX() + (spawner.getZ() - feet.getZ()) * dir.getStepZ();
+			int score = (solid(player, seen, doorway.below()) ? 100 : 0) + (toward > 0 ? 20 : toward == 0 ? 5 : -10);
+			if (score > bestScore) { bestScore = score; bestDir = dir; }
+		}
+		if (bestDir == null) return null;
+		cell = feet;
+		opening = bestDir;
+		mouth = null;
+		triedSites.add(cell);
+		blockItem = roofing.blockItem(player);
+		note("boxed in by cover at " + cell.toShortString() + "; adopting cell and opening " + opening.getSerializedName() + " doorway");
+		boolean hasRoof = solid(player, seen, cell.above(2));
+		if (!hasRoof && blockItem != null) {
+			phase = Phase.BUILD;
+			return build(player, now);
+		}
+		sealed = true;
+		reopening = true;
+		return enterHold(player);
 	}
 
 	private double turnCost(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos doorway, Direction fromCell, Direction out) {
@@ -1084,6 +1132,13 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private TickResult lintel(ServerPlayer player, long now) {
 		BlockPos lintel = cell.relative(opening).above(2);
 		var seen = SeenTerrain.of(player);
+		if (SpawnerHold.KILL_BOX && doorwayClosed(player, cell, opening, false) && player.blockPosition().equals(cell)) {
+			// A boxed-in cover cell must mine its doorway open before walking outside to place a lintel.
+			cancelWalk(player);
+			sealed = true;
+			reopening = true;
+			return enterHold(player);
+		}
 		if (skipLintel || solid(player, seen, lintel)) {
 			if (mouth != null) { cancelWalk(player); phase = Phase.ENTRY; return buildTurn(player, now); }
 			Vec3 middle = Vec3.atBottomCenterOf(cell);
