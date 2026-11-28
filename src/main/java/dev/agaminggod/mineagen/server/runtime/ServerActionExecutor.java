@@ -2003,6 +2003,10 @@ public final class ServerActionExecutor {
 				return new dev.agaminggod.mineagen.server.runtime.controller.ServerShelterController(center, opening, true, false, timeoutMs, now,
 						shelterEnvironment(parent, itemId)).crouched(sneak);
 			}
+			public dev.agaminggod.mineagen.server.runtime.controller.ServerController shelterTurn(BlockPos doorway, Direction opening, Direction mouth, String itemId, long timeoutMs, long now) {
+				return dev.agaminggod.mineagen.server.runtime.controller.ServerShelterController.turn(doorway, opening, mouth, timeoutMs, now,
+						shelterEnvironment(parent, itemId)).crouched(true);
+			}
 			public dev.agaminggod.mineagen.server.runtime.controller.ServerController seal(BlockPos center, Direction opening, String itemId, long timeoutMs, long now) {
 				return new dev.agaminggod.mineagen.server.runtime.controller.ServerShelterController(center, opening, true, true, timeoutMs, now,
 						shelterEnvironment(parent, itemId)).sealed();

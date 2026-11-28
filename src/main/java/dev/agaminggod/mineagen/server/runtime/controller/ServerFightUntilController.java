@@ -101,6 +101,7 @@ public final class ServerFightUntilController implements ServerController {
 		String blockItem(ServerPlayer body);
 		/** build_shelter's roofed cell without the sill: the opening is a two-high doorway. */
 		ServerController shelter(BlockPos center, Direction opening, String itemId, boolean sneak, long timeoutMs, long now);
+		default ServerController shelterTurn(BlockPos doorway, Direction opening, Direction mouth, String itemId, long timeoutMs, long now) { return null; }
 		/** build_shelter's roofed cell with the sill and the window closed too: the body walled in where it stands. */
 		ServerController seal(BlockPos center, Direction opening, String itemId, long timeoutMs, long now);
 		Vec3 aim(ServerPlayer body, BlockPos at, Direction face, String itemId);

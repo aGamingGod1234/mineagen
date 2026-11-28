@@ -19,6 +19,9 @@ public final class SpawnerHold {
 	 * fight kept 39 rods in 9 runs, the cell fight 7; the plain spawner room: the open fight died in 8 of 10, healing nowhere.
 	 */
 	public static final boolean OPEN_FIGHT = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHoldOpen");
+	public static final boolean KILL_BOX = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerKillBox");
+	static final int BOX_MIN = 3, BOX_MAX = 10;
+	static final float BOX_RETREAT_HEALTH = 14.0F;
 	/** A seen fortress spawner within this many blocks of the body starts a hold. */
 	public static final double SCAN = 24.0D;
 	/** The cell stands this far (horizontal) from the spawner: a vanilla spawner runs only with a player within 16. */
@@ -83,6 +86,15 @@ public final class SpawnerHold {
 	/** A candidate cell's place: horizontal distance from the spawner and feet height relative to the spawner block. */
 	static boolean siteInRange(double horizontal, int feetDy) {
 		return horizontal >= SITE_MIN && horizontal <= SITE_MAX && feetDy >= -SITE_BELOW && feetDy <= SITE_ABOVE;
+	}
+
+	static boolean boxInRange(double horizontal, int feetDy) {
+		// On the five-wide platform a corner's centre is sqrt(8) away. Validate the actual tucked-in position at the site.
+		return horizontal >= Math.sqrt(8.0D) && horizontal <= BOX_MAX && feetDy >= -SITE_BELOW && feetDy <= SITE_ABOVE;
+	}
+
+	static boolean needsBoxRecovery(float health, boolean burning, boolean canReplaceShield) {
+		return health < BOX_RETREAT_HEALTH || burning || canReplaceShield;
 	}
 
 	/** Lower is better: near the ideal distance, near the body, few blocks to place (a standing shelter is reused). */

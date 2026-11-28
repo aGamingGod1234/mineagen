@@ -25,6 +25,7 @@ public final class SpawnerHoldVerification {
 		verifyHandBacks();
 		verifyEngineEnds();
 		verifySite();
+		verifyKillBox();
 		verifyCollect();
 		verifyEat();
 		verifyBreach();
@@ -121,6 +122,18 @@ public final class SpawnerHoldVerification {
 			check(stop.equals(SpawnerHold.engineEnd(stop)), "H9 the engine's " + stop + " hands the hold back");
 		for (String restart : new String[] {"NO_TARGET_SEEN", "AREA_CLEARED", "TARGET_OUT_OF_REACH", "TARGET_NOT_VISIBLE", "PATH_BLOCKED", "LOW_HEALTH_BAILOUT"})
 			check(SpawnerHold.engineEnd(restart) == null, "the engine's " + restart + " restarts it in the cell");
+	}
+
+	private static void verifyKillBox() {
+		check(SpawnerHold.boxInRange(3.0D, 0) && SpawnerHold.boxInRange(10.0D, 0), "kill box stays inside the spawner's active radius");
+		check(!SpawnerHold.boxInRange(2.0D, 0) && !SpawnerHold.boxInRange(10.1D, 0), "kill box rejects positions beside or too far from the spawner");
+		check(SpawnerHold.boxInRange(Math.sqrt(8.0D), 0)
+				&& SpawnerKillBox.hidePosition(new BlockPos(2, 0, 2), Direction.WEST).subtract(0.5D, 0.0D, 0.5D).horizontalDistance() >= 3.0D,
+				"the five-wide deck's corner can tuck three blocks from the spawner behind the doorway");
+		check(SpawnerHold.needsBoxRecovery(13.9F, false, false) && !SpawnerHold.needsBoxRecovery(14.0F, false, false),
+				"the kill box starts recovering below seven hearts");
+		check(SpawnerHold.needsBoxRecovery(20.0F, true, false) && SpawnerHold.needsBoxRecovery(20.0F, false, true),
+				"fire and a broken shield send the body back at full health");
 	}
 
 	private static void verifySite() {

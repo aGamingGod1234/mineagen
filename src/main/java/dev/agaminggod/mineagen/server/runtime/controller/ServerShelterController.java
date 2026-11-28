@@ -83,11 +83,26 @@ public final class ServerShelterController implements ServerController {
 	}
 
 	public ServerShelterController(BlockPos center, Direction opening, boolean roof, boolean sill, long timeoutMs, long now, Environment environment) {
+		this(center, opening, plan(center, opening, roof, sill), timeoutMs, now, environment);
+	}
+
+	private ServerShelterController(BlockPos center, Direction opening, List<Cell> cells, long timeoutMs, long now, Environment environment) {
 		this.center = center;
 		this.opening = opening;
-		this.cells = new ArrayList<>(plan(center, opening, roof, sill));
+		this.cells = new ArrayList<>(cells);
 		this.deadline = now + timeoutMs;
 		this.environment = environment;
+	}
+
+	static List<Cell> turnWalls(BlockPos center, Direction fromCell, Direction mouth) {
+		BlockPos front = center.relative(fromCell), side = center.relative(mouth.getOpposite());
+		return List.of(new Cell(front, Direction.UP, false), new Cell(front.above(), Direction.UP, false),
+				new Cell(side, Direction.UP, false), new Cell(side.above(), Direction.UP, false));
+	}
+
+	/** Adds two walls to the roofed doorway so the entrance turns a corner before reaching the cell. */
+	public static ServerShelterController turn(BlockPos doorway, Direction fromCell, Direction mouth, long timeoutMs, long now, Environment environment) {
+		return new ServerShelterController(doorway, mouth, turnWalls(doorway, fromCell, mouth), timeoutMs, now, environment);
 	}
 
 	/**
