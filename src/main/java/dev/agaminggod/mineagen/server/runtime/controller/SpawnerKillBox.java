@@ -131,17 +131,22 @@ final class SpawnerKillBox {
 		if (mayCollect && now >= nextPickup && shot == null && !volleyDue && attacker == null) {
 			double pickupRange = hasShield ? SHIELDED_PICKUP_RANGE : SpawnerHold.STEP_OUT;
 			List<ItemEntity> rods = player.level().getEntitiesOfClass(ItemEntity.class, player.getBoundingBox().inflate(pickupRange),
-					rod -> rod.isAlive() && rod.getItem().is(item) && rod.onGround() && middle.distanceTo(rod.position()) <= pickupRange
-							&& ObservationVisibility.canSeeEntity(player, rod) && protection.mayTakeEntity(player, rod)
-							&& InventoryRoom.canTake(player, rod.getItem()) && witherClear(player, rod.position()))
+					rod -> {
+						if (!rod.isAlive() || !rod.getItem().is(item) || !rod.onGround()) return false;
+						Vec3 seenAt = dev.agaminggod.mineagen.server.perception.ObservedDrops.position(player, rod);
+						return seenAt != null && middle.distanceTo(seenAt) <= pickupRange
+								&& protection.mayTakeEntity(player, rod)
+								&& InventoryRoom.canTake(player, rod.getItem()) && witherClear(player, seenAt);
+					})
 				.stream().sorted(Comparator.comparingDouble(player::distanceToSqr)).toList();
 			for (ItemEntity rod : rods) {
-				if (meleeThreat(player, rod.position()) != null || !planPickupPath(player, rod.position(), true)) continue;
+				Vec3 seenAt = dev.agaminggod.mineagen.server.perception.ObservedDrops.position(player, rod);
+				if (seenAt == null || meleeThreat(player, seenAt) != null || !planPickupPath(player, seenAt, true)) continue;
 				pickup = rod;
 				// Shield use slows the walk. A trip across the full seven blocks needs two more seconds.
-				pickupDeadline = now + PICKUP_TICKS + (middle.distanceTo(rod.position()) > SpawnerHold.STEP_OUT ? 40L : 0L);
+				pickupDeadline = now + PICKUP_TICKS + (middle.distanceTo(seenAt) > SpawnerHold.STEP_OUT ? 40L : 0L);
 				pickups++;
-				return followPickupPath(player, rod.position(), guard, true);
+				return followPickupPath(player, seenAt, guard, true);
 			}
 		}
 		if (victim != null) {

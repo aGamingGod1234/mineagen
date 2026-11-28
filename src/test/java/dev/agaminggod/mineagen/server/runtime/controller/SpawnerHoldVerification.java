@@ -138,13 +138,21 @@ public final class SpawnerHoldVerification {
 		check(!SpawnerHold.boxPeekAllowed(false, true, true, true), "shielded peek holds behind the wall when a volley is closing");
 		check(!SpawnerHold.boxPeekAllowed(false, false, false, true) && SpawnerHold.boxPeekAllowed(false, false, false, false),
 				"unshielded peek waits while any blaze is charged in sight");
-		check(!SpawnerHold.boxFloorCollectAllowed(true, false, 120L, -1, 20.0F),
-				"fresh flat close rods stay with SpawnerKillBox until LATE_ROD_TICKS");
-		check(SpawnerHold.boxFloorCollectAllowed(true, true, 60L, -1, 16.0F),
+		check(!SpawnerHold.boxFloorCollectAllowed(true, false, 120L, -1, 20.0F, 0)
+				&& SpawnerHold.boxFloorCollectAllowed(true, false, SpawnerHold.BOX_SKIPPED_ROD_TICKS, -1, 20.0F, 0),
+				"fresh flat close rods stay with SpawnerKillBox for 10 s before falling back to KillDropCollector");
+		check(SpawnerHold.boxFloorCollectAllowed(true, true, 60L, -1, 16.0F, 1),
 				"settled off-level or farther rods are collected in a lull when shielded and healthy");
-		check(!SpawnerHold.boxFloorCollectAllowed(true, true, 60L, 10, 20.0F)
-				&& !SpawnerHold.boxFloorCollectAllowed(false, true, 60L, -1, 20.0F),
-				"no early off-level collection while a blaze is charging or unshielded");
+		check(SpawnerHold.boxFloorCollectAllowed(false, true, 60L, -1, 16.0F, 0),
+				"unshielded off-level rods are still collected in a clear lull with no blaze near");
+		check(!SpawnerHold.boxFloorCollectAllowed(true, true, 60L, 10, 20.0F, 0)
+				&& !SpawnerHold.boxFloorCollectAllowed(false, true, 60L, -1, 20.0F, 1),
+				"no early off-level collection while a blaze is charging or unshielded near blazes");
+		check(SpawnerHold.boxLedgeCollectAllowed(true, 20L, -1, 1)
+				&& SpawnerHold.boxLedgeCollectAllowed(false, 20L, -1, 0)
+				&& !SpawnerHold.boxLedgeCollectAllowed(false, 20L, -1, 1)
+				&& !SpawnerHold.boxLedgeCollectAllowed(true, 20L, 5, 0),
+				"ledge pickup allows shielded lull or unshielded clear lull");
 		check(SpawnerHold.canApproachSpawner(0, 0, 14.0D, false) && SpawnerHold.canApproachSpawner(0, 1, 5.0D, true)
 				&& !SpawnerHold.canApproachSpawner(0, SpawnerHold.MAX_APPROACH_TRIES, 14.0D, true)
 				&& !SpawnerHold.canApproachSpawner(1, 0, 14.0D, true),

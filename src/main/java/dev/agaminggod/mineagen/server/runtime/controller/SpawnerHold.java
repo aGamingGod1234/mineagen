@@ -24,6 +24,7 @@ public final class SpawnerHold {
 	static final float BOX_RETREAT_HEALTH = 14.0F;
 	static final int MAX_APPROACH_TRIES = 2;
 	static final long FLOOR_ROD_SETTLE_TICKS = 60L;
+	static final long BOX_SKIPPED_ROD_TICKS = 200L;
 	/** A seen fortress spawner within this many blocks of the body starts a hold. */
 	public static final double SCAN = 24.0D;
 	/** The cell stands this far (horizontal) from the spawner: a vanilla spawner runs only with a player within 16. */
@@ -106,12 +107,19 @@ public final class SpawnerHold {
 
 	/**
 	 * Floor/stair rod pickup in kill-box mode: leave flat close rods to SpawnerKillBox until LATE_ROD_TICKS,
-	 * but let KillDropCollector fetch settled off-level or farther rods once shielded and healthy in a lull.
+	 * but let KillDropCollector fetch settled off-level or farther rods in a lull when healthy (shielded, or clear of blazes).
 	 */
-	static boolean boxFloorCollectAllowed(boolean hasShield, boolean outOfBoxPickup, long ageTicks, int oldestCharge, float health) {
+	static boolean boxFloorCollectAllowed(boolean hasShield, boolean outOfBoxPickup, long ageTicks, int oldestCharge, float health, int blazesNearRod) {
 		if (oldestCharge >= 0) return false;
 		if (ageTicks >= LATE_ROD_TICKS) return true;
-		return outOfBoxPickup && ageTicks >= FLOOR_ROD_SETTLE_TICKS && hasShield && health >= BOLD_HEALTH;
+		long wait = outOfBoxPickup ? FLOOR_ROD_SETTLE_TICKS : BOX_SKIPPED_ROD_TICKS;
+		return ageTicks >= wait && health >= BOLD_HEALTH && (hasShield || blazesNearRod == 0);
+	}
+
+	/** Ledge rod pickup in kill-box mode: shielded in a lull, clear of blazes when unshielded, or near despawn. */
+	static boolean boxLedgeCollectAllowed(boolean hasShield, long ageTicks, int oldestCharge, int blazesNearRod) {
+		if (oldestCharge >= 0) return false;
+		return hasShield || blazesNearRod == 0 || ageTicks >= LATE_ROD_TICKS;
 	}
 
 	/** Whether to walk closer to a spawner seen from far away or off-level before giving up on finding a kill-box site. */

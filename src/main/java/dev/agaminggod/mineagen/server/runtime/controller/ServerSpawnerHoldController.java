@@ -387,6 +387,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		HOLDING.add(player.getUUID());
 		senseHits(player, inCell);
 		senseCharges(player);
+		if (phase == Phase.HOLD) senseSeenRods(player);
 		if (SpawnerHold.KILL_BOX && phase == Phase.HOLD && rodWithdrawal == null && nearDoorway(player, cell, opening, mouth)) {
 			if (fireTicks <= FIRE_TICKS) BOX_FIRE.add(player.getUUID());
 			TickResult fire = punchOutFire(player);
@@ -921,8 +922,14 @@ public final class ServerSpawnerHoldController implements ServerController {
 
 	static boolean broadFooting(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos at, Direction door) {
 		BlockPos left = at.relative(door.getClockWise()), right = at.relative(door.getCounterClockWise());
-		return (solid(player, seen, left.below()) || solid(player, seen, left))
-				&& (solid(player, seen, right.below()) || solid(player, seen, right));
+		return (solid(player, seen, left.below()) || barrier(player, seen, left))
+				&& (solid(player, seen, right.below()) || barrier(player, seen, right));
+	}
+
+	/** A seen non-fluid block with collision (walls, nether brick fences, railings) that stops knockback off a side edge. */
+	static boolean barrier(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos at) {
+		BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
+		return state != null && !state.getCollisionShape(player.level(), at).isEmpty() && state.getFluidState().isEmpty();
 	}
 
 	private TickResult carveSite(ServerPlayer player, long now) {
@@ -1839,17 +1846,19 @@ public final class ServerSpawnerHoldController implements ServerController {
 		double boxPickupRange = hasShield ? SpawnerKillBox.SHIELDED_PICKUP_RANGE : SpawnerHold.STEP_OUT;
 		for (ItemEntity item : player.level().getEntitiesOfClass(ItemEntity.class, new AABB(middle, middle).inflate(SpawnerHold.COLLECT_RANGE),
 				e -> e.isAlive() && e.getItem().is(untilItem))) {
-			boolean outOfBoxPickup = Math.abs(item.getY() - middle.y) >= 0.6D || middle.distanceTo(item.position()) > boxPickupRange;
-			if (SpawnerHold.KILL_BOX && !SpawnerHold.boxFloorCollectAllowed(hasShield, outOfBoxPickup, item.getAge(), oldestCharge(player), player.getHealth())) continue;
-			if (floorTried.contains(item.getUUID()) || !ObservationVisibility.canSeeEntity(player, item) || !ServerFightUntilController.dropReachable(player, item.position())) continue;
+			if (floorTried.contains(item.getUUID())) continue;
+			Vec3 seenAt = dev.agaminggod.mineagen.server.perception.ObservedDrops.position(player, item);
+			if (seenAt == null || !ServerFightUntilController.dropReachable(player, seenAt)) continue;
 			// On a ledge above the feet the pickup leaves it (KillDropCollector): that is a ledge trip's (ledgeRods).
 			if (aboveFeet(player, item)) continue;
-			double blazeNear = Math.min(nearest(blazes, item.position()), nearest(blazes, player.position()));
-			int blazesNearRod = (int) blazes.stream().filter(b -> b.position().distanceTo(item.position()) <= SpawnerHold.LEDGE_BLAZE_RANGE).count();
-			if (marginGone(player, item.position().distanceTo(middle))) continue;
-			if (!SpawnerHold.mayCollect(player.getHealth(), witherToBody, nearest(withers, item.position()), blazeNear, item.getAge())
-					&& !SpawnerHold.mayStepOut(player.getHealth(), witherToBody, nearest(withers, item.position()), item.position().distanceTo(middle), blazesNearRod)
-					&& !SpawnerHold.mayFetchBold(player.getHealth(), witherToBody, nearest(withers, item.position()), nearest(blazes, item.position()), item.position().distanceTo(middle))) continue;
+			double blazeNear = Math.min(nearest(blazes, seenAt), nearest(blazes, player.position()));
+			int blazesNearRod = (int) blazes.stream().filter(b -> b.position().distanceTo(seenAt) <= SpawnerHold.LEDGE_BLAZE_RANGE).count();
+			boolean outOfBoxPickup = Math.abs(seenAt.y - middle.y) >= 0.6D || middle.distanceTo(seenAt) > boxPickupRange;
+			if (SpawnerHold.KILL_BOX && !SpawnerHold.boxFloorCollectAllowed(hasShield, outOfBoxPickup, item.getAge(), oldestCharge(player), player.getHealth(), blazesNearRod)) continue;
+			if (marginGone(player, seenAt.distanceTo(middle))) continue;
+			if (!SpawnerHold.mayCollect(player.getHealth(), witherToBody, nearest(withers, seenAt), blazeNear, item.getAge())
+					&& !SpawnerHold.mayStepOut(player.getHealth(), witherToBody, nearest(withers, seenAt), seenAt.distanceTo(middle), blazesNearRod)
+					&& !SpawnerHold.mayFetchBold(player.getHealth(), witherToBody, nearest(withers, seenAt), nearest(blazes, seenAt), seenAt.distanceTo(middle))) continue;
 			ids.add(item.getUUID());
 		}
 		return ids;
@@ -1869,18 +1878,30 @@ public final class ServerSpawnerHoldController implements ServerController {
 		List<LivingEntity> blazes = player.level().getEntitiesOfClass(LivingEntity.class, new AABB(middle, middle).inflate(SpawnerHold.COLLECT_RANGE + 8.0D),
 				e -> e.getType() == McEntityTypes.BLAZE && e.isAlive());
 		double witherToBody = nearest(withers, player.position());
+		boolean hasShield = player.getOffhandItem().is(net.minecraft.world.item.Items.SHIELD);
 		for (ItemEntity item : player.level().getEntitiesOfClass(ItemEntity.class, new AABB(middle, middle).inflate(SpawnerHold.COLLECT_RANGE),
 				e -> e.isAlive() && e.getItem().is(untilItem))) {
-			if (SpawnerHold.KILL_BOX && (oldestCharge(player) >= 0 || item.getAge() < SpawnerHold.LATE_ROD_TICKS
-					&& !player.getOffhandItem().is(net.minecraft.world.item.Items.SHIELD))) continue;
-			if (ledgeTried.contains(item.getUUID()) || !aboveFeet(player, item) || !ObservationVisibility.canSeeEntity(player, item)) continue;
-			dev.agaminggod.mineagen.server.perception.ObservedDrops.remember(player, item);
-			int blazesNear = (int) blazes.stream().filter(b -> b.position().distanceTo(item.position()) <= SpawnerHold.LEDGE_BLAZE_RANGE).count();
-			if (marginGone(player, item.position().distanceTo(middle))) continue;
-			if (!SpawnerHold.mayFetchLedge(player.getHealth(), witherToBody, nearest(withers, item.position()), blazesNear)) continue;
+			if (ledgeTried.contains(item.getUUID()) || !aboveFeet(player, item)) continue;
+			Vec3 seenAt = dev.agaminggod.mineagen.server.perception.ObservedDrops.position(player, item);
+			if (seenAt == null) continue;
+			int blazesNear = (int) blazes.stream().filter(b -> b.position().distanceTo(seenAt) <= SpawnerHold.LEDGE_BLAZE_RANGE).count();
+			if (SpawnerHold.KILL_BOX && !SpawnerHold.boxLedgeCollectAllowed(hasShield, item.getAge(), oldestCharge(player), blazesNear)) continue;
+			if (marginGone(player, seenAt.distanceTo(middle))) continue;
+			if (!SpawnerHold.mayFetchLedge(player.getHealth(), witherToBody, nearest(withers, seenAt), blazesNear)) continue;
 			ids.add(item.getUUID());
 		}
 		return ids;
+	}
+
+	/** Remember rods directly in line of sight while peeking at the doorway so corner cover does not blind pickup trips. */
+	private void senseSeenRods(ServerPlayer player) {
+		if (cell == null) return;
+		Vec3 middle = Vec3.atBottomCenterOf(cell);
+		for (ItemEntity item : player.level().getEntitiesOfClass(ItemEntity.class, new AABB(middle, middle).inflate(SpawnerHold.COLLECT_RANGE),
+				e -> e.isAlive() && e.getItem().is(untilItem))) {
+			if (ObservationVisibility.canSeeEntity(player, item))
+				dev.agaminggod.mineagen.server.perception.ObservedDrops.remember(player, item, dev.agaminggod.mineagen.server.perception.ObservedDrops.Source.KILL);
+		}
 	}
 
 	private static double nearest(List<LivingEntity> entities, Vec3 at) {
