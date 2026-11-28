@@ -116,6 +116,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private final ElapsedTimeAccumulator elapsedTime;
 	private final CombatInputLease eatInput = new CombatInputLease();
 	private final List<BlockPos> triedSites = new ArrayList<>();
+	private final Set<BlockPos> triedApproaches = new java.util.HashSet<>();
 	private final Map<String, Integer> engineEnds = new LinkedHashMap<>();
 	/** Hits taken, by damage kind and where the body was (in the cell, or the phase and a rod trip). */
 	private final Map<String, Integer> hurts = new LinkedHashMap<>();
@@ -824,6 +825,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 				int dy = player.blockPosition().getY() - spawner.getY();
 				if (SpawnerHold.canApproachSpawner(sitesFailed, approachTries, dist, dy, closerDeck != null)) {
 					approachTries++;
+					if (closerDeck != null) triedApproaches.add(closerDeck);
 					approachGoal = closerDeck != null ? Vec3.atBottomCenterOf(closerDeck) : Vec3.atCenterOf(spawner);
 					approachTolerance = closerDeck != null ? 1.0D : 3.0D;
 					approachTicks = 0;
@@ -1003,7 +1005,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private double turnCost(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos doorway, Direction fromCell, Direction out) {
 		BlockPos entrance = doorway.relative(out);
 		int toward = (spawner.getX() - doorway.getX()) * out.getStepX() + (spawner.getZ() - doorway.getZ()) * out.getStepZ();
-		if (toward <= 0 || !standable(player, seen, entrance) || !broadFooting(player, seen, entrance, out) || !spawnerLine(player, entrance)) return Double.POSITIVE_INFINITY;
+		if (toward <= 0 || !standable(player, seen, entrance) || !broadFooting(player, seen, entrance, out)) return Double.POSITIVE_INFINITY;
 		int blocks = 0;
 		for (ServerShelterController.Cell wall : ServerShelterController.turnWalls(doorway, fromCell, out)) {
 			BlockPos at = wall.at();
@@ -1055,13 +1057,15 @@ public final class ServerSpawnerHoldController implements ServerController {
 
 	private BlockPos closerDeckCell(ServerPlayer player, Set<BlockPos> deck) {
 		BlockPos feet = player.blockPosition();
-		double current = Math.sqrt(feet.distSqr(spawner)) + 2.0D * Math.abs(feet.getY() - spawner.getY());
+		double currentHoriz = Math.hypot(feet.getX() - spawner.getX(), feet.getZ() - spawner.getZ());
+		double current = Math.sqrt(feet.distSqr(spawner)) + 1.5D * Math.abs(feet.getY() - spawner.getY());
 		BlockPos best = null;
 		double bestScore = current - 1.5D;
 		for (BlockPos at : deck) {
+			if (triedApproaches.stream().anyMatch(prev -> prev.distSqr(at) <= 4)) continue;
 			double horizontal = Math.hypot(at.getX() - spawner.getX(), at.getZ() - spawner.getZ());
-			if (horizontal < 2.0D) continue;
-			double score = Math.sqrt(at.distSqr(spawner)) + 2.0D * Math.abs(at.getY() - spawner.getY());
+			if (horizontal < 2.0D || horizontal > currentHoriz + 1.5D) continue;
+			double score = Math.sqrt(at.distSqr(spawner)) + 1.5D * Math.abs(at.getY() - spawner.getY());
 			if (score < bestScore) {
 				bestScore = score;
 				best = at;
