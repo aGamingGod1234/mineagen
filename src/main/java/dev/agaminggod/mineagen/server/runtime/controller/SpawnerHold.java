@@ -22,6 +22,8 @@ public final class SpawnerHold {
 	public static final boolean KILL_BOX = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerKillBox");
 	static final int BOX_MIN = 3, BOX_MAX = 10;
 	static final float BOX_RETREAT_HEALTH = 14.0F;
+	static final int MAX_APPROACH_TRIES = 2;
+	static final long FLOOR_ROD_SETTLE_TICKS = 60L;
 	/** A seen fortress spawner within this many blocks of the body starts a hold. */
 	public static final double SCAN = 24.0D;
 	/** The cell stands this far (horizontal) from the spawner: a vanilla spawner runs only with a player within 16. */
@@ -95,6 +97,26 @@ public final class SpawnerHold {
 
 	static boolean needsBoxRecovery(float health, boolean burning, boolean canReplaceShield) {
 		return health < BOX_RETREAT_HEALTH || burning || canReplaceShield;
+	}
+
+	/** Do not walk out to peek into an imminent volley, or while unshielded with any blaze already charging in sight. */
+	static boolean boxPeekAllowed(boolean shotInbound, boolean chargeClosing, boolean hasShield, boolean anyCharged) {
+		return !shotInbound && !chargeClosing && (hasShield || !anyCharged);
+	}
+
+	/**
+	 * Floor/stair rod pickup in kill-box mode: leave flat close rods to SpawnerKillBox until LATE_ROD_TICKS,
+	 * but let KillDropCollector fetch settled off-level or farther rods once shielded and healthy in a lull.
+	 */
+	static boolean boxFloorCollectAllowed(boolean hasShield, boolean outOfBoxPickup, long ageTicks, int oldestCharge, float health) {
+		if (oldestCharge >= 0) return false;
+		if (ageTicks >= LATE_ROD_TICKS) return true;
+		return outOfBoxPickup && ageTicks >= FLOOR_ROD_SETTLE_TICKS && hasShield && health >= BOLD_HEALTH;
+	}
+
+	/** Whether to walk closer to a spawner seen from far away or off-level before giving up on finding a kill-box site. */
+	static boolean canApproachSpawner(int sitesFailed, int approachTries, double distanceToSpawner, boolean closerDeckAvailable) {
+		return sitesFailed == 0 && approachTries < MAX_APPROACH_TRIES && (closerDeckAvailable || distanceToSpawner > 6.5D);
 	}
 
 	/** Lower is better: near the ideal distance, near the body, few blocks to place (a standing shelter is reused). */

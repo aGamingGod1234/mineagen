@@ -112,9 +112,9 @@ test('a count fight with a 15 s model timeout keeps its lease for the body\'s 18
 	await h.finish();
 });
 
-test('fight_until without timeoutMs leases its 180 s default', async (t) => {
+test('open-ground fight_until without timeoutMs leases its 180 s default', async (t) => {
 	const h = await harness(t);
-	const fight = h.start('until', { kind: 'action', actionType: 'fight_until', arguments: { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 6 } });
+	const fight = h.start('until', { kind: 'action', actionType: 'fight_until', arguments: { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 6, roof: false } });
 	assert.equal(h.clock.nextDeadline(), 205_000);
 	fight.gate.resolve({ state: 'SUCCEEDED' });
 	await fight.promise;
@@ -161,8 +161,9 @@ test('count-mode lease budgets follow the Java engine: promotion to 180 s, cap 6
 	assert.equal(lease('fight_target', { targetId: BLAZE, untilItem: 'minecraft:blaze_rod', untilCount: 6, timeoutMs: 15_000 }), 205_000);
 	assert.equal(lease('use_ranged', { targetId: BLAZE, untilItem: 'minecraft:blaze_rod', untilCount: 6, collect: false }), 205_000);
 	assert.equal(lease('fight_target', { targetId: BLAZE, untilItem: 'minecraft:blaze_rod', untilCount: 6, timeoutMs: 900_000 }), 625_000);
-	assert.equal(lease('fight_until', { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 6 }), 205_000, 'fight_until default 180 s, not the 125 s fallback');
-	assert.equal(lease('fight_until', { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 6, timeoutMs: 60_000 }), 85_000);
+	assert.equal(lease('fight_until', { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 6, roof: false }), 205_000, 'open fight defaults to 180 s');
+	assert.equal(lease('fight_until', { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 6, roof: false, timeoutMs: 60_000 }), 85_000);
+	assert.equal(lease('fight_until', { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 7, timeoutMs: 45_000 }), 785_000, 'covered hold has time to farm, heal and withdraw');
 	assert.equal(lease('fight_target', { targetId: BLAZE, timeoutMs: 15_000 }), 20_000, 'a single fight keeps its own budget');
 });
 

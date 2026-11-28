@@ -429,7 +429,8 @@ public final class ServerFightUntilController implements ServerController {
 				.orElseThrow(() -> new AgentDomainException("INVALID_FIELD", "untilItem: no item " + itemArg));
 		this.untilItemId = fullIds ? BuiltInRegistries.ITEM.getKey(untilItem).toString() : itemArg;
 		this.untilCount = arguments.get("untilCount").getAsInt();
-		this.weapon = arguments.has("weapon") ? Weapon.valueOf(arguments.get("weapon").getAsString().toUpperCase(Locale.ROOT)) : Weapon.AUTO;
+		this.weapon = arguments.has("weapon") ? Weapon.valueOf(dev.agaminggod.mineagen.protocol.ProtocolCodec.fightUntilWeapon(
+				arguments.get("weapon").getAsString()).toUpperCase(Locale.ROOT)) : Weapon.AUTO;
 		this.fleeAtHealth = arguments.has("fleeAtHealth") ? arguments.get("fleeAtHealth").getAsFloat() : DEFAULT_FLEE_AT_HEALTH;
 		this.spot = arguments.has("x") ? new Vec3(arguments.get("x").getAsDouble(), arguments.get("y").getAsDouble(), arguments.get("z").getAsDouble()) : null;
 		this.radius = arguments.has("radius") ? arguments.get("radius").getAsDouble() : DEFAULT_RADIUS;
@@ -2505,6 +2506,7 @@ public final class ServerFightUntilController implements ServerController {
 		private static final long WALK_MS = 30_000L;
 		private final Vec3 danger;
 		private final Vec3 approach;
+		private final boolean guarded;
 		private Vec3 doorwayExit;
 		private ServerController walk;
 		private boolean triedRetrace;
@@ -2514,9 +2516,14 @@ public final class ServerFightUntilController implements ServerController {
 		private long startedAt = -1L;
 
 		BlazeWithdrawal(Vec3 danger, Vec3 approach, Vec3 doorwayExit) {
+			this(danger, approach, doorwayExit, false);
+		}
+
+		BlazeWithdrawal(Vec3 danger, Vec3 approach, Vec3 doorwayExit, boolean guarded) {
 			this.danger = danger;
 			this.approach = approach;
 			this.doorwayExit = doorwayExit;
+			this.guarded = guarded;
 		}
 
 		@Override
@@ -2524,38 +2531,36 @@ public final class ServerFightUntilController implements ServerController {
 			if (startedAt < 0L) startedAt = now;
 			if (player.position().distanceTo(danger) >= SPAWNER_RANGE)
 				return TickResult.succeeded("ARRIVED", "withdrew with the rods outside the spawner range");
-			long left = WALK_MS - (now - startedAt);
+			long left = (guarded ? 2 * WALK_MS : WALK_MS) - (now - startedAt);
 			if (left <= 0L) return TickResult.timedOut("TRAVEL_TIMEOUT", "held the rods; retreat ran out of time", 1.0D);
 			if (walk == null) {
 				if (doorwayExit != null) {
-					if (!ServerLookController.turnToward(player, doorwayExit.add(0.0D, 0.6D, 0.0D))) return TickResult.running(1.0D);
-					walk = new ServerNavigationController(doorwayExit, 0.4D, false, now, Math.min(left, 6_000L), false)
-							.crouched(true).keepsKnockbackMargin(new KnockbackHolds());
+					if (!guarded && !ServerLookController.turnToward(player, doorwayExit.add(0.0D, 0.6D, 0.0D))) return TickResult.running(1.0D);
+					walk = retreatWalk(doorwayExit, now, Math.min(left, guarded ? 10_000L : 6_000L));
 					doorwayExit = null;
 				} else if (!triedApproach && approach != null && approach.distanceTo(danger) > player.position().distanceTo(danger) + 1.0D) {
-					if (!triedRetrace) {
+					if (!guarded && !triedRetrace) {
 						triedRetrace = true;
 						String dimension = dev.agaminggod.mineagen.server.perception.RouteMemory.point(player).dimension();
 						walk = new ServerRetraceController(dimension, approach.x, approach.y, approach.z, 1.0D, Math.min(left, 12_000L),
 								false, null, null, (actor, at) -> false, null, now);
 					} else {
-						if (!ServerLookController.turnToward(player, approach.add(0.0D, 0.6D, 0.0D))) return TickResult.running(1.0D);
+						if (!guarded && !ServerLookController.turnToward(player, approach.add(0.0D, 0.6D, 0.0D))) return TickResult.running(1.0D);
 						triedApproach = true;
 						// The shelter can cover the remembered footstep. Walk around it to the known approach.
-						walk = new ServerNavigationController(approach, 0.4D, false, now, Math.min(left, 12_000L), false)
-								.crouched(true).keepsKnockbackMargin(new KnockbackHolds());
+						walk = retreatWalk(approach, now, Math.min(left, guarded ? WALK_MS : 12_000L));
 					}
 				} else {
 					Vec3 away = new Vec3(player.getX() - danger.x, 0.0D, player.getZ() - danger.z).normalize();
 					Vec3 gaze = away.lengthSqr() > 0.0D ? player.getEyePosition().add(away.scale(6.0D)).subtract(0.0D, 1.0D, 0.0D) : null;
-					if (gaze != null && !ServerLookController.turnToward(player, gaze)) return TickResult.running(1.0D);
-					var path = SafeStep.awayPath(player, danger.x, danger.z, 18, 256, 1.0D, cell -> false, 1);
+					if (!guarded && gaze != null && !ServerLookController.turnToward(player, gaze)) return TickResult.running(1.0D);
+					double gain = guarded ? Math.max(1.0D, SPAWNER_RANGE - player.position().distanceTo(danger)) : 1.0D;
+					var path = SafeStep.awayPath(player, danger.x, danger.z, 18, 256, gain, cell -> false, 1);
 					if (path == null || path.isEmpty()) return TickResult.failed("NO_ROUTE", "held the rods; no seen retreat route"
 							+ (approachStop == null ? "" : " after " + approachStop), 1.0D);
 					var end = path.getLast();
 					legStart = player.position().distanceTo(danger);
-					walk = new ServerNavigationController(new Vec3(end.x() + 0.5D, end.y(), end.z() + 0.5D), 0.4D, false, now, left, false)
-							.crouched(true).keepsKnockbackMargin(new KnockbackHolds());
+					walk = retreatWalk(new Vec3(end.x() + 0.5D, end.y(), end.z() + 0.5D), now, left);
 				}
 			}
 			TickResult moved = walk.tick(player, now);
@@ -2569,6 +2574,12 @@ public final class ServerFightUntilController implements ServerController {
 			}
 			if (player.position().distanceTo(danger) >= legStart + 0.5D) return TickResult.running(1.0D);
 			return TickResult.failed("NO_ROUTE", "held the rods; retreat ended inside the spawner range (" + moved.reasonCode() + ")", 1.0D);
+		}
+
+		private ServerNavigationController retreatWalk(Vec3 to, long now, long timeout) {
+			var route = new ServerNavigationController(to, 0.4D, false, now, timeout, false)
+					.keepsKnockbackMargin(new KnockbackHolds());
+			return guarded ? route.seenRouteOnly().guardsWithShield(danger) : route.crouched(true);
 		}
 
 		@Override

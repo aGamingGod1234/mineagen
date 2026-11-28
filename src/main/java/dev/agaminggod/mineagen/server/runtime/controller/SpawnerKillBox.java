@@ -35,6 +35,7 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 final class SpawnerKillBox {
 	private static final long HIDE_TICKS = 12, PEEK_TICKS = 5, PEEK_WALK_TICKS = 48, PICKUP_TICKS = 150;
 	private static final double CLOSE_ENOUGH = 0.17D;
+	static final double SHIELDED_PICKUP_RANGE = 7.0D;
 	private final CombatInputLease input = new CombatInputLease();
 	private ItemEntity pickup;
 	private final ArrayDeque<Vec3> pickupPath = new ArrayDeque<>();
@@ -77,8 +78,7 @@ final class SpawnerKillBox {
 			boolean almostThere = player.position().distanceToSqr(pickup.position()) <= 1.21D;
 			if (!justLostShield && mayCollect && pickup.isAlive() && now < pickupDeadline && attacker == null && meleeThreat(player, pickup.position()) == null
 					&& (shot == null && !volleyDue || almostThere && player.isBlocking()) && witherClear(player, pickup.position())) {
-				Vec3 foot = pickup.position();
-				if (followPickupPath(player, foot, guard, true)) return true;
+				if (followPickupPath(player, pickup.position(), guard, true)) return true;
 			}
 			pickup = null;
 			pickupPath.clear();
@@ -95,7 +95,8 @@ final class SpawnerKillBox {
 				return followPickupPath(player, middle, guard, false);
 			}
 		}
-		if (justLostShield || !tucking && !cell.equals(player.blockPosition()) && attacker == null && (shot != null || chargeClosing)) {
+		if (justLostShield || !tucking && !cell.equals(player.blockPosition()) && attacker == null
+				&& !SpawnerHold.boxPeekAllowed(shot != null, chargeClosing, hasShield, charged != null)) {
 			tucking = true;
 			retreats++;
 			peekStarted = -1L;
@@ -128,15 +129,17 @@ final class SpawnerKillBox {
 			if (point != null) { victim = blaze; strike = point; }
 		}
 		if (mayCollect && now >= nextPickup && shot == null && !volleyDue && attacker == null) {
-			List<ItemEntity> rods = player.level().getEntitiesOfClass(ItemEntity.class, player.getBoundingBox().inflate(SpawnerHold.STEP_OUT),
-					rod -> rod.isAlive() && rod.getItem().is(item) && rod.onGround() && middle.distanceTo(rod.position()) <= SpawnerHold.STEP_OUT
+			double pickupRange = hasShield ? SHIELDED_PICKUP_RANGE : SpawnerHold.STEP_OUT;
+			List<ItemEntity> rods = player.level().getEntitiesOfClass(ItemEntity.class, player.getBoundingBox().inflate(pickupRange),
+					rod -> rod.isAlive() && rod.getItem().is(item) && rod.onGround() && middle.distanceTo(rod.position()) <= pickupRange
 							&& ObservationVisibility.canSeeEntity(player, rod) && protection.mayTakeEntity(player, rod)
 							&& InventoryRoom.canTake(player, rod.getItem()) && witherClear(player, rod.position()))
 				.stream().sorted(Comparator.comparingDouble(player::distanceToSqr)).toList();
 			for (ItemEntity rod : rods) {
 				if (meleeThreat(player, rod.position()) != null || !planPickupPath(player, rod.position(), true)) continue;
 				pickup = rod;
-				pickupDeadline = now + PICKUP_TICKS;
+				// Shield use slows the walk. A trip across the full seven blocks needs two more seconds.
+				pickupDeadline = now + PICKUP_TICKS + (middle.distanceTo(rod.position()) > SpawnerHold.STEP_OUT ? 40L : 0L);
 				pickups++;
 				return followPickupPath(player, rod.position(), guard, true);
 			}
@@ -157,16 +160,17 @@ final class SpawnerKillBox {
 			return true;
 		}
 
+		boolean peekSafe = SpawnerHold.boxPeekAllowed(shot != null, chargeClosing, hasShield, charged != null);
 		if (peekStarted >= 0L) {
 			if (peekUntil == 0L && player.position().distanceToSqr(threshold) <= CLOSE_ENOUGH * CLOSE_ENOUGH) {
 				peekUntil = now + PEEK_TICKS;
 				peeks++;
 			}
-			if (shot != null || now >= peekStarted + PEEK_WALK_TICKS || peekUntil != 0L && now >= peekUntil) {
+			if (!peekSafe || now >= peekStarted + PEEK_WALK_TICKS || peekUntil != 0L && now >= peekUntil) {
 				peekStarted = -1L;
 				nextPeek = now + HIDE_TICKS;
 			}
-		} else if (now >= nextPeek && shot == null) {
+		} else if (now >= nextPeek && peekSafe) {
 			peekStarted = now;
 			peekUntil = 0L;
 		}
@@ -209,7 +213,7 @@ final class SpawnerKillBox {
 		pickupPath.clear();
 		if (clearWalk(player, player.position(), to, margin)) return true;
 		BlockPos goal = BlockPos.containing(to);
-		var parents = SafeStep.reachable(ObservedTerrain.of(player), SafeStep.feet(player), 6, 64, 0);
+		var parents = SafeStep.reachable(ObservedTerrain.of(player), SafeStep.feet(player), 8, 96, 0);
 		List<GridPosition> path = SafeStep.pathTo(parents, new GridPosition(goal.getX(), goal.getY(), goal.getZ()));
 		if (path == null) return false;
 		Vec3 from = player.position();

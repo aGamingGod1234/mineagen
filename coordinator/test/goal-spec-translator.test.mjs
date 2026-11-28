@@ -82,7 +82,8 @@ test('translator guidance asks for generic capability outcomes with flexible rou
 		assert.match(prompt, /never the sole next priority or a separate food-gathering gate/);
 		assert.match(prompt, /Count foods already held rather than hunting a preferred subtype/);
 		assert.match(prompt, /A #tag stands alone and uses observed tagCounts/);
-		assert.doesNotMatch(prompt, /logs\*10|blaze_rod\*7|blaze_powder\*14|ordered, individually checkable substeps/);
+		assert.match(prompt, /has:minecraft:blaze_rod\*7 .*Finish the rods first when already at a blaze spawner/);
+		assert.doesNotMatch(prompt, /logs\*10|blaze_powder\*14|ordered, individually checkable substeps/);
 	}
 });
 

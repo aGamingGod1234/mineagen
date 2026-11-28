@@ -859,8 +859,14 @@ public final class ProtocolCodec {
 		requireIdentifier(command, "mob");
 		requireIdentifier(command, "untilItem");
 		requireIntegralRange(command, "untilCount", 1L, 2_304L);
-		if (present(command, "weapon")) requireOneOf(command, "weapon", List.of("auto", "bow", "sword"));
+		if (present(command, "weapon")) {
+			String weapon = fightUntilWeapon(requireString(command, "weapon"));
+			if (!List.of("auto", "bow", "sword").contains(weapon))
+				requireOneOf(command, "weapon", List.of("auto", "bow", "sword"));
+		}
 		if (present(command, "collect")) requireBoolean(command, "collect");
+		if (present(command, "pursue")) requireBoolean(command, "pursue");
+		if (present(command, "sneak")) requireBoolean(command, "sneak");
 		if (present(command, FIELD_FLEE_AT_HEALTH)) requireFiniteRange(command, FIELD_FLEE_AT_HEALTH, 0.0D, 2048.0D);
 		boolean spot = present(command, FIELD_X) || present(command, FIELD_Y) || present(command, FIELD_Z);
 		if (spot) {
@@ -871,6 +877,14 @@ public final class ProtocolCodec {
 		if (present(command, "radius")) requireFiniteRange(command, "radius", 2.0D, 48.0D);
 		if (present(command, "roof")) requireBoolean(command, "roof");
 		if (present(command, FIELD_TIMEOUT_MS)) requireDuration(command, FIELD_TIMEOUT_MS);
+	}
+
+	/** Item IDs select the same weapon families as the short names. */
+	public static String fightUntilWeapon(String weapon) {
+		if ("minecraft:bow".equals(weapon)) return "bow";
+		if ("axe".equals(weapon) || weapon.matches("(?:minecraft:)?(?:wooden|stone|copper|iron|golden|diamond|netherite)_(?:sword|axe)"))
+			return "sword";
+		return weapon;
 	}
 
 	private static long requireIntegralRange(JsonObject arguments, String field, long minimum, long maximum)
@@ -1182,7 +1196,7 @@ public final class ProtocolCodec {
 				FIELD_TARGET_ID, FIELD_DESIRED_RANGE, FIELD_FLEE_AT_HEALTH, FIELD_CONTINUE_WITH_ATTACKERS, FIELD_TARGET_POLICY, FIELD_INCLUDE_PLAYERS, FIELD_PURSUE, FIELD_SNEAK, "shield", "collect", "untilItem", "untilCount", "roof", FIELD_TIMEOUT_MS
 		));
 		fields.put(ActionType.FIGHT_UNTIL, List.of(
-				"mob", "untilItem", "untilCount", "weapon", "collect", FIELD_FLEE_AT_HEALTH, FIELD_X, FIELD_Y, FIELD_Z, "radius", "roof", FIELD_TIMEOUT_MS
+				"mob", "untilItem", "untilCount", "weapon", "collect", FIELD_FLEE_AT_HEALTH, "pursue", "sneak", FIELD_X, FIELD_Y, FIELD_Z, "radius", "roof", FIELD_TIMEOUT_MS
 		));
 		fields.put(ActionType.FLEE_FROM, List.of(FIELD_TARGET_ID, FIELD_DISTANCE, FIELD_TIMEOUT_MS));
 		fields.put(ActionType.FOLLOW_ENTITY, List.of(FIELD_TARGET_SELECTOR, FIELD_DISTANCE, FIELD_TIMEOUT_MS));

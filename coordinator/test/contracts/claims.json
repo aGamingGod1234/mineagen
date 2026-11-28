@@ -4695,7 +4695,7 @@
     },
     {
       "id": "program-reference:9bc07a565044a37a:program-predicate:0",
-      "parent": "program-reference:13d1ac7c5f5aede3",
+      "parent": "program-reference:cff8b228a65400c9",
       "claim": "Every advertised player member emits its exact primitive with accepted arguments and resumes its own correlated receipt",
       "predicate": "Every advertised player member emits its exact primitive with accepted arguments and resumes its own correlated receipt",
       "checks": [
@@ -4743,7 +4743,7 @@
     },
     {
       "id": "program-reference:9bc07a565044a37a:program-predicate:1",
-      "parent": "program-reference:13d1ac7c5f5aede3",
+      "parent": "program-reference:cff8b228a65400c9",
       "claim": "Floating item positions cannot be used as navigateTo targets",
       "predicate": "Floating item positions cannot be used as navigateTo targets",
       "checks": [
@@ -4791,7 +4791,7 @@
     },
     {
       "id": "program-reference:9bc07a565044a37a:program-predicate:2",
-      "parent": "program-reference:13d1ac7c5f5aede3",
+      "parent": "program-reference:cff8b228a65400c9",
       "claim": "Exact stable targets reject selector fallback strings",
       "predicate": "Exact stable targets reject selector fallback strings",
       "checks": [
@@ -4839,7 +4839,7 @@
     },
     {
       "id": "program-reference:9bc07a565044a37a:program-predicate:3",
-      "parent": "program-reference:13d1ac7c5f5aede3",
+      "parent": "program-reference:cff8b228a65400c9",
       "claim": "Zero-argument respawn emits an empty coordinate-free action",
       "predicate": "Zero-argument respawn emits an empty coordinate-free action",
       "checks": [
@@ -4887,7 +4887,7 @@
     },
     {
       "id": "program-reference:9bc07a565044a37a:program-predicate:4",
-      "parent": "program-reference:13d1ac7c5f5aede3",
+      "parent": "program-reference:cff8b228a65400c9",
       "claim": "repeatUntil executes authored callbacks until the predicate or literal bound",
       "predicate": "repeatUntil executes authored callbacks until the predicate or literal bound",
       "checks": [
@@ -4935,7 +4935,7 @@
     },
     {
       "id": "program-reference:9bc07a565044a37a:program-predicate:5",
-      "parent": "program-reference:13d1ac7c5f5aede3",
+      "parent": "program-reference:cff8b228a65400c9",
       "claim": "Exhausted repeatUntil checkpoints instead of inventing another action",
       "predicate": "Exhausted repeatUntil checkpoints instead of inventing another action",
       "checks": [
@@ -4983,7 +4983,7 @@
     },
     {
       "id": "program-reference:9bc07a565044a37a:program-predicate:6",
-      "parent": "program-reference:13d1ac7c5f5aede3",
+      "parent": "program-reference:cff8b228a65400c9",
       "claim": "checkpoint emits the authored reason and stops this continuation",
       "predicate": "checkpoint emits the authored reason and stops this continuation",
       "checks": [
@@ -5031,7 +5031,7 @@
     },
     {
       "id": "program-reference:9bc07a565044a37a:program-predicate:7",
-      "parent": "program-reference:13d1ac7c5f5aede3",
+      "parent": "program-reference:cff8b228a65400c9",
       "claim": "finish emits the authored summary and stops this continuation",
       "predicate": "finish emits the authored summary and stops this continuation",
       "checks": [
@@ -5079,7 +5079,7 @@
     },
     {
       "id": "program-reference:9bc07a565044a37a:program-predicate:8",
-      "parent": "program-reference:13d1ac7c5f5aede3",
+      "parent": "program-reference:cff8b228a65400c9",
       "claim": "tryResult preserves the real succeeded/reasonCode action outcome",
       "predicate": "tryResult preserves the real succeeded/reasonCode action outcome",
       "checks": [
@@ -5320,7 +5320,7 @@
     },
     {
       "id": "program-reference:182e8ef33adc7005:program-predicate:0",
-      "parent": "program-reference:b311ec1a8266d0e0",
+      "parent": "program-reference:518df4255f715936",
       "claim": "Non-template runProgram requires source XOR exact noteKey; template calls supply neither and reject either override.",
       "predicate": "Non-template runProgram requires source XOR exact noteKey; template calls supply neither and reject either override.",
       "checks": [
@@ -5353,7 +5353,7 @@
     },
     {
       "id": "program-reference:182e8ef33adc7005:program-predicate:1",
-      "parent": "program-reference:b311ec1a8266d0e0",
+      "parent": "program-reference:518df4255f715936",
       "claim": "Background run returns a handle and status/respondProgram control the selected-model authored routine",
       "predicate": "Background run returns a handle and status/respondProgram control the selected-model authored routine",
       "checks": [
@@ -5381,7 +5381,7 @@
     },
     {
       "id": "program-reference:182e8ef33adc7005:program-predicate:2",
-      "parent": "program-reference:b311ec1a8266d0e0",
+      "parent": "program-reference:518df4255f715936",
       "claim": "Source exhaustion is distinct from factual goal verification",
       "predicate": "Source exhaustion is distinct from factual goal verification",
       "checks": [
@@ -5409,7 +5409,7 @@
     },
     {
       "id": "program-reference:9bc07a565044a37a:program-predicate:onError",
-      "parent": "program-reference:13d1ac7c5f5aede3",
+      "parent": "program-reference:cff8b228a65400c9",
       "predicate": "An explicit tryResult physical-call onError receives the failed correlated receipt before repeated-failure escalation, returns the authored recovery result, skips success, and keeps fallback-action and recursion fences.",
       "status": "checked",
       "checks": [
@@ -22712,7 +22712,7 @@
       }
     },
     {
-      "predicate": "? optional: move_to(x,y,z,tolerance,sprint?) control(forward,strafe,jump,sneak,sprint,attack,use,yaw,pitch,selectedSlot,hand,ticks,instantLook?) control_sequence(frames,maxTicks) look_at(x,y,z) attack(targetId,timeoutMs) fight_target(targetId,desiredRange?,fleeAtHealth?,continueWithAttackers?,targetPolicy?,includePlayers?,pursue?,sneak?,shield?,collect?,untilItem?,untilCount?,roof?,single?,timeoutMs) fight_until(mob,untilItem,untilCount,weapon?,collect?,fleeAtHealth?,x?,y?,z?,radius?,roof?,timeoutMs?) flee_from(targetId,distance,timeoutMs) select_item(itemId) use_item(durationMs,hand?,expectedItemId?,mode?,aimX?,aimY?,aimZ?,acceptLavaRisk?) break_block(x,y,z,expectedBlockId?,timeoutMs,acceptLavaRisk?) pick_up_item(targetSelector,timeoutMs?) place_block(x,y,z,face,itemId,desiredState?,faceMode?) chat(message,audience?,recipientId?) wait(durationMs) set_door(x,y,z,open) drop_item(slot,count) navigate_to(x,y,z,tolerance,sprint,timeoutMs) build_shelter(x,y,z,opening,itemId,roof?,timeoutMs) dig_to(pattern?,y?,x?,z?,heading?,maxBlocks?,throughCaves?,discard?,sealFluids?,maxShaftY?,boundaryX?,boundaryZ?,boundaryRadius?,stopWhenSeen?,timeoutMs) mine_vein(x,y,z,maxBlocks?,timeoutMs) cast_obsidian(x,y,z,axis?,frame?,resume?,count?,timeoutMs) barter_until(itemId,count,timeoutMs) rest(timeoutMs) build(structure,x?,y?,z?,itemId?,size?,timeoutMs) travel_to(x?,y?,z?,yaw?,distance?,tolerance?,build?,throughCaves?,discard?,sealFluids?,retrace?,dimension?,boundaryX?,boundaryZ?,boundaryRadius?,stopWhenSeen?,minHealth?,fightThrough?,timeoutMs?) transfer_container(x,y,z,sourceKind,sourceSlot,destinationKind,destinationSlot,count,expectedItemId,timeoutMs) craft_inventory(recipeId,count,timeoutMs) craft_table(recipeId,x,y,z,count,timeoutMs) furnace_transaction(x,y,z,operation,inventorySlot?,count?,expectedItemId?,fuelSlot?,fuelCount?,expectedFuelItemId?,timeoutMs) equip_item(sourceSlot,targetSlot,expectedItemId) select_tool(sourceSlot,hotbarSlot,expectedItemId,minRemainingDurability) block_with_shield(durationMs) use_ranged(targetId,drawDurationMs,timeoutMs?,aimX?,aimY?,aimZ?,trackTarget?,untilDead?,fleeAtHealth?,collect?,untilItem?,untilCount?,single?) interact_block(x,y,z,face,hand,expectedItemId,hitX?,hitY?,hitZ?,acceptLavaRisk?) interact_entity(targetId,hand,expectedItemId,hitX?,hitY?,hitZ?) dismount() start_fall_flying() wake_up() set_flight(enabled) write_sign(x,y,z,front,lines,expectedLines) edit_book(slot,pages,title?,expectedFingerprint) menu_click(menuId,containerId,stateId,slot,button,clickType,expectedItemId,expectedCount,expectedFingerprint?) menu_close(menuId,containerId,stateId) beacon_effects(menuId,containerId,stateId,primaryEffectId,secondaryEffectId) menu_transfer(menuId,sourceSlot,destinationSlot,count,expectedItemId,timeoutMs,containerId?,stateId?) menu_button(menuId,buttonId,timeoutMs,containerId?,stateId?) anvil_rename(menuId,name,timeoutMs,containerId?,stateId?) respawn()",
+      "predicate": "? optional: move_to(x,y,z,tolerance,sprint?) control(forward,strafe,jump,sneak,sprint,attack,use,yaw,pitch,selectedSlot,hand,ticks,instantLook?) control_sequence(frames,maxTicks) look_at(x,y,z) attack(targetId,timeoutMs) fight_target(targetId,desiredRange?,fleeAtHealth?,continueWithAttackers?,targetPolicy?,includePlayers?,pursue?,sneak?,shield?,collect?,untilItem?,untilCount?,roof?,single?,timeoutMs) fight_until(mob,untilItem,untilCount,weapon?,collect?,fleeAtHealth?,pursue?,sneak?,x?,y?,z?,radius?,roof?,timeoutMs?) flee_from(targetId,distance,timeoutMs) select_item(itemId) use_item(durationMs,hand?,expectedItemId?,mode?,aimX?,aimY?,aimZ?,acceptLavaRisk?) break_block(x,y,z,expectedBlockId?,timeoutMs,acceptLavaRisk?) pick_up_item(targetSelector,timeoutMs?) place_block(x,y,z,face,itemId,desiredState?,faceMode?) chat(message,audience?,recipientId?) wait(durationMs) set_door(x,y,z,open) drop_item(slot,count) navigate_to(x,y,z,tolerance,sprint,timeoutMs) build_shelter(x,y,z,opening,itemId,roof?,timeoutMs) dig_to(pattern?,y?,x?,z?,heading?,maxBlocks?,throughCaves?,discard?,sealFluids?,maxShaftY?,boundaryX?,boundaryZ?,boundaryRadius?,stopWhenSeen?,timeoutMs) mine_vein(x,y,z,maxBlocks?,timeoutMs) cast_obsidian(x,y,z,axis?,frame?,resume?,count?,timeoutMs) barter_until(itemId,count,timeoutMs) rest(timeoutMs) build(structure,x?,y?,z?,itemId?,size?,timeoutMs) travel_to(x?,y?,z?,yaw?,distance?,tolerance?,build?,throughCaves?,discard?,sealFluids?,retrace?,dimension?,boundaryX?,boundaryZ?,boundaryRadius?,stopWhenSeen?,minHealth?,fightThrough?,timeoutMs?) transfer_container(x,y,z,sourceKind,sourceSlot,destinationKind,destinationSlot,count,expectedItemId,timeoutMs) craft_inventory(recipeId,count,timeoutMs) craft_table(recipeId,x,y,z,count,timeoutMs) furnace_transaction(x,y,z,operation,inventorySlot?,count?,expectedItemId?,fuelSlot?,fuelCount?,expectedFuelItemId?,timeoutMs) equip_item(sourceSlot,targetSlot,expectedItemId) select_tool(sourceSlot,hotbarSlot,expectedItemId,minRemainingDurability) block_with_shield(durationMs) use_ranged(targetId,drawDurationMs,timeoutMs?,aimX?,aimY?,aimZ?,trackTarget?,untilDead?,fleeAtHealth?,collect?,untilItem?,untilCount?,single?) interact_block(x,y,z,face,hand,expectedItemId,hitX?,hitY?,hitZ?,acceptLavaRisk?) interact_entity(targetId,hand,expectedItemId,hitX?,hitY?,hitZ?) dismount() start_fall_flying() wake_up() set_flight(enabled) write_sign(x,y,z,front,lines,expectedLines) edit_book(slot,pages,title?,expectedFingerprint) menu_click(menuId,containerId,stateId,slot,button,clickType,expectedItemId,expectedCount,expectedFingerprint?) menu_close(menuId,containerId,stateId) beacon_effects(menuId,containerId,stateId,primaryEffectId,secondaryEffectId) menu_transfer(menuId,sourceSlot,destinationSlot,count,expectedItemId,timeoutMs,containerId?,stateId?) menu_button(menuId,buttonId,timeoutMs,containerId?,stateId?) anvil_rename(menuId,name,timeoutMs,containerId?,stateId?) respawn()",
       "checks": [
         {
           "file": "coordinator/test/native-minecraft-tools.test.mjs",
@@ -22833,7 +22833,7 @@
       "id": "tool:act:parameter:arguments",
       "contract": {
         "id": "tool:act:parameter:arguments",
-        "claim": "? optional: move_to(x,y,z,tolerance,sprint?) control(forward,strafe,jump,sneak,sprint,attack,use,yaw,pitch,selectedSlot,hand,ticks,instantLook?) control_sequence(frames,maxTicks) look_at(x,y,z) attack(targetId,timeoutMs) fight_target(targetId,desiredRange?,fleeAtHealth?,continueWithAttackers?,targetPolicy?,includePlayers?,pursue?,sneak?,shield?,collect?,untilItem?,untilCount?,roof?,single?,timeoutMs) fight_until(mob,untilItem,untilCount,weapon?,collect?,fleeAtHealth?,x?,y?,z?,radius?,roof?,timeoutMs?) flee_from(targetId,distance,timeoutMs) select_item(itemId) use_item(durationMs,hand?,expectedItemId?,mode?,aimX?,aimY?,aimZ?,acceptLavaRisk?) break_block(x,y,z,expectedBlockId?,timeoutMs,acceptLavaRisk?) pick_up_item(targetSelector,timeoutMs?) place_block(x,y,z,face,itemId,desiredState?,faceMode?) chat(message,audience?,recipientId?) wait(durationMs) set_door(x,y,z,open) drop_item(slot,count) navigate_to(x,y,z,tolerance,sprint,timeoutMs) build_shelter(x,y,z,opening,itemId,roof?,timeoutMs) dig_to(pattern?,y?,x?,z?,heading?,maxBlocks?,throughCaves?,discard?,sealFluids?,maxShaftY?,boundaryX?,boundaryZ?,boundaryRadius?,stopWhenSeen?,timeoutMs) mine_vein(x,y,z,maxBlocks?,timeoutMs) cast_obsidian(x,y,z,axis?,frame?,resume?,count?,timeoutMs) barter_until(itemId,count,timeoutMs) rest(timeoutMs) build(structure,x?,y?,z?,itemId?,size?,timeoutMs) travel_to(x?,y?,z?,yaw?,distance?,tolerance?,build?,throughCaves?,discard?,sealFluids?,retrace?,dimension?,boundaryX?,boundaryZ?,boundaryRadius?,stopWhenSeen?,minHealth?,fightThrough?,timeoutMs?) transfer_container(x,y,z,sourceKind,sourceSlot,destinationKind,destinationSlot,count,expectedItemId,timeoutMs) craft_inventory(recipeId,count,timeoutMs) craft_table(recipeId,x,y,z,count,timeoutMs) furnace_transaction(x,y,z,operation,inventorySlot?,count?,expectedItemId?,fuelSlot?,fuelCount?,expectedFuelItemId?,timeoutMs) equip_item(sourceSlot,targetSlot,expectedItemId) select_tool(sourceSlot,hotbarSlot,expectedItemId,minRemainingDurability) block_with_shield(durationMs) use_ranged(targetId,drawDurationMs,timeoutMs?,aimX?,aimY?,aimZ?,trackTarget?,untilDead?,fleeAtHealth?,collect?,untilItem?,untilCount?,single?) interact_block(x,y,z,face,hand,expectedItemId,hitX?,hitY?,hitZ?,acceptLavaRisk?) interact_entity(targetId,hand,expectedItemId,hitX?,hitY?,hitZ?) dismount() start_fall_flying() wake_up() set_flight(enabled) write_sign(x,y,z,front,lines,expectedLines) edit_book(slot,pages,title?,expectedFingerprint) menu_click(menuId,containerId,stateId,slot,button,clickType,expectedItemId,expectedCount,expectedFingerprint?) menu_close(menuId,containerId,stateId) beacon_effects(menuId,containerId,stateId,primaryEffectId,secondaryEffectId) menu_transfer(menuId,sourceSlot,destinationSlot,count,expectedItemId,timeoutMs,containerId?,stateId?) menu_button(menuId,buttonId,timeoutMs,containerId?,stateId?) anvil_rename(menuId,name,timeoutMs,containerId?,stateId?) respawn()",
+        "claim": "? optional: move_to(x,y,z,tolerance,sprint?) control(forward,strafe,jump,sneak,sprint,attack,use,yaw,pitch,selectedSlot,hand,ticks,instantLook?) control_sequence(frames,maxTicks) look_at(x,y,z) attack(targetId,timeoutMs) fight_target(targetId,desiredRange?,fleeAtHealth?,continueWithAttackers?,targetPolicy?,includePlayers?,pursue?,sneak?,shield?,collect?,untilItem?,untilCount?,roof?,single?,timeoutMs) fight_until(mob,untilItem,untilCount,weapon?,collect?,fleeAtHealth?,pursue?,sneak?,x?,y?,z?,radius?,roof?,timeoutMs?) flee_from(targetId,distance,timeoutMs) select_item(itemId) use_item(durationMs,hand?,expectedItemId?,mode?,aimX?,aimY?,aimZ?,acceptLavaRisk?) break_block(x,y,z,expectedBlockId?,timeoutMs,acceptLavaRisk?) pick_up_item(targetSelector,timeoutMs?) place_block(x,y,z,face,itemId,desiredState?,faceMode?) chat(message,audience?,recipientId?) wait(durationMs) set_door(x,y,z,open) drop_item(slot,count) navigate_to(x,y,z,tolerance,sprint,timeoutMs) build_shelter(x,y,z,opening,itemId,roof?,timeoutMs) dig_to(pattern?,y?,x?,z?,heading?,maxBlocks?,throughCaves?,discard?,sealFluids?,maxShaftY?,boundaryX?,boundaryZ?,boundaryRadius?,stopWhenSeen?,timeoutMs) mine_vein(x,y,z,maxBlocks?,timeoutMs) cast_obsidian(x,y,z,axis?,frame?,resume?,count?,timeoutMs) barter_until(itemId,count,timeoutMs) rest(timeoutMs) build(structure,x?,y?,z?,itemId?,size?,timeoutMs) travel_to(x?,y?,z?,yaw?,distance?,tolerance?,build?,throughCaves?,discard?,sealFluids?,retrace?,dimension?,boundaryX?,boundaryZ?,boundaryRadius?,stopWhenSeen?,minHealth?,fightThrough?,timeoutMs?) transfer_container(x,y,z,sourceKind,sourceSlot,destinationKind,destinationSlot,count,expectedItemId,timeoutMs) craft_inventory(recipeId,count,timeoutMs) craft_table(recipeId,x,y,z,count,timeoutMs) furnace_transaction(x,y,z,operation,inventorySlot?,count?,expectedItemId?,fuelSlot?,fuelCount?,expectedFuelItemId?,timeoutMs) equip_item(sourceSlot,targetSlot,expectedItemId) select_tool(sourceSlot,hotbarSlot,expectedItemId,minRemainingDurability) block_with_shield(durationMs) use_ranged(targetId,drawDurationMs,timeoutMs?,aimX?,aimY?,aimZ?,trackTarget?,untilDead?,fleeAtHealth?,collect?,untilItem?,untilCount?,single?) interact_block(x,y,z,face,hand,expectedItemId,hitX?,hitY?,hitZ?,acceptLavaRisk?) interact_entity(targetId,hand,expectedItemId,hitX?,hitY?,hitZ?) dismount() start_fall_flying() wake_up() set_flight(enabled) write_sign(x,y,z,front,lines,expectedLines) edit_book(slot,pages,title?,expectedFingerprint) menu_click(menuId,containerId,stateId,slot,button,clickType,expectedItemId,expectedCount,expectedFingerprint?) menu_close(menuId,containerId,stateId) beacon_effects(menuId,containerId,stateId,primaryEffectId,secondaryEffectId) menu_transfer(menuId,sourceSlot,destinationSlot,count,expectedItemId,timeoutMs,containerId?,stateId?) menu_button(menuId,buttonId,timeoutMs,containerId?,stateId?) anvil_rename(menuId,name,timeoutMs,containerId?,stateId?) respawn()",
         "kind": "parameter",
         "tool": "act",
         "path": "arguments"
@@ -26852,7 +26852,7 @@
       "reason": "The live-authorship clause (program.parameters, no noteKey or standing.template) left this always-sent paragraph with the program tools, which are offered only with MINEAGEN_PROGRAM_TOOLS=on; the runProgram description keeps it, with its witnesses."
     },
     {
-      "predicate": "runProgram: live-authored source. programStatus/respondProgram: attention. Bound background:true work; queue known successors now. runtime never calls a model; finish verifies goals.",
+      "predicate": "runProgram: live-authored source. programStatus/respondProgram: attention. Bound background work; queue next. runtime never calls a model; finish verifies goals.",
       "checks": [
         {
           "file": "coordinator/test/background-program.test.mjs",
@@ -26910,10 +26910,10 @@
           "type": "node-behavior"
         }
       ],
-      "id": "program-reference:b311ec1a8266d0e0",
+      "id": "program-reference:518df4255f715936",
       "contract": {
-        "id": "program-reference:b311ec1a8266d0e0",
-        "claim": "runProgram: live-authored source. programStatus/respondProgram: attention. Bound background:true work; queue known successors now. runtime never calls a model; finish verifies goals.",
+        "id": "program-reference:518df4255f715936",
+        "claim": "runProgram: live-authored source. programStatus/respondProgram: attention. Bound background work; queue next. runtime never calls a model; finish verifies goals.",
         "kind": "program-reference"
       },
       "location": {
@@ -27563,10 +27563,10 @@
           "type": "node-behavior"
         }
       ],
-      "id": "program-reference:13d1ac7c5f5aede3",
+      "id": "program-reference:cff8b228a65400c9",
       "contract": {
-        "id": "program-reference:13d1ac7c5f5aede3",
-        "claim": "Physical calls: player.moveTo({ x, y, z, tolerance, sprint? }), player.control({ forward, strafe, jump, sneak, sprint, attack, use, yaw, pitch, selectedSlot, hand, ticks, instantLook? }), player.controlSequence({ frames, maxTicks }), player.lookAt({ x, y, z }), player.attack({ targetId, timeoutMs }), player.fightTarget({ targetId, timeoutMs, desiredRange?, fleeAtHealth?, continueWithAttackers?, targetPolicy?, includePlayers?, pursue?, sneak?, shield?, collect?, untilItem?, untilCount?, roof?, single? }), player.fightUntil({ mob, untilItem, untilCount, weapon?, collect?, fleeAtHealth?, x?, y?, z?, radius?, roof?, timeoutMs? }), player.fleeFrom({ targetId, distance, timeoutMs }), player.selectItem({ itemId }), player.useItem({ durationMs, hand?, expectedItemId?, mode?, aimX?, aimY?, aimZ?, acceptLavaRisk? }), player.breakBlock({ x, y, z, timeoutMs, expectedBlockId?, acceptLavaRisk? }), player.pickUpItem({ targetSelector, timeoutMs? }), player.placeBlock({ x, y, z, face, itemId, desiredState?, faceMode? }), player.chat({ message, audience?, recipientId? }), player.wait(durationMs), player.setDoor({ x, y, z, open }), player.dropItem({ slot, count }), player.navigateTo({ x, y, z, tolerance, sprint, timeoutMs }), player.buildShelter({ x, y, z, opening, itemId, timeoutMs, roof? }), player.digTo({ timeoutMs, pattern?, y?, x?, z?, heading?, maxBlocks?, throughCaves?, discard?, sealFluids?, maxShaftY?, boundaryX?, boundaryZ?, boundaryRadius?, stopWhenSeen? }), player.mineVein({ x, y, z, timeoutMs, maxBlocks? }), player.castObsidian({ x, y, z, timeoutMs, axis?, frame?, resume?, count? }), player.barterUntil({ itemId, count, timeoutMs }), player.rest({ timeoutMs }), player.escape({ timeoutMs }), player.build({ structure, timeoutMs, x?, y?, z?, itemId?, size? }), player.travelTo({ x?, y?, z?, yaw?, distance?, tolerance?, build?, throughCaves?, discard?, sealFluids?, retrace?, dimension?, boundaryX?, boundaryZ?, boundaryRadius?, stopWhenSeen?, minHealth?, fightThrough?, timeoutMs? }), player.transferContainer({ x, y, z, sourceKind, sourceSlot, destinationKind, destinationSlot, count, expectedItemId, timeoutMs }), player.craftInventory({ recipeId, count, timeoutMs }), player.craftTable({ recipeId, x, y, z, count, timeoutMs }), player.furnaceTransaction({ x, y, z, operation, timeoutMs, inventorySlot?, count?, expectedItemId?, fuelSlot?, fuelCount?, expectedFuelItemId? }), player.equipItem({ sourceSlot, targetSlot, expectedItemId }), player.selectTool({ sourceSlot, hotbarSlot, expectedItemId, minRemainingDurability }), player.blockWithShield({ durationMs }), player.useRanged({ targetId, drawDurationMs, timeoutMs?, aimX?, aimY?, aimZ?, trackTarget?, untilDead?, fleeAtHealth?, collect?, untilItem?, untilCount?, single? }), player.interactBlock({ x, y, z, face, hand, expectedItemId, hitX?, hitY?, hitZ?, acceptLavaRisk? }), player.interactEntity({ targetId, hand, expectedItemId, hitX?, hitY?, hitZ? }), player.dismount(), player.startFallFlying(), player.wakeUp(), player.setFlight({ enabled }), player.writeSign({ x, y, z, front, lines, expectedLines }), player.editBook({ slot, pages, expectedFingerprint, title? }), player.menuClick({ menuId, containerId, stateId, slot, button, clickType, expectedItemId, expectedCount, expectedFingerprint? }), player.menuClose({ menuId, containerId, stateId }), player.beaconEffects({ menuId, containerId, stateId, primaryEffectId, secondaryEffectId }), player.menuTransfer({ menuId, sourceSlot, destinationSlot, count, expectedItemId, timeoutMs, containerId?, stateId? }), player.menuButton({ menuId, buttonId, timeoutMs, containerId?, stateId? }), player.anvilRename({ menuId, name, timeoutMs, containerId?, stateId? }), player.respawn(), player.mine({ x, y, z, timeoutMs, expectedBlockId?, acceptLavaRisk? }), player.place({ x, y, z, face, itemId, desiredState?, faceMode? }). Chat: public by default; audience:\"proximity\" nearby, audience:\"direct\" needs observed player stableId or PLAYER_MESSAGE sourceId as recipientId. When useful, acknowledge briefly with the first concrete world action in the same program. Never replace a physical goal with chat-only output. Interactions need hand/observed held item; menus need observed menuId/raw slot indexes; unknown modded menus fail closed. moveTo requires tolerance 0.01..16 (sprint boolean, default true); navigateTo also requires sprint and timeoutMs 1..600000. Give them the far target over observed safe ground (about 30 blocks per leg). Mining proves a broken block, not collected inventory. A break result naming a faster inventory tool means selectTool to it before the next block. Collect stragglers from fresh world.items with player.pickUpItem({ targetSelector: drop.stableId }); do not navigate to floating item coordinates or invent selectors. attack/useRanged/interactEntity require a visible candidate.stableId; names, invented UUIDs and nearest_hostile/nearest_player/nearest_living are invalid. Coordinate-free player.respawn() is valid only while the authoritative player facts report dead; it accepts no coordinates and chooses no spawn point. player_death reports respawnDimensionId, respawnX, respawnY, respawnZ, respawnYaw, respawnPitch, respawnForced, gameMode; null means no configured vanilla target. Never invent a respawn target. Use program.repeatUntil(condition, { maxIterations: N }, async () => { ... }), program.watch(condition, { mode: \"boundary\"|\"interrupt\" }, async () => { ... }), program.checkpoint(reason), program.finish(summary), and tryResult(call,onError?) with their fixed signatures. onError(failedReceipt) returns its authored fallback result before repeated-failure escalation; its own actions retain escalation. Do not use program.checkpoint for routine reassessment or a successful step boundary; checkpoints pause the task for genuine blockers.",
+        "id": "program-reference:cff8b228a65400c9",
+        "claim": "Physical calls: player.moveTo({ x, y, z, tolerance, sprint? }), player.control({ forward, strafe, jump, sneak, sprint, attack, use, yaw, pitch, selectedSlot, hand, ticks, instantLook? }), player.controlSequence({ frames, maxTicks }), player.lookAt({ x, y, z }), player.attack({ targetId, timeoutMs }), player.fightTarget({ targetId, timeoutMs, desiredRange?, fleeAtHealth?, continueWithAttackers?, targetPolicy?, includePlayers?, pursue?, sneak?, shield?, collect?, untilItem?, untilCount?, roof?, single? }), player.fightUntil({ mob, untilItem, untilCount, weapon?, collect?, fleeAtHealth?, pursue?, sneak?, x?, y?, z?, radius?, roof?, timeoutMs? }), player.fleeFrom({ targetId, distance, timeoutMs }), player.selectItem({ itemId }), player.useItem({ durationMs, hand?, expectedItemId?, mode?, aimX?, aimY?, aimZ?, acceptLavaRisk? }), player.breakBlock({ x, y, z, timeoutMs, expectedBlockId?, acceptLavaRisk? }), player.pickUpItem({ targetSelector, timeoutMs? }), player.placeBlock({ x, y, z, face, itemId, desiredState?, faceMode? }), player.chat({ message, audience?, recipientId? }), player.wait(durationMs), player.setDoor({ x, y, z, open }), player.dropItem({ slot, count }), player.navigateTo({ x, y, z, tolerance, sprint, timeoutMs }), player.buildShelter({ x, y, z, opening, itemId, timeoutMs, roof? }), player.digTo({ timeoutMs, pattern?, y?, x?, z?, heading?, maxBlocks?, throughCaves?, discard?, sealFluids?, maxShaftY?, boundaryX?, boundaryZ?, boundaryRadius?, stopWhenSeen? }), player.mineVein({ x, y, z, timeoutMs, maxBlocks? }), player.castObsidian({ x, y, z, timeoutMs, axis?, frame?, resume?, count? }), player.barterUntil({ itemId, count, timeoutMs }), player.rest({ timeoutMs }), player.escape({ timeoutMs }), player.build({ structure, timeoutMs, x?, y?, z?, itemId?, size? }), player.travelTo({ x?, y?, z?, yaw?, distance?, tolerance?, build?, throughCaves?, discard?, sealFluids?, retrace?, dimension?, boundaryX?, boundaryZ?, boundaryRadius?, stopWhenSeen?, minHealth?, fightThrough?, timeoutMs? }), player.transferContainer({ x, y, z, sourceKind, sourceSlot, destinationKind, destinationSlot, count, expectedItemId, timeoutMs }), player.craftInventory({ recipeId, count, timeoutMs }), player.craftTable({ recipeId, x, y, z, count, timeoutMs }), player.furnaceTransaction({ x, y, z, operation, timeoutMs, inventorySlot?, count?, expectedItemId?, fuelSlot?, fuelCount?, expectedFuelItemId? }), player.equipItem({ sourceSlot, targetSlot, expectedItemId }), player.selectTool({ sourceSlot, hotbarSlot, expectedItemId, minRemainingDurability }), player.blockWithShield({ durationMs }), player.useRanged({ targetId, drawDurationMs, timeoutMs?, aimX?, aimY?, aimZ?, trackTarget?, untilDead?, fleeAtHealth?, collect?, untilItem?, untilCount?, single? }), player.interactBlock({ x, y, z, face, hand, expectedItemId, hitX?, hitY?, hitZ?, acceptLavaRisk? }), player.interactEntity({ targetId, hand, expectedItemId, hitX?, hitY?, hitZ? }), player.dismount(), player.startFallFlying(), player.wakeUp(), player.setFlight({ enabled }), player.writeSign({ x, y, z, front, lines, expectedLines }), player.editBook({ slot, pages, expectedFingerprint, title? }), player.menuClick({ menuId, containerId, stateId, slot, button, clickType, expectedItemId, expectedCount, expectedFingerprint? }), player.menuClose({ menuId, containerId, stateId }), player.beaconEffects({ menuId, containerId, stateId, primaryEffectId, secondaryEffectId }), player.menuTransfer({ menuId, sourceSlot, destinationSlot, count, expectedItemId, timeoutMs, containerId?, stateId? }), player.menuButton({ menuId, buttonId, timeoutMs, containerId?, stateId? }), player.anvilRename({ menuId, name, timeoutMs, containerId?, stateId? }), player.respawn(), player.mine({ x, y, z, timeoutMs, expectedBlockId?, acceptLavaRisk? }), player.place({ x, y, z, face, itemId, desiredState?, faceMode? }). Chat: public by default; audience:\"proximity\" nearby, audience:\"direct\" needs observed player stableId or PLAYER_MESSAGE sourceId as recipientId. When useful, acknowledge briefly with the first concrete world action in the same program. Never replace a physical goal with chat-only output. Interactions need hand/observed held item; menus need observed menuId/raw slot indexes; unknown modded menus fail closed. moveTo requires tolerance 0.01..16 (sprint boolean, default true); navigateTo also requires sprint and timeoutMs 1..600000. Give them the far target over observed safe ground (about 30 blocks per leg). Mining proves a broken block, not collected inventory. A break result naming a faster inventory tool means selectTool to it before the next block. Collect stragglers from fresh world.items with player.pickUpItem({ targetSelector: drop.stableId }); do not navigate to floating item coordinates or invent selectors. attack/useRanged/interactEntity require a visible candidate.stableId; names, invented UUIDs and nearest_hostile/nearest_player/nearest_living are invalid. Coordinate-free player.respawn() is valid only while the authoritative player facts report dead; it accepts no coordinates and chooses no spawn point. player_death reports respawnDimensionId, respawnX, respawnY, respawnZ, respawnYaw, respawnPitch, respawnForced, gameMode; null means no configured vanilla target. Never invent a respawn target. Use program.repeatUntil(condition, { maxIterations: N }, async () => { ... }), program.watch(condition, { mode: \"boundary\"|\"interrupt\" }, async () => { ... }), program.checkpoint(reason), program.finish(summary), and tryResult(call,onError?) with their fixed signatures. onError(failedReceipt) returns its authored fallback result before repeated-failure escalation; its own actions retain escalation. Do not use program.checkpoint for routine reassessment or a successful step boundary; checkpoints pause the task for genuine blockers.",
         "kind": "program-reference"
       },
       "location": {
@@ -28318,10 +28318,10 @@
           "type": "node-behavior"
         }
       ],
-      "id": "script-action:51d96ca18a8b34a2",
+      "id": "script-action:8075dcdfb3d62b68",
       "contract": {
-        "id": "script-action:51d96ca18a8b34a2",
-        "claim": "player.fightUntil({ mob, untilItem, untilCount, weapon?, collect?, fleeAtHealth?, x?, y?, z?, radius?, roof?, timeoutMs? })",
+        "id": "script-action:8075dcdfb3d62b68",
+        "claim": "player.fightUntil({ mob, untilItem, untilCount, weapon?, collect?, fleeAtHealth?, pursue?, sneak?, x?, y?, z?, radius?, roof?, timeoutMs? })",
         "kind": "script-action"
       },
       "location": {
@@ -29657,7 +29657,7 @@
       "id": "capability:action:fight_until",
       "contract": {
         "id": "capability:action:fight_until",
-        "claim": "{\"actionType\":\"fight_until\",\"fields\":[\"mob\",\"untilItem\",\"untilCount\",\"weapon\",\"collect\",\"fleeAtHealth\",\"x\",\"y\",\"z\",\"radius\",\"roof\",\"timeoutMs\"],\"requiredFields\":[\"mob\",\"untilItem\",\"untilCount\"],\"optionalFields\":[\"weapon\",\"collect\",\"fleeAtHealth\",\"x\",\"y\",\"z\",\"radius\",\"roof\",\"timeoutMs\"]}",
+        "claim": "{\"actionType\":\"fight_until\",\"fields\":[\"mob\",\"untilItem\",\"untilCount\",\"weapon\",\"collect\",\"fleeAtHealth\",\"pursue\",\"sneak\",\"x\",\"y\",\"z\",\"radius\",\"roof\",\"timeoutMs\"],\"requiredFields\":[\"mob\",\"untilItem\",\"untilCount\"],\"optionalFields\":[\"weapon\",\"collect\",\"fleeAtHealth\",\"pursue\",\"sneak\",\"x\",\"y\",\"z\",\"radius\",\"roof\",\"timeoutMs\"]}",
         "kind": "action-contract",
         "actionType": "fight_until"
       },
@@ -40523,7 +40523,7 @@
       }
     },
     {
-      "predicate": "fight_until repeats engagements at the nearest seen mob of the type inside the area (an already-targeting one first): a use_ranged untilDead volley when weapon auto finds the target past melee reach in clear sight with a bow and arrows, else a fight_target melee engagement; endermen are always melee; collect walks to witnessed drops after kills; with a spot the body walks back between engagements; auto volleys last at most 15 s and melee engagements 30 s; a failed target is passed over for 15 s.",
+      "predicate": "The direct fight step admits a rod goal with a spawner position and reserves time for the covered fight. The body can farm, heal, and seek withdrawal before returning its rod count.",
       "checks": [
         {
           "file": "coordinator/test/schema.test.mjs",
@@ -40541,12 +40541,17 @@
           "test": "fight-until.enderman",
           "predicate": "fight_until on endermen in the warped-forest save point fights in melee (no bow), provokes with the first hit, and walks to a dropped pearl",
           "command": "api/fix-slot.sh: STANDIN=until node scripts/quality/test-warped-pearl-live.mjs <checkpoint> <out> <jar> (headless Minecraft, 0 model calls)"
+        },
+        {
+          "type": "node-behavior",
+          "file": "coordinator/test/spawner-hold.test.mjs",
+          "test": "a background spawner step dispatches the model weapon ID and spawner coordinates on the first call"
         }
       ],
-      "id": "control:629c87d2f91da4c7:14dc7074b535fc86",
+      "id": "control:629c87d2f91da4c7:df8e9ee6351dbd72",
       "contract": {
-        "id": "control:629c87d2f91da4c7:14dc7074b535fc86",
-        "claim": "Gets a mob drop in one call (blaze rods from blazes, ender pearls from endermen): fights one mob type until the inventory holds `untilCount` of `untilItem`. Each engagement targets the nearest seen living mob of that type inside the area (one already targeting you first): a bow volley (use_ranged untilDead, same aim, draw and arrow watch) or a melee fight_target (same reach, swing timing and route checks). `weapon:\"auto\"` uses the bow when the target is past melee reach, in clear sight, and a bow and arrows are carried, otherwise the best hotbar melee weapon; an enderman is always fought in melee (vanilla endermen teleport away from arrows) and the first hit provokes it. With `collect` the drops seen to fall are walked to after each kill by pick_up_item's route. With a spot (`x`,`y`,`z`) the body walks back to it between engagements. An auto volley lasts at most 15 s and a melee engagement 30 s before the target and weapon are chosen again; a target an engagement failed on is passed over for 15 s.",
+        "id": "control:629c87d2f91da4c7:df8e9ee6351dbd72",
+        "claim": "Gets a mob drop in one call (blaze rods from blazes, ender pearls from endermen): fights one mob type until the inventory holds `untilCount` of `untilItem`. Each engagement targets the nearest seen living mob of that type inside the area (one already targeting you first): a bow volley (use_ranged untilDead, same aim, draw and arrow watch) or a melee fight_target (same reach, swing timing and route checks). `weapon:\"auto\"` uses the bow when the target is past melee reach, in clear sight, and a bow and arrows are carried, otherwise the best hotbar melee weapon; an enderman is always fought in melee (vanilla endermen teleport away from arrows) and the first hit provokes it. With `collect` the drops seen to fall are walked to after each kill by pick_up_item's route. Open fights return to a supplied spot between engagements. In the Nether, coordinates can locate a seen blaze spawner. The covered fight builds a cell, seals to heal, and allows up to 600 s to farm multiple rods. At the count, it heals and withdraws behind the shield or keeps the rods safely inside the sealed cell. An auto volley lasts at most 15 s and a melee engagement 30 s before the target and weapon are chosen again; a target an engagement failed on is passed over for 15 s.",
         "kind": "control-reference",
         "topic": "fight_until"
       },
@@ -40554,7 +40559,8 @@
         "file": "coordinator/config/minecraft-agent/.codex/skills/minecraft-control/references/control-reference.md",
         "line": 703
       },
-      "status": "checked"
+      "status": "partial",
+      "reason": "The coordinator test verifies admission and lease. Terrain, drops, health and the final withdrawal need live gameplay evidence."
     },
     {
       "predicate": "fight_until stops at the held count, timeoutMs, fleeAtHealth, new lava contact, death, bow-only out of arrows or bow, 30 s without a seen target, or (after at least one kill, outside blazes, roof:true and open-ground enderman hunts) a 3 to 5 s look around with no target left (AREA_CLEARED, with the partial count), two failed walks back, or two same-code failed engagements in a row. Fire does not stop it: in a fire block it walks to the nearest seen exit and fights on; with an offhand shield it puts the engagement down and raises the shield toward a seen inbound shot (vanilla delay and arc), then fights the same target on. After a kill that gained nothing it turns toward where the target died for up to 1.5 s and collects an untilItem drop it then sees within 4 blocks. The result lists fire time, steps off fire, shield raises and blocks, drops looked for and found, kills, counts before and after, arrows used, engagements, endings and the last engagement messages.; The authored combat action attempts existing flee steering for at most five seconds and its remaining timeout, then reports LOW_HEALTH_BAILOUT with the actual retreat outcome and movement facts. Hold-ground choices preserve no movement; blocked retreat starts no new fight or build. A reported attempt does not establish safe escape.",
@@ -40616,7 +40622,7 @@
       "reason": "The added witness checks budget arithmetic, receipt wrapping and lifecycle with a fake child; real-controller fixtures cover hold-ground and expired budgets. Moving combat integrations, pause/shield/reflex behavior and physical saved-world retreat are not proved by these witnesses; the reserved replay is separate evidence."
     },
     {
-      "predicate": "fight_until takes mob, untilItem and untilCount (1-2304) and optional weapon (auto default), collect (default true), fleeAtHealth (default 6), a full x,y,z spot, radius (default 24, 2-48) and timeoutMs (default 180000, max 600000).; collect:false: drop looks, floor pickups and ledge trips wait while a hostile is within 16 blocks, then the body walks out to the seen counted drops in the area and back; the result adds a collect:false line (seconds waited, trips, picked, seen still lying)",
+      "predicate": "The accepted fight fields include the weapon family or vanilla item ID, optional coordinates, and the pursue and sneak options.",
       "checks": [
         {
           "file": "coordinator/test/schema.test.mjs",
@@ -40632,12 +40638,17 @@
           "file": "coordinator/test/schema.test.mjs",
           "test": "fight_target and use_ranged count mode: untilItem with untilCount, roof only with them",
           "type": "node-behavior"
+        },
+        {
+          "type": "node-behavior",
+          "file": "coordinator/test/spawner-hold.test.mjs",
+          "test": "a background spawner step dispatches the model weapon ID and spawner coordinates on the first call"
         }
       ],
-      "id": "control:629c87d2f91da4c7:2b3ab4ae92f7bb04",
+      "id": "control:629c87d2f91da4c7:77ecece256eeb03b",
       "contract": {
-        "id": "control:629c87d2f91da4c7:2b3ab4ae92f7bb04",
-        "claim": "Fields: `mob` (entity id), `untilItem` (item id), `untilCount` (1-2304, total held), optional `weapon` (`auto` default, `bow`, `sword`), `collect` (default true; false: drops wait while a hostile is within 16 blocks, then the body walks out for them, ledges included, and back), `fleeAtHealth` (default 6), `x`,`y`,`z` (spot; the area centre, else where the call started), `radius` (default 24, 2-48), `timeoutMs` (default 180000, max 600000), `roof` (default false; endermen only).",
+        "id": "control:629c87d2f91da4c7:77ecece256eeb03b",
+        "claim": "Fields: `mob` (entity id), `untilItem` (item id), `untilCount` (1-2304, total held), optional `weapon` (`auto` default, `bow`, `sword`), `collect` (default true; false: drops wait while a hostile is within 16 blocks, then the body walks out for them, ledges included, and back), `fleeAtHealth` (default 6), `x`,`y`,`z` (spot; the area centre, else where the call started), `radius` (default 24, 2-48), `timeoutMs` (default 180000, max 600000), `roof` (true builds cover for endermen; false opts out at blaze spawners), `pursue` (default true), `sneak` (default false). At blaze spawners, only roof:false opts out of the covered kill-box hold. Vanilla sword and axe IDs select melee; minecraft:bow selects the bow.",
         "kind": "control-reference",
         "topic": "fight_until"
       },
@@ -40646,7 +40657,7 @@
         "line": 707
       },
       "status": "checked",
-      "reason": "d41-big rods: text changed (collect:false waits for no hostile within 16 blocks; default-defend); behaviour reviewed, predicate updated"
+      "reason": "Covered kill-box hold keeps pursue:false and sneak:true; only roof:false opts out."
     },
     {
       "predicate": "roof:true (endermen only; other mobs INVALID_FIELD) builds the build_shelter one-cell roofed shelter without a sill on firm seen ground within 2 blocks, doorway toward the nearest seen enderman, places a lintel over the doorway from outside with the most-held carried full solid block (never obsidian), stares a calm enderman hostile from two cells outside, fights from the cell middle with pursue:false, and walks out to collect drops after a kill. Added (issue 2, K11): ROOF_NOT_BUILT (build or lintel) and three failed walks inside the roof site fall back once to the open-ground hunt inside the same call (roofFallback); the result's roof line names the cause and 'fell back to the open-ground fight'; ROOF_BLOCKS_MISSING and SNEAK_* still stop.",
@@ -40688,14 +40699,14 @@
       "checks": [
         {
           "file": "coordinator/test/tool-contract-coverage.test.mjs",
-          "test": "contract example control:629c87d2f91da4c7:98eb3cf54ef4fbb3",
+          "test": "contract example control:629c87d2f91da4c7:b50c5538e954ef95",
           "type": "node-behavior"
         }
       ],
-      "id": "control:629c87d2f91da4c7:98eb3cf54ef4fbb3",
+      "id": "control:629c87d2f91da4c7:b50c5538e954ef95",
       "contract": {
-        "id": "control:629c87d2f91da4c7:98eb3cf54ef4fbb3",
-        "claim": "```json executor-call\n{\"tool\":\"act\",\"arguments\":{\"actionType\":\"fight_until\",\"arguments\":{\"mob\":\"minecraft:blaze\",\"untilItem\":\"minecraft:blaze_rod\",\"untilCount\":6,\"weapon\":\"auto\",\"fleeAtHealth\":8}}}\n```",
+        "id": "control:629c87d2f91da4c7:b50c5538e954ef95",
+        "claim": "```json executor-call\n{\"tool\":\"act\",\"arguments\":{\"actionType\":\"fight_until\",\"arguments\":{\"mob\":\"minecraft:blaze\",\"untilItem\":\"minecraft:blaze_rod\",\"untilCount\":7,\"collect\":true}}}\n```",
         "kind": "example",
         "topic": "fight_until"
       },
@@ -48898,18 +48909,23 @@
       "reason": "The coordinator tests cover observed inventory and the iron plan. Full gameplay is needed to measure the time it takes to finish the kit."
     },
     {
-      "predicate": "With blaze survival enabled, the route asks for seven rods and advances once seven are held. Replacing a shield and leaving by connected footing depend on the live fight and cover.",
+      "predicate": "A nearby spawner and a short rod count give the dragon plan a seven-rod fight before pearls. The background fight accepts collect and the position together.",
       "checks": [
         {
-          "file": "coordinator/test/fortress-gold-route.test.mjs",
-          "test": "gold suggestions do not replace other stages or use stale inventory",
-          "type": "node-behavior"
+          "type": "node-behavior",
+          "file": "coordinator/test/skill-fits.test.mjs",
+          "test": "at a blaze spawner, skillFits finishes a dragon plan’s rods before an available pearl hunt"
+        },
+        {
+          "type": "node-behavior",
+          "file": "coordinator/test/spawner-hold.test.mjs",
+          "test": "a background spawner step dispatches the model weapon ID and spawner coordinates on the first call"
         }
       ],
-      "id": "agent:13e34df494c1ec73:8b790e0ff287ac07",
+      "id": "agent:13e34df494c1ec73:e164ac6b3ff84275",
       "contract": {
-        "id": "agent:13e34df494c1ec73:8b790e0ff287ac07",
-        "claim": "Carry a spare shield into the fortress. At a blaze spawner, use fight_until for 7 blaze rods. If the shield breaks, replace it under cover before fighting again. Once you hold 7 rods, leave by the route you came in.",
+        "id": "agent:13e34df494c1ec73:e164ac6b3ff84275",
+        "claim": "Carry a spare shield into the fortress. At a blaze spawner, use do_step fight_until with collect:true for 7 blaze rods (keep roof on) before switching to pearls. If the fight ends in the sealed cell, plan a safe exit from cover.",
         "kind": "agent-reference",
         "topic": "The route"
       },
@@ -48917,8 +48933,8 @@
         "file": "coordinator/config/minecraft-agent/AGENTS.md",
         "line": 23
       },
-      "status": "partial",
-      "reason": "The route test verifies the count. A shield replacement and the route out depend on the carried spare and a visible exit."
+      "status": "checked",
+      "reason": "Updated route guidance to keep roof on at blaze spawners."
     },
     {
       "predicate": "Seven general rules of play the model is asked to follow; no runtime enforces them.",
@@ -50023,13 +50039,13 @@
           "type": "node-behavior"
         }
       ],
-      "id": "program-reference:13d1ac7c5f5aede3:result:PLAYER_MESSAGE",
+      "id": "program-reference:cff8b228a65400c9:result:PLAYER_MESSAGE",
       "contract": {
-        "id": "program-reference:13d1ac7c5f5aede3:result:PLAYER_MESSAGE",
-        "claim": "Physical calls: player.moveTo({ x, y, z, tolerance, sprint? }), player.control({ forward, strafe, jump, sneak, sprint, attack, use, yaw, pitch, selectedSlot, hand, ticks, instantLook? }), player.controlSequence({ frames, maxTicks }), player.lookAt({ x, y, z }), player.attack({ targetId, timeoutMs }), player.fightTarget({ targetId, timeoutMs, desiredRange?, fleeAtHealth?, continueWithAttackers?, targetPolicy?, includePlayers?, pursue?, sneak?, shield?, collect?, untilItem?, untilCount?, roof?, single? }), player.fightUntil({ mob, untilItem, untilCount, weapon?, collect?, fleeAtHealth?, x?, y?, z?, radius?, roof?, timeoutMs? }), player.fleeFrom({ targetId, distance, timeoutMs }), player.selectItem({ itemId }), player.useItem({ durationMs, hand?, expectedItemId?, mode?, aimX?, aimY?, aimZ?, acceptLavaRisk? }), player.breakBlock({ x, y, z, timeoutMs, expectedBlockId?, acceptLavaRisk? }), player.pickUpItem({ targetSelector, timeoutMs? }), player.placeBlock({ x, y, z, face, itemId, desiredState?, faceMode? }), player.chat({ message, audience?, recipientId? }), player.wait(durationMs), player.setDoor({ x, y, z, open }), player.dropItem({ slot, count }), player.navigateTo({ x, y, z, tolerance, sprint, timeoutMs }), player.buildShelter({ x, y, z, opening, itemId, timeoutMs, roof? }), player.digTo({ timeoutMs, pattern?, y?, x?, z?, heading?, maxBlocks?, throughCaves?, discard?, sealFluids?, maxShaftY?, boundaryX?, boundaryZ?, boundaryRadius?, stopWhenSeen? }), player.mineVein({ x, y, z, timeoutMs, maxBlocks? }), player.castObsidian({ x, y, z, timeoutMs, axis?, frame?, resume?, count? }), player.barterUntil({ itemId, count, timeoutMs }), player.rest({ timeoutMs }), player.escape({ timeoutMs }), player.build({ structure, timeoutMs, x?, y?, z?, itemId?, size? }), player.travelTo({ x?, y?, z?, yaw?, distance?, tolerance?, build?, throughCaves?, discard?, sealFluids?, retrace?, dimension?, boundaryX?, boundaryZ?, boundaryRadius?, stopWhenSeen?, minHealth?, fightThrough?, timeoutMs? }), player.transferContainer({ x, y, z, sourceKind, sourceSlot, destinationKind, destinationSlot, count, expectedItemId, timeoutMs }), player.craftInventory({ recipeId, count, timeoutMs }), player.craftTable({ recipeId, x, y, z, count, timeoutMs }), player.furnaceTransaction({ x, y, z, operation, timeoutMs, inventorySlot?, count?, expectedItemId?, fuelSlot?, fuelCount?, expectedFuelItemId? }), player.equipItem({ sourceSlot, targetSlot, expectedItemId }), player.selectTool({ sourceSlot, hotbarSlot, expectedItemId, minRemainingDurability }), player.blockWithShield({ durationMs }), player.useRanged({ targetId, drawDurationMs, timeoutMs?, aimX?, aimY?, aimZ?, trackTarget?, untilDead?, fleeAtHealth?, collect?, untilItem?, untilCount?, single? }), player.interactBlock({ x, y, z, face, hand, expectedItemId, hitX?, hitY?, hitZ?, acceptLavaRisk? }), player.interactEntity({ targetId, hand, expectedItemId, hitX?, hitY?, hitZ? }), player.dismount(), player.startFallFlying(), player.wakeUp(), player.setFlight({ enabled }), player.writeSign({ x, y, z, front, lines, expectedLines }), player.editBook({ slot, pages, expectedFingerprint, title? }), player.menuClick({ menuId, containerId, stateId, slot, button, clickType, expectedItemId, expectedCount, expectedFingerprint? }), player.menuClose({ menuId, containerId, stateId }), player.beaconEffects({ menuId, containerId, stateId, primaryEffectId, secondaryEffectId }), player.menuTransfer({ menuId, sourceSlot, destinationSlot, count, expectedItemId, timeoutMs, containerId?, stateId? }), player.menuButton({ menuId, buttonId, timeoutMs, containerId?, stateId? }), player.anvilRename({ menuId, name, timeoutMs, containerId?, stateId? }), player.respawn(), player.mine({ x, y, z, timeoutMs, expectedBlockId?, acceptLavaRisk? }), player.place({ x, y, z, face, itemId, desiredState?, faceMode? }). Chat: public by default; audience:\"proximity\" nearby, audience:\"direct\" needs observed player stableId or PLAYER_MESSAGE sourceId as recipientId. When useful, acknowledge briefly with the first concrete world action in the same program. Never replace a physical goal with chat-only output. Interactions need hand/observed held item; menus need observed menuId/raw slot indexes; unknown modded menus fail closed. moveTo requires tolerance 0.01..16 (sprint boolean, default true); navigateTo also requires sprint and timeoutMs 1..600000. Give them the far target over observed safe ground (about 30 blocks per leg). Mining proves a broken block, not collected inventory. A break result naming a faster inventory tool means selectTool to it before the next block. Collect stragglers from fresh world.items with player.pickUpItem({ targetSelector: drop.stableId }); do not navigate to floating item coordinates or invent selectors. attack/useRanged/interactEntity require a visible candidate.stableId; names, invented UUIDs and nearest_hostile/nearest_player/nearest_living are invalid. Coordinate-free player.respawn() is valid only while the authoritative player facts report dead; it accepts no coordinates and chooses no spawn point. player_death reports respawnDimensionId, respawnX, respawnY, respawnZ, respawnYaw, respawnPitch, respawnForced, gameMode; null means no configured vanilla target. Never invent a respawn target. Use program.repeatUntil(condition, { maxIterations: N }, async () => { ... }), program.watch(condition, { mode: \"boundary\"|\"interrupt\" }, async () => { ... }), program.checkpoint(reason), program.finish(summary), and tryResult(call,onError?) with their fixed signatures. onError(failedReceipt) returns its authored fallback result before repeated-failure escalation; its own actions retain escalation. Do not use program.checkpoint for routine reassessment or a successful step boundary; checkpoints pause the task for genuine blockers.",
+        "id": "program-reference:cff8b228a65400c9:result:PLAYER_MESSAGE",
+        "claim": "Physical calls: player.moveTo({ x, y, z, tolerance, sprint? }), player.control({ forward, strafe, jump, sneak, sprint, attack, use, yaw, pitch, selectedSlot, hand, ticks, instantLook? }), player.controlSequence({ frames, maxTicks }), player.lookAt({ x, y, z }), player.attack({ targetId, timeoutMs }), player.fightTarget({ targetId, timeoutMs, desiredRange?, fleeAtHealth?, continueWithAttackers?, targetPolicy?, includePlayers?, pursue?, sneak?, shield?, collect?, untilItem?, untilCount?, roof?, single? }), player.fightUntil({ mob, untilItem, untilCount, weapon?, collect?, fleeAtHealth?, pursue?, sneak?, x?, y?, z?, radius?, roof?, timeoutMs? }), player.fleeFrom({ targetId, distance, timeoutMs }), player.selectItem({ itemId }), player.useItem({ durationMs, hand?, expectedItemId?, mode?, aimX?, aimY?, aimZ?, acceptLavaRisk? }), player.breakBlock({ x, y, z, timeoutMs, expectedBlockId?, acceptLavaRisk? }), player.pickUpItem({ targetSelector, timeoutMs? }), player.placeBlock({ x, y, z, face, itemId, desiredState?, faceMode? }), player.chat({ message, audience?, recipientId? }), player.wait(durationMs), player.setDoor({ x, y, z, open }), player.dropItem({ slot, count }), player.navigateTo({ x, y, z, tolerance, sprint, timeoutMs }), player.buildShelter({ x, y, z, opening, itemId, timeoutMs, roof? }), player.digTo({ timeoutMs, pattern?, y?, x?, z?, heading?, maxBlocks?, throughCaves?, discard?, sealFluids?, maxShaftY?, boundaryX?, boundaryZ?, boundaryRadius?, stopWhenSeen? }), player.mineVein({ x, y, z, timeoutMs, maxBlocks? }), player.castObsidian({ x, y, z, timeoutMs, axis?, frame?, resume?, count? }), player.barterUntil({ itemId, count, timeoutMs }), player.rest({ timeoutMs }), player.escape({ timeoutMs }), player.build({ structure, timeoutMs, x?, y?, z?, itemId?, size? }), player.travelTo({ x?, y?, z?, yaw?, distance?, tolerance?, build?, throughCaves?, discard?, sealFluids?, retrace?, dimension?, boundaryX?, boundaryZ?, boundaryRadius?, stopWhenSeen?, minHealth?, fightThrough?, timeoutMs? }), player.transferContainer({ x, y, z, sourceKind, sourceSlot, destinationKind, destinationSlot, count, expectedItemId, timeoutMs }), player.craftInventory({ recipeId, count, timeoutMs }), player.craftTable({ recipeId, x, y, z, count, timeoutMs }), player.furnaceTransaction({ x, y, z, operation, timeoutMs, inventorySlot?, count?, expectedItemId?, fuelSlot?, fuelCount?, expectedFuelItemId? }), player.equipItem({ sourceSlot, targetSlot, expectedItemId }), player.selectTool({ sourceSlot, hotbarSlot, expectedItemId, minRemainingDurability }), player.blockWithShield({ durationMs }), player.useRanged({ targetId, drawDurationMs, timeoutMs?, aimX?, aimY?, aimZ?, trackTarget?, untilDead?, fleeAtHealth?, collect?, untilItem?, untilCount?, single? }), player.interactBlock({ x, y, z, face, hand, expectedItemId, hitX?, hitY?, hitZ?, acceptLavaRisk? }), player.interactEntity({ targetId, hand, expectedItemId, hitX?, hitY?, hitZ? }), player.dismount(), player.startFallFlying(), player.wakeUp(), player.setFlight({ enabled }), player.writeSign({ x, y, z, front, lines, expectedLines }), player.editBook({ slot, pages, expectedFingerprint, title? }), player.menuClick({ menuId, containerId, stateId, slot, button, clickType, expectedItemId, expectedCount, expectedFingerprint? }), player.menuClose({ menuId, containerId, stateId }), player.beaconEffects({ menuId, containerId, stateId, primaryEffectId, secondaryEffectId }), player.menuTransfer({ menuId, sourceSlot, destinationSlot, count, expectedItemId, timeoutMs, containerId?, stateId? }), player.menuButton({ menuId, buttonId, timeoutMs, containerId?, stateId? }), player.anvilRename({ menuId, name, timeoutMs, containerId?, stateId? }), player.respawn(), player.mine({ x, y, z, timeoutMs, expectedBlockId?, acceptLavaRisk? }), player.place({ x, y, z, face, itemId, desiredState?, faceMode? }). Chat: public by default; audience:\"proximity\" nearby, audience:\"direct\" needs observed player stableId or PLAYER_MESSAGE sourceId as recipientId. When useful, acknowledge briefly with the first concrete world action in the same program. Never replace a physical goal with chat-only output. Interactions need hand/observed held item; menus need observed menuId/raw slot indexes; unknown modded menus fail closed. moveTo requires tolerance 0.01..16 (sprint boolean, default true); navigateTo also requires sprint and timeoutMs 1..600000. Give them the far target over observed safe ground (about 30 blocks per leg). Mining proves a broken block, not collected inventory. A break result naming a faster inventory tool means selectTool to it before the next block. Collect stragglers from fresh world.items with player.pickUpItem({ targetSelector: drop.stableId }); do not navigate to floating item coordinates or invent selectors. attack/useRanged/interactEntity require a visible candidate.stableId; names, invented UUIDs and nearest_hostile/nearest_player/nearest_living are invalid. Coordinate-free player.respawn() is valid only while the authoritative player facts report dead; it accepts no coordinates and chooses no spawn point. player_death reports respawnDimensionId, respawnX, respawnY, respawnZ, respawnYaw, respawnPitch, respawnForced, gameMode; null means no configured vanilla target. Never invent a respawn target. Use program.repeatUntil(condition, { maxIterations: N }, async () => { ... }), program.watch(condition, { mode: \"boundary\"|\"interrupt\" }, async () => { ... }), program.checkpoint(reason), program.finish(summary), and tryResult(call,onError?) with their fixed signatures. onError(failedReceipt) returns its authored fallback result before repeated-failure escalation; its own actions retain escalation. Do not use program.checkpoint for routine reassessment or a successful step boundary; checkpoints pause the task for genuine blockers.",
         "kind": "result-code",
         "code": "PLAYER_MESSAGE",
-        "parent": "program-reference:13d1ac7c5f5aede3"
+        "parent": "program-reference:cff8b228a65400c9"
       },
       "location": {
         "file": "coordinator/src/prompts.mjs",

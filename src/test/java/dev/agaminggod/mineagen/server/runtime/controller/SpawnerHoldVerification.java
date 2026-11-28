@@ -134,6 +134,21 @@ public final class SpawnerHoldVerification {
 				"the kill box starts recovering below seven hearts");
 		check(SpawnerHold.needsBoxRecovery(20.0F, true, false) && SpawnerHold.needsBoxRecovery(20.0F, false, true),
 				"fire and a broken shield send the body back at full health");
+		check(SpawnerHold.boxPeekAllowed(false, false, true, true), "shielded peek can step out while a blaze is only starting its charge");
+		check(!SpawnerHold.boxPeekAllowed(false, true, true, true), "shielded peek holds behind the wall when a volley is closing");
+		check(!SpawnerHold.boxPeekAllowed(false, false, false, true) && SpawnerHold.boxPeekAllowed(false, false, false, false),
+				"unshielded peek waits while any blaze is charged in sight");
+		check(!SpawnerHold.boxFloorCollectAllowed(true, false, 120L, -1, 20.0F),
+				"fresh flat close rods stay with SpawnerKillBox until LATE_ROD_TICKS");
+		check(SpawnerHold.boxFloorCollectAllowed(true, true, 60L, -1, 16.0F),
+				"settled off-level or farther rods are collected in a lull when shielded and healthy");
+		check(!SpawnerHold.boxFloorCollectAllowed(true, true, 60L, 10, 20.0F)
+				&& !SpawnerHold.boxFloorCollectAllowed(false, true, 60L, -1, 20.0F),
+				"no early off-level collection while a blaze is charging or unshielded");
+		check(SpawnerHold.canApproachSpawner(0, 0, 14.0D, false) && SpawnerHold.canApproachSpawner(0, 1, 5.0D, true)
+				&& !SpawnerHold.canApproachSpawner(0, SpawnerHold.MAX_APPROACH_TRIES, 14.0D, true)
+				&& !SpawnerHold.canApproachSpawner(1, 0, 14.0D, true),
+				"bounded approach walks closer to a far spawner before giving up on finding a site");
 	}
 
 	private static void verifySite() {

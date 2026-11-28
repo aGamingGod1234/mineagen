@@ -196,8 +196,15 @@ export function validateAction(value) {
 			requireText(action.mob, 'action.mob', MAX_IDENTIFIER_LENGTH);
 			requireText(action.untilItem, 'action.untilItem', MAX_IDENTIFIER_LENGTH);
 			requireIntRange(action.untilCount, 'action.untilCount', 1, 2_304);
-			if (action.weapon !== undefined) requireOneOf(action.weapon, 'action.weapon', ['auto', 'bow', 'sword']);
+			if (action.weapon !== undefined) {
+				const weapon = requireText(action.weapon, 'action.weapon', MAX_IDENTIFIER_LENGTH);
+				if (/^(?:minecraft:)?(?:wooden|stone|copper|iron|golden|diamond|netherite)_(?:sword|axe)$/.test(weapon) || weapon === 'axe') action.weapon = 'sword';
+				else if (weapon === 'minecraft:bow') action.weapon = 'bow';
+				requireOneOf(action.weapon, 'action.weapon', ['auto', 'bow', 'sword']);
+			}
 			if (action.collect !== undefined) requireBoolean(action.collect, 'action.collect');
+			if (action.pursue !== undefined) requireBoolean(action.pursue, 'action.pursue');
+			if (action.sneak !== undefined) requireBoolean(action.sneak, 'action.sneak');
 			if (action.fleeAtHealth !== undefined) requireFiniteRange(action.fleeAtHealth, 'action.fleeAtHealth', 0, 2048);
 			if (['x', 'y', 'z'].some((key) => action[key] !== undefined)) requireCoordinates(action, false, 'action');
 			if (action.radius !== undefined) requireFiniteRange(action.radius, 'action.radius', 2, 48);

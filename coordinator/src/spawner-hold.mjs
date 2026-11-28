@@ -9,14 +9,15 @@
 export const CONFIRM_MS = 60_000;
 
 /**
- * True for a blaze fight_until the mod may run as a spawner hold (roof:false keeps the open fight). pursue:false,
- * sneak:true and an explicit spot (x, y, z) keep the ordinary fight in the mod too (ServerActionExecutor.fightUntil), so
- * replacing those is never delayed.
+ * True for a blaze fight_until the mod may run as a spawner hold. Only roof:false opts out into the ordinary open
+ * fight; pursue:false and sneak:true match fighting cautiously from the covered kill box. Coordinates can identify a
+ * seen spawner; the body decides if one is there.
  */
 export function blazeHold(active) {
 	const args = active?.arguments ?? {};
-	return active?.actionType === 'fight_until' && args.mob === 'minecraft:blaze'
-		&& args.roof !== false && args.pursue !== false && args.sneak !== true && args.x === undefined && args.y === undefined && args.z === undefined && (active.dimension === undefined || active.dimension === null || active.dimension === 'minecraft:the_nether');
+	return active?.actionType === 'fight_until' && /^(?:minecraft:)?blaze$/.test(args.mob)
+		&& /^(?:minecraft:)?blaze_rod$/.test(args.untilItem) && args.roof !== false
+		&& (active.dimension == null || active.dimension === 'minecraft:the_nether');
 }
 
 /**
