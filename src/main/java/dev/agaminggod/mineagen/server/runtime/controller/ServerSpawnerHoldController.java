@@ -863,6 +863,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 				if (boxed != null) return boxed;
 				TickResult unboxed = breakOutOfPocket(player, seen, deck, now);
 				if (unboxed != null) return unboxed;
+				TickResult breached = breachSpawnerBarrier(player, seen, now);
+				if (breached != null) return breached;
 				BlockPos closerDeck = closerDeckCell(player, deck);
 				double dist = Math.sqrt(player.blockPosition().distSqr(spawner));
 				int dy = player.blockPosition().getY() - spawner.getY();
@@ -1089,6 +1091,77 @@ public final class ServerSpawnerHoldController implements ServerController {
 		phase = Phase.UNBOX;
 		note("trapped in a small pocket beside the spawner; carving exit through " + bestAdj.toShortString());
 		return unboxPocket(player, now);
+	}
+
+	/**
+	 * When an elevated walkway or corridor stops right behind a fortress spawner balcony's 1.5-tall fence rim
+	 * (or a thin netherrack/cobble barrier toward the spawner), mine that barrier open so navigation can step onto the deck.
+	 */
+	private TickResult breachSpawnerBarrier(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, long now) {
+		BlockPos feet = player.blockPosition();
+		if (approachTries >= SpawnerHold.MAX_APPROACH_TRIES || !player.onGround()) return null;
+		double horiz = Math.hypot(feet.getX() - spawner.getX(), feet.getZ() - spawner.getZ());
+		int dy = feet.getY() - spawner.getY();
+		if (horiz > 8.0D || dy < -SpawnerHold.BOX_BELOW || dy > SpawnerHold.BOX_ABOVE) return null;
+		for (Direction dir : Direction.Plane.HORIZONTAL) {
+			int toward = (spawner.getX() - feet.getX()) * dir.getStepX() + (spawner.getZ() - feet.getZ()) * dir.getStepZ();
+			if (toward <= 0) continue;
+			for (int dist = 1; dist <= 2; dist++) {
+				if (dist == 2 && !siteStandable(player, seen, feet.relative(dir))) break;
+				BlockPos targetPos = feet.relative(dir, dist);
+				// Case 1: 1.5-tall nether brick fence one block below feet (the balcony rim between an upper walkway and the spawner deck).
+				BlockPos fence = targetPos.below();
+				BlockState fenceState = seen.known(fence.getX(), fence.getY(), fence.getZ());
+				if (fenceState != null && fenceState.is(Blocks.NETHER_BRICK_FENCE) && siteOpen(player, seen, targetPos)
+						&& !triedApproaches.contains(fence) && protection.mayModifyBlock(player, player.level(), fence)
+						&& hasRimSupport(player, seen, fence.below(), dir)
+						&& player.getEyePosition().distanceToSqr(Vec3.atCenterOf(fence)) <= player.blockInteractionRange() * player.blockInteractionRange()) {
+					approachTries++;
+					triedApproaches.add(fence);
+					pocketClear.clear();
+					pocketClear.add(fence);
+					pocketStep = fence;
+					siteLooks = 0;
+					phase = Phase.UNBOX;
+					note("breaching spawner balcony fence at " + fence.toShortString() + " to step onto the deck");
+					return unboxPocket(player, now);
+				}
+				// Case 2: thin fence/netherrack/cobble barrier at feet/head height directly toward the spawner.
+				if (targetPos.equals(spawner) || targetPos.above().equals(spawner) || triedApproaches.contains(targetPos)) continue;
+				if (!solid(player, seen, targetPos.below()) && !solid(player, seen, targetPos.below(2))) continue;
+				boolean blocked = false;
+				boolean ok = true;
+				for (BlockPos at : List.of(targetPos, targetPos.above())) {
+					if (siteOpen(player, seen, at)) continue;
+					BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
+					if (state == null || !(state.is(Blocks.NETHER_BRICK_FENCE) || state.is(Blocks.NETHERRACK)
+							|| state.is(Blocks.COBBLESTONE) || state.is(Blocks.COBBLED_DEEPSLATE) || state.is(Blocks.DIRT))
+							|| !protection.mayModifyBlock(player, player.level(), at)
+							|| player.getEyePosition().distanceToSqr(Vec3.atCenterOf(at)) > player.blockInteractionRange() * player.blockInteractionRange()) {
+						ok = false; break;
+					}
+					blocked = true;
+				}
+				if (ok && blocked) {
+					approachTries++;
+					triedApproaches.add(targetPos);
+					pocketClear.clear();
+					for (BlockPos at : List.of(targetPos.above(), targetPos)) if (!siteOpen(player, seen, at)) pocketClear.add(at);
+					pocketStep = targetPos;
+					siteLooks = 0;
+					phase = Phase.UNBOX;
+					note("breaching spawner barrier at " + targetPos.toShortString());
+					return unboxPocket(player, now);
+				}
+			}
+		}
+		return null;
+	}
+
+	private static boolean hasRimSupport(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos underFence, Direction dir) {
+		return solid(player, seen, underFence)
+				|| solid(player, seen, underFence.relative(dir.getClockWise()))
+				|| solid(player, seen, underFence.relative(dir.getCounterClockWise()));
 	}
 
 	private TickResult unboxPocket(ServerPlayer player, long now) {

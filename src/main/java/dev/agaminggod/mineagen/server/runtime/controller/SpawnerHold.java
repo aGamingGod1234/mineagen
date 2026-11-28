@@ -21,7 +21,7 @@ public final class SpawnerHold {
 	public static final boolean OPEN_FIGHT = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHoldOpen");
 	public static final boolean KILL_BOX = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerKillBox");
 	static final int BOX_MIN = 3, BOX_MAX = 10, BOX_BELOW = 1, BOX_ABOVE = 3;
-	static final float BOX_RETREAT_HEALTH = 14.0F;
+	static final float BOX_RETREAT_HEALTH = 14.0F, BOX_BURN_RETREAT_HEALTH = 15.5F;
 	static final int MAX_APPROACH_TRIES = 3;
 	static final long FLOOR_ROD_SETTLE_TICKS = 60L;
 	static final long BOX_SKIPPED_ROD_TICKS = 200L;
@@ -103,7 +103,7 @@ public final class SpawnerHold {
 	}
 
 	static boolean needsBoxRecovery(float health, boolean burning, boolean canReplaceShield) {
-		return health < BOX_RETREAT_HEALTH || burning || canReplaceShield;
+		return health < BOX_RETREAT_HEALTH || burning && health < BOX_BURN_RETREAT_HEALTH || canReplaceShield;
 	}
 
 	/** Do not walk out to peek into an imminent volley, or while unshielded with any blaze already charging in sight. */

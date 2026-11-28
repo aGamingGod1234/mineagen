@@ -138,8 +138,9 @@ public final class SpawnerHoldVerification {
 				"the five-wide deck's corner can tuck three blocks from the spawner behind the doorway");
 		check(SpawnerHold.needsBoxRecovery(13.9F, false, false) && !SpawnerHold.needsBoxRecovery(14.0F, false, false),
 				"the kill box starts recovering below seven hearts");
-		check(SpawnerHold.needsBoxRecovery(20.0F, true, false) && SpawnerHold.needsBoxRecovery(20.0F, false, true),
-				"fire and a broken shield send the body back at full health");
+		check(SpawnerHold.needsBoxRecovery(15.4F, true, false) && !SpawnerHold.needsBoxRecovery(17.5F, true, false)
+				&& SpawnerHold.needsBoxRecovery(20.0F, false, true),
+				"burning seals below 15.5 health instead of sealing on every grazing 17.5-health fireball, and a replaceable broken shield still returns at full health");
 		check(SpawnerHold.boxPeekAllowed(false, false, true, true), "shielded peek can step out while a blaze is only starting its charge");
 		check(!SpawnerHold.boxPeekAllowed(false, true, true, true), "shielded peek holds behind the wall when a volley is closing");
 		check(!SpawnerHold.boxPeekAllowed(false, false, false, true) && SpawnerHold.boxPeekAllowed(false, false, false, false),
