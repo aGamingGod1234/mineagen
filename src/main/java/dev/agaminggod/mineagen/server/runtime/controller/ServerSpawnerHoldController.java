@@ -42,7 +42,7 @@ import net.minecraft.world.phys.Vec3;
  * melee, seals the doorway to recover and leaves the spawner radius once it holds the requested rods.
  */
 public final class ServerSpawnerHoldController implements ServerController {
-	private enum Phase { SCAN, APPROACH, SITE, CARVE, WALK, BUILD, LINTEL, ENTRY, HOLD }
+	private enum Phase { SCAN, APPROACH, UNBOX, SITE, CARVE, WALK, BUILD, LINTEL, ENTRY, HOLD }
 
 	/**
 	 * Where this body last held a spawner: the spawner, its cell and doorway. A player knows the spawner it just fought at
@@ -149,6 +149,10 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private Phase phase;
 	private BlockPos cell;
 	private final java.util.ArrayDeque<BlockPos> recess = new java.util.ArrayDeque<>();
+	private final java.util.ArrayDeque<BlockPos> pocketClear = new java.util.ArrayDeque<>();
+	private BlockPos pocketStep;
+	private boolean emergencyHold;
+	private int cellHealsWithoutSwing;
 	private Direction opening;
 	private Direction mouth;
 	private String blockItem;
@@ -430,6 +434,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 			lastBoxHeld = held;
 			lastBoxDefends = defends;
 			lastBoxContactMs = elapsed;
+			cellHealsWithoutSwing = 0;
 		}
 		String code = SpawnerHold.handBack(new SpawnerHold.Sense(held, untilCount, player.getHealth(),
 				floor, player.getFoodData().getFoodLevel(), foodSlot(player) >= 0, elapsed, target != null ? Long.MAX_VALUE : farmTimeoutMs(), spawnerGone,
@@ -571,6 +576,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return switch (phase) {
 			case SCAN, SITE -> chooseSite(player, now);
 			case APPROACH -> approach(player, now);
+			case UNBOX -> unboxPocket(player, now);
 			case CARVE -> carveSite(player, now);
 			case WALK -> walkToSite(player, now);
 			case BUILD -> build(player, now);
@@ -767,23 +773,37 @@ public final class ServerSpawnerHoldController implements ServerController {
 		Direction bestOpening = null;
 		Direction bestMouth = null;
 		double best = Double.MAX_VALUE;
+		BlockPos highCell = null;
+		Direction highOpening = null;
+		Direction highMouth = null;
+		double bestHigh = Double.MAX_VALUE;
 		Set<BlockPos> deck = SpawnerHold.KILL_BOX ? connectedDeck(player, seen) : Set.of();
 		int r = SpawnerHold.KILL_BOX ? SpawnerHold.BOX_MAX : (int) SpawnerHold.SITE_MAX;
-		for (int dx = -r; dx <= r; dx++) for (int dz = -r; dz <= r; dz++) for (int dy = -SpawnerHold.SITE_BELOW; dy <= SpawnerHold.SITE_ABOVE; dy++) {
+		int maxDy = SpawnerHold.KILL_BOX ? SpawnerHold.BOX_ABOVE : SpawnerHold.SITE_ABOVE;
+		for (int dx = -r; dx <= r; dx++) for (int dz = -r; dz <= r; dz++) for (int dy = -SpawnerHold.SITE_BELOW; dy <= maxDy; dy++) {
 			double horizontal = Math.hypot(dx, dz);
 			if (!(SpawnerHold.KILL_BOX ? SpawnerHold.boxInRange(horizontal, dy) : SpawnerHold.siteInRange(horizontal, dy))) continue;
 			BlockPos center = spawner.offset(dx, dy, dz);
 			if (triedSites.contains(center) || !SpawnerHold.KILL_BOX && !standable(player, seen, center)) continue;
 			Direction toward = SpawnerHold.facing(-dx, -dz);
 			if (SpawnerHold.KILL_BOX) {
+				boolean elevated = SpawnerHold.boxElevated(dy);
 				for (Direction direction : Direction.Plane.HORIZONTAL) {
 					if (!deck.contains(center) && !deck.contains(center.relative(direction))) continue;
 					double score = boxSiteScore(player, seen, center, direction, horizontal);
 					if (!Double.isFinite(score)) continue;
-					if (score + 4.0D < best) { best = score + 4.0D; bestCell = center; bestOpening = direction; bestMouth = null; }
-					for (Direction side : List.of(direction.getClockWise(), direction.getCounterClockWise())) {
-						double turnScore = score + turnCost(player, seen, center.relative(direction), direction, side);
-						if (turnScore < best) { best = turnScore; bestCell = center; bestOpening = direction; bestMouth = side; }
+					if (!elevated) {
+						if (score + 4.0D < best) { best = score + 4.0D; bestCell = center; bestOpening = direction; bestMouth = null; }
+						for (Direction side : List.of(direction.getClockWise(), direction.getCounterClockWise())) {
+							double turnScore = score + turnCost(player, seen, center.relative(direction), direction, side);
+							if (turnScore < best) { best = turnScore; bestCell = center; bestOpening = direction; bestMouth = side; }
+						}
+					} else {
+						if (score + 4.0D < bestHigh) { bestHigh = score + 4.0D; highCell = center; highOpening = direction; highMouth = null; }
+						for (Direction side : List.of(direction.getClockWise(), direction.getCounterClockWise())) {
+							double turnScore = score + turnCost(player, seen, center.relative(direction), direction, side);
+							if (turnScore < bestHigh) { bestHigh = turnScore; highCell = center; highOpening = direction; highMouth = side; }
+						}
 					}
 				}
 				continue;
@@ -816,10 +836,33 @@ public final class ServerSpawnerHoldController implements ServerController {
 			return TickResult.running(progress(player));
 		}
 		if (siteLooks > 0) shieldInput.release();
+		if (bestCell == null && highCell != null && SpawnerHold.KILL_BOX) {
+			// Prefer walking down onto the spawner deck once before accepting an overlooking walkway above it.
+			BlockPos closerDeck = closerDeckCell(player, deck);
+			double dist = Math.sqrt(player.blockPosition().distSqr(spawner));
+			int dy = player.blockPosition().getY() - spawner.getY();
+			if (approachTries == 0 && target == null && SpawnerHold.canApproachSpawner(sitesFailed, approachTries, dist, dy, closerDeck != null)) {
+				approachTries++;
+				if (closerDeck != null) triedApproaches.add(closerDeck);
+				approachGoal = closerDeck != null ? Vec3.atBottomCenterOf(closerDeck) : Vec3.atCenterOf(spawner);
+				approachTolerance = closerDeck != null ? 1.0D : 3.0D;
+				approachTicks = 0;
+				siteLooks = 0;
+				phase = Phase.APPROACH;
+				note(String.format(Locale.ROOT, "only elevated walkway sites seen (%.1f blocks from spawner); checking route to %d,%d,%d first",
+						dist, (int) Math.floor(approachGoal.x), (int) Math.floor(approachGoal.y), (int) Math.floor(approachGoal.z)));
+				return approach(player, now);
+			}
+			bestCell = highCell;
+			bestOpening = highOpening;
+			bestMouth = highMouth;
+		}
 		if (bestCell == null) {
 			if (SpawnerHold.KILL_BOX && target == null) {
 				TickResult boxed = adoptBoxedCell(player, seen, deck, now);
 				if (boxed != null) return boxed;
+				TickResult unboxed = breakOutOfPocket(player, seen, deck, now);
+				if (unboxed != null) return unboxed;
 				BlockPos closerDeck = closerDeckCell(player, deck);
 				double dist = Math.sqrt(player.blockPosition().distSqr(spawner));
 				int dy = player.blockPosition().getY() - spawner.getY();
@@ -854,7 +897,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		triedSites.add(cell);
 		recess.clear();
 		if (SpawnerHold.KILL_BOX) {
-			for (BlockPos at : List.of(cell.above(), cell)) if (!open(player, seen, at)) recess.add(at);
+			for (BlockPos at : List.of(cell.above(), cell)) if (!siteOpen(player, seen, at)) recess.add(at);
 		}
 		blockItem = roofing.blockItem(player);
 		int needed = 0;
@@ -885,7 +928,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		BlockPos start = player.blockPosition();
 		deck.add(start);
 		queue.add(start);
-		if (standable(player, seen, start.above())) {
+		if (siteStandable(player, seen, start.above())) {
 			deck.add(start.above());
 			queue.add(start.above());
 		}
@@ -893,8 +936,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 			BlockPos from = queue.remove();
 			for (Direction side : Direction.Plane.HORIZONTAL) for (int dy = -1; dy <= 1; dy++) {
 				BlockPos next = from.relative(side).offset(0, dy, 0);
-				if (next.distSqr(start) > SpawnerHold.SCAN * SpawnerHold.SCAN || deck.contains(next) || !standable(player, seen, next)) continue;
-				if (dy > 0 && !open(player, seen, from.above(2)) || dy < 0 && !open(player, seen, next.above(2))) continue;
+				if (next.distSqr(start) > SpawnerHold.SCAN * SpawnerHold.SCAN || deck.contains(next) || !siteStandable(player, seen, next)) continue;
+				if (dy > 0 && !siteOpen(player, seen, from.above(2)) || dy < 0 && !siteOpen(player, seen, next.above(2))) continue;
 				deck.add(next);
 				queue.add(next);
 			}
@@ -904,15 +947,19 @@ public final class ServerSpawnerHoldController implements ServerController {
 
 	private double boxSiteScore(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos center, Direction door, double horizontal) {
 		BlockPos doorway = center.relative(door);
-		if (!standable(player, seen, doorway) || !broadFooting(player, seen, doorway, door)) return Double.POSITIVE_INFINITY;
+		if (!siteStandable(player, seen, doorway) || !broadFooting(player, seen, doorway, door)) return Double.POSITIVE_INFINITY;
 		if (!spawnerLine(player, doorway)) return Double.POSITIVE_INFINITY;
 		Vec3 back = SpawnerKillBox.hidePosition(center, door);
 		if (back.subtract(Vec3.atCenterOf(spawner)).horizontalDistance() < SpawnerHold.BOX_MIN) return Double.POSITIVE_INFINITY;
 		if (!solid(player, seen, center.below()) && !(player.onGround() && center.equals(player.blockPosition())
 				&& player.level().getBlockState(center.below()).isCollisionShapeFullBlock(player.level(), center.below()))) return Double.POSITIVE_INFINITY;
 		int digging = 0;
+		double firePenalty = (!open(player, seen, doorway) || !open(player, seen, doorway.above())) ? 2.0D : 0.0D;
 		for (BlockPos at : List.of(center, center.above())) {
-			if (open(player, seen, at)) continue;
+			if (siteOpen(player, seen, at)) {
+				if (!open(player, seen, at)) firePenalty += 2.0D;
+				continue;
+			}
 			BlockState block = seen.known(at.getX(), at.getY(), at.getZ());
 			if (block == null || !carveable(block) || !protection.mayModifyBlock(player, player.level(), at)) return Double.POSITIVE_INFINITY;
 			digging++;
@@ -924,7 +971,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 			if (block != null && !block.getFluidState().isEmpty() || !protection.mayModifyBlock(player, player.level(), at)) return Double.POSITIVE_INFINITY;
 			if (at.getY() == center.getY() && !solid(player, seen, at.below())) {
 				var support = ServerShelterController.support(center, at, p -> solid(player, seen, p) ? ServerShelterController.Seen.SOLID
-						: open(player, seen, p) ? ServerShelterController.Seen.OPEN : ServerShelterController.Seen.UNKNOWN);
+						: siteOpen(player, seen, p) ? ServerShelterController.Seen.OPEN : ServerShelterController.Seen.UNKNOWN);
 				if (support.isEmpty()) return Double.POSITIVE_INFINITY;
 				needed += support.size();
 			}
@@ -937,7 +984,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		// With an angled approach the doorway gives the blaze a view at the threshold and the side wall breaks it on retreat.
 		int dy = center.getY() - spawner.getY();
 		return 2.0D * Math.abs(horizontal - 3.5D) + 0.25D * Math.sqrt(center.distSqr(player.blockPosition()))
-				+ 4.0D * Math.abs(dy) + 0.45D * needed + 0.9D * digging + Math.abs(Math.atan2(sideways, forward) - Math.PI / 4.0D);
+				+ 4.0D * Math.abs(dy) + 0.45D * needed + 0.9D * digging + firePenalty + Math.abs(Math.atan2(sideways, forward) - Math.PI / 4.0D);
 	}
 
 	/** Line of sight from a candidate peeking position to the spawner or the block above it where blazes hover. */
@@ -1002,10 +1049,104 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return enterHold(player);
 	}
 
+	/**
+	 * When embedded netherrack or emergency blocks trap the body in a tiny pocket right beside the spawner,
+	 * carve a two-high exit through one adjacent carveable block onto solid footing and step out.
+	 */
+	private TickResult breakOutOfPocket(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, Set<BlockPos> deck, long now) {
+		BlockPos feet = player.blockPosition();
+		if (deck.size() > 4 || approachTries >= SpawnerHold.MAX_APPROACH_TRIES || !player.onGround()) return null;
+		double horiz = Math.hypot(feet.getX() - spawner.getX(), feet.getZ() - spawner.getZ());
+		int dy = feet.getY() - spawner.getY();
+		if (horiz > SpawnerHold.BOX_MAX || dy < -SpawnerHold.BOX_BELOW || dy > SpawnerHold.BOX_ABOVE) return null;
+		BlockPos bestAdj = null;
+		double bestScore = Double.MAX_VALUE;
+		for (Direction dir : Direction.Plane.HORIZONTAL) {
+			BlockPos adj = feet.relative(dir);
+			if (adj.equals(spawner) || adj.above().equals(spawner) || triedApproaches.contains(adj)) continue;
+			boolean levelFloor = solid(player, seen, adj.below());
+			if (!levelFloor && !solid(player, seen, adj.below(2))) continue;
+			boolean blocked = false;
+			boolean ok = true;
+			for (BlockPos at : List.of(adj, adj.above())) {
+				if (siteOpen(player, seen, at)) continue;
+				BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
+				if (state == null || !carveable(state) || !protection.mayModifyBlock(player, player.level(), at)) { ok = false; break; }
+				blocked = true;
+			}
+			if (!ok || !blocked) continue;
+			double adjHoriz = Math.hypot(adj.getX() - spawner.getX(), adj.getZ() - spawner.getZ());
+			double score = Math.abs(adjHoriz - 3.5D) + (levelFloor ? 0.0D : 2.0D);
+			if (score < bestScore) { bestScore = score; bestAdj = adj; }
+		}
+		if (bestAdj == null) return null;
+		approachTries++;
+		triedApproaches.add(bestAdj);
+		pocketClear.clear();
+		for (BlockPos at : List.of(bestAdj.above(), bestAdj)) if (!siteOpen(player, seen, at)) pocketClear.add(at);
+		pocketStep = bestAdj;
+		siteLooks = 0;
+		phase = Phase.UNBOX;
+		note("trapped in a small pocket beside the spawner; carving exit through " + bestAdj.toShortString());
+		return unboxPocket(player, now);
+	}
+
+	private TickResult unboxPocket(ServerPlayer player, long now) {
+		var seen = SeenTerrain.of(player);
+		while (!pocketClear.isEmpty() && siteOpen(player, seen, pocketClear.peek())) pocketClear.remove();
+		BlockPos at = pocketClear.peek();
+		if (at != null) {
+			if (work == null) {
+				if (!ServerLookController.turnToward(player, Vec3.atCenterOf(at))) return TickResult.running(progress(player));
+				try { work = roofing.clear(player, at, 6_000L); }
+				catch (AgentDomainException refused) {
+					pocketClear.clear(); pocketStep = null; phase = Phase.SITE; siteLooks = 0;
+					note("pocket carve refused: " + refused.code());
+					return TickResult.running(progress(player));
+				}
+				if (work == null) {
+					pocketClear.clear(); pocketStep = null; phase = Phase.SITE; siteLooks = 0;
+					return TickResult.running(progress(player));
+				}
+			}
+			TickResult mined = work.tick(player, now);
+			if (mined.state() == State.RUNNING) return TickResult.running(progress(player));
+			work.cancel(player);
+			work = null;
+			if (mined.state() != State.SUCCEEDED) {
+				pocketClear.clear(); pocketStep = null; phase = Phase.SITE; siteLooks = 0;
+				note("pocket carve " + mined.reasonCode());
+				return TickResult.running(progress(player));
+			}
+			pocketClear.remove();
+			return TickResult.running(progress(player));
+		}
+		if (pocketStep == null || player.blockPosition().equals(pocketStep) && player.onGround()) {
+			cancelWalk(player);
+			pocketStep = null;
+			phase = Phase.SITE;
+			siteLooks = 0;
+			return chooseSite(player, now);
+		}
+		if (walk == null) {
+			walk = new ServerNavigationController(Vec3.atBottomCenterOf(pocketStep), 0.35D, false, now, 6_000L, false);
+			walk.keepsKnockbackMargin(new KnockbackHolds());
+		}
+		TickResult walked = walk.tick(player, now);
+		if (walked.state() == State.RUNNING) return TickResult.running(progress(player));
+		cancelWalk(player);
+		note("pocket step " + walked.reasonCode());
+		pocketStep = null;
+		phase = Phase.SITE;
+		siteLooks = 0;
+		return TickResult.running(progress(player));
+	}
+
 	private double turnCost(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos doorway, Direction fromCell, Direction out) {
 		BlockPos entrance = doorway.relative(out);
 		int toward = (spawner.getX() - doorway.getX()) * out.getStepX() + (spawner.getZ() - doorway.getZ()) * out.getStepZ();
-		if (toward <= 0 || !standable(player, seen, entrance) || !broadFooting(player, seen, entrance, out)) return Double.POSITIVE_INFINITY;
+		if (toward < 0 || toward == 0 && !spawnerLine(player, entrance)
+				|| !siteStandable(player, seen, entrance) || !broadFooting(player, seen, entrance, out)) return Double.POSITIVE_INFINITY;
 		int blocks = 0;
 		for (ServerShelterController.Cell wall : ServerShelterController.turnWalls(doorway, fromCell, out)) {
 			BlockPos at = wall.at();
@@ -1016,7 +1157,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 					|| !protection.mayModifyBlock(player, player.level(), at)) return Double.POSITIVE_INFINITY;
 			blocks++;
 		}
-		return blocks * 0.45D;
+		return blocks * 0.45D + (toward == 0 ? 0.75D : 0.0D);
 	}
 
 	static boolean broadFooting(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos at, Direction door) {
@@ -1058,14 +1199,16 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private BlockPos closerDeckCell(ServerPlayer player, Set<BlockPos> deck) {
 		BlockPos feet = player.blockPosition();
 		double currentHoriz = Math.hypot(feet.getX() - spawner.getX(), feet.getZ() - spawner.getZ());
-		double current = Math.sqrt(feet.distSqr(spawner)) + 1.5D * Math.abs(feet.getY() - spawner.getY());
+		boolean tooClose = currentHoriz < 3.0D;
+		double current = (tooClose ? Math.abs(currentHoriz - 3.5D) : Math.sqrt(feet.distSqr(spawner))) + 1.5D * Math.abs(feet.getY() - spawner.getY());
 		BlockPos best = null;
-		double bestScore = current - 1.5D;
+		double bestScore = current - (tooClose ? 0.75D : 1.5D);
+		double maxHoriz = Math.max(currentHoriz + 1.5D, 5.0D);
 		for (BlockPos at : deck) {
 			if (triedApproaches.stream().anyMatch(prev -> prev.distSqr(at) <= 4)) continue;
 			double horizontal = Math.hypot(at.getX() - spawner.getX(), at.getZ() - spawner.getZ());
-			if (horizontal < 2.0D || horizontal > currentHoriz + 1.5D) continue;
-			double score = Math.sqrt(at.distSqr(spawner)) + 1.5D * Math.abs(at.getY() - spawner.getY());
+			if (horizontal < 2.0D || horizontal > maxHoriz) continue;
+			double score = (tooClose ? Math.abs(horizontal - 3.5D) : Math.sqrt(at.distSqr(spawner))) + 1.5D * Math.abs(at.getY() - spawner.getY());
 			if (score < bestScore) {
 				bestScore = score;
 				best = at;
@@ -1245,6 +1388,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		if (SpawnerHold.KILL_BOX) BOX_FIRE.add(player.getUUID());
 		lastBlazeMs = lastElapsed;
 		lastBoxContactMs = lastElapsed;
+		cellHealsWithoutSwing = 0;
 		note("holding at " + cell.toShortString() + ", doorway " + opening.getSerializedName());
 		return TickResult.running(progress(player));
 	}
@@ -1329,6 +1473,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 			if (opening != null) return opening;
 			// fight_target form: the doorway is open and the open fight takes over next tick (it would drop a rod trip).
 			if (target != null && phase != Phase.HOLD) return TickResult.running(progress(player));
+			if (SpawnerHold.KILL_BOX && phase != Phase.HOLD) return TickResult.running(progress(player));
 		}
 		boolean shot = ReflexSensors.blockableShot(player, 1.5D) != null;
 		boolean burningInCover = (ServerFightUntilController.BLAZE_SURVIVAL || SpawnerHold.KILL_BOX) && player.isOnFire() && !HazardExits.fireResistant(player);
@@ -1364,6 +1509,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 				stopEngine(player);
 				turtleSinceMs = elapsed;
 				turtles++;
+				cellHealsWithoutSwing++;
 				coverWanted = false;
 				healStarts.add(String.format(Locale.ROOT, "%.1f", player.getHealth()));
 				note(String.format(Locale.ROOT, "health %.1f: heal in the cell (offhand %s, main %s)", player.getHealth(),
@@ -1746,6 +1892,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		mouth = null;
 		triedSites.add(cell);
 		phase = Phase.HOLD;
+		emergencyHold = true;
 		sealed = true;
 		turtleSinceMs = elapsed;
 		turtles++;
@@ -1839,11 +1986,49 @@ public final class ServerSpawnerHoldController implements ServerController {
 				reopens++;
 				note("doorway open again");
 				// fight_target form: back to the open fight from here.
-			if (target != null && openHold()) phase = Phase.SITE;
-			if (SpawnerHold.KILL_BOX && rodExitStarted < 0L && !solid(player, SeenTerrain.of(player), cell.relative(opening).above(2))) {
-				phase = Phase.LINTEL;
-				lintelTicks = 0;
-			}
+				if (target != null && openHold()) phase = Phase.SITE;
+				if (SpawnerHold.KILL_BOX && emergencyHold && rodExitStarted < 0L) {
+					emergencyHold = false;
+					var seen = SeenTerrain.of(player);
+					double horiz = Math.hypot(cell.getX() - spawner.getX(), cell.getZ() - spawner.getZ());
+					int dy = cell.getY() - spawner.getY();
+					Direction bestTurn = null;
+					double bestTurnCost = Double.POSITIVE_INFINITY;
+					if (SpawnerHold.boxInRange(horiz, dy) && spawnerLine(player, doorway)) {
+						for (Direction side : List.of(opening.getClockWise(), opening.getCounterClockWise())) {
+							double cost = turnCost(player, seen, doorway, opening, side);
+							if (cost < bestTurnCost) { bestTurnCost = cost; bestTurn = side; }
+						}
+					}
+					if (bestTurn != null) {
+						mouth = bestTurn;
+						LAST_HOLD.put(player.getUUID(), new Held(spawner, cell, opening, mouth, startedShielded));
+						phase = Phase.LINTEL;
+						lintelTicks = 0;
+						note("upgrading healed emergency cell with L-turn " + mouth.getSerializedName());
+						return null;
+					}
+					Held prev = LAST_HOLD.get(player.getUUID());
+					if (prev != null && prev.cell().equals(cell)) LAST_HOLD.remove(player.getUUID());
+					triedSites.remove(cell);
+					BOX_FIRE.remove(player.getUUID());
+					cancelParts(player);
+					phase = Phase.SITE;
+					siteLooks = 0;
+					cell = null;
+					opening = null;
+					mouth = null;
+					cellHealsWithoutSwing = 0;
+					note("healed in emergency refuge; picking a kill-box site");
+					return null;
+				}
+				if (SpawnerHold.KILL_BOX && mouth == null && cellHealsWithoutSwing >= 4 && rodExitStarted < 0L) {
+					return siteFailed(player, "straight-doorway cell took repeated fire without combat");
+				}
+				if (SpawnerHold.KILL_BOX && rodExitStarted < 0L && !solid(player, SeenTerrain.of(player), cell.relative(opening).above(2))) {
+					phase = Phase.LINTEL;
+					lintelTicks = 0;
+				}
 				return null;
 			}
 			if (player.level().getGameTime() < reopenRetryTick) return TickResult.running(progress(player));
@@ -2134,6 +2319,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 		siteLooks = 0;
 		cell = null;
 		mouth = null;
+		emergencyHold = false;
+		cellHealsWithoutSwing = 0;
 		sealed = false;
 		partlySealed = false;
 		reopening = false;
@@ -2182,8 +2369,18 @@ public final class ServerSpawnerHoldController implements ServerController {
 				&& !state.is(Blocks.FIRE) && !state.is(Blocks.SOUL_FIRE);
 	}
 
+	/** Site-search passability: transient fireball flames do not disqualify a spawner deck or cell (cleared on occupation). */
+	private static boolean siteOpen(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos at) {
+		BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
+		return state != null && state.getCollisionShape(player.level(), at).isEmpty() && state.getFluidState().isEmpty();
+	}
+
 	static boolean standable(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos at) {
 		return solid(player, seen, at.below()) && open(player, seen, at) && open(player, seen, at.above());
+	}
+
+	private static boolean siteStandable(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos at) {
+		return solid(player, seen, at.below()) && siteOpen(player, seen, at) && siteOpen(player, seen, at.above());
 	}
 
 	private TickResult handBackResult(ServerPlayer player, String code, long elapsed) {
@@ -2289,6 +2486,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 		if (reopenWork != null) { reopenWork.cancel(player); reopenWork = null; }
 		if (emergency != null) { emergency.cancel(player); emergency = null; }
 		if (openPart != null) { openPart.cancel(player); openPart = null; }
+		pocketClear.clear();
+		pocketStep = null;
 		returning = false;
 		eatTicks = -1;
 		eatInput.release();

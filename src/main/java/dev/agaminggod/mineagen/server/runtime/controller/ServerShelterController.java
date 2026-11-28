@@ -319,7 +319,9 @@ public final class ServerShelterController implements ServerController {
 				if (slot == -2 || slot == -3) return finish(player, slot == -2 ? "NO_TOOL" : "TOOL_WORN", "Clearing " + clearingAt.toShortString() + " needs a usable hotbar tool", false);
 				if (slot >= 0) player.getInventory().setSelectedSlot(slot);
 			}
-			try { clearing = environment.clear(player, clearingAt, crouched, Math.min(60_000L, Math.max(1L, deadline-now))); }
+			// All lower walls stand before y+2 cap/roof cells; staying upright avoids lowering the eye behind the y+1 wall.
+			boolean clearCrouch = crouched && clearingAt.getY() < center.getY() + 2;
+			try { clearing = environment.clear(player, clearingAt, clearCrouch, Math.min(60_000L, Math.max(1L, deadline-now))); }
 			catch (AgentDomainException blocked) {
 				refusal = blocked.code() + ": " + blocked.getMessage();
 				if (blocked.code().equals("TARGET_NOT_VISIBLE")) return TickResult.running(progress());

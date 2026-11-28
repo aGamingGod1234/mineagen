@@ -20,7 +20,7 @@ public final class SpawnerHold {
 	 */
 	public static final boolean OPEN_FIGHT = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHoldOpen");
 	public static final boolean KILL_BOX = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerKillBox");
-	static final int BOX_MIN = 3, BOX_MAX = 10, BOX_BELOW = 1;
+	static final int BOX_MIN = 3, BOX_MAX = 10, BOX_BELOW = 1, BOX_ABOVE = 3;
 	static final float BOX_RETREAT_HEALTH = 14.0F;
 	static final int MAX_APPROACH_TRIES = 3;
 	static final long FLOOR_ROD_SETTLE_TICKS = 60L;
@@ -92,8 +92,14 @@ public final class SpawnerHold {
 	}
 
 	static boolean boxInRange(double horizontal, int feetDy) {
-		// On the five-wide platform a corner's centre is sqrt(8) away; stay on or one step below the deck (not down in a -3 hallway).
-		return horizontal >= Math.sqrt(8.0D) && horizontal <= BOX_MAX && feetDy >= -BOX_BELOW && feetDy <= SITE_ABOVE;
+		// On the five-wide platform a corner's centre is sqrt(8) away; stay on or one step below the deck (not down in a -3 hallway),
+		// or up to three blocks above on an overlooking fortress walkway when the deck itself is not reachable.
+		return horizontal >= Math.sqrt(8.0D) && horizontal <= BOX_MAX && feetDy >= -BOX_BELOW && feetDy <= BOX_ABOVE;
+	}
+
+	/** An elevated overlooking walkway above the deck level, used only when no deck-level kill-box site is reachable. */
+	static boolean boxElevated(int feetDy) {
+		return feetDy > SITE_ABOVE;
 	}
 
 	static boolean needsBoxRecovery(float health, boolean burning, boolean canReplaceShield) {

@@ -125,10 +125,14 @@ public final class SpawnerHoldVerification {
 	}
 
 	private static void verifyKillBox() {
-		check(SpawnerHold.boxInRange(3.0D, 0) && SpawnerHold.boxInRange(10.0D, 0) && SpawnerHold.boxInRange(4.0D, -1),
-				"kill box stays on or one step below the spawner deck inside its active radius");
-		check(!SpawnerHold.boxInRange(2.0D, 0) && !SpawnerHold.boxInRange(10.1D, 0) && !SpawnerHold.boxInRange(6.0D, -3),
-				"kill box rejects positions beside, too far, or three blocks below the spawner");
+		check(SpawnerHold.boxInRange(3.0D, 0) && SpawnerHold.boxInRange(10.0D, 0) && SpawnerHold.boxInRange(4.0D, -1)
+				&& SpawnerHold.boxInRange(5.0D, 2) && SpawnerHold.boxInRange(5.0D, 3),
+				"kill box accepts deck level, one step below, and overlooking walkways up to three blocks above");
+		check(!SpawnerHold.boxInRange(2.0D, 0) && !SpawnerHold.boxInRange(10.1D, 0) && !SpawnerHold.boxInRange(6.0D, -2)
+				&& !SpawnerHold.boxInRange(6.0D, -3) && !SpawnerHold.boxInRange(5.0D, 4),
+				"kill box rejects positions beside, too far, two+ blocks below, or four+ blocks above the spawner");
+		check(!SpawnerHold.boxElevated(1) && SpawnerHold.boxElevated(2) && SpawnerHold.boxElevated(3),
+				"overlooking walkways above SITE_ABOVE are flagged as elevated fallback sites");
 		check(SpawnerHold.boxInRange(Math.sqrt(8.0D), 0)
 				&& SpawnerKillBox.hidePosition(new BlockPos(2, 0, 2), Direction.WEST).subtract(0.5D, 0.0D, 0.5D).horizontalDistance() >= 3.0D,
 				"the five-wide deck's corner can tuck three blocks from the spawner behind the doorway");
