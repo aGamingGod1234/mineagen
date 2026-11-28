@@ -109,11 +109,12 @@ public final class SpawnerHold {
 	 * Floor/stair rod pickup in kill-box mode: leave flat close rods to SpawnerKillBox until LATE_ROD_TICKS,
 	 * but let KillDropCollector fetch settled off-level or farther rods in a lull when healthy (shielded, or clear of blazes).
 	 */
-	static boolean boxFloorCollectAllowed(boolean hasShield, boolean outOfBoxPickup, long ageTicks, int oldestCharge, float health, int blazesNearRod) {
+	static boolean boxFloorCollectAllowed(boolean hasShield, boolean outOfBoxPickup, long ageTicks, int oldestCharge, float health, double blazeNear) {
 		if (oldestCharge >= 0) return false;
 		if (ageTicks >= LATE_ROD_TICKS) return true;
+		if (!hasShield) return blazeNear > BLAZE_CLEAR && ageTicks >= FLOOR_ROD_SETTLE_TICKS && health >= BOLD_HEALTH;
 		long wait = outOfBoxPickup ? FLOOR_ROD_SETTLE_TICKS : BOX_SKIPPED_ROD_TICKS;
-		return ageTicks >= wait && health >= BOLD_HEALTH && (hasShield || blazesNearRod == 0);
+		return ageTicks >= wait && health >= BOLD_HEALTH;
 	}
 
 	/** Ledge rod pickup in kill-box mode: shielded in a lull, clear of blazes when unshielded, or near despawn. */

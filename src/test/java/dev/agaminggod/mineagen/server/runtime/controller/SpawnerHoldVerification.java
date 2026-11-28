@@ -138,16 +138,16 @@ public final class SpawnerHoldVerification {
 		check(!SpawnerHold.boxPeekAllowed(false, true, true, true), "shielded peek holds behind the wall when a volley is closing");
 		check(!SpawnerHold.boxPeekAllowed(false, false, false, true) && SpawnerHold.boxPeekAllowed(false, false, false, false),
 				"unshielded peek waits while any blaze is charged in sight");
-		check(!SpawnerHold.boxFloorCollectAllowed(true, false, 120L, -1, 20.0F, 0)
-				&& SpawnerHold.boxFloorCollectAllowed(true, false, SpawnerHold.BOX_SKIPPED_ROD_TICKS, -1, 20.0F, 0),
+		check(!SpawnerHold.boxFloorCollectAllowed(true, false, 120L, -1, 20.0F, 5.0D)
+				&& SpawnerHold.boxFloorCollectAllowed(true, false, SpawnerHold.BOX_SKIPPED_ROD_TICKS, -1, 20.0F, 5.0D),
 				"fresh flat close rods stay with SpawnerKillBox for 10 s before falling back to KillDropCollector");
-		check(SpawnerHold.boxFloorCollectAllowed(true, true, 60L, -1, 16.0F, 1),
+		check(SpawnerHold.boxFloorCollectAllowed(true, true, 60L, -1, 16.0F, 5.0D),
 				"settled off-level or farther rods are collected in a lull when shielded and healthy");
-		check(SpawnerHold.boxFloorCollectAllowed(false, true, 60L, -1, 16.0F, 0),
-				"unshielded off-level rods are still collected in a clear lull with no blaze near");
-		check(!SpawnerHold.boxFloorCollectAllowed(true, true, 60L, 10, 20.0F, 0)
-				&& !SpawnerHold.boxFloorCollectAllowed(false, true, 60L, -1, 20.0F, 1),
-				"no early off-level collection while a blaze is charging or unshielded near blazes");
+		check(SpawnerHold.boxFloorCollectAllowed(false, true, 60L, -1, 16.0F, 12.0D),
+				"unshielded rods are collected only when all blazes are past BLAZE_CLEAR");
+		check(!SpawnerHold.boxFloorCollectAllowed(true, true, 60L, 10, 20.0F, 12.0D)
+				&& !SpawnerHold.boxFloorCollectAllowed(false, true, 60L, -1, 20.0F, 9.0D),
+				"no early collection while a blaze is charging or unshielded with a blaze within BLAZE_CLEAR");
 		check(SpawnerHold.boxLedgeCollectAllowed(true, 20L, -1, 1)
 				&& SpawnerHold.boxLedgeCollectAllowed(false, 20L, -1, 0)
 				&& !SpawnerHold.boxLedgeCollectAllowed(false, 20L, -1, 1)

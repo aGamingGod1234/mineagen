@@ -157,6 +157,11 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private SpawnerKillBox killBox;
 	/** Outside the finished cell (site walk, build, lintel, rod trips): an attacker in reach is fought before the work goes on. */
 	private ServerFightController defend;
+	private LivingEntity defendTarget;
+	private boolean defendHealing;
+	private long defendCooldownTick;
+	private static final long HEAL_DEFEND_MS = 3_500L;
+	private static final long HEAL_DEFEND_COOLDOWN_TICKS = 40L;
 	private int defends;
 	private int meleeHeldTicks;
 	/** The running open part had a wall-in held back for a blaze in melee: its own retreat at the flee line finishes, not cut short by a wall-in once the blaze is out of reach. */
@@ -651,15 +656,19 @@ public final class ServerSpawnerHoldController implements ServerController {
 	 * shield for up to 20 s; the interrupted walk, build or trip starts again after. Null when nothing needs fighting.
 	 */
 	private TickResult defend(ServerPlayer player, long now, boolean healing) {
+		long tick = player.level().getGameTime();
 		if (defend == null) {
+			if (healing && tick < defendCooldownTick) return null;
 			LivingEntity attacker = null;
 			double reach = healing ? SpawnerHold.MELEE_BLAZE : SpawnerHold.DEFEND_RANGE;
 			double best = reach * reach;
+			var attackRange = player.getAttackRangeWith(player.getMainHandItem());
 			for (LivingEntity mob : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(reach),
 					e -> e instanceof net.minecraft.world.entity.Mob m && m.getTarget() == player && e.isAlive() && !e.isDeadOrDying()
 							&& (healing ? e.getType() == McEntityTypes.BLAZE : SpawnerHold.defendAgainst(e.getType() == McEntityTypes.BLAZE)))) {
 				double distance = mob.distanceToSqr(player);
 				if (distance > best || !protection.mayInteractWithEntity(player, mob)) continue;
+				if (healing && !attackRange.isInRange(player, mob.getBoundingBox(), 0.0D)) continue;
 				if (ObservationVisibility.canSeeEntity(player, mob) || healing && mob == player.getLastHurtByMob() && mob.hasLineOfSight(player)) {
 					best = distance;
 					attacker = mob;
@@ -692,15 +701,32 @@ public final class ServerSpawnerHoldController implements ServerController {
 						: "blaze blocked the return to cover; fighting it in reach"
 						: "blaze reached the build site; standing ground before continuing construction");
 			}
+			defendTarget = attacker;
+			defendHealing = healing;
 			defend = new ServerFightController(attacker, null, healing ? 0.0F : fleeAtHealth, true, CombatPlanning.TargetPolicy.NAMED, false, !healing, false,
-					player.getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem, SpawnerHold.DEFEND_MS, now).keepFleeLine().holdDeck();
+					player.getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem,
+					healing ? HEAL_DEFEND_MS : SpawnerHold.DEFEND_MS, now).keepFleeLine().holdDeck();
 			defends++;
 			note("defend against " + BuiltInRegistries.ENTITY_TYPE.getKey(attacker.getType()));
+		}
+		if (defendHealing && (defendTarget == null || !defendTarget.isAlive() || defendTarget.isDeadOrDying()
+				|| !player.getAttackRangeWith(player.getMainHandItem()).isInRange(player, defendTarget.getBoundingBox(), 0.25D)
+				|| !defendTarget.hasLineOfSight(player))) {
+			defend.cancel(player);
+			defend = null;
+			defendTarget = null;
+			defendHealing = false;
+			defendCooldownTick = tick + HEAL_DEFEND_COOLDOWN_TICKS;
+			note("defend cleared (target out of melee reach)");
+			return TickResult.running(progress(player));
 		}
 		TickResult result = defend.tick(player, now);
 		if (result.state() == State.RUNNING) return TickResult.running(progress(player));
 		defend.cancel(player);
 		defend = null;
+		defendTarget = null;
+		if (defendHealing) defendCooldownTick = tick + HEAL_DEFEND_COOLDOWN_TICKS;
+		defendHealing = false;
 		note("defend " + result.reasonCode());
 		return TickResult.running(progress(player));
 	}
@@ -1224,6 +1250,12 @@ public final class ServerSpawnerHoldController implements ServerController {
 		boolean burningInCover = (ServerFightUntilController.BLAZE_SURVIVAL || SpawnerHold.KILL_BOX) && player.isOnFire() && !HazardExits.fireResistant(player);
 		boolean boxExit = SpawnerHold.KILL_BOX && withdrawing;
 		boolean exitCover = boxExit && (!rodExitPrepared || rodExitAbandoned);
+		if (exitCover && !rodExitAbandoned && !sealed && !partlySealed && !burningInCover
+				&& player.getHealth() >= BOX_EXIT_HEALTH && player.getOffhandItem().is(net.minecraft.world.item.Items.SHIELD)) {
+			// Already healthy, unburned, and shielded with an open doorway: attempt withdrawal directly without sealing first.
+			rodExitPrepared = true;
+			exitCover = false;
+		}
 		if (exitCover && sealed && doorwayClosed(player, cell, opening, true) && !burningInCover && player.getHealth() >= BOX_EXIT_HEALTH) {
 			if (rodExitAbandoned || !player.getOffhandItem().is(net.minecraft.world.item.Items.SHIELD)) {
 				note("kept the rods alive inside the sealed cell; no safe withdrawal");
@@ -1854,7 +1886,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 			double blazeNear = Math.min(nearest(blazes, seenAt), nearest(blazes, player.position()));
 			int blazesNearRod = (int) blazes.stream().filter(b -> b.position().distanceTo(seenAt) <= SpawnerHold.LEDGE_BLAZE_RANGE).count();
 			boolean outOfBoxPickup = Math.abs(seenAt.y - middle.y) >= 0.6D || middle.distanceTo(seenAt) > boxPickupRange;
-			if (SpawnerHold.KILL_BOX && !SpawnerHold.boxFloorCollectAllowed(hasShield, outOfBoxPickup, item.getAge(), oldestCharge(player), player.getHealth(), blazesNearRod)) continue;
+			if (SpawnerHold.KILL_BOX && !SpawnerHold.boxFloorCollectAllowed(hasShield, outOfBoxPickup, item.getAge(), oldestCharge(player), player.getHealth(), blazeNear)) continue;
 			if (marginGone(player, seenAt.distanceTo(middle))) continue;
 			if (!SpawnerHold.mayCollect(player.getHealth(), witherToBody, nearest(withers, seenAt), blazeNear, item.getAge())
 					&& !SpawnerHold.mayStepOut(player.getHealth(), witherToBody, nearest(withers, seenAt), seenAt.distanceTo(middle), blazesNearRod)
@@ -2161,6 +2193,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 		if (killBox != null) killBox.pause();
 		if (rodWithdrawal != null) { rodWithdrawal.cancel(player); rodWithdrawal = null; }
 		if (defend != null) { defend.cancel(player); defend = null; }
+		defendTarget = null;
+		defendHealing = false;
 		stopEngine(player);
 		cancelWalk(player);
 		if (work != null) { work.cancel(player); work = null; }
