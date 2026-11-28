@@ -190,7 +190,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private int sitesFailed, builds, engineRuns, trips, rodsPicked, meals, lintelTicks, outOfCellTicks;
 	private boolean noSiteLeft;
 	private int startHeld = -1;
-	private long lastBlazeMs, lastElapsed;
+	private long lastBlazeMs, lastBoxContactMs, lastElapsed;
+	private int lastBoxSwings, lastBoxHeld, lastBoxDefends;
 	private int lastHurtTime;
 	private TickResult finished;
 	/** Game tick each blaze within SCAN was first seen charged (glowing) in its current charge. */
@@ -378,6 +379,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 		if (startHeld < 0) {
 			startHeld = ServerFightUntilController.count(player, untilItem);
 			lastBlazeMs = elapsed;
+			lastBoxContactMs = elapsed;
+			lastBoxHeld = startHeld;
 			lastHurtTime = player.hurtTime;
 			spawnerApproach = player.position();
 			startedShielded = player.getOffhandItem().is(net.minecraft.world.item.Items.SHIELD);
@@ -420,9 +423,16 @@ public final class ServerSpawnerHoldController implements ServerController {
 		boolean openFightNext = openHold() && phase != Phase.HOLD && emergency == null;
 		float floor = SpawnerHold.KILL_BOX && spawner != null || target != null && (wallInLeft(player) || openFightNext) ? -1.0F : fleeAtHealth;
 		int held = ServerFightUntilController.count(player, untilItem);
+		int boxSwings = killBox == null ? 0 : killBox.swings();
+		if (boxSwings > lastBoxSwings || held > lastBoxHeld || defends > lastBoxDefends) {
+			lastBoxSwings = boxSwings;
+			lastBoxHeld = held;
+			lastBoxDefends = defends;
+			lastBoxContactMs = elapsed;
+		}
 		String code = SpawnerHold.handBack(new SpawnerHold.Sense(held, untilCount, player.getHealth(),
 				floor, player.getFoodData().getFoodLevel(), foodSlot(player) >= 0, elapsed, target != null ? Long.MAX_VALUE : farmTimeoutMs(), spawnerGone,
-				phase == Phase.HOLD && !SpawnerHold.KILL_BOX ? elapsed - lastBlazeMs : 0L, phase == Phase.HOLD || emergency != null, sitesFailed, noSiteLeft,
+				phase == Phase.HOLD ? elapsed - (SpawnerHold.KILL_BOX ? lastBoxContactMs : lastBlazeMs) : 0L, phase == Phase.HOLD || emergency != null, sitesFailed, noSiteLeft,
 				phase == Phase.HOLD && SpawnerHold.breached(witherHits, player.level().getGameTime())));
 		if ((ServerFightUntilController.BLAZE_SURVIVAL || SpawnerHold.KILL_BOX) && target == null) {
 			if ("UNTIL_COUNT_REACHED".equals(code) && SpawnerHold.KILL_BOX && spawner != null) {
@@ -811,10 +821,11 @@ public final class ServerSpawnerHoldController implements ServerController {
 				if (boxed != null) return boxed;
 				BlockPos closerDeck = closerDeckCell(player, deck);
 				double dist = Math.sqrt(player.blockPosition().distSqr(spawner));
-				if (SpawnerHold.canApproachSpawner(sitesFailed, approachTries, dist, closerDeck != null)) {
+				int dy = player.blockPosition().getY() - spawner.getY();
+				if (SpawnerHold.canApproachSpawner(sitesFailed, approachTries, dist, dy, closerDeck != null)) {
 					approachTries++;
 					approachGoal = closerDeck != null ? Vec3.atBottomCenterOf(closerDeck) : Vec3.atCenterOf(spawner);
-					approachTolerance = closerDeck != null ? 1.0D : 4.5D;
+					approachTolerance = closerDeck != null ? 1.0D : 3.0D;
 					approachTicks = 0;
 					siteLooks = 0;
 					phase = Phase.APPROACH;
@@ -892,6 +903,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private double boxSiteScore(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos center, Direction door, double horizontal) {
 		BlockPos doorway = center.relative(door);
 		if (!standable(player, seen, doorway) || !broadFooting(player, seen, doorway, door)) return Double.POSITIVE_INFINITY;
+		if (!spawnerLine(player, doorway)) return Double.POSITIVE_INFINITY;
 		Vec3 back = SpawnerKillBox.hidePosition(center, door);
 		if (back.subtract(Vec3.atCenterOf(spawner)).horizontalDistance() < SpawnerHold.BOX_MIN) return Double.POSITIVE_INFINITY;
 		if (!solid(player, seen, center.below()) && !(player.onGround() && center.equals(player.blockPosition())
@@ -922,8 +934,19 @@ public final class ServerSpawnerHoldController implements ServerController {
 		if (forward < 0) return Double.POSITIVE_INFINITY;
 		// With an angled approach the doorway gives the blaze a view at the threshold and the side wall breaks it on retreat.
 		int dy = center.getY() - spawner.getY();
-		return Math.abs(horizontal - 3.5D) + 0.8D * Math.sqrt(center.distSqr(player.blockPosition()))
-				+ 1.4D * Math.abs(dy) + 0.45D * needed + 0.9D * digging + Math.abs(Math.atan2(sideways, forward) - Math.PI / 4.0D);
+		return 2.0D * Math.abs(horizontal - 3.5D) + 0.25D * Math.sqrt(center.distSqr(player.blockPosition()))
+				+ 4.0D * Math.abs(dy) + 0.45D * needed + 0.9D * digging + Math.abs(Math.atan2(sideways, forward) - Math.PI / 4.0D);
+	}
+
+	/** Line of sight from a candidate peeking position to the spawner or the block above it where blazes hover. */
+	private boolean spawnerLine(ServerPlayer player, BlockPos at) {
+		Vec3 eye = Vec3.atBottomCenterOf(at).add(0.0D, 1.62D, 0.0D);
+		for (BlockPos aim : new BlockPos[] {spawner, spawner.above()}) {
+			var hit = player.level().clip(new ClipContext(eye, Vec3.atCenterOf(aim), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+			if (hit.getType() == HitResult.Type.MISS || hit instanceof net.minecraft.world.phys.BlockHitResult block && block.getBlockPos().equals(spawner))
+				return true;
+		}
+		return false;
 	}
 
 	private static boolean carveable(BlockState block) {
@@ -940,7 +963,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		BlockPos feet = player.blockPosition();
 		if (deck.size() > 2 || triedSites.contains(feet) || !player.onGround()) return null;
 		int dx = feet.getX() - spawner.getX(), dy = feet.getY() - spawner.getY(), dz = feet.getZ() - spawner.getZ();
-		if (!SpawnerHold.boxInRange(Math.hypot(dx, dz), dy)) return null;
+		if (!SpawnerHold.boxInRange(Math.hypot(dx, dz), dy) || Math.abs(dy) > 1 || Math.hypot(dx, dz) > 6.0D) return null;
 		if (!solid(player, seen, feet.below()) && !player.level().getBlockState(feet.below()).isCollisionShapeFullBlock(player.level(), feet.below())) return null;
 		Direction bestDir = null;
 		int bestScore = Integer.MIN_VALUE;
@@ -980,7 +1003,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private double turnCost(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos doorway, Direction fromCell, Direction out) {
 		BlockPos entrance = doorway.relative(out);
 		int toward = (spawner.getX() - doorway.getX()) * out.getStepX() + (spawner.getZ() - doorway.getZ()) * out.getStepZ();
-		if (toward <= 0 || !standable(player, seen, entrance) || !broadFooting(player, seen, entrance, out)) return Double.POSITIVE_INFINITY;
+		if (toward <= 0 || !standable(player, seen, entrance) || !broadFooting(player, seen, entrance, out) || !spawnerLine(player, entrance)) return Double.POSITIVE_INFINITY;
 		int blocks = 0;
 		for (ServerShelterController.Cell wall : ServerShelterController.turnWalls(doorway, fromCell, out)) {
 			BlockPos at = wall.at();
@@ -1031,15 +1054,16 @@ public final class ServerSpawnerHoldController implements ServerController {
 	}
 
 	private BlockPos closerDeckCell(ServerPlayer player, Set<BlockPos> deck) {
-		double current = Math.sqrt(player.blockPosition().distSqr(spawner));
+		BlockPos feet = player.blockPosition();
+		double current = Math.sqrt(feet.distSqr(spawner)) + 2.0D * Math.abs(feet.getY() - spawner.getY());
 		BlockPos best = null;
-		double bestDist = current - 1.5D;
+		double bestScore = current - 1.5D;
 		for (BlockPos at : deck) {
 			double horizontal = Math.hypot(at.getX() - spawner.getX(), at.getZ() - spawner.getZ());
-			if (horizontal < 2.5D) continue;
-			double dist = Math.sqrt(at.distSqr(spawner));
-			if (dist < bestDist) {
-				bestDist = dist;
+			if (horizontal < 2.0D) continue;
+			double score = Math.sqrt(at.distSqr(spawner)) + 2.0D * Math.abs(at.getY() - spawner.getY());
+			if (score < bestScore) {
+				bestScore = score;
 				best = at;
 			}
 		}
@@ -1216,6 +1240,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		LAST_HOLD.put(player.getUUID(), new Held(spawner, cell, opening, mouth, startedShielded));
 		if (SpawnerHold.KILL_BOX) BOX_FIRE.add(player.getUUID());
 		lastBlazeMs = lastElapsed;
+		lastBoxContactMs = lastElapsed;
 		note("holding at " + cell.toShortString() + ", doorway " + opening.getSerializedName());
 		return TickResult.running(progress(player));
 	}
@@ -1343,6 +1368,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 			}
 			// Walled in or behind the shield, the body is not watching for blazes: the spawner is not quiet for that.
 			lastBlazeMs = elapsed;
+			lastBoxContactMs = elapsed;
 			if (!sealed && !sealTried && player.level().getGameTime() >= sealRetryTick) {
 				sealTried = true;
 				int carried = blockItem == null ? 0 : ServerFightUntilController.count(player, BuiltInRegistries.ITEM.getValue(Identifier.parse(blockItem)));

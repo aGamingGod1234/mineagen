@@ -296,6 +296,8 @@ final class SpawnerKillBox {
 
 	boolean pickingUp() { return pickup != null || returning; }
 
+	int swings() { return swings; }
+
 	String facts() { return peeks + " doorway peeks, " + swings + " sword swings, " + kills + " blaze kills, "
 			+ pickups + " short rod pickup attempts, " + retreats + " retreats behind the doorway wall"; }
 

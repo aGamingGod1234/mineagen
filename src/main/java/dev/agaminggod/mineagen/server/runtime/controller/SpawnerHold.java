@@ -22,7 +22,7 @@ public final class SpawnerHold {
 	public static final boolean KILL_BOX = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerKillBox");
 	static final int BOX_MIN = 3, BOX_MAX = 10;
 	static final float BOX_RETREAT_HEALTH = 14.0F;
-	static final int MAX_APPROACH_TRIES = 2;
+	static final int MAX_APPROACH_TRIES = 3;
 	static final long FLOOR_ROD_SETTLE_TICKS = 60L;
 	static final long BOX_SKIPPED_ROD_TICKS = 200L;
 	/** A seen fortress spawner within this many blocks of the body starts a hold. */
@@ -123,9 +123,10 @@ public final class SpawnerHold {
 		return hasShield || blazesNearRod == 0 || ageTicks >= LATE_ROD_TICKS;
 	}
 
-	/** Whether to walk closer to a spawner seen from far away or off-level before giving up on finding a kill-box site. */
-	static boolean canApproachSpawner(int sitesFailed, int approachTries, double distanceToSpawner, boolean closerDeckAvailable) {
-		return sitesFailed == 0 && approachTries < MAX_APPROACH_TRIES && (closerDeckAvailable || distanceToSpawner > 6.5D);
+	/** Whether to walk closer or onto the spawner level before giving up on finding a kill-box site with line of sight. */
+	static boolean canApproachSpawner(int sitesFailed, int approachTries, double distanceToSpawner, int dy, boolean closerDeckAvailable) {
+		return sitesFailed == 0 && approachTries < MAX_APPROACH_TRIES
+				&& (closerDeckAvailable || distanceToSpawner > 4.5D || Math.abs(dy) > 1);
 	}
 
 	/** Lower is better: near the ideal distance, near the body, few blocks to place (a standing shelter is reused). */

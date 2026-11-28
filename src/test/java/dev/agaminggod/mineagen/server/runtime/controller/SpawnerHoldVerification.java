@@ -153,10 +153,11 @@ public final class SpawnerHoldVerification {
 				&& !SpawnerHold.boxLedgeCollectAllowed(false, 20L, -1, 1)
 				&& !SpawnerHold.boxLedgeCollectAllowed(true, 20L, 5, 0),
 				"ledge pickup allows shielded lull or unshielded clear lull");
-		check(SpawnerHold.canApproachSpawner(0, 0, 14.0D, false) && SpawnerHold.canApproachSpawner(0, 1, 5.0D, true)
-				&& !SpawnerHold.canApproachSpawner(0, SpawnerHold.MAX_APPROACH_TRIES, 14.0D, true)
-				&& !SpawnerHold.canApproachSpawner(1, 0, 14.0D, true),
-				"bounded approach walks closer to a far spawner before giving up on finding a site");
+		check(SpawnerHold.canApproachSpawner(0, 0, 14.0D, 0, false) && SpawnerHold.canApproachSpawner(0, 1, 5.0D, -3, false)
+				&& SpawnerHold.canApproachSpawner(0, 2, 4.0D, 0, true)
+				&& !SpawnerHold.canApproachSpawner(0, SpawnerHold.MAX_APPROACH_TRIES, 14.0D, -3, true)
+				&& !SpawnerHold.canApproachSpawner(1, 0, 14.0D, -3, true),
+				"bounded approach walks closer or onto the spawner level before giving up on finding a site");
 	}
 
 	private static void verifySite() {
