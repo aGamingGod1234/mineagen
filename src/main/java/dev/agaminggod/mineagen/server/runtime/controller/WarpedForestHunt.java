@@ -129,6 +129,7 @@ final class WarpedForestHunt {
 	private int arrivals;
 	private int stops;
 	private int failedInRow;
+	private int startOvers;
 	private int emptyScans;
 	private int roofsLeft;
 	private String lastFailure;
@@ -493,6 +494,25 @@ final class WarpedForestHunt {
 
 	void leftRoof() {
 		roofsLeft++;
+	}
+
+	/**
+	 * ArmouredForest: the forest here counts as new again (endermen keep spawning around a player who stays), so the body
+	 * holds where it stands and walks on later instead of handing the hunt back. Kept: where harm, hits and lava stopped walks.
+	 */
+	void startOver(Vec3 here) {
+		searched.clear();
+		searched.add(start);
+		searched.add(here);
+		headingsFailed.clear();
+		backFailed.clear();
+		failedInRow = 0;
+		emptyScans = 0;
+		startOvers++;
+	}
+
+	int startOvers() {
+		return startOvers;
 	}
 
 	int emptyScans() {

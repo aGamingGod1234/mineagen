@@ -965,8 +965,10 @@ public final class ServerFightUntilController implements ServerController {
 				}
 				default -> {
 					note("relocation walk to " + cell(forest.goal()) + " did not arrive (" + forest.lastFailure() + ")");
-					if (WarpedForestHunt.unreachable(forest.headingsFailed(), forest.failedInRow()))
+					if (WarpedForestHunt.unreachable(forest.headingsFailed(), forest.failedInRow())) {
+						if (armouredForest) return holdInForest(player, elapsed, "cannot get on: " + forest.unreachableText());
 						return stop(player, TickResult.failed("FOREST_UNREACHABLE", "Forest hunt cannot get on: " + forest.unreachableText(), progress(player)));
+					}
 					// The next destination at once for the first few; then a look around through a quiet spell first.
 					lastTargetMs = WarpedForestHunt.retryNow(forest.failedInRow()) ? elapsed - WarpedForestHunt.QUIET_MS : elapsed;
 					return TickResult.running(progress(player));
@@ -974,14 +976,17 @@ public final class ServerFightUntilController implements ServerController {
 			}
 		}
 		forest.standing(player);
+		if (armouredForest && elapsed < holdUntilMs) return null;
 		if (WarpedForestHunt.quiet(elapsed, lastTargetMs, areaClear, roofed) == WarpedForestHunt.Quiet.WAIT) return null;
 		if (roof || roofed) leaveRoof(player, roofed);
 		if (look != null) { look.cancel(player); look = null; }
 		if (walk != null) { walk.cancel(player); walk = null; }
 		Vec3 outside = leads == null ? null : leads.nearestOutside(player.position(), elapsed);
 		if (!forest.startWalk(player, outside, now)) {
-			if (WarpedForestHunt.searchedOut(forest.emptyScans()))
+			if (WarpedForestHunt.searchedOut(forest.emptyScans())) {
+				if (armouredForest) return holdInForest(player, elapsed, "searched out: " + forest.searchedOutText());
 				return stop(player, TickResult.failed("FOREST_SEARCHED_OUT", "Forest hunt searched out: " + forest.searchedOutText(), progress(player)));
+			}
 			lastTargetMs = elapsed;
 			note("quiet: nothing new to walk to yet (" + forest.emptyScans() + " of " + WarpedForestHunt.MAX_EMPTY_SCANS + ")");
 			return TickResult.running(progress(player));
@@ -990,6 +995,23 @@ public final class ServerFightUntilController implements ServerController {
 		note("quiet: walking to " + cell(forest.goal()) + " (" + forest.walkVia() + ")");
 		return TickResult.running(progress(player));
 	}
+
+	/**
+	 * ArmouredForest in place of FOREST_UNREACHABLE and FOREST_SEARCHED_OUT: endermen keep spawning around a player who
+	 * stays in a warped forest, so the body holds here, looking around and staring from afar, for HOLD_MS before it walks
+	 * on again. In the 29 Nov rooms those hand-backs ended 6 of 10 armoured hunt calls with endermen still spawning, and each
+	 * hand-back is a turn where the model can leave the forest.
+	 */
+	private TickResult holdInForest(ServerPlayer player, long elapsed, String why) {
+		forest.startOver(player.position());
+		moveArea(player.position(), elapsed);
+		holdUntilMs = elapsed + ARMOURED_HOLD_MS;
+		note("armoured: " + why + "; holding here " + ARMOURED_HOLD_MS / 1000 + " s for new endermen");
+		return TickResult.running(progress(player));
+	}
+
+	static final long ARMOURED_HOLD_MS = 30_000L;
+	private long holdUntilMs = -1L;
 
 	/** Forest mode: the hunt's area moves to where the body now stands in the forest (arrival or a walk cut short by a contact). */
 	private void moveArea(Vec3 at, long elapsed) {
@@ -2460,6 +2482,7 @@ public final class ServerFightUntilController implements ServerController {
 		if (forest != null) text.append("; ").append(forest.summary()).append("; shelters built: ").append(roofBuilds);
 		if (armouredForest) text.append(roofDropped ? "; armoured forest hunt: open ground (roof:true dropped, iron armour worn), walks on when quiet, far stares on"
 				: "; armoured forest hunt: walks on when quiet, far stares on");
+		if (armouredForest && forest != null && forest.startOvers() > 0) text.append("; held in the forest for new endermen ").append(forest.startOvers()).append(" time").append(forest.startOvers() == 1 ? "" : "s");
 		if (!endings.isEmpty()) text.append("; endings: ").append(endings);
 		int from = Math.max(0, log.size() - 4);
 		if (!log.isEmpty()) text.append("; last: ").append(String.join(" | ", log.subList(from, log.size())));
