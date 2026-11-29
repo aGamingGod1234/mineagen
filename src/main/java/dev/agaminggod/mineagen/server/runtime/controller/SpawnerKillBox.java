@@ -87,7 +87,7 @@ final class SpawnerKillBox {
 		if (pickup != null) {
 			boolean almostThere = player.position().distanceToSqr(pickup.position()) <= 1.21D;
 			boolean volley = shot != null || volleyDue;
-			if (!justLostShield && mayCollect && pickup.isAlive() && now < pickupDeadline && attacker == null && meleeThreat(player, pickup.position()) == null
+			if (!justLostShield && mayCollect && pickup.isAlive() && now < pickupDeadline && attacker == null && !rodGuarded(player, pickup.position(), hasShield, volley)
 					&& (!volley || almostThere && player.isBlocking() || STEP_PICKUP && hasShield) && witherClear(player, pickup.position())) {
 				if (STEP_PICKUP && hasShield && volley && !almostThere && player.onGround()) {
 					// Shield up toward the shooter where the body stands; the walk goes on once the volley has passed.
@@ -158,7 +158,7 @@ final class SpawnerKillBox {
 				.stream().sorted(Comparator.comparingDouble(player::distanceToSqr)).toList();
 			for (ItemEntity rod : rods) {
 				Vec3 seenAt = dev.agaminggod.mineagen.server.perception.ObservedDrops.position(player, rod);
-				if (seenAt == null || meleeThreat(player, seenAt) != null || !planPickupPath(player, seenAt, true)) continue;
+				if (seenAt == null || rodGuarded(player, seenAt, hasShield, false) || !planPickupPath(player, seenAt, true)) continue;
 				pickup = rod;
 				// Shield use slows the walk. A trip across the full seven blocks needs two more seconds.
 				pickupDeadline = now + PICKUP_TICKS + (middle.distanceTo(seenAt) > SpawnerHold.STEP_OUT ? 40L : 0L);
@@ -219,7 +219,7 @@ final class SpawnerKillBox {
 			else if (middle.distanceTo(seenAt) > range) why = Math.abs(seenAt.y - middle.y) >= 0.6D ? "farOffLevel" : "far";
 			else if (gate != null) why = gate;
 			else if (!witherClear(player, seenAt)) why = "wither";
-			else if (meleeThreat(player, seenAt) != null) why = "meleeAtRod";
+			else if (rodGuarded(player, seenAt, hasShield, false)) why = "meleeAtRod";
 			else if (planPickupPath(player, seenAt, true)) why = "pathOk";
 			else if (planPickupPath(player, seenAt, false)) why = "margin";
 			else why = Math.abs(seenAt.y - middle.y) >= 0.6D ? "noPathOffLevel" : "noPath";
@@ -292,6 +292,18 @@ final class SpawnerKillBox {
 		if (!STEP_PICKUP || Math.abs(from.y - next.y) < 0.6D) return clearWalk(player, from, next, margin);
 		return meleeThreat(player, next) == null;
 	}
+
+	/**
+	 * A blaze in melee reach of the rod holds the pickup back, except (fight.boxStepPickup) for a shielded body at
+	 * {@link #GUARDED_ROD_HEALTH} or more with no volley due: blazes hover by the doorway where the rods fall, and a blaze
+	 * that closes on the body stops the walk and is fought where the body stands. Fortress rooms with a roofed cell: 17 to
+	 * 18 kills banked 3 to 6 rods, most rods left lying with a blaze by them (107 to 347 samples a room).
+	 */
+	private static boolean rodGuarded(ServerPlayer player, Vec3 at, boolean hasShield, boolean volley) {
+		return meleeThreat(player, at) != null && !(STEP_PICKUP && hasShield && !volley && player.getHealth() >= GUARDED_ROD_HEALTH);
+	}
+
+	static final float GUARDED_ROD_HEALTH = 16.0F;
 
 	private static Blaze meleeThreat(ServerPlayer player, Vec3 position) {
 		double reach = SpawnerHold.MELEE_BLAZE;

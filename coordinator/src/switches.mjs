@@ -279,7 +279,7 @@ export const SWITCHES = Object.freeze([
 		readers: ['SpawnerHold.java KILL_BOX (class load)'] }),
 	// SpawnerKillBox.java STEP_PICKUP: static final, class load.
 	entry({ name: 'fight.boxStepPickup', property: 'mineagen.fight.boxStepPickup', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
-		reason: 'Rod pickups from the spawner shelter step a block up or down over seen footing and block a volley in place; real fortress games killed 22 blazes for 2 rods when the rods landed off the cell level.',
+		reason: 'Rod pickups from the spawner shelter step a block up or down over seen footing, block a volley in place, and walk out past a blaze hovering by the rod when shielded and healthy; real fortress games killed 22 blazes for 2 rods when the rods landed off the cell level.',
 		readers: ['SpawnerKillBox.java STEP_PICKUP (class load)'] }),
 	// SpawnerHold.java KEEP_COVER: static final, class load.
 	entry({ name: 'fight.boxKeepCover', property: 'mineagen.fight.boxKeepCover', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
