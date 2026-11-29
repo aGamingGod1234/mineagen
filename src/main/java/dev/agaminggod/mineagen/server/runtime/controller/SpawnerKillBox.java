@@ -45,6 +45,20 @@ final class SpawnerKillBox {
 	 */
 	static final boolean STEP_PICKUP = dev.agaminggod.mineagen.server.Switches.get("fight.boxStepPickup");
 	static final int STEP_DROP = 2;
+	/**
+	 * Each blaze kill saves where the blaze died; between waves (no blaze near, shield on, health up) the body walks to
+	 * the floor under each saved spot, picking up the rods that fell there, and comes back. Fortress rooms with a roofed
+	 * cell: 16 to 20 kills banked 5 rods, and the rods left were mostly never seen (179 to 412 of the rod samples in a
+	 * room), landing round the doorway corner after the body tucked back behind the wall. Drops last five minutes.
+	 */
+	static final boolean WATCH_LOOT = dev.agaminggod.mineagen.server.Switches.get("fight.boxWatchLoot");
+	private static final long SPOT_KEEP_TICKS = 5_400L, SWEEP_TICKS = 120L;
+	private static final double SWEEP_BLAZE_CLEAR = 12.0D, SPOT_ARRIVED = 0.8D;
+	private record DeathSpot(Vec3 at, long tick) { }
+	private final ArrayDeque<DeathSpot> deathSpots = new ArrayDeque<>();
+	private Vec3 sweepTo;
+	private long sweepDeadline;
+	private int sweeps, spotsWalked, spotsSkipped;
 	private final CombatInputLease input = new CombatInputLease();
 	private ItemEntity pickup;
 	private final ArrayDeque<Vec3> pickupPath = new ArrayDeque<>();
@@ -83,6 +97,26 @@ final class SpawnerKillBox {
 		boolean hasShield = player.getOffhandItem().is(Items.SHIELD);
 		boolean justLostShield = hadShield && !hasShield;
 		hadShield = hasShield;
+		if (sweepTo != null) {
+			// Rods come into sight on the walk: head for a seen one close by instead of the saved spot.
+			for (ItemEntity rod : player.level().getEntitiesOfClass(ItemEntity.class, player.getBoundingBox().inflate(4.0D, 2.0D, 4.0D),
+					r -> r.isAlive() && r.getItem().is(item) && r.onGround())) {
+				Vec3 seenAt = dev.agaminggod.mineagen.server.perception.ObservedDrops.position(player, rod);
+				if (seenAt != null && !seenAt.equals(sweepTo) && Math.abs(seenAt.y - player.getY()) < 0.6D
+						&& protection.mayTakeEntity(player, rod) && planPickupPath(player, seenAt, false)) { sweepTo = seenAt; break; }
+			}
+			boolean lull = shot == null && charged == null && attacker == null && !justLostShield && hasShield && now < sweepDeadline
+					&& !blazeWithin(player, SWEEP_BLAZE_CLEAR);
+			if (lull && player.position().distanceToSqr(sweepTo) > SPOT_ARRIVED * SPOT_ARRIVED
+					&& followPickupPath(player, sweepTo, sweepTo.add(0.0D, 0.3D, 0.0D), false)) return true;
+			if (player.position().distanceToSqr(sweepTo) <= SPOT_ARRIVED * SPOT_ARRIVED) spotsWalked++;
+			sweepTo = null;
+			pickupPath.clear();
+			if (!lull || !startSweep(player, middle, now)) {
+				returning = true;
+				nextPickup = now + HIDE_TICKS;
+			} else return true;
+		}
 
 		if (pickup != null) {
 			boolean almostThere = player.position().distanceToSqr(pickup.position()) <= 1.21D;
@@ -165,6 +199,11 @@ final class SpawnerKillBox {
 				pickups++;
 				return followPickupPath(player, seenAt, guard, true);
 			}
+			if (WATCH_LOOT && victim == null && charged == null && hasShield && player.getHealth() >= GUARDED_ROD_HEALTH
+					&& !blazeWithin(player, SWEEP_BLAZE_CLEAR) && startSweep(player, middle, now)) {
+				sweeps++;
+				return true;
+			}
 		}
 		if (victim != null) {
 			// Within two blocks vanilla switches to melee. The previous ranged charge can still be set then.
@@ -177,7 +216,10 @@ final class SpawnerKillBox {
 				player.attack(victim);
 				ArmSwing.attack(player, InteractionHand.MAIN_HAND);
 				swings++;
-				if (victim.isDeadOrDying()) kills++;
+				if (victim.isDeadOrDying()) {
+					kills++;
+					if (WATCH_LOOT) deathSpots.add(new DeathSpot(victim.position(), now));
+				}
 			}
 			return true;
 		}
@@ -226,6 +268,36 @@ final class SpawnerKillBox {
 			pickupPath.clear();
 			refusals.merge(why, 1, Integer::sum);
 		}
+	}
+
+	/** The next saved death spot with seen floor under it and a planned walk there; spots that have none are dropped. */
+	private boolean startSweep(ServerPlayer player, Vec3 middle, long now) {
+		var seen = dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player);
+		while (!deathSpots.isEmpty()) {
+			DeathSpot spot = deathSpots.poll();
+			if (now - spot.tick() > SPOT_KEEP_TICKS) { spotsSkipped++; continue; }
+			BlockPos at = BlockPos.containing(spot.at());
+			Vec3 floor = null;
+			for (int down = 0; down <= 10 && floor == null; down++) {
+				BlockPos feet = at.below(down);
+				if (!ServerSpawnerHoldController.solid(player, seen, feet) && ServerSpawnerHoldController.solid(player, seen, feet.below()))
+					floor = Vec3.atBottomCenterOf(feet);
+				else if (ServerSpawnerHoldController.solid(player, seen, feet)) break;
+			}
+			// No blaze within the sweep's clearance can knock the body, so the walk keeps seen footing without the hit margin.
+			if (floor == null || middle.distanceTo(floor) > SpawnerHold.COLLECT_RANGE || !witherClear(player, floor)
+					|| !planPickupPath(player, floor, false)) { spotsSkipped++; continue; }
+			sweepTo = floor;
+			sweepDeadline = now + SWEEP_TICKS;
+			if (followPickupPath(player, floor, floor.add(0.0D, 0.3D, 0.0D), false)) return true;
+			sweepTo = null;
+			spotsSkipped++;
+		}
+		return false;
+	}
+
+	private static boolean blazeWithin(ServerPlayer player, double range) {
+		return !player.level().getEntitiesOfClass(Blaze.class, player.getBoundingBox().inflate(range), b -> b.isAlive() && !b.isDeadOrDying()).isEmpty();
 	}
 
 	private static Vec3 tuckedBehindCorner(ServerPlayer player, Vec3 hide, Vec3 corner, Vec3 outward) {
@@ -357,18 +429,19 @@ final class SpawnerKillBox {
 		input.apply(player, keys);
 	}
 
-	boolean pickingUp() { return pickup != null || returning; }
+	boolean pickingUp() { return pickup != null || returning || sweepTo != null; }
 
 	int swings() { return swings; }
 
 	String facts() { return peeks + " doorway peeks, " + swings + " sword swings, " + kills + " blaze kills, "
-			+ pickups + " short rod pickup attempts, " + retreats + " retreats behind the doorway wall, rod samples " + refusals; }
+			+ pickups + " short rod pickup attempts, " + retreats + " retreats behind the doorway wall, " + sweeps + " death-spot sweeps (" + spotsWalked + " spots walked, " + spotsSkipped + " skipped), rod samples " + refusals; }
 
 	void release() { input.release(); }
 
 	void pause() {
 		release();
 		pickup = null;
+		sweepTo = null;
 		pickupPath.clear();
 		returning = false;
 		tucking = false;

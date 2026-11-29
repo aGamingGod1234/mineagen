@@ -285,6 +285,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'fight.boxKeepCover', property: 'mineagen.fight.boxKeepCover', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'The spawner shelter rebuilds a roof it does not see over the cell, and a broken last shield walls the doorway up and hands back once healed; fortress rooms with a roofless cell broke the shield in 3 to 5 minutes and died inside.',
 		readers: ['SpawnerHold.java KEEP_COVER (class load)'] }),
+	// SpawnerKillBox.java WATCH_LOOT: static final, class load.
+	entry({ name: 'fight.boxWatchLoot', property: 'mineagen.fight.boxWatchLoot', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
+		reason: 'After a kill from the spawner shelter the head stays on the kill spot while the rod falls, so the landing is seen and remembered; fortress rooms left most rods unseen round the doorway corner.',
+		readers: ['SpawnerKillBox.java WATCH_LOOT (class load)'] }),
 	entry({ name: 'fight.blazeSurvival', env: 'MINEAGEN_BLAZE_SURVIVAL', property: 'mineagen.fight.blazeSurvival', side: 'both', default: true,
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Blaze fights use cover before a low-health hand-back and step away from the spawner after securing the rod quota.',
