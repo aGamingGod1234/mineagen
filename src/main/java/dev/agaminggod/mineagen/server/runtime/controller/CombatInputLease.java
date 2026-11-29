@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import dev.agaminggod.mineagen.server.runtime.input.InputLease;
@@ -28,10 +29,13 @@ final class CombatInputLease {
 	}
 
 	void apply(ServerPlayer player, AgentInputState state) {
-		if (lease == null) {
-			controller = AgentInputRuntime.controller(player);
-			lease = controller.acquire(AgentInputRuntime.requireAgentId(player), InputOwner.COMBAT, priority);
-		}
+		if (lease == null) apply(AgentInputRuntime.controller(player), AgentInputRuntime.requireAgentId(player), state);
+		else apply(controller, lease.agentId(), state);
+	}
+
+	void apply(LeasedServerInputController input, AgentId agentId, AgentInputState state) {
+		controller = input;
+		lease = controller.acquireOrReuse(agentId, InputOwner.COMBAT, priority, lease);
 		controller.apply(lease, state);
 	}
 

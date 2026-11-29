@@ -9,7 +9,6 @@ import dev.agaminggod.mineagen.server.runtime.InventoryRoom;
 import dev.agaminggod.mineagen.server.runtime.ServerProtectionPolicy;
 import dev.agaminggod.mineagen.server.runtime.TargetSightline;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
-import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController.StaleInputLeaseException;
 import dev.agaminggod.mineagen.server.runtime.reflex.ReflexSensors;
 import java.util.Comparator;
 import java.util.ArrayDeque;
@@ -286,12 +285,7 @@ final class SpawnerKillBox {
 		boolean block = shield && player.getOffhandItem().is(Items.SHIELD);
 		AgentInputState keys = new AgentInputState(forward, strafe, false, false, false, false, block, look[0], look[1],
 				weapon < 0 ? player.getInventory().getSelectedSlot() : weapon, block ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND);
-		try { input.apply(player, keys); }
-		catch (StaleInputLeaseException expired) {
-			// A reflex or the shelter hands can leave the combat keys idle past their deadman.
-			input.release();
-			input.apply(player, keys);
-		}
+		input.apply(player, keys);
 	}
 
 	boolean pickingUp() { return pickup != null || returning; }

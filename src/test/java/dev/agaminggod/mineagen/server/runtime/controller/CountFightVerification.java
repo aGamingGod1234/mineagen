@@ -2,6 +2,12 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.agaminggod.mineagen.agent.AgentId;
+import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
+import dev.agaminggod.mineagen.server.runtime.input.InputOwner;
+import dev.agaminggod.mineagen.server.runtime.input.InputStateSink;
+import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController;
+import net.minecraft.world.InteractionHand;
 
 public final class CountFightVerification {
 	private static int assertions;
@@ -15,6 +21,7 @@ public final class CountFightVerification {
 
 	public static int verify() {
 		assertions = 0;
+		verifyCombatLeaseAfterExpiry();
 		verifyExplicitChoicesSurvive();
 		verifyDefaultsUnchanged();
 		verifyEngagementGates();
@@ -25,6 +32,38 @@ public final class CountFightVerification {
 		verifyRound3Gates();
 		verifyRoofFallback();
 		return assertions;
+	}
+
+	private static void verifyCombatLeaseAfterExpiry() {
+		AgentId agent = AgentId.random();
+		var input = new LeasedServerInputController(new InputStateSink() {
+			@Override public void apply(AgentId id, AgentInputState previous, AgentInputState state) {}
+			@Override public void clear(AgentId id, AgentInputState previous) {}
+		});
+		var combat = new CombatInputLease();
+		var attack = new AgentInputState(0, 0, false, false, false, true, false, 0, 0, 0, InteractionHand.MAIN_HAND);
+		var eating = new AgentInputState(0, 0, false, false, false, false, true, 20, 0, 1, InteractionHand.MAIN_HAND);
+		combat.apply(input, agent, attack);
+		var first = input.currentWinner(agent).orElseThrow();
+		combat.apply(input, agent, attack);
+		check(input.currentWinner(agent).orElseThrow().equals(first), "an active combat lease keeps its arbitration order");
+
+		var reflex = input.acquire(agent, InputOwner.REFLEX, 500);
+		for (int tick = 0; tick < LeasedServerInputController.LEASE_TIMEOUT_TICKS; tick++) {
+			input.apply(reflex, eating);
+			input.tick();
+		}
+		input.release(reflex);
+		check(input.currentState(agent).isEmpty(), "expired attacks do not replay after a competing lease releases");
+
+		var guard = AgentInputState.idle(20, 0, 1);
+		combat.apply(input, agent, guard);
+		check(input.currentState(agent).orElseThrow().equals(guard), "the resumed fight applies its fresh input");
+		var resumed = input.currentWinner(agent).orElseThrow();
+		check(resumed.owner() == InputOwner.COMBAT && resumed.priority() == first.priority()
+				&& resumed.sequence() > first.sequence(), "the resumed fight acquires a new lease at combat priority");
+		combat.release();
+		check(input.currentState(agent).isEmpty(), "cancelling the resumed fight releases its new lease");
 	}
 
 	/** K11: a failed roof falls back to the open-ground hunt; missing blocks, sneak failures and the spot walk-back still stop. */

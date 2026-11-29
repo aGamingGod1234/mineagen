@@ -13,6 +13,7 @@ import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import dev.agaminggod.mineagen.protocol.ProtocolConstants;
 import dev.agaminggod.mineagen.server.runtime.ElapsedTimeAccumulator;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime;
+import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputStates;
 import dev.agaminggod.mineagen.server.runtime.input.InputLease;
 import dev.agaminggod.mineagen.server.runtime.input.InputOwner;
@@ -706,6 +707,13 @@ public final class ServerNavigationController implements ServerController {
 		if (searchOrigin != null && !actualOrigin.equals(searchOrigin)) discardPlanning();
 	}
 
+	private void applyInput(ServerPlayer player, AgentInputState state) {
+		if (inputController == null) inputController = AgentInputRuntime.controller(player);
+		var agent = inputLease == null ? AgentInputRuntime.requireAgentId(player) : inputLease.agentId();
+		inputLease = inputController.acquireOrReuse(agent, InputOwner.NAVIGATION, 100, inputLease);
+		inputController.apply(inputLease, state);
+	}
+
 	private void releaseInput() {
 		if (inputLease == null) {
 			motorState = null;
@@ -1192,10 +1200,6 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	private void surface(ServerPlayer player, long nowEpochMs, Vec3 eyeTarget) {
-		if (inputLease == null) {
-			inputController = AgentInputRuntime.controller(player);
-			inputLease = inputController.acquire(AgentInputRuntime.requireAgentId(player), InputOwner.NAVIGATION, 100);
-		}
 		if (motorState == null) motorState = AgentInputStates.MotorState.initial(player.getYRot(), player.getXRot());
 		double dx = eyeTarget.x - player.getX(), dz = eyeTarget.z - player.getZ();
 		boolean across = dx * dx + dz * dz > 0.04D;
@@ -1205,24 +1209,20 @@ public final class ServerNavigationController implements ServerController {
 		var step = AgentInputStates.stepMotor(motorState,
 				new AgentInputStates.MotorTarget(yaw, rise ? SwimPlanning.SURFACING_PITCH : 0, across, rise, swimSprint), nowEpochMs);
 		motorState = step.state(); lastSprint = step.sprint() && !crouched;
-		inputController.apply(inputLease, new dev.agaminggod.mineagen.server.runtime.input.AgentInputState(
+		applyInput(player, new AgentInputState(
 				step.forward(), step.strafe(), step.jump(), crouched, lastSprint, false, false,
 				step.state().yaw(), step.state().pitch(), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 	}
 
 	/** Presses against {@code motion} at {@code amount} of full input; takes the lease if no walk input has yet. */
 	private void brake(ServerPlayer player, Vec3 motion, float amount) {
-		if (inputLease == null) {
-			inputController = AgentInputRuntime.controller(player);
-			inputLease = inputController.acquire(AgentInputRuntime.requireAgentId(player), InputOwner.NAVIGATION, 100);
-		}
 		boolean guarding = shieldToward != null;
 		float[] look = guarding ? shieldLook(player) : null;
 		float yaw = guarding ? look[0] : motorState == null ? player.getYRot() : motorState.yaw();
 		float pitch = guarding ? look[1] : motorState == null ? player.getXRot() : motorState.pitch();
 		float[] keys = brakeInput(motion, yaw);
 		lastSprint = false;
-		inputController.apply(inputLease, new dev.agaminggod.mineagen.server.runtime.input.AgentInputState(
+		applyInput(player, new AgentInputState(
 				keys[0] * amount, keys[1] * amount, false, crouched, false, false, guarding, yaw, pitch,
 				player.getInventory().getSelectedSlot(), guarding ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND));
 	}
@@ -1235,7 +1235,7 @@ public final class ServerNavigationController implements ServerController {
 		}
 		if (inputLease == null || motorState == null) return;
 		// Afloat, keep holding jump while planning; releasing it sank the body back under between plans.
-		inputController.apply(inputLease, new dev.agaminggod.mineagen.server.runtime.input.AgentInputState(
+		applyInput(player, new AgentInputState(
 				0.0F, 0.0F, SwimPlanning.floatJump(player.isInWater(), player.onGround(), player.isUnderWater()), crouched,
 				!crouched && lastSprint && !gapSprintGuard.active() && player.getFoodData().getFoodLevel() > 6,
 				false, false, motorState.yaw(), motorState.pitch(),
@@ -1423,10 +1423,6 @@ public final class ServerNavigationController implements ServerController {
 		double climbDz = player.getZ() - target.z;
 		boolean atClimbColumn = climbDx * climbDx + climbDz * climbDz <= 0.16D;
 		boolean descendingClimb = climbing && atClimbColumn && target.y < player.getY() - 0.15D;
-		if (inputLease == null) {
-			inputController = AgentInputRuntime.controller(player);
-			inputLease = inputController.acquire(AgentInputRuntime.requireAgentId(player), InputOwner.NAVIGATION, 100);
-		}
 		if (motorState == null) motorState = AgentInputStates.MotorState.initial(player.getYRot(), player.getXRot());
 		double steerDx = steer.x - player.getX();
 		double steerDz = steer.z - player.getZ();
@@ -1507,7 +1503,7 @@ public final class ServerNavigationController implements ServerController {
 		lastSprint = step.sprint() && !fire && !edgeCrouch && !crouched;
 		if (lavaRefusedCell != null && keysAfterReplanTick < 0 && plan != null && (step.forward() != 0.0F || step.strafe() != 0.0F))
 			keysAfterReplanTick = player.tickCount;
-		inputController.apply(inputLease, new dev.agaminggod.mineagen.server.runtime.input.AgentInputState(
+		applyInput(player, new AgentInputState(
 				fire ? brake[0] : step.forward(), fire ? brake[1] : step.strafe(), step.jump(), crouched || crouching || edgeCrouch, lastSprint,
 				false, guarding, step.state().yaw(), step.state().pitch(),
 				player.getInventory().getSelectedSlot(), guarding ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND
@@ -1790,10 +1786,6 @@ public final class ServerNavigationController implements ServerController {
 
 	/** One turn step toward the door with the feet still; true when a right-click toggles its open state. */
 	private boolean clickDoor(ServerPlayer player, BlockPos door, long nowEpochMs) {
-		if (inputLease == null) {
-			inputController = AgentInputRuntime.controller(player);
-			inputLease = inputController.acquire(AgentInputRuntime.requireAgentId(player), InputOwner.NAVIGATION, 100);
-		}
 		if (motorState == null) motorState = AgentInputStates.MotorState.initial(player.getYRot(), player.getXRot());
 		Vec3 aim = dev.agaminggod.mineagen.server.runtime.TargetSightline.block(player.level(),
 				net.minecraft.world.phys.shapes.CollisionContext.of(player), player.getEyePosition(), door, player.blockInteractionRange(), null);
@@ -1802,7 +1794,7 @@ public final class ServerNavigationController implements ServerController {
 		var step = AgentInputStates.stepMotor(motorState, new AgentInputStates.MotorTarget(look[0], look[1], false, false, false), nowEpochMs);
 		motorState = step.state();
 		lastSprint = false;
-		inputController.apply(inputLease, new dev.agaminggod.mineagen.server.runtime.input.AgentInputState(
+		applyInput(player, new AgentInputState(
 				0.0F, 0.0F, false, false, false, false, false, step.state().yaw(), step.state().pitch(),
 				player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 		if (doorCooldown > 0) {
@@ -1919,17 +1911,13 @@ public final class ServerNavigationController implements ServerController {
 			return fail(player, "LAVA_STEP", "Stopped before stepping into lava at " + cell.getX() + "," + cell.getY() + "," + cell.getZ()
 					+ "; plugging it with a block did not take within " + SEAL_TICKS / 20 + " s. Plug it or go round", currentProgress());
 		}
-		if (inputLease == null) {
-			inputController = AgentInputRuntime.controller(player);
-			inputLease = inputController.acquire(AgentInputRuntime.requireAgentId(player), InputOwner.NAVIGATION, 100);
-		}
 		if (motorState == null) motorState = AgentInputStates.MotorState.initial(player.getYRot(), player.getXRot());
 		BlockPos support = cell.relative(sealFace.getOpposite());
 		float[] look = TravelBuilder.lookAt(player.getEyePosition(), sealAim(support, sealFace));
 		var step = AgentInputStates.stepMotor(motorState, new AgentInputStates.MotorTarget(look[0], look[1], false, false, false), nowEpochMs);
 		motorState = step.state();
 		lastSprint = false;
-		inputController.apply(inputLease, new dev.agaminggod.mineagen.server.runtime.input.AgentInputState(
+		applyInput(player, new AgentInputState(
 				0.0F, 0.0F, false, true, false, false, false, step.state().yaw(), step.state().pitch(), sealSlot, InteractionHand.MAIN_HAND));
 		if (player.getInventory().getSelectedSlot() != sealSlot || !TravelBuilder.buildingBlock(player.getMainHandItem())) return TickResult.running(currentProgress());
 		BlockHitResult hit = TravelBuilder.crosshair(player);
@@ -2031,10 +2019,6 @@ public final class ServerNavigationController implements ServerController {
 			return;
 		}
 		if (!Double.isFinite(continuationHealth)) continuationHealth = player.getHealth();
-		if (inputLease == null) {
-			inputController = AgentInputRuntime.controller(player);
-			inputLease = inputController.acquire(AgentInputRuntime.requireAgentId(player), InputOwner.NAVIGATION, 100);
-		}
 		if (motorState == null) motorState = AgentInputStates.MotorState.initial(player.getYRot(), player.getXRot());
 		Vec3 ahead = destination.subtract(player.position());
 		AgentInputStates.MotorStep step = AgentInputStates.stepMotor(motorState, new AgentInputStates.MotorTarget(
@@ -2042,7 +2026,7 @@ public final class ServerNavigationController implements ServerController {
 				SwimPlanning.floatJump(player.isInWater(), player.onGround(), player.isUnderWater()), false), nowEpochMs);
 		motorState = step.state();
 		lastSprint = false;
-		inputController.apply(inputLease, new dev.agaminggod.mineagen.server.runtime.input.AgentInputState(
+		applyInput(player, new AgentInputState(
 				0.0F, 0.0F, step.jump(), crouched, false, false, false, motorState.yaw(), motorState.pitch(),
 				player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 	}
