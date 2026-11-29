@@ -54,6 +54,7 @@ final class SpawnerKillBox {
 	private boolean tucking, hadShield;
 	private int weapon = -1;
 	private int peeks, swings, kills, pickups, retreats;
+	private final java.util.TreeMap<String, Integer> refusals = new java.util.TreeMap<>();
 
 	boolean tick(ServerPlayer player, BlockPos cell, Direction door, Direction mouth, BlockPos spawner, LivingEntity named,
 			Item item, boolean mayCollect, ServerProtectionPolicy protection, Map<UUID, Long> chargedSince) {
@@ -143,6 +144,7 @@ final class SpawnerKillBox {
 			Vec3 point = TargetSightline.entity(player.level(), CollisionContext.of(player), eye, blaze.getBoundingBox(), reach);
 			if (point != null) { victim = blaze; strike = point; }
 		}
+		if (now % 10L == 0L && pickup == null) countRefusals(player, middle, item, hasShield, !mayCollect ? "noCollect" : now < nextPickup ? "cooldown" : shot != null || volleyDue ? "volley" : attacker != null ? "melee" : null);
 		if (mayCollect && now >= nextPickup && shot == null && !volleyDue && attacker == null) {
 			double pickupRange = hasShield ? SHIELDED_PICKUP_RANGE : SpawnerHold.STEP_OUT;
 			List<ItemEntity> rods = player.level().getEntitiesOfClass(ItemEntity.class, player.getBoundingBox().inflate(pickupRange),
@@ -203,6 +205,27 @@ final class SpawnerKillBox {
 			drive(player, to, guard, shield);
 		}
 		return true;
+	}
+
+	/** Why each rod near the cell is not being fetched this tick (sampled every 10 ticks), for the hand-back text. */
+	private void countRefusals(ServerPlayer player, Vec3 middle, Item item, boolean hasShield, String gate) {
+		double range = hasShield ? SHIELDED_PICKUP_RANGE : SpawnerHold.STEP_OUT;
+		for (ItemEntity rod : player.level().getEntitiesOfClass(ItemEntity.class, new net.minecraft.world.phys.AABB(middle, middle).inflate(SpawnerHold.COLLECT_RANGE),
+				r -> r.isAlive() && r.getItem().is(item))) {
+			Vec3 seenAt = dev.agaminggod.mineagen.server.perception.ObservedDrops.position(player, rod);
+			String why;
+			if (!rod.onGround()) why = "air";
+			else if (seenAt == null) why = "unseen";
+			else if (middle.distanceTo(seenAt) > range) why = Math.abs(seenAt.y - middle.y) >= 0.6D ? "farOffLevel" : "far";
+			else if (gate != null) why = gate;
+			else if (!witherClear(player, seenAt)) why = "wither";
+			else if (meleeThreat(player, seenAt) != null) why = "meleeAtRod";
+			else if (planPickupPath(player, seenAt, true)) why = "pathOk";
+			else if (planPickupPath(player, seenAt, false)) why = "margin";
+			else why = Math.abs(seenAt.y - middle.y) >= 0.6D ? "noPathOffLevel" : "noPath";
+			pickupPath.clear();
+			refusals.merge(why, 1, Integer::sum);
+		}
 	}
 
 	private static Vec3 tuckedBehindCorner(ServerPlayer player, Vec3 hide, Vec3 corner, Vec3 outward) {
@@ -327,7 +350,7 @@ final class SpawnerKillBox {
 	int swings() { return swings; }
 
 	String facts() { return peeks + " doorway peeks, " + swings + " sword swings, " + kills + " blaze kills, "
-			+ pickups + " short rod pickup attempts, " + retreats + " retreats behind the doorway wall"; }
+			+ pickups + " short rod pickup attempts, " + retreats + " retreats behind the doorway wall, rod samples " + refusals; }
 
 	void release() { input.release(); }
 
