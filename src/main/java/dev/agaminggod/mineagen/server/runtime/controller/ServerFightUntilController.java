@@ -344,6 +344,11 @@ public final class ServerFightUntilController implements ServerController {
 	private long drawHoldUntilMs = -1L;
 	private int holds;
 	private int attackerSoftEnds;
+	/** Armoured forest hunt: the same angry enderman's escapes in a row, and the ones passed over for it. */
+	private UUID escapeId;
+	private int escapesInRow;
+	private int escapedPassed;
+	static final int ARMOURED_ESCAPES = 5;
 	/** The low-health perch (endermen): the column's base cell, blocks placed, ticks spent; done once per call. */
 	private BlockPos perchBase;
 	private int perchPlaced;
@@ -1400,7 +1405,7 @@ public final class ServerFightUntilController implements ServerController {
 			return code;
 		}
 		if (killed || SOFT_ENDS.contains(code)) {
-			if (killed) { failuresInRow = 0; lastFailure = null; }
+			if (killed) { failuresInRow = 0; lastFailure = null; escapesInRow = 0; }
 			return code;
 		}
 		// A call that can still shoot keeps the mob for the bow: out of sword reach is no reason to pass it over there.
@@ -1411,6 +1416,19 @@ public final class ServerFightUntilController implements ServerController {
 					+ (int) UnreachableTargets.MOVED + " blocks");
 			// Out of reach and still hunting the body: not kept on, and not a failure in a row; the hunt looks for another.
 			if (attacking(player, endedTarget)) return code;
+		}
+		if (armouredForest && endedTarget != null && "TARGET_ESCAPED".equals(code)) {
+			// Armoured: an angry one that keeps slipping out of reach without coming down (one on a shelf 12 blocks up kept a
+			// 540 s hunt busy for 136 engagements in the 29 Nov trials) is passed over like an unreachable one, so the
+			// draw-over backs off for it to teleport across instead of chasing it again.
+			escapesInRow = id.equals(escapeId) ? escapesInRow + 1 : 1;
+			escapeId = id;
+			if (escapesInRow >= ARMOURED_ESCAPES && unreachable.failed(id, "TARGET_UNREACHABLE", true, false, endedTarget.position(), player.position(), player.tickCount)) {
+				escapesInRow = 0;
+				escapedPassed++;
+				note("passed over an angry minecraft:enderman that slipped out of reach " + ARMOURED_ESCAPES + " times in a row");
+				return code;
+			}
 		}
 		if (endedTarget != null && endedTarget.isAlive() && !endedTarget.isDeadOrDying() && attacking(player, endedTarget)) {
 			// It still hunts the body (an enderman that teleported off, out of reach or view): passing it over leaves the
@@ -2495,6 +2513,7 @@ public final class ServerFightUntilController implements ServerController {
 		if (forest != null) text.append("; ").append(forest.summary()).append("; shelters built: ").append(roofBuilds);
 		if (armouredForest) text.append(roofDropped ? "; armoured forest hunt: open ground (roof:true dropped, iron armour worn), walks on when quiet, far stares on"
 				: "; armoured forest hunt: walks on when quiet, far stares on");
+		if (armouredForest && escapedPassed > 0) text.append("; passed over ").append(escapedPassed).append(" angry enderm").append(escapedPassed == 1 ? "an" : "en").append(" that kept slipping out of reach");
 		if (armouredForest && unsafeHolds > 0) text.append("; held back from provoking on ground a hit could shove it off ").append(unsafeHolds).append(" time").append(unsafeHolds == 1 ? "" : "s");
 		if (armouredForest && forest != null && forest.startOvers() > 0) text.append("; held in the forest for new endermen ").append(forest.startOvers()).append(" time").append(forest.startOvers() == 1 ? "" : "s");
 		if (!endings.isEmpty()) text.append("; endings: ").append(endings);
