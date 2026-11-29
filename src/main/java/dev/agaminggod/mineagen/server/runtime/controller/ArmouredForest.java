@@ -11,8 +11,6 @@ import net.minecraft.world.entity.EquipmentSlot;
  * as it can see the body (vanilla: 64 blocks), so it teleports in. Without it the call waited under a roof for one to wander within 24 blocks and handed back after
  * 30 quiet seconds: 26 of 30 such hunts in the 27 Nov armoured model games ended that way, with endermen still in view
  * farther out, and the model left the forest after a few hand-backs (about 1 pearl a game).
- * It provokes only from ground where no hit can shove it off a lethal or unseen drop or into lava: on open ground the
- * first trials lost 5 of 6 armoured hunts to falls and lava after enderman hits.
  * Off with -Dmineagen.fight.armouredForest=false.
  */
 final class ArmouredForest {
@@ -41,14 +39,6 @@ final class ArmouredForest {
 
 	static boolean fit(boolean ironChest, int ironPieces) {
 		return ironChest || ironPieces >= 2;
-	}
-
-	/** How far an enderman's hit and its knockback can carry the body (blocks), checked before provoking one. */
-	static final double SHOVE_REACH = 3.0D;
-
-	/** Ground to provoke from: no lethal, lava or unseen drop within {@link #SHOVE_REACH} any way. */
-	static boolean safeFooting(BrinkGuard.Fall brink) {
-		return brink == null;
 	}
 
 	static boolean applies(boolean enderman, boolean pearls, boolean mayMove, boolean sneak, String biomeAtFeet, boolean armoured) {
