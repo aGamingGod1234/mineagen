@@ -1967,21 +1967,29 @@ public final class ServerActionExecutor {
 
 	/** fight_until; blazes at a seen fortress spawner get the body-owned spawner hold (roof:false keeps the open fight). */
 	private dev.agaminggod.mineagen.server.runtime.controller.ServerController fightUntil(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
-		boolean blaze = "minecraft:blaze".equals(string(arguments, "mob")) && "minecraft:blaze_rod".equals(string(arguments, "untilItem"));
-		BlockPos spawner = blaze && dev.agaminggod.mineagen.server.runtime.controller.SpawnerHold.ENABLED
-				? dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController.seenFortressSpawner(player) : null;
+		boolean blaze = "minecraft:blaze".equals(Identifier.parse(string(arguments, "mob")).toString())
+				&& "minecraft:blaze_rod".equals(Identifier.parse(string(arguments, "untilItem")).toString());
 		Boolean roof = arguments.has("roof") ? bool(arguments, "roof") : null;
-		// No spawner in view: the hold looks round for one first, then hands over to the ordinary fight (spawner null).
 		boolean nether = blaze && dev.agaminggod.mineagen.server.runtime.controller.SpawnerHold.ENABLED
 				&& player.level().dimension() == net.minecraft.world.level.Level.NETHER;
-		// pursue:false (stay put) and sneak:true (crouch on an edge) keep the ordinary fight: the hold walks to its cell
-		// site and on rod trips, and does not crouch.
-		// An explicit spot (x, y, z) also keeps it: the ordinary fight hunts and returns there, the hold would pick its own cell.
-		boolean constrained = arguments.has("pursue") && !bool(arguments, "pursue") || arguments.has("sneak") && bool(arguments, "sneak")
-				|| arguments.has("x") || arguments.has("y") || arguments.has("z");
-		if (!constrained && dev.agaminggod.mineagen.server.runtime.controller.SpawnerHold.applies(nether, blaze, roof, true))
-			return new dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController(player, arguments, protection, spawner,
-					roofing(request), GameClock.nowMs());
+		boolean box = dev.agaminggod.mineagen.server.runtime.controller.SpawnerHold.KILL_BOX;
+		// With the covered kill box on, pursue:false and sneak:true match fighting from cover without chasing.
+		boolean constrained = !box && (arguments.has("pursue") && !bool(arguments, "pursue") || arguments.has("sneak") && bool(arguments, "sneak"));
+		if (!constrained && dev.agaminggod.mineagen.server.runtime.controller.SpawnerHold.applies(nether, blaze, roof, true)) {
+			String weapon = arguments.has("weapon") ? dev.agaminggod.mineagen.protocol.ProtocolCodec.fightUntilWeapon(string(arguments, "weapon")) : "auto";
+			if (!box || !dev.agaminggod.mineagen.server.runtime.controller.ServerFightUntilController.needsRangedFight(player, weapon)) {
+				BlockPos spot = arguments.has("x") ? BlockPos.containing(number(arguments, "x"), number(arguments, "y"), number(arguments, "z")) : null;
+				BlockPos spawner = dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController.seenFortressSpawner(player, box ? spot : null);
+				// With no anchored spawner, let a spotless fight look round. A positioned hunt keeps its return point.
+				if (spot == null || box && spawner != null)
+					return new dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController(player, arguments, protection, spawner,
+							roofing(request), GameClock.nowMs());
+			}
+		}
+		if (nether && Boolean.TRUE.equals(roof)) {
+			arguments = arguments.deepCopy();
+			arguments.remove("roof");
+		}
 		return new dev.agaminggod.mineagen.server.runtime.controller.ServerFightUntilController(
 				player, arguments, protection, GameClock.nowMs(), "fight_until", null, roofing(request));
 	}
@@ -2002,6 +2010,10 @@ public final class ServerActionExecutor {
 			public dev.agaminggod.mineagen.server.runtime.controller.ServerController shelter(BlockPos center, Direction opening, String itemId, boolean sneak, long timeoutMs, long now) {
 				return new dev.agaminggod.mineagen.server.runtime.controller.ServerShelterController(center, opening, true, false, timeoutMs, now,
 						shelterEnvironment(parent, itemId)).crouched(sneak);
+			}
+			public dev.agaminggod.mineagen.server.runtime.controller.ServerController shelterTurn(BlockPos doorway, Direction opening, Direction mouth, String itemId, long timeoutMs, long now) {
+				return dev.agaminggod.mineagen.server.runtime.controller.ServerShelterController.turn(doorway, opening, mouth, timeoutMs, now,
+						shelterEnvironment(parent, itemId)).crouched(true);
 			}
 			public dev.agaminggod.mineagen.server.runtime.controller.ServerController seal(BlockPos center, Direction opening, String itemId, long timeoutMs, long now) {
 				return new dev.agaminggod.mineagen.server.runtime.controller.ServerShelterController(center, opening, true, true, timeoutMs, now,

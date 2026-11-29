@@ -1448,7 +1448,7 @@ public final class ServerFightController implements ServerController {
 		return BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
 	}
 
-	private static boolean operatorControlled(ServerPlayer player) {
+	static boolean operatorControlled(ServerPlayer player) {
 		return AgentInputRuntime.findAgentId(player)
 				.map(agentId -> AgentControlReservations.isReserved(player.level().getServer(), agentId))
 				.orElse(false);
@@ -1547,7 +1547,7 @@ public final class ServerFightController implements ServerController {
 		return point == null ? null : ServerLookController.anglesTo(eye, point);
 	}
 
-	private static boolean clearSwing(ServerPlayer player, Vec3 eye, float yaw, float pitch, AABB box, double range) {
+	static boolean clearSwing(ServerPlayer player, Vec3 eye, float yaw, float pitch, AABB box, double range) {
 		return EntityHitboxSight.clearRay(player.level(), CollisionContext.of(player), eye, yaw, pitch, box, range);
 	}
 

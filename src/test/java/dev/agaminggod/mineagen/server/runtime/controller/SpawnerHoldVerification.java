@@ -25,6 +25,7 @@ public final class SpawnerHoldVerification {
 		verifyHandBacks();
 		verifyEngineEnds();
 		verifySite();
+		verifyKillBox();
 		verifyCollect();
 		verifyEat();
 		verifyBreach();
@@ -121,6 +122,49 @@ public final class SpawnerHoldVerification {
 			check(stop.equals(SpawnerHold.engineEnd(stop)), "H9 the engine's " + stop + " hands the hold back");
 		for (String restart : new String[] {"NO_TARGET_SEEN", "AREA_CLEARED", "TARGET_OUT_OF_REACH", "TARGET_NOT_VISIBLE", "PATH_BLOCKED", "LOW_HEALTH_BAILOUT"})
 			check(SpawnerHold.engineEnd(restart) == null, "the engine's " + restart + " restarts it in the cell");
+	}
+
+	private static void verifyKillBox() {
+		check(SpawnerHold.boxInRange(3.0D, 0) && SpawnerHold.boxInRange(10.0D, 0) && SpawnerHold.boxInRange(4.0D, -1)
+				&& SpawnerHold.boxInRange(5.0D, 2) && SpawnerHold.boxInRange(5.0D, 3),
+				"kill box accepts deck level, one step below, and overlooking walkways up to three blocks above");
+		check(!SpawnerHold.boxInRange(2.0D, 0) && !SpawnerHold.boxInRange(10.1D, 0) && !SpawnerHold.boxInRange(6.0D, -2)
+				&& !SpawnerHold.boxInRange(6.0D, -3) && !SpawnerHold.boxInRange(5.0D, 4),
+				"kill box rejects positions beside, too far, two+ blocks below, or four+ blocks above the spawner");
+		check(!SpawnerHold.boxElevated(1) && SpawnerHold.boxElevated(2) && SpawnerHold.boxElevated(3),
+				"overlooking walkways above SITE_ABOVE are flagged as elevated fallback sites");
+		check(SpawnerHold.boxInRange(Math.sqrt(8.0D), 0)
+				&& SpawnerKillBox.hidePosition(new BlockPos(2, 0, 2), Direction.WEST).subtract(0.5D, 0.0D, 0.5D).horizontalDistance() >= 3.0D,
+				"the five-wide deck's corner can tuck three blocks from the spawner behind the doorway");
+		check(SpawnerHold.needsBoxRecovery(13.9F, false, false) && !SpawnerHold.needsBoxRecovery(14.0F, false, false),
+				"the kill box starts recovering below seven hearts");
+		check(SpawnerHold.needsBoxRecovery(15.4F, true, false) && !SpawnerHold.needsBoxRecovery(17.5F, true, false)
+				&& SpawnerHold.needsBoxRecovery(20.0F, false, true),
+				"burning seals below 15.5 health instead of sealing on every grazing 17.5-health fireball, and a replaceable broken shield still returns at full health");
+		check(SpawnerHold.boxPeekAllowed(false, false, true, true), "shielded peek can step out while a blaze is only starting its charge");
+		check(!SpawnerHold.boxPeekAllowed(false, true, true, true), "shielded peek holds behind the wall when a volley is closing");
+		check(!SpawnerHold.boxPeekAllowed(false, false, false, true) && SpawnerHold.boxPeekAllowed(false, false, false, false),
+				"unshielded peek waits while any blaze is charged in sight");
+		check(!SpawnerHold.boxFloorCollectAllowed(true, false, 120L, -1, 20.0F, 5.0D)
+				&& SpawnerHold.boxFloorCollectAllowed(true, false, SpawnerHold.BOX_SKIPPED_ROD_TICKS, -1, 20.0F, 5.0D),
+				"fresh flat close rods stay with SpawnerKillBox for 10 s before falling back to KillDropCollector");
+		check(SpawnerHold.boxFloorCollectAllowed(true, true, 60L, -1, 16.0F, 5.0D),
+				"settled off-level or farther rods are collected in a lull when shielded and healthy");
+		check(SpawnerHold.boxFloorCollectAllowed(false, true, 60L, -1, 16.0F, 12.0D),
+				"unshielded rods are collected only when all blazes are past BLAZE_CLEAR");
+		check(!SpawnerHold.boxFloorCollectAllowed(true, true, 60L, 10, 20.0F, 12.0D)
+				&& !SpawnerHold.boxFloorCollectAllowed(false, true, 60L, -1, 20.0F, 9.0D),
+				"no early collection while a blaze is charging or unshielded with a blaze within BLAZE_CLEAR");
+		check(SpawnerHold.boxLedgeCollectAllowed(true, 20L, -1, 1)
+				&& SpawnerHold.boxLedgeCollectAllowed(false, 20L, -1, 0)
+				&& !SpawnerHold.boxLedgeCollectAllowed(false, 20L, -1, 1)
+				&& !SpawnerHold.boxLedgeCollectAllowed(true, 20L, 5, 0),
+				"ledge pickup allows shielded lull or unshielded clear lull");
+		check(SpawnerHold.canApproachSpawner(0, 0, 14.0D, 0, false) && SpawnerHold.canApproachSpawner(0, 1, 5.0D, -3, false)
+				&& SpawnerHold.canApproachSpawner(0, 2, 4.0D, 0, true)
+				&& !SpawnerHold.canApproachSpawner(0, SpawnerHold.MAX_APPROACH_TRIES, 14.0D, -3, true)
+				&& !SpawnerHold.canApproachSpawner(1, 0, 14.0D, -3, true),
+				"bounded approach walks closer or onto the spawner level before giving up on finding a site");
 	}
 
 	private static void verifySite() {

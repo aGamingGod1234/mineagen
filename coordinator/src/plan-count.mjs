@@ -1,3 +1,5 @@
+import { blazeHold } from './spawner-hold.mjs';
+
 // Count mode from the plan: a fight_target or use_ranged on a mob whose drop is an open counted need of the model's
 // own plan (a has:<item>*N check) runs to that count, as if the model had passed untilItem/untilCount. The model's
 // own untilItem/untilCount, or single:true, keeps its call as written. Nothing starts from this; it only fills fields
@@ -42,6 +44,9 @@ export function countSkillDurationMs(action) {
 	const args = action?.arguments;
 	if (args === null || typeof args !== 'object') return null;
 	const timeout = Number.isSafeInteger(args.timeoutMs) && args.timeoutMs > 0 ? args.timeoutMs : null;
+	// A multi-rod spawner hold gets time to farm, then to heal and get out with the rods.
+	if (blazeHold(action) && args.untilCount >= 2)
+		return COUNT_FIGHT_MAX_MS + 180_000;
 	if (action.actionType === 'fight_until') return Math.min(COUNT_FIGHT_MAX_MS, timeout ?? COUNT_FIGHT_MIN_MS) + COUNT_FIGHT_COLLECT_MS;
 	if (PLAN_COUNT_ACTIONS.has(action.actionType) && args.untilItem !== undefined)
 		return Math.min(COUNT_FIGHT_MAX_MS, Math.max(COUNT_FIGHT_MIN_MS, timeout ?? 0)) + COUNT_FIGHT_COLLECT_MS;

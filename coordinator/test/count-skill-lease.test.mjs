@@ -17,7 +17,8 @@ test('count skill durations mirror the body clamp', () => {
 	assert.equal(fight({ targetId: BLAZE, timeoutMs: 15_000 }), null, 'a single fight keeps its own timeout');
 	assert.equal(fight({ targetId: BLAZE, untilItem: 'minecraft:blaze_rod', untilCount: 6, timeoutMs: 15_000, collect: false }), 200_000);
 	assert.equal(fight({ targetId: BLAZE, untilItem: 'minecraft:blaze_rod', untilCount: 6, timeoutMs: 900_000 }), 620_000);
-	assert.equal(countSkillDurationMs({ actionType: 'fight_until', arguments: { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 6 } }), 200_000);
+	assert.equal(countSkillDurationMs({ actionType: 'fight_until', arguments: { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 6, roof: false } }), 200_000);
+	assert.equal(countSkillDurationMs({ actionType: 'fight_until', arguments: { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 7, timeoutMs: 45_000 } }), 780_000);
 	assert.equal(countSkillDurationMs({ actionType: 'fight_until', arguments: { timeoutMs: 30_000 } }), 50_000, 'fight_until runs its own timeoutMs');
 });
 

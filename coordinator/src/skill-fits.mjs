@@ -19,6 +19,17 @@ const MELEE = /^minecraft:(wooden|golden|stone|copper|iron|diamond|netherite)_(s
 const GOLD_ARMOUR = /^minecraft:golden_(helmet|chestplate|leggings|boots)$/;
 const WORN = new Set(['head', 'chest', 'legs', 'feet']);
 
+/** Nearest seen or remembered blaze spawner within fighting distance. */
+function blazeSpawnerDistance(o, sightings) {
+	const at = o.position ?? o.player?.position ?? o.player;
+	if (![at?.x, at?.y, at?.z].every(Number.isFinite)) return null;
+	const blocks = remembered(o, 'blocks') ? [] : [...(o.blocks ?? []), ...(o.landmarks ?? [])];
+	const rows = [...blocks.filter(b => b?.blockId === 'minecraft:spawner'),
+		...sightings.filter(r => r?.kind === 'spawner' && (r.mob === 'minecraft:blaze' || r.mob === undefined && r.nether === true))];
+	const nearest = Math.min(...rows.map(row => Math.hypot(row.x - at.x, row.y - at.y, row.z - at.z)).filter(Number.isFinite));
+	return nearest <= FIGHT_RANGE ? nearest : null;
+}
+
 /**
  * needs: the plan's open counted needs in plan order, { id, have, need } (have < need). sightings: remembered source rows
  * (kind spawner with mob or nether). lavaPools: remembered still lava ({ dimension, x, y, z, sources, cells }).
@@ -34,6 +45,7 @@ export function skillFitsLine({ observation: o = null, needs = [], sightings = [
 	const nearest = (type, range, ok = () => true) => entities.filter(e => e.type === type && e.distance <= range && ok(e)).sort((a, b) => a.distance - b.distance)[0] ?? null;
 	const away = row => Math.hypot(row.x - at.x, row.y - at.y, row.z - at.z);
 	const dimension = o.world?.dimension;
+	const spawner = dimension === 'minecraft:the_nether' ? blazeSpawnerDistance(o, sightings) : null;
 	const running = o.currentAction?.active === true ? o.currentAction.actionType : null;
 	const melee = items.filter(i => MELEE.test(i.itemId)).sort((a, b) => tier(b.itemId) - tier(a.itemId))[0]?.itemId.slice(10) ?? null;
 	const bow = count(/^minecraft:(bow|crossbow)$/) > 0 ? count(/^minecraft:(arrow|spectral_arrow|tipped_arrow)$/) : 0;
@@ -41,14 +53,10 @@ export function skillFitsLine({ observation: o = null, needs = [], sightings = [
 
 	const blaze = need => {
 		if (dimension !== 'minecraft:the_nether' || running === 'fight_until' || (!melee && !bow)) return null;
-		const blocks = remembered(o, 'blocks') ? [] : [...(o.blocks ?? []), ...(o.landmarks ?? [])];
-		const spawners = [...blocks.filter(b => b?.blockId === 'minecraft:spawner' && [b.x, b.y, b.z].every(Number.isFinite)),
-			...sightings.filter(r => r?.kind === 'spawner' && (r.mob === 'minecraft:blaze' || r.mob === undefined && r.nether === true) && [r.x, r.y, r.z].every(Number.isFinite))]
-			.map(away).filter(d => d <= FIGHT_RANGE).sort((a, b) => a - b);
 		const mob = nearest('minecraft:blaze', FIGHT_RANGE);
-		if (!spawners.length && !mob) return null;
+		if (spawner === null && !mob) return null;
 		const gear = [melee, bow ? `bow + ${bow} arrows` : null].filter(Boolean).join(', ');
-		return `fight_until mob:minecraft:blaze untilItem:minecraft:blaze_rod untilCount:${need.need} (${spawners.length ? `spawner ${m(spawners[0])}` : `blaze ${m(mob.distance)}`}, ${gear}, rods ${need.have}/${need.need})`;
+		return `fight_until mob:minecraft:blaze untilItem:minecraft:blaze_rod untilCount:${need.need} (${spawner === null ? `blaze ${m(mob.distance)}` : `spawner ${m(spawner)}`}, ${gear}, rods ${need.have}/${need.need})`;
 	};
 	const enderman = need => {
 		// An enderman is always fought in melee (fight_until never shoots one).
@@ -89,7 +97,8 @@ export function skillFitsLine({ observation: o = null, needs = [], sightings = [
 		return ore && `break_block x:${ore.c.x} y:${ore.c.y} z:${ore.c.z} with ${pick.itemId.slice(10)} (iron ore seen ${m(ore.d)}; for ${need.step ?? 'iron'}; click reach/line must be clear)`;
 	};
 	const ways = { 'minecraft:raw_iron': [iron], 'minecraft:iron_ingot': [iron], 'minecraft:iron_ore': [iron], 'minecraft:deepslate_iron_ore': [iron], 'minecraft:blaze_rod': [blaze], 'minecraft:ender_pearl': [enderman, barter], 'minecraft:obsidian': [cast] };
-	for (const need of needs) {
+	const atSpawner = spawner === null ? null : needs.find(need => need?.id === 'minecraft:blaze_rod' && need.have < need.need);
+	for (const need of atSpawner ? [atSpawner, ...needs.filter(need => need !== atSpawner)] : needs) {
 		if (!(need?.have < need?.need)) continue;
 		for (const way of ways[need.id] ?? []) {
 			const line = way(need);
@@ -580,6 +589,8 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		// Standing in a warped forest with pearls short, the hunt here comes first: 26 Nov games named the fortress on
 		// 954 of 1,038 pearls-short Nether wakes and walked out of forests after short hunts. The fortress follows.
 		// Only when fit to fight (forestFit): the 26 Nov games that hunted hurt, unarmed or hungry died 4 times to 0.
+		if (rodsShort > 0 && blazeSpawnerDistance(o, memory?.known?.sightings ?? []) !== null)
+			return line(`hold the spawner with fight_until for ${rodsPlanned} blaze_rods before switching to pearls`, planFacts);
 		if (pearlsShort > 0 && o.world?.biome === 'minecraft:warped_forest' && o.world?.reducedDebugInfo !== true && getSwitch('route.forestPearls').value && forestFit(o, items, count))
 			return line(`hunt here first: fight_until minecraft:enderman untilItem minecraft:ender_pearl untilCount ${eyesPlanned}; call it again after a hand-back${rodsShort > 0 ? `; then find a fortress for ${rodsPlanned} blaze_rods` : ''}`, planFacts);
 		if (rodsShort > 0) {

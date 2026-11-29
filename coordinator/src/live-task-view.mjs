@@ -565,7 +565,8 @@ export class LiveTaskViews {
  }
  /** One goal skill whose preconditions hold now (skill-fits.mjs), from the plan's open counted needs; null otherwise. */
  skillLine(record) {
-  const needs = this.openNeeds(record, { frame: true });
+  const needs = this.openNeeds(record, { frame: true }).map(need => beatsTheGame(record.currentGoalSpec)
+   && need.id === 'minecraft:blaze_rod' && need.need === 6 ? { ...need, need: 7 } : need);
   const state = this.#state(record), { known } = this.#memory(record, state);
   const step = firstUnfinished(state);
   if (step?.check && /tool:pickaxe:iron\+/.test(step.check) && !needs.some(n => n.id === 'minecraft:iron_ingot')) {
@@ -1262,8 +1263,10 @@ export function openOrder(plan, facts, observation, known = null, held = null, h
  }, 0);
  const warped = observation?.world?.biome === 'minecraft:warped_forest';
  const started = s => { try { return evaluatePlanCheck(s.check, observation, known).terms.some(t => t.type === 'has' && t.ok === false && t.metric > 0); } catch { return false; } };
- const here = s => (warped && pearlsWanted(s.check) !== null) || (s.check !== null && started(s)) ? 100 : 0;
- const rank = s => manual(s) ? 2 : s.dependsOn.length ? 0 : 1;
+ const farming = s => dimension === 'minecraft:the_nether' && /(?:^| )has:minecraft:blaze_rod\*/.test(s.check ?? '')
+  && (started(s) || sighted(s) > 0);
+ const here = s => farming(s) ? 200 : (warped && pearlsWanted(s.check) !== null) || (s.check !== null && started(s)) ? 100 : 0;
+ const rank = s => manual(s) ? 2 : s.dependsOn.length || farming(s) ? 0 : 1;
  return [0, 1, 2].flatMap(r => steps.filter(s => rank(s) === r).map((s, i) => ({ s, i, n: r === 0 ? here(s) + sighted(s) : 0 })).sort((a, b) => b.n - a.n || a.i - b.i).map(row => row.s.id));
 }
 /**

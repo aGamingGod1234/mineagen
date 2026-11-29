@@ -18,6 +18,7 @@ import dev.agaminggod.mineagen.server.runtime.input.AgentInputStates;
 import dev.agaminggod.mineagen.server.runtime.input.InputLease;
 import dev.agaminggod.mineagen.server.runtime.input.InputOwner;
 import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController;
+import dev.agaminggod.mineagen.server.runtime.reflex.ReflexSensors;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.InteractionHand;
@@ -161,6 +162,7 @@ public final class ServerNavigationController implements ServerController {
 	private long stallTimeoutMs = STALL_TIMEOUT_MS;
 	private int maxReplans = MAX_REPLANS;
 	private boolean seenRouteOnly;
+	private Vec3 shieldToward;
 	private Map<BlockPos, BlockState> walkedGround = Map.of();
 
 	public ServerNavigationController(
@@ -239,6 +241,11 @@ public final class ServerNavigationController implements ServerController {
 	 */
 	ServerNavigationController seenRouteOnly() {
 		this.seenRouteOnly = true;
+		return this;
+	}
+
+	ServerNavigationController guardsWithShield(Vec3 danger) {
+		this.shieldToward = danger;
 		return this;
 	}
 
@@ -1209,16 +1216,23 @@ public final class ServerNavigationController implements ServerController {
 
 	/** Presses against {@code motion} at {@code amount} of full input; takes the lease if no walk input has yet. */
 	private void brake(ServerPlayer player, Vec3 motion, float amount) {
-		float yaw = motorState == null ? player.getYRot() : motorState.yaw(), pitch = motorState == null ? player.getXRot() : motorState.pitch();
+		boolean guarding = shieldToward != null;
+		float[] look = guarding ? shieldLook(player) : null;
+		float yaw = guarding ? look[0] : motorState == null ? player.getYRot() : motorState.yaw();
+		float pitch = guarding ? look[1] : motorState == null ? player.getXRot() : motorState.pitch();
 		float[] keys = brakeInput(motion, yaw);
 		lastSprint = false;
 		applyInput(player, new AgentInputState(
-				keys[0] * amount, keys[1] * amount, false, crouched, false, false, false, yaw, pitch,
-				player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
+				keys[0] * amount, keys[1] * amount, false, crouched, false, false, guarding, yaw, pitch,
+				player.getInventory().getSelectedSlot(), guarding ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND));
 	}
 
 	/** Holds the lease, view and sprint with no movement keys while a route is being planned. */
 	private void coast(ServerPlayer player) {
+		if (shieldToward != null) {
+			brake(player, Vec3.ZERO, 0.0F);
+			return;
+		}
 		if (inputLease == null || motorState == null) return;
 		// Afloat, keep holding jump while planning; releasing it sank the body back under between plans.
 		applyInput(player, new AgentInputState(
@@ -1440,6 +1454,13 @@ public final class ServerNavigationController implements ServerController {
 			if (wall != null) targetYaw = (float) Math.toDegrees(Math.atan2(-wall.getStepX(), wall.getStepZ()));
 			moveYaw = Float.NaN;
 		}
+		boolean guarding = shieldToward != null && !swimming && !climbing;
+		if (guarding) {
+			float[] look = shieldLook(player);
+			moveYaw = (float) Math.toDegrees(Math.atan2(-steerDx, steerDz));
+			targetYaw = look[0];
+			targetPitch = look[1];
+		}
 		float facing = motorState == null ? player.getYRot() : motorState.yaw();
 		boolean jump = !lineUpForJump && !turningIntoNotch(world, plan == null ? List.of() : plan.nodes(), waypointIndex, facing)
 				&& jumpPending(player, world, waypoint, target);
@@ -1484,9 +1505,15 @@ public final class ServerNavigationController implements ServerController {
 			keysAfterReplanTick = player.tickCount;
 		applyInput(player, new AgentInputState(
 				fire ? brake[0] : step.forward(), fire ? brake[1] : step.strafe(), step.jump(), crouched || crouching || edgeCrouch, lastSprint,
-				false, false, step.state().yaw(), step.state().pitch(),
-				player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND
+				false, guarding, step.state().yaw(), step.state().pitch(),
+				player.getInventory().getSelectedSlot(), guarding ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND
 		));
+	}
+
+	private float[] shieldLook(ServerPlayer player) {
+		var shot = ReflexSensors.blockableShot(player, 1.0D);
+		Vec3 source = shot == null ? shieldToward : ReflexSensors.shieldFacing(shot);
+		return TravelBuilder.lookAt(player.getEyePosition(), source);
 	}
 
 	/** Include this tick's acceleration: a brake can leave reverse velocity which forward input immediately reverses. */
@@ -1987,6 +2014,10 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	private void lookForContinuation(ServerPlayer player, long nowEpochMs) {
+		if (shieldToward != null) {
+			coast(player);
+			return;
+		}
 		if (!Double.isFinite(continuationHealth)) continuationHealth = player.getHealth();
 		if (motorState == null) motorState = AgentInputStates.MotorState.initial(player.getYRot(), player.getXRot());
 		Vec3 ahead = destination.subtract(player.position());

@@ -42,6 +42,19 @@ test('fight_until enderman: pearls open, an enderman within 24 m, a melee weapon
 	assert.equal(skillFitsLine({ observation: sample({ items: [item('iron_sword')], entities: [mob('enderman', 10)] }), needs: [] }), null, 'no open need');
 });
 
+test('at a blaze spawner, skillFits finishes a dragon plan’s rods before an available pearl hunt', async () => {
+	const views = new LiveTaskViews(), r = { ...record(), currentGoalSpec: {
+		predicate: { type: 'entity_killed_by_agent', entityType: 'minecraft:ender_dragon' },
+	} };
+	await views.observe(r, sample({ items: [item('iron_sword'), item('blaze_rod')],
+		blocks: [{ blockId: 'minecraft:spawner', x: 8, y: 64, z: 0 }], entities: [mob('enderman', 6)] }));
+	await views.operate(r, normalizeMinecraftToolCall('taskPlan', { operation: 'replace', plan: { steps: [
+		step('pearls', 'has:minecraft:ender_pearl*12'), step('rods', 'has:minecraft:blaze_rod*6 | has:minecraft:ender_eye*12'),
+	] } }));
+	assert.equal(views.skillLine(r), 'fight_until mob:minecraft:blaze untilItem:minecraft:blaze_rod untilCount:7 (spawner 8 m, iron_sword, rods 1/7)');
+	assert.match(views.progress(r), /open rods.*open pearls/);
+});
+
 test('barter_until: pearls open, gold held, gold armour worn or carried, a calm adult piglin within 32 m', () => {
 	const piglin = mob('piglin', 6.2);
 	assert.equal(skillFitsLine({ observation: sample({ items: goldKit, entities: [piglin] }), needs: [{ ...pearls, have: 4 }] }),

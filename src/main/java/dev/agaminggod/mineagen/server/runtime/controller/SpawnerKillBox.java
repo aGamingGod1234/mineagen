@@ -1,0 +1,308 @@
+package dev.agaminggod.mineagen.server.runtime.controller;
+
+import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
+import dev.agaminggod.mineagen.client.navigation.GridPosition;
+import dev.agaminggod.mineagen.compat.McEntityTypes;
+import dev.agaminggod.mineagen.server.perception.SeenTerrain;
+import dev.agaminggod.mineagen.server.runtime.ArmSwing;
+import dev.agaminggod.mineagen.server.runtime.InventoryRoom;
+import dev.agaminggod.mineagen.server.runtime.ServerProtectionPolicy;
+import dev.agaminggod.mineagen.server.runtime.TargetSightline;
+import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
+import dev.agaminggod.mineagen.server.runtime.reflex.ReflexSensors;
+import java.util.Comparator;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Blaze;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+
+/** Moves between the back of the cell and the covered threshold. Distance to a blaze never drives movement. */
+final class SpawnerKillBox {
+	private static final long HIDE_TICKS = 12, PEEK_TICKS = 5, PEEK_WALK_TICKS = 48, PICKUP_TICKS = 150;
+	private static final double CLOSE_ENOUGH = 0.17D;
+	static final double SHIELDED_PICKUP_RANGE = 7.0D;
+	private final CombatInputLease input = new CombatInputLease();
+	private ItemEntity pickup;
+	private final ArrayDeque<Vec3> pickupPath = new ArrayDeque<>();
+	private boolean returning;
+	private long pickupDeadline, nextPickup;
+	private long peekStarted = -1L, peekUntil, nextPeek;
+	private boolean tucking, hadShield;
+	private int weapon = -1;
+	private int peeks, swings, kills, pickups, retreats;
+
+	boolean tick(ServerPlayer player, BlockPos cell, Direction door, Direction mouth, BlockPos spawner, LivingEntity named,
+			Item item, boolean mayCollect, ServerProtectionPolicy protection, Map<UUID, Long> chargedSince) {
+		long now = player.level().getGameTime();
+		Vec3 middle = Vec3.atBottomCenterOf(cell);
+		Vec3 forward = new Vec3(door.getStepX(), 0.0D, door.getStepZ());
+		Vec3 corner = Vec3.atBottomCenterOf(cell.relative(door));
+		Vec3 hide = hidePosition(cell, door);
+		Direction out = mouth == null ? door : mouth;
+		Vec3 outward = new Vec3(out.getStepX(), 0.0D, out.getStepZ());
+		Vec3 threshold = corner.add(outward.scale(0.29D));
+		Vec3 doorView = corner.add(outward.scale(3.0D)).add(0.0D, 1.4D, 0.0D);
+		Vec3 spawnerView = Vec3.atCenterOf(spawner).add(0.0D, 0.8D, 0.0D);
+		Projectile shot = ReflexSensors.blockableShot(player, 1.0D);
+		LivingEntity charged = player.level().getEntitiesOfClass(Blaze.class, player.getBoundingBox().inflate(16),
+				blaze -> blaze.isAlive() && blaze.isOnFire() && blaze.getTarget() == player && blaze.hasLineOfSight(player))
+				.stream().min(Comparator.<Blaze>comparingLong(blaze -> chargedSince.getOrDefault(blaze.getUUID(), now))
+						.thenComparingDouble(player::distanceToSqr)).orElse(null);
+		boolean volleyDue = charged != null && now - chargedSince.getOrDefault(charged.getUUID(), now)
+				>= SpawnerHold.CHARGE_TICKS - SpawnerHold.SHIELD_READY_TICKS;
+		boolean chargeClosing = charged != null && now - chargedSince.getOrDefault(charged.getUUID(), now) >= SpawnerHold.CHARGE_TICKS - 22;
+		Blaze attacker = meleeThreat(player, player.position());
+		Vec3 guard = shot != null ? ReflexSensors.shieldFacing(shot) : attacker != null ? attacker.getEyePosition()
+				: charged != null ? charged.getEyePosition() : doorView;
+		boolean underRoof = cell.equals(player.blockPosition()) || cell.relative(door).equals(player.blockPosition());
+		boolean hasShield = player.getOffhandItem().is(Items.SHIELD);
+		boolean justLostShield = hadShield && !hasShield;
+		hadShield = hasShield;
+
+		if (pickup != null) {
+			boolean almostThere = player.position().distanceToSqr(pickup.position()) <= 1.21D;
+			if (!justLostShield && mayCollect && pickup.isAlive() && now < pickupDeadline && attacker == null && meleeThreat(player, pickup.position()) == null
+					&& (shot == null && !volleyDue || almostThere && player.isBlocking()) && witherClear(player, pickup.position())) {
+				if (followPickupPath(player, pickup.position(), guard, true)) return true;
+			}
+			pickup = null;
+			pickupPath.clear();
+			returning = true;
+			nextPickup = now + HIDE_TICKS;
+		}
+		if (returning || !underRoof) {
+			if (player.blockPosition().equals(cell)) {
+				returning = false;
+				pickupPath.clear();
+			} else {
+				if (pickupPath.isEmpty() && !planPickupPath(player, middle, false)) return false;
+				returning = true;
+				return followPickupPath(player, middle, guard, false);
+			}
+		}
+		if (justLostShield || !tucking && !cell.equals(player.blockPosition()) && attacker == null
+				&& !SpawnerHold.boxPeekAllowed(shot != null, chargeClosing, hasShield, charged != null)) {
+			tucking = true;
+			retreats++;
+			peekStarted = -1L;
+		}
+		if (tucking) {
+			if (attacker == null && player.position().distanceToSqr(hide) > CLOSE_ENOUGH * CLOSE_ENOUGH) {
+				Vec3 to = mouth == null ? hide : tuckedBehindCorner(player, hide, corner, outward);
+				// A held shield slows down the step behind the wall. Block only when a shot is already close.
+				drive(player, to, guard, shot != null && ReflexSensors.blockableShot(player, 0.25D) != null);
+				return true;
+			}
+			tucking = false;
+			nextPeek = now + HIDE_TICKS;
+		}
+
+		Vec3 strike = null;
+		LivingEntity victim = null;
+		if (HotbarWeapons.needsReselection(weapon, weapon < 0 ? 0 : HotbarWeapons.rank(player.getInventory().getItem(weapon)))) {
+			weapon = CombatPlanning.bestWeaponSlot(HotbarWeapons.candidates(player), player.getInventory().getSelectedSlot());
+		}
+		var range = player.getAttackRangeWith(player.getMainHandItem());
+		double reach = Math.min(4.0D, range.effectiveMaxRange(player));
+		Vec3 eye = player.getEyePosition();
+		for (Blaze blaze : player.level().getEntitiesOfClass(Blaze.class, player.getBoundingBox().inflate(reach),
+				b -> b.isAlive() && !b.isDeadOrDying() && (named == null || named == b || b.getTarget() == player))) {
+			if (victim != null && blaze.distanceToSqr(player) >= victim.distanceToSqr(player)
+					|| !protection.mayInteractWithEntity(player, blaze) || !ObservationVisibility.canSeeEntity(player, blaze)
+					|| !range.isInRange(player, blaze.getBoundingBox(), 0.0D)) continue;
+			Vec3 point = TargetSightline.entity(player.level(), CollisionContext.of(player), eye, blaze.getBoundingBox(), reach);
+			if (point != null) { victim = blaze; strike = point; }
+		}
+		if (mayCollect && now >= nextPickup && shot == null && !volleyDue && attacker == null) {
+			double pickupRange = hasShield ? SHIELDED_PICKUP_RANGE : SpawnerHold.STEP_OUT;
+			List<ItemEntity> rods = player.level().getEntitiesOfClass(ItemEntity.class, player.getBoundingBox().inflate(pickupRange),
+					rod -> {
+						if (!rod.isAlive() || !rod.getItem().is(item) || !rod.onGround()) return false;
+						Vec3 seenAt = dev.agaminggod.mineagen.server.perception.ObservedDrops.position(player, rod);
+						return seenAt != null && middle.distanceTo(seenAt) <= pickupRange
+								&& protection.mayTakeEntity(player, rod)
+								&& InventoryRoom.canTake(player, rod.getItem()) && witherClear(player, seenAt);
+					})
+				.stream().sorted(Comparator.comparingDouble(player::distanceToSqr)).toList();
+			for (ItemEntity rod : rods) {
+				Vec3 seenAt = dev.agaminggod.mineagen.server.perception.ObservedDrops.position(player, rod);
+				if (seenAt == null || meleeThreat(player, seenAt) != null || !planPickupPath(player, seenAt, true)) continue;
+				pickup = rod;
+				// Shield use slows the walk. A trip across the full seven blocks needs two more seconds.
+				pickupDeadline = now + PICKUP_TICKS + (middle.distanceTo(seenAt) > SpawnerHold.STEP_OUT ? 40L : 0L);
+				pickups++;
+				return followPickupPath(player, seenAt, guard, true);
+			}
+		}
+		if (victim != null) {
+			// Within two blocks vanilla switches to melee. The previous ranged charge can still be set then.
+			boolean volley = volleyDue && (charged != victim || charged.distanceToSqr(player) >= 4.0D);
+			boolean swing = shot == null && !volley && weapon == player.getInventory().getSelectedSlot()
+					&& player.getAttackStrengthScale(0.5F) >= CombatPlanning.READY_ATTACK_STRENGTH;
+			drive(player, null, shot != null || volley ? guard : strike, !swing);
+			if (swing && !player.isUsingItem() && !ServerFightController.operatorControlled(player)
+					&& ServerFightController.clearSwing(player, player.getEyePosition(), player.getYRot(), player.getXRot(), victim.getBoundingBox(), reach)) {
+				player.attack(victim);
+				ArmSwing.attack(player, InteractionHand.MAIN_HAND);
+				swings++;
+				if (victim.isDeadOrDying()) kills++;
+			}
+			return true;
+		}
+
+		boolean peekSafe = SpawnerHold.boxPeekAllowed(shot != null, chargeClosing, hasShield, charged != null);
+		if (peekStarted >= 0L) {
+			if (peekUntil == 0L && player.position().distanceToSqr(threshold) <= CLOSE_ENOUGH * CLOSE_ENOUGH) {
+				peekUntil = now + PEEK_TICKS;
+				peeks++;
+			}
+			if (!peekSafe || now >= peekStarted + PEEK_WALK_TICKS || peekUntil != 0L && now >= peekUntil) {
+				peekStarted = -1L;
+				nextPeek = now + HIDE_TICKS;
+			}
+		} else if (now >= nextPeek && peekSafe) {
+			peekStarted = now;
+			peekUntil = 0L;
+		}
+		boolean shield = shot != null;
+		if (peekStarted >= 0L) {
+			Vec3 to = mouth != null && Math.abs(player.position().subtract(corner).dot(forward)) > CLOSE_ENOUGH ? corner : threshold;
+			drive(player, to, shot == null && charged == null ? spawnerView : guard, shield);
+		} else {
+			Vec3 to = mouth == null ? hide : tuckedBehindCorner(player, hide, corner, outward);
+			drive(player, to, guard, shield);
+		}
+		return true;
+	}
+
+	private static Vec3 tuckedBehindCorner(ServerPlayer player, Vec3 hide, Vec3 corner, Vec3 outward) {
+		return Math.abs(player.position().subtract(corner).dot(outward)) > CLOSE_ENOUGH ? corner : hide;
+	}
+
+	static Vec3 hidePosition(BlockPos cell, Direction door) {
+		return Vec3.atBottomCenterOf(cell).add(-0.27D * door.getStepX(), 0.0D, -0.27D * door.getStepZ());
+	}
+
+	boolean retreat(ServerPlayer player, BlockPos cell, Direction door, Direction mouth) {
+		Vec3 to = Vec3.atBottomCenterOf(cell);
+		if (pickupPath.isEmpty() && !planPickupPath(player, to, false)) {
+			release();
+			return false;
+		}
+		Projectile shot = ReflexSensors.blockableShot(player, 1.0D);
+		Blaze attacker = meleeThreat(player, player.position());
+		Vec3 guard = shot != null ? ReflexSensors.shieldFacing(shot) : attacker != null ? attacker.getEyePosition()
+				: Vec3.atCenterOf(cell.relative(door).relative(mouth == null ? door : mouth, 3)).add(0.0D, 1.0D, 0.0D);
+		if (followPickupPath(player, to, guard, false)) return true;
+		pickupPath.clear();
+		release();
+		return false;
+	}
+
+	private boolean planPickupPath(ServerPlayer player, Vec3 to, boolean margin) {
+		pickupPath.clear();
+		if (clearWalk(player, player.position(), to, margin)) return true;
+		BlockPos goal = BlockPos.containing(to);
+		var parents = SafeStep.reachable(ObservedTerrain.of(player), SafeStep.feet(player), 8, 96, 0);
+		List<GridPosition> path = SafeStep.pathTo(parents, new GridPosition(goal.getX(), goal.getY(), goal.getZ()));
+		if (path == null) return false;
+		Vec3 from = player.position();
+		for (GridPosition step : path) {
+			Vec3 next = new Vec3(step.x() + 0.5D, step.y(), step.z() + 0.5D);
+			if (!clearWalk(player, from, next, margin)) { pickupPath.clear(); return false; }
+			pickupPath.add(next);
+			from = next;
+		}
+		if (clearWalk(player, from, to, margin)) return true;
+		pickupPath.clear();
+		return false;
+	}
+
+	private boolean followPickupPath(ServerPlayer player, Vec3 to, Vec3 guard, boolean margin) {
+		while (!pickupPath.isEmpty() && player.position().distanceToSqr(pickupPath.peek()) <= CLOSE_ENOUGH * CLOSE_ENOUGH) pickupPath.remove();
+		Vec3 next = pickupPath.isEmpty() ? to : pickupPath.peek();
+		if (!clearWalk(player, player.position(), next, margin)) return false;
+		drive(player, next, guard, true);
+		return true;
+	}
+
+	private static Blaze meleeThreat(ServerPlayer player, Vec3 position) {
+		double reach = SpawnerHold.MELEE_BLAZE;
+		Vec3 eyes = position.add(0.0D, player.getEyeY() - player.getY(), 0.0D);
+		return player.level().getEntitiesOfClass(Blaze.class, new net.minecraft.world.phys.AABB(position, position).inflate(reach),
+				blaze -> blaze.isAlive() && !blaze.isDeadOrDying() && blaze.getTarget() == player && blaze.position().distanceToSqr(position) < reach * reach
+						&& player.level().clip(new ClipContext(blaze.getEyePosition(), eyes, ClipContext.Block.COLLIDER,
+								ClipContext.Fluid.NONE, blaze)).getType() == HitResult.Type.MISS)
+				.stream().min(Comparator.comparingDouble(player::distanceToSqr)).orElse(null);
+	}
+
+	private static boolean witherClear(ServerPlayer player, Vec3 at) {
+		return player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(SpawnerHold.WITHER_CLEAR + SpawnerHold.STEP_OUT),
+				mob -> mob.getType() == McEntityTypes.WITHER_SKELETON && mob.isAlive()
+						&& (mob.distanceToSqr(player) <= SpawnerHold.WITHER_CLEAR * SpawnerHold.WITHER_CLEAR
+								|| mob.position().distanceToSqr(at) <= SpawnerHold.WITHER_CLEAR * SpawnerHold.WITHER_CLEAR)).isEmpty();
+	}
+
+	/** A short rod trip must stay on known, level footing with room to take a hit on either side. */
+	private static boolean clearWalk(ServerPlayer player, Vec3 from, Vec3 to, boolean margin) {
+		if (Math.abs(from.y - to.y) >= 0.6D) return false;
+		Vec3 delta = to.subtract(from);
+		if (delta.horizontalDistanceSqr() <= CLOSE_ENOUGH * CLOSE_ENOUGH) return true;
+		Direction direction = SpawnerHold.facing(delta.x, delta.z);
+		var seen = SeenTerrain.of(player);
+		for (int step = 1, steps = Math.max(1, (int) Math.ceil(delta.horizontalDistance() * 4)); step <= steps; step++) {
+			Vec3 point = from.add(delta.scale((double) step / steps));
+			BlockPos feet = BlockPos.containing(point.x, from.y + 0.05D, point.z);
+			if (!ServerSpawnerHoldController.standable(player, seen, feet) && !feet.equals(player.blockPosition())) return false;
+			if (margin && (!ServerSpawnerHoldController.broadFooting(player, seen, feet, direction)
+					|| meleeThreat(player, point) != null)) return false;
+		}
+		return true;
+	}
+
+	private void drive(ServerPlayer player, Vec3 to, Vec3 aim, boolean shield) {
+		float[] look = TravelBuilder.lookAt(player.getEyePosition(), aim);
+		Vec3 move = to == null ? Vec3.ZERO : new Vec3(to.x - player.getX(), 0.0D, to.z - player.getZ());
+		if (move.lengthSqr() <= CLOSE_ENOUGH * CLOSE_ENOUGH) move = Vec3.ZERO;
+		else move = move.normalize();
+		double yaw = Math.toRadians(look[0]);
+		float forward = (float) (-move.x * Math.sin(yaw) + move.z * Math.cos(yaw));
+		float strafe = (float) (move.x * Math.cos(yaw) + move.z * Math.sin(yaw));
+		boolean block = shield && player.getOffhandItem().is(Items.SHIELD);
+		AgentInputState keys = new AgentInputState(forward, strafe, false, false, false, false, block, look[0], look[1],
+				weapon < 0 ? player.getInventory().getSelectedSlot() : weapon, block ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND);
+		input.apply(player, keys);
+	}
+
+	boolean pickingUp() { return pickup != null || returning; }
+
+	int swings() { return swings; }
+
+	String facts() { return peeks + " doorway peeks, " + swings + " sword swings, " + kills + " blaze kills, "
+			+ pickups + " short rod pickup attempts, " + retreats + " retreats behind the doorway wall"; }
+
+	void release() { input.release(); }
+
+	void pause() {
+		release();
+		pickup = null;
+		pickupPath.clear();
+		returning = false;
+		tucking = false;
+		peekStarted = -1L;
+	}
+}

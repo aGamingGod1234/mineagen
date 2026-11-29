@@ -4,6 +4,7 @@ import test from 'node:test';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { NativeProgramExecutor } from '../src/native-program-executor.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
+import { countSkillDurationMs } from '../src/plan-count.mjs';
 import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 import { CONFIRM_MS, blazeHold, holdCancelRefusal } from '../src/spawner-hold.mjs';
 
@@ -18,11 +19,17 @@ test('which running actions are a blaze hold', () => {
 	assert.equal(blazeHold({ ...hold, arguments: { ...hold.arguments, mob: 'minecraft:enderman' } }), false);
 	assert.equal(blazeHold({ ...hold, actionType: 'fight_target' }), false);
 	assert.equal(blazeHold({ ...hold, dimension: 'minecraft:overworld' }), false);
-	// The mod keeps the ordinary fight for these (never a hold), so a replace with escape or build_shelter is not delayed.
-	assert.equal(blazeHold({ ...hold, arguments: { ...hold.arguments, pursue: false } }), false, 'pursue:false is the ordinary fight');
-	assert.equal(blazeHold({ ...hold, arguments: { ...hold.arguments, sneak: true } }), false, 'sneak:true is the ordinary fight');
-	assert.equal(blazeHold({ ...hold, arguments: { ...hold.arguments, x: 1, y: 64, z: 2 } }), false, 'an explicit spot is the ordinary fight');
-	assert.equal(holdCancelRefusal({ ...hold, arguments: { ...hold.arguments, pursue: false } }, { kind: 'replace_action', actionType: 'build_shelter' }, null, 0), null);
+	for (const weapon of ['bow', 'minecraft:bow']) {
+		const ranged = { ...hold, arguments: { ...hold.arguments, weapon, timeoutMs: 45_000 } };
+		assert.equal(blazeHold(ranged), false, 'an explicit bow uses the ranged fight');
+		assert.equal(holdCancelRefusal(ranged, { kind: 'cancel_action' }, null, 0), null);
+		assert.equal(countSkillDurationMs(ranged), 65_000);
+	}
+	// With the covered kill box on, pursue:false and sneak:true still hold from cover.
+	assert.equal(blazeHold({ ...hold, arguments: { ...hold.arguments, pursue: false } }), true, 'pursue:false still uses the covered kill box');
+	assert.equal(blazeHold({ ...hold, arguments: { ...hold.arguments, sneak: true } }), true, 'sneak:true still uses the covered kill box');
+	assert.equal(blazeHold({ ...hold, arguments: { ...hold.arguments, x: 1, y: 64, z: 2 } }), true, 'a spot can locate the spawner');
+	assert.equal(holdCancelRefusal({ ...hold, arguments: { ...hold.arguments, roof: false } }, { kind: 'replace_action', actionType: 'build_shelter' }, null, 0), null);
 	assert.equal(blazeHold({ ...hold, arguments: { ...hold.arguments, pursue: true, sneak: false } }), true);
 });
 
@@ -77,6 +84,21 @@ function harness(t) {
 }
 
 const holdArgs = { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 7, timeoutMs: 600_000 };
+
+test('a background spawner step dispatches the model weapon ID and spawner coordinates on the first call', async t => {
+	const h = harness(t);
+	const target = { ...holdArgs, timeoutMs: 45_000, weapon: 'minecraft:iron_sword', collect: true,
+		fleeAtHealth: 14, x: 10, y: 70, z: -10, radius: 8 };
+	const started = await h.call('do_step', { verb: 'fight_until', target, why: 'get seven rods' });
+	assert.equal(h.commands().length, 1);
+	const command = h.commands()[0].payload;
+	assert.equal(command.actionId, started.actionId);
+	assert.equal(command.actionType, 'fight_until');
+	assert.deepEqual(command.arguments, { ...target, weapon: 'sword' });
+	assert.equal(countSkillDurationMs(command), 780_000);
+	assert.equal(countSkillDurationMs({ ...command, arguments: { ...command.arguments, roof: false } }), 65_000);
+	h.finish(started.actionId, 'SUCCEEDED', 'UNTIL_COUNT_REACHED');
+});
 
 test('runtime: the first cancelAction or replaceAction of a blaze hold is refused and sends nothing; the repeat cancels', async t => {
 	const h = harness(t);

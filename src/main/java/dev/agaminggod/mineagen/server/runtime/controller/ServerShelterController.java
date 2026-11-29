@@ -83,11 +83,26 @@ public final class ServerShelterController implements ServerController {
 	}
 
 	public ServerShelterController(BlockPos center, Direction opening, boolean roof, boolean sill, long timeoutMs, long now, Environment environment) {
+		this(center, opening, plan(center, opening, roof, sill), timeoutMs, now, environment);
+	}
+
+	private ServerShelterController(BlockPos center, Direction opening, List<Cell> cells, long timeoutMs, long now, Environment environment) {
 		this.center = center;
 		this.opening = opening;
-		this.cells = new ArrayList<>(plan(center, opening, roof, sill));
+		this.cells = new ArrayList<>(cells);
 		this.deadline = now + timeoutMs;
 		this.environment = environment;
+	}
+
+	static List<Cell> turnWalls(BlockPos center, Direction fromCell, Direction mouth) {
+		BlockPos front = center.relative(fromCell), side = center.relative(mouth.getOpposite());
+		return List.of(new Cell(front, Direction.UP, false), new Cell(front.above(), Direction.UP, false),
+				new Cell(side, Direction.UP, false), new Cell(side.above(), Direction.UP, false));
+	}
+
+	/** Adds two walls to the roofed doorway so the entrance turns a corner before reaching the cell. */
+	public static ServerShelterController turn(BlockPos doorway, Direction fromCell, Direction mouth, long timeoutMs, long now, Environment environment) {
+		return new ServerShelterController(doorway, mouth, turnWalls(doorway, fromCell, mouth), timeoutMs, now, environment);
 	}
 
 	/**
@@ -304,7 +319,9 @@ public final class ServerShelterController implements ServerController {
 				if (slot == -2 || slot == -3) return finish(player, slot == -2 ? "NO_TOOL" : "TOOL_WORN", "Clearing " + clearingAt.toShortString() + " needs a usable hotbar tool", false);
 				if (slot >= 0) player.getInventory().setSelectedSlot(slot);
 			}
-			try { clearing = environment.clear(player, clearingAt, crouched, Math.min(60_000L, Math.max(1L, deadline-now))); }
+			// All lower walls stand before y+2 cap/roof cells; staying upright avoids lowering the eye behind the y+1 wall.
+			boolean clearCrouch = crouched && clearingAt.getY() < center.getY() + 2;
+			try { clearing = environment.clear(player, clearingAt, clearCrouch, Math.min(60_000L, Math.max(1L, deadline-now))); }
 			catch (AgentDomainException blocked) {
 				refusal = blocked.code() + ": " + blocked.getMessage();
 				if (blocked.code().equals("TARGET_NOT_VISIBLE")) return TickResult.running(progress());

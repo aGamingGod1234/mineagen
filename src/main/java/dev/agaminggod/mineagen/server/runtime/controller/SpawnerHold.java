@@ -19,6 +19,12 @@ public final class SpawnerHold {
 	 * fight kept 39 rods in 9 runs, the cell fight 7; the plain spawner room: the open fight died in 8 of 10, healing nowhere.
 	 */
 	public static final boolean OPEN_FIGHT = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHoldOpen");
+	public static final boolean KILL_BOX = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerKillBox");
+	static final int BOX_MIN = 3, BOX_MAX = 10, BOX_BELOW = 1, BOX_ABOVE = 3;
+	static final float BOX_RETREAT_HEALTH = 14.0F, BOX_BURN_RETREAT_HEALTH = 15.5F;
+	static final int MAX_APPROACH_TRIES = 3;
+	static final long FLOOR_ROD_SETTLE_TICKS = 60L;
+	static final long BOX_SKIPPED_ROD_TICKS = 200L;
 	/** A seen fortress spawner within this many blocks of the body starts a hold. */
 	public static final double SCAN = 24.0D;
 	/** The cell stands this far (horizontal) from the spawner: a vanilla spawner runs only with a player within 16. */
@@ -83,6 +89,50 @@ public final class SpawnerHold {
 	/** A candidate cell's place: horizontal distance from the spawner and feet height relative to the spawner block. */
 	static boolean siteInRange(double horizontal, int feetDy) {
 		return horizontal >= SITE_MIN && horizontal <= SITE_MAX && feetDy >= -SITE_BELOW && feetDy <= SITE_ABOVE;
+	}
+
+	static boolean boxInRange(double horizontal, int feetDy) {
+		// On the five-wide platform a corner's centre is sqrt(8) away; stay on or one step below the deck (not down in a -3 hallway),
+		// or up to three blocks above on an overlooking fortress walkway when the deck itself is not reachable.
+		return horizontal >= Math.sqrt(8.0D) && horizontal <= BOX_MAX && feetDy >= -BOX_BELOW && feetDy <= BOX_ABOVE;
+	}
+
+	/** An elevated overlooking walkway above the deck level, used only when no deck-level kill-box site is reachable. */
+	static boolean boxElevated(int feetDy) {
+		return feetDy > SITE_ABOVE;
+	}
+
+	static boolean needsBoxRecovery(float health, boolean burning, boolean canReplaceShield) {
+		return health < BOX_RETREAT_HEALTH || burning && health < BOX_BURN_RETREAT_HEALTH || canReplaceShield;
+	}
+
+	/** Do not walk out to peek into an imminent volley, or while unshielded with any blaze already charging in sight. */
+	static boolean boxPeekAllowed(boolean shotInbound, boolean chargeClosing, boolean hasShield, boolean anyCharged) {
+		return !shotInbound && !chargeClosing && (hasShield || !anyCharged);
+	}
+
+	/**
+	 * Floor/stair rod pickup in kill-box mode: leave flat close rods to SpawnerKillBox until LATE_ROD_TICKS,
+	 * but let KillDropCollector fetch settled off-level or farther rods in a lull when healthy (shielded, or clear of blazes).
+	 */
+	static boolean boxFloorCollectAllowed(boolean hasShield, boolean outOfBoxPickup, long ageTicks, int oldestCharge, float health, double blazeNear) {
+		if (oldestCharge >= 0) return false;
+		if (ageTicks >= LATE_ROD_TICKS) return true;
+		if (!hasShield) return blazeNear > BLAZE_CLEAR && ageTicks >= FLOOR_ROD_SETTLE_TICKS && health >= BOLD_HEALTH;
+		long wait = outOfBoxPickup ? FLOOR_ROD_SETTLE_TICKS : BOX_SKIPPED_ROD_TICKS;
+		return ageTicks >= wait && health >= BOLD_HEALTH;
+	}
+
+	/** Ledge rod pickup in kill-box mode: shielded in a lull, clear of blazes when unshielded, or near despawn. */
+	static boolean boxLedgeCollectAllowed(boolean hasShield, long ageTicks, int oldestCharge, int blazesNearRod) {
+		if (oldestCharge >= 0) return false;
+		return hasShield || blazesNearRod == 0 || ageTicks >= LATE_ROD_TICKS;
+	}
+
+	/** Whether to walk closer or onto the spawner level before giving up on finding a kill-box site with line of sight. */
+	static boolean canApproachSpawner(int sitesFailed, int approachTries, double distanceToSpawner, int dy, boolean closerDeckAvailable) {
+		return sitesFailed == 0 && approachTries < MAX_APPROACH_TRIES
+				&& (closerDeckAvailable || distanceToSpawner > 4.5D || Math.abs(dy) > 1);
 	}
 
 	/** Lower is better: near the ideal distance, near the body, few blocks to place (a standing shelter is reused). */

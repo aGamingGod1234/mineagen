@@ -726,6 +726,8 @@ public final class ReflexEngine {
 			// ground: running or taking cover there only hands the attackers free hits (cornered fixture: 4.6 s paused
 			// mid-fight). Hazard flinches (a fusing creeper, fire, lava, air, an edge, suffocation) still interrupt it.
 			if (truth && cornered && backsOffWhenWeaker(rule)) truth = false;
+			if (truth && cornered && rule.coordinatorDefault() && "leave_fire".equals(rule.action().type())
+					&& dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController.clearsDoorwayFire(player)) truth = false;
 			if ("brace".equals(rule.action().type())) {
 				// A brace rule never fires: while its condition holds, the brink guard walks a shove back in any stance
 				// (not only a commanded one), so a hit near an edge during control keys, a program or a firing is undone too.

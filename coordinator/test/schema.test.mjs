@@ -244,6 +244,11 @@ test('fight_until requires mob, untilItem and untilCount, defaults timeoutMs to 
 	assert.equal(validateAction({ ...skill }).timeoutMs, 180_000);
 	const full = validateAction({ ...skill, weapon: 'bow', collect: false, fleeAtHealth: 8, x: 1, y: 70, z: -3, radius: 12, timeoutMs: 600_000 });
 	assert.deepEqual([full.weapon, full.collect, full.radius, full.timeoutMs], ['bow', false, 12, 600_000]);
+	for (const [weapon, family] of [['minecraft:bow', 'bow'], ['minecraft:iron_sword', 'sword'], ['minecraft:stone_axe', 'sword'], ['axe', 'sword']])
+		assert.equal(validateAction({ ...skill, weapon }).weapon, family, weapon);
+	const opts = validateAction({ ...skill, pursue: false, sneak: true });
+	assert.equal(opts.pursue, false);
+	assert.equal(opts.sneak, true);
 	for (const missing of ['mob', 'untilItem', 'untilCount']) {
 		const { [missing]: _omitted, ...rest } = skill;
 		assert.throws(() => validateAction(rest), new RegExp(missing));
