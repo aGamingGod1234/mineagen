@@ -821,6 +821,11 @@ public final class ServerSpawnerHoldController implements ServerController {
 			double score = SpawnerHold.siteScore(horizontal, Math.sqrt(center.distSqr(player.blockPosition())), blocks);
 			if (score < best) { best = score; bestCell = center; bestOpening = toward; }
 		}
+		boolean aboveRim = SpawnerHold.KILL_BOX && target == null && feet.getY() - spawner.getY() > SpawnerHold.BOX_ABOVE;
+		if (bestCell == null && aboveRim) {
+			TickResult breach = breachSpawnerBarrier(player, seen, now);
+			if (breach != null) return breach;
+		}
 		if (bestCell == null && (SpawnerHold.KILL_BOX || sitesFailed == 0 && builds == 0) && siteLooks < SCAN_TICKS) {
 			// Nothing seen to build on yet: look round (level, then down at the deck) and weigh the seen cells again.
 			siteLooks++;
@@ -831,6 +836,12 @@ public final class ServerSpawnerHoldController implements ServerController {
 				case 2 -> -32.0F;
 				default -> 70.0F;
 			} : siteLooks <= SCAN_TICKS / 2 ? 20.0F : 45.0F;
+			if (aboveRim && siteLooks <= 4) {
+				Direction toward = SpawnerHold.facing(spawner.getX() - feet.getX(), spawner.getZ() - feet.getZ());
+				var rimLook = TravelBuilder.lookAt(player.getEyePosition(), Vec3.atCenterOf(feet.relative(toward).below(LocalPathfinder.MAX_DROP_BLOCKS)));
+				yaw = rimLook[0];
+				pitch = rimLook[1];
+			}
 			boolean shield = SpawnerHold.KILL_BOX && player.getOffhandItem().is(net.minecraft.world.item.Items.SHIELD);
 			shieldInput.apply(player, new AgentInputState(0.0F, 0.0F, false, false, false, false, shield, yaw, pitch,
 					player.getInventory().getSelectedSlot(), shield ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND));
@@ -864,8 +875,10 @@ public final class ServerSpawnerHoldController implements ServerController {
 				if (boxed != null) return boxed;
 				TickResult unboxed = breakOutOfPocket(player, seen, deck, now);
 				if (unboxed != null) return unboxed;
-				TickResult breached = breachSpawnerBarrier(player, seen, now);
-				if (breached != null) return breached;
+				if (!aboveRim) {
+					TickResult breached = breachSpawnerBarrier(player, seen, now);
+					if (breached != null) return breached;
+				}
 				BlockPos closerDeck = closerDeckCell(player, deck);
 				double dist = Math.sqrt(player.blockPosition().distSqr(spawner));
 				int dy = player.blockPosition().getY() - spawner.getY();
@@ -1058,29 +1071,41 @@ public final class ServerSpawnerHoldController implements ServerController {
 	 */
 	private TickResult breakOutOfPocket(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, Set<BlockPos> deck, long now) {
 		BlockPos feet = player.blockPosition();
-		if (deck.size() > 4 || approachTries >= SpawnerHold.MAX_APPROACH_TRIES || !player.onGround()) return null;
+		if (approachTries >= SpawnerHold.MAX_APPROACH_TRIES || !player.onGround()) return null;
 		double horiz = Math.hypot(feet.getX() - spawner.getX(), feet.getZ() - spawner.getZ());
 		int dy = feet.getY() - spawner.getY();
-		if (horiz > SpawnerHold.BOX_MAX || dy < -SpawnerHold.BOX_BELOW || dy > SpawnerHold.BOX_ABOVE) return null;
+		boolean beneathDeck = dy < -SpawnerHold.BOX_BELOW;
+		if (horiz > SpawnerHold.BOX_MAX || dy < -SpawnerHold.BOX_BELOW - 1 || dy > SpawnerHold.BOX_ABOVE
+				|| (beneathDeck ? horiz > 2.0D : deck.size() > 4)) return null;
+		boolean canStepUp = beneathDeck && siteOpen(player, seen, feet.above(2));
 		BlockPos bestAdj = null;
 		double bestScore = Double.MAX_VALUE;
 		for (Direction dir : Direction.Plane.HORIZONTAL) {
-			BlockPos adj = feet.relative(dir);
-			if (adj.equals(spawner) || adj.above().equals(spawner) || triedApproaches.contains(adj)) continue;
-			boolean levelFloor = solid(player, seen, adj.below());
-			if (!levelFloor && !solid(player, seen, adj.below(2))) continue;
-			boolean blocked = false;
-			boolean ok = true;
-			for (BlockPos at : List.of(adj, adj.above())) {
-				if (siteOpen(player, seen, at)) continue;
-				BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
-				if (state == null || !carveable(state) || !protection.mayModifyBlock(player, player.level(), at)) { ok = false; break; }
-				blocked = true;
+			BlockPos side = feet.relative(dir);
+			for (int rise = canStepUp ? 1 : 0; rise >= 0; rise--) {
+				BlockPos adj = side.above(rise);
+				if (adj.equals(spawner) || adj.above().equals(spawner) || triedApproaches.contains(adj)) continue;
+				boolean levelFloor = solid(player, seen, adj.below());
+				if (!levelFloor && (beneathDeck || !solid(player, seen, adj.below(2)))) continue;
+				// A sideways opening below the deck must give the body headroom to make the next step up.
+				if (beneathDeck && !siteOpen(player, seen, side.above(2))) continue;
+				boolean blocked = false;
+				boolean ok = true;
+				for (BlockPos at : List.of(adj, adj.above())) {
+					if (siteOpen(player, seen, at)) continue;
+					BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
+					if (state == null || !carveable(state) || !protection.mayModifyBlock(player, player.level(), at)) {
+						ok = false;
+						break;
+					}
+					blocked = true;
+				}
+				if (!ok || !blocked && (!beneathDeck || canStepUp && rise == 0)) continue;
+				double adjHoriz = Math.hypot(adj.getX() - spawner.getX(), adj.getZ() - spawner.getZ());
+				double score = Math.abs(adjHoriz - 3.5D) + (levelFloor ? 0.0D : 2.0D);
+				if (beneathDeck && rise == 0) score += 4.0D;
+				if (score < bestScore) { bestScore = score; bestAdj = adj; }
 			}
-			if (!ok || !blocked) continue;
-			double adjHoriz = Math.hypot(adj.getX() - spawner.getX(), adj.getZ() - spawner.getZ());
-			double score = Math.abs(adjHoriz - 3.5D) + (levelFloor ? 0.0D : 2.0D);
-			if (score < bestScore) { bestScore = score; bestAdj = adj; }
 		}
 		if (bestAdj == null) return null;
 		approachTries++;
@@ -1090,7 +1115,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 		pocketStep = bestAdj;
 		siteLooks = 0;
 		phase = Phase.UNBOX;
-		note("trapped in a small pocket beside the spawner; carving exit through " + bestAdj.toShortString());
+		note((pocketClear.isEmpty() ? "moving into headroom below the spawner at "
+				: "opening a passage beside the spawner at ") + bestAdj.toShortString());
 		return unboxPocket(player, now);
 	}
 
@@ -1120,6 +1146,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 					pocketStep = fence;
 					siteLooks = 0;
 					phase = Phase.UNBOX;
+					shieldInput.release();
 					note("breaching spawner balcony fence at " + fence.toShortString() + " to step onto the deck");
 					return unboxPocket(player, now);
 				}
@@ -1132,8 +1159,10 @@ public final class ServerSpawnerHoldController implements ServerController {
 				for (BlockPos at : List.of(targetPos, targetPos.above())) {
 					if (siteOpen(player, seen, at)) continue;
 					BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
+					boolean arch = dy > SpawnerHold.SITE_ABOVE && dist == 1
+							&& solid(player, seen, targetPos.below()) && state != null && state.is(Blocks.NETHER_BRICKS);
 					if (state == null || !(state.is(Blocks.NETHER_BRICK_FENCE) || state.is(Blocks.NETHERRACK)
-							|| state.is(Blocks.COBBLESTONE) || state.is(Blocks.COBBLED_DEEPSLATE) || state.is(Blocks.DIRT))
+							|| state.is(Blocks.COBBLESTONE) || state.is(Blocks.COBBLED_DEEPSLATE) || state.is(Blocks.DIRT) || arch)
 							|| !protection.mayModifyBlock(player, player.level(), at)
 							|| player.getEyePosition().distanceToSqr(Vec3.atCenterOf(at)) > player.blockInteractionRange() * player.blockInteractionRange()) {
 						ok = false; break;
@@ -1332,6 +1361,9 @@ public final class ServerSpawnerHoldController implements ServerController {
 		if (walk == null) {
 			walk = new ServerNavigationController(approachGoal, approachTolerance, false, now, WALK_MS, false);
 			walk.keepsKnockbackMargin(new KnockbackHolds());
+			if (SpawnerHold.boxElevated(player.blockPosition().getY() - spawner.getY())
+					&& player.getOffhandItem().is(net.minecraft.world.item.Items.SHIELD))
+				walk.guardsWithShield(Vec3.atCenterOf(spawner.above()));
 		}
 		TickResult result = walk.tick(player, now);
 		if (result.state() == State.RUNNING) return TickResult.running(progress(player));
