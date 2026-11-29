@@ -46,14 +46,15 @@ final class SpawnerKillBox {
 	static final boolean STEP_PICKUP = dev.agaminggod.mineagen.server.Switches.get("fight.boxStepPickup");
 	static final int STEP_DROP = 2;
 	/**
-	 * Each blaze kill saves where the blaze died; between waves (no blaze near, shield on, health up) the body walks to
+	 * Each blaze kill saves where the blaze died; in a lull (no blaze within six blocks, shield on, health up) the body walks to
 	 * the floor under each saved spot, picking up the rods that fell there, and comes back. Fortress rooms with a roofed
 	 * cell: 16 to 20 kills banked 5 rods, and the rods left were mostly never seen (179 to 412 of the rod samples in a
 	 * room), landing round the doorway corner after the body tucked back behind the wall. Drops last five minutes.
 	 */
 	static final boolean WATCH_LOOT = dev.agaminggod.mineagen.server.Switches.get("fight.boxWatchLoot");
 	private static final long SPOT_KEEP_TICKS = 5_400L, SWEEP_TICKS = 120L;
-	private static final double SWEEP_BLAZE_CLEAR = 12.0D, SPOT_ARRIVED = 0.8D;
+	// A spawner keeps blazes about: a lull is none within six blocks, none charged and no shot in the air.
+	private static final double SWEEP_BLAZE_CLEAR = 6.0D, SPOT_ARRIVED = 0.8D;
 	private record DeathSpot(Vec3 at, long tick) { }
 	private final ArrayDeque<DeathSpot> deathSpots = new ArrayDeque<>();
 	private Vec3 sweepTo;
