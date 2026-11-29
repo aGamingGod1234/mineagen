@@ -285,6 +285,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'fight.forestHunt', property: 'mineagen.fight.forestHunt', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
 		reason: 'Forest-walking pearl hunt: ended 22 of 40 forest hunts with a pearl against 13, but died in 9 against 4 (#78).',
 		readers: ['WarpedForestHunt.java enabled (class load)'] }),
+	// ArmouredForest.java enabled: class load.
+	entry({ name: 'fight.armouredForest', property: 'mineagen.fight.armouredForest', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
+		reason: 'Armoured warped-forest pearl hunt: open ground and far stares in the forest instead of a roofed 30 s wait (29 Nov pearls lane).',
+		readers: ['ArmouredForest.java enabled (class load)'] }),
 	// ServerFightUntilController.java fullIds(): per fight call.
 	entry({ name: 'fight.fullIds', property: 'mineagen.fight.fullIds', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'fight_until keeps the mob and item ids it was given in full ("ender_pearl" -> "minecraft:ender_pearl"), so forest mode and drop pickup match bare ids from the model.',

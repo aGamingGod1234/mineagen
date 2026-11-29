@@ -398,6 +398,10 @@ public final class ServerFightUntilController implements ServerController {
 	private WarpedForestHunt forest;
 	/** Forest mode with roof:true: a shelter is built at the next contact with a calm enderman, while blocks last. */
 	private boolean roofWanted;
+	/** ArmouredForest: an armoured body's enderman pearl hunt in a warped forest (open ground, far stares there too). */
+	private boolean armouredForest;
+	/** ArmouredForest dropped the call's roof:true. */
+	private boolean roofDropped;
 	/** Forest mode: the calm enderman in range the body has kept in view (ForestRoof), and the last shelter it left. */
 	private final ForestRoof contact = new ForestRoof();
 	private BlockPos shelterCenter;
@@ -458,6 +462,14 @@ public final class ServerFightUntilController implements ServerController {
 			if (roof) { forestCenter = spot; spot = null; }
 			roof = false;
 			collectWhenClear = !collect && choices.mayMove();
+		}
+		if (forest == null && ArmouredForest.applies(mob == McEntityTypes.ENDERMAN, "minecraft:ender_pearl".equals(untilItemId), choices.mayMove(),
+				choices.sneak(), WarpedForestHunt.biomeAt(player), ArmouredForest.armoured(player))) {
+			// In iron armour a player fights endermen in the open: a roof costs the build and hides the body from the stare
+			// that brings them in.
+			armouredForest = true;
+			roofDropped = roof;
+			if (roof) { roof = false; collectWhenClear = !collect && choices.mayMove(); }
 		}
 		this.elapsedTime = new ElapsedTimeAccumulator(now);
 	}
@@ -673,7 +685,7 @@ public final class ServerFightUntilController implements ServerController {
 			// Started only outside a warped forest: there, staring from afar provoked several at once (deaths 9 to 24 of 40
 			// runs). A back-off already under way, and the hold after it, run to their end even if they cross into one, and
 			// are not cut short by re-engaging the enderman.
-			boolean outside = !WarpedForestHunt.inForest(player);
+			boolean outside = armouredForest || !WarpedForestHunt.inForest(player);
 			if (outside || drawWalk != null || drawn != null) {
 				TickResult drawing = tickDrawOver(player, elapsed, nowEpochMs, target == null && outside);
 				if (drawing != null) return drawing;
@@ -1545,7 +1557,8 @@ public final class ServerFightUntilController implements ServerController {
 			if (distance > STARE_RANGE || distance >= bestDistance || staredOut.contains(enderman.getUUID()) || excluded.containsKey(enderman.getUUID())) continue;
 			if (!mayEngage(player, enderman) || !ObservationVisibility.canSeeEntity(player, enderman) || !eyesClear(player, enderman)) continue;
 			// Not one standing in a warped forest: from its edge, staring 64 blocks in provokes the forest's endermen at once.
-			if (WarpedForestHunt.BIOME.equals(WarpedForestHunt.probe.biome(player, enderman.blockPosition()))) continue;
+			// An armoured body takes that risk one at a time (none while another is angry, above), as an armoured player does.
+			if (!armouredForest && WarpedForestHunt.BIOME.equals(WarpedForestHunt.probe.biome(player, enderman.blockPosition()))) continue;
 			best = enderman;
 			bestDistance = distance;
 		}
@@ -2448,6 +2461,8 @@ public final class ServerFightUntilController implements ServerController {
 				"; hunt: walked toward %d enderm%s you saw in the area (%d walks reached the spot, %d found an enderman on the way, %d had no route)",
 				leads.tried(), leads.tried() == 1 ? "an" : "en", leads.reached(), huntFinds, leads.noRoute()));
 		if (forest != null) text.append("; ").append(forest.summary()).append("; shelters built: ").append(roofBuilds);
+		if (armouredForest) text.append(roofDropped ? "; armoured forest hunt: open ground (roof:true dropped, iron armour worn), far stares on"
+				: "; armoured forest hunt: far stares on");
 		if (!endings.isEmpty()) text.append("; endings: ").append(endings);
 		int from = Math.max(0, log.size() - 4);
 		if (!log.isEmpty()) text.append("; last: ").append(String.join(" | ", log.subList(from, log.size())));
