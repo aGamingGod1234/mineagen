@@ -452,24 +452,21 @@ public final class ServerFightUntilController implements ServerController {
 		if (roof && mob != McEntityTypes.ENDERMAN)
 			throw new AgentDomainException("INVALID_FIELD", "roof: only against endermen (a 2-high space keeps out a 3-tall enderman; " + mobId + " fits)");
 		if (roof && roofing == null) throw new AgentDomainException("INVALID_FIELD", "roof: no construction available here");
-		if (WarpedForestHunt.applies(mob == McEntityTypes.ENDERMAN, "minecraft:ender_pearl".equals(untilItemId), choices.mayMove(), choices.sneak(),
+		// In iron armour a player hunts the forest's endermen in the open: walking on through quiet spells, staring one at a
+		// time in from afar, no roof (it costs the build and hides the body from the stare that brings them in).
+		armouredForest = ArmouredForest.applies(mob == McEntityTypes.ENDERMAN, "minecraft:ender_pearl".equals(untilItemId), choices.mayMove(),
+				choices.sneak(), WarpedForestHunt.biomeAt(player), ArmouredForest.armoured(player));
+		roofDropped = armouredForest && roof;
+		if (armouredForest || WarpedForestHunt.applies(mob == McEntityTypes.ENDERMAN, "minecraft:ender_pearl".equals(untilItemId), choices.mayMove(), choices.sneak(),
 				WarpedForestHunt.biomeAt(player))) {
 			// Open ground first; a requested roof waits for the first calm enderman (its spot named the shelter site, as in K11).
 			forest = new WarpedForestHunt(player.position());
 			forest.mayModify(this::mayModify);
-			roofWanted = roof;
+			roofWanted = roof && !armouredForest;
 			// The model's spot still centres the hunt area; only the shelter waits for contact.
 			if (roof) { forestCenter = spot; spot = null; }
 			roof = false;
 			collectWhenClear = !collect && choices.mayMove();
-		}
-		if (forest == null && ArmouredForest.applies(mob == McEntityTypes.ENDERMAN, "minecraft:ender_pearl".equals(untilItemId), choices.mayMove(),
-				choices.sneak(), WarpedForestHunt.biomeAt(player), ArmouredForest.armoured(player))) {
-			// In iron armour a player fights endermen in the open: a roof costs the build and hides the body from the stare
-			// that brings them in.
-			armouredForest = true;
-			roofDropped = roof;
-			if (roof) { roof = false; collectWhenClear = !collect && choices.mayMove(); }
 		}
 		this.elapsedTime = new ElapsedTimeAccumulator(now);
 	}
@@ -681,7 +678,7 @@ public final class ServerFightUntilController implements ServerController {
 			}
 		}
 		LivingEntity target = nextTarget(player, elapsed);
-		if (mob == McEntityTypes.ENDERMAN && forest == null) {
+		if (mob == McEntityTypes.ENDERMAN && (forest == null || armouredForest)) {
 			// Started only outside a warped forest: there, staring from afar provoked several at once (deaths 9 to 24 of 40
 			// runs). A back-off already under way, and the hold after it, run to their end even if they cross into one, and
 			// are not cut short by re-engaging the enderman.
@@ -2461,8 +2458,8 @@ public final class ServerFightUntilController implements ServerController {
 				"; hunt: walked toward %d enderm%s you saw in the area (%d walks reached the spot, %d found an enderman on the way, %d had no route)",
 				leads.tried(), leads.tried() == 1 ? "an" : "en", leads.reached(), huntFinds, leads.noRoute()));
 		if (forest != null) text.append("; ").append(forest.summary()).append("; shelters built: ").append(roofBuilds);
-		if (armouredForest) text.append(roofDropped ? "; armoured forest hunt: open ground (roof:true dropped, iron armour worn), far stares on"
-				: "; armoured forest hunt: far stares on");
+		if (armouredForest) text.append(roofDropped ? "; armoured forest hunt: open ground (roof:true dropped, iron armour worn), walks on when quiet, far stares on"
+				: "; armoured forest hunt: walks on when quiet, far stares on");
 		if (!endings.isEmpty()) text.append("; endings: ").append(endings);
 		int from = Math.max(0, log.size() - 4);
 		if (!log.isEmpty()) text.append("; last: ").append(String.join(" | ", log.subList(from, log.size())));

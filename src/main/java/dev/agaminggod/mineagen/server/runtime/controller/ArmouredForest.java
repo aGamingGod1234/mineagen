@@ -6,8 +6,9 @@ import net.minecraft.world.entity.EquipmentSlot;
 
 /**
  * An enderman pearl hunt started in a warped forest by a body in iron armour hunts as an armoured player does: in the
- * open, provoking one calm enderman at a time by looking at it from as far as it can see the body (vanilla: 64 blocks),
- * so it teleports in. Without it the call waited under a roof for one to wander within 24 blocks and handed back after
+ * open, walking on to new forest ground through quiet spells (WarpedForestHunt's relocation, which fight.forestHunt
+ * otherwise keeps off for unarmoured bodies), and provoking one calm enderman at a time by looking at it from as far
+ * as it can see the body (vanilla: 64 blocks), so it teleports in. Without it the call waited under a roof for one to wander within 24 blocks and handed back after
  * 30 quiet seconds: 26 of 30 such hunts in the 27 Nov armoured model games ended that way, with endermen still in view
  * farther out, and the model left the forest after a few hand-backs (about 1 pearl a game).
  * Off with -Dmineagen.fight.armouredForest=false.
