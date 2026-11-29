@@ -55,6 +55,14 @@ public final class LeasedServerInputController implements ServerInputController 
 		return lease;
 	}
 
+	/** A running action issuing fresh input can replace an expired lease at its original priority. */
+	public synchronized InputLease acquireOrReuse(AgentId agentId, InputOwner owner, int priority, InputLease previous) {
+		var agentStates = states.get(agentId);
+		if (previous != null && agentStates != null && agentStates.containsKey(previous)
+				&& previous.owner() == owner && previous.priority() == priority) return previous;
+		return acquire(agentId, owner, priority);
+	}
+
 	@Override
 	public synchronized void apply(InputLease lease, AgentInputState state) {
 		Objects.requireNonNull(lease, "lease must not be null");

@@ -28,7 +28,8 @@ def method(source, signature):
 source = CONTROLLER.read_text()
 methods = "\n".join(method(source, signature) for signature in (
     "private boolean doorAhead(", "private boolean closeDoorBehind(",
-    "private static boolean door(", "private boolean clickDoor("))
+    "private static boolean door(", "private boolean clickDoor(",
+    "private void applyInput("))
 for prefix in ("dev.agaminggod.mineagen.server.runtime.input.",
                "dev.agaminggod.mineagen.server.runtime.",
                "net.minecraft.world.phys.shapes.", "net.minecraft.world.level.block."):
@@ -115,8 +116,12 @@ public class DoorCloseRegression {
     static String requireAgentId(ServerPlayer p) { return "test"; }
   }
   enum InputOwner { NAVIGATION }
+  record InputLease(String agentId) {}
   static class InputController {
-    Object acquire(Object... args) { return new Object(); } void apply(Object... args) {}
+    InputLease acquireOrReuse(String agent, InputOwner owner, int priority, InputLease previous) {
+      return previous == null ? new InputLease(agent) : previous;
+    }
+    void apply(InputLease lease, AgentInputState state) {}
   }
   static class AgentInputStates {
     record MotorState(float yaw, float pitch) { static MotorState initial(float y,float p) { return new MotorState(y,p); } }
@@ -134,7 +139,7 @@ public class DoorCloseRegression {
     static final int DOOR_TICKS = 30, DOOR_CLICK_GAP = 5;
     boolean crouched, lastSprint; int waypointIndex, doorTicks, doorClicks, doorCooldown;
     BlockPos doorAt, openedDoor; String doorFailure;
-    Object inputLease; InputController inputController; AgentInputStates.MotorState motorState;
+    InputLease inputLease; InputController inputController; AgentInputStates.MotorState motorState;
     CONTROLLER_METHODS
   }
   static void check(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
