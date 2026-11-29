@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.client.navigation.LocalPathfinder;
 import dev.agaminggod.mineagen.compat.McEntityTypes;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
@@ -1102,20 +1103,16 @@ public final class ServerSpawnerHoldController implements ServerController {
 		if (approachTries >= SpawnerHold.MAX_APPROACH_TRIES || !player.onGround()) return null;
 		double horiz = Math.hypot(feet.getX() - spawner.getX(), feet.getZ() - spawner.getZ());
 		int dy = feet.getY() - spawner.getY();
-		if (horiz > 8.0D || dy < -SpawnerHold.BOX_BELOW || dy > SpawnerHold.BOX_ABOVE) return null;
+		if (horiz > 8.0D || dy < -SpawnerHold.BOX_BELOW
+				|| dy > SpawnerHold.SITE_ABOVE + LocalPathfinder.MAX_DROP_BLOCKS) return null;
 		for (Direction dir : Direction.Plane.HORIZONTAL) {
 			int toward = (spawner.getX() - feet.getX()) * dir.getStepX() + (spawner.getZ() - feet.getZ()) * dir.getStepZ();
 			if (toward <= 0) continue;
 			for (int dist = 1; dist <= 2; dist++) {
 				if (dist == 2 && !siteStandable(player, seen, feet.relative(dir))) break;
 				BlockPos targetPos = feet.relative(dir, dist);
-				// Case 1: 1.5-tall nether brick fence one block below feet (the balcony rim between an upper walkway and the spawner deck).
-				BlockPos fence = targetPos.below();
-				BlockState fenceState = seen.known(fence.getX(), fence.getY(), fence.getZ());
-				if (fenceState != null && fenceState.is(Blocks.NETHER_BRICK_FENCE) && siteOpen(player, seen, targetPos)
-						&& !triedApproaches.contains(fence) && protection.mayModifyBlock(player, player.level(), fence)
-						&& hasRimSupport(player, seen, fence.below(), dir)
-						&& player.getEyePosition().distanceToSqr(Vec3.atCenterOf(fence)) <= player.blockInteractionRange() * player.blockInteractionRange()) {
+				BlockPos fence = spawnerRim(player, seen, targetPos, dir);
+				if (fence != null) {
 					approachTries++;
 					triedApproaches.add(fence);
 					pocketClear.clear();
@@ -1126,7 +1123,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 					note("breaching spawner balcony fence at " + fence.toShortString() + " to step onto the deck");
 					return unboxPocket(player, now);
 				}
-				// Case 2: thin fence/netherrack/cobble barrier at feet/head height directly toward the spawner.
+				if (dy > SpawnerHold.BOX_ABOVE) continue;
+				// Thin fence/netherrack/cobble barrier at feet/head height directly toward the spawner.
 				if (targetPos.equals(spawner) || targetPos.above().equals(spawner) || triedApproaches.contains(targetPos)) continue;
 				if (!solid(player, seen, targetPos.below()) && !solid(player, seen, targetPos.below(2))) continue;
 				boolean blocked = false;
@@ -1154,6 +1152,23 @@ public final class ServerSpawnerHoldController implements ServerController {
 					return unboxPocket(player, now);
 				}
 			}
+		}
+		return null;
+	}
+
+	/** A roof can end above the spawner's fenced rim. Only clear a lower rim with a seen, walkable landing. */
+	private BlockPos spawnerRim(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos top, Direction dir) {
+		for (int drop = 1; drop <= LocalPathfinder.MAX_DROP_BLOCKS; drop++) {
+			if (!siteOpen(player, seen, top.below(drop - 1))) return null;
+			BlockPos fence = top.below(drop);
+			BlockState state = seen.known(fence.getX(), fence.getY(), fence.getZ());
+			if (state == null || !state.is(Blocks.NETHER_BRICK_FENCE)) continue;
+			boolean supported = drop == 1 ? hasRimSupport(player, seen, fence.below(), dir)
+					: Math.abs(fence.getY() - spawner.getY()) <= 1 && solid(player, seen, fence.below());
+			if (supported && !triedApproaches.contains(fence) && protection.mayModifyBlock(player, player.level(), fence)
+					&& player.getEyePosition().distanceToSqr(Vec3.atCenterOf(fence)) <= player.blockInteractionRange() * player.blockInteractionRange())
+				return fence;
+			return null;
 		}
 		return null;
 	}
