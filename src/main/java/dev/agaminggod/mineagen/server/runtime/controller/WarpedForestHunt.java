@@ -137,6 +137,11 @@ final class WarpedForestHunt {
 	private int lavaDown = LAVA_NEAR;
 	static final int LAVA_DEEP = 6;
 
+	/** Keeps later walks DANGER_KEEP blocks from a hazard (lava, fortress brick) the armoured hunt saw. */
+	void avoid(Vec3 hazard) {
+		if (!nearAny(hazard, dangers, 4.0D)) dangers.add(hazard);
+	}
+
 	void deepLava() {
 		lavaDown = LAVA_DEEP;
 	}

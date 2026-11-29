@@ -15,6 +15,7 @@ import net.minecraft.world.entity.EquipmentSlot;
  * first trials lost 5 of 6 armoured hunts to falls and lava after enderman hits.
  * One at a time: its sword's aim keeps off other calm endermen's eyes, and its walks look 6 blocks down for lava beside the
  * way (a pit 4 deep was missed at 2).
+ * It provokes the next one only at HEAL_FIRST health or more, and walks off ground near lava or a fortress before it provokes.
  * Off with -Dmineagen.fight.armouredForest=false.
  */
 final class ArmouredForest {
@@ -51,6 +52,42 @@ final class ArmouredForest {
 	/** Ground to provoke from: no lethal, lava or unseen drop within {@link #SHOVE_REACH} any way. */
 	static boolean safeFooting(BrinkGuard.Fall brink) {
 		return brink == null;
+	}
+
+	/**
+	 * Below this health it provokes no enderman, near or far: it lets health come back first (eating or resting), as a
+	 * player does between one-on-one fights. A body that provoked the next one hurt lost those fights.
+	 */
+	static final float HEAL_FIRST = 18.0F;
+	/** Hunting ground keeps this far (blocks, flat) from seen lava, at most 6 below the feet. */
+	static final int LAVA_CLEAR = 5;
+	static final int LAVA_DOWN = 6;
+	/** And this far from seen fortress brick: wither skeletons and blazes come off it. */
+	static final int FORTRESS_CLEAR = 20;
+
+	/**
+	 * The nearest seen lava within LAVA_CLEAR or fortress brick within FORTRESS_CLEAR of the feet, else null. The hunt
+	 * walks off such ground before it provokes an enderman, and its walks keep away from the hazard.
+	 */
+	static net.minecraft.world.phys.Vec3 hazard(dev.agaminggod.mineagen.server.perception.SeenTerrain.Reader<net.minecraft.world.level.block.state.BlockState> seen, net.minecraft.core.BlockPos feet) {
+		for (int r = 0; r <= LAVA_CLEAR; r++)
+			for (int dx = -r; dx <= r; dx++)
+				for (int dz = -r; dz <= r; dz++) {
+					if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+					for (int dy = -LAVA_DOWN; dy <= 2; dy++) {
+						var cell = seen.known(feet.getX() + dx, feet.getY() + dy, feet.getZ() + dz);
+						if (cell != null && TravelBuilder.lava(cell))
+							return new net.minecraft.world.phys.Vec3(feet.getX() + dx + 0.5D, feet.getY() + dy, feet.getZ() + dz + 0.5D);
+					}
+				}
+		for (int dx = -FORTRESS_CLEAR; dx <= FORTRESS_CLEAR; dx += 2)
+			for (int dz = -FORTRESS_CLEAR; dz <= FORTRESS_CLEAR; dz += 2)
+				for (int dy = -10; dy <= 10; dy += 2) {
+					var state = seen.known(feet.getX() + dx, feet.getY() + dy, feet.getZ() + dz);
+					if (state != null && state.is(net.minecraft.world.level.block.Blocks.NETHER_BRICKS))
+						return new net.minecraft.world.phys.Vec3(feet.getX() + dx + 0.5D, feet.getY() + dy, feet.getZ() + dz + 0.5D);
+				}
+		return null;
 	}
 
 	static boolean applies(boolean enderman, boolean pearls, boolean mayMove, boolean sneak, String biomeAtFeet, boolean armoured) {

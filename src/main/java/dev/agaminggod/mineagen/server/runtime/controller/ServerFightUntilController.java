@@ -5,6 +5,7 @@ import dev.agaminggod.mineagen.compat.McCompat;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
+import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.runtime.ElapsedTimeAccumulator;
 import dev.agaminggod.mineagen.server.runtime.ServerProtectionPolicy;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
@@ -979,8 +980,11 @@ public final class ServerFightUntilController implements ServerController {
 			}
 		}
 		forest.standing(player);
-		if (armouredForest && elapsed < holdUntilMs) return null;
-		if (WarpedForestHunt.quiet(elapsed, lastTargetMs, areaClear, roofed) == WarpedForestHunt.Quiet.WAIT) return null;
+		// Near lava or a fortress the armoured hunt walks on at once (one try every 3 s) instead of waiting there.
+		boolean moveOff = armouredForest && hazardHere != null && elapsed - moveOffMs >= 3_000L;
+		if (moveOff) moveOffMs = elapsed;
+		if (armouredForest && elapsed < holdUntilMs && !moveOff) return null;
+		if (!moveOff && WarpedForestHunt.quiet(elapsed, lastTargetMs, areaClear, roofed) == WarpedForestHunt.Quiet.WAIT) return null;
 		if (roof || roofed) leaveRoof(player, roofed);
 		if (look != null) { look.cancel(player); look = null; }
 		if (walk != null) { walk.cancel(player); walk = null; }
@@ -995,7 +999,8 @@ public final class ServerFightUntilController implements ServerController {
 			return TickResult.running(progress(player));
 		}
 		lastTargetMs = elapsed;
-		note("quiet: walking to " + cell(forest.goal()) + " (" + forest.walkVia() + ")");
+		if (moveOff) hazardWalks++;
+		note((moveOff ? "off lava or fortress ground near " + cell(hazardHere) + ": walking to " : "quiet: walking to ") + cell(forest.goal()) + " (" + forest.walkVia() + ")");
 		return TickResult.running(progress(player));
 	}
 
@@ -1186,6 +1191,15 @@ public final class ServerFightUntilController implements ServerController {
 		}
 		if (!provoked(player, target)) {
 			holding = null;
+			if (armouredForest && (player.getHealth() < ArmouredForest.HEAL_FIRST || hazardHere != null)) {
+				// Hurt, or on ground near lava or a fortress: leave the calm one be (eyes off its face) until healed or moved.
+				if (look != null) { look.cancel(player); look = null; }
+				if (walk != null) { walk.cancel(player); walk = null; }
+				if (player.getHealth() < ArmouredForest.HEAL_FIRST && !healing) { healing = true; healWaits++; }
+				ServerLookController.turnToward(player, legs(target));
+				return TickResult.running(progress(player));
+			}
+			healing = false;
 			if (staredOut.contains(target.getUUID()) || !eyesClear(player, target)) return null;
 			if (provoking != target) { provoking = target; provokeSinceMs = elapsed; stares++; if (beyondReach(player, target)) farStares++; }
 			if (elapsed - provokeSinceMs >= PROVOKE_MS) {
@@ -1537,7 +1551,8 @@ public final class ServerFightUntilController implements ServerController {
 		}
 		current = target;
 		heldAtEngage = count(player, untilItem);
-		boolean shield = choices.meleeShield(player.getOffhandItem().getItem() instanceof ShieldItem, mob == McEntityTypes.BLAZE);
+		// The armoured forest hunt raises the shield between swings too: one enderman out-traded the bare body.
+		boolean shield = choices.meleeShield(player.getOffhandItem().getItem() instanceof ShieldItem, mob == McEntityTypes.BLAZE || armouredForest);
 		// Roofed: swing in place from the cell (pursue:false); drops are collected by walking out after the kill.
 		long segment = heldForFloor ? FLOOR_HOLD_MS : MELEE_SEGMENT_MS;
 		heldForFloor = false;
@@ -1569,7 +1584,7 @@ public final class ServerFightUntilController implements ServerController {
 	 */
 	private LivingEntity stareTarget(ServerPlayer player) {
 		// One at a time and with health to spare, as a player provokes them: none while another is angry at the body.
-		if (player.getHealth() < STARE_MIN_HEALTH) return null;
+		if (player.getHealth() < (armouredForest ? ArmouredForest.HEAL_FIRST : STARE_MIN_HEALTH)) return null;
 		if (!player.level().getEntitiesOfClass(McCompat.ENDERMAN, player.getBoundingBox().inflate(STARE_RANGE),
 				e -> e.isAlive() && !e.isDeadOrDying() && attacking(player, e)).isEmpty()) return null;
 		LivingEntity best = null;
@@ -2097,8 +2112,25 @@ public final class ServerFightUntilController implements ServerController {
 	private int unsafeHolds;
 	private boolean lastSafe = true;
 
+	/** Seen lava or fortress brick near where the armoured hunt stands (ArmouredForest.hazard), read once per block. */
+	private Vec3 hazardHere;
+	private BlockPos hazardFeet;
+	private int hazardWalks;
+	private long moveOffMs = Long.MIN_VALUE / 2;
+	private boolean healing;
+	private int healWaits;
+
+	private void readHazard(ServerPlayer player) {
+		BlockPos feet = player.blockPosition();
+		if (feet.equals(hazardFeet)) return;
+		hazardFeet = feet;
+		hazardHere = ArmouredForest.hazard(SeenTerrain.of(player), feet);
+		if (hazardHere != null && forest != null) forest.avoid(hazardHere);
+	}
+
 	private boolean safeGround(ServerPlayer player) {
-		boolean safe = player.onGround() && ArmouredForest.safeFooting(BrinkGuard.brinkFrom(player, player.position(), null, ArmouredForest.SHOVE_REACH));
+		readHazard(player);
+		boolean safe = hazardHere == null && player.onGround() && ArmouredForest.safeFooting(BrinkGuard.brinkFrom(player, player.position(), null, ArmouredForest.SHOVE_REACH));
 		if (!safe && lastSafe) unsafeHolds++;
 		lastSafe = safe;
 		return safe;
@@ -2497,6 +2529,8 @@ public final class ServerFightUntilController implements ServerController {
 		if (forest != null) text.append("; ").append(forest.summary()).append("; shelters built: ").append(roofBuilds);
 		if (armouredForest) text.append(roofDropped ? "; armoured forest hunt: open ground (roof:true dropped, iron armour worn), walks on when quiet, far stares on"
 				: "; armoured forest hunt: walks on when quiet, far stares on");
+		if (armouredForest && healWaits > 0) text.append("; let health come back before provoking the next one ").append(healWaits).append(" time").append(healWaits == 1 ? "" : "s");
+		if (armouredForest && hazardWalks > 0) text.append("; walked off ground near lava or a fortress ").append(hazardWalks).append(" time").append(hazardWalks == 1 ? "" : "s");
 		if (armouredForest && unsafeHolds > 0) text.append("; held back from provoking on ground a hit could shove it off ").append(unsafeHolds).append(" time").append(unsafeHolds == 1 ? "" : "s");
 		if (armouredForest && forest != null && forest.startOvers() > 0) text.append("; held in the forest for new endermen ").append(forest.startOvers()).append(" time").append(forest.startOvers() == 1 ? "" : "s");
 		if (!endings.isEmpty()) text.append("; endings: ").append(endings);
