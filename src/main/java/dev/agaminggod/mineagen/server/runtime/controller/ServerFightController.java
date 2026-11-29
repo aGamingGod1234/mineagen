@@ -524,6 +524,8 @@ public final class ServerFightController implements ServerController {
 						: new Vec3(waypoint.position().x() + 0.5D, waypoint.position().y() + 1.0D, waypoint.position().z() + 0.5D));
 		float yaw = AgentInputStates.turnYaw(player.getYRot(), goal.yaw());
 		float pitch = AgentInputStates.turnPitch(player.getXRot(), goal.pitch());
+		// One enderman at a time: the aim dips under (or over) any calm enderman's eyes behind or beside the target.
+		if (gazeClear && strike != null) pitch = EndermanGaze.nearClearPitch(player, yaw, pitch, strike.getEyePosition());
 		float yawError = AgentInputStates.shortestAngleDelta(yaw, goal.yaw());
 		approachYaw = yaw;
 		boolean weaponReady = player.getInventory().getSelectedSlot() == weaponSlot;
@@ -1672,6 +1674,14 @@ public final class ServerFightController implements ServerController {
 
 	public ServerFightController keepFleeLine() {
 		keepFleeLine = true;
+		return this;
+	}
+
+	/** The armoured forest hunt: aim never meets a second, calm enderman's eyes (a stare would provoke it mid-fight). */
+	private boolean gazeClear;
+
+	public ServerFightController gazeClear(boolean on) {
+		gazeClear = on;
 		return this;
 	}
 
