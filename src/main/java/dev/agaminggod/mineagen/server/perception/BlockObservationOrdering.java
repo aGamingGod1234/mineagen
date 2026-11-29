@@ -95,6 +95,22 @@ public final class BlockObservationOrdering {
 		return List.copyOf(selected);
 	}
 
+	/** The same selection, farthest cells first (ties in the usual order). */
+	static List<Candidate> selectFarthestWithVisibilityBudget(
+			List<Candidate> candidates,
+			int maximumEntries,
+			int maximumPerBlockType,
+			int maximumVisibilityChecks,
+			int maximumVisibilityChecksPerBlockType,
+			Predicate<Candidate> eligibleWithoutVisibilityCheck,
+			Predicate<Candidate> admissible
+	) {
+		ArrayList<Candidate> farthest = new ArrayList<>(candidates);
+		farthest.sort(Comparator.comparingLong(Candidate::distanceSquared).reversed().thenComparing(ORDER));
+		return selectOrderedWithVisibilityBudget(farthest, maximumEntries, maximumPerBlockType,
+				maximumVisibilityChecks, maximumVisibilityChecksPerBlockType, eligibleWithoutVisibilityCheck, admissible);
+	}
+
 	/**
 	 * For every cell within {@code radius} horizontally and {@code verticalRadius} vertically, at index
 	 * {@code ((y + verticalRadius) * width + (x + radius)) * width + (z + radius)} with {@code width = 2 * radius + 1},
