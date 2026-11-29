@@ -137,6 +137,30 @@ final class WarpedForestHunt {
 	private int lavaDown = LAVA_NEAR;
 	static final int LAVA_DEEP = 6;
 
+	/** How far from its edge an armoured pearl hunt still starts as the forest hunt, walking back in first. */
+	static final double EDGE_RANGE = 32.0D;
+
+	/**
+	 * The nearest warped forest point on rings 8 to EDGE_RANGE blocks out at the feet's height (16 headings), else null.
+	 * A hunt that carried the body out of the forest leaves the next call starting just outside it.
+	 */
+	static Vec3 forestNear(ServerPlayer player) {
+		BlockPos feet = player.blockPosition();
+		for (double ring = 8.0D; ring <= EDGE_RANGE; ring += 8.0D)
+			for (int heading = 0; heading < RINGS_HEADINGS; heading++) {
+				double angle = heading * Math.PI * 2.0D / RINGS_HEADINGS;
+				BlockPos at = new BlockPos(feet.getX() + (int) Math.round(-Math.sin(angle) * ring), feet.getY(), feet.getZ() + (int) Math.round(Math.cos(angle) * ring));
+				if (BIOME.equals(probe.biome(player, at))) return Vec3.atBottomCenterOf(at);
+			}
+		return null;
+	}
+
+	/** Starts outside the forest: the first walk goes back in past that point. */
+	void enterFrom(Vec3 forestPoint) {
+		backTo = forestPoint;
+		lastInForest = forestPoint;
+	}
+
 	/** Keeps later walks DANGER_KEEP blocks from a hazard (lava, fortress brick) the armoured hunt saw. */
 	void avoid(Vec3 hazard) {
 		if (!nearAny(hazard, dangers, 4.0D)) dangers.add(hazard);

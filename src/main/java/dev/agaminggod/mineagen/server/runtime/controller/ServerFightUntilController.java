@@ -455,14 +455,20 @@ public final class ServerFightUntilController implements ServerController {
 		if (roof && roofing == null) throw new AgentDomainException("INVALID_FIELD", "roof: no construction available here");
 		// In iron armour a player hunts the forest's endermen in the open: walking on through quiet spells, staring one at a
 		// time in from afar, no roof (it costs the build and hides the body from the stare that brings them in).
+		// Just outside the forest (an earlier hunt carried the body out) it walks back in first, as a player would.
+		String biomeHere = WarpedForestHunt.biomeAt(player);
+		Vec3 forestEdge = ArmouredForest.enabled && mob == McEntityTypes.ENDERMAN && !WarpedForestHunt.BIOME.equals(biomeHere)
+				&& ArmouredForest.armoured(player) ? WarpedForestHunt.forestNear(player) : null;
 		armouredForest = ArmouredForest.applies(mob == McEntityTypes.ENDERMAN, wantsDrop("minecraft:ender_pearl"), choices.mayMove(),
-				choices.sneak(), WarpedForestHunt.biomeAt(player), ArmouredForest.armoured(player));
+				choices.sneak(), forestEdge != null ? WarpedForestHunt.BIOME : biomeHere, ArmouredForest.armoured(player));
+		enterForest = armouredForest && forestEdge != null;
 		roofDropped = armouredForest && roof;
 		if (armouredForest || WarpedForestHunt.applies(mob == McEntityTypes.ENDERMAN, "minecraft:ender_pearl".equals(untilItemId), choices.mayMove(), choices.sneak(),
 				WarpedForestHunt.biomeAt(player))) {
 			// Open ground first; a requested roof waits for the first calm enderman (its spot named the shelter site, as in K11).
 			forest = new WarpedForestHunt(player.position());
 			if (armouredForest) forest.deepLava();
+			if (enterForest) forest.enterFrom(forestEdge);
 			forest.mayModify(this::mayModify);
 			roofWanted = roof && !armouredForest;
 			// The model's spot still centres the hunt area; only the shelter waits for contact.
@@ -981,7 +987,8 @@ public final class ServerFightUntilController implements ServerController {
 		}
 		forest.standing(player);
 		// Near lava or a fortress the armoured hunt walks on at once (one try every 3 s) instead of waiting there.
-		boolean moveOff = armouredForest && hazardHere != null && elapsed - moveOffMs >= 3_000L;
+		if (enterForest && WarpedForestHunt.inForest(player)) enterForest = false;
+		boolean moveOff = armouredForest && (hazardHere != null || enterForest) && elapsed - moveOffMs >= 3_000L;
 		if (moveOff) moveOffMs = elapsed;
 		if (armouredForest && elapsed < holdUntilMs && !moveOff) return null;
 		if (!moveOff && WarpedForestHunt.quiet(elapsed, lastTargetMs, areaClear, roofed) == WarpedForestHunt.Quiet.WAIT) return null;
@@ -999,8 +1006,9 @@ public final class ServerFightUntilController implements ServerController {
 			return TickResult.running(progress(player));
 		}
 		lastTargetMs = elapsed;
-		if (moveOff) hazardWalks++;
-		note((moveOff ? "off lava or fortress ground near " + cell(hazardHere) + ": walking to " : "quiet: walking to ") + cell(forest.goal()) + " (" + forest.walkVia() + ")");
+		if (moveOff && enterForest) { enterForest = false; enteredFromEdge = true; }
+		else if (moveOff) hazardWalks++;
+		note((moveOff && hazardHere != null ? "off lava or fortress ground near " + cell(hazardHere) + ": walking to " : "quiet: walking to ") + cell(forest.goal()) + " (" + forest.walkVia() + ")");
 		return TickResult.running(progress(player));
 	}
 
@@ -2116,6 +2124,8 @@ public final class ServerFightUntilController implements ServerController {
 	private Vec3 hazardHere;
 	private BlockPos hazardFeet;
 	private int hazardWalks;
+	private boolean enterForest;
+	private boolean enteredFromEdge;
 	private long moveOffMs = Long.MIN_VALUE / 2;
 	private boolean healing;
 	private int healWaits;
@@ -2529,6 +2539,7 @@ public final class ServerFightUntilController implements ServerController {
 		if (forest != null) text.append("; ").append(forest.summary()).append("; shelters built: ").append(roofBuilds);
 		if (armouredForest) text.append(roofDropped ? "; armoured forest hunt: open ground (roof:true dropped, iron armour worn), walks on when quiet, far stares on"
 				: "; armoured forest hunt: walks on when quiet, far stares on");
+		if (enteredFromEdge) text.append("; started at the forest's edge and walked back in");
 		if (armouredForest && healWaits > 0) text.append("; let health come back before provoking the next one ").append(healWaits).append(" time").append(healWaits == 1 ? "" : "s");
 		if (armouredForest && hazardWalks > 0) text.append("; walked off ground near lava or a fortress ").append(hazardWalks).append(" time").append(hazardWalks == 1 ? "" : "s");
 		if (armouredForest && unsafeHolds > 0) text.append("; held back from provoking on ground a hit could shove it off ").append(unsafeHolds).append(" time").append(unsafeHolds == 1 ? "" : "s");
