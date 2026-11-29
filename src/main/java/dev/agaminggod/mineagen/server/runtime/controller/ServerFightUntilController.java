@@ -2622,4 +2622,10 @@ public final class ServerFightUntilController implements ServerController {
 	private static boolean bowReady(ServerPlayer player) {
 		return hasBow(player) && (player.hasInfiniteMaterials() || arrows(player) > 0);
 	}
+
+	/** The covered spawner fight can only swing in melee. */
+	public static boolean needsRangedFight(ServerPlayer player, String weapon) {
+		return "bow".equals(weapon)
+				|| "auto".equals(weapon) && bowReady(player) && HotbarWeapons.bestSlotOrNone(player) < 0;
+	}
 }

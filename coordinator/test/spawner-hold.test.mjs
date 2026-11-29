@@ -19,7 +19,13 @@ test('which running actions are a blaze hold', () => {
 	assert.equal(blazeHold({ ...hold, arguments: { ...hold.arguments, mob: 'minecraft:enderman' } }), false);
 	assert.equal(blazeHold({ ...hold, actionType: 'fight_target' }), false);
 	assert.equal(blazeHold({ ...hold, dimension: 'minecraft:overworld' }), false);
-	// With the covered kill box on, pursue:false and sneak:true still hold from cover; only roof:false opts out.
+	for (const weapon of ['bow', 'minecraft:bow']) {
+		const ranged = { ...hold, arguments: { ...hold.arguments, weapon, timeoutMs: 45_000 } };
+		assert.equal(blazeHold(ranged), false, 'an explicit bow uses the ranged fight');
+		assert.equal(holdCancelRefusal(ranged, { kind: 'cancel_action' }, null, 0), null);
+		assert.equal(countSkillDurationMs(ranged), 65_000);
+	}
+	// With the covered kill box on, pursue:false and sneak:true still hold from cover.
 	assert.equal(blazeHold({ ...hold, arguments: { ...hold.arguments, pursue: false } }), true, 'pursue:false still uses the covered kill box');
 	assert.equal(blazeHold({ ...hold, arguments: { ...hold.arguments, sneak: true } }), true, 'sneak:true still uses the covered kill box');
 	assert.equal(blazeHold({ ...hold, arguments: { ...hold.arguments, x: 1, y: 64, z: 2 } }), true, 'a spot can locate the spawner');

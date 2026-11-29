@@ -566,7 +566,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		// fight_target form: no cell site walk (the open fight or the wall-in where the body stands only).
 		if (target != null && openHold() && phase != Phase.HOLD) return TickResult.running(progress(player));
 		// A melee attacker in reach is fought first, also while looking round for a spawner.
-		if ((!inCell && (!SpawnerHold.KILL_BOX || phase != Phase.HOLD)) || defend != null) {
+		if (!inCell || defend != null) {
 			TickResult defending = defend(player, now, false);
 			if (defending != null) return defending;
 		}
@@ -694,7 +694,10 @@ public final class ServerSpawnerHoldController implements ServerController {
 			}
 			if (attacker == null) return null;
 			cancelWalk(player);
-			if (killBox != null) killBox.release();
+			if (killBox != null) {
+				if (killBox.pickingUp()) returning = true;
+				killBox.pause();
+			}
 			// The open-fight engine and the look round's keys are put down too: left unticked through the defend their input
 			// leases would lapse.
 			stopEngine(player);

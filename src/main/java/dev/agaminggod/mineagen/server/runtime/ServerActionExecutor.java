@@ -1973,15 +1973,18 @@ public final class ServerActionExecutor {
 		boolean nether = blaze && dev.agaminggod.mineagen.server.runtime.controller.SpawnerHold.ENABLED
 				&& player.level().dimension() == net.minecraft.world.level.Level.NETHER;
 		boolean box = dev.agaminggod.mineagen.server.runtime.controller.SpawnerHold.KILL_BOX;
-		// With the covered kill box on, pursue:false and sneak:true match fighting from cover without chasing; only roof:false opts out.
+		// With the covered kill box on, pursue:false and sneak:true match fighting from cover without chasing.
 		boolean constrained = !box && (arguments.has("pursue") && !bool(arguments, "pursue") || arguments.has("sneak") && bool(arguments, "sneak"));
 		if (!constrained && dev.agaminggod.mineagen.server.runtime.controller.SpawnerHold.applies(nether, blaze, roof, true)) {
-			BlockPos spot = arguments.has("x") ? BlockPos.containing(number(arguments, "x"), number(arguments, "y"), number(arguments, "z")) : null;
-			BlockPos spawner = dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController.seenFortressSpawner(player, box ? spot : null);
-			// With no anchored spawner, let a spotless fight look round. A positioned hunt keeps its return point.
-			if (spot == null || box && spawner != null)
-				return new dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController(player, arguments, protection, spawner,
-						roofing(request), GameClock.nowMs());
+			String weapon = arguments.has("weapon") ? dev.agaminggod.mineagen.protocol.ProtocolCodec.fightUntilWeapon(string(arguments, "weapon")) : "auto";
+			if (!box || !dev.agaminggod.mineagen.server.runtime.controller.ServerFightUntilController.needsRangedFight(player, weapon)) {
+				BlockPos spot = arguments.has("x") ? BlockPos.containing(number(arguments, "x"), number(arguments, "y"), number(arguments, "z")) : null;
+				BlockPos spawner = dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController.seenFortressSpawner(player, box ? spot : null);
+				// With no anchored spawner, let a spotless fight look round. A positioned hunt keeps its return point.
+				if (spot == null || box && spawner != null)
+					return new dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController(player, arguments, protection, spawner,
+							roofing(request), GameClock.nowMs());
+			}
 		}
 		if (nether && Boolean.TRUE.equals(roof)) {
 			arguments = arguments.deepCopy();

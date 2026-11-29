@@ -9,14 +9,14 @@
 export const CONFIRM_MS = 60_000;
 
 /**
- * True for a blaze fight_until the mod may run as a spawner hold. Only roof:false opts out into the ordinary open
+ * True for a blaze fight_until the mod may run as a spawner hold. An explicit bow or roof:false uses the ordinary
  * fight; pursue:false and sneak:true match fighting cautiously from the covered kill box. Coordinates can identify a
  * seen spawner; the body decides if one is there.
  */
 export function blazeHold(active) {
 	const args = active?.arguments ?? {};
 	return active?.actionType === 'fight_until' && /^(?:minecraft:)?blaze$/.test(args.mob)
-		&& /^(?:minecraft:)?blaze_rod$/.test(args.untilItem) && args.roof !== false
+		&& /^(?:minecraft:)?blaze_rod$/.test(args.untilItem) && args.roof !== false && !/^(?:minecraft:)?bow$/.test(args.weapon)
 		&& (active.dimension == null || active.dimension === 'minecraft:the_nether');
 }
 
