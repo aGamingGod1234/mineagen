@@ -35,6 +35,16 @@ final class SpawnerKillBox {
 	private static final long HIDE_TICKS = 12, PEEK_TICKS = 5, PEEK_WALK_TICKS = 48, PICKUP_TICKS = 150;
 	private static final double CLOSE_ENOUGH = 0.17D;
 	static final double SHIELDED_PICKUP_RANGE = 7.0D;
+	/**
+	 * fight.boxStepPickup: a rod pickup and the walk back may take a one-block step up (a jump) or a drop of up to
+	 * {@link #STEP_DROP} over seen footing, and a shielded pickup blocks a volley where it stands. Off, every pickup walk
+	 * stays on the cell's own level and turns back for any volley. Real games (#320, three failed fortress starts): the
+	 * hold killed 22 blazes for 2 rods, because its cell stood a block or two above the deck where the rods landed (G7, G8)
+	 * or every walk out met a volley (G7 deck); rods lay 2 to 4 blocks away until they despawned, and the model gave up the
+	 * cover and died in the open.
+	 */
+	static final boolean STEP_PICKUP = dev.agaminggod.mineagen.server.Switches.get("fight.boxStepPickup");
+	static final int STEP_DROP = 2;
 	private final CombatInputLease input = new CombatInputLease();
 	private ItemEntity pickup;
 	private final ArrayDeque<Vec3> pickupPath = new ArrayDeque<>();
@@ -75,8 +85,14 @@ final class SpawnerKillBox {
 
 		if (pickup != null) {
 			boolean almostThere = player.position().distanceToSqr(pickup.position()) <= 1.21D;
+			boolean volley = shot != null || volleyDue;
 			if (!justLostShield && mayCollect && pickup.isAlive() && now < pickupDeadline && attacker == null && meleeThreat(player, pickup.position()) == null
-					&& (shot == null && !volleyDue || almostThere && player.isBlocking()) && witherClear(player, pickup.position())) {
+					&& (!volley || almostThere && player.isBlocking() || STEP_PICKUP && hasShield) && witherClear(player, pickup.position())) {
+				if (STEP_PICKUP && hasShield && volley && !almostThere && player.onGround()) {
+					// Shield up toward the shooter where the body stands; the walk goes on once the volley has passed.
+					drive(player, null, guard, true, false);
+					return true;
+				}
 				if (followPickupPath(player, pickup.position(), guard, true)) return true;
 			}
 			pickup = null;
@@ -216,14 +232,18 @@ final class SpawnerKillBox {
 	private boolean planPickupPath(ServerPlayer player, Vec3 to, boolean margin) {
 		pickupPath.clear();
 		if (clearWalk(player, player.position(), to, margin)) return true;
-		BlockPos goal = BlockPos.containing(to);
-		var parents = SafeStep.reachable(ObservedTerrain.of(player), SafeStep.feet(player), 8, 96, 0);
-		List<GridPosition> path = SafeStep.pathTo(parents, new GridPosition(goal.getX(), goal.getY(), goal.getZ()));
+		BlockPos goal = BlockPos.containing(to.x, to.y + 0.05D, to.z);
+		var terrain = ObservedTerrain.of(player);
+		GridPosition feet = SafeStep.feet(player), target = new GridPosition(goal.getX(), goal.getY(), goal.getZ());
+		var parents = SafeStep.reachable(terrain, feet, 8, 96, STEP_PICKUP ? STEP_DROP : 0);
+		List<GridPosition> path = SafeStep.pathTo(parents, target);
 		if (path == null) return false;
+		// Off the cell's level, only a rod with a seen way back up to where the walk starts.
+		if (STEP_PICKUP && margin && target.y() != feet.y() && SafeStep.pathTo(SafeStep.reachable(terrain, target, 8, 96, STEP_DROP), feet) == null) return false;
 		Vec3 from = player.position();
 		for (GridPosition step : path) {
 			Vec3 next = new Vec3(step.x() + 0.5D, step.y(), step.z() + 0.5D);
-			if (!clearWalk(player, from, next, margin)) { pickupPath.clear(); return false; }
+			if (!stepClear(player, from, next, margin)) { pickupPath.clear(); return false; }
 			pickupPath.add(next);
 			from = next;
 		}
@@ -235,9 +255,19 @@ final class SpawnerKillBox {
 	private boolean followPickupPath(ServerPlayer player, Vec3 to, Vec3 guard, boolean margin) {
 		while (!pickupPath.isEmpty() && player.position().distanceToSqr(pickupPath.peek()) <= CLOSE_ENOUGH * CLOSE_ENOUGH) pickupPath.remove();
 		Vec3 next = pickupPath.isEmpty() ? to : pickupPath.peek();
-		if (!clearWalk(player, player.position(), next, margin)) return false;
-		drive(player, next, guard, true);
+		// A step up or down (planned over seen footing) has no level line to check: mid-hop the feet are between levels.
+		boolean stepping = STEP_PICKUP && (!player.onGround() || Math.abs(player.getY() - next.y) >= 0.6D);
+		if (stepping ? meleeThreat(player, next) != null : !clearWalk(player, player.position(), next, margin)) return false;
+		boolean jump = stepping && player.onGround() && next.y > player.getY() + 0.5D
+				&& player.position().subtract(next).horizontalDistanceSqr() <= 1.6D * 1.6D;
+		drive(player, next, guard, true, jump);
 		return true;
+	}
+
+	/** A planned step: level steps keep the level walk's checks; a step up or down only needs no blaze in reach at its end. */
+	private static boolean stepClear(ServerPlayer player, Vec3 from, Vec3 next, boolean margin) {
+		if (!STEP_PICKUP || Math.abs(from.y - next.y) < 0.6D) return clearWalk(player, from, next, margin);
+		return meleeThreat(player, next) == null;
 	}
 
 	private static Blaze meleeThreat(ServerPlayer player, Vec3 position) {
@@ -275,6 +305,10 @@ final class SpawnerKillBox {
 	}
 
 	private void drive(ServerPlayer player, Vec3 to, Vec3 aim, boolean shield) {
+		drive(player, to, aim, shield, false);
+	}
+
+	private void drive(ServerPlayer player, Vec3 to, Vec3 aim, boolean shield, boolean jump) {
 		float[] look = TravelBuilder.lookAt(player.getEyePosition(), aim);
 		Vec3 move = to == null ? Vec3.ZERO : new Vec3(to.x - player.getX(), 0.0D, to.z - player.getZ());
 		if (move.lengthSqr() <= CLOSE_ENOUGH * CLOSE_ENOUGH) move = Vec3.ZERO;
@@ -283,7 +317,7 @@ final class SpawnerKillBox {
 		float forward = (float) (-move.x * Math.sin(yaw) + move.z * Math.cos(yaw));
 		float strafe = (float) (move.x * Math.cos(yaw) + move.z * Math.sin(yaw));
 		boolean block = shield && player.getOffhandItem().is(Items.SHIELD);
-		AgentInputState keys = new AgentInputState(forward, strafe, false, false, false, false, block, look[0], look[1],
+		AgentInputState keys = new AgentInputState(forward, strafe, jump, false, false, false, block, look[0], look[1],
 				weapon < 0 ? player.getInventory().getSelectedSlot() : weapon, block ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND);
 		input.apply(player, keys);
 	}
