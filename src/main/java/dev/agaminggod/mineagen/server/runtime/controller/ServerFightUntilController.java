@@ -454,7 +454,7 @@ public final class ServerFightUntilController implements ServerController {
 		if (roof && roofing == null) throw new AgentDomainException("INVALID_FIELD", "roof: no construction available here");
 		// In iron armour a player hunts the forest's endermen in the open: walking on through quiet spells, staring one at a
 		// time in from afar, no roof (it costs the build and hides the body from the stare that brings them in).
-		armouredForest = ArmouredForest.applies(mob == McEntityTypes.ENDERMAN, "minecraft:ender_pearl".equals(untilItemId), choices.mayMove(),
+		armouredForest = ArmouredForest.applies(mob == McEntityTypes.ENDERMAN, wantsDrop("minecraft:ender_pearl"), choices.mayMove(),
 				choices.sneak(), WarpedForestHunt.biomeAt(player), ArmouredForest.armoured(player));
 		roofDropped = armouredForest && roof;
 		if (armouredForest || WarpedForestHunt.applies(mob == McEntityTypes.ENDERMAN, "minecraft:ender_pearl".equals(untilItemId), choices.mayMove(), choices.sneak(),
