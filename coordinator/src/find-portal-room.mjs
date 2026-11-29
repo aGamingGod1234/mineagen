@@ -19,6 +19,7 @@ const FAILED_NEAR = 1.5;
 const FAILS_PER_CALL = 4;
 export const portalTarget = target => /^(minecraft:)?end_portal_frame$/.test(target.block ?? '');
 const FRAME = 'minecraft:end_portal_frame';
+const HAND_DOOR = /^minecraft:(?!iron_)[a-z_]+_door$/;
 const MASONRY = /^minecraft:(?:(?:mossy_|cracked_)?stone_bricks|stone_brick_stairs|stone_brick_slab)$/;
 const point = p => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k]));
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -53,31 +54,44 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 				...(skip ? { failed: s.failed.length } : {}), ...(doorsOn ? { doorsOpened: s.doorsOpened } : {}), stoppedBy, ...(approach ? { approach } : {}) },
 			...(seen ? { seen: { ...seen, id: FRAME, via: 'portal room sight' } } : {}) } });
 	const inside = p => Math.hypot(p.x - s.origin.x, p.z - s.origin.z) <= within;
-	const visited = p => s.visited.some(v => distance(v, p) < 3);
+	// A one-block corridor mouth lies within 3 blocks of the spot it is seen from; far first keeps it open until stood near.
+	const seenRadius = farFirst() ? 1.5 : 3;
+	const visited = p => s.visited.some(v => distance(v, p) < seenRadius);
 	const doorDone = d => s.doors.some(q => q.x === d.x && q.z === d.z && Math.abs(q.y - d.y) <= 1);
 	// One shut door per column (its lower half), within reach of this floor band.
 	const shutDoors = () => {
 		if (!doorsOn) return [];
 		const columns = new Map();
-		for (const r of [...rows(), ...(body.known?.(o, /^minecraft:iron_door$/)?.blocks ?? [])]) {
-			if (r.blockId !== IRON_DOOR || !point(r) || String(r.state?.open) === 'true') continue;
-			const cell = { x: Math.floor(r.x), y: Math.floor(r.y), z: Math.floor(r.z) };
+		for (const r of [...rows(), ...(body.known?.(o, /^minecraft:[a-z_]+_door$/)?.blocks ?? [])]) {
+			if ((r.blockId !== IRON_DOOR && !HAND_DOOR.test(r.blockId ?? '')) || !point(r) || String(r.state?.open) === 'true') continue;
+			const cell = { x: Math.floor(r.x), y: Math.floor(r.y), z: Math.floor(r.z), hand: r.blockId !== IRON_DOOR };
 			const had = columns.get(`${cell.x},${cell.z}`);
 			if (!had || cell.y < had.y) columns.set(`${cell.x},${cell.z}`, cell);
 		}
 		return [...columns.values()].filter(d => !doorDone(d) && inside(d) && Math.abs(d.y - o.player.y) <= 8);
 	};
+	const doorways = blocks => {
+		const columns = new Map();
+		for (const r of blocks) {
+			if (!HAND_DOOR.test(r.blockId ?? '')) continue;
+			const had = columns.get(`${r.x},${r.z}`);
+			if (!had || r.y < had.y) columns.set(`${r.x},${r.z}`, r);
+		}
+		return [...columns.values()].filter(r => r.y <= o.player.y + 1 && r.y >= o.player.y - 8).map(r => ({ x: r.x + 0.5, y: r.y, z: r.z + 0.5, doorway: true }));
+	};
 	const collect = () => {
-		const known = body.known?.(o, /^minecraft:(?:end_portal_frame|(?:mossy_|cracked_)?stone_bricks|stone_brick_stairs|stone_brick_slab)$/)?.blocks ?? [];
+		const known = body.known?.(o, /^minecraft:(?:end_portal_frame|[a-z_]+_door|(?:mossy_|cracked_)?stone_bricks|stone_brick_stairs|stone_brick_slab)$/)?.blocks ?? [];
 		const blocks = [...rows(), ...known].filter(point);
 		const solid = new Set(blocks.filter(r => !/^minecraft:(?:air|cave_air|void_air|[a-z_]+_door)$/.test(r.blockId)).map(key));
 		const candidates = [...(body.frontier?.(o)?.candidates ?? []).filter(p => !p.blocked).map(p => ({ ...p, x: p.x + 0.5, z: p.z + 0.5 })),
 			...blocks.filter(r => MASONRY.test(r.blockId) && r.y <= o.player.y && r.y >= o.player.y - 8)
 				.map(r => ({ x: r.x + 0.5, y: r.y + 1, z: r.z + 0.5 })),
-			...blocks.filter(r => r.blockId === FRAME).map(r => ({ ...r, frame: true }))];
+			...blocks.filter(r => r.blockId === FRAME).map(r => ({ ...r, frame: true })),
+			// A shut wooden door hides the passage behind it; its doorway is a standing spot the walk opens on the way.
+			...(doorsOn ? doorways(blocks) : [])];
 		for (const p of candidates) {
 			if (!point(p) || !inside(p) || (!p.frame && visited(p)) || failedNear(p)) continue;
-			if (!p.frame && (solid.has(key(p)) || solid.has(key({ ...p, y: p.y + 1 })))) continue;
+			if (!p.frame && !p.doorway && (solid.has(key(p)) || solid.has(key({ ...p, y: p.y + 1 })))) continue;
 			if (!s.pending.some(q => key(q) === key(p))) s.pending.push(p);
 		}
 		s.pending = s.pending.filter(p => p.frame || (!visited(p) && !failedNear(p))).slice(-256);
@@ -103,7 +117,7 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 		if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
 		if (!visited(o.player)) s.visited.push({ x: o.player.x, y: o.player.y, z: o.player.z });
 		if (body.look) {
-			const look = await body.look({ pitch: 15, survey: { include: ['blocks', 'poi', 'blocks:minecraft:end_portal_frame', ...(doorsOn ? [`blocks:${IRON_DOOR}`] : [])] } });
+			const look = await body.look({ pitch: 15, survey: { include: ['blocks', 'poi', 'blocks:minecraft:end_portal_frame', ...(doorsOn ? [`blocks:${IRON_DOOR}`, 'blocks:minecraft:oak_door'] : [])] } });
 			survey = look?.survey ?? null;
 			o = await body.observe();
 		}
@@ -119,7 +133,10 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 			}
 			let opened = false;
 			if (distance(centre, o.player) <= DOOR_REACH + 0.5) {
-				const broken = await body.act('break_block', { ...door, expectedBlockId: IRON_DOOR, timeoutMs: Math.floor(Math.min(left(), 15_000)) });
+				const { hand, ...cell } = door;
+				// A wooden door opens by hand; an iron door has no button or plate in reach here, so the pickaxe opens it.
+				const broken = hand ? await body.act('set_door', { ...cell, open: true })
+					: await body.act('break_block', { ...cell, expectedBlockId: IRON_DOOR, timeoutMs: Math.floor(Math.min(left(), 15_000)) });
 				o = await body.observe();
 				if (broken?.interruptedBy || dangerCodes.has(broken?.reasonCode) || safety()) return finish('FIND_DANGER', safety() ?? broken?.reasonCode ?? broken.interruptedBy);
 				opened = broken?.state === 'SUCCEEDED';
@@ -127,17 +144,30 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 			// Opened or out of reach, a door is tried once per stronghold.
 			s.doors.push(door);
 			if (opened) {
+				// travel_to walks only between seen standing spots and stops short of a doorway cell: step through as the loot
+				// walk does, into the doorway, then two blocks past it on the far side.
+				const from = { ...o.player };
+				const into = await body.act('navigate_to', { x: centre.x, y: door.y, z: centre.z, tolerance: 0.6, sprint: false, timeoutMs: 10_000 })
+					?? null;
+				if (into?.state !== 'SUCCEEDED') await body.act('navigate_to', { x: centre.x, y: door.y - 1, z: centre.z, tolerance: 0.6, sprint: false, timeoutMs: 10_000 });
+				const dx = centre.x - from.x, dz = centre.z - from.z, alongX = Math.abs(dx) >= Math.abs(dz);
+				o = await body.observe();
+				await body.act('navigate_to', { x: centre.x + (alongX ? 2 * Math.sign(dx || 1) : 0), y: Math.floor(o.player.y), z: centre.z + (alongX ? 0 : 2 * Math.sign(dz || 1)),
+					tolerance: 1, sprint: false, timeoutMs: 10_000 });
+				o = await body.observe();
+				s.walked += distance(from, o.player);
+				if (safety()) return finish('FIND_DANGER', safety());
 				s.doorsOpened++;
 				failsHere = 0;
 				s.failed = s.failed.filter(f => distance(f, centre) > BEHIND_DOOR);
-				body.progress?.({ label: `Portal room search: opened an iron door at ${door.x},${door.y},${door.z}` });
+				body.progress?.({ label: `Portal room search: opened a door at ${door.x},${door.y},${door.z}` });
 			}
 			continue;
 		}
 		const far = farFirst();
 		const novelty = p => Math.min(Infinity, ...s.visited.map(v => distance(v, p)));
 		// A spot more than a step above the feet is a wall or ceiling top far more often than a landing: it goes last.
-		const cost = p => !far ? distance(p, o.player) : distance(p, o.player) > LEG_MAX || p.y > o.player.y + 1.5 ? 100 + distance(p, o.player) : -novelty(p);
+		const cost = p => !far ? distance(p, o.player) : p.doorway ? -20 - novelty(p) : distance(p, o.player) > LEG_MAX || p.y > o.player.y + 1.5 ? 100 + distance(p, o.player) : -novelty(p);
 		const next = s.pending.filter(p => inside(p) && distance(p, o.player) > 2)
 			.sort((a, b) => Number(!!b.frame) - Number(!!a.frame) || cost(a) - cost(b))[0];
 		if (!next) return finish('FIND_BLOCKED', 'No unvisited observed passage; inspect the doorway or stair here, then resume');
@@ -145,6 +175,8 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 		const { end, result, before } = await act({ x: dest.x, y: dest.y, z: dest.z, build: false, tolerance: dest.frame ? 3 : 1,
 			boundaryX: s.origin.x, boundaryZ: s.origin.z, boundaryRadius: within });
 		if (end) return end;
+		// Arrival within tolerance can stop more than the seen radius from a stair-top spot; the spot itself counts as stood on.
+		if (result?.state === 'SUCCEEDED' && !dest.frame) s.visited.push({ x: dest.x, y: dest.y, z: dest.z });
 		if (result?.state !== 'SUCCEEDED' && !['NO_ROUTE', 'TRAVEL_TIMEOUT', 'TRAVEL_STALLED', 'STALLED_IN_PLACE'].includes(result?.reasonCode)) return finish('FIND_BLOCKED', result?.reasonCode ?? 'Walking stopped');
 		// A spot the walk did not reach is not offered again in this stronghold, whether or not the body moved on the way.
 		if (skip && result?.state !== 'SUCCEEDED' && !dest.frame) {
