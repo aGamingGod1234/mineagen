@@ -4463,7 +4463,7 @@ public final class ServerActionExecutor {
 				pitch = AgentInputStates.turnPitch(pitch, desired.pitch());
 			}
 			LeasedServerInputController input = AgentInputRuntime.controller(player);
-			if (inputLease == null) inputLease = input.acquire(request.agentId(), InputOwner.INTERACTION, 300);
+			inputLease = input.acquireOrReuse(request.agentId(), InputOwner.INTERACTION, 300, inputLease);
 			input.apply(inputLease, new AgentInputState(0.0F, 0.0F, false, breakSneak, false, attack && onTarget, false,
 					yaw, pitch, player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 		}
