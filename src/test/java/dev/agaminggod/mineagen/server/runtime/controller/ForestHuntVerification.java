@@ -26,6 +26,7 @@ public final class ForestHuntVerification {
 		} finally {
 			WarpedForestHunt.enabled = savedEnabled;
 		}
+		verifyArmouredForest();
 		return assertions;
 	}
 
@@ -53,6 +54,31 @@ public final class ForestHuntVerification {
 		check(!WarpedForestHunt.applies(false, true, true, false, "minecraft:warped_forest"), "other mobs keep the old hunt");
 		check(!WarpedForestHunt.applies(true, true, false, false, "minecraft:warped_forest"), "pursue:false holds its place: no relocation");
 		check(!WarpedForestHunt.applies(true, true, true, true, "minecraft:warped_forest"), "sneak:true holds its place: no relocation");
+	}
+
+	private static void verifyArmouredForest() {
+		boolean saved = ArmouredForest.enabled;
+		try {
+			ArmouredForest.enabled = true;
+			check(ArmouredForest.fit(true, 1), "an iron chestplate alone is armoured");
+			check(ArmouredForest.fit(false, 2), "two iron pieces are armoured");
+			check(!ArmouredForest.fit(false, 1), "one iron helmet or boots is not armoured");
+			check(!ArmouredForest.fit(false, 0), "gold or no armour is not armoured");
+			check(ArmouredForest.ironOrBetter("iron_chestplate") && ArmouredForest.ironOrBetter("diamond_boots") && ArmouredForest.ironOrBetter("netherite_helmet"),
+					"iron, diamond and netherite pieces count");
+			check(!ArmouredForest.ironOrBetter("golden_boots") && !ArmouredForest.ironOrBetter("chainmail_chestplate") && !ArmouredForest.ironOrBetter("leather_helmet"),
+					"gold, chainmail and leather do not");
+			check(ArmouredForest.applies(true, true, true, false, WarpedForestHunt.BIOME, true), "an armoured pearl hunt in a warped forest is the armoured hunt");
+			check(!ArmouredForest.applies(true, true, true, false, WarpedForestHunt.BIOME, false), "unarmoured: main's hunt");
+			check(!ArmouredForest.applies(true, true, true, false, "minecraft:nether_wastes", true), "outside the forest: main's hunt");
+			check(!ArmouredForest.applies(true, false, true, false, WarpedForestHunt.BIOME, true), "an enderman fight counting something else: main's hunt");
+			check(!ArmouredForest.applies(true, true, false, false, WarpedForestHunt.BIOME, true), "pursue:false holds its place");
+			check(!ArmouredForest.applies(true, true, true, true, WarpedForestHunt.BIOME, true), "sneak:true holds its place");
+			ArmouredForest.enabled = false;
+			check(!ArmouredForest.applies(true, true, true, false, WarpedForestHunt.BIOME, true), "-Dmineagen.fight.armouredForest=false: main's hunt");
+		} finally {
+			ArmouredForest.enabled = saved;
+		}
 	}
 
 	private static void verifyQuietRelocates() {
