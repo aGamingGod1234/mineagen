@@ -682,9 +682,7 @@ public final class ServerFightUntilController implements ServerController {
 			// Started only outside a warped forest: there, staring from afar provoked several at once (deaths 9 to 24 of 40
 			// runs). A back-off already under way, and the hold after it, run to their end even if they cross into one, and
 			// are not cut short by re-engaging the enderman.
-			// Armoured: provoke only from ground no hit can shove the body off (a lethal or unseen drop, lava): 5 of 6
-			// armoured-hunt deaths in the 29 Nov trials were falls or lava after enderman hits on open forest ground.
-			boolean outside = armouredForest ? safeGround(player) : !WarpedForestHunt.inForest(player);
+			boolean outside = armouredForest || !WarpedForestHunt.inForest(player);
 			if (outside || drawWalk != null || drawn != null) {
 				TickResult drawing = tickDrawOver(player, elapsed, nowEpochMs, target == null && outside);
 				if (drawing != null) return drawing;
@@ -2091,17 +2089,6 @@ public final class ServerFightUntilController implements ServerController {
 		return roams(mob, roof, spot);
 	}
 
-	/** Counts the provokes the armoured hunt held back on ground a hit could shove the body off. */
-	private int unsafeHolds;
-	private boolean lastSafe = true;
-
-	private boolean safeGround(ServerPlayer player) {
-		boolean safe = player.onGround() && ArmouredForest.safeFooting(BrinkGuard.brinkFrom(player, player.position(), null, ArmouredForest.SHOVE_REACH));
-		if (!safe && lastSafe) unsafeHolds++;
-		lastSafe = safe;
-		return safe;
-	}
-
 	/** An enderman hunt on open ground with no spot roams: it walks on to remembered sightings between kills. */
 	static boolean roams(EntityType<?> mob, boolean roof, Vec3 spot) {
 		return mob == McEntityTypes.ENDERMAN && !roof && spot == null;
@@ -2495,7 +2482,6 @@ public final class ServerFightUntilController implements ServerController {
 		if (forest != null) text.append("; ").append(forest.summary()).append("; shelters built: ").append(roofBuilds);
 		if (armouredForest) text.append(roofDropped ? "; armoured forest hunt: open ground (roof:true dropped, iron armour worn), walks on when quiet, far stares on"
 				: "; armoured forest hunt: walks on when quiet, far stares on");
-		if (armouredForest && unsafeHolds > 0) text.append("; held back from provoking on ground a hit could shove it off ").append(unsafeHolds).append(" time").append(unsafeHolds == 1 ? "" : "s");
 		if (armouredForest && forest != null && forest.startOvers() > 0) text.append("; held in the forest for new endermen ").append(forest.startOvers()).append(" time").append(forest.startOvers() == 1 ? "" : "s");
 		if (!endings.isEmpty()) text.append("; endings: ").append(endings);
 		int from = Math.max(0, log.size() - 4);
