@@ -161,9 +161,12 @@ final class WarpedForestHunt {
 		lastInForest = forestPoint;
 	}
 
-	/** Keeps later walks DANGER_KEEP blocks from a hazard (lava, fortress brick) the armoured hunt saw. */
+	/**
+	 * Keeps later walks LAVA_KEEP blocks from a hazard (lava, fortress brick) the armoured hunt saw. DANGER_KEEP (24) left
+	 * no walk target at all among the Nether's lava: the body stood still, searched out, for 36 game minutes.
+	 */
 	void avoid(Vec3 hazard) {
-		if (!nearAny(hazard, dangers, 4.0D)) dangers.add(hazard);
+		if (!nearAny(hazard, lavaStops, 4.0D)) lavaStops.add(hazard);
 	}
 
 	void deepLava() {
