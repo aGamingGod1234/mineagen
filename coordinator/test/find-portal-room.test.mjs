@@ -132,3 +132,24 @@ test('a search hands back after a few dead spots in one call', async () => {
 		assert.equal(r.find.portal.failed, 4);
 	});
 });
+test('a seen shut iron door is walked to, broken once, and spots behind it are tried again', async () => {
+	const door = { blockId: 'minecraft:iron_door', x: 8, y: 32, z: 0, state: { open: 'false' } };
+	const upper = { ...door, y: 33 };
+	const b = body(); b.o.blocks.push(door, upper);
+	b.after = (type, args) => { if (type === 'break_block') b.o.blocks = b.o.blocks.filter(r => r.blockId !== 'minecraft:iron_door'); };
+	const r = await searchFor(target, b);
+	const breaks = b.calls.filter(c => c.type === 'break_block');
+	assert.equal(breaks.length, 1);
+	assert.deepEqual([breaks[0].args.x, breaks[0].args.y, breaks[0].args.z, breaks[0].args.expectedBlockId], [8, 32, 0, 'minecraft:iron_door']);
+	assert.equal(b.calls.findIndex(c => c.type === 'travel_to') < b.calls.findIndex(c => c.type === 'break_block'), true);
+	assert.equal(r.find.portal.doorsOpened, 1);
+});
+test('with find.portalDoors off a shut iron door is left alone', async () => {
+	const prior = process.env.MINEAGEN_PORTAL_DOORS; process.env.MINEAGEN_PORTAL_DOORS = 'off';
+	try {
+		const b = body(); b.o.blocks.push({ blockId: 'minecraft:iron_door', x: 8, y: 32, z: 0 });
+		const r = await searchFor(target, b);
+		assert.equal(b.calls.some(c => c.type === 'break_block'), false);
+		assert.equal(r.find.portal.doorsOpened, undefined);
+	} finally { if (prior === undefined) delete process.env.MINEAGEN_PORTAL_DOORS; else process.env.MINEAGEN_PORTAL_DOORS = prior; }
+});
