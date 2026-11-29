@@ -118,6 +118,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'find.portalSkipFailed', env: 'MINEAGEN_PORTAL_SKIP_FAILED', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The portal-room search remembers a passage spot it could not walk to and tries the next one instead of handing back the same spot: a 27 Nov twelve-eyes game spent 87 min inside a stronghold, handed back the same unreachable spots 3-5 times each and never came within 40 blocks of the portal room; off is the A/B off arm.',
 		readers: ['coordinator/src/find-portal-room.mjs skipFailed (per call)'] }),
+	// coordinator/src/find-portal-room.mjs farFirst(): per call.
+	entry({ name: 'find.portalFarFirst', env: 'MINEAGEN_PORTAL_FAR_FIRST', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'The portal-room search walks to the seen open spot farthest from ground it already stood on (within 12 blocks) instead of the nearest one: nearest first walked 1-3 block legs back and forth inside 15 blocks of a stronghold start and handed back after 70 blocks; off is the A/B off arm.',
+		readers: ['coordinator/src/find-portal-room.mjs farFirst (per call)'] }),
 	// coordinator/src/find-portal-room.mjs breakDoors(): per call.
 	entry({ name: 'find.portalDoors', env: 'MINEAGEN_PORTAL_DOORS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The portal-room search breaks a shut iron door it sees with the pickaxe and walks on through it, and retries spots it failed to reach behind that door: every recorded stronghold game that reached the room broke 1-3 iron doors first (the model did it between handbacks), and on a start whose only way in passes an iron door the search alone never got past it; off is the A/B off arm.',

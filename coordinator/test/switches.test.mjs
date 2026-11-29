@@ -141,6 +141,7 @@ const READS = [
 	['find.dryStart', 'coordinator/src/find-search.mjs', "getSwitch('find.dryStart', environment)"],
 	['find.dryFlood', 'coordinator/src/find-search.mjs', "getSwitch('find.dryFlood', environment)"],
 	['find.portalSkipFailed', 'coordinator/src/find-portal-room.mjs', "getSwitch('find.portalSkipFailed', environment)"],
+	['find.portalFarFirst', 'coordinator/src/find-portal-room.mjs', "getSwitch('find.portalFarFirst', environment)"],
 	['find.portalDoors', 'coordinator/src/find-portal-room.mjs', "getSwitch('find.portalDoors', environment)"],
 	['find.eyeLongLegs', 'coordinator/src/find-eyes.mjs', "getSwitch('find.eyeLongLegs', environment)"],
 	['route.eyesHold', 'coordinator/src/skill-fits.mjs', "getSwitch('route.eyesHold')"],

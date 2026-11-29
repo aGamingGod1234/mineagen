@@ -2,6 +2,10 @@
 import { getSwitch } from './switches.mjs';
 
 export const skipFailed = (environment = process.env) => getSwitch('find.portalSkipFailed', environment).value;
+export const farFirst = (environment = process.env) => getSwitch('find.portalFarFirst', environment).value;
+// Nearest-first walked 1-3 block legs back and forth inside 15 blocks of the start and handed back (local g4 replay, 29 Nov):
+// a player walks to the far end of the hall it sees. The next spot is the one farthest from ground already stood on.
+const LEG_MAX = 12;
 export const breakDoors = (environment = process.env) => getSwitch('find.portalDoors', environment).value;
 // Iron doors gate stronghold wings and open only by a button or a pickaxe; walking treats a shut one as a wall. Every
 // recorded game that reached the room broke 1-3 of them first, and the search alone never did.
@@ -130,8 +134,11 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 			}
 			continue;
 		}
+		const far = farFirst();
+		const novelty = p => Math.min(Infinity, ...s.visited.map(v => distance(v, p)));
+		const cost = p => !far ? distance(p, o.player) : distance(p, o.player) > LEG_MAX ? 100 + distance(p, o.player) : -novelty(p);
 		const next = s.pending.filter(p => inside(p) && distance(p, o.player) > 2)
-			.sort((a, b) => Number(!!b.frame) - Number(!!a.frame) || distance(a, o.player) - distance(b, o.player))[0];
+			.sort((a, b) => Number(!!b.frame) - Number(!!a.frame) || cost(a) - cost(b))[0];
 		if (!next) return finish('FIND_BLOCKED', 'No unvisited observed passage; inspect the doorway or stair here, then resume');
 		const dest = next;
 		const { end, result, before } = await act({ x: dest.x, y: dest.y, z: dest.z, build: false, tolerance: dest.frame ? 3 : 1,
