@@ -1386,10 +1386,11 @@ public final class ServerObservationCollector {
 				center.offset(selectable.x(), selectable.y(), selectable.z()));
 		// The nearest rows of one kind all lie within about 2 blocks in a corridor of one material (a stronghold's brick),
 		// so the passage on was never seen. A player looks down the hall: part of each kind's rows goes to the farthest
-		// visible floor a body can stand on, so corridor ends, doorways and stair landings stay in sight.
+		// visible floor a body can stand on, so corridor ends, doorways and stair landings stay in sight. Only floor at or
+		// below the feet: farther wall and ceiling tops are open on top too, and walks to them fail.
 		List<BlockObservationOrdering.Candidate> passages = PASSAGE_ROWS
 				? BlockObservationOrdering.selectFarthestWithVisibilityBudget(
-						candidates.stream().filter(candidate -> standingFloor(level, center, candidate)).toList(),
+						candidates.stream().filter(candidate -> candidate.y() <= 0 && standingFloor(level, center, candidate)).toList(),
 						MAX_BLOCKS / 4, PASSAGE_ROWS_PER_TYPE, MAX_BLOCK_VISIBILITY_CHECKS / 4, PASSAGE_ROWS_PER_TYPE * 3,
 						inView, sighted)
 				: List.of();

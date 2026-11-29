@@ -136,7 +136,8 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 		}
 		const far = farFirst();
 		const novelty = p => Math.min(Infinity, ...s.visited.map(v => distance(v, p)));
-		const cost = p => !far ? distance(p, o.player) : distance(p, o.player) > LEG_MAX ? 100 + distance(p, o.player) : -novelty(p);
+		// A spot more than a step above the feet is a wall or ceiling top far more often than a landing: it goes last.
+		const cost = p => !far ? distance(p, o.player) : distance(p, o.player) > LEG_MAX || p.y > o.player.y + 1.5 ? 100 + distance(p, o.player) : -novelty(p);
 		const next = s.pending.filter(p => inside(p) && distance(p, o.player) > 2)
 			.sort((a, b) => Number(!!b.frame) - Number(!!a.frame) || cost(a) - cost(b))[0];
 		if (!next) return finish('FIND_BLOCKED', 'No unvisited observed passage; inspect the doorway or stair here, then resume');
