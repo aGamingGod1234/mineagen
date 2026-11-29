@@ -194,8 +194,6 @@ public final class ForestHuntVerification {
 		check(WarpedForestHunt.lavaNear((x, y, z) -> x == 2 && y == 62 && z == -1 ? lava : null, feet), "lava two blocks out and two down is near");
 		check(!WarpedForestHunt.lavaNear((x, y, z) -> x == 3 && y == 64 && z == 0 ? lava : null, feet), "lava three blocks out is not");
 		check(!WarpedForestHunt.lavaNear((x, y, z) -> x == 0 && y == 61 && z == 0 ? lava : null, feet), "lava three below is not");
-		check(WarpedForestHunt.lavaNear((x, y, z) -> x == 1 && y == 60 && z == 0 ? lava : null, feet, WarpedForestHunt.LAVA_DEEP), "armoured: a pit four deep beside the feet is near");
-		check(!WarpedForestHunt.lavaNear((x, y, z) -> x == 1 && y == 57 && z == 0 ? lava : null, feet, WarpedForestHunt.LAVA_DEEP), "armoured: lava seven below is not");
 	}
 
 	private static void check(boolean condition, String message) {

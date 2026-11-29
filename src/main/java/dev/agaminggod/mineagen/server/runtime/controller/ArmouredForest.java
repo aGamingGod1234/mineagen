@@ -13,8 +13,6 @@ import net.minecraft.world.entity.EquipmentSlot;
  * farther out, and the model left the forest after a few hand-backs (about 1 pearl a game).
  * It provokes only from ground where no hit can shove it off a lethal or unseen drop or into lava: on open ground the
  * first trials lost 5 of 6 armoured hunts to falls and lava after enderman hits.
- * One at a time: its sword's aim keeps off other calm endermen's eyes, and its walks look 6 blocks down for lava beside the
- * way (a pit 4 deep was missed at 2).
  * Off with -Dmineagen.fight.armouredForest=false.
  */
 final class ArmouredForest {

@@ -461,7 +461,6 @@ public final class ServerFightUntilController implements ServerController {
 				WarpedForestHunt.biomeAt(player))) {
 			// Open ground first; a requested roof waits for the first calm enderman (its spot named the shelter site, as in K11).
 			forest = new WarpedForestHunt(player.position());
-			if (armouredForest) forest.deepLava();
 			forest.mayModify(this::mayModify);
 			roofWanted = roof && !armouredForest;
 			// The model's spot still centres the hunt area; only the shelter waits for contact.
@@ -1549,8 +1548,7 @@ public final class ServerFightUntilController implements ServerController {
 				choices.meleePursue(roofed), choices.sneak(), shield, Math.min(segment, left), now)
 				.engineTargets()
 				.collectDrops(collect && !roofed ? protection::mayTakeEntity : null)
-				.makingRoom(protection::mayDropItem)
-				.gazeClear(armouredForest);
+				.makingRoom(protection::mayDropItem);
 		meleeEngagements++;
 	}
 

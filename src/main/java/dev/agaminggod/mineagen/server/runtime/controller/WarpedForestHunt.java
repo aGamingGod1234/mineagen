@@ -130,16 +130,6 @@ final class WarpedForestHunt {
 	private int stops;
 	private int failedInRow;
 	private int startOvers;
-	/**
-	 * How far below the feet a walk looks for lava beside the way. The armoured hunt looks {@link #LAVA_DEEP} down: a
-	 * walk that stopped on the rim of a pit 4 deep (lava unseen at 2) was knocked in twice in the 29 Nov trials.
-	 */
-	private int lavaDown = LAVA_NEAR;
-	static final int LAVA_DEEP = 6;
-
-	void deepLava() {
-		lavaDown = LAVA_DEEP;
-	}
 	private int emptyScans;
 	private int roofsLeft;
 	private String lastFailure;
@@ -239,14 +229,9 @@ final class WarpedForestHunt {
 
 	/** Seen lava within LAVA_NEAR blocks of the feet (each axis, from two below the feet to two above the head's foot). */
 	static boolean lavaNear(MinecraftNavigationWorld.StateRead seen, BlockPos feet) {
-		return lavaNear(seen, feet, LAVA_NEAR);
-	}
-
-	/** As {@link #lavaNear(MinecraftNavigationWorld.StateRead, BlockPos)}, looking {@code down} blocks below the feet. */
-	static boolean lavaNear(MinecraftNavigationWorld.StateRead seen, BlockPos feet, int down) {
 		for (int dx = -LAVA_NEAR; dx <= LAVA_NEAR; dx++)
 			for (int dz = -LAVA_NEAR; dz <= LAVA_NEAR; dz++)
-				for (int dy = -down; dy <= LAVA_NEAR; dy++)
+				for (int dy = -LAVA_NEAR; dy <= LAVA_NEAR; dy++)
 					if (TravelBuilder.lava(seen.at(feet.getX() + dx, feet.getY() + dy, feet.getZ() + dz))) return true;
 		return false;
 	}
@@ -420,7 +405,7 @@ final class WarpedForestHunt {
 		lastWalkTick = gameTick;
 		if (flat(walkFrom, player.position()) > LAVA_NEAR) {
 			var seen = SeenTerrain.of(player);
-			if (lavaNear(seen::known, player.blockPosition(), lavaDown)) {
+			if (lavaNear(seen::known, player.blockPosition())) {
 				// Lava beside the way: the walk stops before travel's own lava guard has to pull the body back out of a flow.
 				cancel(player);
 				lastFailure = "LAVA_NEAR at " + player.blockPosition().toShortString();
