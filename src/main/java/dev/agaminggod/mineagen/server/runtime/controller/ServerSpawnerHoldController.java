@@ -215,6 +215,10 @@ public final class ServerSpawnerHoldController implements ServerController {
 	 */
 	private ServerController sealWork, reopenWork;
 	private boolean sealed, sealTried, reopening, skipLintel;
+	/** fight.boxKeepCover: a roof rebuild under way, and how many this call has started. */
+	private boolean roofRepair;
+	private int roofRepairs;
+	private static final int ROOF_REPAIRS = 3;
 	/**
 	 * Hurt before the cell stands (walking to the site or building under fire): the body walls itself in where it stands,
 	 * as a player blocks themself in, and heals there; that spot becomes the cell. Blaze spawner rooms: the deaths came
@@ -1410,7 +1414,18 @@ public final class ServerSpawnerHoldController implements ServerController {
 		if (built.state() == State.RUNNING) return TickResult.running(progress(player));
 		work.cancel(player);
 		work = null;
+		if (built.state() != State.SUCCEEDED && roofRepair) {
+			// The cell still stands without its roof: hold it as before rather than give up the site.
+			roofRepair = false;
+			note("roof rebuild " + built.reasonCode() + ": " + built.message());
+			return enterHold(player);
+		}
 		if (built.state() != State.SUCCEEDED) return siteFailed(player, "build " + built.reasonCode() + ": " + built.message());
+		if (roofRepair) {
+			roofRepair = false;
+			note("rebuilt the roof over the cell");
+			return enterHold(player);
+		}
 		builds++;
 		lintelTicks = 0;
 		phase = Phase.LINTEL;
@@ -1517,6 +1532,21 @@ public final class ServerSpawnerHoldController implements ServerController {
 	}
 
 	private TickResult hold(ServerPlayer player, long now, long elapsed, boolean inCell, boolean withdrawing) {
+		if (SpawnerHold.KILL_BOX && SpawnerHold.KEEP_COVER && inCell && !withdrawing && roofRepairs < ROOF_REPAIRS && blockItem != null
+				&& eatTicks < 0 && sealWork == null && reopenWork == null && collector == null && ledge == null && player.onGround()
+				&& !sealed && !partlySealed && !reopening && turtleSinceMs < 0L
+				&& !solid(player, SeenTerrain.of(player), cell.above(2))) {
+			// The block over the head is not known solid: blazes hovering over the spawner shoot straight down into an open
+			// cell, and the shield takes every shot. The shelter build places only the missing blocks and looks up first.
+			roofRepairs++;
+			roofRepair = true;
+			note("the roof over the cell at " + cell.above(2).toShortString() + " is not seen solid; rebuilding it");
+			if (killBox != null) killBox.pause();
+			shieldInput.release();
+			stopEngine(player);
+			phase = Phase.BUILD;
+			return TickResult.running(progress(player));
+		}
 		boolean boxCover = SpawnerHold.KILL_BOX && boxRecovery(player);
 		if (boxCover) {
 			coverWanted = true;
@@ -1575,7 +1605,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		if (SpawnerHold.KILL_BOX && inCell && shieldLost(player) && replaceShield(player)) {
 			note("equipped a spare shield on returning to cover");
 		}
-		boolean missingShield = !SpawnerHold.KILL_BOX && ServerFightUntilController.BLAZE_SURVIVAL && inCell && shieldLost(player);
+		boolean missingShield = (SpawnerHold.KILL_BOX ? SpawnerHold.KEEP_COVER : ServerFightUntilController.BLAZE_SURVIVAL) && inCell && shieldLost(player);
 		if (missingShield && sealed && doorwayClosed(player, cell, opening, true)) {
 			if (replaceShield(player)) note("equipped a spare shield while in cover");
 			else if (!player.isOnFire() && !SpawnerHold.sealedHeal(player.getHealth(), turtleSinceMs, elapsed)) {

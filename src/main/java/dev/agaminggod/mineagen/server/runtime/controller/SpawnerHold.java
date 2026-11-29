@@ -20,6 +20,14 @@ public final class SpawnerHold {
 	 */
 	public static final boolean OPEN_FIGHT = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHoldOpen");
 	public static final boolean KILL_BOX = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerKillBox");
+	/**
+	 * fight.boxKeepCover: in the kill box, a cell whose roof is not seen solid has it rebuilt before the fight goes on, and
+	 * a broken last shield walls the doorway up and hands back once healed (as the cell fight does) instead of fighting on.
+	 * Off, the kill box fights from a roofless cell and keeps peeking with no shield. Fortress rooms (G7 start, 5 of 5): the
+	 * cell next to the spawner stood with no roof, the shield took 40 to 50 fireballs and broke after 3 to 5 minutes, and
+	 * every later fireball landed, walled in or not, until the body died in the cell (3 of 5 died).
+	 */
+	public static final boolean KEEP_COVER = dev.agaminggod.mineagen.server.Switches.get("fight.boxKeepCover");
 	static final int BOX_MIN = 3, BOX_MAX = 10, BOX_BELOW = 1, BOX_ABOVE = 3;
 	static final float BOX_RETREAT_HEALTH = 14.0F, BOX_BURN_RETREAT_HEALTH = 15.5F;
 	static final int MAX_APPROACH_TRIES = 3;

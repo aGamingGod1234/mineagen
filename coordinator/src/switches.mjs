@@ -281,6 +281,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'fight.boxStepPickup', property: 'mineagen.fight.boxStepPickup', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Rod pickups from the spawner shelter step a block up or down over seen footing and block a volley in place; real fortress games killed 22 blazes for 2 rods when the rods landed off the cell level.',
 		readers: ['SpawnerKillBox.java STEP_PICKUP (class load)'] }),
+	// SpawnerHold.java KEEP_COVER: static final, class load.
+	entry({ name: 'fight.boxKeepCover', property: 'mineagen.fight.boxKeepCover', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
+		reason: 'The spawner shelter rebuilds a roof it does not see over the cell, and a broken last shield walls the doorway up and hands back once healed; fortress rooms with a roofless cell broke the shield in 3 to 5 minutes and died inside.',
+		readers: ['SpawnerHold.java KEEP_COVER (class load)'] }),
 	entry({ name: 'fight.blazeSurvival', env: 'MINEAGEN_BLAZE_SURVIVAL', property: 'mineagen.fight.blazeSurvival', side: 'both', default: true,
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Blaze fights use cover before a low-health hand-back and step away from the spawner after securing the rod quota.',
