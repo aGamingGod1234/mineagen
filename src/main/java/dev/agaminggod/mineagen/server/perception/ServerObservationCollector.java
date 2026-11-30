@@ -21,6 +21,7 @@ import dev.agaminggod.mineagen.server.runtime.menu.MenuStackIdentity;
 import dev.agaminggod.mineagen.world.WorldMutationRevisionAccess;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import java.util.Comparator;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -70,6 +71,10 @@ public final class ServerObservationCollector {
 	/** Each local-scan cell's place in BlockObservationOrdering's order, so a scan is ordered without a sort. */
 	private static final int[] BLOCK_SCAN_RANKS = BlockObservationOrdering.scanRanks(BLOCK_RADIUS, BLOCK_VERTICAL_RADIUS);
 	public static final int MAX_BLOCKS_PER_TYPE = 8;
+	/** Server switch perception.passageRows: false keeps every kind's rows nearest first (A/B off arm). */
+	static final boolean PASSAGE_ROWS = dev.agaminggod.mineagen.server.Switches.get("perception.passageRows");
+	/** Of each kind's {@link #MAX_BLOCKS_PER_TYPE} rows, this many go to the farthest visible standing floor. */
+	static final int PASSAGE_ROWS_PER_TYPE = 4;
 	/** Sparse first-surface hits let the agent see structures and resources at player-like distances. */
 	public static final int MAX_LANDMARKS = 32;
 	public static final int LANDMARK_SIGHT_DISTANCE = 256;
@@ -1345,6 +1350,18 @@ public final class ServerObservationCollector {
 		return new RawSpatialObservation(blocks, List.copyOf(containers));
 	}
 
+	/** A block a body can stand on: it has a collision top and the two cells above it have none. */
+	static boolean standingFloor(ServerLevel level, BlockPos center, BlockObservationOrdering.Candidate candidate) {
+		BlockPos at = center.offset(candidate.x(), candidate.y(), candidate.z());
+		if (!level.hasChunkAt(at)) return false;
+		BlockState floor = level.getBlockState(at);
+		if (floor.getCollisionShape(level, at).isEmpty() || !floor.getFluidState().isEmpty()) return false;
+		BlockPos feet = at.above(), head = feet.above();
+		BlockState feetState = level.getBlockState(feet), headState = level.getBlockState(head);
+		return feetState.getCollisionShape(level, feet).isEmpty() && feetState.getFluidState().isEmpty()
+				&& headState.getCollisionShape(level, head).isEmpty() && headState.getFluidState().isEmpty();
+	}
+
 	private static JsonArray blocks(
 			ServerLevel level,
 			ServerPlayer agent,
@@ -1356,24 +1373,45 @@ public final class ServerObservationCollector {
 		JsonArray values = new JsonArray();
 		ItemStack basis = placementBasis(agent);
 		Map<BlockObservationOrdering.Candidate, BlockObservationOrdering.Candidate> currentCandidates = new HashMap<>();
+		Predicate<BlockObservationOrdering.Candidate> inView = selectable -> {
+			BlockPos target = center.offset(selectable.x(), selectable.y(), selectable.z());
+			if (!level.hasChunkAt(target)) return false;
+			BlockObservationOrdering.Candidate current = refreshCurrentBlockCandidate(
+					selectable, center, level::getBlockState);
+			if (current == null) return false;
+			currentCandidates.put(selectable, current);
+			return visibility.isBlockWithinView(target);
+		};
+		Predicate<BlockObservationOrdering.Candidate> sighted = selectable -> visibility.hasLineOfSight(
+				center.offset(selectable.x(), selectable.y(), selectable.z()));
+		// The nearest rows of one kind all lie within about 2 blocks in a corridor of one material (a stronghold's brick),
+		// so the passage on was never seen. A player looks down the hall: part of each kind's rows goes to the farthest
+		// visible floor a body can stand on, so corridor ends, doorways and stair landings stay in sight. Only floor at or
+		// below the feet: farther wall and ceiling tops are open on top too, and walks to them fail.
+		List<BlockObservationOrdering.Candidate> passages = PASSAGE_ROWS
+				? BlockObservationOrdering.selectFarthestWithVisibilityBudget(
+						candidates.stream().filter(candidate -> candidate.y() <= 0 && standingFloor(level, center, candidate)).toList(),
+						MAX_BLOCKS / 4, PASSAGE_ROWS_PER_TYPE, MAX_BLOCK_VISIBILITY_CHECKS / 4, PASSAGE_ROWS_PER_TYPE * 3,
+						inView, sighted)
+				: List.of();
+		java.util.LinkedHashSet<BlockObservationOrdering.Candidate> chosen = new java.util.LinkedHashSet<>(passages);
+		Object2IntOpenHashMap<String> passageCounts = new Object2IntOpenHashMap<>();
+		for (BlockObservationOrdering.Candidate candidate : passages) passageCounts.addTo(candidate.blockId(), 1);
 		for (BlockObservationOrdering.Candidate candidate : BlockObservationOrdering.selectOrderedWithVisibilityBudget(
-				candidates,
+				candidates.stream().filter(candidate -> !chosen.contains(candidate)).toList(),
 				MAX_BLOCKS,
 				MAX_BLOCKS_PER_TYPE,
 				MAX_BLOCK_VISIBILITY_CHECKS,
 				MAX_BLOCK_VISIBILITY_CHECKS_PER_TYPE,
-				selectable -> {
-					BlockPos target = center.offset(selectable.x(), selectable.y(), selectable.z());
-					if (!level.hasChunkAt(target)) return false;
-					BlockObservationOrdering.Candidate current = refreshCurrentBlockCandidate(
-							selectable, center, level::getBlockState);
-					if (current == null) return false;
-					currentCandidates.put(selectable, current);
-					return visibility.isBlockWithinView(target);
-				},
-				selectable -> visibility.hasLineOfSight(
-						center.offset(selectable.x(), selectable.y(), selectable.z()))
+				inView,
+				sighted
 		)) {
+			if (chosen.size() >= MAX_BLOCKS) break;
+			if (passageCounts.getInt(candidate.blockId()) >= MAX_BLOCKS_PER_TYPE) continue;
+			passageCounts.addTo(candidate.blockId(), 1);
+			chosen.add(candidate);
+		}
+		for (BlockObservationOrdering.Candidate candidate : BlockObservationOrdering.ordered(new ArrayList<>(chosen))) {
 			BlockObservationOrdering.Candidate current = currentCandidates.get(candidate);
 			if (current == null) continue;
 			BlockPos position = center.offset(candidate.x(), candidate.y(), candidate.z());
