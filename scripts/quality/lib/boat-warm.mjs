@@ -170,7 +170,7 @@ export function warmBoatPool({ snapshot, type = 'default', ttlSeconds = 7200, id
 	// it stays running, no batch leases it, and `boat-pool.mjs status` lists it until `prune` or `drain` deletes it.
 	async function setAside(vm, reason) {
 		if (!vm.adopted) await store.setAside(vm.name, reason);
-		await store.drop(vm.name);
+		await store.drop(vm.name, { idle: false });
 		log(`machine ${vm.id} ${vm.adopted ? 'named with --machines failed its check' : 'set aside'} (${reason}): left running, not deleted`);
 	}
 	const destroy = vm => setAside(vm, 'the batch gave it up');
@@ -222,7 +222,7 @@ export function warmBoatPool({ snapshot, type = 'default', ttlSeconds = 7200, id
 				log(`machine ${vm.id} started for the warm pool (${name})`);
 				return fresh;
 			}
-		} catch (error) { await store.drop(name); throw error; }
+		} catch (error) { await store.drop(name, { idle: false }); throw error; }
 	}
 
 	return {
@@ -232,13 +232,13 @@ export function warmBoatPool({ snapshot, type = 'default', ttlSeconds = 7200, id
 			if (machines) {
 				// Leases are keyed by the machine's name, as pool leases are, so a named machine that is also a pool member
 				// can never be held by a pool batch and a --machines batch at once.
-				adoptable ??= listSandboxes().then(sandboxes => {
+				adoptable ??= Promise.all([listSandboxes(), store.poolId()]).then(([sandboxes, poolId]) => {
 					const found = new Map(sandboxes.filter(item => machines.includes(item.id) && LIVE.has(item.state)).map(item => [item.name || item.id, item.id]));
 					for (const id of machines) if (![...found.values()].includes(id)) log(`machine ${id} named with --machines is not running: skipped`);
 					store.list().then(leases => { for (const item of leases) if (found.has(item.name) && !item.stale && !store.holds(item.name)) log(`machine ${found.get(item.name)} (${item.name}) named with --machines is held by batch ${item.lease?.batch ?? '?'} (pid ${item.lease?.pid ?? '?'}): skipped`); }).catch(() => {});
-					return found;
+					return { byName: found, poolId };
 				});
-				const byName = await adoptable;
+				const { byName, poolId } = await adoptable;
 				const tried = new Set();
 				while (true) {
 					const name = await store.take([...byName.keys()].filter(item => !tried.has(item) && !avoid.includes(byName.get(item)) && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(item)), { batch });
@@ -250,9 +250,9 @@ export function warmBoatPool({ snapshot, type = 'default', ttlSeconds = 7200, id
 					}
 					tried.add(name);
 					const id = byName.get(name);
-					const vm = { id, name, reused: true, adopted: true, ttlSeconds };
+					const vm = { id, name, reused: true, adopted: true, inPool: Boolean(poolMember({ name }, poolId)), ttlSeconds };
 					try { await clean(vm); await holdFor(vm, ttlSeconds); log(`machine ${id} leased (named with --machines)`); return vm; }
-					catch (error) { log(`named machine ${id} is not usable, skipping it: ${error.message}`); await store.drop(name); }
+					catch (error) { log(`named machine ${id} is not usable, skipping it: ${error.message}`); await store.drop(name, { idle: false }); }
 				}
 			}
 			const ident = await init();
@@ -274,8 +274,9 @@ export function warmBoatPool({ snapshot, type = 'default', ttlSeconds = 7200, id
 				} catch (error) {
 					// The cleaning's own verdict, or boat saying the machine is gone, sets it aside; a boat call that failed (no
 					// answer, a timeout) leaves it in the pool for a later lease.
-					if (verdictFailure(error) || goneFailure(error)) await setAside(vm, error.message).catch(() => store.drop(name));
-					else { log(`warm machine ${vm.id} did not answer its check, skipping it: ${error.message}`); await store.drop(name); }
+					// No room ran on it, so its idle time stays as it was.
+					if (verdictFailure(error) || goneFailure(error)) await setAside(vm, error.message).catch(() => store.drop(name, { idle: false }));
+					else { log(`warm machine ${vm.id} did not answer its check, skipping it: ${error.message}`); await store.drop(name, { idle: false }); }
 				}
 			}
 			return createNew(signal);
@@ -288,16 +289,18 @@ export function warmBoatPool({ snapshot, type = 'default', ttlSeconds = 7200, id
 		/** Gives a machine back to the pool running: its rooms killed, its batch folder wiped, its deadline the idle TTL. */
 		async release(vm) {
 			if (!await store.verify(vm.name)) { log(`machine ${vm.id} now belongs to another batch: left alone`); return true; }
+			// Explicit selection uses its own cleaning policy. Keepalive still ranks any member of this pool.
+			const idle = !vm.adopted || vm.inPool;
 			try {
 				await clean(vm, 'check');
 				await holdFor(vm, idleTtlSeconds);
-				await store.drop(vm.name);
+				await store.drop(vm.name, { idle });
 				log(vm.adopted ? `machine ${vm.id} given back, still running` : `machine ${vm.id} back in the warm pool for ${Math.round(idleTtlSeconds / 60)} min`);
 			} catch (error) {
 				if (vm.adopted || !(verdictFailure(error) || goneFailure(error))) {
 					// Unknown state is kept: the next lease cleans and checks it again before any room plays there.
 					log(`machine ${vm.id} back in the pool unchecked (${error.message}): the next lease checks it`);
-					await store.drop(vm.name);
+					await store.drop(vm.name, { idle });
 					return true;
 				}
 				await setAside(vm, error.message);
