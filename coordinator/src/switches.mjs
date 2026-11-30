@@ -277,6 +277,18 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'fight.spawnerKillBox', property: 'mineagen.fight.spawnerKillBox', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Lures blazes to a two-high spawner shelter, kills them in melee from the doorway, and waits in cover for the next wave.',
 		readers: ['SpawnerHold.java KILL_BOX (class load)'] }),
+	// SpawnerKillBox.java STEP_PICKUP: static final, class load.
+	entry({ name: 'fight.boxStepPickup', property: 'mineagen.fight.boxStepPickup', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
+		reason: 'Rod pickups from the spawner shelter step a block up or down over seen footing, block a volley in place, and walk out past a blaze hovering by the rod when shielded and healthy; real fortress games killed 22 blazes for 2 rods when the rods landed off the cell level.',
+		readers: ['SpawnerKillBox.java STEP_PICKUP (class load)'] }),
+	// SpawnerHold.java KEEP_COVER: static final, class load.
+	entry({ name: 'fight.boxKeepCover', property: 'mineagen.fight.boxKeepCover', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
+		reason: 'The spawner shelter rebuilds a roof it does not see over the cell, and a broken last shield walls the doorway up and hands back once healed; fortress rooms with a roofless cell broke the shield in 3 to 5 minutes and died inside.',
+		readers: ['SpawnerHold.java KEEP_COVER (class load)'] }),
+	// SpawnerKillBox.java WATCH_LOOT: static final, class load.
+	entry({ name: 'fight.boxWatchLoot', property: 'mineagen.fight.boxWatchLoot', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
+		reason: 'After a kill from the spawner shelter the head stays on the kill spot while the rod falls, so the landing is seen and remembered; fortress rooms left most rods unseen round the doorway corner.',
+		readers: ['SpawnerKillBox.java WATCH_LOOT (class load)'] }),
 	entry({ name: 'fight.blazeSurvival', env: 'MINEAGEN_BLAZE_SURVIVAL', property: 'mineagen.fight.blazeSurvival', side: 'both', default: true,
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Blaze fights use cover before a low-health hand-back and step away from the spawner after securing the rod quota.',
