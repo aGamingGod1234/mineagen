@@ -2084,11 +2084,7 @@ test('idle records: gone machines are forgotten, a dead batch counts from its la
 		const pool = warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 600 });
 		const made = await pool.startNew();
 		await pool.release(made);
-		// A --machines batch leases it by name and gives it back: a named machine gets no idle record of its own.
 		await store.forgetIdle(made.name);
-		const named = warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 600, machines: [made.id] });
-		await named.release(await named.create());
-		assert.equal((await store.idleSince())[made.name], undefined, 'a named machine given back writes no idle record');
 		// A machine set aside after a failed check is not idle in the pool: no record either.
 		const vm = await pool.create();
 		await pool.destroy(vm);
@@ -2098,6 +2094,41 @@ test('idle records: gone machines are forgotten, a dead batch counts from its la
 		await writeFile(path.join(fake.dir, 'boat.mjs'), "console.error('boat is down'); process.exit(1);\n");
 		await assert.rejects(pool.startNew(), /boat is down/);
 		assert.deepEqual(Object.keys(await store.idleSince()), [], 'no record for a machine that was never made');
+		store.stop();
+	} finally { await fake.close(); }
+});
+
+test('explicitly selected machines record give-back only for members of this pool', { skip: process.platform === 'win32' }, async () => {
+	const fake = await fakeBoat();
+	try {
+		let clock = Date.now();
+		const store = leaseStore({ dir: fake.poolDir, now: () => clock });
+		const pool = warm(fake, { store });
+		const made = await pool.startNew();
+		await pool.release(made);
+		const snapshotsBefore = (await fake.calls('snapshots')).length;
+		const named = warm(fake, { store, machines: [made.id] });
+		const vm = await named.create();
+		clock += 1000;
+		await named.release(vm);
+		assert.equal((await store.idleSince())[made.name], clock, 'an explicit lease of a pool machine refreshes its idle time');
+
+		const unchecked = await named.create();
+		const script = path.join(fake.dir, 'boat.mjs');
+		await writeFile(script, FAKE_BOAT.replace("else if (command === 'exec') {", "else if (command === 'exec') { out({ success: false, error: 'api unavailable' }); process.exit(0);"));
+		clock += 1000;
+		await named.release(unchecked);
+		assert.equal((await store.idleSince())[made.name], clock, 'an unchecked return also refreshes its idle time');
+		await writeFile(script, FAKE_BOAT);
+
+		const box = path.join(fake.dir, 'sandboxes', `${made.id}.json`);
+		const otherPool = (await store.poolId()) + '0';
+		const externalName = machineName({ poolId: otherPool, type: 'default', snapshot: 'img', snapshotId: 'sid-1' });
+		await writeFile(box, JSON.stringify({ ...JSON.parse(await readFile(box, 'utf8')), name: externalName }));
+		const external = warm(fake, { store, machines: [made.id] });
+		await external.release(await external.create());
+		assert.equal((await store.idleSince())[externalName], undefined, 'a different pool has no idle record here');
+		assert.equal((await fake.calls('snapshots')).length, snapshotsBefore, 'explicit selection needs no snapshot lookup');
 		store.stop();
 	} finally { await fake.close(); }
 });
@@ -2119,6 +2150,8 @@ test('keepalive ranks idle machines by when they were last used and forgets gone
 		}
 		await writeFile(path.join(idleDir, `${old.name}.json`), JSON.stringify({ at: hoursAgo(2) }));
 		await writeFile(path.join(idleDir, `${used.name}.json`), JSON.stringify({ at: hoursAgo(2) }));
+		// A newer inspection lease must neither move 'old' ahead of 'used' nor prevent its deletion.
+		await writeFile(path.join(fake.poolDir, 'leases', `${old.name}.json`), JSON.stringify({ token: 'dead', pid: 999999999, batch: 'boat-pool keepalive', heartbeatAt: Date.now() }));
 		await writeFile(path.join(fake.poolDir, 'leases', `${used.name}.json`), JSON.stringify({ token: 'dead', pid: 999999999, batch: 'b', heartbeatAt: hoursAgo(1 / 60) }));
 		store.stop();
 		await writeFile(path.join(fake.poolDir, 'leases', `${fresh.name}.json`), JSON.stringify({ token: 'dead', pid: 999999999, batch: 'b' }));

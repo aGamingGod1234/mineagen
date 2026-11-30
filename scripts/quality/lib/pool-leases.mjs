@@ -63,6 +63,12 @@ export function lockWait({ platform = process.platform, clock = Date.now, heldMs
 	};
 }
 
+/** Last heartbeat of a batch that used the machine. Pool maintenance leases do not count as use. */
+export function batchHeartbeat(lease) {
+	if (String(lease?.batch ?? '').startsWith('boat-pool ')) return null;
+	return Number.isFinite(lease?.heartbeatAt) ? lease.heartbeatAt : null;
+}
+
 // onStale (tests only) runs after a lock is judged stale and before anything is done about it.
 export function leaseStore({ dir = defaultPoolDir(), leaseStaleMs = 5 * 60_000, mutexStaleMs = 30_000, heartbeatMs = 30_000, now = Date.now, log = () => {}, onStale = null } = {}) {
 	const leasesDir = path.join(dir, 'leases'), asideDir = path.join(dir, 'aside'), idleDir = path.join(dir, 'idle'), mutexFile = path.join(dir, 'mutex'), ledgerFile = path.join(dir, 'starts.json');
@@ -132,8 +138,8 @@ export function leaseStore({ dir = defaultPoolDir(), leaseStaleMs = 5 * 60_000, 
 	// batch took it. Before its stale lease goes, its last heartbeat becomes the idle time. A lease boat-pool.mjs took to
 	// inspect or delete a machine ran no room there and changes nothing. Call it holding the mutex.
 	async function keepLastUse(name, lease) {
-		const last = lease?.heartbeatAt;
-		if (!Number.isFinite(last) || String(lease.batch ?? '').startsWith('boat-pool ')) return;
+		const last = batchHeartbeat(lease);
+		if (last === null) return;
 		const record = await readJson(idleFile(name));
 		if (!(record?.at >= last)) await writeJsonAtomic(idleFile(name), { at: last });
 	}

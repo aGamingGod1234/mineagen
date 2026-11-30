@@ -24,7 +24,7 @@
 // --snapshot defaults to ROOM_BATCH_SNAPSHOT and --type to ROOM_BATCH_TYPE or "default".
 import { LIVE, busyScript, extraStartsWanted, imageHash, listSandboxes, minutesLeft, poolMember, warmBoatPool } from './lib/boat-warm.mjs';
 import { boat, destroyMachine, execRemote, extendMachine } from './lib/boat-pool.mjs';
-import { leaseStore } from './lib/pool-leases.mjs';
+import { batchHeartbeat, leaseStore } from './lib/pool-leases.mjs';
 
 const USAGE = 'Usage: boat-pool.mjs status [--json] | warm N --snapshot NAME [--type TYPE] [--idle-ttl MIN] [--extra-starts] | keepalive [--idle-ttl MIN] [--every MIN] [--include PREFIX,...] | drain [--snapshot NAME] [--type TYPE] | prune';
 const argv = process.argv.slice(2);
@@ -155,7 +155,8 @@ if (command === 'status') {
 		// When each machine was last in use: its give-back record, or the last heartbeat of a batch that died holding it
 		// (taking that stale lease writes the same time as its record), and never before the machine was made.
 		const recorded = item => {
-			const at = Math.max(since[item.name] ?? -Infinity, item.staleLease && Number.isFinite(item.lease?.heartbeatAt) ? item.lease.heartbeatAt : -Infinity);
+			const heartbeat = item.staleLease ? batchHeartbeat(item.lease) : null;
+			const at = Math.max(since[item.name] ?? -Infinity, heartbeat ?? -Infinity);
 			return Number.isFinite(at) ? at : undefined;
 		};
 		const lastUsed = item => Math.max(recorded(item) ?? -Infinity, Date.parse(item.createdAt ?? '') || -Infinity);
