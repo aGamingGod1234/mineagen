@@ -78,6 +78,7 @@ import dev.agaminggod.mineagen.server.runtime.AdvancedInteractionRollbackVerific
 import dev.agaminggod.mineagen.server.runtime.BlockPlacementPostconditionVerification;
 import dev.agaminggod.mineagen.server.runtime.BlockPlacementAttemptPolicyVerification;
 import dev.agaminggod.mineagen.server.runtime.BreakSpeedAdvisorVerification;
+import dev.agaminggod.mineagen.server.runtime.HotbarSwapTargetVerification;
 import dev.agaminggod.mineagen.server.runtime.BreakOutcomeEvidenceVerification;
 import dev.agaminggod.mineagen.server.runtime.DesiredBlockStateVerification;
 import dev.agaminggod.mineagen.server.runtime.ResourceLeaseManagerVerification;
@@ -267,6 +268,7 @@ public final class VerificationMain {
 		passedAssertions += BlockPlacementAttemptPolicyVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.PlacementPerceptionAgreementVerification.verify();
 		passedAssertions += BreakSpeedAdvisorVerification.verify();
+		passedAssertions += HotbarSwapTargetVerification.verify();
 		passedAssertions += BreakOutcomeEvidenceVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.ObservedDropsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.KillDropRoomVerification.verify();

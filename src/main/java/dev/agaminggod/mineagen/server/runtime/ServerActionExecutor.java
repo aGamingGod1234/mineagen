@@ -1612,13 +1612,7 @@ public final class ServerActionExecutor {
 	}
 
 	private static int placementHotbarSlot(ServerPlayer player) {
-		for (int slot = 0; slot < 9; slot++) if (player.getInventory().getItem(slot).isEmpty()) return slot;
-		for (int slot = 0; slot < 9; slot++) {
-			ItemStack stack = player.getInventory().getItem(slot);
-			if (!stack.isDamageableItem() && !stack.has(net.minecraft.core.component.DataComponents.TOOL)
-					&& !stack.has(net.minecraft.core.component.DataComponents.WEAPON)) return slot;
-		}
-		return player.getInventory().getSelectedSlot();
+		return HotbarSwapTarget.spare(player.getInventory());
 	}
 
 	static final class PlacementSelection implements AutoCloseable {
