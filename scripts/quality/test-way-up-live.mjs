@@ -116,7 +116,12 @@ for (let run = 1; run <= Number(process.env.WAYUP_REPS ?? 1); run++) {
 		await walk(s, END + 0.5, DEEP, 0.5);
 		if (scenario === 'blocked') {
 			// Round the loop with path-finding moves: travel_to's straight-ahead legs cut back through the first corridor.
-			for (const [x, z] of [[END, 6], [23, 6], [101 - DEEP, 6], [101 - DEEP, 0], [23, 0], [END, 0], [END, 3]]) await move(s, x + 0.5, DEEP, z + 0.5);
+			for (const [x, z] of [[END, 6], [23, 6], [101 - DEEP, 6]]) await move(s, x + 0.5, DEEP, z + 0.5);
+			// Through the near connector by walking north (yaw 180): a move there went back round by the far end, the
+			// connector unseen, so the remembered route held no loop.
+			await act(s, 'control', { forward: 1, strafe: 0, jump: false, sneak: false, sprint: false, attack: false, use: false, yaw: 180, pitch: 10, selectedSlot: 0, hand: 'main', ticks: 50, instantLook: true });
+			row.connector = where(await s.observe());
+			for (const [x, z] of [[101 - DEEP, 0], [23, 0], [END, 0], [END, 3]]) await move(s, x + 0.5, DEEP, z + 0.5);
 		}
 		row.outbound = where(await s.observe());
 		if (scenario === 'offtrail') {

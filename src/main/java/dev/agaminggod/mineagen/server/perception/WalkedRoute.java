@@ -137,12 +137,6 @@ public final class WalkedRoute {
   for(Point p:edges.keySet()) if(p.distance(at)<=radius) out.add(p);
   return out;
  }
- /** DEBUG: every remembered footstep with its neighbours, compact. */
- public String dump() {
-  StringBuilder b=new StringBuilder();
-  for(var e:edges.entrySet()) { b.append(e.getKey().x).append(',').append(e.getKey().y).append(',').append(e.getKey().z).append("->"); for(Point n:e.getValue()) b.append(n.x).append(',').append(n.y).append(',').append(n.z).append(' '); b.append("| "); }
-  return b.toString();
- }
  static boolean stairCorner(Point a,Point b,Point p) {
   if (!a.dimension.equals(b.dimension) || !b.dimension.equals(p.dimension)) return false;
   boolean up=a.x==b.x && a.z==b.z && b.y==a.y+1 && p.y==b.y && Math.abs(p.x-b.x)+Math.abs(p.z-b.z)==1;
