@@ -194,12 +194,13 @@ const FOOD_POINTS = Object.freeze({ cooked_beef: 15.8, cooked_porkchop: 15.8, go
 const foodPoints = items => Math.round(items.reduce((sum, i) => sum + (FOOD_POINTS[String(i.itemId ?? '').replace(/^minecraft:/, '')] ?? 0) * i.count, 0));
 const NETHER_FOOD_COUNT = 16;
 export const NETHER_FOOD_POINTS = 128;
-// The food carried back through the portal (a re-kit after a death, a return trip, a walk in at a lit frame): with
-// kit.netherEntry on it is the kit's own number, so the route and both portal gates ask for one amount. Before, the kit
-// check passed at 128 points and the stock gate then sent the bot back out for 256, and every death past the portal put
-// a 256-point hunt right after the wooden pickaxe (issue #336). FOOD_FLOOR_DESCENT still stocks the first trip down.
-const portalFloor = f => f.netherKit ? NETHER_FOOD_POINTS : FOOD_FLOOR_PORTAL;
-const portalFoodHeld = f => f.netherKit ? f.kitFoodHeld : f.foodPoints >= FOOD_FLOOR_PORTAL;
+// The food carried back through the portal after a death past the portal stage or on a return trip (back): with
+// kit.netherEntry on it is the kit's own number, so the route and both portal gates ask for one amount. Before, every
+// death past the portal put a 256-point hunt right after the wooden pickaxe, and the stock gate sent a bot the kit check
+// had passed at 128 back out for 256 (issue #336). The first trip keeps FOOD_FLOOR_PORTAL (and FOOD_FLOOR_DESCENT before
+// going down): #287 raised the food carried into the first Nether trip from 79-150 to 253-273 points.
+const portalFloor = (f, back) => back && f.netherKit ? NETHER_FOOD_POINTS : FOOD_FLOOR_PORTAL;
+const portalFoodHeld = (f, back) => back && f.netherKit ? f.kitFoodHeld : f.foodPoints >= FOOD_FLOOR_PORTAL;
 
 export function netherFoodNeed(o, tried = 0) {
 	const items = o.inventory.items.filter(item => item.count > 0);
@@ -281,7 +282,7 @@ function stockFloorNext(f, floor, where) {
  * beef when none), counted up to the floor. In room ai-stock-portal-25 two on-arm bots walked in at 158 and 237 of 256
  * under that step, which named no item for the gate to run. Returns { item, count }.
  */
-export function portalSearchStock(o, floor = netherKitEnabled() ? NETHER_FOOD_POINTS : FOOD_FLOOR_PORTAL) {
+export function portalSearchStock(o, floor = FOOD_FLOOR_PORTAL) {
 	const items = Array.isArray(o?.inventory?.items) ? o.inventory.items.filter(i => i?.count > 0) : [];
 	const held = meat => items.filter(i => i.itemId === `minecraft:cooked_${meat}`).reduce((n, i) => n + i.count, 0);
 	const meat = MEATS.filter(m => held(m) > 0).sort((a, b) => held(b) - held(a))[0] ?? 'beef';
@@ -290,7 +291,7 @@ export function portalSearchStock(o, floor = netherKitEnabled() ? NETHER_FOOD_PO
 }
 
 function stockFoodNext(f) {
-	if (f.floorOn) return f.rekit === true ? stockFloorNext(f, portalFloor(f), 'before going back') : stockFloorNext(f, FOOD_FLOOR_DESCENT, 'before going down');
+	if (f.floorOn) return f.rekit === true ? stockFloorNext(f, portalFloor(f, true), 'before going back') : stockFloorNext(f, FOOD_FLOOR_DESCENT, 'before going down');
 	const exact = meat => f.count(new RegExp('^minecraft:' + meat + '$'));
 	const raw = MEATS.find(meat => exact(meat) > 0);
 	const meat = raw ?? f.nearbyMeat;
@@ -348,7 +349,7 @@ const ROUTE = [
 	// stock.foodFloor: a points minimum over every food, released only underground (no climb back for it) or by a hand-back
 	// while no animal is in view; it is not ended by the Nether visit, and a re-kit after a death takes it again.
 	{ id: 'food_stock', done: 'visited:minecraft:the_nether', rekit: false, next: stockFoodNext,
-		held: f => f.floorOn ? (f.rekit === true ? portalFoodHeld(f) : f.foodPoints >= FOOD_FLOOR_DESCENT) || f.below || f.foodHandedBack && f.nearbyMeat === null : f.cookedMeat >= MEAT_STOCK || f.below || f.foodHandedBack && f.nearbyMeat === null || !f.foodNeeded && f.cookedMeat >= MEAT && f.rawMeat === 0 && f.nearbyMeat === null },
+		held: f => f.floorOn ? (f.rekit === true ? portalFoodHeld(f, true) : f.foodPoints >= FOOD_FLOOR_DESCENT) || f.below || f.foodHandedBack && f.nearbyMeat === null : f.cookedMeat >= MEAT_STOCK || f.below || f.foodHandedBack && f.nearbyMeat === null || !f.foodNeeded && f.cookedMeat >= MEAT && f.rawMeat === 0 && f.nearbyMeat === null },
 	{ id: 'stone', done: 'tool:pickaxe:stone+', next: () => ['obtain stone_pickaxe', 'wooden pickaxe, no stone tools'] },
 	{ id: 'furnace', done: 'has:minecraft:furnace*1 | has:minecraft:iron_ingot*3 | tool:pickaxe:iron+', next: f => ['obtain furnace', `stone tools, ${f.count(/^minecraft:cobblestone$/)} cobblestone`] },
 	// One trip down for the whole kit, as a player goes: the wood its crafts and smelting take is carried down first
@@ -529,10 +530,10 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 	};
 	// stock.foodFloor at the Overworld portal: food to the floor and the trip's wood, from the surface, before going
 	// through. Released as the descent's stock is: down a mine, or by a hand-back while nothing is in view to take.
-	const portalStock = () => {
+	const portalStock = (back = false) => {
 		if (!facts.floorOn) return null;
 		if (facts.below) return cookHeldRaw();
-		if (!portalFoodHeld(facts) && !(facts.foodHandedBack && facts.nearbyMeat === null)) return line(...stockFloorNext(facts, portalFloor(facts), 'before entering the portal'));
+		if (!portalFoodHeld(facts, back) && !(facts.foodHandedBack && facts.nearbyMeat === null)) return line(...stockFloorNext(facts, portalFloor(facts, back), 'before entering the portal'));
 		const wood = woodFloor(facts);
 		if (facts.woodLogs < wood && !facts.woodHandedBack) return line(`obtain log count ${facts.logs + Math.ceil(wood - facts.woodLogs)} before entering the portal`, `wood ${Math.floor(facts.woodLogs)}/${wood} logs (minimum) for tables, sticks and shields after a death`);
 		return null;
@@ -647,7 +648,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		}
 		const portal = overworldPortal(o, memory);
 		if ((rodsMissing > 0 || pearlsMissing > 0) && portal) {
-			const stock = portalStock();
+			const stock = portalStock(true);
 			if (stock !== null) return stock;
 			const survival = foodAdviceNeeded(o) ? `low health/hunger, food ${food} held: recover first; ` : '';
 			const entry = netherKit ? ENTRY_KIT : 'active portal needs no iron pick or ignition; use held tools';
@@ -676,8 +677,9 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		// The bed comes first: it is only offered from what is in reach now, and may be gone after a hunt.
 		const bed = portalBed(o, known, { lit: true, frame: litFrame(o, known) });
 		if (bed.step) return line(...bed.step);
-		const held = facts.floorOn && portalFoodHeld(facts) ? `food ${facts.foodPoints}/${portalFloor(facts)} points held` : netherKit ? ENTRY_KIT : ENTRY_FOOD;
-		return portalStock() ?? line(PORTAL_ENTRY_NEXT, `${bed.skip}; ${held}`);
+		const back = diedSincePortal === true;
+		const held = facts.floorOn && portalFoodHeld(facts, back) ? `food ${facts.foodPoints}/${portalFloor(facts, back)} points held` : netherKit ? ENTRY_KIT : ENTRY_FOOD;
+		return portalStock(back) ?? line(PORTAL_ENTRY_NEXT, `${bed.skip}; ${held}`);
 	}
 	const stage = (instincts === true ? INSTINCT_ROUTE : ROUTE).find(row => !done(row));
 	if (stage !== undefined) {

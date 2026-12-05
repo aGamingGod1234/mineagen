@@ -42,7 +42,7 @@ import { resolveObtainItem } from './obtain-plan.mjs';
 import { IRON_KIT_ITEMS, KIT_CRAFT_TIMEOUT_MS, keepKit, missingNetherEquipment, netherKitEnabled } from './kit-habit.mjs';
 import { nightFor, restsFirst } from './night-cover.mjs';
 import { runInventoryRepair } from './inventory-repair.mjs';
-import { netherFoodNeed, PORTAL_ENTRY_NEXT, portalEntryPrep } from './skill-fits.mjs';
+import { NETHER_FOOD_POINTS, netherFoodNeed, PORTAL_ENTRY_NEXT, portalEntryPrep } from './skill-fits.mjs';
 import { NativeProgramExecutor } from './native-program-executor.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
 import { parseArenaScript } from './arena-script/parser.mjs';
@@ -1152,8 +1152,10 @@ export class NativeToolRuntime {
 		let stock = null;
 		try { stock = this.#portalStock(record); } catch { return null; }
 		if (stock === null || typeof stock?.item !== 'string' || !Number.isSafeInteger(stock.count) || !Array.isArray(stock.portals)) return null;
-		// The Nether kit check just passed this walk with its food: one food check at the frame, not two. Wood still turns.
-		if (kitReady && !/^(?:minecraft:)?(?:[a-z_]+_)?(?:log|logs|planks|stem)$/.test(stock.item)) return null;
+		// After a death or on a return trip the route asks for the kit's own food amount, and the Nether kit check just
+		// passed this walk with it: one food check at the frame, not two. Wood still turns, and the first trip's 256 stays.
+		if (kitReady && stock.floor !== undefined && stock.floor !== null && stock.floor <= NETHER_FOOD_POINTS
+			&& !/^(?:minecraft:)?(?:[a-z_]+_)?(?:log|logs|planks|stem)$/.test(stock.item)) return null;
 		const intoPortal = ({ actionType, arguments: target = {} }) => (actionType === 'travel_to' && target.dimension === 'minecraft:the_nether')
 			|| ([target.x, target.z].every(Number.isFinite) && stock.portals.some(p => Math.abs(p.x - target.x) <= 3 && Math.abs(p.z - target.z) <= 3
 				&& (!Number.isFinite(target.y) || !Number.isFinite(p.y) || Math.abs(p.y - target.y) <= 4)));

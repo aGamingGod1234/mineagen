@@ -114,17 +114,22 @@ test('two searches that find no food release the portal until the next life', as
 	assert.equal(h.walksToPortal(), 1);
 });
 
-test('a walk the Nether kit check passed is not turned again for food, only for wood', async t => {
-	// #336: the kit check passed a walk at 128 points, then the stock gate turned the same walk for a 256-point hunt.
+test('after a death, a walk the Nether kit check passed is not turned again for food; the first trip and wood still are', async t => {
+	// #336: the kit check passed a walk at 128 points, then the stock gate turned the same walk for another hunt.
 	const o = sample();
 	o.sighted = { portalFrames: [PORTAL] };
 	o.inventory.items = [...Object.entries({ head: 'iron_helmet', chest: 'iron_chestplate', legs: 'iron_leggings', feet: 'iron_boots', offhand: 'shield' })
 		.map(([slot, id]) => ({ itemId: `minecraft:${id}`, slot, count: 1 })), { itemId: 'minecraft:cooked_beef', slot: 1, count: 9 }];
-	const food = await harness(t, { observation: () => structuredClone(o) });
+	const food = await harness(t, { observation: () => structuredClone(o), stock: () => ({ ...STOCK, floor: 128 }) });
 	await food.step(walk(104.5, 695.5));
 	assert.equal(food.walksToPortal(), 1);
 	assert.equal(food.traces.some(row => row.event === 'native_portal_stock_turned'), false);
-	const wood = await harness(t, { observation: () => structuredClone(o), stock: () => ({ ...STOCK, item: 'log', count: 15 }) });
+	// The first trip's 256-point floor turns the walk as before (#287 raised the food carried into the first trip).
+	const first = await harness(t, { observation: () => structuredClone(o), stock: () => ({ ...STOCK, floor: 256 }) });
+	const turnedFirst = await first.step(walk(104.5, 695.5));
+	assert.equal(first.walksToPortal(), 0);
+	assert.equal(turnedFirst.stockedTool?.arguments.item, 'cooked_porkchop');
+	const wood = await harness(t, { observation: () => structuredClone(o), stock: () => ({ ...STOCK, item: 'log', count: 15, floor: 128 }) });
 	const turned = await wood.step(walk(104.5, 695.5));
 	assert.equal(wood.walksToPortal(), 0);
 	assert.equal(turned.stockedTool?.arguments.item, 'log');
@@ -183,14 +188,13 @@ test('the floor\'s look-for step at the portal gives the gate the meat held, and
 	const r = { agentId: 'stock-view', currentGoal: 'beat the game', currentGoalSpec: spec, goalRevision: 1 };
 	const views = new LiveTaskViews();
 	const o = { ...sample(), observedAtEpochMs: 1000, entities: [],
-		inventory: { items: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }, { itemId: 'minecraft:cooked_beef', count: 5 }, { itemId: 'minecraft:oak_log', count: 15 }] },
+		inventory: { items: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }, { itemId: 'minecraft:cooked_beef', count: 11 }, { itemId: 'minecraft:oak_log', count: 15 }] },
 		sighted: { portalFrames: [{ x: 104, y: 64, z: 695, axis: 'x', obsidian: 10, needed: 10, lit: true }] } };
 	await views.observe(r, o);
-	// The floor at the portal is the Nether kit's 128 points (#336; it was 256 here).
-	assert.match(views.continuity(r).route, /^usual next step: look for .* before entering the portal \(food 79\/128/);
+	assert.match(views.continuity(r).route, /^usual next step: look for .* before entering the portal \(food 174\/256/);
 	const stock = views.portalStock(r);
-	assert.deepEqual([stock?.item, stock?.count, stock?.portals.length], ['cooked_beef', 9, 1]);
-	assert.equal(views.noteFoodHandback(r, { kind: 'obtain', arguments: { item: 'cooked_beef', count: 9 } }, { state: 'TIMED_OUT', reasonCode: 'OBTAIN_TIMEOUT' }), true);
+	assert.deepEqual([stock?.item, stock?.count, stock?.portals.length, stock?.floor], ['cooked_beef', 17, 1, 256]);
+	assert.equal(views.noteFoodHandback(r, { kind: 'obtain', arguments: { item: 'cooked_beef', count: 17 } }, { state: 'TIMED_OUT', reasonCode: 'OBTAIN_TIMEOUT' }), true);
 	assert.equal(views.portalStock(r), null);
 });
 

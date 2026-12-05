@@ -52,9 +52,7 @@ test('the count reaches the floor, and a herd in view is taken whole', () => {
 	// Raw meat held is cooked first, all of it, and counts at its cooked value: 20 steaks are 316 points, one short of 320.
 	assert.match(line(sample([...TOOLS, item('beef', 20)])), /obtain cooked_beef count 21 .*raw meat held/);
 	// Room ai-stock-portal, 26 Nov: 14 raw beef held at a lit portal asked for 14 steaks (221 points), short of 256.
-	assert.match(line(sample([item('iron_pickaxe'), item('beef', 14), item('oak_log', 15)]), { known: litFrame(), environment: NO_KIT }), /obtain cooked_beef count 17 .*before entering the portal/);
-	// With the kit check on, the 14 raw beef cooked (221 points) are past the kit's 128: cook them all, no hunt.
-	assert.match(line(sample([item('iron_pickaxe'), item('beef', 14), item('oak_log', 15)]), { known: litFrame() }), /obtain cooked_beef count 14 .*before entering the portal/);
+	assert.match(line(sample([item('iron_pickaxe'), item('beef', 14), item('oak_log', 15)]), { known: litFrame() }), /obtain cooked_beef count 17 .*before entering the portal/);
 	// Hidden, baby, far and heard-only animals are not in view.
 	const unseen = [{ ...cow(1), visible: false }, { ...cow(2), baby: true }, cow(3, 100), { ...cow(4), perceivedBy: 'sound' }];
 	assert.match(line(sample(TOOLS, { entities: unseen })), /look for cows/);
@@ -76,17 +74,20 @@ test('the trip carries at least 12 logs of wood, 15 without coal to cook with', 
 test('a lit portal waits for the floor and the wood before the entry', () => {
 	const known = litFrame();
 	const fed = [item('iron_pickaxe'), item('cooked_beef', 17), item('oak_log', 15)];
-	// With the Nether kit check on (the default) the portal asks for the kit's 128 points, the amount the kit check
-	// passes at; before (#336) it asked for 256 here, so the kit passed and the stock gate sent the bot out again.
 	assert.match(line(sample([item('iron_pickaxe'), item('cooked_beef', 2), item('oak_log', 15)], { entities: [cow(1)] }), { known }),
-		/obtain cooked_beef count 9 using a furnace, taking every cow in view, before entering the portal \(food 32\/128/);
-	assert.match(line(sample([item('iron_pickaxe'), item('cooked_beef', 2), item('oak_log', 15)], { entities: [cow(1)] }), { known, environment: NO_KIT }),
 		/obtain cooked_beef count 17 using a furnace, taking every cow in view, before entering the portal \(food 32\/256/);
 	assert.match(line(sample([item('iron_pickaxe'), item('cooked_beef', 17)]), { known }), /obtain log count 15 before entering the portal/);
 	const go = line(sample(fed), { known });
-	assert.ok(go.startsWith(`usual next step: ${PORTAL_ENTRY_NEXT}`), go); assert.match(go, /food 269\/128 points held/);
-	// 9 steaks (142 points) are the kit's amount: no stock step at the frame.
-	assert.ok(line(sample([item('iron_pickaxe'), item('cooked_beef', 9), item('oak_log', 15)]), { known }).startsWith(`usual next step: ${PORTAL_ENTRY_NEXT}`));
+	assert.ok(go.startsWith(`usual next step: ${PORTAL_ENTRY_NEXT}`), go); assert.match(go, /food 269\/256 points held/);
+	// #336: after a death past the portal (the re-kit done) the walk back asks for the Nether kit's 128 points, the
+	// amount the kit check passes at; the first trip keeps 256, and without the kit check so does the walk back.
+	const kit = [item('iron_pickaxe'), item('stone_sword'), item('furnace'), item('shield', 1, 'offhand'), item('oak_log', 15),
+		item('iron_helmet', 1, 'head'), item('iron_chestplate', 1, 'chest'), item('iron_leggings', 1, 'legs'), item('iron_boots', 1, 'feet')];
+	assert.match(line(sample([...kit, item('cooked_beef', 2)], { entities: [cow(1)] }), { known, diedSincePortal: true }),
+		/obtain cooked_beef count 9 using a furnace, taking every cow in view, before (going back|entering the portal) \(food 32\/128/);
+	assert.match(line(sample([...kit, item('cooked_beef', 2)], { entities: [cow(1)] }), { known, diedSincePortal: true, environment: NO_KIT }), /\(food 32\/256/);
+	const back = line(sample([...kit, item('cooked_beef', 9)]), { known, diedSincePortal: true });
+	assert.ok(back.startsWith(`usual next step: ${PORTAL_ENTRY_NEXT}`), back); assert.match(back, /food 142\/128 points held/);
 	// Before: the entry came at once with no food, and called food optional.
 	assert.match(line(sample([item('iron_pickaxe')]), { known, environment: OFF }), /food stocks are optional/);
 });

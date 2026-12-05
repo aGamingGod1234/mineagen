@@ -759,12 +759,14 @@ export class LiveTaskViews {
   // The re-kit after a death asks for the food minimum "before going back": the gate holds that one too, food only.
   const asked = /^usual next step: obtain ((?:cooked_)?[a-z_]+) count (\d+)\b[^(]*before (entering the portal|going back)/.exec(route ?? '');
   const step = asked !== null && (asked[3] === 'entering the portal' || asked[1].startsWith('cooked_')) ? asked : null;
+  // The food floor the route asked for: the first trip's 256, or the Nether kit's 128 after a death or on a return (#336).
+  const floor = Number(/\(food \d+\/(\d+) points/.exec(route ?? '')?.[1]) || null;
   // The floor's step with no meat animal in view names no item: the gate searches for the cooked meat held most.
   const search = step === null && /^usual next step: look for [a-z/]+ nearby, then obtain cooked meat with a furnace before (?:entering the portal|going back)/.test(route ?? '')
-   ? portalSearchStock(current.observation) : null;
+   ? portalSearchStock(current.observation, floor ?? undefined) : null;
   if (step === null && search === null) return null;
   const portals = (current.known?.frames ?? []).filter(f => f?.lit === true && f.dimension === 'minecraft:overworld' && [f.x, f.z].every(Number.isFinite));
-  return { line: route, item: search?.item ?? step[1], count: search?.count ?? Number(step[2]), portals, worldId: current.worldId ?? null, deaths: current.deaths ?? 0 };
+  return { line: route, item: search?.item ?? step[1], count: search?.count ?? Number(step[2]), portals, worldId: current.worldId ?? null, deaths: current.deaths ?? 0, floor };
  }
  /**
   * The surface food minimum the route still asks for before going down (stock.descentGate), once a stone or better
