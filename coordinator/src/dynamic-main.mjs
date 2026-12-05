@@ -3037,6 +3037,7 @@ export class DynamicCoordinator extends EventEmitter {
 	}
 
 	async #failNativeTurn(work, error) {
+		this.#noteProviderBlocked(work.agentId, error);
 		let recovery = classifyRecoveryFailure(error);
 		let classification = recovery.retryable ? 'recoverable' : classifyNativeGoalError(error);
 		this.#writeTrace('native_turn_failed', { agentId: work.agentId, goalRevision: work.goalRevision,
@@ -3106,6 +3107,16 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#reschedulePendingNativeTurn(pending);
 		}
 		return null;
+	}
+
+	/** A used-up allowance or an expired login: the Usage view shows it, and recovery waits for the reset instead of 2 s. */
+	#noteProviderBlocked(agentId, error) {
+		if (!['RATE_LIMITED', 'PROVIDER_NOT_AUTHENTICATED'].includes(error?.code)) return;
+		const provider = this.#registry.get(agentId)?.provider;
+		const now = safeClockRead(this.#epochNow) ?? Date.now();
+		this.#usageLedger.recordBlocked(provider, error.code, now);
+		if (!Number.isFinite(error.nextProbeAtEpochMs)) error.nextProbeAtEpochMs = this.#usageLedger.blockedRetryAt(provider, error.code, now);
+		this.#writeTrace('provider_blocked', { agentId, provider, code: error.code, nextProbeAtEpochMs: error.nextProbeAtEpochMs });
 	}
 
 	#reschedulePendingNativeTurn(request, { released = false } = {}) {
