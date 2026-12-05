@@ -2081,7 +2081,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 		try {
 			if (coordinatorDisconnect) {
-				if (reflexes != null) reflexes.clearAll();
+				if (reflexes != null) reflexes.coordinatorGone();
 				actionExecutor.coordinatorDisconnected();
 			}
 			disconnectActiveAgents();
