@@ -403,6 +403,8 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.pov.PovMessageRelayVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.pov.PovClientStateVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.pov.PovInputCaptureVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.client.pov.PovSignalAnchorVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.compat.PovAvatarCompatVerification.verify();
 		verifyJsonLineFraming(codec);
 		passedAssertions += PovContractsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.pov.PovRelayVerification.verify();
