@@ -488,3 +488,20 @@ test('MINEAGEN_END_FALL_CATCH=off drops only the End fall catch from the dimensi
 	assert.deepEqual(off[END].map((rule) => rule.id), DIMENSION_REFLEXES[END].map((rule) => rule.id).filter((id) => id !== 'default-end-fall'));
 	assert.equal(dimensionReflexes({ MINEAGEN_END_FALL_CATCH: 'on' }), DIMENSION_REFLEXES);
 });
+
+test('a mod that kept only its defaults through a coordinator outage reports revision 0 and gets the full set re-sent', () => {
+	// Issue 326: on a coordinator disconnect the mod keeps the default rules, drops the model's and resets its revision to 0.
+	let now = 0;
+	const book = new ReflexBook({ now: () => now, defaults: [] });
+	book.apply('a', normalizeReflexEntries([SHIELD]));
+	book.payload('a');
+	const kept = { revision: 0, rules: [{ id: 'default-lava', kind: 'trigger', state: 'armed', fired: 0, expiresInS: 3000 }], events: [] };
+	assert.equal(book.observe('a', kept).resend, false, 'a just-sent set is not re-sent at once');
+	now += REFLEX_RESEND_MS;
+	assert.equal(book.observe('a', kept).resend, true, 'the set the mod no longer holds is re-sent');
+	assert.deepEqual(book.list('a').map(row => row.id), ['blaze-shield'], "the model's rule is not retired as expired");
+	assert.doesNotMatch(book.takeReport('a'), /expired/);
+	// The same report at the current revision would read as the mod dropping the model's rule.
+	book.observe('a', { ...kept, revision: 1 });
+	assert.match(book.takeReport('a'), /expired: blaze-shield/);
+});
