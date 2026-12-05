@@ -1,7 +1,7 @@
 import { environmentValue } from './provider-environment.mjs';
 import { rememberCredential } from './provider-key-redaction.mjs';
 import { visibleToolResult } from './player-visible-facts.mjs';
-import { CodexStdioTransport, CodexProtocolError, listCodexModels } from './codex-app-server.mjs';
+import { CodexStdioTransport, CodexProtocolError, codexTurnError, isCodexAllowanceError, listCodexModels } from './codex-app-server.mjs';
 import { presentFailures, toolErrorResult } from './failure-schema.mjs';
 import { arenaScriptDiagnosticFields, arenaScriptDiagnosticSummary } from './arena-script/errors.mjs';
 import { DEFAULT_AGENT_CAP, DEFAULT_SERVICE_TIER } from './constants.mjs';
@@ -1313,13 +1313,7 @@ function codexTokenUsage(value) {
 
 function nativeToken(value) { return Number.isSafeInteger(value) && value >= 0 ? value : null; }
 function providerTiming(durationMs, apiDurationMs, queueWaitMs) { return { durationMs, apiDurationMs, ...(Number.isFinite(queueWaitMs) && queueWaitMs >= 0 ? { queueWaitMs } : {}) }; }
-function isRateLimitError(error) {
-	const info = error?.codexErrorInfo;
-	if (info === 'usageLimitExceeded') return true;
-	if (info === null || typeof info !== 'object' || Array.isArray(info)) return false;
-	return ['httpConnectionFailed', 'responseStreamConnectionFailed', 'responseStreamDisconnected', 'responseTooManyFailedAttempts']
-		.some((key) => info[key]?.httpStatusCode === 429);
-}
+function isRateLimitError(error) { return isCodexAllowanceError(error?.codexErrorInfo ?? null); }
 
 function isContextCompaction(method, params) {
 	return method === 'thread/compacted' || ['item/started', 'item/completed'].includes(method) && params?.item?.type === 'contextCompaction';
@@ -1764,7 +1758,7 @@ function createNativeTurnCollector({ callLog: initialCallLog = null, transport, 
 		}
 		if (method !== 'turn/completed' || settled || completionStatus !== null) return;
 		if (params?.turn?.status === 'failed') {
-			completionStatus = { status: 'failed', error: new CodexProtocolError('TURN_FAILED', params.turn.error?.message ?? 'Codex native turn failed') };
+			completionStatus = { status: 'failed', error: codexTurnError(params.turn.error, 'Codex native turn failed') };
 			settled = true;
 			rejectPromise(completionStatus.error);
 			return;

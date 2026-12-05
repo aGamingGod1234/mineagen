@@ -19,6 +19,7 @@ import { recordOperatorStop } from './operator-stop.mjs';
 import { writeTimeReport } from './watch-time.mjs';
 import { experienceHash, isInsideDirectory, normalizeSeedHash } from '../../coordinator/src/experience-store.mjs';
 import { switchRecord } from './lib/switch-record.mjs';
+import { longRunDecisionLogEnv } from '../../coordinator/src/dynamic-config.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const USAGE = 'Regenerate: node scripts/quality/run-long.mjs --report RAW_RUN_DIR --out REPORT_DIR\nRun: node scripts/quality/run-long.mjs --budget-minutes 180 --max-total-cost-usd 80 --ledger FILE --port-base 26900 --out DIR [--prior-spend-usd P] [--run-reserve-usd R] [--provider claude|codex --model M --effort low --service-tier priority] [--codex-observer-cap yes [--spend-cap-mode stop|log]] [--seed N] [--goal "Beat the game"] [--arms arms.json --arm B | --jar PATH --coordinator-root PATH] [--checkpoint SAVE_POINT.json [--random-salt N|none]] [--codex-mid-turn-rotation-tokens N] [--experience lessons --experience-dir DIR_OUTSIDE_CHECKOUT [--experience-profile NAME] [--experience-frozen yes] [--exclude-seeds S1,S2]] [--java PATH --server-template PATH]';
@@ -145,7 +146,7 @@ export async function runLong(options, { execute = runScenarios } = {}) {
 	let results = null, failure = null, discoveredArtifacts = null;
 	try {
 		results = await execute({ ...build, definitions: [definition], scenarios: [definition.id], runs: 1, repetition: 1, provider: options.provider, model: options.model, effort: options.effort,
-			serviceTier: options.serviceTier, budget: null, goalStartClock: true, env: { ...(build.env ?? {}), ...experienceEnv }, spendGate: gate, codexObserverCap: options.codexObserverCap, portBase: options.portBase, out: path.join(options.out, 'run'), sourceCommit: build.commit ?? null, template: options.template, java: options.java }, { onObserver: observer => { discoveredArtifacts = observer.directory; } });
+			serviceTier: options.serviceTier, budget: null, goalStartClock: true, env: { ...longRunDecisionLogEnv(), ...(build.env ?? {}), ...experienceEnv }, spendGate: gate, codexObserverCap: options.codexObserverCap, portBase: options.portBase, out: path.join(options.out, 'run'), sourceCommit: build.commit ?? null, template: options.template, java: options.java }, { onObserver: observer => { discoveredArtifacts = observer.directory; } });
 	} catch (error) { failure = error; }
 	finally { process.off('SIGTERM', onTerm); process.off('SIGINT', onInt); }
 	if (signalRecord) await signalRecord;

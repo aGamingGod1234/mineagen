@@ -98,3 +98,37 @@ test('a lost send is retried on a later update once the rate window passes', asy
 	assert.equal(status.update(record, 1), false, 'a delivered line is not resent');
 	assert.deepEqual(sent, ['mine iron', 'mine iron']);
 });
+
+test('waiting rides with the step line: sent while set, once more to clear, and even when the line is empty', () => {
+	const sent = [];
+	let now = 0, waiting = '';
+	const record = { agentId: 'a1', goalRevision: 3, state: 'PLANNING', currentGoal: 'beat' };
+	const status = new StepStatusPublisher({ send: (epoch, agentId, payload) => { sent.push(payload); return Promise.resolve(); }, line: () => '', waiting: () => waiting, now: () => now });
+	status.arm(record, 1);
+	assert.deepEqual(sent, [], 'no line and no wait: nothing to show');
+	waiting = 'operator_confirmation';
+	assert.equal(status.update(record, 1, { force: true }), true);
+	assert.deepEqual(sent.at(-1), { goalRevision: 3, state: 'PLANNING', stepStatus: '', waiting: 'operator_confirmation' });
+	assert.equal(status.update(record, 1, { force: true }), false, 'the same wait is not resent');
+	waiting = '';
+	assert.equal(status.update(record, 1, { force: true }), true);
+	assert.deepEqual(sent.at(-1), { goalRevision: 3, state: 'PLANNING', stepStatus: '', waiting: '' }, 'the clear is sent explicitly');
+	now += STEP_STATUS_MIN_INTERVAL_MS;
+	waiting = 'not_a_value';
+	assert.equal(status.update(record, 1), false, 'an unknown value reads as not waiting');
+});
+
+test('a lost clearing send is retried with the waiting field', async () => {
+	const sent = [];
+	let waiting = 'operator_confirmation', fail = false;
+	const record = { agentId: 'a1', goalRevision: 3, state: 'PLANNING', currentGoal: 'beat' };
+	const status = new StepStatusPublisher({ send: (epoch, agentId, payload) => { sent.push(payload); return fail ? Promise.reject(new Error('lost')) : Promise.resolve(); }, line: () => 'Doing: mine iron', waiting: () => waiting });
+	status.arm(record, 1);
+	waiting = '';
+	fail = true;
+	status.update(record, 1, { force: true });
+	await new Promise((resolve) => setImmediate(resolve));
+	fail = false;
+	assert.equal(status.update(record, 1, { force: true }), true);
+	assert.equal(sent.at(-1).waiting, '', 'the retry still clears the wait in Minecraft');
+});
