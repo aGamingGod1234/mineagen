@@ -2509,8 +2509,10 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private TickResult handBackResult(ServerPlayer player, String code, long elapsed) {
 		String text = summary(player, elapsed);
 		return switch (code) {
-			case "UNTIL_COUNT_REACHED" -> TickResult.succeeded(code, "Holds " + ServerFightUntilController.count(player, untilItem) + " " + untilItemId
-					+ " (asked " + untilCount + "); " + text);
+			// Done only out of the spawner range: the sealed cell, a retreat that ran out of time or found no way, and a
+			// count reached outside the hold all say RODS_HELD_UNSAFE with where the body is and the way home.
+			case "UNTIL_COUNT_REACHED" -> ServerFightUntilController.rodsHeld(player, spawner == null ? null : Vec3.atCenterOf(spawner),
+					ServerFightUntilController.count(player, untilItem), untilItemId, untilCount, text);
 			case "FIGHT_UNTIL_TIMED_OUT" -> TickResult.timedOut(code, String.format(Locale.ROOT, "%.0f s timeout reached; %s", farmTimeoutMs() / 1000.0D, text), progress(player));
 			case "TARGET_KILLED" -> TickResult.succeeded(code, "Killed " + BuiltInRegistries.ENTITY_TYPE.getKey(target.getType()) + " " + target.getUUID()
 					+ " from the spawner hold's cell; " + text);

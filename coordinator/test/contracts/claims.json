@@ -48922,10 +48922,10 @@
           "test": "a background spawner step dispatches the model weapon ID and spawner coordinates on the first call"
         }
       ],
-      "id": "agent:13e34df494c1ec73:e164ac6b3ff84275",
+      "id": "agent:13e34df494c1ec73:3947daf05a5e09a7",
       "contract": {
-        "id": "agent:13e34df494c1ec73:e164ac6b3ff84275",
-        "claim": "Carry a spare shield into the fortress. At a blaze spawner, use do_step fight_until with collect:true for 7 blaze rods (keep roof on) before switching to pearls. If the fight ends in the sealed cell, plan a safe exit from cover.",
+        "id": "agent:13e34df494c1ec73:3947daf05a5e09a7",
+        "claim": "Carry a spare shield into the fortress. At a blaze spawner, use do_step fight_until with collect:true for 7 blaze rods (keep roof on) before switching to pearls. On RODS_HELD_UNSAFE, leave cover shielded and healthy, then walk to its named portal.",
         "kind": "agent-reference",
         "topic": "The route"
       },
@@ -48934,7 +48934,7 @@
         "line": 23
       },
       "status": "checked",
-      "reason": "Updated route guidance to keep roof on at blaze spawners."
+      "reason": "Route guidance now names RODS_HELD_UNSAFE, the hand-back for rods held in the cell or inside the spawner range (issue 333)."
     },
     {
       "predicate": "Seven general rules of play the model is asked to follow; no runtime enforces them.",
@@ -58997,6 +58997,37 @@
         "line": 66
       },
       "reason": "Fresh pickup keeps prior evidence; successful acknowledgement of the consumed UUID now has backend evidence and awaits a fresh live-world replay."
+    },
+    {
+      "predicate": "The spawner hold and the open blaze fight say UNTIL_COUNT_REACHED only with the body 16+ blocks from the spawner; in the cell or inside that range the rod count hands back RODS_HELD_UNSAFE with the blazes in range and the remembered portal. The Nether route line names that portal when going home.",
+      "checks": [
+        {
+          "file": "src/test/java/dev/agaminggod/mineagen/server/runtime/controller/SpawnerHoldVerification.java",
+          "test": "verifyRodsHeldSafety",
+          "type": "java-behavior",
+          "entryPoint": "verifyCore"
+        },
+        {
+          "file": "coordinator/test/route-line.test.mjs",
+          "test": "in the Nether with rods and pearls held, the way home names the remembered portal",
+          "type": "node-behavior"
+        }
+      ],
+      "id": "agent:13e34df494c1ec73:3947daf05a5e09a7:result:RODS_HELD_UNSAFE",
+      "contract": {
+        "id": "agent:13e34df494c1ec73:3947daf05a5e09a7:result:RODS_HELD_UNSAFE",
+        "claim": "Carry a spare shield into the fortress. At a blaze spawner, use do_step fight_until with collect:true for 7 blaze rods (keep roof on) before switching to pearls. On RODS_HELD_UNSAFE, leave cover shielded and healthy, then walk to its named portal.",
+        "kind": "result-code",
+        "topic": "The route",
+        "code": "RODS_HELD_UNSAFE",
+        "parent": "agent:13e34df494c1ec73:3947daf05a5e09a7"
+      },
+      "location": {
+        "file": "coordinator/config/minecraft-agent/AGENTS.md",
+        "line": 23
+      },
+      "status": "checked",
+      "reason": "Issue 333: the rods-held hand-back is honest about the body still being in danger."
     }
   ]
 }
