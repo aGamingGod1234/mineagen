@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { sanitizeDiagnosticText } from '../src/diagnostic-sanitizer.mjs';
 
@@ -14,7 +15,18 @@ export function timeline(rows) {
   const list = results.get(id) ?? []; list.push(row.result); results.set(id, list);
  }
  const safe = value => sanitizeDiagnosticText(value, { maxBytes: 1024 * 1024, redactPaths: false, redactPrompts: false });
- return [...calls.values()].sort((a,b) => a.time - b.time).map(row => {
+ const at = time => Number.isFinite(time) ? new Date(time).toISOString() : '?';
+ // Rows the log wrote about its own losses, so a missing stretch reads as rotated away, pruned or dropped.
+ const losses = rows.filter(row => row.type === 'gap' || row.type === 'rotated' && row.droppedRows > 0 || row.type === 'session_start' && row.prunedSessions?.length
+  || row.type === 'coverage' && (row.droppedRows || row.failedWrites || row.rotatedAwayRows || row.unlinkedResults));
+ const loss = row => {
+  if (row.type === 'gap') return `${at(row.time)} ${row.agentId} [gap] ${row.droppedRows} row(s) dropped by a full queue, ${row.failedWrites} lost to failed writes, ${at(row.from)} to ${at(row.to)}`;
+  if (row.type === 'rotated') return `${at(row.time)} ${row.agentId} [rotated] oldest roll deleted: ${row.droppedRows} row(s) from ${at(row.droppedFrom)} to ${at(row.droppedTo)}`;
+  if (row.type === 'session_start') return `${at(row.time)} ${row.agentId} [session start] pruned earlier sessions: ${row.prunedSessions.map(p => `${p.session} (${p.files} file(s))`).join(', ')}`;
+  return `${at(row.time)} ${row.agentId} [coverage] ${row.rowsWritten} rows written; ${row.rotatedAwayRows} rotated away, ${row.droppedRows} dropped, ${row.failedWrites} failed writes, ${row.unlinkedResults} action results with no live decision link`;
+ };
+ return [...calls.values(), ...losses].sort((a,b) => a.time - b.time).map(row => {
+  if (!['decision', 'decision_update'].includes(row.type)) return loss(row);
   const lines = [`${new Date(row.time).toISOString()} ${row.agentId} ${row.provider}/${row.model} ${row.effort ?? ''}`];
   if (row.truncated) lines.push('  [oversized record omitted; see raw JSONL]');
   if (row.reasoning) lines.push(`  Thinking: ${safe(row.reasoning)}`);
@@ -27,14 +39,22 @@ export function timeline(rows) {
  }).join('\n\n');
 }
 
+/** A log's rolls (file.jsonl.N), oldest first. */
+async function rolls(file) {
+ const base = path.basename(file);
+ const names = await readdir(path.dirname(file)).catch(() => []);
+ return names.filter(name => name.startsWith(`${base}.`) && /^\d+$/.test(name.slice(base.length + 1)))
+  .sort((a, b) => Number(b.slice(base.length + 1)) - Number(a.slice(base.length + 1))).map(name => path.join(path.dirname(file), name));
+}
+
 async function main() {
  const args = process.argv.slice(2);
- if (!args.length) { process.stderr.write('Usage: node coordinator/scripts/read-decisions.mjs <decision-...jsonl> [other files]\nRotations .2 and .1 are included automatically.\n'); process.exitCode = 2; return; }
+ if (!args.length) { process.stderr.write('Usage: node coordinator/scripts/read-decisions.mjs <decision-...jsonl> [other files]\nIts rolls (.1, .2, ...) are included automatically.\n'); process.exitCode = 2; return; }
  const files = new Set();
- for (const file of args) for (const candidate of file.endsWith('.jsonl') ? [`${file}.2`, `${file}.1`, file] : [file]) files.add(candidate);
+ for (const file of args) for (const candidate of file.endsWith('.jsonl') ? [...await rolls(file), file] : [file]) files.add(candidate);
  const rows = []; let malformed = 0;
  for (const file of files) {
-  let source; try { source = await readFile(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT' && /\.jsonl\.[12]$/.test(file)) continue; throw error; }
+  let source; try { source = await readFile(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT' && /\.jsonl\.\d+$/.test(file)) continue; throw error; }
   for (const line of source.split('\n').filter(Boolean)) { try { rows.push(JSON.parse(line)); } catch { malformed++; } }
  }
  process.stdout.write(`${timeline(rows)}\n`);

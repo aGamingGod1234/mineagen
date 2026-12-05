@@ -4847,7 +4847,9 @@ async function runCli(reporter = new RuntimeErrorReporter()) {
 		scenarioId: runtime.scenarioId,
 		privatePath: runtime.providerTurnsPath,
 	});
-	const decisionLog = new DecisionLog({ directory: runtime.decisionLogDirectory, enabled: runtime.decisionLogEnabled });
+	const { maxFileMiB, retainedGenerations, keepSessions, maxPending } = runtime.decisionLogRetention;
+	const decisionLog = new DecisionLog({ directory: runtime.decisionLogDirectory, enabled: runtime.decisionLogEnabled, keepSessions, maxPending,
+		rotation: { ...(maxFileMiB ? { maxFileBytes: maxFileMiB * 1024 * 1024 } : {}), ...(retainedGenerations ? { retainedGenerations } : {}) } });
 	const voiceSupervisor = createVoiceSupervisor(config, process.env);
 	const coordinator = createDynamicCoordinator(config, {
 		traceWriter, protocolAudit, providerTurnRecorder, decisionLog, runtimeGeneration: runtime.runtimeGeneration,
