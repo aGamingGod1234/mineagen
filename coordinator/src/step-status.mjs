@@ -1,4 +1,4 @@
-import { sanitizeStepStatus, STEP_STATUS_MAX_LENGTH } from './protocol-v2.mjs';
+import { sanitizeStepStatus, STEP_STATUS_MAX_LENGTH, WAITING_VALUES } from './protocol-v2.mjs';
 
 /** At most one display update per agent per second: planning_state shares the urgent lane with action_command. */
 export const STEP_STATUS_MIN_INTERVAL_MS = 1_000;
@@ -33,15 +33,18 @@ export function stepStatusLine(doingLine) {
 export class StepStatusPublisher {
 	#send;
 	#line;
+	#waiting;
 	#now;
 	#minIntervalMs;
 	#armed = new Map();
 	#sent = new Map();
 
-	constructor({ send, line, now = () => Date.now(), minIntervalMs = STEP_STATUS_MIN_INTERVAL_MS }) {
-		if (typeof send !== 'function' || typeof line !== 'function') throw new TypeError('StepStatusPublisher needs send and line functions');
+	/** waiting(record) names what the agent waits on ('' when not waiting, see WAITING_VALUES); read on every update. */
+	constructor({ send, line, waiting = () => '', now = () => Date.now(), minIntervalMs = STEP_STATUS_MIN_INTERVAL_MS }) {
+		if (typeof send !== 'function' || typeof line !== 'function' || typeof waiting !== 'function') throw new TypeError('StepStatusPublisher needs send, line and waiting functions');
 		this.#send = send;
 		this.#line = line;
+		this.#waiting = waiting;
 		this.#now = now;
 		this.#minIntervalMs = minIntervalMs;
 	}
@@ -59,21 +62,25 @@ export class StepStatusPublisher {
 		if (!force && record.state === 'STARTING') { this.#armed.delete(record.agentId); return false; }
 		const armed = this.#armed.get(record.agentId);
 		if (!armed || armed.connectionEpoch !== connectionEpoch || armed.goalRevision !== record.goalRevision) return false;
-		let text;
+		let text, waiting;
 		try { text = stepStatusLine(this.#line(record)); } catch { return false; }
+		try { waiting = WAITING_VALUES.includes(this.#waiting(record)) ? this.#waiting(record) : ''; } catch { waiting = ''; }
 		const last = this.#sent.get(record.agentId);
 		const same = last && last.connectionEpoch === connectionEpoch && last.goalRevision === record.goalRevision;
-		if (same && last.text === text) return false;
-		if (!same && text === '') return false;
+		if (same && last.text === text && last.waiting === waiting) return false;
+		if (!same && text === '' && waiting === '') return false;
 		const now = this.#now();
 		if (!force && same && now - last.at < this.#minIntervalMs) return false;
-		const entry = { connectionEpoch, goalRevision: record.goalRevision, text, at: now };
+		// waiting goes out while set and once more to clear it; Minecraft keeps the last value it got for the revision.
+		const sendWaiting = waiting !== '' || (same && last.waiting !== '');
+		const entry = { connectionEpoch, goalRevision: record.goalRevision, text, waiting, at: now };
 		this.#sent.set(record.agentId, entry);
-		// A lost send keeps its time (the rate limit still holds) but not its text, so the next update tries again.
-		const lost = () => { if (this.#sent.get(record.agentId) === entry) entry.text = null; };
+		// A lost send keeps its time (the rate limit still holds) but not what it said, so the next update tries again.
+		const lost = () => { if (this.#sent.get(record.agentId) === entry) { entry.text = null; entry.waiting = null; } };
 		try {
-			// Minecraft reads only goalRevision and stepStatus; PLANNING matches the coordinator's own sends.
-			Promise.resolve(this.#send(connectionEpoch, record.agentId, { goalRevision: record.goalRevision, state: 'PLANNING', stepStatus: text })).catch(lost);
+			// Minecraft reads only goalRevision, stepStatus and waiting; PLANNING matches the coordinator's own sends. waiting always
+			// rides with stepStatus, which is what keeps this send display only.
+			Promise.resolve(this.#send(connectionEpoch, record.agentId, { goalRevision: record.goalRevision, state: 'PLANNING', stepStatus: text, ...(sendWaiting ? { waiting } : {}) })).catch(lost);
 		} catch { lost(); }
 		return true;
 	}
