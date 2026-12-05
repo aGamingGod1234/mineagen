@@ -308,6 +308,20 @@ public final class TravelVerification {
 		wall.seenUpTo = 30;
 		for (int y = 64; y <= 70; y++) wall.solid.add(new GridPosition(1, y, 0));
 		check(TravelBuilder.decide(wall, states::get, feet, Direction.EAST, true, 0).kind() == TravelBuilder.Kind.TUNNEL, "a tall wall is tunnelled");
+		// #331: a raised shore reached by a level bridge, its top 7 up and the way on 9 up: pillar beside it, never tunnel in low.
+		TravelBuilder.Plan shore = TravelBuilder.decide(wall, states::get, feet, Direction.EAST, true, 9);
+		check(shore.kind() == TravelBuilder.Kind.PILLAR && shore.count() == 1, "a cliff with the way on above it is pillared beside a block at a time");
+		check(TravelBuilder.decide(wall, states::get, feet, Direction.EAST, true, 3).kind() == TravelBuilder.Kind.TUNNEL, "the way on within three up still tunnels in");
+		check(TravelBuilder.decide(wall, states::get, feet, Direction.EAST, false, 9).kind() == TravelBuilder.Kind.TUNNEL, "with no blocks to pillar it tunnels as before");
+		TravelBuilder.Plan nearTop = TravelBuilder.decide(wall, states::get, new GridPosition(0, 68, 0), Direction.EAST, true, 5);
+		check(nearTop.kind() == TravelBuilder.Kind.PILLAR && nearTop.count() == 2, "pillared up to three below the top, the ledge is climbed: " + nearTop);
+		for (int y = 64; y <= 70; y++) states.put(new GridPosition(1, y, 0), Blocks.OBSIDIAN.defaultBlockState());
+		check(TravelBuilder.decide(wall, states::get, feet, Direction.EAST, true, 3).kind() == TravelBuilder.Kind.PILLAR, "an obsidian face with the way on three up is pillared beside, never tunnelled");
+		check(TravelBuilder.decide(wall, states::get, feet, Direction.EAST, true, 0).kind() == TravelBuilder.Kind.TUNNEL, "an obsidian face with the way on level is left to the tunnel's own refusal");
+		states.clear();
+		wall.solid.add(feet.above(2));
+		check(TravelBuilder.decide(wall, states::get, feet, Direction.EAST, true, 9).kind() == TravelBuilder.Kind.TUNNEL, "no headroom to pillar: tunnel as before");
+		wall.solid.remove(feet.above(2));
 		Grid longDetour = new Grid();
 		longDetour.floor(-52, 52, -52, 52, 63);
 		longDetour.seenUpTo = 64;
