@@ -1002,7 +1002,9 @@ export class NativeToolRuntime {
 			&& !this.#actions.has(record.agentId) && !this.#programRuns.has(record.agentId) ? this.#bodyIdleSince.get(record.agentId) : undefined;
 		const arrivedAt = Date.now();
 		try {
-			await this.#endBucketFirst(request, record);
+			// No await unless a move runs: an extra tick here let a disposed lifecycle's successor slip past its fence.
+			const bucketFirst = this.#endBucketFirst(request, record);
+			if (bucketFirst !== null) await bucketFirst;
 			const checkingKit = this.#netherKitGate(record, request);
 			const netherKit = checkingKit === null ? null : await checkingKit;
 			const turned = request.tool.after === undefined ? netherKit ?? this.#portalStockGate(record, request) ?? this.#descentStockGate(record, request) : null;
@@ -1039,23 +1041,27 @@ export class NativeToolRuntime {
 	 * It runs on the latest sample, so End entry, the return after a death and pickups are all covered by the next
 	 * command; a move that does not succeed is tried at most END_BUCKET_TRIES times per goal.
 	 */
-	async #endBucketFirst(request, record) {
-		if (request.tool.after !== undefined || !getSwitch('end.bucketHotbar').value) return;
+	#endBucketFirst(request, record) {
+		if (request.tool.after !== undefined || !getSwitch('end.bucketHotbar').value) return null;
 		const tool = request.tool;
 		const actions = tool.kind === 'sequence' ? tool.actions ?? [] : ['action', 'start_action'].includes(tool.kind) ? [tool] : END_BUCKET_KINDS.has(tool.kind) ? [] : null;
-		if (actions === null || actions.some(action => INVENTORY_ACTIONS.has(action?.actionType))) return;
-		if (this.#actions.has(record.agentId) || this.#programRuns.has(record.agentId) || this.#reflexes.firing(record.agentId)) return;
+		if (actions === null || actions.some(action => INVENTORY_ACTIONS.has(action?.actionType))) return null;
+		if (this.#actions.has(record.agentId) || this.#programRuns.has(record.agentId) || this.#reflexes.firing(record.agentId)) return null;
 		const latest = this.#observations.get(record.agentId);
 		const o = latest?.goalRevision === record.goalRevision ? latest.observation : null;
 		// The player's own inventory menu (container 0) is always reported while no screen is open; any other menu is a screen.
 		const screen = o?.interaction?.menu;
 		const screenOpen = screen != null && (screen.containerId !== 0 || (screen.type ?? screen.menuId) !== 'minecraft:inventory');
-		if (o?.ready !== true || o.world?.dimension !== 'minecraft:the_end' || o.player?.dead === true || o.death != null || screenOpen) return;
+		if (o?.ready !== true || o.world?.dimension !== 'minecraft:the_end' || o.player?.dead === true || o.death != null || screenOpen) return null;
 		const move = bucketHotbarMove(o);
-		if (move === null) return;
+		if (move === null) return null;
 		const tries = this.#endBucketTries.get(record.agentId);
 		const used = tries?.goalRevision === record.goalRevision ? tries.count : 0;
-		if (used >= END_BUCKET_TRIES) return;
+		if (used >= END_BUCKET_TRIES) return null;
+		return this.#endBucketMove(request, record, move, used);
+	}
+
+	async #endBucketMove(request, record, move, used) {
 		// A number-key swap in the inventory screen, not select_tool: the held item stays the one the command expects (a
 		// bucket selected under a model's use:true pours it, as one 26 Nov End game did on its column top).
 		const epoch = this.#executionEpoch(record.agentId);
