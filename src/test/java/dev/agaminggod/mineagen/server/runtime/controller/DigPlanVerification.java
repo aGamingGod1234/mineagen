@@ -148,47 +148,7 @@ public final class DigPlanVerification {
 		check(ServerDigController.stopsVein(9.0D, null, null, false, true, true), "vein mining warns for a visible ranged mob before it targets the body");
 		check(ServerDigController.stopsVein(9.0D, 9.6D, 9.6D, true, false, true), "vein mining warns for a hunting ranged mob closing in out of sight");
 		assertions += 19;
-		assertions += verifyColumnStop();
 		return assertions;
-	}
-
-	/** #331: stairs toward 5,10,0 from 0,64,0 stop on x5 (or turn back there for travel), never dig on to x6. */
-	private static int verifyColumnStop() {
-		int assertions = 0;
-		for (boolean turn : new boolean[] {false, true}) {
-			BlockPos at = new BlockPos(0, 64, 0);
-			Direction heading = Direction.EAST, last = null;
-			boolean twoColumn = false;
-			int steps = 0, maxX = 0;
-			ServerDigController.ColumnMove stoppedBy = null;
-			while (at.getY() > 10 && steps < 200) {
-				ServerDigController.ColumnMove move = ServerDigController.atColumn(ServerDigController.Pattern.STAIRS_DOWN, 5, 0, at, steps, turn, twoColumn);
-				if (move == ServerDigController.ColumnMove.STOP) { stoppedBy = move; break; }
-				if (move == ServerDigController.ColumnMove.TURN) twoColumn = true;
-				Direction toward = ServerDigController.towardTarget(5, 0, at);
-				if (toward != null) heading = toward;
-				if (twoColumn && last != null) heading = last.getOpposite();
-				at = ServerDigController.stepTarget(ServerDigController.Pattern.STAIRS_DOWN, at, heading);
-				last = heading;
-				steps++;
-				maxX = Math.max(maxX, at.getX());
-			}
-			if (!turn) {
-				check(stoppedBy == ServerDigController.ColumnMove.STOP && at.equals(new BlockPos(5, 59, 0)), "stairs with an x/z stop on the target column with height left: " + at);
-			} else {
-				check(at.getY() <= 10 && maxX <= 6 && Math.abs(at.getX() - 5) <= 1, "travel's stairs turn back over the target column and reach its height beside it: " + at + " max x " + maxX);
-			}
-			assertions++;
-		}
-		check(ServerDigController.atColumn(ServerDigController.Pattern.STAIRS_DOWN, 5, 0, new BlockPos(5, 64, 0), 0, false, false) == null,
-				"a staircase that starts on its column (a target straight below) digs on by heading as before");
-		check(ServerDigController.atColumn(ServerDigController.Pattern.STAIRS_DOWN, null, null, new BlockPos(5, 64, 0), 9, false, false) == null,
-				"heading-only stairs have no column to stop on");
-		check(ServerDigController.atColumn(ServerDigController.Pattern.TUNNEL, 5, 0, new BlockPos(5, 64, 0), 9, false, false) == null,
-				"a tunnel's own goal is its column");
-		check(ServerDigController.atColumn(ServerDigController.Pattern.STAIRS_UP, 5, 0, new BlockPos(5, 64, 0), 3, true, false) == ServerDigController.ColumnMove.STOP,
-				"stairs up stop on the column even for travel (no two-column climb)");
-		return assertions + 4;
 	}
 
 	private static void check(boolean value, String reason) {

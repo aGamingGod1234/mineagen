@@ -99,6 +99,9 @@ public final class ServerTravelController implements ServerController {
 
 	/** Staircases a trip digs at most before it hands back. */
 	static final int MAX_DIGS = 3;
+	/** Staircase-up stops that mean the rock ahead cannot be mined with what is carried; the trip builds on instead. */
+	static final java.util.Set<String> UNMINEABLE_STOPS = java.util.Set.of("NO_TOOL", "UNBREAKABLE");
+	private String stairsRefused;
 	private Descent descent;
 	private ServerController dig;
 	private int digs;
@@ -1125,6 +1128,14 @@ public final class ServerTravelController implements ServerController {
 		// Out under open sky: walked or built on from here, never another staircase up started on this spot (it would end at
 		// once); once the body has moved (to a wall or a slope) a staircase may dig up from there.
 		if (ServerDigController.OPEN_SKY_REACHED.equals(result.reasonCode())) surfacedAt = player.position();
+		// A staircase up refused at its first steps by rock the carried pickaxes cannot mine (an obsidian-faced shore):
+		// no more staircases this trip, and building (a pillar beside the wall) takes over, as a player would climb it.
+		if (result.state() != State.SUCCEEDED && targetY > player.getY() && UNMINEABLE_STOPS.contains(result.reasonCode())) {
+			digs = MAX_DIGS;
+			stairsRefused = result.reasonCode();
+			phase = Phase.PLAN;
+			return TickResult.running(progress(player));
+		}
 		if (result.state() != State.SUCCEEDED) return fail(player, result.reasonCode(), "Digging down toward y " + (int) Math.floor(targetY) + ": " + result.message());
 		// At the target's level: walk or build the rest from here.
 		failedLegs = 0;
@@ -2289,6 +2300,7 @@ public final class ServerTravelController implements ServerController {
 				+ (shrugNotes.isEmpty() ? "" : "; shrugged off " + String.join(", ", shrugNotes) + " damage")
 				+ (dugDown == 0 ? "" : "; dug " + dugDown + " dig_to staircase(s) toward the target's level")
 				+ (walkedAround == 0 ? "" : "; walked round " + walkedAround + " time(s) before building")
+				+ (stairsRefused == null ? "" : "; a staircase up met rock it could not mine (" + stairsRefused + "), so it built up instead")
 				+ underTarget(at);
 	}
 

@@ -927,7 +927,7 @@ public final class ServerActionExecutor {
 						.fightThroughOff(arguments.has("fightThrough") && !bool(arguments, "fightThrough"))
 						.keepsKnockbackMargin()
 						.descend((y, x, z, digTimeoutMs) -> digController(dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.staircase(
-								arguments, y, x, z, digTimeoutMs, player.blockPosition().getY())).turnAtColumn(true)));
+								arguments, y, x, z, digTimeoutMs, player.blockPosition().getY()))));
 			}
 			case DIG_TO -> ActiveAction.controller(request, player, digController(arguments));
 			case MINE_VEIN -> {
