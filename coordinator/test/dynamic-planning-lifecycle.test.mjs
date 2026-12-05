@@ -1258,6 +1258,37 @@ test('publishes completed program state back to the server registry', async () =
 	} finally { await run.coordinator.stop(); }
 });
 
+test('account usage warnings stay out of game chat: yellow, red and recovery reach the trace and the Usage view only', async () => {
+	const registry = new AgentRegistry();
+	const planner = new FakePlanner(registry);
+	planner.requestNativeTurn = async (request) => {
+		planner.requests.push(request);
+		if (request.goalRevision === 1) {
+			const now = Date.now();
+			request.onVerbose('live_usage', JSON.stringify({ threadId: 'thread-1', inputTokens: 1_000, cachedInputTokens: 0, outputTokens: 40, reasoningOutputTokens: 0, reportedAtEpochMs: now,
+				last: { inputTokens: 1_000, cachedInputTokens: 0, outputTokens: 40, reasoningOutputTokens: 0 }, call: { provider: 'codex', requestAt: now - 1_000, endedAt: now, totalMs: 1_000 } }));
+			for (const status of ['allowed_warning', 'rejected', 'allowed']) request.onVerbose('live_allowance', JSON.stringify({ provider: 'codex', windows: [], status }));
+		}
+		return { status: 'completed', toolCalls: 0 };
+	};
+	const traces = [];
+	const run = await start({ registry, planner, traceWriter: { write: (event, fields) => { traces.push({ event, ...fields }); } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+	try {
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Collect wood.' } });
+		run.bridge.emit('observation', { agentId: 'agent-a', payload: factToWireObservation({ player: { x: 0, y: 64, z: 0, health: 20 } }, 1, 1, false, 1) });
+		await eventually(() => traces.filter((trace) => trace.event === 'usage_limit_warning').length === 3);
+		assert.deepEqual(traces.filter((trace) => trace.event === 'usage_limit_warning').map((trace) => trace.level), ['yellow', 'red', 'none']);
+		for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(run.bridge.sent.filter((message) => message.type === 'agent_notice' && message.payload?.code === 'USAGE_LIMIT_WARNING').length, 0,
+			'no level change reaches game chat as the bot\'s words');
+		const roster = traces.find((trace) => trace.event === 'usage_roster');
+		assert.ok(roster !== undefined && roster.accounts.length > 0);
+		assert.equal(roster.accounts.some((row) => 'account' in row), false, 'run records carry no account name');
+		assert.equal(run.coordinator.usageRoster().accounts.find((row) => row.provider === 'codex').warning, 'none', 'the Usage view still shows the level');
+	} finally { await run.coordinator.stop(); }
+});
+
 async function blockedTurnRun(code, { allowance = null } = {}) {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
