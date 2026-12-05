@@ -76,6 +76,11 @@ async function walk(s, x, y, z) {
 	if (r.state !== 'SUCCEEDED') throw new Error(`outbound walk to ${x},${y},${z}: ${r.reasonCode} ${r.message}`);
 	return r;
 }
+async function move(s, x, y, z) {
+	const r = await act(s, 'navigate_to', { x, y, z, tolerance: 0.5, sprint: false, timeoutMs: 30000 });
+	if (r.state !== 'SUCCEEDED') throw new Error(`outbound move to ${x},${y},${z}: ${r.reasonCode} ${r.message}`);
+	return r;
+}
 const where = o => ({ x: +o.position.x.toFixed(2), y: +o.position.y.toFixed(2), z: +o.position.z.toFixed(2) });
 
 for (let run = 1; run <= Number(process.env.WAYUP_REPS ?? 1); run++) {
@@ -110,13 +115,10 @@ for (let run = 1; run <= Number(process.env.WAYUP_REPS ?? 1); run++) {
 		await walk(s, 101 - DEEP + 0.5, DEEP, 0.5);
 		await walk(s, END + 0.5, DEEP, 0.5);
 		if (scenario === 'blocked') {
-			await walk(s, END + 0.5, DEEP, 6.5);
-			await walk(s, 101 - DEEP + 0.5, DEEP, 6.5);
-			await walk(s, 101 - DEEP + 0.5, DEEP, 0.5);
-			await walk(s, END + 0.5, DEEP, 3.5);
+			// Round the loop with path-finding moves: travel_to's straight-ahead legs cut back through the first corridor.
+			for (const [x, z] of [[END, 6], [23, 6], [101 - DEEP, 6], [101 - DEEP, 0], [23, 0], [END, 0], [END, 3]]) await move(s, x + 0.5, DEEP, z + 0.5);
 		}
 		row.outbound = where(await s.observe());
-		const deathsBefore = await deaths();
 		if (scenario === 'offtrail') {
 			await s.normalRate();
 			await s.command(`spawnpoint ${A} 26 ${DEEP + 1} 4`);
@@ -132,6 +134,7 @@ for (let run = 1; run <= Number(process.env.WAYUP_REPS ?? 1); run++) {
 			await s.idleSleep(1500);
 			await s.fastRate();
 		}
+		const deathsBefore = await deaths();
 		const before = await s.observe();
 		row.retraceFrom = where(before);
 		row.wayUp = before.routeMemory?.wayUp ?? null;
