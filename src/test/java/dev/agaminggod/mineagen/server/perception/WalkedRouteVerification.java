@@ -57,7 +57,45 @@ public final class WalkedRouteVerification {
   for(int y=64;y<=68;y++) {rungs.step(p("ow",0,y,0),false);rungs.mark(p("ow",0,y,0),WalkedRoute.CLIMBABLE);}
   rungs.step(p("ow",1,68,0),false);
   check(rungs.path(p("ow",0,64,0),p("ow",1,68,0)).points().contains(p("ow",0,68,0)),"a ladder's top rung stays a waypoint");
-  return 19;
+  // A respawn bed one floor above the old tunnel, 6 blocks off it: a short join leg reaches the route (#332).
+  WalkedRoute deep=new WalkedRoute();
+  for(int x=0;x<=20;x++) deep.step(p("ow",x,-30,0),false);
+  for(int y=-29;y<=-20;y++) deep.step(p("ow",20,y,0),false);
+  deep.disconnect();
+  WalkedRoute.Path joined=deep.path(p("ow",4,-29,5),p("ow",20,-20,0));
+  check(joined!=null && joined.join()>0 && joined.points().getFirst().y()==-30,"an off-route start one floor up within 8 blocks joins the walked route");
+  check(Math.abs(joined.points().getFirst().x()-4)<=1,"the join leg aims at the nearest footstep, not one further along behind rock");
+  check(deep.path(p("ow",4,-26,5),p("ow",20,-20,0))==null,"four floors off the route is no join");
+  check(deep.path(p("ow",4,-30,12),p("ow",20,-20,0))==null,"twelve blocks across is no join");
+  check(deep.path(p("ow",1,-30,0),p("ow",20,-20,0)).join()==0,"standing on the route needs no join leg");
+  // Two remembered ways round a loop; one stretch caved in: the search leaves it out and takes the other way.
+  WalkedRoute loop2=new WalkedRoute();
+  for(int x=0;x<=10;x++) loop2.step(p("ow",x,64,0),false);
+  for(int z=1;z<=10;z++) loop2.step(p("ow",10,64,z),false);
+  for(int x=9;x>=0;x--) loop2.step(p("ow",x,64,10),false);
+  for(int z=9;z>=0;z--) loop2.step(p("ow",0,64,z),false);
+  loop2.disconnect();
+  WalkedRoute.Path shortWay=loop2.path(p("ow",0,64,0),p("ow",10,64,3));
+  check(shortWay.points().contains(p("ow",10,64,0)),"the short way round goes by the first corner");
+  java.util.Set<WalkedRoute.Point> caved=loop2.around(p("ow",6,64,0),1.5);
+  WalkedRoute.Path other=loop2.path(p("ow",0,64,0),p("ow",10,64,3),caved);
+  check(other!=null && other.points().contains(p("ow",0,64,10)) && other.points().stream().noneMatch(caved::contains),"a blocked stretch is left out and the other remembered way is taken");
+  java.util.Set<WalkedRoute.Point> both=new java.util.HashSet<>(caved);both.addAll(loop2.around(p("ow",0,64,6),1.5));
+  WalkedRoute.Path past=loop2.path(p("ow",0,64,0),p("ow",10,64,3),both);
+  check(past!=null && past.join()>0 && past.points().stream().noneMatch(both::contains),"with both ways blocked only a short join leg past a blocked stretch is left, never through it");
+  // The way up: the nearest open-sky footstep the walked route reaches, none when the sky spot is above a fall.
+  java.util.Set<WalkedRoute.Point> sky=java.util.Set.of(p("ow",20,-20,0));
+  WalkedRoute.Path wayUp=deep.nearestOf(p("ow",3,-30,0),sky);
+  check(wayUp!=null && wayUp.points().getLast().equals(p("ow",20,-20,0)),"the walked route reaches the remembered sky spot");
+  WalkedRoute fall=new WalkedRoute();
+  for(int x=0;x<=5;x++) fall.step(p("ow",x,70,0),false);
+  for(int x=6;x<=10;x++) fall.step(p("ow",x,50,0),false);
+  check(fall.nearestOf(p("ow",10,50,0),java.util.Set.of(p("ow",0,70,0)))==null,"a sky spot above a fall the body dropped is not walked back to");
+  int v=fall.version();fall.step(p("ow",10,50,0),false);
+  check(fall.version()==v,"standing still does not change the route");
+  fall.step(p("ow",11,50,0),false);
+  check(fall.version()>v,"a new footstep changes the route");
+  return 34;
  }
  private static WalkedRoute.Point p(String d,int x,int y,int z) {return new WalkedRoute.Point(d,x,y,z);}
  private static void check(boolean condition,String message) {if(!condition) throw new AssertionError(message);}

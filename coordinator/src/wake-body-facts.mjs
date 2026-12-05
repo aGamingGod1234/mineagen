@@ -25,14 +25,27 @@ export function lightLine(observation) {
 export const UP_LINE_BYTES = 160;
 
 /**
- * Under cover in the Overworld, more than 3 blocks below the last spot it stood under open sky: where that was and that
+ * Under cover in the Overworld, more than 3 blocks below a spot it stood on under open sky: where that is and whether
  * retrace walks the body's own route back there. Playtest 22 Nov: the model dug a new staircase up "to reach daylight"
- * beside its own way down, with nothing in its facts naming the way back.
+ * beside its own way down, with nothing in its facts naming the way back. The mod's routeMemory.wayUp says which
+ * open-sky footstep the walked route actually reaches (#332: a sky spot from before a death or above a fall made
+ * retrace refuse with NO_ROUTE again and again); without it (an older mod) the coordinator's last sky spot is named.
  */
 export function upLine(observation, openSky) {
 	const o = observation, p = o?.position ?? o?.player?.position ?? o?.player;
-	if (!live(o) || o.world?.dimension !== 'minecraft:overworld' || o.player?.skyOpen !== false || !openSky || openSky.dimension !== o.world.dimension || !p) return null;
-	if (![p.x, p.y, p.z, openSky.x, openSky.y, openSky.z].every(Number.isFinite) || openSky.y - p.y <= 3) return null;
+	if (!live(o) || o.world?.dimension !== 'minecraft:overworld' || o.player?.skyOpen !== false || !p || ![p.x, p.y, p.z].every(Number.isFinite)) return null;
+	const way = o.routeMemory?.wayUp;
+	const known = openSky && openSky.dimension === o.world.dimension && [openSky.x, openSky.y, openSky.z].every(Number.isFinite) && openSky.y - p.y > 3;
+	if (way && typeof way === 'object' && !Array.isArray(way)) {
+		if (way.connected === true) {
+			if (way.dimension !== o.world.dimension || ![way.x, way.y, way.z, way.length].every(Number.isFinite) || way.y - p.y <= 3) return null;
+			const join = Number.isFinite(way.join) && way.join > 0 ? ` from ${Math.round(way.join)} blocks off it` : '';
+			return cap(`walked way up: open sky @${[way.x, way.y, way.z].map(Math.floor).join(',')} dy+${Math.round(way.y - p.y)}, ${Math.round(way.length)} blocks of your own route${join}; travel_to retrace:true there walks it`, UP_LINE_BYTES);
+		}
+		if (!known) return null;
+		return cap(`last open sky @${[openSky.x, openSky.y, openSky.z].map(Math.floor).join(',')} dy+${Math.round(openSky.y - p.y)}; no remembered walked route from here reaches open sky (retrace refuses)`, UP_LINE_BYTES);
+	}
+	if (!known) return null;
 	const at = [openSky.x, openSky.y, openSky.z].map(Math.floor);
 	const distance = Math.round(Math.hypot(openSky.x - p.x, openSky.y - p.y, openSky.z - p.z));
 	return cap(`last open sky @${at.join(',')} ${distance}m dy+${Math.round(openSky.y - p.y)}; travel_to retrace:true there walks your own way back up`, UP_LINE_BYTES);
