@@ -2194,7 +2194,10 @@ export class DynamicCoordinator extends EventEmitter {
 			.then(async (result) => {
 				try { return await this.#completeNativeTurn(work, result); }
 				catch (error) { return this.#failNativeTurn(work, error); }
-			}, (error) => this.#failNativeTurn(work, error));
+			}, (error) => this.#failNativeTurn(work, error))
+			// Most callers drop this promise. A failure in the failure handling must not become an unhandled rejection,
+			// which ends the coordinator process and leaves every bot without a planner.
+			.catch((error) => this.#containTurnFailure(work, error));
 		return work.promise;
 	}
 
@@ -3041,11 +3044,8 @@ export class DynamicCoordinator extends EventEmitter {
 		if (this.#providerWork.get(work.agentId) !== work) return null;
 		this.#providerWork.delete(work.agentId);
 		const pending = this.#pendingWithFoldedSteer(work);
-		const record = this.#registry.get(work.agentId);
-		const staleLifecycle = record?.goalRevision !== work.goalRevision
-			|| !this.#isConnectionEpochCurrent(work.connectionEpoch)
-			|| !this.#isLifecycleGenerationCurrent(work.agentId, work.lifecycleGeneration);
-		if (staleLifecycle || this.#stopping || this.#closed) {
+		let record = this.#registry.get(work.agentId);
+		if (this.#failedTurnIsStale(work, record)) {
 			if (work.request.conversationOnly === true) this.#goalSupervisor.terminate(work.supervisionKey);
 			this.#reschedulePendingNativeTurn(pending);
 			return null;
@@ -3069,6 +3069,14 @@ export class DynamicCoordinator extends EventEmitter {
 			return null;
 		}
 		await this.#nativeRuntime.dispose(work.agentId, 'native_turn_failed');
+		// The goal can change while the session is disposed (a steer, a replacement, the mod failing the goal). This failure
+		// then belongs to the old goal: writing it would be refused as stale, and its agent_error would fail the new goal.
+		record = this.#registry.get(work.agentId);
+		if (this.#failedTurnIsStale(work, record)) {
+			if (work.request.conversationOnly === true) this.#goalSupervisor.terminate(work.supervisionKey);
+			this.#reschedulePendingNativeTurn(pending);
+			return null;
+		}
 		this.#nativeObservationSignatures.delete(work.agentId);
 		if (classification === 'terminal') {
 			this.#goalSupervisor.terminate(work.supervisionKey);
@@ -3094,6 +3102,13 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#reschedulePendingNativeTurn(pending);
 		}
 		return null;
+	}
+
+	#failedTurnIsStale(work, record) {
+		return record === null || record.goalRevision !== work.goalRevision
+			|| !this.#isConnectionEpochCurrent(work.connectionEpoch)
+			|| !this.#isLifecycleGenerationCurrent(work.agentId, work.lifecycleGeneration)
+			|| this.#stopping || this.#closed;
 	}
 
 	#reschedulePendingNativeTurn(request, { released = false } = {}) {
@@ -3232,7 +3247,8 @@ export class DynamicCoordinator extends EventEmitter {
 		};
 		work.promise = Promise.resolve()
 			.then(() => this.#planner.requestPlan(providerRequest))
-			.then((decision) => this.#completeProviderPlan(work, decision), (error) => this.#failProviderPlan(work, record, error));
+			.then((decision) => this.#completeProviderPlan(work, decision), (error) => this.#failProviderPlan(work, record, error))
+			.catch((error) => this.#containTurnFailure(work, error));
 		return work.promise;
 	}
 
@@ -3843,6 +3859,13 @@ export class DynamicCoordinator extends EventEmitter {
 		} catch (reportFailure) {
 			this.#emitRuntimeError(reportFailure);
 		}
+	}
+
+	#containTurnFailure(work, error) {
+		this.#writeTrace('turn_failure_contained', { agentId: work.agentId, goalRevision: work.goalRevision,
+			errorCode: sanitizeDiagnosticErrorCode(error, { fallback: 'TURN_FAILURE_HANDLING_FAILED' }) });
+		if (!QUIET_LIFECYCLE_ERRORS.has(error?.code)) this.#emitRuntimeError(error);
+		return null;
 	}
 
 	#emitRuntimeError(error) {
