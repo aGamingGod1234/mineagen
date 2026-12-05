@@ -1047,7 +1047,10 @@ export class NativeToolRuntime {
 		if (this.#actions.has(record.agentId) || this.#programRuns.has(record.agentId) || this.#reflexes.firing(record.agentId)) return;
 		const latest = this.#observations.get(record.agentId);
 		const o = latest?.goalRevision === record.goalRevision ? latest.observation : null;
-		if (o?.ready !== true || o.world?.dimension !== 'minecraft:the_end' || o.player?.dead === true || o.death != null || o.interaction?.menu != null) return;
+		// The player's own inventory menu (container 0) is always reported while no screen is open; any other menu is a screen.
+		const screen = o?.interaction?.menu;
+		const screenOpen = screen != null && (screen.containerId !== 0 || (screen.type ?? screen.menuId) !== 'minecraft:inventory');
+		if (o?.ready !== true || o.world?.dimension !== 'minecraft:the_end' || o.player?.dead === true || o.death != null || screenOpen) return;
 		const move = bucketHotbarMove(o);
 		if (move === null) return;
 		const tries = this.#endBucketTries.get(record.agentId);

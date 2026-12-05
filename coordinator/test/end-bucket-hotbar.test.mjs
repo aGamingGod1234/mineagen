@@ -7,7 +7,10 @@ import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 // idle body first swaps a water bucket stored in slots 9-35 onto the hotbar, with the held item unchanged.
 
 const record = { agentId: 'end-bucket', provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', goalRevision: 1 };
-const sample = ({ dimension = 'minecraft:the_end', bucketSlot = 20 } = {}) => ({ ready: true, observedAtEpochMs: Date.now(), world: { worldId: 'w', dimension },
+// A live sample always carries the player's own inventory menu (container 0) while no screen is open.
+const OWN_MENU = { containerId: 0, stateId: 5, type: 'minecraft:inventory', cursor: { itemId: 'minecraft:air', count: 0 } };
+const sample = ({ dimension = 'minecraft:the_end', bucketSlot = 20, menu = OWN_MENU } = {}) => ({ ready: true, observedAtEpochMs: Date.now(), world: { worldId: 'w', dimension },
+	interaction: { menu },
 	player: { x: 0.5, y: 64, z: 0.5, health: 20, foodLevel: 20, onGround: true }, position: { x: 0.5, y: 64, z: 0.5 },
 	inventory: { selectedSlot: 0, items: [{ itemId: 'minecraft:iron_sword', slot: 0, count: 1 }, { itemId: 'minecraft:end_stone', slot: 1, count: 40 },
 		{ itemId: 'minecraft:water_bucket', slot: bucketSlot, count: 1 }] }, blocks: [], items: [], entities: [] });
@@ -50,12 +53,13 @@ test('in the End a bucket in the backpack is swapped onto a free hotbar slot bef
 	assert.equal(h.traces.filter(row => row.event === 'native_end_bucket_hotbar' && row.state === 'SUCCEEDED').length, 1);
 });
 
-test('no swap outside the End, with the bucket already in reach, for an inventory command, or with the switch off', async t => {
+test('no swap outside the End, with the bucket already in reach, for an inventory command, with a screen open, or with the switch off', async t => {
 	for (const [label, options, tool] of [
 		['overworld', { observation: sample({ dimension: 'minecraft:overworld' }) }, walk()],
 		['hotbar', { observation: sample({ bucketSlot: 5 }) }, walk()],
 		['own select', {}, normalizeMinecraftToolCall('act', { actionType: 'select_tool', arguments: { sourceSlot: 20, hotbarSlot: 8, expectedItemId: 'minecraft:water_bucket', minRemainingDurability: 0 } })],
 		['switch off', { env: 'off' }, walk()],
+		['chest open', { observation: sample({ menu: { containerId: 3, stateId: 1, type: 'minecraft:generic_9x3', cursor: { count: 0 } } }) }, walk()],
 	]) {
 		const h = await harness(t, options);
 		await h.step(tool);
