@@ -27,7 +27,8 @@ import net.minecraft.world.phys.Vec3;
 /**
  * One construction move of travel_to where seen ground ends: what a player does when walking can go no further toward
  * a place. A gap or lava below the next cell is bridged (sneaking backwards to the edge and clicking a held block on
- * the side of the block underfoot), a ledge two or three blocks up is pillared (jump, place under the feet), and a wall
+ * the side of the block underfoot), a ledge two or three blocks up is pillared (jump, place under the feet; a taller
+ * wall with the way on above it is pillared beside a block at a time until its top is a ledge), and a wall
  * is tunnelled (mine the head cell, then the feet cell, with the best carried tool). Every block is placed or mined
  * through the crosshair the body actually has, from where it actually stands. The move only reads acquired terrain to
  * decide; it never opens a cell beside seen lava.
@@ -139,6 +140,13 @@ final class TravelBuilder {
 			if (!haveBlocks) return Plan.refuse(direction, "out-of-blocks", "a " + ledge + "-block ledge at " + cell(ahead) + " needs blocks to pillar and no plain block is on the hotbar");
 			return new Plan(Kind.PILLAR, direction, ledge - 1, null, null);
 		}
+		// A cliff with no ledge within three and the way on more than three up (an island's raised shore reached by a
+		// level bridge): pillar one block beside it, as a player does, and look again from there; once a ledge is within
+		// three it is climbed above. Tunnelling in at the low level ran into the shore's side and stopped at obsidian.
+		// A face a tunnel may not mine (obsidian) is pillared beside while the way on is above at all: tunnelling it at
+		// three below the top stalled a shore room.
+		boolean unminedFace = bodyState != null && unmineable(bodyState) != null || headState != null && unmineable(headState) != null;
+		if (ledge < 0 && (climb > 3 || climb > 0 && unminedFace) && haveBlocks && world.isBodyClear(feet.above(2))) return new Plan(Kind.PILLAR, direction, 1, null, null);
 		return new Plan(Kind.TUNNEL, direction, 1, null, null);
 	}
 

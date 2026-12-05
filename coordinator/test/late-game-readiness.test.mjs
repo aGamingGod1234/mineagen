@@ -82,3 +82,24 @@ test('the line stays within ROUTE_BYTES with the note', () => {
 		assert.match(line, /^usual next step: enter the End portal/);
 	}
 });
+
+test('a water bucket only in the backpack is no fall catch: the kit names it and the hotbar move', async () => {
+	const { bucketHotbarMove, waterBucketPlace } = await import('../src/end-readiness.mjs');
+	const stored = FULL.map(i => i.itemId === 'minecraft:water_bucket' ? { ...i, slot: 20 } : i);
+	const kit = endKit(sample(stored));
+	assert.deepEqual(kit.missing, ['water bucket on the hotbar (it is in inventory slot 20, where the fall catch cannot use it)']);
+	assert.deepEqual(kit.fixes, ['select_tool sourceSlot 20 hotbarSlot 0 for the water_bucket']);
+	// On the hotbar, in the offhand or held: nothing to say.
+	for (const slot of [3, 'offhand', 'mainhand']) assert.deepEqual(endKit(sample(FULL.map(i => i.itemId === 'minecraft:water_bucket' ? { ...i, slot } : i))).missing, []);
+	const o = inv => ({ ready: true, inventory: inv });
+	assert.equal(waterBucketPlace(o({ items: [item('bucket'), item('stick', 1, 2)] })).place, 'empty');
+	assert.equal(waterBucketPlace(o({ items: [] })).place, 'none');
+	assert.equal(waterBucketPlace({ ...o({ items: [] }), continuity: { rememberedSections: ['inventory'] } }), null);
+	// A full hotbar: the selected slot is never taken, a stone gives way before kept kit, and kept kit is never pushed off.
+	const hotbar = ['diamond_sword', 'bow', 'end_stone', 'cooked_beef', 'iron_pickaxe', 'ender_pearl', 'shield', 'dirt', 'bread'];
+	const full = { selectedSlot: 7, items: [...hotbar.map((id, slot) => item(id, 1, slot)), item('water_bucket', 1, 30)] };
+	assert.equal(bucketHotbarMove(o(full)), null, 'only the selected slot holds junk');
+	full.selectedSlot = 0;
+	assert.deepEqual(bucketHotbarMove(o(full)), { sourceSlot: 30, hotbarSlot: 7, expectedItemId: 'minecraft:water_bucket', minRemainingDurability: 0 });
+	assert.equal(bucketHotbarMove(o({ selectedSlot: 0, items: [item('water_bucket', 1, 30), item('water_bucket', 1, 4)] })), null, 'one already in reach');
+});

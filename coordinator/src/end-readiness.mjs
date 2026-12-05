@@ -13,6 +13,50 @@ const WOOL = /^([a-z_]+)_wool$/;
 
 export const END_KIT = Object.freeze({ arrows: 32, food: 16, blocks: 32, pillarBlocks: 64 });
 
+const WATER_BUCKET = 'minecraft:water_bucket';
+// The End fall catch (default-end-fall) and every other bucket reflex place only from the hotbar or offhand
+// (ReflexActions.lacks), so a bucket in inventory slots 9-35 is no catch at all.
+const slotOf = (item, selected) => (item?.slot === 'mainhand' ? selected : item?.slot);
+const inReach = (item, selected) => item?.slot === 'offhand' || slotOf(item, selected) === 40
+	|| (Number.isSafeInteger(slotOf(item, selected)) && slotOf(item, selected) >= 0 && slotOf(item, selected) < 9);
+
+/**
+ * Where the water bucket is, as the fall catch sees it: 'reach' (hotbar or offhand), 'backpack' (slots 9-35 only, with
+ * that slot), 'empty' (an empty bucket and no full one) or 'none'; null without a live inventory.
+ */
+export function waterBucketPlace(o) {
+	if (o?.continuity?.rememberedSections?.includes('inventory') || !Array.isArray(o?.inventory?.items)) return null;
+	const items = o.inventory.items.filter(i => i?.count > 0);
+	const selected = o.inventory.selectedSlot;
+	const full = items.filter(i => i.itemId === WATER_BUCKET);
+	if (full.some(i => inReach(i, selected))) return { place: 'reach' };
+	const stored = full.find(i => Number.isSafeInteger(i.slot) && i.slot >= 9 && i.slot <= 35);
+	if (stored) return { place: 'backpack', slot: stored.slot };
+	if (full.length > 0) return { place: 'reach' };
+	return { place: items.some(i => i.itemId === 'minecraft:bucket') ? 'empty' : 'none' };
+}
+
+// What a player keeps on the End hotbar: weapons, tools, the bow, the shield, buckets, food, pillar blocks and pearls.
+export const END_HOTBAR_KEEP = /_pickaxe$|_sword$|_axe$|_shovel$|shield$|bucket$|flint_and_steel$|obsidian$|crafting_table$|furnace$|^minecraft:(bow|crossbow|ender_pearl|end_stone|cobblestone|cobbled_deepslate|golden_apple|bread|cooked_[a-z_]+|baked_potato|golden_carrot|[a-z_]*_planks)$/;
+
+/**
+ * The select_tool move that puts a water bucket from slots 9-35 on the hotbar, or null when one is already in reach,
+ * none is held or no slot can take it. Never the selected slot; an empty slot first, then a junk item, then any item
+ * the keep pattern does not protect.
+ */
+export function bucketHotbarMove(o, { keep = END_HOTBAR_KEEP, junk = [] } = {}) {
+	const where = waterBucketPlace(o);
+	if (where?.place !== 'backpack') return null;
+	const selected = o.inventory.selectedSlot;
+	const items = o.inventory.items.filter(i => i?.count > 0);
+	const hotbar = new Map(items.filter(i => Number.isSafeInteger(slotOf(i, selected)) && slotOf(i, selected) < 9).map(i => [slotOf(i, selected), i.itemId]));
+	const options = [...Array(9).keys()].filter(slot => slot !== selected);
+	const into = options.find(slot => !hotbar.has(slot)) ?? options.find(slot => junk.includes(hotbar.get(slot)))
+		?? options.find(slot => !keep.test(hotbar.get(slot) ?? ''));
+	if (into === undefined) return null;
+	return { sourceSlot: where.slot, hotbarSlot: into, expectedItemId: WATER_BUCKET, minRemainingDurability: 0 };
+}
+
 /** Kit item ids whose obtain hands back release that fix: the ids the fixes below ask obtain for. */
 export const KIT_ITEMS = /^minecraft:(arrow|bow|water_bucket|[a-z_]+_bed|cooked_(beef|porkchop|mutton|chicken|rabbit|cod|salmon)|cobblestone|iron_chestplate)$/;
 
@@ -63,6 +107,14 @@ export function endKit(o, { handedBack = new Set() } = {}) {
 	if (count(/^water_bucket$/) === 0) {
 		missing.push('water bucket');
 		if (count(/^bucket$/) > 0 && seen.some(b => b.blockId === 'minecraft:water')) fix('water_bucket', 'obtain water_bucket');
+	} else {
+		// The fall catch places only from the hotbar or offhand: a bucket carried in the backpack catches nothing.
+		const where = waterBucketPlace(o);
+		if (where?.place === 'backpack') {
+			missing.push(`water bucket on the hotbar (it is in inventory slot ${where.slot}, where the fall catch cannot use it)`);
+			const move = bucketHotbarMove(o);
+			if (move !== null) fixes.push(`select_tool sourceSlot ${move.sourceSlot} hotbarSlot ${move.hotbarSlot} for the water_bucket`);
+		}
 	}
 	if (count(/_bed$/) === 0) {
 		missing.push('bed');

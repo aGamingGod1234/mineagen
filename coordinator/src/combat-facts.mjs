@@ -1,5 +1,6 @@
 import { dragonFinishFacts, endCrystalFact } from './dragon-fight-facts.mjs';
 import { BARTER_ODDS } from './need-sources.mjs';
+import { waterBucketPlace } from './end-readiness.mjs';
 
 const STRONGHOLD_MASONRY = /^minecraft:(mossy_|cracked_|chiseled_)?stone_bricks$|^minecraft:infested_/;
 const PORTAL_ROOM_LAVA = 'Stronghold portal room (vanilla): lava sits at floor level in a 1x3 strip along each side wall beside the entrance, and in a 3x3 pool under the portal inside the raised frame platform; the silverfish spawner is on the stairs up to the frame.';
@@ -30,8 +31,14 @@ function endermanFact(observation, threats) {
 function dragonFact(observation, ownPours) {
 	const items = observation.continuity?.rememberedSections?.includes('inventory') ? null : observation.inventory?.items;
 	const has = id => Array.isArray(items) && items.some(e => e.itemId === `minecraft:${id}` && e.count > 0);
-	const water = !Array.isArray(items) ? '' : has('water_bucket') ? ' Water bucket carried.'
-		: has('bucket') ? ` No water bucket: the End has no natural water, so an empty bucket refills only from water you placed (a source block).${seenWater(observation, ownPours)}` : ' No water bucket carried.';
+	// The fall catch is what survives a fling off a column (20 of 44 End deaths were those falls before it), and it fires
+	// only with a full bucket in the hotbar or offhand: each line says whether it is on. In End games with the catch armed,
+	// most fatal falls had the bucket emptied by an earlier pour or lost at a death, not merely stored.
+	const off = 'your fall catch is off: a fling off a column, bridge or ledge lands without water';
+	const where = waterBucketPlace(observation)?.place;
+	const water = !Array.isArray(items) ? '' : where === 'reach' ? ' Water bucket carried in hand reach: your fall catch can place it under a fall.'
+		: where === 'backpack' ? ` Water bucket carried only in the backpack: the fall catch places from the hotbar or offhand, so it is off until the bucket is moved there (select_tool).`
+		: has('bucket') ? ` No water bucket: the End has no natural water, so an empty bucket refills only from water you placed (a source block).${seenWater(observation, ownPours)} Until it is refilled ${off}.` : ` No water bucket carried: ${off}.`;
 	return `Ender dragon: its wings and body fling a player many blocks, up to about 10 high, even on flat ground; the landing alone can kill. Water placed below before landing cancels fall damage; a turn is too slow to place it mid-fall, a falling reflex is not.${water} ${dragonFinishFacts()}`;
 }
 

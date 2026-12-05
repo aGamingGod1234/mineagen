@@ -37,6 +37,7 @@ import { classifyBodyFailure, composeTwoCallView } from './two-call-llm-wrap.mjs
 import { DugStairs, PlacedWorkstations } from './resource-facts.mjs';
 import { howto, howtoHoldings } from './howto.mjs';
 import { getSwitch } from './switches.mjs';
+import { bucketHotbarMove } from './end-readiness.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolAdjustments, toolResultContent, UNSEARCHABLE_BLOCKS, withAdjustments } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
 // Slots per menu page obtain's loot step asks for: one chest row.
@@ -99,6 +100,11 @@ const GUARD_OVERRIDE_KINDS = new Set(['action', 'start_action', 'run_program', '
 // A direct model body command takes the body from a firing reflex. Starting a program does not: the program pauses under it.
 // replace_action is one too; it yields in its own branch, once the replacement is accepted and before the old action is cancelled.
 const REFLEX_YIELD_KINDS = new Set(['action', 'start_action', 'sequence', 'lookAround', 'gather', 'find', 'obtain', 'repair_inventory']);
+// end.bucketHotbar: body calls that may wait for the End bucket move first, the inventory actions that never do, and
+// the most moves that do not succeed per goal before it stops trying.
+const END_BUCKET_KINDS = new Set(['gather', 'find', 'obtain', 'lookAround']);
+const INVENTORY_ACTIONS = new Set(['select_tool', 'select_item', 'equip_item', 'drop_item', 'menu_click', 'chat', 'craft', 'furnace_transaction', 'use_item']);
+const END_BUCKET_TRIES = 3;
 const STOOD_STILL_KINDS = new Set(['action', 'start_action', 'run_program', 'sequence', 'lookAround', 'gather', 'find', 'obtain', 'repair_inventory']);
 const BODY_SEEN_VERBS = new Set(['travel_to', 'dig_to']);
 const STEP_RUNNING_NOTE = 'End your turn: the step runs on its own and you are woken when it ends or the body stops it, or for danger your reflexes did not handle, chat or death.';
@@ -183,6 +189,7 @@ export class NativeToolRuntime {
 	#portalStock = null;
 	#portalStockTurns = new Map();
 	#netherKitAttempts = new Map();
+	#endBucketTries = new Map();
 	#descentStock = null;
 	#descentStockTurns = new Map();
 	#programExecutor;
@@ -1002,6 +1009,9 @@ export class NativeToolRuntime {
 			&& !this.#actions.has(record.agentId) && !this.#programRuns.has(record.agentId) ? this.#bodyIdleSince.get(record.agentId) : undefined;
 		const arrivedAt = Date.now();
 		try {
+			// No await unless a move runs: an extra tick here let a disposed lifecycle's successor slip past its fence.
+			const bucketFirst = this.#endBucketFirst(request, record);
+			if (bucketFirst !== null) await bucketFirst;
 			const checkingKit = this.#netherKitGate(record, request);
 			const netherKit = checkingKit === null ? null : await checkingKit;
 			const kitReady = netherKit === KIT_READY;
@@ -1031,6 +1041,59 @@ export class NativeToolRuntime {
 			}
 			throw error;
 		}
+	}
+
+	/**
+	 * end.bucketHotbar: in the End, a body command from an idle body first moves a water bucket stored in slots 9-35 to
+	 * the hotbar, where the fall catch (default-end-fall) and the enderman pour can use it, as a player keeps it there.
+	 * It runs on the latest sample, so End entry, the return after a death and pickups are all covered by the next
+	 * command; a move that does not succeed is tried at most END_BUCKET_TRIES times per goal.
+	 */
+	#endBucketFirst(request, record) {
+		if (request.tool.after !== undefined || !getSwitch('end.bucketHotbar').value) return null;
+		const tool = request.tool;
+		const actions = tool.kind === 'sequence' ? tool.actions ?? [] : ['action', 'start_action'].includes(tool.kind) ? [tool] : END_BUCKET_KINDS.has(tool.kind) ? [] : null;
+		if (actions === null || actions.some(action => INVENTORY_ACTIONS.has(action?.actionType))) return null;
+		if (this.#actions.has(record.agentId) || this.#programRuns.has(record.agentId) || this.#reflexes.firing(record.agentId)) return null;
+		const latest = this.#observations.get(record.agentId);
+		const o = latest?.goalRevision === record.goalRevision ? latest.observation : null;
+		// The player's own inventory menu (container 0) is always reported while no screen is open; any other menu is a screen.
+		const screen = o?.interaction?.menu;
+		const screenOpen = screen != null && (screen.containerId !== 0 || (screen.type ?? screen.menuId) !== 'minecraft:inventory');
+		if (o?.ready !== true || o.world?.dimension !== 'minecraft:the_end' || o.player?.dead === true || o.death != null || screenOpen) return null;
+		const move = bucketHotbarMove(o);
+		if (move === null) return null;
+		const tries = this.#endBucketTries.get(record.agentId);
+		const used = tries?.goalRevision === record.goalRevision ? tries.count : 0;
+		if (used >= END_BUCKET_TRIES) return null;
+		return this.#endBucketMove(request, record, move, used);
+	}
+
+	async #endBucketMove(request, record, move, used) {
+		// A number-key swap in the inventory screen, not select_tool: the held item stays the one the command expects (a
+		// bucket selected under a model's use:true pours it, as one 26 Nov End game did on its column top).
+		const epoch = this.#executionEpoch(record.agentId);
+		let result;
+		try {
+			const { menu } = await this.#inspect({ kind: 'inspect', section: 'menu', offset: move.sourceSlot, limit: 1 }, record, { withSearch: false });
+			if (this.#executionEpoch(record.agentId) !== epoch) throw codedError('STALE_NATIVE_TOOL', 'End bucket move outlived its lifecycle');
+			const menuId = menu?.menuId ?? menu?.type;
+			if (menuId !== 'minecraft:inventory' || menu.cursor?.count > 0) result = { state: 'FAILED', reasonCode: 'MENU_NOT_INVENTORY' };
+			else {
+				const next = normalizeMinecraftToolCall('act', { actionType: 'menu_click', arguments: {
+					menuId, containerId: menu.containerId, stateId: menu.stateId, slot: move.sourceSlot, button: move.hotbarSlot, clickType: 'SWAP',
+					expectedItemId: move.expectedItemId, expectedCount: 1,
+				} });
+				result = await this.#executeAction({ ...request, callId: `${request.callId}-end-bucket` }, record, next, null, true, null, null, { issuer: 'guard' });
+			}
+		} catch (error) {
+			if (error?.code === 'STALE_NATIVE_TOOL') throw error;
+			result = { state: 'FAILED', reasonCode: error?.code ?? 'ERROR' };
+		}
+		const ok = result?.state === 'SUCCEEDED';
+		this.#endBucketTries.set(record.agentId, { goalRevision: record.goalRevision, count: ok ? 0 : used + 1 });
+		this.#trace('native_end_bucket_hotbar', { agentId: record.agentId, goalRevision: record.goalRevision, sourceSlot: move.sourceSlot,
+			hotbarSlot: move.hotbarSlot, state: result?.state ?? null, reasonCode: result?.reasonCode ?? null });
 	}
 
 	#netherKitGate(record, request) {

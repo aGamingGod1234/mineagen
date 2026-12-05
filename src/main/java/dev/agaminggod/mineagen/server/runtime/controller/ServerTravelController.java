@@ -99,6 +99,9 @@ public final class ServerTravelController implements ServerController {
 
 	/** Staircases a trip digs at most before it hands back. */
 	static final int MAX_DIGS = 3;
+	/** Staircase-up stops that mean the rock ahead cannot be mined with what is carried; the trip builds on instead. */
+	static final java.util.Set<String> UNMINEABLE_STOPS = java.util.Set.of("NO_TOOL", "UNBREAKABLE");
+	private String stairsRefused;
 	private Descent descent;
 	private ServerController dig;
 	private int digs;
@@ -1125,6 +1128,14 @@ public final class ServerTravelController implements ServerController {
 		// Out under open sky: walked or built on from here, never another staircase up started on this spot (it would end at
 		// once); once the body has moved (to a wall or a slope) a staircase may dig up from there.
 		if (ServerDigController.OPEN_SKY_REACHED.equals(result.reasonCode())) surfacedAt = player.position();
+		// A staircase up refused at its first steps by rock the carried pickaxes cannot mine (an obsidian-faced shore):
+		// no more staircases this trip, and building (a pillar beside the wall) takes over, as a player would climb it.
+		if (result.state() != State.SUCCEEDED && targetY > player.getY() && UNMINEABLE_STOPS.contains(result.reasonCode())) {
+			digs = MAX_DIGS;
+			stairsRefused = result.reasonCode();
+			phase = Phase.PLAN;
+			return TickResult.running(progress(player));
+		}
 		if (result.state() != State.SUCCEEDED) return fail(player, result.reasonCode(), "Digging down toward y " + (int) Math.floor(targetY) + ": " + result.message());
 		// At the target's level: walk or build the rest from here.
 		failedLegs = 0;
@@ -2132,7 +2143,7 @@ public final class ServerTravelController implements ServerController {
 	private int select(ServerPlayer player, int slot, long nowEpochMs) {
 		if (slot >= 9) {
 			// Same vanilla number-key swap as select_tool; no empty hotbar slot is required.
-			int hotbar = player.getInventory().getSelectedSlot();
+			int hotbar = dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.slot(player.getInventory());
 			var refused = dev.agaminggod.mineagen.server.runtime.AdvancedInteractionService.swapIntoHotbar(player, slot, hotbar);
 			if (refused != null) return -1;
 			slot = hotbar;
@@ -2288,7 +2299,17 @@ public final class ServerTravelController implements ServerController {
 				+ (passedHostiles.isEmpty() ? "" : "; passed " + passedHostiles.size() + " hostile(s) not coming for you")
 				+ (shrugNotes.isEmpty() ? "" : "; shrugged off " + String.join(", ", shrugNotes) + " damage")
 				+ (dugDown == 0 ? "" : "; dug " + dugDown + " dig_to staircase(s) toward the target's level")
-				+ (walkedAround == 0 ? "" : "; walked round " + walkedAround + " time(s) before building");
+				+ (walkedAround == 0 ? "" : "; walked round " + walkedAround + " time(s) before building")
+				+ (stairsRefused == null ? "" : "; a staircase up met rock it could not mine (" + stairsRefused + "), so it built up instead")
+				+ underTarget(at);
+	}
+
+	/** Beside or under the target but below its height band: how far below, said plainly (a bridge that reached a raised shore's side). */
+	private String underTarget(Vec3 at) {
+		if (!Double.isFinite(targetY) || Math.hypot(targetX - at.x, targetZ - at.z) > Math.max(4.0D, tolerance + 1.0D)) return "";
+		double below = targetY - at.y;
+		if (below <= heightTolerance()) return "";
+		return String.format(Locale.ROOT, "; stopped %.0f blocks below the target's height at %d,%d", below, (int) Math.floor(targetX), (int) Math.floor(targetZ));
 	}
 
 	private String lastFailureText() {

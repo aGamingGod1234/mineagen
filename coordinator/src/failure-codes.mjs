@@ -218,6 +218,8 @@ export const FAILURE_CODES = Object.freeze({
 	MENU_INPUT_PARTIAL: ['menu', null],
 	MENU_MISMATCH: ['menu', 'menuId and containerId match the open menu', ['actualMenuId.equals(expectedMenuId)', 'menu.containerId != integer']],
 	MENU_NO_LONGER_VALID: ['menu', null],
+	// native-tool-runtime #endBucketFirst: its own guard step, traced and never returned to the model.
+	MENU_NOT_INVENTORY: ['internal', 'an End bucket move step; traced, not returned'],
 	MENU_OPEN_REJECTED: ['menu', null],
 	MENU_STATE_CHANGED: ['menu', 'stateId matches the menu\'s current stateId', ['menu.getStateId()']],
 	RESULT_COUNT_MISMATCH: ['menu', 'count is the whole stack or the slot takes items', ['source.mayPlace(sourceBefore)', 'sourceBefore.getCount()']],
@@ -367,6 +369,8 @@ export const FAILURE_CODES = Object.freeze({
 	SPAWNER_GONE: ['cell', null],
 	SPAWNER_UNREACHABLE: ['cell', null],
 	SPAWNER_QUIET: ['body', null],
+	// The rod count is reached but the body is still in the cell or inside the spawner range: not a finished step.
+	RODS_HELD_UNSAFE: ['threat', 'body is 16+ blocks from the spawner at the count', ['clearOfSpawner(from)']],
 	CANCEL_CONFIRM_REQUIRED: ['rule', null],
 	WITHER_ON_DECK: ['threat', null],
 	ROOF_NOT_BUILT: ['cell', null],
