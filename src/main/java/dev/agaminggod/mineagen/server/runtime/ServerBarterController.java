@@ -244,7 +244,7 @@ public final class ServerBarterController implements ServerController {
 		turnTicks = 0;
 		int selected = player.getInventory().getSelectedSlot();
 		ItemStack one = player.getInventory().removeItem(selected, 1);
-		if (one.isEmpty() || McCompat.drop(player, one, true, true) == null) return stop(player, "ITEM_DROP_REJECTED", "The gold ingot could not be thrown");
+		if (one.isEmpty() || ItemDropLedger.record(player, ItemDropLedger.Cause.BARTER, McCompat.drop(player, one, true, true)) == null) return stop(player, "ITEM_DROP_REJECTED", "The gold ingot could not be thrown");
 		ArmSwing.use(player, InteractionHand.MAIN_HAND);
 		thrown++;
 		lastThrowMs = nowEpochMs;
@@ -432,7 +432,7 @@ public final class ServerBarterController implements ServerController {
 		}
 		if (best < 0) return false;
 		ItemStack stack = player.getInventory().removeItem(best, bestDrop);
-		ItemEntity dropped = McCompat.drop(player, stack, true, true);
+		ItemEntity dropped = ItemDropLedger.record(player, ItemDropLedger.Cause.BARTER, McCompat.drop(player, stack, true, true));
 		if (dropped != null) ignoredDrops.add(dropped.getUUID());
 		return dropped != null;
 	}

@@ -405,7 +405,7 @@ public final class ReflexEngine {
 		Entity firingFocus;
 		Vec3 firingPoint;
 		String error;
-		final CommandFollower command = new CommandFollower();
+		CommandFollower command = new CommandFollower();
 		/** The body was falling at the last tick (read on the bridge thread when a command asks for the body). */
 		boolean falling;
 		final ShelterHold shelter = new ShelterHold();
@@ -499,13 +499,39 @@ public final class ReflexEngine {
 		}
 	}
 
-	/** Coordinator gone: its rules go with it (a reconnecting coordinator re-sends what it still holds). */
-	public synchronized void clearAll() {
-		for (Map.Entry<AgentId, AgentReflexes> entry : agents.entrySet()) {
-			endBehaviour(entry.getKey(), entry.getValue());
-			release(entry.getKey(), entry.getValue(), false);
+	/**
+	 * Coordinator gone: the model's rules go with the plans they served, but the coordinator's defaults (lava, fire, air,
+	 * creeper, eat, defend, ...) stay armed until their own lifetime ends, so the body is not left without survival reflexes
+	 * through a crash, restart or lost socket. The running firing ends and its lease is released; commands it was yielding to
+	 * were cancelled with the coordinator. Revision 0 reports the set as not installed by any coordinator, so the next
+	 * coordinator resends its full set instead of reading the dropped model rules as expired. One agent's failure never
+	 * stops the rest.
+	 */
+	public synchronized void coordinatorGone() {
+		long now = now();
+		java.util.Iterator<Map.Entry<AgentId, AgentReflexes>> entries = agents.entrySet().iterator();
+		while (entries.hasNext()) {
+			Map.Entry<AgentId, AgentReflexes> entry = entries.next();
+			AgentId agentId = entry.getKey();
+			AgentReflexes agent = entry.getValue();
+			try {
+				end(agentId, agent, agent.scheduler.keepDefaults(now));
+				endBehaviour(agentId, agent);
+				agent.behaviour = null;
+				release(agentId, agent, false);
+				agent.revision = 0L;
+				agent.command = new CommandFollower();
+				agent.yieldOwed = false;
+				agent.owedByRun = false;
+				agent.owedSince = -1L;
+				agent.owedBaselineId = null;
+				changed.add(agentId);
+				if (agent.scheduler.isEmpty() || !registered(agentId)) entries.remove();
+			} catch (RuntimeException failure) {
+				LOGGER.warn("Reflex cleanup on coordinator disconnect failed for {}", agentId, failure);
+				entries.remove();
+			}
 		}
-		agents.clear();
 	}
 
 	public synchronized void forget(AgentId agentId) {
@@ -516,9 +542,22 @@ public final class ReflexEngine {
 		}
 	}
 
+	/** The agent's body, or none once the agent is no longer registered (removed): never an exception per tick. */
+	private Optional<ServerPlayer> player(AgentId agentId) {
+		return registered(agentId) ? manager.findAgentPlayer(agentId) : Optional.empty();
+	}
+
+	private boolean registered(AgentId agentId) {
+		try {
+			return manager.registry().contains(agentId);
+		} catch (RuntimeException unavailable) {
+			return false;
+		}
+	}
+
 	private void endBehaviour(AgentId agentId, AgentReflexes agent) {
 		if (agent.behaviour == null) return;
-		ServerPlayer player = manager.findAgentPlayer(agentId).orElse(null);
+		ServerPlayer player = player(agentId).orElse(null);
 		if (player != null) agent.behaviour.end(player);
 	}
 
@@ -554,9 +593,17 @@ public final class ReflexEngine {
 		if (agents.isEmpty()) return Set.of();
 		long now = now();
 		Set<AgentId> paused = new LinkedHashSet<>();
-		for (Map.Entry<AgentId, AgentReflexes> entry : agents.entrySet()) {
+		java.util.Iterator<Map.Entry<AgentId, AgentReflexes>> entries = agents.entrySet().iterator();
+		while (entries.hasNext()) {
+			Map.Entry<AgentId, AgentReflexes> entry = entries.next();
 			AgentId agentId = entry.getKey();
 			AgentReflexes agent = entry.getValue();
+			if (!registered(agentId)) {
+				// Removed (a rule set that outlived its agent, or an update that landed after removal): nothing to sense or move.
+				release(agentId, agent, false);
+				entries.remove();
+				continue;
+			}
 			if (agent.scheduler.isEmpty()) {
 				// No rules left (all removed): a still-input lease held between breath runs must not outlive them.
 				release(agentId, agent, false);
@@ -605,7 +652,7 @@ public final class ReflexEngine {
 	}
 
 	private boolean tickAgent(AgentId agentId, AgentReflexes agent, long now, Body body) {
-		ServerPlayer player = manager.findAgentPlayer(agentId).orElse(null);
+		ServerPlayer player = player(agentId).orElse(null);
 		if (player == null || !player.isAlive() || player.isSpectator()) {
 			end(agentId, agent, agent.scheduler.interrupt(now, "body unavailable"));
 			release(agentId, agent, false);
@@ -887,7 +934,7 @@ public final class ReflexEngine {
 	/** Carries a kept hotbar choice into the paused leases while the reflex lease passes to the next firing. */
 	private void rebase(AgentId agentId, AgentReflexes agent) {
 		if (agent.lease == null || agent.controller == null) return;
-		ServerPlayer player = manager.findAgentPlayer(agentId).orElse(null);
+		ServerPlayer player = player(agentId).orElse(null);
 		if (player == null) return;
 		try {
 			agent.controller.rebase(agent.lease, player.getYRot(), player.getXRot(), player.getInventory().getSelectedSlot());
@@ -898,7 +945,7 @@ public final class ReflexEngine {
 
 	private void release(AgentId agentId, AgentReflexes agent, boolean keepSelection) {
 		if (agent.lease == null || agent.controller == null) return;
-		ServerPlayer player = manager.findAgentPlayer(agentId).orElse(null);
+		ServerPlayer player = player(agentId).orElse(null);
 		if (player != null) {
 			releaseLease(agent.controller, agent.lease, player.getYRot(), player.getXRot(), keepSelection ? player.getInventory().getSelectedSlot() : -1);
 		} else {
@@ -978,7 +1025,7 @@ public final class ReflexEngine {
 			status.add("firing", current);
 		}
 		JsonArray rules = new JsonArray();
-		ServerPlayer player = manager.findAgentPlayer(agentId).orElse(null);
+		ServerPlayer player = player(agentId).orElse(null);
 		for (ReflexScheduler.RuleStatus row : agent.scheduler.statuses(now)) {
 			JsonObject rule = new JsonObject();
 			rule.addProperty("id", row.id());

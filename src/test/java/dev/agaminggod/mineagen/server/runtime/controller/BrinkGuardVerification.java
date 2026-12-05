@@ -130,8 +130,31 @@ public final class BrinkGuardVerification {
 		double[] left = BrinkGuard.worldHeading(0.0F, 0.0F, 1.0F);
 		check(left[0] > 0.99D, "yaw 0 strafe left walks east (+x), as vanilla's xxa");
 		assertions++;
-		return assertions + verifyWallInFooting() + verifyIdleHandoff() + verifyHandoffGuardComposition()
+		return assertions + verifyWallInFooting() + verifyIdleHandoff() + verifyHandoffGuardComposition() + verifyUnseenDropLanding()
 				+ dev.agaminggod.mineagen.server.runtime.input.BrinkGuardIngressVerification.verify();
+	}
+
+	/**
+	 * #329: a commanded move in the Nether steps off an edge whose bottom it has not seen only onto its own planned
+	 * landing (at most 3 lower and 1.5 across). A navigate destination anywhere lower let the body walk off a lip over the
+	 * lava sea on the way to a fortress far below.
+	 */
+	private static int verifyUnseenDropLanding() {
+		Vec3 feet = new Vec3(0.5D, 64.0D, 0.5D);
+		Vec3 fortress = new Vec3(30.5D, 54.0D, 0.5D), stepDown = new Vec3(1.5D, 62.0D, 0.5D);
+		check(!BrinkGuard.unseenDropAllowed(true, feet, fortress),
+				"Nether: a destination 10 lower and 30 away is no reason to step off an unseen lip");
+		check(BrinkGuard.unseenDropAllowed(true, feet, stepDown), "Nether: a planned step 2 down and 1 across is the landing");
+		check(BrinkGuard.unseenDropAllowed(true, feet, fortress, stepDown, null),
+				"Nether: the route's own step down is allowed while the far destination is not");
+		check(!BrinkGuard.unseenDropAllowed(true, feet, new Vec3(1.5D, 60.0D, 0.5D)), "Nether: 4 down is past any planned drop");
+		check(!BrinkGuard.unseenDropAllowed(true, feet, new Vec3(3.0D, 62.0D, 0.5D)), "Nether: 2.5 across is not the step being taken");
+		check(!BrinkGuard.unseenDropAllowed(true, feet, new Vec3(1.5D, 64.0D, 0.5D), null),
+				"Nether: a level step never takes an unseen drop");
+		check(BrinkGuard.unseenDropAllowed(false, feet, fortress), "outside the Nether a lower destination still allows it, as before");
+		check(!BrinkGuard.unseenDropAllowed(false, feet, new Vec3(30.5D, 70.0D, 0.5D)), "but not a higher one");
+		check(!BrinkGuard.unseenDropAllowed(true, feet), "no planned point, no unseen drop");
+		return 9;
 	}
 
 	private static int verifyIdleHandoff() {

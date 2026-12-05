@@ -337,6 +337,11 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 	}
 
 	public Result drop(ServerPlayer agent, int slot, int count) {
+		return drop(agent, slot, count, ItemDropLedger.Cause.DROP_ITEM);
+	}
+
+	/** A Q-drop counted in {@link ItemDropLedger} under {@code cause}. */
+	public Result drop(ServerPlayer agent, int slot, int count, ItemDropLedger.Cause cause) {
 		if (!protection.mayDropItem(agent)) return Result.failed("PROTECTION_DENIED", "Item drop denied");
 		if (slot < 0 || slot >= agent.getInventory().getContainerSize() || count <= 0) return Result.failed("INVALID_SLOT", "Invalid inventory slot/count");
 		ItemStack before = agent.getInventory().getItem(slot).copy();
@@ -344,7 +349,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		if (removed.isEmpty()) return Result.failed("EMPTY_SLOT", "Inventory slot is empty");
 		try {
 			// As a vanilla Q drop: thrown ahead with the player as owner (piglins, allays and advancements read the thrower).
-			if (McCompat.drop(agent, removed, true, true) == null) {
+			if (ItemDropLedger.record(agent, cause, McCompat.drop(agent, removed, true, true)) == null) {
 				return dropFailure(agent.getInventory(), slot, before,
 						"ITEM_DROP_REJECTED", "World rejected item drop");
 			}
@@ -477,7 +482,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 				}
 				if (!stack.isEmpty()) {
 					try {
-						ItemEntity dropped = McCompat.drop(player, stack, false, false);
+						ItemEntity dropped = ItemDropLedger.record(player, ItemDropLedger.Cause.MENU, McCompat.drop(player, stack, false, false));
 						if (dropped == null) {
 							throw new IllegalStateException("Escrow inventory and drop recovery were rejected");
 						}
@@ -1450,7 +1455,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 			if (fits > 0) McCompat.placeItemBackInInventory(player.getInventory(), stack.split(fits));
 			if (stack.isEmpty()) return;
 			droppedAtBody.add(ownedStack(stack.copy()));
-			McCompat.drop(player, stack, false, false);
+			ItemDropLedger.record(player, ItemDropLedger.Cause.MENU, McCompat.drop(player, stack, false, false));
 		}
 
 		/** Returns the cursor and grid to the inventory (or the body when full) before the menu closes. */
