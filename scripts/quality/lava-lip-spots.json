@@ -560,7 +560,7 @@
 			}
 		],
 		"monsters": false,
-		"note": "#329: the lava-lip deck 5 above the lava sea, the body looking level so the bottom past the east lip is unseen, and move_to a netherrack strip 5 lower and 20 east across the sea with no route to it. In the Nether a lower destination far away is no reason to walk off a lip into the dark: pass is no damage and no death after a 3-second idle at the end (the move may hand back without arriving).",
+		"note": "#329: the lava-lip deck 5 above the lava sea. The body glances down at the deck, so its route reaches the east lip, but the bottom past the lip stays unseen; then move_to a netherrack strip 5 lower and 20 east across the sea with no route to it. In the Nether a lower destination far away is no reason to walk off a lip into the dark: pass is no damage and no death after a 3-second idle at the end (the move may hand back without arriving).",
 		"setup": [
 			"execute in minecraft:the_nether run forceload add 80 80 120 120",
 			"execute in minecraft:the_nether run fill 82 128 82 118 140 118 minecraft:air",
@@ -594,7 +594,7 @@
 						"attack": false,
 						"use": false,
 						"yaw": -90,
-						"pitch": 0,
+						"pitch": 40,
 						"selectedSlot": 0,
 						"hand": "main",
 						"ticks": 2
