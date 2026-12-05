@@ -2,7 +2,8 @@
 // Dead-end creeper: the body stands at the end of a 1-wide stone tunnel and a lit creeper is summoned 2 blocks up it, so
 // the creeper reflex has no safe heading (fresh game g6 64 min: 20 to 0 in one blast). CASES=shield (offhand shield and
 // stone sword), hotbar (stone sword held, shield in hotbar slot 4) and/or sword (no shield). Rows record blast damage,
-// death, the reflex events, the reflex ticks that threw (server log "Reflex tick failed") and vanilla damageTaken.
+// death, the reflex events, the reflex ticks that threw (server log "Reflex tick failed"), damage the body dealt and
+// vanilla damageTaken.
 // MINEAGEN_CREEPER_GUARD=off on the server is the off arm. Runs at 20 TPS: blast damage is read off sampled health.
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,7 +14,7 @@ import { boot, unshownTickRate } from './watch-replay.mjs';
 const TICK_RATE = unshownTickRate('blast damage is read off sampled health; at a raised rate more healing passes between reads');
 import { ReflexBook } from '../../coordinator/src/reflexes.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
-import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counter.mjs';
+import { damageCounter, damageEvidence, deathCounter, statCounter } from './lib/damage-counter.mjs';
 import { finishRun, roomVerdict, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -74,6 +75,8 @@ try {
 	for (let i = 0; i < 50 && (await s.observe()).reflexes?.revision !== payload.revision; i++) await sleep(200);
 	await s.command('forceload add -330 -20 -270 40');
 	const readDamage = await damageCounter(text => s.command(text), AGENT);
+	// Damage the body dealt (vanilla tenths of HP): a no-shield guard's hits on the creeper.
+	const readDealt = await statCounter(text => s.command(text), AGENT, 'arena_dealt', 'minecraft.custom:minecraft.damage_dealt');
 	let run = 0;
 	for (const kit of CASES) for (let repeat = 1; repeat <= REPEATS; repeat++) {
 		run++;
@@ -97,7 +100,7 @@ try {
 		await s.idleSleep(1500);
 		const id = n => `00000006-0000-0000-0000-0000${(run * 16 + n).toString(16).padStart(8, '0')}`, nbt = n => `[I;6,0,0,${run * 16 + n}]`;
 		const creeper = id(2);
-		const deathsBefore = await deaths(), errorsBefore = await reflexErrors();
+		const deathsBefore = await deaths(), errorsBefore = await reflexErrors(), dealtBefore = await readDealt().catch(() => null);
 		const damageBefore = await readDamage(), healthStart = await health();
 		const before = await health();
 		const t0 = s.clock.now(), wall0 = Date.now();
@@ -115,17 +118,19 @@ try {
 			healthBeforeCreeper: before, blastDamage: died ? before : +(before - minHealth).toFixed(1),
 			reflexEvents: ((await s.observeOrNull())?.reflexes?.events ?? []).map(event => `${event.id}:${event.outcome}:${String(event.detail ?? event.message ?? '').slice(0, 120)}`).slice(-4) };
 		row.reflexErrors = (await reflexErrors()) - errorsBefore;
+		const dealtAfter = await readDealt().catch(() => null);
+		row.damageDealt = dealtBefore === null || dealtAfter === null ? null : (dealtAfter - dealtBefore) / 10;
 		Object.assign(row, damageEvidence(damageBefore, await readDamage(), healthStart, await health().catch(() => null)));
 		row.valid = exploded || died;
 		// A run passes when the body lives through the blast; one where the creeper never went off is invalid evidence.
 		if (row.valid) { row.pass = !died; if (died) row.failReason = 'died in the blast'; } else row.notExercised = 'the creeper never exploded';
 		runs.push(row);
-		console.log(`[deadend] ${kit} ${repeat}: ${died ? 'DIED' : `blast damage ${row.blastDamage}`}, exploded ${exploded}, reflex errors ${row.reflexErrors}, reflexes ${row.reflexEvents.join(' | ')}`);
+		console.log(`[deadend] ${kit} ${repeat}: ${died ? 'DIED' : `blast damage ${row.blastDamage}`}, exploded ${exploded}, reflex errors ${row.reflexErrors}, dealt ${row.damageDealt}, reflexes ${row.reflexEvents.join(' | ')}`);
 		await writeFile(path.join(out, 'runs.json'), JSON.stringify(runs, null, 1));
 	}
 	const by = kit => { const rows = runs.filter(r => r.kit === kit && ['PASS', 'FAIL'].includes(roomVerdict(r).verdict)); return { valid: rows.length, deaths: rows.filter(r => r.died).length,
 		meanBlastDamage: rows.length ? +(rows.reduce((a, r) => a + r.blastDamage, 0) / rows.length).toFixed(1) : null,
-		runsWithReflexErrors: rows.filter(r => r.reflexErrors > 0).length }; };
+		runsWithReflexErrors: rows.filter(r => r.reflexErrors > 0).length, runsWithHits: rows.filter(r => r.damageDealt > 0).length }; };
 	const summary = Object.fromEntries(CASES.map(kit => [kit, by(kit)]));
 	await writeFile(path.join(out, 'summary.json'), JSON.stringify(summary, null, 2));
 	console.log(JSON.stringify(summary));
