@@ -30,6 +30,7 @@ public final class SpawnerHoldVerification {
 		verifyEat();
 		verifyBreach();
 		verifyTurtle();
+		verifyRodsHeldSafety();
 		return assertions;
 	}
 
@@ -235,5 +236,16 @@ public final class SpawnerHoldVerification {
 	private static void check(boolean condition, String message) {
 		if (!condition) throw new AssertionError(message);
 		assertions++;
+	}
+
+	/**
+	 * Issue 333: the rod count says done only out of the spawner range. In the cell (2 blocks), at the doorway, or one
+	 * step short of the range the hand-back is RODS_HELD_UNSAFE; with no spawner known it is clear.
+	 */
+	private static void verifyRodsHeldSafety() {
+		check(!ServerFightUntilController.clearOfSpawner(2.0D), "sealed in the cell beside the spawner is not clear");
+		check(!ServerFightUntilController.clearOfSpawner(15.9D), "just inside the spawner range is not clear");
+		check(ServerFightUntilController.clearOfSpawner(16.0D), "the withdrawal's arrival distance is clear");
+		check(ServerFightUntilController.clearOfSpawner(Double.POSITIVE_INFINITY), "no spawner known counts as clear");
 	}
 }

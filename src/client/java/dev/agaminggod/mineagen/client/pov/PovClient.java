@@ -31,10 +31,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
-import dev.agaminggod.mineagen.compat.McEntityTypes;
-import net.minecraft.world.entity.Marker;
 import net.minecraft.world.entity.player.Player;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -78,7 +75,7 @@ public final class PovClient {
 	private static boolean cameraCaptured;
 	private static Entity previousCamera;
 	private static CameraType previousCameraType;
-	private static Marker signalAnchor;
+	private static final PovSignalAnchor SIGNAL_ANCHOR = new PovSignalAnchor();
 	private static boolean hasLastPosition;
 	private static double lastX;
 	private static double lastEyeY;
@@ -482,20 +479,11 @@ public final class PovClient {
 	// Signal lost: hold the view at the agent's last eye position on a client-side marker entity.
 	private static Entity anchor(Minecraft client) {
 		if (!hasLastPosition || client.level == null) return null;
-		if (signalAnchor != null && !signalAnchor.isRemoved() && signalAnchor.level() == client.level) return signalAnchor;
-		discardAnchor();
-		Marker created = McEntityTypes.MARKER.create(client.level, EntitySpawnReason.COMMAND);
-		if (created == null) return null;
-		created.snapTo(lastX, lastEyeY, lastZ, PovView.currentYaw(), PovView.currentPitch());
-		client.level.addFreshEntity(created);
-		signalAnchor = created;
-		return created;
+		return SIGNAL_ANCHOR.hold(client.level, lastX, lastEyeY, lastZ, PovView.currentYaw(), PovView.currentPitch());
 	}
 
 	private static void discardAnchor() {
-		if (signalAnchor == null) return;
-		signalAnchor.remove(Entity.RemovalReason.DISCARDED);
-		signalAnchor = null;
+		SIGNAL_ANCHOR.discard();
 	}
 
 	private static void setCamera(Minecraft client, Entity entity) {

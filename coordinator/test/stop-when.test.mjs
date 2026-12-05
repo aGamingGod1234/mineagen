@@ -14,12 +14,27 @@ const seen = (at, items, dimension = 'minecraft:overworld') => ({ envelope: { ty
 test('stopWhen checks its keys and names what is wrong', () => {
 	assert.deepEqual(parseStopWhen({ advancement: 'nether/obtain_blaze_rod' }), { advancement: ['minecraft:nether/obtain_blaze_rod'] });
 	assert.deepEqual(parseStopWhen({ items: { ender_pearl: 12 }, stallMinutes: 30 }), { items: { 'minecraft:ender_pearl': 12 }, stallMinutes: 30 });
-	assert.throws(() => parseStopWhen({}), /needs advancement, items or stallMinutes/);
+	assert.throws(() => parseStopWhen({}), /needs advancement, items, stallMinutes or carried/);
 	assert.throws(() => parseStopWhen({ pearls: 12 }), /unknown key pearls/);
 	assert.throws(() => parseStopWhen({ items: { 'minecraft:ender_pearl': 0 } }), /maps item ids to counts/);
 	assert.throws(() => parseStopWhen({ stallMinutes: 0 }), /at least 1/);
 	assert.throws(() => expandPlan({ minutes: 60, deadline: '2026-11-26T09:00:00+08:00', codexHome: '/s', arms: { main: { root: '/r', ref: 'HEAD', jar: '/j' } },
 		savepoints: { nether: { fresh: true, repeats: 1, targets: ['fortress'], stopWhen: { stallMinutes: -1 } } } }), /save point nether: stopWhen.stallMinutes/);
+});
+
+test('carried answers only with the items held in that dimension, entered after the start', () => {
+	const spec = parseStopWhen({ carried: { dimension: 'overworld', items: { blaze_rod: 7 } } });
+	assert.deepEqual(spec, { carried: { dimension: 'minecraft:overworld', items: { 'minecraft:blaze_rod': 7 } } });
+	assert.throws(() => parseStopWhen({ carried: { items: { blaze_rod: 7 } } }), /carried takes a dimension and items/);
+	const rods = n => [['minecraft:blaze_rod', n]];
+	const state = feed(freshState(), [start(10), seen(11, [], 'minecraft:the_nether'), seen(20, rods(8), 'minecraft:the_nether')], spec);
+	assert.equal(verdict(state, spec, 21), null, 'eight rods won in the Nether are not home yet');
+	feed(state, [seen(30, rods(6))], spec);
+	assert.equal(verdict(state, spec, 31), null, 'six rods brought through the portal are short');
+	feed(state, [seen(40, rods(7))], spec);
+	assert.equal(verdict(state, spec, 41), 'QUESTION_ANSWERED: carried 7 minecraft:blaze_rod in minecraft:overworld');
+	const startedHome = feed(freshState(), [start(10), seen(11, rods(7))], spec);
+	assert.equal(verdict(startedHome, spec, 12), null, 'a save point that starts in the Overworld with rods never answers');
 });
 
 test('a plan without stopWhen gives its games none, and a save point stopWhen replaces the plan one', () => {

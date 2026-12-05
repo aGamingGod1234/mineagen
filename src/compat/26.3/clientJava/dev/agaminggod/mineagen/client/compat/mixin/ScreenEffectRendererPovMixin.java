@@ -2,9 +2,11 @@ package dev.agaminggod.mineagen.client.compat.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import dev.agaminggod.mineagen.client.compat.PovAvatarState;
 import dev.agaminggod.mineagen.client.pov.PovClient;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.extract.LevelExtractor;
@@ -15,7 +17,9 @@ import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.phys.AABB;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
@@ -24,15 +28,22 @@ import org.spongepowered.asm.mixin.injection.At;
  * nothing while the agent is unavailable (signal lost or dead). Since 26.3 the overlays draw from the player state
  * that LevelExtractor fills, so the reads are answered there. The extracted avatar is the agent's too: its spectator
  * flag gates the fluid and fire overlays (as the old isSpectator wrap did), and the first-person arm takes its skin,
- * sleeves, swing and map tilt from it (as the old arm draw did from the agent).
+ * sleeves, swing and map tilt from it (as the old arm draw did from the agent). The agent's body comes straight from the
+ * entity render dispatcher: a culling mod hooking LevelExtractor.extractEntity could hand back a plain state for an
+ * agent it thinks is hidden, and vanilla's avatar check then crashed the client.
  */
 @Mixin(LevelExtractor.class)
 abstract class ScreenEffectRendererPovMixin {
+	@Shadow
+	@Final
+	private LevelRenderer levelRenderer;
+
 	@WrapOperation(method = "extractPlayerState", at = @At(value = "INVOKE",
 			target = "Lnet/minecraft/client/renderer/extract/LevelExtractor;extractEntity(Lnet/minecraft/world/entity/Entity;F)Lnet/minecraft/client/renderer/entity/state/EntityRenderState;"))
 	private EntityRenderState mineagen$povAvatar(LevelExtractor extractor, Entity player, float partialTick, Operation<EntityRenderState> original) {
 		AbstractClientPlayer agent = PovClient.isActive() ? PovClient.agentPlayer() : null;
-		return original.call(extractor, agent == null ? player : agent, partialTick);
+		return PovAvatarState.agentOrLocal(agent, body -> levelRenderer.entityRenderDispatcher().extractEntity(body, partialTick),
+				() -> original.call(extractor, player, partialTick));
 	}
 
 	@WrapOperation(method = "extractPlayerState", at = @At(value = "INVOKE",
