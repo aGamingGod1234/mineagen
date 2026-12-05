@@ -33,15 +33,15 @@ export function fallbackCompiledDragonGoal(requestValue) {
 	});
 }
 
-/**
- * Whether a compiled goal is beating the game: its predicate (or any leaf of it) is the dragon kill or End entry. The wake's
- * route line (skill-fits.mjs routeLine) suggests the usual next step only for such a goal.
- */
 function hasOperatorConfirmation(predicate) {
 	const leaves = (node) => node === null || typeof node !== 'object' ? [] : Array.isArray(node.predicates) ? node.predicates.flatMap(leaves) : [node];
 	return leaves(predicate).some((leaf) => leaf?.type === 'operator_confirmed');
 }
 
+/**
+ * Whether a compiled goal is beating the game: its predicate (or any leaf of it) is the dragon kill or End entry. The wake's
+ * route line (skill-fits.mjs routeLine) suggests the usual next step only for such a goal.
+ */
 export function beatsTheGame(goalSpec) {
 	const leaves = (node) => node === null || typeof node !== 'object' ? [] : Array.isArray(node.predicates) ? node.predicates.flatMap(leaves) : [node];
 	return leaves(goalSpec?.predicate).some((leaf) => leaf?.type === 'entity_killed_by_agent' && leaf.entityType === 'minecraft:ender_dragon'
