@@ -104,8 +104,9 @@ for (let run = 1; run <= Number(process.env.WAYUP_REPS ?? 1); run++) {
 		row.start = where(await s.observe());
 		await s.fastRate();
 		// Outbound: down the stairs and along the corridor, the body's own footsteps.
-		// A few steps at a time: the staircase mouth is a one-wide hole a walk across the top does not look into.
-		for (let x = 1; x < 101 - DEEP; x += 4) await walk(s, x + 0.5, 101 - x, 0.5);
+		// Down the stairs by walking east (yaw -90): travel_to's seen-ground planner does not take a one-wide covered staircase.
+		for (let i = 0; i < 4 && where(await s.observe()).y > DEEP + 0.5; i++)
+			await act(s, 'control', { forward: 1, strafe: 0, jump: false, sneak: false, sprint: false, attack: false, use: false, yaw: -90, pitch: 25, selectedSlot: 0, hand: 'main', ticks: 60, instantLook: true });
 		await walk(s, 101 - DEEP + 0.5, DEEP, 0.5);
 		await walk(s, END + 0.5, DEEP, 0.5);
 		if (scenario === 'blocked') {
