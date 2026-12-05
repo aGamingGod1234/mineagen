@@ -22,6 +22,7 @@ public final class RouteMemory {
  private Object wayUpKey;
  private JsonObject wayUp;
  private long wayUpAt;
+ private int skyVersion;
  /** wayUp searches at most this often per bot: on a long game's route (18,000 footsteps) one search took 3.7 ms, 6.2 ms when nothing connects. */
  static final long WAY_UP_EVERY_NANOS=1_000_000_000L;
  private RouteMemory() {}
@@ -66,7 +67,9 @@ public final class RouteMemory {
   if (p.onGround() || p.isInWater() || p.onClimbable() || lastPosition!=null && !lastPosition.dimension().equals(at.dimension())) {
    route.step(at,portal);
    if(p.onGround() && !at.equals(lastPosition) && ServerObservationCollector.skyOpenAt(p.level(),new BlockPos(at.x(),at.y()+1,at.z()))) {
-    sky.remove(at);sky.add(at);
+    // A footstep new to the set changes which sky spots exist (and, once full, evicts the oldest): the way up is stale.
+    if(!sky.remove(at)) skyVersion++;
+    sky.add(at);
     if(sky.size()>SKY_FOOTSTEPS) sky.remove(sky.iterator().next());
    }
   }
@@ -118,7 +121,7 @@ public final class RouteMemory {
  private JsonObject wayUp(ServerPlayer p) {
   WalkedRoute.Point from=point(p);
   if(!from.dimension().equals("minecraft:overworld") || ServerObservationCollector.skyOpenAt(p.level(),BlockPos.containing(p.getEyePosition()))) return null;
-  Object key=java.util.List.of(from,route.version(),sky.size());
+  Object key=java.util.List.of(from,route.version(),skyVersion);
   long now=System.nanoTime();
   if(wayUp!=null && (key.equals(wayUpKey) || now-wayUpAt<WAY_UP_EVERY_NANOS)) return wayUp;
   JsonObject out=new JsonObject();
