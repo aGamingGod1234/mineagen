@@ -2151,3 +2151,34 @@ test('delayed usage keeps the preceding inference timing after a tool response s
 	assert.equal(events[0].call.endedAt, 6000);
 	transport.complete('thread-1', 'turn-1'); await turn; await service.stop();
 });
+
+test('a failed native turn keeps the typed provider error: used-up allowance and expired login are named, prose is not read', async (t) => {
+	const transport = new FakeSharedTransport();
+	transport.autoComplete = false;
+	const service = new CodexService({ cwd: 'C:\\workspace', contextRotationTokens: 0 }, { transport });
+	t.after(() => service.stop());
+	const agent = await service.createAgent(profile('native-failures'), { controlProtocol: 'native_tools' });
+	const tick = () => new Promise((resolve) => setImmediate(resolve));
+	const cases = [
+		['usageLimitExceeded', 'RATE_LIMITED'],
+		['rateLimitExceeded', 'RATE_LIMITED'],
+		['apiKeySpendLimitExceeded', 'RATE_LIMITED'],
+		[{ responseStreamDisconnected: { httpStatusCode: 429 } }, 'RATE_LIMITED'],
+		['unauthorized', 'PROVIDER_NOT_AUTHENTICATED'],
+		[{ httpConnectionFailed: { httpStatusCode: 401 } }, 'PROVIDER_NOT_AUTHENTICATED'],
+		['serverOverloaded', 'TURN_FAILED'],
+		[null, 'TURN_FAILED'],
+	];
+	for (const [index, [codexErrorInfo, code]] of cases.entries()) {
+		const turn = agent.act('observe', { goalRevision: 0, executeTool: async () => ({ state: 'SUCCEEDED', text: 'ok' }) });
+		await tick();
+		const turnId = `turn-${index + 1}`;
+		transport.emit('notification', { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: turnId, status: 'failed', error: { codexErrorInfo, message: 'prose mentions 429 and unauthorized' } } } });
+		await assert.rejects(turn, (error) => {
+			assert.equal(error.code, code, JSON.stringify(codexErrorInfo));
+			assert.deepEqual(error.codexErrorInfo, codexErrorInfo);
+			assert.equal(error.rateLimited === true, code === 'RATE_LIMITED');
+			return true;
+		});
+	}
+});

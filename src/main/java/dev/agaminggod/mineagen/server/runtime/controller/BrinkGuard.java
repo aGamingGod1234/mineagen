@@ -81,6 +81,10 @@ public final class BrinkGuard {
 		private boolean sneakSet;
 		private Vec3 destination;
 		private int destinationTick;
+		/** The route's active waypoint and steering target this tick (see plannedStep): where a planned drop lands. */
+		private Vec3 plannedTarget;
+		private Vec3 plannedSteer;
+		private int plannedTick = -1000;
 		/** Where the body last stood on supported ground (its take-off point once it is airborne). */
 		private Vec3 footing;
 		private boolean wasOnGround;
@@ -184,6 +188,17 @@ public final class BrinkGuard {
 	}
 
 	/**
+	 * The route cells a navigation is stepping to this tick (its active waypoint and the point it steers at), stamped
+	 * every tick it steers: in the Nether a drop with an unseen bottom is taken only onto one of these.
+	 */
+	public static synchronized void plannedStep(ServerPlayer player, Vec3 target, Vec3 steer) {
+		Memory memory = MEMORY.computeIfAbsent(player, ignored -> new Memory());
+		memory.plannedTarget = target;
+		memory.plannedSteer = steer;
+		memory.plannedTick = player.tickCount;
+	}
+
+	/**
 	 * A model-commanded action other than raw control keys drives the body this tick (a move, a use such as a raised
 	 * shield or eating, a placement, a controller such as build_shelter, fight_target or dig_to), stamped every tick it
 	 * runs. Ruling 12: the walk-back after a shove runs only in such a commanded stance or move.
@@ -239,6 +254,39 @@ public final class BrinkGuard {
 	private static boolean destinationBelow(ServerPlayer player, Memory memory) {
 		return memory.destination != null && player.tickCount - memory.destinationTick <= 2
 				&& Mth.floor(memory.destination.y) < Mth.floor(player.getY() + 1.0E-4D);
+	}
+
+	/** Horizontal reach (blocks) from the feet within which a lower point is the landing of the step being taken. */
+	static final double LANDING_REACH = 1.5D;
+
+	/**
+	 * Whether a commanded move may step or jump off an edge whose bottom the player has not seen. Outside the Nether a
+	 * destination anywhere below the feet allows it (a walk down into a cave). In the Nether an unseen bottom is mostly
+	 * the lava sea or a long drop (#329: a fortress 30 lower and 80 away let every unseen lip through), so only a
+	 * planned landing allows it: a point of the move's own (its destination or the route step it is on) at most
+	 * {@link dev.agaminggod.mineagen.client.navigation.LocalPathfinder#MAX_DROP_BLOCKS} lower and within
+	 * {@link #LANDING_REACH} across.
+	 */
+	static boolean unseenDropAllowed(boolean nether, Vec3 feet, Vec3... planned) {
+		int feetY = Mth.floor(feet.y + 1.0E-4D);
+		for (Vec3 point : planned) {
+			if (point == null) continue;
+			int below = feetY - Mth.floor(point.y + 1.0E-4D);
+			if (below <= 0) continue;
+			if (!nether) return true;
+			if (below <= dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_DROP_BLOCKS
+					&& Math.hypot(point.x - feet.x, point.z - feet.z) <= LANDING_REACH) return true;
+		}
+		return false;
+	}
+
+	private static boolean unseenDropAllowed(ServerPlayer player, Memory memory) {
+		if (!commandedMove(player, memory)) return false;
+		if (player.level().dimension() != net.minecraft.world.level.Level.NETHER)
+			return unseenDropAllowed(false, player.position(), memory.destination);
+		boolean stepping = player.tickCount - memory.plannedTick <= 2;
+		return unseenDropAllowed(true, player.position(), memory.destination,
+				stepping ? memory.plannedTarget : null, stepping ? memory.plannedSteer : null);
 	}
 
 	/** Whether the guard holds this body's sneak now (so an interaction that wants no secondary use can lift it). */
@@ -317,7 +365,7 @@ public final class BrinkGuard {
 		Fall refusedFall = null;
 		if (jump && !brace && player.onGround()) {
 			Fall landing = jumpLandsLethal(player, worldHeading(player.getYRot(), forward, strafe), jumpSprints(player, memory, forward));
-			if (commandedMove(player, memory)) refusedFall = landing != null && landing.unknown() && destinationBelow(player, memory) ? null : landing;
+			if (commandedMove(player, memory)) refusedFall = landing != null && landing.unknown() && unseenDropAllowed(player, memory) ? null : landing;
 			else if (refusedForEverySource(landing, player.level().dimension() == net.minecraft.world.level.Level.NETHER,
 					HazardExits.fireResistant(player))) refusedFall = landing;
 		}
@@ -447,7 +495,10 @@ public final class BrinkGuard {
 				AABB over = player.getBoundingBox().move(dx, 0.0D, dz);
 				Fall drop = fall(player, world, over);
 				if (drop == null && guardKeys) drop = hurtingFall(player, world, over);
-				hold = keepLevel || drop != null && (!drop.unknown() || !destinationBelow(player, memory));
+				boolean refused = drop != null && (!drop.unknown() || !unseenDropAllowed(player, memory));
+				hold = keepLevel || refused;
+				// The move learns why its keys stopped (savedSince is appended to the action's result).
+				if (refused && !guardKeys) saved(player, memory, "stopped at an edge", drop);
 			}
 		}
 		// Nether lava safety: a supported step whose box would overlap lava at the feet or head within three ticks (a

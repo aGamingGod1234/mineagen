@@ -196,6 +196,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.StrikeRearmVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.DefaultRearmVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.ModelOwnedDefaultRulesVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.ReflexOutageVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.DriverRuleVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.EndBreathFloorVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.CoverRuleVerification.verify();
@@ -338,6 +339,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.perception.ThreatAttentionVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.CombatPlanningVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.FightWeaponBreakVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.CreeperGuardVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.CombatBailoutVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.HazardExitsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.SeenHazardAdoptionVerification.verify();
@@ -405,6 +407,8 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.pov.PovMessageRelayVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.pov.PovClientStateVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.pov.PovInputCaptureVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.client.pov.PovSignalAnchorVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.compat.PovAvatarCompatVerification.verify();
 		verifyJsonLineFraming(codec);
 		passedAssertions += PovContractsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.pov.PovRelayVerification.verify();

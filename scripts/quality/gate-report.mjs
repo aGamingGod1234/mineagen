@@ -267,8 +267,9 @@ function readRoundGame(dir) {
 	}];
 }
 
-// Files a run folder's raw/ may hold with death evidence: protocol receipts and coordinator trace rows.
-const DEATH_FILES = ['quality-protocol.jsonl', 'protocol.jsonl', 'coordinator.jsonl', 'coordinator-instinct.jsonl'];
+// Files a run folder's raw/ may hold with death evidence: protocol receipts and coordinator trace rows, including the
+// long-run journal's copy of agent_death rows, which outlives the rotating coordinator trace.
+const DEATH_FILES = ['quality-protocol.jsonl', 'protocol.jsonl', 'coordinator.jsonl', 'coordinator-instinct.jsonl', 'quality-usage.jsonl'];
 
 /**
  * DEATH_FILES under raw/, and the Watcher's lethal-hit rows, which it writes as arena-watch/<agentId>-danger.jsonl (kept

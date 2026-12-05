@@ -367,6 +367,8 @@ export const FAILURE_CODES = Object.freeze({
 	SPAWNER_GONE: ['cell', null],
 	SPAWNER_UNREACHABLE: ['cell', null],
 	SPAWNER_QUIET: ['body', null],
+	// The rod count is reached but the body is still in the cell or inside the spawner range: not a finished step.
+	RODS_HELD_UNSAFE: ['threat', 'body is 16+ blocks from the spawner at the count', ['clearOfSpawner(from)']],
 	CANCEL_CONFIRM_REQUIRED: ['rule', null],
 	WITHER_ON_DECK: ['threat', null],
 	ROOF_NOT_BUILT: ['cell', null],
@@ -859,6 +861,7 @@ export const FAILURE_CODES = Object.freeze({
 	PROVIDER_ERROR: ['internal', 'provider transport or session fault'],
 	PROVIDER_HEALTH_UNKNOWN: ['internal', 'scenario preflight provider health'],
 	PROVIDER_MISMATCH: ['internal', 'operator profile configuration'],
+	PROVIDER_NOT_AUTHENTICATED: ['internal', 'provider sign-in expired, not the request'],
 	PROVIDER_REMOVED: ['internal', 'operator profile names a removed provider'],
 	PROVIDER_RETRY: ['internal', 'provider retry status, not the request'],
 	PROVIDER_SESSION_DIVERGED: ['internal', 'provider session plumbing, not the request'],

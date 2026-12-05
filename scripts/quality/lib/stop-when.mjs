@@ -4,6 +4,8 @@
 //   { "items": { "minecraft:ender_pearl": 12 } }         every listed item held at once in at least that count, and
 //                                                        more than the game started with (a save point's 12 pearls do not answer)
 //   { "stallMinutes": 20 }                               no new advancement, item kind or dimension for that long
+//   { "carried": { "dimension": "minecraft:overworld",    every listed item held at once while in that dimension
+//                  "items": { "minecraft:blaze_rod": 7 } } } (rods brought home, not only won), entered after the start
 // Keys combine: the first that holds ends the game. Only play after the goal started counts, so a save point's own
 // inventory and the advancements it gives back at setup never answer the question by themselves.
 // The batch copies this file to each machine and runs it there each pass (it imports only node: modules, so it works with
@@ -19,8 +21,8 @@ const name = id => String(id).includes(':') ? String(id) : `minecraft:${id}`;
 /** The checked spec, or a thrown error naming what is wrong. */
 export function parseStopWhen(spec) {
 	if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new Error('stopWhen must be an object');
-	const unknown = Object.keys(spec).filter(k => !['advancement', 'items', 'stallMinutes'].includes(k));
-	if (unknown.length) throw new Error(`stopWhen: unknown key ${unknown.join(', ')} (advancement, items, stallMinutes)`);
+	const unknown = Object.keys(spec).filter(k => !['advancement', 'items', 'stallMinutes', 'carried'].includes(k));
+	if (unknown.length) throw new Error(`stopWhen: unknown key ${unknown.join(', ')} (advancement, items, stallMinutes, carried)`);
 	const out = {};
 	if (spec.advancement !== undefined) {
 		const list = Array.isArray(spec.advancement) ? spec.advancement : [spec.advancement];
@@ -36,7 +38,15 @@ export function parseStopWhen(spec) {
 		if (!(Number.isFinite(spec.stallMinutes) && spec.stallMinutes >= 1)) throw new Error('stopWhen.stallMinutes must be a number of minutes, at least 1');
 		out.stallMinutes = spec.stallMinutes;
 	}
-	if (!Object.keys(out).length) throw new Error('stopWhen needs advancement, items or stallMinutes');
+	if (spec.carried !== undefined) {
+		const c = spec.carried;
+		const entries = c && typeof c === 'object' && c.items && typeof c.items === 'object' && !Array.isArray(c.items) ? Object.entries(c.items) : [];
+		if (typeof c?.dimension !== 'string' || !/^([a-z0-9_.-]+:)?[a-z0-9_/]+$/.test(c.dimension) || !entries.length
+			|| entries.some(([id, n]) => !/^([a-z0-9_.-]+:)?[a-z0-9_/]+$/.test(id) || !Number.isInteger(n) || n < 1))
+			throw new Error('stopWhen.carried takes a dimension and items, such as { "dimension": "minecraft:overworld", "items": { "minecraft:blaze_rod": 7 } }');
+		out.carried = { dimension: name(c.dimension), items: Object.fromEntries(entries.map(([id, n]) => [name(id), n])) };
+	}
+	if (!Object.keys(out).length) throw new Error('stopWhen needs advancement, items, stallMinutes or carried');
 	return out;
 }
 
@@ -74,6 +84,10 @@ export function feed(state, rows, spec) {
 			const first = state.baseline === null;
 			if (first) state.baseline = held;
 			for (const id of Object.keys(held)) if (!state.kinds.includes(id)) { state.kinds.push(id); if (!first) progress(); }
+			// carried: held in that dimension, entered after the start (a save point that starts there never answers).
+			if (!state.answer && spec.carried && dimension === spec.carried.dimension && state.dimensions.indexOf(dimension) > 0
+				&& Object.entries(spec.carried.items).every(([id, n]) => (held[id] ?? 0) >= n))
+				state.answer = `carried ${Object.entries(spec.carried.items).map(([id, n]) => `${n} ${id}`).join(', ')} in ${dimension}`;
 			if (!state.answer && spec.items && Object.entries(spec.items).every(([id, n]) => (held[id] ?? 0) >= Math.max(n, (state.baseline[id] ?? 0) + 1)))
 				state.answer = `items ${Object.entries(spec.items).map(([id, n]) => `${n} ${id}`).join(', ')}`;
 		}

@@ -284,19 +284,27 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 		deathTrace.gaps.push('Damage dealt is unknown unless an attributed damage receipt is present.');
 	}
 	const latencies = [], usageLatencies = [];
-	await streamFiles(raw, traceName, row => {
-		if (agentId && row.agentId && row.agentId !== agentId || row.goalRevision === 0) return;
+	const inTrace = row => {
+		if (agentId && row.agentId && row.agentId !== agentId || row.goalRevision === 0) return null;
 		const at = timestamp(row);
-		if (!finite(at) || finite(startedAt) && at < startedAt || finite(lastAt) && at > lastAt || operatorStop && at > operatorStop.at) return;
+		return !finite(at) || finite(startedAt) && at < startedAt || finite(lastAt) && at > lastAt || operatorStop && at > operatorStop.at ? null : at;
+	};
+	const traceDeath = row => { facts.deathRow(row); const d = deathEvidence(row); if (d && !deathRow(d, false)) pendingHits.push(d); };
+	await streamFiles(raw, traceName, row => {
+		const at = inTrace(row);
+		if (at === null) return;
 		if (row.event === 'native_decision_timing' && row.outcome === 'completed' && finite(row.segmentDurationMs)) latencies.push(row.segmentDurationMs);
 		if (row.event === 'native_model_call' && finite(row.totalMs)) usageLatencies.push(row.totalMs);
 		if (row.event === 'native_model_call') facts.modelCall(row);
-		if (row.event === 'agent_death') { facts.deathRow(row); const d = deathEvidence(row); if (d && !deathRow(d, false)) pendingHits.push(d); }
+		if (row.event === 'agent_death') traceDeath(row);
 		if (deathTrace && at >= traceStart && at <= traceEnd) {
 			if (row.event === 'native_tool_dispatch_started') deathTrace.dispatchedCommands.push({ at, actionId: row.actionId, actionType: row.actionType, source: 'coordinator' });
 			if (/reflexes_|action_completed/.test(row.event)) (deathTrace.coordinatorEvents ??= []).push(row);
 		}
 	}, diagnostics);
+	// A long run also journals its agent_death rows to quality-usage.jsonl, which outlives the rotating coordinator trace:
+	// read them there too. A row both files hold is one death (deathRow and facts.deathRow fold rows 1.5 s apart).
+	if (traceName !== 'quality-usage.jsonl') await streamFiles(raw, 'quality-usage.jsonl', row => { if (row.event === 'agent_death' && inTrace(row) !== null) traceDeath(row); }, diagnostics);
 	const p50 = xs => { xs.sort((a, b) => a - b); return xs.length ? (xs[Math.floor((xs.length - 1) / 2)] + xs[Math.ceil((xs.length - 1) / 2)]) / 2 : null; };
 	endedAt ??= report?.timeline?.endedAt ?? lastAt;
 	const ending = classifyEnding({ operatorStop, stopRequest: report?.stopRequest ?? outcome?.stopRequest, termination: outcome?.errorCode ?? report?.termination ?? outcome?.termination ?? runner?.classification,

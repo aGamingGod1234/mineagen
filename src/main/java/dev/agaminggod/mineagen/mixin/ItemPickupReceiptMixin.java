@@ -23,6 +23,8 @@ abstract class ItemPickupReceiptMixin {
 		// Vanilla removes precisely what the inventory accepted, including partial pickups.
 		PickupReceipts.record((ServerPlayer) player, ((ItemEntity) (Object) this).getUUID(), identity,
 				identity.getCount() - stack.getCount());
+		dev.agaminggod.mineagen.server.runtime.ItemDropLedger.pickedUp((ServerPlayer) player, ((ItemEntity) (Object) this).getUUID(),
+				net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(identity.getItem()).toString(), identity.getCount() - stack.getCount());
 		return added;
 	}
 }

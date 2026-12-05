@@ -112,6 +112,9 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	/** planning_state's optional step status; coordinator/src/protocol-v2.mjs exports the same name and bound. */
 	public static final String STEP_STATUS_FIELD = "stepStatus";
 	public static final int STEP_STATUS_MAX_LENGTH = 80;
+	/** planning_state.waiting: what the agent waits on instead of thinking; display only, always sent with stepStatus. */
+	public static final String WAITING_FIELD = "waiting";
+	public static final String WAITING_OPERATOR_CONFIRMATION = "operator_confirmation";
 	private static final int OBSERVATIONS_PER_TICK = AgentConstants.DEFAULT_AGENT_LIMIT;
 	private static final int HANDSHAKE_TIMEOUT_MS = 5_000;
 	private static final int PREAUTH_SESSION_CAP = 8;
@@ -2081,7 +2084,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 		try {
 			if (coordinatorDisconnect) {
-				if (reflexes != null) reflexes.clearAll();
+				if (reflexes != null) reflexes.coordinatorGone();
 				actionExecutor.coordinatorDisconnected();
 			}
 			disconnectActiveAgents();
@@ -2461,8 +2464,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				&& record.currentGoal().isPresent()) {
 			manager.registry().rearmAfterCoordinatorRecovery(id.value(), revision, System.currentTimeMillis());
 		}
-		// A step-status update (UI-STATUS-3) is display only; the coordinator's own planning_state never carries the field.
-		boolean statusOnly = !agentReady && envelope.payload().has(STEP_STATUS_FIELD);
+		// A step-status update (UI-STATUS-3) is display only; the coordinator's own planning_state never carries the fields.
+		boolean statusOnly = !agentReady && (envelope.payload().has(STEP_STATUS_FIELD) || envelope.payload().has(WAITING_FIELD));
 		if (!recoveryReady && !statusOnly && record.state() == AgentLifecycleState.STARTING) {
 			router.plannerStarted(id);
 		}
@@ -2478,6 +2481,20 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	 * has no current goal.
 	 */
 	public String stepStatus(AgentId agentId) {
+		StepStatus status = currentStepStatus(agentId);
+		return status == null || status.text().isEmpty() ? null : status.text();
+	}
+
+	/**
+	 * What the coordinator last said the agent waits on for its current goal revision (planning_state.waiting, such as
+	 * WAITING_OPERATOR_CONFIRMATION), or "" when it is not waiting.
+	 */
+	public String waiting(AgentId agentId) {
+		StepStatus status = currentStepStatus(agentId);
+		return status == null ? "" : status.waiting();
+	}
+
+	private StepStatus currentStepStatus(AgentId agentId) {
 		Objects.requireNonNull(agentId, "agentId must not be null");
 		StepStatus status = stepStatuses.get(agentId);
 		if (status == null) return null;
@@ -2491,16 +2508,25 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			stepStatuses.remove(agentId, status);
 			return null;
 		}
-		return status.text();
+		return status;
 	}
 
-	// A display-only field: a missing or non-string value leaves the stored status alone and never fails planning_state.
+	// Display-only fields: a missing or non-string value leaves that part of the stored status alone and never fails
+	// planning_state. An unknown waiting value reads as not waiting.
 	private void rememberStepStatus(AgentId agentId, long goalRevision, JsonObject payload) {
-		JsonElement value = payload.get(STEP_STATUS_FIELD);
-		if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) return;
-		String text = sanitizeStepStatus(value.getAsString());
-		if (text.isEmpty()) stepStatuses.remove(agentId);
-		else stepStatuses.put(agentId, new StepStatus(goalRevision, text));
+		String text = displayString(payload.get(STEP_STATUS_FIELD));
+		String waiting = displayString(payload.get(WAITING_FIELD));
+		if (text == null && waiting == null) return;
+		StepStatus previous = stepStatuses.get(agentId);
+		boolean sameRevision = previous != null && previous.goalRevision() == goalRevision;
+		String nextText = text != null ? sanitizeStepStatus(text) : sameRevision ? previous.text() : "";
+		String nextWaiting = waiting != null ? (WAITING_OPERATOR_CONFIRMATION.equals(waiting) ? waiting : "") : sameRevision ? previous.waiting() : "";
+		if (nextText.isEmpty() && nextWaiting.isEmpty()) stepStatuses.remove(agentId);
+		else stepStatuses.put(agentId, new StepStatus(goalRevision, nextText, nextWaiting));
+	}
+
+	private static String displayString(JsonElement value) {
+		return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString() ? value.getAsString() : null;
 	}
 
 	/**
@@ -2662,7 +2688,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 
 	private record RejectionIdentity(String agentId, long goalRevision, String actionId, String actionType, String traceId) { }
 	private record RecoveryObservationIdentity(long coordinatorLifecycleGeneration, long goalRevision) { }
-	private record StepStatus(long goalRevision, String text) { }
+	private record StepStatus(long goalRevision, String text, String waiting) { }
 	private record PendingRespawnPublication(ServerActionResult result, AgentTransition transition, Runnable commit) { }
 
 	static String boundedRejectionMessage(String message) {

@@ -498,6 +498,7 @@ public final class ServerNavigationController implements ServerController {
 		lineUpForJump = lineUp != null;
 		if (lineUp != null) steer = lineUp;
 		diagnosticTarget = target;
+		BrinkGuard.plannedStep(player, target, steer);
 		if (crouched && player.onGround() && (waypoint.traversal() == TraversalType.JUMP_GAP || waypoint.traversal() == TraversalType.DROP_DOWN)) {
 			return fail(player, "SNEAK_HOLDS_EDGE", "sneak:true: the route needs a " + (waypoint.traversal() == TraversalType.DROP_DOWN ? "drop" : "gap jump")
 					+ " at " + waypoint.position().x() + "," + waypoint.position().y() + "," + waypoint.position().z() + ", which a crouched body cannot take (vanilla edge back-off); the walk handed back crouched", lastProgressValue);

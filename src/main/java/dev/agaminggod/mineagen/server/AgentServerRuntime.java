@@ -823,6 +823,12 @@ public final class AgentServerRuntime {
 		return bridge == null ? null : bridge.stepStatus(agentId);
 	}
 
+	/** True while the coordinator says the agent waits for its finished goal to be confirmed (planning_state.waiting). */
+	static boolean awaitingConfirmation(MinecraftServer server, dev.agaminggod.mineagen.agent.AgentId agentId) {
+		MultiplexedServerBridge bridge = bridge(server);
+		return bridge != null && MultiplexedServerBridge.WAITING_OPERATOR_CONFIRMATION.equals(bridge.waiting(agentId));
+	}
+
 	private static MultiplexedServerBridge bridge(MinecraftServer server) {
 		BridgeSlot slot = BRIDGE_SLOTS.get(server);
 		return slot == null ? null : slot.bridge();

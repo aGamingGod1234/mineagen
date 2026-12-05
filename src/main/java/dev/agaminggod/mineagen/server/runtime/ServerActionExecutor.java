@@ -2331,7 +2331,7 @@ public final class ServerActionExecutor {
 
 			@Override
 			public String discard(ServerPlayer player, int slot, int count) {
-				var result = advancedInteractions.drop(player, slot, count);
+				var result = advancedInteractions.drop(player, slot, count, ItemDropLedger.Cause.DIG);
 				return result.succeeded() ? null : result.message();
 			}
 
