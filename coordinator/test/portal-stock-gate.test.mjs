@@ -141,6 +141,21 @@ test('after a death, a walk the Nether kit check passed is not turned again for 
 	assert.match(kit.stockedFirst, /^Nether kit first: obtain/);
 });
 
+test('a kit check that let go still short of food after two failed hunts does not skip the 128-point stock gate', async t => {
+	// Codex review on #363: the shortage release returned the same "kit ready" as a met check, so a stock step re-armed by
+	// an animal in view was skipped and the body walked in short.
+	const o = sample();
+	o.sighted = { portalFrames: [PORTAL] };
+	o.inventory.items = [...Object.entries({ head: 'iron_helmet', chest: 'iron_chestplate', legs: 'iron_leggings', feet: 'iron_boots', offhand: 'shield' })
+		.map(([slot, id]) => ({ itemId: `minecraft:${id}`, slot, count: 1 })), { itemId: 'minecraft:cooked_beef', slot: 1, count: 2 }];
+	const h = await harness(t, { observation: () => structuredClone(o), stock: () => ({ ...STOCK, floor: 128 }) });
+	for (let i = 0; i < 2; i++) assert.match((await h.step(walk(104.5, 695.5))).stockedFirst, /^Nether kit first: obtain/);
+	const third = await h.step(walk(104.5, 695.5));
+	assert.equal(h.traces.some(row => row.event === 'native_nether_kit_shortage_release'), true);
+	assert.equal(h.walksToPortal(), 0);
+	assert.equal(third.stockedTool?.arguments.item, 'cooked_porkchop');
+});
+
 test('a walk into the lit portal below the minimum runs the stock obtain instead, and says so', async t => {
 	const h = await harness(t);
 	const result = await h.step(walk(104.5, 695.5));

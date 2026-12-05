@@ -10,6 +10,9 @@ const NETHER_KIT_OBTAIN_MS = 360_000;
 // on, and stock.portalGate does not turn it again for food (#336: the kit passed at 128 points, then the stock gate sent
 // the bot out for 256).
 const KIT_READY = Object.freeze({ kitReady: true });
+// The kit check let the walk go after its food hunts failed, still short: the walk goes on, but the portal stock gate
+// still checks food (a later animal in view re-arms it), unlike a met check.
+const KIT_RELEASED_SHORT = Object.freeze({ kitReady: false, released: true });
 const FULL_IRON_TRIP_MS = 900_000;
 // stock.descentGate: calls that leave the surface for the mine turned into the food stock's obtain, per life in a world.
 // Its own count, so a life can see up to 2 turns here and 2 more at a surface portal.
@@ -1002,7 +1005,7 @@ export class NativeToolRuntime {
 			const checkingKit = this.#netherKitGate(record, request);
 			const netherKit = checkingKit === null ? null : await checkingKit;
 			const kitReady = netherKit === KIT_READY;
-			const turned = request.tool.after === undefined ? (kitReady ? null : netherKit) ?? this.#portalStockGate(record, request, { kitReady }) ?? this.#descentStockGate(record, request) : null;
+			const turned = request.tool.after === undefined ? (kitReady || netherKit === KIT_RELEASED_SHORT ? null : netherKit) ?? this.#portalStockGate(record, request, { kitReady }) ?? this.#descentStockGate(record, request) : null;
 			if (turned !== null) request = turned.request;
 			let result = turned?.result ?? await this.#executeTool(request, record, lifecycleGeneration);
 			turned?.onResult?.(result);
@@ -1086,7 +1089,7 @@ export class NativeToolRuntime {
 		if (!equip && (!ironWork || ironTries >= NETHER_KIT_ATTEMPTS) && (!food || foodTries >= NETHER_KIT_ATTEMPTS)) {
 			if (missing.length > 0 || food) this.#trace('native_nether_kit_shortage_release', { agentId: record.agentId,
 				goalRevision: record.goalRevision, missing: missing.map(piece => piece.slot), food: food?.portions ?? null });
-			return KIT_READY;
+			return food ? KIT_RELEASED_SHORT : KIT_READY;
 		}
 		if (tool.kind === 'replace_action' && this.#actions.has(record.agentId))
 			return blocked('NETHER_KIT_REQUIRED', 'Cancel the running action and prepare the Nether kit before entering.');
@@ -1661,7 +1664,7 @@ export class NativeToolRuntime {
 	async #executeAfterSuccess(request, record, lifecycleGeneration, predecessor) {
 		const checkingKit = this.#netherKitGate(record, request);
 		const netherKit = checkingKit === null ? null : await checkingKit, kitReady = netherKit === KIT_READY;
-		const turned = (kitReady ? null : netherKit) ?? this.#portalStockGate(record, request, { kitReady }) ?? this.#descentStockGate(record, request);
+		const turned = (kitReady || netherKit === KIT_RELEASED_SHORT ? null : netherKit) ?? this.#portalStockGate(record, request, { kitReady }) ?? this.#descentStockGate(record, request);
 		const result = turned?.result ?? await this.#executeTool(turned?.request ?? request, record, lifecycleGeneration);
 		turned?.onResult?.(result);
 		if (result === null || typeof result !== 'object') return result;
