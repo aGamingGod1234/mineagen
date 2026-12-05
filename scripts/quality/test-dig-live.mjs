@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Provider-free dig_to check: node scripts/quality/test-dig-live.mjs SPOTS.json OUT_DIR [JAR]
 // SPOTS.json: [{ name, seed, checkpoint?, x?, z?, y?, targetY?, heading?, pattern?, legs?, inventory?, extraItems?, digArgs?,
-// fixture?, after?, travelTo? }], one fresh server per spot; travelTo {dx,dy,dz} calls travel_to that far from the start instead; a given y starts underground in a carved two-block pocket instead of on the
+// fixture?, after?, travelTo?, thenRetrace? }], one fresh server per spot; travelTo {dx,dy,dz} calls travel_to that far from the start instead; a given y starts underground in a carved two-block pocket instead of on the
 // surface; fixture commands place hazards; `inventory` replaces the kit (default iron pickaxe, spare stone pickaxe).
 // Each spot puts the body on the surface at x/z (or the checkpoint position), with the checkpoint inventory (an
 // iron pickaxe first) and full food, then calls dig_to directly over the bridge, leg after leg: a leg that stops for a
@@ -30,6 +30,8 @@
 // Climb-out rooms (climb-out-spots.json): `expectEndDy: [min, max]` replaces the goal rule with where the feet ended,
 // relative to the start feet y, and `maxPlaced` caps the cobblestone the body placed (vanilla's used-item statistic,
 // reported as row.placed). DIG_ONLY=a,b runs only those spots.
+// A call aimed at an x/z column records farthestFromColumn (sampled each second) and endFromColumn; `thenRetrace`
+// walks the body's own route back to the start feet afterwards (travel_to retrace, build off) and records retraceBack.
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
@@ -63,6 +65,10 @@ const MONSTERS = ['zombie', 'husk', 'drowned', 'zombie_villager', 'skeleton', 's
 	'witch', 'enderman', 'slime', 'silverfish', 'phantom', 'pillager', 'vindicator', 'breeze'];
 const number = text => Number((/(-?\d+(?:\.\d+)?)[fdb]?\s*$/.exec(String(text).trim()) ?? [])[1]);
 const results = [];
+// The x/z column a spot's call aims at: digArgs x and z, or the start feet plus travelTo dx/dz (null for a heading-only spot).
+let startCell = null;
+const column = spot => Number.isFinite(spot.digArgs?.x) && Number.isFinite(spot.digArgs?.z) ? [spot.digArgs.x, spot.digArgs.z]
+	: spot.travelTo && startCell ? [startCell[0] + spot.travelTo.dx, startCell[2] + spot.travelTo.dz] : null;
 
 // One fresh server per spot: the fixture goal is a 20-minute survival that cannot be restarted on the same body.
 // The next spot's server boots while this one plays, from the seed's cached world.
@@ -140,6 +146,7 @@ for await (const { item: [, raw, checkpoint], server: s, error: bootError } of w
 				}
 				await s.idleSleep(2000);
 				row.start = await pos();
+				startCell = row.start?.map(Math.floor) ?? null;
 				const deathsBefore = await deaths();
 				const readDamage = await damageCounter(text => s.command(text), AGENT);
 				const damageBefore = await readDamage(), healthBefore = await health();
@@ -181,7 +188,12 @@ for await (const { item: [, raw, checkpoint], server: s, error: bootError } of w
 					walkTo = null;
 					detour = false;
 					away = false;
-					const r = await dig(args, actionType);
+					// A call aimed at an x/z column: how far from that column the feet went while it ran (sampled each second).
+					const aim = Number.isFinite(args.x) && Number.isFinite(args.z) ? [Math.floor(args.x), Math.floor(args.z)] : null;
+					let farthest = 0;
+					const tracker = aim && setInterval(() => pos().then(at => { if (at) farthest = Math.max(farthest, Math.hypot(Math.floor(at[0]) - aim[0], Math.floor(at[2]) - aim[1])); }).catch(() => {}), 1000);
+					const r = await dig(args, actionType).finally(() => tracker && clearInterval(tracker));
+					if (aim) row.farthestFromColumn = Math.max(row.farthestFromColumn ?? 0, +farthest.toFixed(1));
 					const after = { at: await pos(), health: await health(), deaths: await deaths() };
 					const seconds = (Date.now() - before.t) / 1000, gameSeconds = Number.isFinite(r.elapsedMs) ? r.elapsedMs / 1000 : null;
 					const blocks = Number(/; (\d+) blocks mined/.exec(r.message ?? '')?.[1] ?? NaN);
@@ -272,6 +284,17 @@ for await (const { item: [, raw, checkpoint], server: s, error: bootError } of w
 					} else if (TURN_STOPS.has(r.reasonCode)) heading = TURN[heading];
 				}
 				row.end = await pos();
+				if (column(spot)) {
+					const [cx, cz] = column(spot);
+					row.endFromColumn = +Math.hypot(Math.floor(row.end[0]) - cx, Math.floor(row.end[2]) - cz).toFixed(1);
+				}
+				if (spot.thenRetrace && row.start) {
+					// The way back: walk the body's own route to the start without building, as after a trip down.
+					const back = await dig({ x: row.start[0], y: row.start[1], z: row.start[2], retrace: true, build: false, tolerance: 1, timeoutMs: 120_000 }, 'travel_to');
+					const at = await pos();
+					row.retraceBack = { state: back.state, reasonCode: back.reasonCode, endDy: Math.floor(at?.[1] ?? NaN) - Math.floor(row.start[1]), message: String(back.message ?? '').slice(0, 300) };
+					console.log(`[${spot.name}] retrace back: ${back.state} ${back.reasonCode} dy ${row.retraceBack.endDy}`);
+				}
 				row.seconds = Math.round((Date.now() - spotStart) / 1000);
 				row.gameSeconds = Math.round(row.legs.reduce((sum, leg) => sum + (leg.gameSeconds ?? 0), 0));
 				const rates = await timer.rates();
