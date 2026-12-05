@@ -2143,7 +2143,7 @@ public final class ServerTravelController implements ServerController {
 	private int select(ServerPlayer player, int slot, long nowEpochMs) {
 		if (slot >= 9) {
 			// Same vanilla number-key swap as select_tool; no empty hotbar slot is required.
-			int hotbar = player.getInventory().getSelectedSlot();
+			int hotbar = dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.slot(player.getInventory());
 			var refused = dev.agaminggod.mineagen.server.runtime.AdvancedInteractionService.swapIntoHotbar(player, slot, hotbar);
 			if (refused != null) return -1;
 			slot = hotbar;

@@ -218,6 +218,8 @@ export const FAILURE_CODES = Object.freeze({
 	MENU_INPUT_PARTIAL: ['menu', null],
 	MENU_MISMATCH: ['menu', 'menuId and containerId match the open menu', ['actualMenuId.equals(expectedMenuId)', 'menu.containerId != integer']],
 	MENU_NO_LONGER_VALID: ['menu', null],
+	// native-tool-runtime #endBucketFirst: its own guard step, traced and never returned to the model.
+	MENU_NOT_INVENTORY: ['internal', 'an End bucket move step; traced, not returned'],
 	MENU_OPEN_REJECTED: ['menu', null],
 	MENU_STATE_CHANGED: ['menu', 'stateId matches the menu\'s current stateId', ['menu.getStateId()']],
 	RESULT_COUNT_MISMATCH: ['menu', 'count is the whole stack or the slot takes items', ['source.mayPlace(sourceBefore)', 'sourceBefore.getCount()']],

@@ -3285,7 +3285,7 @@ public final class ServerBuildController implements ServerController {
 	private int select(ServerPlayer player, int slot, long now) {
 		if (slot < 0) return -1;
 		if (slot >= 9) {
-			int hotbar = player.getInventory().getSelectedSlot();
+			int hotbar = dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.slot(player.getInventory());
 			if (dev.agaminggod.mineagen.server.runtime.AdvancedInteractionService.swapIntoHotbar(player, slot, hotbar) != null) return -1;
 			slot = hotbar;
 		}

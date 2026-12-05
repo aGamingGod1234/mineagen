@@ -4,6 +4,9 @@
 // edge by a wind charge burst, as the dragon's charge throws it. Three plain knock-offs, then three with a breath cloud on the column top, so
 // the breath run is holding when the fall starts. Each fall is judged on health lost (a 22-block drop costs 19 of 20).
 // KNOCKOFF_RULES=main leaves out default-end-fall (main's End set before it was a default).
+// KNOCKOFF_PILLAR=1: six plain throws, each from a column the body builds itself with the build action, holding the water
+// bucket in a full hotbar and carrying its end stone only in the pack (the 6 Dec End game where a pillar's block swapped in
+// over the held bucket and the next knock-off fell 22 blocks uncaught). Each row records where the bucket was at the top.
 // Usage: slot.sh live node scripts/quality/test-end-knockoff-live.mjs OUT (ARENA_JAR names the jar).
 import { readFile, writeFile, mkdir, cp, readdir, unlink, open } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -60,6 +63,7 @@ const results = { rules: null, falls: [], startedAt: Date.now() };
 // KNOCKOFF_TOP raises the column (default 78, cage height; the bot climbs to about y105-110 to shoot over the last crystals).
 const GROUND = 56, TOP = Number(process.env.KNOCKOFF_TOP ?? 78), CX = 0, CZ = 300;
 const arm = process.env.KNOCKOFF_RULES === 'main' ? 'main' : 'branch';
+const PILLAR = process.env.KNOCKOFF_PILLAR === '1';
 try {
 	for (let i = 0; i < 150; i++) { try { rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, connectTimeoutMs: 500, commandTimeoutMs: 5000 }); await rcon.connect(); break; } catch (e) { await rcon?.close(); if (i === 149) throw e; await sleep(1000); } }
 	rate = installTickRate({ command: text => command(text) }, unshownTickRate('not played in the 20 v 60 TPS A/B'));
@@ -79,13 +83,17 @@ try {
 	await command(`gamemode survival ${agent}`);
 	await command(`effect give ${agent} minecraft:saturation 1200 4 true`);
 	// The kit goes back on before every fall: a death drops it.
-	const kit = async () => { for (const [slot, item] of [['armor.head', 'iron_helmet'], ['armor.chest', 'iron_chestplate'], ['armor.legs', 'iron_leggings'], ['armor.feet', 'iron_boots'], ['hotbar.0', 'iron_sword'], ['hotbar.1', 'bow'], ['hotbar.2', 'end_stone 32'], ['hotbar.3', 'water_bucket']]) await command(`item replace entity ${agent} ${slot} with minecraft:${item}`); };
+	// The pillar kit fills all nine hotbar slots, bucket in slot 3, with the column's end stone only in the pack.
+	const PILLAR_KIT = [['armor.head', 'iron_helmet'], ['armor.chest', 'iron_chestplate'], ['armor.legs', 'iron_leggings'], ['armor.feet', 'iron_boots'],
+		['hotbar.0', 'iron_sword'], ['hotbar.1', 'bow'], ['hotbar.2', 'iron_pickaxe'], ['hotbar.3', 'water_bucket'], ['hotbar.4', 'shield'],
+		['hotbar.5', 'cooked_beef 8'], ['hotbar.6', 'flint_and_steel'], ['hotbar.7', 'oak_log 8'], ['hotbar.8', 'oak_planks 8'], ['inventory.0', 'end_stone 32']];
+	const kit = async () => { if (PILLAR) { await command(`clear ${agent}`); for (const [slot, item] of PILLAR_KIT) await command(`item replace entity ${agent} ${slot} with minecraft:${item}`); return; } for (const [slot, item] of [['armor.head', 'iron_helmet'], ['armor.chest', 'iron_chestplate'], ['armor.legs', 'iron_leggings'], ['armor.feet', 'iron_boots'], ['hotbar.0', 'iron_sword'], ['hotbar.1', 'bow'], ['hotbar.2', 'end_stone 32'], ['hotbar.3', 'water_bucket']]) await command(`item replace entity ${agent} ${slot} with minecraft:${item}`); };
 	await end(`forceload add ${CX - 16} ${CZ - 16} ${CX + 16} ${CZ + 16}`); await sleep(2000);
 	await end(`fill ${CX - 10} ${GROUND} ${CZ - 10} ${CX + 10} ${GROUND} ${CZ + 10} minecraft:end_stone`);
 	const clearIsland = async () => {
 		await end('kill @e[type=minecraft:area_effect_cloud]'); await end('kill @e[type=minecraft:dragon_fireball]'); await end('kill @e[type=minecraft:enderman]'); await end('kill @e[type=minecraft:item]');
 		await end(`fill ${CX - 10} ${GROUND + 1} ${CZ - 10} ${CX + 10} ${TOP + 4} ${CZ + 10} minecraft:air`);
-		await end(`fill ${CX} ${GROUND + 1} ${CZ} ${CX} ${TOP} ${CZ} minecraft:end_stone`);
+		if (!PILLAR) await end(`fill ${CX} ${GROUND + 1} ${CZ} ${CX} ${TOP} ${CZ} minecraft:end_stone`);
 	};
 	await command('scoreboard objectives add fixture_deaths deathCount');
 	const deaths = () => deathCounter(command, agent, { objective: 'fixture_deaths', unsetIsZero: true });
@@ -112,7 +120,46 @@ try {
 		}
 		return null;
 	};
-	await toTop();
+	// A body action sent straight to the mod, as the coordinator sends one.
+	let ordinal = 0;
+	const act = async (actionType, args) => {
+		const actionId = `knockoff-${++ordinal}`;
+		const payload = { actionId, traceId: actionId, goalRevision: record.goalRevision, actionType, arguments: args,
+			provenance: { provider: record.provider, model: record.model, reasoningEffort: record.reasoningEffort, serviceTier: record.serviceTier, traceId: actionId, programId: 'knockoff-fixture', programVersion: 1, sourceStepId: actionId, eventSequence: observation?.eventSequence ?? 0 } };
+		const next = inbox.wait('action_result', e => e.payload.actionId === actionId && ['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(e.payload.state), 90000);
+		await bridge.send('action_command', record.agentId, payload);
+		const r = (await next).payload;
+		await bridge.send('action_result_ack', record.agentId, { actionId, goalRevision: record.goalRevision }).catch(() => {});
+		return { state: r.state, reasonCode: r.reasonCode ?? null, message: String(r.message ?? '').slice(0, 200) };
+	};
+	// Where the full bucket is: hotbar N (or hand) is in the catch's reach, pack N is not.
+	const bucketPlace = o => {
+		const items = (o?.inventory?.items ?? []).filter(i => i?.itemId === 'minecraft:water_bucket' && (i.count ?? 1) > 0);
+		const selected = o?.inventory?.selectedSlot;
+		const slots = items.map(i => i.slot === 'mainhand' ? selected : i.slot);
+		const reach = slots.find(slot => slot === 'offhand' || Number.isInteger(slot) && slot >= 0 && slot < 9);
+		if (reach !== undefined) return `hotbar ${reach}`;
+		const pack = slots.find(slot => Number.isInteger(slot) && slot >= 9);
+		return pack !== undefined ? `pack ${pack}` : 'none';
+	};
+	// Each pillar stands on a fresh cell: the body remembers the blocks of a column it saw, and the operator's clearing
+	// leaves that memory standing (the next pillar on the same cell stopped at a remembered block over the head).
+	let pillars = 0;
+	const pillarUp = async row => {
+		row.column = { x: CX, z: CZ - 7 + 3 * (pillars++ % 6) };
+		await end(`tp ${agent} ${CX + 0.5} ${GROUND + 1} ${row.column.z + 0.5} 90 20`);
+		await command(`effect give ${agent} minecraft:instant_health 1 5 true`);
+		await sleep(1500);
+		row.select = await act('select_item', { itemId: 'minecraft:water_bucket' });
+		row.heldBefore = bucketPlace(await observe());
+		row.pillar = await act('build', { structure: 'pillar', size: TOP - GROUND, itemId: 'minecraft:end_stone', timeoutMs: 60000 });
+		await sleep(1000);
+		const o = await observe();
+		row.bucketAtTop = bucketPlace(o);
+		lastPlace = { dimension: o.world?.dimension ?? null, y: o.position?.y ?? null, onGround: o.player?.onGround ?? null };
+		return o?.world?.dimension === 'minecraft:the_end' && Math.abs(o.position.y - (TOP + 1)) < 0.3 && o.player?.onGround ? o : null;
+	};
+	if (PILLAR) { await end(`tp ${agent} ${CX + 0.5} ${GROUND + 1} ${CZ + 6.5} 90 20`); await sleep(2000); } else await toTop();
 	revision += 1;
 	await bridge.send('reflex_update', record.agentId, { revision, rules, yield: false });
 	for (let i = 0; i < 40 && (await observe()).reflexes?.revision !== revision; i++) await sleep(100);
@@ -120,8 +167,9 @@ try {
 	const reflexEvents = (o, since) => (o.reflexes?.events ?? []).filter(event => (event.seq ?? 0) > since).map(event => `${event.id} ${event.outcome}${event.detail ? `: ${event.detail}` : ''}`);
 	const fall = async (breath) => {
 		await kit();
-		const top = await toTop();
-		const row = { breath, placed: Boolean(top) };
+		const row = { breath };
+		const top = PILLAR ? await pillarUp(row) : await toTop();
+		row.placed = Boolean(top);
 		if (!top) { row.notExercised = 'the body never stood on the column top'; row.lastPlace = lastPlace; return row; }
 		const tick0 = lastSeq(top);
 		if (breath) {
@@ -140,7 +188,7 @@ try {
 		// The throw: a wind charge bursts against the body from the west and blows it east off the top, as the dragon's
 		// charge does, with no command (a waiting command never ran under the breath hold; a teleport into the air left
 		// later teleports reverted to the landing).
-		else await end(`summon minecraft:wind_charge ${CX - 1.5} ${o.position.y + 0.6} ${CZ + 0.5} {Motion:[0.8d,0.0d,0.0d],acceleration_power:0.0d}`);
+		else await end(`summon minecraft:wind_charge ${o.position.x - 2} ${o.position.y + 0.6} ${o.position.z} {Motion:[0.8d,0.0d,0.0d],acceleration_power:0.0d}`);
 		const deaths0 = await deaths();
 		// A dead body sends no ready observation: the landing is read from the server (position, health, death count).
 		const at = async () => number((await command(`data get entity ${agent} Pos[1]`)) ?? '');
@@ -156,19 +204,20 @@ try {
 		if (!row.fell && !row.dead) row.notExercised = `the body did not fall off the column (ended at y ${row.endY})`;
 		else if (!row.dead && row.damage === null) row.notExercised = 'the vanilla damage counter was unreadable or went down';
 		row.caught = row.fell && !row.dead && Number.isFinite(row.damage) && row.damage < 2;
-		row.bucketBack = (await command(`data get entity ${agent} Inventory[{Slot:3b}].id`)).includes('water_bucket');
+		row.bucketBack = PILLAR ? Boolean(after) && bucketPlace(after).startsWith('hotbar') : (await command(`data get entity ${agent} Inventory[{Slot:3b}].id`)).includes('water_bucket');
 		row.reflex = after ? reflexEvents(after, tick0) : null;
 		row.firingAtThrow = o.reflexes?.firing?.id ?? null;
 		if (row.dead) { await command(`mineagen respawn ${agent}`).catch(() => {}); await sleep(3000); await command(`effect give ${agent} minecraft:saturation 1200 4 true`); }
 		return row;
 	};
 	for (let i = 0; i < 3; i++) { results.falls.push(await fall(false)); await clearIsland(); }
-	for (let i = 0; i < 3; i++) { results.falls.push(await fall(true)); await clearIsland(); }
+	for (let i = 0; i < 3; i++) { results.falls.push(await fall(!PILLAR)); await clearIsland(); }
 	const valid = results.falls.filter(row => !row.notExercised);
 	results.deaths = valid.filter(row => row.dead).length;
 	results.damageTaken = Math.round(valid.reduce((sum, row) => sum + (row.dead ? row.before : row.damage), 0) * 10) / 10;
 	results.summary = { arm, falls: valid.length, caught: valid.filter(row => row.caught).length, breathCaught: valid.filter(row => row.breath && row.caught).length,
-		bucketBack: valid.filter(row => row.bucketBack).length, deaths: results.deaths, jar: jarPath };
+		bucketBack: valid.filter(row => row.bucketBack).length, deaths: results.deaths, jar: jarPath,
+		...(PILLAR ? { pillar: true, bucketOnHotbarAtTop: valid.filter(row => row.bucketAtTop?.startsWith('hotbar')).length } : {}) };
 	if (valid.length < results.falls.length) results.notExercised = results.falls.find(row => row.notExercised).notExercised;
 	results.bar = 'every knock-off lands with under 2 health lost';
 	results.pass = valid.length === results.falls.length && valid.every(row => row.caught);

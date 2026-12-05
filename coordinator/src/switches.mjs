@@ -208,6 +208,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'end.fallCatch', env: 'MINEAGEN_END_FALL_CATCH', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Arms default-end-fall in the End: a fall of 4+ blocks places the water bucket below. End knock-off room, 10 runs a side: 60 of 60 throws caught against 0 of 60, deaths 0 against 30 (#277). off drops the rule; the equal-priority tie-break for falling rules stays in the mod.',
 		readers: ['coordinator/src/reflexes.mjs dimensionReflexes (per call)'] }),
+	// coordinator/src/native-tool-runtime.mjs #endBucketFirst: per call.
+	entry({ name: 'end.bucketHotbar', env: 'MINEAGEN_END_BUCKET_HOTBAR', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'In the End, a body command from an idle body first swaps a water bucket stored in slots 9-35 onto the hotbar, where the fall catch can place it. off leaves the bucket where it is.',
+		readers: ['coordinator/src/native-tool-runtime.mjs #endBucketFirst (per call)'] }),
 	// coordinator/src/dragon-fight-facts.mjs endCrystalFact(..., environment): per call.
 	entry({ name: 'end.highDescent', env: 'MINEAGEN_END_HIGH_DESCENT', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Feet above y75 in the End, the crystal fact adds how to come down a built column: dig_to shaft to the ground, no water poured on the top. In End games, 5 of 6 descents from y95+ died, each after a pour on the top or a sideways dig. off leaves the advice out.',

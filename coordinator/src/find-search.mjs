@@ -11,6 +11,7 @@ import { portalTarget, strongholdNearby, findPortalRoom } from './find-portal-ro
 import { nightMoveStop } from './night-cover.mjs';
 import { ENGAGE_CLOSE, SEARCH_LOW_HEALTH, creeperNear, pursuedByPack, searchDanger, threatRows } from './search-danger.mjs';
 import { getSwitch } from './switches.mjs';
+import { bucketHotbarMove } from './end-readiness.mjs';
 
 export const FIND_KINDS = Object.freeze(['block', 'biome', 'mob', 'structure']);
 export const DEFAULT_FIND_WITHIN = 512;
@@ -70,6 +71,8 @@ const DEPTHS = Object.freeze({ lava: -54, iron_ore: 16, deepslate_iron_ore: 16, 
 	deepslate_copper_ore: 48, coal_ore: 48, deepslate_coal_ore: 48 });
 const NETHER_DEPTHS = Object.freeze({ ancient_debris: 15 });
 // A dig that gets in the way of these stones may drop them for room; nothing else is ever dropped (obtain's crafts too).
+// What a climb keeps on the hotbar when the water bucket moves there (anything else, or a DISCARD stone, gives way).
+const CLIMB_HOTBAR_KEEP = /_pickaxe$|_sword$|_axe$|_shovel$|shield$|bucket$|flint_and_steel$|obsidian$|crafting_table$|furnace$/;
 export const DISCARD = Object.freeze(['minecraft:cobblestone', 'minecraft:cobbled_deepslate', 'minecraft:diorite', 'minecraft:andesite', 'minecraft:granite', 'minecraft:tuff', 'minecraft:dirt', 'minecraft:gravel']);
 // Body stops that are danger to answer now, shared with obtain (one list): damage, and every life-safety stop (lava,
 // fire, falling blocks, a void edge, air running out, a flooding tunnel).
@@ -925,20 +928,9 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return settle(await leg('escape the water', 'escape', { timeoutMs: 60_000 }));
 	};
 	const bucketToHotbar = async () => {
-		const items = observation?.inventory?.items ?? [];
-		const selected = observation?.inventory?.selectedSlot;
-		const slotOf = (item) => (item?.slot === 'mainhand' ? selected : item?.slot);
-		const isBucket = (item) => item?.itemId === 'minecraft:water_bucket';
-		if (items.some((item) => isBucket(item) && (item.slot === 'offhand' || slotOf(item) === 40 || (Number.isSafeInteger(slotOf(item)) && slotOf(item) < 9)))) return;
-		const bucket = items.find((item) => isBucket(item) && Number.isSafeInteger(item.slot) && item.slot >= 9 && item.slot <= 35);
-		if (bucket === undefined) return;
-		const hotbar = new Map(items.filter((item) => Number.isSafeInteger(slotOf(item)) && slotOf(item) < 9).map((item) => [slotOf(item), item.itemId]));
-		const options = [...Array(9).keys()].filter((slot) => slot !== selected);
-		const keep = /_pickaxe$|_sword$|_axe$|_shovel$|shield$|bucket$|flint_and_steel$|obsidian$|crafting_table$|furnace$/;
-		const into = options.find((slot) => !hotbar.has(slot)) ?? options.find((slot) => DISCARD.includes(hotbar.get(slot)))
-			?? options.find((slot) => !keep.test(hotbar.get(slot) ?? ''));
-		if (into === undefined) return;
-		await body.act('select_tool', { sourceSlot: bucket.slot, hotbarSlot: into, expectedItemId: 'minecraft:water_bucket', minRemainingDurability: 0 });
+		const move = bucketHotbarMove(observation, { keep: CLIMB_HOTBAR_KEEP, junk: DISCARD });
+		if (move === null) return;
+		await body.act('select_tool', move);
 		observation = await body.observe();
 	};
 
