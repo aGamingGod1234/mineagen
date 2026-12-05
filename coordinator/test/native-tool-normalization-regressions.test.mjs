@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MAX_CHAT_LENGTH, MAX_DURATION_MS } from '../src/constants.mjs';
-import { MINECRAFT_DYNAMIC_TOOLS, normalizeMinecraftToolCall, toolAdjustments } from '../src/native-minecraft-tools.mjs';
+import { MINECRAFT_DYNAMIC_TOOLS, minecraftCapabilities, normalizeMinecraftToolCall, toolAdjustments } from '../src/native-minecraft-tools.mjs';
 import { validateAction } from '../src/schema.mjs';
 
 const recipientId = '550e8400-e29b-41d4-a716-446655440000';
@@ -68,6 +68,29 @@ for (const [alias, actionType, base] of [
 		assert.equal(schema.properties.timeoutMs.minimum, 1);
 	});
 }
+
+// A live game (6 Dec): {"actionType":"respawn"} with no arguments object failed "arguments must be an object", and the
+// body lay dead about 2 more minutes until the model's next turn sent "arguments":{}. A left-out object is {} for every action.
+test('act without an arguments object reads it as {} for every action type, in act, startAction, replaceAction and sequence', () => {
+	const outcome = call => { try { return normalizeMinecraftToolCall(...call); } catch (error) { return { code: error.code, message: error.message }; } };
+	const actions = minecraftCapabilities({ section: 'actions' }).actions;
+	assert.ok(actions.length > 40);
+	for (const { actionType } of actions) {
+		assert.deepEqual(outcome(['act', { actionType }]), outcome(['act', { actionType, arguments: {} }]), actionType);
+		assert.deepEqual(outcome(['replaceAction', { actionId: 'a1', goalRevision: 1, actionType }]),
+			outcome(['replaceAction', { actionId: 'a1', goalRevision: 1, actionType, arguments: {} }]), actionType);
+		assert.deepEqual(outcome(['startAction', { actionType }]), outcome(['startAction', { actionType, arguments: {} }]), actionType);
+	}
+	const noArguments = actions.filter(action => action.requiredFields.length === 0 && action.actionType !== 'travel_to').map(action => action.actionType);
+	assert.deepEqual(noArguments.sort(), ['dismount', 'respawn', 'start_fall_flying', 'wake_up']);
+	for (const actionType of noArguments) assert.deepEqual(normalizeMinecraftToolCall('act', { actionType }), { kind: 'action', actionType, arguments: {} });
+	assert.deepEqual(normalizeMinecraftToolCall('sequence', { actions: [{ actionType: 'dismount' }, { actionType: 'wake_up' }] }),
+		normalizeMinecraftToolCall('sequence', { actions: [{ actionType: 'dismount', arguments: {} }, { actionType: 'wake_up', arguments: {} }] }));
+	// An action that needs fields still names them, not the missing object.
+	assert.throws(() => normalizeMinecraftToolCall('act', { actionType: 'look_at' }), error => error.code === 'INVALID_MINECRAFT_TOOL_ARGUMENTS' && !/arguments must be an object/.test(error.message));
+	// A present non-object is still refused.
+	for (const bad of [null, [], 'x', 1]) assert.throws(() => normalizeMinecraftToolCall('act', { actionType: 'respawn', arguments: bad }), /arguments must be an object/);
+});
 
 test('action aliases retain defaults, exact fields, and explicit mine autoAim expansion', () => {
 	const args = { x: 1, y: 64, z: 2 };

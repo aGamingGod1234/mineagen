@@ -70,6 +70,10 @@ public final class RouteMemory {
   if(p.onClimbable()) route.mark(at,WalkedRoute.CLIMBABLE);
   lastPosition=at;
  }
+ /** The nearest portal this body touched or saw in its current dimension since its last death; null when none. */
+ public WalkedRoute.Point portal(ServerPlayer p) {
+  return lastPortal!=null && lastPortal.dimension().equals(point(p).dimension()) ? lastPortal : null;
+ }
  public WalkedRoute.Path path(ServerPlayer p, String dimension, double x,double y,double z) {
   return path(p,dimension,x,y,z,Set.of());
  }

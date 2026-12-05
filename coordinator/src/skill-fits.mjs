@@ -601,7 +601,13 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 			return line(`${prep}; ${fortress}`, `no gold worn; ${planFacts}`);
 		}
 		if (pearlsShort > 0) return line(`get ${eyesPlanned} ender_pearls: warped-forest endermen, or barter_until with gold`, planFacts);
-		return line('return home through the portal', planFacts);
+		// The remembered Nether portal, by its coordinates: after the spawner the walk home is the next leg, and a line
+		// with no place left the model to dig the portal out of memory or wander.
+		const here = o.position ?? o.player?.position ?? {};
+		const home = knownPortal(o, memory, 'minecraft:the_nether') ?? (known?.frames ?? [])
+			.filter(f => f?.lit === true && f.dimension === 'minecraft:the_nether' && [f.x, f.y, f.z].every(Number.isFinite))
+			.sort((a, b) => Math.hypot(a.x - (here.x ?? 0), a.z - (here.z ?? 0)) - Math.hypot(b.x - (here.x ?? 0), b.z - (here.z ?? 0)))[0];
+		return line(home ? `return home through the portal at ${home.x},${home.y},${home.z}` : 'return home through the portal', planFacts);
 	}
 	const visitedNether = ok('visited:minecraft:the_nether') || [...(known.advancements ?? []), ...(o.advancements ?? [])]
 		.some(id => /^(minecraft:)?story\/enter_the_nether$/.test(id));
@@ -745,7 +751,12 @@ function litFrame(o, known) {
 
 // knownSources already scopes and withdraws sources. Never refill an empty result from historical frames or poi.
 function overworldPortal(o, memory) {
-	if (o.world?.dimension !== 'minecraft:overworld' || remembered(o, 'world')) return null;
+	return knownPortal(o, memory, 'minecraft:overworld');
+}
+
+/** The nearest remembered nether_portal in `dimension`, when the body is in it; null otherwise. */
+function knownPortal(o, memory, dimension) {
+	if (o.world?.dimension !== dimension || remembered(o, 'world')) return null;
 	const scoped = row => (row.worldId === undefined || row.worldId === o.world?.worldId)
 		&& (row.dimension === undefined || row.dimension === o.world?.dimension);
 	const known = memory?.known;
