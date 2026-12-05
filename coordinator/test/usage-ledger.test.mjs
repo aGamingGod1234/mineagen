@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { callCostUsd, registerDiscoveredPrice } from '../src/call-cost.mjs';
-import { UsageLedger, hoursUntil, seriesRates, warningLevel } from '../src/usage-ledger.mjs';
+import { UsageLedger, hoursUntil, rosterForTrace, seriesRates, warningLevel } from '../src/usage-ledger.mjs';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -132,7 +132,7 @@ test('plan-percent windows: rate, projection, reset-first and one warning per le
 	assert.deepEqual([account.warning, account.account, account.plan, account.limitKind], ['yellow', 'some...', 'pro', 'plan_percent']);
 	assert.deepEqual(account.agents, ['sol-1'], 'account rows name their agents instead of being copied into them');
 	assert.equal(warnings.length, 1);
-	assert.match(warnings[0].message, /Codex \(some...\) usage warning: weekly window 84% used, about 2 h to the limit/);
+	assert.equal(warnings[0].message, 'Codex usage warning: weekly window 84% used, about 2 h to the limit.', 'the account name stays out of the message');
 	ledger.recordAllowance('codex', { primary: { usedPercent: 84, windowDurationMins: 10080, resetsAt }, secondary: null });
 	assert.equal(warnings.length, 1);
 	time.advance(30 * MINUTE);
@@ -182,4 +182,16 @@ test('the roster covers every agent at once plus one row per account', () => {
 	ledger.removeAgent('deep-1');
 	assert.deepEqual(ledger.roster().agents.map((row) => row.agentId), ['sol-1', 'opus-1']);
 	assert.ok(Buffer.byteLength(JSON.stringify(roster)) < 8_000);
+});
+
+test('the roster written to run records drops the account name; the live roster keeps it for the Usage cards', () => {
+	const ledger = new UsageLedger({ now: clock().now });
+	ledger.registerAgent(sol);
+	ledger.setAccount('codex', { name: 'some...', plan: 'pro' });
+	const live = ledger.roster();
+	assert.equal(live.accounts.find((row) => row.provider === 'codex').account, 'some...');
+	const traced = rosterForTrace(live);
+	assert.equal(JSON.stringify(traced).includes('some...'), false);
+	assert.equal(traced.accounts.find((row) => row.provider === 'codex').plan, 'pro');
+	assert.deepEqual(traced.agents, live.agents);
 });
