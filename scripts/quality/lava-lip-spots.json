@@ -594,10 +594,10 @@
 						"attack": false,
 						"use": false,
 						"yaw": -90,
-						"pitch": 40,
+						"pitch": 25,
 						"selectedSlot": 0,
 						"hand": "main",
-						"ticks": 2
+						"ticks": 40
 					}
 				}
 			},
