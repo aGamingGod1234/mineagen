@@ -27,6 +27,8 @@ const ROUTE_SOURCE_BLOCKS = new RegExp(`${SOURCE_BLOCKS.source}|^minecraft:nethe
 const KINDS = ['inventory', 'world', 'milestone', 'manual'];
 const STATES = ['pending', 'active', 'complete', 'lost'];
 const MAX_PLAN_BYTES = 12_288;
+// A failed food hunt keeps the stock released after a death only within this many blocks of where it failed (#336).
+const FOOD_RELEASE_RANGE = 96;
 export const TASK_PLAN_SCHEMA = {
  type: 'object', additionalProperties: false, required: ['steps'], properties: {
   steps: { type: 'array', maxItems: 48, items: { type: 'object', additionalProperties: false,
@@ -187,7 +189,9 @@ export class LiveTaskViews {
   const dead = observation.player?.dead === true || observation.continuity?.phase === 'dead';
   const died = dead && !state.wasDead, revived = !dead && state.wasDead;
   // A corpse sample may lack the world; the last live dimension is where the death happened.
-  if (died) { state.foodHandback = null; state.woodHandback = null; state.deaths++; state.effect = `died in ${String(observation.world?.dimension ?? state.liveDimension ?? 'this world').replace(/^minecraft:/, '')}`; state.liveInventory = null; }
+  // A food hunt that found no animals stays released across deaths in this world (#336: each life re-learned it from zero);
+  // an animal in view still brings the stock back (skill-fits.mjs food_stock). The wood release is per life.
+  if (died) { state.woodHandback = null; state.deaths++; state.effect = `died in ${String(observation.world?.dimension ?? state.liveDimension ?? 'this world').replace(/^minecraft:/, '')}`; state.liveInventory = null; }
   if (!dead && identifier(observation.world?.dimension)) {
    // The first dimension seen is no change; a later one is.
    if (state.liveDimension !== null && state.liveDimension !== observation.world.dimension) state.dimensionSince = Number.isFinite(observation.observedAtEpochMs) ? observation.observedAtEpochMs : this.#now();
@@ -254,7 +258,7 @@ export class LiveTaskViews {
  }
  /**
   * A food obtain or animal find that came back without a source (foodStockHandback) releases the route's cooked-meat
-  * stock for this life in this world, and a wood obtain likewise (woodStockHandback) the trip's wood step. Not saved:
+  * stock in this world, across deaths, and a wood obtain (woodStockHandback) the trip's wood step for this life. Not saved:
   * after a restart the step heads the route again until the next one.
   */
  noteFoodHandback(record, tool, result) {
@@ -263,7 +267,9 @@ export class LiveTaskViews {
   if (!beatsTheGame(record.currentGoalSpec) || !food && !wood) return false;
   const state = this.#state(record), o = state.observation;
   if (!currentSample(o) || deadSample(o) || !state.worldId || !Number.isFinite(o.observedAtEpochMs)) return false;
-  state[food ? 'foodHandback' : 'woodHandback'] = { at: o.observedAtEpochMs, worldId: state.worldId, deaths: state.deaths };
+  const at = o.position ?? o.player;
+  state[food ? 'foodHandback' : 'woodHandback'] = { at: o.observedAtEpochMs, worldId: state.worldId, deaths: state.deaths,
+   ...([at?.x, at?.z].every(Number.isFinite) ? { x: at.x, z: at.z, dimension: o.world?.dimension ?? null } : {}) };
   return true;
  }
  /** An obtain of an End kit item that came back failed (not a danger stop) releases that fix on the route line this life. */
@@ -729,9 +735,13 @@ export class LiveTaskViews {
  // A queued sample from before the hand-back still shows the stock it saw.
  #routeNow(record, current, state) {
   if (!beatsTheGame(record.currentGoalSpec)) return null;
-  const released = handback => handback != null && handback.worldId === current.worldId && handback.deaths === state.deaths
+  const released = (handback, life = true) => handback != null && handback.worldId === current.worldId && (!life || handback.deaths === state.deaths)
    && handback.at <= state.observation?.observedAtEpochMs;
-  const foodHandedBack = released(current.foodHandback), woodHandedBack = released(current.woodHandback);
+  // Across deaths the food release holds only near where the hunt found nothing: a respawn far away is new ground.
+  const here = state.observation?.position ?? state.observation?.player, food = current.foodHandback;
+  const near = food?.deaths === state.deaths || [food?.x, food?.z, here?.x, here?.z].every(Number.isFinite)
+   && (food.dimension ?? null) === (state.observation?.world?.dimension ?? null) && Math.hypot(here.x - food.x, here.z - food.z) <= FOOD_RELEASE_RANGE;
+  const foodHandedBack = released(food, false) && near, woodHandedBack = released(current.woodHandback);
   const kitHandedBack = new Set((current.kitHandbacks ?? []).filter(row => row.worldId === current.worldId && row.deaths === state.deaths).map(row => row.item));
   const diedSincePortal = Number.isSafeInteger(state.portalDeaths) && state.deaths > state.portalDeaths;
   return routeLine({ observation: state.observation, known: state.known, memory: this.#memory(record, state, ROUTE_SOURCE_BLOCKS), foodHandedBack, woodHandedBack, kitHandedBack, diedSincePortal, evaluate: evaluatePlanCheck, instincts: this.#instincts });

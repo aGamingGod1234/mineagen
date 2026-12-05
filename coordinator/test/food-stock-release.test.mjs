@@ -15,9 +15,9 @@ process.env.MINEAGEN_FOOD_FLOOR = 'off';
 const item = (id, count = 1) => ({ itemId: `minecraft:${id}`, count });
 const TOOLS = [item('stone_pickaxe'), item('furnace')];
 const COW = { type: 'minecraft:cow', distance: 8, alive: true };
-const sample = (items = TOOLS, { entities = [], foodLevel = 20, health = 20, at = 1000, world = 'w1', dimension = 'minecraft:overworld', dead = false } = {}) => ({
-	ready: true, observedAtEpochMs: at, world: { worldId: world, dimension }, position: { x: 0, y: 64, z: 0 },
-	player: { x: 0, y: 64, z: 0, health, foodLevel, ...(dead ? { dead: true } : {}) }, inventory: { items }, entities });
+const sample = (items = TOOLS, { entities = [], foodLevel = 20, health = 20, at = 1000, world = 'w1', dimension = 'minecraft:overworld', dead = false, x = 0 } = {}) => ({
+	ready: true, observedAtEpochMs: at, world: { worldId: world, dimension }, position: { x, y: 64, z: 0 },
+	player: { x, y: 64, z: 0, health, foodLevel, ...(dead ? { dead: true } : {}) }, inventory: { items }, entities });
 const route = (o, { known = emptyKnown(), foodHandedBack = false, woodHandedBack = false } = {}) => routeLine({ observation: o, known, foodHandedBack, woodHandedBack, evaluate: evaluatePlanCheck });
 const spec = immutableGoalSpec('beat the game', { type: 'entity_killed_by_agent', entityType: 'minecraft:ender_dragon', afterGoalStart: true });
 const record = () => ({ agentId: 'food-stock', currentGoal: 'beat the game', currentGoalSpec: spec, goalRevision: 1 });
@@ -100,12 +100,12 @@ test('only a sourceless food obtain or animal find counts as a hand-back', async
 	]) assert.equal(await released(tool, result), false, JSON.stringify([tool, result]));
 });
 
-test('a hand-back lasts one life in one world, is not restored on restart and skips older samples', async () => {
-	for (const boundary of ['death', 'world', 'goal', 'restart']) {
+test('a hand-back lasts in one world and area, is not restored on restart and skips older samples', async () => {
+	for (const boundary of ['far respawn', 'world', 'goal', 'restart']) {
 		let views = new LiveTaskViews(); const r = record();
 		await views.observe(r, sample());
 		views.noteFoodHandback(r, OBTAIN, NO_SOURCE);
-		if (boundary === 'death') { await views.observe(r, sample([], { at: 2000, dead: true })); await views.observe(r, sample(TOOLS, { at: 3000 })); }
+		if (boundary === 'far respawn') { await views.observe(r, sample([], { at: 2000, dead: true })); await views.observe(r, sample(TOOLS, { at: 3000, x: 400 })); }
 		if (boundary === 'world') await views.observe(r, sample(TOOLS, { at: 2000, world: 'w2' }));
 		if (boundary === 'goal') { r.currentGoalSpec = immutableGoalSpec('beat the game', spec.predicate, 2); await views.observe(r, sample(TOOLS, { at: 2000 })); }
 		if (boundary === 'restart') { views = new LiveTaskViews(); await views.observe(r, sample(TOOLS, { at: 2000 })); }
@@ -118,6 +118,12 @@ test('a hand-back lasts one life in one world, is not restored on restart and sk
 	assert.match(views.continuity(r).route, /obtain log count \d+ before going down/);
 	await views.observe(r, sample(TOOLS, { at: 3000 }));
 	assert.match(views.continuity(r).route, /obtain log count \d+ before going down/, 'later samples in the same life keep the release');
+	// #336: a death no longer forgets a hunt that found no animals here; each life re-learned it, hunting again.
+	await views.observe(r, sample([], { at: 4000, dead: true }));
+	await views.observe(r, sample(TOOLS, { at: 5000, x: 60 }));
+	assert.match(views.continuity(r).route, /obtain log count \d+ before going down/, 'a respawn near the failed hunt keeps the release');
+	await views.observe(r, sample(TOOLS, { at: 6000, x: 60, entities: [COW] }));
+	assert.match(views.continuity(r).route, /obtain cooked_beef count 8/, 'an animal in view brings the stock back');
 });
 
 test('the production coordinator records a failed food obtain before the next wake', { timeout: 15000 }, async t => {
