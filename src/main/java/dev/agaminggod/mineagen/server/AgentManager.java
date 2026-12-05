@@ -1777,6 +1777,8 @@ public final class AgentManager {
 				: Optional.of(pendingLegacy.legacyPlayer());
 		retainedDeadPlayers().remove(record.agentId());
 		PovSessionRuntime.onAgentRemoved(server, record.agentId());
+		// While the agent is still registered, so its firing ends on the real body and its lease is returned.
+		dev.agaminggod.mineagen.server.runtime.reflex.ReflexEngine.existing(server).ifPresent(reflexes -> reflexes.forget(record.agentId()));
 		AgentInputRuntime.clear(server, record.agentId());
 		long terminalRevision = record.goalRevision() == Long.MAX_VALUE
 				? Long.MAX_VALUE
