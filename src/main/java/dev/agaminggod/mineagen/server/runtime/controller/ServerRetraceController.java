@@ -249,7 +249,7 @@ public final class ServerRetraceController implements ServerController {
   without.addAll(RouteMemory.of(p).around(unreachable,BLOCKED_RADIUS));
   without.add(unreachable);
   WalkedRoute.Path again=RouteMemory.of(p).path(p,dimension,x,y,z,without);
-  if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_REPLAN {} after {} toward {}: {}",replans+1,result.reasonCode(),unreachable,again==null?"no other remembered way":again.points().size()+" waypoints");
+  if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_REPLAN {} after {} toward {} from {} leaving out {}: {}",replans+1,result.reasonCode(),unreachable,RouteMemory.point(p),without,again==null?"no other remembered way":again.points().size()+" waypoints, join "+again.join()+" at "+again.points().getFirst()+"; route around here "+RouteMemory.of(p).around(RouteMemory.point(p),3));
   if(again==null) return null;
   blocked.clear();blocked.addAll(without);
   replans++;
