@@ -283,6 +283,21 @@ test('up names the last open sky and retrace only under cover well below it', ()
 	assert.equal(upLine(under(12), null), null, 'no sky remembered');
 });
 
+test('up offers retrace only when the mod says the walked route reaches open sky (#332)', () => {
+	const under = (wayUp) => ({ ready: true, player: { dead: false, skyOpen: false, x: 380.7, y: 12, z: -258.7 }, world: { dimension: 'minecraft:overworld' }, routeMemory: { walkedCells: 400, wayUp } });
+	const sky = { x: 331.4, y: 73, z: -268.2, dimension: 'minecraft:overworld' };
+	const reached = { connected: true, dimension: 'minecraft:overworld', x: 360, y: 70, z: -250, length: 142, waypoints: 30 };
+	assert.equal(upLine(under(reached), sky), 'walked way up: open sky @360,70,-250 dy+58, 142 blocks of your own route; travel_to retrace:true there walks it');
+	assert.match(upLine(under({ ...reached, join: 6 }), sky), /142 blocks of your own route from 6 blocks off it; travel_to retrace:true/);
+	assert.ok(Buffer.byteLength(upLine(under({ ...reached, x: -29_999_999, z: -29_999_999, length: 99_999, join: 8 }), sky)) <= UP_LINE_BYTES);
+	assert.equal(upLine(under({ connected: false }), sky), 'last open sky @331,73,-269 dy+61; no remembered walked route from here reaches open sky (retrace refuses)',
+		'a sky spot the route cannot reach (before a death, above a fall) is named without promising a retrace');
+	assert.doesNotMatch(upLine(under({ connected: false }), sky), /travel_to retrace:true/);
+	assert.equal(upLine(under({ connected: false }), null), null, 'nothing to name');
+	assert.equal(upLine(under({ ...reached, y: 14 }), sky), null, 'the walked way reaches sky within 3 blocks of this height');
+	assert.equal(upLine(under({ ...reached, dimension: 'minecraft:the_nether' }), sky), null);
+});
+
 test('the live view remembers the last open sky and shows up once under cover', async () => {
 	const views = new LiveTaskViews();
 	const record = { agentId: 'up-agent', goalRevision: 1, currentGoal: 'Beat the game' };

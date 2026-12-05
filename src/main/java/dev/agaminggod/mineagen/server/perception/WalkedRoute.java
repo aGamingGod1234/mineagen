@@ -8,14 +8,18 @@ public final class WalkedRoute {
  public record Point(String dimension, int x, int y, int z) {
   public double distance(Point b) { return dimension.equals(b.dimension) ? Math.sqrt(Math.pow(x-b.x,2)+Math.pow(y-b.y,2)+Math.pow(z-b.z,2)) : Double.POSITIVE_INFINITY; }
  }
- public record Path(List<Point> points, double length, Set<String> hazards) {}
+ /** join: how far the body stood off the remembered route where it joined it (0 when it stood on it). */
+ public record Path(List<Point> points, double length, Set<String> hazards, double join) {}
  private final Map<Point, Set<Point>> edges = new HashMap<>();
  private final Map<Point, Set<String>> hazards = new HashMap<>();
  private Point previous;
  private boolean portal;
+ private int version;
+ /** Changes whenever a footstep or link is added, so a search over the route can be cached until it does. */
+ public int version() { return version; }
  public void disconnect() { previous = null; portal = false; }
  public void step(Point at, boolean atPortal) {
-  edges.computeIfAbsent(at, k -> new LinkedHashSet<>());
+  if (edges.putIfAbsent(at, new LinkedHashSet<>()) == null) version++;
   if (previous != null && !previous.equals(at)) {
    if (previous.dimension.equals(at.dimension) && previous.distance(at) <= 5) connect(previous, at, true, !atPortal && !portal);
    else if (!previous.dimension.equals(at.dimension) && portal) {
@@ -26,8 +30,8 @@ public final class WalkedRoute {
   previous = at; portal = atPortal;
  }
  private void connect(Point a, Point b, boolean reverse, boolean walked) {
-  edges.get(a).add(b);
-  if (reverse) edges.get(b).add(a);
+  if (edges.get(a).add(b)) version++;
+  if (reverse && edges.get(b).add(a)) version++;
   if (walked && a.dimension.equals(b.dimension) && a.x==b.x && a.z==b.z && a.y!=b.y) { mark(a,"shaft: existing ladder/water if intact; blocks to pillar up; water bucket and pickaxe to reopen downward"); mark(b,"shaft: existing ladder/water if intact; blocks to pillar up; water bucket and pickaxe to reopen downward"); }
   if (walked && a.dimension.equals(b.dimension) && a.distance(b)>1.75) { mark(a,"jump or gap: blocks may be needed on return"); mark(b,"jump or gap: blocks may be needed on return"); }
   if (walked && a.dimension.equals(b.dimension) && Math.abs(a.y-b.y)>1) { mark(a,"vertical step: blocks may be needed on return"); mark(b,"vertical step: blocks may be needed on return"); }
@@ -35,33 +39,58 @@ public final class WalkedRoute {
  public void mark(Point at, String hazard) { hazards.computeIfAbsent(at, k -> new LinkedHashSet<>()).add(hazard); }
  public int size() { return edges.size(); }
  public boolean climbable(Point at) { return hazards.getOrDefault(at,Set.of()).contains(CLIMBABLE); }
- public Path path(Point from, Point target) {
-  // The body must stand on the remembered route. A nearby tunnel behind a wall is not an entry.
-  Point end = nearest(target, 2.5);
+ public Path path(Point from, Point target) { return path(from, target, Set.of()); }
+ /** The walked way from the body to the remembered footstep nearest the target, leaving out the footsteps in avoid. */
+ public Path path(Point from, Point target, Set<Point> avoid) {
+  Point end = nearest(target, 2.5, avoid);
   if (end == null) return null;
+  return search(from, end::equals, target, avoid);
+ }
+ /** The walked way from the body to the nearest (by walked length) of the goal footsteps, or null when none connects. */
+ public Path nearestOf(Point from, Set<Point> goals) {
+  if (goals.isEmpty()) return null;
+  return search(from, goals::contains, null, Set.of());
+ }
+ /**
+  * Off the route, how far the body may stand from a remembered footstep it joins: a short seen-terrain leg, a few blocks
+  * across and up to three floors up or down (a respawn bed beside the old tunnel, a drop, a cave floor below it).
+  */
+ public static final double JOIN_REACH=8.0D;
+ public static final int JOIN_FLOORS=3;
+ /** A join leg costs more than walking the same length of remembered route: unseen footing, and each floor is a climb or drop. */
+ static final double JOIN_WEIGHT=1.5D, JOIN_FLOOR_COST=3.0D;
+ private Path search(Point from, java.util.function.Predicate<Point> goal, Point target, Set<Point> avoid) {
+  // The body standing on the remembered route (within 2 blocks, the same floor) joins it as before. Portal exits and
+  // bed spawns vary within a small area: only when no such footstep leads on does a short join leg to a nearby
+  // footstep, up to JOIN_FLOORS up or down, start the way. Every joining leg still needs fresh visible footing in the
+  // controller; this is not a claim that the terrain between is open.
+  Path walked = search(from, goal, target, avoid, false);
+  return walked != null ? walked : search(from, goal, target, avoid, true);
+ }
+ private Path search(Point from, java.util.function.Predicate<Point> goal, Point target, Set<Point> avoid, boolean join) {
   Map<Point, Double> costs = new HashMap<>(); Map<Point, Point> parent = new HashMap<>();
   record Pending(Point at, double cost) {}
   PriorityQueue<Pending> queue = new PriorityQueue<>(Comparator.comparingDouble(Pending::cost));
-  // Portal exits and bed spawns vary within a small area. Join the nearby remembered route with ordinary local
-  // travel rather than forcing an immediate round trip through the portal just crossed. Every joining leg still
-  // needs fresh visible footing in the controller; this is not a claim that adjacent terrain is open.
   for(Point entry:edges.keySet()) {
-   double gap=from.distance(entry);
-   if(gap<=2.0 && entry.y==from.y) {costs.put(entry,gap);queue.add(new Pending(entry,gap));}
+   if(avoid.contains(entry) || !entry.dimension.equals(from.dimension)) continue;
+   double cost=joinCost(from,entry,join);
+   if(Double.isFinite(cost)) {costs.put(entry,cost);queue.add(new Pending(entry,cost));}
   }
   if(queue.isEmpty()) return null;
+  Point end=null;
   while (!queue.isEmpty()) {
    Pending p=queue.remove();
    if (p.cost > costs.get(p.at)) continue;
-   if (p.at.equals(end)) break;
+   if (goal.test(p.at)) {end=p.at;break;}
    for (Point next: edges.get(p.at)) {
+    if (avoid.contains(next)) continue;
     double d=p.at.dimension.equals(next.dimension)?p.at.distance(next):8;
     double cost=p.cost+d;
     if (cost >= costs.getOrDefault(next,Double.POSITIVE_INFINITY)) continue;
     costs.put(next,cost); parent.put(next,p.at); queue.add(new Pending(next,cost));
    }
   }
-  if (!costs.containsKey(end)) return null;
+  if (end == null) return null;
   List<Point> full=new ArrayList<>(); Set<String> risks=new LinkedHashSet<>();
   for (Point at=end; at!=null; at=parent.get(at)) { full.add(at); risks.addAll(hazards.getOrDefault(at,Set.of())); }
   Collections.reverse(full);
@@ -85,9 +114,25 @@ public final class WalkedRoute {
    }
    compact.add(p);
   }
-  double walked=from.distance(full.getFirst())+end.distance(target);
+  double joined=from.distance(full.getFirst());
+  double walked=joined+(target==null?0:end.distance(target));
   for(int i=1;i<full.size();i++) if(full.get(i-1).dimension.equals(full.get(i).dimension)) walked+=full.get(i-1).distance(full.get(i));
-  return new Path(List.copyOf(compact),walked,Set.copyOf(risks));
+  return new Path(List.copyOf(compact),walked,Set.copyOf(risks),join?joined:0);
+ }
+ /** The cost of starting the route at entry: on it (within 2, same floor) or, for a join, a weighted short leg to it. */
+ static double joinCost(Point from, Point entry, boolean join) {
+  double gap=from.distance(entry);
+  if(!join) return gap<=2.0 && entry.y==from.y ? gap : Double.POSITIVE_INFINITY;
+  double across=Math.hypot(entry.x-from.x,entry.z-from.z);
+  int floors=Math.abs(entry.y-from.y);
+  if(across>JOIN_REACH || floors>JOIN_FLOORS) return Double.POSITIVE_INFINITY;
+  return JOIN_WEIGHT*across+JOIN_FLOOR_COST*floors;
+ }
+ /** Remembered footsteps within radius of at: the stretch of route around a waypoint a leg could not reach. */
+ public Set<Point> around(Point at, double radius) {
+  Set<Point> out=new HashSet<>();
+  for(Point p:edges.keySet()) if(p.distance(at)<=radius) out.add(p);
+  return out;
  }
  static boolean stairCorner(Point a,Point b,Point p) {
   if (!a.dimension.equals(b.dimension) || !b.dimension.equals(p.dimension)) return false;
@@ -105,7 +150,7 @@ public final class WalkedRoute {
   for(Point at:edges.keySet()) if(at.dimension.equals(from.dimension) && at.x==from.x && at.z==from.z && at.y>from.y && at.y-from.y<=maxRise && !skip.contains(at)) above.add(at);
   if(above.isEmpty()) return List.of();
   // One search backwards from the target's end covers every candidate: the walked cost from each footstep to it.
-  Point end=nearest(target,2.5);
+  Point end=nearest(target,2.5,Set.of());
   if(end==null) return List.of();
   Map<Point,List<Point>> incoming=new HashMap<>();
   for(Map.Entry<Point,Set<Point>> e:edges.entrySet()) for(Point next:e.getValue()) incoming.computeIfAbsent(next,k->new ArrayList<>()).add(e.getKey());
@@ -145,10 +190,10 @@ public final class WalkedRoute {
   }
   return best;
  }
- private Point nearest(Point p,double limit) {
-  if (edges.containsKey(p)) return p;
+ private Point nearest(Point p,double limit,Set<Point> avoid) {
+  if (edges.containsKey(p) && !avoid.contains(p)) return p;
   Point best=null; double d=limit;
-  for (Point at:edges.keySet()) { double next=at.distance(p); if(next<d) {d=next;best=at;} }
+  for (Point at:edges.keySet()) { double next=at.distance(p); if(next<d && !avoid.contains(at)) {d=next;best=at;} }
   return best;
  }
 }

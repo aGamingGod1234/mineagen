@@ -35,6 +35,13 @@ public final class ServerRetraceController implements ServerController {
  private int beforeIndex;
  private int shortcutLook;
  private int buriedChecks;
+ /** Remembered footsteps around waypoints a leg of this retrace could not reach; searches leave them out. */
+ private final java.util.Set<WalkedRoute.Point> blocked=new java.util.HashSet<>();
+ private int replans;
+ /** How many times one retrace searches its remembered route again around a stretch it could not walk before handing back. */
+ static final int MAX_REPLANS=3;
+ /** How far around an unreachable waypoint remembered footsteps count as the same blocked stretch. */
+ static final double BLOCKED_RADIUS=1.5D;
  public ServerRetraceController resumeWith(String arguments) { resumeArguments=arguments; return this; }
 
  public ServerRetraceController(String dimension,double x,double y,double z,double tolerance,long timeoutMs,boolean build,String stop,Float health,BiPredicate<ServerPlayer,BlockPos> modify,java.util.function.IntFunction<ServerController> shaft,long startedAt) {
@@ -42,12 +49,13 @@ public final class ServerRetraceController implements ServerController {
  }
  @Override public TickResult tick(ServerPlayer p,long nowEpochMs) {
   if(path==null) {
-   path=RouteMemory.of(p).path(p,dimension,x,y,z);
+   path=RouteMemory.of(p).path(p,dimension,x,y,z,blocked);
    // After a climb up a column the route is rebuilt from wherever the body ended; with no footing there yet, keep
    // following the walked route it had (its arrival checks pick up from the body's new place).
    if(path==null && beforeShortcut!=null) {path=beforeShortcut;index=beforeIndex;legEnd=beforeIndex;}
    beforeShortcut=null;
-   if(path==null) return TickResult.failed("NO_ROUTE","No walked route connects this position to the target; no straight-line replacement attempted",0);
+   if(path==null) return TickResult.failed("NO_ROUTE","No walked route connects this position to the target"+(blocked.isEmpty()?"":" around the stretches already found blocked")
+     +" (no remembered footstep within "+(int)WalkedRoute.JOIN_REACH+" blocks across and "+WalkedRoute.JOIN_FLOORS+" floors leads there); no straight-line replacement attempted",0);
   }
   if(Double.isNaN(startRemaining)) startRemaining=remaining(p);
   if(nowEpochMs - startedAt >= timeoutMs) return TickResult.timedOut("TRAVEL_TIMEOUT",timeoutMessage(p, "Retrace deadline reached"),progress());
@@ -135,7 +143,11 @@ public final class ServerRetraceController implements ServerController {
    WalkedRoute.Point completed=path.points().get(legEnd);
    if(result.reasonCode().equals("REACHED_FRONTIER") && legEnd>index && !lookedOut && Math.abs(p.getY()-completed.y())<=2) {lookedOut=true;return TickResult.running(progress());}
    if(result.reasonCode().equals("TRAVEL_TIMEOUT")) return TickResult.timedOut("TRAVEL_TIMEOUT",timeoutMessage(p, result.message()),progress());
-   if(result.state()!=State.SUCCEEDED) return legStopped(result,index,path.points().size(),completed,progress());
+   if(result.state()!=State.SUCCEEDED) {
+    TickResult again=replan(p,result,completed);
+    if(again!=null) return again;
+    return legStopped(result,index,path.points().size(),completed,progress());
+   }
    if(!result.reasonCode().equals("ARRIVED") && !result.reasonCode().equals("DESTINATION_REACHED")) return result;
    if(legEnd==index && d>1.75 && Math.abs(p.getY()-next.y())>1.2) return TickResult.failed("NO_ROUTE","Remembered vertical step needs rebuilding; waypoint "+next,progress()).withNextWaypoint(cell(next));
    index=legEnd+1;lookedOut=false;
@@ -222,6 +234,27 @@ public final class ServerRetraceController implements ServerController {
   }
   return null;
  }
+ /**
+  * A leg that could not reach its waypoint (a cave-in, gravel, water, a wall travel may not open): as a player who finds
+  * one stretch of their way blocked goes round by another stretch they know, search the remembered route again from
+  * where the body now stands, leaving that stretch out. Null (hand the stop back) for safety stops, after MAX_REPLANS,
+  * or when no other remembered way connects.
+  */
+ private TickResult replan(ServerPlayer p,TickResult result,WalkedRoute.Point unreachable) {
+  if(!REPLAN_STOPS.contains(result.reasonCode()) || replans>=MAX_REPLANS) return null;
+  java.util.Set<WalkedRoute.Point> without=new java.util.HashSet<>(blocked);
+  without.addAll(RouteMemory.of(p).around(unreachable,BLOCKED_RADIUS));
+  without.add(unreachable);
+  WalkedRoute.Path again=RouteMemory.of(p).path(p,dimension,x,y,z,without);
+  if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_REPLAN {} after {} toward {}: {}",replans+1,result.reasonCode(),unreachable,again==null?"no other remembered way":again.points().size()+" waypoints");
+  if(again==null) return null;
+  blocked.clear();blocked.addAll(without);
+  replans++;
+  path=again;index=0;legEnd=0;lookedOut=false;
+  return TickResult.running(progress());
+ }
+ /** Leg stops that mean the waypoint could not be reached from here; damage, health, food and hostile stops are not. */
+ static final java.util.Set<String> REPLAN_STOPS=java.util.Set.of("NO_ROUTE","STALLED_IN_PLACE","PATH_BLOCKED","NO_SEEN_ROUTE","NO_STANDABLE_PATH");
  /** A leg that stopped short: its own state and reason, the leg target in the message as before and as nextWaypoint. */
  static TickResult legStopped(TickResult result,int index,int count,WalkedRoute.Point target,double progress) {
   return new TickResult(result.state(),result.reasonCode(),"Retrace "+index+"/"+count+" toward "+target+": "+result.message(),progress).withNextWaypoint(cell(target));
