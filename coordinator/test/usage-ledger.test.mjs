@@ -184,6 +184,23 @@ test('the roster covers every agent at once plus one row per account', () => {
 	assert.ok(Buffer.byteLength(JSON.stringify(roster)) < 8_000);
 });
 
+test('an expired login turns the account red until a model call works again; a used-up window sets the retry time', () => {
+	const time = clock();
+	const warnings = [];
+	const ledger = new UsageLedger({ now: time.now, onWarning: (warning) => warnings.push(warning) });
+	ledger.registerAgent(sol);
+	ledger.recordBlocked('codex', 'PROVIDER_NOT_AUTHENTICATED');
+	assert.deepEqual([ledger.accountRow('codex').warning, ledger.accountRow('codex').warningReason], ['red', 'sign-in expired; sign in again to continue']);
+	assert.equal(ledger.blockedRetryAt('codex', 'PROVIDER_NOT_AUTHENTICATED'), time.state.now + 2 * MINUTE);
+	assert.equal(ledger.blockedRetryAt('codex', 'RATE_LIMITED'), time.state.now + MINUTE, 'no used-up window: a short probe');
+	ledger.recordUsage(sol, { threadId: 't', inputTokens: 1_000, cachedInputTokens: 0, outputTokens: 10, call: { totalMs: 1_000 } });
+	assert.equal(ledger.accountRow('codex').warning, 'none');
+	assert.deepEqual(warnings.map((warning) => warning.level), ['red', 'none']);
+	const resetsAt = Math.floor((time.state.now + 3 * HOUR) / 1000);
+	ledger.recordAllowance('codex', { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt }, secondary: null });
+	assert.equal(ledger.blockedRetryAt('codex', 'RATE_LIMITED'), resetsAt * 1000);
+});
+
 test('the roster written to run records drops the account name; the live roster keeps it for the Usage cards', () => {
 	const ledger = new UsageLedger({ now: clock().now });
 	ledger.registerAgent(sol);
