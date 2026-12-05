@@ -64,6 +64,7 @@ public final class WalkedRouteVerification {
   deep.disconnect();
   WalkedRoute.Path joined=deep.path(p("ow",4,-29,5),p("ow",20,-20,0));
   check(joined!=null && joined.join()>0 && joined.points().getFirst().y()==-30,"an off-route start one floor up within 8 blocks joins the walked route");
+  check(Math.abs(joined.points().getFirst().x()-4)<=1,"the join leg aims at the nearest footstep, not one further along behind rock");
   check(deep.path(p("ow",4,-26,5),p("ow",20,-20,0))==null,"four floors off the route is no join");
   check(deep.path(p("ow",4,-30,12),p("ow",20,-20,0))==null,"twelve blocks across is no join");
   check(deep.path(p("ow",1,-30,0),p("ow",20,-20,0)).join()==0,"standing on the route needs no join leg");
@@ -94,7 +95,7 @@ public final class WalkedRouteVerification {
   check(fall.version()==v,"standing still does not change the route");
   fall.step(p("ow",11,50,0),false);
   check(fall.version()>v,"a new footstep changes the route");
-  return 33;
+  return 34;
  }
  private static WalkedRoute.Point p(String d,int x,int y,int z) {return new WalkedRoute.Point(d,x,y,z);}
  private static void check(boolean condition,String message) {if(!condition) throw new AssertionError(message);}

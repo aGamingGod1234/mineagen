@@ -57,8 +57,11 @@ public final class WalkedRoute {
   */
  public static final double JOIN_REACH=8.0D;
  public static final int JOIN_FLOORS=3;
- /** A join leg costs more than walking the same length of remembered route: unseen footing, and each floor is a climb or drop. */
- static final double JOIN_WEIGHT=1.5D, JOIN_FLOOR_COST=3.0D;
+ /** A join leg costs far more than walking the same length of remembered route: its footing is unseen and the rock
+  * between may have no way through, while the nearest footstep is the one most likely joined by an opening. A room test
+  * (a bed pocket joined to its corridor by a step) found a 1.5 weight aimed the leg at a footstep further along, behind
+  * rock; each floor is a climb or drop. */
+ static final double JOIN_WEIGHT=4.0D, JOIN_FLOOR_COST=3.0D;
  private Path search(Point from, java.util.function.Predicate<Point> goal, Point target, Set<Point> avoid) {
   // The body standing on the remembered route (within 2 blocks, the same floor) joins it as before. Portal exits and
   // bed spawns vary within a small area: only when no such footstep leads on does a short join leg to a nearby

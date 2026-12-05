@@ -105,7 +105,10 @@ public final class ServerRetraceController implements ServerController {
     WalkedRoute.Point target=path.points().get(legEnd);
     double horizontal=Math.hypot(target.x()+0.5-p.getX(),target.z()+0.5-p.getZ());
     boolean alignVertical=verticalNext && Math.abs(p.getY()-target.y())<=0.6;
-    boolean navigate=lookedOut || rememberedClimb || p.onClimbable() || alignVertical;
+    // The join leg from off the route (a bed pocket, a drop) has no remembered footing to follow: path-find to the
+    // footstep through what the body sees, as moveTo does, rather than walk straight at it.
+    boolean joining=index==0 && path.join()>0;
+    boolean navigate=lookedOut || rememberedClimb || p.onClimbable() || alignVertical || joining;
     // First see the remembered ladder from adjacent ground; the navigation goal is its supported landing.
     if(rememberedClimb && !p.onClimbable() && !lookedOut) {
      if(!ServerLookController.turnToward(p,new net.minecraft.world.phys.Vec3(next.x()+0.5,p.getY()+1.0,next.z()+0.5))) return TickResult.running(progress());
