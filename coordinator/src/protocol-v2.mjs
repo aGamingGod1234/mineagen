@@ -133,6 +133,18 @@ export const TASK_VIEW_MAX_BYTES = 49_152;
  */
 export const STEP_STATUS_FIELD = 'stepStatus';
 export const STEP_STATUS_MAX_LENGTH = 80;
+/**
+ * planning_state.waiting and task_view.waiting: what the agent is waiting on instead of thinking, display only. '' is
+ * not waiting. Minecraft (MultiplexedServerBridge.WAITING_FIELD) shows "Waiting for your confirmation" for
+ * operator_confirmation and ignores values it does not know.
+ */
+export const WAITING_FIELD = 'waiting';
+export const WAITING_VALUES = Object.freeze(['', 'operator_confirmation']);
+
+function waitingValue(value) {
+	if (!WAITING_VALUES.includes(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', `${WAITING_FIELD} must be one of ${WAITING_VALUES.map((entry) => JSON.stringify(entry)).join(', ')}`);
+	return value;
+}
 
 /**
  * The display-safe form of a step status: control characters and line separators become one space, the section sign
@@ -390,12 +402,15 @@ function normalizeProtocolV2Payload(type, value) {
 		case 'planning_state': {
 			// stepStatus is optional: absent leaves Minecraft's stored status unchanged, '' clears it. Servers that predate it
 			// ignore the key (plannerReady reads only goalRevision), so no capability gate is needed.
-			exactKeys(value, ['goalRevision', 'state', STEP_STATUS_FIELD], ['goalRevision', 'state'], type);
+			// waiting rides only with stepStatus: a planning_state without stepStatus is not display only (it moves STARTING on).
+			exactKeys(value, ['goalRevision', 'state', STEP_STATUS_FIELD, WAITING_FIELD], ['goalRevision', 'state'], type);
 			const normalized = { goalRevision: revision(value.goalRevision, 'goalRevision'), state: boundedText(value.state, 'state', MAX_REASON_CODE_LENGTH) };
+			if (value.waiting !== undefined && value.stepStatus === undefined) throw new ProtocolV2Error('INVALID_PAYLOAD', `${WAITING_FIELD} needs ${STEP_STATUS_FIELD}`);
 			if (value.stepStatus === undefined) return normalized;
 			const stepStatus = boundedText(value.stepStatus, STEP_STATUS_FIELD, STEP_STATUS_MAX_LENGTH, 0);
 			if (sanitizeStepStatus(stepStatus) !== stepStatus) throw new ProtocolV2Error('INVALID_PAYLOAD', `${STEP_STATUS_FIELD} must be sanitised with sanitizeStepStatus`);
-			return { ...normalized, stepStatus };
+			if (value.waiting === undefined) return { ...normalized, stepStatus };
+			return { ...normalized, stepStatus, waiting: waitingValue(value.waiting) };
 		}
 		case 'goal_completed':
 			return normalizeGoalCompletionRequest(value);
@@ -534,8 +549,9 @@ function normalizeProtocolV2Payload(type, value) {
 			exactKeys(value, ['goalRevision'], ['goalRevision'], type);
 			return { goalRevision: revision(value.goalRevision, 'goalRevision') };
 		case 'task_view': {
-			exactKeys(value, ['goalRevision', 'goal', 'active', 'verified', 'revision', 'plan', 'lastObserved', 'events', 'usage', 'allowance', 'roster', 'decision', 'generatedAt'], ['goalRevision', 'goal', 'active', 'verified', 'revision', 'plan', 'lastObserved', 'events', 'usage', 'allowance', 'generatedAt'], type);
+			exactKeys(value, ['goalRevision', 'goal', 'active', 'verified', 'revision', 'plan', 'lastObserved', 'events', 'usage', 'allowance', 'roster', 'decision', WAITING_FIELD, 'generatedAt'], ['goalRevision', 'goal', 'active', 'verified', 'revision', 'plan', 'lastObserved', 'events', 'usage', 'allowance', 'generatedAt'], type);
 			boolean(value.active, 'active'); boolean(value.verified, 'verified');
+			if (value.waiting !== undefined) waitingValue(value.waiting);
 			if (Buffer.byteLength(JSON.stringify(value)) > TASK_VIEW_MAX_BYTES) throw new ProtocolV2Error('INVALID_PAYLOAD', 'Task view exceeds the wire budget');
 			if (value.roster !== undefined && value.roster !== null && (!isPlainObject(value.roster) || !Array.isArray(value.roster.agents) || value.roster.agents.length > 16 || !Array.isArray(value.roster.accounts) || value.roster.accounts.length > 16)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'Invalid usage roster');
 			revision(value.goalRevision, 'goalRevision'); revision(value.revision, 'revision'); nonnegativeInteger(value.generatedAt, 'generatedAt');
