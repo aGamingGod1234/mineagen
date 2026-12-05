@@ -550,6 +550,15 @@ public final class ServerDigController implements ServerController {
 			if (support != null) return startRecenter(player, support, Phase.START);
 		}
 		if (goalReached(feet)) return done(player);
+		ColumnMove column = atColumn(pattern, targetX, targetZ, feet, steps, turnAtColumn, twoColumn);
+		if (column == ColumnMove.STOP) return columnReached(player);
+		if (column == ColumnMove.TURN) {
+			// Travel's own staircase toward a place below: on its column, turn back every step (two columns) and so stay over
+			// it, a walkable stair, instead of digging on along the last heading past it.
+			twoColumn = true;
+			active = Pattern.STAIRS_DOWN;
+			if (notes.size() < 8) notes.add("on the target column at y" + feet.getY() + ": turning back each step to stay over it");
+		}
 		if (blocksMined >= maxBlocks) {
 			releaseInput();
 			return TickResult.succeeded("DIG_LIMIT_REACHED", summary(player, "Mined the maxBlocks limit of " + maxBlocks + " before the goal; call dig_to again to go on"));
@@ -727,6 +736,41 @@ public final class ServerDigController implements ServerController {
 			case TUNNEL -> (targetX != null || targetZ != null)
 					&& (targetX == null || at.getX() == targetX) && (targetZ == null || at.getZ() == targetZ);
 		};
+	}
+
+	enum ColumnMove { STOP, TURN }
+
+	/**
+	 * A staircase given an x/z has no bearing once it stands on that column: past it, it would dig on along its last
+	 * heading until the height is met (stairs from 0,64,0 toward 5,10,0 reached 5,59,0 and went on to 6,58,0). Having
+	 * walked onto the column it stops there (STOP) and says how much height is left, or, when the caller asked to stay
+	 * over the column on the way down (travel's staircases), turns back every step instead (TURN). A staircase that starts
+	 * on its column is left as before (a heading-only descent), so a target straight below still gets dug.
+	 */
+	static ColumnMove atColumn(Pattern pattern, Integer targetX, Integer targetZ, BlockPos feet, int steps, boolean turnAtColumn, boolean twoColumn) {
+		if (pattern == Pattern.TUNNEL || pattern == Pattern.SHAFT || twoColumn || targetX == null && targetZ == null) return null;
+		if (towardTarget(targetX, targetZ, feet) != null) return null;
+		if (turnAtColumn && pattern.down()) return ColumnMove.TURN;
+		return steps > 0 ? ColumnMove.STOP : null;
+	}
+
+	/** On the staircase's target column with height left: a success, with that height and where, as OPEN_SKY_REACHED is. */
+	private TickResult columnReached(ServerPlayer player) {
+		releaseInput();
+		BlockPos at = player.blockPosition();
+		int left = Math.abs(targetY - at.getY());
+		return TickResult.succeeded(COLUMN_REACHED, summary(player, "On the target column " + at.getX() + "," + at.getZ() + " at y" + at.getY() + ", " + left
+				+ (pattern.down() ? " above" : " below") + " y" + targetY + ": stopped here rather than dig on past the column; dig_to again (no x/z, or shaft down) to go on from here"));
+	}
+
+	public static final String COLUMN_REACHED = "COLUMN_REACHED";
+
+	/** Travel's staircases stay over their target column on the way down (two columns) instead of stopping there. */
+	private boolean turnAtColumn;
+
+	public ServerDigController turnAtColumn(boolean enabled) {
+		this.turnAtColumn = enabled;
+		return this;
 	}
 
 	static Direction towardTarget(Integer targetX, Integer targetZ, BlockPos at) {

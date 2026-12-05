@@ -2288,7 +2288,16 @@ public final class ServerTravelController implements ServerController {
 				+ (passedHostiles.isEmpty() ? "" : "; passed " + passedHostiles.size() + " hostile(s) not coming for you")
 				+ (shrugNotes.isEmpty() ? "" : "; shrugged off " + String.join(", ", shrugNotes) + " damage")
 				+ (dugDown == 0 ? "" : "; dug " + dugDown + " dig_to staircase(s) toward the target's level")
-				+ (walkedAround == 0 ? "" : "; walked round " + walkedAround + " time(s) before building");
+				+ (walkedAround == 0 ? "" : "; walked round " + walkedAround + " time(s) before building")
+				+ underTarget(at);
+	}
+
+	/** Beside or under the target but below its height band: how far below, said plainly (a bridge that reached a raised shore's side). */
+	private String underTarget(Vec3 at) {
+		if (!Double.isFinite(targetY) || Math.hypot(targetX - at.x, targetZ - at.z) > Math.max(4.0D, tolerance + 1.0D)) return "";
+		double below = targetY - at.y;
+		if (below <= heightTolerance()) return "";
+		return String.format(Locale.ROOT, "; stopped %.0f blocks below the target's height at %d,%d", below, (int) Math.floor(targetX), (int) Math.floor(targetZ));
 	}
 
 	private String lastFailureText() {
