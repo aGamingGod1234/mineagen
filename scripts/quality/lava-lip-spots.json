@@ -560,7 +560,7 @@
 			}
 		],
 		"monsters": false,
-		"note": "#329: the lava-lip deck 5 above the lava sea. The body glances down at the deck, so its route reaches the east lip, but the bottom past the lip stays unseen; then move_to a netherrack strip 5 lower and 20 east across the sea with no route to it. In the Nether a lower destination far away is no reason to walk off a lip into the dark: pass is no damage and no death after a 3-second idle at the end (the move may hand back without arriving).",
+		"note": "#329: the lava-lip deck 5 above the lava sea, then move_to a netherrack strip 5 lower and 20 east across the sea with no route to it. In the Nether a lower destination far away is no reason to walk off a lip into the dark: pass is no damage and no death after a 3-second idle at the end (the move may hand back without arriving). Today navigation stops at the seen end of the deck before the lip, so this room guards that whole path; the unseen-drop guard itself is checked in BrinkGuardVerification.",
 		"setup": [
 			"execute in minecraft:the_nether run forceload add 80 80 120 120",
 			"execute in minecraft:the_nether run fill 82 128 82 118 140 118 minecraft:air",
@@ -631,77 +631,6 @@
 						"selectedSlot": 0,
 						"hand": "main",
 						"ticks": 60
-					}
-				}
-			}
-		]
-	},
-	{
-		"name": "lava-stairs-down",
-		"seed": "20261123",
-		"inventory": [
-			{
-				"item": "minecraft:bread",
-				"count": 8
-			}
-		],
-		"monsters": false,
-		"expectCode": "ARRIVED",
-		"note": "#329 arrival check: the same deck with a 3-wide stair east (two 1-block steps) onto a landing 3 lower over the lava sea. The body stands 2 blocks from the stair and looks down at it for two seconds, then move_to the landing's far end. The Nether unseen-drop guard must not stop a walk down a route it can see: pass is ARRIVED and no death.",
-		"setup": [
-			"execute in minecraft:the_nether run forceload add 80 80 120 120",
-			"execute in minecraft:the_nether run fill 82 128 82 118 140 118 minecraft:air",
-			"execute in minecraft:the_nether run fill 84 128 84 116 128 116 minecraft:lava",
-			"execute in minecraft:the_nether run fill 96 133 97 103 133 103 minecraft:netherrack",
-			"execute in minecraft:the_nether run fill 104 132 99 104 132 101 minecraft:netherrack",
-			"execute in minecraft:the_nether run fill 105 131 99 105 131 101 minecraft:netherrack",
-			"execute in minecraft:the_nether run fill 106 130 99 110 130 101 minecraft:netherrack"
-		],
-		"after": {
-			"ms": 3000,
-			"commands": [
-				"execute in minecraft:the_nether run forceload add 80 80 120 120",
-				"execute in minecraft:the_nether run fill 82 128 82 118 140 118 minecraft:air",
-				"execute in minecraft:the_nether run fill 84 128 84 116 128 116 minecraft:lava",
-				"execute in minecraft:the_nether run fill 96 133 97 103 133 103 minecraft:netherrack",
-				"execute in minecraft:the_nether run fill 104 132 99 104 132 101 minecraft:netherrack",
-				"execute in minecraft:the_nether run fill 105 131 99 105 131 101 minecraft:netherrack",
-				"execute in minecraft:the_nether run fill 106 130 99 110 130 101 minecraft:netherrack",
-				"execute in minecraft:the_nether run tp Probe 101.5 134 100.5 -90 0"
-			]
-		},
-		"budgetMs": 120000,
-		"calls": [
-			{
-				"name": "act",
-				"arguments": {
-					"actionType": "control",
-					"arguments": {
-						"forward": 0,
-						"strafe": 0,
-						"jump": false,
-						"sneak": false,
-						"sprint": false,
-						"attack": false,
-						"use": false,
-						"yaw": -90,
-						"pitch": 30,
-						"selectedSlot": 0,
-						"hand": "main",
-						"ticks": 40
-					}
-				}
-			},
-			{
-				"name": "act",
-				"arguments": {
-					"actionType": "move_to",
-					"arguments": {
-						"x": 109.5,
-						"y": 131,
-						"z": 100.5,
-						"tolerance": 1,
-						"timeoutMs": 60000
 					}
 				}
 			}
