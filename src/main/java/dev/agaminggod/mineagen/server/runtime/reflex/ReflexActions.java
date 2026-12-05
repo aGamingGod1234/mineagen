@@ -3075,12 +3075,12 @@ final class ReflexActions {
 				return held.status() == ReflexScheduler.ActionStatus.RUNNING ? Step.running("cornered by a lit creeper, " + held.detail()) : held;
 			}
 			if (shieldSlot >= 0) {
-				input.accept(look(player, at, 0.0F, 0.0F, false, false, shieldSlot, null));
+				input.accept(look(player, at, 0.0F, 0.0F, false, false, shieldSlot, InteractionHand.MAIN_HAND));
 				return Step.running("cornered by a lit creeper, taking up the shield");
 			}
-			AgentInputState aim = look(player, at, 0.0F, 0.0F, false, false, player.getInventory().getSelectedSlot(), null);
+			AgentInputState aim = look(player, at, 0.0F, 0.0F, false, false, player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND);
 			boolean swing = player.getAttackStrengthScale(0.5F) >= 0.9F && player.distanceTo(creeper) <= 3.0F;
-			input.accept(new AgentInputState(0.0F, 0.0F, false, false, false, swing, false, aim.yaw(), aim.pitch(), aim.selectedSlot(), null));
+			input.accept(new AgentInputState(0.0F, 0.0F, false, false, false, swing, false, aim.yaw(), aim.pitch(), aim.selectedSlot(), InteractionHand.MAIN_HAND));
 			return Step.running("cornered by a lit creeper with no shield, hitting it back" + (swing ? "" : " (recharging)"));
 		}
 
