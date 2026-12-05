@@ -94,8 +94,6 @@ public final class ServerDigController implements ServerController {
 	static final double HOSTILE_RANGE = 12.0D;
 	/** Any hostile this close stops the dig; farther off, only one after the body that sees it (see {@link #stopsDig}). */
 	static final double DIG_CLOSE = 4.0D;
-	/** A tool with this many uses left or fewer is about to break; it is not swung. */
-	static final int WORN_USES = 2;
 	/** Blocks this soft (snow 0.1-0.2) are broken by hand when no hotbar tool harvests them. */
 	static final float HAND_BREAKS = 0.5F;
 	static final int MAX_REFILLS_PER_STEP = 12;
@@ -209,6 +207,10 @@ public final class ServerDigController implements ServerController {
 	private boolean smallCaves;
 	private boolean sealFluids;
 	private Set<String> discard = Set.of();
+	/** Discard-listed drops left where they fell because the inventory was full, by kind. */
+	private final Map<String, Integer> leftOnGround = new LinkedHashMap<>();
+	/** Stacks thrown to make room this call (see {@link #inventoryRoom}). */
+	private int roomStacks;
 	static final int SMALL_CAVE_CELLS = 24;
 	private String sealingCode = "WATER_AHEAD";
 
@@ -628,14 +630,14 @@ public final class ServerDigController implements ServerController {
 		return uses >= (long) STAIR_USES_PER_DEPTH * Math.max(0, depthLeft) + LAVA_SEARCH_RESERVE;
 	}
 
-	/** Uses left above {@link #WORN_USES} on every carried tool that harvests {@code state}; an unbreakable one counts as plenty. */
+	/** Uses left on every carried tool that harvests {@code state} (a worn one is spent to the end); an unbreakable one counts as plenty. */
 	private static long pickaxeUses(ServerPlayer player, BlockState state) {
 		long uses = 0;
 		for (int slot = 0; slot < 36; slot++) {
 			ItemStack stack = player.getInventory().getItem(slot);
 			if (stack.isEmpty() || !stack.isCorrectToolForDrops(state) || stack.getDestroySpeed(state) <= 1.0F) continue;
 			if (!stack.isDamageableItem()) return Long.MAX_VALUE / 2;
-			uses += (long) Math.max(0, stack.getMaxDamage() - stack.getDamageValue() - WORN_USES) * stack.getCount();
+			uses += (long) Math.max(0, stack.getMaxDamage() - stack.getDamageValue()) * stack.getCount();
 		}
 		return uses;
 	}
@@ -832,7 +834,7 @@ public final class ServerDigController implements ServerController {
 		String harvestStop = slot >= 0 ? null : dev.agaminggod.mineagen.server.runtime.OreHarvestFacts.stopReason(player, state, cell);
 		if (harvestStop != null) return stop(player, "ORE_TOOL_REQUIRED", harvestStop);
 		if (slot == -2) return stop(player, "NO_TOOL", "No hotbar tool can harvest " + blockId(state) + " at " + cell(cell) + toolHint(player, state));
-		if (slot == -3) return stop(player, "TOOL_WORN", "Every hotbar tool for " + blockId(state) + " has " + WORN_USES + " or fewer uses left" + toolHint(player, state));
+		if (slot == -3) return stop(player, "TOOL_WORN", "Every hotbar tool for " + blockId(state) + " has " + MiningTools.WORN_USES + " or fewer uses left" + toolHint(player, state));
 		if (slot >= 0) lastTool = itemId(player.getInventory().getItem(slot));
 		selected = slot >= 0 ? slot : slot == MiningTools.KEEP ? MiningTools.sparingSlot(player.getInventory(), state, selected) : selected;
 		AgentInputState look = AgentInputStates.lookingAt(player, aim, 0.0F, 0.0F, false, false, false, false, false, InteractionHand.MAIN_HAND);
@@ -2030,28 +2032,69 @@ public final class ServerDigController implements ServerController {
 		return null;
 	}
 
+	/**
+	 * A full inventory before a block breaks, by the kill-drop rule ({@link KillDropCollector#junkSlot}). A drop of a kind
+	 * on this call's discard list stays on the ground and the dig goes on: throwing a stack of cobble to take one cobble
+	 * is no gain, and the thrown stack lay in the tunnel to be picked up again (one long run: 42,730 cobble-family units
+	 * dropped against 12,640 cobble blocks mined, issue #335). Any other drop may cost the smallest discard-listed stack,
+	 * at most {@link KillDropCollector#ROOM_STACKS} a call and only while {@link KillDropCollector#KEEP_BLOCKS} of those
+	 * blocks stay for building; otherwise the dig stops INVENTORY_FULL. Without a discard list nothing is thrown or left.
+	 */
 	private TickResult inventoryRoom(ServerPlayer player, BlockPos cell, BlockState state) {
 		if (player.isCreative()) return null;
 		int free = player.getInventory().getFreeSlot();
 		if (free >= 0) return null;
 		ItemStack tool = player.getMainHandItem();
 		for (ItemStack drop : Block.getDrops(state, player.level(), cell, null, player, tool)) {
-			if (!InventoryRoom.canTake(player, drop)) {
-				for (int slot = 0; slot < 36; slot++) {
-					ItemStack junk = player.getInventory().getItem(slot);
-					if (junk.isEmpty() || !discard.contains(itemId(junk))) continue;
-					String label = shortId(itemId(junk)) + "*" + junk.getCount();
-					String refused = environment.discard(player, slot, junk.getCount());
-					if (refused != null) return stop(player, "INVENTORY_FULL", "Discard refused: " + refused + junkOptions(player));
-					if (notes.size() < 8) notes.add("Q-dropped " + label);
-					if (InventoryRoom.canTake(player, drop)) return null;
-					return stop(player, "INVENTORY_FULL", "Q-drop did not free inventory room" + junkOptions(player));
+			if (InventoryRoom.canTake(player, drop)) continue;
+			String dropId = itemId(drop);
+			while (!InventoryRoom.canTake(player, drop)) {
+				int slot = roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), roomStacks);
+				if (slot == LEAVE_DROP) { leftOnGround.merge(dropId, drop.getCount(), Integer::sum); break; }
+				if (slot == STOP_FULL) {
+					return stop(player, "INVENTORY_FULL", "Inventory is full; " + dropId + " from " + blockId(state) + " at " + cell(cell) + " would stay on the ground"
+							+ (discard.isEmpty() ? "" : roomStacks >= KillDropCollector.ROOM_STACKS ? " (" + roomStacks + " stacks already thrown this call)"
+									: " (" + KillDropCollector.KEEP_BLOCKS + " discard-listed blocks are kept for building)") + junkOptions(player));
 				}
-				return stop(player, "INVENTORY_FULL", "Inventory is full; " + itemId(drop) + " from " + blockId(state)
-						+ " at " + cell(cell) + " would stay on the ground" + junkOptions(player));
+				ItemStack junk = player.getInventory().getItem(slot);
+				String label = shortId(itemId(junk)) + "*" + junk.getCount();
+				String refused = environment.discard(player, slot, junk.getCount());
+				if (refused != null) return stop(player, "INVENTORY_FULL", "Discard refused: " + refused + junkOptions(player));
+				roomStacks++;
+				if (notes.size() < 8) notes.add("Q-dropped " + label + " for " + shortId(dropId));
 			}
 		}
 		return null;
+	}
+
+	static final int LEAVE_DROP = -1;
+	static final int STOP_FULL = -2;
+
+	/**
+	 * {@link #inventoryRoom}'s choice for a drop that does not fit, after {@code thrown} stacks this call: {@link #LEAVE_DROP}
+	 * for a discard-listed kind, a main-inventory slot to Q-drop ({@link KillDropCollector#junkSlot} over the discard list),
+	 * or {@link #STOP_FULL}.
+	 */
+	static int roomFor(String dropId, Set<String> discard, String[] ids, int[] counts, int thrown) {
+		if (discard.contains(dropId)) return LEAVE_DROP;
+		if (thrown >= KillDropCollector.ROOM_STACKS) return STOP_FULL;
+		int slot = KillDropCollector.junkSlot(ids, counts, dropId, discard);
+		return slot < 0 ? STOP_FULL : slot;
+	}
+
+	private static String[] inventoryIds(ServerPlayer player) {
+		String[] ids = new String[36];
+		for (int slot = 0; slot < 36; slot++) {
+			ItemStack stack = player.getInventory().getItem(slot);
+			if (!stack.isEmpty()) ids[slot] = itemId(stack);
+		}
+		return ids;
+	}
+
+	private static int[] inventoryCounts(ServerPlayer player) {
+		int[] counts = new int[36];
+		for (int slot = 0; slot < 36; slot++) counts[slot] = player.getInventory().getItem(slot).getCount();
+		return counts;
 	}
 
 	private String caveMode() { return smallCaves ? "small" : Boolean.toString(throughCaves); }
@@ -2107,17 +2150,17 @@ public final class ServerDigController implements ServerController {
 				+ ",z:" + pool.getZ() + ",count:4,timeoutMs:300000} casts at this seen pool (needs water bucket and empty bucket; move into reach if needed)";
 	}
 
+	/** Route digging's hotbar slot by {@link MiningTools#routeSlot}: a worn tool first, swapped in from the main inventory when needed. */
 	public static int toolSlot(ServerPlayer player, BlockState state) {
-		int slot = MiningTools.slot(player.getInventory(), state, 9, -1, false);
-		int[] spare = slot < MiningTools.KEEP ? MiningTools.spare(player.getInventory(), state) : null;
-		if (spare == null || dev.agaminggod.mineagen.server.runtime.AdvancedInteractionService.swapIntoHotbar(player, spare[0], spare[1]) != null) return slot;
-		return MiningTools.slot(player.getInventory(), state, 9, -1, false);
+		int[] swap = MiningTools.routeSwap(player.getInventory(), state);
+		if (swap != null) dev.agaminggod.mineagen.server.runtime.AdvancedInteractionService.swapIntoHotbar(player, swap[0], swap[1]);
+		return MiningTools.routeSlot(player.getInventory(), state, 9);
 	}
 
 	private static String toolHint(ServerPlayer player, BlockState state) {
 		for (int slot = 9; slot < 36; slot++) {
 			ItemStack stack = player.getInventory().getItem(slot);
-			if (!stack.isEmpty() && stack.isCorrectToolForDrops(state) && (!stack.isDamageableItem() || stack.getMaxDamage() - stack.getDamageValue() > WORN_USES))
+			if (!stack.isEmpty() && stack.isCorrectToolForDrops(state))
 				return "; " + itemId(stack) + " is in inventory slot " + slot + " (move it to the hotbar)";
 		}
 		return "";
@@ -2284,6 +2327,7 @@ public final class ServerDigController implements ServerController {
 		}
 		if (!caves.isEmpty()) text.append("; dug past caves at ").append(String.join(", ", caves));
 		if (!drops.isEmpty()) text.append("; dropped ").append(String.join(", ", drops));
+		if (!leftOnGround.isEmpty()) text.append("; inventory full, left ").append(counts(leftOnGround)).append(" on the ground (discard list)");
 		if (crossed > 0) text.append("; ").append(crossed).append(" level steps across cave tops");
 		if (seals > 0) text.append("; sealed fluids with ").append(seals).append(seals == 1 ? " block" : " blocks");
 		if (!notes.isEmpty()) text.append("; ").append(String.join("; ", notes));

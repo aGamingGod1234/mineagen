@@ -1189,7 +1189,7 @@ for (const failFirstChunk of [false, true]) {
 
 for (const failTail of [false, true]) for (const toolCalls of [0, 1]) {
 	test(`truncated steering drains retained messages with tail rejection ${failTail} and ${toolCalls}-tool completion`, async t => {
-		let contextSize = 0, finish, finishSteer, steerCount = 0;
+		let contextSize = 0, finish, finishSteer, steerCount = 0, tailRejected = false;
 		const steerGate = new Promise(resolve => { finishSteer = resolve; });
 		const turnGate = new Promise(resolve => { finish = resolve; });
 		t.mock.method(RuntimeMemoryContext.prototype, 'taskContext', async () => ({ summary: 'x'.repeat(contextSize) }));
@@ -1200,7 +1200,11 @@ for (const failTail of [false, true]) for (const toolCalls of [0, 1]) {
 			steerCount++;
 			if (steerCount === 1) await steerGate;
 			const input = await resolveNativeSteerInput(request);
-			if (failTail && steerCount === 3) throw Object.assign(new Error('turn ended'), { code: 'TURN_NOT_ACTIVE' });
+			// Reject the steer that carries the tail, however many chunks the retained messages take.
+			if (failTail && !tailRejected && JSON.parse(input.split('\n')[1]).conversation.entries.some(entry => entry.sequence === 12)) {
+				tailRejected = true;
+				throw Object.assign(new Error('turn ended'), { code: 'TURN_NOT_ACTIVE' });
+			}
 			collect(input);
 			return {};
 		};
@@ -1213,7 +1217,7 @@ for (const failTail of [false, true]) for (const toolCalls of [0, 1]) {
 			await eventually(() => steerCount === 1);
 			await new Promise(resolve => setImmediate(resolve));
 			finishSteer();
-			await eventually(() => failTail ? steerCount === 3 : delivered.length === 12);
+			await eventually(() => failTail ? tailRejected : delivered.length === 12);
 			finish();
 			await eventually(() => delivered.length === 12);
 			// Fake turns make no visible reply, so the last turn is followed by a no-reply retry that may start before the

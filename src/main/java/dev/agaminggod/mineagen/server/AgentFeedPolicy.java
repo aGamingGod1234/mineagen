@@ -174,15 +174,26 @@ final class AgentFeedPolicy {
 	 * step line stays for its whole goal revision, so a long action never leaves the bar blank.
 	 */
 	String line(String id, String stepStatus, boolean planning, long now) {
+		return line(id, stepStatus, planning, false, now);
+	}
+
+	/**
+	 * As {@link #line(String, String, boolean, long)}, but an agent whose finished goal waits for the operator's
+	 * confirmation (planning_state.waiting) leads with {@link #WAITING_FOR_CONFIRMATION} instead of a thinking timer:
+	 * the model is not deciding anything then. A running action (defending, eating) still leads while it runs.
+	 */
+	String line(String id, String stepStatus, boolean planning, boolean awaitingConfirmation, long now) {
 		Agent agent = agent(id);
-		if (!planning) agent.planningSince = -1;
+		if (!planning || awaitingConfirmation) agent.planningSince = -1;
 		else if (agent.planningSince < 0) agent.planningSince = now;
 		String step = stepStatus == null ? "" : stepStatus.strip();
 		String action = status(id, now);
-		String lead = !action.isEmpty() ? action : planning ? thinking(now - agent.planningSince) : "";
+		String lead = !action.isEmpty() ? action : awaitingConfirmation ? WAITING_FOR_CONFIRMATION : planning ? thinking(now - agent.planningSince) : "";
 		if (lead.isEmpty()) return step;
 		return step.isEmpty() ? lead : lead + STEP_SEPARATOR + step;
 	}
+
+	static final String WAITING_FOR_CONFIRMATION = "Waiting for your confirmation";
 
 	static String thinking(long elapsedMs) {
 		long seconds = Math.max(0, elapsedMs) / 1_000L;

@@ -452,6 +452,20 @@ test('a counter-only round death takes its killer from the Watcher danger file u
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('a counter-only round death takes its cause from the long-run journal when the coordinator trace lost its row', async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'gate-report-'));
+	try {
+		const died = { event: 'agent_death', agentId: 'agent-a', goalRevision: 2, at: T0 + 20 * MIN - 2950, diedAtEpochMs: T0 + 20 * MIN - 3000,
+			cause: 'ha_x tried to swim in lava', damageType: 'minecraft:lava' };
+		const dir = await standardRound(root, [{ id: 'game-1', seed: '780', stages: {}, agentId: 'agent-a', deaths: [
+			{ at: T0 + 20 * MIN, cause: 'unknown (counter only)', source: 'counter', counterOrdinal: 1 },
+		], raw: { 'coordinator.jsonl': [{ event: 'native_model_call', agentId: 'agent-a', goalRevision: 2, at: T0 + 30 * MIN }], 'quality-usage.jsonl': [died] } }]);
+		const [game] = readRun(dir);
+		assert.equal(game.deaths, 1);
+		assert.deepEqual(game.deathCauses, { lava: 1 }, 'the journal row names the death instead of unknown');
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('a long run scored before stage-score counted causes reads death receipts from rotated journals too', async () => {
 	const root = await mkdtemp(path.join(os.tmpdir(), 'gate-report-'));
 	try {

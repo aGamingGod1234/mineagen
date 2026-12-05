@@ -32,6 +32,9 @@ const HISTORICAL_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'play
 	'death', 'deathScreen', 'recovery', 'failureClass'];
 // Older failed receipts an owed program result re-attaches, beside its newest 8 receipts; the rest are counted.
 const MAX_HISTORY_FAILED_RECEIPTS = 8;
+// Wake bytes reserved for the oldest unread message: the longest text the protocol admits (MAX_CONVERSATION_LENGTH code
+// points), JSON-escaped, with its sender fields fits well inside. A chat line is a few hundred bytes.
+const OLDEST_MESSAGE_ALLOWANCE_BYTES = 8_192;
 const FAILED_RECEIPT_STATES = new Set(['FAILED', 'TIMED_OUT', 'REJECTED', 'CANCELLED']);
 // The wake's own sample is the newest on every path but one: a steer that failed after newer wakes were queued is merged
 // back on top of them. An owed event newer than the wake's own sample, or one that cannot be ordered, keeps its world.
@@ -259,7 +262,11 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	// Owed event history has already passed the same player-facing projection as an individual wake.
 	// Reserve it separately so optional context trimming cannot erase an undelivered danger or failure.
 	const mergedEventBytes = payload.mergedEvents === undefined ? 0 : Buffer.byteLength(JSON.stringify({ mergedEvents: payload.mergedEvents }), 'utf8');
-	const eventBudgetBytes = 16_384 + Buffer.byteLength(JSON.stringify(payload.goal), 'utf8') + loopMetadataBytes + mergedEventBytes;
+	// The oldest unread message has its own allowance, as the goal text does, so a message never makes a wake too big:
+	// a wake that fits without it fits with it. Later messages wait for the next wake.
+	const oldestMessageBytes = unreadConversation.entries.length === 0 ? 0
+		: Math.min(OLDEST_MESSAGE_ALLOWANCE_BYTES, Buffer.byteLength(JSON.stringify(unreadConversation.entries[0]), 'utf8'));
+	const eventBudgetBytes = 16_384 + Buffer.byteLength(JSON.stringify(payload.goal), 'utf8') + loopMetadataBytes + mergedEventBytes + oldestMessageBytes;
 	// Appearance is optional visual detail. It must not push an otherwise fitting
 	// wake into overflow compaction, which can discard hostile rows and block facts.
 	if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > eventBudgetBytes) {
@@ -292,14 +299,13 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 		}
 		// Protect the oldest unread instructions. Later messages stay unread and
 		// are delivered by a following turn, never acknowledged via a skipped tail.
-		while (Buffer.byteLength(json, 'utf8') > eventBudgetBytes && overflowConversation.entries.length > 0) {
+		// The oldest is never held back: a wake still over budget with it goes out over budget, as a wake with no message
+		// does. Holding it back (or failing the goal, as this once did) gives the next wake the same input and the same result.
+		while (Buffer.byteLength(json, 'utf8') > eventBudgetBytes && overflowConversation.entries.length > 1) {
 			overflowConversation.entries.pop();
 			overflowConversation.omittedEntries += 1;
 			overflowConversation.nextSequence = overflowConversation.entries.at(-1)?.sequence ?? unreadConversation.baseSequence ?? -1;
 			json = JSON.stringify(overflowPayload);
-		}
-		if (unreadConversation.entries.length > 0 && overflowConversation.entries.length === 0) {
-			throw Object.assign(new TypeError(`Native event context leaves no room for unread conversation sequence ${unreadConversation.entries[0].sequence}; messages remain unread. Reduce the event or task context before retrying.`), { code: 'NATIVE_CONVERSATION_BUDGET_EXCEEDED' });
 		}
 	}
 	// Budget with every capacity identity, then abbreviate only what the final retained rows still prove.

@@ -1752,9 +1752,36 @@ public final class MultiplexedServerBridgeVerification {
 			again.addProperty("stepStatus", "Doing: smelt iron");
 			invokePlannerReady(bridge, new BridgeEnvelope(2, "coordinator", started.agentId().toString(), "planning_state", "step-status-6", again));
 			assertEquals("Doing: smelt iron", bridge.stepStatus(started.agentId()), "a new step status is stored after a clear");
+
+			// planning_state.waiting (#340): the confirmation wait rides with the step line and is display only.
+			assertEquals("", bridge.waiting(started.agentId()), "not waiting until the coordinator says so");
+			JsonObject waiting = withoutStatus.deepCopy();
+			waiting.addProperty("stepStatus", "");
+			waiting.addProperty(MultiplexedServerBridge.WAITING_FIELD, MultiplexedServerBridge.WAITING_OPERATOR_CONFIRMATION);
+			invokePlannerReady(bridge, new BridgeEnvelope(2, "coordinator", started.agentId().toString(), "planning_state", "step-wait-1", waiting));
+			assertEquals("operator_confirmation", bridge.waiting(started.agentId()), "planning_state stores the wait");
+			assertTrue(bridge.stepStatus(started.agentId()) == null, "an empty line with a wait shows no step line");
+			JsonObject lineOnly = withoutStatus.deepCopy();
+			lineOnly.addProperty("stepStatus", "Doing: guard the base");
+			invokePlannerReady(bridge, new BridgeEnvelope(2, "coordinator", started.agentId().toString(), "planning_state", "step-wait-2", lineOnly));
+			assertEquals("operator_confirmation", bridge.waiting(started.agentId()), "a send without the field keeps the wait");
+			assertEquals("Doing: guard the base", bridge.stepStatus(started.agentId()), "the line updates while waiting");
+			JsonObject unknown = lineOnly.deepCopy();
+			unknown.addProperty(MultiplexedServerBridge.WAITING_FIELD, "something_else");
+			invokePlannerReady(bridge, new BridgeEnvelope(2, "coordinator", started.agentId().toString(), "planning_state", "step-wait-3", unknown));
+			assertEquals("", bridge.waiting(started.agentId()), "an unknown wait reads as not waiting");
+			invokePlannerReady(bridge, new BridgeEnvelope(2, "coordinator", started.agentId().toString(), "planning_state", "step-wait-4", waiting));
+			JsonObject clearWait = lineOnly.deepCopy();
+			clearWait.addProperty(MultiplexedServerBridge.WAITING_FIELD, "");
+			invokePlannerReady(bridge, new BridgeEnvelope(2, "coordinator", started.agentId().toString(), "planning_state", "step-wait-5", clearWait));
+			assertEquals("", bridge.waiting(started.agentId()), "an empty wait clears it");
+			assertEquals("Doing: guard the base", bridge.stepStatus(started.agentId()), "clearing the wait keeps the line");
+			invokePlannerReady(bridge, new BridgeEnvelope(2, "coordinator", started.agentId().toString(), "planning_state", "step-wait-6", waiting));
+			assertEquals("operator_confirmation", bridge.waiting(started.agentId()), "the wait is set again before the revision moves");
 			AgentRecord paused = manager.registry().stop(started.agentId(), 1_802L).after();
 			assertTrue(paused.goalRevision() != started.goalRevision(), "stopping the agent moves its goal revision");
 			assertTrue(bridge.stepStatus(started.agentId()) == null, "a goal revision change drops the previous step status");
+			assertEquals("", bridge.waiting(started.agentId()), "a goal revision change drops the previous wait");
 
 			JsonObject pausedStatus = new JsonObject();
 			pausedStatus.addProperty("goalRevision", paused.goalRevision());
