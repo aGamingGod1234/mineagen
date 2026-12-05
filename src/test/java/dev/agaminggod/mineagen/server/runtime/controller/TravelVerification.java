@@ -315,6 +315,10 @@ public final class TravelVerification {
 		check(TravelBuilder.decide(wall, states::get, feet, Direction.EAST, false, 9).kind() == TravelBuilder.Kind.TUNNEL, "with no blocks to pillar it tunnels as before");
 		TravelBuilder.Plan nearTop = TravelBuilder.decide(wall, states::get, new GridPosition(0, 68, 0), Direction.EAST, true, 5);
 		check(nearTop.kind() == TravelBuilder.Kind.PILLAR && nearTop.count() == 2, "pillared up to three below the top, the ledge is climbed: " + nearTop);
+		for (int y = 64; y <= 70; y++) states.put(new GridPosition(1, y, 0), Blocks.OBSIDIAN.defaultBlockState());
+		check(TravelBuilder.decide(wall, states::get, feet, Direction.EAST, true, 3).kind() == TravelBuilder.Kind.PILLAR, "an obsidian face with the way on three up is pillared beside, never tunnelled");
+		check(TravelBuilder.decide(wall, states::get, feet, Direction.EAST, true, 0).kind() == TravelBuilder.Kind.TUNNEL, "an obsidian face with the way on level is left to the tunnel's own refusal");
+		states.clear();
 		wall.solid.add(feet.above(2));
 		check(TravelBuilder.decide(wall, states::get, feet, Direction.EAST, true, 9).kind() == TravelBuilder.Kind.TUNNEL, "no headroom to pillar: tunnel as before");
 		wall.solid.remove(feet.above(2));
