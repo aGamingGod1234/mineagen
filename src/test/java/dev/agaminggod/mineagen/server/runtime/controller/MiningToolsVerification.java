@@ -103,14 +103,17 @@ public final class MiningToolsVerification {
 
 		inventory = inventory();
 		ItemStack worn = new ItemStack(Items.STONE_PICKAXE);
-		worn.setDamageValue(worn.getMaxDamage() - ServerDigController.WORN_USES);
+		worn.setDamageValue(worn.getMaxDamage() - MiningTools.WORN_USES);
 		inventory.setItem(2, worn);
 		inventory.setSelectedSlot(0);
-		check(MiningTools.slot(inventory, iron, 9, -1, false) == MiningTools.WORN, "dig_to does not swing a worn pickaxe");
+		check(MiningTools.slot(inventory, iron, 9, -1, false) == MiningTools.WORN, "the sound-tool rule alone does not count a worn pickaxe");
+		check(MiningTools.routeSlot(inventory, iron, 9) == 2, "route digging spends the worn pickaxe on the ore");
 		MiningTools.Choice last = MiningTools.forBreak(inventory, iron);
 		check(last.slot() == 2 && last.worn(), "one ore still breaks with the worn pickaxe's last uses: " + last);
 		inventory.setItem(5, new ItemStack(Items.WOODEN_PICKAXE));
-		check(MiningTools.forBreak(inventory, stone).slot() == 5, "a sound slower pickaxe beats a worn faster one");
+		check(MiningTools.forBreak(inventory, stone).slot() == 5, "break_block: a sound slower pickaxe beats a worn faster one");
+		check(MiningTools.routeSlot(inventory, stone, 9) == 2, "route digging: the worn pickaxe goes first, beside a sound one, until it breaks");
+		check(MiningTools.routeSlot(inventory, Blocks.DIRT.defaultBlockState(), 9) == MiningTools.KEEP, "a worn pickaxe is not spent on dirt it does not dig faster");
 
 		// No carried tool harvests the ore: break_block refuses instead of destroying it; plain stone is still the model's call.
 		inventory = inventory();
@@ -124,25 +127,32 @@ public final class MiningToolsVerification {
 
 		inventory = inventory();
 		ItemStack wornIron = new ItemStack(Items.IRON_PICKAXE);
-		wornIron.setDamageValue(wornIron.getMaxDamage() - ServerDigController.WORN_USES);
+		wornIron.setDamageValue(wornIron.getMaxDamage() - MiningTools.WORN_USES);
 		inventory.setItem(0, new ItemStack(Items.DIRT, 16));
 		inventory.setItem(4, wornIron);
 		inventory.setItem(12, new ItemStack(Items.STONE_PICKAXE));
 		inventory.setSelectedSlot(0);
-		int[] spare = MiningTools.spare(inventory, stone);
-		check(spare != null && spare[0] == 12 && spare[1] == 4, "a worn hotbar iron pickaxe gives way to the sound stone one in slot 12, into its own slot: " + java.util.Arrays.toString(spare));
+		int[] spare = MiningTools.routeSwap(inventory, stone);
+		check(spare == null && MiningTools.routeSlot(inventory, stone, 9) == 4, "a worn hotbar iron pickaxe is spent before the sound stone one in slot 12: " + java.util.Arrays.toString(spare));
 		inventory.setItem(4, ItemStack.EMPTY);
-		spare = MiningTools.spare(inventory, stone);
+		spare = MiningTools.routeSwap(inventory, stone);
 		check(spare != null && spare[0] == 12 && spare[1] == 1, "with no hotbar pickaxe the spare goes to the first empty hotbar slot: " + java.util.Arrays.toString(spare));
 		for (int index = 0; index < 9; index++) inventory.setItem(index, new ItemStack(Items.DIRT, 16));
 		inventory.setSelectedSlot(3);
-		spare = MiningTools.spare(inventory, stone);
+		spare = MiningTools.routeSwap(inventory, stone);
 		check(spare != null && spare[1] == 3, "a full hotbar swaps the spare into the held slot");
-		// The spare must be sound and harvest the block: a worn one, or one too weak for the ore, stays put.
 		inventory.setItem(12, wornIron.copy());
-		check(MiningTools.spare(inventory, stone) == null, "a worn main-inventory pickaxe is not reached for");
+		spare = MiningTools.routeSwap(inventory, stone);
+		check(spare != null && spare[0] == 12, "a worn main-inventory pickaxe is reached for, to be spent: " + java.util.Arrays.toString(spare));
+		inventory.setItem(0, new ItemStack(Items.STONE_PICKAXE));
+		inventory.setSelectedSlot(0);
+		spare = MiningTools.routeSwap(inventory, stone);
+		check(spare != null && spare[0] == 12 && spare[1] == 0, "a worn main-inventory pickaxe goes in ahead of a sound hotbar one: " + java.util.Arrays.toString(spare));
+		inventory.setItem(12, new ItemStack(Items.IRON_PICKAXE));
+		check(MiningTools.routeSwap(inventory, stone) == null, "a sound main-inventory pickaxe stays put while a sound hotbar one digs");
+		inventory.setItem(0, new ItemStack(Items.DIRT, 16));
 		inventory.setItem(12, new ItemStack(Items.STONE_PICKAXE));
-		check(MiningTools.spare(inventory, diamond) == null, "a stone pickaxe is not reached for to mine diamond ore");
+		check(MiningTools.routeSwap(inventory, diamond) == null, "a stone pickaxe is not reached for to mine diamond ore");
 
 		inventory = inventory();
 		inventory.setItem(7, new ItemStack(Items.STONE_AXE));
