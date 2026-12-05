@@ -15,6 +15,8 @@ const SAMPLE_KEEP_MS = 2 * HOUR;
 const MIN_RATE_SPAN_MS = 2 * MINUTE;
 export const WARNING_HOURS = Object.freeze({ red: 1, yellow: 3 });
 const RATE_LIMIT_RED_MS = 10 * MINUTE;
+// Retry delays for a blocked account with no known reset; the work supervisor caps every recovery delay at 10 minutes.
+export const BLOCKED_PROBE_MS = Object.freeze({ rateLimited: MINUTE, signedOut: 2 * MINUTE });
 const MAX_CALL_EVENTS = 4_096;
 const TOKEN_KEYS = Object.freeze(['input', 'cached', 'uncached', 'cacheWrite', 'output', 'reasoning']);
 
@@ -146,6 +148,8 @@ export class UsageLedger {
 		this.#trim(agent.events, now);
 		const account = this.#account(agent.profile.provider);
 		if (isCall) account.requests.push(at);
+		// A model call that went through proves the login works again.
+		if (isCall) account.signedOutAt = null;
 		this.#trimTimes(account.requests, now);
 		this.#evaluate(agent.profile.provider);
 	}
@@ -191,6 +195,30 @@ export class UsageLedger {
 		this.#evaluate(provider);
 	}
 
+	/**
+	 * A model turn failed because the account cannot be used: RATE_LIMITED (allowance used up) counts as a rate-limited
+	 * request, PROVIDER_NOT_AUTHENTICATED (login expired) turns the account red until a call succeeds again.
+	 */
+	recordBlocked(provider, code, at = this.#now()) {
+		if (!Object.hasOwn(PROVIDER_REGISTRY, provider)) return;
+		if (code === 'RATE_LIMITED') { this.recordRateLimited(provider, at); return; }
+		if (code !== 'PROVIDER_NOT_AUTHENTICATED') return;
+		this.#account(provider).signedOutAt = at;
+		this.#evaluate(provider);
+	}
+
+	/**
+	 * When a blocked account is worth trying again: the earliest reset of a used-up window, else a short probe for a
+	 * passing request limit, or a longer one for a login someone has to renew.
+	 */
+	blockedRetryAt(provider, code, now = this.#now()) {
+		const resets = [...(this.#accounts.get(provider)?.windows.values() ?? [])]
+			.filter((window) => window.usedPercent >= 100 && Number.isFinite(window.resetsAt) && window.resetsAt > now)
+			.map((window) => window.resetsAt);
+		if (code === 'RATE_LIMITED' && resets.length > 0) return Math.min(...resets);
+		return now + (code === 'RATE_LIMITED' ? BLOCKED_PROBE_MS.rateLimited : BLOCKED_PROBE_MS.signedOut);
+	}
+
 	setAccount(provider, info) {
 		if (!Object.hasOwn(PROVIDER_REGISTRY, provider) || info === null || typeof info !== 'object') return;
 		const account = this.#account(provider);
@@ -201,7 +229,7 @@ export class UsageLedger {
 	#account(provider) {
 		let account = this.#accounts.get(provider);
 		if (account === undefined) {
-			account = { provider, name: null, plan: null, windows: new Map(), credits: { unlimited: false, samples: [] }, requests: [], rateLimited: { total: 0, times: [] }, blocked: 'none', level: 'none' };
+			account = { provider, name: null, plan: null, windows: new Map(), credits: { unlimited: false, samples: [] }, requests: [], rateLimited: { total: 0, times: [] }, blocked: 'none', signedOutAt: null, level: 'none' };
 			this.#accounts.set(provider, account);
 		}
 		return account;
@@ -302,6 +330,7 @@ export class UsageLedger {
 	#level(account, windows, credits, limitedRecent, limitedHour) {
 		let level = account.blocked === 'red' ? 'red' : account.blocked === 'yellow' ? 'yellow' : 'none';
 		let reason = level === 'none' ? null : 'provider reports the limit is near or reached';
+		if (account.signedOutAt !== null) return { level: 'red', reason: 'sign-in expired; sign in again to continue', hoursToLimit: null };
 		let soonest = null;
 		for (const window of windows) {
 			if (window.usedPercent >= 100) { level = 'red'; reason = `${windowLabel(window)} limit reached`; soonest = 0; continue; }
@@ -368,8 +397,13 @@ function formatHours(hours) {
 	return `${round(hours, 1)} h`;
 }
 
+/** Names the provider only: the account name stays in the permission-checked Usage view, never in logs or traces. */
 export function warningMessage(row) {
-	const name = `${row.label}${row.account ? ` (${row.account})` : ''}`;
-	if (row.warning === 'none') return `${name} usage is back within limits.`;
-	return `${name} usage ${row.warning === 'red' ? 'critical' : 'warning'}: ${row.warningReason ?? 'limit near'}.`;
+	if (row.warning === 'none') return `${row.label} usage is back within limits.`;
+	return `${row.label} usage ${row.warning === 'red' ? 'critical' : 'warning'}: ${row.warningReason ?? 'limit near'}.`;
+}
+
+/** The roster as written to run records, which get shared and filmed: the account rows lose their account name. */
+export function rosterForTrace(roster) {
+	return { ...roster, accounts: roster.accounts.map(({ account: _account, ...row }) => row) };
 }
