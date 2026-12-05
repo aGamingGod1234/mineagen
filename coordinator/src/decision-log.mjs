@@ -21,17 +21,48 @@ function actionText(name, args) {
  const compact = Object.fromEntries(keys.filter(key => Object.hasOwn(args,key) && !['source','program','code'].includes(key)).slice(0, 10).map(key => [key, args[key]]));
  return short(`${name} ${JSON.stringify(compact)}`, 400);
 }
-const limitMap = (map, size) => { while (map.size > size) map.delete(map.keys().next().value); };
+const limitMap = (map, size) => { while (map.size > size) map.delete(map.keys().next().value); return map; };
+const LINK_LIMIT = 4096;
+// Today's budget: per bot and session an active file and two rolls of 4 MiB, and the four newest sessions in the folder.
+export const DEFAULT_DECISION_LOG_RETENTION = Object.freeze({ maxFileBytes: 4 * MiB, retainedGenerations: 2, keepSessions: 4, maxPending: 64 });
+const SESSION_FILE = /^decision-\d+-[a-zA-Z0-9-]+--[a-zA-Z0-9_-]+\.jsonl(?:\.\d+)?$/;
 
-/** Local diagnostics. No writes are on the provider/action critical path. */
+/**
+ * Local diagnostics. No writes are on the provider/action critical path.
+ * Every loss is written into the log itself, so a reader can tell each gap's cause: session_start names the sessions
+ * pruned at startup (repeated in each rotated and coverage row, since the first file can rotate away), rotated (first row of each new file) the rows the dropped oldest roll held, gap the rows a full
+ * queue dropped or a failed write lost before it, and coverage (at close) the totals. Live action-to-decision links are
+ * kept in memory; action_link and tool_result rows carry them on disk, so a reader joins a result to its decision by
+ * actionId across rolls and restarts.
+ */
 export class DecisionLog {
- #directory; #session; #enabled; #now; #rotation; #queue; #sinks = new Map(); #latest = new Map();
+ #directory; #session; #enabled; #now; #rotation; #keepSessions; #queue; #sinks = new Map(); #latest = new Map();
  #links = new Map(); #turns = new Set(); #sequence = 0; #ready; #closed = false;
- constructor({ directory, enabled = true, now = Date.now, sessionId = randomUUID(), rotation = {}, ...queueOptions } = {}) {
-  this.#directory = directory; this.#enabled = enabled; this.#now = now; this.#rotation = rotation;
+ #stats = new Map(); #pruned = []; #linkEvictions = 0; #unlinkedResults = 0; #closing = null; #closeTimeoutMs;
+ constructor({ directory, enabled = true, now = Date.now, sessionId = randomUUID(), rotation = {}, keepSessions = DEFAULT_DECISION_LOG_RETENTION.keepSessions,
+  maxPending = DEFAULT_DECISION_LOG_RETENTION.maxPending, ...queueOptions } = {}) {
+  this.#directory = directory; this.#enabled = enabled; this.#now = now;
+  this.#rotation = { maxFileBytes: DEFAULT_DECISION_LOG_RETENTION.maxFileBytes, retainedGenerations: DEFAULT_DECISION_LOG_RETENTION.retainedGenerations, ...rotation };
+  if (!Number.isSafeInteger(keepSessions) || keepSessions < 1) throw new TypeError('keepSessions must be a positive integer');
+  this.#keepSessions = keepSessions;
   this.#session = `${now()}-${sessionId.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 64)}`;
   this.#ready = enabled ? this.#prune().catch(() => {}) : Promise.resolve();
-  this.#queue = new BestEffortDiagnosticQueue({ ...queueOptions, ready: this.#ready, maxPending: 64, retainTimedOutOperation: true });
+  this.#closeTimeoutMs = queueOptions.closeTimeoutMs ?? 1_000;
+  this.#queue = new BestEffortDiagnosticQueue({ ...queueOptions, ready: this.#ready, maxPending, retainTimedOutOperation: true });
+ }
+ #link(key, value) {
+  this.#links.set(key, value);
+  if (this.#links.size > LINK_LIMIT) { this.#links.delete(this.#links.keys().next().value); this.#linkEvictions++; }
+ }
+ #stat(agentId) {
+  let stats = this.#stats.get(agentId);
+  if (!stats) {
+   stats = { rows: 0, bytes: 0, rotations: 0, rotatedAwayRows: 0, rotatedAwayFrom: null, rotatedAwayTo: null, droppedRows: 0, failedWrites: 0,
+    // Losses not yet reported in a gap row, and rows per file: [active, .1, .2, ...].
+    gap: { droppedRows: 0, failedWrites: 0, from: null, to: null }, files: [{ rows: 0, from: null, to: null }] };
+   this.#stats.set(agentId, stats); limitMap(this.#stats, 64);
+  }
+  return stats;
  }
  pathFor(agentId) {
   const safe = String(agentId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
@@ -86,7 +117,7 @@ export class DecisionLog {
    } else if (event.type === 'tool') {
     const args = clean(typeof event.arguments === 'string' ? parsed(event.arguments) : event.arguments);
     call.toolCalls.push({ callId: event.callId, name: event.name, arguments: args, at: event.at });
-    this.#links.set(`${record.agentId}:call:${event.callId}`, { decisionId: call.decisionId, callId: event.callId }); limitMap(this.#links, 4096);
+    this.#link(`${record.agentId}:call:${event.callId}`, { decisionId: call.decisionId, callId: event.callId });
     this.#view(record, { action: actionText(event.name, args), purpose: short(args?.purpose ?? args?.intent?.why ?? args?.reason ?? this.latest(record.agentId, record.goalRevision)?.purpose ?? '') });
    }
    // Late authoritative item text replaces a streamed fallback after a tool-result boundary.
@@ -110,17 +141,18 @@ export class DecisionLog {
   const result = clean(parsed(content));
   // Native tool responses can wrap a receipt in a result or action object.
   const actionId = result?.actionId ?? result?.action?.actionId ?? result?.result?.actionId ?? null;
-  if (actionId) { this.#links.set(`${record.agentId}:action:${actionId}`, link); limitMap(this.#links, 4096); }
+  if (actionId) this.#link(`${record.agentId}:action:${actionId}`, link);
   this.#write(record.agentId, { type: 'tool_result', time: this.#now(), agentId: record.agentId, ...link, actionId, success, result });
  }
  linkAction({ agentId, callId, actionId }) {
   const link = this.#links.get(`${agentId}:call:${callId}`) ?? { decisionId: null, callId };
-  this.#links.set(`${agentId}:action:${actionId}`, link); limitMap(this.#links, 4096);
+  this.#link(`${agentId}:action:${actionId}`, link);
   this.#write(agentId, { type: 'action_link', time: this.#now(), agentId, ...link, actionId });
  }
  actionResult(agentId, result) {
   const actionId = result?.actionId ?? null;
   const link = this.#links.get(`${agentId}:action:${actionId}`) ?? { decisionId: null, callId: null };
+  if (link.decisionId === null) this.#unlinkedResults++;
   this.#write(agentId, { type: 'action_result', time: this.#now(), agentId, ...link, actionId, result });
  }
  /** ArenaScript providers return a single structured decision rather than native tool items. */
@@ -143,27 +175,93 @@ export class DecisionLog {
    encoded = JSON.stringify({ type: row.type, time: row.time, agentId, decisionId: row.decisionId, callId: row.callId,
     actionId: row.actionId, truncated: true, content: truncateDiagnosticUtf8(encoded, MAX_ROW_BYTES / 2) });
   }
-  this.#queue.submit(async () => {
-   let sink = this.#sinks.get(agentId);
-   if (!sink) {
-    if (this.#sinks.size >= 16) throw new Error('Decision agent limit reached');
-    const file = this.pathFor(agentId); await preparePrivateArtifact(file);
-    sink = new RotatingJsonlSink(file, { maxFileBytes: 4 * MiB, retainedGenerations: 2, ...this.#rotation }); this.#sinks.set(agentId, sink);
-   }
-   await sink.append(`${encoded}\n`, { encoding: 'utf8', mode: 0o600 });
+  const stats = this.#stat(agentId), time = Number.isFinite(row.time) ? row.time : this.#now();
+  // Losses before this row are reported in a gap row written just ahead of it.
+  const gap = stats.gap; stats.gap = { droppedRows: 0, failedWrites: 0, from: null, to: null };
+  const lost = gap.droppedRows + gap.failedWrites > 0;
+  const accepted = this.#queue.submit(async () => {
+   const lines = lost ? `${JSON.stringify({ type: 'gap', time: this.#now(), agentId, session: this.#session, ...gap })}\n${encoded}\n` : `${encoded}\n`;
+   try { await (await this.#sink(agentId)).append(lines, { encoding: 'utf8', mode: 0o600 }); }
+   catch (error) { this.#lose(stats, 'failedWrites', time, lost ? gap : null); throw error; }
+   this.#count(stats, (lost ? 2 : 1), Buffer.byteLength(lines), time);
   });
+  if (!accepted) this.#lose(stats, 'droppedRows', time, lost ? gap : null);
+ }
+ #lose(stats, field, time, earlier) {
+  const gap = stats.gap;
+  const widen = at => { if (!Number.isFinite(at)) return; if (gap.from === null || at < gap.from) gap.from = at; if (gap.to === null || at > gap.to) gap.to = at; };
+  // A gap row that could not be written goes back into the next one.
+  if (earlier) { gap.droppedRows += earlier.droppedRows; gap.failedWrites += earlier.failedWrites; widen(earlier.from); widen(earlier.to); }
+  gap[field]++; stats[field]++; widen(time);
+ }
+ #count(stats, rows, bytes, time) {
+  const file = stats.files[0];
+  stats.rows += rows; stats.bytes += bytes; file.rows += rows; file.from ??= time; file.to = time;
+ }
+ async #sink(agentId) {
+  let sink = this.#sinks.get(agentId);
+  if (sink) return sink;
+  if (this.#sinks.size >= 16) throw new Error('Decision agent limit reached');
+  const file = this.pathFor(agentId); await preparePrivateArtifact(file);
+  const stats = this.#stat(agentId);
+  sink = new RotatingJsonlSink(file, { ...this.#rotation, onRotate: ({ droppedGeneration }) => {
+   stats.rotations++;
+   stats.files.unshift({ rows: 0, from: null, to: null });
+   const dropped = stats.files.length > this.#rotation.retainedGenerations + 1 ? stats.files.pop() : null;
+   if (dropped) { stats.rotatedAwayRows += dropped.rows; stats.rotatedAwayFrom ??= dropped.from; stats.rotatedAwayTo = dropped.to; }
+   const header = JSON.stringify({ type: 'rotated', time: this.#now(), agentId, session: this.#session, rotation: stats.rotations,
+    droppedGeneration, droppedRows: dropped?.rows ?? 0, droppedFrom: dropped?.from ?? null, droppedTo: dropped?.to ?? null,
+    rotatedAwayRows: stats.rotatedAwayRows, rowsWritten: stats.rows, retention: this.#retention(), prunedSessions: this.#pruned });
+   this.#count(stats, 1, Buffer.byteLength(header) + 1, this.#now());
+   return `${header}\n`;
+  } });
+  this.#sinks.set(agentId, sink);
+  const start = JSON.stringify({ type: 'session_start', time: this.#now(), agentId, session: this.#session, retention: this.#retention(), prunedSessions: this.#pruned });
+  await sink.append(`${start}\n`, { encoding: 'utf8', mode: 0o600 });
+  this.#count(stats, 1, Buffer.byteLength(start) + 1, this.#now());
+  return sink;
+ }
+ #retention() { return { maxFileBytes: this.#rotation.maxFileBytes, retainedGenerations: this.#rotation.retainedGenerations, keepSessions: this.#keepSessions }; }
+ #coverage(agentId) {
+  const stats = this.#stat(agentId);
+  return { type: 'coverage', time: this.#now(), agentId, session: this.#session, rowsWritten: stats.rows, bytesWritten: stats.bytes,
+   rotations: stats.rotations, rotatedAwayRows: stats.rotatedAwayRows, rotatedAwayFrom: stats.rotatedAwayFrom, rotatedAwayTo: stats.rotatedAwayTo,
+   droppedRows: stats.droppedRows, failedWrites: stats.failedWrites, unreportedGap: stats.gap.droppedRows + stats.gap.failedWrites > 0 ? { ...stats.gap } : null,
+   linkEvictions: this.#linkEvictions, unlinkedResults: this.#unlinkedResults, queueDropped: this.#queue.droppedCount, retention: this.#retention(), prunedSessions: this.#pruned };
  }
  async #prune() {
   let names; try { names = await readdir(this.#directory); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
-  const files = names.filter(n => /^decision-\d+-[a-zA-Z0-9-]+--[a-zA-Z0-9_-]+\.jsonl(?:\.[12])?$/.test(n));
+  const files = names.filter(n => SESSION_FILE.test(n));
   const sessions = [...new Set(files.map(n => n.slice(9, n.indexOf('--'))))].sort((a,b) => Number(b.split('-')[0]) - Number(a.split('-')[0]));
-  const keep = new Set([this.#session, ...sessions.filter(s => s !== this.#session).slice(0, 3)]);
+  const keep = new Set([this.#session, ...sessions.filter(s => s !== this.#session).slice(0, this.#keepSessions - 1)]);
+  const pruned = new Map();
   for (const name of files) if (!keep.has(name.slice(9, name.indexOf('--')))) {
    const file = path.join(this.#directory, name);
    // Only old session artifacts owned by this feature; never gameplay traces.
-   if ((await stat(file)).isFile()) await unlink(file);
+   const info = await stat(file);
+   if (!info.isFile()) continue;
+   await unlink(file);
+   const session = name.slice(9, name.indexOf('--')), entry = pruned.get(session) ?? { session, files: 0, bytes: 0 };
+   entry.files++; entry.bytes += info.size; pruned.set(session, entry);
   }
+  this.#pruned = [...pruned.values()];
  }
  statusSnapshot() { return this.#queue.statusSnapshot('decision_log'); }
- async close() { for (const finish of this.#turns) finish(); this.#closed = true; await this.#queue.close(); }
+ async close() {
+  if (this.#closing) return this.#closing;
+  for (const finish of this.#turns) finish();
+  this.#closed = true;
+  this.#closing = (async () => {
+   await this.#queue.close();
+   if (!this.#enabled) return;
+   // Every bot that logged anything gets a coverage row naming its gaps, the last row of its session. It is written after
+   // the queue drained, so a full queue cannot drop it, and within the queue's close bound.
+   let timer;
+   const bound = new Promise(resolve => { timer = setTimeout(resolve, this.#closeTimeoutMs); });
+   const write = async agentId => (await this.#sink(agentId)).append(`${JSON.stringify(this.#coverage(agentId))}\n`, { encoding: 'utf8', mode: 0o600 }, { waitForIdle: true });
+   await Promise.race([Promise.allSettled([...this.#stats.keys()].map(write)), bound]);
+   clearTimeout(timer);
+  })();
+  return this.#closing;
+ }
 }
