@@ -859,6 +859,7 @@ export const FAILURE_CODES = Object.freeze({
 	PROVIDER_ERROR: ['internal', 'provider transport or session fault'],
 	PROVIDER_HEALTH_UNKNOWN: ['internal', 'scenario preflight provider health'],
 	PROVIDER_MISMATCH: ['internal', 'operator profile configuration'],
+	PROVIDER_NOT_AUTHENTICATED: ['internal', 'provider sign-in expired, not the request'],
 	PROVIDER_REMOVED: ['internal', 'operator profile names a removed provider'],
 	PROVIDER_RETRY: ['internal', 'provider retry status, not the request'],
 	PROVIDER_SESSION_DIVERGED: ['internal', 'provider session plumbing, not the request'],

@@ -119,7 +119,8 @@ for (const count of [4, 8, 16]) test(`${count} named hostile endermen fit base a
 	}
 });
 
-for (const [context, length, options] of [['ordinary', 484, {}], ['self-care', 376, { conversationOnly: true, selfCareWake: true, trigger: 'low_health_idle' }]]) {
+// The oldest unread message has its own wake allowance, so a long task line, not the message, tips the ordinary wake over.
+for (const [context, length, options] of [['ordinary', 484, { doing: 'Walking to the marked lava pool. '.repeat(15) }], ['self-care', 376, { conversationOnly: true, selfCareWake: true, trigger: 'low_health_idle' }]]) {
 	test(`${context} raw budget drops appearance before hostile rows, block facts or unread messages`, t => {
 		t.mock.method(Date, 'now', () => 1791849600000);
 		const observation = stages(group(16))[2];

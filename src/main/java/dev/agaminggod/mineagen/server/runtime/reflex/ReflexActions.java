@@ -3075,13 +3075,23 @@ final class ReflexActions {
 				return held.status() == ReflexScheduler.ActionStatus.RUNNING ? Step.running("cornered by a lit creeper, " + held.detail()) : held;
 			}
 			if (shieldSlot >= 0) {
-				input.accept(look(player, at, 0.0F, 0.0F, false, false, shieldSlot, null));
+				input.accept(look(player, at, 0.0F, 0.0F, false, false, shieldSlot, InteractionHand.MAIN_HAND));
 				return Step.running("cornered by a lit creeper, taking up the shield");
 			}
-			AgentInputState aim = look(player, at, 0.0F, 0.0F, false, false, player.getInventory().getSelectedSlot(), null);
-			boolean swing = player.getAttackStrengthScale(0.5F) >= 0.9F && player.distanceTo(creeper) <= 3.0F;
-			input.accept(new AgentInputState(0.0F, 0.0F, false, false, false, swing, false, aim.yaw(), aim.pitch(), aim.selectedSlot(), null));
-			return Step.running("cornered by a lit creeper with no shield, hitting it back" + (swing ? "" : " (recharging)"));
+			input.accept(look(player, at, 0.0F, 0.0F, false, false, player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
+			if (player.getAttackStrengthScale(0.5F) < 0.9F) return Step.running("cornered by a lit creeper with no shield, hitting it back (recharging)");
+			// The swing lands as Shield.counter's does, on the creeper in the crosshair. Sent as a held attack key (which
+			// hits an entity only on its press) it landed no hit in 10 dead-end rooms.
+			var range = player.getAttackRangeWith(player.getMainHandItem());
+			if (player.distanceTo(creeper) <= 3.0F && !player.isUsingItem()
+					&& Tracer.rayTrace(player, 1.0F, range.effectiveMaxRange(player), false) instanceof EntityHitResult hit && hit.getEntity() == creeper) {
+				player.attack(creeper);
+				ArmSwing.attack(player, InteractionHand.MAIN_HAND);
+				player.resetAttackStrengthTicker();
+				player.resetLastActionTime();
+				return Step.running("cornered by a lit creeper with no shield, hitting it back");
+			}
+			return Step.running("cornered by a lit creeper with no shield, turning to hit it");
 		}
 
 		private static int hotbarShield(ServerPlayer player) {

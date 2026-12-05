@@ -266,6 +266,27 @@ test('a lethal hit of a death a coordinator row already named does not take a se
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test('a long run\'s death whose only row is in the quality-usage journal is named, once, though the coordinator trace exists', async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'stage-causes-'));
+	try {
+		const rows = [{ at: 1000, health: 20, deathCounter: 0, inventoryNbt: '[]' }, { at: 5000, health: 20, deathCounter: 1, inventoryNbt: '[]' }];
+		await writeFile(path.join(dir, 'quality-samples.jsonl'), rows.map(s => JSON.stringify(s)).join('\n') + '\n');
+		const died = { event: 'agent_death', agentId: 'a', goalRevision: 1, at: 2050, diedAtEpochMs: 2000, cause: 'a tried to swim in lava', damageType: 'minecraft:lava' };
+		// The generation of coordinator.jsonl that held the death row rotated away; the long-run journal kept its copy.
+		await writeFile(path.join(dir, 'coordinator.jsonl'), JSON.stringify({ event: 'native_model_call', agentId: 'a', goalRevision: 1, at: 4000, totalMs: 900 }) + '\n');
+		await writeFile(path.join(dir, 'quality-usage.jsonl'), JSON.stringify(died) + '\n');
+		const journal = await scoreStageRun(dir);
+		assert.equal(journal.observedDeaths, 1);
+		assert.deepEqual(journal.deathCauses, { lava: 1 }, 'the journal row names the death');
+		// Both files keep the row while the trace has not rotated yet: still one death.
+		await writeFile(path.join(dir, 'coordinator.jsonl'), JSON.stringify(died) + '\n');
+		const both = await scoreStageRun(dir);
+		assert.equal(both.observedDeaths, 1);
+		assert.deepEqual(both.deathCauses, { lava: 1 });
+		assert.equal(both.game.deaths.length, 1, 'game facts describe one death');
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('the long-run capture keeps agent_death rows, so a death\'s record survives trace rotation', async () => {
 	const { longTraceRow } = await import('../src/benchmark/long-run-artifacts.mjs');
 	const row = { event: 'agent_death', agentId: 'a', cause: 'a drowned' };

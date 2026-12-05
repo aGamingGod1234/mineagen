@@ -98,7 +98,7 @@ public final class AgentChatReporter {
 				// Between actions the server holds the agent in STARTING until the next command: the model is deciding then too.
 				boolean planning = record.state() == dev.agaminggod.mineagen.agent.AgentLifecycleState.PLANNING
 						|| record.state() == dev.agaminggod.mineagen.agent.AgentLifecycleState.STARTING;
-				String status = feed.line(id, stepLine(server, record), planning, now);
+				String status = feed.line(id, stepLine(server, record), planning, AgentServerRuntime.awaitingConfirmation(server, record.agentId()), now);
 				if (manager.automaticProgress(record.agentId()) && record.state().isActive() && player.isAlive() && !status.isBlank()) {
 					statuses.add(noticeLine(manager.displayName(record), record.profile().provider(), "info", status));
 				}

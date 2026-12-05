@@ -632,6 +632,32 @@ public final class ReflexScheduler {
 		return false;
 	}
 
+	/**
+	 * The coordinator is gone: keep only its default rules (the body's survival floor), each with its own state and lifetime,
+	 * and drop the model's rules with the plans they served. A running firing ends without a cooldown, so a default whose
+	 * hazard still holds starts again on the next step, and yields owed to a model command (cancelled with the coordinator) are
+	 * forgotten.
+	 */
+	public Decision keepDefaults(long now) {
+		lastTick = Math.max(lastTick, now);
+		Decision decision = Decision.NONE;
+		if (current != null) {
+			Firing ended = current;
+			current = null;
+			settledHold = false;
+			addEvent(ended.ruleId(), Outcome.YIELDED, now - ended.startTick(), "coordinator gone", false, now, true);
+			decision = new Decision(ended, Outcome.YIELDED, null);
+		}
+		states.values().removeIf(state -> !state.rule.coordinatorDefault());
+		for (State state : states.values()) {
+			state.suppressed = false;
+			state.yieldedTrigger = false;
+		}
+		deferredYield = null;
+		deferredYielded = false;
+		return decision;
+	}
+
 	/** The body is gone (death, removal): end any firing without counting it against the rule. */
 	public Decision interrupt(long now, String why) {
 		if (current == null) return Decision.NONE;

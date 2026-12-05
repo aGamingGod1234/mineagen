@@ -90,3 +90,17 @@ test('the death row carries the last 10 s of health, position, action and reflex
 	recorder.observe('agent-a', { ready: true, observedAtEpochMs: 32_000, player: { dead: true, health: 0 } });
 	assert.equal(recorder.record({ agentId: 'agent-a', goalRevision: 2 }, { diedAtEpochMs: 32_100 }).trailBasis, 'no live observation in the last 10 s');
 });
+
+test('a death row names the edge the guard last stopped at, and when (issue #329)', () => {
+	const recorder = new DeathRecorder({ now: () => 0 });
+	const sample = (at, brink) => ({ ready: true, observedAtEpochMs: at, position: { x: 0, y: 70, z: 0 }, world: { dimension: 'minecraft:the_nether' },
+		player: { health: 20, foodLevel: 18, saturation: 2, armor: 0, ...(brink ? { brink } : {}) } });
+	recorder.observe('agent-a', sample(1_000));
+	recorder.observe('agent-a', sample(2_000, { dir: 'E', at: 0.4, below: 'lava', drop: 5, saved: { did: 'stopped at an edge', at: [104, 134, 100], below: 'unseen', agoS: 0.5 } }));
+	recorder.observe('agent-a', sample(3_000));
+	const row = recorder.record({ agentId: 'agent-a', goalRevision: 1 }, { cause: 'Miner tried to swim in lava', damageType: 'minecraft:lava', diedAtEpochMs: 4_000 });
+	assert.deepEqual(row.brinkSaved, { did: 'stopped at an edge', below: 'unseen', at: [104, 134, 100], s: -2.5 }, 'the save 2.5 s before the death, though the last sample had none');
+	assert.ok(!Object.hasOwn(row.trail[0], 'brink'), 'the trail stays health, hunger, place and what ran');
+	recorder.observe('agent-a', sample(5_000, { dir: 'N', at: 0.3, below: 'lava', drop: 9 }));
+	assert.equal(recorder.record({ agentId: 'agent-a', goalRevision: 1 }, { diedAtEpochMs: 5_500 }).brinkSaved, null, 'a brink with no saved fact is not a save');
+});

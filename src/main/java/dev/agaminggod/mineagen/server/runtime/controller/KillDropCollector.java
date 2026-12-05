@@ -204,13 +204,21 @@ public final class KillDropCollector {
 	 * smallest such stack, then the lowest slot.
 	 */
 	static int junkSlot(String[] ids, int[] counts, String collecting) {
-		if (collecting == null || JUNK.contains(collecting)) return -1;
+		return junkSlot(ids, counts, collecting, JUNK);
+	}
+
+	/**
+	 * {@link #junkSlot(String[], int[], String)} over the kinds in {@code junk}: dig_to's make-room uses the call's own
+	 * discard list, so a dig throws only what the caller named and still keeps {@link #KEEP_BLOCKS} of them.
+	 */
+	static int junkSlot(String[] ids, int[] counts, String collecting, java.util.Set<String> junkKinds) {
+		if (collecting == null || junkKinds.contains(collecting)) return -1;
 		int junk = 0;
-		for (int slot = 0; slot < Math.min(36, ids.length); slot++) if (ids[slot] != null && JUNK.contains(ids[slot])) junk += counts[slot];
+		for (int slot = 0; slot < Math.min(36, ids.length); slot++) if (ids[slot] != null && junkKinds.contains(ids[slot])) junk += counts[slot];
 		int best = -1;
 		for (int slot = 0; slot < Math.min(36, ids.length); slot++) {
 			String id = ids[slot];
-			if (id == null || counts[slot] <= 0 || !JUNK.contains(id) || junk - counts[slot] < KEEP_BLOCKS) continue;
+			if (id == null || counts[slot] <= 0 || !junkKinds.contains(id) || junk - counts[slot] < KEEP_BLOCKS) continue;
 			if (best < 0 || counts[slot] < counts[best]) best = slot;
 		}
 		return best;
@@ -236,7 +244,8 @@ public final class KillDropCollector {
 			var removed = inventory.removeItem(slot, counts[slot]);
 			if (removed.isEmpty()) break;
 			// As a Q drop: thrown ahead, owned by the body (AdvancedInteractionService.drop does the same).
-			if (dev.agaminggod.mineagen.compat.McCompat.drop(player, removed, true, true) == null) {
+			if (dev.agaminggod.mineagen.server.runtime.ItemDropLedger.record(player, dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.KILL_DROP,
+					dev.agaminggod.mineagen.compat.McCompat.drop(player, removed, true, true)) == null) {
 				inventory.setItem(slot, removed);
 				break;
 			}
