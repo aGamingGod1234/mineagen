@@ -368,8 +368,13 @@ function formatHours(hours) {
 	return `${round(hours, 1)} h`;
 }
 
+/** Names the provider only: the account name stays in the permission-checked Usage view, never in logs or traces. */
 export function warningMessage(row) {
-	const name = `${row.label}${row.account ? ` (${row.account})` : ''}`;
-	if (row.warning === 'none') return `${name} usage is back within limits.`;
-	return `${name} usage ${row.warning === 'red' ? 'critical' : 'warning'}: ${row.warningReason ?? 'limit near'}.`;
+	if (row.warning === 'none') return `${row.label} usage is back within limits.`;
+	return `${row.label} usage ${row.warning === 'red' ? 'critical' : 'warning'}: ${row.warningReason ?? 'limit near'}.`;
+}
+
+/** The roster as written to run records, which get shared and filmed: the account rows lose their account name. */
+export function rosterForTrace(roster) {
+	return { ...roster, accounts: roster.accounts.map(({ account: _account, ...row }) => row) };
 }
