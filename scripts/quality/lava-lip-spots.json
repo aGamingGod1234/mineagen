@@ -647,7 +647,7 @@
 		],
 		"monsters": false,
 		"expectCode": "ARRIVED",
-		"note": "#329 arrival check: the same deck with a 3-wide stair east (two 1-block steps) onto a landing 3 lower over the lava sea; move_to the landing's far end. The Nether unseen-drop guard must not stop a walk down a route it can see: pass is ARRIVED and no death.",
+		"note": "#329 arrival check: the same deck with a 3-wide stair east (two 1-block steps) onto a landing 3 lower over the lava sea. The body stands 2 blocks from the stair and looks down at it for two seconds, then move_to the landing's far end. The Nether unseen-drop guard must not stop a walk down a route it can see: pass is ARRIVED and no death.",
 		"setup": [
 			"execute in minecraft:the_nether run forceload add 80 80 120 120",
 			"execute in minecraft:the_nether run fill 82 128 82 118 140 118 minecraft:air",
@@ -667,7 +667,7 @@
 				"execute in minecraft:the_nether run fill 104 132 99 104 132 101 minecraft:netherrack",
 				"execute in minecraft:the_nether run fill 105 131 99 105 131 101 minecraft:netherrack",
 				"execute in minecraft:the_nether run fill 106 130 99 110 130 101 minecraft:netherrack",
-				"execute in minecraft:the_nether run tp Probe 97.5 134 100.5 -90 0"
+				"execute in minecraft:the_nether run tp Probe 101.5 134 100.5 -90 0"
 			]
 		},
 		"budgetMs": 120000,
@@ -685,10 +685,10 @@
 						"attack": false,
 						"use": false,
 						"yaw": -90,
-						"pitch": 40,
+						"pitch": 30,
 						"selectedSlot": 0,
 						"hand": "main",
-						"ticks": 2
+						"ticks": 40
 					}
 				}
 			},
