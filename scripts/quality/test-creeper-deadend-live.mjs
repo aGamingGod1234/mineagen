@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Dead-end creeper: the body stands at the end of a 1-wide stone tunnel and a lit creeper is summoned 2 blocks up it, so
 // the creeper reflex has no safe heading (fresh game g6 64 min: 20 to 0 in one blast). CASES=shield (offhand shield and
-// stone sword) and/or sword (no shield). Rows record blast damage, death, the reflex events and vanilla damageTaken.
+// stone sword), hotbar (stone sword held, shield in hotbar slot 4) and/or sword (no shield). Rows record blast damage,
+// death, the reflex events, the reflex ticks that threw (server log "Reflex tick failed") and vanilla damageTaken.
 // MINEAGEN_CREEPER_GUARD=off on the server is the off arm. Runs at 20 TPS: blast damage is read off sampled health.
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -26,7 +27,7 @@ if (!template || !port || !process.env.JAVA_HOME) { console.error(USAGE); proces
 const jar = path.resolve(process.env.ARENA_JAR ?? path.join(root, MOD_JAR));
 if (!existsSync(jar)) { console.error(`no jar at ${jar}`); process.exit(2); }
 const REPEATS = Number(process.env.REPEATS ?? 3);
-const CASES = (process.env.CASES ?? 'shield,sword').split(',');
+const CASES = (process.env.CASES ?? 'shield,hotbar,sword').split(',');
 await mkdir(out, { recursive: true });
 if ((await readdir(out)).length) throw new Error('Use a fresh output directory');
 await writeFile(path.join(out, 'manifest.json'), JSON.stringify({ kind: 'provider-free live mechanics', aiPerformanceMeasured: false, fixtureSetupUsesOperatorCommands: true,
@@ -45,6 +46,8 @@ s.bridge.on('message', (event) => {
 const health = async () => { const text = await s.command(`data get entity ${AGENT} Health`); return /No entity|not found/i.test(text) ? 0 : number(text); };
 const deaths = () => deathCounter(text => s.command(text), AGENT, { objective: 'deaths', unsetIsZero: true });
 const alive = async id => !/No entity|not found/i.test(await s.command(`data get entity ${id} Health`));
+// Reflex ticks that threw so far: the engine logs each and ends the reflex as "reflex error" (issue #347).
+const reflexErrors = async () => ((await readFile(path.join(out, 'server.log'), 'utf8').catch(() => '')).match(/Reflex tick failed/g) ?? []).length;
 const runs = [];
 try {
 	await s.command('difficulty normal');
@@ -87,13 +90,14 @@ try {
 		await s.command(`clear ${AGENT}`);
 		await s.command(`item replace entity ${AGENT} container.0 with minecraft:stone_sword`);
 		if (kit === 'shield') await s.command(`item replace entity ${AGENT} weapon.offhand with minecraft:shield`);
+		if (kit === 'hotbar') await s.command(`item replace entity ${AGENT} container.3 with minecraft:shield`);
 		await s.command(`effect clear ${AGENT}`);
 		await s.command(`effect give ${AGENT} minecraft:instant_health 1 5 true`);
 		await s.command(`effect give ${AGENT} minecraft:saturation 1 20 true`);
 		await s.idleSleep(1500);
 		const id = n => `00000006-0000-0000-0000-0000${(run * 16 + n).toString(16).padStart(8, '0')}`, nbt = n => `[I;6,0,0,${run * 16 + n}]`;
 		const creeper = id(2);
-		const deathsBefore = await deaths();
+		const deathsBefore = await deaths(), errorsBefore = await reflexErrors();
 		const damageBefore = await readDamage(), healthStart = await health();
 		const before = await health();
 		const t0 = s.clock.now(), wall0 = Date.now();
@@ -110,16 +114,18 @@ try {
 		const row = { run, kit, repeat, seconds: Math.round((s.clock.now() - t0) / 1000), wallSeconds: Math.round((Date.now() - wall0) / 1000), creeperExploded: exploded, died,
 			healthBeforeCreeper: before, blastDamage: died ? before : +(before - minHealth).toFixed(1),
 			reflexEvents: ((await s.observeOrNull())?.reflexes?.events ?? []).map(event => `${event.id}:${event.outcome}:${String(event.detail ?? event.message ?? '').slice(0, 120)}`).slice(-4) };
+		row.reflexErrors = (await reflexErrors()) - errorsBefore;
 		Object.assign(row, damageEvidence(damageBefore, await readDamage(), healthStart, await health().catch(() => null)));
 		row.valid = exploded || died;
 		// A run passes when the body lives through the blast; one where the creeper never went off is invalid evidence.
 		if (row.valid) { row.pass = !died; if (died) row.failReason = 'died in the blast'; } else row.notExercised = 'the creeper never exploded';
 		runs.push(row);
-		console.log(`[deadend] ${kit} ${repeat}: ${died ? 'DIED' : `blast damage ${row.blastDamage}`}, exploded ${exploded}, reflexes ${row.reflexEvents.join(' | ')}`);
+		console.log(`[deadend] ${kit} ${repeat}: ${died ? 'DIED' : `blast damage ${row.blastDamage}`}, exploded ${exploded}, reflex errors ${row.reflexErrors}, reflexes ${row.reflexEvents.join(' | ')}`);
 		await writeFile(path.join(out, 'runs.json'), JSON.stringify(runs, null, 1));
 	}
 	const by = kit => { const rows = runs.filter(r => r.kit === kit && ['PASS', 'FAIL'].includes(roomVerdict(r).verdict)); return { valid: rows.length, deaths: rows.filter(r => r.died).length,
-		meanBlastDamage: rows.length ? +(rows.reduce((a, r) => a + r.blastDamage, 0) / rows.length).toFixed(1) : null }; };
+		meanBlastDamage: rows.length ? +(rows.reduce((a, r) => a + r.blastDamage, 0) / rows.length).toFixed(1) : null,
+		runsWithReflexErrors: rows.filter(r => r.reflexErrors > 0).length }; };
 	const summary = Object.fromEntries(CASES.map(kit => [kit, by(kit)]));
 	await writeFile(path.join(out, 'summary.json'), JSON.stringify(summary, null, 2));
 	console.log(JSON.stringify(summary));
