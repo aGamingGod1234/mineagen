@@ -2050,10 +2050,7 @@ public final class ServerDigController implements ServerController {
 			String dropId = itemId(drop);
 			while (!InventoryRoom.canTake(player, drop)) {
 				int slot = roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), roomStacks);
-				if (slot == LEAVE_DROP) {
-					leftOnGround.merge(dropId, drop.getCount(), Integer::sum);
-					break;
-				}
+				if (slot == LEAVE_DROP) { leftOnGround.merge(dropId, drop.getCount(), Integer::sum); break; }
 				if (slot == STOP_FULL) {
 					return stop(player, "INVENTORY_FULL", "Inventory is full; " + dropId + " from " + blockId(state) + " at " + cell(cell) + " would stay on the ground"
 							+ (discard.isEmpty() ? "" : roomStacks >= KillDropCollector.ROOM_STACKS ? " (" + roomStacks + " stacks already thrown this call)"
