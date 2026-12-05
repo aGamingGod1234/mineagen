@@ -6,19 +6,25 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * The tool a player reaches for before swinging at a block: dig_to's rule (the fastest item that harvests the block and
- * is not about to break), shared by break_block and mine_vein so a single block no longer costs a select_tool call and
- * an ore is never broken with too weak a pick while the right one is carried.
+ * The tool a player reaches for before swinging at a block, and the one wear rule (issue #348). break_block and
+ * mine_vein take the fastest sound item that harvests the block, so a single block no longer costs a select_tool call
+ * and an ore is never broken with too weak a pick while the right one is carried. Route digging (dig_to, travel's
+ * tunnels and the jobs that clear a cell on the way) spends a {@link #worn} tool first, until it breaks: one long run
+ * crafted 118 stone pickaxes while one- and two-use pickaxes rode in the inventory beside a sound one, because dig_to
+ * stopped swinging at two uses left and travel at one.
  */
 public final class MiningTools {
 	private MiningTools() {
 	}
 
+	/** A tool with this many uses left or fewer is worn: route digging spends it before any sound one. */
+	public static final int WORN_USES = 2;
+
 	/** Keep whatever is held: no carried item beats the hand on this block. */
 	public static final int KEEP = -1;
 	/** The block needs a tool for its drop and no carried item harvests it. */
 	public static final int NONE = -2;
-	/** The only items that harvest it have {@link ServerDigController#WORN_USES} uses left or fewer. */
+	/** The only items that harvest it have {@link #WORN_USES} uses left or fewer. */
 	public static final int WORN = -3;
 
 	/**
@@ -79,20 +85,48 @@ public final class MiningTools {
 	}
 
 	/**
-	 * A player whose hotbar has no sound tool for the block reaches into the main inventory: {@code {source, hotbar}}
-	 * to swap a sound tool from slots 9-35 into, or null. The hotbar slot is the worn tool's own (it goes back to the
-	 * inventory unspent), else an empty one, else the held one. Only called after the hotbar rule said NONE or WORN.
+	 * Route digging's choice in slots {@code [0, slots)}: the fastest {@link #worn} tool that harvests the block, so it is
+	 * spent on the route and breaks instead of riding in a slot (vanilla rolls the drop before the tool takes its damage,
+	 * so the block's drop is kept on the last swing); else {@link #slot}'s sound choice, {@link #KEEP} or {@link #NONE}.
 	 */
-	static int[] spare(Inventory inventory, BlockState state) {
-		int source = slot(inventory, state, Inventory.INVENTORY_SIZE, -1, false);
-		if (source < 9) return null;
-		int hotbar = slot(inventory, state, 9, -1, true);
-		for (int index = 0; hotbar < 0 && index < 9; index++) if (inventory.getItem(index).isEmpty()) hotbar = index;
-		return new int[] {source, hotbar < 0 ? inventory.getSelectedSlot() : hotbar};
+	static int routeSlot(Inventory inventory, BlockState state, int slots) {
+		int worn = -1;
+		float wornSpeed = 1.0F;
+		for (int slot = 0; slot < slots; slot++) {
+			ItemStack stack = inventory.getItem(slot);
+			if (!spendsFirst(stack, state)) continue;
+			float speed = stack.getDestroySpeed(state);
+			if (speed > wornSpeed) {
+				wornSpeed = speed;
+				worn = slot;
+			}
+		}
+		return worn >= 0 ? worn : slot(inventory, state, slots, -1, false);
 	}
 
-	static boolean worn(ItemStack stack) {
-		return stack.isDamageableItem() && stack.getMaxDamage() - stack.getDamageValue() <= ServerDigController.WORN_USES;
+	/**
+	 * A route dig reaches into the main inventory: {@code {source, hotbar}} to swap a tool from slots 9-35 into, or null.
+	 * It reaches when no hotbar tool harvests the block, or for a worn tool while the hotbar's choice is sound (the worn
+	 * one is spent first). The hotbar slot is an empty one, else the held one.
+	 */
+	static int[] routeSwap(Inventory inventory, BlockState state) {
+		int source = routeSlot(inventory, state, Inventory.INVENTORY_SIZE);
+		if (source < 9) return null;
+		int hotbar = routeSlot(inventory, state, 9);
+		if (hotbar == KEEP || hotbar >= 0 && (!worn(inventory.getItem(source)) || worn(inventory.getItem(hotbar)))) return null;
+		int target = -1;
+		for (int index = 0; target < 0 && index < 9; index++) if (inventory.getItem(index).isEmpty()) target = index;
+		return new int[] {source, target < 0 ? inventory.getSelectedSlot() : target};
+	}
+
+	/** {@link #WORN_USES} uses left or fewer. */
+	public static boolean worn(ItemStack stack) {
+		return !stack.isEmpty() && stack.isDamageableItem() && stack.getMaxDamage() - stack.getDamageValue() <= WORN_USES;
+	}
+
+	/** A worn tool that harvests {@code state} faster than the hand: route digging swings it before any sound tool. */
+	public static boolean spendsFirst(ItemStack stack, BlockState state) {
+		return worn(stack) && stack.getDestroySpeed(state) > 1.0F && (!state.requiresCorrectToolForDrops() || stack.isCorrectToolForDrops(state));
 	}
 
 	/**

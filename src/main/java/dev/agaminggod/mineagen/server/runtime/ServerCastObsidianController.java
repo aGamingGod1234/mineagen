@@ -506,8 +506,9 @@ public final class ServerCastObsidianController implements ServerController {
 		double bestTicks = MAX_MINE_TICKS + 1;
 		for (int slot = 0; slot < 36; slot++) {
 			ItemStack item = player.getInventory().getItem(slot);
-			if (item.isDamageableItem() && item.getMaxDamage() - item.getDamageValue() <= 1) continue;
 			double ticks = mineTicks(item, state, hardness);
+			// One wear rule (MiningTools): a worn tool that harvests the block is spent first, within the time limit.
+			if (ticks <= MAX_MINE_TICKS && dev.agaminggod.mineagen.server.runtime.controller.MiningTools.spendsFirst(item, state)) return slot;
 			if (ticks < bestTicks || ticks == bestTicks && slot == selected) { best = slot; bestTicks = ticks; }
 		}
 		return best;
