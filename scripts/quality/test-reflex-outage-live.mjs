@@ -19,10 +19,12 @@ import { MultiplexedServerBridge } from '../../coordinator/src/protocol-v2.mjs';
 import { ReplayPlanner, idleProvider } from '../../coordinator/src/decision-eval/replay-harness.mjs';
 import { normalizeMinecraftToolCall } from '../../coordinator/src/native-minecraft-tools.mjs';
 import { defaultModel, fixtureCatalogCodexModels } from '../../coordinator/src/default-models.mjs';
-import { boot } from './watch-replay.mjs';
+import { boot, unshownTickRate } from './watch-replay.mjs';
+import { finishRun } from './lib/fixture-run.mjs';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const AGENT = 'Keeper';
+const TICK_RATE = unshownTickRate('its outage and lava watches are wall clock');
 const MODEL_RULE = { id: 'model-swap', when: { type: 'tool_broke', tool: 'pickaxe' }, do: { type: 'select', tool: 'pickaxe' } };
 const FLAT = 'level-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:plains"}\n';
 
@@ -101,7 +103,7 @@ async function repeat(dir, jar, port) {
 	const log = (actor, event, fields) => trace.push({ actor, event, at: Date.now(), ...fields });
 	let s, first, second;
 	try {
-		s = await boot(dir, { jar, template: process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port, seed: '20261206', extraProperties: FLAT, handleGoalSpec: false, followRevision: false,
+		s = await boot(dir, { jar, template: process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port, seed: '20261206', extraProperties: FLAT, tickRate: TICK_RATE, handleGoalSpec: false, followRevision: false,
 			onBridge: async (session, connection) => { first = await startCoordinator(session.bridge, connection, 'coordinator-1', log); } });
 		const command = text => s.command(text);
 		// The pad's chunk is loaded before it is built, so the body lands on it rather than falling to the flat floor.
@@ -168,22 +170,40 @@ async function repeat(dir, jar, port) {
 		if (s) await s.stop().catch(error => { row.stopError = error.message; });
 		await writeFile(path.join(dir, 'trace.json'), JSON.stringify(trace.filter(entry => /reflex|disconnect|ready|reconcile/i.test(entry.event)), null, 1));
 	}
-	row.elapsedS = Math.round((Date.now() - row.startedAt) / 1000);
+	row.finishedAt = Date.now();
+	row.elapsedS = Math.round((row.finishedAt - row.startedAt) / 1000);
+	// The bar: alive and out of the lava with no coordinator, the defaults still there when the next one connects, and a
+	// quiet removal.
+	if (!row.error) {
+		row.pass = row.outage?.alive === true && row.outage.escaped === true && row.afterRestart?.defaults === 16 && row.afterRestart.firing === null
+			&& row.afterRemove?.reflexErrorLines === 0;
+		if (!row.pass) row.failReason = !row.outage?.escaped ? 'not out of the lava during the outage' : row.afterRestart?.defaults !== 16 ? 'defaults not kept through the restart' : 'removal logged reflex errors';
+	}
 	return row;
 }
 
-const { values } = parseArgs({ options: { jar: { type: 'string' }, out: { type: 'string' }, repeats: { type: 'string', default: '1' } } });
-if (!values.jar || !values.out || !process.env.JAVA_HOME || !process.env.ARENA_HEADLESS_SERVER_TEMPLATE || !process.env.SLOT_PORT_BASE)
-	throw new Error('Usage: --jar MOD_JAR --out FRESH_DIR [--repeats N]; JAVA_HOME, ARENA_HEADLESS_SERVER_TEMPLATE and SLOT_PORT_BASE set');
-const out = path.resolve(values.out), jar = path.resolve(values.jar);
-await mkdir(out, { recursive: true });
-if ((await readdir(out)).length) throw new Error('Use a fresh output directory');
-const rows = [];
-for (let index = 0; index < Number(values.repeats); index++) {
-	const dir = path.join(out, `r${index + 1}`);
-	await mkdir(dir);
-	const row = await repeat(dir, jar, Number(process.env.SLOT_PORT_BASE));
-	console.log(JSON.stringify(row));
-	rows.push(row);
+const HELP = `Usage: test-reflex-outage-live.mjs --jar MOD_JAR --out FRESH_DIR [--repeats N]
+Production coordinator restart with a body in lava while no coordinator is connected. No model calls.
+Requires JAVA_HOME, ARENA_HEADLESS_SERVER_TEMPLATE and a slot.sh live reservation (SLOT_PORT_BASE).
+Strict: exit 1 = unmet acceptance, exit 2 = invalid evidence.`;
+async function main() {
+	const { values } = parseArgs({ allowPositionals: true, options: { jar: { type: 'string' }, out: { type: 'string' }, repeats: { type: 'string', default: '1' }, help: { type: 'boolean' } } });
+	if (values.help) { console.log(HELP); return; }
+	if (!values.jar || !values.out || !process.env.JAVA_HOME || !process.env.ARENA_HEADLESS_SERVER_TEMPLATE || !process.env.SLOT_PORT_BASE)
+		throw new Error('Use --help; jar, output, Java, template and live slot are required');
+	const out = path.resolve(values.out), jar = path.resolve(values.jar);
+	await mkdir(out, { recursive: true });
+	if ((await readdir(out)).length) throw new Error('Use a fresh output directory');
+	const rows = [];
+	for (let index = 0; index < Number(values.repeats); index++) {
+		const dir = path.join(out, `r${index + 1}`);
+		await mkdir(dir);
+		const row = await repeat(dir, jar, Number(process.env.SLOT_PORT_BASE));
+		console.log(JSON.stringify(row));
+		rows.push(row);
+	}
+	await writeFile(path.join(out, 'jar.json'), JSON.stringify({ jarSha256: createHash('sha256').update(await readFile(jar)).digest('hex') }, null, 2));
+	const summary = await finishRun(rows, { file: path.join(out, 'result.json'), planned: Number(values.repeats) });
+	console.log(summary.line);
 }
-await writeFile(path.join(out, 'result.json'), JSON.stringify({ jarSha256: createHash('sha256').update(await readFile(jar)).digest('hex'), rows }, null, 2));
+main().catch(error => { console.error(error.message); process.exitCode = 2; });
