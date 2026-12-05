@@ -27,18 +27,22 @@ public final class AgentNowCard {
 	}
 
 	/** The parts of the coordinator's live task view the card reads; empty when none has arrived for this agent. */
-	public record Live(String doing, String decision, double allowanceUsedPercent) {
-		public static final Live NONE = new Live("", "", -1.0D);
+	public record Live(String doing, String decision, double allowanceUsedPercent, boolean awaitingConfirmation) {
+		public static final Live NONE = new Live("", "", -1.0D, false);
 
 		public Live {
 			doing = doing == null ? "" : doing.trim();
 			decision = decision == null ? "" : decision.trim();
 		}
 
+		public Live(String doing, String decision, double allowanceUsedPercent) {
+			this(doing, decision, allowanceUsedPercent, false);
+		}
+
 		/** Reads a view validated by {@link LiveTaskViewData#parse}; any shape it does not expect reads as absent. */
 		public static Live from(JsonObject view) {
 			if (view == null || view.size() == 0) return NONE;
-			return new Live(doing(view), decision(view), allowance(view));
+			return new Live(doing(view), decision(view), allowance(view), string(view, "waiting").equals("operator_confirmation"));
 		}
 
 		private static String doing(JsonObject view) {
@@ -98,6 +102,9 @@ public final class AgentNowCard {
 		}
 	}
 
+	/** The state row while the agent's finished goal waits for the operator's confirmation. */
+	public static final String WAITING_FOR_CONFIRMATION = "Waiting for your confirmation";
+
 	private AgentNowCard() {
 	}
 
@@ -110,7 +117,11 @@ public final class AgentNowCard {
 		Live view = live == null ? Live.NONE : live;
 		List<Row> rows = new ArrayList<>();
 		AgentControlPresentation.StateCue cue = AgentControlPresentation.stateCue(agent.state());
-		String state = AgentControlPresentation.stateLabel(agent.state());
+		// The server shows a deciding agent as PLANNING (or STARTING between actions); while its finished goal waits for
+		// confirmation (the coordinator's task view says so) it is not deciding, so it says what it waits for instead.
+		String rawState = agent.state().toUpperCase(java.util.Locale.ROOT);
+		String state = view.awaitingConfirmation() && (rawState.equals("PLANNING") || rawState.equals("STARTING"))
+				? WAITING_FOR_CONFIRMATION : AgentControlPresentation.stateLabel(agent.state());
 		rows.add(new Row(Kind.STATE, "", stateMs >= 0 ? state + " · " + duration(stateMs) : state, cue.tone()));
 		boolean dead = cue == AgentControlPresentation.StateCue.DEAD;
 		boolean offline = cue == AgentControlPresentation.StateCue.DISCONNECTED;

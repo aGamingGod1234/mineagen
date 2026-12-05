@@ -4,7 +4,7 @@ import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { createActionResultReplayProof, createBridgeAuthenticationProof, createProtocolV2Envelope, expandInventoryMarker, MultiplexedServerBridge, ProtocolV2Error, sanitizeStepStatus, STEP_STATUS_FIELD, STEP_STATUS_MAX_LENGTH, SURVIVAL_SIGNAL_VALUES, THREAT_SIGNAL_VALUES, validateProtocolV2Envelope, validateProtocolV2Payload } from '../src/protocol-v2.mjs';
+import { createActionResultReplayProof, createBridgeAuthenticationProof, createProtocolV2Envelope, expandInventoryMarker, MultiplexedServerBridge, ProtocolV2Error, sanitizeStepStatus, STEP_STATUS_FIELD, STEP_STATUS_MAX_LENGTH, SURVIVAL_SIGNAL_VALUES, THREAT_SIGNAL_VALUES, validateProtocolV2Envelope, validateProtocolV2Payload, WAITING_FIELD, WAITING_VALUES } from '../src/protocol-v2.mjs';
 import { goalSpecFingerprint } from '../src/goal-spec.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
 import { AgentRegistry } from '../src/agent-registry.mjs';
@@ -1166,6 +1166,19 @@ test('planning_state carries an optional sanitised stepStatus and rejects anythi
 		assert.throws(() => send({ goalRevision: 2, state: 'PLANNING', stepStatus }), (error) => error instanceof ProtocolV2Error && error.code === 'INVALID_PAYLOAD', JSON.stringify(stepStatus));
 	}
 	assert.throws(() => send({ goalRevision: 2, state: 'PLANNING', stepDoing: 'x' }), (error) => error instanceof ProtocolV2Error);
+});
+
+test('planning_state.waiting is display only: it needs stepStatus and takes only known values', () => {
+	const send = payload => createProtocolV2Envelope({ serverInstanceId: 'server-instance', agentId: 'agent-a', type: 'planning_state', messageId: 'planning-wait', payload });
+	assert.equal(WAITING_FIELD, 'waiting');
+	assert.equal(send({ goalRevision: 2, state: 'PLANNING', stepStatus: '', waiting: 'operator_confirmation' }).payload.waiting, 'operator_confirmation');
+	assert.equal(send({ goalRevision: 2, state: 'PLANNING', stepStatus: 'mine iron', waiting: '' }).payload.waiting, '');
+	assert.throws(() => send({ goalRevision: 2, state: 'PLANNING', waiting: 'operator_confirmation' }), /waiting needs stepStatus/,
+		'without stepStatus an older server would read the send as the coordinator\'s own planning_state');
+	for (const waiting of ['confirm', 42, null]) assert.throws(() => send({ goalRevision: 2, state: 'PLANNING', stepStatus: '', waiting }), (error) => error instanceof ProtocolV2Error && error.code === 'INVALID_PAYLOAD');
+	const java = readFileSync(new URL('../../src/main/java/dev/agaminggod/mineagen/server/bridge/MultiplexedServerBridge.java', import.meta.url), 'utf8');
+	assert.match(java, new RegExp(`public static final String WAITING_FIELD = "${WAITING_FIELD}";`));
+	for (const value of WAITING_VALUES.filter(Boolean)) assert.match(java, new RegExp(`WAITING_OPERATOR_CONFIRMATION = "${value}";`));
 });
 
 test('Minecraft reads planning_state.stepStatus under the same name and bound, and old servers ignore it', () => {

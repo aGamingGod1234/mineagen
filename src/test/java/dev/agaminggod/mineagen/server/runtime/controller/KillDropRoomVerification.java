@@ -24,11 +24,41 @@ public final class KillDropRoomVerification {
 		counts[38] = 4;
 		checks += check(-1, KillDropCollector.junkSlot(ids, counts, bone), "armour and offhand slots are neither thrown nor counted toward the floor");
 		checks += check(2, KillDropCollector.ROOM_STACKS, "two stacks a run at most");
+		checks += verifyDigRoom();
 		// The drop-age window after a reflex pause (1b diagnosis): the kill's own loot is not filtered as old.
 		checks += check(ServerFightController.DROP_AGE_TICKS, ServerFightController.dropAgeLimit(100L, 100L), "a death seen at once keeps 5 ticks");
 		checks += check(ServerFightController.DROP_AGE_TICKS + 30, ServerFightController.dropAgeLimit(130L, 100L), "a 30-tick pause widens the window by 30");
 		checks += check(60, ServerFightController.dropAgeLimit(10_000L, 100L), "capped at 3 s");
 		checks += check(ServerFightController.DROP_AGE_TICKS, ServerFightController.dropAgeLimit(100L, Long.MIN_VALUE / 2L), "unknown keeps 5 ticks");
+		return checks;
+	}
+
+	/**
+	 * dig_to's make-room with a full inventory (issue #335): on main a search dig threw the first discard-listed stack,
+	 * a whole 64 of cobblestone, to take one cobblestone from the next block.
+	 */
+	private static int verifyDigRoom() {
+		int checks = 0;
+		java.util.Set<String> discard = java.util.Set.of("minecraft:cobblestone", "minecraft:cobbled_deepslate", "minecraft:diorite",
+				"minecraft:andesite", "minecraft:granite", "minecraft:tuff", "minecraft:dirt", "minecraft:gravel");
+		String[] ids = { "minecraft:cobblestone", "minecraft:iron_pickaxe", "minecraft:andesite", "minecraft:dirt" };
+		int[] counts = { 64, 1, 12, 30 };
+		checks += check(ServerDigController.LEAVE_DROP, ServerDigController.roomFor("minecraft:cobblestone", discard, ids, counts, 0),
+				"a discard-listed drop stays on the ground: no stack is thrown to take one cobblestone");
+		checks += check(ServerDigController.LEAVE_DROP, ServerDigController.roomFor("minecraft:andesite", discard, ids, counts, 0),
+				"never one junk kind thrown for another");
+		checks += check(2, ServerDigController.roomFor("minecraft:raw_iron", discard, ids, counts, 0),
+				"an ore's drop costs the smallest discard-listed stack, not the first full one");
+		checks += check(ServerDigController.STOP_FULL, ServerDigController.roomFor("minecraft:raw_iron", discard, ids, counts, 2),
+				"two stacks a call at most");
+		checks += check(ServerDigController.STOP_FULL, ServerDigController.roomFor("minecraft:raw_iron", java.util.Set.of(), ids, counts, 0),
+				"with no discard list nothing is thrown");
+		checks += check(ServerDigController.STOP_FULL, ServerDigController.roomFor("minecraft:raw_iron", discard,
+				new String[] { "minecraft:cobblestone", "minecraft:iron_pickaxe" }, new int[] { 20, 1 }, 0),
+				"a throw that would leave under 16 building blocks stops INVENTORY_FULL instead");
+		checks += check(1, ServerDigController.roomFor("minecraft:raw_iron", java.util.Set.of("minecraft:dirt"),
+				new String[] { "minecraft:cobblestone", "minecraft:dirt", "minecraft:dirt" }, new int[] { 64, 20, 64 }, 0),
+				"only the kinds the call listed are thrown, and the 16 kept count only those");
 		return checks;
 	}
 

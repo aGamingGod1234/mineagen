@@ -295,14 +295,17 @@ test('sightings yield before observation context or unread messages at the event
 	wake.conversation = { baseSequence: 0, nextSequence: 1, entries: [{ sequence: 1, text: 'Bring supplies.' }] };
 	const record = representativeRecord();
 	const budget = 16_384 + Buffer.byteLength(JSON.stringify(record.currentGoal));
+	// The oldest unread message has its own allowance on top of the budget, so a long task line fills the wake instead.
+	wake.doing = '';
 	const baseline = payload(buildNativeEventInput(record, wake));
-	wake.conversation.entries[0].text += 'x'.repeat(budget - Buffer.byteLength(JSON.stringify(beforeCoveragePacking(baseline))) - 50);
+	wake.doing = 'x'.repeat(budget - Buffer.byteLength(JSON.stringify(beforeCoveragePacking(baseline))) - 50);
 	const expected = payload(buildNativeEventInput(record, wake));
 	wake.status.decision.resourceSightings = Array.from({ length: 8 }, (_, x) => ({ observedAtEpochMs: 1000,
 		block: { x: 100 + x, y: 64, z: 0, blockId: 'minecraft:diamond_ore' } }));
 	const built = payload(buildNativeEventInput(record, wake));
 	assert.deepEqual(built.observation, expected.observation);
 	assert.deepEqual(built.conversation, expected.conversation);
+	assert.equal(built.doing, wake.doing, 'the task line that fills the wake stays');
 	assert.equal(built.resourceSightings, undefined);
 });
 

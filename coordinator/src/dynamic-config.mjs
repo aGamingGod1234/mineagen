@@ -26,6 +26,26 @@ export function parseDynamicCliArguments(args) {
 	return { configPath: args[1] };
 }
 
+// Decision log budget per bot: file size in MiB, older rolls kept per session, sessions kept in the folder, queued rows.
+// Unset or invalid values keep the log's defaults; the log's session_start row records the budget it used.
+const DECISION_LOG_LIMITS = { ARENA_DECISION_LOG_FILE_MB: ['maxFileMiB', 1024], ARENA_DECISION_LOG_ROLLS: ['retainedGenerations', 64], ARENA_DECISION_LOG_SESSIONS: ['keepSessions', 64], ARENA_DECISION_LOG_QUEUE: ['maxPending', 1024] };
+export function decisionLogRetention(environment = process.env) {
+	const out = {};
+	for (const [name, [field, max]] of Object.entries(DECISION_LOG_LIMITS)) {
+		const value = /^\d+$/.test(String(environment[name] ?? '').trim()) ? Number(environment[name]) : NaN;
+		if (Number.isSafeInteger(value) && value >= 1 && value <= max) out[field] = value;
+	}
+	return out;
+}
+/**
+ * The budget long runs and checkpoint games give the decision log, so one log covers a whole game. A busy game wrote 4 to
+ * 6.5 MiB an hour per bot (measured on a 2-hour archived game), so the 12-hour longest window needs about 80 MiB: 16 MiB
+ * files with 7 rolls cap one bot's session at 128 MiB, and four sessions at 512 MiB, small beside a game folder's other
+ * traces. Values already in the environment win.
+ */
+export const LONG_RUN_DECISION_LOG_ENV = Object.freeze({ ARENA_DECISION_LOG_FILE_MB: '16', ARENA_DECISION_LOG_ROLLS: '7', ARENA_DECISION_LOG_SESSIONS: '4', ARENA_DECISION_LOG_QUEUE: '256' });
+export const longRunDecisionLogEnv = (environment = process.env) => Object.fromEntries(Object.entries(LONG_RUN_DECISION_LOG_ENV).filter(([name]) => environment[name] === undefined));
+
 export function resolveDynamicCliRuntime(environment = process.env) {
 	if (environment === null || typeof environment !== 'object' || Array.isArray(environment)) throw new TypeError('runtime environment must be an object');
 	const tracePath = environment.ARENA_HEADLESS_TRACE_PATH ?? path.join(PROJECT_DIRECTORY, 'runtime', 'traces', 'coordinator.jsonl');
@@ -35,6 +55,7 @@ export function resolveDynamicCliRuntime(environment = process.env) {
 		tracePath,
 		decisionLogDirectory: traceDirectory || '.',
 		decisionLogEnabled: environment.ARENA_DECISION_LOG !== '0',
+		decisionLogRetention: decisionLogRetention(environment),
 		diagnosticTracePath: environment.ARENA_HEADLESS_PRIVATE_TRACE_PATH ?? `${traceDirectory}${separator}coordinator-private.jsonl`,
 		protocolAuditPath: environment.ARENA_PROTOCOL_AUDIT_PATH ?? null,
 		providerTurnsPath: environment.ARENA_PROVIDER_TURNS_PATH ?? null,

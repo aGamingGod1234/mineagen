@@ -256,24 +256,22 @@ final class TravelBuilder {
 		return perTick <= 0.0D ? Double.POSITIVE_INFINITY : Math.ceil(1.0D / perTick);
 	}
 
+	/** Every carried item may mine: a worn tool is spent first by {@link #toolSlot} ({@link MiningTools}' one wear rule). */
 	static boolean usableForMining(ItemStack item) {
-		return !item.isDamageableItem() || item.getMaxDamage() - item.getDamageValue() > 1;
+		return !item.isEmpty();
 	}
 
-	/** Only a confirmed missing harvesting tool is typed; a slow but usable tool remains a route refusal. */
+	/**
+	 * Only a confirmed missing harvesting tool is typed; a slow but usable tool remains a route refusal. A worn tool is
+	 * not missing: it is spent until it breaks.
+	 */
 	static ToolRefusal toolRefusal(ServerPlayer player, BlockState state) {
 		if (!state.requiresCorrectToolForDrops()) return null;
-		String worn = null;
 		for (int slot = 0; slot < 36; slot++) {
 			ItemStack item = player.getInventory().getItem(slot);
-			if (item.isEmpty() || !item.isCorrectToolForDrops(state)) continue;
-			if (usableForMining(item)) return null;
-			worn = "slot=" + slot + " tool=" + BuiltInRegistries.ITEM.getKey(item.getItem())
-					+ " damage=" + item.getDamageValue() + "/" + item.getMaxDamage()
-					+ " remaining=" + (item.getMaxDamage() - item.getDamageValue());
+			if (usableForMining(item) && item.isCorrectToolForDrops(state)) return null;
 		}
-		return new ToolRefusal(worn == null ? "NO_TOOL" : "TOOL_WORN",
-				worn == null ? "no harvesting tool in slots 0-35" : worn + "; no usable harvesting tool in slots 0-35");
+		return new ToolRefusal("NO_TOOL", "no harvesting tool in slots 0-35");
 	}
 
 	static record ToolRefusal(String code, String facts) {}
@@ -291,8 +289,13 @@ final class TravelBuilder {
 		return new double[] {hotbar, anywhere};
 	}
 
-	/** The carried slot that mines this state fastest, including harvest requirements; selected wins ties. */
+	/**
+	 * The carried slot that mines this state fastest, including harvest requirements; selected wins ties. A worn tool
+	 * that harvests it goes first ({@link MiningTools#routeSlot}), so it breaks on the route instead of being kept.
+	 */
 	static int toolSlot(ServerPlayer player, BlockState state) {
+		int worn = MiningTools.routeSlot(player.getInventory(), state, 36);
+		if (worn >= 0 && MiningTools.worn(player.getInventory().getItem(worn))) return worn;
 		int best = player.getInventory().getSelectedSlot();
 		float hardness = state.getDestroySpeed(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
 		ItemStack selected = player.getInventory().getItem(best);
