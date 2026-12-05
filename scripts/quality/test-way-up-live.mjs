@@ -104,6 +104,8 @@ for (let run = 1; run <= Number(process.env.WAYUP_REPS ?? 1); run++) {
 		row.start = where(await s.observe());
 		await s.fastRate();
 		// Outbound: down the stairs and along the corridor, the body's own footsteps.
+		// A few steps at a time: the staircase mouth is a one-wide hole a walk across the top does not look into.
+		for (let x = 1; x < 101 - DEEP; x += 4) await walk(s, x + 0.5, 101 - x, 0.5);
 		await walk(s, 101 - DEEP + 0.5, DEEP, 0.5);
 		await walk(s, END + 0.5, DEEP, 0.5);
 		if (scenario === 'blocked') {
