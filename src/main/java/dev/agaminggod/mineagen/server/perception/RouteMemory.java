@@ -21,6 +21,9 @@ public final class RouteMemory {
  static final int SKY_FOOTSTEPS = 4096;
  private Object wayUpKey;
  private JsonObject wayUp;
+ private long wayUpAt;
+ /** wayUp searches at most this often per bot: on a long game's route (18,000 footsteps) one search took 3.7 ms, 6.2 ms when nothing connects. */
+ static final long WAY_UP_EVERY_NANOS=1_000_000_000L;
  private RouteMemory() {}
  public static RouteMemory of(ServerPlayer p) { return PLAYERS.computeIfAbsent(p.getUUID(), k -> new RouteMemory()); }
  public static void died(UUID id, dev.agaminggod.mineagen.agent.AgentDeathSnapshot snapshot) {
@@ -108,13 +111,16 @@ public final class RouteMemory {
  /**
   * The open-sky footstep the walked route reaches from here by the shortest walk, with connected false when none does.
   * The status line offers a retrace up only on this fact: a remembered sky spot the route cannot reach (one from before a
-  * death, above a fall) made retrace refuse with NO_ROUTE again and again. Searched again only when the body or the
-  * route changes.
+  * death, above a fall) made retrace refuse with NO_ROUTE again and again. Null where the status line never shows it
+  * (outside the Overworld, under open sky); otherwise searched again when the body or the route changed, at most once
+  * a second, since every new footstep changes the route.
   */
  private JsonObject wayUp(ServerPlayer p) {
   WalkedRoute.Point from=point(p);
+  if(!from.dimension().equals("minecraft:overworld") || ServerObservationCollector.skyOpenAt(p.level(),BlockPos.containing(p.getEyePosition()))) return null;
   Object key=java.util.List.of(from,route.version(),sky.size());
-  if(key.equals(wayUpKey)) return wayUp;
+  long now=System.nanoTime();
+  if(wayUp!=null && (key.equals(wayUpKey) || now-wayUpAt<WAY_UP_EVERY_NANOS)) return wayUp;
   JsonObject out=new JsonObject();
   WalkedRoute.Path path=route.nearestOf(from,sky);
   out.addProperty("connected",path!=null);
@@ -124,7 +130,7 @@ public final class RouteMemory {
    out.addProperty("length",Math.round(path.length()));out.addProperty("waypoints",path.points().size());
    if(path.join()>0) out.addProperty("join",Math.round(path.join()));
   }
-  wayUpKey=key;wayUp=out;
+  wayUpKey=key;wayUp=out;wayUpAt=now;
   return out;
  }
  public JsonObject facts(ServerPlayer p) {
@@ -143,7 +149,8 @@ public final class RouteMemory {
     out.add("portals",portals);
    }
   }
-  out.add("wayUp",wayUp(p));
+  JsonObject way=wayUp(p);
+  if(way!=null) out.add("wayUp",way);
   JsonArray nearest=new JsonArray();
   for(String kind:List.of("wood","planks","crafting table","chest")) resources.getOrDefault(point(p).dimension(),new LinkedHashMap<>()).values().stream()
     .filter(r->r.get("kind").getAsString().equals(kind)).min(Comparator.comparingDouble(r->Math.pow(r.get("x").getAsDouble()-p.getX(),2)+Math.pow(r.get("y").getAsDouble()-p.getY(),2)+Math.pow(r.get("z").getAsDouble()-p.getZ(),2))).ifPresent(nearest::add);
