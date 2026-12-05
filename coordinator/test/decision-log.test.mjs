@@ -245,7 +245,10 @@ test('a full write queue drops rows into a gap row before the next written row, 
  for (let i = 0; i < 10; i++) log.actionResult(record.agentId, { actionId: `burst-${i}`, state: 'SUCCEEDED' });
  const dropped = log.statusSnapshot().incompleteCapture;
  assert.equal(dropped, true);
- await new Promise(resolve => setTimeout(resolve, 50));
+ // Wait until the admitted row is on disk (the first write can take over a second on Windows), so the next one is admitted.
+ const file = log.pathFor(record.agentId);
+ for (let i = 0; i < 600 && !(await readFile(file, 'utf8').catch(() => '')).includes('burst-0'); i++) await new Promise(resolve => setTimeout(resolve, 50));
+ await new Promise(resolve => setTimeout(resolve, 20));
  log.actionResult(record.agentId, { actionId: 'after', state: 'SUCCEEDED' });
  await log.close();
  const rows = await rowsOf(directory);
@@ -298,4 +301,22 @@ test('the environment sets the decision log budget, and long runs get a run-long
  assert.deepEqual(longRunDecisionLogEnv({ ARENA_DECISION_LOG_ROLLS: '2' }).ARENA_DECISION_LOG_ROLLS, undefined, 'an operator value wins');
  const budget = decisionLogRetention(LONG_RUN_DECISION_LOG_ENV);
  assert.equal(budget.maxFileMiB * (budget.retainedGenerations + 1), 128, 'one bot\'s session is capped at 128 MiB');
+});
+
+test('a long run or checkpoint game starts its coordinator with the run-long decision log budget', async t => {
+ const { parseLongArgs, runLong } = await import('../../scripts/quality/run-long.mjs');
+ const { LONG_RUN_DECISION_LOG_ENV } = await import('../src/dynamic-config.mjs');
+ const dir = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-long-'));
+ const saved = process.env.ARENA_DECISION_LOG_ROLLS;
+ t.after(async () => { if (saved === undefined) delete process.env.ARENA_DECISION_LOG_ROLLS; else process.env.ARENA_DECISION_LOG_ROLLS = saved; await rm(dir, { recursive: true, force: true }); });
+ const launch = async () => {
+  const options = { ...parseLongArgs(['--budget-minutes', '10', '--max-total-cost-usd', '4', '--port-base', '26900', '--out', path.join(dir, `out-${Math.random()}`), '--jar', 'x.jar']), codexObserverCap: true };
+  let seen; await runLong(options, { execute: async o => { seen = o; throw new Error('stop after launch'); } }).catch(() => {});
+  return seen.env;
+ };
+ delete process.env.ARENA_DECISION_LOG_ROLLS;
+ const env = await launch();
+ for (const [name, value] of Object.entries(LONG_RUN_DECISION_LOG_ENV)) assert.equal(env[name], value, name);
+ process.env.ARENA_DECISION_LOG_ROLLS = '3';
+ assert.equal((await launch()).ARENA_DECISION_LOG_ROLLS, undefined, 'the operator\'s value passes through from the environment instead');
 });

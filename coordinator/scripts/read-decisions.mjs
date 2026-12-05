@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { sanitizeDiagnosticText } from '../src/diagnostic-sanitizer.mjs';
@@ -49,9 +49,14 @@ async function rolls(file) {
 
 async function main() {
  const args = process.argv.slice(2);
- if (!args.length) { process.stderr.write('Usage: node coordinator/scripts/read-decisions.mjs <decision-...jsonl> [other files]\nIts rolls (.1, .2, ...) are included automatically.\n'); process.exitCode = 2; return; }
+ if (!args.length) { process.stderr.write('Usage: node coordinator/scripts/read-decisions.mjs <decision-...jsonl | folder> [more]\nRolls (.1, .2, ...) of a file are included automatically; a folder reads the logs of every session in it.\n'); process.exitCode = 2; return; }
  const files = new Set();
- for (const file of args) for (const candidate of file.endsWith('.jsonl') ? [...await rolls(file), file] : [file]) files.add(candidate);
+ for (const arg of args) {
+  // A folder reads every session's decision log in it, so results after a restart join their decisions in earlier sessions.
+  const logs = (await stat(arg).catch(() => null))?.isDirectory()
+   ? (await readdir(arg)).filter(name => /^decision-.*\.jsonl$/.test(name) && !name.includes('--goal-spec-')).sort().map(name => path.join(arg, name)) : [arg];
+  for (const file of logs) for (const candidate of file.endsWith('.jsonl') ? [...await rolls(file), file] : [file]) files.add(candidate);
+ }
  const rows = []; let malformed = 0;
  for (const file of files) {
   let source; try { source = await readFile(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT' && /\.jsonl\.\d+$/.test(file)) continue; throw error; }
