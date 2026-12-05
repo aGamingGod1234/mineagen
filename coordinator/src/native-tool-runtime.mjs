@@ -6,6 +6,10 @@ const PORTAL_STOCK_TURNS = 2;
 const PORTAL_STOCK_MS = 360_000;
 const NETHER_KIT_ATTEMPTS = 2;
 const NETHER_KIT_OBTAIN_MS = 360_000;
+// #prepareNetherKit's answer for a portal walk whose kit check passed (or let a shortage go after its tries): the walk goes
+// on, and stock.portalGate does not turn it again for food (#336: the kit passed at 128 points, then the stock gate sent
+// the bot out for 256).
+const KIT_READY = Object.freeze({ kitReady: true });
 const FULL_IRON_TRIP_MS = 900_000;
 // stock.descentGate: calls that leave the surface for the mine turned into the food stock's obtain, per life in a world.
 // Its own count, so a life can see up to 2 turns here and 2 more at a surface portal.
@@ -38,7 +42,7 @@ import { resolveObtainItem } from './obtain-plan.mjs';
 import { IRON_KIT_ITEMS, KIT_CRAFT_TIMEOUT_MS, keepKit, missingNetherEquipment, netherKitEnabled } from './kit-habit.mjs';
 import { nightFor, restsFirst } from './night-cover.mjs';
 import { runInventoryRepair } from './inventory-repair.mjs';
-import { netherFoodNeed, PORTAL_ENTRY_NEXT, portalEntryPrep } from './skill-fits.mjs';
+import { NETHER_FOOD_POINTS, netherFoodNeed, PORTAL_ENTRY_NEXT, portalEntryPrep } from './skill-fits.mjs';
 import { NativeProgramExecutor } from './native-program-executor.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
 import { parseArenaScript } from './arena-script/parser.mjs';
@@ -997,7 +1001,8 @@ export class NativeToolRuntime {
 		try {
 			const checkingKit = this.#netherKitGate(record, request);
 			const netherKit = checkingKit === null ? null : await checkingKit;
-			const turned = request.tool.after === undefined ? netherKit ?? this.#portalStockGate(record, request) ?? this.#descentStockGate(record, request) : null;
+			const kitReady = netherKit === KIT_READY;
+			const turned = request.tool.after === undefined ? (kitReady ? null : netherKit) ?? this.#portalStockGate(record, request, { kitReady }) ?? this.#descentStockGate(record, request) : null;
 			if (turned !== null) request = turned.request;
 			let result = turned?.result ?? await this.#executeTool(request, record, lifecycleGeneration);
 			turned?.onResult?.(result);
@@ -1081,7 +1086,7 @@ export class NativeToolRuntime {
 		if (!equip && (!ironWork || ironTries >= NETHER_KIT_ATTEMPTS) && (!food || foodTries >= NETHER_KIT_ATTEMPTS)) {
 			if (missing.length > 0 || food) this.#trace('native_nether_kit_shortage_release', { agentId: record.agentId,
 				goalRevision: record.goalRevision, missing: missing.map(piece => piece.slot), food: food?.portions ?? null });
-			return null;
+			return KIT_READY;
 		}
 		if (tool.kind === 'replace_action' && this.#actions.has(record.agentId))
 			return blocked('NETHER_KIT_REQUIRED', 'Cancel the running action and prepare the Nether kit before entering.');
@@ -1137,7 +1142,7 @@ export class NativeToolRuntime {
 	 * does (minimum met, underground, a failed hunt with nothing in view) and turns at most PORTAL_STOCK_TURNS walks
 	 * per life in a world, so an obtain that cannot finish never keeps the bot out of the portal.
 	 */
-	#portalStockGate(record, request) {
+	#portalStockGate(record, request, { kitReady = false } = {}) {
 		if (this.#portalStock === null || !getSwitch('stock.portalGate').value) return null;
 		const tool = request.tool;
 		const walks = tool?.kind === 'sequence' && Array.isArray(tool.actions) ? tool.actions
@@ -1147,6 +1152,10 @@ export class NativeToolRuntime {
 		let stock = null;
 		try { stock = this.#portalStock(record); } catch { return null; }
 		if (stock === null || typeof stock?.item !== 'string' || !Number.isSafeInteger(stock.count) || !Array.isArray(stock.portals)) return null;
+		// After a death or on a return trip the route asks for the kit's own food amount, and the Nether kit check just
+		// passed this walk with it: one food check at the frame, not two. Wood still turns, and the first trip's 256 stays.
+		if (kitReady && stock.floor !== undefined && stock.floor !== null && stock.floor <= NETHER_FOOD_POINTS
+			&& !/^(?:minecraft:)?(?:[a-z_]+_)?(?:log|logs|planks|stem)$/.test(stock.item)) return null;
 		const intoPortal = ({ actionType, arguments: target = {} }) => (actionType === 'travel_to' && target.dimension === 'minecraft:the_nether')
 			|| ([target.x, target.z].every(Number.isFinite) && stock.portals.some(p => Math.abs(p.x - target.x) <= 3 && Math.abs(p.z - target.z) <= 3
 				&& (!Number.isFinite(target.y) || !Number.isFinite(p.y) || Math.abs(p.y - target.y) <= 4)));
@@ -1651,7 +1660,8 @@ export class NativeToolRuntime {
 
 	async #executeAfterSuccess(request, record, lifecycleGeneration, predecessor) {
 		const checkingKit = this.#netherKitGate(record, request);
-		const turned = (checkingKit === null ? null : await checkingKit) ?? this.#portalStockGate(record, request) ?? this.#descentStockGate(record, request);
+		const netherKit = checkingKit === null ? null : await checkingKit, kitReady = netherKit === KIT_READY;
+		const turned = (kitReady ? null : netherKit) ?? this.#portalStockGate(record, request, { kitReady }) ?? this.#descentStockGate(record, request);
 		const result = turned?.result ?? await this.#executeTool(turned?.request ?? request, record, lifecycleGeneration);
 		turned?.onResult?.(result);
 		if (result === null || typeof result !== 'object') return result;
