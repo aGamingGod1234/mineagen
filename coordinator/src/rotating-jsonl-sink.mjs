@@ -15,6 +15,7 @@ export class RotatingJsonlSink {
 	#generations;
 	#now;
 	#inspect;
+	#onRotate;
 	#activeSince = null;
 	#appending = false;
 	#idle = Promise.resolve();
@@ -31,6 +32,8 @@ export class RotatingJsonlSink {
 		this.#generations = positiveInteger(dependencies.retainedGenerations ?? DEFAULT_GENERATIONS, 'retainedGenerations');
 		this.#now = dependencies.now ?? Date.now;
 		this.#inspect = dependencies.inspect !== false;
+		// Optional: called after each rotation with { droppedGeneration }; a returned string is written first in the new file.
+		this.#onRotate = dependencies.onRotate ?? null;
 		for (const [field, operation] of Object.entries({ appendFile: this.#append, stat: this.#stat, rename: this.#rename, unlink: this.#unlink, now: this.#now })) {
 			if (typeof operation !== 'function') throw new TypeError(`${field} must be a function`);
 		}
@@ -61,24 +64,30 @@ export class RotatingJsonlSink {
 				? metadata.birthtimeMs : metadata.mtimeMs;
 		}
 		if (metadata !== null && (metadata.size + Buffer.byteLength(encoded, 'utf8') > this.#maxBytes
-				|| this.#now() - this.#activeSince >= this.#maxAgeMs)) await this.#rotate();
+				|| this.#now() - this.#activeSince >= this.#maxAgeMs)) {
+			const rotation = await this.#rotate();
+			const header = this.#onRotate?.(rotation);
+			if (typeof header === 'string' && header) await this.#append(this.#filePath, header, options);
+		}
 		await this.#append(this.#filePath, encoded, options);
 		this.#activeSince ??= this.#now();
 	}
 
 	async #rotate() {
-		await ignoreMissing(() => this.#unlink(`${this.#filePath}.${this.#generations}`));
+		const droppedGeneration = await ignoreMissing(() => this.#unlink(`${this.#filePath}.${this.#generations}`));
 		for (let generation = this.#generations - 1; generation >= 1; generation -= 1) {
 			await ignoreMissing(() => this.#rename(`${this.#filePath}.${generation}`, `${this.#filePath}.${generation + 1}`));
 		}
 		await ignoreMissing(() => this.#rename(this.#filePath, `${this.#filePath}.1`));
 		this.#activeSince = this.#now();
+		return { droppedGeneration };
 	}
 }
 
+/** True when the operation ran, false when its file was missing. */
 async function ignoreMissing(operation) {
-	try { await operation(); }
-	catch (error) { if (error?.code !== 'ENOENT') throw error; }
+	try { await operation(); return true; }
+	catch (error) { if (error?.code !== 'ENOENT') throw error; return false; }
 }
 
 function positiveInteger(value, field) {

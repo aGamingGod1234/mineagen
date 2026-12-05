@@ -11,6 +11,8 @@ const BLOCKED_RETRYABLE_CODES = new Set([
 	'NOT_AUTHENTICATED',
 	'PROVIDER_MISMATCH',
 	'PROVIDER_NOT_AUTHENTICATED',
+	// The account's allowance is used up: retrying before it resets only spends turns.
+	'RATE_LIMITED',
 	'REASONING_EFFORT_UNAVAILABLE',
 	'SERVICE_TIER_UNAVAILABLE',
 	'UNSUPPORTED_MODEL',

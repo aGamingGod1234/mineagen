@@ -225,6 +225,30 @@ test('emitted goal output schema meets strict structured-output rules at every o
 	assert.deepEqual((await omitted.translate(REQUEST)).plan, (await withNull.translate(REQUEST)).plan);
 });
 
+test('a translated "Beat the game" never waits for an operator: an operator check becomes the dragon kill, the plan stays', async () => {
+	const dragon = { requestId: REQUEST.requestId, originalRequest: 'Beat the game.', candidateIds: ['minecraft:ender_dragon'] };
+	const kill = { type: 'entity_killed_by_agent', entityType: 'minecraft:ender_dragon', afterGoalStart: true };
+	const plan = { steps: [{ id: 'dragon', label: 'Kill the dragon', kind: 'milestone', status: 'pending', dependsOn: [], detail: '', evidence: null, check: 'killed:minecraft:ender_dragon' }] };
+	const traces = [];
+	const translate = (predicate, request = dragon) => new GoalSpecTranslator({
+		generate: async () => ({ requestId: request.requestId, summary: 'Defeat the dragon.', predicate, plan }),
+		trace: (event) => traces.push(event),
+	}).translate(request);
+	for (const predicate of [
+		{ type: 'operator_confirmed' },
+		{ type: 'all_of', predicates: [kill, { type: 'operator_confirmed' }] },
+		{ type: 'any_of', predicates: [{ type: 'operator_confirmed' }, kill] },
+	]) {
+		const proposal = await translate(predicate);
+		assert.deepEqual(proposal.predicate, kill, JSON.stringify(predicate));
+		assert.deepEqual(proposal.plan, plan, 'the translator\'s plan advice is kept');
+	}
+	assert.equal(traces.filter((event) => event === 'goal_spec_operator_check_dropped').length, 3);
+	assert.deepEqual((await translate(kill)).predicate, kill, 'a plain dragon kill is left as it is');
+	const build = { requestId: REQUEST.requestId, originalRequest: 'Build a nice house', candidateIds: ['minecraft:ender_dragon'] };
+	assert.deepEqual((await translate({ type: 'operator_confirmed' }, build)).predicate, { type: 'operator_confirmed' }, 'other goals keep their operator check');
+});
+
 test('only an exact dragon command has a factual fallback when Luna is unavailable', () => {
 	const dragon = { requestId: REQUEST.requestId, originalRequest: 'Could you beat the game?', candidateIds: ['minecraft:ender_dragon'] };
 	assert.deepEqual(fallbackCompiledDragonGoal(dragon)?.predicate,
