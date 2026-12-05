@@ -13,17 +13,19 @@
 // walks every step. Launch under slot.sh live (SLOT_PORT_BASE) with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME.
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { boot, fixtureTickRate } from './watch-replay.mjs';
-import { finishRun } from './lib/fixture-run.mjs';
+import { boot, unshownTickRate } from './watch-replay.mjs';
+import { finishRun, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { damageCounter, deathCounter } from './lib/damage-counter.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 
 const cli = process.argv.slice(2);
+const USAGE = 'Usage: test-way-up-live.mjs OUT_DIR offtrail|blocked [JAR] [--descriptive] under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME';
+if (cli.includes('--help')) { console.log(USAGE + '\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
 const strict = !cli.includes('--descriptive');
 const [outArg, scenario, jarArg] = cli.filter(arg => !arg.startsWith('--'));
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port = Number(process.env.SLOT_PORT_BASE);
 if (!outArg || !['offtrail', 'blocked'].includes(scenario) || !template || !port || !process.env.JAVA_HOME) {
-	console.error('Usage: test-way-up-live.mjs OUT_DIR offtrail|blocked [JAR] [--descriptive] under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME');
+	console.error(USAGE);
 	process.exit(2);
 }
 const out = path.resolve(outArg), jar = path.resolve(jarArg ?? process.env.WAYUP_JAR ?? MOD_JAR);
@@ -90,7 +92,7 @@ for (let run = 1; run <= Number(process.env.WAYUP_REPS ?? 1); run++) {
 	await mkdir(dir, { recursive: true });
 	let s = null;
 	try {
-		s = server = await boot(dir, { jar, template, port, seed: SEED, tickRate: fixtureTickRate() });
+		s = server = await boot(dir, { jar, template, port, seed: SEED, tickRate: unshownTickRate('measured only at 20 TPS so far: retrace legs and the outbound control walk are timed in ticks') });
 		await s.normalRate();
 		await build(s);
 		const registered = s.inbox.wait('agent_registered');
