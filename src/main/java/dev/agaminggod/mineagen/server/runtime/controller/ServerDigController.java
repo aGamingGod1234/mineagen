@@ -550,9 +550,9 @@ public final class ServerDigController implements ServerController {
 			if (support != null) return startRecenter(player, support, Phase.START);
 		}
 		if (goalReached(feet)) return done(player);
-		ColumnMove column = atColumn(pattern, targetX, targetZ, feet, steps, turnAtColumn, twoColumn);
-		if (column == ColumnMove.STOP) return columnReached(player);
-		if (column == ColumnMove.TURN) {
+		ColumnMove onColumn = atColumn(pattern, targetX, targetZ, feet, steps, turnAtColumn, twoColumn);
+		if (onColumn == ColumnMove.STOP) return columnReached(player);
+		if (onColumn == ColumnMove.TURN) {
 			// Travel's own staircase toward a place below: on its column, turn back every step (two columns) and so stay over
 			// it, a walkable stair, instead of digging on along the last heading past it.
 			twoColumn = true;
