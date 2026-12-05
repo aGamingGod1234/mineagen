@@ -71,6 +71,19 @@ public final class AgentNowCardVerification {
 		assertEquals("", finished.doing(), "a finished task's leftover plan step is not what the bot is doing");
 		assertions += 4;
 
+		// #340: while the finished goal waits for confirmation the state row says so instead of "Thinking...".
+		AgentNowCard.Live awaiting = AgentNowCard.Live.from(JsonParser.parseString("{\"plan\":null,\"waiting\":\"operator_confirmation\"}").getAsJsonObject());
+		assertTrue(awaiting.awaitingConfirmation(), "task_view.waiting reads as awaiting confirmation");
+		assertEquals("Waiting for your confirmation · 40 s", AgentNowCard.rows(agent("PLANNING", "Beat the game", 0, "", "", true), 40_000L, awaiting).get(0).text(),
+				"a waiting agent says what it waits for");
+		assertEquals("Waiting for your confirmation", AgentNowCard.rows(agent("STARTING", "Beat the game", 0, "", "", true), -1L, awaiting).get(0).text(),
+				"between actions the server says STARTING; the wait still shows");
+		assertEquals("Working", AgentNowCard.rows(agent("ACTING", "Beat the game", 0, "", "", true), -1L, awaiting).get(0).text(),
+				"a body action while waiting shows as working");
+		assertTrue(!AgentNowCard.Live.from(JsonParser.parseString("{\"plan\":null,\"waiting\":\"other\"}").getAsJsonObject()).awaitingConfirmation(),
+				"an unknown wait reads as not waiting");
+		assertions += 5;
+
 		assertEquals("0 s", AgentNowCard.duration(0L), "zero");
 		assertEquals("59 s", AgentNowCard.duration(59_999L), "seconds below a minute");
 		assertEquals("1 min", AgentNowCard.duration(60_000L), "a minute");

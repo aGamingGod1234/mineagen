@@ -88,7 +88,7 @@ test('switch disables all disk writes while live action and no-summary fallback 
 test('legacy provider logs the actual prompt, null summary and structured action', async t => {
  const { log, file } = await fixture(t);
  log.record({ ...record, provider: 'gemini', input: 'system\n\nfull wake', output: JSON.stringify({ action: { type: 'wait', purpose: 'Wait for daylight' } }) });
- await log.close(); const row = JSON.parse((await readFile(file, 'utf8')).trim());
+ await log.close(); const row = (await readFile(file, 'utf8')).trim().split('\n').map(JSON.parse).find(r => r.type === 'decision');
  assert.equal(row.reasoning, null); assert.equal(row.inputs[0].text, 'system\n\nfull wake');
  assert.equal(row.toolCalls[0].name, 'wait');
 });
@@ -185,4 +185,138 @@ test('decision capture continues across the legacy 1000-call in-memory history b
  for(let i=0;i<1010;i++){native.input('turn_input',`wake ${i}`);native.output(`answer ${i}`);}
  native.toolCall({callId:'last',name:'walk_to',arguments:{x:1010}});turn.finish();
  assert.match(log.latest(record.agentId,3).action,/1010/);
+});
+
+const rowsOf = async (directory, filter = () => true) => {
+ const rows = [];
+ for (const name of (await readdir(directory)).filter(filter)) for (const line of (await readFile(path.join(directory, name), 'utf8')).split('\n').filter(Boolean)) rows.push({ file: name, ...JSON.parse(line) });
+ return rows;
+};
+
+test('across several rotations each new file opens with a rotated row, and coverage accounts for every row written', async t => {
+ const { log, directory, file } = await fixture(t, { rotation: { maxFileBytes: 3000, retainedGenerations: 2 } });
+ for (let i = 0; i < 20; i++) { call(log); await new Promise(resolve => setTimeout(resolve, 2)); }
+ await log.close();
+ const names = await readdir(directory);
+ assert.deepEqual(names.sort(), [path.basename(file), `${path.basename(file)}.1`, `${path.basename(file)}.2`].sort(), 'the budget holds: active file and two rolls');
+ const rows = await rowsOf(directory);
+ for (const name of names.filter(n => n !== `${path.basename(file)}.2`)) {
+  const first = rows.find(row => row.file === name);
+  assert.equal(first.type, 'rotated', `${name} starts with a rotated row`);
+ }
+ const rotated = rows.filter(row => row.type === 'rotated').sort((a, b) => a.rotation - b.rotation);
+ const coverage = rows.find(row => row.type === 'coverage');
+ assert.ok(coverage.rotations >= 3, 'several rotations happened');
+ assert.equal(rows.filter(row => row.type === 'rotated' && row.droppedGeneration).length >= 1, true);
+ // What is on disk plus what the rotated rows say was deleted is everything written before the coverage row.
+ assert.equal(rows.filter(row => row.type !== 'coverage').length + coverage.rotatedAwayRows, coverage.rowsWritten);
+ assert.equal(coverage.rotatedAwayRows, rotated.at(-1).rotatedAwayRows);
+ assert.deepEqual([coverage.droppedRows, coverage.failedWrites], [0, 0]);
+ assert.equal(rows.filter(row => row.file === path.basename(file)).at(-1).type, 'coverage', 'coverage is the last row of the session');
+});
+
+test('restarts prune to the configured sessions, and the new session names what it pruned, rolls included', async t => {
+ const directory = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-'));
+ t.after(() => rm(directory, { recursive: true, force: true }));
+ let clock = 1_000;
+ const sessions = [];
+ for (let i = 0; i < 3; i++) {
+  clock += 1_000;
+  const log = new DecisionLog({ directory, closeTimeoutMs: 30_000, keepSessions: 2, now: () => clock, sessionId: `s${i}`, rotation: { maxFileBytes: 3000, retainedGenerations: 5 } });
+  for (let j = 0; j < 20; j++) call(log);
+  await log.close(); sessions.push(`${clock}-s${i}`);
+ }
+ const names = await readdir(directory);
+ assert.ok(names.some(n => /\.jsonl\.[3-5]$/.test(n)), 'rolls past .2 exist');
+ assert.deepEqual([...new Set(names.map(n => n.slice(9, n.indexOf('--'))))].sort(), sessions.slice(1).sort(), 'two sessions kept');
+ const latest = await rowsOf(directory, n => n.includes(sessions[2]));
+ assert.equal(latest.some(row => row.type === 'session_start'), false, 'this session\'s first file rotated away too');
+ const start = latest.find(row => row.type === 'coverage');
+ assert.ok(latest.filter(row => row.type === 'rotated').every(row => row.prunedSessions.length === 1), 'every rotated row repeats what was pruned');
+ assert.deepEqual(start.retention, { maxFileBytes: 3000, retainedGenerations: 5, keepSessions: 2 });
+ assert.equal(start.prunedSessions.length, 1);
+ assert.equal(start.prunedSessions[0].session, sessions[0]);
+ assert.ok(start.prunedSessions[0].files > 1, 'the pruned session\'s rolls are counted with it');
+});
+
+test('a full write queue drops rows into a gap row before the next written row, and coverage counts the same drops', async t => {
+ const { log, directory } = await fixture(t, { maxPending: 1 });
+ // A burst in one tick: one row is admitted, the rest find the queue full.
+ for (let i = 0; i < 10; i++) log.actionResult(record.agentId, { actionId: `burst-${i}`, state: 'SUCCEEDED' });
+ const dropped = log.statusSnapshot().incompleteCapture;
+ assert.equal(dropped, true);
+ // Wait until the admitted row is on disk (the first write can take over a second on Windows), so the next one is admitted.
+ const file = log.pathFor(record.agentId);
+ for (let i = 0; i < 600 && !(await readFile(file, 'utf8').catch(() => '')).includes('burst-0'); i++) await new Promise(resolve => setTimeout(resolve, 50));
+ await new Promise(resolve => setTimeout(resolve, 20));
+ log.actionResult(record.agentId, { actionId: 'after', state: 'SUCCEEDED' });
+ await log.close();
+ const rows = await rowsOf(directory);
+ const gap = rows.find(row => row.type === 'gap');
+ assert.equal(gap.droppedRows, 9);
+ assert.equal(rows[rows.indexOf(gap) + 1].actionId, 'after', 'the gap row sits right before the next row written');
+ const coverage = rows.find(row => row.type === 'coverage');
+ assert.equal(coverage.droppedRows, 9); assert.equal(coverage.queueDropped, 9); assert.equal(coverage.unreportedGap, null);
+ assert.equal(rows.filter(row => row.type === 'action_result').length, 2);
+});
+
+test('drops with no later row still reach the coverage row, which is written though the queue is full at close', async t => {
+ const { log, directory } = await fixture(t, { maxPending: 1 });
+ for (let i = 0; i < 5; i++) log.actionResult(record.agentId, { actionId: `burst-${i}`, state: 'SUCCEEDED' });
+ await log.close();
+ const coverage = (await rowsOf(directory)).find(row => row.type === 'coverage');
+ assert.equal(coverage.droppedRows, 4);
+ assert.equal(coverage.unreportedGap.droppedRows, 4);
+});
+
+test('a result after a restart has no live decision link, but the reader joins it to its decision through the action link on disk', async t => {
+ const directory = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-'));
+ t.after(() => rm(directory, { recursive: true, force: true }));
+ const before = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 1_000, sessionId: 'before' });
+ call(before); await before.close();
+ const after = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 2_000, sessionId: 'after' });
+ after.actionResult(record.agentId, { actionId: 'a1', state: 'SUCCEEDED', message: 'Arrived late' }); await after.close();
+ const rows = await rowsOf(directory);
+ assert.equal(rows.find(row => row.type === 'action_result').decisionId, null);
+ assert.equal(rows.find(row => row.type === 'coverage' && row.session.endsWith('after')).unlinkedResults, 1, 'coverage counts the unlinked result');
+ assert.match(timeline(rows), /walk_to[^\n]*\n\s+Result:[^\n]*\n\s+Result: [^\n]*Arrived late/);
+});
+
+test('the reader shows each gap: rotated-away rows, dropped rows and pruned sessions', () => {
+ const out = timeline([
+  { type: 'session_start', time: 1, agentId: 'a', prunedSessions: [{ session: '5-old', files: 3, bytes: 9 }] },
+  { type: 'rotated', time: 2, agentId: 'a', droppedRows: 40, droppedFrom: 1, droppedTo: 2 },
+  { type: 'gap', time: 3, agentId: 'a', droppedRows: 7, failedWrites: 1, from: 2, to: 3 },
+ ]);
+ assert.match(out, /pruned earlier sessions: 5-old \(3 file/); assert.match(out, /oldest roll deleted: 40 row/); assert.match(out, /7 row\(s\) dropped by a full queue, 1 lost/);
+});
+
+test('the environment sets the decision log budget, and long runs get a run-long budget unless one is set', async () => {
+ const { decisionLogRetention, longRunDecisionLogEnv, LONG_RUN_DECISION_LOG_ENV } = await import('../src/dynamic-config.mjs');
+ assert.deepEqual(resolveDynamicCliRuntime({}).decisionLogRetention, {});
+ assert.deepEqual(decisionLogRetention({ ARENA_DECISION_LOG_FILE_MB: '16', ARENA_DECISION_LOG_ROLLS: '7', ARENA_DECISION_LOG_SESSIONS: '4', ARENA_DECISION_LOG_QUEUE: '256' }),
+  { maxFileMiB: 16, retainedGenerations: 7, keepSessions: 4, maxPending: 256 });
+ assert.deepEqual(decisionLogRetention({ ARENA_DECISION_LOG_FILE_MB: '0', ARENA_DECISION_LOG_ROLLS: 'x', ARENA_DECISION_LOG_QUEUE: '5000' }), {}, 'invalid values keep the defaults');
+ assert.deepEqual(longRunDecisionLogEnv({}), LONG_RUN_DECISION_LOG_ENV);
+ assert.deepEqual(longRunDecisionLogEnv({ ARENA_DECISION_LOG_ROLLS: '2' }).ARENA_DECISION_LOG_ROLLS, undefined, 'an operator value wins');
+ const budget = decisionLogRetention(LONG_RUN_DECISION_LOG_ENV);
+ assert.equal(budget.maxFileMiB * (budget.retainedGenerations + 1), 128, 'one bot\'s session is capped at 128 MiB');
+});
+
+test('a long run or checkpoint game starts its coordinator with the run-long decision log budget', async t => {
+ const { parseLongArgs, runLong } = await import('../../scripts/quality/run-long.mjs');
+ const { LONG_RUN_DECISION_LOG_ENV } = await import('../src/dynamic-config.mjs');
+ const dir = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-long-'));
+ const saved = process.env.ARENA_DECISION_LOG_ROLLS;
+ t.after(async () => { if (saved === undefined) delete process.env.ARENA_DECISION_LOG_ROLLS; else process.env.ARENA_DECISION_LOG_ROLLS = saved; await rm(dir, { recursive: true, force: true }); });
+ const launch = async () => {
+  const options = { ...parseLongArgs(['--budget-minutes', '10', '--max-total-cost-usd', '4', '--port-base', '26900', '--out', path.join(dir, `out-${Math.random()}`), '--jar', 'x.jar']), codexObserverCap: true };
+  let seen; await runLong(options, { execute: async o => { seen = o; throw new Error('stop after launch'); } }).catch(() => {});
+  return seen.env;
+ };
+ delete process.env.ARENA_DECISION_LOG_ROLLS;
+ const env = await launch();
+ for (const [name, value] of Object.entries(LONG_RUN_DECISION_LOG_ENV)) assert.equal(env[name], value, name);
+ process.env.ARENA_DECISION_LOG_ROLLS = '3';
+ assert.equal((await launch()).ARENA_DECISION_LOG_ROLLS, undefined, 'the operator\'s value passes through from the environment instead');
 });

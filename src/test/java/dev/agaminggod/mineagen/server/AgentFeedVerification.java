@@ -246,7 +246,15 @@ public final class AgentFeedVerification {
 		feed.acting("opus", "dig-2", "Digging down", 171_000);
 		check(feed.line("opus", null, true, 172_000).equals("Digging down"), "a running action wins over the planning timer");
 		check(AgentFeedPolicy.thinking(-5).equals("Thinking... 0 s"), "a clock step back never shows negative time");
-		return 18;
+
+		// #340: a finished goal waiting for the operator's confirmation is not thinking.
+		check(feed.line("sol", step, true, 200_000).equals("Thinking... 0 s · " + step), "sol plans first");
+		check(feed.line("sol", step, true, true, 260_000).equals("Waiting for your confirmation · " + step), "a wait replaces the thinking timer");
+		check(feed.line("sol", null, true, true, 900_000).equals("Waiting for your confirmation"), "the wait shows no timer however long it lasts");
+		check(feed.line("sol", null, true, false, 901_000).equals("Thinking... 0 s"), "planning after the wait starts a fresh timer");
+		feed.acting("sol", "fight-1", "Fighting", 902_000);
+		check(feed.line("sol", null, true, true, 903_000).equals("Fighting"), "defending while waiting shows the fight");
+		return 24;
 	}
 
 	private static void check(boolean value, String message) {
