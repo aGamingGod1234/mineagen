@@ -108,7 +108,10 @@ public final class CreeperGuardVerification {
 		check(input.use() && input.hand() == InteractionHand.MAIN_HAND && input.selectedSlot() == 5, "use is held with the main-hand shield");
 	}
 
-	/** With no shield the guard swings at the creeper in reach once recharged, and waits while recharging. */
+	/**
+	 * With no shield the guard hits the creeper in its crosshair once recharged, and waits while recharging. The hit
+	 * itself is checked: a held attack key on the input landed no hit in game (10 dead-end rooms).
+	 */
 	private static void noShieldSwingsWhenCharged() throws Exception {
 		Fixture fixture = Fixture.create(2.0D);
 		fixture.player.getInventory().setSelectedSlot(2);
@@ -117,22 +120,31 @@ public final class CreeperGuardVerification {
 		ReflexActions.Step swing = fixture.tick(run);
 		check(swing.status() == RUNNING && swing.detail().equals("cornered by a lit creeper with no shield, hitting it back"),
 				"a charged guard hits the creeper back: " + swing);
-		AgentInputState hit = fixture.only();
-		check(hit.attack() && !hit.use(), "attack is pressed at the creeper in reach");
-		check(hit.hand() == InteractionHand.MAIN_HAND && hit.selectedSlot() == 2, "the swing is the main hand's, on the held slot");
+		check(fixture.player.attacks.size() == 1 && fixture.player.attacks.getFirst() == fixture.creeper, "the hit lands on the creeper");
+		AgentInputState aim = fixture.only();
+		check(!aim.attack() && !aim.use(), "the hit is the server's, not a held attack key");
+		check(aim.hand() == InteractionHand.MAIN_HAND && aim.selectedSlot() == 2, "the guard aims with the main hand, on the held slot");
+		check(Math.abs(net.minecraft.util.Mth.wrapDegrees(aim.yaw() - fixture.yawToCreeper())) < 1.0F, "the guard faces the creeper");
 
 		fixture.player.charge = 0.2F;
 		ReflexActions.Step wait = fixture.tick(run);
 		check(wait.status() == RUNNING && wait.detail().endsWith("(recharging)"), "a recharging guard waits: " + wait);
 		AgentInputState recharge = fixture.only();
-		check(!recharge.attack() && !recharge.use() && recharge.hand() == InteractionHand.MAIN_HAND, "no swing while recharging");
+		check(!recharge.attack() && !recharge.use() && recharge.hand() == InteractionHand.MAIN_HAND, "the recharging guard keeps aiming");
+		check(fixture.player.attacks.size() == 1, "no hit while recharging");
+
+		fixture.player.charge = 1.0F;
+		fixture.tick(run);
+		fixture.only();
+		check(fixture.player.attacks.size() == 2, "recharged, the guard hits again");
 
 		Fixture far = Fixture.create(4.5D);
 		ReflexActions.SprintAway farRun = far.cornered();
 		far.player.charge = 1.0F;
-		far.tick(farRun);
-		AgentInputState reach = far.only();
-		check(!reach.attack() && reach.hand() == InteractionHand.MAIN_HAND, "no swing at a creeper beyond 3 blocks");
+		ReflexActions.Step reach = far.tick(farRun);
+		check(reach.status() == RUNNING && reach.detail().endsWith("turning to hit it"), "a creeper beyond 3 blocks is not hit: " + reach);
+		check(far.player.attacks.isEmpty(), "no hit at a creeper beyond 3 blocks");
+		check(far.only().hand() == InteractionHand.MAIN_HAND, "the far guard still aims with the main hand");
 	}
 
 	/** The guard ends once the creeper has blown or its fuse went out. */
@@ -175,6 +187,7 @@ public final class CreeperGuardVerification {
 			GuardPlayer player = (GuardPlayer) unsafe.allocateInstance(GuardPlayer.class);
 			player.setId(1347);
 			player.fixtureLevel = level;
+			player.attacks = new ArrayList<>();
 			UUID playerId = UUID.fromString("00000000-0000-4000-8000-000000000347");
 			set(unsafe, player, Entity.class, "uuid", playerId);
 			set(unsafe, player, Player.class, "gameProfile", new GameProfile(playerId, "Cornered"));
@@ -224,7 +237,9 @@ public final class CreeperGuardVerification {
 			try {
 				step = run.tick(new ReflexActions.Context(player, creeper, false, null), input -> {
 					inputs.add(input);
-					// The client selects the leased slot, as LeasedServerInputController's sink does in a game.
+					// The client turns to the leased look and selects the leased slot, as the input sink does in a game.
+					player.setYRot(input.yaw());
+					player.setXRot(input.pitch());
 					player.getInventory().setSelectedSlot(input.selectedSlot());
 				});
 			} catch (RuntimeException error) {
@@ -323,6 +338,10 @@ public final class CreeperGuardVerification {
 		@Override public int getHeight() { return 384; }
 		@Override public int getMinY() { return -64; }
 		@Override public int getMaxY() { return 320; }
+		@Override public List<Entity> getEntities(Entity except, AABB bounds, java.util.function.Predicate<? super Entity> predicate) {
+			return entities.stream().filter(entity -> entity != except).filter(entity -> entity.getBoundingBox().intersects(bounds))
+					.filter(predicate).toList();
+		}
 		@Override public <T extends Entity> List<T> getEntitiesOfClass(Class<T> type, AABB bounds,
 				java.util.function.Predicate<? super T> predicate) {
 			return entities.stream().filter(type::isInstance).map(type::cast)
@@ -339,6 +358,7 @@ public final class CreeperGuardVerification {
 	private static final class GuardPlayer extends dev.agaminggod.mineagen.compat.TestServerPlayerBase {
 		private GuardLevel fixtureLevel;
 		private float charge = 1.0F;
+		private List<Entity> attacks;
 
 		private GuardPlayer() {
 			super(null, null, null, null);
@@ -358,6 +378,12 @@ public final class CreeperGuardVerification {
 		// The raised shield's attacker list reads each mob's swing through a mixin accessor, which this unit run (no
 		// mixins) cannot load; a pinned guard faces its creeper whatever else is near, so the list does not change it.
 		@Override public boolean hasLineOfSight(Entity entity) { return false; }
+		@Override protected boolean testSwing(InteractionHand hand, boolean toSelf) { return true; }
+
+		@Override
+		public void attack(Entity target) {
+			attacks.add(target);
+		}
 	}
 
 	private static final class GuardCreeper extends Creeper {
