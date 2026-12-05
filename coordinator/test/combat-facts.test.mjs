@@ -129,10 +129,13 @@ test('a seen stronghold portal room names where its lava lies', () => {
 test('dragon facts name the fling, the water landing and an End bucket that cannot refill', () => {
 	const base = { ready: true, player: {}, world: { dimension: 'minecraft:the_end' }, entities: [{ type: 'minecraft:ender_dragon', distance: 40 }] };
 	const carried = combatFacts({ ...base, inventory: { items: [{ itemId: 'minecraft:water_bucket', count: 1 }] } });
-	assert.match(carried, /Ender dragon: .*fling a player.*landing alone can kill.*falling reflex is not\. Water bucket carried\./);
+	assert.match(carried, /Ender dragon: .*fling a player.*landing alone can kill.*falling reflex is not\. Water bucket carried in hand reach: your fall catch can place it under a fall\./);
+	// In the backpack the catch cannot use it; empty or gone, the catch is off until refilled.
+	assert.match(combatFacts({ ...base, inventory: { selectedSlot: 0, items: [{ itemId: 'minecraft:water_bucket', count: 1, slot: 22 }] } }),
+		/Water bucket carried only in the backpack: the fall catch places from the hotbar or offhand, so it is off until the bucket is moved there/);
 	const bucket = { items: [{ itemId: 'minecraft:bucket', count: 1 }] };
 	const empty = combatFacts({ ...base, inventory: bucket, landmarks: [{ blockId: 'minecraft:water', x: -51, y: 71, z: 1, distance: 62 }] });
-	assert.match(empty, /No water bucket: the End has no natural water, so an empty bucket refills only from water you placed \(a source block\)\. Water seen at -51,71,1 \(flowing or not known\); an empty bucket aimed at flowing water fills from the source it flows from\./);
+	assert.match(empty, /No water bucket: the End has no natural water, so an empty bucket refills only from water you placed \(a source block\)\. Water seen at -51,71,1 \(flowing or not known\); an empty bucket aimed at flowing water fills from the source it flows from\. Until it is refilled your fall catch is off: a fling off a column, bridge or ledge lands without water\./);
 	// Right after a feet pour the nearest water is its flow; an empty bucket's ray passes flowing water, so only the source is named.
 	const poured = combatFacts({ ...base, inventory: bucket, position: { x: 6.5, y: 61, z: 11.5 }, blocks: [
 		{ blockId: 'minecraft:water', x: -9, y: 61, z: 11, state: { level: '0' }, fluid: { type: 'minecraft:water', height: 0.89 } },
@@ -153,7 +156,7 @@ test('dragon facts name the fling, the water landing and an End bucket that cann
 	assert.match(combatFacts(flowRows, { ownPours: [{ x: 30, y: 61, z: 11 }, { x: 3, y: 61, z: 11 }] }), /a source block\)\. Water source you poured at 3,61,11 \(remembered; aim the empty bucket there\)\./);
 	// A source in sight still wins over memory.
 	assert.match(combatFacts({ ...flowRows, blocks: [...flowRows.blocks, { blockId: 'minecraft:water', x: 7, y: 61, z: 11, fluid: { type: 'minecraft:water' } }] }, { ownPours: [{ x: 3, y: 61, z: 11 }] }), /Water source seen at 7,61,11\./);
-	assert.match(combatFacts({ ...base, inventory: { items: [] } }), /No water bucket carried\./);
+	assert.match(combatFacts({ ...base, inventory: { items: [] } }), /No water bucket carried: your fall catch is off: a fling off a column, bridge or ledge lands without water\./);
 	assert.doesNotMatch(combatFacts({ ...base, entities: [] }) ?? '', /Ender dragon/);
 });
 test('a bastion or a brute in sight states bastion looting rules; held or active fire resistance states its vanilla protection', () => {
