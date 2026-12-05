@@ -89,8 +89,10 @@ async function lavaDrop(command) {
 		if (inLava) lavaPolls += 1;
 		out = !inLava;
 	}
-	const health = alive ? number(await command(`data get entity ${AGENT} Health`)) : 0;
-	return { alive, escaped: alive && out, secondsInLava: lavaPolls / 5, healthLost: Math.round((health0 - health) * 10) / 10 };
+	// The deaths objective can miss a fake player's death; health at zero (or unreadable) counts as one.
+	const health = alive ? number(await command(`data get entity ${AGENT} Health`).catch(() => '')) : 0;
+	if (!(health > 0)) alive = false;
+	return { alive, escaped: alive && out, secondsInLava: lavaPolls / 5, healthLost: Math.round((health0 - (health > 0 ? health : 0)) * 10) / 10 };
 }
 
 async function repeat(dir, jar, port) {
