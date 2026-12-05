@@ -162,6 +162,21 @@ test('a lit portal suggests entering with optional preparation; the Nether and t
 	assert.match(route([], { dimension: 'minecraft:the_end' }), /kill the ender_dragon/);
 });
 
+test('in the Nether with rods and pearls held, the way home names the remembered portal', () => {
+	const done = [['blaze_rod', 8], ['ender_pearl', 15]];
+	const o = sample(done, { dimension: 'minecraft:the_nether' });
+	// Memory of the Nether portal the body came through (or saw), and the lit frame it arrived beside.
+	const memory = { position: { x: 0, y: 64, z: 0 }, known: { dimension: 'minecraft:the_nether', sightings: [], blocks: [{ blockId: 'minecraft:nether_portal', x: 6, y: 76, z: 3 }] } };
+	assert.match(routeLine({ observation: o, memory, known: emptyKnown(), evaluate: evaluatePlanCheck }), /return home through the portal at 6,76,3/);
+	const known = emptyKnown();
+	known.frames.push({ dimension: 'minecraft:overworld', x: 100, y: 60, z: 100, lit: true }, { dimension: 'minecraft:the_nether', x: -12, y: 59, z: -3, lit: true });
+	assert.match(routeLine({ observation: o, known, evaluate: evaluatePlanCheck }), /return home through the portal at -12,59,-3/);
+	// An Overworld portal is never named as the Nether way home.
+	const overworldOnly = emptyKnown();
+	overworldOnly.frames.push({ dimension: 'minecraft:overworld', x: 100, y: 60, z: 100, lit: true });
+	assert.match(routeLine({ observation: o, known: overworldOnly, evaluate: evaluatePlanCheck }), /return home through the portal \(/);
+});
+
 test('in a warped forest with pearls short, the route names the hunt there before the fortress', () => {
 	const FIT = [['iron_sword', 1], ['cooked_beef', 4], ['iron_chestplate', 1, 'chest']];
 	const at = (items, biome, extra = {}, player = {}) => { const o = sample([...FIT, ...items], { dimension: 'minecraft:the_nether', ...player }); o.world.biome = biome; Object.assign(o.world, extra); return routeLine({ observation: o, known: emptyKnown(), evaluate: evaluatePlanCheck }); };

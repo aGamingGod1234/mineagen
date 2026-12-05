@@ -20,7 +20,7 @@ For "beat the game", now.route suggests the usual next step and starts nothing; 
 
 Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots, equip a shield in the off hand, and stock 16–32 cooked food or at least 128 prepared food points. Carry a sword and cover blocks. Casting tools and armour take 35 iron with the shield. Make the pickaxe and shield early, then finish mining in the same trip. Use seen ore first or stair up to y16 from a dry lower mine. Follow kit preparation returned by the portal walk.
 
-Carry a spare shield into the fortress. At a blaze spawner, use do_step fight_until with collect:true for 7 blaze rods (keep roof on) before switching to pearls. If the fight ends in the sealed cell, plan a safe exit from cover.
+Carry a spare shield into the fortress. At a blaze spawner, use do_step fight_until with collect:true for 7 blaze rods (keep roof on) before switching to pearls. On RODS_HELD_UNSAFE, leave cover shielded and healthy, then walk to its named portal.
 
 # How to play
 

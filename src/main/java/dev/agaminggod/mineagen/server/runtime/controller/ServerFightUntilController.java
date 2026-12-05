@@ -499,7 +499,7 @@ public final class ServerFightUntilController implements ServerController {
 		if (withdrawal != null) {
 			TickResult walked = withdrawal.tick(player, nowEpochMs);
 			if (walked.state() == State.RUNNING) return walked;
-			return stop(player, rodCountReached(count(player, untilItem), walked.message()));
+			return stop(player, rodsHeld(player, lastKillAt, count(player, untilItem), untilItemId, untilCount, walked.message()));
 		}
 		if (bailout != null) {
 			TickResult result = bailout.tick(player, nowEpochMs);
@@ -2500,9 +2500,57 @@ public final class ServerFightUntilController implements ServerController {
 				+ (note.isEmpty() ? "" : "; " + note));
 	}
 
+	/** Blocks a blaze is counted within for the hand-back's facts: its fireballs reach well past the spawner range. */
+	static final double BLAZE_SHOT_RANGE = 48.0D;
+
+	/**
+	 * The hand-back once the blaze rods are counted. It says done (UNTIL_COUNT_REACHED) only once the body is out of
+	 * the spawner range ({@link BlazeWithdrawal#SPAWNER_RANGE}); in the cell or partway out it is RODS_HELD_UNSAFE, so
+	 * a model reading "done" never plans the walk home from a cell beside a working spawner. Both name the blazes in
+	 * sight and the remembered portal with the call that walks the remembered route to it. danger: the spawner (or the
+	 * last kill) the range counts from; null counts as clear.
+	 */
+	static TickResult rodsHeld(ServerPlayer player, Vec3 danger, int held, String itemId, int asked, String note) {
+		double from = danger == null ? Double.POSITIVE_INFINITY : player.position().distanceTo(danger);
+		String facts = rodFacts(player, danger, from);
+		String tail = (note == null || note.isEmpty() ? "" : "; " + note);
+		if (clearOfSpawner(from))
+			return TickResult.succeeded("UNTIL_COUNT_REACHED", "Holds " + held + " " + itemId + " (asked " + asked + "); " + facts + tail);
+		return TickResult.failed("RODS_HELD_UNSAFE", "Holds " + held + " " + itemId + " (asked " + asked + ") but is not clear of the spawner: "
+				+ facts + "; leave cover only shielded and healthy" + tail, 1.0D);
+	}
+
+	/** Whether a body this far from the spawner (or the last kill) is out of its range: the withdrawal's own ARRIVED bar. */
+	static boolean clearOfSpawner(double from) {
+		return from >= BlazeWithdrawal.SPAWNER_RANGE;
+	}
+
+	/** The plain facts after a rod count: spawner distance, blazes in sight, and the remembered way home. */
+	static String rodFacts(ServerPlayer player, Vec3 danger, double from) {
+		StringBuilder out = new StringBuilder();
+		if (danger != null) out.append(String.format(Locale.ROOT, "%.0f blocks from the spawner at %s (clear at %.0f)", from, cell(danger), BlazeWithdrawal.SPAWNER_RANGE));
+		AABB around = player.getBoundingBox().inflate(BLAZE_SHOT_RANGE);
+		int near = 0, seen = 0;
+		for (var blaze : player.level().getEntitiesOfClass(net.minecraft.world.entity.monster.Blaze.class, around,
+				b -> b.isAlive() && b.distanceTo(player) <= BLAZE_SHOT_RANGE)) {
+			near++;
+			if (player.hasLineOfSight(blaze)) seen++;
+		}
+		out.append(out.length() == 0 ? "" : "; ").append(String.format(Locale.ROOT, "%d blaze%s within %.0f blocks, %d with a clear shot", near, near == 1 ? "" : "s", BLAZE_SHOT_RANGE, seen));
+		var memory = dev.agaminggod.mineagen.server.perception.RouteMemory.of(player);
+		var portal = memory.portal(player);
+		if (portal == null) return out.append("; no portal remembered in this dimension").toString();
+		double away = Math.sqrt(Math.pow(portal.x() + 0.5D - player.getX(), 2) + Math.pow(portal.y() - player.getY(), 2) + Math.pow(portal.z() + 0.5D - player.getZ(), 2));
+		boolean walked = memory.path(player, portal.dimension(), portal.x(), portal.y(), portal.z()) != null;
+		out.append(String.format(Locale.ROOT, "; remembered portal at %d,%d,%d, %.0f blocks", portal.x(), portal.y(), portal.z(), away));
+		out.append(walked ? String.format(Locale.ROOT, "; travel_to {x:%d,y:%d,z:%d,retrace:true} walks the remembered route there", portal.x(), portal.y(), portal.z())
+				: "; no walked route to it is remembered");
+		return out.toString();
+	}
+
 	/** Retreat over seen connected footing. A blocked retreat is reported separately from attaining the rod count. */
 	static final class BlazeWithdrawal implements ServerController {
-		private static final double SPAWNER_RANGE = 16.0D;
+		static final double SPAWNER_RANGE = 16.0D;
 		private static final long WALK_MS = 30_000L;
 		private final Vec3 danger;
 		private final Vec3 approach;
