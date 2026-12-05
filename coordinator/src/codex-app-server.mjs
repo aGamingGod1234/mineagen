@@ -35,6 +35,38 @@ export class CodexProtocolError extends Error {
 	}
 }
 
+// codexErrorInfo values that mean the account's allowance is used up: plan usage, request rate, or an API spend cap.
+const ALLOWANCE_ERROR_INFO = new Set(['usageLimitExceeded', 'rateLimitExceeded', 'apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded']);
+const HTTP_ERROR_INFO_KEYS = Object.freeze(['httpConnectionFailed', 'responseStreamConnectionFailed', 'responseStreamDisconnected', 'responseTooManyFailedAttempts']);
+
+function codexErrorHttpStatus(info) {
+	if (info === null || typeof info !== 'object' || Array.isArray(info)) return null;
+	for (const key of HTTP_ERROR_INFO_KEYS) if (Number.isSafeInteger(info[key]?.httpStatusCode)) return info[key].httpStatusCode;
+	return null;
+}
+
+/** A used-up allowance by the provider's typed error (codexErrorInfo), never by its prose. */
+export function isCodexAllowanceError(info) {
+	return ALLOWANCE_ERROR_INFO.has(info) || codexErrorHttpStatus(info) === 429;
+}
+
+/**
+ * The error for a failed Codex turn (turn/completed with status failed). It keeps the provider's typed codexErrorInfo and
+ * names the two failures no retry can fix soon: RATE_LIMITED (allowance used up) and PROVIDER_NOT_AUTHENTICATED (the
+ * login expired or was revoked). Anything else stays TURN_FAILED.
+ */
+export function codexTurnError(turnError, fallbackMessage) {
+	const info = turnError?.codexErrorInfo ?? null;
+	const code = isCodexAllowanceError(info) ? 'RATE_LIMITED'
+		: info === 'unauthorized' || codexErrorHttpStatus(info) === 401 ? 'PROVIDER_NOT_AUTHENTICATED'
+			: 'TURN_FAILED';
+	const message = typeof turnError?.message === 'string' && turnError.message.length > 0 ? turnError.message : fallbackMessage;
+	const error = new CodexProtocolError(code, message);
+	error.codexErrorInfo = info;
+	if (code === 'RATE_LIMITED') error.rateLimited = true;
+	return error;
+}
+
 export function buildCodexArgs(config) {
 	const model = profileValue(config.model, 'model');
 	const effort = profileValue(config.reasoningEffort, 'reasoningEffort');
@@ -799,7 +831,7 @@ export class CodexAgent {
 				streamedMessageBytes = 0;
 			}
 			if (method === 'turn/completed') {
-				if (params.turn?.status !== 'completed') rejectPromise(new CodexProtocolError('TURN_FAILED', `Codex turn ended with status '${String(params.turn?.status)}'`));
+				if (params.turn?.status !== 'completed') rejectPromise(codexTurnError(params.turn?.error, `Codex turn ended with status '${String(params.turn?.status)}'`));
 				else if (lastMessage === null && streamedMessage.length === 0) rejectPromise(new CodexProtocolError('MISSING_FINAL_MESSAGE', 'Codex turn completed without an agent message'));
 				else resolvePromise(lastMessage ?? streamedMessage);
 			}

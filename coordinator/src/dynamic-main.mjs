@@ -55,7 +55,7 @@ import { NATIVE_TOOL_PROVIDERS, PROVIDER_IDS, TOOL_BOUNDARY_STEER_PROVIDERS } fr
 import { ProviderDiscovery, createAccountReaders } from './provider-discovery.mjs';
 import { registerDiscoveredPrice } from './call-cost.mjs';
 import { TASK_VIEW_MAX_BYTES } from './protocol-v2.mjs';
-import { UsageLedger } from './usage-ledger.mjs';
+import { rosterForTrace, UsageLedger } from './usage-ledger.mjs';
 import { TraceWriter } from './trace-writer.mjs';
 import { DecisionLog } from './decision-log.mjs';
 import { rememberCredential } from './provider-key-redaction.mjs';
@@ -3025,6 +3025,7 @@ export class DynamicCoordinator extends EventEmitter {
 	}
 
 	async #failNativeTurn(work, error) {
+		this.#noteProviderBlocked(work.agentId, error);
 		let recovery = classifyRecoveryFailure(error);
 		let classification = recovery.retryable ? 'recoverable' : classifyNativeGoalError(error);
 		this.#writeTrace('native_turn_failed', { agentId: work.agentId, goalRevision: work.goalRevision,
@@ -3094,6 +3095,16 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#reschedulePendingNativeTurn(pending);
 		}
 		return null;
+	}
+
+	/** A used-up allowance or an expired login: the Usage view shows it, and recovery waits for the reset instead of 2 s. */
+	#noteProviderBlocked(agentId, error) {
+		if (!['RATE_LIMITED', 'PROVIDER_NOT_AUTHENTICATED'].includes(error?.code)) return;
+		const provider = this.#registry.get(agentId)?.provider;
+		const now = safeClockRead(this.#epochNow) ?? Date.now();
+		this.#usageLedger.recordBlocked(provider, error.code, now);
+		if (!Number.isFinite(error.nextProbeAtEpochMs)) error.nextProbeAtEpochMs = this.#usageLedger.blockedRetryAt(provider, error.code, now);
+		this.#writeTrace('provider_blocked', { agentId, provider, code: error.code, nextProbeAtEpochMs: error.nextProbeAtEpochMs });
 	}
 
 	#reschedulePendingNativeTurn(request, { released = false } = {}) {
@@ -3889,7 +3900,7 @@ export class DynamicCoordinator extends EventEmitter {
 					if (value.call !== null && typeof value.call === 'object') this.#writeTrace('native_model_call', { agentId, goalRevision, ...modelCallTraceFields(value) });
 					if (this.#registry.get(agentId) !== null) this.#usageLedger.recordUsage(this.#registry.get(agentId), value);
 					// The roster in the run trace, at most once a minute: runs without a client window keep the same numbers.
-					if (Date.now() - this.#lastRosterTraceAt >= 60_000) { this.#lastRosterTraceAt = Date.now(); this.#writeTrace('usage_roster', this.usageRoster()); }
+					if (Date.now() - this.#lastRosterTraceAt >= 60_000) { this.#lastRosterTraceAt = Date.now(); this.#writeTrace('usage_roster', rosterForTrace(this.usageRoster())); }
 				}
 				const viewRecord = this.#registry.get(agentId);
 				if (process.env.ARENA_QUALITY_CAPTURE === '1' && allowPublicAgentMessage && !qualityMessageCaptured && ['quality_first_message', 'agent_message'].includes(stage)) {
@@ -3998,16 +4009,13 @@ export class DynamicCoordinator extends EventEmitter {
 		return Buffer.byteLength(JSON.stringify(trimmed)) <= TASK_VIEW_MAX_BYTES ? trimmed : view;
 	}
 
-	/** One notice per level change, to every agent on that account, plus a console line. */
-	#publishUsageWarning({ provider, level, message, agents }) {
+	/**
+	 * One console line and trace per level change. It never goes to game chat: agent_notice prints under the bot's name
+	 * to every player and replays to joiners, and the bot reads it as an observation. The Usage view shows the level.
+	 */
+	#publishUsageWarning({ provider, level, message }) {
 		try { console.error(`[usage] ${provider}: ${message}`); } catch { /* console output is best effort */ }
 		this.#writeTrace('usage_limit_warning', { provider, level, message });
-		if (!this.#bridge.ready) return;
-		const connectionEpoch = this.#connectionEpoch;
-		for (const agentId of agents) {
-			if (!this.#supportedAgentIds.has(agentId)) continue;
-			void this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, { severity: level === 'none' ? 'info' : 'warning', code: 'USAGE_LIMIT_WARNING', message }).catch(() => {});
-		}
 	}
 
 	/** The usage roster for tools and tests: every agent's usage plus the account rows. */
@@ -4847,7 +4855,9 @@ async function runCli(reporter = new RuntimeErrorReporter()) {
 		scenarioId: runtime.scenarioId,
 		privatePath: runtime.providerTurnsPath,
 	});
-	const decisionLog = new DecisionLog({ directory: runtime.decisionLogDirectory, enabled: runtime.decisionLogEnabled });
+	const { maxFileMiB, retainedGenerations, keepSessions, maxPending } = runtime.decisionLogRetention;
+	const decisionLog = new DecisionLog({ directory: runtime.decisionLogDirectory, enabled: runtime.decisionLogEnabled, keepSessions, maxPending,
+		rotation: { ...(maxFileMiB ? { maxFileBytes: maxFileMiB * 1024 * 1024 } : {}), ...(retainedGenerations ? { retainedGenerations } : {}) } });
 	const voiceSupervisor = createVoiceSupervisor(config, process.env);
 	const coordinator = createDynamicCoordinator(config, {
 		traceWriter, protocolAudit, providerTurnRecorder, decisionLog, runtimeGeneration: runtime.runtimeGeneration,

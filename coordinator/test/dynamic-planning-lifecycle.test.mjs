@@ -1258,6 +1258,94 @@ test('publishes completed program state back to the server registry', async () =
 	} finally { await run.coordinator.stop(); }
 });
 
+test('account usage warnings stay out of game chat: yellow, red and recovery reach the trace and the Usage view only', async () => {
+	const registry = new AgentRegistry();
+	const planner = new FakePlanner(registry);
+	planner.requestNativeTurn = async (request) => {
+		planner.requests.push(request);
+		if (request.goalRevision === 1) {
+			const now = Date.now();
+			request.onVerbose('live_usage', JSON.stringify({ threadId: 'thread-1', inputTokens: 1_000, cachedInputTokens: 0, outputTokens: 40, reasoningOutputTokens: 0, reportedAtEpochMs: now,
+				last: { inputTokens: 1_000, cachedInputTokens: 0, outputTokens: 40, reasoningOutputTokens: 0 }, call: { provider: 'codex', requestAt: now - 1_000, endedAt: now, totalMs: 1_000 } }));
+			for (const status of ['allowed_warning', 'rejected', 'allowed']) request.onVerbose('live_allowance', JSON.stringify({ provider: 'codex', windows: [], status }));
+		}
+		return { status: 'completed', toolCalls: 0 };
+	};
+	const traces = [];
+	const run = await start({ registry, planner, traceWriter: { write: (event, fields) => { traces.push({ event, ...fields }); } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+	try {
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Collect wood.' } });
+		run.bridge.emit('observation', { agentId: 'agent-a', payload: factToWireObservation({ player: { x: 0, y: 64, z: 0, health: 20 } }, 1, 1, false, 1) });
+		await eventually(() => traces.filter((trace) => trace.event === 'usage_limit_warning').length === 3);
+		assert.deepEqual(traces.filter((trace) => trace.event === 'usage_limit_warning').map((trace) => trace.level), ['yellow', 'red', 'none']);
+		for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(run.bridge.sent.filter((message) => message.type === 'agent_notice' && message.payload?.code === 'USAGE_LIMIT_WARNING').length, 0,
+			'no level change reaches game chat as the bot\'s words');
+		const roster = traces.find((trace) => trace.event === 'usage_roster');
+		assert.ok(roster !== undefined && roster.accounts.length > 0);
+		assert.equal(roster.accounts.some((row) => 'account' in row), false, 'run records carry no account name');
+		assert.equal(run.coordinator.usageRoster().accounts.find((row) => row.provider === 'codex').warning, 'none', 'the Usage view still shows the level');
+	} finally { await run.coordinator.stop(); }
+});
+
+async function blockedTurnRun(code, { allowance = null } = {}) {
+	const registry = new AgentRegistry();
+	const planner = new FakePlanner(registry);
+	planner.requestNativeTurn = async (request) => {
+		planner.requests.push(request);
+		if (planner.requests.length === 1) {
+			if (allowance !== null) request.onVerbose('live_allowance', JSON.stringify(allowance));
+			throw Object.assign(new Error('provider refused the turn'), { code });
+		}
+		return { status: 'completed', toolCalls: 0 };
+	};
+	const traces = [];
+	const run = await start({ registry, planner, traceWriter: { write: (event, fields) => { traces.push({ event, ...fields }); } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+	const failedAt = Date.now();
+	run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Collect wood.' } });
+	run.bridge.emit('observation', { agentId: 'agent-a', payload: factToWireObservation({ player: { x: 0, y: 64, z: 0, health: 20 } }, 1, 1, false, 1) });
+	await eventually(() => traces.some((trace) => trace.event === 'native_turn_failed'));
+	const sentAtFailure = run.bridge.sent.length;
+	// The recovery lease asks Minecraft for a fresh observation; that request is the retry.
+	const retries = () => run.bridge.sent.slice(sentAtFailure).filter((message) => message.type === 'request_observation').length;
+	return { run, planner, registry, traces, failedAt, retries };
+}
+
+test('a used-up allowance or expired login blocks the agent until the reset instead of retrying every 2 s, and the Usage view shows why', async () => {
+	// Baseline: an ordinary failed turn is retried within a few seconds, so the waits below are long enough to see a retry.
+	const plain = await blockedTurnRun('TURN_FAILED');
+	try {
+		await new Promise((resolve) => setTimeout(resolve, 3_500));
+		assert.ok(plain.retries() >= 1, 'an ordinary failure is retried within seconds');
+	} finally { await plain.run.coordinator.stop(); }
+
+	for (const [code, reason] of [['RATE_LIMITED', /rate-limited request/], ['PROVIDER_NOT_AUTHENTICATED', /sign-in expired/]]) {
+		const blocked = await blockedTurnRun(code);
+		try {
+			const trace = blocked.traces.find((entry) => entry.event === 'provider_blocked');
+			assert.equal(trace.code, code);
+			const expectedDelay = code === 'RATE_LIMITED' ? 60_000 : 120_000;
+			assert.ok(Math.abs(trace.nextProbeAtEpochMs - blocked.failedAt - expectedDelay) < 5_000, `${code} waits about ${expectedDelay} ms`);
+			await new Promise((resolve) => setTimeout(resolve, 3_500));
+			assert.equal(blocked.retries(), 0, `${code} is not retried within seconds`);
+			assert.notEqual(blocked.registry.get('agent-a').state, DynamicAgentState.ERROR, `${code} does not end the goal`);
+			const account = blocked.run.coordinator.usageRoster().accounts.find((row) => row.provider === 'codex');
+			assert.equal(account.warning, 'red');
+			assert.match(account.warningReason, reason);
+			assert.equal(blocked.run.bridge.sent.some((message) => message.type === 'agent_error'), false, 'no error goes to game chat');
+		} finally { await blocked.run.coordinator.stop(); }
+	}
+
+	// A used-up plan window with a known reset waits for that reset (the supervisor caps one wait at 10 minutes).
+	const resetsAt = Math.floor(Date.now() / 1000) + 300;
+	const windowed = await blockedTurnRun('RATE_LIMITED', { allowance: { provider: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt }, secondary: null } });
+	try {
+		assert.equal(windowed.traces.find((entry) => entry.event === 'provider_blocked').nextProbeAtEpochMs, resetsAt * 1000);
+	} finally { await windowed.run.coordinator.stop(); }
+});
+
 test('task views carry every agent usage and account limits, and totals survive a goal replacement', async () => {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
