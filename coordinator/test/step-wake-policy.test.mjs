@@ -3,6 +3,7 @@ import test from 'node:test';
 import { AgentRegistry } from '../src/agent-registry.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { STEP_FOLDED_TRIGGERS, WakeFilter, stepFolds } from '../src/wake-filter.mjs';
+import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { FakePlanner, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
 // While a step runs, only surprises wake the model: the step's end or the body stopping it, danger the reflexes did not
@@ -265,6 +266,45 @@ test('needed ore in reach of a blocking moveTo ends that call with the ore line,
 		assert.equal(run.bridge.sent.filter(({ type }) => type === 'action_cancel').length, 0, 'the walk is not stopped');
 		assert.ok(rows.some(({ event, verdict, reason }) => event === 'native_wake_filtered' && verdict === 'stop' && reason === 'blocking walk: iron_ore in reach 9 blocks, iron needed'));
 	} finally {
+		for (const resolve of turns) resolve({ toolCalls: 1 });
+		await run.coordinator.stop();
+	}
+});
+
+test('a blocking walk the ore stop cannot reach leaves no stale ore line for the next wake', async () => {
+	// The race: the walk's run is gone (or danger already stands) when the stop lands, so the call never returns the line.
+	const interrupt = NativeToolRuntime.prototype.interruptBlockingTool;
+	NativeToolRuntime.prototype.interruptBlockingTool = function (agentId, options = {}) {
+		return options.forkStop?.reasonCode === 'NEEDED_ORE_IN_REACH' ? false : interrupt.call(this, agentId, options);
+	};
+	const registry = new AgentRegistry();
+	const planner = new FakePlanner(registry);
+	const rows = [], turns = [];
+	planner.getExecutionSettings = () => ({ provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low' });
+	planner.steerNativeTurn = async () => ({ turnId: 'turn' });
+	planner.requestNativeTurn = (request) => {
+		planner.requests.push(request);
+		if (planner.requests.length === 1) void request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision, turnId: 'turn-1', callId: 'c1',
+			tool: normalizeMinecraftToolCall('moveTo', { x: 0.5, y: 64, z: 60.5 }) });
+		return new Promise((resolve) => turns.push(resolve));
+	};
+	const run = await start({ registry, planner, config: CONFIG, traceWriter: { write(event, fields) { rows.push({ event, ...fields }); } } });
+	try {
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Get iron.' } });
+		run.bridge.emit('observation', observation(1, { attention: true, changedFacts: ['blocks'], items: PICK }));
+		await eventually(() => run.bridge.sent.some(({ type, payload }) => type === 'action_command' && payload.actionType === 'navigate_to'));
+		run.bridge.emit('observation', sightedSample(3, [vein('minecraft:iron_ore', 9, 9)]));
+		await eventually(() => rows.some(({ event, verdict }) => event === 'native_wake_filtered' && verdict === 'fold'));
+		for (const resolve of turns.splice(0)) resolve({ toolCalls: 1 });
+		const walk = run.bridge.sent.find(({ type, payload }) => type === 'action_command' && payload.actionType === 'navigate_to');
+		run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: walk.payload.actionId, state: 'SUCCEEDED', reasonCode: 'ARRIVED', actionType: 'navigate_to', eventSequence: 50 } });
+		await settle();
+		run.bridge.emit('observation', observation(5, { attention: true, changedFacts: ['blocks'], items: PICK }));
+		await eventually(() => planner.requests.length >= 2);
+		assert.equal(planner.requests.at(-1).input.includes('Needed ore'), false, planner.requests.at(-1).input.slice(0, 300));
+		assert.equal(wake(planner.requests.at(-1)).now?.oreLead, undefined);
+	} finally {
+		NativeToolRuntime.prototype.interruptBlockingTool = interrupt;
 		for (const resolve of turns) resolve({ toolCalls: 1 });
 		await run.coordinator.stop();
 	}

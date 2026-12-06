@@ -1195,7 +1195,10 @@ export class DynamicCoordinator extends EventEmitter {
 					if (blockingWalk && !failureSteerOwed && stepFolds('travel_to', attention, observation)) {
 						const lead = this.#nativeRuntime.stepOreLead?.(record, observation, () => this.#taskViews.neededResources?.(record) ?? []) ?? null;
 						if (lead !== null) {
-							const stopped = this.#nativeRuntime.interruptBlockingTool(record.agentId, { forkStop: { reasonCode: ORE_LEAD_STOP_CODE, message: lead } });
+							// The line rides only this call's result: taken out first, so a stop that does not happen (no run left,
+							// danger already standing, the walk just ended) leaves no stale line for the next unrelated wake.
+							const line = this.#nativeRuntime.oreLeadLine?.(record) ?? lead;
+							const stopped = this.#nativeRuntime.interruptBlockingTool(record.agentId, { forkStop: { reasonCode: ORE_LEAD_STOP_CODE, message: line } });
 							this.#writeTrace('native_wake_filtered', { agentId: record.agentId, goalRevision: record.goalRevision, trigger: attention.trigger, verdict: stopped ? 'stop' : 'fold', reason: `blocking walk: ${lead}` });
 						}
 					}

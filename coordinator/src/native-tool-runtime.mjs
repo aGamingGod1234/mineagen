@@ -3838,7 +3838,7 @@ export class NativeToolRuntime {
 					blockingRun?.retainAction(actionLeaseTimeoutMs(requestedActionTimeoutMs(tool)));
 					// Needed ore in reach of a blocking walk (dynamic-main.mjs): the call ends with the ore line, the walk runs on.
 					if (blockingRun.interruptedBy === 'fork' && blockingRun.forkStop?.reasonCode === ORE_LEAD_STOP_CODE) {
-						return { ...status, reasonCode: ORE_LEAD_STOP_CODE, oreLead: this.oreLeadLine(record) ?? blockingRun.forkStop.message,
+						return { ...status, reasonCode: ORE_LEAD_STOP_CODE, oreLead: blockingRun.forkStop.message,
 							...(blockingRun.sequence === null && blockingRun.lookAround === null ? {} : { note: 'Later steps were not started.' }) };
 					}
 					active.interruptedBy = blockingRun.interruptedBy ?? 'danger';
