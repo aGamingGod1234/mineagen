@@ -80,7 +80,7 @@ public final class ServerRetraceController implements ServerController {
    boolean verticalNext=following!=null && next.dimension().equals(following.dimension()) && next.x()==following.x() && next.z()==following.z() && next.y()!=following.y();
    double arrival=verticalNext && !p.onClimbable()?0.3:1.15;
    double d=Math.sqrt(Math.pow(p.getX()-(next.x()+0.5),2)+Math.pow(p.getY()-next.y(),2)+Math.pow(p.getZ()-(next.z()+0.5),2));
-   if(shortcut==null && (leg==null || legEnd==index) && d<=arrival && Math.abs(p.getY()-next.y())<=0.6) { if(leg!=null) leg.cancel(p);leg=null;lookedOut=false;index++;continue; }
+   if(shortcut==null && (leg==null || legEnd==index) && reachedWaypoint(d,arrival,p.getY()-next.y(),p.onGround() || p.isInWater() || p.onClimbable())) { if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_AT {}/{} {} y={} ground={} d={} leg={}",index,path.points().size(),next,String.format(java.util.Locale.ROOT,"%.2f",p.getY()),p.onGround(),String.format(java.util.Locale.ROOT,"%.2f",d),leg!=null); if(leg!=null) leg.cancel(p);leg=null;lookedOut=false;index++;continue; }
    if(leg==null && shortcut==null && !lookedOut && skipBuriedEnabled() && buried(p,next)) {
     if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_BURIED {}/{} {} is filled in; heading for the next footstep",index,path.points().size(),next);
     index++;continue;
@@ -165,6 +165,15 @@ public final class ServerRetraceController implements ServerController {
    if(result.state()!=State.SUCCEEDED || !result.reasonCode().equals("ARRIVED")) return result;
   }
   return TickResult.succeeded("ARRIVED","Retraced "+Math.round(path.length())+" blocks along "+path.points().size()+" remembered waypoints; target "+x+","+y+","+z);
+ }
+ /**
+  * Whether the body has reached a waypoint: near it, level with it, and on its feet (standing, swimming or climbing).
+  * Two ticks into the jump up to a stair step one block higher the body is already within 0.6 of the step's height while
+  * still over the step below. Counted there, the leg was cut mid-jump and the body dropped back, so every next leg
+  * aimed two steps up and missed its landing: a retrace up the trip's own dug stairs climbed 9 of 19 blocks.
+  */
+ static boolean reachedWaypoint(double distance,double arrival,double aboveWaypoint,boolean onFeet) {
+  return onFeet && distance<=arrival && Math.abs(aboveWaypoint)<=0.6;
  }
  /**
   * A remembered footstep whose feet or head cell is now seen as a full solid block: the bot's own stair steps placed over
