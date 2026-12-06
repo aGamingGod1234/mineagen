@@ -155,6 +155,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'kit.netherEntry', env: 'MINEAGEN_NETHER_KIT', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Mine the full armour set on the iron trip and stock or equip the required shield, armour and cooked food before each Overworld portal crossing.',
 		readers: ['coordinator/src/kit-habit.mjs netherKitEnabled (per call)', 'coordinator/src/native-tool-runtime.mjs #netherKitGate (per call)', 'coordinator/src/skill-fits.mjs routeLine (per call)'] }),
+	// coordinator/src/skill-fits.mjs castFirstOn(environment): per call (routeLine, netherFoodNeed, portalEntryPrep).
+	entry({ name: 'route.castFirst', env: 'MINEAGEN_ROUTE_CAST_FIRST', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'With the casting kit held (buckets or a carried frame, and flint_and_steel), the route names the portal before the surface food minimum, the trip wood, an iron re-trip, a lost shield and the armour, and down a mine the Nether kit check cooks raw meat carried but sends no hunt; 11 of 14 games of 6 Dec that made flint_and_steel never entered the Nether (#346). off is the A/B off arm.',
+		readers: ['coordinator/src/skill-fits.mjs castFirstOn (per call)'] }),
 	// coordinator/src/native-tool-runtime.mjs #descentStockGate: per call.
 	entry({ name: 'stock.descentGate', env: 'MINEAGEN_DESCENT_STOCK_GATE', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A call that leaves the Overworld surface for the mine (dig or walk below y 48, an obtain of kit iron, obsidian or lava, a find for lava or ore) while the route still asks for the food minimum before going down runs that obtain instead (twice per life at most, with a stone pickaxe held); 6 of 7 fresh games of 27 Nov went down with 1-8 food and built the portal underground, where stock.portalGate is off; off leaves the minimum as route advice.',

@@ -236,3 +236,28 @@ test('the re-kit after a death holds the walk back for food, not for the rest of
 	assert.doesNotMatch(views.continuity(r).route, /obtain cooked_/);
 	assert.equal(views.portalStock(r), null);
 });
+
+test('down a mine the Nether kit check walks in with the food carried; off sends the hunt (#346)', async t => {
+	// 6 Dec round: 3 of 3 bots that lit a portal at y -54 with full iron were turned to food hunts that climbed out, and
+	// none came back to the portal. route.castFirst cooks raw meat carried there but sends no hunt.
+	const deep = () => {
+		const o = sample();
+		Object.assign(o.player, { x: 110.5, y: -54, skyOpen: false }); o.position = { x: 110.5, y: -54, z: 695.5 };
+		o.sighted = { portalFrames: [{ ...PORTAL, y: -54 }] };
+		o.inventory.items = [...Object.entries({ head: 'iron_helmet', chest: 'iron_chestplate', legs: 'iron_leggings', feet: 'iron_boots', offhand: 'shield' })
+			.map(([slot, id]) => ({ itemId: `minecraft:${id}`, slot, count: 1 })), { itemId: 'minecraft:cooked_mutton', slot: 1, count: 4 }];
+		return o;
+	};
+	const crossing = normalizeMinecraftToolCall('do_step', { verb: 'travel_to', target: { x: 104.5, y: -54, z: 695.5, tolerance: 1 }, why: 'use the lit portal' });
+	const on = await harness(t, { stock: () => null, observation: deep });
+	const walked = await on.step(crossing);
+	assert.equal(on.walksToPortal(), 1);
+	assert.equal(walked.stockedFirst, undefined);
+	const before = process.env.MINEAGEN_ROUTE_CAST_FIRST;
+	process.env.MINEAGEN_ROUTE_CAST_FIRST = 'off';
+	t.after(() => { if (before === undefined) delete process.env.MINEAGEN_ROUTE_CAST_FIRST; else process.env.MINEAGEN_ROUTE_CAST_FIRST = before; });
+	const off = await harness(t, { stock: () => null, observation: deep });
+	const turned = await off.step(crossing);
+	assert.equal(off.walksToPortal(), 0);
+	assert.match(turned.stockedFirst, /^Nether kit first: obtain \d+ cooked_/);
+});
