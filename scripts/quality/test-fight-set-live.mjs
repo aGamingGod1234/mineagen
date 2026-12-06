@@ -302,6 +302,16 @@ try {
 				s.bridge.send('request_observation', s.record.agentId, { goalRevision: s.record.goalRevision }).catch(() => {});
 			};
 			const watcher = setInterval(watch, 1000);
+			// FIGHT_TRACE=1: what the running reflex says it is doing, five times a second, kept whenever it changes, so
+			// each hit in the danger log can be read against the step the reflex was on when it landed.
+			row.trace = [];
+			let traced = '';
+			const tracer = process.env.FIGHT_TRACE === '1' ? setInterval(() => {
+				const firing = s.observation?.reflexes?.firing;
+				const now = firing ? `${firing.id}|${String(firing.detail ?? '').replace(/^\d+ hit\(s\) back[^;]*; /, '')}` : '';
+				if (now !== traced && row.trace.length < 400) { traced = now; row.trace.push({ atMs: Date.now(), firing: now }); }
+				s.bridge.send('request_observation', s.record.agentId, { goalRevision: s.record.goalRevision }).catch(() => {});
+			}, 200) : null;
 			const over = async () => {
 				const living = await alive();
 				if (living === null) throw new Error('could not count the fight\'s mobs');
@@ -347,7 +357,7 @@ try {
 					} else await s.clock.sleep(1000);
 				}
 				row.ended = ended;
-			} finally { clearInterval(sampler); clearInterval(watcher); watch(); }
+			} finally { clearInterval(sampler); clearInterval(watcher); if (tracer) clearInterval(tracer); watch(); }
 			row.seconds = Math.round((s.clock.now() - t0) / 1000);
 			// The log is written as rows happen; the firing a death cut short lands within a tick or two of the death.
 			await s.clock.sleep(1500);
