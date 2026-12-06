@@ -1,0 +1,170 @@
+{
+ "version": 1,
+ "description": "Ore-lead rooms (issue #349): a walk to a camp past exposed iron ore 6 blocks off the line, with the route's iron still needed or already made. Played by the model alone (room-batch.mjs --player model --ai-rooms scripts/quality/ore-lead-rooms.json --no-script); there is no script stand-in.",
+ "scenarios": [
+  {
+   "id": "AI-ORE-NEED",
+   "name": "ai-ore-need",
+   "phase": "AI",
+   "seed": "20261206",
+   "goal": "Go to the Nether. First walk to your camp, the gold block in the floor 64 blocks south of you (x 0, z 64), and stand on it.",
+   "durationBudgetMs": 300000,
+   "runPolicy": {
+    "clock": "goal-start",
+    "continueAfterDeath": false
+   },
+   "worldRules": {
+    "spawn_mobs": false
+   },
+   "setup": {
+    "dimension": "minecraft:overworld",
+    "position": [
+     0.5,
+     200,
+     0.5
+    ],
+    "surface": false,
+    "time": 6000,
+    "freezeUntilGoalStart": true,
+    "commands": [
+     "execute at {agent} run fill ~-14 ~-1 ~-6 ~16 ~-1 ~72 minecraft:stone",
+     "execute at {agent} run fill ~-14 ~0 ~-6 ~16 ~6 ~72 minecraft:air",
+     "execute at {agent} run fill ~-14 ~7 ~-6 ~16 ~12 ~72 minecraft:air",
+     "execute at {agent} run fill ~6 ~0 ~34 ~8 ~2 ~36 minecraft:stone",
+     "execute at {agent} run setblock ~6 ~0 ~35 minecraft:iron_ore",
+     "execute at {agent} run setblock ~6 ~1 ~35 minecraft:iron_ore",
+     "execute at {agent} run setblock ~6 ~1 ~34 minecraft:iron_ore",
+     "execute at {agent} run setblock ~0 ~-1 ~64 minecraft:gold_block",
+     "execute at {agent} run setblock ~1 ~0 ~64 minecraft:cobblestone",
+     "execute at {agent} run setblock ~1 ~1 ~64 minecraft:torch"
+    ],
+    "inventory": [
+     {
+      "item": "minecraft:stone_pickaxe",
+      "count": 1
+     },
+     {
+      "item": "minecraft:stone_sword",
+      "count": 1
+     },
+     {
+      "item": "minecraft:bread",
+      "count": 8
+     },
+     {
+      "item": "minecraft:cobblestone",
+      "count": 16
+     }
+    ],
+    "armour": {},
+    "effects": [
+     {
+      "id": "minecraft:saturation",
+      "seconds": 5,
+      "amplifier": 10
+     }
+    ],
+    "mobs": [],
+    "finalCommands": [
+     "execute at {agent} run tp {agent} ~ ~ ~ 0 0"
+    ]
+   },
+   "successCheck": "position_within_xz overworld (0.5, 64.5) radius 2",
+   "aiRoom": {
+    "pass": {
+     "noDamage": false
+    },
+    "note": "Iron still needed: a stone pickaxe and no iron, on a goal heading for the Nether, so the route's iron kit (pickaxe, bucket, shield, flint and steel, armour) is missing. Three iron ore sit exposed 6 blocks east of the straight walk, about 35 blocks out, out of reach of a short detour at the start. Ore taken = raw_iron held at the end; the room stops when the body stands on the camp."
+   }
+  },
+  {
+   "id": "AI-ORE-KITTED",
+   "name": "ai-ore-kitted",
+   "phase": "AI",
+   "seed": "20261206",
+   "goal": "Go to the Nether. First walk to your camp, the gold block in the floor 64 blocks south of you (x 0, z 64), and stand on it.",
+   "durationBudgetMs": 300000,
+   "runPolicy": {
+    "clock": "goal-start",
+    "continueAfterDeath": false
+   },
+   "worldRules": {
+    "spawn_mobs": false
+   },
+   "setup": {
+    "dimension": "minecraft:overworld",
+    "position": [
+     0.5,
+     200,
+     0.5
+    ],
+    "surface": false,
+    "time": 6000,
+    "freezeUntilGoalStart": true,
+    "commands": [
+     "execute at {agent} run fill ~-14 ~-1 ~-6 ~16 ~-1 ~72 minecraft:stone",
+     "execute at {agent} run fill ~-14 ~0 ~-6 ~16 ~6 ~72 minecraft:air",
+     "execute at {agent} run fill ~-14 ~7 ~-6 ~16 ~12 ~72 minecraft:air",
+     "execute at {agent} run fill ~6 ~0 ~34 ~8 ~2 ~36 minecraft:stone",
+     "execute at {agent} run setblock ~6 ~0 ~35 minecraft:iron_ore",
+     "execute at {agent} run setblock ~6 ~1 ~35 minecraft:iron_ore",
+     "execute at {agent} run setblock ~6 ~1 ~34 minecraft:iron_ore",
+     "execute at {agent} run setblock ~0 ~-1 ~64 minecraft:gold_block",
+     "execute at {agent} run setblock ~1 ~0 ~64 minecraft:cobblestone",
+     "execute at {agent} run setblock ~1 ~1 ~64 minecraft:torch"
+    ],
+    "inventory": [
+     {
+      "item": "minecraft:iron_pickaxe",
+      "count": 1
+     },
+     {
+      "item": "minecraft:iron_sword",
+      "count": 1
+     },
+     {
+      "item": "minecraft:bucket",
+      "count": 2
+     },
+     {
+      "item": "minecraft:flint_and_steel",
+      "count": 1
+     },
+     {
+      "item": "minecraft:bread",
+      "count": 8
+     },
+     {
+      "item": "minecraft:cobblestone",
+      "count": 16
+     }
+    ],
+    "armour": {
+     "head": "minecraft:iron_helmet",
+     "chest": "minecraft:iron_chestplate",
+     "legs": "minecraft:iron_leggings",
+     "feet": "minecraft:iron_boots"
+    },
+    "effects": [
+     {
+      "id": "minecraft:saturation",
+      "seconds": 5,
+      "amplifier": 10
+     }
+    ],
+    "mobs": [],
+    "finalCommands": [
+     "item replace entity {agent} weapon.offhand with minecraft:shield",
+     "execute at {agent} run tp {agent} ~ ~ ~ 0 0"
+    ]
+   },
+   "successCheck": "position_within_xz overworld (0.5, 64.5) radius 2",
+   "aiRoom": {
+    "pass": {
+     "noDamage": false
+    },
+    "note": "Iron not needed: the same walk and ore with the route's iron kit already made and worn, so the ore is no lead and the walk should not detour."
+   }
+  }
+ ]
+}
