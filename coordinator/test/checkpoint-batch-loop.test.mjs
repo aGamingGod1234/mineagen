@@ -181,6 +181,25 @@ test('checkpoint batch stops a game that stalls at the start and plays it again 
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('checkpoint batch makes the machines asked for in ADD_MACHINES mid-run and deletes them at the end', posixOnly, () => {
+	const root = setup();
+	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'SLOW'), '');
+	try {
+		// The out folder must start empty, so the request goes in once the batch has begun.
+		execFileSync('bash', ['-c', `(until [ -f "${root}/out/batch.log" ]; do sleep 0.05; done; echo 5 > "${root}/out/ADD_MACHINES") & node ${JSON.stringify(path.resolve('../scripts/quality/checkpoint-batch.mjs'))} --plan ${root}/plan.json --out ${root}/out; wait`], {
+			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200' }, encoding: 'utf8', timeout: 120_000 });
+		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
+		const added = Number(log.match(/adding (\d+) machines? \(asked for 5\)/)?.[1]);
+		assert.ok(added >= 1 && added <= 2, `made at most the queued games' worth of machines: ${added}`);
+		assert.equal(readFileSync(path.join(root, 'new.log'), 'utf8').trim().split('\n').length, added);
+		assert.equal(existsSync(path.join(root, 'out/ADD_MACHINES')), false, 'the request is used once');
+		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
+		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
+		assert.ok(state.machines.filter(m => m.created).length === added && state.machines.filter(m => m.created).every(m => m.deleted), 'added machines are deleted at the end');
+		assert.equal(leftSignIns(root), '0');
+	} finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('checkpoint batch gives created machines a boat deadline and deletes them at the end', posixOnly, () => {
 	const root = setup({ plan: { vms: [], create: 2, drain: undefined } });
 	try {

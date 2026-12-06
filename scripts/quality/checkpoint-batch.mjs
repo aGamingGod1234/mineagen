@@ -199,6 +199,7 @@ const abort = () => { stopped = true; if (!aborted) { aborted = true; abortedAt 
 process.on('SIGINT', () => { stopped = true; if (++interrupts > 1) abort(); });
 // SIGTERM (systemctl stop, a shutdown) ends the running games and cleans up at once, because its sender kills the
 // runner soon after (systemd after 90 s by default). touch OUT/STOP is the gentle stop.
+//   echo N > OUT/ADD_MACHINES   (make N more machines for the games still queued; read once at the next pass)
 process.on('SIGTERM', abort);
 // A hang-up (one terminal close can send two) only stops new starts: running games finish and are copied home, and it
 // does not count toward a second Ctrl-C. The terminal is gone, so writes to it fail; those are ignored and batch.log
@@ -231,6 +232,25 @@ function underCap() {
 	let cap;
 	try { cap = Number(readFileSync(path.join(out, 'MAX_RUNNING'), 'utf8').trim()); } catch { return true; }
 	return !Number.isFinite(cap) || games.filter(g => g.state === 'running').length < cap;
+}
+
+// OUT/ADD_MACHINES holds a number: that many more machines are made (up to the queued games no free machine can take) at the next pass and
+// the file is removed, so a batch can grow as machines free up elsewhere. Each is prepared and takes games like the rest,
+// and is deleted like any machine the batch created.
+async function addRequested() {
+	const file = path.join(out, 'ADD_MACHINES');
+	if (!existsSync(file)) return;
+	const want = Number(readFileSync(file, 'utf8').trim());
+	await rm(file, { force: true });
+	if (!Number.isInteger(want) || want < 1) { await log('ADD_MACHINES must hold a whole number of machines: ignored'); return; }
+	// Machines already free take queued games first: only the rest need a new machine.
+	const free = machines.filter(m => !m.lost && !m.deleted && !m.game).length;
+	const n = Math.max(0, Math.min(want, games.filter(g => g.state === 'queued').length - free));
+	await log(`adding ${n} machine${n === 1 ? '' : 's'} (asked for ${want})`);
+	for (let i = 0; i < n && !stopped; i++) {
+		const vm = await addMachine('added').catch(async error => { await log(`machine creation failed: ${error.message.split('\n')[0].slice(0, 300)}`); return null; });
+		if (vm) { machines.push(vm); await save().catch(() => {}); }
+	}
 }
 
 async function prepare(vm) {
@@ -645,6 +665,7 @@ try {
 	await Promise.all(machines.filter(vm => vm.id !== 'none').map(vm => prepare(vm).then(() => { vm.failingSince = null; return log(`prepared ${vm.id}`); }, error => log(`machine ${vm.id}: ${error.message.split('\n')[0].slice(0, 300)}`))));
 	while (!aborted) {
 	await eachLimited(machines.filter(m => !m.lost && !m.deleted), copyLimit, vm => aborted ? null : tend(vm, () => check(vm)));
+	if (!noMoreGames()) await addRequested().catch(error => log(`could not add machines: ${error.message}`));
 	// Starts stay one at a time, so two machines never take the same game.
 	for (const vm of machines.filter(m => !m.lost && !m.deleted && m.prepared && !m.game)) {
 		if (aborted) break;
