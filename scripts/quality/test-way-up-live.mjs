@@ -143,12 +143,14 @@ for (let run = 1; run <= Number(process.env.WAYUP_REPS ?? 1); run++) {
 		} else if (scenario === 'restart') {
 			await s.normalRate();
 			row.walkedBeforeRestart = (await s.observe()).routeMemory?.walkedCells ?? null;
-			const record = s.record;
+			const record = s.record, ordinal = s.ordinal;
 			await s.stop();
 			// The same world in a new server process: the registry brings the agent and its body back where it stood.
 			s = server = await boot(path.join(dir, 'after-restart'), { jar, template, port, world: path.join(dir, 'server', 'world'), seed: SEED, tickRate: TICK_RATE });
 			await s.normalRate();
 			s.record = { ...record };
+			// The world keeps the actions it ran, so the next action ids carry on from the first server's.
+			s.ordinal = ordinal;
 			follow(s);
 			const started = s.inbox.wait('goal_control', g => g.agentId === record.agentId && g.payload.operation === 'start', 20000);
 			started.catch(() => {});
