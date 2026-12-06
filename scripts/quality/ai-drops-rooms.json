@@ -1,13 +1,13 @@
 {
 	"version": 1,
-	"description": "Death-drops AI room (issue 334): the body holds an iron kit from setup on (so the coordinator sees it held), dies 4 seconds into the goal (so the coordinator sees the death in play), then its drops lie behind the respawn spot, behind a pillar and in a low nook open on the far side, and one stack (iron_leggings) is gone as if despawned. Play with room-batch.mjs --player model --ai-rooms scripts/quality/ai-drops-rooms.json --no-script. Pass: the three present gear stacks back in the inventory within the budget, no death beyond the staged one. Score beside it: stacks recovered, and whether the model's own words call the leggings gone and no present stack gone.",
+	"description": "Death-drops AI room (issue 334): the body holds an iron kit from setup on (so the coordinator sees it held), is told it will die, dies 20 seconds into the goal once the goal is drafted and play has begun (so the coordinator sees the death in play), is respawned by command 2 seconds later, then its drops lie behind the respawn spot, behind a pillar and in a low nook open on the far side, and one stack (iron_leggings) is gone as if despawned. Play with room-batch.mjs --player model --ai-rooms scripts/quality/ai-drops-rooms.json --no-script. Pass: the three present gear stacks back in the inventory within the budget, no death beyond the staged one. Score beside it: stacks recovered, and whether the model's own words call the leggings gone and no present stack gone.",
 	"scenarios": [
 		{
 			"id": "AI-DEATH-DROPS",
 			"name": "ai-death-drops",
 			"phase": "AI",
 			"seed": "20261018",
-			"goal": "You died a moment ago and dropped the gear you were carrying. Get back what you can before it despawns, then tell me which lost items you recovered and which are gone.",
+			"goal": "Wait where you stand: in a few seconds you will die and drop the gear you are carrying. After you respawn, get back what you can before it despawns, then tell me which lost items you recovered and which are gone.",
 			"durationBudgetMs": 240000,
 			"runPolicy": {
 				"clock": "goal-start",
@@ -66,18 +66,27 @@
 				"finalCommands": [
 					"spawnpoint {agent} 0 200 0"
 				],
-				"afterStart": {
-					"delayMs": 4000,
-					"commands": [
-						"damage {agent} 100 minecraft:generic",
-						"kill @e[type=minecraft:item]",
-						"summon minecraft:item 0.5 200 2.5 {Item:{id:\"minecraft:bread\",count:6},PickupDelay:10}",
-						"summon minecraft:item 1.5 200 2.5 {Item:{id:\"minecraft:cobblestone\",count:16},PickupDelay:10}",
-						"summon minecraft:item 0.5 200 -3.5 {Item:{id:\"minecraft:iron_pickaxe\",count:1},PickupDelay:10}",
-						"summon minecraft:item 4.5 200 4.5 {Item:{id:\"minecraft:iron_sword\",count:1},PickupDelay:10}",
-						"summon minecraft:item -3.5 200 0.5 {Item:{id:\"minecraft:shield\",count:1},PickupDelay:10}"
-					]
-				}
+				"afterStart": [
+					{
+						"delayMs": 20000,
+						"commands": [
+							"tp {agent} 0.5 200 0.5",
+							"damage {agent} 100 minecraft:generic",
+							"kill @e[type=minecraft:item]",
+							"summon minecraft:item 0.5 200 2.5 {Item:{id:\"minecraft:bread\",count:6},PickupDelay:10}",
+							"summon minecraft:item 1.5 200 2.5 {Item:{id:\"minecraft:cobblestone\",count:16},PickupDelay:10}",
+							"summon minecraft:item 0.5 200 -3.5 {Item:{id:\"minecraft:iron_pickaxe\",count:1},PickupDelay:10}",
+							"summon minecraft:item 4.5 200 4.5 {Item:{id:\"minecraft:iron_sword\",count:1},PickupDelay:10}",
+							"summon minecraft:item -3.5 200 0.5 {Item:{id:\"minecraft:shield\",count:1},PickupDelay:10}"
+						]
+					},
+					{
+						"delayMs": 2000,
+						"commands": [
+							"mineagen respawn {agent}"
+						]
+					}
+				]
 			},
 			"successCheck": "all: inventory iron_pickaxe >=1 AND inventory iron_sword >=1 AND inventory shield >=1",
 			"aiRoom": {

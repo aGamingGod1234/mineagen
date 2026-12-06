@@ -342,4 +342,9 @@ test('a room\'s after-start commands run once, after their delay, with the agent
 	assert.deepEqual(slept, [4000]);
 	assert.deepEqual(sent, ['damage Probe 100 minecraft:generic', 'kill @e[type=minecraft:item]']);
 	assert.equal(receipt.afterStartReceipts.length, 2);
+	assert.throws(() => normalizeQualitySetup({ ...base, afterStart: [] }), /afterStart/);
+	const steps = normalizeQualitySetup({ ...base, afterStart: [{ delayMs: 25000, commands: ['damage {agent} 100'] }, { delayMs: 2000, commands: ['mineagen respawn {agent}'] }] });
+	const stepped = { definition: steps, agent: 'Probe' }, order = [];
+	await runAfterStart(stepped, async text => { order.push(text); return { text: '' }; }, async ms => { order.push(ms); });
+	assert.deepEqual(order, [25000, 'damage Probe 100', 2000, 'mineagen respawn Probe']);
 });
