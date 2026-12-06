@@ -77,7 +77,7 @@ public final class GoalReferBackVerification {
 		reject(() -> manager.validateGoalDraftTranslation(wordsOnly, new GoalPredicate.InventoryContains(PEARL, 14)),
 				"GOAL_TRANSLATION_REQUIRES_CONFIRMATION", "a words-only draft still needs the operator");
 
-		List<String> grounded = manager.draftCandidateIds(record, spoken);
+		List<String> grounded = manager.draftCandidateIds(record, more, spoken);
 		check(grounded.equals(List.of(PEARL)), "a request naming nothing is offered the current goal's pearls: " + grounded);
 		PendingGoalDraft groundedDraft = draft(record, more, grounded);
 		manager.validateGoalDraftTranslation(groundedDraft, new GoalPredicate.InventoryContains(PEARL, 14));
@@ -87,7 +87,7 @@ public final class GoalReferBackVerification {
 
 		// The words' own identifiers win: "beat the game" keeps its single dragon candidate during a pearl goal.
 		List<String> dragon = compiler.candidateIdsFor("beat the game", RegistryAccess.EMPTY);
-		check(manager.draftCandidateIds(record, dragon).equals(dragon), "a request that names its object keeps its own identifiers");
+		check(manager.draftCandidateIds(record, "beat the game", dragon).equals(dragon), "a request that names its object keeps its own identifiers");
 
 		// Items carried at the last death follow the goal's identifiers.
 		String gear = "get my gear back";
@@ -97,6 +97,24 @@ public final class GoalReferBackVerification {
 		PendingGoalDraft gearDraft = draft(record, gear, afterDeath);
 		manager.validateGoalDraftTranslation(gearDraft, new GoalPredicate.InventoryContains(PICK, 1));
 		checks++;
+
+		// An unknown item name is not a refer-back: it is offered nothing, and even a draft that somehow carries the
+		// current goal's identifiers still needs the operator (main accepted it as factual).
+		String unknown = "get a flux capacitor";
+		check(compiler.candidateIdsFor(unknown, RegistryAccess.EMPTY).isEmpty(), "the words 'flux capacitor' name no known item");
+		check(!GoalCompiler.refersBack(unknown), "an unknown item name does not refer back");
+		check(manager.draftCandidateIds(record, unknown, List.of()).isEmpty(), "an unknown item name is not grounded in the current goal");
+		check(compiler.translationRequiresOperatorConfirmation(unknown, RegistryAccess.EMPTY, List.of(PEARL)),
+				"an unknown item name keeps server confirmation even with offered identifiers");
+		PendingGoalDraft unknownDraft = draft(record, unknown, List.of(PEARL));
+		reject(() -> manager.validateGoalDraftTranslation(unknownDraft, new GoalPredicate.InventoryContains(PEARL, 1)),
+				"GOAL_TRANSLATION_REQUIRES_CONFIRMATION", "an unknown item name cannot become a factual pearl goal");
+		for (String back : List.of("get two more", "get a few more", "get another", "get my gear back", "get everything back", "two more")) {
+			check(GoalCompiler.refersBack(back), "'" + back + "' refers back");
+		}
+		for (String named : List.of("get a flux capacitor", "get some stuff", "get more pearls", "beat the game")) {
+			check(!GoalCompiler.refersBack(named), "'" + named + "' does not only refer back");
+		}
 
 		// The draft schema allows 64 identifiers.
 		List<String> many = new ArrayList<>();

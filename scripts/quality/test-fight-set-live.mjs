@@ -8,8 +8,12 @@
 //   open    a flat stone field 100 by 80 blocks with no drop in reach; the mob DIST blocks ahead.
 //   tight   a corridor 2 wide and 3 high, roofed; the mob DIST blocks down it.
 //   ledge   a 3-wide nether-brick bridge 6 above a lava sea; the mob DIST blocks along it.
+//   bridge  the ledge's bridge running 38 blocks back behind the body, which walks in along it from 24 blocks back
+//           before the mobs come, as a real body arrives: the way it came stays known ground behind it. On the ledge the
+//           body is set down on a 4-block stub it never saw, so every back-out read "unseen ground" behind it.
 // Kits (KITS): iron  iron sword, shield in the off hand, full iron armour, cobblestone 64, cooked beef 8.
 //              none  the same without armour.
+//              chest  the same with only an iron chestplate (what the iron-trip armour habit makes first).
 //              stone  what real games met their deaths with: a stone sword, a shield, 16 cobblestone, no armour, no food.
 // Stand-ins (STANDINS): fight  the model's call: fight_target on the mob (pursue, shield, flee at 6, 15 s) until it dies,
 //                              the body dies or the window ends; nothing else.
@@ -24,10 +28,13 @@
 // feet y. A fight passes when the body survives it. result.json holds every fight; fight-set.json adds totals per mob,
 // place, kit and stand-in.
 // Each fight also keeps the reflex events seen while it ran and the body's lowest health (from observations once a second).
-// Env: ARENA_JAR, MOBS (default all ten), PLACES (open,tight,ledge), KITS (iron,none,stone), STANDINS (fight,idle,walk,flee),
+// firings: every reflex firing the server's danger log ended inside the fight, the one a death cut short included (the
+// once-a-second observation never carries that one: a dead body sends none). hits: the melee and other hits taken,
+// how many the shield blocked, and the damage the unblocked ones did, from the same log.
+// Env: ARENA_JAR, MOBS (default all ten), PLACES (open,tight,ledge), KITS (iron,chest,none,stone), STANDINS (fight,idle,walk,flee),
 // REPEATS (default 1), DIST (default 8), WINDOW_S (default 40), GROUP, START_HEALTH (default 20). Launch under slot.sh live with
 // ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME set.
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, join } from 'node:path';
@@ -75,8 +82,8 @@ const STANDINS = list('STANDINS', 'fight,idle');
 const REPEATS = Number(process.env.REPEATS ?? 1), DIST = Number(process.env.DIST ?? 8), WINDOW_S = Number(process.env.WINDOW_S ?? 40);
 for (const m of MOB_LIST) if (!MOBS[m]) { console.error(`unknown mob ${m}`); process.exit(2); }
 if (BEHIND && !MOBS[BEHIND]) { console.error(`unknown BEHIND mob ${BEHIND}`); process.exit(2); }
-for (const p of PLACES) if (!['open', 'tight', 'ledge'].includes(p)) { console.error(`unknown place ${p}`); process.exit(2); }
-for (const k of KITS) if (!['iron', 'none', 'stone'].includes(k)) { console.error(`unknown kit ${k}`); process.exit(2); }
+for (const p of PLACES) if (!['open', 'tight', 'ledge', 'bridge'].includes(p)) { console.error(`unknown place ${p}`); process.exit(2); }
+for (const k of KITS) if (!['iron', 'chest', 'none', 'stone'].includes(k)) { console.error(`unknown kit ${k}`); process.exit(2); }
 for (const t of STANDINS) if (!['fight', 'idle', 'walk', 'flee'].includes(t)) { console.error(`unknown stand-in ${t}`); process.exit(2); }
 const planned = MOB_LIST.length * PLACES.length * KITS.length * STANDINS.length * REPEATS;
 
@@ -108,15 +115,51 @@ async function build(place) {
 		await s.command(`fill ${X0 - 6} 100 ${Z0 - 3} ${X0 + 26} 105 ${Z0 + 4} minecraft:stone`);
 		await s.command(`fill ${X0 - 3} 101 ${Z0} ${X0 + 22} 103 ${Z0 + 1} minecraft:air`);
 	} else {
-		await s.command(`fill ${X0 - 6} 94 ${Z0 - 8} ${X0 + 26} 94 ${Z0 + 8} minecraft:lava`);
-		await s.command(`fill ${X0 - 6} 95 ${Z0 - 8} ${X0 + 26} 99 ${Z0 + 8} minecraft:air`);
-		await s.command(`fill ${X0 - 4} 100 ${Z0 - 1} ${X0 + 22} 100 ${Z0 + 1} minecraft:nether_bricks`);
+		// The bridge's sea and deck reach back to BRIDGE_BACK behind the body; the ledge keeps its 4-block stub.
+		const back = place === 'bridge' ? BRIDGE_BACK : 4;
+		if (place === 'bridge') await s.command(`fill ${X0 - back - 2} 92 ${Z0 - 8} ${X0 - 7} 93 ${Z0 + 8} minecraft:stone`);
+		await s.command(`fill ${X0 - back - 2} 94 ${Z0 - 8} ${X0 + 26} 94 ${Z0 + 8} minecraft:lava`);
+		await s.command(`fill ${X0 - back - 2} 95 ${Z0 - 8} ${X0 + 26} 99 ${Z0 + 8} minecraft:air`);
+		await s.command(`fill ${X0 - back} 100 ${Z0 - 1} ${X0 + 22} 100 ${Z0 + 1} minecraft:nether_bricks`);
 	}
+}
+// How far the bridge runs behind the body, and where the body starts its walk in.
+const BRIDGE_BACK = 38, WALK_IN_FROM = 24;
+
+// The server's danger log rows (schema 2) written between two wall-clock times: reflex firings and hits taken.
+async function dangerRows(fromMs, toMs) {
+	const dir = s.watchFrom;
+	const files = (await readdir(dir).catch(() => [])).filter(name => name.endsWith('-danger.jsonl'));
+	const out = [];
+	for (const name of files) {
+		for (const line of (await readFile(join(dir, name), 'utf8').catch(() => '')).split('\n')) {
+			if (!line.trim()) continue;
+			let row; try { row = JSON.parse(line); } catch { continue; }
+			if (Number.isFinite(row.atMs) && row.atMs >= fromMs && row.atMs <= toMs) out.push(row);
+		}
+	}
+	return out.sort((a, b) => a.atMs - b.atMs);
+}
+
+/** Firings and hits from the danger log rows of one fight (see the header). */
+function fightLog(rows, t0Ms) {
+	const firings = rows.filter(r => r.type === 'firing').map(r => ({ t: Math.round((r.atMs - t0Ms) / 100) / 10, id: r.rule, outcome: r.outcome,
+		ms: Number.isFinite(r.durationTicks) ? r.durationTicks * 50 : null, detail: String(r.detail ?? '').slice(0, 240) }));
+	const damage = rows.filter(r => r.type === 'damage');
+	const melee = damage.filter(r => r.damageType === 'minecraft:mob_attack');
+	// A lethal row has no taken (its amount is before armour): what it cost is the health and absorption it took away.
+	const cost = r => r.taken ?? (r.lethal ? (Number(r.healthDrop) || 0) + Math.max(0, (Number(r.absorptionBefore) || 0) - (Number(r.absorptionAfter) || 0)) : r.amount);
+	const sum = list => Math.round(list.reduce((n, r) => n + (Number(cost(r)) || 0), 0) * 10) / 10;
+	const unblocked = melee.filter(r => !r.blocked);
+	const hits = { melee: melee.length, meleeBlocked: melee.length - unblocked.length, meleeUnblockedDamage: sum(unblocked), other: damage.length - melee.length, otherDamage: sum(damage.filter(r => r.damageType !== 'minecraft:mob_attack')),
+		firstMeleeUnblocked: melee.length ? !melee[0].blocked : null, unblockedBy: {} };
+	for (const r of unblocked) { const key = r.firingRule ?? r.action ?? 'none'; hits.unblockedBy[key] = (hits.unblockedBy[key] ?? 0) + 1; }
+	return { firings, hits };
 }
 
 const weapon = name => name === 'stone' ? 'stone_sword' : 'iron_sword';
 // The far end of each place a walk heads for, and its start: the walk stand-in goes there and back past the mobs.
-const WALK_END = { open: X0 + 20, tight: X0 + 20, ledge: X0 + 20 };
+const WALK_END = { open: X0 + 20, tight: X0 + 20, ledge: X0 + 20, bridge: X0 + 20 };
 
 async function kit(name) {
 	await s.command('clear Probe'); await s.command('effect clear Probe');
@@ -125,6 +168,9 @@ async function kit(name) {
 	await s.command(`item replace entity Probe hotbar.1 with minecraft:cobblestone ${name === 'stone' ? 16 : 64}`);
 	if (name !== 'stone') await s.command('item replace entity Probe hotbar.2 with minecraft:cooked_beef 8');
 	await s.command('item replace entity Probe weapon.offhand with minecraft:shield');
+	// Worn armour is set slot by slot, so a kit after the iron one never keeps its other pieces.
+	for (const slot of ['head', 'chest', 'legs', 'feet']) await s.command(`item replace entity Probe armor.${slot} with minecraft:air`);
+	if (name === 'chest') await s.command('item replace entity Probe armor.chest with minecraft:iron_chestplate');
 	if (name === 'iron') for (const [slot, item] of [['head', 'helmet'], ['chest', 'chestplate'], ['legs', 'leggings'], ['feet', 'boots']]) {
 		await s.command(`item replace entity Probe armor.${slot} with minecraft:iron_${item}`);
 	}
@@ -188,8 +234,18 @@ try {
 			}
 			await build(place);
 			if (await s.command('execute if entity Probe[gamemode=spectator]').then(t => /passed/.test(t)).catch(() => false)) await s.command('gamemode survival Probe');
-			await s.command(`tp Probe ${X0 + 0.5} ${FEET} ${Z0 + 0.5} -90 0`);
 			await kit(kitName);
+			if (place === 'bridge') {
+				// Walked in along the bridge from behind, looking ahead, as a real body arrives at a fight.
+				await s.command(`tp Probe ${X0 - WALK_IN_FROM + 0.5} ${FEET} ${Z0 + 0.5} -90 0`);
+				await s.observe();
+				const walk = await s.act('navigate_to', { x: X0 + 0.5, y: FEET, z: Z0 + 0.5, tolerance: 0.5, sprint: false, timeoutMs: 20000 }, 35000)
+					.catch(error => ({ state: 'ERROR', message: String(error?.message ?? error) }));
+				row.walkIn = { state: walk.state, reasonCode: walk.reasonCode };
+				if (walk.state !== 'SUCCEEDED') throw new Error(`walk in along the bridge failed: ${walk.state} ${walk.reasonCode ?? ''} ${String(walk.message ?? '').slice(0, 200)}`);
+				// Faced down the bridge, where the mobs will come from, as the walk ended.
+				await s.command(`tp Probe ${X0 + 0.5} ${FEET} ${Z0 + 0.5} -90 0`);
+			} else await s.command(`tp Probe ${X0 + 0.5} ${FEET} ${Z0 + 0.5} -90 0`);
 			await s.observe();
 			const spec = MOBS[mob];
 			const count = GROUP ?? spec.count;
@@ -227,6 +283,8 @@ try {
 			await s.fastRate();
 			// The mobs stood still (NoAI) through the setup, the reflex arming and the counter baselines: none could hit before
 			// the measured window. They start now.
+			// The danger log window opens before the release, so a hit in its first ticks is this fight's.
+			const releasedMs = Date.now();
 			await s.command('execute as @e[tag=fightset] run data merge entity @s {NoAI:0b}');
 			const t0 = s.clock.now();
 			row.t0Ms = Date.now();
@@ -252,6 +310,16 @@ try {
 				s.bridge.send('request_observation', s.record.agentId, { goalRevision: s.record.goalRevision }).catch(() => {});
 			};
 			const watcher = setInterval(watch, 1000);
+			// FIGHT_TRACE=1: what the running reflex says it is doing, five times a second, kept whenever it changes, so
+			// each hit in the danger log can be read against the step the reflex was on when it landed.
+			row.trace = [];
+			let traced = '';
+			const tracer = process.env.FIGHT_TRACE === '1' ? setInterval(() => {
+				const firing = s.observation?.reflexes?.firing;
+				const now = firing ? `${firing.id}|${String(firing.detail ?? '').replace(/^\d+ hit\(s\) back[^;]*; /, '')}` : '';
+				if (now !== traced && row.trace.length < 400) { traced = now; row.trace.push({ atMs: Date.now(), firing: now }); }
+				s.bridge.send('request_observation', s.record.agentId, { goalRevision: s.record.goalRevision }).catch(() => {});
+			}, 200) : null;
 			const over = async () => {
 				const living = await alive();
 				if (living === null) throw new Error('could not count the fight\'s mobs');
@@ -297,8 +365,14 @@ try {
 					} else await s.clock.sleep(1000);
 				}
 				row.ended = ended;
-			} finally { clearInterval(sampler); clearInterval(watcher); watch(); }
+			} finally { clearInterval(sampler); clearInterval(watcher); if (tracer) clearInterval(tracer); watch(); }
 			row.seconds = Math.round((s.clock.now() - t0) / 1000);
+			// The log is written as rows happen; the firing a death cut short lands within a tick or two of the death. Read
+			// after a short wait, but only rows up to just past the window's end, so nothing after it counts as this fight's.
+			const endedMs = Date.now();
+			await s.clock.sleep(1500);
+			// The grace past the end is only for a death: a fight the window ended keeps no later hit.
+			Object.assign(row, fightLog(await dangerRows(releasedMs, endedMs + (row.ended === 'body died' ? 250 : 0)), row.t0Ms));
 			await s.normalRate();
 			const left = await alive();
 			if (left === null) throw new Error('could not count the fight\'s mobs');

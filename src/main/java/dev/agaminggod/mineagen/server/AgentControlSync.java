@@ -181,7 +181,8 @@ public final class AgentControlSync {
 					nextControlRevision(player.level().getServer()),
 					manager.records(),
 					AgentServerRuntime.modelCatalog(player.level().getServer()),
-					manager::findAgentPlayer
+					manager::findAgentPlayer,
+					id -> AgentServerRuntime.awaitingConfirmation(server, id)
 			);
 			if (ServerPlayNetworking.canSend(player, AgentControlSnapshotPayload.TYPE)) {
 				AgentControlSnapshot withKeys = ProviderApiKeyStore.withMetadata(snapshot, ProviderApiKeyStore.runtimeRoot());
@@ -191,6 +192,16 @@ public final class AgentControlSync {
 		} catch (RuntimeException exception) {
 			LOGGER.warn("Could not send Mineagen control snapshot to {}", player.getScoreboardName(), exception);
 		}
+	}
+
+	/** The roster as a viewer gets it, each agent marked while its finished goal waits for confirmation (issue 340). */
+	static AgentControlSnapshot controlSnapshot(
+			boolean canControl, boolean automationAvailable, String automationStatus, long revision,
+			List<AgentRecord> records, List<AgentControlModelOption> catalog,
+			Function<AgentId, Optional<ServerPlayer>> findPlayer, java.util.function.Predicate<AgentId> awaitingConfirmation
+	) {
+		return controlSnapshot(canControl, automationAvailable, automationStatus, revision, records, catalog, findPlayer)
+				.withAwaitingConfirmation(awaitingConfirmation);
 	}
 
 	static AgentControlSnapshot controlSnapshot(

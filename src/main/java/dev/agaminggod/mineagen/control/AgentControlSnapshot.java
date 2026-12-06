@@ -57,6 +57,16 @@ public record AgentControlSnapshot(
 				providers, null);
 	}
 
+	/** This snapshot with each agent's confirmation wait as {@code awaiting} reports it. */
+	public AgentControlSnapshot withAwaitingConfirmation(Predicate<AgentId> awaiting) {
+		Objects.requireNonNull(awaiting, "awaiting must not be null");
+		List<AgentControlAgent> marked = agents.stream()
+				.map(agent -> agent.withAwaitingConfirmation(awaiting.test(AgentId.parse(agent.agentId()))))
+				.toList();
+		return new AgentControlSnapshot(schemaVersion, canControl, automationAvailable, automationStatus,
+				generatedAtEpochMs, marked, catalog, providers, result);
+	}
+
 	/** This snapshot carrying {@code nextResult}, the viewer's latest command result (null for none). */
 	public AgentControlSnapshot withResult(AgentControlResult nextResult) {
 		return new AgentControlSnapshot(schemaVersion, canControl, automationAvailable, automationStatus,

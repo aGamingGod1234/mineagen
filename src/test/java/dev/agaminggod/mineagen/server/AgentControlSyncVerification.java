@@ -4,6 +4,8 @@ import dev.agaminggod.mineagen.agent.AgentEntityLocation;
 import dev.agaminggod.mineagen.agent.AgentRegistry;
 import dev.agaminggod.mineagen.control.AgentControlActions;
 import dev.agaminggod.mineagen.control.AgentControlCatalog;
+import dev.agaminggod.mineagen.control.AgentControlPresentation;
+import dev.agaminggod.mineagen.control.AgentNowCard;
 import dev.agaminggod.mineagen.control.AgentControlRedaction;
 import dev.agaminggod.mineagen.control.AgentControlSnapshotPayload;
 import java.util.UUID;
@@ -27,7 +29,38 @@ public final class AgentControlSyncVerification {
 	}
 
 	public static int verify() {
-		return  verifyObservedPresence() + verifySnapshotRequestLimit() + verifySnapshotRedaction() + verifyCommandResults();
+		return  verifyObservedPresence() + verifySnapshotRequestLimit() + verifySnapshotRedaction() + verifyCommandResults()
+				+ verifyRosterTileWhileAwaitingConfirmation();
+	}
+
+	/**
+	 * Issue 340: the roster tile, its tooltip and narration, the board and the panel read one label. While an agent's
+	 * finished goal waits for the operator's confirmation the server marks it in the roster, and the label says so instead
+	 * of "Thinking...", for operators and viewers alike, after the real payload codec.
+	 */
+	private static int verifyRosterTileWhileAwaitingConfirmation() {
+		AgentRegistry registry = AgentRegistry.createDefault(() -> { }, ignored -> { });
+		var waiting = registry.create("gpt-6.1-sol", "low", Optional.empty(), 100L);
+		var deciding = registry.create("gpt-6.1-sol", "low", Optional.empty(), 101L);
+		registry.start(waiting.agentId(), "Collect three blaze rods", 102L);
+		registry.start(deciding.agentId(), "Collect wood", 103L);
+		var catalog = AgentControlCatalog.currentOptions();
+		int assertions = 0;
+		for (boolean canControl : List.of(true, false)) {
+			var snapshot = AgentControlSync.controlSnapshot(canControl, true, "Automation ready", 104L, registry.records(), catalog,
+					ignored -> Optional.empty(), id -> id.equals(waiting.agentId()));
+			var decoded = new AgentControlSnapshotPayload(AgentControlSnapshotPayload.fromSnapshot(snapshot).encodedSnapshot()).snapshot();
+			assertEquals(snapshot, decoded, "the confirmation wait survives the payload codec");
+			var waitingTile = decoded.agents().stream().filter(agent -> agent.agentId().equals(waiting.agentId().toString())).findFirst().orElseThrow();
+			var decidingTile = decoded.agents().stream().filter(agent -> agent.agentId().equals(deciding.agentId().toString())).findFirst().orElseThrow();
+			assertTrue(List.of("STARTING", "PLANNING").contains(waitingTile.state()), "the waiting agent's lifecycle still reads as deciding: " + waitingTile.state());
+			assertEquals(AgentNowCard.WAITING_FOR_CONFIRMATION, AgentControlPresentation.stateLabel(waitingTile),
+					"the tile of an agent waiting for confirmation says so, not \"Thinking...\"");
+			assertEquals(AgentControlPresentation.stateLabel(decidingTile.state()), AgentControlPresentation.stateLabel(decidingTile),
+					"an agent that is really deciding keeps its own label");
+			assertions += 4;
+		}
+		return assertions;
 	}
 
 	/** A refused Control Center command is stored for that player with its plain reason, newest first. */
