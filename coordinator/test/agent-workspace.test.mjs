@@ -252,9 +252,40 @@ test('uses a newer refresh of the same Codex login without replacing newer or di
 	await workspace.prepare();
 	assert.equal(await readFile(isolatedAuth, 'utf8'), newerIsolated, 'newer isolated refresh remains usable');
 
-	await writeFile(sourceAuth, auth('other-account', '2026-09-27T00:00:00Z'));
+	const otherSource = auth('other-account', '2026-09-20T00:00:00Z');
+	await writeFile(sourceAuth, otherSource);
 	await workspace.prepare();
-	assert.equal(await readFile(isolatedAuth, 'utf8'), newerIsolated, 'another account cannot replace independent auth');
+	assert.equal(await readFile(isolatedAuth, 'utf8'), otherSource, 'a source on another account replaces the refreshed isolated login');
+});
+
+test('account failover moves the isolated login to the next sign-in and back to the refreshed first one', async (t) => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'minecraft-agent-codex-auth-failover-'));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const templateRoot = path.join(root, 'templates');
+	await mkdir(path.join(templateRoot, '.codex', 'skills', 'minecraft-control'), { recursive: true });
+	await writeFile(path.join(templateRoot, 'AGENTS.md'), '# Minecraft instructions\n');
+	await writeFile(path.join(templateRoot, '.codex', 'skills', 'minecraft-control', 'SKILL.md'), '# Minecraft skill\n');
+	const auth = (accountId, lastRefresh) => `${JSON.stringify({
+		auth_mode: 'chatgpt', last_refresh: lastRefresh, tokens: { account_id: accountId, access_token: `${accountId}-${lastRefresh}` },
+	})}\n`;
+	const homeA = path.join(root, 'sign-in-a');
+	const homeB = path.join(root, 'sign-in-b');
+	await mkdir(homeA, { recursive: true });
+	await mkdir(homeB, { recursive: true });
+	await writeFile(path.join(homeA, 'auth.json'), auth('account-a', '2026-09-01T00:00:00Z'));
+	const sourceB = auth('account-b', '2026-09-02T00:00:00Z');
+	await writeFile(path.join(homeB, 'auth.json'), sourceB);
+	const workspace = new MinecraftAgentWorkspace({ root: path.join(root, 'runtime'), templateRoot }, { sourceCodexHome: homeA });
+	const prepared = await workspace.prepare({ sourceCodexHome: homeA });
+	const isolatedAuth = path.join(prepared.codexHome, 'auth.json');
+	// The app-server refreshed account A's login in the isolated home during play.
+	const refreshedA = auth('account-a', '2026-09-10T00:00:00Z');
+	await writeFile(isolatedAuth, refreshedA);
+
+	await workspace.prepare({ sourceCodexHome: homeB });
+	assert.equal(await readFile(isolatedAuth, 'utf8'), sourceB, 'the switch to sign-in B replaces account A');
+	await workspace.prepare({ sourceCodexHome: homeA });
+	assert.equal(await readFile(isolatedAuth, 'utf8'), refreshedA, 'the switch back resumes A\'s refreshed login, not its stale source copy');
 });
 
 test('uses the platform Codex home for auth when CODEX_HOME is unset', async (t) => {

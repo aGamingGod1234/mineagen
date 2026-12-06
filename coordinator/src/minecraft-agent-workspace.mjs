@@ -24,6 +24,9 @@ export class MinecraftAgentWorkspace {
 	#preparationSignal = null;
 	#codexHomeSanitized = false;
 	#lastSyncedSourceAuthHash = undefined;
+	// The isolated login of each account this workspace switched away from, so a switch back resumes its own refreshed
+	// tokens instead of the source copy whose refresh token the isolated home may have already rotated.
+	#leftAccountAuth = new Map();
 	// Each DACL repair starts PowerShell. The home is secured once per instance, before anything is written into it;
 	// files created there inherit its owner-only entry, and auth.json is re-secured and verified after each rewrite.
 	#codexHomeSecured = false;
@@ -190,6 +193,18 @@ export class MinecraftAgentWorkspace {
 			});
 			return;
 		}
+		// Account failover pointed the workspace at another sign-in: the isolated login belongs to the old account and is
+		// replaced, however recently it refreshed.
+		const sourceAccount = authAccount(sourceContent);
+		const isolatedAccount = authAccount(isolatedContent);
+		if (sourceAccount !== null && isolatedAccount !== null && sourceAccount !== isolatedAccount) {
+			const kept = this.#leftAccountAuth.get(sourceAccount);
+			const content = kept !== undefined && hasNewerSourceAuth(kept, sourceContent) ? kept : sourceContent;
+			await this.#commitSourceAuthHash(sourceHash, () => this.#replaceCredential(content, destination));
+			this.#leftAccountAuth.set(isolatedAccount, isolatedContent);
+			this.#leftAccountAuth.delete(sourceAccount);
+			return;
+		}
 		// Both homes may refresh the same login independently. Prefer the more recent
 		// refresh even when the source file itself has not changed since the last sync.
 		if (hasNewerSourceAuth(sourceContent, isolatedContent)) {
@@ -286,6 +301,15 @@ function abandonablePreparationRead(pending, signal) {
 
 function authHash(content) {
 	return content === null ? null : createHash('sha256').update(content).digest('hex');
+}
+
+function authAccount(content) {
+	try {
+		const account = JSON.parse(content)?.tokens?.account_id;
+		return typeof account === 'string' && account.length > 0 ? account : null;
+	} catch {
+		return null;
+	}
 }
 
 function hasNewerSourceAuth(sourceContent, isolatedContent) {

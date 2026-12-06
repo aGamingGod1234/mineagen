@@ -110,6 +110,27 @@ test('checkpoint batch logs a refresh of the game\'s own sign-in copy and plays 
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('checkpoint batch with two sign-ins gives each game the other one as its failover and takes both off', posixOnly, () => {
+	const root = setup();
+	mkdirSync(path.join(root, 'signin-2')); writeFileSync(path.join(root, 'signin-2/auth.json'), '{"tokens":"second"}');
+	const plan = JSON.parse(readFileSync(path.join(root, 'plan.json'), 'utf8'));
+	delete plan.codexHome; plan.codexHomes = [path.join(root, 'signin'), path.join(root, 'signin-2')];
+	writeFileSync(path.join(root, 'plan.json'), JSON.stringify(plan));
+	writeFileSync(path.join(root, 'FAILOVER'), '');
+	try {
+		run(root);
+		assert.match(readFileSync(path.join(root, 'out/pkg/game.sh'), 'utf8'), /export MINEAGEN_CODEX_FAILOVER_HOMES="\$HOME\/ck\/failover-codex-home"/);
+		const failovers = readFileSync(path.join(root, 'failover.log'), 'utf8').trim().split('\n').map(line => line.split(' '));
+		assert.equal(failovers.length, 4, 'every game had the other sign-in on its machine');
+		for (const [, own, other] of failovers) assert.notEqual(own, other, 'the failover is the other sign-in, never the game\'s own');
+		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
+		assert.doesNotMatch(log, /SIGN-IN REFRESHED on /, 'a game on its failover sign-in is no refresh');
+		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
+		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
+		assert.equal(leftSignIns(root), '0');
+	} finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('checkpoint batch gives later games the new sign-in when it was refreshed at its source', posixOnly, () => {
 	const root = setup();
 	writeFileSync(path.join(root, 'SOURCE_REFRESH'), '');

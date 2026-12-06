@@ -219,6 +219,18 @@ export class UsageLedger {
 		return now + (code === 'RATE_LIMITED' ? BLOCKED_PROBE_MS.rateLimited : BLOCKED_PROBE_MS.signedOut);
 	}
 
+	/**
+	 * The provider now runs on another sign-in (account failover): the old account's windows, credits, rate-limit times and
+	 * expired login describe that account, not this one, so they are dropped until the new account reports its own.
+	 */
+	accountChanged(provider) {
+		const account = this.#accounts.get(provider);
+		if (account === undefined) return;
+		Object.assign(account, { name: null, plan: null, windows: new Map(), credits: { unlimited: false, samples: [] }, blocked: 'none', signedOutAt: null });
+		account.rateLimited.times = [];
+		this.#evaluate(provider);
+	}
+
 	setAccount(provider, info) {
 		if (!Object.hasOwn(PROVIDER_REGISTRY, provider) || info === null || typeof info !== 'object') return;
 		const account = this.#account(provider);

@@ -143,7 +143,9 @@ await writeFile(gameScript, `#!/bin/bash
 # game.sh ID ARM SAVEPOINT_FILE MINUTES SALT MODEL EFFORT: one game on this machine; writes ~/ck/games/ID/done when it ends.
 id=$1 arm=$2 sp=$3 mins=$4 salt=$5 model=$6 effort=$7
 dir=$HOME/ck/games/$id; mkdir -p "$dir"; echo $$ > "$dir/sid"
-unset OPENAI_API_KEY CODEX_API_KEY ANTHROPIC_API_KEY CODEX_HOME
+unset OPENAI_API_KEY CODEX_API_KEY ANTHROPIC_API_KEY CODEX_HOME MINEAGEN_CODEX_FAILOVER_HOMES
+# The batch's other sign-in, when it has one: the coordinator moves to it if this game's account runs dry or logs out.
+[ -f "$HOME/ck/failover-codex-home/auth.json" ] && export MINEAGEN_CODEX_FAILOVER_HOMES="$HOME/ck/failover-codex-home"
 while IFS='=' read -r key value; do [ -n "$key" ] && export "$key=$value"; done < "$HOME/ck/arms/$arm/env"
 template=$(cat "$HOME/ck/server-template" 2>/dev/null || echo "$HOME/rooms/template-26.3")
 export PATH=$HOME/.local/bin:$PATH JAVA_HOME=$HOME/rooms/jdk ARENA_HEADLESS_SERVER_TEMPLATE="$template"
@@ -329,7 +331,18 @@ async function launch(vm, game) {
 	await upload(vm.id, authFiles[game.account], '.codex/auth.json', live);
 	const copied = (await remote(vm.id, 'chmod 600 ~/.codex/auth.json; sha256sum ~/.codex/auth.json | cut -c1-64', live)).trim();
 	if (copied !== source) throw new Error(`sign-in ${game.account + 1} did not copy intact to ${vm.id}`);
-	launchedAuth.set(game.id, source);
+	// With two sign-ins the other one goes along as the game's failover. It sits under ~/ck, where taking the sign-in off
+	// the machine (removeCodexSignIn) deletes every auth.json, and outside the game folder, so it is never packed.
+	const failover = authFiles.length > 1 ? (game.account + 1) % authFiles.length : null;
+	let failoverSource = null;
+	if (failover !== null) {
+		failoverSource = sha(authFiles[failover]);
+		await remote(vm.id, 'mkdir -p ~/ck/failover-codex-home && chmod 700 ~/ck/failover-codex-home', live);
+		await upload(vm.id, authFiles[failover], 'ck/failover-codex-home/auth.json', live);
+		const copiedFailover = (await remote(vm.id, 'chmod 600 ~/ck/failover-codex-home/auth.json; sha256sum ~/ck/failover-codex-home/auth.json | cut -c1-64', live)).trim();
+		if (copiedFailover !== failoverSource) throw new Error(`sign-in ${failover + 1} did not copy intact to ${vm.id}`);
+	}
+	launchedAuth.set(game.id, failoverSource === null ? [source] : [source, failoverSource]);
 	vm.launchFailingSince = null;
 	game.state = 'running'; game.attempts++; game.machine = vm.id; game.startedAt = new Date().toISOString(); vm.game = game.id;
 	game.timingOut = false; game.localCopyFailures = 0;
@@ -351,9 +364,10 @@ if [ -n "$raw" ] && [ -d "$raw" ]; then rm -rf raw; mkdir raw
 	// the game shows there, not in ~/.codex: both are compared with the copy the game was launched with.
 	const runShas = lines.filter(l => l.startsWith('run=')).map(l => l.slice(4));
 	// The copy was the source as it was at launch; a refresh there stays there and is removed at the end.
-	const launched = launchedAuth.get(game.id) ?? authShas[game.account];
-	const changed = [remoteSha, ...runShas].some(hash => hash !== launched);
-	if (changed) await log(`SIGN-IN REFRESHED on ${vm.id}${runShas.some(h => h !== launched) ? ' (the game\'s own copy)' : ''}: Codex refreshed it there; the batch plays on`);
+	// A game that failed over to the other sign-in holds that copy instead, which is no refresh.
+	const launched = launchedAuth.get(game.id) ?? [authShas[game.account]];
+	const changed = [remoteSha, ...runShas].some(hash => !launched.includes(hash));
+	if (changed) await log(`SIGN-IN REFRESHED on ${vm.id}${runShas.some(h => !launched.includes(h)) ? ' (the game\'s own copy)' : ''}: Codex refreshed it there; the batch plays on`);
 	// No "ok" means tar failed on the machine (its disk full, say): a machine-side failure, not a local one, so it counts
 	// against the machine instead of being copied again forever. The sign-in hashes above were already compared.
 	if (!lines.includes('ok')) throw new Error(`could not pack ${game.id} on ${vm.id}${lines.includes('stage-failed') ? ' (copying its raw journals failed)' : lines.includes('world-failed') ? ' (packing its world or recordings failed; they stay on the machine)' : ''}`);
