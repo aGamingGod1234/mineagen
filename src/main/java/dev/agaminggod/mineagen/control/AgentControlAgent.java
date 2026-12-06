@@ -21,7 +21,9 @@ public record AgentControlAgent(
 		String lastSummary,
 		String lastError,
 		boolean automaticProgress,
-		boolean entityPresent
+		boolean entityPresent,
+		/** The agent's finished goal waits for the operator's confirmation (the coordinator's planning_state.waiting). */
+		boolean awaitingConfirmation
 ) {
 	public static final int MAX_DISPLAY_NAME_LENGTH = 160;
 	public static final int MAX_STATE_LENGTH = 32;
@@ -59,6 +61,30 @@ public record AgentControlAgent(
 			String agentId,
 			String shortId,
 			String displayName,
+			String friendlyName,
+			String provider,
+			String model,
+			String reasoning,
+			String playerName,
+			int skinVariant,
+			String state,
+			String currentGoal,
+			int queuedGoalCount,
+			String lastSummary,
+			String lastError,
+			boolean automaticProgress,
+			boolean entityPresent
+	) {
+		this(
+				agentId, shortId, displayName, friendlyName, provider, model, reasoning, playerName, skinVariant, state,
+				currentGoal, queuedGoalCount, lastSummary, lastError, automaticProgress, entityPresent, false
+		);
+	}
+
+	public AgentControlAgent(
+			String agentId,
+			String shortId,
+			String displayName,
 			String provider,
 			String model,
 			String reasoning,
@@ -75,6 +101,14 @@ public record AgentControlAgent(
 		this(
 				agentId, shortId, displayName, "", provider, model, reasoning, playerName, skinVariant, state,
 				currentGoal, queuedGoalCount, lastSummary, lastError, automaticProgress, entityPresent
+		);
+	}
+
+	/** This agent with the confirmation wait set as the server sees it. */
+	public AgentControlAgent withAwaitingConfirmation(boolean waiting) {
+		return waiting == awaitingConfirmation ? this : new AgentControlAgent(
+				agentId, shortId, displayName, friendlyName, provider, model, reasoning, playerName, skinVariant, state,
+				currentGoal, queuedGoalCount, lastSummary, lastError, automaticProgress, entityPresent, waiting
 		);
 	}
 

@@ -119,9 +119,7 @@ public final class AgentNowCard {
 		AgentControlPresentation.StateCue cue = AgentControlPresentation.stateCue(agent.state());
 		// The server shows a deciding agent as PLANNING (or STARTING between actions); while its finished goal waits for
 		// confirmation (the coordinator's task view says so) it is not deciding, so it says what it waits for instead.
-		String rawState = agent.state().toUpperCase(java.util.Locale.ROOT);
-		String state = view.awaitingConfirmation() && (rawState.equals("PLANNING") || rawState.equals("STARTING"))
-				? WAITING_FOR_CONFIRMATION : AgentControlPresentation.stateLabel(agent.state());
+		String state = AgentControlPresentation.stateLabel(agent.withAwaitingConfirmation(view.awaitingConfirmation() || agent.awaitingConfirmation()));
 		rows.add(new Row(Kind.STATE, "", stateMs >= 0 ? state + " · " + duration(stateMs) : state, cue.tone()));
 		boolean dead = cue == AgentControlPresentation.StateCue.DEAD;
 		boolean offline = cue == AgentControlPresentation.StateCue.DISCONNECTED;
