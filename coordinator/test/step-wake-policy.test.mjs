@@ -215,7 +215,7 @@ test('needed ore in reach of a running step wakes the model once per vein, namin
 		const event = wake(planner.requests[1]);
 		assert.equal(event.trigger, 'needed_ore_in_reach');
 		// The wake leads with the ore line (round 1 of the ore-lead rooms: carried last in now, it was let run 6 of 6 times).
-		assert.equal(planner.requests[1].input.split('\n')[0], 'Needed ore on your way: iron_ore x2 9 blocks off your way @9,60,0; iron is still needed and your pickaxe mines it. '
+		assert.equal(planner.requests[1].input.split('\n')[0], 'Needed ore on your way: iron_ore x2 9 blocks off your way @9,60,0, 9 from you; iron is still needed and your pickaxe mines it. '
 			+ 'Take it now (rule 5), about 20 s: travel_to @9,60,0 then do_step mine @9,60,0, then dig_to {y:16,maxBlocks:80} again. Your dig_to runs on until you replace it.');
 		assert.equal(event.now.oreLead, undefined, 'not repeated in now');
 		assert.ok(rows.some(({ event: name, verdict, reason }) => name === 'native_wake_filtered' && verdict === 'wake' && reason === 'step dig_to: iron_ore in reach 9 blocks, iron needed'));
@@ -258,8 +258,9 @@ test('needed ore in reach of a blocking moveTo ends that call with the ore line,
 		await eventually(() => result !== null);
 		assert.equal(result.state, 'RUNNING', JSON.stringify(result).slice(0, 300));
 		assert.equal(result.reasonCode, 'NEEDED_ORE_IN_REACH');
-		assert.equal(result.oreLead, 'iron_ore x2 9 blocks off your way @9,60,0; iron is still needed and your pickaxe mines it. '
-			+ 'Take it now (rule 5), about 20 s: travel_to @9,60,0 then do_step mine @9,60,0, then moveTo {tolerance:1,x:0.5,y:64,z:60.5} again. Your moveTo runs on until you replace it.');
+		// The ore is 6.5 blocks across from the walk line (the body at x 3 walks north), 9 from the body.
+		assert.equal(result.oreLead, 'iron_ore x2 7 blocks off your way @9,60,0, 9 from you; iron is still needed and your pickaxe mines it. '
+			+ 'Take it now (rule 5), about 19 s: travel_to @9,60,0 then do_step mine @9,60,0, then moveTo {tolerance:1,x:0.5,y:64,z:60.5} again. Your moveTo runs on until you replace it.');
 		assert.equal(result.interruptedBy, undefined, 'no danger: no fight or flee hint');
 		assert.equal(run.bridge.sent.filter(({ type }) => type === 'action_cancel').length, 0, 'the walk is not stopped');
 		assert.ok(rows.some(({ event, verdict, reason }) => event === 'native_wake_filtered' && verdict === 'stop' && reason === 'blocking walk: iron_ore in reach 9 blocks, iron needed'));

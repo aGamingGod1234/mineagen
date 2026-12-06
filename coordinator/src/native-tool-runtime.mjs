@@ -149,6 +149,17 @@ function stepTargetText(args) {
 	return parts.length === 0 ? null : `{${parts.slice(0, 8).join(',')}}`;
 }
 
+/**
+ * How far a vein lies off the walk, in blocks across the ground: from the straight line between the body and the walk's
+ * x,z target, or null without one (a dig_to by depth). The ore lead's detour is this, not the distance from the body.
+ */
+function offWay(row, player, args) {
+	if (![player?.x, player?.z, args?.x, args?.z].every(Number.isFinite)) return null;
+	const dx = args.x - player.x, dz = args.z - player.z, length = dx * dx + dz * dz;
+	const along = length === 0 ? 0 : Math.min(1, Math.max(0, ((row.x + 0.5 - player.x) * dx + (row.z + 0.5 - player.z) * dz) / length));
+	return Math.hypot(row.x + 0.5 - (player.x + along * dx), row.z + 0.5 - (player.z + along * dz));
+}
+
 // The model's tool behind a blocking walk's action, for the ore lead's resume line.
 const BLOCKING_WALK_TOOLS = Object.freeze({ navigate_to: 'moveTo', travel_to: 'travelTo' });
 
@@ -1691,8 +1702,9 @@ export class NativeToolRuntime {
 		// A blocking walk is named by the model's own tool. Round 1 of the ore-lead rooms: a line that ended "let it run only if
 		// something matters more", last in the input under the routine header, was let run in 6 of 6 wakes.
 		const resume = `${active.awaited === true ? BLOCKING_WALK_TOOLS[active.actionType] ?? verb : verb}${target === null ? '' : ` ${target}`}`;
-		state.line = `${row.blockId.replace(/^minecraft:/, '')} x${Number.isFinite(row.visible) ? row.visible : 1} ${Math.round(row.distance)} blocks off your way ${at}; ${resource} is still needed and your pickaxe mines it. `
-			+ `Take it now (rule 5), about ${Math.round(row.distance / 2 + 15)} s: ${take}, then ${resume} again. Your ${resume.split(' ')[0]} runs on until you replace it.`;
+		const off = Math.round(offWay(row, observation?.player, active.arguments) ?? row.distance);
+		state.line = `${row.blockId.replace(/^minecraft:/, '')} x${Number.isFinite(row.visible) ? row.visible : 1} ${off} blocks off your way ${at}, ${Math.round(row.distance)} from you; ${resource} is still needed and your pickaxe mines it. `
+			+ `Take it now (rule 5), about ${Math.round(off / 2 + 15)} s: ${take}, then ${resume} again. Your ${resume.split(' ')[0]} runs on until you replace it.`;
 		return `${row.blockId.replace(/^minecraft:/, '')} in reach ${Math.round(row.distance)} blocks, ${resource} needed`;
 	}
 

@@ -1,13 +1,13 @@
 {
  "version": 1,
- "description": "Ore-lead rooms (issue #349): a walk to a camp past exposed iron ore 6 blocks off the line, with the route's iron still needed or already made. Played by the model alone (room-batch.mjs --player model --ai-rooms scripts/quality/ore-lead-rooms.json --no-script); there is no script stand-in. The room fills one chunk column (x 0-15) and waits for its five chunks to load: a fill fails whole when any chunk it touches is unloaded, and in round 1 three bodies fell from spawn that way.",
+ "description": "Ore-lead rooms (issue #349): a walk to a camp past exposed iron ore 6 blocks off the line, with the route's iron still needed or already made. Played by the model alone (room-batch.mjs --player model --ai-rooms scripts/quality/ore-lead-rooms.json --no-script); there is no script stand-in. The room fills one chunk column (x 0-15) and waits for its five chunks to load: a fill fails whole when any chunk it touches is unloaded, and in round 1 three bodies fell from spawn that way. The goal names the iron kit so the model's own plan needs iron; without it (rounds 1-2) the plan was only the Nether and the camp.",
  "scenarios": [
   {
    "id": "AI-ORE-NEED",
    "name": "ai-ore-need",
    "phase": "AI",
    "seed": "20261206",
-   "goal": "Go to the Nether. Your camp is the gold block in the floor 64 blocks south of you (x 4, z 64); walk there and stand on it.",
+   "goal": "Go to the Nether; on the way you need iron for a pickaxe, a bucket and a shield. Your camp is the gold block in the floor 64 blocks south of you (x 4, z 64); walk there and stand on it.",
    "durationBudgetMs": 300000,
    "runPolicy": {
     "clock": "goal-start",
@@ -124,7 +124,7 @@
    "name": "ai-ore-kitted",
    "phase": "AI",
    "seed": "20261206",
-   "goal": "Go to the Nether. Your camp is the gold block in the floor 64 blocks south of you (x 4, z 64); walk there and stand on it.",
+   "goal": "Go to the Nether; on the way you need iron for a pickaxe, a bucket and a shield. Your camp is the gold block in the floor 64 blocks south of you (x 4, z 64); walk there and stand on it.",
    "durationBudgetMs": 300000,
    "runPolicy": {
     "clock": "goal-start",
