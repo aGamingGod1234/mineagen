@@ -168,6 +168,8 @@ async function kit(name) {
 	await s.command(`item replace entity Probe hotbar.1 with minecraft:cobblestone ${name === 'stone' ? 16 : 64}`);
 	if (name !== 'stone') await s.command('item replace entity Probe hotbar.2 with minecraft:cooked_beef 8');
 	await s.command('item replace entity Probe weapon.offhand with minecraft:shield');
+	// Worn armour is set slot by slot, so a kit after the iron one never keeps its other pieces.
+	for (const slot of ['head', 'chest', 'legs', 'feet']) await s.command(`item replace entity Probe armor.${slot} with minecraft:air`);
 	if (name === 'chest') await s.command('item replace entity Probe armor.chest with minecraft:iron_chestplate');
 	if (name === 'iron') for (const [slot, item] of [['head', 'helmet'], ['chest', 'chestplate'], ['legs', 'leggings'], ['feet', 'boots']]) {
 		await s.command(`item replace entity Probe armor.${slot} with minecraft:iron_${item}`);
@@ -369,7 +371,8 @@ try {
 			// after a short wait, but only rows up to just past the window's end, so nothing after it counts as this fight's.
 			const endedMs = Date.now();
 			await s.clock.sleep(1500);
-			Object.assign(row, fightLog(await dangerRows(releasedMs, endedMs + 250), row.t0Ms));
+			// The grace past the end is only for a death: a fight the window ended keeps no later hit.
+			Object.assign(row, fightLog(await dangerRows(releasedMs, endedMs + (row.ended === 'body died' ? 250 : 0)), row.t0Ms));
 			await s.normalRate();
 			const left = await alive();
 			if (left === null) throw new Error('could not count the fight\'s mobs');
