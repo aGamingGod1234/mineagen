@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { aiRoomCommands, findRefreshedSignIn, quoteWord, selectAiRooms } from '../../scripts/quality/lib/ai-room-lines.mjs';
 import { armRows } from '../../scripts/quality/lib/room-batch-core.mjs';
 import { normalizeStandIn } from '../../scripts/quality/ai-room-standin.mjs';
@@ -359,13 +360,13 @@ test('the death-drops room plays past its check to the model\'s own report, whil
 		const seen = {};
 		let game = null;
 		const execute = async ({ definitions }) => { seen[definitions[0].id] = definitions[0].evaluatorEarlyStop; game ??= buildQualityScenario(definitions[0]); return { runs: [], process: null }; };
-		const scenarioFile = new URL('../../scripts/quality/ai-drops-rooms.json', import.meta.url).pathname;
+		const scenarioFile = fileURLToPath(new URL('../../scripts/quality/ai-drops-rooms.json', import.meta.url));
 		await runLadder({ scenarioFile, scenarios: null, runs: 1, parallel: 1, out, earlyStop: true }, execute);
 		assert.deepEqual(Object.values(seen), [false]);
 		assert.equal(game.continueAfterDeath, true, 'the staged death must not end the death-drops room');
 		assert.equal(game.playWindowMs, 240000, 'the death-drops budget counts from the goal start');
 		for (const id of Object.keys(seen)) delete seen[id];
-		const roomsFile = new URL('../../scripts/quality/ai-rooms.json', import.meta.url).pathname;
+		const roomsFile = fileURLToPath(new URL('../../scripts/quality/ai-rooms.json', import.meta.url));
 		await runLadder({ scenarioFile: roomsFile, scenarios: null, runs: 1, parallel: 1, out, earlyStop: true }, execute);
 		assert.ok(Object.keys(seen).length > 1 && Object.values(seen).every(stop => stop === true));
 	} finally { await rm(out, { recursive: true, force: true }); }
