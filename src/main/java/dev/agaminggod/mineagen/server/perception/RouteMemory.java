@@ -198,6 +198,8 @@ public final class RouteMemory {
  }
  public boolean climbable(WalkedRoute.Point at) { return route.climbable(at); }
  public void mark(ServerPlayer p,String hazard) {route.mark(point(p),hazard);changes++;}
+ /** Notes a resource as the newest seen, so the save cap drops by when it was last seen; true when it changed. */
+ static boolean note(LinkedHashMap<String,JsonObject> seen,String key,JsonObject r) { JsonObject old=seen.remove(key); seen.put(key,r); return !r.equals(old); }
  public void seen(ServerPlayer p, JsonArray blocks) {
   String dim=point(p).dimension();
   LinkedHashMap<String,JsonObject> seen=resources.computeIfAbsent(dim,k->new LinkedHashMap<>());
@@ -211,7 +213,7 @@ public final class RouteMemory {
    }
    String key=b.get("x")+","+b.get("y")+","+b.get("z");
    if(kind==null) {if(seen.remove(key)!=null) changes++;continue;}
-   JsonObject r=new JsonObject();for(String field:List.of("blockId","x","y","z")) r.add(field,b.get(field).deepCopy());r.addProperty("kind",kind);r.addProperty("dimension",dim);if(!r.equals(seen.put(key,r))) changes++;
+   JsonObject r=new JsonObject();for(String field:List.of("blockId","x","y","z")) r.add(field,b.get(field).deepCopy());r.addProperty("kind",kind);r.addProperty("dimension",dim);if(note(seen,key,r)) changes++;
   }
  }
  /**

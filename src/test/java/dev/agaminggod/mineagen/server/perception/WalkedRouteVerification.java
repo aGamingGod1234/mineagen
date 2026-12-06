@@ -125,6 +125,10 @@ public final class WalkedRouteVerification {
   check(home!=null && home.points().getLast().equals(p("ne",0,70,0)),"a walk given in two chunks retraces end to end");
   WalkedRoute apart=new WalkedRoute();apart.appendWalk(first);apart.appendWalk(java.util.List.of(p("ne",200,70,0),p("ne",201,70,0)));
   check(apart.path(p("ne",201,70,0),p("ne",0,70,0))==null,"a chunk far from the last one's end starts a separate walk");
+  // A resource seen again counts as new for the save cap (review finding on #373).
+  java.util.LinkedHashMap<String,com.google.gson.JsonObject> notes=new java.util.LinkedHashMap<>();
+  com.google.gson.JsonObject log=new com.google.gson.JsonObject();log.addProperty("kind","wood");
+  check(RouteMemory.note(notes,"a",log) && RouteMemory.note(notes,"b",log.deepCopy()) && !RouteMemory.note(notes,"a",log.deepCopy()) && notes.keySet().iterator().next().equals("b"),"a resource seen again is the newest and changes nothing");
   RouteMemory memory=RouteMemory.blank();
   com.google.gson.JsonObject file=com.google.gson.JsonParser.parseString("{\"format\":1,\"dimensions\":[\"minecraft:the_nether\"],\"footsteps\":[0,0,70,0,0,3,70,0],\"links\":[0,1,1,0],\"hazards\":[[1,\"portal transition\"]],\"sky\":[],\"portal\":[0,0,70,1],\"death\":[0,3,70,0],\"resources\":[]}").getAsJsonObject();
   memory.read(file);
