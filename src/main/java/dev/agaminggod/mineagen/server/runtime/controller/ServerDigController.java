@@ -118,6 +118,13 @@ public final class ServerDigController implements ServerController {
 	private static final Set<String> BAD_LANDINGS = Set.of("minecraft:magma_block", "minecraft:campfire", "minecraft:soul_campfire",
 			"minecraft:pointed_dripstone", "minecraft:powder_snow", "minecraft:cactus", "minecraft:sweet_berry_bush", "minecraft:scaffolding");
 	private static final int MOVE_TICKS = 50;
+	/** Crouched ticks a shaft's walk along its level to a solid column may take per block (sneaking covers about 1.3 blocks a second). */
+	private static final int MOVE_TICKS_PER_BLOCK = 30;
+	/**
+	 * How far along its own level, straight to one side, a shaft refused over open air looks for a column it knows is
+	 * solid underneath: the pillar it climbed, at the far end of the bridge it built from the top.
+	 */
+	static final int SHAFT_MOVE_REACH = 16;
 	private static final int AIM_TICKS = 20;
 	private static final int PEER_TICKS = 40;
 	private static final int SETTLE_FALL_TICKS = 60;
@@ -267,6 +274,9 @@ public final class ServerDigController implements ServerController {
 	/** A body leaning over an edge (peering, aiming) steps back onto this column before the next cut. */
 	private BlockPos recenterTo;
 	private Phase afterRecenter;
+	private int recenterTicks = MOVE_TICKS;
+	/** The shaft already moved once along its level to a solid column: a second open drop there is handed back. */
+	private boolean shaftMoved;
 	/** A stop met while crouched at an edge: handed back once the body stands back on its block, never sliding off it. */
 	private String pendingCode;
 	private String pendingWhy;
@@ -678,13 +688,87 @@ public final class ServerDigController implements ServerController {
 			if (state.getFluidState().is(FluidTags.WATER))
 				return stop(player, "WATER_AHEAD", "Water seen at " + cell(at) + " under the floor at " + cell(floor) + "; not breaking it");
 			if (!passable(player.level(), at, state)) {
-				if (depth > SAFE_FALL) return stop(player, "CAVE_OPENING", "Breaking the floor at " + cell(floor) + " drops " + depth
-						+ " blocks into a cave onto " + shortId(state) + " at " + cell(at) + "; not breaking it");
+				if (depth > SAFE_FALL) {
+					TickResult moved = moveToSolidColumn(player, seen, depth);
+					if (moved != null) return moved;
+					return stop(player, "CAVE_OPENING", "Breaking the floor at " + cell(floor) + " drops " + depth
+							+ " blocks into a cave onto " + shortId(state) + " at " + cell(at) + "; not breaking it");
+				}
 				break;
 			}
-			if (depth == 24) return stop(player, "CAVE_OPENING", "Breaking the floor at " + cell(floor) + " drops into a cave more than 24 blocks deep; not breaking it");
+			if (depth == 24) {
+				TickResult moved = moveToSolidColumn(player, seen, depth);
+				if (moved != null) return moved;
+				return stop(player, "CAVE_OPENING", "Breaking the floor at " + cell(floor) + " drops through more than 24 blocks of open air"
+						+ " (a cave, or the open sky under a bridge or ledge); not breaking it, and no column known to be solid underneath is within "
+						+ SHAFT_MOVE_REACH + " blocks straight along this level");
+			}
 		}
 		return null;
+	}
+
+	/** What the body knows of one cell for {@link #solidColumnAlong}: seen open, seen solid, or not known. */
+	enum Ground { OPEN, SOLID, UNKNOWN }
+
+	/**
+	 * Open air under the shaft's floor: a player who built a bridge out from a pillar top digs down the pillar, not
+	 * through the bridge. Walks crouched along this level to the nearest column the body knows is solid three blocks down
+	 * and digs there instead, once per dig_to. Null when there is none (the caller hands the drop back).
+	 */
+	private TickResult moveToSolidColumn(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, int depth) {
+		if (shaftMoved || targetX != null || targetZ != null) return null;
+		ServerLevel level = player.level();
+		dev.agaminggod.mineagen.server.perception.RouteMemory route = dev.agaminggod.mineagen.server.perception.RouteMemory.of(player);
+		String dimension = dev.agaminggod.mineagen.server.perception.RouteMemory.point(player).dimension();
+		BlockPos column = solidColumnAlong(feet, SHAFT_MOVE_REACH, at -> {
+			BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
+			if (state == null) return Ground.UNKNOWN;
+			if (passable(level, at, state)) return Ground.OPEN;
+			return standable(level, at, state) && state.getFluidState().isEmpty() ? Ground.SOLID : Ground.UNKNOWN;
+		}, at -> route.stood(new dev.agaminggod.mineagen.server.perception.WalkedRoute.Point(dimension, at.getX(), at.getY(), at.getZ())));
+		if (column == null) return null;
+		shaftMoved = true;
+		int distance = feet.distManhattan(column);
+		if (notes.size() < 8) notes.add("open air " + (depth >= 24 ? "more than 24" : Integer.toString(depth)) + " blocks deep under " + cell(feet.below())
+				+ ", so walked " + distance + " blocks to dig down the solid column at " + cell(column.below()) + " instead");
+		recenterTicks = MOVE_TICKS + MOVE_TICKS_PER_BLOCK * distance;
+		return startRecenter(player, column, Phase.START);
+	}
+
+	/**
+	 * The nearest standing cell straight along one of the four sides of {@code feet}, on the same level, whose column
+	 * holds three blocks down, or null. Every cell on the way must be a standing cell, known open with a known floor (a
+	 * remembered footstep counts: the body stood there). A block under the candidate counts as solid when it is seen
+	 * solid, or, unseen, when the body once stood in the cell above it (a pillar's own blocks, hidden under its top). A
+	 * cell seen open is never solid, whatever was walked there.
+	 */
+	static BlockPos solidColumnAlong(BlockPos feet, int reach, java.util.function.Function<BlockPos, Ground> ground,
+			java.util.function.Predicate<BlockPos> stood) {
+		BlockPos best = null;
+		int bestDistance = Integer.MAX_VALUE;
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			for (int distance = 1; distance <= reach && distance < bestDistance; distance++) {
+				BlockPos at = feet.relative(side, distance);
+				if (!standingCell(at, ground, stood)) break;
+				if (heldBelow(at.below(2), ground, stood) && heldBelow(at.below(3), ground, stood)) {
+					best = at;
+					bestDistance = distance;
+					break;
+				}
+			}
+		}
+		return best;
+	}
+
+	private static boolean standingCell(BlockPos at, java.util.function.Function<BlockPos, Ground> ground, java.util.function.Predicate<BlockPos> stood) {
+		Ground feetCell = ground.apply(at), head = ground.apply(at.above()), floor = ground.apply(at.below());
+		if (feetCell == Ground.SOLID || head == Ground.SOLID || floor == Ground.OPEN) return false;
+		return feetCell == Ground.OPEN && head == Ground.OPEN && floor == Ground.SOLID || stood.test(at);
+	}
+
+	private static boolean heldBelow(BlockPos block, java.util.function.Function<BlockPos, Ground> ground, java.util.function.Predicate<BlockPos> stood) {
+		Ground known = ground.apply(block);
+		return known == Ground.SOLID || known == Ground.UNKNOWN && stood.test(block.above());
 	}
 
 	/** Whether water placed at {@code at} evaporates (vanilla's ultrawarm rule, the Nether). */
@@ -1436,10 +1520,11 @@ public final class ServerDigController implements ServerController {
 		if (Math.hypot(dx, dz) < 0.2D && player.onGround()) {
 			phase = afterRecenter;
 			phaseTicks = 0;
+			recenterTicks = MOVE_TICKS;
 			hold(player, 0.0F, false, false, player.getYRot(), player.getXRot());
 			return TickResult.running(progress(player));
 		}
-		if (++phaseTicks > MOVE_TICKS) {
+		if (++phaseTicks > recenterTicks) {
 			if (pendingCode != null) return finishStop(player);
 			return stop(player, "DIG_STUCK", "Could not step back onto " + cell(recenterTo));
 		}

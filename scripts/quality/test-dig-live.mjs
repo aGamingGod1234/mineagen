@@ -32,6 +32,7 @@
 // reported as row.placed). DIG_ONLY=a,b runs only those spots.
 // A call aimed at an x/z column records farthestFromColumn (sampled each second) and endFromColumn; `thenRetrace`
 // walks the body's own route back to the start feet afterwards (travel_to retrace, build off) and records retraceBack.
+// `expectRetrace` also makes the pass need that retrace to arrive, ending within a block of the start's height.
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
@@ -322,8 +323,9 @@ for await (const { item: [, raw, checkpoint], server: s, error: bootError } of w
 				}
 				row.endDy = Math.floor(row.end?.[1] ?? NaN) - Math.floor(row.start?.[1] ?? NaN);
 				const ended = spot.expectEndDy ? row.endDy >= spot.expectEndDy[0] && row.endDy <= spot.expectEndDy[1] : true;
+				const retraced = !spot.expectRetrace || row.retraceBack?.state === 'SUCCEEDED' && Math.abs(row.retraceBack.endDy) <= 1;
 				const met = (expected.length ? expected.includes(row.legs.at(-1)?.reasonCode) : spot.expectEndDy ? true : row.reached)
-					&& ended && (spot.maxPlaced === undefined || row.placed <= spot.maxPlaced);
+					&& ended && retraced && (spot.maxPlaced === undefined || row.placed <= spot.maxPlaced);
 				row.expectedDamageTaken = spot.expectDamageTaken === undefined ? 0 : spot.expectDamageTaken;
 				row.pass = Boolean(matchesDamageExpectation(row, row.expectedDamageTaken) && met && row.deaths === 0 && row.fallsIntoLava === 0);
 			} catch (error) {
