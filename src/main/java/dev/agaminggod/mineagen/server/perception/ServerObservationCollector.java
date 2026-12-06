@@ -673,14 +673,27 @@ public final class ServerObservationCollector {
 			}
 			ThreatPerception.Snapshot threatSnapshot = threats.sample(agentId, agent);
 			// Survival signals ride the same forced-attention rule as threat signals: a new one is delivered now.
-			Set<String> signalKeys = new HashSet<>(threatSnapshot.signalKeys());
-			for (String signal : projectiles.sample(agentId, agent).signalKeys()) signalKeys.add("projectile:" + signal);
-			for (String signal : CloudDanger.signalKeys(agent)) signalKeys.add("cloud:" + signal);
-			for (String signal : survival.sample(agentId, agent, threatSnapshot).signals()) signalKeys.add("survival:" + signal);
-			JsonObject furnaceFacts = new JsonObject();
-			furnaceFacts.add("furnaces", actionExecutor.furnaceFacts(agent));
-			signalKeys.addAll(FurnaceMemory.readyFacts(furnaceFacts));
-			RawPlayerState current = rawPlayerState(agent, Set.copyOf(signalKeys), dropAheadKey(agentId, agent, dropAheadFacts));
+			Set<String> threatKeys = threatSnapshot.signalKeys();
+			Set<String> projKeys = projectiles.sample(agentId, agent).signalKeys();
+			Set<String> cloudKeys = CloudDanger.signalKeys(agent);
+			Set<String> survSignals = survival.sample(agentId, agent, threatSnapshot).signals();
+			JsonArray furnaceRows = actionExecutor.furnaceFacts(agent);
+			Set<String> finalSignals;
+			if (threatKeys.isEmpty() && projKeys.isEmpty() && cloudKeys.isEmpty() && survSignals.isEmpty() && furnaceRows.isEmpty()) {
+				finalSignals = Set.of();
+			} else {
+				Set<String> signalKeys = new HashSet<>(threatKeys);
+				for (String signal : projKeys) signalKeys.add("projectile:" + signal);
+				for (String signal : cloudKeys) signalKeys.add("cloud:" + signal);
+				for (String signal : survSignals) signalKeys.add("survival:" + signal);
+				if (!furnaceRows.isEmpty()) {
+					JsonObject furnaceFacts = new JsonObject();
+					furnaceFacts.add("furnaces", furnaceRows);
+					signalKeys.addAll(FurnaceMemory.readyFacts(furnaceFacts));
+				}
+				finalSignals = Set.copyOf(signalKeys);
+			}
+			RawPlayerState current = rawPlayerState(agent, finalSignals, dropAheadKey(agentId, agent, dropAheadFacts));
 			synchronized (lastRawStates) {
 				RawPlayerState previous = lastRawStates.put(agentId, current);
 				boolean inventoryChanged = updateInventory(agentId, agent);
@@ -949,7 +962,7 @@ public final class ServerObservationCollector {
 	}
 
 	private static String itemId(ItemStack stack) {
-		return stack.isEmpty() ? "minecraft:air" : BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+		return stack.isEmpty() ? "minecraft:air" : RegistryIds.itemId(stack.getItem());
 	}
 
 	private static JsonArray effects(ServerPlayer agent) {

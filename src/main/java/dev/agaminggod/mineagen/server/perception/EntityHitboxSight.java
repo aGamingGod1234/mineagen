@@ -22,15 +22,19 @@ public final class EntityHitboxSight {
 	public static Vec3 point(Vec3 eye, AABB box, Predicate<Vec3> clear) {
 		Vec3 centre = box.getCenter();
 		if (clear.test(centre)) return centre;
-		double inset = Math.min(1.0E-4D, Math.min(box.getXsize(), Math.min(box.getYsize(), box.getZsize())) / 4.0D);
-		AABB inside = box.deflate(inset);
-		Vec3 near = new Vec3(Math.clamp(eye.x, inside.minX, inside.maxX), Math.clamp(eye.y, inside.minY, inside.maxY),
-				Math.clamp(eye.z, inside.minZ, inside.maxZ));
+		double inset = Math.min(1.0E-4D, Math.min(box.getXsize(), Math.min(box.getYsize(), box.getZsize())) * 0.25D);
+		double minX = box.minX + inset, maxX = box.maxX - inset;
+		double minY = box.minY + inset, maxY = box.maxY - inset;
+		double minZ = box.minZ + inset, maxZ = box.maxZ - inset;
+		Vec3 near = new Vec3(Math.clamp(eye.x, minX, maxX), Math.clamp(eye.y, minY, maxY),
+				Math.clamp(eye.z, minZ, maxZ));
 		if (clear.test(near)) return near;
-		for (double x : new double[]{inside.minX, inside.maxX}) {
-			for (double y : new double[]{inside.maxY, inside.minY}) {
-				for (double z : new double[]{inside.minZ, inside.maxZ}) {
-					Vec3 corner = new Vec3(x, y, z);
+		for (int ix = 0; ix < 2; ix++) {
+			double x = ix == 0 ? minX : maxX;
+			for (int iy = 0; iy < 2; iy++) {
+				double y = iy == 0 ? maxY : minY;
+				for (int iz = 0; iz < 2; iz++) {
+					Vec3 corner = new Vec3(x, y, iz == 0 ? minZ : maxZ);
 					if (clear.test(corner)) return corner;
 				}
 			}

@@ -190,7 +190,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 					codec.encodedLineBytesForPayload(
 							2, serverInstanceId, agentId.toString(), "observation",
 							MAX_OBSERVATION_MESSAGE_ID, candidate
-					) <= BridgeEnvelopeCodec.MAX_LINE_BYTES)
+					), BridgeEnvelopeCodec.MAX_LINE_BYTES)
 	);
 	private final String secret;
 	private final int port;
@@ -1762,11 +1762,17 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 
 	static ServerObservationWireBudget.Fitted fitInspectionObservation(
 			BridgeEnvelopeCodec codec, String serverId, AgentId agent, JsonObject correlation, JsonObject observation) {
-		return ServerObservationWireBudget.fit(observation, candidate ->
-				codec.encodedLineBytesForPayload(2, serverId, agent.toString(), "observation", MAX_OBSERVATION_MESSAGE_ID, candidate)
-						<= BridgeEnvelopeCodec.MAX_LINE_BYTES
-				&& codec.encodedLineBytesForPayload(2, serverId, agent.toString(), "inspection_result", MAX_OBSERVATION_MESSAGE_ID,
-						inspectionObservationReply(correlation, candidate)) <= BridgeEnvelopeCodec.MAX_LINE_BYTES);
+		int obsOverhead = codec.encodedLineBytesForPayload(2, serverId, agent.toString(), "observation", MAX_OBSERVATION_MESSAGE_ID, new JsonObject()) - 2;
+		JsonObject replyShell = correlation.deepCopy();
+		JsonObject resultShell = new JsonObject();
+		resultShell.add("observation", new JsonObject());
+		resultShell.add("eventSequence", observation.get("eventSequence"));
+		replyShell.add("result", resultShell);
+		int replyOverhead = codec.encodedLineBytesForPayload(2, serverId, agent.toString(), "inspection_result", MAX_OBSERVATION_MESSAGE_ID, replyShell) - 2;
+		int maxOverhead = Math.max(obsOverhead, replyOverhead);
+		return ServerObservationWireBudget.fit(observation,
+				candidate -> maxOverhead + BridgeEnvelopeCodec.jsonElementUtf8Bytes(candidate),
+				BridgeEnvelopeCodec.MAX_LINE_BYTES);
 	}
 
 	static CoordinatorStatusSnapshot decodeCoordinatorStatus(JsonObject payload, long receivedAtEpochMs) {

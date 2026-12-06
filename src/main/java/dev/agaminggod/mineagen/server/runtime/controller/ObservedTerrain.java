@@ -3,8 +3,10 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
-import java.util.HashMap;
-import java.util.Map;
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.Objects;
 import java.util.function.LongPredicate;
 import java.util.function.Predicate;
@@ -31,15 +33,24 @@ import net.minecraft.world.level.block.state.BlockState;
  */
 final class ObservedTerrain implements WalkabilityView {
 	private static final int[][] FACES = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+	private static final Cell[] CELL_VALUES = Cell.values();
 
 	/** What the player knows of one cell now: its navigation class, or null when unknown. */
 	@FunctionalInterface
 	interface Known {
 		Cell cellAt(GridPosition position);
 
+		default Cell cellAt(int x, int y, int z) {
+			return cellAt(new GridPosition(x, y, z));
+		}
+
 		/** The known block state, or null when unknown or when this source only knows classes. */
 		default BlockState state(GridPosition position) {
 			return null;
+		}
+
+		default BlockState state(int x, int y, int z) {
+			return state(new GridPosition(x, y, z));
 		}
 
 		/** The body's Soul Speed level and Weaving, which change how fast it crosses ground. */
@@ -62,12 +73,12 @@ final class ObservedTerrain implements WalkabilityView {
 	private Known known;
 	private Integer movementLevel;
 	private int levelBand;
-	private final Map<GridPosition, Cell> read = new HashMap<>();
-	private final Map<GridPosition, BlockState> states = new HashMap<>();
-	private final Map<GridPosition, Boolean> jumps = new HashMap<>();
-	private final Map<GridPosition, Double> speeds = new HashMap<>();
-	private final Map<GridPosition, Integer> exposures = new HashMap<>();
-	private final Map<GridPosition, Boolean> flows = new HashMap<>();
+	private final Long2ByteOpenHashMap read = new Long2ByteOpenHashMap(32);
+	private Long2ObjectOpenHashMap<BlockState> states;
+	private Long2ByteOpenHashMap jumps;
+	private Long2DoubleOpenHashMap speeds;
+	private Long2IntOpenHashMap exposures;
+	private Long2ByteOpenHashMap flows;
 	private final Facts facts;
 	private SeenTerrain.Stamp stamp;
 	private boolean stale;
@@ -79,6 +90,7 @@ final class ObservedTerrain implements WalkabilityView {
 		this.known = Objects.requireNonNull(known, "known must not be null");
 		this.facts = facts;
 		this.stamp = facts == null ? null : facts.now();
+		this.read.defaultReturnValue((byte) -1);
 	}
 
 	/** This player's knowledge of the terrain from this tick's eyes and memory, for this tick's steering. */
@@ -103,18 +115,69 @@ final class ObservedTerrain implements WalkabilityView {
 
 	@Override
 	public boolean isStandable(GridPosition position) {
-		return (movementLevel == null || Math.abs(position.y() - movementLevel) <= levelBand) && WalkabilityView.super.isStandable(position);
+		return isStandable(position.x(), position.y(), position.z());
+	}
+
+	private boolean isStandable(int x, int y, int z) {
+		return (movementLevel == null || Math.abs(y - movementLevel) <= levelBand)
+				&& isBodyClear(x, y, z) && isBodyClear(x, y + 1, z) && cellAt(x, y - 1, z) == Cell.SAFE_SUPPORT;
 	}
 
 	@Override
 	public boolean canJumpGap(GridPosition from, GridPosition to) {
-		return movementLevel == null && canJumpFrom(from);
+		return movementLevel == null && canJumpFrom(from.x(), from.y(), from.z());
+	}
+
+	@Override
+	public boolean canJumpGap(int fromX, int fromY, int fromZ, int toX, int toY, int toZ) {
+		return movementLevel == null && canJumpFrom(fromX, fromY, fromZ);
 	}
 
 	@Override
 	public dev.agaminggod.mineagen.client.navigation.TraversalType traversalAt(GridPosition position) {
-		if (movementLevel != null) return isStandable(position) ? dev.agaminggod.mineagen.client.navigation.TraversalType.WALK : null;
-		return WalkabilityView.super.traversalAt(position);
+		return traversalAt(position.x(), position.y(), position.z());
+	}
+
+	@Override
+	public dev.agaminggod.mineagen.client.navigation.TraversalType traversalAt(int x, int y, int z) {
+		if (movementLevel != null) return isStandable(x, y, z) ? dev.agaminggod.mineagen.client.navigation.TraversalType.WALK : null;
+		if (isStandable(x, y, z)) return dev.agaminggod.mineagen.client.navigation.TraversalType.WALK;
+		Cell feet = cellAt(x, y, z);
+		if (feet == Cell.WATER) {
+			Cell above = cellAt(x, y + 1, z);
+			if (above == Cell.CLEAR || above == Cell.CLIMBABLE || above == Cell.WATER) return dev.agaminggod.mineagen.client.navigation.TraversalType.SWIM;
+		} else if (feet == Cell.CLIMBABLE && isBodyClear(x, y + 1, z)) {
+			return dev.agaminggod.mineagen.client.navigation.TraversalType.CLIMB;
+		}
+		return null;
+	}
+
+	@Override
+	public boolean isBodyClear(int x, int y, int z) {
+		Cell cell = cellAt(x, y, z);
+		return cell == Cell.CLEAR || cell == Cell.CLIMBABLE;
+	}
+
+	@Override
+	public boolean isSubmerged(int x, int y, int z) {
+		return cellAt(x, y, z) == Cell.WATER && cellAt(x, y + 1, z) == Cell.WATER;
+	}
+
+	@Override
+	public boolean isGapClear(int x, int y, int z) {
+		Cell cell = cellAt(x, y, z);
+		return cell == Cell.CLEAR || cell == Cell.CLIMBABLE || cell == Cell.WATER;
+	}
+
+	@Override
+	public int gapExposureCost(int x, int y, int z) {
+		if (cellAt(x, y, z) == Cell.HAZARD) return 40;
+		for (int depth = 1; depth <= dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_DROP_BLOCKS + 1; depth++) {
+			Cell below = cellAt(x, y - depth, z);
+			if (below == Cell.HAZARD || below == Cell.UNLOADED) return 40;
+			if (below == Cell.SAFE_SUPPORT || below == Cell.WATER) return 0;
+		}
+		return 40;
 	}
 
 	/** As {@link #of}, also noting the facts known now so a later {@link #unchanged} can tell an answer is stale. */
@@ -166,7 +229,7 @@ final class ObservedTerrain implements WalkabilityView {
 		return new SeenTerrain.Reader<>(memory, new SeenTerrain.Source<>() {
 			@Override
 			public Cell live(int x, int y, int z) {
-				Cell cell = world.cellAt(new GridPosition(x, y, z));
+				Cell cell = world.cellAt(x, y, z);
 				return cell == Cell.UNLOADED ? null : cell;
 			}
 
@@ -179,7 +242,10 @@ final class ObservedTerrain implements WalkabilityView {
 
 	/** Cells as {@code reader} knows them. */
 	static Known known(SeenTerrain.Reader<Cell> reader) {
-		return position -> reader.known(position.x(), position.y(), position.z());
+		return new Known() {
+			@Override public Cell cellAt(GridPosition position) { return reader.known(position.x(), position.y(), position.z()); }
+			@Override public Cell cellAt(int x, int y, int z) { return reader.known(x, y, z); }
+		};
 	}
 
 	/** {@link #over(WalkabilityView, SeenTerrain.Memory, long, Predicate)} with nothing remembered. */
@@ -196,21 +262,31 @@ final class ObservedTerrain implements WalkabilityView {
 	/** Cells as {@code seen} knows them, for a body with this magma protection, Soul Speed and Weaving. */
 	static Known known(SeenTerrain.Reader<BlockState> seen, BlockGetter level, boolean magmaProtected, int soulSpeed, boolean weaving) {
 		AcquiredGeometry geometry = new AcquiredGeometry(level, position -> seen.known(position.getX(), position.getY(), position.getZ()));
+		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 		return new Known() {
 			@Override
 			public Cell cellAt(GridPosition position) {
-				BlockState state = state(position);
+				return cellAt(position.x(), position.y(), position.z());
+			}
+
+			@Override
+			public Cell cellAt(int x, int y, int z) {
+				BlockState state = seen.known(x, y, z);
 				if (state == null) return null;
-				BlockPos block = new BlockPos(position.x(), position.y(), position.z());
-				var shape = geometry.shape(state, block);
+				var shape = geometry.shape(state, cursor.set(x, y, z));
 				if (shape == null) return null;
-				boolean standingWater = state.is(Blocks.WATER) && oneBlockDeep(seen, geometry, position);
+				boolean standingWater = state.is(Blocks.WATER) && oneBlockDeep(seen, geometry, x, y, z, cursor);
 				return MinecraftNavigationWorld.classifyCell(state, shape, standingWater, magmaProtected);
 			}
 
 			@Override
 			public BlockState state(GridPosition position) {
 				return seen.known(position.x(), position.y(), position.z());
+			}
+
+			@Override
+			public BlockState state(int x, int y, int z) {
+				return seen.known(x, y, z);
 			}
 
 			@Override
@@ -226,17 +302,15 @@ final class ObservedTerrain implements WalkabilityView {
 	}
 
 	/** Water one block deep on known support with known open air above (the planner walks through it). */
-	private static boolean oneBlockDeep(SeenTerrain.Reader<BlockState> seen, AcquiredGeometry geometry, GridPosition position) {
-		BlockState above = seen.known(position.x(), position.y() + 1, position.z());
-		BlockState support = seen.known(position.x(), position.y() - 1, position.z());
+	private static boolean oneBlockDeep(SeenTerrain.Reader<BlockState> seen, AcquiredGeometry geometry, int x, int y, int z,
+			BlockPos.MutableBlockPos cursor) {
+		BlockState above = seen.known(x, y + 1, z);
+		BlockState support = seen.known(x, y - 1, z);
 		if (above == null || support == null || !above.getFluidState().isEmpty()) return false;
-		BlockPos abovePosition = new BlockPos(position.x(), position.y() + 1, position.z());
-		BlockPos supportPosition = abovePosition.below(2);
-		var aboveShape = geometry.shape(above, abovePosition);
-		var supportShape = geometry.shape(support, supportPosition);
+		var aboveShape = geometry.shape(above, cursor.set(x, y + 1, z));
+		var supportShape = geometry.shape(support, cursor.set(x, y - 1, z));
 		if (aboveShape == null || supportShape == null || !aboveShape.isEmpty() || support.getFluidState().is(FluidTags.WATER)) return false;
-		return MinecraftNavigationWorld.classifyCell(support, supportShape, false)
-				== Cell.SAFE_SUPPORT;
+		return MinecraftNavigationWorld.classifyCell(support, supportShape, false) == Cell.SAFE_SUPPORT;
 	}
 
 	/**
@@ -249,18 +323,37 @@ final class ObservedTerrain implements WalkabilityView {
 
 	/** Exact acquired states used by melee rays, including unknowns and neighbour-dependent fence shapes. */
 	BlockState stateAt(GridPosition position) {
-		if (!states.containsKey(position)) states.put(position, known.state(position));
-		return states.get(position);
+		return stateAt(position.x(), position.y(), position.z());
+	}
+
+	private BlockState stateAt(int x, int y, int z) {
+		long key = BlockPos.asLong(x, y, z);
+		if (states == null) states = new Long2ObjectOpenHashMap<>(32);
+		if (!states.containsKey(key)) {
+			BlockState s = known.state(x, y, z);
+			states.put(key, s);
+			return s;
+		}
+		return states.get(key);
 	}
 
 	@Override
 	public Cell cellAt(GridPosition position) {
-		Cell cell = read.get(position);
-		if (cell == null) {
-			Cell value = known.cellAt(position);
+		return cellAt(position.x(), position.y(), position.z());
+	}
+
+	@Override
+	public Cell cellAt(int x, int y, int z) {
+		long key = BlockPos.asLong(x, y, z);
+		byte ord = read.get(key);
+		Cell cell;
+		if (ord < 0) {
+			Cell value = known.cellAt(x, y, z);
 			cell = value == null ? Cell.UNLOADED : value;
-			read.put(position, cell);
-			if (!openUnknown) openUnknown = borders(position, cell);
+			read.put(key, (byte) cell.ordinal());
+			if (!openUnknown) openUnknown = borders(x, y, z, cell);
+		} else {
+			cell = CELL_VALUES[ord];
 		}
 		if (cell == Cell.UNLOADED) unknownReads++;
 		return cell;
@@ -268,67 +361,128 @@ final class ObservedTerrain implements WalkabilityView {
 
 	@Override
 	public boolean canJumpFrom(GridPosition position) {
+		return canJumpFrom(position.x(), position.y(), position.z());
+	}
+
+	@Override
+	public boolean canJumpFrom(int x, int y, int z) {
 		if (movementLevel != null && levelBand == 0) return false;
-		return jumps.computeIfAbsent(position, key -> {
-			BlockState feet = known.state(key);
-			BlockState head = known.state(key.above());
-			BlockState support = known.state(key.below());
-			return feet == null || head == null || support == null || MinecraftNavigationWorld.canJump(feet, head, support);
-		});
+		long key = BlockPos.asLong(x, y, z);
+		if (jumps == null) {
+			jumps = new Long2ByteOpenHashMap(16);
+			jumps.defaultReturnValue((byte) -1);
+		}
+		byte cached = jumps.get(key);
+		if (cached >= 0) return cached != 0;
+		BlockState feet = known.state(x, y, z);
+		BlockState head = known.state(x, y + 1, z);
+		BlockState support = known.state(x, y - 1, z);
+		boolean result = feet == null || head == null || support == null || MinecraftNavigationWorld.canJump(feet, head, support);
+		jumps.put(key, result ? (byte) 1 : (byte) 0);
+		return result;
 	}
 
 	@Override
 	public double movementSpeedMultiplier(GridPosition position) {
-		return speeds.computeIfAbsent(position, key -> {
-			if (cellAt(key) == Cell.UNLOADED) return 1.0D;
-			BlockState feet = known.state(key);
-			BlockState head = known.state(key.above());
-			BlockState support = known.state(key.below());
-			if (feet == null || head == null || support == null) return 1.0D;
-			return MinecraftNavigationWorld.movementSpeed(feet, head, support, known.soulSpeedLevel(), known.weaving());
-		});
+		return movementSpeedMultiplier(position.x(), position.y(), position.z());
+	}
+
+	@Override
+	public double movementSpeedMultiplier(int x, int y, int z) {
+		long key = BlockPos.asLong(x, y, z);
+		if (speeds == null) {
+			speeds = new Long2DoubleOpenHashMap(32);
+			speeds.defaultReturnValue(Double.NaN);
+		}
+		double cached = speeds.get(key);
+		if (!Double.isNaN(cached)) return cached;
+		double value = 1.0D;
+		if (cellAt(x, y, z) != Cell.UNLOADED) {
+			BlockState feet = known.state(x, y, z);
+			BlockState head = known.state(x, y + 1, z);
+			BlockState support = known.state(x, y - 1, z);
+			if (feet != null && head != null && support != null) {
+				value = MinecraftNavigationWorld.movementSpeed(feet, head, support, known.soulSpeedLevel(), known.weaving());
+			}
+		}
+		speeds.put(key, value);
+		return value;
 	}
 
 	@Override
 	public boolean teleportsOnContact(GridPosition position) {
-		BlockState state = stateAt(position);
+		BlockState state = stateAt(position.x(), position.y(), position.z());
 		return state != null && (state.is(Blocks.END_PORTAL) || state.is(Blocks.END_GATEWAY));
 	}
 
 	@Override
 	public int exposureCost(GridPosition position) {
-		MinecraftNavigationWorld.StateRead read = (x, y, z) -> known.state(new GridPosition(x, y, z));
-		return (contactCost == null || cellAt(position) == Cell.UNLOADED ? 0 : contactCost.applyAsInt(position))
-				+ exposures.computeIfAbsent(position, key -> lavaFlowsInto(key) ? MinecraftNavigationWorld.LAVA_FLOW_COST
-				: MinecraftNavigationWorld.lavaExposure(read, key.x(), key.y(), key.z()) ? MinecraftNavigationWorld.LAVA_BESIDE_COST
-				: MinecraftNavigationWorld.fireBeside(read, key.x(), key.y(), key.z()) ? MinecraftNavigationWorld.FIRE_BESIDE_COST : 0);
+		return exposureCost(position.x(), position.y(), position.z());
+	}
+
+	@Override
+	public int exposureCost(int x, int y, int z) {
+		int extra = (contactCost == null || cellAt(x, y, z) == Cell.UNLOADED) ? 0
+				: contactCost.applyAsInt(new GridPosition(x, y, z));
+		long key = BlockPos.asLong(x, y, z);
+		if (exposures == null) {
+			exposures = new Long2IntOpenHashMap(32);
+			exposures.defaultReturnValue(-1);
+		}
+		int cost = exposures.get(key);
+		if (cost < 0) {
+			MinecraftNavigationWorld.StateRead stateRead = known::state;
+			cost = lavaFlowsInto(x, y, z) ? MinecraftNavigationWorld.LAVA_FLOW_COST
+					: MinecraftNavigationWorld.lavaExposure(stateRead, x, y, z) ? MinecraftNavigationWorld.LAVA_BESIDE_COST
+					: MinecraftNavigationWorld.fireBeside(stateRead, x, y, z) ? MinecraftNavigationWorld.FIRE_BESIDE_COST : 0;
+			exposures.put(key, cost);
+		}
+		return extra + cost;
 	}
 
 	/** Seen leaves under the feet cost as {@link MinecraftNavigationWorld#surfaceCost}: walking round a tree beats crossing its crown. */
 	@Override
 	public int surfaceCost(GridPosition position) {
-		BlockState below = known.state(position.below());
+		return surfaceCost(position.x(), position.y(), position.z());
+	}
+
+	@Override
+	public int surfaceCost(int x, int y, int z) {
+		BlockState below = known.state(x, y - 1, z);
 		return below != null && below.is(net.minecraft.tags.BlockTags.LEAVES) ? MinecraftNavigationWorld.LEAVES_COST : 0;
 	}
 
 	@Override
 	public boolean lavaFlowsInto(GridPosition position) {
-		return flows.computeIfAbsent(position, key -> MinecraftNavigationWorld.lavaContact(
-				(x, y, z) -> known.state(new GridPosition(x, y, z)), key.x(), key.y(), key.z()));
+		return lavaFlowsInto(position.x(), position.y(), position.z());
+	}
+
+	private boolean lavaFlowsInto(int x, int y, int z) {
+		long key = BlockPos.asLong(x, y, z);
+		if (flows == null) {
+			flows = new Long2ByteOpenHashMap(32);
+			flows.defaultReturnValue((byte) -1);
+		}
+		byte cached = flows.get(key);
+		if (cached >= 0) return cached != 0;
+		boolean result = MinecraftNavigationWorld.lavaContact(known::state, x, y, z);
+		flows.put(key, result ? (byte) 1 : (byte) 0);
+		return result;
 	}
 
 	@Override
 	public boolean lavaFillsNext(GridPosition position) {
-		return MinecraftNavigationWorld.lavaFills((x, y, z) -> known.state(new GridPosition(x, y, z)), position.x(), position.y(), position.z());
+		return MinecraftNavigationWorld.lavaFills(known::state, position.x(), position.y(), position.z());
 	}
 
 	/** True when this new read puts an unknown cell face to face with a known open one (among cells read so far). */
-	private boolean borders(GridPosition position, Cell cell) {
+	private boolean borders(int x, int y, int z, Cell cell) {
 		boolean unknown = cell == Cell.UNLOADED;
 		if (!unknown && !open(cell)) return false;
 		for (int[] face : FACES) {
-			Cell neighbour = read.get(position.offset(face[0], face[1], face[2]));
-			if (neighbour == null) continue;
+			byte ord = read.get(BlockPos.asLong(x + face[0], y + face[1], z + face[2]));
+			if (ord < 0) continue;
+			Cell neighbour = CELL_VALUES[ord];
 			if (unknown ? open(neighbour) : neighbour == Cell.UNLOADED) return true;
 		}
 		return false;
@@ -356,12 +510,12 @@ final class ObservedTerrain implements WalkabilityView {
 	void beginSlice() {
 		if (facts == null || stale) return;
 		stale = facts.changedSince(stamp, key -> {
-			GridPosition position = new GridPosition(BlockPos.getX(key), BlockPos.getY(key), BlockPos.getZ(key));
-			Cell before = read.get(position);
-			if (states.containsKey(position) && !Objects.equals(states.get(position), known.state(position))) return true;
-			if (before == null) return false;
-			Cell now = known.cellAt(position);
-			return (now == null ? Cell.UNLOADED : now) != before;
+			int x = BlockPos.getX(key), y = BlockPos.getY(key), z = BlockPos.getZ(key);
+			if (states != null && states.containsKey(key) && !Objects.equals(states.get(key), known.state(x, y, z))) return true;
+			byte ord = read.get(key);
+			if (ord < 0) return false;
+			Cell now = known.cellAt(x, y, z);
+			return (now == null ? Cell.UNLOADED : now) != CELL_VALUES[ord];
 		});
 	}
 

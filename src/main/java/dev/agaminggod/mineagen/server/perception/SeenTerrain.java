@@ -1,8 +1,8 @@
 package dev.agaminggod.mineagen.server.perception;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -107,12 +107,26 @@ public final class SeenTerrain {
 	 * known can tell whether that knowledge has moved on since.
 	 */
 	public static final class Memory<V> {
-		private record Entry<V>(V value, long tick, long until) {
-		}
+		private static final int INITIAL_CAP = 32;
+		private static final long LIFE_MASK = 0x3FFL; // up to 1023 ticks (max lifetime is 600)
+		private static final int LIFE_BITS = 10;
+		private static final long MAX_TICK_DELTA = (1L << (32 - LIFE_BITS)) - 2L;
 
-		private final Long2ObjectOpenHashMap<Entry<V>> cells = new Long2ObjectOpenHashMap<>();
-		private final LongArrayList changes = new LongArrayList();
-		private final LongArrayList changeTicks = new LongArrayList();
+		// Flat open-addressed table: keys[i], values[i], meta[i] = ((tick - tickBase) << 10) | (until - tick).
+		// Slot is occupied iff values[i] != null (values learned are always non-null).
+		private long[] keys = new long[INITIAL_CAP];
+		private Object[] values = new Object[INITIAL_CAP];
+		private int[] meta = new int[INITIAL_CAP];
+		private int mask = INITIAL_CAP - 1;
+		private int size;
+		private int maxFill = (INITIAL_CAP * 3) >>> 2;
+		private long tickBase = Long.MIN_VALUE;
+
+		// Ring buffer for recent changes (compact: avoids array-shift copies on prune).
+		private long[] changeKeys = new long[32];
+		private int[] changeTickDeltas = new int[32];
+		private int changeHead;
+		private int changeSize;
 		private long changesBase;
 		private boolean pruned;
 		private long prunedAt;
@@ -121,12 +135,12 @@ public final class SeenTerrain {
 		private final int recheckPhase = Math.floorMod(System.identityHashCode(this), (int) RECHECK_TICKS);
 
 		public int size() {
-			return cells.size();
+			return size;
 		}
 
 		/** Facts acquired so far: compare with {@link #changedSince}. */
 		public Stamp stamp() {
-			return new Stamp(this, changesBase + changes.size());
+			return new Stamp(this, changesBase + changeSize);
 		}
 
 		/**
@@ -135,53 +149,253 @@ public final class SeenTerrain {
 		 */
 		public boolean changedSince(Stamp stamp, LongPredicate differs) {
 			if (stamp.memory() != this || stamp.version() < changesBase) return true;
-			for (int index = (int) (stamp.version() - changesBase); index < changes.size(); index++) {
-				if (differs.test(changes.getLong(index))) return true;
+			int start = (int) (stamp.version() - changesBase);
+			int len = changeKeys.length;
+			int maskRing = len - 1;
+			for (int index = start; index < changeSize; index++) {
+				if (differs.test(changeKeys[(changeHead + index) & maskRing])) return true;
 			}
 			return false;
 		}
 
-		private static boolean expired(Entry<?> entry, long tick) {
-			return tick > entry.until() || tick < entry.tick();
+		private static int hash(long key) {
+			long h = key ^ (key >>> 32);
+			h ^= h >>> 16;
+			return (int) (h * 0x9E3779B9L);
 		}
 
-		private Entry<V> fresh(long key, long tick) {
-			Entry<V> entry = cells.get(key);
-			if (entry == null) return null;
-			if (expired(entry, tick)) {
-				cells.remove(key);
-				return null;
+		private long entryTick(int m) {
+			return tickBase + ((m >>> LIFE_BITS) & 0x3FFFFFL);
+		}
+
+		private long entryUntil(int m) {
+			return tickBase + ((m >>> LIFE_BITS) & 0x3FFFFFL) + (m & LIFE_MASK);
+		}
+
+		private boolean expired(int m, long tick) {
+			long t = entryTick(m);
+			return tick < t || tick > t + (m & LIFE_MASK);
+		}
+
+		private int findSlot(long key) {
+			int pos = hash(key) & mask;
+			while (true) {
+				Object v = values[pos];
+				if (v == null) return -(pos + 1);
+				if (keys[pos] == key) return pos;
+				pos = (pos + 1) & mask;
 			}
-			return entry;
+		}
+
+		private void removeAt(int pos) {
+			size--;
+			int last;
+			int slot;
+			long k;
+			while (true) {
+				last = pos;
+				pos = (pos + 1) & mask;
+				while (true) {
+					if (values[pos] == null) {
+						values[last] = null;
+						return;
+					}
+					k = keys[pos];
+					slot = hash(k) & mask;
+					if (last <= pos ? (last >= slot || slot > pos) : (last >= slot && slot > pos)) break;
+					pos = (pos + 1) & mask;
+				}
+				keys[last] = k;
+				values[last] = values[pos];
+				meta[last] = meta[pos];
+			}
+		}
+
+		private int findFreshSlot(long key, long tick) {
+			int slot = findSlot(key);
+			if (slot < 0) return -1;
+			if (expired(meta[slot], tick)) {
+				removeAt(slot);
+				return -1;
+			}
+			return slot;
 		}
 
 		/** The remembered value without touching the memory (expired entries stay until the next prune). */
+		@SuppressWarnings("unchecked")
 		V peek(long key, long tick) {
-			Entry<V> entry = cells.get(key);
-			return entry == null || expired(entry, tick) ? null : entry.value();
+			int slot = findSlot(key);
+			if (slot < 0 || expired(meta[slot], tick)) return null;
+			return (V) values[slot];
+		}
+
+		@SuppressWarnings("unchecked")
+		V freshValue(long key, long tick) {
+			int slot = findFreshSlot(key, tick);
+			return slot < 0 ? null : (V) values[slot];
+		}
+
+		long freshTick(long key, long tick) {
+			int slot = findFreshSlot(key, tick);
+			return slot < 0 ? Long.MIN_VALUE : entryTick(meta[slot]);
+		}
+
+		long freshUntil(long key, long tick) {
+			int slot = findFreshSlot(key, tick);
+			return slot < 0 ? Long.MIN_VALUE : entryUntil(meta[slot]);
+		}
+
+		long[] rememberedKeys() {
+			long[] out = new long[size];
+			int n = 0;
+			for (int i = 0; i < values.length; i++) {
+				if (values[i] != null) out[n++] = keys[i];
+			}
+			return out;
+		}
+
+		private void ensureTickBase(long tick) {
+			if (tickBase == Long.MIN_VALUE) {
+				tickBase = tick;
+				return;
+			}
+			long delta = tick - tickBase;
+			if (delta >= 0L && delta <= MAX_TICK_DELTA) return;
+			// Rebase all live entries and change ticks; happens only on extreme time jumps or >200k ticks (~3 hours).
+			long newBase = tick;
+			for (int i = 0; i < values.length; i++) {
+				if (values[i] != null) {
+					long t = entryTick(meta[i]);
+					if (t < newBase) newBase = t;
+				}
+			}
+			int ringMask = changeKeys.length - 1;
+			for (int i = 0; i < changeSize; i++) {
+				long t = tickBase + changeTickDeltas[(changeHead + i) & ringMask];
+				if (t < newBase) newBase = t;
+			}
+			if (tick - newBase > MAX_TICK_DELTA) {
+				// Time jumped so far that all older entries are expired anyway.
+				Arrays.fill(values, null);
+				size = 0;
+				changesBase += changeSize;
+				changeHead = 0;
+				changeSize = 0;
+				tickBase = tick;
+				return;
+			}
+			long shift = tickBase - newBase;
+			for (int i = 0; i < values.length; i++) {
+				if (values[i] != null) {
+					int m = meta[i];
+					long newDelta = ((m >>> LIFE_BITS) & 0x3FFFFFL) + shift;
+					meta[i] = ((int) newDelta << LIFE_BITS) | (m & (int) LIFE_MASK);
+				}
+			}
+			for (int i = 0; i < changeSize; i++) {
+				int idx = (changeHead + i) & ringMask;
+				changeTickDeltas[idx] = (int) (changeTickDeltas[idx] + shift);
+			}
+			tickBase = newBase;
 		}
 
 		void learn(long key, V value, long tick, long lifetime) {
-			Entry<V> old = fresh(key, tick);
-			boolean same = old != null && old.value().equals(value);
-			long until = same ? Math.max(old.until(), tick + lifetime) : tick + lifetime;
-			cells.put(key, new Entry<>(value, tick, until));
+			ensureTickBase(tick);
+			int slot = findSlot(key);
+			boolean same = false;
+			long until = tick + lifetime;
+			if (slot >= 0) {
+				int oldMeta = meta[slot];
+				if (!expired(oldMeta, tick)) {
+					same = values[slot].equals(value);
+					if (same) until = Math.max(entryUntil(oldMeta), until);
+				}
+				long span = Math.min(LIFE_MASK, Math.max(0L, until - tick));
+				values[slot] = value;
+				meta[slot] = ((int) (tick - tickBase) << LIFE_BITS) | (int) span;
+			} else {
+				int pos = -slot - 1;
+				keys[pos] = key;
+				values[pos] = value;
+				long span = Math.min(LIFE_MASK, Math.max(0L, until - tick));
+				meta[pos] = ((int) (tick - tickBase) << LIFE_BITS) | (int) span;
+				if (++size >= maxFill) rehash();
+			}
 			if (same) return;
-			changes.add(key);
-			changeTicks.add(tick);
+			appendChange(key, (int) (tick - tickBase));
+		}
+
+		private void appendChange(long key, int tickDelta) {
+			if (changeSize == changeKeys.length) {
+				int oldLen = changeKeys.length;
+				int newLen = oldLen << 1;
+				long[] nk = new long[newLen];
+				int[] nt = new int[newLen];
+				int tail = oldLen - changeHead;
+				System.arraycopy(changeKeys, changeHead, nk, 0, tail);
+				System.arraycopy(changeKeys, 0, nk, tail, changeHead);
+				System.arraycopy(changeTickDeltas, changeHead, nt, 0, tail);
+				System.arraycopy(changeTickDeltas, 0, nt, tail, changeHead);
+				changeKeys = nk;
+				changeTickDeltas = nt;
+				changeHead = 0;
+			}
+			int idx = (changeHead + changeSize) & (changeKeys.length - 1);
+			changeKeys[idx] = key;
+			changeTickDeltas[idx] = tickDelta;
+			changeSize++;
+		}
+
+		private void rehash() {
+			int newCap = keys.length << 1;
+			int newMask = newCap - 1;
+			long[] nk = new long[newCap];
+			Object[] nv = new Object[newCap];
+			int[] nm = new int[newCap];
+			for (int i = 0; i < values.length; i++) {
+				Object v = values[i];
+				if (v == null) continue;
+				long k = keys[i];
+				int pos = hash(k) & newMask;
+				while (nv[pos] != null) pos = (pos + 1) & newMask;
+				nk[pos] = k;
+				nv[pos] = v;
+				nm[pos] = meta[i];
+			}
+			keys = nk;
+			values = nv;
+			meta = nm;
+			mask = newMask;
+			maxFill = (newCap * 3) >>> 2;
 		}
 
 		void prune(long tick) {
 			if (pruned && tick >= prunedAt && tick - prunedAt < RECHECK_TICKS) return;
 			pruned = true;
 			prunedAt = tick;
-			cells.values().removeIf(entry -> expired(entry, tick));
-			int old = 0;
-			while (old < changeTicks.size() && (tick - changeTicks.getLong(old) > WALKED_MEMORY_TICKS || tick < changeTicks.getLong(old))) old++;
-			if (old == 0) return;
-			changes.removeElements(0, old);
-			changeTicks.removeElements(0, old);
-			changesBase += old;
+			if (size > 0) {
+				for (int i = 0; i < values.length; ) {
+					if (values[i] != null && expired(meta[i], tick)) {
+						removeAt(i);
+					} else {
+						i++;
+					}
+				}
+			}
+			if (changeSize > 0) {
+				int ringMask = changeKeys.length - 1;
+				int old = 0;
+				while (old < changeSize) {
+					long ct = tickBase + changeTickDeltas[(changeHead + old) & ringMask];
+					if (tick - ct > WALKED_MEMORY_TICKS || tick < ct) old++;
+					else break;
+				}
+				if (old > 0) {
+					changeHead = (changeHead + old) & ringMask;
+					changeSize -= old;
+					changesBase += old;
+				}
+			}
 		}
 	}
 
@@ -193,17 +407,16 @@ public final class SeenTerrain {
 		private final Memory<V> memory;
 		private final Source<V> source;
 		private final long tick;
-		private final LongOpenHashSet hidden;
-		private final Long2ObjectOpenHashMap<Object> read = new Long2ObjectOpenHashMap<>();
-		private final LongOpenHashSet seenNow = new LongOpenHashSet();
-		private final LongOpenHashSet eyeSeen = new LongOpenHashSet();
+		private LongOpenHashSet hidden;
+		private Long2ObjectOpenHashMap<Object> read;
+		private LongOpenHashSet eyeSeen;
 
 		/** {@code hidden}: cells this pose already failed to see (shared while the pose holds), or a new set. */
 		public Reader(Memory<V> memory, Source<V> source, long tick, LongOpenHashSet hidden) {
 			this.memory = Objects.requireNonNull(memory, "memory must not be null");
 			this.source = Objects.requireNonNull(source, "source must not be null");
 			this.tick = tick;
-			this.hidden = hidden == null ? new LongOpenHashSet() : hidden;
+			this.hidden = hidden;
 			memory.prune(tick);
 		}
 
@@ -235,8 +448,12 @@ public final class SeenTerrain {
 		@SuppressWarnings("unchecked")
 		public V known(int x, int y, int z) {
 			long key = BlockPos.asLong(x, y, z);
-			Object cached = read.get(key);
-			if (cached != null) return cached == UNKNOWN ? null : (V) cached;
+			if (read != null) {
+				Object cached = read.get(key);
+				if (cached != null) return cached == UNKNOWN ? null : (V) cached;
+			} else {
+				read = new Long2ObjectOpenHashMap<>(32);
+			}
 			V value = resolve(key, x, y, z);
 			read.put(key, value == null ? UNKNOWN : value);
 			return value;
@@ -247,41 +464,43 @@ public final class SeenTerrain {
 		 * only needs "is it known as X" can skip {@link #known} for a cell that is neither remembered nor X now.
 		 */
 		public boolean remembers(int x, int y, int z) {
-			return memory.fresh(BlockPos.asLong(x, y, z), tick) != null;
+			return memory.freshValue(BlockPos.asLong(x, y, z), tick) != null;
 		}
 
 		/** Remembered positions and values only, with no world read or sight ray, for recalling distant landings. */
 		public long[] rememberedPositions() {
-			return memory.cells.keySet().toLongArray();
+			return memory.rememberedKeys();
 		}
 
 		public V recalled(int x, int y, int z) {
-			Memory.Entry<V> entry = memory.fresh(BlockPos.asLong(x, y, z), tick);
-			return entry == null ? null : entry.value();
+			return memory.freshValue(BlockPos.asLong(x, y, z), tick);
 		}
 
 		public int recalledAge(int x, int y, int z) {
-			Memory.Entry<V> entry = memory.fresh(BlockPos.asLong(x, y, z), tick);
-			return entry == null ? 0 : (int) Math.max(0L, (tick - entry.tick() + 19L) / 20L);
+			long t = memory.freshTick(BlockPos.asLong(x, y, z), tick);
+			return t == Long.MIN_VALUE ? 0 : (int) Math.max(0L, (tick - t + 19L) / 20L);
 		}
 
 		public boolean touches(int x, int y, int z) {
 			return source.touches(x, y, z);
 		}
 
+		@SuppressWarnings("unchecked")
 		private V resolve(long key, int x, int y, int z) {
-			Memory.Entry<V> remembered = memory.fresh(key, tick);
+			int slot = memory.findFreshSlot(key, tick);
+			V rememberedValue = slot < 0 ? null : (V) memory.values[slot];
+			long rememberedTick = slot < 0 ? Long.MIN_VALUE : memory.entryTick(memory.meta[slot]);
 			V live = source.live(x, y, z);
-			if (live == null) return remembered == null ? null : remembered.value();
-			if (remembered != null && remembered.value().equals(live)) {
+			if (live == null) return rememberedValue;
+			if (rememberedValue != null && rememberedValue.equals(live)) {
 				// Seen or hidden, the answer is the same value: no ray, except a once-a-second check that keeps the
 				// last-seen tick on the last actual sighting.
-				if (tick - remembered.tick() >= RECHECK_TICKS && Math.floorMod(tick, RECHECK_TICKS) == memory.recheckPhase) {
+				if (tick - rememberedTick >= RECHECK_TICKS && Math.floorMod(tick, RECHECK_TICKS) == memory.recheckPhase) {
 					perceive(key, x, y, z, live);
 				}
 				return live;
 			}
-			return perceive(key, x, y, z, live) ? live : remembered == null ? null : remembered.value();
+			return perceive(key, x, y, z, live) ? live : rememberedValue;
 		}
 
 		/** Touch or sight now: remembers the live value from this tick. */
@@ -293,17 +512,18 @@ public final class SeenTerrain {
 			} else {
 				return false;
 			}
-			seenNow.add(key);
 			return true;
 		}
 
 		private boolean eye(long key, int x, int y, int z) {
-			if (eyeSeen.contains(key)) return true;
-			if (hidden.contains(key)) return false;
+			if (eyeSeen != null && eyeSeen.contains(key)) return true;
+			if (hidden != null && hidden.contains(key)) return false;
 			if (source.sees(x, y, z)) {
+				if (eyeSeen == null) eyeSeen = new LongOpenHashSet(16);
 				eyeSeen.add(key);
 				return true;
 			}
+			if (hidden == null) hidden = new LongOpenHashSet(16);
 			hidden.add(key);
 			return false;
 		}
@@ -313,6 +533,7 @@ public final class SeenTerrain {
 			refreshEye(key, x, y, z);
 			V live = source.live(x, y, z);
 			if (live == null || !perceive(key, x, y, z, live)) return false;
+			if (read == null) read = new Long2ObjectOpenHashMap<>(16);
 			read.put(key, live);
 			return true;
 		}
@@ -327,34 +548,34 @@ public final class SeenTerrain {
 			V live = source.live(x, y, z);
 			if (live == null || !eye(key, x, y, z)) return false;
 			memory.learn(key, live, tick, MEMORY_TICKS);
-			seenNow.add(key);
+			if (read == null) read = new Long2ObjectOpenHashMap<>(16);
 			read.put(key, live);
 			return true;
 		}
 
 		/** Current sight replaces both positive and negative cached evidence, even at an unchanged pose/tick. */
 		private void refreshEye(long key, int x, int y, int z) {
-			seenNow.remove(key);
 			if (source.seesNow(x, y, z)) {
-				hidden.remove(key);
+				if (hidden != null) hidden.remove(key);
+				if (eyeSeen == null) eyeSeen = new LongOpenHashSet(16);
 				eyeSeen.add(key);
 			} else {
-				eyeSeen.remove(key);
+				if (eyeSeen != null) eyeSeen.remove(key);
+				if (hidden == null) hidden = new LongOpenHashSet(16);
 				hidden.add(key);
 			}
 		}
 
 		/** Last tick this acquired fact remains known, without reading the world or casting a sight ray. */
 		public long rememberedUntil(int x, int y, int z) {
-			Memory.Entry<V> entry = memory.fresh(BlockPos.asLong(x, y, z), tick);
-			return entry == null ? Long.MIN_VALUE : entry.until();
+			return memory.freshUntil(BlockPos.asLong(x, y, z), tick);
 		}
 
 		/** 0 for a cell seen now or unknown; otherwise whole seconds (at least 1) since the remembered cell was perceived. */
 		public int secondsSinceSeen(int x, int y, int z) {
 			if (seesNow(x, y, z)) return 0;
-			Memory.Entry<V> remembered = memory.fresh(BlockPos.asLong(x, y, z), tick);
-			return remembered == null ? 0 : (int) Math.max(1L, (tick - remembered.tick() + 19L) / 20L);
+			long t = memory.freshTick(BlockPos.asLong(x, y, z), tick);
+			return t == Long.MIN_VALUE ? 0 : (int) Math.max(1L, (tick - t + 19L) / 20L);
 		}
 	}
 
@@ -448,7 +669,7 @@ public final class SeenTerrain {
 		if (samePose && state.reader != null && state.reader.tick() == tick) return state.reader;
 		feel(player);
 		if (!samePose || state.hidden == null || tick - state.poseSince >= RECHECK_TICKS || tick < state.poseSince) {
-			state.hidden = new LongOpenHashSet();
+			state.hidden = new LongOpenHashSet(16);
 			state.poseSince = tick;
 		}
 		state.eye = eye;
@@ -464,10 +685,6 @@ public final class SeenTerrain {
 		return new Source<>() {
 			// Built on the first sight ray: most ticks answer every read from memory.
 			private ObservationVisibility.Frame sight;
-			// A frame built by sees() is asked each cell at most once (the Reader resolves a cell once, and seesNow
-			// replaces the frame), so it skips the frame's memo. A frame built by seesNow() keeps it: a later sees()
-			// can ask that same cell again once another Reader of this pose has taken it out of the shared hidden set.
-			private boolean sightMemoized;
 
 			@Override
 			public BlockState live(int x, int y, int z) {
@@ -478,13 +695,12 @@ public final class SeenTerrain {
 			@Override
 			public boolean sees(int x, int y, int z) {
 				if (sight == null) sight = ObservationVisibility.frame(level, player);
-				return sightMemoized ? sight.seesCell(cursor.set(x, y, z)) : sight.seesCellOnce(cursor.set(x, y, z));
+				return sight.seesCell(cursor.set(x, y, z));
 			}
 
 			@Override
 			public boolean seesNow(int x, int y, int z) {
 				sight = ObservationVisibility.frame(level, player);
-				sightMemoized = true;
 				return sight.seesCell(cursor.set(x, y, z));
 			}
 

@@ -20,6 +20,7 @@ public final class AgentRegistry {
 	private final int maxAgents;
 	private final int queueLimit;
 	private final Map<AgentId, AgentRecord> records;
+	private List<AgentRecord> cachedRecords;
 	private final Map<String, AgentId> legacyNameAliases;
 	// Selectors of removed agents that a surviving agent could still generate: they resolve to nobody.
 	private final Set<String> retiredLegacyAliases;
@@ -49,7 +50,20 @@ public final class AgentRegistry {
 				"queueLimit",
 				AgentConstants.MAX_CONFIGURED_QUEUE_LIMIT
 		);
-		this.records = new LinkedHashMap<>(Objects.requireNonNull(initialRecords, "initialRecords must not be null"));
+		this.records = new LinkedHashMap<>(Objects.requireNonNull(initialRecords, "initialRecords must not be null")) {
+			@Override public AgentRecord put(AgentId key, AgentRecord value) {
+				cachedRecords = null;
+				return super.put(key, value);
+			}
+			@Override public AgentRecord remove(Object key) {
+				cachedRecords = null;
+				return super.remove(key);
+			}
+			@Override public void clear() {
+				cachedRecords = null;
+				super.clear();
+			}
+		};
 		this.legacyNameAliases = new LinkedHashMap<>(Objects.requireNonNull(
 				initialLegacyNameAliases, "initialLegacyNameAliases must not be null"));
 		this.retiredLegacyAliases = new java.util.LinkedHashSet<>(Objects.requireNonNull(
@@ -666,9 +680,13 @@ public final class AgentRegistry {
 	}
 
 	public synchronized List<AgentRecord> records() {
-		return records.values().stream()
-				.sorted(Comparator.comparingLong(AgentRecord::createdAtEpochMs).thenComparing(AgentRecord::agentId))
-				.toList();
+		List<AgentRecord> cached = cachedRecords;
+		if (cached != null) return cached;
+		ArrayList<AgentRecord> sorted = new ArrayList<>(records.values());
+		sorted.sort(Comparator.comparingLong(AgentRecord::createdAtEpochMs).thenComparing(AgentRecord::agentId));
+		cached = List.copyOf(sorted);
+		cachedRecords = cached;
+		return cached;
 	}
 
 	public synchronized List<String> selectors() {

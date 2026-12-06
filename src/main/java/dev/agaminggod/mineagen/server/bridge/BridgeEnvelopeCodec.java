@@ -7,24 +7,21 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
-import com.google.gson.stream.JsonReader;
-import com.google.gson.stream.JsonToken;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.io.Writer;
-import java.util.Base64;
-import java.util.function.Supplier;
-import java.io.StringReader;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.HashSet;
+import java.util.Base64;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 public final class BridgeEnvelopeCodec {
 	public static final int MAX_LINE_BYTES = 65_536;
 	private static final int SMALL_FRAME_HINT = 512;
+	private static final int MAX_POOLED_BUFFER = 131_072;
 	// 256 queued specs: escaped 4096-character requests, 64 identifiers (256 chars),
 	// 16 predicate leaves with 16 properties of 64+128 chars, plus current goal and metadata fit below this bound.
 	static final int MAX_REGISTRY_ENTRY_BYTES = 128 * 1024 * 1024;
@@ -35,19 +32,58 @@ public final class BridgeEnvelopeCodec {
 			"protocolVersion", "serverInstanceId", "agentId", "type", "messageId", "payload"
 	);
 	private static final Gson GSON = new GsonBuilder().serializeNulls().create();
+
+	// Pre-encoded ASCII envelope field prefixes matching exact Gson field order.
+	private static final byte[] PREFIX_PROTOCOL = "{\"protocolVersion\":".getBytes(StandardCharsets.US_ASCII);
+	private static final byte[] PREFIX_SERVER = ",\"serverInstanceId\":".getBytes(StandardCharsets.US_ASCII);
+	private static final byte[] PREFIX_AGENT = ",\"agentId\":".getBytes(StandardCharsets.US_ASCII);
+	private static final byte[] PREFIX_TYPE = ",\"type\":".getBytes(StandardCharsets.US_ASCII);
+	private static final byte[] PREFIX_MESSAGE = ",\"messageId\":".getBytes(StandardCharsets.US_ASCII);
+	private static final byte[] PREFIX_PAYLOAD = ",\"payload\":".getBytes(StandardCharsets.US_ASCII);
+	private static final int ENVELOPE_FIXED_OVERHEAD = PREFIX_PROTOCOL.length + PREFIX_SERVER.length
+			+ PREFIX_AGENT.length + PREFIX_TYPE.length + PREFIX_MESSAGE.length + PREFIX_PAYLOAD.length + 1;
+	private static final byte[] NULL_BYTES = "null".getBytes(StandardCharsets.US_ASCII);
+	private static final byte[] TRUE_BYTES = "true".getBytes(StandardCharsets.US_ASCII);
+	private static final byte[] FALSE_BYTES = "false".getBytes(StandardCharsets.US_ASCII);
+	private static final byte[] HEX = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
+
+	// HTML-safe escape table for ASCII < 128 matching Gson's default JsonWriter HTML_SAFE_REPLACEMENT_CHARS.
+	private static final byte[][] ASCII_ESCAPES = new byte[128][];
+	static {
+		for (int i = 0; i < 0x20; i++) {
+			ASCII_ESCAPES[i] = String.format("\\u%04x", i).getBytes(StandardCharsets.US_ASCII);
+		}
+		ASCII_ESCAPES['"'] = "\\\"".getBytes(StandardCharsets.US_ASCII);
+		ASCII_ESCAPES['\\'] = "\\\\".getBytes(StandardCharsets.US_ASCII);
+		ASCII_ESCAPES['\t'] = "\\t".getBytes(StandardCharsets.US_ASCII);
+		ASCII_ESCAPES['\b'] = "\\b".getBytes(StandardCharsets.US_ASCII);
+		ASCII_ESCAPES['\n'] = "\\n".getBytes(StandardCharsets.US_ASCII);
+		ASCII_ESCAPES['\r'] = "\\r".getBytes(StandardCharsets.US_ASCII);
+		ASCII_ESCAPES['\f'] = "\\f".getBytes(StandardCharsets.US_ASCII);
+		ASCII_ESCAPES['<'] = "\\u003c".getBytes(StandardCharsets.US_ASCII);
+		ASCII_ESCAPES['>'] = "\\u003e".getBytes(StandardCharsets.US_ASCII);
+		ASCII_ESCAPES['&'] = "\\u0026".getBytes(StandardCharsets.US_ASCII);
+		ASCII_ESCAPES['='] = "\\u003d".getBytes(StandardCharsets.US_ASCII);
+		ASCII_ESCAPES['\''] = "\\u0027".getBytes(StandardCharsets.US_ASCII);
+	}
+	private static final byte[] ESC_2028 = "\\u2028".getBytes(StandardCharsets.US_ASCII);
+	private static final byte[] ESC_2029 = "\\u2029".getBytes(StandardCharsets.US_ASCII);
+
+	private static final ThreadLocal<FastUtf8Writer> THREAD_WRITER = ThreadLocal.withInitial(() -> new FastUtf8Writer(4096));
+
 	/** Size of the last observation frame plus slack, so the next one is written without regrowing its buffer. */
 	private volatile int observationFrameHint = SMALL_FRAME_HINT;
 
 	public BridgeEnvelope decode(String line) {
-		if (line == null || line.getBytes(StandardCharsets.UTF_8).length > MAX_LINE_BYTES) {
+		if (line == null || utf8LengthExceeds(line, MAX_LINE_BYTES)) {
 			throw new BridgeProtocolException("LINE_TOO_LARGE", "Protocol line exceeds " + MAX_LINE_BYTES + " bytes");
 		}
 		JsonElement parsed;
 		try {
-			parsed = decodeUniqueJson(line);
+			parsed = FastJsonParser.parseStrict(line);
 		} catch (BridgeProtocolException exception) {
 			throw exception;
-		} catch (RuntimeException | IOException exception) {
+		} catch (RuntimeException exception) {
 			throw new BridgeProtocolException("MALFORMED_JSON", "Protocol line is not valid JSON", exception);
 		}
 		if (!parsed.isJsonObject()) {
@@ -59,9 +95,11 @@ public final class BridgeEnvelopeCodec {
 				throw new BridgeProtocolException("MISSING_FIELD", "Missing envelope field: " + field);
 			}
 		}
-		for (String field : object.keySet()) {
-			if (!FIELDS.contains(field)) {
-				throw new BridgeProtocolException("INVALID_FIELD", "Unknown envelope field: " + field);
+		if (object.size() != FIELDS.size()) {
+			for (String field : object.keySet()) {
+				if (!FIELDS.contains(field)) {
+					throw new BridgeProtocolException("INVALID_FIELD", "Unknown envelope field: " + field);
+				}
 			}
 		}
 		if (!object.get("payload").isJsonObject()) {
@@ -77,64 +115,54 @@ public final class BridgeEnvelopeCodec {
 		);
 	}
 
-	private static JsonElement decodeUniqueJson(String line) throws IOException {
-		try (JsonReader reader = new JsonReader(new StringReader(line))) {
-			reader.setLenient(false);
-			JsonElement value = readElement(reader);
-			if (reader.peek() != JsonToken.END_DOCUMENT) throw new BridgeProtocolException("MALFORMED_JSON", "Protocol line has trailing content");
-			return value;
-		}
-	}
-
-	private static JsonElement readElement(JsonReader reader) throws IOException {
-		return switch (reader.peek()) {
-			case BEGIN_OBJECT -> readObject(reader);
-			case BEGIN_ARRAY -> readArray(reader);
-			case STRING -> new JsonPrimitive(reader.nextString());
-			case NUMBER -> new JsonPrimitive(new BigDecimal(reader.nextString()));
-			case BOOLEAN -> new JsonPrimitive(reader.nextBoolean());
-			case NULL -> {
-				reader.nextNull();
-				yield JsonNull.INSTANCE;
+	private static boolean utf8LengthExceeds(String s, int limit) {
+		int len = s.length();
+		if (len * 3 <= limit) return false;
+		if (len > limit) return true;
+		int bytes = 0;
+		for (int i = 0; i < len; i++) {
+			char c = s.charAt(i);
+			if (c < 0x80) {
+				bytes++;
+			} else if (c < 0x800) {
+				bytes += 2;
+			} else if (Character.isHighSurrogate(c) && i + 1 < len && Character.isLowSurrogate(s.charAt(i + 1))) {
+				bytes += 4;
+				i++;
+			} else if (Character.isSurrogate(c)) {
+				bytes++;
+			} else {
+				bytes += 3;
 			}
-			default -> throw new BridgeProtocolException("MALFORMED_JSON", "Protocol line has an invalid JSON token");
-		};
-	}
-
-	private static JsonObject readObject(JsonReader reader) throws IOException {
-		JsonObject object = new JsonObject();
-		Set<String> names = new HashSet<>();
-		reader.beginObject();
-		while (reader.hasNext()) {
-			String name = reader.nextName();
-			if (!names.add(name)) throw new BridgeProtocolException("DUPLICATE_FIELD", "Duplicate JSON field: " + name);
-			object.add(name, readElement(reader));
+			if (bytes > limit) return true;
 		}
-		reader.endObject();
-		return object;
-	}
-
-	private static JsonArray readArray(JsonReader reader) throws IOException {
-		JsonArray array = new JsonArray();
-		reader.beginArray();
-		while (reader.hasNext()) array.add(readElement(reader));
-		reader.endArray();
-		return array;
+		return false;
 	}
 
 	private static String requiredString(JsonObject object, String field) {
-		if (!object.get(field).isJsonPrimitive() || !object.get(field).getAsJsonPrimitive().isString()) {
+		JsonElement el = object.get(field);
+		if (!el.isJsonPrimitive() || !el.getAsJsonPrimitive().isString()) {
 			throw new BridgeProtocolException("INVALID_FIELD", field + " must be a JSON string");
 		}
-		return object.get(field).getAsString();
+		return el.getAsString();
 	}
 
 	private static int requiredInteger(JsonObject object, String field) {
-		if (!object.get(field).isJsonPrimitive() || !object.get(field).getAsJsonPrimitive().isNumber()) {
+		JsonElement el = object.get(field);
+		if (!el.isJsonPrimitive() || !el.getAsJsonPrimitive().isNumber()) {
 			throw new BridgeProtocolException("INVALID_FIELD", field + " must be a JSON number");
 		}
+		Number num = el.getAsJsonPrimitive().getAsNumber();
+		if (num instanceof Long l) {
+			long v = l;
+			if (v < Integer.MIN_VALUE || v > Integer.MAX_VALUE) {
+				throw new BridgeProtocolException("INVALID_FIELD", field + " must be an integer");
+			}
+			return (int) v;
+		}
+		if (num instanceof Integer i) return i;
 		try {
-			return object.get(field).getAsBigDecimal().intValueExact();
+			return el.getAsBigDecimal().intValueExact();
 		} catch (ArithmeticException exception) {
 			throw new BridgeProtocolException("INVALID_FIELD", field + " must be an integer", exception);
 		}
@@ -173,9 +201,13 @@ public final class BridgeEnvelopeCodec {
 		Objects.requireNonNull(type, "type must not be null");
 		Objects.requireNonNull(messageId, "messageId must not be null");
 		Objects.requireNonNull(payload, "payload must not be null");
-		Utf8Sink sink = new Utf8Sink(false, 0);
-		writeEnvelope(protocolVersion, serverInstanceId, agentId, type, messageId, payload, sink);
-		return sink.finish();
+		return ENVELOPE_FIXED_OVERHEAD
+				+ longDecimalLength(protocolVersion)
+				+ quotedStringBytes(serverInstanceId)
+				+ quotedStringBytes(agentId)
+				+ quotedStringBytes(type)
+				+ quotedStringBytes(messageId)
+				+ elementBytes(payload);
 	}
 
 	/** Preflight logical publication before lifecycle commit; fragments consume one queue slot. */
@@ -307,123 +339,535 @@ public final class BridgeEnvelopeCodec {
 	}
 
 	private EncodedFrame encodedFrameUnchecked(BridgeEnvelope envelope) {
-		BridgeEnvelope checked = java.util.Objects.requireNonNull(envelope, "envelope must not be null");
+		BridgeEnvelope checked = Objects.requireNonNull(envelope, "envelope must not be null");
 		EncodedFrame cached = checked.encodedFrame();
 		if (cached != null) return cached;
-		// Written straight to UTF-8 with the newline delimiter; large observations skip the String and its two byte copies.
 		boolean observation = "observation".equals(checked.type());
-		Utf8Sink sink = new Utf8Sink(true, observation ? observationFrameHint : SMALL_FRAME_HINT);
-		writeEnvelope(checked.protocolVersion(), checked.serverInstanceId(), checked.agentId(), checked.type(),
-				checked.messageId(), checked.payloadView(), sink);
-		sink.write('\n');
-		byte[] wireBytes = sink.toByteArray();
+		FastUtf8Writer writer = THREAD_WRITER.get();
+		writer.reset(observation ? observationFrameHint : SMALL_FRAME_HINT);
+		writer.writeRaw(PREFIX_PROTOCOL);
+		writer.writeLong(checked.protocolVersion());
+		writer.writeRaw(PREFIX_SERVER);
+		writer.writeQuotedString(checked.serverInstanceId());
+		writer.writeRaw(PREFIX_AGENT);
+		writer.writeQuotedString(checked.agentId());
+		writer.writeRaw(PREFIX_TYPE);
+		writer.writeQuotedString(checked.type());
+		writer.writeRaw(PREFIX_MESSAGE);
+		writer.writeQuotedString(checked.messageId());
+		writer.writeRaw(PREFIX_PAYLOAD);
+		writer.writeElement(checked.payloadView());
+		writer.writeByte('}');
+		writer.writeByte('\n');
+		byte[] wireBytes = writer.copyAndTrim();
 		if (observation) observationFrameHint = wireBytes.length + (wireBytes.length >> 3);
 		EncodedFrame encoded = new EncodedFrame(wireBytes);
 		checked.cacheEncodedFrame(encoded);
 		return checked.encodedFrame();
 	}
 
-	private static void writeEnvelope(
-			int protocolVersion,
-			String serverInstanceId,
-			String agentId,
-			String type,
-			String messageId,
-			JsonObject payload,
-			Writer output
-	) {
-		JsonObject object = new JsonObject();
-		object.addProperty("protocolVersion", protocolVersion);
-		object.addProperty("serverInstanceId", serverInstanceId);
-		object.addProperty("agentId", agentId);
-		object.addProperty("type", type);
-		object.addProperty("messageId", messageId);
-		object.add("payload", payload);
-		GSON.toJson(object, output);
+	// --- Zero-allocation exact Gson UTF-8 byte sizing ---
+
+	public static int jsonElementUtf8Bytes(JsonElement el) {
+		return elementBytes(el);
 	}
 
-	/**
-	 * Gson output as UTF-8, byte for byte what {@code String.getBytes(UTF_8)} returns (a lone surrogate becomes '?'),
-	 * either only counted or also kept. Counting needs no buffer at all.
-	 */
-	private static final class Utf8Sink extends Writer {
-		private final boolean keep;
-		private byte[] bytes;
-		private int length;
-		private char pendingHigh;
-
-		Utf8Sink(boolean keep, int capacityHint) {
-			this.keep = keep;
-			this.bytes = keep ? new byte[Math.max(256, capacityHint)] : null;
-		}
-
-		@Override public void write(int value) { put((char) value); }
-
-		@Override public void write(char[] buffer, int offset, int count) {
-			for (int index = offset, end = offset + count; index < end; index++) put(buffer[index]);
-		}
-
-		@Override public void write(String text, int offset, int count) {
-			for (int index = offset, end = offset + count; index < end; index++) put(text.charAt(index));
-		}
-
-		@Override public void flush() { }
-
-		@Override public void close() { }
-
-		int finish() {
-			if (pendingHigh != 0) {
-				pendingHigh = 0;
-				emit('?');
+	static int elementBytes(JsonElement el) {
+		if (el == null || el.isJsonNull()) return 4;
+		if (el instanceof JsonPrimitive p) return primitiveBytes(p);
+		if (el instanceof JsonObject obj) {
+			int size = obj.size();
+			if (size == 0) return 2;
+			int total = 2 + (size - 1);
+			for (Map.Entry<String, JsonElement> e : obj.entrySet()) {
+				total += quotedStringBytes(e.getKey()) + 1 + elementBytes(e.getValue());
 			}
-			return length;
+			return total;
+		}
+		if (el instanceof JsonArray arr) {
+			int size = arr.size();
+			if (size == 0) return 2;
+			int total = 2 + (size - 1);
+			for (int i = 0; i < size; i++) total += elementBytes(arr.get(i));
+			return total;
+		}
+		return 4;
+	}
+
+	private static int primitiveBytes(JsonPrimitive p) {
+		if (p.isString()) return quotedStringBytes(p.getAsString());
+		if (p.isBoolean()) return p.getAsBoolean() ? 4 : 5;
+		Number num = p.getAsNumber();
+		if (num instanceof Integer || num instanceof Long || num instanceof Short || num instanceof Byte) {
+			return longDecimalLength(num.longValue());
+		}
+		if (num instanceof Double d) {
+			double v = d;
+			if (!Double.isFinite(v)) throw new IllegalArgumentException("Numeric values must be finite, but was " + v);
+		} else if (num instanceof Float f) {
+			float v = f;
+			if (!Float.isFinite(v)) throw new IllegalArgumentException("Numeric values must be finite, but was " + v);
+		}
+		return num.toString().length();
+	}
+
+	private static int quotedStringBytes(String s) {
+		int len = s.length();
+		int extra = 2;
+		for (int i = 0; i < len; i++) {
+			char c = s.charAt(i);
+			if (c >= 0x20 && c < 0x80) {
+				if (c == '"' || c == '\\') extra += 1;
+				else if (c == '<' || c == '>' || c == '&' || c == '=' || c == '\'') extra += 5;
+			} else if (c < 0x20) {
+				extra += (c == '\b' || c == '\f' || c == '\n' || c == '\r' || c == '\t') ? 1 : 5;
+			} else if (c < 0x800) {
+				extra += 1;
+			} else if (c == '\u2028' || c == '\u2029') {
+				extra += 5;
+			} else if (Character.isHighSurrogate(c)) {
+				if (i + 1 < len && Character.isLowSurrogate(s.charAt(i + 1))) {
+					extra += 2;
+					i++;
+				}
+			} else if (!Character.isLowSurrogate(c)) {
+				extra += 2;
+			}
+		}
+		return len + extra;
+	}
+
+	private static int longDecimalLength(long v) {
+		if (v == Long.MIN_VALUE) return 20;
+		int len = 1;
+		if (v < 0L) { len = 2; v = -v; }
+		if (v >= 100_000_000L) { len += 8; v /= 100_000_000L; }
+		if (v >= 10_000L) { len += 4; v /= 10_000L; }
+		if (v >= 100L) { len += 2; v /= 100L; }
+		if (v >= 10L) len += 1;
+		return len;
+	}
+
+	// --- Direct UTF-8 JSON serializer matching Gson serializeNulls() + HTML-safe escaping byte-for-byte ---
+
+	private static final class FastUtf8Writer {
+		private byte[] buf;
+		private int pos;
+		private final byte[] numScratch = new byte[24];
+
+		FastUtf8Writer(int initialCapacity) {
+			this.buf = new byte[initialCapacity];
 		}
 
-		byte[] toByteArray() {
-			finish();
-			return Arrays.copyOf(bytes, length);
+		void reset(int hint) {
+			this.pos = 0;
+			if (buf.length < hint) buf = new byte[Math.max(hint, buf.length << 1)];
 		}
 
-		private void put(char value) {
-			if (value < 0x80 && pendingHigh == 0) {
-				emit(value);
+		byte[] copyAndTrim() {
+			byte[] result = Arrays.copyOf(buf, pos);
+			if (buf.length > MAX_POOLED_BUFFER) buf = new byte[4096];
+			return result;
+		}
+
+		private void ensure(int extra) {
+			int needed = pos + extra;
+			if (needed > buf.length) {
+				int next = buf.length << 1;
+				while (next < needed) next <<= 1;
+				buf = Arrays.copyOf(buf, next);
+			}
+		}
+
+		void writeByte(int b) {
+			ensure(1);
+			buf[pos++] = (byte) b;
+		}
+
+		void writeRaw(byte[] raw) {
+			int n = raw.length;
+			ensure(n);
+			System.arraycopy(raw, 0, buf, pos, n);
+			pos += n;
+		}
+
+		void writeAsciiString(String s) {
+			int n = s.length();
+			ensure(n);
+			byte[] b = buf;
+			int p = pos;
+			for (int i = 0; i < n; i++) b[p++] = (byte) s.charAt(i);
+			pos = p;
+		}
+
+		void writeLong(long v) {
+			if (v == 0L) { writeByte('0'); return; }
+			if (v == Long.MIN_VALUE) { writeAsciiString("-9223372036854775808"); return; }
+			boolean neg = v < 0L;
+			if (neg) v = -v;
+			int idx = numScratch.length;
+			while (v > 0L) {
+				long q = v / 10L;
+				numScratch[--idx] = (byte) ('0' + (v - q * 10L));
+				v = q;
+			}
+			if (neg) numScratch[--idx] = '-';
+			int len = numScratch.length - idx;
+			ensure(len);
+			System.arraycopy(numScratch, idx, buf, pos, len);
+			pos += len;
+		}
+
+		void writeQuotedString(String s) {
+			int len = s.length();
+			ensure(len + 2);
+			byte[] b = buf;
+			int p = pos;
+			b[p++] = '"';
+			int i = 0;
+			// Fast ASCII unescaped prefix/whole-string loop (covers >99% of JSON keys and IDs).
+			for (; i < len; i++) {
+				char c = s.charAt(i);
+				if (c >= 0x20 && c < 0x80 && c != '"' && c != '\\' && c != '<' && c != '>' && c != '&' && c != '=' && c != '\'') {
+					b[p++] = (byte) c;
+				} else {
+					break;
+				}
+			}
+			if (i == len) {
+				b[p++] = '"';
+				pos = p;
 				return;
 			}
-			if (pendingHigh != 0) {
-				char high = pendingHigh;
-				pendingHigh = 0;
-				if (Character.isLowSurrogate(value)) {
-					int codePoint = Character.toCodePoint(high, value);
-					emit(0xF0 | (codePoint >> 18));
-					emit(0x80 | ((codePoint >> 12) & 0x3F));
-					emit(0x80 | ((codePoint >> 6) & 0x3F));
-					emit(0x80 | (codePoint & 0x3F));
-					return;
+			pos = p;
+			for (; i < len; i++) {
+				char c = s.charAt(i);
+				if (c < 0x80) {
+					byte[] esc = ASCII_ESCAPES[c];
+					if (esc == null) {
+						ensure(1);
+						buf[pos++] = (byte) c;
+					} else {
+						writeRaw(esc);
+					}
+				} else if (c < 0x800) {
+					ensure(2);
+					buf[pos++] = (byte) (0xC0 | (c >> 6));
+					buf[pos++] = (byte) (0x80 | (c & 0x3F));
+				} else if (c == '\u2028') {
+					writeRaw(ESC_2028);
+				} else if (c == '\u2029') {
+					writeRaw(ESC_2029);
+				} else if (Character.isHighSurrogate(c)) {
+					if (i + 1 < len && Character.isLowSurrogate(s.charAt(i + 1))) {
+						int cp = Character.toCodePoint(c, s.charAt(++i));
+						ensure(4);
+						buf[pos++] = (byte) (0xF0 | (cp >> 18));
+						buf[pos++] = (byte) (0x80 | ((cp >> 12) & 0x3F));
+						buf[pos++] = (byte) (0x80 | ((cp >> 6) & 0x3F));
+						buf[pos++] = (byte) (0x80 | (cp & 0x3F));
+					} else {
+						writeByte('?');
+					}
+				} else if (Character.isLowSurrogate(c)) {
+					writeByte('?');
+				} else {
+					ensure(3);
+					buf[pos++] = (byte) (0xE0 | (c >> 12));
+					buf[pos++] = (byte) (0x80 | ((c >> 6) & 0x3F));
+					buf[pos++] = (byte) (0x80 | (c & 0x3F));
 				}
-				emit('?');
 			}
-			if (value < 0x80) {
-				emit(value);
-			} else if (value < 0x800) {
-				emit(0xC0 | (value >> 6));
-				emit(0x80 | (value & 0x3F));
-			} else if (Character.isHighSurrogate(value)) {
-				pendingHigh = value;
-			} else if (Character.isLowSurrogate(value)) {
-				emit('?');
-			} else {
-				emit(0xE0 | (value >> 12));
-				emit(0x80 | ((value >> 6) & 0x3F));
-				emit(0x80 | (value & 0x3F));
+			writeByte('"');
+		}
+
+		void writeElement(JsonElement el) {
+			if (el == null || el.isJsonNull()) {
+				writeRaw(NULL_BYTES);
+				return;
+			}
+			if (el instanceof JsonPrimitive p) {
+				if (p.isString()) {
+					writeQuotedString(p.getAsString());
+				} else if (p.isBoolean()) {
+					writeRaw(p.getAsBoolean() ? TRUE_BYTES : FALSE_BYTES);
+				} else {
+					Number num = p.getAsNumber();
+					if (num instanceof Integer || num instanceof Long || num instanceof Short || num instanceof Byte) {
+						writeLong(num.longValue());
+					} else {
+						if (num instanceof Double d && !Double.isFinite(d)) {
+							throw new IllegalArgumentException("Numeric values must be finite, but was " + d);
+						}
+						if (num instanceof Float f && !Float.isFinite(f)) {
+							throw new IllegalArgumentException("Numeric values must be finite, but was " + f);
+						}
+						writeAsciiString(num.toString());
+					}
+				}
+				return;
+			}
+			if (el instanceof JsonObject obj) {
+				writeByte('{');
+				boolean first = true;
+				for (Map.Entry<String, JsonElement> e : obj.entrySet()) {
+					if (!first) writeByte(',');
+					first = false;
+					writeQuotedString(e.getKey());
+					writeByte(':');
+					writeElement(e.getValue());
+				}
+				writeByte('}');
+				return;
+			}
+			if (el instanceof JsonArray arr) {
+				writeByte('[');
+				for (int i = 0, n = arr.size(); i < n; i++) {
+					if (i > 0) writeByte(',');
+					writeElement(arr.get(i));
+				}
+				writeByte(']');
+				return;
+			}
+			writeRaw(NULL_BYTES);
+		}
+	}
+
+	// --- Fast strict RFC-8259 JSON parser: zero StringReader/JsonReader/HashSet allocations, duplicate-key strict ---
+
+	private static final class FastJsonParser {
+		private final String s;
+		private final int len;
+		private int pos;
+		private StringBuilder sb;
+
+		private FastJsonParser(String s) {
+			this.s = s;
+			this.len = s.length();
+		}
+
+		static JsonElement parseStrict(String line) {
+			FastJsonParser p = new FastJsonParser(line);
+			p.skipWs();
+			if (p.pos >= p.len) throw malformed("Empty JSON");
+			JsonElement value = p.readValue(0);
+			p.skipWs();
+			if (p.pos != p.len) throw malformed("Protocol line has trailing content");
+			return value;
+		}
+
+		private static BridgeProtocolException malformed(String msg) {
+			return new BridgeProtocolException("MALFORMED_JSON", msg);
+		}
+
+		private void skipWs() {
+			while (pos < len) {
+				char c = s.charAt(pos);
+				if (c == ' ' || c == '\t' || c == '\r' || c == '\n') pos++;
+				else break;
 			}
 		}
 
-		private void emit(int value) {
-			if (keep) {
-				if (length == bytes.length) bytes = Arrays.copyOf(bytes, bytes.length * 2);
-				bytes[length] = (byte) value;
+		private JsonElement readValue(int depth) {
+			if (depth > 128) throw malformed("JSON nesting too deep");
+			skipWs();
+			if (pos >= len) throw malformed("Unexpected end of JSON");
+			return switch (s.charAt(pos)) {
+				case '{' -> readObject(depth + 1);
+				case '[' -> readArray(depth + 1);
+				case '"' -> new JsonPrimitive(readString());
+				case 't' -> readTrue();
+				case 'f' -> readFalse();
+				case 'n' -> readNull();
+				case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' -> readNumber();
+				default -> throw malformed("Protocol line has an invalid JSON token");
+			};
+		}
+
+		private JsonObject readObject(int depth) {
+			pos++; // '{'
+			JsonObject obj = new JsonObject();
+			Map<String, JsonElement> map = obj.asMap();
+			skipWs();
+			if (pos < len && s.charAt(pos) == '}') {
+				pos++;
+				return obj;
 			}
-			length++;
+			while (true) {
+				skipWs();
+				if (pos >= len || s.charAt(pos) != '"') throw malformed("Expected field name");
+				String name = readString();
+				skipWs();
+				if (pos >= len || s.charAt(pos) != ':') throw malformed("Expected ':'");
+				pos++;
+				JsonElement val = readValue(depth);
+				if (map.put(name, val) != null) {
+					throw new BridgeProtocolException("DUPLICATE_FIELD", "Duplicate JSON field: " + name);
+				}
+				skipWs();
+				if (pos >= len) throw malformed("Unterminated object");
+				char next = s.charAt(pos++);
+				if (next == '}') return obj;
+				if (next != ',') throw malformed("Expected ',' or '}'");
+			}
+		}
+
+		private JsonArray readArray(int depth) {
+			pos++; // '['
+			JsonArray arr = new JsonArray();
+			skipWs();
+			if (pos < len && s.charAt(pos) == ']') {
+				pos++;
+				return arr;
+			}
+			while (true) {
+				arr.add(readValue(depth));
+				skipWs();
+				if (pos >= len) throw malformed("Unterminated array");
+				char next = s.charAt(pos++);
+				if (next == ']') return arr;
+				if (next != ',') throw malformed("Expected ',' or ']'");
+			}
+		}
+
+		private String readString() {
+			pos++; // '"'
+			int start = pos;
+			while (pos < len) {
+				char c = s.charAt(pos);
+				if (c == '"') return s.substring(start, pos++);
+				if (c == '\\') return readEscapedString(start);
+				if (c < 0x20) throw malformed("Unescaped control character in string");
+				pos++;
+			}
+			throw malformed("Unterminated string");
+		}
+
+		private String readEscapedString(int start) {
+			if (sb == null) sb = new StringBuilder(64);
+			else sb.setLength(0);
+			sb.append(s, start, pos);
+			while (pos < len) {
+				char c = s.charAt(pos++);
+				if (c == '"') return sb.toString();
+				if (c == '\\') {
+					if (pos >= len) throw malformed("Unterminated escape");
+					char esc = s.charAt(pos++);
+					switch (esc) {
+						case '"', '\\', '/' -> sb.append(esc);
+						case 'b' -> sb.append('\b');
+						case 'f' -> sb.append('\f');
+						case 'n' -> sb.append('\n');
+						case 'r' -> sb.append('\r');
+						case 't' -> sb.append('\t');
+						case 'u' -> {
+							if (pos + 4 > len) throw malformed("Incomplete unicode escape");
+							int code = (hexVal(s.charAt(pos)) << 12) | (hexVal(s.charAt(pos + 1)) << 8)
+									| (hexVal(s.charAt(pos + 2)) << 4) | hexVal(s.charAt(pos + 3));
+							pos += 4;
+							sb.append((char) code);
+						}
+						default -> throw malformed("Invalid escape character");
+					}
+				} else if (c < 0x20) {
+					throw malformed("Unescaped control character in string");
+				} else {
+					sb.append(c);
+				}
+			}
+			throw malformed("Unterminated string");
+		}
+
+		private static int hexVal(char c) {
+			if (c >= '0' && c <= '9') return c - '0';
+			if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+			if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+			throw malformed("Invalid hex digit");
+		}
+
+		private JsonPrimitive readTrue() {
+			if (pos + 4 <= len && s.charAt(pos + 1) == 'r' && s.charAt(pos + 2) == 'u' && s.charAt(pos + 3) == 'e') {
+				pos += 4;
+				return new JsonPrimitive(Boolean.TRUE);
+			}
+			throw malformed("Invalid literal");
+		}
+
+		private JsonPrimitive readFalse() {
+			if (pos + 5 <= len && s.charAt(pos + 1) == 'a' && s.charAt(pos + 2) == 'l' && s.charAt(pos + 3) == 's' && s.charAt(pos + 4) == 'e') {
+				pos += 5;
+				return new JsonPrimitive(Boolean.FALSE);
+			}
+			throw malformed("Invalid literal");
+		}
+
+		private JsonNull readNull() {
+			if (pos + 4 <= len && s.charAt(pos + 1) == 'u' && s.charAt(pos + 2) == 'l' && s.charAt(pos + 3) == 'l') {
+				pos += 4;
+				return JsonNull.INSTANCE;
+			}
+			throw malformed("Invalid literal");
+		}
+
+		private JsonPrimitive readNumber() {
+			int start = pos;
+			boolean neg = false;
+			if (s.charAt(pos) == '-') {
+				neg = true;
+				pos++;
+				if (pos >= len) throw malformed("Invalid number");
+			}
+			char first = s.charAt(pos);
+			long intVal = 0L;
+			int digits = 0;
+			if (first == '0') {
+				pos++;
+				digits = 1;
+				if (pos < len) {
+					char after = s.charAt(pos);
+					if (after >= '0' && after <= '9') throw malformed("Leading zero in number");
+				}
+			} else if (first >= '1' && first <= '9') {
+				while (pos < len) {
+					char c = s.charAt(pos);
+					if (c < '0' || c > '9') break;
+					if (digits < 18) intVal = intVal * 10L + (c - '0');
+					digits++;
+					pos++;
+				}
+			} else {
+				throw malformed("Invalid number");
+			}
+			boolean fractionalOrExp = false;
+			if (pos < len && s.charAt(pos) == '.') {
+				fractionalOrExp = true;
+				pos++;
+				int fracDigits = 0;
+				while (pos < len) {
+					char c = s.charAt(pos);
+					if (c < '0' || c > '9') break;
+					fracDigits++;
+					pos++;
+				}
+				if (fracDigits == 0) throw malformed("Missing fraction digits");
+			}
+			if (pos < len && (s.charAt(pos) == 'e' || s.charAt(pos) == 'E')) {
+				fractionalOrExp = true;
+				pos++;
+				if (pos < len && (s.charAt(pos) == '+' || s.charAt(pos) == '-')) pos++;
+				int expDigits = 0;
+				while (pos < len) {
+					char c = s.charAt(pos);
+					if (c < '0' || c > '9') break;
+					expDigits++;
+					pos++;
+				}
+				if (expDigits == 0) throw malformed("Missing exponent digits");
+			}
+			if (!fractionalOrExp && digits <= 18) {
+				return new JsonPrimitive(neg ? -intVal : intVal);
+			}
+			return new JsonPrimitive(new com.google.gson.internal.LazilyParsedNumber(s.substring(start, pos)));
 		}
 	}
 

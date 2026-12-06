@@ -23,11 +23,12 @@ import net.minecraft.world.phys.Vec3;
 
 /** Player-readable details. Raw components, entity AI state, and unopened storage stay private. */
 public final class ObservationDetails {
+	private static final EquipmentSlot[] EQUIPMENT_SLOTS = EquipmentSlot.values();
 	private ObservationDetails() { }
 
 	public static JsonObject item(ServerPlayer player, ItemStack stack, boolean detailed) {
 		JsonObject item = new JsonObject();
-		item.addProperty("itemId", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+		item.addProperty("itemId", RegistryIds.itemId(stack.getItem()));
 		item.addProperty("count", stack.getCount());
 		item.addProperty("damage", stack.getDamageValue());
 		item.addProperty("maxDamage", stack.getMaxDamage());
@@ -73,13 +74,13 @@ public final class ObservationDetails {
 		}
 		if (entity instanceof LivingEntity living) {
 			JsonArray equipment = new JsonArray();
-			for (EquipmentSlot slot : EquipmentSlot.values()) {
+			for (EquipmentSlot slot : EQUIPMENT_SLOTS) {
 				ItemStack stack = living.getItemBySlot(slot);
 				if (stack.isEmpty()) continue;
 				// Other players' tooltips and hidden item components are not visible equipment facts.
 				JsonObject held = new JsonObject();
 				held.addProperty("slot", slot.getName());
-				held.addProperty("itemId", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+				held.addProperty("itemId", RegistryIds.itemId(stack.getItem()));
 				held.addProperty("enchanted", stack.hasFoil());
 				equipment.add(held);
 			}
