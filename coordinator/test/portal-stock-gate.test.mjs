@@ -114,6 +114,27 @@ test('two searches that find no food release the portal until the next life', as
 	assert.equal(h.walksToPortal(), 1);
 });
 
+test('the kit check turns two walks for missing iron armour, then lets the bot in short, even with iron picked up between', async t => {
+	// #346, kit-mine game of 7 Dec: leggings missing, 9 walks turned to "obtain 1 iron_leggings" in 33 minutes. Night, danger
+	// and ore in reach interrupted every obtain, and each ore mined on the way started the count over.
+	const o = sample();
+	o.sighted = { portalFrames: [PORTAL] };
+	o.inventory.items = [...Object.entries({ head: 'iron_helmet', chest: 'iron_chestplate', feet: 'iron_boots', offhand: 'shield' })
+		.map(([slot, id]) => ({ itemId: `minecraft:${id}`, slot, count: 1 })), { itemId: 'minecraft:cooked_beef', slot: 1, count: 16 },
+		{ itemId: 'minecraft:raw_iron', slot: 2, count: 1 }];
+	const h = await harness(t, { stock: () => null, observation: () => structuredClone(o) });
+	for (let i = 0; i < 2; i++) {
+		const turned = await h.step(walk(104.5, 695.5));
+		assert.match(turned.stockedFirst, /^Nether kit first: obtain 1 iron_leggings/);
+		assert.notEqual(turned.state, 'SUCCEEDED');
+		o.inventory.items[5].count += 2;
+	}
+	await h.step(walk(104.5, 695.5));
+	assert.equal(h.walksToPortal(), 1);
+	assert.equal(h.traces.filter(row => row.event === 'native_nether_kit_turned').length, 2);
+	assert.equal(h.traces.some(row => row.event === 'native_nether_kit_shortage_release'), true);
+});
+
 test('after a death, a walk the Nether kit check passed is not turned again for food; the first trip and wood still are', async t => {
 	// #336: the kit check passed a walk at 128 points, then the stock gate turned the same walk for another hunt.
 	const o = sample();
