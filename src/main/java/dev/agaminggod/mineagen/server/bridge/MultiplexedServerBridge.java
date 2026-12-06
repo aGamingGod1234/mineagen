@@ -3649,7 +3649,11 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				|| transition.before().state() == AgentLifecycleState.DISCONNECTED)
 				&& transition.after().state() == AgentLifecycleState.STARTING
 				&& transition.before().currentGoal().isPresent() && transition.after().currentGoal().isPresent()
-				&& transition.before().currentGoal().get().goalId().equals(transition.after().currentGoal().get().goalId())) return "resume";
+				&& transition.before().currentGoal().get().goalId().equals(transition.after().currentGoal().get().goalId())) {
+			// A steer while paused or disconnected also resumes; a bare resume would leave the coordinator on the old goal text.
+			return transition.before().currentGoal().get().steeringInstructions()
+					.equals(transition.after().currentGoal().get().steeringInstructions()) ? "resume" : "steer";
+		}
 		if (transition.after().state() != AgentLifecycleState.STARTING) return null;
 		if (transition.before().currentGoal().isPresent() && transition.after().currentGoal().isPresent()
 				&& transition.before().currentGoal().get().goalId().equals(transition.after().currentGoal().get().goalId())) {
