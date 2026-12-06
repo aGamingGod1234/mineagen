@@ -71,9 +71,9 @@ public final class RouteMemory {
   */
  public static int remember(UUID id, String dimension, List<int[]> footsteps) {
   RouteMemory m=memory(id);
-  m.route.disconnect();
-  for(int[] at:footsteps) m.route.step(new WalkedRoute.Point(dimension,at[0],at[1],at[2]),false);
-  m.route.disconnect();m.changes++;
+  List<WalkedRoute.Point> walk=new ArrayList<>(footsteps.size());
+  for(int[] at:footsteps) walk.add(new WalkedRoute.Point(dimension,at[0],at[1],at[2]));
+  m.route.appendWalk(walk);m.changes++;
   return m.route.size();
  }
  public static void rememberPortal(UUID id, String dimension, int x, int y, int z) {

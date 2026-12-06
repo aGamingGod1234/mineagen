@@ -108,6 +108,16 @@ public final class WalkedRouteVerification {
   check(rejoin!=null && rejoin.points().getLast().equals(p("ow",0,64,0)),"a footstep after a load walks back along the saved route");
   WalkedRoute capped=new WalkedRoute();capped.read(r.write(5,new java.util.ArrayList<>(dims)),new java.util.ArrayList<>(dims));
   check(capped.size()==5 && capped.path(p("ow",12,64,8),p("ow",12,64,12))!=null && capped.path(p("ow",0,64,0),p("ow",12,64,12))==null,"over the bound the newest footsteps are saved");
+  // A save-point walk too long for one command arrives in chunks and stays one route (review finding on #373).
+  WalkedRoute chunked=new WalkedRoute();
+  java.util.List<WalkedRoute.Point> first=new java.util.ArrayList<>(),second=new java.util.ArrayList<>();
+  for(int x=0;x<40;x++) first.add(p("ne",x,70,0));
+  for(int x=40;x<80;x++) second.add(p("ne",x,70,0));
+  chunked.appendWalk(first);chunked.appendWalk(second);
+  WalkedRoute.Path home=chunked.path(p("ne",79,70,0),p("ne",0,70,0));
+  check(home!=null && home.points().getLast().equals(p("ne",0,70,0)),"a walk given in two chunks retraces end to end");
+  WalkedRoute apart=new WalkedRoute();apart.appendWalk(first);apart.appendWalk(java.util.List.of(p("ne",200,70,0),p("ne",201,70,0)));
+  check(apart.path(p("ne",201,70,0),p("ne",0,70,0))==null,"a chunk far from the last one's end starts a separate walk");
   RouteMemory memory=RouteMemory.blank();
   com.google.gson.JsonObject file=com.google.gson.JsonParser.parseString("{\"format\":1,\"dimensions\":[\"minecraft:the_nether\"],\"footsteps\":[0,0,70,0,0,3,70,0],\"links\":[0,1,1,0],\"hazards\":[[1,\"portal transition\"]],\"sky\":[],\"portal\":[0,0,70,1],\"death\":[0,3,70,0],\"resources\":[]}").getAsJsonObject();
   memory.read(file);

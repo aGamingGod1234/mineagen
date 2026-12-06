@@ -21,6 +21,20 @@ public final class WalkedRoute {
  /** Changes whenever a footstep or link is added, so a search over the route can be cached until it does. */
  public int version() { return version; }
  public void disconnect() { previous = null; portal = false; }
+ /** The last footstep of the last save-point walk, so a walk given in several commands stays one route. */
+ private Point walkTail;
+ /**
+  * Save-point setup: footsteps walked in order, linked as if walked now. A walk too long for one command arrives in
+  * chunks; a chunk that starts within a step of the last one's end continues it instead of starting a separate piece.
+  */
+ public void appendWalk(List<Point> walk) {
+  disconnect();
+  if (walk.isEmpty()) return;
+  if (walkTail != null && edges.containsKey(walkTail) && walkTail.dimension.equals(walk.getFirst().dimension) && walkTail.distance(walk.getFirst()) <= 5) previous = walkTail;
+  for (Point at : walk) step(at, false);
+  walkTail = walk.getLast();
+  disconnect();
+ }
  public void step(Point at, boolean atPortal) {
   if (edges.putIfAbsent(at, new LinkedHashSet<>()) == null) version++;
   if (previous != null && !previous.equals(at)) {
