@@ -229,8 +229,12 @@ async function repeat(dir, jar, port, longOutage = false) {
 				row.long[name] = await hazard(command, row.deathsBeforeOutage);
 				if (!row.long[name].alive) break;
 			}
-			// A creeper flee runs its full distance after the blast; the lava drop starts once it has ended.
+			// A creeper flee runs its full distance after the blast; the lava drop starts once it has ended. The body then
+			// stands on the pad and looks round, as in the short outage: its lava exit is planned over ground it has seen,
+			// and a body teleported straight in from another case never saw the pool (dead 3 of 3 that way after any case).
 			await sleep(10_000);
+			await buildLava(command);
+			for (const yaw of [0, 90, 180, -90]) { await command(`tp ${AGENT} 0.5 81 -1.5 ${yaw} 40`); await sleep(500); }
 		}
 		if (!longOutage || Object.values(row.long).every(entry => entry.alive !== false)) row.outage = await lavaDrop(command);
 		// Back on the pad for the restart.
