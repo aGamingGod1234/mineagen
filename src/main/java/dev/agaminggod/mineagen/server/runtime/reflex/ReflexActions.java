@@ -503,8 +503,6 @@ final class ReflexActions {
 		/** Hit by the attacker within this many ticks counts as under fire now. */
 		static final int UNDER_FIRE_TICKS = 80;
 		private final Shield guard = new Shield(false);
-		/** The shield held toward a mob in reach whose hits would kill the body in {@link #WEAK_HITS}, with its counter. */
-		private final Shield counterGuard = new Shield(true);
 		private TakeCover cover;
 		private WallIn walls;
 		private int coverRetryTick = Integer.MIN_VALUE;
@@ -540,21 +538,6 @@ final class ReflexActions {
 		 */
 		private int keptPace = -1;
 		private int backOutStartTick;
-
-		/** reflex.weakCounter: block and counter, not trade blows, with a melee mob in reach that WEAK_HITS hits would kill with. */
-		static boolean weakCounter = dev.agaminggod.mineagen.server.Switches.get("reflex.weakCounter");
-
-		/**
-		 * Whether a trade of blows with this mob in reach is lost and the shield can take its hits instead: the body holds a
-		 * shield in the offhand (the counter needs the sword in the main hand), the mob is a melee mob whose hit does not
-		 * disable a shield, and {@link #WEAK_HITS} of its hits would kill the body.
-		 */
-		static boolean tradeLost(ServerPlayer player, LivingEntity target) {
-			if (!(target instanceof Mob mob) || !player.getOffhandItem().is(Items.SHIELD)) return false;
-			ThreatDamage.Estimate hit = ThreatDamage.expectedHit(mob, player);
-			return "melee".equals(hit.mode()) && !hit.disablesShield() && hit.damage() > 0.0D
-					&& player.getHealth() + player.getAbsorptionAmount() <= WEAK_HITS * hit.damage();
-		}
 
 		private Mob outmatching(ServerPlayer player, Mob mob) {
 			if (mob == null || mob.getId() == keptPace) return null;
@@ -665,7 +648,6 @@ final class ReflexActions {
 		@Override
 		public void end(ServerPlayer player) {
 			guard.end(player);
-			counterGuard.end(player);
 			if (cover != null) cover.end(player);
 			if (backOut != null) backOut.end(player);
 			if (walls != null) walls.end(player);
@@ -947,18 +929,6 @@ final class ReflexActions {
 			else {
 				Step stepping = meleeOffBrink(context, melee, target, swing, slot, shield, input, done);
 				if (stepping != null) return stepping;
-			}
-			// A mob in reach that would kill the body in WEAK_HITS hits, met when no back-out runs (none started, it kept pace,
-			// or there was no way away): the trade of blows is lost, so the shield stays up toward it and the sword swings only
-			// in the gap after its own attack (Shield's counter). Traced fight rooms: 36 of 61 unblocked hits outside a fight
-			// action landed while defend traded blows here, and the hits it blocked came behind the shield.
-			if (target != null && weakCounter && tradeLost(player, target)) {
-				Step held = counterGuard.tick(new Context(player, target, context.stance(), context.memory(), context.point(), null,
-						context.fightShields()), input);
-				if (held.status() == ReflexScheduler.ActionStatus.RUNNING) {
-					guardTicks++;
-					return Step.running(done + "; " + held.detail() + " toward " + type(target) + " (" + WEAK_HITS + " of its hits would kill the body)");
-				}
 			}
 			if (target != null) {
 				// Aim at the part of the hitbox the eye can see: round a corner its middle can sit behind the stone.
