@@ -7,6 +7,7 @@ import { headingOf, notableBuilt, sightingKind } from './search-coverage.mjs';
 import { TOOLS } from './plan-checks.mjs';
 import { howtoIndex } from './howto.mjs';
 import { goldSourceFact, GOLD_SOURCE_BYTES } from './gold-source-facts.mjs';
+import { RESOURCE_KEEP_RADIUS } from './seen-resources.mjs';
 
 export const OPTIONS_BYTES = 360;
 // Nether access needs a frame and a light: room for both resources' sources and sightings.
@@ -15,6 +16,11 @@ export const KNOWN_BYTES = 300;
 // SightedFeatures counts a cave's air inside a 5x5x5 box around the seen opening, so 125 is the most a row can say.
 const CAVE_BOX_AIR = 125;
 const KNOWN_ROWS = 3;
+// Remembered ore farther than this (horizontally) is no lead: the seen-resource memory's own keep radius. A film of
+// issue #349 showed two diamond leads listed from ~700 blocks away.
+export const ORE_LEAD_RADIUS = RESOURCE_KEEP_RADIUS;
+const oreRow = (row) => ['vein', 'block'].includes(row?.kind);
+const withinLeadRadius = (row, position) => Math.hypot(row.x - position.x, row.z - position.z) <= ORE_LEAD_RADIUS;
 // Mobs wander and despawn: a source mob seen more than 5 minutes (game ticks) ago is no longer offered.
 const MOB_FRESH_TICKS = 6000;
 const short = (id) => String(id).replace(/^#?minecraft:/, '');
@@ -98,6 +104,15 @@ const NEGATION = /^(not|no|never|without|avoid|avoiding|skip|ignore|stop|don|don
  * with an acquisition verb, unless a negation precedes that verb or the word ("avoid iron golems", "do not mine any more
  * iron" and "inspect server logs" name none). Namespaced ids ("minecraft:iron_ingot") stay whole.
  */
+/**
+ * For base resources still needed (needResources names), the name of the one an ore block supplies (iron for
+ * iron_ore or deepslate_iron_ore), or null when it supplies none of them.
+ */
+export function oreNeeded(names) {
+	const rows = RESOURCES.filter((row) => row.blocks && names.includes(row.name));
+	return (blockId) => rows.find((row) => /_ore$/.test(blockId ?? '') && row.blocks.test(blockId))?.name ?? null;
+}
+
 /** The vanilla ways to get a named resource (iron, flint...), or null. */
 export function resourceWays(name) {
 	return RESOURCES.find((row) => row.name === name)?.ways ?? null;
@@ -141,6 +156,12 @@ const PROGRESSION = [
 export function progressionGoal(goal) {
 	const text = String(goal ?? '').toLowerCase();
 	return PROGRESSION.some((pattern) => pattern.test(text));
+}
+
+/** Whether a goal heads for the Nether, the End or the dragon, so the whole route's iron kit is on the way; a tiered-gear goal alone is not. */
+export function routeGoal(goal) {
+	const text = String(goal ?? '').toLowerCase();
+	return PROGRESSION.filter((pattern) => !pattern.source.includes('armou?r')).some((pattern) => pattern.test(text));
 }
 
 /** The best pickaxe held and the material of the next tier, as a fact; null past diamond. */
@@ -277,7 +298,8 @@ function knownRows(resource, known, position, placed) {
 	// (a spawner of unseen mob, then caves and structures).
 	const direct = (row) => ['vein', 'block', 'mob'].includes(row.kind) || row.kind === 'spawner' && row.mob !== undefined ? 0
 		: row.kind === 'spawner' || row.kind === 'structure' && row.what === SPAWNER_PLATFORM ? 1 : 2;
-	const sorted = rows.map((row) => ({ row, distance: Math.hypot(row.x - position.x, row.y - position.y, row.z - position.z) }))
+	// Ore remembered past the lead radius is no lead (ORE_LEAD_RADIUS).
+	const sorted = rows.filter((row) => !oreRow(row) || withinLeadRadius(row, position)).map((row) => ({ row, distance: Math.hypot(row.x - position.x, row.y - position.y, row.z - position.z) }))
 		.sort((left, right) => direct(left.row) - direct(right.row) || left.distance - right.distance);
 	return distinctOpenings(sorted.map(({ row }) => row)).map(row => ({ direct: direct(row) === 0, row, text: sourceText(row, position, known?.blocks) }));
 }
@@ -302,7 +324,7 @@ function readyStep(rows, position, items) {
 }
 
 /** Whether a carried item harvests this block, from the game data's harvest tool sets; a block without one drops by hand. */
-function harvestable(blockId, items) {
+export function harvestable(blockId, items) {
 	const index = howtoIndex(), set = index.harvest[String(blockId).replace(/^minecraft:/, '')];
 	if (set === undefined) return true;
 	const tools = index.toolSets[set]?.all ?? [];
@@ -337,7 +359,7 @@ const UPPER_Y = -20;
 // Looking round once inside a cave or beside seen ore before deciding: about the time of one lookAround.
 const LOOK_MIN = 0.5;
 // The body's block reach: ore within it is mined from where the body stands.
-const MINE_REACH = 4;
+export const MINE_REACH = 4;
 // A cave seen this close is a walk in; a farther remembered one may lie behind rock, so it gets no ready step.
 const CAVE_WALK_REACH = 48;
 const DEEP_NOTE = 'below y-45 the recorded games had a 10+ source pool within 32 blocks at every moment (median 5), behind rock until a cave opening or heard lava shows its side';
@@ -585,7 +607,7 @@ export function knownLine({ known = null, position = null, placed = [], cap = KN
 		else group.count += 1;
 	}
 	const ores = [...veins, ...[...blocks.values()].filter((group) => !veins.some((row) => short(row.what) === short(group.what) && Math.hypot(row.x - group.x, row.y - group.y, row.z - group.z) <= 8))]
-		.map((row) => ({ row, rank: oreRank(row.what), distance: distance(row) })).sort((left, right) => left.rank - right.rank || left.distance - right.distance).map(({ row }) => row);
+		.filter((row) => withinLeadRadius(row, position)).map((row) => ({ row, rank: oreRank(row.what), distance: distance(row) })).sort((left, right) => left.rank - right.rank || left.distance - right.distance).map(({ row }) => row);
 	const groups = [['ores', ores], ['caves', distinctOpenings(nearest(byKind(['cave'])))], ['places', nearest([...byKind(['structure', 'portal', 'built', 'spawner']), ...villages(sightings, placed)])], ['lava', nearest(byKind(['lava']))]]
 		.map(([label, rows]) => ({ label, rows, texts: rows.map((row) => sourceText(row, position, known.blocks)), shown: [] }));
 	const render = () => groups.filter((group) => group.shown.length).map((group) => `${group.label}: ${group.shown.join(', ')}`).join('; ');

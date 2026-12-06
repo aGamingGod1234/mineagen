@@ -14,15 +14,15 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 const settle = async () => { for (let index = 0; index < 6; index += 1) await tick(); };
 const wake = (request) => JSON.parse(request.input.split('\n')[1]);
 
-function observation(sequence, { attention = false, health = 20, x = sequence % 7, changedFacts, trigger, lastAttacker, inLava, blocks = [] } = {}) {
+function observation(sequence, { attention = false, health = 20, x = sequence % 7, changedFacts, trigger, lastAttacker, inLava, blocks = [], veins, items = [] } = {}) {
 	return { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: sequence, attention, observedAtEpochMs: sequence, ...(changedFacts === undefined ? {} : { changedFacts }),
 		...(trigger === undefined ? {} : { trigger }),
 		observation: { player: { x, y: 64, z: 0, health, ...(lastAttacker === undefined ? {} : { lastAttacker }), ...(inLava === undefined ? {} : { inLava }) },
-			items: [], entities: [], blocks, inventory: { items: [], tagCounts: {} } } } };
+			items: [], entities: [], blocks, inventory: { items, tagCounts: {} }, ...(veins === undefined ? {} : { sighted: { veins } }) } } };
 }
 
 /** The first turn starts one do_step (a background dig_to) and ends; the body keeps digging until the test ends it. */
-async function startWithStep(stepArguments = { verb: 'dig_to', target: { y: 16, maxBlocks: 80 }, why: 'iron is common near y16', until: 'iron seen' }) {
+async function startWithStep(stepArguments = { verb: 'dig_to', target: { y: 16, maxBlocks: 80 }, why: 'iron is common near y16', until: 'iron seen' }, first = {}) {
 	const timers = [];
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
@@ -43,7 +43,7 @@ async function startWithStep(stepArguments = { verb: 'dig_to', target: { y: 16, 
 		setWakeHoldTimeout: (callback, delayMs) => { const timer = { callback, delayMs, cleared: false }; timers.push(timer); return timer; },
 		clearWakeHoldTimeout: (timer) => { timer.cleared = true; } });
 	run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Get iron.' } });
-	run.bridge.emit('observation', observation(1, { attention: true, changedFacts: ['blocks'] }));
+	run.bridge.emit('observation', observation(1, { attention: true, changedFacts: ['blocks'], ...first }));
 	await eventually(() => run.bridge.sent.some(({ type }) => type === 'action_command'));
 	await eventually(() => rows.some(({ event }) => event === 'native_turn_completed'));
 	const command = run.bridge.sent.find(({ type }) => type === 'action_command');
@@ -195,6 +195,109 @@ test('until "seen:<block>" on a verb that does not stop itself wakes the model a
 		run.bridge.emit('observation', observation(31, { attention: true, changedFacts: ['blocks'], blocks: [{ blockId: 'minecraft:nether_wart', x: 5, y: 64, z: 1 }] }));
 		await settle();
 		assert.equal(planner.requests.length, 2, 'the step\'s sighting wakes once');
+	} finally { await run.coordinator.stop(); }
+});
+
+// Issue #349: a vein of ore the goal needs, in reach of the running step and minable with the pickaxe carried, wakes the
+// model once per vein with the step's target to resume; other ore folds as before.
+const PICK = [{ slot: 0, itemId: 'minecraft:stone_pickaxe', count: 1 }];
+const vein = (blockId, x, distance, z = 0) => ({ x, y: 60, z, distance, bearing: 90, blockId, visible: 2 });
+const sightedSample = (sequence, veins, items = PICK) => observation(sequence, { attention: true, changedFacts: ['sighted'], veins, items });
+
+test('needed ore in reach of a running step wakes the model once per vein, naming the step to resume', async () => {
+	const { run, planner, rows } = await startWithStep();
+	try {
+		run.bridge.emit('observation', sightedSample(2, [vein('minecraft:coal_ore', 3, 6)]));
+		await settle();
+		assert.equal(planner.requests.length, 1, 'coal is not needed for "Get iron."');
+		run.bridge.emit('observation', sightedSample(3, [vein('minecraft:iron_ore', 9, 9)]));
+		await eventually(() => planner.requests.length === 2);
+		const event = wake(planner.requests[1]);
+		assert.equal(event.trigger, 'needed_ore_in_reach');
+		// The wake leads with the ore line (round 1 of the ore-lead rooms: carried last in now, it was let run 6 of 6 times).
+		assert.equal(planner.requests[1].input.split('\n')[0], 'Needed ore on your way: iron_ore x2 9 blocks off your way @9,60,0, 9 from you; iron is still needed and your pickaxe mines it. '
+			+ 'Take it now (rule 5), about 20 s: travel_to @9,60,0 then do_step mine @9,60,0, then dig_to {y:16,maxBlocks:80} again. Your dig_to runs on until you replace it.');
+		assert.equal(event.now.oreLead, undefined, 'not repeated in now');
+		assert.ok(rows.some(({ event: name, verdict, reason }) => name === 'native_wake_filtered' && verdict === 'wake' && reason === 'step dig_to: iron_ore in reach 9 blocks, iron needed'));
+		assert.equal(run.bridge.sent.filter(({ type }) => type === 'action_cancel').length, 0, 'the wake does not stop the step');
+		// The same vein seen again from a step further on folds; a second vein 12 blocks from it wakes.
+		run.bridge.emit('observation', sightedSample(4, [vein('minecraft:iron_ore', 10, 10)]));
+		await settle();
+		assert.equal(planner.requests.length, 2, 'one wake per vein');
+		run.bridge.emit('observation', sightedSample(5, [vein('minecraft:deepslate_iron_ore', 0, 12, 12)]));
+		await eventually(() => planner.requests.length === 3);
+		assert.equal(wake(planner.requests[2]).trigger, 'needed_ore_in_reach');
+	} finally { await run.coordinator.stop(); }
+});
+
+test('needed ore in reach of a blocking moveTo ends that call with the ore line, and the walk runs on', async () => {
+	const registry = new AgentRegistry();
+	const planner = new FakePlanner(registry);
+	const rows = [], turns = [];
+	let walked = null;
+	planner.getExecutionSettings = () => ({ provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low' });
+	planner.steerNativeTurn = async () => ({ turnId: 'turn' });
+	planner.requestNativeTurn = (request) => {
+		planner.requests.push(request);
+		// The model's own walk: the call stays open while the body walks.
+		if (planner.requests.length === 1) walked = request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision, turnId: 'turn-1', callId: 'c1',
+			tool: normalizeMinecraftToolCall('moveTo', { x: 0.5, y: 64, z: 60.5 }) });
+		return new Promise((resolve) => turns.push(resolve));
+	};
+	const run = await start({ registry, planner, config: CONFIG, traceWriter: { write(event, fields) { rows.push({ event, ...fields }); } } });
+	try {
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Get iron.' } });
+		run.bridge.emit('observation', observation(1, { attention: true, changedFacts: ['blocks'], items: PICK }));
+		await eventually(() => run.bridge.sent.some(({ type, payload }) => type === 'action_command' && payload.actionType === 'navigate_to'));
+		let result = null;
+		walked.then((value) => { result = value; }, (error) => { result = error; });
+		run.bridge.emit('observation', sightedSample(2, [vein('minecraft:coal_ore', 3, 6)]));
+		await settle();
+		assert.equal(result, null, 'coal is not needed: the walk call stays open');
+		run.bridge.emit('observation', sightedSample(3, [vein('minecraft:iron_ore', 9, 9)]));
+		await eventually(() => result !== null);
+		assert.equal(result.state, 'RUNNING', JSON.stringify(result).slice(0, 300));
+		assert.equal(result.reasonCode, 'NEEDED_ORE_IN_REACH');
+		// The ore is 6.5 blocks across from the walk line (the body at x 3 walks north), 9 from the body.
+		assert.equal(result.oreLead, 'iron_ore x2 7 blocks off your way @9,60,0, 9 from you; iron is still needed and your pickaxe mines it. '
+			+ 'Take it now (rule 5), about 19 s: travel_to @9,60,0 then do_step mine @9,60,0, then moveTo {tolerance:1,x:0.5,y:64,z:60.5} again. Your moveTo runs on until you replace it.');
+		assert.equal(result.interruptedBy, undefined, 'no danger: no fight or flee hint');
+		assert.equal(run.bridge.sent.filter(({ type }) => type === 'action_cancel').length, 0, 'the walk is not stopped');
+		assert.ok(rows.some(({ event, verdict, reason }) => event === 'native_wake_filtered' && verdict === 'stop' && reason === 'blocking walk: iron_ore in reach 9 blocks, iron needed'));
+	} finally {
+		for (const resolve of turns) resolve({ toolCalls: 1 });
+		await run.coordinator.stop();
+	}
+});
+
+test('needed ore stays folded when the pickaxe cannot mine it or it is out of reach, and wakes once it comes within reach', async () => {
+	const { run, planner } = await startWithStep();
+	try {
+		run.bridge.emit('observation', sightedSample(2, [vein('minecraft:iron_ore', 9, 9)], [{ slot: 0, itemId: 'minecraft:wooden_pickaxe', count: 1 }]));
+		run.bridge.emit('observation', sightedSample(3, [vein('minecraft:iron_ore', -27, 27)]));
+		await settle();
+		assert.equal(planner.requests.length, 1, 'a wooden pickaxe drops nothing from iron; 27 blocks is past a short detour');
+		run.bridge.emit('observation', sightedSample(4, [vein('minecraft:iron_ore', -14, 14)]));
+		await eventually(() => planner.requests.length === 2);
+		assert.equal(wake(planner.requests[1]).trigger, 'needed_ore_in_reach');
+	} finally { await run.coordinator.stop(); }
+});
+
+test('needed ore already in view when the step was chosen does not wake it', async () => {
+	const { run, planner } = await startWithStep(undefined, { veins: [vein('minecraft:iron_ore', 9, 9)], items: PICK });
+	try {
+		run.bridge.emit('observation', sightedSample(2, [vein('minecraft:iron_ore', 8, 8)]));
+		await settle();
+		assert.equal(planner.requests.length, 1, 'the model chose to dig on with that vein in view');
+	} finally { await run.coordinator.stop(); }
+});
+
+test('danger in the same sample as needed ore keeps its own wake', async () => {
+	const { run, planner } = await startWithStep();
+	try {
+		run.bridge.emit('observation', observation(2, { attention: true, changedFacts: ['health', 'sighted'], health: 6, veins: [vein('minecraft:iron_ore', 9, 9)], items: PICK }));
+		await eventually(() => planner.requests.length === 2);
+		assert.notEqual(wake(planner.requests[1]).trigger, 'needed_ore_in_reach');
 	} finally { await run.coordinator.stop(); }
 });
 

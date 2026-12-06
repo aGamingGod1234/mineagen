@@ -13,15 +13,18 @@ import { composeContinuityHeader, dependentChain, inventoryEffect, rememberResul
 import { boundPlacements, functionalPlacement, placementAt, placementCellsInDimension, placementsForItems, prunePlacements, relevantPlacement, samePlacementBlock } from './plan-placement-memory.mjs';
 import { armorMaterialNeed, chainText, howtoChain, howtoHeldRecipe, howtoHoldings, howtoTopic } from './howto.mjs';
 import { fortressSearchOption } from './nether-regions.mjs';
-import { NETHER_OPTIONS_BYTES, SOURCE_BLOCKS, bedSpawnOption, descentRespawnFact, knownLine, needOptions, netherReadiness, netherRouteOption, pearlHuntLine, pearlOptions, pearlSourceInView, pearlTarget, pearlsWanted, pickaxeTier, portalAtHand, progressionGoal, textResources } from './need-sources.mjs';
+import { NETHER_OPTIONS_BYTES, SOURCE_BLOCKS, bedSpawnOption, descentRespawnFact, knownLine, needOptions, needResources, netherReadiness, netherRouteOption, pearlHuntLine, pearlOptions, pearlSourceInView, pearlTarget, pearlsWanted, pickaxeTier, portalAtHand, progressionGoal, routeGoal, textResources } from './need-sources.mjs';
 import { VILLAGE_POI, headingOf, sightingKind } from './search-coverage.mjs';
 import { FOOD_FLOOR_DESCENT, foodStockHandback, portalDeathMark, portalSearchStock, routeLine, skillFitsLine, woodStockHandback } from './skill-fits.mjs';
 import { KIT_ITEMS } from './end-readiness.mjs';
 import { beatsTheGame } from './goal-spec-translator.mjs';
+import { routeIronShort } from './kit-habit.mjs';
 import { dropLoss, recoveryRoute } from './respawn-recovery.mjs';
 import { lightLine, upLine, toolsLine, picksLine, sleepLine, spawnLine, castingLine, frameLine } from './wake-body-facts.mjs';
 import { noteIntent, noteRepeat, noteSearch, progressFacts, resetProgress, takeProgressWake, trackProgress } from './step-progress.mjs';
 
+// The material a tool or armour tier is made of, as a need-sources resource name.
+const TIER_RESOURCE = Object.freeze({ stone: 'cobblestone', iron: 'iron', golden: 'gold', diamond: 'diamond' });
 const ROUTE_SOURCE_BLOCKS = new RegExp(`${SOURCE_BLOCKS.source}|^minecraft:nether_portal$`, SOURCE_BLOCKS.flags);
 
 const KINDS = ['inventory', 'world', 'milestone', 'manual'];
@@ -581,6 +584,28 @@ export class LiveTaskViews {
   }
   if (!needs.length) return null;
   return skillFitsLine({ observation: state.observation, needs, sightings: (known?.sightings ?? []).map(row => ({ ...row, kind: sightingKind(row) })), lavaPools: state.known.lavaPools ?? [] });
+ }
+ /**
+  * Base resources (need-sources names) the goal still needs, for the ore sighting wake (dynamic-main): the plan's open
+  * counted needs, the material of each unmet tool or armour tier, and, on a goal heading for the Nether or past it, in the Overworld, iron
+  * while the route's tools and iron armour still lack it (kit-habit routeIronShort). Without a plan, what the goal text
+  * asks to acquire.
+  */
+ neededResources(record) {
+  const state = this.#state(record), o = state.observation;
+  const names = needResources(this.openNeeds(record, { frame: true }).map(need => need.id));
+  const add = name => { if (name && !names.includes(name)) names.push(name); };
+  for (const step of state.plan?.steps ?? []) {
+   if (step.status === 'complete' || typeof step.check !== 'string') continue;
+   let result;
+   try { result = evaluatePlanCheck(step.check, o, state.known); } catch { continue; }
+   for (const term of result.terms) if (['tool', 'worn'].includes(term.type) && term.ok === false) add(TIER_RESOURCE[term.tier]);
+  }
+  if (!state.plan) for (const name of textResources(record.currentGoal ?? '')) add(name);
+  const items = o?.inventory?.items;
+  if ((routeGoal(record.currentGoal) || routeGoal(state.goal)) && o?.world?.dimension === 'minecraft:overworld' && Array.isArray(items)
+   && routeIronShort(o.inventory) > 0) add('iron');
+  return names;
  }
  /**
   * The plan's open counted needs in plan order (the next unfinished step first): { id, have, need, step, label } for
