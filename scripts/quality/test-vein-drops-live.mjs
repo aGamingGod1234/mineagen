@@ -6,10 +6,11 @@
 // The room's ore face: a 3x3x3 stone block with three iron ore on its west face (two stacked, one beside the top one).
 // The body stands 2.5 blocks west of the face with a stone pickaxe, facing it, and makes the call a model makes:
 // mine_vein on the lowest ore (timeoutMs 30000).
-// Scenarios: face (the room's face on a stone floor), lava (the same, with lava under the face's ore column, so the drops
-// fall into lava and burn: the call must hand back promptly and without harm, nothing to collect).
+// Scenarios: face (the room's face on a stone floor), moat (the same, with a lava moat one block wide across the whole
+// floor between the body and the face: the drops land past it, where no walk goes without crossing lava).
 // Per row, face: pass = the call succeeds (VEIN_MINED) with 3 raw iron in the inventory when it hands back, alive, no damage.
-// lava: pass = the call hands back inside 20 s of game time, the body alive and unharmed, not standing in lava.
+// moat: pass = the call hands back inside 20 s of game time, the body alive and unharmed, not standing in lava (the drops
+// stay where they lie; a control that the walk to them never crosses lava or stalls).
 // Env: ARENA_JAR, SCENARIOS (comma list), REPEATS (trials per scenario, default 5).
 // Launch under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME set.
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
@@ -31,15 +32,15 @@ const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port = Number(proce
 if (!template || !port || !process.env.JAVA_HOME) { console.error(USAGE); process.exit(2); }
 const jar = path.resolve(process.env.ARENA_JAR ?? path.join(root, MOD_JAR));
 if (!existsSync(jar)) { console.error(`no jar at ${jar}`); process.exit(2); }
-const SCENARIOS = (process.env.SCENARIOS ?? 'face,lava').split(',').filter(Boolean);
+const SCENARIOS = (process.env.SCENARIOS ?? 'face,moat').split(',').filter(Boolean);
 const REPEATS = Number(process.env.REPEATS ?? 5);
-for (const name of SCENARIOS) if (!['face', 'lava'].includes(name)) { console.error(`unknown scenario ${name}`); process.exit(2); }
+for (const name of SCENARIOS) if (!['face', 'moat'].includes(name)) { console.error(`unknown scenario ${name}`); process.exit(2); }
 await mkdir(out, { recursive: true });
 if ((await readdir(out)).length) { console.error('Use a fresh output directory'); process.exit(2); }
 const TICK_RATE = unshownTickRate('a new fixture, not yet in a 20 vs 60 TPS A/B');
 await writeFile(path.join(out, 'manifest.json'), JSON.stringify({ kind: 'provider-free live mechanics', aiPerformanceMeasured: false, fixtureSetupUsesOperatorCommands: true,
 	jar: path.basename(jar), jarSha256: createHash('sha256').update(await readFile(jar)).digest('hex'), scenarios: SCENARIOS, repeats: REPEATS,
-	tickRate: TICK_RATE, naturalMobSpawning: false, primaryScore: 'face: 3 raw iron held when mine_vein hands back; lava: hands back inside 20 s unharmed', node: process.version }, null, 2));
+	tickRate: TICK_RATE, naturalMobSpawning: false, primaryScore: 'face: 3 raw iron held when mine_vein hands back; moat: hands back inside 20 s unharmed', node: process.version }, null, 2));
 const AGENT = 'Veiner';
 // The face's west column is FX; the body's feet are at FEET on a stone floor. The ore sits at (FX, FEET, SZ),
 // (FX, FEET+1, SZ) and (FX, FEET+1, SZ-1), as in the room.
@@ -56,15 +57,14 @@ const ironLying = async s => Number(/(\d+)/.exec(String(await s.command(`execute
 async function build(s, scenario) {
 	const c = cmd => s.command(cmd);
 	await c(`fill ${SX - 8} ${FEET - 3} ${SZ - 8} ${SX + 14} ${FEET + 8} ${SZ + 8} minecraft:air`);
-	// Three blocks thick, so the lava scenario's lava sits in stone on every side but the top.
+	// Three blocks thick, so the moat's lava sits in stone on every side but the top.
 	await c(`fill ${SX - 8} ${FEET - 3} ${SZ - 8} ${SX + 14} ${FEET - 1} ${SZ + 8} minecraft:stone`);
 	await c(`fill ${FX} ${FEET} ${SZ - 1} ${FX + 2} ${FEET + 2} ${SZ + 1} minecraft:stone`);
 	await c(`setblock ${FX} ${FEET} ${SZ} minecraft:iron_ore`);
 	await c(`setblock ${FX} ${FEET + 1} ${SZ} minecraft:iron_ore`);
 	await c(`setblock ${FX} ${FEET + 1} ${SZ - 1} minecraft:iron_ore`);
-	// Lava under the ore column: what the bottom ore stood on, and under the face cell beside it, so drops of both columns burn.
-	if (scenario === 'lava') await c(`fill ${FX} ${FEET - 2} ${SZ - 1} ${FX} ${FEET - 1} ${SZ} minecraft:lava`);
-	if (scenario === 'lava') await c(`setblock ${FX} ${FEET} ${SZ - 1} minecraft:stone`);
+	// The moat: the floor's top block in front of the face, wall to wall, is lava.
+	if (scenario === 'moat') await c(`fill ${FX - 1} ${FEET - 1} ${SZ - 8} ${FX - 1} ${FEET - 1} ${SZ + 8} minecraft:lava`);
 }
 
 async function register(s) {

@@ -144,3 +144,13 @@ test('review: a vein run stopped part way forgets nothing; a known block ages by
 	rememberKnownBlocks(old, o, [{ blockId: 'minecraft:iron_ore', x: 3, y: 18, z: 0, tick: 100 }], { now: 10_000_000, tick: 100 + (RESOURCE_TTL_MS / 50) + 20 });
 	assert.equal(old.rows.size, 0, 'last seen past the TTL in game time is not copied in as fresh');
 });
+
+test('a vein result that also reports its own drops still forgets the mined vein', () => {
+	const memory = newResourceMemory();
+	const ore = (x) => ({ blockId: 'minecraft:iron_ore', x, y: 200, z: 35 });
+	rememberResources(memory, at(7.5, 200, 35.5, { sighted: { veins: [ore(10), ore(30)] } }), { now: 1000 });
+	// mine_vein now walks to the drops its breaks let fall before VEIN_MINED and appends what it took and left.
+	forgetResourceResult(memory, at(7.5, 200, 35.5), { actionType: 'mine_vein', arguments: { x: 10, y: 200, z: 35 }, state: 'SUCCEEDED', reasonCode: 'VEIN_MINED',
+		message: 'mined: 3 minecraft:iron_ore in 3.4 s; no seen block of it is left; drops: picked up 1x minecraft:raw_iron uuid=0-0-0-0-1; left 1x minecraft:raw_iron uuid=0-0-0-0-2: over lava 1 below: burns' });
+	assert.deepEqual(knownResources(memory, at(7.5, 200, 35.5), { ids: ['iron_ore'] }).map((row) => row.x), [30]);
+});

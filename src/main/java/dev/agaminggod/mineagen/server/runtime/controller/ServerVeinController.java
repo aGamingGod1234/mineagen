@@ -505,12 +505,13 @@ public final class ServerVeinController implements ServerController {
 	}
 
 	/**
-	 * The items a break let fall beside the block: remembered where they fell (the body was looking at the block as it
-	 * broke), so the walk to them knows where to go even once the pocket's rim hides them.
+	 * The items a break let fall beside the block and the body saw fall: remembered where they fell (the body was looking
+	 * at the block as it broke), so the walk to them knows where to go even once the pocket's rim hides them. A drop out of
+	 * sight is never walked to, as a player does not go after what they did not see.
 	 */
 	private void witnessDrops(ServerPlayer player, BlockPos at) {
 		for (net.minecraft.world.entity.item.ItemEntity item : itemsNear(player, at)) {
-			if (itemsBefore.contains(item.getUUID())) continue;
+			if (itemsBefore.contains(item.getUUID()) || !dev.agaminggod.mineagen.server.perception.ObservationVisibility.canSeeEntity(player, item)) continue;
 			dev.agaminggod.mineagen.server.perception.ObservedDrops.remember(player, item, dev.agaminggod.mineagen.server.perception.ObservedDrops.Source.BREAK);
 			drops.add(item.getUUID());
 		}
