@@ -6,6 +6,9 @@
 //   { "stallMinutes": 20 }                               no new advancement, item kind or dimension for that long
 //   { "carried": { "dimension": "minecraft:overworld",    every listed item held at once while in that dimension
 //                  "items": { "minecraft:blaze_rod": 7 } } } (rods brought home, not only won), entered after the start
+//   { "startStall": { "minutes": 12, "actions": 15 } }   fewer than that many finished actions in the game's first minutes:
+//                                                        the model barely played (a sign-in out of allowance, failing turns),
+//                                                        so the game measured nothing; the batch plays it again (STALLED_START)
 // Keys combine: the first that holds ends the game. Only play after the goal started counts, so a save point's own
 // inventory and the advancements it gives back at setup never answer the question by themselves.
 // The batch copies this file to each machine and runs it there each pass (it imports only node: modules, so it works with
@@ -21,8 +24,8 @@ const name = id => String(id).includes(':') ? String(id) : `minecraft:${id}`;
 /** The checked spec, or a thrown error naming what is wrong. */
 export function parseStopWhen(spec) {
 	if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new Error('stopWhen must be an object');
-	const unknown = Object.keys(spec).filter(k => !['advancement', 'items', 'stallMinutes', 'carried'].includes(k));
-	if (unknown.length) throw new Error(`stopWhen: unknown key ${unknown.join(', ')} (advancement, items, stallMinutes, carried)`);
+	const unknown = Object.keys(spec).filter(k => !['advancement', 'items', 'stallMinutes', 'carried', 'startStall'].includes(k));
+	if (unknown.length) throw new Error(`stopWhen: unknown key ${unknown.join(', ')} (advancement, items, stallMinutes, carried, startStall)`);
 	const out = {};
 	if (spec.advancement !== undefined) {
 		const list = Array.isArray(spec.advancement) ? spec.advancement : [spec.advancement];
@@ -46,11 +49,17 @@ export function parseStopWhen(spec) {
 			throw new Error('stopWhen.carried takes a dimension and items, such as { "dimension": "minecraft:overworld", "items": { "minecraft:blaze_rod": 7 } }');
 		out.carried = { dimension: name(c.dimension), items: Object.fromEntries(entries.map(([id, n]) => [name(id), n])) };
 	}
-	if (!Object.keys(out).length) throw new Error('stopWhen needs advancement, items, stallMinutes or carried');
+	if (spec.startStall !== undefined) {
+		const { minutes, actions } = spec.startStall ?? {};
+		if (!(Number.isFinite(minutes) && minutes >= 1 && Number.isInteger(actions) && actions >= 1)) throw new Error('startStall takes minutes (at least 1) and actions (a whole number, at least 1), such as { "minutes": 12, "actions": 15 }');
+		out.startStall = { minutes, actions };
+	}
+	if (!Object.keys(out).length) throw new Error('stopWhen needs advancement, items, stallMinutes, carried or startStall');
 	return out;
 }
 
-export const freshState = () => ({ offset: 0, goalAt: null, agentId: null, advancements: [], kinds: [], dimensions: [], baseline: null, progressAt: null, answer: null });
+export const freshState = () => ({ offset: 0, goalAt: null, agentId: null, advancements: [], kinds: [], dimensions: [], baseline: null, progressAt: null, answer: null, startActions: [] });
+const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
 
 const at = row => { const e = row.envelope ?? row, p = e.payload ?? {}; return p.observedAtEpochMs ?? p.updatedAtEpochMs ?? row.observedAtMs ?? null; };
 
@@ -65,6 +74,12 @@ export function feed(state, rows, spec) {
 		if (state.agentId && e.agentId && e.agentId !== state.agentId) continue;
 		const when = at(row) ?? Date.now();
 		const progress = () => { state.progressAt = Math.max(state.progressAt ?? when, when); };
+		// startStall: the distinct actions that finished in the first minutes (receipts, not copies in observations; a
+		// command refused before it ran counts too, which only makes the rule more lenient).
+		if (spec.startStall && e.type === 'action_result' && TERMINAL.has(p.state) && p.actionId && when - state.goalAt <= spec.startStall.minutes * 60_000) {
+			state.startActions ??= [];
+			if (!state.startActions.includes(p.actionId) && state.startActions.length < spec.startStall.actions) state.startActions.push(p.actionId);
+		}
 		if (e.type === 'advancement_granted' && typeof p.advancementId === 'string') {
 			const id = name(p.advancementId);
 			if (!id.includes(':recipes/') && !state.advancements.includes(id)) { state.advancements.push(id); progress(); }
@@ -98,6 +113,8 @@ export function feed(state, rows, spec) {
 /** The stop reason once the game should end, else null. "QUESTION_ANSWERED" scores as the goal, "STALL" as a stall. */
 export function verdict(state, spec, now = Date.now()) {
 	if (state.answer) return `QUESTION_ANSWERED: ${state.answer}`;
+	if (spec.startStall && state.goalAt !== null && now - state.goalAt >= spec.startStall.minutes * 60_000 && (state.startActions ?? []).length < spec.startStall.actions)
+		return `STALLED_START: ${(state.startActions ?? []).length} actions finished in the first ${spec.startStall.minutes} min (fewer than ${spec.startStall.actions})`;
 	if (spec.stallMinutes && state.goalAt !== null && now - state.progressAt >= spec.stallMinutes * 60_000)
 		return `STALL: no new advancement, item kind or dimension for ${spec.stallMinutes} min`;
 	return null;
