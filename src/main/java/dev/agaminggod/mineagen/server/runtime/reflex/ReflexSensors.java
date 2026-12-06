@@ -485,7 +485,12 @@ public final class ReflexSensors {
 	 * fireball had cost it 7.5 to 11.5 health in every blaze fight room (bridge and open field, 0b06dec0).
 	 */
 	static boolean volleyComing(Mob mob, ServerPlayer player) {
-		return blazeCharge && mob instanceof net.minecraft.world.entity.monster.Blaze blaze && blaze.getTarget() == player && blaze.isOnFire();
+		return mob instanceof net.minecraft.world.entity.monster.Blaze blaze && charging(blaze.getTarget() == player, blaze.isOnFire());
+	}
+
+	/** {@link #volleyComing} without a server: a blaze targeting the body and lit up, with reflex.blazeCharge on. */
+	static boolean charging(boolean targetsBody, boolean lit) {
+		return blazeCharge && targetsBody && lit;
 	}
 
 	private static boolean loaded(ItemStack hand) {
