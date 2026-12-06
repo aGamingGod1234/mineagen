@@ -420,7 +420,8 @@ export async function runHeadlessScenario({
 				classification = 'ERROR';
 				diagnostics = start.text;
 			} else if (qualityReceipt?.definition?.afterStart) {
-				await runAfterStart(qualityReceipt, command);
+				try { await runAfterStart(qualityReceipt, command); }
+				catch (error) { classification = 'ERROR'; diagnostics = error.message; }
 				await writeFile(path.join(directory, 'quality-setup.json'), JSON.stringify(qualityReceipt, null, 2));
 			}
 		}

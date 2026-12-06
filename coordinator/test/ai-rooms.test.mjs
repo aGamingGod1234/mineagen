@@ -348,6 +348,10 @@ test('a room\'s after-start commands run once, after their delay, with the agent
 	const stepped = { definition: steps, agent: 'Probe' }, order = [];
 	await runAfterStart(stepped, async text => { order.push(text); return { text: '' }; }, async ms => { order.push(ms); });
 	assert.deepEqual(order, [25000, 'damage Probe 100', 2000, 'mineagen respawn Probe']);
+	const refused = normalizeQualitySetup({ ...base, afterStart: [{ delayMs: 0, commands: ['kill @e[type=minecraft:item]', 'damage {agent} 100'] }, { delayMs: 0, commands: ['mineagen respawn {agent}'] }] });
+	const tried = [];
+	await assert.rejects(runAfterStart({ definition: refused, agent: 'Bot' }, async text => { tried.push(text); return { text: text.startsWith('kill') ? 'No entity was found' : 'No player was found' }; }, async () => {}), /QUALITY_AFTER_START: damage \{agent\} 100: No player was found/);
+	assert.deepEqual(tried, ['kill @e[type=minecraft:item]', 'damage Bot 100'], 'a refused staged command stops the steps after it; clearing items already gone is no refusal');
 });
 
 test('the death-drops room plays past its check to the model\'s own report, while other rooms stop at the check', async () => {

@@ -36,6 +36,12 @@ export async function qualityCovered(command, dimension, at) {
 	return await anyOf(roof) && await anyOf(wall);
 }
 
+/** True when the server refused a fixture command; killing entities that are already gone is not a refusal. */
+function refusedResponse(text, response) {
+	return /unknown|incorrect argument|no entity was found|no player was found|not a valid|failed|could not|not loaded|is invulnerable/i.test(response)
+		&& !(/\brun kill\b|^kill\b/.test(text) && /no entity was found/i.test(response));
+}
+
 export async function applyQualitySetup(value, command, agent) {
 	const setup = normalizeQualitySetup(value);
 	const receipts = [];
@@ -44,7 +50,7 @@ export async function applyQualitySetup(value, command, agent) {
 	const run = async text => {
 		const result = await command(text.replaceAll('{agent}', fixtureActor));
 		const response = String(result.text ?? result);
-		if (/unknown|incorrect argument|no entity was found|no player was found|not a valid|failed|could not|not loaded|is invulnerable/i.test(response) && !( /\brun kill\b|^kill\b/.test(text) && /no entity was found/i.test(response))) throw new Error(`QUALITY_SETUP: ${text}: ${response}`);
+		if (refusedResponse(text, response)) throw new Error(`QUALITY_SETUP: ${text}: ${response}`);
 		receipts.push({ command: text, response });
 	};
 	// Build around an evaluator-only marker; the real player stays in survival throughout.
@@ -326,7 +332,10 @@ export async function runAfterStart(receipt, command, sleep = ms => new Promise(
 		await sleep(step.delayMs);
 		for (const text of step.commands) {
 			const result = await command(text.replaceAll('{agent}', receipt.agent));
-			(receipt.afterStartReceipts ??= []).push({ command: text, response: String(result?.text ?? result), at: Date.now() });
+			const response = String(result?.text ?? result);
+			(receipt.afterStartReceipts ??= []).push({ command: text, response, at: Date.now() });
+			// A staged event that did not happen leaves the room scoring its setup state: the game is invalid, not played on.
+			if (refusedResponse(text, response)) throw new Error(`QUALITY_AFTER_START: ${text}: ${response}`);
 		}
 	}
 	receipt.afterStartAt = Date.now();
