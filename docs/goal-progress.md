@@ -32,9 +32,9 @@ Staged starts begin a game partway along the route, for example already in the E
 
 Counts come from each game's milestone timeline and death records. A missing record counts as unknown, not as a pass.
 
-## Status of full rounds (last round 2026-11-19)
+## Status of full rounds (last round 2026-12-06)
 
-No full round has run since 19 Nov. Shorter games and save-point games played since then are in [Evidence since 19 Nov](#evidence-since-19-nov); they do not add rows to this table.
+The last full round ran on 6 Dec (issue #346). Shorter games and save-point games played between 19 Nov and 6 Dec are in [Evidence since 19 Nov](#evidence-since-19-nov); they do not add rows to this table.
 
 Full games from a fresh world:
 
@@ -46,14 +46,19 @@ Full games from a fresh world:
 | 6 | 2026-11-15 | 6 | 4 | 122 | 1 | 1 | 0 | 2.2 |
 | CP2r, instincts off | 2026-11-19 | 8 | 2 | 60 | 0 | 0 | 0 | 1.4 |
 | CP2r, instincts on | 2026-11-19 | 8 | 3 | 56 | 1 | 1 | 0 | 1.4 |
+| #346 A, before the 6 Dec fixes, low effort | 2026-12-06 | 8 | 1 | 139 | 1 | 0 | 1 | 2.1 |
+| #346 B, after the fixes, low effort | 2026-12-06 | 8 | 0 | | 0 | 1 | 0 | 2.4 |
+| #346 C, after the fixes, medium effort | 2026-12-06 | 8 | 2 | 136 | 1 | 0 | 1 | 3.6 |
 
 Round 3 changed the test tooling and played no games. Round 6 dropped the two seeds that had not reached the Nether in rounds 4 or 5. Every game in rounds 4 to 6 got the iron pickaxe and the shield. The median time to the iron pickaxe was 8 minutes in round 5. Single-seed experiments after round 6 and games started from a Nether save point are not in this table.
 
 The two CP2r rows (checkpoint 2, rerun) are one round in two arms on the same 8 seeds, with GPT-6.2 Sol at low reasoning and 90-minute games, so they are not comparable to the 180-minute rounds above. The arms differ only in the opt-in instincts (`MINEAGEN_INSTINCTS=instincts`). No gap between them passes the noise rule in [How testing works](#how-testing-works): the biggest, 2 against 3 games in the Nether, has p = 1.0. The instincts arm killed more hostile mobs (29 against 17) and made about 14% more model calls. Every game got the iron pickaxe.
 
+The three #346 rows are one round in three arms with GPT-6.2 Sol and 180-minute games, all three on each of 8 fresh random worlds, not the 8 round seeds above. A is the code from before the 18 fixes of 6 Dec, B is main after them, and C is the same main at medium instead of low reasoning effort. No gap passes the noise rule: C against B is 2 against 0 games in the Nether, p = 0.47. Two cautions. First, half the games (4 per arm) ran on a model sign-in that was overloaded that day: 21 to 55% of its model turns timed out and a decision took about 10 seconds instead of 2 to 3, and none of those 12 games reached the Nether. Read those games as a slow model, not as the bot's ceiling. On the other sign-in alone the Nether counts are A 1 of 4, B 0 of 4, C 2 of 4. Second, one world started next to a pillager outpost and gave 32 of the 65 deaths. The wall in this round was the portal: 14 of 24 games had flint and steel, often by minute 25 to 85, and only 3 went through a portal. Medium effort used about 1.7 times the output tokens of low and took about 0.9 seconds longer per decision.
+
 Where things stand:
 
-- **Furthest from scratch:** a Nether fortress and ender pearls. No fresh-world game has yet got blaze rods, eyes of ender, the stronghold, the End or the dragon.
+- **Furthest from scratch:** blaze rods: one rod each in 2 of the 24 games on 6 Dec, both at about 170 minutes. No fresh-world game has yet got eyes of ender, the stronghold, the End or the dragon.
 - **Late game, staged:** the agent has killed the dragon from a start already in the End twice: on 2026-10-26 in 44 minutes, on older code, and on 2026-11-14 in 7 minutes. On 2026-11-14 it also entered the End once, in 11 minutes, from a start holding twelve eyes.
 - **Biggest walls:** reaching the Nether reliably (one seed has never got there in three rounds), then finding a fortress and getting blaze rods once there.
 - **Deaths:** about 2.6 per game. The 30 games in rounds 2 to 6 had 78 deaths: skeleton arrows (29), zombies (13), lava (10, all after the agent had reached the Nether), Drowned mobs (5), creepers (4), spiders (4), fire (3), endermen (3), wither skeletons (2), drowning (2), one piglin, one hoglin and one fall onto a stalagmite. None is unknown: a recount on 2026-11-21 read each death's server receipt. The first count had 14 as other or unknown, 8 of them named causes outside its list and 6 deaths the round record saw only as a death counter step.
