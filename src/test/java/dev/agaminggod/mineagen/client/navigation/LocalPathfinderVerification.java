@@ -47,6 +47,7 @@ public final class LocalPathfinderVerification {
 		assertions += verifyFloodedCaveSearchStaysBounded();
 		assertions += verifyThirdPocketArrivalIsKept();
 		assertions += verifyExtraArrivalsNeverCrowdOutReachableCells();
+		assertions += verifyDiscardedCellKeepsCoordinatesValid();
 		assertions += verifyClimbingToGroundedExit();
 		assertions += WeightedPathfinderVerification.verify();
 		return assertions;
@@ -490,6 +491,23 @@ public final class LocalPathfinderVerification {
 			assertions += 3;
 		}
 		return assertions;
+	}
+
+	private static int verifyDiscardedCellKeepsCoordinatesValid() {
+		TestWorld world = new TestWorld();
+		for (int x = 0; x <= 40; x++) world.standable(position(x, 64, 0));
+		GridPosition destination = position(40, 64, 0);
+		LocalPathfinder.Search search = new LocalPathfinder().beginSearch(position(0, 64, 0), Set.of(destination), destination, 48, Set.of());
+		search.advance(world, new LocalPathfinder.SearchBudget(5, TEST_TIME_BUDGET_NANOS, () -> 0L));
+		int removed = search.discardAllLabelsInCell(0);
+		assertTrue(removed >= 1, "discardAllLabelsInCell removes the cell's active labels");
+		assertTrue(search.explored(position(0, 64, 0)), "explored lookup stays valid after clearing a cell's labels");
+		assertTrue(search.farthestExplored() >= 4, "farthestExplored stays valid after clearing a cell's labels");
+		// Expand enough additional cells to force cellTable rehash while cell 0 has cellHead == -1.
+		PathPlan plan = search.advance(world, new LocalPathfinder.SearchBudget(64, TEST_TIME_BUDGET_NANOS, () -> 0L));
+		assertEquals(PathOutcome.FOUND, plan.outcome(), "search continues and rehashes safely with an emptied cell");
+		assertTrue(search.explored(position(0, 64, 0)), "emptied cell remains indexed after rehash");
+		return 5;
 	}
 
 	private static int verifyClimbingToGroundedExit() {

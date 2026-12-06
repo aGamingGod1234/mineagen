@@ -279,6 +279,7 @@ public final class ThreatPerception {
 								anyAttackers && RiskAssessment.attackedRecently(agent, entity))
 								// A latched neutral that briefly drops its target stays present so its signals debounce.
 								|| held != null && held.tracks(entity.getUUID().toString())));
+		if (candidates.isEmpty() && held == null) return Snapshot.EMPTY;
 		Set<String> raw = new HashSet<>();
 		Set<String> present = new HashSet<>();
 		Map<String, LivingEntity> byId = new HashMap<>();

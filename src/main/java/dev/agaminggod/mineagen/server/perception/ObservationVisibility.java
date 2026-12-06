@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -25,6 +26,7 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 public final class ObservationVisibility {
 	private static final double TOUCH_AWARENESS_DISTANCE_SQUARED = 4.0D;
 	private static final double MINIMUM_VIEW_DOT = 0.25D;
+	private static final double MINIMUM_VIEW_DOT_SQUARED = MINIMUM_VIEW_DOT * MINIMUM_VIEW_DOT;
 	private static final double[] CELL_SAMPLE_HEIGHTS = {0.98D, 0.15D};
 
 	private ObservationVisibility() {
@@ -51,22 +53,33 @@ public final class ObservationVisibility {
 		Objects.requireNonNull(eye, "eye must not be null");
 		Objects.requireNonNull(view, "view must not be null");
 		Objects.requireNonNull(target, "target must not be null");
-		return isWithinNormalizedViewCone(
-				eye,
-				view.lengthSqr() == 0.0D ? Vec3.ZERO : view.normalize(),
-				target
-		);
+		double dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
+		double dSq = dx * dx + dy * dy + dz * dz;
+		if (dSq <= TOUCH_AWARENESS_DISTANCE_SQUARED) return true;
+		double vSq = view.x * view.x + view.y * view.y + view.z * view.z;
+		if (vSq == 0.0D) return false;
+		double dot = dx * view.x + dy * view.y + dz * view.z;
+		return dot > 0.0D && dot * dot >= MINIMUM_VIEW_DOT_SQUARED * dSq * vSq;
+	}
+
+	private static boolean isWithinNormalizedViewCone(Vec3 eye, Vec3 normalizedView, double tx, double ty, double tz) {
+		double dx = tx - eye.x, dy = ty - eye.y, dz = tz - eye.z;
+		double dSq = dx * dx + dy * dy + dz * dz;
+		if (dSq <= TOUCH_AWARENESS_DISTANCE_SQUARED) return true;
+		double dot = dx * normalizedView.x + dy * normalizedView.y + dz * normalizedView.z;
+		return dot > 0.0D && dot * dot >= MINIMUM_VIEW_DOT_SQUARED * dSq;
 	}
 
 	private static boolean isWithinNormalizedViewCone(Vec3 eye, Vec3 normalizedView, Vec3 target) {
-		if (target.subtract(eye).lengthSqr() <= TOUCH_AWARENESS_DISTANCE_SQUARED) return true;
-		return isInFrontOfEye(eye, normalizedView, target);
+		return isWithinNormalizedViewCone(eye, normalizedView, target.x, target.y, target.z);
 	}
 
 	static boolean isInFrontOfEye(Vec3 eye, Vec3 normalizedView, Vec3 target) {
-		Vec3 offset = target.subtract(eye);
-		if (offset.lengthSqr() == 0.0D || normalizedView.lengthSqr() == 0.0D) return false;
-		return offset.normalize().dot(normalizedView) >= MINIMUM_VIEW_DOT;
+		double dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
+		double dSq = dx * dx + dy * dy + dz * dz;
+		if (dSq == 0.0D) return false;
+		double dot = dx * normalizedView.x + dy * normalizedView.y + dz * normalizedView.z;
+		return dot > 0.0D && dot * dot >= MINIMUM_VIEW_DOT_SQUARED * dSq;
 	}
 
 	public static final class Frame {
@@ -74,15 +87,23 @@ public final class ObservationVisibility {
 		private final ServerPlayer observer;
 		private final Vec3 eye;
 		private final Vec3 normalizedView;
-		private final Map<Long, Boolean> visibleBlocks = new HashMap<>();
-		private final Map<Long, Boolean> seenCells = new HashMap<>();
+		private CollisionContext context;
+		private Long2ByteOpenHashMap visibleBlocks;
+		private Long2ByteOpenHashMap seenCells;
 
 		private Frame(ServerLevel level, ServerPlayer observer) {
 			this.level = Objects.requireNonNull(level, "level must not be null");
 			this.observer = Objects.requireNonNull(observer, "observer must not be null");
 			this.eye = observer.getEyePosition();
 			Vec3 view = observer.getViewVector(1.0F);
-			this.normalizedView = view.lengthSqr() == 0.0D ? Vec3.ZERO : view.normalize();
+			double lenSq = view.lengthSqr();
+			this.normalizedView = lenSq == 0.0D ? Vec3.ZERO : (Math.abs(lenSq - 1.0D) < 1.0E-9D ? view : view.normalize());
+		}
+
+		private CollisionContext context() {
+			CollisionContext c = context;
+			if (c == null) context = c = CollisionContext.of(observer);
+			return c;
 		}
 
 		public boolean isEntityWithinView(Entity entity) {
@@ -135,24 +156,42 @@ public final class ObservationVisibility {
 		}
 
 		public boolean isBlockWithinView(BlockPos position) {
-			return isWithinNormalizedViewCone(
-					eye, normalizedView, Vec3.atCenterOf(Objects.requireNonNull(position, "position must not be null")));
+			Objects.requireNonNull(position, "position must not be null");
+			return isWithinNormalizedViewCone(eye, normalizedView, position.getX() + 0.5D, position.getY() + 0.5D, position.getZ() + 0.5D);
 		}
 
 		public boolean hasLineOfSight(BlockPos position) {
 			Objects.requireNonNull(position, "position must not be null");
-			return memoizedBlockVisibility(visibleBlocks, position, this::traceBlock);
+			long key = position.asLong();
+			if (visibleBlocks != null) {
+				byte cached = visibleBlocks.get(key);
+				if (cached != 0) return cached == 2;
+			} else {
+				visibleBlocks = new Long2ByteOpenHashMap(64);
+			}
+			boolean visible = traceBlock(position);
+			visibleBlocks.put(key, visible ? (byte) 2 : (byte) 1);
+			return visible;
 		}
 
 		private boolean traceBlock(BlockPos position) {
 			if (!hasLoadedSightPath(eye, Vec3.atCenterOf(position), level::hasChunkAt)) return false;
-			return ObservationVisibility.traceBlock(level, CollisionContext.of(observer), eye, position);
+			return ObservationVisibility.traceBlock(level, context(), eye, position);
 		}
 
 		/** {@link ObservationVisibility#seesCell} from this eye; open air counts, lava hides what is behind it. */
 		public boolean seesCell(BlockPos position) {
 			Objects.requireNonNull(position, "position must not be null");
-			return memoizedBlockVisibility(seenCells, position, this::traceCell);
+			long key = position.asLong();
+			if (seenCells != null) {
+				byte cached = seenCells.get(key);
+				if (cached != 0) return cached == 2;
+			} else {
+				seenCells = new Long2ByteOpenHashMap(64);
+			}
+			boolean visible = traceCell(position);
+			seenCells.put(key, visible ? (byte) 2 : (byte) 1);
+			return visible;
 		}
 
 		/**
@@ -166,7 +205,7 @@ public final class ObservationVisibility {
 
 		private boolean traceCell(BlockPos cell) {
 			return hasLoadedSightPath(eye, Vec3.atCenterOf(cell), level::hasChunkAt)
-					&& ObservationVisibility.seesCell(level, CollisionContext.of(observer), eye, normalizedView, cell);
+					&& ObservationVisibility.seesCell(level, context(), eye, normalizedView, cell);
 		}
 	}
 

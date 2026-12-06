@@ -107,11 +107,16 @@ public final class ReflexEngine {
 	/** {@link #retreatOutpaced} for the coordinator's default-retreat over the melee mobs targeting the body within 6 blocks. */
 	static boolean paceHoldsRetreat(ReflexSpec.Rule rule, ServerPlayer player) {
 		if (!rule.coordinatorDefault() || !"default-retreat".equals(rule.id())) return false;
-		List<Double> speeds = player.level().getEntitiesOfClass(net.minecraft.world.entity.Mob.class, player.getBoundingBox().inflate(PACE_RANGE),
-						mob -> mob.isAlive() && mob.getTarget() == player && !(mob instanceof net.minecraft.world.entity.monster.Creeper)
-								&& player.distanceTo(mob) <= PACE_RANGE && ReflexActions.packMember(mob, player))
-				.stream().map(mob -> mob.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED)).toList();
-		return retreatOutpaced(ReflexActions.Defend.runSpeed(player), speeds);
+		double bodySpeed = ReflexActions.Defend.runSpeed(player);
+		double maxDistSq = PACE_RANGE * PACE_RANGE;
+		for (var mob : player.level().getEntitiesOfClass(net.minecraft.world.entity.Mob.class, player.getBoundingBox().inflate(PACE_RANGE),
+				m -> m.isAlive() && m.getTarget() == player && !(m instanceof net.minecraft.world.entity.monster.Creeper)
+						&& player.distanceToSqr(m) <= maxDistSq && ReflexActions.packMember(m, player))) {
+			if (!ReflexActions.Defend.outpaces(bodySpeed, mob.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

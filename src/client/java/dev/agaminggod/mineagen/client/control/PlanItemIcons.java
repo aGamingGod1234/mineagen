@@ -5,6 +5,7 @@ import dev.agaminggod.mineagen.client.compat.McClientCompat;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.systems.RenderSystem;
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
 import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.Set;
@@ -90,7 +91,21 @@ public final class PlanItemIcons {
   var value = object.get(field);
   return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString() ? value.getAsString() : "";
  }
- private static boolean validId(String value) { return value.length() <= 128 && value.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"); }
+ private static boolean validId(String value) {
+  int len = value.length();
+  if (len < 3 || len > 128) return false;
+  int colon = value.indexOf(':');
+  if (colon <= 0 || colon >= len - 1) return false;
+  for (int i = 0; i < colon; i++) {
+   char c = value.charAt(i);
+   if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-')) return false;
+  }
+  for (int i = colon + 1; i < len; i++) {
+   char c = value.charAt(i);
+   if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' || c == '/')) return false;
+  }
+  return true;
+ }
 
  static synchronized void retain(Set<String> keys) {
   wanted = Set.copyOf(keys);
@@ -158,11 +173,36 @@ public final class PlanItemIcons {
  /** Native atlas readback is bottom-up RGBA, whereas BufferedImage stores top-down ARGB. */
  static BufferedImage rgbaImage(ByteBuffer rgba, int width, int height) {
   BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-  for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
-   int offset = ((height - y - 1) * width + x) * 4;
-   int color = Byte.toUnsignedInt(rgba.get(offset + 3)) << 24 | Byte.toUnsignedInt(rgba.get(offset)) << 16
-    | Byte.toUnsignedInt(rgba.get(offset + 1)) << 8 | Byte.toUnsignedInt(rgba.get(offset + 2));
-   image.setRGB(x, y, color);
+  int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+  int rowBytes = width * 4;
+  if (rgba.hasArray()) {
+   byte[] src = rgba.array();
+   int base = rgba.arrayOffset();
+   for (int y = 0; y < height; y++) {
+    int srcOff = base + (height - y - 1) * rowBytes;
+    int dstOff = y * width;
+    for (int x = 0; x < width; x++) {
+     int r = src[srcOff] & 0xFF;
+     int g = src[srcOff + 1] & 0xFF;
+     int b = src[srcOff + 2] & 0xFF;
+     int a = src[srcOff + 3] & 0xFF;
+     pixels[dstOff + x] = (a << 24) | (r << 16) | (g << 8) | b;
+     srcOff += 4;
+    }
+   }
+  } else {
+   for (int y = 0; y < height; y++) {
+    int srcOff = (height - y - 1) * rowBytes;
+    int dstOff = y * width;
+    for (int x = 0; x < width; x++) {
+     int r = rgba.get(srcOff) & 0xFF;
+     int g = rgba.get(srcOff + 1) & 0xFF;
+     int b = rgba.get(srcOff + 2) & 0xFF;
+     int a = rgba.get(srcOff + 3) & 0xFF;
+     pixels[dstOff + x] = (a << 24) | (r << 16) | (g << 8) | b;
+     srcOff += 4;
+    }
+   }
   }
   return image;
  }

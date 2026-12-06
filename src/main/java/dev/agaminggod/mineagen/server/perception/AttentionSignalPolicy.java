@@ -80,16 +80,20 @@ public final class AttentionSignalPolicy {
 		// Threat edges matter during actions too: they exist so the model can react before damage.
 		// Each side falls back to its serialized rows on its own. A fact names only a threat with a row in this observation,
 		// so the model can see its cause; an edge on an unreported threat stays owed (the scan promotes it into the rows).
-		Set<String> rowIds = threatIds(current);
-		Set<String> newThreats = new TreeSet<>();
-		addNewThreatSignals(newThreats, threatsBefore != null ? threatsBefore : threatSignals(previous),
-				threatsAfter != null ? threatsAfter : threatSignals(current));
-		for (String fact : newThreats) {
-			String key = fact.substring("threats.".length());
-			if (rowIds.contains(key.substring(0, key.lastIndexOf('.')))) facts.add(fact);
+		Set<String> afterThreats = threatsAfter != null ? threatsAfter : threatSignals(current);
+		if (!afterThreats.isEmpty()) {
+			Set<String> beforeThreats = threatsBefore != null ? threatsBefore : threatSignals(previous);
+			Set<String> rowIds = null;
+			for (String signal : afterThreats) {
+				if (beforeThreats.contains(signal)) continue;
+				if (rowIds == null) rowIds = threatIds(current);
+				int dot = signal.lastIndexOf('.');
+				if (dot > 0 && rowIds.contains(signal.substring(0, dot))) facts.add("threats." + signal);
+			}
 		}
 		// Healing signals (a safe chance to eat, or low health with no food under threat) are debounced server-side.
-		addNewSurvivalSignals(facts, survivalSignals(previous), survivalSignals(current));
+		Set<String> afterSurvival = survivalSignals(current);
+		if (!afterSurvival.isEmpty()) addNewSurvivalSignals(facts, survivalSignals(previous), afterSurvival);
 		if (!activeActionWindow && !inventory(previous).equals(inventory(current))) facts.add("inventory");
 		if (newFailure(previous, current)) facts.add("lastResult");
 		// An action ending with the eyes under water and air at or below the warning hands back a body whose swim input
@@ -99,8 +103,10 @@ public final class AttentionSignalPolicy {
 		JsonObject beforePerception = object(previous, "perception");
 		JsonObject afterPerception = object(current, "perception");
 		if (afterPerception != null) addChanged(facts, "perception", beforePerception == null ? null : beforePerception.get("latestSequence"), afterPerception.get("latestSequence"));
-		Set<String> previousFurnaces = FurnaceMemory.readyFacts(previous);
-		for (String fact : FurnaceMemory.readyFacts(current)) if (!previousFurnaces.contains(fact)) facts.add("furnaces");
+		if (current.has("furnaces") && !current.getAsJsonArray("furnaces").isEmpty()) {
+			Set<String> previousFurnaces = FurnaceMemory.readyFacts(previous);
+			for (String fact : FurnaceMemory.readyFacts(current)) if (!previousFurnaces.contains(fact)) facts.add("furnaces");
+		}
 		addLavaChanges(facts, previous, current);
 		// Lava first heard (it stays remembered 30 s, so a pool's intermittent pops raise this once, not per pop).
 		if (heardLava(current) && !heardLava(previous)) facts.add("heard");
@@ -121,9 +127,10 @@ public final class AttentionSignalPolicy {
 	}
 
 	private static Set<String> cloudKeys(JsonObject player) {
-		TreeSet<String> keys = new TreeSet<>();
 		JsonArray clouds = array(player, "clouds");
-		if (clouds != null) for (JsonElement value : clouds) {
+		if (clouds == null || clouds.isEmpty()) return Set.of();
+		TreeSet<String> keys = new TreeSet<>();
+		for (JsonElement value : clouds) {
 			JsonObject cloud = value.getAsJsonObject();
 			keys.add(CloudDanger.key(primitiveString(cloud.get("uuid")), false));
 			if (booleanValue(cloud, "contact")) keys.add(CloudDanger.key(primitiveString(cloud.get("uuid")), true));
@@ -132,9 +139,10 @@ public final class AttentionSignalPolicy {
 	}
 
 	private static Set<String> threatIds(JsonObject observation) {
-		TreeSet<String> ids = new TreeSet<>();
 		JsonArray entries = array(object(observation, "threats"), "entries");
-		if (entries != null) for (JsonElement value : entries) {
+		if (entries == null || entries.isEmpty()) return Set.of();
+		Set<String> ids = new java.util.HashSet<>(entries.size() * 2);
+		for (JsonElement value : entries) {
 			String uuid = value.isJsonObject() ? primitiveString(value.getAsJsonObject().get("uuid")) : null;
 			if (uuid != null) ids.add(uuid);
 		}
@@ -149,9 +157,13 @@ public final class AttentionSignalPolicy {
 		for (String signal : after) if (!before.contains(signal)) facts.add("survival." + signal);
 	}
 
+	private static final String[] STRUCTURE_SECTIONS = {"structures", "built", "poi"};
+
 	static boolean newStructureSighted(JsonObject observation) {
-		for (String section : List.of("structures", "built", "poi")) {
-			JsonArray rows = array(object(observation, "sighted"), section);
+		JsonObject sighted = object(observation, "sighted");
+		if (sighted == null) return false;
+		for (String section : STRUCTURE_SECTIONS) {
+			JsonArray rows = array(sighted, section);
 			if (rows == null) continue;
 			for (JsonElement value : rows) {
 				if (value.isJsonObject() && value.getAsJsonObject().has("new")) return true;
@@ -161,15 +173,16 @@ public final class AttentionSignalPolicy {
 	}
 
 	public static Set<String> threatFacts(Set<String> latchedKeys) {
+		if (latchedKeys.isEmpty()) return Set.of();
 		TreeSet<String> signals = new TreeSet<>();
 		for (String key : latchedKeys) signals.add(ThreatSignalLatch.threatId(key) + "." + ThreatSignalLatch.signal(key));
 		return signals;
 	}
 
 	static Set<String> survivalSignals(JsonObject observation) {
-		TreeSet<String> signals = new TreeSet<>();
 		JsonArray names = array(object(observation, "survival"), "signals");
-		if (names == null) return signals;
+		if (names == null || names.isEmpty()) return Set.of();
+		TreeSet<String> signals = new TreeSet<>();
 		for (JsonElement name : names) {
 			String signal = primitiveString(name);
 			if (signal != null) signals.add(signal);
@@ -178,9 +191,9 @@ public final class AttentionSignalPolicy {
 	}
 
 	public static Set<String> threatSignals(JsonObject observation) {
-		TreeSet<String> signals = new TreeSet<>();
 		JsonArray entries = array(object(observation, "threats"), "entries");
-		if (entries == null) return signals;
+		if (entries == null || entries.isEmpty()) return Set.of();
+		TreeSet<String> signals = new TreeSet<>();
 		for (JsonElement value : entries) {
 			if (!value.isJsonObject()) continue;
 			String uuid = primitiveString(value.getAsJsonObject().get("uuid"));
@@ -244,12 +257,26 @@ public final class AttentionSignalPolicy {
 	}
 
 	private static void addLavaChanges(Set<String> facts, JsonObject previous, JsonObject current) {
-		java.util.Map<String, String> before = lavaByPosition(array(previous, "blocks"));
-		java.util.Map<String, String> after = lavaByPosition(array(current, "blocks"));
-		TreeSet<String> positions = new TreeSet<>(before.keySet());
-		positions.addAll(after.keySet());
-		for (String position : positions) {
-			if (!Objects.equals(before.get(position), after.get(position))) facts.add("blocks." + position);
+		it.unimi.dsi.fastutil.longs.LongOpenHashSet before = lavaPositions(array(previous, "blocks"));
+		it.unimi.dsi.fastutil.longs.LongOpenHashSet after = lavaPositions(array(current, "blocks"));
+		if (before == null && after == null) return;
+		if (before != null) {
+			for (var it = before.iterator(); it.hasNext(); ) {
+				long pos = it.nextLong();
+				if (after == null || !after.contains(pos)) {
+					facts.add("blocks." + net.minecraft.core.BlockPos.getX(pos) + ","
+							+ net.minecraft.core.BlockPos.getY(pos) + "," + net.minecraft.core.BlockPos.getZ(pos));
+				}
+			}
+		}
+		if (after != null) {
+			for (var it = after.iterator(); it.hasNext(); ) {
+				long pos = it.nextLong();
+				if (before == null || !before.contains(pos)) {
+					facts.add("blocks." + net.minecraft.core.BlockPos.getX(pos) + ","
+							+ net.minecraft.core.BlockPos.getY(pos) + "," + net.minecraft.core.BlockPos.getZ(pos));
+				}
+			}
 		}
 	}
 
@@ -263,16 +290,19 @@ public final class AttentionSignalPolicy {
 		return false;
 	}
 
-	private static java.util.Map<String, String> lavaByPosition(JsonArray blocks) {
-		java.util.Map<String, String> lava = new java.util.HashMap<>();
-		if (blocks == null) return lava;
-		for (JsonElement value : blocks) {
+	private static it.unimi.dsi.fastutil.longs.LongOpenHashSet lavaPositions(JsonArray blocks) {
+		if (blocks == null || blocks.isEmpty()) return null;
+		it.unimi.dsi.fastutil.longs.LongOpenHashSet lava = null;
+		for (int i = 0, n = blocks.size(); i < n; i++) {
+			JsonElement value = blocks.get(i);
 			if (!value.isJsonObject()) continue;
 			JsonObject block = value.getAsJsonObject();
 			String blockId = primitiveString(block.get("blockId"));
 			if (!"minecraft:lava".equals(blockId)
 					|| !block.has("x") || !block.has("y") || !block.has("z")) continue;
-			lava.put(block.get("x").getAsInt() + "," + block.get("y").getAsInt() + "," + block.get("z").getAsInt(), blockId);
+			if (lava == null) lava = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(8);
+			lava.add(net.minecraft.core.BlockPos.asLong(
+					block.get("x").getAsInt(), block.get("y").getAsInt(), block.get("z").getAsInt()));
 		}
 		return lava;
 	}

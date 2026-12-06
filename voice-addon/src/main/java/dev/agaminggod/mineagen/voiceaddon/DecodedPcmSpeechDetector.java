@@ -14,27 +14,44 @@ final class DecodedPcmSpeechDetector {
 	}
 
 	static boolean hasSpeech(short[] samples) {
-		if (samples == null || samples.length == 0) return false;
-		int peak = 0;
-		int activeSamples = 0;
-		long energy = 0L;
-		for (short sample : samples) {
-			int amplitude = Math.abs((int) sample);
-			peak = Math.max(peak, amplitude);
-			energy += (long) amplitude * amplitude;
-			if (amplitude >= MIN_SPEECH_PEAK) activeSamples++;
-		}
-		if (samples.length < MIN_VALID_OPUS_FRAME_SAMPLES) {
+		if (samples == null) return false;
+		int len = samples.length;
+		if (len == 0) return false;
+		if (len < MIN_VALID_OPUS_FRAME_SAMPLES) {
 			/* Alternate decoders may expose a partial frame. */
-			return peak > 0;
+			for (int i = 0; i < len; i++) {
+				if (samples[i] != 0) return true;
+			}
+			return false;
 		}
-		long minimumEnergy = (long) MIN_SPEECH_RMS * MIN_SPEECH_RMS * samples.length;
+		long minimumEnergy = (long) (MIN_SPEECH_RMS * MIN_SPEECH_RMS) * len;
 		int minimumActiveSamples = Math.max(
 				MIN_ACTIVE_SAMPLES,
-				(samples.length * ACTIVE_SAMPLE_PERCENT + 99) / 100
+				(len * ACTIVE_SAMPLE_PERCENT + 99) / 100
 		);
-		return peak >= MIN_SPEECH_PEAK
-				&& activeSamples >= minimumActiveSamples
-				&& energy >= minimumEnergy;
+		int activeSamples = 0;
+		long energy = 0L;
+		int i = 0;
+		int limit4 = len - 3;
+		for (; i < limit4; i += 4) {
+			int s0 = samples[i];
+			int s1 = samples[i + 1];
+			int s2 = samples[i + 2];
+			int s3 = samples[i + 3];
+			if ((s0 | s1 | s2 | s3) == 0) continue;
+			energy += (long) (s0 * s0) + (long) (s1 * s1) + (long) (s2 * s2) + (long) (s3 * s3);
+			if (s0 >= MIN_SPEECH_PEAK || s0 <= -MIN_SPEECH_PEAK) activeSamples++;
+			if (s1 >= MIN_SPEECH_PEAK || s1 <= -MIN_SPEECH_PEAK) activeSamples++;
+			if (s2 >= MIN_SPEECH_PEAK || s2 <= -MIN_SPEECH_PEAK) activeSamples++;
+			if (s3 >= MIN_SPEECH_PEAK || s3 <= -MIN_SPEECH_PEAK) activeSamples++;
+			if (activeSamples >= minimumActiveSamples && energy >= minimumEnergy) return true;
+		}
+		for (; i < len; i++) {
+			int s = samples[i];
+			if (s == 0) continue;
+			energy += (long) (s * s);
+			if (s >= MIN_SPEECH_PEAK || s <= -MIN_SPEECH_PEAK) activeSamples++;
+		}
+		return activeSamples >= minimumActiveSamples && energy >= minimumEnergy;
 	}
 }

@@ -138,6 +138,7 @@ public final class ReflexScheduler {
 		final boolean releasesCornered;
 		/** A floor rule whose run keeps a waiting command until it ends ({@link #RUN_KEEPS_COMMAND}). */
 		final boolean keepsCommandToRunEnd;
+		final int rank;
 		/** Runs in a row that failed still in the hazard (a timeout is not one: the run was still moving). */
 		int cornerFailures;
 
@@ -145,6 +146,7 @@ public final class ReflexScheduler {
 			this.rule = rule;
 			this.installedTick = installedTick;
 			this.floor = ReflexScheduler.floor(rule);
+			this.rank = ReflexScheduler.rank(rule);
 			boolean release = false, keeps = false;
 			if (floor) for (ReflexSpec.Condition condition : rule.when()) {
 				if (condition.negated()) continue;
@@ -197,7 +199,19 @@ public final class ReflexScheduler {
 
 	/** Which scheduler this is: a replacement ({@code clearAll}, {@code forget}) numbers its events from 1 again. */
 	private final long generation = GENERATIONS.incrementAndGet();
-	private final Map<String, State> states = new LinkedHashMap<>();
+	private State[] cachedStates;
+	private final Map<String, State> states = new LinkedHashMap<>() {
+		@Override public State put(String key, State value) { cachedStates = null; return super.put(key, value); }
+		@Override public State remove(Object key) { cachedStates = null; return super.remove(key); }
+		@Override public void clear() { cachedStates = null; super.clear(); }
+	};
+	private State[] statesArray() {
+		State[] arr = cachedStates;
+		if (arr != null) return arr;
+		arr = states.values().toArray(new State[0]);
+		cachedStates = arr;
+		return arr;
+	}
 	private final Deque<Event> events = new ArrayDeque<>();
 	private Firing current;
 	private long nextSequence = 1L;
@@ -350,25 +364,34 @@ public final class ReflexScheduler {
 		Firing ended = null;
 		Outcome endOutcome = null;
 		// Expiry first: a rule past its time or situation is gone even mid-firing.
-		for (State state : List.copyOf(states.values())) {
-			Sense sense = senses.getOrDefault(state.rule.id(), Sense.FALSE);
+		State[] arr = statesArray();
+		boolean expiredAny = false;
+		for (int i = 0; i < arr.length; i++) {
+			State state = arr[i];
+			String id = state.rule.id();
+			Sense sense = senses.getOrDefault(id, Sense.FALSE);
 			boolean exhausted = state.rule.maxFirings() > 0 && state.fired >= state.rule.maxFirings()
-					&& (current == null || !current.ruleId().equals(state.rule.id()));
+					&& (current == null || !current.ruleId().equals(id));
 			String why = !state.orphaned && now >= state.expiresAt() ? "ttl reached" : sense.until() ? "until condition holds" : exhausted ? "maxFirings reached" : null;
 			if (why == null) continue;
-			if (current != null && current.ruleId().equals(state.rule.id())) {
+			if (current != null && current.ruleId().equals(id)) {
 				ended = current;
 				endOutcome = Outcome.EXPIRED;
 				current = null;
 			}
-			states.remove(state.rule.id());
-			boolean wasFiring = ended != null && ended.ruleId().equals(state.rule.id());
-			addEvent(state.rule.id(), Outcome.EXPIRED, wasFiring ? now - ended.startTick() : 0L, why, false, now, wasFiring);
+			states.remove(id);
+			expiredAny = true;
+			boolean wasFiring = ended != null && ended.ruleId().equals(id);
+			addEvent(id, Outcome.EXPIRED, wasFiring ? now - ended.startTick() : 0L, why, false, now, wasFiring);
 		}
-		for (State state : states.values()) {
+		if (expiredAny) arr = statesArray();
+		boolean anyHeldBack = !heldBack.isEmpty();
+		for (int i = 0; i < arr.length; i++) {
+			State state = arr[i];
+			String id = state.rule.id();
 			if (state.disabledReason != null && now >= state.rearmAt) {
 				// A bot that can never eat again starves: a meal blocked once (facing a table) is tried again later.
-				addEvent(state.rule.id(), Outcome.DONE, 0L, "re-armed after " + (rearmTicks(state.rule) / TICKS_PER_SECOND) + " s disabled", false, now, false);
+				addEvent(id, Outcome.DONE, 0L, "re-armed after " + (rearmTicks(state.rule) / TICKS_PER_SECOND) + " s disabled", false, now, false);
 				state.disabledReason = null;
 				state.rearmAt = Long.MAX_VALUE;
 				state.rearms++;
@@ -376,7 +399,7 @@ public final class ReflexScheduler {
 				state.recentFirings.clear();
 			}
 			if (state.disabledReason != null) continue;
-			boolean truth = senses.getOrDefault(state.rule.id(), Sense.FALSE).truth();
+			boolean truth = senses.getOrDefault(id, Sense.FALSE).truth();
 			if (state.rule.kind() == ReflexSpec.Kind.TRIGGER && truth && !state.lastTruth) {
 				state.pendingUntil = now + PENDING_TICKS;
 				state.edgeTick = now;
@@ -394,15 +417,17 @@ public final class ReflexScheduler {
 				state.falseSince = Long.MIN_VALUE;
 			}
 			state.lastTruth = truth;
-			String held = heldBack.get(state.rule.id());
-			boolean firing = current != null && current.ruleId().equals(state.rule.id());
-			boolean waiting = state.rule.kind() == ReflexSpec.Kind.TRIGGER ? state.pendingUntil >= now : truth && !state.suppressed;
-			if (held != null && truth && !state.heldBack && waiting && !firing && now >= state.cooldownUntil) {
-				state.heldBack = true;
-				addEvent(state.rule.id(), Outcome.YIELDED, 0L, "held back: " + held, false, now, false);
-			} else if (held == null && state.heldBack) {
-				state.heldBack = false;
-				if (truth && state.rule.kind() == ReflexSpec.Kind.TRIGGER) state.pendingUntil = Math.max(now, state.cooldownUntil) + PENDING_TICKS;
+			String held = anyHeldBack ? heldBack.get(id) : null;
+			if (held != null || state.heldBack) {
+				boolean firing = current != null && current.ruleId().equals(id);
+				boolean waiting = state.rule.kind() == ReflexSpec.Kind.TRIGGER ? state.pendingUntil >= now : truth && !state.suppressed;
+				if (held != null && truth && !state.heldBack && waiting && !firing && now >= state.cooldownUntil) {
+					state.heldBack = true;
+					addEvent(id, Outcome.YIELDED, 0L, "held back: " + held, false, now, false);
+				} else if (held == null && state.heldBack) {
+					state.heldBack = false;
+					if (truth && state.rule.kind() == ReflexSpec.Kind.TRIGGER) state.pendingUntil = Math.max(now, state.cooldownUntil) + PENDING_TICKS;
+				}
 			}
 			if (!truth) state.heldBack = false;
 		}
@@ -686,9 +711,13 @@ public final class ReflexScheduler {
 
 	private State best(long now, int aboveRank) {
 		State best = null;
-		for (State state : states.values()) {
-			if (rank(state.rule) <= aboveRank || !ready(state, now)) continue;
-			if (best == null || rank(state.rule) > rank(best.rule)) best = state;
+		int bestRank = aboveRank;
+		State[] arr = statesArray();
+		for (int i = 0; i < arr.length; i++) {
+			State state = arr[i];
+			if (state.rank <= bestRank || !ready(state, now)) continue;
+			best = state;
+			bestRank = state.rank;
 		}
 		return best;
 	}

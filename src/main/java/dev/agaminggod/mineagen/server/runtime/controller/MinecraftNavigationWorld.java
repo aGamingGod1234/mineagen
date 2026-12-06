@@ -34,8 +34,11 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ByteOpenHashMap;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
@@ -49,6 +52,13 @@ import net.minecraft.util.Mth;
 public final class MinecraftNavigationWorld implements WalkabilityView {
 	private static final double[] FOOTPRINT_SAMPLES = {0.2D, 0.5D, 0.8D};
 	private static final Direction[] HORIZONTAL_DIRECTIONS = {Direction.WEST, Direction.EAST, Direction.NORTH, Direction.SOUTH};
+	private static final Cell[] CELL_VALUES = Cell.values();
+	private static final BodyContext ABOVE_CONTEXT = new BodyContext(Double.POSITIVE_INFINITY);
+	private static final BodyContext BELOW_CONTEXT = new BodyContext(Double.NEGATIVE_INFINITY);
+	private static final Reference2ByteOpenHashMap<BlockState> BODY_DEPENDENT_CACHE = new Reference2ByteOpenHashMap<>();
+	static {
+		BODY_DEPENDENT_CACHE.defaultReturnValue((byte) -1);
+	}
 
 	private final BlockGetter level;
 	private SeenTerrain.Reader<BlockState> seen;
@@ -93,15 +103,12 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	private final Long2DoubleOpenHashMap movementSpeeds = new Long2DoubleOpenHashMap();
 	private final Long2IntOpenHashMap exposureCosts = new Long2IntOpenHashMap();
 	private final Long2IntOpenHashMap edgeDropCosts = new Long2IntOpenHashMap();
-	private final it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap lavaFillsCache = new it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap();
-	private static final class CellSample {
-		Cell cell;
-		long frame;
-		CellSample(Cell cell, long frame) { this.cell = cell; this.frame = frame; }
-	}
+	private final Long2ByteOpenHashMap lavaFillsCache = new Long2ByteOpenHashMap();
+	// Packs (frame << 4) | (shallowWater ? 8 : 0) | cell.ordinal(); -1L means absent.
 	private long frame;
-	private final Map<GridPosition, CellSample> cells = new HashMap<>();
-	private final Map<GridPosition, Boolean> shallowWater = new HashMap<>();
+	private final Long2LongOpenHashMap cells = new Long2LongOpenHashMap();
+	private final BlockPos.MutableBlockPos cellCursor = new BlockPos.MutableBlockPos();
+	private final BlockPos.MutableBlockPos waterCursor = new BlockPos.MutableBlockPos();
 	private boolean unknownRead;
 	/** Closed doors and gates a hand opens count as open: the walker driving this world opens them on its way. */
 	private boolean opensDoors;
@@ -135,6 +142,8 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		movementSpeeds.defaultReturnValue(Double.NaN);
 		exposureCosts.defaultReturnValue(-1);
 		edgeDropCosts.defaultReturnValue(-1);
+		cells.defaultReturnValue(-1L);
+		sweptJumpsFast.defaultReturnValue((byte) -1);
 	}
 
 	boolean blockedMagma() { return blockedMagma; }
@@ -190,12 +199,17 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 
 	@Override
 	public double movementSpeedMultiplier(GridPosition position) {
-		long key = BlockPos.asLong(position.x(), position.y(), position.z());
+		return movementSpeedMultiplier(position.x(), position.y(), position.z());
+	}
+
+	@Override
+	public double movementSpeedMultiplier(int x, int y, int z) {
+		long key = BlockPos.asLong(x, y, z);
 		double speed = movementSpeeds.get(key);
 		if (!Double.isNaN(speed)) return speed;
-		speed = cellAt(position) == Cell.UNLOADED ? 1.0D
-				: movementSpeed(stateAt(position.x(), position.y(), position.z()), stateAt(position.x(), position.y() + 1, position.z()),
-						stateAt(position.x(), position.y() - 1, position.z()), soulSpeedLevel, weaving);
+		speed = cellAt(x, y, z) == Cell.UNLOADED ? 1.0D
+				: movementSpeed(stateAt(x, y, z), stateAt(x, y + 1, z),
+						stateAt(x, y - 1, z), soulSpeedLevel, weaving);
 		movementSpeeds.put(key, speed);
 		return speed;
 	}
@@ -223,10 +237,15 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 
 	@Override
 	public boolean canJumpFrom(GridPosition position) {
+		return canJumpFrom(position.x(), position.y(), position.z());
+	}
+
+	@Override
+	public boolean canJumpFrom(int x, int y, int z) {
 		if (movementLevel != null) return false;
-		BlockState feet = stateAt(position.x(), position.y(), position.z());
-		BlockState head = stateAt(position.x(), position.y() + 1, position.z());
-		BlockState support = stateAt(position.x(), position.y() - 1, position.z());
+		BlockState feet = stateAt(x, y, z);
+		BlockState head = stateAt(x, y + 1, z);
+		BlockState support = stateAt(x, y - 1, z);
 		return feet != null && head != null && support != null && canJump(feet, head, support);
 	}
 
@@ -262,25 +281,41 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	private static final int JUMP_TICKS = 45;
 	private static final byte JUMP_UNDECIDED = 0, JUMP_REACHES = 1, JUMP_BLOCKED = 2;
 	private record JumpPair(GridPosition from, GridPosition to) { }
-	private final Map<JumpPair, Byte> sweptJumps = new HashMap<>();
+	private final Long2ByteOpenHashMap sweptJumpsFast = new Long2ByteOpenHashMap();
+	private Map<JumpPair, Byte> sweptJumpsOverflow;
 
-	/**
-	 * Whether the 0.6 by 1.8 body can complete this jump against the acquired collision shapes: it jumps from the middle
-	 * of the takeoff cell, rises and falls as vanilla does (0.42 up; a floor or ceiling hit stops vertical motion; then
-	 * 0.08 gravity and 0.98 drag every tick) while it moves toward the landing cell, collides axis by axis like
-	 * Entity.collide with shapes read for the body's current height (scaffolding is solid only from above), and steps up
-	 * to 0.6 on the ground (a low stair tread, then the upper one). Tried steering at the landing centre and holding the jump's heading, from
-	 * a slow approach to a sprint; any that ends standing in the landing cell admits the jump. Null (keep the grid rule)
-	 * when Jump Boost changes the arc, any cell the body could touch is unknown, or it holds powder snow (whose collision
-	 * depends on boots and falling the planner does not model). Cached per cell pair for the frame.
-	 */
+	private static long packJumpKey(int fx, int fy, int fz, int tx, int ty, int tz) {
+		int dx = tx - fx, dy = ty - fy, dz = tz - fz;
+		if (fx < -2_000_000 || fx > 2_000_000 || fz < -2_000_000 || fz > 2_000_000
+				|| fy < -512 || fy >= 512 || dx < -2 || dx > 2 || dy < -2 || dy > 2 || dz < -2 || dz > 2) {
+			return Long.MIN_VALUE;
+		}
+		return (((long) (fx + 2_097_152) & 0x3FFFFFL) << 41)
+				| (((long) (fz + 2_097_152) & 0x3FFFFFL) << 19)
+				| (((long) (fy + 512) & 0x3FFL) << 9)
+				| ((long) (dx + 2) << 6) | ((long) (dy + 2) << 3) | (dz + 2);
+	}
+
 	private Boolean sweptJump(GridPosition from, GridPosition to) {
 		if (!Double.isFinite(maxJumpRise)) return null;
-		JumpPair key = new JumpPair(from, to);
-		Byte cached = sweptJumps.get(key);
-		if (cached == null) {
-			cached = simulateJump(from, to);
-			sweptJumps.put(key, cached);
+		long packed = packJumpKey(from.x(), from.y(), from.z(), to.x(), to.y(), to.z());
+		byte cached;
+		if (packed != Long.MIN_VALUE) {
+			cached = sweptJumpsFast.get(packed);
+			if (cached < 0) {
+				cached = simulateJump(from, to);
+				sweptJumpsFast.put(packed, cached);
+			}
+		} else {
+			if (sweptJumpsOverflow == null) sweptJumpsOverflow = new HashMap<>();
+			JumpPair key = new JumpPair(from, to);
+			Byte boxed = sweptJumpsOverflow.get(key);
+			if (boxed == null) {
+				cached = simulateJump(from, to);
+				sweptJumpsOverflow.put(key, cached);
+			} else {
+				cached = boxed;
+			}
 		}
 		return cached == JUMP_UNDECIDED ? null : cached == JUMP_REACHES;
 	}
@@ -336,9 +371,22 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 
 	/** Whether a block's collision depends on where the body is, as scaffolding's does (solid only from above). */
 	private boolean bodyDependent(BlockState state, BlockPos position) {
-		VoxelShape above = state.getCollisionShape(geometry, position, new BodyContext(Double.POSITIVE_INFINITY));
-		VoxelShape below = state.getCollisionShape(geometry, position, new BodyContext(Double.NEGATIVE_INFINITY));
-		return Shapes.joinIsNotEmpty(above, below, BooleanOp.NOT_SAME);
+		byte cached;
+		synchronized (BODY_DEPENDENT_CACHE) {
+			cached = BODY_DEPENDENT_CACHE.getByte(state);
+		}
+		if (cached >= 0) return cached != 0;
+		geometryUnknown = false;
+		geometryConsulted = false;
+		VoxelShape above = state.getCollisionShape(geometry, position, ABOVE_CONTEXT);
+		VoxelShape below = state.getCollisionShape(geometry, position, BELOW_CONTEXT);
+		boolean dependent = Shapes.joinIsNotEmpty(above, below, BooleanOp.NOT_SAME);
+		if (!geometryConsulted && !geometryUnknown) {
+			synchronized (BODY_DEPENDENT_CACHE) {
+				BODY_DEPENDENT_CACHE.put(state, dependent ? (byte) 1 : (byte) 0);
+			}
+		}
+		return dependent;
 	}
 
 	/** The collision context of a standing player body whose feet are at {@code bottom}, not sneaking. */
@@ -399,6 +447,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		BlockState state = stateAt(position);
 		VoxelShape shape = state == null ? null : shapeAt(state, position);
 		if (shape == null) return Double.NaN;
+		if (Block.isShapeFullBlock(shape)) return position.getY() + 1.0D;
 		java.util.List<AABB> boxes = shape.toAabbs();
 		if (boxes.size() != 1) return -1.0D;
 		AABB box = boxes.getFirst();
@@ -877,8 +926,8 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		refreshCached = true;
 		frame++;
 		refreshed.clear();
-		shallowWater.clear();
-		sweptJumps.clear();
+		sweptJumpsFast.clear();
+		if (sweptJumpsOverflow != null) sweptJumpsOverflow.clear();
 		movementSpeeds.clear();
 		exposureCosts.clear();
 		edgeDropCosts.clear();
@@ -965,9 +1014,10 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		if (retained && (!refreshCached || refreshed.contains(key))) return cached;
 		BlockState state = acquiredState(seen, x, y, z);
 		if (retained && state != cached) {
-			cells.remove(new GridPosition(x, y, z));
+			cells.remove(key);
 			shapeDependencies.remove(key);
-			sweptJumps.clear();
+			sweptJumpsFast.clear();
+			if (sweptJumpsOverflow != null) sweptJumpsOverflow.clear();
 		}
 		if (refreshCached) refreshed.add(key);
 		states.put(key, state);
@@ -1013,16 +1063,61 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 
 	@Override
 	public TraversalType traversalAt(GridPosition position) {
-		if (movementLevel != null) return isStandable(position) ? TraversalType.WALK : null;
-		TraversalType normal = WalkabilityView.super.traversalAt(position);
-		if (normal != null) return normal;
-		if (cellAt(position) != Cell.CLEAR || cellAt(position.below()) != Cell.SAFE_SUPPORT
-				|| cellAt(position.above()) == Cell.UNLOADED || cellAt(position.above()) == Cell.HAZARD
-				|| cellAt(position.above()) == Cell.WATER) return null;
-		BlockPos head = new BlockPos(position.x(), position.y() + 1, position.z());
-		BlockState state = stateAt(head);
+		return traversalAt(position.x(), position.y(), position.z());
+	}
+
+	@Override
+	public TraversalType traversalAt(int x, int y, int z) {
+		if (movementLevel != null) return isStandable(x, y, z) ? TraversalType.WALK : null;
+		if (isStandable(x, y, z) || (!portalEntries.isEmpty() && portalEntries.contains(new GridPosition(x, y, z)))) return TraversalType.WALK;
+		Cell feet = cellAt(x, y, z);
+		if (feet == Cell.WATER) {
+			Cell above = cellAt(x, y + 1, z);
+			if (above == Cell.CLEAR || above == Cell.CLIMBABLE || above == Cell.WATER) return TraversalType.SWIM;
+		} else if (feet == Cell.CLIMBABLE) {
+			if (isBodyClear(x, y + 1, z)) return TraversalType.CLIMB;
+		}
+		if (feet != Cell.CLEAR || cellAt(x, y - 1, z) != Cell.SAFE_SUPPORT) return null;
+		Cell headCell = cellAt(x, y + 1, z);
+		if (headCell == Cell.UNLOADED || headCell == Cell.HAZARD || headCell == Cell.WATER) return null;
+		BlockPos.MutableBlockPos head = cellCursor.set(x, y + 1, z);
+		BlockState state = stateAt(x, y + 1, z);
 		VoxelShape shape = state == null ? null : shapeAt(state, head);
 		return shape != null && crouchClearance(shape) ? TraversalType.CROUCH : null;
+	}
+
+	@Override
+	public boolean isBodyClear(int x, int y, int z) {
+		Cell cell = cellAt(x, y, z);
+		return cell == Cell.CLEAR || cell == Cell.CLIMBABLE;
+	}
+
+	@Override
+	public boolean isSubmerged(int x, int y, int z) {
+		return cellAt(x, y, z) == Cell.WATER && cellAt(x, y + 1, z) == Cell.WATER;
+	}
+
+	@Override
+	public boolean isGapClear(int x, int y, int z) {
+		Cell cell = cellAt(x, y, z);
+		return cell == Cell.CLEAR || cell == Cell.CLIMBABLE || cell == Cell.WATER;
+	}
+
+	@Override
+	public int surfaceCost(int x, int y, int z) {
+		BlockState below = stateAt(x, y - 1, z);
+		return below != null && below.is(net.minecraft.tags.BlockTags.LEAVES) ? LEAVES_COST : 0;
+	}
+
+	@Override
+	public int gapExposureCost(int x, int y, int z) {
+		if (cellAt(x, y, z) == Cell.HAZARD) return 40;
+		for (int depth = 1; depth <= dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_DROP_BLOCKS + 1; depth++) {
+			Cell below = cellAt(x, y - depth, z);
+			if (below == Cell.HAZARD || below == Cell.UNLOADED) return 40;
+			if (below == Cell.SAFE_SUPPORT || below == Cell.WATER) return 0;
+		}
+		return 40;
 	}
 
 	static boolean crouchClearance(VoxelShape headCollision) {
@@ -1050,60 +1145,61 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	@Override
 	public Cell cellAt(GridPosition position) {
 		Objects.requireNonNull(position, "position must not be null");
-		CellSample cached = cells.get(position);
-		if (cached != null) {
-			if (cached.frame == frame || level.isOutsideBuildHeight(position.y())) {
+		return cellAt(position.x(), position.y(), position.z());
+	}
+
+	@Override
+	public Cell cellAt(int x, int y, int z) {
+		long key = BlockPos.asLong(x, y, z);
+		long packed = cells.get(key);
+		if (packed != -1L) {
+			long cachedFrame = packed >>> 4;
+			Cell cachedCell = CELL_VALUES[(int) (packed & 7L)];
+			if (cachedFrame == frame || level.isOutsideBuildHeight(y)) {
 				cacheHits++;
-				return cached.cell;
+				return cachedCell;
 			}
-			long key = BlockPos.asLong(position.x(), position.y(), position.z());
 			BlockState previous = states.get(key);
-			BlockState current = stateAt(position.x(), position.y(), position.z());
+			BlockState current = stateAt(x, y, z);
 			// Static dry shapes depend only on their acquired state. Fluid and neighbour-dependent shapes are rechecked.
 			if (previous == current && (current == null || current.getFluidState().isEmpty() && !shapeDependencies.contains(key))) {
-				cached.frame = frame;
+				cells.put(key, (frame << 4) | (packed & 15L));
 				cacheHits++;
-				return cached.cell;
+				return cachedCell;
 			}
 		}
 		cacheMisses++;
-		if (level.isOutsideBuildHeight(position.y())) {
-			cacheCell(position, Cell.UNLOADED, cached);
-			shallowWater.put(position, false);
+		if (level.isOutsideBuildHeight(y)) {
+			cells.put(key, (frame << 4) | Cell.UNLOADED.ordinal());
 			return Cell.UNLOADED;
 		}
-		BlockPos blockPosition = new BlockPos(position.x(), position.y(), position.z());
-		BlockState state = stateAt(blockPosition);
+		BlockState state = stateAt(x, y, z);
 		if (state == null) {
-			cacheCell(position, Cell.UNLOADED, cached);
+			cells.put(key, (frame << 4) | Cell.UNLOADED.ordinal());
 			return Cell.UNLOADED;
 		}
-		VoxelShape collision = shapeAt(state, blockPosition);
+		VoxelShape collision = shapeAt(state, cellCursor.set(x, y, z));
 		if (collision == null) {
-			cacheCell(position, Cell.UNLOADED, cached);
+			cells.put(key, (frame << 4) | Cell.UNLOADED.ordinal());
 			return Cell.UNLOADED;
 		}
-		boolean standingWater = state.is(Blocks.WATER) && isOneBlockDeepWater(blockPosition);
+		boolean standingWater = state.is(Blocks.WATER) && isOneBlockDeepWater(x, y, z);
 		Cell cell = opensDoors && closedHandDoor(state) && state.getFluidState().isEmpty() ? Cell.CLEAR
 				: classifyCell(state, collision, standingWater, magmaProtected);
-		cacheCell(position, cell, cached);
-		shallowWater.put(position, standingWater);
+		cells.put(key, (frame << 4) | (standingWater ? 8L : 0L) | cell.ordinal());
 		return cell;
-	}
-
-	private void cacheCell(GridPosition position, Cell cell, CellSample sample) {
-		if (sample == null) sample = new CellSample(cell, frame);
-		else { sample.cell = cell; sample.frame = frame; }
-		cells.put(position, sample);
 	}
 
 	@Override
 	public boolean isStandable(GridPosition position) {
-		if (movementLevel != null && position.y() != movementLevel) return false;
-		if (!isBodyClear(position) || !isBodyClear(position.above())) return false;
-		GridPosition support = position.below();
-		Cell cell = cellAt(support);
-		if (cell == Cell.HAZARD && stateAt(new BlockPos(support.x(), support.y(), support.z())).is(Blocks.MAGMA_BLOCK)) {
+		return isStandable(position.x(), position.y(), position.z());
+	}
+
+	private boolean isStandable(int x, int y, int z) {
+		if (movementLevel != null && y != movementLevel) return false;
+		if (!isBodyClear(x, y, z) || !isBodyClear(x, y + 1, z)) return false;
+		Cell cell = cellAt(x, y - 1, z);
+		if (cell == Cell.HAZARD && stateAt(x, y - 1, z).is(Blocks.MAGMA_BLOCK)) {
 			blockedMagma = true;
 		}
 		return cell == Cell.SAFE_SUPPORT;
@@ -1111,8 +1207,9 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 
 	boolean isShallowWater(GridPosition position) {
 		Objects.requireNonNull(position, "position must not be null");
-		cellAt(position);
-		return shallowWater.getOrDefault(position, false);
+		cellAt(position.x(), position.y(), position.z());
+		long packed = cells.get(BlockPos.asLong(position.x(), position.y(), position.z()));
+		return packed != -1L && (packed & 8L) != 0L;
 	}
 
 	record CacheMetrics(long hits, long misses, int cachedCells) { }
@@ -1262,18 +1359,16 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		return Cell.BLOCKED;
 	}
 
-	private boolean isOneBlockDeepWater(BlockPos position) {
-		if (level.isOutsideBuildHeight(position.getY()) || level.isOutsideBuildHeight(position.getY() - 1)) return false;
-		BlockState water = stateAt(position);
-		VoxelShape waterShape = water == null ? null : shapeAt(water, position);
+	private boolean isOneBlockDeepWater(int x, int y, int z) {
+		if (level.isOutsideBuildHeight(y) || level.isOutsideBuildHeight(y - 1)) return false;
+		BlockState water = stateAt(x, y, z);
+		VoxelShape waterShape = water == null ? null : shapeAt(water, waterCursor.set(x, y, z));
 		if (waterShape == null || !water.getFluidState().is(FluidTags.WATER) || !waterShape.isEmpty()) return false;
-		BlockPos abovePosition = position.above();
-		BlockState above = stateAt(abovePosition);
-		VoxelShape aboveShape = above == null ? null : shapeAt(above, abovePosition);
+		BlockState above = stateAt(x, y + 1, z);
+		VoxelShape aboveShape = above == null ? null : shapeAt(above, waterCursor.set(x, y + 1, z));
 		if (aboveShape == null || !above.getFluidState().isEmpty() || !aboveShape.isEmpty()) return false;
-		BlockPos supportPosition = position.below();
-		BlockState support = stateAt(supportPosition);
-		VoxelShape supportShape = support == null ? null : shapeAt(support, supportPosition);
+		BlockState support = stateAt(x, y - 1, z);
+		VoxelShape supportShape = support == null ? null : shapeAt(support, waterCursor.set(x, y - 1, z));
 		return supportShape != null && classifyCell(support, supportShape, false) == Cell.SAFE_SUPPORT;
 	}
 
@@ -1292,11 +1387,10 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	}
 
 	private static boolean isOpenDoor(BlockState state) {
+		if (!state.hasProperty(BlockStateProperties.OPEN) || !state.getValue(BlockStateProperties.OPEN)) return false;
+		if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) return true;
 		String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
-		return path.endsWith("_door")
-				&& !path.endsWith("_trapdoor")
-				&& state.hasProperty(BlockStateProperties.OPEN)
-				&& state.getValue(BlockStateProperties.OPEN);
+		return path.endsWith("_door") && !path.endsWith("_trapdoor");
 	}
 
 	private static boolean isIntrinsicHazard(BlockState state) {
