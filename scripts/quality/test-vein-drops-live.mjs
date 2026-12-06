@@ -6,8 +6,9 @@
 // The room's ore face: a 3x3x3 stone block with three iron ore on its west face (two stacked, one beside the top one).
 // The body stands 2.5 blocks west of the face with a stone pickaxe, facing it, and makes the call a model makes:
 // mine_vein on the lowest ore (timeoutMs 30000).
-// Scenarios: face (the room's face on a stone floor), moat (the same, with a lava moat one block wide across the whole
-// floor between the body and the face: the drops land past it, where no walk goes without crossing lava).
+// Scenarios: face (the room's face on a stone floor), moat (the body a block further back, 3.5 blocks off the face, with
+// a lava moat one block wide across the whole floor in front of its feet: the drops land past it, where no walk goes
+// without crossing lava; 3 blocks off the ore, so break_block's lava-behind gate, 2.5 blocks, lets the vein be mined).
 // Per row, face: pass = the call succeeds (VEIN_MINED) with 3 raw iron in the inventory when it hands back, alive, no damage.
 // moat: pass = the call hands back inside 20 s of game time, the body alive and unharmed, not standing in lava (the drops
 // stay where they lie; a control that the walk to them never crosses lava or stalls).
@@ -45,7 +46,7 @@ const AGENT = 'Veiner';
 // The face's west column is FX; the body's feet are at FEET on a stone floor. The ore sits at (FX, FEET, SZ),
 // (FX, FEET+1, SZ) and (FX, FEET+1, SZ-1), as in the room.
 const SX = 3000, SZ = 3000, FEET = 200, FX = SX + 6;
-const START = [FX - 2.5, FEET, SZ + 0.5];
+const START = [FX - 2.5, FEET, SZ + 0.5], MOAT_START = [FX - 3.5, FEET, SZ + 0.5];
 const number = text => Number((/(-?\d+(?:\.\d+)?)[fdb]?\s*$/.exec(String(text).trim()) ?? [])[1]);
 // boot() adds the deathCount objective `deaths` before the body exists, so an unset score is 0; an unreadable one is null.
 const deathCount = s => deathCounter(text => s.command(text), AGENT, { objective: 'deaths', unsetIsZero: true });
@@ -64,7 +65,7 @@ async function build(s, scenario) {
 	await c(`setblock ${FX} ${FEET + 1} ${SZ} minecraft:iron_ore`);
 	await c(`setblock ${FX} ${FEET + 1} ${SZ - 1} minecraft:iron_ore`);
 	// The moat: the floor's top block in front of the face, wall to wall, is lava.
-	if (scenario === 'moat') await c(`fill ${FX - 1} ${FEET - 1} ${SZ - 8} ${FX - 1} ${FEET - 1} ${SZ + 8} minecraft:lava`);
+	if (scenario === 'moat') await c(`fill ${FX - 3} ${FEET - 1} ${SZ - 8} ${FX - 3} ${FEET - 1} ${SZ + 8} minecraft:lava`);
 }
 
 async function register(s) {
@@ -92,7 +93,8 @@ async function reset(s, scenario) {
 	await s.command(`item replace entity ${AGENT} hotbar.0 with minecraft:stone_pickaxe`);
 	await s.command(`item replace entity ${AGENT} hotbar.1 with minecraft:cobblestone 16`);
 	await s.command(`effect give ${AGENT} minecraft:instant_health 1 10 true`);
-	await s.command(`tp ${AGENT} ${START[0]} ${START[1]} ${START[2]} -90 20`);
+	const [x, y, z] = scenario === 'moat' ? MOAT_START : START;
+	await s.command(`tp ${AGENT} ${x} ${y} ${z} -90 20`);
 	await s.gameSleep(1500);
 }
 
