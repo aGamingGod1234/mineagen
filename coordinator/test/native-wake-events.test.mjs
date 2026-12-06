@@ -248,7 +248,10 @@ test('owed history past 16 KB shortens its oldest non-danger entries first and k
 	const bytes = Buffer.byteLength(JSON.stringify(owed));
 	const hits = owed.filter((entry) => entry.trigger === 'damage');
 	const hitBytes = hits.reduce((total, entry) => total + Buffer.byteLength(JSON.stringify(entry)), 0);
-	assert.ok(bytes <= 16_384 + hitBytes, `owed history ${bytes} bytes`);
+	// Each entry here lists 10 mobs no other entry lists: a distinct mob is never dropped, so its row is outside the bound.
+	const rows = owed.filter((entry) => entry.trigger !== 'damage').flatMap((entry) => [...(entry.hud?.threats ?? []), ...(entry.observation?.player?.threats ?? [])]);
+	assert.equal(new Set([...rows, ...hits.flatMap((entry) => entry.hud?.threats ?? entry.observation?.player?.threats)].map((row) => row.uuid)).size, 290, 'every mob an owed entry listed is still listed');
+	assert.ok(bytes <= 16_384 + hitBytes + Buffer.byteLength(JSON.stringify(rows)), `owed history ${bytes} bytes`);
 	assert.equal(hits.length, 3, 'each hit stays');
 	for (const entry of hits) {
 		assert.equal(entry.hud?.threats?.length ?? entry.observation?.player?.threats?.length, 10, 'a hit keeps all its threat rows');
@@ -259,9 +262,57 @@ test('owed history past 16 KB shortens its oldest non-danger entries first and k
 	assert.equal(failure.program.result.receipts.at(-1).state, 'FAILED');
 	assert.equal(owed[0].shortened, true, 'the oldest non-danger entry is shortened first');
 	assert.equal(owed[0].trigger, 'attention');
-	assert.equal(owed.at(-1).shortened, undefined, 'the newest entry keeps its full facts');
+	// 290 mobs no entry shares never fit 16 KB, so every entry is shortened; each still lists its own mobs.
+	assert.equal((owed.at(-1).hud?.threats ?? owed.at(-1).observation?.player?.threats).length, 10, 'the newest entry keeps every mob it listed');
 	// The raw queue is untouched: steering still reads each owed event's full facts.
 	assert.equal(merged.nativeEvent.mergedEvents[0].observation.player.threats.length, 10);
+});
+
+test('a long fight lists each mob once in its shortened owed entries, with sightings, latest distance and the hits it landed', () => {
+	// Decision logs from 24 Nov on: after shortening, threat rows were the largest part of 23 of 48 owed lists still over
+	// 16 KB, the same few mobs repeated in every entry.
+	const blaze = (index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+	const rows = (sequence) => Array.from({ length: 8 }, (_, index) => ({ uuid: blaze(index), type: 'minecraft:blaze', distance: 20 - (sequence % 7) - index,
+		bearing: index * 40, signals: index === 0 && sequence > 20 ? ['ranged_sight', 'targeting'] : ['ranged_sight'], targeting: index === 0 && sequence > 20,
+		lineOfSight: true, targetable: true, risk: 65.4, expectedHitDamage: 6, perception: 'visible', closingSpeed: 0.4, approaching: true }));
+	let health = 20;
+	const step = (sequence) => {
+		const hit = sequence % 6 === 0;
+		if (hit) health -= 3;
+		return { goalRevision: 1, priority: 'urgent', trigger: hit ? 'damage' : 'threat', nativeEvent: { event: 'observation', trigger: hit ? 'damage' : 'threat', eventSequence: sequence,
+			observation: { observedAtEpochMs: sequence, player: { health, x: sequence, y: 64, z: 0, ...(hit ? { lastAttacker: { uuid: blaze(0), type: 'minecraft:blaze', distance: 6 } } : {}),
+				threats: rows(sequence).map((row) => (row.signals.length > 1 ? row : { ...row, signals: [...row.signals, 'imminent'] })) }, world: { dimension: 'minecraft:the_nether' } } } };
+	};
+	let merged = null;
+	for (let sequence = 1; sequence <= 30; sequence += 1) merged = merged === null ? step(sequence) : mergePlannerRequest(merged, step(sequence));
+	const owed = parse(buildNativeEventInput(record, merged.nativeEvent)).mergedEvents;
+	assert.equal(owed.length, 30, 'every owed event is still listed');
+	const listed = (entry) => [...(entry.hud?.threats ?? []), ...(entry.observation?.player?.threats ?? [])];
+	const shortened = owed.filter((entry) => entry.shortened === true);
+	assert.ok(shortened.length >= 20, `${shortened.length} entries shortened`);
+	const first = shortened.flatMap(listed);
+	// One row per mob is never dropped and sits outside the bound.
+	const bytes = Buffer.byteLength(JSON.stringify(owed));
+	assert.ok(bytes <= 16_384 + Buffer.byteLength(JSON.stringify(first)), `owed history ${bytes} bytes`);
+	assert.deepEqual(first.map((row) => row.uuid).sort(), Array.from({ length: 8 }, (_, index) => blaze(index)), 'each mob is listed once across the shortened entries');
+	const attacker = first.find((row) => row.uuid === blaze(0));
+	assert.equal(attacker.sightings, shortened.length, 'the row counts every shortened entry that listed the mob');
+	assert.equal(attacker.distance, 20 - 1, 'the row keeps the first distance');
+	assert.equal(attacker.latestDistance, 20 - (shortened.at(-1).eventSequence % 7), 'and the latest one');
+	assert.equal(attacker.targeting, true, 'a later targeting row is kept');
+	assert.ok(attacker.signals.includes('targeting'));
+	const shortenedHits = shortened.filter((entry) => entry.trigger === 'damage').length;
+	assert.ok(shortenedHits >= 2);
+	assert.equal(attacker.hits, shortenedHits, 'each hit it landed is counted');
+	assert.equal(attacker.healthLost, 3 * shortenedHits, 'and the health those hits took');
+	for (const entry of shortened.filter((entry) => entry.trigger === 'damage')) {
+		assert.equal(entry.hud?.lastAttacker?.uuid ?? entry.observation?.player?.lastAttacker?.uuid, blaze(0), 'a shortened hit still names its attacker');
+		assert.match(String(entry.hud?.health ?? entry.observation?.player?.health), /\d/, 'and the health after it');
+	}
+	const full = owed.filter((entry) => entry.shortened !== true);
+	assert.ok(full.length > 0 && full.every((entry) => listed(entry).length === 8), 'the newest entries keep every row of their own');
+	// The raw queue is untouched: steering still reads each owed event's full facts.
+	assert.equal(merged.nativeEvent.mergedEvents.at(-1).observation.player.threats.length, 8);
 });
 
 test('a promoted aiming threat row interrupts and reaches model input', () => {

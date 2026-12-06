@@ -51,40 +51,100 @@ function newestFirst(entry, eventSequence, observation) {
 // Owed history counts in full toward the wake budget, so trimming never erases an undelivered danger or failure. Without a
 // bound it grew with the step: in decision logs from 24 Nov on, 49 of 334 wakes carrying it held over 16 KB of it, up to
 // 155 KB. Past this many bytes the oldest entries keep only their core facts, non-danger entries first, then danger
-// entries, which always keep their threat rows, hits and health.
+// entries; every shortened entry keeps the mobs it listed, and a danger entry also its hits and health. A mob listed again
+// by a later shortened entry is folded into the row of the entry that listed it first.
 export const MAX_OWED_EVENT_BYTES = 16_384;
 const OWED_CORE_KEYS = ['event', 'trigger', 'eventSequence', 'notice', 'danger', 'dangerSinceLastUpdate', 'threatOutlook', 'healing', 'program'];
 const OWED_CORE_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'lastResult', 'toolBroke', 'death', 'deathScreen', 'recovery', 'failureClass', 'world'];
 const OWED_DANGER_KEYS = ['combat', 'noRuleFor'];
-const OWED_DANGER_HUD_KEYS = ['threats', 'health', 'inLava', 'onFire', 'suffocating', 'air'];
+const OWED_THREAT_KEYS = ['threats', 'threatsOmitted'];
+const OWED_DANGER_HUD_KEYS = [...OWED_THREAT_KEYS, 'health', 'lastAttacker', 'recentDamage', 'inLava', 'onFire', 'suffocating', 'air'];
 const OWED_DANGER_PLAYER_KEYS = ['health', 'lastAttacker', 'threats', 'incomingProjectiles', 'harm', 'clouds'];
 const pick = (value, keys) => Object.fromEntries(keys.filter((key) => value?.[key] !== undefined).map((key) => [key, value[key]]));
+const isObject = (value) => value != null && typeof value === 'object';
+const jsonBytes = (value) => Buffer.byteLength(JSON.stringify(value), 'utf8');
 function owedCore(facts, danger) {
 	const core = { ...pick(facts, OWED_CORE_KEYS), ...(danger ? pick(facts, OWED_DANGER_KEYS) : {}) };
-	if (danger && facts.hud != null && typeof facts.hud === 'object') core.hud = pick(facts.hud, OWED_DANGER_HUD_KEYS);
-	if (facts.observation != null && typeof facts.observation === 'object') {
+	const hud = isObject(facts.hud) ? pick(facts.hud, danger ? OWED_DANGER_HUD_KEYS : OWED_THREAT_KEYS) : {};
+	if (Object.keys(hud).length > 0) core.hud = hud;
+	if (isObject(facts.observation)) {
 		const observation = pick(facts.observation, OWED_CORE_OBSERVATION_KEYS);
-		if (danger && facts.observation.player != null) observation.player = pick(facts.observation.player, OWED_DANGER_PLAYER_KEYS);
+		const player = isObject(facts.observation.player) ? pick(facts.observation.player, danger ? OWED_DANGER_PLAYER_KEYS : ['threats']) : {};
+		if (Object.keys(player).length > 0) observation.player = player;
 		if (Object.keys(observation).length > 0) core.observation = observation;
 	}
 	core.shortened = true;
 	return core;
 }
-function fitOwedEvents(raw, facts) {
-	const size = (value) => Buffer.byteLength(JSON.stringify(value), 'utf8');
-	let bytes = size(facts);
-	if (bytes <= MAX_OWED_EVENT_BYTES) return facts;
-	const fitted = [...facts];
-	const danger = raw.map((entry) => nativeSteerInterruption({ nativeEvent: entry }) === 'danger');
-	for (const pass of [false, true]) {
-		for (let index = 0; index < fitted.length && bytes > MAX_OWED_EVENT_BYTES; index += 1) {
-			if (danger[index] !== pass || fitted[index] == null || typeof fitted[index] !== 'object') continue;
-			const core = owedCore(fitted[index], pass);
-			bytes -= size(fitted[index]) - size(core);
-			fitted[index] = core;
+const healthOf = (value) => (typeof value === 'number' ? value : typeof value === 'string' ? Number.parseFloat(value) : Number.NaN);
+// A long fight lists the same mobs in every owed entry: in decision logs from 24 Nov on, threat rows were the largest
+// part of 23 of the 48 owed lists still over the bound after shortening. Each mob keeps its full row where a shortened
+// entry first listed it, with how many shortened entries listed it, its latest distance, and the hits it landed with the
+// health they took (a damage entry naming it as last attacker, against the health of the entry before). Rows without a
+// UUID stay where they are. Returns the bytes of the rows kept, one per mob: they are never dropped, so they sit outside
+// the bound and never force another entry to be shortened.
+function groupOwedThreats(fitted) {
+	const groups = new Map();
+	let previousHealth = Number.NaN;
+	for (const [index, entry] of fitted.entries()) {
+		if (entry?.shortened !== true) continue;
+		const own = { ...entry };
+		let folded = 0;
+		for (const [path, holder] of [['hud', own.hud], ['player', own.observation?.player]]) {
+			if (!isObject(holder) || !Array.isArray(holder.threats)) continue;
+			const threats = holder.threats.flatMap((row) => {
+				const uuid = row?.uuid;
+				if (typeof uuid !== 'string') return [row];
+				const group = groups.get(uuid);
+				if (group === undefined) {
+					const kept = { ...row, sightings: 1 };
+					groups.set(uuid, kept);
+					return [kept];
+				}
+				group.sightings += 1;
+				if (row.distance !== undefined) group.latestDistance = row.distance;
+				if (row.targeting === true) group.targeting = true;
+				if (Array.isArray(row.signals)) group.signals = [...new Set([...(group.signals ?? []), ...row.signals])];
+				folded += 1;
+				return [];
+			});
+			if (path === 'hud') own.hud = { ...holder, threats };
+			else own.observation = { ...own.observation, player: { ...holder, threats } };
 		}
+		if (folded > 0) own.threatRowsListedEarlier = folded;
+		fitted[index] = own;
+		const health = healthOf(own.hud?.health ?? own.observation?.player?.health);
+		const attacker = groups.get(own.hud?.lastAttacker?.uuid ?? own.observation?.player?.lastAttacker?.uuid);
+		if (own.trigger === 'damage' && attacker !== undefined) {
+			attacker.hits = (attacker.hits ?? 0) + 1;
+			if (previousHealth > health) attacker.healthLost = Math.round(((attacker.healthLost ?? 0) + previousHealth - health) * 10) / 10;
+		}
+		if (Number.isFinite(health)) previousHealth = health;
 	}
-	return fitted;
+	let keptBytes = 0;
+	for (const row of groups.values()) keptBytes += jsonBytes(row) + 1;
+	return keptBytes;
+}
+export function fitOwedEvents(raw, facts) {
+	if (jsonBytes(facts) <= MAX_OWED_EVENT_BYTES) return facts;
+	const danger = raw.map((entry) => nativeSteerInterruption({ nativeEvent: entry }) === 'danger');
+	// Shortening order: oldest non-danger entries, then oldest danger entries. Each step only shrinks the list, so the
+	// fewest entries to shorten is found by halving (a 678-entry list took 227 ms entry by entry).
+	const order = [false, true].flatMap((pass) => facts.flatMap((entry, index) => (danger[index] === pass && isObject(entry) ? [index] : [])));
+	const cores = order.map((index) => owedCore(facts[index], danger[index]));
+	const shortenFirst = (count) => {
+		const fitted = [...facts];
+		for (let step = 0; step < count; step += 1) fitted[order[step]] = cores[step];
+		groupOwedThreats(fitted);
+		return fitted;
+	};
+	let low = 1, high = order.length, best = shortenFirst(high);
+	while (low < high) {
+		const middle = Math.floor((low + high) / 2);
+		const fitted = shortenFirst(middle);
+		if (jsonBytes(fitted) <= MAX_OWED_EVENT_BYTES) { high = middle; best = fitted; } else low = middle + 1;
+	}
+	return order.length === 0 ? facts : best;
 }
 
 function historicalObservation(observation) {
