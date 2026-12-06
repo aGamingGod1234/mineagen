@@ -78,6 +78,16 @@ test('a save point carries the walked way home: joined footsteps since the porta
 	assert.equal(lines.flatMap(c => c.split(' the_nether ')[1].split(';')).length - (lines.length - 1), 601);
 });
 
+test('a save point never carries a walk across a death, even to a respawn close by', () => {
+	const rods = '[{count: 7, Slot: 0b, id: "minecraft:blaze_rod"}]';
+	const lives = [at(0, OW, [0.5, 64, 0.5]), at(0.1, NE, [10.5, 64, 0.5]), at(0.2, NE, [14.5, 64, 0.5]),
+		at(0.3, NE, [18.5, 64, 0.5], '[]', { deathCounter: 2 }), at(0.4, NE, [21.5, 64, 0.5], rods, { deathCounter: 2 })];
+	const cp = withRoute(buildCheckpoint(lives, { milestone: 'item:minecraft:blaze_rod>=7', seed: 7 }), lives);
+	assert.deepEqual(cp.setup.finalCommands.filter(c => c.startsWith('mineagen route remember')), [
+		'mineagen route remember {agent} the_nether 10 64 0;11 64 0;12 64 0;13 64 0;14 64 0',
+		'mineagen route remember {agent} the_nether 18 64 0;19 64 0;20 64 0;21 64 0']);
+});
+
 test('a checkpoint long run keeps the long-run rules and replaces only seed and start', async () => {
 	const samples = [at(0, OW, [0, 70, 0]), at(8, OW, [112, 64, 691]), at(9, NE, [14.5, 62, 86.5], '[]', { advancements: ['story/enter_the_nether', 'recipes/misc/bucket'] })];
 	const cp = buildCheckpoint(samples, { milestone: 'nether', seed: 99 });

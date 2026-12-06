@@ -184,7 +184,9 @@ export function withRoute(checkpoint, samples, { maxFootsteps = 4096 } = {}) {
 		const at = footstep(samples[k].position);
 		const gap = last ? Math.max(...at.map((v, axis) => Math.abs(v - last[axis]))) : Infinity;
 		if (gap === 0) continue;
-		if (!last || Math.hypot(at[0] - last[0], at[1] - last[1], at[2] - last[2]) > ROUTE_BREAK_BLOCKS) walks.push([]);
+		// A death ends the walk even when the respawn is close by: the mod keeps lives apart, and so does the carried route.
+		const died = k > from && (samples[k].deathCounter ?? 0) !== (samples[k - 1].deathCounter ?? 0);
+		if (!last || died || Math.hypot(at[0] - last[0], at[1] - last[1], at[2] - last[2]) > ROUTE_BREAK_BLOCKS) walks.push([]);
 		else for (let t = 1; t < gap; t++) walks.at(-1).push(last.map((v, axis) => Math.round(v + (at[axis] - v) * t / gap)));
 		walks.at(-1).push(at);
 		last = at;
