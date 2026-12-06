@@ -83,6 +83,22 @@ export function nextGame(games) {
 	return queued.find(g => started.has(`${g.savepoint}#${g.repeat}`)) ?? queued[0];
 }
 
+/**
+ * The sign-in a game starts on, given each sign-in's probe reading (lib/signin-health.mjs: healthy, slow, unknown, or
+ * none yet). A game keeps its own sign-in unless that one is slow; then it moves to another sign-in that is not slow and
+ * runs fewer than `maxPerSignIn` games, healthy before unknown, then the least busy. Returns the sign-in's index, or null
+ * when every other sign-in is slow or full: the game waits. The cap applies only to a moved game, so a batch whose
+ * sign-ins are all healthy splits its games as expandPlan planned.
+ */
+export function routeGame(game, games, health, { maxPerSignIn = 13 } = {}) {
+	if (health[game.account] !== 'slow') return game.account;
+	const running = i => games.filter(g => g.state === 'running' && g.account === i).length;
+	const rank = i => [health[i] === 'healthy' ? 0 : 1, running(i)];
+	const options = health.map((_, i) => i).filter(i => i !== game.account && health[i] !== 'slow' && running(i) < maxPerSignIn)
+		.sort((a, b) => rank(a)[0] - rank(b)[0] || rank(a)[1] - rank(b)[1] || a - b);
+	return options[0] ?? null;
+}
+
 /** A game lost with its machine goes back to the front of the queue once; a second loss marks it lost. */
 export function loseGame(games, id, reason) {
 	const game = games.find(g => g.id === id);

@@ -9,6 +9,10 @@
 //   { "startStall": { "minutes": 12, "actions": 15 } }   fewer than that many finished actions in the game's first minutes:
 //                                                        the model barely played (a sign-in out of allowance, failing turns),
 //                                                        so the game measured nothing; the batch plays it again (STALLED_START)
+//   { "startStall": { "minutes": 12, "actions": 15,      also a stalled start: at least `timeouts` (default 1) of the model
+//                     "timeoutShare": 0.2 } }            turns in those minutes timed out (PLANNING_TIMEOUT), and at least
+//                                                        that share of them. A slow sign-in still finishes actions, since
+//                                                        skills run on without the model, so only this rule sees it.
 // Keys combine: the first that holds ends the game. Only play after the goal started counts, so a save point's own
 // inventory and the advancements it gives back at setup never answer the question by themselves.
 // The batch copies this file to each machine and runs it there each pass (it imports only node: modules, so it works with
@@ -50,15 +54,17 @@ export function parseStopWhen(spec) {
 		out.carried = { dimension: name(c.dimension), items: Object.fromEntries(entries.map(([id, n]) => [name(id), n])) };
 	}
 	if (spec.startStall !== undefined) {
-		const { minutes, actions } = spec.startStall ?? {};
+		const { minutes, actions, timeoutShare, timeouts } = spec.startStall ?? {};
 		if (!(Number.isFinite(minutes) && minutes >= 1 && Number.isInteger(actions) && actions >= 1)) throw new Error('startStall takes minutes (at least 1) and actions (a whole number, at least 1), such as { "minutes": 12, "actions": 15 }');
-		out.startStall = { minutes, actions };
+		if (timeoutShare !== undefined && !(Number.isFinite(timeoutShare) && timeoutShare > 0 && timeoutShare <= 1)) throw new Error('startStall.timeoutShare is a share of model turns above 0 and at most 1, such as 0.2');
+		if (timeouts !== undefined && !(timeoutShare !== undefined && Number.isInteger(timeouts) && timeouts >= 1)) throw new Error('startStall.timeouts (a whole number, at least 1) goes with timeoutShare');
+		out.startStall = { minutes, actions, ...(timeoutShare !== undefined ? { timeoutShare, timeouts: timeouts ?? 1 } : {}) };
 	}
 	if (!Object.keys(out).length) throw new Error('stopWhen needs advancement, items, stallMinutes, carried or startStall');
 	return out;
 }
 
-export const freshState = () => ({ offset: 0, goalAt: null, agentId: null, advancements: [], kinds: [], dimensions: [], baseline: null, progressAt: null, answer: null, startActions: [] });
+export const freshState = () => ({ offset: 0, goalAt: null, agentId: null, advancements: [], kinds: [], dimensions: [], baseline: null, progressAt: null, answer: null, startActions: [], usageOffset: 0, startTurns: 0, startTimeouts: 0, earlyTurns: [] });
 const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
 
 const at = row => { const e = row.envelope ?? row, p = e.payload ?? {}; return p.observedAtEpochMs ?? p.updatedAtEpochMs ?? row.observedAtMs ?? null; };
@@ -110,11 +116,32 @@ export function feed(state, rows, spec) {
 	return state;
 }
 
+/**
+ * Folds model-turn rows (the run's quality-provider-usage.jsonl: one row per turn, with outcome, error.code and
+ * observedAtMs) into the start-stall counts: turns and timed-out turns in the game's first minutes. Rows that come before
+ * the goal start is known wait in earlyTurns, so the two journals can be read in any order.
+ */
+export function feedTurns(state, rows, spec) {
+	if (!spec.startStall?.timeoutShare) return state;
+	state.earlyTurns ??= []; state.startTurns ??= 0; state.startTimeouts ??= 0;
+	const turns = [...state.earlyTurns.splice(0), ...rows.map(row => ({ at: row.observedAtMs ?? row.timestamp ?? null, timeout: row.error?.code === 'PLANNING_TIMEOUT' }))];
+	for (const turn of turns) {
+		if (!Number.isFinite(turn.at)) continue;
+		if (state.goalAt === null) { state.earlyTurns.push(turn); continue; }
+		if (turn.at < state.goalAt || turn.at - state.goalAt > spec.startStall.minutes * 60_000) continue;
+		state.startTurns++; if (turn.timeout) state.startTimeouts++;
+	}
+	return state;
+}
+
 /** The stop reason once the game should end, else null. "QUESTION_ANSWERED" scores as the goal, "STALL" as a stall. */
 export function verdict(state, spec, now = Date.now()) {
 	if (state.answer) return `QUESTION_ANSWERED: ${state.answer}`;
 	if (spec.startStall && state.goalAt !== null && now - state.goalAt >= spec.startStall.minutes * 60_000 && (state.startActions ?? []).length < spec.startStall.actions)
 		return `STALLED_START: ${(state.startActions ?? []).length} actions finished in the first ${spec.startStall.minutes} min (fewer than ${spec.startStall.actions})`;
+	const { timeoutShare, timeouts } = spec.startStall ?? {};
+	if (timeoutShare && state.goalAt !== null && now - state.goalAt >= spec.startStall.minutes * 60_000 && (state.startTimeouts ?? 0) >= timeouts && state.startTimeouts / state.startTurns >= timeoutShare)
+		return `STALLED_START: ${state.startTimeouts} of ${state.startTurns} model turns timed out in the first ${spec.startStall.minutes} min (at least ${Math.round(timeoutShare * 100)}%)`;
 	if (spec.stallMinutes && state.goalAt !== null && now - state.progressAt >= spec.stallMinutes * 60_000)
 		return `STALL: no new advancement, item kind or dimension for ${spec.stallMinutes} min`;
 	return null;
@@ -147,6 +174,13 @@ export function check(gameDir, spec, now = Date.now()) {
 		const read = readFrom(path.join(raw, 'quality-protocol.jsonl'), state.offset, 64 * 1024 * 1024);
 		if (read.offset === state.offset) break;
 		feed(state, read.rows, spec); state.offset = read.offset;
+	}
+	// A run without the usage journal (an older arm) gives no timeout verdict, never a stall.
+	if (raw && spec.startStall?.timeoutShare) for (;;) {
+		state.usageOffset ??= 0;
+		const read = readFrom(path.join(raw, 'quality-provider-usage.jsonl'), state.usageOffset, 64 * 1024 * 1024);
+		if (read.offset === state.usageOffset) break;
+		feedTurns(state, read.rows, spec); state.usageOffset = read.offset;
 	}
 	const reason = verdict(state, spec, now);
 	writeFileSync(`${stateFile}.tmp`, JSON.stringify(state)); renameSync(`${stateFile}.tmp`, stateFile);
