@@ -7,29 +7,53 @@ import java.util.Set;
 public interface WalkabilityView {
 	Cell cellAt(GridPosition position);
 
+	default Cell cellAt(int x, int y, int z) { return cellAt(new GridPosition(x, y, z)); }
+
 	/** Navigation over acquired terrain may stop at a nearby sight boundary. Other searches keep their existing span. */
 	default boolean allowsShortFrontiers() { return false; }
 
 	/** Relative grounded movement speed. Exposure penalties must never enter ETAs or stall windows. */
 	default double movementSpeedMultiplier(GridPosition position) { return 1.0D; }
 
+	default double movementSpeedMultiplier(int x, int y, int z) { return movementSpeedMultiplier(new GridPosition(x, y, z)); }
+
 	default boolean canJumpFrom(GridPosition position) { return true; }
+
+	default boolean canJumpFrom(int x, int y, int z) { return canJumpFrom(new GridPosition(x, y, z)); }
 
 	/** Whether a body can jump from {@code from} up onto {@code to}; views that know support heights check the real rise. */
 	default boolean canJumpUp(GridPosition from, GridPosition to) { return canJumpFrom(from); }
 
+	default boolean canJumpUp(int fromX, int fromY, int fromZ, int toX, int toY, int toZ) {
+		return canJumpUp(new GridPosition(fromX, fromY, fromZ), new GridPosition(toX, toY, toZ));
+	}
+
 	/** Whether the full airborne body can cross a gap and settle on its landing. */
 	default boolean canJumpGap(GridPosition from, GridPosition to) { return canJumpFrom(from); }
+
+	default boolean canJumpGap(int fromX, int fromY, int fromZ, int toX, int toY, int toZ) {
+		return canJumpGap(new GridPosition(fromX, fromY, fromZ), new GridPosition(toX, toY, toZ));
+	}
 
 	/** Fractional support surfaces can require a jump even when their grid feet cells have the same Y. */
 	default boolean requiresJump(GridPosition from, GridPosition to) { return false; }
 
+	default boolean requiresJump(int fromX, int fromY, int fromZ, int toX, int toY, int toZ) {
+		return requiresJump(new GridPosition(fromX, fromY, fromZ), new GridPosition(toX, toY, toZ));
+	}
+
 	default boolean isGapClear(GridPosition position) { return isBodyClear(position) || cellAt(position) == Cell.WATER; }
+
+	default boolean isGapClear(int x, int y, int z) { return isGapClear(new GridPosition(x, y, z)); }
 
 	default int exposureCost(GridPosition position) { return 0; }
 
+	default int exposureCost(int x, int y, int z) { return exposureCost(new GridPosition(x, y, z)); }
+
 	/** Extra price of standing at a cell that is no hazard, such as treetop leaves a player walks only when the way round is long. */
 	default int surfaceCost(GridPosition position) { return 0; }
+
+	default int surfaceCost(int x, int y, int z) { return surfaceCost(new GridPosition(x, y, z)); }
 
 	/** A cell whose block moves the body to another dimension the moment it touches it (an End portal or gateway). */
 	default boolean teleportsOnContact(GridPosition position) { return false; }
@@ -52,6 +76,8 @@ public interface WalkabilityView {
 	 */
 	default boolean lavaFillsNext(GridPosition position) { return lavaFlowsInto(position); }
 
+	default boolean lavaFillsNext(int x, int y, int z) { return lavaFillsNext(new GridPosition(x, y, z)); }
+
 	/**
 	 * Whether routes over this view never enter a cell lava fills next (see {@link #lavaFillsNext}), going round it
 	 * instead, unless the body already stands in such a flow and walks out through it. Off for views whose planners
@@ -65,6 +91,8 @@ public interface WalkabilityView {
 	 */
 	default int edgeDropCost(GridPosition position) { return 0; }
 
+	default int edgeDropCost(int x, int y, int z) { return edgeDropCost(new GridPosition(x, y, z)); }
+
 	/** A one-cell gap can be jumped, but landing failure over hazards or a deep drop is more costly. */
 	default int gapExposureCost(GridPosition gap) {
 		if (cellAt(gap) == Cell.HAZARD) return 40;
@@ -77,6 +105,8 @@ public interface WalkabilityView {
 		return 40;
 	}
 
+	default int gapExposureCost(int x, int y, int z) { return gapExposureCost(new GridPosition(x, y, z)); }
+
 	default TraversalType traversalAt(GridPosition position) {
 		if (isStandable(position) || portalEntries().contains(position)) return TraversalType.WALK;
 		// A player swims at the surface (head in air) and fully submerged (head in water); breath bounds the latter.
@@ -86,19 +116,27 @@ public interface WalkabilityView {
 		return null;
 	}
 
+	default TraversalType traversalAt(int x, int y, int z) { return traversalAt(new GridPosition(x, y, z)); }
+
 	/** Feet and head both in water: the eyes are under water and air drains while the body is here. */
 	default boolean isSubmerged(GridPosition position) {
 		return cellAt(position) == Cell.WATER && cellAt(position.above()) == Cell.WATER;
 	}
+
+	default boolean isSubmerged(int x, int y, int z) { return isSubmerged(new GridPosition(x, y, z)); }
 
 	default boolean isBodyClear(GridPosition position) {
 		Cell cell = cellAt(position);
 		return cell == Cell.CLEAR || cell == Cell.CLIMBABLE;
 	}
 
+	default boolean isBodyClear(int x, int y, int z) { return isBodyClear(new GridPosition(x, y, z)); }
+
 	default boolean isTraversable(GridPosition position) {
 		return traversalAt(position) != null;
 	}
+
+	default boolean isTraversable(int x, int y, int z) { return traversalAt(x, y, z) != null; }
 
 	default boolean isStandable(GridPosition feetPosition) {
 		Objects.requireNonNull(feetPosition, "feetPosition must not be null");

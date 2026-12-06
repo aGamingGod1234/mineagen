@@ -189,7 +189,8 @@ final class SpeechCaptureEngine implements AutoCloseable {
 		Objects.requireNonNull(decoderFactory, "decoderFactory must not be null");
 		Objects.requireNonNull(deliveryExecutor, "deliveryExecutor must not be null");
 		Objects.requireNonNull(deliveryFactory, "deliveryFactory must not be null");
-		List<CompletedUtterance> completed = new ArrayList<>(2);
+		CompletedUtterance completed0 = null;
+		CompletedUtterance completed1 = null;
 		try {
 			synchronized (this) {
 				long now = monotonicNanos.getAsLong();
@@ -203,7 +204,7 @@ final class SpeechCaptureEngine implements AutoCloseable {
 				if (decoderRetry != null && now < decoderRetry.retryAfterNanos) return;
 				Utterance utterance = utterances.get(playerId);
 				if (utterance != null && utterance.whispering != whispering) {
-					completed.add(finishLocked(playerId, utterance));
+					completed0 = finishLocked(playerId, utterance);
 					utterance = null;
 				}
 
@@ -222,7 +223,7 @@ final class SpeechCaptureEngine implements AutoCloseable {
 					decoded = Objects.requireNonNull(activeDecoder.decode(opus), "decoder returned null");
 				} catch (RuntimeException ignored) {
 					if (utterance == null) closeDecoder(decoder);
-					else completed.add(discardLocked(playerId, utterance));
+					else completed1 = discardLocked(playerId, utterance);
 					recordDecoderFailureLocked(playerId, now);
 					return;
 				}
@@ -265,10 +266,11 @@ final class SpeechCaptureEngine implements AutoCloseable {
 						endpointDelayMilliseconds(utterance.length),
 						TimeUnit.MILLISECONDS
 				);
-				if (utterance.length >= maxSamples) completed.add(finishLocked(playerId, utterance));
+				if (utterance.length >= maxSamples) completed1 = finishLocked(playerId, utterance);
 			}
 		} finally {
-			for (CompletedUtterance utterance : completed) transcribe(utterance);
+			if (completed0 != null) transcribe(completed0);
+			if (completed1 != null) transcribe(completed1);
 		}
 	}
 
@@ -729,7 +731,7 @@ final class SpeechCaptureEngine implements AutoCloseable {
 			this.deliveryExecutor = deliveryExecutor;
 			this.delivery = delivery;
 			this.maxSamples = maxSamples;
-			this.samples = new short[Math.min(48_000, maxSamples)];
+			this.samples = new short[Math.min(4_800, maxSamples)];
 		}
 
 		private void append(short[] decoded) {

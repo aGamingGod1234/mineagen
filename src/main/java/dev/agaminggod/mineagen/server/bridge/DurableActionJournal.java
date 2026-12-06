@@ -27,11 +27,14 @@ import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.zip.CRC32C;
@@ -43,12 +46,21 @@ final class DurableActionJournal implements AutoCloseable {
 	private static final byte[] LOG_HEADER = "AAAJNL2\n".getBytes(StandardCharsets.US_ASCII);
 	private static final int FRAME_HEADER_BYTES = Integer.BYTES * 2;
 	private static final int MAX_FRAME_BYTES = 64 * 1024 * 1024;
+	private static final Object TOMBSTONE = new Object();
 	private final Path path;
 	private final int maximumEntries;
 	private final int compactionEventLimit;
 	private final ForceHook forceHook;
 	private LinkedHashMap<ActionKey, Entry> entries;
-	private LinkedHashMap<ActionKey, Entry> stagedEntries;
+	// O(1) secondary indices maintained incrementally with `entries`.
+	private final Map<ProvenanceKey, ActionKey> provenanceIndex = new HashMap<>();
+	private final LinkedHashSet<ActionKey> acknowledgedKeys = new LinkedHashSet<>();
+	private final Map<AgentId, LinkedHashSet<ActionKey>> keysByAgent = new HashMap<>();
+	// Delta-only staging for pending tick mutations (O(delta) instead of copying all 4,096 entries per tick).
+	private LinkedHashMap<ActionKey, Object> stagedOverrides;
+	private Map<ProvenanceKey, ActionKey> stagedProvenanceAdded;
+	private Set<ProvenanceKey> stagedProvenanceRemoved;
+	private int stagedSizeDelta;
 	private final List<Mutation> pendingTickMutations = new ArrayList<>();
 	// Server-thread ACKs survive failed commits, bounded by the retained journal identities.
 	private final LinkedHashSet<ActionKey> pendingAcknowledgements = new LinkedHashSet<>();
@@ -67,6 +79,16 @@ final class DurableActionJournal implements AutoCloseable {
 	private long slowestCompactionNanos;
 	private boolean closed;
 
+	private record ProvenanceKey(AgentId agentId, UUID logicalGoalId, ActionProvenance provenance) {
+		static ProvenanceKey from(ServerActionRequest request, UUID logicalGoalId) {
+			return new ProvenanceKey(request.agentId(), logicalGoalId, request.provenance());
+		}
+
+		static ProvenanceKey from(Entry entry) {
+			return new ProvenanceKey(entry.request().agentId(), entry.logicalGoalId(), entry.request().provenance());
+		}
+	}
+
 	private DurableActionJournal(Path path, int maximumEntries, int compactionEventLimit, Loaded loaded, ForceHook forceHook) {
 		this.path = path;
 		this.maximumEntries = maximumEntries;
@@ -76,6 +98,20 @@ final class DurableActionJournal implements AutoCloseable {
 		this.persistedEventCount = loaded.eventCount();
 		this.persistedBytes = loaded.persistedBytes();
 		this.committedPrefix = loaded.committedPrefix();
+		rebuildIndices();
+	}
+
+	private void rebuildIndices() {
+		provenanceIndex.clear();
+		acknowledgedKeys.clear();
+		keysByAgent.clear();
+		for (Map.Entry<ActionKey, Entry> e : entries.entrySet()) {
+			ActionKey key = e.getKey();
+			Entry entry = e.getValue();
+			provenanceIndex.put(ProvenanceKey.from(entry), key);
+			if (entry.phase() == Phase.ACKNOWLEDGED) acknowledgedKeys.add(key);
+			keysByAgent.computeIfAbsent(key.agentId(), k -> new LinkedHashSet<>()).add(key);
+		}
 	}
 
 	static DurableActionJournal open(Path path) {
@@ -112,41 +148,47 @@ final class DurableActionJournal implements AutoCloseable {
 	}
 
 	synchronized void accept(ServerActionRequest request, UUID logicalGoalId) {
-		Mutation mutation = acceptanceMutation(request, logicalGoalId, entries);
+		Mutation mutation = acceptanceMutation(request, logicalGoalId, false);
 		persist(mutation);
 	}
 
 	/** Stages server-thread acceptance for the next journal group; actions remain gated until that group is forced. */
 	synchronized void acceptForTick(ServerActionRequest request, UUID logicalGoalId) {
-		LinkedHashMap<ActionKey, Entry> current = tickEntries();
-		Mutation mutation = acceptanceMutation(request, logicalGoalId, current);
+		Mutation mutation = acceptanceMutation(request, logicalGoalId, true);
 		stageTickMutation(mutation);
 	}
 
-	private Mutation acceptanceMutation(
-			ServerActionRequest request,
-			UUID logicalGoalId,
-			LinkedHashMap<ActionKey, Entry> current
-	) {
+	private Mutation acceptanceMutation(ServerActionRequest request, UUID logicalGoalId, boolean useStaged) {
 		Objects.requireNonNull(request, "request must not be null");
 		ActionKey key = ActionKey.from(request);
-		Entry prior = current.get(key);
+		Entry prior = useStaged ? lookupTickEntry(key) : entries.get(key);
 		if (prior != null) {
 			if (!prior.request().equals(request) || !Objects.equals(prior.logicalGoalId(), logicalGoalId)) {
 				throw new AgentDomainException("ACTION_PROVENANCE_MISMATCH", "Action ID is already bound to a different durable request");
 			}
 			throw new AgentDomainException("ACTION_REPLAY", "Action ID has already been durably accepted");
 		}
-		for (Entry entry : current.values()) {
-			if (entry.request().agentId().equals(request.agentId())
-					&& Objects.equals(entry.logicalGoalId(), logicalGoalId)
-					&& entry.request().provenance().equals(request.provenance())) {
-				throw new AgentDomainException("ACTION_REPLAY", "Program step is already bound to action ID " + entry.request().actionId());
-			}
+		ProvenanceKey pKey = ProvenanceKey.from(request, logicalGoalId);
+		ActionKey boundKey = lookupProvenance(pKey, useStaged);
+		if (boundKey != null) {
+			throw new AgentDomainException("ACTION_REPLAY", "Program step is already bound to action ID " + boundKey.actionId());
 		}
-		List<ActionKey> removed = admissionRemovals(current);
+		List<ActionKey> removed = admissionRemovals(useStaged);
 		Entry accepted = new Entry(request, logicalGoalId, Phase.ACCEPTED, null);
 		return new Mutation(removed, List.of(accepted), List.of(), List.of());
+	}
+
+	private ActionKey lookupProvenance(ProvenanceKey pKey, boolean useStaged) {
+		if (useStaged && stagedOverrides != null) {
+			if (stagedProvenanceAdded != null) {
+				ActionKey added = stagedProvenanceAdded.get(pKey);
+				if (added != null) return added;
+			}
+			if (stagedProvenanceRemoved != null && stagedProvenanceRemoved.contains(pKey)) {
+				return null;
+			}
+		}
+		return provenanceIndex.get(pKey);
 	}
 
 	synchronized boolean terminalIfAccepted(ServerActionResult result) {
@@ -160,7 +202,7 @@ final class DurableActionJournal implements AutoCloseable {
 	synchronized boolean terminalIfAcceptedForTick(ServerActionResult result) {
 		Objects.requireNonNull(result, "result must not be null");
 		ActionKey key = ActionKey.from(result);
-		Entry prior = tickEntries().get(key);
+		Entry prior = lookupTickEntry(key);
 		if (prior == null) return false;
 		verifyResult(prior.request(), result);
 		if (prior.phase() != Phase.ACCEPTED) {
@@ -212,13 +254,13 @@ final class DurableActionJournal implements AutoCloseable {
 
 	/** Requests accepted this tick whose acceptance is not durable yet and which have not finished. */
 	synchronized List<ServerActionRequest> stagedAcceptances() {
-		if (stagedEntries == null) return List.of();
+		if (stagedOverrides == null) return List.of();
 		List<ServerActionRequest> staged = new ArrayList<>();
 		for (Mutation mutation : pendingTickMutations) {
 			for (Entry entry : mutation.put()) {
 				ActionKey key = ActionKey.from(entry.request());
 				if (entry.phase() != Phase.ACCEPTED || entries.containsKey(key)) continue;
-				Entry current = stagedEntries.get(key);
+				Entry current = lookupTickEntry(key);
 				if (current != null && current.phase() == Phase.ACCEPTED) staged.add(current.request());
 			}
 		}
@@ -227,19 +269,31 @@ final class DurableActionJournal implements AutoCloseable {
 
 	synchronized List<ActionKey> flushTickGroup() {
 		if (pendingTickMutations.isEmpty() && pendingAcknowledgements.isEmpty()) return List.of();
-		List<ActionKey> completed = List.copyOf(pendingAcknowledgements);
-		List<ActionKey> acknowledged = completed.stream().filter(key -> {
-			Entry entry = tickEntries().get(key);
-			return entry != null && entry.phase() == Phase.TERMINAL;
-		}).toList();
+		List<ActionKey> completed = pendingAcknowledgements.isEmpty() ? List.of() : List.copyOf(pendingAcknowledgements);
+		List<ActionKey> acknowledged = List.of();
+		if (!completed.isEmpty()) {
+			ArrayList<ActionKey> ackList = new ArrayList<>(completed.size());
+			for (ActionKey key : completed) {
+				Entry entry = lookupTickEntry(key);
+				if (entry != null && entry.phase() == Phase.TERMINAL) ackList.add(key);
+			}
+			acknowledged = ackList;
+		}
 		Mutation group = tickGroupMutation(acknowledged);
 		if (!group.removed().isEmpty() || !group.put().isEmpty() || !group.terminal().isEmpty() || !group.acknowledged().isEmpty()) {
 			persistTickGroup(group);
 		}
 		pendingTickMutations.clear();
 		pendingAcknowledgements.clear();
-		stagedEntries = null;
+		clearStaged();
 		return completed;
+	}
+
+	private void clearStaged() {
+		stagedOverrides = null;
+		stagedProvenanceAdded = null;
+		stagedProvenanceRemoved = null;
+		stagedSizeDelta = 0;
 	}
 
 	/** Converts crash-stranded acceptances with one durable append and one fsync. */
@@ -257,7 +311,7 @@ final class DurableActionJournal implements AutoCloseable {
 
 	synchronized boolean rollbackAccepted(ServerActionRequest request) {
 		ActionKey key = ActionKey.from(request);
-		Entry staged = stagedEntries == null ? null : stagedEntries.get(key);
+		Entry staged = stagedOverrides == null ? null : lookupTickEntry(key);
 		if (staged != null && staged.phase() == Phase.ACCEPTED && staged.request().equals(request)) {
 			boolean removed = pendingTickMutations.removeIf(mutation -> mutation.put().stream()
 					.anyMatch(entry -> ActionKey.from(entry.request()).equals(key)));
@@ -273,45 +327,75 @@ final class DurableActionJournal implements AutoCloseable {
 	}
 
 	synchronized void retainGoal(AgentId agentId, UUID logicalGoalId) {
-		List<ActionKey> removed = retainedGoalRemovals(entries, agentId, logicalGoalId);
+		List<ActionKey> removed = retainedGoalRemovals(agentId, logicalGoalId, false);
 		if (!removed.isEmpty()) persist(new Mutation(removed, List.of(), List.of(), List.of()));
 	}
 
 	synchronized void retainGoalForTick(AgentId agentId, UUID logicalGoalId) {
-		List<ActionKey> removed = retainedGoalRemovals(tickEntries(), agentId, logicalGoalId);
+		List<ActionKey> removed = retainedGoalRemovals(agentId, logicalGoalId, true);
 		if (!removed.isEmpty()) stageTickMutation(new Mutation(removed, List.of(), List.of(), List.of()));
 	}
 
-	private List<ActionKey> retainedGoalRemovals(Map<ActionKey, Entry> current, AgentId agentId, UUID logicalGoalId) {
-		List<ActionKey> removed = new ArrayList<>();
-		for (Map.Entry<ActionKey, Entry> entry : current.entrySet()) {
-			if (entry.getKey().agentId().equals(agentId)
-					&& entry.getValue().phase() == Phase.ACKNOWLEDGED
-					&& !Objects.equals(entry.getValue().logicalGoalId(), logicalGoalId)) {
-				removed.add(entry.getKey());
+	private List<ActionKey> retainedGoalRemovals(AgentId agentId, UUID logicalGoalId, boolean useStaged) {
+		List<ActionKey> removed = null;
+		LinkedHashSet<ActionKey> agentKeys = keysByAgent.get(agentId);
+		if (agentKeys != null) {
+			for (ActionKey key : agentKeys) {
+				Entry current = useStaged ? lookupTickEntry(key) : entries.get(key);
+				if (current != null && current.phase() == Phase.ACKNOWLEDGED
+						&& !Objects.equals(current.logicalGoalId(), logicalGoalId)) {
+					if (removed == null) removed = new ArrayList<>();
+					removed.add(key);
+				}
 			}
 		}
-		return List.copyOf(removed);
+		if (useStaged && stagedOverrides != null) {
+			for (Map.Entry<ActionKey, Object> e : stagedOverrides.entrySet()) {
+				ActionKey key = e.getKey();
+				if (!key.agentId().equals(agentId) || entries.containsKey(key)) continue;
+				if (e.getValue() instanceof Entry current && current.phase() == Phase.ACKNOWLEDGED
+						&& !Objects.equals(current.logicalGoalId(), logicalGoalId)) {
+					if (removed == null) removed = new ArrayList<>();
+					removed.add(key);
+				}
+			}
+		}
+		return removed == null ? List.of() : List.copyOf(removed);
 	}
 
 	synchronized void remove(AgentId agentId) {
-		List<ActionKey> removed = keysForAgent(entries, agentId);
+		List<ActionKey> removed = keysForAgent(agentId, false);
 		if (!removed.isEmpty()) persist(new Mutation(removed, List.of(), List.of(), List.of()));
 		pendingAcknowledgements.removeIf(key -> key.agentId().equals(agentId));
 	}
 
 	synchronized void removeForTick(AgentId agentId) {
-		List<ActionKey> removed = keysForAgent(tickEntries(), agentId);
+		List<ActionKey> removed = keysForAgent(agentId, true);
 		if (!removed.isEmpty()) stageTickMutation(new Mutation(removed, List.of(), List.of(), List.of()));
 		pendingAcknowledgements.removeIf(key -> key.agentId().equals(agentId));
 	}
 
-	private List<ActionKey> keysForAgent(Map<ActionKey, Entry> current, AgentId agentId) {
-		List<ActionKey> removed = new ArrayList<>();
-		for (ActionKey key : current.keySet()) {
-			if (key.agentId().equals(agentId)) removed.add(key);
+	private List<ActionKey> keysForAgent(AgentId agentId, boolean useStaged) {
+		List<ActionKey> removed = null;
+		LinkedHashSet<ActionKey> agentKeys = keysByAgent.get(agentId);
+		if (agentKeys != null) {
+			for (ActionKey key : agentKeys) {
+				if (!useStaged || lookupTickEntry(key) != null) {
+					if (removed == null) removed = new ArrayList<>();
+					removed.add(key);
+				}
+			}
 		}
-		return List.copyOf(removed);
+		if (useStaged && stagedOverrides != null) {
+			for (Map.Entry<ActionKey, Object> e : stagedOverrides.entrySet()) {
+				ActionKey key = e.getKey();
+				if (key.agentId().equals(agentId) && e.getValue() != TOMBSTONE && !entries.containsKey(key)) {
+					if (removed == null) removed = new ArrayList<>();
+					removed.add(key);
+				}
+			}
+		}
+		return removed == null ? List.of() : List.copyOf(removed);
 	}
 
 	synchronized List<Entry> snapshot() {
@@ -329,19 +413,28 @@ final class DurableActionJournal implements AutoCloseable {
 		);
 	}
 
-	private List<ActionKey> admissionRemovals() {
-		return admissionRemovals(entries);
-	}
-
-	private List<ActionKey> admissionRemovals(Map<ActionKey, Entry> current) {
-		if (current.size() < maximumEntries) return List.of();
+	private List<ActionKey> admissionRemovals(boolean useStaged) {
+		int retainedSize = entries.size() + (useStaged ? stagedSizeDelta : 0);
+		if (retainedSize < maximumEntries) return List.of();
 		List<ActionKey> removed = new ArrayList<>(1);
-		int retainedSize = current.size();
-		for (Map.Entry<ActionKey, Entry> candidate : current.entrySet()) {
+		for (ActionKey key : acknowledgedKeys) {
 			if (retainedSize < maximumEntries) break;
-			if (candidate.getValue().phase() != Phase.ACKNOWLEDGED) continue;
-			removed.add(candidate.getKey());
+			if (useStaged) {
+				Entry current = lookupTickEntry(key);
+				if (current == null || current.phase() != Phase.ACKNOWLEDGED) continue;
+			}
+			removed.add(key);
 			retainedSize--;
+		}
+		if (retainedSize >= maximumEntries && useStaged && stagedOverrides != null) {
+			for (Map.Entry<ActionKey, Object> e : stagedOverrides.entrySet()) {
+				if (retainedSize < maximumEntries) break;
+				if (e.getValue() instanceof Entry entry && entry.phase() == Phase.ACKNOWLEDGED
+						&& !acknowledgedKeys.contains(e.getKey())) {
+					removed.add(e.getKey());
+					retainedSize--;
+				}
+			}
 		}
 		if (retainedSize >= maximumEntries) {
 			throw new AgentDomainException("ACTION_JOURNAL_FULL", "Durable action journal is full of unacknowledged actions");
@@ -349,55 +442,126 @@ final class DurableActionJournal implements AutoCloseable {
 		return List.copyOf(removed);
 	}
 
-	private LinkedHashMap<ActionKey, Entry> tickEntries() {
-		return stagedEntries == null ? entries : stagedEntries;
+	private Entry lookupTickEntry(ActionKey key) {
+		if (stagedOverrides != null) {
+			Object ov = stagedOverrides.get(key);
+			if (ov != null) return ov == TOMBSTONE ? null : (Entry) ov;
+		}
+		return entries.get(key);
 	}
 
 	private void stageTickMutation(Mutation mutation) {
-		if (stagedEntries == null) stagedEntries = new LinkedHashMap<>(entries);
-		applyMutation(stagedEntries, mutation);
+		applyStagedMutation(mutation);
 		pendingTickMutations.add(mutation);
 	}
 
+	private void applyStagedMutation(Mutation mutation) {
+		if (stagedOverrides == null) stagedOverrides = new LinkedHashMap<>(8);
+		for (ActionKey key : mutation.removed()) {
+			Entry prev = lookupTickEntry(key);
+			if (prev != null) {
+				stagedSizeDelta--;
+				markStagedProvenanceRemoved(ProvenanceKey.from(prev));
+				stagedOverrides.put(key, TOMBSTONE);
+			}
+		}
+		for (Entry entry : mutation.put()) {
+			ActionKey key = ActionKey.from(entry.request());
+			Entry prev = lookupTickEntry(key);
+			if (prev == null) stagedSizeDelta++;
+			else markStagedProvenanceRemoved(ProvenanceKey.from(prev));
+			markStagedProvenanceAdded(ProvenanceKey.from(entry), key);
+			stagedOverrides.put(key, entry);
+		}
+		for (ServerActionResult result : mutation.terminal()) {
+			ActionKey key = ActionKey.from(result);
+			Entry prior = lookupTickEntry(key);
+			stagedOverrides.put(key, new Entry(prior.request(), prior.logicalGoalId(), Phase.TERMINAL, result));
+		}
+		for (ActionKey key : mutation.acknowledged()) {
+			Entry prior = lookupTickEntry(key);
+			stagedOverrides.put(key, new Entry(prior.request(), prior.logicalGoalId(), Phase.ACKNOWLEDGED, prior.result()));
+		}
+	}
+
+	private void markStagedProvenanceRemoved(ProvenanceKey pKey) {
+		if (stagedProvenanceAdded != null) stagedProvenanceAdded.remove(pKey);
+		if (provenanceIndex.containsKey(pKey)) {
+			if (stagedProvenanceRemoved == null) stagedProvenanceRemoved = new HashSet<>(4);
+			stagedProvenanceRemoved.add(pKey);
+		}
+	}
+
+	private void markStagedProvenanceAdded(ProvenanceKey pKey, ActionKey key) {
+		if (stagedProvenanceRemoved != null) stagedProvenanceRemoved.remove(pKey);
+		if (stagedProvenanceAdded == null) stagedProvenanceAdded = new HashMap<>(4);
+		stagedProvenanceAdded.put(pKey, key);
+	}
+
 	private void rebuildStagedEntries() {
-		stagedEntries = pendingTickMutations.isEmpty() ? null : new LinkedHashMap<>(entries);
-		if (stagedEntries == null) return;
-		for (Mutation mutation : pendingTickMutations) applyMutation(stagedEntries, mutation);
+		clearStaged();
+		if (pendingTickMutations.isEmpty()) return;
+		for (Mutation mutation : pendingTickMutations) applyStagedMutation(mutation);
 	}
 
 	private Mutation tickGroupMutation(List<ActionKey> queuedAcknowledgements) {
-		List<ActionKey> removed = new ArrayList<>();
-		List<Entry> put = new ArrayList<>();
-		List<ServerActionResult> terminal = new ArrayList<>();
-		LinkedHashSet<ActionKey> acknowledged = new LinkedHashSet<>(queuedAcknowledgements);
-		for (Map.Entry<ActionKey, Entry> durable : entries.entrySet()) {
-			Entry current = tickEntries().get(durable.getKey());
-			if (current == null) {
-				removed.add(durable.getKey());
-				continue;
-			}
-			if (durable.getValue().phase() == current.phase() && Objects.equals(durable.getValue().result(), current.result())) continue;
-			if (durable.getValue().phase() == Phase.ACCEPTED && current.phase() != Phase.ACCEPTED) {
-				terminal.add(current.result());
-				if (current.phase() == Phase.ACKNOWLEDGED) acknowledged.add(durable.getKey());
-			} else if (durable.getValue().phase() == Phase.TERMINAL && current.phase() == Phase.ACKNOWLEDGED) {
-				acknowledged.add(durable.getKey());
-			} else {
-				put.add(current);
+		List<ActionKey> removed = null;
+		List<Entry> put = null;
+		List<ServerActionResult> terminal = null;
+		LinkedHashSet<ActionKey> acknowledged = queuedAcknowledgements.isEmpty() ? null : new LinkedHashSet<>(queuedAcknowledgements);
+		if (stagedOverrides != null) {
+			for (Map.Entry<ActionKey, Object> ov : stagedOverrides.entrySet()) {
+				ActionKey key = ov.getKey();
+				Object val = ov.getValue();
+				Entry durable = entries.get(key);
+				if (val == TOMBSTONE) {
+					if (durable != null) {
+						if (removed == null) removed = new ArrayList<>();
+						removed.add(key);
+					}
+					continue;
+				}
+				Entry current = (Entry) val;
+				if (durable != null) {
+					if (durable.phase() == current.phase() && Objects.equals(durable.result(), current.result())) continue;
+					if (durable.phase() == Phase.ACCEPTED && current.phase() != Phase.ACCEPTED) {
+						if (terminal == null) terminal = new ArrayList<>();
+						terminal.add(current.result());
+						if (current.phase() == Phase.ACKNOWLEDGED) {
+							if (acknowledged == null) acknowledged = new LinkedHashSet<>();
+							acknowledged.add(key);
+						}
+					} else if (durable.phase() == Phase.TERMINAL && current.phase() == Phase.ACKNOWLEDGED) {
+						if (acknowledged == null) acknowledged = new LinkedHashSet<>();
+						acknowledged.add(key);
+					} else {
+						if (put == null) put = new ArrayList<>();
+						put.add(current);
+					}
+				} else {
+					Entry stagedAcceptance = stagedAcceptance(key);
+					if (stagedAcceptance != null && current.phase() != Phase.ACCEPTED) {
+						if (put == null) put = new ArrayList<>();
+						if (terminal == null) terminal = new ArrayList<>();
+						put.add(stagedAcceptance);
+						terminal.add(current.result());
+						if (current.phase() == Phase.ACKNOWLEDGED) {
+							if (acknowledged == null) acknowledged = new LinkedHashSet<>();
+							acknowledged.add(key);
+						}
+					} else {
+						if (put == null) put = new ArrayList<>();
+						put.add(current);
+					}
+				}
 			}
 		}
-		for (Map.Entry<ActionKey, Entry> current : tickEntries().entrySet()) {
-			if (entries.containsKey(current.getKey())) continue;
-			Entry stagedAcceptance = stagedAcceptance(current.getKey());
-			if (stagedAcceptance != null && current.getValue().phase() != Phase.ACCEPTED) {
-				put.add(stagedAcceptance);
-				terminal.add(current.getValue().result());
-				if (current.getValue().phase() == Phase.ACKNOWLEDGED) acknowledged.add(current.getKey());
-			} else {
-				put.add(current.getValue());
-			}
-		}
-		return new Mutation(List.copyOf(removed), List.copyOf(put), List.copyOf(terminal), List.copyOf(acknowledged));
+		return new Mutation(
+				removed == null ? List.of() : List.copyOf(removed),
+				put == null ? List.of() : List.copyOf(put),
+				terminal == null ? List.of() : List.copyOf(terminal),
+				acknowledged == null ? List.of() : List.copyOf(acknowledged)
+		);
 	}
 
 	private Entry stagedAcceptance(ActionKey key) {
@@ -421,6 +585,7 @@ final class DurableActionJournal implements AutoCloseable {
 		closePersistentChannel();
 		committedPrefix = writeSnapshot(path, compacted);
 		entries = compacted;
+		rebuildIndices();
 		persistedEventCount = entries.size();
 		persistedBytes = fileSize(path);
 		openPersistentChannel();
@@ -444,7 +609,44 @@ final class DurableActionJournal implements AutoCloseable {
 			slowestAppendNanos = Math.max(slowestAppendNanos, elapsed);
 			persistedEventCount++;
 		}
-		applyMutation(entries, mutation);
+		commitToEntriesAndIndices(mutation);
+	}
+
+	private void commitToEntriesAndIndices(Mutation mutation) {
+		for (ActionKey key : mutation.removed()) {
+			Entry prev = entries.remove(key);
+			if (prev != null) {
+				provenanceIndex.remove(ProvenanceKey.from(prev));
+				acknowledgedKeys.remove(key);
+				LinkedHashSet<ActionKey> agentSet = keysByAgent.get(key.agentId());
+				if (agentSet != null) {
+					agentSet.remove(key);
+					if (agentSet.isEmpty()) keysByAgent.remove(key.agentId());
+				}
+			}
+		}
+		for (Entry entry : mutation.put()) {
+			ActionKey key = ActionKey.from(entry.request());
+			Entry prev = entries.put(key, entry);
+			if (prev != null) {
+				provenanceIndex.remove(ProvenanceKey.from(prev));
+				acknowledgedKeys.remove(key);
+			}
+			provenanceIndex.put(ProvenanceKey.from(entry), key);
+			if (entry.phase() == Phase.ACKNOWLEDGED) acknowledgedKeys.add(key);
+			keysByAgent.computeIfAbsent(key.agentId(), k -> new LinkedHashSet<>()).add(key);
+		}
+		for (ServerActionResult result : mutation.terminal()) {
+			ActionKey key = ActionKey.from(result);
+			Entry prior = entries.get(key);
+			entries.put(key, new Entry(prior.request(), prior.logicalGoalId(), Phase.TERMINAL, result));
+			acknowledgedKeys.remove(key);
+		}
+		for (ActionKey key : mutation.acknowledged()) {
+			Entry prior = entries.get(key);
+			entries.put(key, new Entry(prior.request(), prior.logicalGoalId(), Phase.ACKNOWLEDGED, prior.result()));
+			acknowledgedKeys.add(key);
+		}
 	}
 
 	private void compact() {

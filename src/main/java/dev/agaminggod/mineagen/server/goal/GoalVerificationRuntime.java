@@ -40,6 +40,12 @@ public final class GoalVerificationRuntime {
 	private final Consumer<GoalSpec> queuedGoalValidator;
 	private final Map<AgentId, VerificationFault> faults = new LinkedHashMap<>();
 	private final Map<AgentId, UUID> confirmationRequests = new HashMap<>();
+	// Cached snapshot of the last synchronized goal state so steady-state ticks skip rebuilding progress ledgers.
+	private AgentId[] syncedAgentIds;
+	private UUID[] syncedGoalIds;
+	private GoalStatus[] syncedGoalStatuses;
+	private long[] syncedGoalRevisions;
+	private int syncedCount = -1;
 
 	public GoalVerificationRuntime(
 			AgentRegistry registry,
@@ -121,14 +127,17 @@ public final class GoalVerificationRuntime {
 	}
 
 	public List<AgentTransition> tick() {
-		List<AgentRecord> snapshots = synchronizeProgress();
+		List<AgentRecord> snapshots = registry.records();
+		boolean progressSynced = synchronizeProgressIfChanged(snapshots);
 		long tick = serverTick.getAsLong();
 		long now = epochMillis.getAsLong();
 		if (tick < 0L) throw new IllegalStateException("Server tick must be nonnegative");
-		ArrayList<AgentTransition> transitions = new ArrayList<>();
-		for (AgentRecord snapshot : snapshots) {
-			AgentRecord record = registry.require(snapshot.agentId());
+		ArrayList<AgentTransition> transitions = null;
+		for (int i = 0, n = snapshots.size(); i < n; i++) {
+			AgentRecord snapshot = snapshots.get(i);
+			AgentRecord record = transitions == null ? snapshot : registry.require(snapshot.agentId());
 			if (readyToPromote(record)) {
+				if (transitions == null) transitions = new ArrayList<>(2);
 				promoteFirstValidQueuedGoal(record, now, transitions);
 				continue;
 			}
@@ -140,20 +149,32 @@ public final class GoalVerificationRuntime {
 			// its authoritative result before a terminal goal transition can cancel it.
 			if (record.state() == AgentLifecycleState.ACTING) continue;
 			if (!result.verified()) continue;
+			if (transitions == null) transitions = new ArrayList<>(2);
 			transitions.add(registry.satisfyGoal(record.agentId(), record.goalRevision(), result.evidence(tick), now));
 		}
-		List<AgentRecord> currentRecords = synchronizeProgress();
-		Set<UUID> currentGoals = currentRecords.stream().flatMap(record -> record.currentGoal().stream())
-				.map(AgentGoal::goalId).collect(java.util.stream.Collectors.toUnmodifiableSet());
-		verifier.retainGoals(currentGoals);
-		Map<AgentId, Long> currentGoalRevisions = new HashMap<>();
-		for (AgentRecord record : currentRecords) {
-			if (record.currentGoal().isPresent()) currentGoalRevisions.put(record.agentId(), record.goalRevision());
+		if (transitions != null || progressSynced) {
+			List<AgentRecord> currentRecords = transitions != null ? registry.records() : snapshots;
+			if (transitions != null) synchronizeProgress(currentRecords);
+			Set<UUID> currentGoals = new java.util.HashSet<>(Math.max(4, currentRecords.size() * 2));
+			for (int i = 0, n = currentRecords.size(); i < n; i++) {
+				AgentGoal g = currentRecords.get(i).currentGoal().orElse(null);
+				if (g != null) currentGoals.add(g.goalId());
+			}
+			verifier.retainGoals(currentGoals);
+			if (!faults.isEmpty()) {
+				Map<AgentId, Long> currentGoalRevisions = new HashMap<>(currentRecords.size() * 2);
+				for (int i = 0, n = currentRecords.size(); i < n; i++) {
+					AgentRecord r = currentRecords.get(i);
+					if (r.currentGoal().isPresent()) currentGoalRevisions.put(r.agentId(), r.goalRevision());
+				}
+				faults.entrySet().removeIf(entry -> !Objects.equals(
+						currentGoalRevisions.get(entry.getKey()), entry.getValue().goalRevision()));
+			}
+			if (!confirmationRequests.isEmpty()) {
+				confirmationRequests.entrySet().removeIf(entry -> !currentGoals.contains(entry.getValue()));
+			}
 		}
-		faults.entrySet().removeIf(entry -> !Objects.equals(
-				currentGoalRevisions.get(entry.getKey()), entry.getValue().goalRevision()));
-		confirmationRequests.entrySet().removeIf(entry -> !currentGoals.contains(entry.getValue()));
-		return List.copyOf(transitions);
+		return transitions == null ? List.of() : List.copyOf(transitions);
 	}
 
 	private void promoteFirstValidQueuedGoal(
@@ -286,30 +307,73 @@ public final class GoalVerificationRuntime {
 	}
 
 	private List<AgentRecord> synchronizeProgress() {
+		List<AgentRecord> records = registry.records();
+		synchronizeProgress(records);
+		return records;
+	}
+
+	private boolean synchronizeProgressIfChanged(List<AgentRecord> records) {
+		int n = records.size();
+		if (syncedCount == n) {
+			boolean same = true;
+			for (int i = 0; i < n; i++) {
+				AgentRecord r = records.get(i);
+				AgentGoal g = r.currentGoal().orElse(null);
+				UUID gId = g == null ? null : g.goalId();
+				GoalStatus gStatus = g == null ? null : g.status();
+				if (!syncedAgentIds[i].equals(r.agentId())
+						|| !Objects.equals(syncedGoalIds[i], gId)
+						|| syncedGoalStatuses[i] != gStatus
+						|| syncedGoalRevisions[i] != r.goalRevision()) {
+					same = false;
+					break;
+				}
+			}
+			if (same) return false;
+		}
+		synchronizeProgress(records);
+		return true;
+	}
+
+	private void synchronizeProgress(List<AgentRecord> records) {
+		int n = records.size();
+		if (syncedAgentIds == null || syncedAgentIds.length < n) {
+			syncedAgentIds = new AgentId[Math.max(4, n)];
+			syncedGoalIds = new UUID[syncedAgentIds.length];
+			syncedGoalStatuses = new GoalStatus[syncedAgentIds.length];
+			syncedGoalRevisions = new long[syncedAgentIds.length];
+		}
+		syncedCount = n;
 		ArrayList<AgentKillLedger.KillProgressRequirement> requirements = new ArrayList<>();
 		ArrayList<SurvivalProgressLedger.Requirement> survivalRequirements = new ArrayList<>();
 		Set<UUID> activeGoalIds = new java.util.HashSet<>();
 		ArrayList<AgentKillLedger.GoalActivation> activations = new ArrayList<>();
-		List<AgentRecord> records = registry.records();
-		for (AgentRecord record : records) {
+		for (int i = 0; i < n; i++) {
+			AgentRecord record = records.get(i);
 			AgentGoal goal = record.currentGoal().orElse(null);
+			syncedAgentIds[i] = record.agentId();
+			syncedGoalIds[i] = goal == null ? null : goal.goalId();
+			syncedGoalStatuses[i] = goal == null ? null : goal.status();
+			syncedGoalRevisions[i] = record.goalRevision();
 			if (goal == null || goal.status() != GoalStatus.ACTIVE && goal.status() != GoalStatus.RECOVERING) continue;
 			activeGoalIds.add(goal.goalId());
 			activations.add(new AgentKillLedger.GoalActivation(goal.goalId(), record.agentId(), goal.createdAtEpochMs()));
 			Map<KillRequirementKey, Integer> requiredByEntity = new HashMap<>();
 			collectKillRequirements(goal.spec().completion(), requiredByEntity);
-			// All-time leaves share the ledger with post-start leaves of the same type, so all-time progress must
-			// retain enough evidence for both together (the verifier allocates distinct kills across them).
-			for (Map.Entry<KillRequirementKey, Integer> entry : Map.copyOf(requiredByEntity).entrySet()) {
-				if (entry.getKey().afterGoalStart()) {
-					requiredByEntity.computeIfPresent(new KillRequirementKey(entry.getKey().entityType(), false),
-							(key, total) -> Math.addExact(total, entry.getValue()));
+			if (!requiredByEntity.isEmpty()) {
+				// All-time leaves share the ledger with post-start leaves of the same type, so all-time progress must
+				// retain enough evidence for both together (the verifier allocates distinct kills across them).
+				for (Map.Entry<KillRequirementKey, Integer> entry : Map.copyOf(requiredByEntity).entrySet()) {
+					if (entry.getKey().afterGoalStart()) {
+						requiredByEntity.computeIfPresent(new KillRequirementKey(entry.getKey().entityType(), false),
+								(key, total) -> Math.addExact(total, entry.getValue()));
+					}
 				}
-			}
-			for (Map.Entry<KillRequirementKey, Integer> entry : requiredByEntity.entrySet()) {
-				requirements.add(new AgentKillLedger.KillProgressRequirement(
-						goal.goalId(), record.agentId(), entry.getKey().entityType(),
-						entry.getKey().afterGoalStart(), goal.createdAtEpochMs(), entry.getValue()));
+				for (Map.Entry<KillRequirementKey, Integer> entry : requiredByEntity.entrySet()) {
+					requirements.add(new AgentKillLedger.KillProgressRequirement(
+							goal.goalId(), record.agentId(), entry.getKey().entityType(),
+							entry.getKey().afterGoalStart(), goal.createdAtEpochMs(), entry.getValue()));
+				}
 			}
 			collectSurvivalRequirements(
 					goal.goalId(), record.agentId(), goal.spec().completion(), "root", survivalRequirements);
@@ -317,7 +381,6 @@ public final class GoalVerificationRuntime {
 		killLedger.synchronizeProgress(requirements, activations);
 		survivalProgress.synchronizeProgress(survivalRequirements);
 		operatorConfirmations.retainGoals(activeGoalIds);
-		return records;
 	}
 
 	private static void collectSurvivalRequirements(

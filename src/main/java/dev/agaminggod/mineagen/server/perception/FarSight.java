@@ -7,6 +7,8 @@ import dev.agaminggod.mineagen.server.perception.SightedFeatures.Cell;
 import dev.agaminggod.mineagen.world.ChunkDemotionHook;
 import dev.agaminggod.mineagen.world.ChunkMutationRevisionAccess;
 import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
@@ -272,6 +274,7 @@ public final class FarSight {
 
 	/** Section index step to each face's neighbour, in {@link Neighbours} order: below, above, west, east, north, south. */
 	private static final int[] FACE_SECTION_STEP = {-1, 1, 0, 0, 0, 0};
+	private static final Direction[] DIRECTIONS = Direction.values();
 	private static final long UNLOADED_FACE = 1L;
 
 	/**
@@ -375,7 +378,7 @@ public final class FarSight {
 		LevelChunkSection blocks = chunk.getSections()[sectionIndex];
 		int baseX = chunk.getPos().getMinBlockX(), baseY = chunk.getSectionYFromSectionIndex(sectionIndex) << 4, baseZ = chunk.getPos().getMinBlockZ();
 		BlockPos.MutableBlockPos neighbour = new BlockPos.MutableBlockPos();
-		Set<Long> reread = new HashSet<>();
+		LongOpenHashSet reread = new LongOpenHashSet(256);
 		List<Found> general = new ArrayList<>();
 		Map<Block, List<Found>> searched = new HashMap<>();
 		for (int face = 0; face < 6; face++) {
@@ -699,7 +702,7 @@ public final class FarSight {
 	 */
 	static int openFaces(ServerLevel level, LevelChunk chunk, BlockPos.MutableBlockPos cursor, int x, int y, int z, BlockState state) {
 		int open = 0;
-		for (Direction direction : Direction.values()) {
+		for (Direction direction : DIRECTIONS) {
 			int nx = x + direction.getStepX(), ny = y + direction.getStepY(), nz = z + direction.getStepZ();
 			BlockState neighbour;
 			if (ny < level.getMinY() || ny > level.getMaxY()) neighbour = Blocks.AIR.defaultBlockState();
@@ -726,15 +729,20 @@ public final class FarSight {
 	 * long the eye has been under water (the client's water vision, which sets how far it sees there).
 	 */
 	public static final class SightCache {
+		private static final long ABSENT = Long.MIN_VALUE + 1L;
 		private String dimension;
 		private long eyeX = Long.MIN_VALUE, eyeY, eyeZ, revision;
-		private final Map<Long, Long> ends = new HashMap<>();
+		private final Long2LongOpenHashMap ends = new Long2LongOpenHashMap(256);
 		private CandidateKey candidatesKey;
 		private Candidates candidates;
 		/** The last lava and built blocks grouped, and their groups in discovery order, reused while unchanged. */
 		private final Grouping lava = new Grouping(), built = new Grouping();
 		private long waterTick = Long.MIN_VALUE;
 		private int waterVisionTime;
+
+		SightCache() {
+			ends.defaultReturnValue(ABSENT);
+		}
 
 		void validate(String dimension, Vec3 eye, long revision) {
 			long x = Math.round(eye.x * 2.0D), y = Math.round(eye.y * 2.0D), z = Math.round(eye.z * 2.0D);
@@ -791,7 +799,7 @@ public final class FarSight {
 		private final double range;
 		private final ClipContext clip;
 		private final SightCache cache;
-		private final Map<Long, Boolean> loadedChunks = new HashMap<>();
+		private final Long2ByteOpenHashMap loadedChunks = new Long2ByteOpenHashMap(64);
 		private final int budget;
 		private int sectionLimit = Integer.MAX_VALUE;
 		/** Sight lines held back for a section that runs last (veins), so the sections before it cannot spend them. */
@@ -858,10 +866,10 @@ public final class FarSight {
 		 * chunk.
 		 */
 		BlockPos lineEnd(Vec3 point) {
-			if (eye.distanceTo(point) > range + 1.0D) return null;
+			if (eye.distanceToSqr(point) > (range + 1.0D) * (range + 1.0D)) return null;
 			long key = pointKey(point);
-			Long cached = cache.ends.get(key);
-			if (cached != null) {
+			long cached = cache.ends.get(key);
+			if (cached != SightCache.ABSENT) {
 				// A chunk on a cached line may have unloaded since; that line no longer reaches anything.
 				return cached == Long.MIN_VALUE || !loadedPath(point) ? null : BlockPos.of(cached);
 			}
@@ -882,8 +890,14 @@ public final class FarSight {
 		}
 
 		private boolean loadedPath(Vec3 point) {
-			return ObservationVisibility.hasLoadedSightPath(eye, point, position -> loadedChunks.computeIfAbsent(
-					ChunkPos.pack(position), ignored -> level.hasChunkAt(position)));
+			return ObservationVisibility.hasLoadedSightPath(eye, point, position -> {
+				long ck = ChunkPos.pack(position);
+				byte v = loadedChunks.get(ck);
+				if (v != 0) return v == 2;
+				boolean loaded = level.hasChunkAt(position);
+				loadedChunks.put(ck, loaded ? (byte) 2 : (byte) 1);
+				return loaded;
+			});
 		}
 
 		/** The block at a position in a loaded chunk, or null; never loads the chunk. */
@@ -906,13 +920,13 @@ public final class FarSight {
 		}
 
 		boolean seesBlock(BlockPos position, int openFaces) {
-			Vec3 center = Vec3.atCenterOf(position);
-			for (Direction direction : Direction.values()) {
+			double cx = position.getX() + 0.5D, cy = position.getY() + 0.5D, cz = position.getZ() + 0.5D;
+			for (Direction direction : DIRECTIONS) {
 				if ((openFaces & (1 << direction.ordinal())) == 0) continue;
-				Vec3 normal = Vec3.atLowerCornerOf(direction.getUnitVec3i());
-				Vec3 face = center.add(normal.scale(0.5D));
-				if (normal.dot(eye.subtract(face)) <= 0.0D) continue;
-				Vec3 aim = center.add(normal.scale(0.45D));
+				int nx = direction.getStepX(), ny = direction.getStepY(), nz = direction.getStepZ();
+				double fx = cx + nx * 0.5D, fy = cy + ny * 0.5D, fz = cz + nz * 0.5D;
+				if (nx * (eye.x - fx) + ny * (eye.y - fy) + nz * (eye.z - fz) <= 0.0D) continue;
+				Vec3 aim = new Vec3(cx + nx * 0.45D, cy + ny * 0.45D, cz + nz * 0.45D);
 				if (!inView(aim)) continue;
 				// Past the budget an uncached line answers null at once; another face may still have a cached answer.
 				BlockPos end = lineEnd(aim);

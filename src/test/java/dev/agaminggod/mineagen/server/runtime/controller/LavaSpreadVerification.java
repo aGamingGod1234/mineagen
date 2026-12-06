@@ -123,6 +123,14 @@ public final class LavaSpreadVerification {
 		seed.add(new BlockPos(0, 64, 0).asLong());
 		LavaSpread.Prediction wide = LavaSpread.predict(world::at, seed, 1, 0, 0.5D, 12);
 		check(wide.secondsUntil(-1, 64, 0) == 0.5D, "the wider reach for exits counts every open side: the flow turns once the drop fills");
+		// Larger slopeFind (> 4) must size its BFS workspace dynamically without throwing ArrayIndexOutOfBoundsException.
+		World longCorridor = new World();
+		for (int x = -8; x <= 8; x++) longCorridor.set(x, 64, 0, AIR);
+		longCorridor.set(6, 63, 0, AIR);
+		longCorridor.set(0, 64, 0, SOURCE);
+		LavaSpread.Prediction farSlope = LavaSpread.predict(longCorridor::at, seed, 1, 6, 0.5D, 12);
+		check(farSlope.secondsUntil(1, 64, 0) == 0.5D, "slopeFind > 4 still directs flow toward a distant drop");
+		check(farSlope.secondsUntil(-1, 64, 0) == Double.POSITIVE_INFINITY, "slopeFind > 4 skips the opposite side when a drop lies within radius");
 	}
 
 	private static void verifyUnknownHoldsFlow() {

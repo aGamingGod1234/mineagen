@@ -1,14 +1,8 @@
 package dev.agaminggod.mineagen.client.navigation;
 
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedList;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
-import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
@@ -44,20 +38,13 @@ public final class LocalPathfinder implements PathPlanner {
 	/** Submerged swimming costs more so a dry or surface route of similar length wins. */
 	private static final int SUBMERGED_SWIM_COST = 20;
 	private static final int HEIGHT_HEURISTIC_COST = 1;
-	private static final int[][] CARDINAL_OFFSETS = {
-		{1, 0},
-		{0, 1},
-		{-1, 0},
-		{0, -1}
-	};
-	private static final Comparator<SearchNode> OPEN_ORDER = Comparator
-			.comparingLong(SearchNode::estimatedTotalCost)
-			.thenComparingLong(SearchNode::heuristicCost)
-			.thenComparingLong(SearchNode::pathCost)
-			.thenComparingLong(SearchNode::sequence)
-			.thenComparingInt(node -> node.position().x())
-			.thenComparingInt(node -> node.position().y())
-			.thenComparingInt(node -> node.position().z());
+	private static final int[] CARDINAL_DX = {1, 0, -1, 0};
+	private static final int[] CARDINAL_DZ = {0, 1, 0, -1};
+	private static final TraversalType[] TRAVERSALS = TraversalType.values();
+	private static final byte LABEL_CLOSED = 1;
+	private static final byte LABEL_DISCARDED = 2;
+	private static final byte CELL_HAS_CLOSED = 1;
+	private static final byte CELL_CLOSED_CLEAN = 2;
 
 	@Override
 	public PathPlan findPath(
@@ -108,7 +95,8 @@ public final class LocalPathfinder implements PathPlanner {
 		if (view == null || start == null || destination == null || budget == null) {
 			return PathPlan.failed(PathOutcome.INVALID, 0);
 		}
-		if (!view.isTraversable(start) || !view.isTraversable(destination)) {
+		if (!view.isTraversable(start.x(), start.y(), start.z())
+				|| !view.isTraversable(destination.x(), destination.y(), destination.z())) {
 			return PathPlan.failed(PathOutcome.INVALID, 0);
 		}
 		if (start.equals(destination)) return new PathPlan(List.of(new PathNode(start, TraversalType.START)), PathOutcome.FOUND, 0);
@@ -132,23 +120,59 @@ public final class LocalPathfinder implements PathPlanner {
 	}
 
 	public static final class Search {
+		private static final int INITIAL_LABELS = 64;
+		private static final int INITIAL_CELLS = 64;
+		private static final int INITIAL_TABLE = 128;
+
 		private final GridPosition start;
+		private final int startX, startY, startZ;
+		private final int destX, destY, destZ;
 		private final Set<GridPosition> goals;
-		private final GridPosition destination;
+		private final boolean singleGoal;
+		private final int goal0X, goal0Y, goal0Z;
 		private final int radius;
 		private final Set<GridPosition> previousFrontiers;
-		private final PriorityQueue<SearchNode> open = new PriorityQueue<>(OPEN_ORDER);
-		/**
-		 * Nondominated arrivals per reached cell. Remaining breath decides which later submerged edges are legal, so a
-		 * cheap depleted arrival must not discard a costlier one with more air. Dry cells always hold full breath and so
-		 * keep exactly one label, as a position-keyed search would.
-		 */
-		private final Map<GridPosition, CellLabels> labels = new HashMap<>();
-		private final Label startLabel;
+		private final boolean hasPreviousFrontiers;
 		private final int startBreathNodes;
+
+		// Structure-of-Arrays for all search labels (index 0 is start).
+		private int[] lx = new int[INITIAL_LABELS];
+		private int[] ly = new int[INITIAL_LABELS];
+		private int[] lz = new int[INITIAL_LABELS];
+		private long[] lg = new long[INITIAL_LABELS];
+		private long[] lh = new long[INITIAL_LABELS];
+		private int[] lParent = new int[INITIAL_LABELS];
+		private int[] lNextInCell = new int[INITIAL_LABELS];
+		private byte[] lBreath = new byte[INITIAL_LABELS];
+		private byte[] lTraversal = new byte[INITIAL_LABELS];
+		private byte[] lFlags = new byte[INITIAL_LABELS];
+		private Deficit[] lRun;
+		private Deficit[] lBarred;
+		private int labelCount;
+
+		// Distinct reached cells: open-addressed table mapping (x, y, z) -> cellIdx + 1.
+		// cellRep stores the immutable first label allocated for each cell so coordinates stay valid if cellHead becomes -1.
+		private int[] cellHead = new int[INITIAL_CELLS];
+		private int[] cellRep = new int[INITIAL_CELLS];
+		private byte[] cellFlags = new byte[INITIAL_CELLS];
+		private int[] cellTable = new int[INITIAL_TABLE];
+		private int cellCount;
+
+		// Primitive binary min-heap of label indices.
+		private int[] heap = new int[INITIAL_LABELS];
+		private int heapSize;
+
+		// Reusable per-expansion neighbor scratch buffers.
+		private final int[] nbX = new int[10];
+		private final int[] nbY = new int[10];
+		private final int[] nbZ = new int[10];
+		private final int[] nbCost = new int[10];
+		private final byte[] nbTrav = new byte[10];
+
 		private int retainedLabels;
-		private SearchNode frontier;
-		private long nextSequence;
+		private int frontierLabel = -1;
+		private long frontierHeuristic;
+		private long frontierPathCost;
 		private boolean finished;
 		private boolean boundaryReached;
 		private boolean unknownFrontier;
@@ -158,22 +182,43 @@ public final class LocalPathfinder implements PathPlanner {
 		private Search(GridPosition start, Set<GridPosition> goals, GridPosition destination,
 				int radius, Set<GridPosition> previousFrontiers, int startBreathNodes) {
 			this.start = Objects.requireNonNull(start);
+			this.startX = start.x();
+			this.startY = start.y();
+			this.startZ = start.z();
+			Objects.requireNonNull(destination);
+			this.destX = destination.x();
+			this.destY = destination.y();
+			this.destZ = destination.z();
 			this.startBreathNodes = Math.max(0, Math.min(FULL_BREATH_SUBMERGED_NODES, startBreathNodes));
-			this.goals = Set.copyOf(goals);
-			this.destination = Objects.requireNonNull(destination);
+			if (goals.isEmpty()) {
+				this.goals = Set.of();
+				this.singleGoal = false;
+				this.goal0X = this.goal0Y = this.goal0Z = 0;
+			} else if (goals.size() == 1) {
+				GridPosition only = goals.iterator().next();
+				this.goals = Set.of(only);
+				this.singleGoal = true;
+				this.goal0X = only.x();
+				this.goal0Y = only.y();
+				this.goal0Z = only.z();
+			} else {
+				this.goals = Set.copyOf(goals);
+				this.singleGoal = false;
+				this.goal0X = this.goal0Y = this.goal0Z = 0;
+			}
 			this.radius = radius;
-			this.previousFrontiers = Set.copyOf(previousFrontiers);
-			startLabel = new Label(start, 0L, -1, null, TraversalType.START);
-			CellLabels startCell = new CellLabels();
-			startCell.labels.add(startLabel);
-			labels.put(start, startCell);
+			this.previousFrontiers = previousFrontiers.isEmpty() ? Set.of() : Set.copyOf(previousFrontiers);
+			this.hasPreviousFrontiers = !this.previousFrontiers.isEmpty();
+
+			int startIdx = allocLabel(startX, startY, startZ, 0L, 0L, (byte) -1, -1, (byte) TraversalType.START.ordinal(), null, null);
+			insertNewCell(startX, startY, startZ, startIdx);
 			retainedLabels = 1;
-			open.add(new SearchNode(startLabel, 0L, 0L, nextSequence++));
+			heapPush(startIdx);
 		}
 
 		public boolean finished() { return finished; }
 		/** Distinct cells the search reached (its start included); bounded by {@link #MAX_RETAINED_NODES}. */
-		public int retainedNodes() { return labels.size(); }
+		public int retainedNodes() { return cellCount; }
 		/** All retained arrivals: one per reached cell plus at most {@link #MAX_EXTRA_ARRIVALS} more. */
 		int retainedLabels() { return retainedLabels; }
 		/** True once a legal move led out of the search box: the explored area is cut off there, not closed. */
@@ -184,11 +229,17 @@ public final class LocalPathfinder implements PathPlanner {
 		/** Recheck a reached sight frontier without substituting a worse boundary when no continuation was acquired. */
 		public void allowStartFrontier() { allowStartFrontier = true; }
 		/** True when the search reached this cell (its start included). */
-		public boolean explored(GridPosition position) { return labels.containsKey(position); }
+		public boolean explored(GridPosition position) {
+			return findCell(position.x(), position.y(), position.z()) >= 0;
+		}
 		/** The largest per-axis distance from the start of any reached cell; read once when a search fails. */
 		public int farthestExplored() {
 			int farthest = 0;
-			for (GridPosition position : labels.keySet()) farthest = Math.max(farthest, distanceFromStart(position));
+			for (int i = 0; i < cellCount; i++) {
+				int rep = cellRep[i];
+				int dist = distanceFromStart(lx[rep], ly[rep], lz[rep]);
+				if (dist > farthest) farthest = dist;
+			}
 			return farthest;
 		}
 
@@ -203,131 +254,513 @@ public final class LocalPathfinder implements PathPlanner {
 		public PathPlan advance(WalkabilityView view, SearchBudget budget, java.util.function.BooleanSupplier sliceOver) {
 			if (finished) throw new IllegalStateException("search has already finished");
 			int expandedAtStart = budget.expandedNodes();
-			if (!view.isTraversable(start)) return finish(PathPlan.failed(PathOutcome.INVALID, 0));
-			if (startLabel.breath < 0) startLabel.breath = view.isSubmerged(start) ? startBreathNodes : FULL_BREATH_SUBMERGED_NODES;
-			while (!open.isEmpty()) {
+			if (!view.isTraversable(startX, startY, startZ)) return finish(PathPlan.failed(PathOutcome.INVALID, 0));
+			if (lBreath[0] < 0) lBreath[0] = (byte) (view.isSubmerged(startX, startY, startZ) ? startBreathNodes : FULL_BREATH_SUBMERGED_NODES);
+			while (heapSize > 0) {
 				if (budget.timeExceeded()) return PathPlan.failed(budget.exhaustionOutcome(), budget.expandedNodes() - expandedAtStart);
 				if (sliceOver.getAsBoolean()) return PathPlan.failed(PathOutcome.TIME_LIMIT, budget.expandedNodes() - expandedAtStart);
 				if (radius > 0 && budget.expandedNodes() - expandedAtStart >= MAX_EXPANDED_NODES_PER_SLICE) {
 					return PathPlan.failed(PathOutcome.NODE_LIMIT, budget.expandedNodes() - expandedAtStart);
 				}
-				SearchNode current = open.peek();
-				Label currentLabel = current.label();
-				if (currentLabel.discarded || currentLabel.closed) {
-					open.remove();
+				int currentIdx = heap[0];
+				if ((lFlags[currentIdx] & (LABEL_DISCARDED | LABEL_CLOSED)) != 0) {
+					heapPop();
 					continue;
 				}
-				if (goals.contains(current.position())) {
-					return finish(reconstruct(start, currentLabel, budget.expandedNodes() - expandedAtStart));
+				int cx = lx[currentIdx], cy = ly[currentIdx], cz = lz[currentIdx];
+				if (isGoal(cx, cy, cz)) {
+					return finish(reconstruct(currentIdx, budget.expandedNodes() - expandedAtStart));
 				}
 				if (!budget.tryExpand()) return PathPlan.failed(budget.exhaustionOutcome(), budget.expandedNodes() - expandedAtStart);
-				open.remove();
-				currentLabel.closed = true;
-				CellLabels currentCell = labels.get(current.position());
-				currentCell.hasClosed = true;
-				currentCell.closedClean |= currentLabel.breath >= FULL_BREATH_SUBMERGED_NODES && currentLabel.barred == null;
-				int currentBreath = currentLabel.breath;
-				if (radius > 0 && isFrontier(view, currentLabel)) {
+				heapPop();
+				lFlags[currentIdx] |= LABEL_CLOSED;
+				int currentCell = findCell(cx, cy, cz);
+				byte cf = (byte) (cellFlags[currentCell] | CELL_HAS_CLOSED);
+				int currentBreath = lBreath[currentIdx];
+				Deficit currentBarred = lBarred == null ? null : lBarred[currentIdx];
+				if (currentBreath >= FULL_BREATH_SUBMERGED_NODES && currentBarred == null) cf |= CELL_CLOSED_CLEAN;
+				cellFlags[currentCell] = cf;
+
+				long currentCost = lg[currentIdx];
+				if (radius > 0 && isFrontier(view, currentIdx, cx, cy, cz)) {
 					// The start's queue priority is zero; frontier comparisons need its actual destination cost.
-					SearchNode candidate = current.position().equals(start)
-							? new SearchNode(currentLabel, current.pathCost(), heuristic(view, start, destination), current.sequence()) : current;
-					if (frontier == null || candidate.heuristicCost() < frontier.heuristicCost()
-							|| (candidate.heuristicCost() == frontier.heuristicCost() && candidate.pathCost() < frontier.pathCost())) {
-						frontier = candidate;
+					long candH = (cx == startX && cy == startY && cz == startZ)
+							? heuristic(view, startX, startY, startZ, destX, destY, destZ, view.movementSpeedMultiplier(startX, startY, startZ))
+							: lh[currentIdx];
+					if (frontierLabel < 0 || candH < frontierHeuristic
+							|| (candH == frontierHeuristic && currentCost < frontierPathCost)) {
+						frontierLabel = currentIdx;
+						frontierHeuristic = candH;
+						frontierPathCost = currentCost;
 						frontierHasKnownContinuation = false;
 					}
 				}
-				for (Neighbor neighbor : neighbors(view, current.position())) {
-					CellLabels known = labels.get(neighbor.position());
+				int nbCount = collectNeighbors(view, cx, cy, cz);
+				// Nether lava safety: a cell seen lava fills next is no route cell at all, unless already inside that flow.
+				boolean filterLavaFlow = nbCount > 0 && view.refusesLavaFlowCells() && !view.lavaFillsNext(cx, cy, cz);
+				double sourceSpeed = nbCount == 0 ? 1.0D : view.movementSpeedMultiplier(cx, cy, cz);
+				double invSourceSpeed = 1.0D / sourceSpeed;
+				Deficit currentRun = lRun == null ? null : lRun[currentIdx];
+				for (int i = 0; i < nbCount; i++) {
+					int nx = nbX[i], ny = nbY[i], nz = nbZ[i];
+					if (filterLavaFlow && view.lavaFillsNext(nx, ny, nz)) continue;
+					int knownCell = findCell(nx, ny, nz);
 					// Do not reopen: a closed arrival with full breath and no air-short history covers every later one.
 					// Inconsistent weights can lose a cheaper route, but cannot change validated edges or create a cycle.
-					if (known != null && known.closedClean) continue;
-					if (radius > 0 && distanceFromStart(neighbor.position()) > radius) {
+					if (knownCell >= 0 && (cellFlags[knownCell] & CELL_CLOSED_CLEAN) != 0) continue;
+					if (radius > 0 && distanceFromStart(nx, ny, nz) > radius) {
 						boundaryReached = true;
-						if (frontier != null && current.position().equals(frontier.position())
-								&& (!view.isSubmerged(neighbor.position()) || currentBreath > 0)) frontierHasKnownContinuation = true;
+						if (frontierLabel >= 0 && cx == lx[frontierLabel] && cy == ly[frontierLabel] && cz == lz[frontierLabel]
+								&& (!view.isSubmerged(nx, ny, nz) || currentBreath > 0)) frontierHasKnownContinuation = true;
 						continue;
 					}
-					long candidateCost = saturatedAdd(current.pathCost(), neighbor.cost());
+					double targetSpeed = view.movementSpeedMultiplier(nx, ny, nz);
+					double timeMultiplier = (invSourceSpeed + 1.0D / targetSpeed) * 0.5D;
+					int edgeCost = (int) Math.ceil(nbCost[i] * timeMultiplier)
+							+ view.exposureCost(nx, ny, nz) + view.surfaceCost(nx, ny, nz) + view.edgeDropCost(nx, ny, nz);
+					byte trav = nbTrav[i];
+					if (trav == TraversalType.JUMP_GAP.ordinal()) {
+						edgeCost += view.gapExposureCost(cx + (nx - cx) / 2, cy, cz + (nz - cz) / 2);
+					}
+					long candidateCost = saturatedAdd(currentCost, edgeCost);
 					// Reaching air (or never leaving it) restores a full breath; each submerged cell spends one.
-					boolean submerged = view.isSubmerged(neighbor.position());
+					boolean submerged = view.isSubmerged(nx, ny, nz);
 					int neighborBreath = submerged ? currentBreath - 1 : FULL_BREATH_SUBMERGED_NODES;
 					if (neighborBreath < 0) continue;
-					Deficit run = currentLabel.run;
-					Deficit barred = currentLabel.barred;
+					Deficit run = currentRun;
+					Deficit barred = currentBarred;
 					if (submerged) {
-						if (neighborBreath < FULL_BREATH_SUBMERGED_NODES - 1) run = new Deficit(neighbor.position(), run);
+						if (neighborBreath < FULL_BREATH_SUBMERGED_NODES - 1) run = new Deficit(nx, ny, nz, run);
 					} else if (run != null) {
 						barred = run;
 						run = null;
 					}
-					List<Label> dominated = List.of();
-					if (known != null) {
+					int discarded = 0;
+					if (knownCell >= 0) {
 						// An arrival no cheaper and with no more air than a retained (or expanded) one adds only its route
 						// history: worth keeping only if it may still enter a cell every retained arrival here is barred from.
-						if (known.coveredIgnoringHistory(candidateCost, neighborBreath)
-								&& !known.freesCommonlyBarredCell(currentLabel, neighbor.position())) continue;
+						if (coveredIgnoringHistory(knownCell, candidateCost, neighborBreath)
+								&& !freesCommonlyBarredCell(knownCell, currentIdx, nx, ny, nz)) continue;
 						// PathPlan forbids repeated cells; every closed label on this chain shares its cell with a closed arrival.
-						if (known.hasClosed && onChain(currentLabel, neighbor.position())) continue;
-						dominated = known.dominatedOpenLabels(candidateCost, neighborBreath, barred);
-						if (dominated.isEmpty() && retainedLabels - labels.size() >= MAX_EXTRA_ARRIVALS) {
+						if ((cellFlags[knownCell] & CELL_HAS_CLOSED) != 0 && onChain(currentIdx, nx, ny, nz)) continue;
+						discarded = unlinkDominatedOpenLabels(knownCell, candidateCost, neighborBreath, barred);
+						if (discarded == 0 && retainedLabels - cellCount >= MAX_EXTRA_ARRIVALS) {
 							// Extra arrivals are spent: keep one arrival per cell, as a position-keyed search does.
-							if (known.hasClosed || candidateCost >= known.cheapestOpenCost()) continue;
-							dominated = List.copyOf(known.labels);
+							if ((cellFlags[knownCell] & CELL_HAS_CLOSED) != 0
+									|| candidateCost >= cheapestOpenCost(knownCell)) continue;
+							discarded = discardAllLabelsInCell(knownCell);
 						}
-					} else if (labels.size() >= MAX_RETAINED_NODES) {
-						unknownFrontier = frontier != null && !frontierHasKnownContinuation && bordersUnknown(view, frontier.position());
+					} else if (cellCount >= MAX_RETAINED_NODES) {
+						unknownFrontier = frontierLabel >= 0 && !frontierHasKnownContinuation
+								&& bordersUnknown(view, lx[frontierLabel], ly[frontierLabel], lz[frontierLabel]);
 						return finish(frontierPlan(PathOutcome.NODE_LIMIT, budget.expandedNodes() - expandedAtStart));
 					}
-					int discarded = dominated.size();
-					if (known == null) {
-						known = new CellLabels();
-						labels.put(neighbor.position(), known);
-					} else if (discarded > 0) {
-						for (Label label : dominated) label.discarded = true;
-						known.labels.removeAll(dominated);
+					long h = heuristic(view, nx, ny, nz, destX, destY, destZ, targetSpeed);
+					int newIdx = allocLabel(nx, ny, nz, candidateCost, h, (byte) neighborBreath, currentIdx, trav, run, barred);
+					if (knownCell < 0) {
+						insertNewCell(nx, ny, nz, newIdx);
+					} else {
+						lNextInCell[newIdx] = cellHead[knownCell];
+						cellHead[knownCell] = newIdx;
 					}
-					Label label = new Label(neighbor.position(), candidateCost, neighborBreath, currentLabel, neighbor.traversal(), run, barred);
-					known.labels.add(label);
 					retainedLabels += 1 - discarded;
-					open.add(new SearchNode(label, candidateCost,
-							heuristic(view, neighbor.position(), destination), nextSequence++));
+					heapPush(newIdx);
 				}
 			}
-			unknownFrontier = frontier != null && !frontierHasKnownContinuation && bordersUnknown(view, frontier.position());
+			unknownFrontier = frontierLabel >= 0 && !frontierHasKnownContinuation
+					&& bordersUnknown(view, lx[frontierLabel], ly[frontierLabel], lz[frontierLabel]);
 			return finish(frontierPlan(PathOutcome.NO_PATH, budget.expandedNodes() - expandedAtStart));
 		}
 
-		private int distanceFromStart(GridPosition position) {
-			return (int) Math.min(Integer.MAX_VALUE, Math.max(absoluteDifference(start.x(), position.x()),
-					Math.max(absoluteDifference(start.y(), position.y()), absoluteDifference(start.z(), position.z()))));
+		private boolean isGoal(int x, int y, int z) {
+			if (singleGoal) return x == goal0X && y == goal0Y && z == goal0Z;
+			return !goals.isEmpty() && goals.contains(new GridPosition(x, y, z));
 		}
 
-		private boolean isFrontier(WalkabilityView view, Label label) {
-			GridPosition position = label.position;
-			int distance = distanceFromStart(position);
+		private int allocLabel(int x, int y, int z, long g, long h, byte breath, int parent, byte traversal,
+				Deficit run, Deficit barred) {
+			int idx = labelCount;
+			if (idx == lx.length) growLabels();
+			lx[idx] = x;
+			ly[idx] = y;
+			lz[idx] = z;
+			lg[idx] = g;
+			lh[idx] = h;
+			lParent[idx] = parent;
+			lNextInCell[idx] = -1;
+			lBreath[idx] = breath;
+			lTraversal[idx] = traversal;
+			lFlags[idx] = 0;
+			if (run != null) {
+				if (lRun == null) lRun = new Deficit[lx.length];
+				lRun[idx] = run;
+			} else if (lRun != null) {
+				lRun[idx] = null;
+			}
+			if (barred != null) {
+				if (lBarred == null) lBarred = new Deficit[lx.length];
+				lBarred[idx] = barred;
+			} else if (lBarred != null) {
+				lBarred[idx] = null;
+			}
+			labelCount = idx + 1;
+			return idx;
+		}
+
+		private void growLabels() {
+			int next = lx.length + (lx.length >>> 1);
+			lx = Arrays.copyOf(lx, next);
+			ly = Arrays.copyOf(ly, next);
+			lz = Arrays.copyOf(lz, next);
+			lg = Arrays.copyOf(lg, next);
+			lh = Arrays.copyOf(lh, next);
+			lParent = Arrays.copyOf(lParent, next);
+			lNextInCell = Arrays.copyOf(lNextInCell, next);
+			lBreath = Arrays.copyOf(lBreath, next);
+			lTraversal = Arrays.copyOf(lTraversal, next);
+			lFlags = Arrays.copyOf(lFlags, next);
+			if (lRun != null) lRun = Arrays.copyOf(lRun, next);
+			if (lBarred != null) lBarred = Arrays.copyOf(lBarred, next);
+		}
+
+		private static int mixCoords(int x, int y, int z) {
+			int h = x * 0x9E3779B9 ^ y * 0x85EBCA6B ^ z * 0xC2B2AE35;
+			h ^= h >>> 16;
+			return h;
+		}
+
+		private int findCell(int x, int y, int z) {
+			int[] table = cellTable;
+			int mask = table.length - 1;
+			int slot = mixCoords(x, y, z) & mask;
+			while (true) {
+				int entry = table[slot];
+				if (entry == 0) return -1;
+				int cell = entry - 1;
+				int rep = cellRep[cell];
+				if (lx[rep] == x && ly[rep] == y && lz[rep] == z) return cell;
+				slot = (slot + 1) & mask;
+			}
+		}
+
+		private void insertNewCell(int x, int y, int z, int labelIdx) {
+			int cell = cellCount;
+			if (cell == cellHead.length) {
+				int next = cellHead.length + (cellHead.length >>> 1);
+				cellHead = Arrays.copyOf(cellHead, next);
+				cellRep = Arrays.copyOf(cellRep, next);
+				cellFlags = Arrays.copyOf(cellFlags, next);
+			}
+			if ((cell + 1) * 4 >= cellTable.length * 3) rehashCells();
+			cellHead[cell] = labelIdx;
+			cellRep[cell] = labelIdx;
+			cellFlags[cell] = 0;
+			int[] table = cellTable;
+			int mask = table.length - 1;
+			int slot = mixCoords(x, y, z) & mask;
+			while (table[slot] != 0) slot = (slot + 1) & mask;
+			table[slot] = cell + 1;
+			cellCount = cell + 1;
+		}
+
+		private void rehashCells() {
+			int[] nextTable = new int[cellTable.length << 1];
+			int mask = nextTable.length - 1;
+			for (int cell = 0; cell < cellCount; cell++) {
+				int rep = cellRep[cell];
+				int slot = mixCoords(lx[rep], ly[rep], lz[rep]) & mask;
+				while (nextTable[slot] != 0) slot = (slot + 1) & mask;
+				nextTable[slot] = cell + 1;
+			}
+			cellTable = nextTable;
+		}
+
+		private void heapPush(int labelIdx) {
+			int size = heapSize;
+			if (size == heap.length) heap = Arrays.copyOf(heap, heap.length << 1);
+			int pos = size;
+			while (pos > 0) {
+				int parentPos = (pos - 1) >>> 1;
+				int parentIdx = heap[parentPos];
+				if (compareLabels(labelIdx, parentIdx) >= 0) break;
+				heap[pos] = parentIdx;
+				pos = parentPos;
+			}
+			heap[pos] = labelIdx;
+			heapSize = size + 1;
+		}
+
+		private void heapPop() {
+			int newSize = --heapSize;
+			if (newSize == 0) return;
+			int moved = heap[newSize];
+			int pos = 0;
+			int half = newSize >>> 1;
+			while (pos < half) {
+				int childPos = (pos << 1) + 1;
+				int childIdx = heap[childPos];
+				int rightPos = childPos + 1;
+				if (rightPos < newSize && compareLabels(heap[rightPos], childIdx) < 0) {
+					childPos = rightPos;
+					childIdx = heap[rightPos];
+				}
+				if (compareLabels(moved, childIdx) <= 0) break;
+				heap[pos] = childIdx;
+				pos = childPos;
+			}
+			heap[pos] = moved;
+		}
+
+		private int compareLabels(int a, int b) {
+			int cmp = Long.compare(saturatedAdd(lg[a], lh[a]), saturatedAdd(lg[b], lh[b]));
+			if (cmp != 0) return cmp;
+			cmp = Long.compare(lh[a], lh[b]);
+			if (cmp != 0) return cmp;
+			cmp = Long.compare(lg[a], lg[b]);
+			if (cmp != 0) return cmp;
+			return Integer.compare(a, b);
+		}
+
+		private boolean coveredIgnoringHistory(int cell, long cost, int breath) {
+			for (int id = cellHead[cell]; id >= 0; id = lNextInCell[id]) {
+				if (lBreath[id] >= breath && ((lFlags[id] & LABEL_CLOSED) != 0 || lg[id] <= cost)) return true;
+			}
+			return false;
+		}
+
+		private boolean freesCommonlyBarredCell(int cell, int parentIdx, int px, int py, int pz) {
+			if (lBarred == null) return false;
+			int first = cellHead[cell];
+			if (first < 0) return false;
+			for (Deficit cursor = lBarred[first]; cursor != null; cursor = cursor.next) {
+				int dx = cursor.x, dy = cursor.y, dz = cursor.z;
+				boolean barredForAll = !(dx == px && dy == py && dz == pz);
+				for (int id = lNextInCell[first]; id >= 0 && barredForAll; id = lNextInCell[id]) {
+					barredForAll = containsDeficit(lBarred[id], dx, dy, dz);
+				}
+				if (barredForAll && !onChain(parentIdx, dx, dy, dz)) return true;
+			}
+			return false;
+		}
+
+		private int unlinkDominatedOpenLabels(int cell, long cost, int breath, Deficit arrivalBarred) {
+			int discarded = 0;
+			int prev = -1;
+			int id = cellHead[cell];
+			while (id >= 0) {
+				int next = lNextInCell[id];
+				if ((lFlags[id] & LABEL_CLOSED) == 0 && cost <= lg[id] && breath >= lBreath[id]
+						&& (arrivalBarred == null || !freesBarredCell(id, arrivalBarred))) {
+					lFlags[id] |= LABEL_DISCARDED;
+					if (prev < 0) cellHead[cell] = next;
+					else lNextInCell[prev] = next;
+					discarded++;
+				} else {
+					prev = id;
+				}
+				id = next;
+			}
+			return discarded;
+		}
+
+		private boolean freesBarredCell(int labelIdx, Deficit arrivalBarred) {
+			for (Deficit cursor = arrivalBarred; cursor != null; cursor = cursor.next) {
+				if (!onChain(labelIdx, cursor.x, cursor.y, cursor.z)) return true;
+			}
+			return false;
+		}
+
+		private long cheapestOpenCost(int cell) {
+			long cheapest = Long.MAX_VALUE;
+			for (int id = cellHead[cell]; id >= 0; id = lNextInCell[id]) {
+				if ((lFlags[id] & LABEL_CLOSED) == 0 && lg[id] < cheapest) cheapest = lg[id];
+			}
+			return cheapest;
+		}
+
+		int discardAllLabelsInCell(int cell) {
+			int discarded = 0;
+			for (int id = cellHead[cell]; id >= 0; id = lNextInCell[id]) {
+				lFlags[id] |= LABEL_DISCARDED;
+				discarded++;
+			}
+			cellHead[cell] = -1;
+			return discarded;
+		}
+
+		private boolean onChain(int labelIdx, int x, int y, int z) {
+			for (int cursor = labelIdx; cursor >= 0; cursor = lParent[cursor]) {
+				if (lx[cursor] == x && ly[cursor] == y && lz[cursor] == z) return true;
+			}
+			return false;
+		}
+
+		private int collectNeighbors(WalkabilityView view, int cx, int cy, int cz) {
+			int count = 0;
+			WalkabilityView.Cell curCell = view.cellAt(cx, cy, cz);
+			if (curCell == WalkabilityView.Cell.CLIMBABLE) {
+				if (cy < Integer.MAX_VALUE && view.isTraversable(cx, cy + 1, cz)) {
+					count = addNeighbor(count, cx, cy + 1, cz, TraversalType.CLIMB, 16);
+				}
+				if (cy > Integer.MIN_VALUE && view.isTraversable(cx, cy - 1, cz)) {
+					count = addNeighbor(count, cx, cy - 1, cz, TraversalType.CLIMB, 16);
+				}
+			} else if (curCell == WalkabilityView.Cell.WATER) {
+				// Swim straight up or down a flooded column, as a player does with jump held or released.
+				if (cy < Integer.MAX_VALUE && view.traversalAt(cx, cy + 1, cz) == TraversalType.SWIM) {
+					count = addNeighbor(count, cx, cy + 1, cz, TraversalType.SWIM, swimCost(view, cx, cy + 1, cz));
+				}
+				if (cy > Integer.MIN_VALUE && view.traversalAt(cx, cy - 1, cz) == TraversalType.SWIM) {
+					count = addNeighbor(count, cx, cy - 1, cz, TraversalType.SWIM, swimCost(view, cx, cy - 1, cz));
+				}
+			}
+			int above2Checked = -1; // -1 unknown, 0 false, 1 true
+			int canJumpFromChecked = -1;
+			boolean hasPortals = !view.portalEntries().isEmpty();
+			for (int d = 0; d < 4; d++) {
+				int dx = CARDINAL_DX[d], dz = CARDINAL_DZ[d];
+				if ((dx > 0 && cx == Integer.MAX_VALUE) || (dx < 0 && cx == Integer.MIN_VALUE)
+						|| (dz > 0 && cz == Integer.MAX_VALUE) || (dz < 0 && cz == Integer.MIN_VALUE)) continue;
+				int nx = cx + dx, nz = cz + dz;
+				TraversalType traversal = view.traversalAt(nx, cy, nz);
+				if (traversal != null) {
+					if (traversal == TraversalType.WALK && view.requiresJump(cx, cy, cz, nx, cy, nz)) {
+						if (above2Checked < 0) {
+							above2Checked = (cy <= Integer.MAX_VALUE - 2 && isClear(view, cx, cy + 2, cz)) ? 1 : 0;
+						}
+						if (above2Checked == 1 && view.canJumpUp(cx, cy, cz, nx, cy, nz)) {
+							count = addNeighbor(count, nx, cy, nz, TraversalType.JUMP_UP, JUMP_UP_COST);
+						}
+					} else {
+						int baseCost = traversal == TraversalType.WALK ? WALK_COST
+								: traversal == TraversalType.SWIM ? swimCost(view, nx, cy, nz)
+								: traversal == TraversalType.CROUCH ? 33 : 16;
+						count = addNeighbor(count, nx, cy, nz, traversal, baseCost);
+					}
+					continue;
+				}
+				WalkabilityView.Cell sideCell = view.cellAt(nx, cy, nz);
+				if ((sideCell == WalkabilityView.Cell.SAFE_SUPPORT || hasPortals)
+						&& cy < Integer.MAX_VALUE && view.traversalAt(nx, cy + 1, nz) == TraversalType.WALK) {
+					if (above2Checked < 0) {
+						above2Checked = (cy <= Integer.MAX_VALUE - 2 && isClear(view, cx, cy + 2, cz)) ? 1 : 0;
+					}
+					if (above2Checked == 1 && view.canJumpUp(cx, cy, cz, nx, cy + 1, nz)) {
+						count = addNeighbor(count, nx, cy + 1, nz, TraversalType.JUMP_UP, JUMP_UP_COST);
+						continue;
+					}
+				}
+				if (sideCell == WalkabilityView.Cell.SAFE_SUPPORT || sideCell == WalkabilityView.Cell.BLOCKED || sideCell == WalkabilityView.Cell.UNLOADED) {
+					continue;
+				}
+				boolean gapAdded = false;
+				if (!((dx > 0 && nx == Integer.MAX_VALUE) || (dx < 0 && nx == Integer.MIN_VALUE)
+						|| (dz > 0 && nz == Integer.MAX_VALUE) || (dz < 0 && nz == Integer.MIN_VALUE))) {
+					if (canJumpFromChecked < 0) canJumpFromChecked = view.canJumpFrom(cx, cy, cz) ? 1 : 0;
+					if (canJumpFromChecked == 1 && view.isGapClear(nx, cy, nz)
+							&& cy < Integer.MAX_VALUE && isClear(view, nx, cy + 1, nz)) {
+						if (above2Checked < 0) {
+							above2Checked = (cy <= Integer.MAX_VALUE - 2 && isClear(view, cx, cy + 2, cz)) ? 1 : 0;
+						}
+						int gx = nx + dx, gz = nz + dz;
+						if (above2Checked == 1 && view.traversalAt(gx, cy, gz) == TraversalType.WALK
+								&& view.canJumpGap(cx, cy, cz, gx, cy, gz)) {
+							count = addNeighbor(count, gx, cy, gz, TraversalType.JUMP_GAP, JUMP_GAP_COST);
+							gapAdded = true;
+						}
+					}
+				}
+				// A jump over a trench and a drop into it are independent legal edges.
+				if (sideCell != WalkabilityView.Cell.HAZARD) {
+					count = resolveDrop(view, count, nx, cy, nz);
+				}
+				if (gapAdded) continue;
+			}
+			return count;
+		}
+
+		private int resolveDrop(WalkabilityView view, int count, int nx, int cy, int nz) {
+			if (!isClear(view, nx, cy, nz) || cy == Integer.MAX_VALUE || !isClear(view, nx, cy + 1, nz)) return count;
+			for (int drop = 1; drop <= MAX_WATER_DROP_BLOCKS; drop++) {
+				if (cy < Integer.MIN_VALUE + drop) return count;
+				int ly = cy - drop;
+				if (!isClear(view, nx, ly, nz)) return count;
+				TraversalType landingTraversal = view.traversalAt(nx, ly, nz);
+				if (landingTraversal == null) continue;
+				// Past the dry drop limit only deep water breaks the fall.
+				if (drop > MAX_DROP_BLOCKS && !deepWater(view, nx, ly, nz, landingTraversal)) return count;
+				TraversalType resolved = (landingTraversal == TraversalType.SWIM || landingTraversal == TraversalType.CLIMB)
+						? landingTraversal : TraversalType.DROP_DOWN;
+				return addNeighbor(count, nx, ly, nz, resolved, DROP_BASE_COST + DROP_PER_BLOCK_COST * drop);
+			}
+			return count;
+		}
+
+		private int addNeighbor(int count, int x, int y, int z, TraversalType traversal, int cost) {
+			nbX[count] = x;
+			nbY[count] = y;
+			nbZ[count] = z;
+			nbTrav[count] = (byte) traversal.ordinal();
+			nbCost[count] = cost;
+			return count + 1;
+		}
+
+		private int distanceFromStart(int x, int y, int z) {
+			long dx = Math.abs((long) startX - x);
+			long dy = Math.abs((long) startY - y);
+			long dz = Math.abs((long) startZ - z);
+			long m = dx >= dy ? dx : dy;
+			if (dz > m) m = dz;
+			return m >= Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) m;
+		}
+
+		private boolean isFrontier(WalkabilityView view, int labelIdx, int px, int py, int pz) {
+			int distance = distanceFromStart(px, py, pz);
 			if (distance == 0 ? !allowStartFrontier
-					: (!view.allowsShortFrontiers() && distance < Math.min(8, radius)) || previousFrontiers.contains(position)) return false;
+					: (!view.allowsShortFrontiers() && distance < Math.min(8, radius))
+					|| (hasPreviousFrontiers && previousFrontiers.contains(new GridPosition(px, py, pz)))) return false;
 			// A partial route never ends with the eyes under water; the next segment would start out of breath.
-			if (view.isSubmerged(position)) return false;
+			if (view.isSubmerged(px, py, pz)) return false;
 			// Nor beside lava: the body waits there for the next decision (d14-iron-e stopped in a pit under a lava fall).
-			if (distance > 0 && view.exposureCost(position) > 0) return false;
-			if (distance != radius && !bordersUnknown(view, position)) return false;
-			return distance == 0 || view.cellAt(position) != WalkabilityView.Cell.WATER
-					|| view.cellAt(start) == WalkabilityView.Cell.WATER || hasBank(view, position)
-					|| hasBank(view, swimEntry(view, label));
+			if (distance > 0 && view.exposureCost(px, py, pz) > 0) return false;
+			if (distance != radius && !bordersUnknown(view, px, py, pz)) return false;
+			if (distance == 0 || view.cellAt(px, py, pz) != WalkabilityView.Cell.WATER
+					|| view.cellAt(startX, startY, startZ) == WalkabilityView.Cell.WATER
+					|| hasBank(view, px, py, pz)) return true;
+			int entry = swimEntry(view, labelIdx);
+			return hasBank(view, lx[entry], ly[entry], lz[entry]);
 		}
 
 		/** The first cell of the swim a route ends in: where it came off land into the water, or dropped into it. */
-		private static GridPosition swimEntry(WalkabilityView view, Label label) {
-			Label entry = label;
-			while (entry.parent != null && entry.traversal != TraversalType.DROP_DOWN
-					&& view.cellAt(entry.parent.position) == WalkabilityView.Cell.WATER) entry = entry.parent;
-			return entry.position;
+		private int swimEntry(WalkabilityView view, int labelIdx) {
+			int entry = labelIdx;
+			while (lParent[entry] >= 0 && lTraversal[entry] != TraversalType.DROP_DOWN.ordinal()) {
+				int p = lParent[entry];
+				if (view.cellAt(lx[p], ly[p], lz[p]) != WalkabilityView.Cell.WATER) break;
+				entry = p;
+			}
+			return entry;
+		}
+
+		private PathPlan reconstruct(int destinationIdx, int expandedNodes) {
+			int length = 1;
+			for (int cursor = destinationIdx; !(lx[cursor] == startX && ly[cursor] == startY && lz[cursor] == startZ); cursor = lParent[cursor]) {
+				if (lParent[cursor] < 0 || length > labelCount) {
+					return PathPlan.failed(PathOutcome.INVALID, expandedNodes);
+				}
+				length++;
+			}
+			PathNode[] path = new PathNode[length];
+			int pos = length - 1;
+			for (int cursor = destinationIdx; pos > 0; cursor = lParent[cursor], pos--) {
+				path[pos] = new PathNode(new GridPosition(lx[cursor], ly[cursor], lz[cursor]), TRAVERSALS[lTraversal[cursor]]);
+			}
+			path[0] = new PathNode(start, TraversalType.START);
+			return new PathPlan(List.of(path), PathOutcome.FOUND, expandedNodes);
 		}
 
 		private PathPlan frontierPlan(PathOutcome failure, int expanded) {
-			return frontier == null ? PathPlan.failed(failure, expanded) : reconstruct(start, frontier.label(), expanded);
+			return frontierLabel < 0 ? PathPlan.failed(failure, expanded) : reconstruct(frontierLabel, expanded);
 		}
 
 		private PathPlan finish(PathPlan result) {
@@ -336,16 +769,9 @@ public final class LocalPathfinder implements PathPlanner {
 		}
 	}
 
-	private static boolean onChain(Label label, GridPosition position) {
-		for (Label cursor = label; cursor != null; cursor = cursor.parent) {
-			if (cursor.position.equals(position)) return true;
-		}
-		return false;
-	}
-
-	private static boolean containsDeficit(Deficit deficits, GridPosition position) {
+	private static boolean containsDeficit(Deficit deficits, int x, int y, int z) {
 		for (Deficit cursor = deficits; cursor != null; cursor = cursor.next) {
-			if (cursor.position.equals(position)) return true;
+			if (cursor.x == x && cursor.y == y && cursor.z == z) return true;
 		}
 		return false;
 	}
@@ -355,108 +781,28 @@ public final class LocalPathfinder implements PathPlanner {
 	 * air pocket a route may need to swim back through one of them with more air, which its own chain bars (routes
 	 * never repeat a cell). Other chain cells never need a revisit: the earlier arrival had as much air for less.
 	 */
-	private record Deficit(GridPosition position, Deficit next) { }
+	private static final class Deficit {
+		final int x, y, z;
+		final Deficit next;
 
-	/** One arrival at a cell: its cost, the submerged cells still allowed before air, and its own immutable parent chain. */
-	private static final class Label {
-		private final GridPosition position;
-		private final long cost;
-		/** Set once for the start, when the first slice can ask the view whether it is under water. */
-		private int breath;
-		private final Label parent;
-		private final TraversalType traversal;
-		/** Air-short cells of the current submerged run. */
-		private final Deficit run;
-		/** Air-short cells of the run before the latest refill: the ones a swim back from that air would need. */
-		private final Deficit barred;
-		private boolean closed;
-		private boolean discarded;
-
-		private Label(GridPosition position, long cost, int breath, Label parent, TraversalType traversal) {
-			this(position, cost, breath, parent, traversal, null, null);
-		}
-
-		private Label(GridPosition position, long cost, int breath, Label parent, TraversalType traversal,
-				Deficit run, Deficit barred) {
-			this.position = position;
-			this.cost = cost;
-			this.breath = breath;
-			this.parent = parent;
-			this.traversal = traversal;
-			this.run = run;
-			this.barred = barred;
+		Deficit(int x, int y, int z, Deficit next) {
+			this.x = x;
+			this.y = y;
+			this.z = z;
+			this.next = next;
 		}
 	}
 
-	/**
-	 * Retained arrivals at one cell. Each costs less or has more breath than every other, except arrivals kept in air
-	 * because they alone may still swim back through an adjacent air-short cell.
-	 */
-	private static final class CellLabels {
-		private final List<Label> labels = new ArrayList<>(1);
-		private boolean hasClosed;
-		/** An expanded full-breath arrival is barred from no air-short cell, so it covers every later arrival. */
-		private boolean closedClean;
-
-		/** A retained label that is closed or no costlier, with no less air, ignoring route history. */
-		private boolean coveredIgnoringHistory(long cost, int breath) {
-			for (Label label : labels) {
-				if (label.breath >= breath && (label.closed || label.cost <= cost)) return true;
-			}
-			return false;
-		}
-
-		/**
-		 * True when an arrival at {@code position} through {@code parent} may still enter a cell that every retained
-		 * arrival here is barred from. Each kept arrival shrinks that common set, so a cell keeps few of them.
-		 */
-		private boolean freesCommonlyBarredCell(Label parent, GridPosition position) {
-			if (labels.isEmpty()) return false;
-			for (Deficit cursor = labels.getFirst().barred; cursor != null; cursor = cursor.next) {
-				GridPosition cell = cursor.position;
-				boolean barredForAll = !cell.equals(position);
-				for (int index = 1; index < labels.size() && barredForAll; index++) {
-					barredForAll = containsDeficit(labels.get(index).barred, cell);
-				}
-				if (barredForAll && !onChain(parent, cell)) return true;
-			}
-			return false;
-		}
-
-		/** Open labels the arrival beats on cost and breath, except those still free to enter a cell it is barred from. */
-		private List<Label> dominatedOpenLabels(long cost, int breath, Deficit arrivalBarred) {
-			List<Label> dominated = null;
-			for (Label label : labels) {
-				if (label.closed || cost > label.cost || breath < label.breath) continue;
-				if (freesBarredCell(label, arrivalBarred)) continue;
-				if (dominated == null) dominated = new ArrayList<>(1);
-				dominated.add(label);
-			}
-			return dominated == null ? List.of() : dominated;
-		}
-
-		private static boolean freesBarredCell(Label label, Deficit arrivalBarred) {
-			for (Deficit cursor = arrivalBarred; cursor != null; cursor = cursor.next) {
-				if (!onChain(label, cursor.position)) return true;
-			}
-			return false;
-		}
-
-		private long cheapestOpenCost() {
-			long cheapest = Long.MAX_VALUE;
-			for (Label label : labels) {
-				if (!label.closed) cheapest = Math.min(cheapest, label.cost);
-			}
-			return cheapest;
-		}
-	}
-
-	private static boolean bordersUnknown(WalkabilityView view, GridPosition position) {
-		for (int[] offset : CARDINAL_OFFSETS) {
-			GridPosition next = position.offset(offset[0], 0, offset[1]);
-			if (view.cellAt(next) == WalkabilityView.Cell.UNLOADED
-					|| view.allowsShortFrontiers() && (view.cellAt(next.above()) == WalkabilityView.Cell.UNLOADED
-					|| dropMeetsUnknown(view, next))) return true;
+	private static boolean bordersUnknown(WalkabilityView view, int x, int y, int z) {
+		boolean shortFrontiers = view.allowsShortFrontiers();
+		for (int d = 0; d < 4; d++) {
+			int dx = CARDINAL_DX[d], dz = CARDINAL_DZ[d];
+			if ((dx > 0 && x == Integer.MAX_VALUE) || (dx < 0 && x == Integer.MIN_VALUE)
+					|| (dz > 0 && z == Integer.MAX_VALUE) || (dz < 0 && z == Integer.MIN_VALUE)) continue;
+			int nx = x + dx, nz = z + dz;
+			if (view.cellAt(nx, y, nz) == WalkabilityView.Cell.UNLOADED) return true;
+			if (shortFrontiers && ((y < Integer.MAX_VALUE && view.cellAt(nx, y + 1, nz) == WalkabilityView.Cell.UNLOADED)
+					|| dropMeetsUnknown(view, nx, y, nz))) return true;
 		}
 		return false;
 	}
@@ -466,284 +812,100 @@ public final class LocalPathfinder implements PathPlanner {
 	 * blocks down seen from back on the deck shows its air but not its floor). Walking to the edge and looking down is
 	 * the way on, as at an unseen cell beside it.
 	 */
-	private static boolean dropMeetsUnknown(WalkabilityView view, GridPosition next) {
-		try {
-			if (view.cellAt(next.below()) == WalkabilityView.Cell.UNLOADED) return true;
-			// Only past an open edge: under a wall or overhang the air is no way on from here.
-			if (view.cellAt(next) != WalkabilityView.Cell.CLEAR) return false;
-			for (int drop = 1; drop <= MAX_DROP_BLOCKS + 1; drop++) {
-				WalkabilityView.Cell cell = view.cellAt(next.below(drop));
-				if (cell == WalkabilityView.Cell.UNLOADED) return true;
-				if (cell != WalkabilityView.Cell.CLEAR) return false;
-			}
-		} catch (ArithmeticException exception) {
-			return false;
+	private static boolean dropMeetsUnknown(WalkabilityView view, int nx, int y, int nz) {
+		if (y > Integer.MIN_VALUE && view.cellAt(nx, y - 1, nz) == WalkabilityView.Cell.UNLOADED) return true;
+		// Only past an open edge: under a wall or overhang the air is no way on from here.
+		if (view.cellAt(nx, y, nz) != WalkabilityView.Cell.CLEAR) return false;
+		for (int drop = 1; drop <= MAX_DROP_BLOCKS + 1; drop++) {
+			if (y < Integer.MIN_VALUE + drop) return false;
+			WalkabilityView.Cell cell = view.cellAt(nx, y - drop, nz);
+			if (cell == WalkabilityView.Cell.UNLOADED) return true;
+			if (cell != WalkabilityView.Cell.CLEAR) return false;
 		}
 		return false;
 	}
 
 	/** A water cell a swimmer can leave onto land from: a walk or a one-block climb onto a standing spot beside it. */
-	private static boolean hasBank(WalkabilityView view, GridPosition water) {
-		for (int[] offset : CARDINAL_OFFSETS) {
-			Neighbor exit;
-			try {
-				exit = resolveNeighbor(view, water, water.offset(offset[0], 0, offset[1]));
-			} catch (ArithmeticException exception) {
+	private static boolean hasBank(WalkabilityView view, int wx, int wy, int wz) {
+		for (int d = 0; d < 4; d++) {
+			int dx = CARDINAL_DX[d], dz = CARDINAL_DZ[d];
+			if ((dx > 0 && wx == Integer.MAX_VALUE) || (dx < 0 && wx == Integer.MIN_VALUE)
+					|| (dz > 0 && wz == Integer.MAX_VALUE) || (dz < 0 && wz == Integer.MIN_VALUE)) continue;
+			int nx = wx + dx, nz = wz + dz;
+			TraversalType traversal = view.traversalAt(nx, wy, nz);
+			if (traversal != null) {
+				if (traversal == TraversalType.WALK) {
+					if (!view.requiresJump(wx, wy, wz, nx, wy, nz)
+							|| (wy <= Integer.MAX_VALUE - 2 && isClear(view, wx, wy + 2, wz) && view.canJumpUp(wx, wy, wz, nx, wy, nz))) {
+						return true;
+					}
+				}
 				continue;
 			}
-			if (exit != null && (exit.traversal() == TraversalType.WALK || exit.traversal() == TraversalType.JUMP_UP)) return true;
+			if (wy < Integer.MAX_VALUE && view.traversalAt(nx, wy + 1, nz) == TraversalType.WALK
+					&& wy <= Integer.MAX_VALUE - 2 && isClear(view, wx, wy + 2, wz)
+					&& view.canJumpUp(wx, wy, wz, nx, wy + 1, nz)) {
+				return true;
+			}
 		}
 		return false;
 	}
 
-	private static List<Neighbor> neighbors(WalkabilityView view, GridPosition current) {
-		List<Neighbor> neighbors = new ArrayList<>(CARDINAL_OFFSETS.length);
-		if (view.cellAt(current) == WalkabilityView.Cell.CLIMBABLE) {
-			for (int dy : new int[]{1, -1}) {
-				GridPosition vertical = current.offset(0, dy, 0);
-				if (view.isTraversable(vertical)) neighbors.add(new Neighbor(vertical, TraversalType.CLIMB, 16));
-			}
-		}
-		if (view.cellAt(current) == WalkabilityView.Cell.WATER) {
-			// Swim straight up or down a flooded column, as a player does with jump held or released.
-			for (int dy : new int[]{1, -1}) {
-				GridPosition vertical;
-				try {
-					vertical = current.offset(0, dy, 0);
-				} catch (ArithmeticException exception) {
-					continue;
-				}
-				if (view.traversalAt(vertical) == TraversalType.SWIM) {
-					neighbors.add(new Neighbor(vertical, TraversalType.SWIM, swimCost(view, vertical)));
-				}
-			}
-		}
-		for (int[] offset : CARDINAL_OFFSETS) {
-			GridPosition sameLevel;
-			try {
-				sameLevel = current.offset(offset[0], 0, offset[1]);
-			} catch (ArithmeticException exception) {
-				continue;
-			}
-			Neighbor neighbor = resolveNeighbor(view, current, sameLevel);
-			if (neighbor != null) {
-				neighbors.add(neighbor);
-				// A jump over a trench and a drop into it are independent legal edges.
-				if (neighbor.traversal() == TraversalType.JUMP_GAP) {
-					Neighbor drop = resolveDrop(view, current, sameLevel);
-					if (drop != null) neighbors.add(drop);
-				}
-			}
-		}
-		// Nether lava safety: a cell seen lava fills next is no route cell at all, so the plan goes round it
-		// rather than through it (it used to cost 200 and then fail the whole route with LAVA_FLOW). The exemption is the
-		// flow region the start stands in: a dry cell never expands into a flow cell, so only cells joined to the start
-		// through flow cells are crossed. A start-cell-only rule would trap a body two or more cells deep in a wide flow.
-		if (view.refusesLavaFlowCells() && !neighbors.isEmpty() && !view.lavaFillsNext(current)) {
-			neighbors.removeIf(edge -> view.lavaFillsNext(edge.position()));
-		}
-		double sourceSpeed = neighbors.isEmpty() ? 1.0D : view.movementSpeedMultiplier(current);
-		for (int index = 0; index < neighbors.size(); index++) {
-			Neighbor edge = neighbors.get(index);
-			double targetSpeed = view.movementSpeedMultiplier(edge.position());
-			double timeMultiplier = (1.0D / sourceSpeed + 1.0D / targetSpeed) / 2.0D;
-			int cost = (int) Math.ceil(edge.cost() * timeMultiplier) + view.exposureCost(edge.position()) + view.surfaceCost(edge.position())
-					+ view.edgeDropCost(edge.position());
-			if (edge.traversal() == TraversalType.JUMP_GAP) {
-				GridPosition gap = current.offset((edge.position().x() - current.x()) / 2, 0,
-						(edge.position().z() - current.z()) / 2);
-				cost += view.gapExposureCost(gap);
-			}
-			neighbors.set(index, new Neighbor(edge.position(), edge.traversal(), cost));
-		}
-		return neighbors;
-	}
-
-	private static Neighbor resolveNeighbor(
-			WalkabilityView view,
-			GridPosition current,
-			GridPosition sameLevel
-	) {
-		TraversalType traversal = view.traversalAt(sameLevel);
-		if (traversal != null) {
-			if (traversal == TraversalType.WALK && view.requiresJump(current, sameLevel)) {
-				return isClear(view, current.above(2)) && view.canJumpUp(current, sameLevel)
-						? new Neighbor(sameLevel, TraversalType.JUMP_UP, JUMP_UP_COST) : null;
-			}
-			return new Neighbor(sameLevel, traversal, traversal == TraversalType.WALK ? WALK_COST
-					: traversal == TraversalType.SWIM ? swimCost(view, sameLevel) : traversal == TraversalType.CROUCH ? 33 : 16);
-		}
-
-		GridPosition jumpDestination;
-		try {
-			jumpDestination = sameLevel.above();
-		} catch (ArithmeticException exception) {
-			return null;
-		}
-		// The jump check moves the body through the jump; ask it last, once the landing and headroom already qualify.
-		if (view.traversalAt(jumpDestination) == TraversalType.WALK && isClear(view, current.above(2))
-				&& view.canJumpUp(current, jumpDestination)) {
-			return new Neighbor(jumpDestination, TraversalType.JUMP_UP, JUMP_UP_COST);
-		}
-
-		GridPosition gapLanding;
-		try {
-			int dx = sameLevel.x() - current.x();
-			int dz = sameLevel.z() - current.z();
-			gapLanding = sameLevel.offset(dx, 0, dz);
-		} catch (ArithmeticException exception) {
-			return null;
-		}
-		if (view.canJumpFrom(current) && view.isGapClear(sameLevel)
-				&& isClear(view, sameLevel.above())
-				&& isClear(view, current.above(2))
-				&& view.traversalAt(gapLanding) == TraversalType.WALK
-				&& view.canJumpGap(current, gapLanding)) {
-			return new Neighbor(gapLanding, TraversalType.JUMP_GAP, JUMP_GAP_COST);
-		}
-
-		return resolveDrop(view, current, sameLevel);
-	}
-
-	private static Neighbor resolveDrop(WalkabilityView view, GridPosition current, GridPosition sameLevel) {
-		for (int drop = 1; drop <= MAX_WATER_DROP_BLOCKS; drop++) {
-			GridPosition landing;
-			try {
-				landing = sameLevel.below(drop);
-			} catch (ArithmeticException exception) {
-				return null;
-			}
-			TraversalType landingTraversal = view.traversalAt(landing);
-			if (landingTraversal == null) {
-				continue;
-			}
-			// Past the dry drop limit only deep water breaks the fall.
-			if (drop > MAX_DROP_BLOCKS && !deepWater(view, landing)) return null;
-			if (isClearDropShaft(view, landing, current.y())) {
-				return new Neighbor(
-						landing,
-						landingTraversal == TraversalType.SWIM || landingTraversal == TraversalType.CLIMB
-								? landingTraversal : TraversalType.DROP_DOWN,
-						DROP_BASE_COST + DROP_PER_BLOCK_COST * drop
-				);
-			}
-		}
-		return null;
-	}
-
 	/** A water cell with water under it too: a landing pool two or more blocks deep. */
 	static boolean deepWater(WalkabilityView view, GridPosition landing) {
-		if (view.traversalAt(landing) != TraversalType.SWIM || view.cellAt(landing) != WalkabilityView.Cell.WATER) return false;
-		try {
-			return view.cellAt(landing.below()) == WalkabilityView.Cell.WATER;
-		} catch (ArithmeticException exception) {
-			return false;
-		}
+		return deepWater(view, landing.x(), landing.y(), landing.z(), view.traversalAt(landing));
 	}
 
-	private static boolean isClearDropShaft(
-			WalkabilityView view,
-			GridPosition landing,
-			int sourceFeetY
-	) {
-		for (int y = landing.y(); y <= sourceFeetY + 1; y++) {
-			if (!isClear(view, new GridPosition(landing.x(), y, landing.z()))) {
-				return false;
-			}
+	private static boolean deepWater(WalkabilityView view, int x, int y, int z, TraversalType landingTraversal) {
+		if (landingTraversal != TraversalType.SWIM || view.cellAt(x, y, z) != WalkabilityView.Cell.WATER) return false;
+		return y > Integer.MIN_VALUE && view.cellAt(x, y - 1, z) == WalkabilityView.Cell.WATER;
+	}
+
+	private static boolean isClearDropShaft(WalkabilityView view, int x, int landingY, int z, int sourceFeetY) {
+		int top = sourceFeetY + 1;
+		for (int y = landingY; y <= top; y++) {
+			if (!isClear(view, x, y, z)) return false;
 		}
 		return true;
 	}
 
-	private static int swimCost(WalkabilityView view, GridPosition position) {
-		return view.isSubmerged(position) ? SUBMERGED_SWIM_COST : SURFACE_SWIM_COST;
+	private static int swimCost(WalkabilityView view, int x, int y, int z) {
+		return view.isSubmerged(x, y, z) ? SUBMERGED_SWIM_COST : SURFACE_SWIM_COST;
 	}
 
-	private static boolean isStandable(WalkabilityView view, GridPosition position) {
-		try {
-			return view.isStandable(position);
-		} catch (ArithmeticException exception) {
-			return false;
-		}
+	private static boolean isClear(WalkabilityView view, int x, int y, int z) {
+		return view.isBodyClear(x, y, z) || view.cellAt(x, y, z) == WalkabilityView.Cell.WATER;
 	}
 
-	private static boolean isClear(WalkabilityView view, GridPosition position) {
-		return view.isBodyClear(position) || view.cellAt(position) == WalkabilityView.Cell.WATER;
+	private static long heuristic(WalkabilityView view, GridPosition current, GridPosition destination) {
+		return heuristic(view, current.x(), current.y(), current.z(), destination.x(), destination.y(), destination.z(),
+				view.movementSpeedMultiplier(current.x(), current.y(), current.z()));
 	}
 
-	private static long heuristic(WalkabilityView view, GridPosition position, GridPosition destination) {
-		long horizontalDistance = absoluteDifference(position.x(), destination.x())
-				+ absoluteDifference(position.z(), destination.z());
-		long heightDistance = absoluteDifference(position.y(), destination.y());
+	private static long heuristic(WalkabilityView view, int x, int y, int z, int dx, int dy, int dz, double speedMultiplier) {
+		long horizontalDistance = Math.abs((long) x - dx) + Math.abs((long) z - dz);
+		long heightDistance = Math.abs((long) y - dy);
 		// Intentional weighted A*: own-ground cost avoids flooding uniform soul sand. It can
 		// overestimate when leaving slow ground; cap the horizontal weight at 1.8 (18 / 10).
 		// This bounds the heuristic relative to the ordinary heuristic, not path suboptimality.
-		long horizontalCost = Math.min(18L, Math.max(WALK_COST,
-				(long) Math.ceil(WALK_COST / view.movementSpeedMultiplier(position))));
+		long horizontalCost = speedMultiplier == 1.0D ? WALK_COST
+				: Math.min(18L, Math.max(WALK_COST, (long) Math.ceil(WALK_COST / speedMultiplier)));
 		return saturatedAdd(
 				saturatedMultiply(horizontalDistance, horizontalCost),
 				saturatedMultiply(heightDistance, HEIGHT_HEURISTIC_COST)
 		);
 	}
 
-	private static PathPlan reconstruct(
-			GridPosition start,
-			Label destination,
-			int expandedNodes
-	) {
-		LinkedList<PathNode> nodes = new LinkedList<>();
-		Set<GridPosition> visited = new HashSet<>();
-		Label current = destination;
-		while (!current.position.equals(start)) {
-			if (!visited.add(current.position) || current.parent == null) {
-				return PathPlan.failed(PathOutcome.INVALID, expandedNodes);
-			}
-			nodes.addFirst(new PathNode(current.position, current.traversal));
-			current = current.parent;
-		}
-		nodes.addFirst(new PathNode(start, TraversalType.START));
-		return new PathPlan(nodes, PathOutcome.FOUND, expandedNodes);
-	}
-
-	private static long absoluteDifference(int first, int second) {
-		return Math.abs((long) first - second);
-	}
-
 	private static long saturatedAdd(long first, long second) {
-		try {
-			return Math.addExact(first, second);
-		} catch (ArithmeticException exception) {
-			return Long.MAX_VALUE;
-		}
+		long r = first + second;
+		if (((first ^ r) & (second ^ r)) < 0L) return Long.MAX_VALUE;
+		return r;
 	}
 
 	private static long saturatedMultiply(long value, long multiplier) {
-		try {
-			return Math.multiplyExact(value, multiplier);
-		} catch (ArithmeticException exception) {
-			return Long.MAX_VALUE;
-		}
-	}
-
-	private record SearchNode(
-			Label label,
-			long pathCost,
-			long heuristicCost,
-			long sequence
-	) {
-		private SearchNode {
-			Objects.requireNonNull(label, "label must not be null");
-		}
-
-		private GridPosition position() {
-			return label.position;
-		}
-
-		private long estimatedTotalCost() {
-			return saturatedAdd(pathCost, heuristicCost);
-		}
-	}
-
-	private record Neighbor(GridPosition position, TraversalType traversal, int cost) {
+		if (value == 0L || multiplier == 0L) return 0L;
+		if (value > 0L && multiplier > 0L && value > Long.MAX_VALUE / multiplier) return Long.MAX_VALUE;
+		return value * multiplier;
 	}
 
 	/** Mutable limits shared by all path requests admitted during one server tick. */

@@ -101,6 +101,7 @@ public final class ProtocolCodec {
 	private static final List<String> BLOCK_FACES = List.of("down", "up", "north", "south", "west", "east");
 	private static final Map<ActionType, List<String>> ACTION_FIELDS = createActionFields();
 	private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
+	private static final ThreadLocal<byte[]> LINE_BUFFER = ThreadLocal.withInitial(() -> new byte[4096]);
 
 	public ActionCommand decodeCommand(String json) throws ProtocolException {
 		enforceLineLimit(json);
@@ -144,26 +145,33 @@ public final class ProtocolCodec {
 		if (input == null) {
 			throw invalidField("Input stream must not be null");
 		}
-
-		ByteArrayOutputStream line = new ByteArrayOutputStream();
+		byte[] buf = LINE_BUFFER.get();
+		int size = 0;
+		boolean nonAscii = false;
 		while (true) {
 			int next = input.read();
 			if (next == -1) {
-				if (line.size() == 0) {
-					return null;
-				}
+				if (size == 0) return null;
 				throw new ProtocolException("INCOMPLETE_FRAME", "JSON line ended before a newline delimiter");
 			}
 			if (next == '\n') {
-				return decodeUtf8Line(line.toByteArray());
+				int length = size;
+				if (length > 0 && buf[length - 1] == '\r') length--;
+				if (!nonAscii) return new String(buf, 0, length, StandardCharsets.ISO_8859_1);
+				return decodeUtf8Line(buf, length);
 			}
-			if (line.size() >= ProtocolConstants.MAX_LINE_BYTES) {
+			if (size >= ProtocolConstants.MAX_LINE_BYTES) {
 				throw new ProtocolException(
 						ProtocolConstants.ERROR_LINE_TOO_LARGE,
 						"JSON line exceeds maximum of " + ProtocolConstants.MAX_LINE_BYTES + " UTF-8 bytes"
 				);
 			}
-			line.write(next);
+			if (size == buf.length) {
+				buf = java.util.Arrays.copyOf(buf, Math.min(ProtocolConstants.MAX_LINE_BYTES, buf.length << 1));
+				LINE_BUFFER.set(buf);
+			}
+			if (next >= 0x80) nonAscii = true;
+			buf[size++] = (byte) next;
 		}
 	}
 
@@ -177,11 +185,7 @@ public final class ProtocolCodec {
 		output.flush();
 	}
 
-	private static String decodeUtf8Line(byte[] bytes) throws ProtocolException {
-		int length = bytes.length;
-		if (length > 0 && bytes[length - 1] == '\r') {
-			length--;
-		}
+	private static String decodeUtf8Line(byte[] bytes, int length) throws ProtocolException {
 		try {
 			return StandardCharsets.UTF_8.newDecoder()
 					.onMalformedInput(CodingErrorAction.REPORT)
@@ -272,7 +276,9 @@ public final class ProtocolCodec {
 		if (json == null) {
 			throw invalidField("Command JSON must not be null");
 		}
-		int byteLength = json.getBytes(StandardCharsets.UTF_8).length;
+		int len = json.length();
+		if (len * 3 <= ProtocolConstants.MAX_LINE_BYTES) return;
+		int byteLength = utf8ByteLength(json);
 		if (byteLength > ProtocolConstants.MAX_LINE_BYTES) {
 			throw new ProtocolException(
 					ProtocolConstants.ERROR_LINE_TOO_LARGE,
@@ -280,6 +286,21 @@ public final class ProtocolCodec {
 							+ ProtocolConstants.MAX_LINE_BYTES
 			);
 		}
+	}
+
+	private static int utf8ByteLength(String s) {
+		int len = s.length(), bytes = 0;
+		for (int i = 0; i < len; i++) {
+			char c = s.charAt(i);
+			if (c < 0x80) bytes++;
+			else if (c < 0x800) bytes += 2;
+			else if (Character.isHighSurrogate(c) && i + 1 < len && Character.isLowSurrogate(s.charAt(i + 1))) {
+				bytes += 4;
+				i++;
+			} else if (Character.isSurrogate(c)) bytes++;
+			else bytes += 3;
+		}
+		return bytes;
 	}
 
 	private static ActionType requireActionType(JsonObject command) throws ProtocolException {
