@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
@@ -38,12 +39,18 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.ServerStatsCounter;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Relative;
+import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -63,6 +70,10 @@ public final class PovSessionRuntime {
 	private static final int SAMPLE_INTERVAL_TICKS = 20;
 	private static final int REPORT_RETRY_TICKS = 20;
 	private static final double AGENT_LOOK_RESET_JUMP_BLOCKS = 8.0D;
+	/** A following spectator's body waits this far above its level's build limit, out of reach of mobs and the agent. */
+	private static final double HIDDEN_BODY_ABOVE_BUILD_LIMIT = 16.0D;
+	/** A hidden body this far from the agent (horizontally) moves over it again, so its loaded area stays the agent's. */
+	static final double HIDDEN_BODY_RELOCATE_BLOCKS = 64.0D;
 	private static boolean eventsRegistered;
 
 	private PovSessionRuntime() {
@@ -84,6 +95,27 @@ public final class PovSessionRuntime {
 		REPLACE,
 		ALREADY_ACTIVE,
 		REJECT_RESERVED
+	}
+
+	/** What a session does with the operator's body this tick so its view can keep showing the agent. */
+	enum BodyMove {
+		STAY,
+		/** Into the agent's level (or over the agent again), invulnerable and flying high above it. */
+		HIDE,
+		/** Back to where the body stood before the first hide. */
+		RETURN_HOME
+	}
+
+	/**
+	 * The view streams through the body's own connection, which only ever carries the body's level, so a spectator's
+	 * body goes where the agent is (#343). A takeover never moves the body; it still ends on a dimension change.
+	 */
+	static BodyMove planBodyMove(PovMode mode, boolean agentPresent, boolean sameLevel, boolean agentInHomeLevel,
+			boolean following, double horizontalBlocksFromAgent) {
+		Objects.requireNonNull(mode, "mode must not be null");
+		if (mode == PovMode.TAKEOVER || !agentPresent) return BodyMove.STAY;
+		if (!sameLevel) return agentInHomeLevel ? BodyMove.RETURN_HOME : BodyMove.HIDE;
+		return following && horizontalBlocksFromAgent > HIDDEN_BODY_RELOCATE_BLOCKS ? BodyMove.HIDE : BodyMove.STAY;
 	}
 
 	record ActiveView(AgentId agentId, PovMode mode) {
@@ -149,7 +181,9 @@ public final class PovSessionRuntime {
 			case START, REPLACE -> { }
 		}
 		ServerPlayer agent = findAgent(server, record).orElse(null);
-		if (agent != null && agent.level() != operator.level()) {
+		// A followed view's body is away from home; the session that replaces it starts from home.
+		ResourceKey<Level> home = current == null ? operator.level().dimension() : current.homeDimension();
+		if (mode == PovMode.TAKEOVER && agent != null && !agent.level().dimension().equals(home)) {
 			throw new AgentDomainException("POV_DIMENSION_MISMATCH", agentName + " is in "
 					+ agent.level().dimension().identifier() + ". Go to the same dimension, then run the command again");
 		}
@@ -164,6 +198,11 @@ public final class PovSessionRuntime {
 				new PovStatePublisher(sessionId, mode, agentPlayerUuid, agentName), controller,
 				record.state() == AgentLifecycleState.DEAD);
 		session.operatorName(operator.getScoreboardName());
+		if (mode == PovMode.SPECTATE && agent != null && agent.level() != operator.level()
+				&& !moveBody(server, session, operator, agent, BodyMove.HIDE)) {
+			throw new AgentDomainException("POV_DIMENSION_MISMATCH", agentName + " is in "
+					+ agent.level().dimension().identifier() + " and your body could not follow it there");
+		}
 		if (mode == PovMode.TAKEOVER) beginTakeover(server, manager, state, session, operator, record);
 		state.sessions.put(operator.getUUID(), session);
 		if (mode == PovMode.TAKEOVER) PovMessageRelay.start(agentPlayerUuid, operator.getUUID(), agentName);
@@ -340,7 +379,7 @@ public final class PovSessionRuntime {
 				operatorOnline,
 				operatorOnline && operator.isAlive(),
 				operatorOnline && GoalControl.mayControl(operator.createCommandSourceStack()),
-				operatorOnline && !operator.level().dimension().equals(session.operatorDimension()),
+				operatorOnline && !operator.level().dimension().equals(session.bodyDimension()),
 				operatorOnline ? session.operatorMoved(operator.position()) : 0.0D,
 				record != null,
 				agent != null,
@@ -355,6 +394,16 @@ public final class PovSessionRuntime {
 					: null;
 			end(server, state, session, exit.get(), message, operatorOnline ? operator : null);
 			return;
+		}
+		if (agent != null) {
+			BodyMove move = planBodyMove(session.mode(), true, agent.level() == operator.level(),
+					agent.level().dimension().equals(session.homeDimension()), session.following(),
+					Math.sqrt(agent.position().subtract(operator.position()).horizontalDistanceSqr()));
+			if (move != BodyMove.STAY && !moveBody(server, session, operator, agent, move) && agent.level() != operator.level()) {
+				end(server, state, session, PovExitReason.AGENT_DIMENSION_CHANGED, PovExitReason.agentDimensionMessage(
+						agent.level().dimension().identifier().toString(), session.mode(), session.agentSelector()), operator);
+				return;
+			}
 		}
 		if (session.takeover()) {
 			// Backstop: nothing may wake the model while the operator owns the body.
@@ -425,6 +474,58 @@ public final class PovSessionRuntime {
 		if (moved) operator.level().getChunkSource().move(operator);
 	}
 
+	/**
+	 * Moves a spectator's body so its connection carries the agent's level. In the agent's level the body waits
+	 * invulnerable and flying above the build limit over the agent: no mob targets an invulnerable player, nothing
+	 * there can reach it, and its loaded area is the agent's own. Returns false when the teleport failed.
+	 */
+	private static boolean moveBody(MinecraftServer server, PovSession session, ServerPlayer operator, ServerPlayer agent,
+			BodyMove move) {
+		if (move == BodyMove.RETURN_HOME) return returnHome(server, session, operator);
+		if (move != BodyMove.HIDE) return true;
+		Abilities abilities = operator.getAbilities();
+		session.leaveHome(new PovSession.Home(operator.position(), operator.getYRot(), operator.getXRot(),
+				abilities.invulnerable, abilities.mayfly, abilities.flying));
+		abilities.invulnerable = true;
+		abilities.mayfly = true;
+		abilities.flying = true;
+		operator.onUpdateAbilities();
+		ServerLevel level = agent.level();
+		boolean moved = operator.teleportTo(level, agent.getX(), level.getMaxY() + HIDDEN_BODY_ABOVE_BUILD_LIMIT, agent.getZ(),
+				Set.<Relative>of(), operator.getYRot(), operator.getXRot(), false);
+		if (!moved) {
+			// A body that never left home gets its own abilities back; one already away keeps waiting where it is.
+			if (operator.level().dimension().equals(session.homeDimension())) returnHome(server, session, operator);
+			return false;
+		}
+		settle(session, operator);
+		return true;
+	}
+
+	/** Puts a followed body back where it stood, with its own abilities. True when it is home (or never left). */
+	private static boolean returnHome(MinecraftServer server, PovSession session, ServerPlayer operator) {
+		PovSession.Home home = session.takeHome();
+		if (home == null) return true;
+		Abilities abilities = operator.getAbilities();
+		abilities.invulnerable = home.invulnerable();
+		abilities.mayfly = home.mayfly();
+		abilities.flying = home.flying();
+		operator.onUpdateAbilities();
+		ServerLevel level = server.getLevel(session.homeDimension());
+		boolean moved = level != null && operator.isAlive() && operator.teleportTo(level, home.position().x, home.position().y,
+				home.position().z, Set.<Relative>of(), home.yaw(), home.pitch(), false);
+		settle(session, operator);
+		return moved;
+	}
+
+	private static void settle(PovSession session, ServerPlayer operator) {
+		operator.setDeltaMovement(Vec3.ZERO);
+		operator.resetFallDistance();
+		session.bodyMovedBySession(operator.level().dimension(), operator.position());
+		// Forces the next anchor to re-centre chunk tracking in the body's (possibly new) level.
+		session.unanchor();
+	}
+
 	private static Optional<PovDeath> death(AgentRecord record, PovMode mode) {
 		if (record == null || record.state() != AgentLifecycleState.DEAD) return Optional.empty();
 		String cause = record.deathSnapshot().map(AgentDeathSnapshot::cause).orElse("The agent died");
@@ -493,6 +594,8 @@ public final class PovSessionRuntime {
 			});
 		}
 		step(session, "clear the view anchor", () -> PovViewAnchors.clear(session.operatorId()));
+		// Every exit, including a disconnect (before the player is saved) and a server stop, takes a followed body home.
+		if (operator != null && session.following()) step(session, "return the body home", () -> returnHome(server, session, operator));
 		// A replacement session re-anchors in the same tick, so skip the round trip through the body's chunks.
 		if (online && reason != PovExitReason.REPLACED) {
 			step(session, "restore chunk tracking", () -> operator.level().getChunkSource().move(operator));
@@ -555,7 +658,7 @@ public final class PovSessionRuntime {
 						+ ", respawns: " + session.respawns() + ".");
 		state.reports.enqueue(new PovReportOutbox.Report(UUID.randomUUID(), session.operatorId(),
 				operator == null ? session.operatorName() : operator.getScoreboardName(), session.agentId(),
-				session.operatorDimension().identifier().toString(), report(description),
+				session.homeDimension().identifier().toString(), report(description),
 				System.currentTimeMillis() + PovReportOutbox.RETRY_WINDOW_MS), PovSessionRuntime::reportOutcome);
 	}
 
