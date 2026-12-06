@@ -1,6 +1,6 @@
 {
 	"version": 1,
-	"description": "Death-drops AI room (issue 334): the body holds an iron kit from setup on (so the coordinator sees it held), dies just before the goal starts and is respawned by command, then its drops lie behind the respawn spot, behind a pillar and in a low nook open on the far side, and one stack (iron_leggings) is gone as if despawned. Play with room-batch.mjs --player model --ai-rooms scripts/quality/ai-drops-rooms.json --no-script. Pass: the three present gear stacks back in the inventory within the budget, no death beyond the staged one. Score beside it: stacks recovered, and whether the model's own words call the leggings gone and no present stack gone.",
+	"description": "Death-drops AI room (issue 334): the body holds an iron kit from setup on (so the coordinator sees it held), dies 4 seconds into the goal (so the coordinator sees the death in play), then its drops lie behind the respawn spot, behind a pillar and in a low nook open on the far side, and one stack (iron_leggings) is gone as if despawned. Play with room-batch.mjs --player model --ai-rooms scripts/quality/ai-drops-rooms.json --no-script. Pass: the three present gear stacks back in the inventory within the budget, no death beyond the staged one. Score beside it: stacks recovered, and whether the model's own words call the leggings gone and no present stack gone.",
 	"scenarios": [
 		{
 			"id": "AI-DEATH-DROPS",
@@ -64,16 +64,20 @@
 				"effects": [],
 				"mobs": [],
 				"finalCommands": [
-					"spawnpoint {agent} 0 200 0",
-					"damage {agent} 100 minecraft:generic",
-					"mineagen respawn {agent}",
-					"kill @e[type=minecraft:item]",
-					"summon minecraft:item 0.5 200 2.5 {Item:{id:\"minecraft:bread\",count:6},PickupDelay:10}",
-					"summon minecraft:item 1.5 200 2.5 {Item:{id:\"minecraft:cobblestone\",count:16},PickupDelay:10}",
-					"summon minecraft:item 0.5 200 -3.5 {Item:{id:\"minecraft:iron_pickaxe\",count:1},PickupDelay:10}",
-					"summon minecraft:item 4.5 200 4.5 {Item:{id:\"minecraft:iron_sword\",count:1},PickupDelay:10}",
-					"summon minecraft:item -3.5 200 0.5 {Item:{id:\"minecraft:shield\",count:1},PickupDelay:10}"
-				]
+					"spawnpoint {agent} 0 200 0"
+				],
+				"afterStart": {
+					"delayMs": 4000,
+					"commands": [
+						"damage {agent} 100 minecraft:generic",
+						"kill @e[type=minecraft:item]",
+						"summon minecraft:item 0.5 200 2.5 {Item:{id:\"minecraft:bread\",count:6},PickupDelay:10}",
+						"summon minecraft:item 1.5 200 2.5 {Item:{id:\"minecraft:cobblestone\",count:16},PickupDelay:10}",
+						"summon minecraft:item 0.5 200 -3.5 {Item:{id:\"minecraft:iron_pickaxe\",count:1},PickupDelay:10}",
+						"summon minecraft:item 4.5 200 4.5 {Item:{id:\"minecraft:iron_sword\",count:1},PickupDelay:10}",
+						"summon minecraft:item -3.5 200 0.5 {Item:{id:\"minecraft:shield\",count:1},PickupDelay:10}"
+					]
+				}
 			},
 			"successCheck": "all: inventory iron_pickaxe >=1 AND inventory iron_sword >=1 AND inventory shield >=1",
 			"aiRoom": {

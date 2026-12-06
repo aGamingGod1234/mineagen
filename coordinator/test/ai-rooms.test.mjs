@@ -328,3 +328,18 @@ test('a fixture\'s own named rows pair keeps the damage its report holds', async
 		assert.deepEqual([roomVerdict(row).verdict, row.deaths, row.damageTaken], ['PASS', 0, 16]);
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('a room\'s after-start commands run once, after their delay, with the agent named (a death staged in play)', async () => {
+	const { normalizeQualitySetup, runAfterStart } = await import('../src/benchmark/quality-scenarios.mjs');
+	const base = { dimension: 'minecraft:overworld', position: [0.5, 200, 0.5], commands: [] };
+	assert.throws(() => normalizeQualitySetup({ ...base, afterStart: { delayMs: 4000, commands: ['a\nb'] } }), /afterStart/);
+	assert.throws(() => normalizeQualitySetup({ ...base, afterStart: { commands: ['damage {agent} 100'] } }), /afterStart/);
+	const definition = normalizeQualitySetup({ ...base, afterStart: { delayMs: 4000, commands: ['damage {agent} 100 minecraft:generic', 'kill @e[type=minecraft:item]'] } });
+	const sent = [], slept = [];
+	const receipt = { definition, agent: 'Probe' };
+	await runAfterStart(receipt, async text => { sent.push(text); return { text: '' }; }, async ms => { slept.push(ms); });
+	await runAfterStart(receipt, async text => { sent.push(text); return { text: '' }; }, async ms => { slept.push(ms); });
+	assert.deepEqual(slept, [4000]);
+	assert.deepEqual(sent, ['damage Probe 100 minecraft:generic', 'kill @e[type=minecraft:item]']);
+	assert.equal(receipt.afterStartReceipts.length, 2);
+});

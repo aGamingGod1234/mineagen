@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { writeArtifactReport } from './benchmark/report-artifacts.mjs';
-import { normalizeQualitySetup, applyQualitySetup, activateQualitySetup } from './benchmark/quality-scenarios.mjs';
+import { normalizeQualitySetup, applyQualitySetup, activateQualitySetup, runAfterStart } from './benchmark/quality-scenarios.mjs';
 import { runnerPhaseChannel } from './benchmark/paired-runner-channel.mjs';
 import { mkdir as defaultMkdir, open as defaultOpen, readFile as defaultReadFile, writeFile as defaultWriteFile, readdir, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -408,8 +408,9 @@ export async function runHeadlessScenario({
 				if (!/entity data:\s*\[\s*\]\s*$/i.test((await command(`data get entity ${generatedName} Inventory`, { readOnly: true, recordEvidence: false })).text)) throw new Error('NATURAL_INVENTORY: newly spawned evaluation player must have an empty inventory');
 				await releaseSpawnTicket();
 			}
+			let qualityReceipt = null;
 			if (scenario.qualitySetup) {
-				const setup = await applyQualitySetup(scenario.qualitySetup, command, generatedName);
+				const setup = qualityReceipt = await applyQualitySetup(scenario.qualitySetup, command, generatedName);
 				await activateQualitySetup(setup, command, {stage:'goal-start'});
 				if(scenario.qualitySetup.generality) await new Promise(resolve=>setTimeout(resolve,1000));
 				await writeFile(path.join(directory, 'quality-setup.json'), JSON.stringify(setup, null, 2));
@@ -418,6 +419,9 @@ export async function runHeadlessScenario({
 			if (isFailedResponse(start.text)) {
 				classification = 'ERROR';
 				diagnostics = start.text;
+			} else if (qualityReceipt?.definition?.afterStart) {
+				await runAfterStart(qualityReceipt, command);
+				await writeFile(path.join(directory, 'quality-setup.json'), JSON.stringify(qualityReceipt, null, 2));
 			}
 		}
 		if (classification === null) {

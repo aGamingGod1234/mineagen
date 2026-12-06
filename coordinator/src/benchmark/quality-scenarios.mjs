@@ -15,6 +15,7 @@ export function normalizeQualitySetup(value) {
 	if (value.randomSalt !== undefined && (!Number.isInteger(value.randomSalt) || value.randomSalt < -2147483648 || value.randomSalt > 2147483647)) throw new TypeError('qualitySetup.randomSalt must be a 32-bit integer');
 	if (value.usedBedSpawn !== undefined && (value.usedBedSpawn.dimension !== 'minecraft:overworld' || !Array.isArray(value.usedBedSpawn.position) || value.usedBedSpawn.position.length !== 3 || value.usedBedSpawn.position.some(n => !Number.isInteger(n) || Math.abs(n) > 29_000_000))) throw new TypeError('qualitySetup.usedBedSpawn needs an Overworld bed position');
 	if (value.finalCommands !== undefined && (!Array.isArray(value.finalCommands) || value.finalCommands.length > 128 || value.finalCommands.some(c => typeof c !== 'string' || /[\r\n]/.test(c) || c.length > 4096))) throw new TypeError('qualitySetup.finalCommands must contain bounded single-line commands');
+	if (value.afterStart !== undefined && (!Number.isInteger(value.afterStart?.delayMs) || value.afterStart.delayMs < 0 || value.afterStart.delayMs > 60000 || !Array.isArray(value.afterStart.commands) || value.afterStart.commands.length > 32 || value.afterStart.commands.some(c => typeof c !== 'string' || /[\r\n]/.test(c) || c.length > 4096))) throw new TypeError('qualitySetup.afterStart needs delayMs 0..60000 and up to 32 single-line RCON commands');
 	if (value.advancements !== undefined && (!Array.isArray(value.advancements) || value.advancements.length > 128 || value.advancements.some(a => typeof a !== 'string' || !/^[a-z0-9_]+\/[a-z0-9_\/]+$/.test(a)))) throw new TypeError('qualitySetup.advancements must be advancement ids such as story/enter_the_nether');
 	if (!Array.isArray(value.commands) || value.commands.length > 128 || value.commands.some(c => typeof c !== 'string' || /[\r\n]/.test(c) || c.length > 4096)) throw new TypeError('qualitySetup.commands must contain bounded single-line RCON commands');
 	return structuredClone(value);
@@ -311,6 +312,22 @@ export async function applyQualitySetup(value, command, agent) {
 		for (const chunk of extraTickets.reverse()) await command(`execute in ${chunk.dimension} run forceload remove ${chunk.ticket}`).catch(()=>{});
 		await command(`execute in ${setup.dimension} run forceload remove ${ticket}`);
 	}
+}
+
+/**
+ * Room commands run a fixed time after the goal starts: a staged event the coordinator has to see happen in play, such
+ * as a death (one before the start leaves the body dead and the goal refused, and the coordinator never ingests it).
+ */
+export async function runAfterStart(receipt, command, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+	const after = receipt?.definition?.afterStart;
+	if (!after || receipt.afterStartAt) return receipt;
+	await sleep(after.delayMs);
+	for (const text of after.commands) {
+		const result = await command(text.replaceAll('{agent}', receipt.agent));
+		(receipt.afterStartReceipts ??= []).push({ command: text, response: String(result?.text ?? result), at: Date.now() });
+	}
+	receipt.afterStartAt = Date.now();
+	return receipt;
 }
 
 export async function activateQualitySetup(receipt, command, {stage='goal-start'} = {}) {
