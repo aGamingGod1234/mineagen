@@ -767,7 +767,7 @@ public final class AgentManager {
 			GoalSubmission.Operation operation
 	) {
 		UUID requester = PendingGoalDraft.requesterId(requestingPlayerId);
-		List<String> candidateIds = draftCandidateIds(record,
+		List<String> candidateIds = draftCandidateIds(record, prompt,
 				goalCompiler.candidateIdsFor(prompt, server.registryAccess(), liveAdvancementTitles()));
 		var constraint = goalCompiler.supportedTranslationConstraintFor(prompt, server.registryAccess());
 		constraint.requireCatalog(candidateIds);
@@ -1347,8 +1347,12 @@ public final class AgentManager {
 		return true;
 	}
 
-	/** Identifiers a goal translation for this agent may use: the request's own, or what a request naming nothing refers back to. */
-	public List<String> draftCandidateIds(AgentRecord record, List<String> spoken) {
+	/**
+	 * Identifiers a goal translation for this agent may use: the request's own, or, for a request whose object only refers
+	 * back ("two more", "my gear back"), what it refers back to. An unknown item name is offered nothing.
+	 */
+	public List<String> draftCandidateIds(AgentRecord record, String request, List<String> spoken) {
+		if (!GoalCompiler.refersBack(request)) return spoken;
 		return dev.agaminggod.mineagen.server.goal.GoalDraftCandidates.ground(spoken, record.currentGoal(),
 				itemsAtLastDeath().getOrDefault(record.agentId(), List.of()));
 	}
