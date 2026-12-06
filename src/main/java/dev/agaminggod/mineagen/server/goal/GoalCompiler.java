@@ -416,6 +416,15 @@ public final class GoalCompiler {
 	}
 
 	public boolean translationRequiresOperatorConfirmation(String request, RegistryAccess registries) {
+		return translationRequiresOperatorConfirmation(request, registries, candidateIdsFor(request, registries));
+	}
+
+	/**
+	 * offeredCandidates are the identifiers the server offered the translator. A request that names nothing can still be
+	 * factual when the server grounded it in the current goal or the last death (GoalDraftCandidates).
+	 */
+	public boolean translationRequiresOperatorConfirmation(String request, RegistryAccess registries, List<String> offeredCandidates) {
+		Objects.requireNonNull(offeredCandidates, "offeredCandidates must not be null");
 		String command = normalizedCommand(request);
 		if (SUBJECTIVE.matcher(command).find() || BLOCK.matcher(command).matches()) return true;
 		// Factual constraints prove recognized position and duration clauses as well as items/kills.
@@ -432,7 +441,7 @@ public final class GoalCompiler {
 			if (!isUnsupportedTranslationCatalog(exception)) throw exception;
 			return true;
 		}
-		return constraint.factualPredicates().isEmpty() && candidateIdsFor(request, registries).isEmpty()
+		return constraint.factualPredicates().isEmpty() && offeredCandidates.isEmpty()
 				&& !SURVIVE.matcher(command).matches() && !POSITION.matcher(command).matches();
 	}
 
