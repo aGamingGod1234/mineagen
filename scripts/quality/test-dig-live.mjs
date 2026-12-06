@@ -33,6 +33,8 @@
 // A call aimed at an x/z column records farthestFromColumn (sampled each second) and endFromColumn; `thenRetrace`
 // walks the body's own route back to the start feet afterwards (travel_to retrace, build off) and records retraceBack.
 // `expectRetrace` also makes the pass need that retrace to arrive, ending within a block of the start's height.
+// `retraceAfterTicks` waits that many game ticks before the retrace, so the way back starts after the body's short
+// memory of the dug cells has run out (a real trip comes back minutes later).
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
@@ -290,6 +292,12 @@ for await (const { item: [, raw, checkpoint], server: s, error: bootError } of w
 					row.endFromColumn = +Math.hypot(Math.floor(row.end[0]) - cx, Math.floor(row.end[2]) - cz).toFixed(1);
 				}
 				if (spot.thenRetrace && row.start) {
+					if (spot.retraceAfterTicks) {
+						const now = async () => number(String(await s.command('time query gametime')).replace(/[^\d]+$/, ''));
+						const from = await now();
+						for (let wait = 0; wait < 3000 && !(await now() >= from + spot.retraceAfterTicks); wait++) await sleep(250);
+						row.retraceWaitedTicks = (await now()) - from;
+					}
 					// The way back: walk the body's own route to the start without building, as after a trip down.
 					const back = await dig({ x: row.start[0], y: row.start[1], z: row.start[2], retrace: true, build: false, tolerance: 1, timeoutMs: 120_000 }, 'travel_to');
 					const at = await pos();

@@ -320,5 +320,56 @@
   "thenRetrace": true,
   "expectRetrace": true,
   "note": "travel-down-to-column, then the way back: retrace with build off walks the trip's own staircase back up to the start. Pass also needs the retrace to arrive within a block of the start's height."
+ },
+ {
+  "name": "travel-down-retrace-late",
+  "seed": "1001",
+  "x": 0,
+  "z": 0,
+  "y": 40,
+  "legs": 1,
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:cobblestone",
+    "count": 64
+   }
+  ],
+  "fixture": [
+   "forceload add {x-6} {z-6} {x+32} {z+6}",
+   "difficulty peaceful",
+   "fill {x-3} {y-30} {z-6} {x+30} {y-1} {z+6} minecraft:stone",
+   "fill {x-3} {y} {z-6} {x-1} {y+3} {z+6} minecraft:stone",
+   "fill {x+1} {y} {z-6} {x+30} {y+3} {z+6} minecraft:stone",
+   "fill {x} {y} {z-6} {x} {y+3} {z-1} minecraft:stone",
+   "fill {x} {y} {z+1} {x} {y+3} {z+6} minecraft:stone",
+   "fill {x} {y+2} {z} {x} {y+3} {z} minecraft:stone"
+  ],
+  "travelTo": {
+   "dx": 6,
+   "dy": -20,
+   "dz": 0
+  },
+  "digArgs": {
+   "tolerance": 1,
+   "timeoutMs": 300000
+  },
+  "expectCode": "ARRIVED",
+  "expectEndDy": [
+   -21,
+   -19
+  ],
+  "maxPlaced": 64,
+  "thenRetrace": true,
+  "expectRetrace": true,
+  "note": "travel-down-retrace-up with the way back started 1200 game ticks (60 s) after the trip down, past the body's 30-second memory of the cells it dug: the staircase's headroom is then remembered as nothing, not as open.",
+  "retraceAfterTicks": 1200
  }
 ]
