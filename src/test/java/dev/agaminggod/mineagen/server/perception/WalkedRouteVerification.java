@@ -135,7 +135,14 @@ public final class WalkedRouteVerification {
   check(memory.write().equals(file),"a route memory file reads back to the same file");
   boolean refused=false;try{RouteMemory.blank().read(com.google.gson.JsonParser.parseString("{\"format\":2}").getAsJsonObject());}catch(IllegalArgumentException expected){refused=true;}
   check(refused,"a route memory file of an unknown format is refused");
-  return 42;
+  // A dug staircase down east: 5,23 -> 6,22 -> 7,21. Its way back up jumps through 7,23, above the head at the foot.
+  WalkedRoute stairs=new WalkedRoute();
+  stairs.step(p("ow",5,23,0),false);stairs.step(p("ow",6,22,0),false);stairs.step(p("ow",7,21,0),false);
+  WalkedRoute.Proven proven=stairs.provenAround(p("ow",7,21,0),8);
+  check(proven.open().contains(p("ow",7,23,0)) && proven.open().contains(p("ow",7,22,0)) && proven.open().contains(p("ow",6,24,0)),"a step down proves the lower column open at the upper step's height");
+  check(proven.floors().contains(p("ow",5,22,0)) && proven.floors().contains(p("ow",6,21,0)) && !proven.open().contains(p("ow",6,21,0)),"each footstep proves its floor, never an open cell under it");
+  check(!stairs.provenAround(p("ow",40,21,0),8).open().contains(p("ow",7,23,0)),"only footsteps within the radius count");
+  return 45;
  }
  private static WalkedRoute.Point p(String d,int x,int y,int z) {return new WalkedRoute.Point(d,x,y,z);}
  private static void check(boolean condition,String message) {if(!condition) throw new AssertionError(message);}
