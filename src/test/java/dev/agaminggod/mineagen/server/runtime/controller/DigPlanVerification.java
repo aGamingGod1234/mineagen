@@ -149,6 +149,7 @@ public final class DigPlanVerification {
 		check(ServerDigController.stopsVein(9.0D, 9.6D, 9.6D, true, false, true), "vein mining warns for a hunting ranged mob closing in out of sight");
 		assertions += 19;
 		assertions += solidColumnAssertions();
+		assertions += spiralAssertions();
 		return assertions;
 	}
 
@@ -157,6 +158,35 @@ public final class DigPlanVerification {
 	 * at the same level. dig_to shaft from the bridge's end saw 50 blocks of open air under it and was refused; the model
 	 * poured water off the bridge and fell. The shaft now walks back along the bridge and digs down the pillar.
 	 */
+	/**
+	 * Stairs 19 down toward a column 6 east (the travel trip whose retrace stopped at the foot of its own stairs): no
+	 * step ever cuts the floor a step before it stood on, for stairs down, steep stairs and stairs up.
+	 */
+	private static int spiralAssertions() {
+		check(ServerDigController.stairHeading(Direction.EAST, Direction.EAST, Direction.EAST) == Direction.EAST, "short of the column the stairs head for it");
+		check(ServerDigController.stairHeading(null, Direction.EAST, Direction.EAST) == Direction.SOUTH, "at the column the stairs turn a corner, not on past it");
+		check(ServerDigController.stairHeading(Direction.WEST, Direction.WEST, Direction.EAST) == Direction.SOUTH, "past the column the stairs turn a corner, not straight back");
+		check(ServerDigController.stairHeading(Direction.WEST, Direction.NORTH, null) == Direction.WEST, "the first step heads for the column whichever way the body faced");
+		for (ServerDigController.Pattern pattern : List.of(ServerDigController.Pattern.STAIRS_DOWN, ServerDigController.Pattern.STEEP_DOWN, ServerDigController.Pattern.STAIRS_UP)) {
+			BlockPos feet = new BlockPos(0, 40, 0);
+			Direction last = null;
+			java.util.Set<BlockPos> floors = new java.util.HashSet<>();
+			boolean kept = true;
+			int nearColumn = 0;
+			for (int step = 0; step < 24; step++) {
+				floors.add(feet.below());
+				Direction heading = ServerDigController.stairHeading(ServerDigController.towardTarget(6, 0, feet), Direction.EAST, last);
+				for (BlockPos cut : ServerDigController.stepCells(pattern, feet, heading)) if (floors.contains(cut)) kept = false;
+				feet = ServerDigController.stepTarget(pattern, feet, heading);
+				last = heading;
+				if (step >= 8 && Math.abs(feet.getX() - 6) <= 1 && Math.abs(feet.getZ()) <= 1) nearColumn++;
+			}
+			check(kept, pattern.wireName() + " toward a column never cuts the floor of a step it stood on");
+			check(nearColumn == 16, pattern.wireName() + " spirals within a block of the column once there");
+		}
+		return 10;
+	}
+
 	private static int solidColumnAssertions() {
 		java.util.Map<BlockPos, ServerDigController.Ground> seen = new java.util.HashMap<>();
 		java.util.Set<BlockPos> stood = new java.util.HashSet<>();
