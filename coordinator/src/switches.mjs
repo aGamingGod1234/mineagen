@@ -157,7 +157,7 @@ export const SWITCHES = Object.freeze([
 		readers: ['coordinator/src/kit-habit.mjs netherKitEnabled (per call)', 'coordinator/src/native-tool-runtime.mjs #netherKitGate (per call)', 'coordinator/src/skill-fits.mjs routeLine (per call)'] }),
 	// coordinator/src/skill-fits.mjs castFirstOn(environment): per call (routeLine, netherFoodNeed, portalEntryPrep).
 	entry({ name: 'route.castFirst', env: 'MINEAGEN_ROUTE_CAST_FIRST', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
-		reason: 'With the casting kit held (buckets or a carried frame, and flint_and_steel), the route names the portal before the surface food minimum, the trip wood, an iron re-trip, a lost shield and the armour, and down a mine the Nether kit check cooks raw meat carried but sends no hunt; 11 of 14 games of 6 Dec that made flint_and_steel never entered the Nether (#346). off is the A/B off arm.',
+		reason: 'With the casting kit held (buckets or a carried frame, and flint_and_steel), the route names the portal before the trip wood, an iron re-trip, a lost shield, the armour and a food search (a herd in view is still taken first), and down a mine the lit-portal line and the Nether kit check go in with the food carried (raw meat held is cooked, no hunt); 11 of 14 games of 6 Dec that made flint_and_steel never entered the Nether (#346). off is the route and kit-check off arm; the agent instructions name the portal first either way.',
 		readers: ['coordinator/src/skill-fits.mjs castFirstOn (per call)'] }),
 	// coordinator/src/native-tool-runtime.mjs #descentStockGate: per call.
 	entry({ name: 'stock.descentGate', env: 'MINEAGEN_DESCENT_STOCK_GATE', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',

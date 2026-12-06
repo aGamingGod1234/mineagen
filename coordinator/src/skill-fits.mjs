@@ -132,10 +132,11 @@ export const foodFloorOn = (environment = process.env) => getSwitch('stock.foodF
 const ENTRY_FOOD = 'food stocks are optional unless health or hunger is low';
 const ENTRY_KIT = 'offhand shield, full iron or better, and 16 cooked food or 128 food points before crossing';
 // route.castFirst: once the casting kit is held (buckets or a carried frame, and flint_and_steel), the frame comes before
-// the surface food minimum, the trip's wood, an iron re-trip, a lost shield and the armour. In the 6 Dec effort round 11
-// of 14 games that made flint_and_steel never reached the Nether: 5 kept those rows at the head for 93-155 minutes
-// (food hunts that raised 0-115 of 320 points), and 3 that lit a portal down a mine climbed back for food and never
-// returned. The walk into the lit portal still checks the shield, armour and food (the Nether kit), where the iron is.
+// the trip's wood, an iron re-trip, a lost shield and the armour, and before a search for food (a herd in view is still
+// taken first). In the 6 Dec effort round 11 of 14 games that made flint_and_steel never reached the Nether: 5 kept those
+// rows at the head for 78-141 minutes after it, and 3 that lit a portal down a mine climbed back for food and never
+// returned. The walk into the lit portal still checks the shield and armour there, where the iron is; down a mine it
+// cooks raw meat carried and sends no hunt, so a body with no food goes in with none.
 export const castFirstOn = (environment = process.env) => getSwitch('route.castFirst', environment).value;
 const CAST_FIRST_SKIPS = new Set(['food_stock', 'furnace', 'trip_wood', 'iron_trip', 'iron_pickaxe', 'shield', 'armour']);
 // Down a mine the food stock lets go (no climb back for it): the body crosses with what it carries, raw meat cooked.
@@ -706,7 +707,8 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		return portalStock(back) ?? line(PORTAL_ENTRY_NEXT, `${bed.skip}; ${held}`);
 	}
 	const castReady = castFirstOn(environment) && done(ROUTE.find(row => row.id === 'iron_kit'));
-	const stage = (instincts === true ? INSTINCT_ROUTE : ROUTE).find(row => !done(row) && !(castReady && CAST_FIRST_SKIPS.has(row.id)));
+	const skipped = row => castReady && CAST_FIRST_SKIPS.has(row.id) && (row.id !== 'food_stock' || facts.nearbyMeat === null);
+	const stage = (instincts === true ? INSTINCT_ROUTE : ROUTE).find(row => !done(row) && !skipped(row));
 	if (stage !== undefined) {
 		// Checked before lighting too: the sheep or wool in view now may be gone once the portal is lit.
 		const bed = stage.id === 'portal' ? portalBed(o, known, { lit: false }) : null;

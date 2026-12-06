@@ -22,16 +22,20 @@ const ARMOUR = [item('iron_helmet', 1, 'head'), item('iron_chestplate', 1, 'ches
 const cow = n => ({ stableId: `cow-${n}`, type: 'minecraft:cow', distance: 8, alive: true, x: 8, y: 64, z: n });
 
 test('on the surface with the casting kit, the frame comes before the food minimum (r4-c, minute 54)', () => {
-	// Wooden pickaxe, both buckets, flint_and_steel, a shield, 7 steaks and a raw beef, lava known, a cow in view: the route
-	// said "obtain cooked_beef count 21 ... before going down (food 115/320 points)" for 63 minutes.
+	// Wooden pickaxe, both buckets, flint_and_steel, a shield, 7 steaks and a raw beef, lava known: the route asked for
+	// "cooked_beef count 21 ... before going down (food 115/320 points)"; the food rows headed it for 30 minutes after
+	// flint_and_steel, 12 of them a search with no animal in view, and the stock fell to 0 by minute 89.
 	const items = [item('wooden_pickaxe'), item('shield', 1, 'offhand'), ...KIT, item('cobblestone', 183), item('cooked_beef', 7), item('beef', 1),
 		item('raw_iron', 1), item('dark_oak_planks', 3), item('crafting_table')];
-	const before = line(sample(items, { entities: [cow(1)] }), { known: lava(), environment: OFF });
-	assert.match(before, /^usual next step: obtain cooked_beef count \d+ .*before going down/);
+	assert.match(line(sample(items), { known: lava(), environment: OFF }), /^usual next step: obtain cooked_beef count \d+ .*before going down/);
 	// Only a stone pickaxe is missing for the dig to the lava (183 cobblestone held), then the cast.
-	assert.equal(line(sample(items, { entities: [cow(1)] }), { known: lava() }), 'usual next step: obtain stone_pickaxe (wooden pickaxe, no stone tools)');
-	const after = line(sample([item('stone_pickaxe'), ...items.slice(1)], { entities: [cow(1)] }), { known: lava() });
-	assert.match(after, /^usual next step: build nether_portal beside the lava pool \(casts the frame with your buckets and lights it\)/);
+	assert.equal(line(sample(items), { known: lava() }), 'usual next step: obtain stone_pickaxe (wooden pickaxe, no stone tools)');
+	const stone = [item('stone_pickaxe'), ...items.slice(1)];
+	assert.match(line(sample(stone), { known: lava() }), /^usual next step: build nether_portal beside the lava pool \(casts the frame with your buckets and lights it\)/);
+	// A herd in view is still taken first: the stock is one short hunt, not a search.
+	const herd = line(sample(stone, { entities: [cow(1)] }), { known: lava() });
+	assert.match(herd, /^usual next step: obtain cooked_beef count \d+ .*taking every cow in view, before going down/);
+	assert.equal(herd, line(sample(stone, { entities: [cow(1)] }), { known: lava(), environment: OFF }));
 });
 
 test('down a mine with the iron pickaxe lost, the frame comes before an iron re-trip (r8-c, minute 101)', () => {
