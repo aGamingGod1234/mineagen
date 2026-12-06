@@ -133,28 +133,6 @@ public final class WalkedRoute {
  }
  /** Whether the body stood (or swam or climbed) in this cell at some point this life or an earlier one. */
  public boolean contains(Point at) { return edges.containsKey(at); }
- /** Cells a stretch of route proves: see {@link #provenAround}. */
- public record Proven(Set<Point> floors, Set<Point> open) {}
- /**
-  * What the body's own steps within radius of at prove about the ground there: each footstep's floor held and its feet
-  * and head cells were open, and a step between two footsteps side by side and one block apart in height passed the
-  * lower one's column at the upper one's height (the headroom a dug staircase's way back up jumps through). A climbed
-  * footstep proves no floor.
-  */
- public Proven provenAround(Point at, double radius) {
-  Set<Point> floors=new HashSet<>(), open=new HashSet<>();
-  for (Map.Entry<Point,Set<Point>> e:edges.entrySet()) {
-   Point a=e.getKey();
-   if (a.distance(at)>radius) continue;
-   if (!climbable(a)) floors.add(new Point(a.dimension,a.x,a.y-1,a.z));
-   open.add(a); open.add(new Point(a.dimension,a.x,a.y+1,a.z));
-   for (Point b:e.getValue()) {
-    if (!b.dimension.equals(a.dimension) || Math.abs(a.x-b.x)+Math.abs(a.z-b.z)!=1 || a.y-b.y!=1) continue;
-    open.add(new Point(b.dimension,b.x,a.y,b.z)); open.add(new Point(b.dimension,b.x,a.y+1,b.z));
-   }
-  }
-  return new Proven(floors, open);
- }
  /** Remembered footsteps within radius of at: the stretch of route around a waypoint a leg could not reach. */
  public Set<Point> around(Point at, double radius) {
   Set<Point> out=new HashSet<>();

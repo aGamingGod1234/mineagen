@@ -133,8 +133,6 @@ public final class ServerTravelController implements ServerController {
 
 	private final double targetX, targetZ, targetY;
 	private boolean routeLeg;
-	/** A route leg's own trail near the body, as ground its legs may use (see {@link #trailGround}). */
-	private java.util.Map<BlockPos, BlockState> ownTrail = java.util.Map.of();
 	/** travel_to's own trip keeps the knockback margin on its forward legs (issue 2, K9); null on every other trip. */
 	private KnockbackHolds knockbackHolds;
 	private final double tolerance;
@@ -1007,36 +1005,6 @@ public final class ServerTravelController implements ServerController {
 		return false;
 	}
 
-	/** How far round the body a route leg takes its own trail as known ground. */
-	static final double TRAIL_REACH = 24.0D;
-
-	/**
-	 * The ground the body's own trail within {@code radius} proves (see WalkedRoute#provenAround), as a player walking back
-	 * along a way they came knows its steps without looking round at each: the stale stone or the gap memory holds over a
-	 * dug staircase's headroom (the cell above the head at its foot, outside the view while walking back) made the way
-	 * back up look shut. A cell goes in only while the world still matches what the step proved, so a floor since broken
-	 * or a gap since filled stays as the eye last saw it.
-	 */
-	static java.util.Map<BlockPos, BlockState> trailGround(ServerPlayer player, double radius) {
-		dev.agaminggod.mineagen.server.perception.WalkedRoute.Proven proven = dev.agaminggod.mineagen.server.perception.RouteMemory.of(player)
-				.provenAround(dev.agaminggod.mineagen.server.perception.RouteMemory.point(player), radius);
-		Level level = player.level();
-		java.util.Map<BlockPos, BlockState> ground = new java.util.HashMap<>();
-		for (dev.agaminggod.mineagen.server.perception.WalkedRoute.Point at : proven.floors()) {
-			BlockPos position = new BlockPos(at.x(), at.y(), at.z());
-			if (!level.hasChunkAt(position)) continue;
-			BlockState state = level.getBlockState(position);
-			if (state.getFluidState().isEmpty() && !state.getCollisionShape(level, position).isEmpty()) ground.put(position, state);
-		}
-		for (dev.agaminggod.mineagen.server.perception.WalkedRoute.Point at : proven.open()) {
-			BlockPos position = new BlockPos(at.x(), at.y(), at.z());
-			if (ground.containsKey(position) || !level.hasChunkAt(position)) continue;
-			BlockState state = level.getBlockState(position);
-			if (state.getFluidState().isEmpty() && state.getCollisionShape(level, position).isEmpty()) ground.put(position, state);
-		}
-		return ground;
-	}
-
 	private TickResult plan(ServerPlayer player, long nowEpochMs) {
 		if (onMagma(player)) apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), true, false, false, nowEpochMs);
 		else releaseInput();
@@ -1054,7 +1022,6 @@ public final class ServerTravelController implements ServerController {
 		MinecraftNavigationWorld world = new MinecraftNavigationWorld(player.level(), player);
 		// Legs are walked by navigation, which opens wooden doors and gates: seen ground behind one is a leg's reach.
 		MinecraftNavigationWorld legs = new MinecraftNavigationWorld(player.level(), player).opensDoors();
-		if (routeLeg) legs.withWalkedGround(ownTrail = trailGround(player, TRAIL_REACH));
   // The ordinary checkpoint picker accepts a height band; it would keep choosing this shaft's own floor forever.
   if(routeLeg && Double.isFinite(targetY) && targetY>player.getY()+0.6D && Math.hypot(targetX-player.getX(),targetZ-player.getZ())<0.8D) {
    if(!build) return fail(player,"NO_ROUTE","This remembered shaft needs blocks to pillar up; build is false");
@@ -1078,8 +1045,7 @@ public final class ServerTravelController implements ServerController {
 		}
 		if (DEBUG) LOGGER.info("TRAVEL_PICK at={} left={} next={} failedLegs={} refused={} looks={} pickMs={}", cell(feet(player)),
 				format(left(player.position())), next == null ? "-" : cell(next.feet()) + " left " + format(next.left()), failedLegs, refused.size(), looks,
-				format((System.nanoTime() - pickStarted) / 1.0E6D) + " columns=" + java.util.Arrays.toString(TravelCheckpoints.LAST_PICK.get())
-				+ (routeLeg ? " trail=" + ownTrail.size() : ""));
+				format((System.nanoTime() - pickStarted) / 1.0E6D) + " columns=" + java.util.Arrays.toString(TravelCheckpoints.LAST_PICK.get()));
 		if (next != null) {
 			legFinal = next.finalApproach();
 			startForwardLeg(player, next.feet(), nowEpochMs);
@@ -1223,7 +1189,6 @@ public final class ServerTravelController implements ServerController {
 				nowEpochMs, LEG_TIMEOUT_MS, true);
 		BiPredicate<ServerPlayer, BlockPos> seal = legSealPermission(build, mayModify);
 		if (seal != null) leg.sealsLava(seal);
-		if (!ownTrail.isEmpty()) leg.withWalkedGround(ownTrail);
 		phase = Phase.LEG;
 	}
 
