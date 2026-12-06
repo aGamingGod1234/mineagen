@@ -23,8 +23,9 @@ function actionText(name, args) {
 }
 const limitMap = (map, size) => { while (map.size > size) map.delete(map.keys().next().value); return map; };
 const LINK_LIMIT = 4096;
-// A restart restores action links from the end of the previous session's newest file and roll, this much of each.
-const RESTORE_TAIL_BYTES = 2 * MiB;
+// A restart reads action links back from every kept earlier session, newest file first, up to this many bytes in all
+// (the default retention keeps at most 3 sessions x 3 files x 4 MiB per bot).
+const RESTORE_BUDGET_BYTES = 64 * MiB;
 // Today's budget: per bot and session an active file and two rolls of 4 MiB, and the four newest sessions in the folder.
 export const DEFAULT_DECISION_LOG_RETENTION = Object.freeze({ maxFileBytes: 4 * MiB, retainedGenerations: 2, keepSessions: 4, maxPending: 64 });
 const SESSION_FILE = /^decision-\d+-[a-zA-Z0-9-]+--[a-zA-Z0-9_-]+\.jsonl(?:\.\d+)?$/;
@@ -35,7 +36,7 @@ const SESSION_FILE = /^decision-\d+-[a-zA-Z0-9-]+--[a-zA-Z0-9_-]+\.jsonl(?:\.\d+
  * pruned at startup (repeated in each rotated and coverage row, since the first file can rotate away), rotated (first row of each new file) the rows the dropped oldest roll held, gap the rows a full
  * queue dropped or a failed write lost before it, and coverage (at close) the totals. Live action-to-decision links are
  * kept in memory; action_link and tool_result rows carry them on disk. A new session (a coordinator restart) first reads
- * the previous session's links back, so a result of an action the old coordinator started still names its decision.
+ * the kept earlier sessions' links back, so a result of an action an old coordinator started still names its decision.
  */
 export class DecisionLog {
  #directory; #session; #enabled; #now; #rotation; #keepSessions; #queue; #sinks = new Map(); #latest = new Map();
@@ -195,7 +196,11 @@ export class DecisionLog {
    catch (error) { this.#lose(stats, 'failedWrites', time, lost ? gap : null); throw error; }
    this.#count(stats, (lost ? 2 : 1), Buffer.byteLength(lines), time);
   });
-  if (!accepted) this.#lose(stats, 'droppedRows', time, lost ? gap : null);
+  if (!accepted) {
+   this.#lose(stats, 'droppedRows', time, lost ? gap : null);
+   // A dropped result still counts as unlinked when it has no link, once restored links are in.
+   if (resolveLink !== null) void this.#ready.then(resolveLink);
+  }
  }
  #lose(stats, field, time, earlier) {
   const gap = stats.gap;
@@ -239,24 +244,37 @@ export class DecisionLog {
    droppedRows: stats.droppedRows, failedWrites: stats.failedWrites, unreportedGap: stats.gap.droppedRows + stats.gap.failedWrites > 0 ? { ...stats.gap } : null,
    linkEvictions: this.#linkEvictions, unlinkedResults: this.#unlinkedResults, queueDropped: this.#queue.droppedCount, retention: this.#retention(), prunedSessions: this.#pruned };
  }
- /** Reads the action links of the newest earlier session back into memory; links this session already made win. */
+ /**
+  * Reads the action links of the kept earlier sessions back into memory, newest session and file first; a newer row wins
+  * over an older one, and links this session already made win over all of them.
+  */
  async #restoreLinks() {
   let names; try { names = await readdir(this.#directory); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
   const sessionOf = name => name.slice(9, name.indexOf('--'));
-  const previous = [...new Set(names.filter(n => SESSION_FILE.test(n)).map(sessionOf))].filter(s => s !== this.#session)
-   .sort((a, b) => Number(b.split('-')[0]) - Number(a.split('-')[0]))[0];
-  if (previous === undefined) return;
-  const files = names.filter(n => SESSION_FILE.test(n) && sessionOf(n) === previous && /\.jsonl(?:\.1)?$/.test(n))
-   .sort((a, b) => (a.endsWith('.1') ? 0 : 1) - (b.endsWith('.1') ? 0 : 1));
+  const generation = name => Number(/\.jsonl\.(\d+)$/.exec(name)?.[1] ?? 0);
+  // The sessions pruning keeps: an action can outlive more than one restart.
+  const sessions = [...new Set(names.filter(n => SESSION_FILE.test(n)).map(sessionOf))].filter(s => s !== this.#session)
+   .sort((a, b) => Number(b.split('-')[0]) - Number(a.split('-')[0])).slice(0, Math.max(1, this.#keepSessions - 1));
   const restored = new Map();
-  for (const name of files) {
-   for (const line of await tailLines(path.join(this.#directory, name), RESTORE_TAIL_BYTES)) {
-    let row; try { row = JSON.parse(line); } catch { continue; }
-    if ((row?.type !== 'action_link' && row?.type !== 'tool_result') || typeof row.decisionId !== 'string' || row.actionId == null || row.agentId == null) continue;
-    restored.set(`${row.agentId}:action:${row.actionId}`, { decisionId: row.decisionId, callId: row.callId ?? null });
+  let budget = RESTORE_BUDGET_BYTES;
+  for (const session of sessions) {
+   const files = names.filter(n => SESSION_FILE.test(n) && sessionOf(n) === session).sort((a, b) => generation(a) - generation(b));
+   for (const name of files) {
+    if (budget <= 0 || restored.size >= LINK_LIMIT) break;
+    const { lines, bytes } = await tailLines(path.join(this.#directory, name), budget);
+    budget -= bytes;
+    for (let index = lines.length - 1; index >= 0; index--) {
+     const line = lines[index];
+     if (!line.includes('"action_link"') && !line.includes('"tool_result"')) continue;
+     let row; try { row = JSON.parse(line); } catch { continue; }
+     if ((row?.type !== 'action_link' && row?.type !== 'tool_result') || typeof row.decisionId !== 'string' || row.actionId == null || row.agentId == null) continue;
+     const key = `${row.agentId}:action:${row.actionId}`;
+     if (!restored.has(key)) restored.set(key, { decisionId: row.decisionId, callId: row.callId ?? null });
+    }
    }
   }
-  for (const [key, value] of [...restored].slice(-LINK_LIMIT)) if (!this.#links.has(key)) this.#link(key, value);
+  // Oldest first, so the newest links are the last the link limit evicts.
+  for (const [key, value] of [...restored].slice(0, LINK_LIMIT).reverse()) if (!this.#links.has(key)) this.#link(key, value);
  }
  async #prune() {
   let names; try { names = await readdir(this.#directory); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
@@ -295,7 +313,7 @@ export class DecisionLog {
  }
 }
 
-/** The complete lines in the last maxBytes of a file (a cut first line is dropped). */
+/** The complete lines in the last maxBytes of a file (a cut first line is dropped), and the bytes read. */
 async function tailLines(file, maxBytes) {
  const handle = await open(file, 'r');
  try {
@@ -304,6 +322,6 @@ async function tailLines(file, maxBytes) {
   const buffer = Buffer.alloc(size - start);
   await handle.read(buffer, 0, buffer.length, start);
   const lines = buffer.toString('utf8').split('\n');
-  return start > 0 ? lines.slice(1) : lines;
+  return { lines: start > 0 ? lines.slice(1) : lines, bytes: buffer.length };
  } finally { await handle.close(); }
 }

@@ -305,6 +305,37 @@ test('restored links never replace a link the new session made, and a later sess
  assert.ok(secondResult, 'the second session linked its own action to its own decision, not the first session\'s');
 });
 
+test('an action that outlives two restarts, or whose link rolled two files back, still links its result', async t => {
+ const directory = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-'));
+ t.after(() => rm(directory, { recursive: true, force: true }));
+ // Small files: the first session's link rolls back to .2 under later rows of the same session.
+ const first = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 1_000, sessionId: 'first', rotation: { maxFileBytes: 4096, retainedGenerations: 2 } });
+ call(first);
+ for (let i = 0; i < 12; i++) first.actionResult(record.agentId, { actionId: `filler-${i}`, state: 'SUCCEEDED', message: 'x'.repeat(400) });
+ await first.close();
+ const names = await readdir(directory);
+ const linkFile = (await Promise.all(names.map(async name => [name, await readFile(path.join(directory, name), 'utf8')])))
+  .find(([, content]) => content.includes('"tool_result"'))?.[0];
+ assert.match(linkFile, /\.jsonl\.2$/, 'the link sits two files back');
+ const decisionId = (await rowsOf(directory)).find(row => row.type === 'decision')?.decisionId;
+ // A second coordinator never hears of the action; a third gets its result.
+ const second = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 2_000, sessionId: 'second' });
+ second.actionResult(record.agentId, { actionId: 'other', state: 'SUCCEEDED' }); await second.close();
+ const third = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 3_000, sessionId: 'third' });
+ third.actionResult(record.agentId, { actionId: 'a1', state: 'SUCCEEDED', message: 'third' }); await third.close();
+ const result = (await rowsOf(directory)).find(row => row.type === 'action_result' && row.result?.message === 'third');
+ assert.equal(result.decisionId, decisionId);
+});
+
+test('results a full queue drops still count as unlinked in coverage', async t => {
+ const { log, directory } = await fixture(t, { maxPending: 1 });
+ for (let i = 0; i < 5; i++) log.actionResult(record.agentId, { actionId: `unknown-${i}`, state: 'SUCCEEDED' });
+ await log.close();
+ const coverage = (await rowsOf(directory)).find(row => row.type === 'coverage');
+ assert.equal(coverage.droppedRows, 4);
+ assert.equal(coverage.unlinkedResults, 5);
+});
+
 test('the reader shows each gap: rotated-away rows, dropped rows and pruned sessions', () => {
  const out = timeline([
   { type: 'session_start', time: 1, agentId: 'a', prunedSessions: [{ session: '5-old', files: 3, bytes: 9 }] },
