@@ -323,7 +323,7 @@ export const SWITCHES = Object.freeze([
 		readers: ['ReflexScheduler.java eatThrough (class load)'] }),
 	// ReflexActions.java Defend.throwRoom: static, class load (tests reassign it).
 	entry({ name: 'reflex.throwRoom', env: 'MINEAGEN_THROW_ROOM', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
-		reason: 'In a melee fight the body keeps a hit\'s measured throw (2.7 blocks) from a lethal edge: the step in off an edge uses it, and a run from melee stops with 4 cells of floor ahead instead of running to a dead end. Traced Nether fight rooms: all 15 falls into lava came within 1.5 s of a hit, 11 after a run to the walkway\'s end. off is the A/B off arm.',
+		reason: 'In a melee fight a run from melee, or a walk back, stops with 4 cells of floor ahead of a lethal edge (a hit\'s measured 2.7-block throw, rounded up, and one) instead of running to a dead end; the step in off an edge keeps the 1.4-block melee shove. Traced Nether fight rooms: all 15 falls into lava came within 1.5 s of a hit, 11 after a run to the walkway\'s end. off is the A/B off arm.',
 		readers: ['ReflexActions.java Defend.throwRoom (class load)'] }),
 	// Watcher.java enabled(): per call.
 	entry({ name: 'watch', property: 'mineagen.watch', side: 'server', default: false, parser: flag({ token: 'true', means: 'on', trim: true, anyCase: true }), status: 'diagnostic',
