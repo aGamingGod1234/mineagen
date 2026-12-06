@@ -281,6 +281,30 @@ test('death drops in another dimension stay a lead with that dimension and a pau
 	assert.match(deathDropsLead(recovery, { x: 70, y: 67, z: 91 }, 'minecraft:the_nether', []), /^death drops 7m E @77,67,91: iron_chestplate, iron_sword \(/);
 	assert.equal(deathDropsLead({ ...recovery, dropTicking: { ...recovery.dropTicking, tickedSeconds: 300 } }, { x: 0, y: 0, z: 0 }, 'minecraft:overworld', []), null);
 });
+test('death drops at the death spot name the ground near it that is out of sight from here', async () => {
+	const { deathDropsLead } = await import('../src/live-task-view.mjs');
+	const { respawnLead, deathSiteSight } = await import('../src/respawn-recovery.mjs');
+	// Issue 334 room: the shield lies in a one-block nook behind a stone block 4 blocks west of the death cell 0,200,0.
+	const recovery = {
+		lastDeath: { dimensionId: 'minecraft:overworld', x: 0.5, y: 200, z: 0.5 },
+		lastLostInventory: [{ itemId: 'minecraft:shield', count: 1 }, { itemId: 'minecraft:iron_leggings', count: 1 }],
+		dropTicking: { simulationDistance: 6, tickedSeconds: 60, tickingNow: true },
+	};
+	const spot = (outOfSight) => ({ world: { dimension: 'minecraft:overworld' }, position: { x: 0.5, y: 200, z: 0.5 },
+		routeMemory: { death: { dimension: 'minecraft:overworld', x: 0, y: 200, z: 0, outOfSight } } });
+	const hidden = spot({ radius: 4, floorCells: 75, outOfSight: 2, nearest: [{ x: -4, y: 200, z: 0, cover: 'minecraft:stone' }, { x: 4, y: 200, z: 4, cover: 'minecraft:obsidian' }] });
+	assert.equal(deathDropsLead(recovery, { x: 0.5, y: 200, z: 0.5 }, 'minecraft:overworld', [], hidden),
+		'death drops 0m @0,200,0: shield, iron_leggings (~4 min of drop time left, ageing); out of sight from here, where unseen drops can lie: 2 of 75 floor cells within 4 of the death spot, nearest -4,200,0 behind stone; 4,200,4 behind obsidian');
+	assert.match(respawnLead(recovery, hidden), /\. Out of sight from here, where unseen drops can lie: 2 of 75 floor cells within 4 of the death spot, nearest -4,200,0 behind stone; 4,200,4 behind obsidian\.$/);
+	assert.equal(deathSiteSight(recovery.lastDeath, spot({ radius: 4, floorCells: 75, outOfSight: 0, nearest: [] })), 'all 75 floor cells within 4 of the death spot are in sight from here');
+	// Named rows past the cap are counted.
+	assert.match(deathSiteSight(recovery.lastDeath, spot({ radius: 4, floorCells: 75, outOfSight: 9, nearest: [{ x: -4, y: 200, z: 0 }] })), /nearest -4,200,0 \+8 more$/);
+	// The fact of another death spot, or none, adds nothing.
+	const other = spot({ radius: 4, floorCells: 75, outOfSight: 2, nearest: [] }); other.routeMemory.death.x = 30;
+	assert.equal(deathSiteSight(recovery.lastDeath, other), null);
+	assert.equal(deathSiteSight(recovery.lastDeath, { routeMemory: { death: { dimension: 'minecraft:overworld', x: 0, y: 200, z: 0 } } }), null);
+	assert.doesNotMatch(deathDropsLead(recovery, { x: 0.5, y: 200, z: 0.5 }, 'minecraft:overworld', [], null), /out of sight/);
+});
 test('a do_step becomes the current intent and its call still runs as the model could have made it',async()=>{
  const views=new LiveTaskViews();await views.observe(record,observation());const sent=[];
  const runtime=new NativeToolRuntime({bridge:{send:(...args)=>{sent.push(args);return Promise.resolve();}},taskPlan:(r,tool)=>views.operate(r,tool)});
