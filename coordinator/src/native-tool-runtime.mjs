@@ -162,6 +162,8 @@ function offWay(row, player, args) {
 
 // The model's tool behind a blocking walk's action, for the ore lead's resume line.
 const BLOCKING_WALK_TOOLS = Object.freeze({ navigate_to: 'moveTo', travel_to: 'travelTo' });
+// Blocks from a walk's target within which a vein is the one the walk is going for.
+const ORE_LEAD_TARGET = 4;
 
 export class NativeToolRuntime {
 	#bridge;
@@ -1690,7 +1692,12 @@ export class NativeToolRuntime {
 		if (!rows.some((row) => !state.known.some((other) => sameVein(other, row)))) return null;
 		const items = observation?.inventory?.items ?? [];
 		let needed;
-		const lead = stepOreLead({ step: verb, observation, known: state.known, needed: (blockId) => (needed ??= oreNeeded(neededNames()))(blockId),
+		// The vein this walk is going for (the take: travel_to @ore) is no news to it: a new step, it re-noticed its own vein
+		// 0.6 s after the take began in 10 of 10 ore-lead room games. Only that vein: one passed and declined may come up later.
+		const args = active.arguments;
+		const goingFor = (row) => [args?.x, args?.z].every(Number.isFinite)
+			&& Math.hypot(row.x + 0.5 - args.x, Number.isFinite(args.y) ? row.y + 0.5 - args.y : 0, row.z + 0.5 - args.z) <= ORE_LEAD_TARGET;
+		const lead = stepOreLead({ step: verb, observation, known: [...state.known, ...rows.filter(goingFor)], needed: (blockId) => (needed ??= oreNeeded(neededNames()))(blockId),
 			harvests: (blockId) => harvestable(blockId, items) });
 		for (const row of rows) if (!state.known.some((other) => sameVein(other, row))) state.known.push(row);
 		state.known = state.known.slice(-64);

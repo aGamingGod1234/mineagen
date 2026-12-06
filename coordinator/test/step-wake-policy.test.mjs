@@ -310,6 +310,20 @@ test('a blocking walk the ore stop cannot reach leaves no stale ore line for the
 	}
 });
 
+test('the walk going for a vein is not woken for that vein again; another needed vein still wakes it', async () => {
+	// Ore-lead rooms round 4: the take walk (travel_to @ore) is a new step and re-noticed its own vein 0.6 s later, 10 of 10 games.
+	const { run, planner, rows } = await startWithStep({ verb: 'travel_to', target: { x: 9, y: 60, z: 0 }, why: 'take the iron', until: 'arrived' }, { items: PICK });
+	try {
+		run.bridge.emit('observation', sightedSample(2, [vein('minecraft:iron_ore', 9, 9)]));
+		await settle();
+		assert.equal(planner.requests.length, 1, 'the walk is going for this vein: no notice');
+		assert.ok(!rows.some(({ event, verdict }) => event === 'native_wake_filtered' && verdict === 'wake'));
+		run.bridge.emit('observation', sightedSample(3, [vein('minecraft:iron_ore', 9, 9), vein('minecraft:iron_ore', -12, 12)]));
+		await eventually(() => planner.requests.length === 2);
+		assert.match(planner.requests[1].input, /@-12,60,0/, 'a different needed vein on the way still wakes it');
+	} finally { await run.coordinator.stop(); }
+});
+
 test('needed ore stays folded when the pickaxe cannot mine it or it is out of reach, and wakes once it comes within reach', async () => {
 	const { run, planner } = await startWithStep();
 	try {
