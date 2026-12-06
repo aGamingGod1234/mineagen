@@ -7,6 +7,13 @@ const { window: saved } = JSON.parse(readFileSync(new URL('./fixtures/portal-roo
 
 // Recorded command/terminal receipt/RCON positions; frontier and bridge sequencing are reconstructed.
 async function probe(run, { position = saved.before.position, frame = null, health = 20 } = {}) {
+	// The recording walked nearest first; find.portalFarFirst would pick the farther passage first.
+	const farFirst = process.env.MINEAGEN_PORTAL_FAR_FIRST;
+	process.env.MINEAGEN_PORTAL_FAR_FIRST = 'off';
+	try { return await probeNearest(run, { position, frame, health }); }
+	finally { if (farFirst === undefined) delete process.env.MINEAGEN_PORTAL_FAR_FIRST; else process.env.MINEAGEN_PORTAL_FAR_FIRST = farFirst; }
+}
+async function probeNearest(run, { position, frame, health }) {
  const record = { agentId: 'portal-entry', goalRevision: 1, provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low' };
  const target = saved.arguments;
  const o = { player: { ...position, health }, world: { worldId: 'entry', dimension: 'minecraft:overworld' },

@@ -118,6 +118,14 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'find.portalSkipFailed', env: 'MINEAGEN_PORTAL_SKIP_FAILED', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The portal-room search remembers a passage spot it could not walk to and tries the next one instead of handing back the same spot: a 27 Nov twelve-eyes game spent 87 min inside a stronghold, handed back the same unreachable spots 3-5 times each and never came within 40 blocks of the portal room; off is the A/B off arm.',
 		readers: ['coordinator/src/find-portal-room.mjs skipFailed (per call)'] }),
+	// coordinator/src/find-portal-room.mjs farFirst(): per call.
+	entry({ name: 'find.portalFarFirst', env: 'MINEAGEN_PORTAL_FAR_FIRST', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'The portal-room search walks to the seen open spot farthest from ground it already stood on (within 12 blocks) instead of the nearest one: nearest first walked 1-3 block legs back and forth inside 15 blocks of a stronghold start and handed back after 70 blocks; off is the A/B off arm.',
+		readers: ['coordinator/src/find-portal-room.mjs farFirst (per call)'] }),
+	// coordinator/src/find-portal-room.mjs breakDoors(): per call.
+	entry({ name: 'find.portalDoors', env: 'MINEAGEN_PORTAL_DOORS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'The portal-room search breaks a shut iron door it sees with the pickaxe and walks on through it, and retries spots it failed to reach behind that door: every recorded stronghold game that reached the room broke 1-3 iron doors first (the model did it between handbacks), and on a start whose only way in passes an iron door the search alone never got past it; off is the A/B off arm.',
+		readers: ['coordinator/src/find-portal-room.mjs breakDoors (per call)'] }),
 	// coordinator/src/find-eyes.mjs longLegs(): per call.
 	entry({ name: 'find.eyeLongLegs', env: 'MINEAGEN_EYE_LONG_LEGS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The eye search walks up to 300 blocks between throws while the eye keeps its bearing or the throw\'s crossing puts the stronghold far ahead, counts its search circle from the last throw, and walks on instead of throwing over the sea: a 27 Nov twelve-eyes game threw 8 eyes 60 blocks apart on one bearing over an ocean, lost 7 and never reached a stronghold about 1,000 blocks off; off is the A/B off arm.',
@@ -266,6 +274,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'reflex.plugInflow', property: 'mineagen.reflex.plugInflow', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Before stepping back from lava seen coming, the lava reflex puts one block in the cell it flows in through; 1 of 7 lava deaths in 8 fresh games backed off a dug-into flow that then followed it.',
 		readers: ['ReflexActions.java LeaveFire.PLUG_INFLOW (class load)'] }),
+	// ServerObservationCollector.java PASSAGE_ROWS: class load.
+	entry({ name: 'perception.passageRows', property: 'mineagen.perception.passageRows', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
+		reason: 'Each block kind keeps 8 rows near the body; nearest first, a corridor of one material (a stronghold\'s brick) filled them within about 2 blocks, so open corridors read as dead ends (24 of 30 "no unvisited passage" handbacks were open halls). Half of each kind\'s rows now go to the farthest visible floor a body can stand on; false keeps nearest first (A/B off arm).',
+		readers: ['ServerObservationCollector.java PASSAGE_ROWS (class load)'] }),
 	// FarSight.java SPAWNER_PLATFORM: static final, class load.
 	entry({ name: 'perception.spawnerPlatform', property: 'mineagen.perception.spawnerPlatform', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Far sight names a fortress\'s raised spawner platform (structure "nether fortress spawner platform") when a clear line reaches one of its generated blocks within 64 blocks, and the spawner search walks to it. In 26 fortress-entry games 13 never saw the spawner (closest 9.5-34 m) and the rest saw it only at 3-7 m: the platform floor hides it from the bridges below. false drops the rows.',
