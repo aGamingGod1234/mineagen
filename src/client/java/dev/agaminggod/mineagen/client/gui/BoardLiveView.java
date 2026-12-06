@@ -198,7 +198,7 @@ final class BoardLiveView {
 		AgentControlPresentation.StateCue cue = AgentControlPresentation.stateCue(agent.state());
 		int stateColor = ConsoleTheme.stateColor(cue.tone());
 		ConsoleDraw.surface(graphics, ix, y + 2, 5, 5, ConsoleDraw.RADIUS_SMALL, stateColor);
-		String state = AgentControlPresentation.stateLabel(agent.state());
+		String state = AgentControlPresentation.stateLabel(agent);
 		graphics.text(font, ConsoleText.strong(state), ix + 9, y, stateColor, false);
 		if (!frame.inState().isEmpty()) {
 			int after = ix + 9 + ConsoleText.strongWidth(font, state) + 8;

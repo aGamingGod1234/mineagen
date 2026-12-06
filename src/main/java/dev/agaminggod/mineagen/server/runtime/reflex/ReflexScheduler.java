@@ -102,7 +102,13 @@ public final class ReflexScheduler {
 
 	private static final class State {
 		final ReflexSpec.Rule rule;
-		final long installedTick;
+		/** Start of the rule's lifetime: its install, or the coordinator's resend after an outage ({@link #replace}). */
+		long installedTick;
+		/**
+		 * A coordinator default kept through a coordinator outage ({@link #keepDefaults}). Its lifetime does not run out while
+		 * no coordinator can renew it: the body keeps its survival floor however long the outage lasts.
+		 */
+		boolean orphaned;
 		final boolean floor;
 		/** A floor rule is over the firings-a-minute limit; it wakes the model again only after dropping back under it. */
 		boolean overRate;
@@ -160,6 +166,7 @@ public final class ReflexScheduler {
 		 */
 		State carriedTo(ReflexSpec.Rule next) {
 			State state = new State(next, installedTick);
+			state.orphaned = orphaned;
 			state.overRate = overRate;
 			state.lastTruth = lastTruth;
 			state.pendingUntil = pendingUntil;
@@ -229,6 +236,11 @@ public final class ReflexScheduler {
 				state = previous.carriedTo(rule);
 				carried.add(rule.id());
 			} else state = new State(rule, now);
+			// The coordinator is back and resent a default it kept through the outage: its lifetime starts again now.
+			if (state.orphaned) {
+				state.orphaned = false;
+				state.installedTick = now;
+			}
 			next.put(rule.id(), state);
 		}
 		Decision decision = Decision.NONE;
@@ -342,7 +354,7 @@ public final class ReflexScheduler {
 			Sense sense = senses.getOrDefault(state.rule.id(), Sense.FALSE);
 			boolean exhausted = state.rule.maxFirings() > 0 && state.fired >= state.rule.maxFirings()
 					&& (current == null || !current.ruleId().equals(state.rule.id()));
-			String why = now >= state.expiresAt() ? "ttl reached" : sense.until() ? "until condition holds" : exhausted ? "maxFirings reached" : null;
+			String why = !state.orphaned && now >= state.expiresAt() ? "ttl reached" : sense.until() ? "until condition holds" : exhausted ? "maxFirings reached" : null;
 			if (why == null) continue;
 			if (current != null && current.ruleId().equals(state.rule.id())) {
 				ended = current;
@@ -633,10 +645,11 @@ public final class ReflexScheduler {
 	}
 
 	/**
-	 * The coordinator is gone: keep only its default rules (the body's survival floor), each with its own state and lifetime,
-	 * and drop the model's rules with the plans they served. A running firing ends without a cooldown, so a default whose
+	 * The coordinator is gone: keep only its default rules (the body's survival floor), each with its own state, and drop the
+	 * model's rules with the plans they served. A running firing ends without a cooldown, so a default whose
 	 * hazard still holds starts again on the next step, and yields owed to a model command (cancelled with the coordinator) are
-	 * forgotten.
+	 * forgotten. The kept rules do not expire until the coordinator resends them: their lifetime is for a coordinator to renew,
+	 * and a long outage must not leave the body with no fire, fall or creeper reflexes.
 	 */
 	public Decision keepDefaults(long now) {
 		lastTick = Math.max(lastTick, now);
@@ -652,6 +665,7 @@ public final class ReflexScheduler {
 		for (State state : states.values()) {
 			state.suppressed = false;
 			state.yieldedTrigger = false;
+			state.orphaned = true;
 		}
 		deferredYield = null;
 		deferredYielded = false;
@@ -838,7 +852,9 @@ public final class ReflexScheduler {
 					: current != null && current.ruleId().equals(state.rule.id()) ? "firing"
 					: now < state.cooldownUntil ? "cooldown"
 					: state.suppressed || state.yieldedTrigger ? "yielded" : "armed";
-			rows.add(new RuleStatus(state.rule.id(), state.rule.kind(), label, state.fired, Math.max(0L, state.expiresAt() - now), state.disabledReason));
+			// A kept default has no end while the coordinator is gone (a large finite number keeps seconds arithmetic safe).
+			long expiresIn = state.orphaned ? Integer.MAX_VALUE : Math.max(0L, state.expiresAt() - now);
+			rows.add(new RuleStatus(state.rule.id(), state.rule.kind(), label, state.fired, expiresIn, state.disabledReason));
 		}
 		return List.copyOf(rows);
 	}
