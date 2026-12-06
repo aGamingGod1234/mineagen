@@ -37,7 +37,10 @@ public final class PovSession {
 	private final String agentName;
 	private final String agentSelector;
 	private final PovMode mode;
-	private final ResourceKey<Level> operatorDimension;
+	private final ResourceKey<Level> homeDimension;
+	/** The level the session last left the body in: home, or the agent's level while a spectator follows it. */
+	private ResourceKey<Level> bodyDimension;
+	private Home home;
 	private final long startedAtEpochMs;
 	private final PovStatePublisher publisher;
 	private final OperatorBodyController controller;
@@ -71,7 +74,8 @@ public final class PovSession {
 		this.agentName = Objects.requireNonNull(agentName, "agentName must not be null");
 		this.agentSelector = Objects.requireNonNull(agentSelector, "agentSelector must not be null");
 		this.mode = Objects.requireNonNull(mode, "mode must not be null");
-		this.operatorDimension = Objects.requireNonNull(operatorDimension, "operatorDimension must not be null");
+		this.homeDimension = Objects.requireNonNull(operatorDimension, "operatorDimension must not be null");
+		this.bodyDimension = homeDimension;
 		this.lastOperatorPosition = Objects.requireNonNull(operatorPosition, "operatorPosition must not be null");
 		this.startedAtEpochMs = startedAtEpochMs;
 		this.publisher = Objects.requireNonNull(publisher, "publisher must not be null");
@@ -92,7 +96,11 @@ public final class PovSession {
 	public String agentSelector() { return agentSelector; }
 	public PovMode mode() { return mode; }
 	public boolean takeover() { return mode == PovMode.TAKEOVER; }
-	ResourceKey<Level> operatorDimension() { return operatorDimension; }
+	/** The level the operator started in; leaving the session puts the body back there. */
+	ResourceKey<Level> homeDimension() { return homeDimension; }
+	ResourceKey<Level> bodyDimension() { return bodyDimension; }
+	/** True while a spectator's body waits in the agent's level instead of at home. */
+	boolean following() { return home != null; }
 	long startedAtEpochMs() { return startedAtEpochMs; }
 	PovStatePublisher publisher() { return publisher; }
 	OperatorBodyController controller() { return controller; }
@@ -128,6 +136,36 @@ public final class PovSession {
 		double distance = Math.sqrt(position.distanceToSqr(lastOperatorPosition));
 		lastOperatorPosition = position;
 		return distance;
+	}
+
+	/**
+	 * Where the body stood and what it could do before a spectator first followed the agent out of its level. The
+	 * first departure is kept: later hops between the agent's levels do not overwrite it.
+	 */
+	record Home(Vec3 position, float yaw, float pitch, boolean invulnerable, boolean mayfly, boolean flying) {
+		Home {
+			Objects.requireNonNull(position, "position must not be null");
+		}
+	}
+
+	void leaveHome(Home departure) {
+		if (home == null) home = Objects.requireNonNull(departure, "departure must not be null");
+	}
+
+	/** Ends following and returns where the body left from, or null when it never left. */
+	Home takeHome() {
+		Home departure = home;
+		home = null;
+		return departure;
+	}
+
+	/**
+	 * The session itself moved the body: the new level and position become the baseline, so the move is not read as
+	 * the operator changing dimension or being teleported.
+	 */
+	void bodyMovedBySession(ResourceKey<Level> level, Vec3 position) {
+		bodyDimension = Objects.requireNonNull(level, "level must not be null");
+		lastOperatorPosition = Objects.requireNonNull(position, "position must not be null");
 	}
 
 	/**

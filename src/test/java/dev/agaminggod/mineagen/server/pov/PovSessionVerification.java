@@ -24,6 +24,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 /** Headless checks for the POV session rules: command grammar, reservations, exits, body damage and lifecycle. */
 public final class PovSessionVerification {
@@ -39,6 +41,7 @@ public final class PovSessionVerification {
 		verifyTakeoverExclusion();
 		verifyStartDecisions();
 		verifyExitSelection();
+		verifyDimensionFollow();
 		verifyBodyDamage();
 		verifyLifecycleTable();
 		verifyExitLifecycle();
@@ -179,10 +182,14 @@ public final class PovSessionVerification {
 				"operator dimension change ends the session");
 		check(stays(observe(PovMode.TAKEOVER).moved(32.0D)), "32 blocks is still not a teleport");
 		expectExit(observe(PovMode.TAKEOVER).moved(32.5D), PovExitReason.OPERATOR_TELEPORTED, "a long jump is a teleport");
-		expectExit(observe(PovMode.SPECTATE).agentElsewhere(), PovExitReason.AGENT_DIMENSION_CHANGED,
-				"agent dimension change ends the session");
-		check(stays(observe(PovMode.SPECTATE).agentElsewhere().agentAbsent()),
+		expectExit(observe(PovMode.TAKEOVER).agentElsewhere(), PovExitReason.AGENT_DIMENSION_CHANGED,
+				"agent dimension change ends a takeover");
+		check(stays(observe(PovMode.SPECTATE).agentElsewhere()),
+				"agent dimension change keeps spectating: the body follows it (#343)");
+		check(stays(observe(PovMode.TAKEOVER).agentElsewhere().agentAbsent()),
 				"an absent agent is not judged by dimension");
+		expectExit(observe(PovMode.SPECTATE).agentElsewhere().operatorDimensionChanged(), PovExitReason.OPERATOR_DIMENSION_CHANGED,
+				"a spectator's own unplanned dimension change still ends the session");
 		check(PovExitReason.agentDimensionMessage("minecraft:the_nether", PovMode.TAKEOVER, "Alex").equals(
 				"Agent moved to minecraft:the_nether. Run /mineagen takeover Alex again once you are in the same dimension."),
 				"dimension message names the command to re-run");
@@ -190,6 +197,46 @@ public final class PovSessionVerification {
 				"spectate hint names /mineagen spectate");
 		expectThrows(() -> new PovExitReason.Observation(PovMode.TAKEOVER, true, true, true, false, Double.NaN,
 				true, true, false, 0.0D), "observation rejects non-finite movement");
+	}
+
+	/** #343: a spectator's body goes where the agent is and back; the session's own moves are not exits. */
+	private static void verifyDimensionFollow() {
+		double far = PovSessionRuntime.HIDDEN_BODY_RELOCATE_BLOCKS + 1.0D;
+		check(PovSessionRuntime.planBodyMove(PovMode.SPECTATE, true, false, false, false, 0.0D) == PovSessionRuntime.BodyMove.HIDE,
+				"an agent entering the Nether takes the spectator's body there");
+		check(PovSessionRuntime.planBodyMove(PovMode.SPECTATE, true, false, true, true, 0.0D) == PovSessionRuntime.BodyMove.RETURN_HOME,
+				"an agent back in the home level (portal, End exit or respawn) brings the body home");
+		check(PovSessionRuntime.planBodyMove(PovMode.SPECTATE, true, false, false, true, 0.0D) == PovSessionRuntime.BodyMove.HIDE,
+				"an agent moving on to a third level takes the hidden body along");
+		check(PovSessionRuntime.planBodyMove(PovMode.SPECTATE, true, true, false, true, far) == PovSessionRuntime.BodyMove.HIDE,
+				"a hidden body far from the agent moves over it again");
+		check(PovSessionRuntime.planBodyMove(PovMode.SPECTATE, true, true, false, true, 10.0D) == PovSessionRuntime.BodyMove.STAY,
+				"a hidden body near the agent stays put");
+		check(PovSessionRuntime.planBodyMove(PovMode.SPECTATE, true, true, true, false, far) == PovSessionRuntime.BodyMove.STAY,
+				"a body at home never chases the agent around its own level");
+		check(PovSessionRuntime.planBodyMove(PovMode.SPECTATE, false, false, true, true, 0.0D) == PovSessionRuntime.BodyMove.STAY,
+				"a dead or offline agent leaves the body where it is");
+		check(PovSessionRuntime.planBodyMove(PovMode.TAKEOVER, true, false, false, false, 0.0D) == PovSessionRuntime.BodyMove.STAY,
+				"a takeover never moves the operator's body");
+
+		UUID operator = UUID.randomUUID();
+		PovSession session = new PovSession(7L, operator, AgentId.random(), UUID.randomUUID(), "Agent", "Agent",
+				PovMode.SPECTATE, Level.OVERWORLD, new Vec3(10.0D, 64.0D, 10.0D), System.currentTimeMillis(),
+				new PovStatePublisher(7L, PovMode.SPECTATE, UUID.randomUUID(), "Agent"), null, false);
+		check(!session.following() && session.bodyDimension() == Level.OVERWORLD, "a new session's body is at home");
+		PovSession.Home home = new PovSession.Home(new Vec3(10.0D, 64.0D, 10.0D), 90.0F, 5.0F, false, false, false);
+		session.leaveHome(home);
+		session.bodyMovedBySession(Level.NETHER, new Vec3(1000.0D, 272.0D, -40.0D));
+		check(session.following() && session.bodyDimension() == Level.NETHER && session.homeDimension() == Level.OVERWORLD,
+				"following moves the body baseline, never home");
+		check(session.operatorMoved(new Vec3(1000.0D, 272.0D, -40.0D)) == 0.0D, "the session's own teleport is not a jump");
+		check(!PovExitReason.select(new PovExitReason.Observation(PovMode.SPECTATE, true, true, true,
+				!Level.NETHER.equals(session.bodyDimension()), 0.0D, true, true, false, 0.0D)).isPresent(),
+				"the body in the level the session moved it to is not an operator dimension change");
+		session.leaveHome(new PovSession.Home(Vec3.ZERO, 0.0F, 0.0F, true, true, true));
+		session.bodyMovedBySession(Level.END, new Vec3(0.0D, 272.0D, 0.0D));
+		check(session.takeHome() == home, "hopping on to the End keeps the first departure as home");
+		check(!session.following() && session.takeHome() == null, "home is handed back once");
 	}
 
 	private static void verifyBodyDamage() {
