@@ -51,6 +51,10 @@ public final class RouteMemory {
 	private int skyVersion;
 	/** wayUp searches at most this often per bot: on a long game's route (18,000 footsteps) one search took 3.7 ms, 6.2 ms when nothing connects. */
 	static final long WAY_UP_EVERY_NANOS = 1_000_000_000L;
+	private JsonObject deathSight;
+	private long deathSightAt;
+	/** The out-of-sight ground round the death spot is looked again at most this often: up to 324 cells, each a few rays. */
+	static final long DEATH_SIGHT_EVERY_NANOS = 1_000_000_000L;
 
 	private record ResourceEntry(int x, int y, int z, byte kindIndex, String blockId) {
 		JsonObject toJson(String dimension) {
@@ -79,7 +83,7 @@ public final class RouteMemory {
 	public static void died(UUID id, dev.agaminggod.mineagen.agent.AgentDeathSnapshot snapshot) {
 		RouteMemory m = memory(id);
 		m.death = new WalkedRoute.Point(snapshot.dimensionId(), (int) Math.floor(snapshot.x()), (int) Math.floor(snapshot.y()), (int) Math.floor(snapshot.z()));
-		m.route.disconnect(); m.wasAlive = false; m.lastPosition = null; m.lastPortal = null; m.changes++;
+		m.route.disconnect(); m.wasAlive = false; m.lastPosition = null; m.lastPortal = null; m.deathSightAt = 0L; m.changes++;
 	}
 
 	public static void register() {
@@ -404,10 +408,21 @@ public final class RouteMemory {
 		return out;
 	}
 
+	/** {@link DeathSiteSight#facts} for the death spot, again at most once a second; null away from it. */
+	private JsonObject deathSight(ServerPlayer p) {
+		long now = System.nanoTime();
+		if (deathSightAt != 0L && now - deathSightAt < DEATH_SIGHT_EVERY_NANOS) return deathSight;
+		deathSight = DeathSiteSight.facts(p, death.dimension(), death.x(), death.y(), death.z());
+		deathSightAt = now;
+		return deathSight;
+	}
+
 	public JsonObject facts(ServerPlayer p) {
 		JsonObject out = new JsonObject(); out.addProperty("walkedCells", route.size());
 		if (death != null) {
 			JsonObject target = new JsonObject(); target.addProperty("dimension", death.dimension()); target.addProperty("x", death.x()); target.addProperty("y", death.y()); target.addProperty("z", death.z()); out.add("death", target);
+			JsonObject hidden = deathSight(p);
+			if (hidden != null) target.add("outOfSight", hidden);
 			WalkedRoute.Path path = path(p, death.dimension(), death.x(), death.y(), death.z());
 			out.addProperty("connected", path != null);
 			if (path != null) {
