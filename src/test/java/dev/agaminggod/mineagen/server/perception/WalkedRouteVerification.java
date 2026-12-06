@@ -108,6 +108,13 @@ public final class WalkedRouteVerification {
   check(rejoin!=null && rejoin.points().getLast().equals(p("ow",0,64,0)),"a footstep after a load walks back along the saved route");
   WalkedRoute capped=new WalkedRoute();capped.read(r.write(5,new java.util.ArrayList<>(dims)),new java.util.ArrayList<>(dims));
   check(capped.size()==5 && capped.path(p("ow",12,64,8),p("ow",12,64,12))!=null && capped.path(p("ow",0,64,0),p("ow",12,64,12))==null,"over the bound the newest footsteps are saved");
+  // A footstep walked again counts as new for the save cap (review finding on #373).
+  WalkedRoute back9=new WalkedRoute();
+  for(int x=0;x<10;x++) back9.step(p("ow",x,64,0),false);
+  for(int x=8;x>=0;x--) back9.step(p("ow",x,64,0),false);
+  WalkedRoute keptBack=new WalkedRoute();keptBack.read(back9.write(5,new java.util.ArrayList<>(dims)),new java.util.ArrayList<>(dims));
+  check(keptBack.path(p("ow",4,64,0),p("ow",0,64,0))!=null && keptBack.around(p("ow",9,64,0),0.5).isEmpty() && !keptBack.around(p("ow",0,64,0),0.5).isEmpty(),"over the bound the footsteps walked last are saved, even ones walked before");
+  check(back9.mark(p("ow",0,64,0),"seen lava nearby") && !back9.mark(p("ow",0,64,0),"seen lava nearby"),"a hazard reports whether it is new, so a new one is saved");
   // A save-point walk too long for one command arrives in chunks and stays one route (review finding on #373).
   WalkedRoute chunked=new WalkedRoute();
   java.util.List<WalkedRoute.Point> first=new java.util.ArrayList<>(),second=new java.util.ArrayList<>();

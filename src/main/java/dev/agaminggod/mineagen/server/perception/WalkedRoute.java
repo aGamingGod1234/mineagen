@@ -12,7 +12,7 @@ public final class WalkedRoute {
  }
  /** join: how far the body stood off the remembered route where it joined it (0 when it stood on it). */
  public record Path(List<Point> points, double length, Set<String> hazards, double join) {}
- /** Footsteps in the order first walked, so a saved route keeps the newest when it must drop some. */
+ /** Footsteps in the order last walked, so a saved route keeps the newest when it must drop some. */
  private final Map<Point, Set<Point>> edges = new LinkedHashMap<>();
  private final Map<Point, Set<String>> hazards = new HashMap<>();
  private Point previous;
@@ -36,7 +36,10 @@ public final class WalkedRoute {
   disconnect();
  }
  public void step(Point at, boolean atPortal) {
-  if (edges.putIfAbsent(at, new LinkedHashSet<>()) == null) version++;
+  Set<Point> links = edges.get(at);
+  if (links == null) { edges.put(at, new LinkedHashSet<>()); version++; }
+  // Walked again: it moves to the newest end, so the save cap never drops it as old. The route itself is unchanged.
+  else if (!at.equals(previous)) { edges.remove(at); edges.put(at, links); }
   if (previous != null && !previous.equals(at)) {
    if (previous.dimension.equals(at.dimension) && previous.distance(at) <= 5) connect(previous, at, true, !atPortal && !portal);
    else if (!previous.dimension.equals(at.dimension) && portal) {
@@ -53,7 +56,8 @@ public final class WalkedRoute {
   if (walked && a.dimension.equals(b.dimension) && a.distance(b)>1.75) { mark(a,"jump or gap: blocks may be needed on return"); mark(b,"jump or gap: blocks may be needed on return"); }
   if (walked && a.dimension.equals(b.dimension) && Math.abs(a.y-b.y)>1) { mark(a,"vertical step: blocks may be needed on return"); mark(b,"vertical step: blocks may be needed on return"); }
  }
- public void mark(Point at, String hazard) { hazards.computeIfAbsent(at, k -> new LinkedHashSet<>()).add(hazard); }
+ /** True when the hazard is new at this footstep. */
+ public boolean mark(Point at, String hazard) { return hazards.computeIfAbsent(at, k -> new LinkedHashSet<>()).add(hazard); }
  public int size() { return edges.size(); }
  public boolean climbable(Point at) { return hazards.getOrDefault(at,Set.of()).contains(CLIMBABLE); }
  public Path path(Point from, Point target) { return path(from, target, Set.of()); }

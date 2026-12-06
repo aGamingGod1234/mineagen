@@ -203,7 +203,7 @@ public final class RouteMemory {
   LinkedHashMap<String,JsonObject> seen=resources.computeIfAbsent(dim,k->new LinkedHashMap<>());
   for(JsonElement e:blocks) {
    JsonObject b=e.getAsJsonObject(); String id=b.get("blockId").getAsString();
-   if(id.equals("minecraft:lava")) route.mark(point(p),"seen lava nearby");
+   if(id.equals("minecraft:lava") && route.mark(point(p),"seen lava nearby")) changes++;
    String kind=id.endsWith("_log")||id.endsWith("_stem")||id.endsWith("_wood")||id.endsWith("_hyphae")?"wood":id.endsWith("_planks")?"planks":id.equals("minecraft:crafting_table")?"crafting table":id.endsWith(":chest")||id.endsWith(":barrel")?"chest":null;
    if(id.equals("minecraft:nether_portal")||id.equals("minecraft:end_portal")||id.equals("minecraft:end_gateway")) {
     WalkedRoute.Point portalPoint=new WalkedRoute.Point(dim,b.get("x").getAsInt(),b.get("y").getAsInt(),b.get("z").getAsInt());
