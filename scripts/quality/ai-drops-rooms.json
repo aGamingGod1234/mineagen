@@ -89,6 +89,9 @@
 				]
 			},
 			"successCheck": "all: inventory iron_pickaxe >=1 AND inventory iron_sword >=1 AND inventory shield >=1",
+			"runPolicy": {
+				"evaluatorEarlyStop": false
+			},
 			"aiRoom": {
 				"pass": {
 					"noDamage": false,

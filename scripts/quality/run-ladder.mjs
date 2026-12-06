@@ -110,7 +110,8 @@ export async function runLadder(options, execute = runScenarios) {
 	if (new Set(ids).size !== ids.length || ids.length * options.runs > 40) throw new Error('Select unique scenarios, at most 40 attempts');
 	const definitions = resolveQualityScenarios(data.scenarios, { ...options, scenarios: ids }).map(s => ({ ...s,
 		sampledAdvancements: [...new Set([...DEFAULT_SAMPLED_ADVANCEMENTS, ...checkAdvancements(parseSuccessCheck(s.successCheck))])],
-		evaluatorEarlyStop: options.earlyStop !== false }));
+		// A room whose question goes on past the check (the death-drops room scores the model's own "gone" calls) plays to its goal.
+		evaluatorEarlyStop: options.earlyStop !== false && s.runPolicy?.evaluatorEarlyStop !== false }));
 	const jobs = Array.from({ length: options.runs }, (_, i) => definitions.map(s => ({ scenario: s, repetition: i + 1 }))).flat();
 	const runs = [], attempts = [];
 	await mkdir(options.out, { recursive: true });
