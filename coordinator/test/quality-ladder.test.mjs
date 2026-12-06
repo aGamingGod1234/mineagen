@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parseLadderArgs, runLadder, ladderRow, formatLadderReport } from '../../scripts/quality/run-ladder.mjs';
-import { normalizeQualitySetup, applyQualitySetup } from '../src/benchmark/quality-scenarios.mjs';
+import { normalizeQualitySetup, applyQualitySetup, groundScanHeights } from '../src/benchmark/quality-scenarios.mjs';
 import { readArtifactReport } from '../src/benchmark/report-artifacts.mjs';
 
 test('parallel workers require bounded distinct port blocks', () => {
@@ -76,6 +76,31 @@ test('fixture construction waits for both dimensions and releases every owned ch
 	assert.ok(commands.some(c => c.includes('minecraft:overworld if loaded 3 81 -3')));
 	assert.ok(commands.includes('execute in minecraft:overworld run forceload remove 3 -3'));
 	assert.equal(commands.at(-1), 'execute in minecraft:the_nether run forceload remove 0 0');
+});
+
+test('a save point carrying a walk starts on the ground nearest its saved height, within the floors a retrace joins', async () => {
+	assert.deepEqual(groundScanHeights(81, 77, 79), [81, 80, 79, 78, 77], 'other starts keep the top-down scan');
+	assert.deepEqual(groundScanHeights(81, 77, 79, true), [79, 80, 78, 81, 77]);
+	// A Nether column with standing ground at the saved y=79 and on a ledge at y=91 (the cave scan's top).
+	const place = async (setup, standing) => {
+		const tps = []; let at = setup.position;
+		await applyQualitySetup({ dimension: 'minecraft:the_nether', generality: true, naturalCave: true, caveMaxY: 91, caveMinY: 67, commands: [], ...setup }, async c => {
+			const cell = c.match(/ positioned (-?[\d.]+) (-?\d+) (-?[\d.]+) if block /);
+			if (cell && c.includes(' run tp ')) {
+				if (!standing.includes(+cell[2])) return { text: 'Test failed' };
+				tps.push(+cell[2]); at = [+cell[1], +cell[2], +cell[3]]; return { text: 'Teleported Probe' };
+			}
+			if (c.includes(' if loaded ')) return { text: 'The time is 0' };
+			if (c.startsWith('data get entity ')) return { text: `Probe has the following entity data: [${at.map(n => `${n}d`).join(', ')}]` };
+			return { text: 'ok' };
+		}, 'Check');
+		return tps[0];
+	};
+	assert.equal(await place({ position: [157.3, 79, 99.2] }, [79, 91]), 91, 'without a walk the scan still takes the highest ground');
+	assert.equal(await place({ position: [157.3, 79, 99.2], startNearSavedY: true }, [79, 91]), 79);
+	assert.equal(await place({ position: [157.3, 79, 99.2], startNearSavedY: true }, [82, 91]), 82);
+	await assert.rejects(place({ position: [157.3, 79, 99.2], startNearSavedY: true }, [91]), /QUALITY_SETUP_ROUTE_START: the start is 12 floors/);
+	assert.throws(() => normalizeQualitySetup({ dimension: 'minecraft:the_nether', position: [0, 64, 0], commands: [], startNearSavedY: 'yes' }), /startNearSavedY/);
 });
 
 test('structure placement requires the declared floor and checks frozen summoned entities after a tick', async () => {

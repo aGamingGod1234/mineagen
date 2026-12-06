@@ -70,6 +70,7 @@ test('a save point carries the walked way home: joined footsteps since the porta
 		'mineagen route remember {agent} the_nether 24 34 1;24 34 2;24 34 3;24 34 4']);
 	assert.equal(cp.setup.finalCommands.at(-1), `mineagen route portal {agent} the_nether ${cp.setup.loadChunks[1].position.join(' ')}`);
 	assert.deepEqual({ footsteps: cp.route.footsteps, walks: cp.route.walks }, { footsteps: 10, walks: 2 });
+	assert.equal(cp.setup.startNearSavedY, true, 'a save point with a walk starts by its end, not on the highest cave ground');
 	// A long walk is cut into commands a vanilla RCON packet holds, each starting on the last one's final footstep.
 	const long = [at(0, NE, [0.5, 64, 0.5]), ...Array.from({ length: 200 }, (_, i) => at(0.01 * (i + 1), NE, [0.5 + 3 * (i + 1), 64, 0.5])), at(3, NE, [600.5, 64, 0.5], '[{count: 7, Slot: 0b, id: "minecraft:blaze_rod"}]')];
 	const lines = withRoute(buildCheckpoint(long, { milestone: 'item:minecraft:blaze_rod>=7', seed: 7 }), long).setup.finalCommands.filter(c => c.startsWith('mineagen route remember'));
@@ -168,4 +169,34 @@ test('a save point holding 14 eyes and the granted Nether visit is routed to the
 	assert.match(route(['minecraft:story/enter_the_nether']), /find structure stronghold/);
 	// Without it the same pack reads as a fresh Overworld start and is sent back to the first log.
 	assert.doesNotMatch(route([]), /find structure stronghold/);
+});
+
+test('both sides of a way-home pair start on the saved floor, and differ only by the carried route', async () => {
+	const { execFile } = await import('node:child_process');
+	const { readFile, mkdir } = await import('node:fs/promises');
+	const { fileURLToPath } = await import('node:url');
+	const script = fileURLToPath(new URL('../../scripts/quality/make-checkpoint.mjs', import.meta.url));
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'pair-'));
+	try {
+		const run = path.join(dir, 'run');
+		await mkdir(run);
+		const samples = [at(0, OW, [160.5, 64, 0.5]), at(1, OW, [160.5, 64, 2.5]), at(1.1, NE, [20.5, 64, 0.5]), at(1.12, NE, [24.5, 64, 0.5]),
+			at(1.15, NE, [24.5, 64, 4.5], '[{count: 7, Slot: 0b, id: "minecraft:blaze_rod"}]')];
+		await writeFile(path.join(run, 'quality-samples.jsonl'), samples.map(s => JSON.stringify(s)).join('\n') + '\n');
+		await writeFile(path.join(run, 'manifest.json'), JSON.stringify({ world: { seed: 7 } }));
+		const build = (...extra) => new Promise((resolve, reject) => execFile(process.execPath, [script, '--run', run, '--at', 'item:minecraft:blaze_rod>=7', ...extra],
+			(error, stdout, stderr) => error ? reject(new Error(stderr || error.message)) : resolve(stdout)));
+		const made = {};
+		for (const [side, extra] of [['route', ['--route', 'true']], ['none', ['--route', 'none']], ['plain', []]]) {
+			const out = path.join(dir, `${side}.json`);
+			await build('--out', out, ...extra);
+			made[side] = JSON.parse(await readFile(out, 'utf8'));
+		}
+		assert.equal(made.route.setup.startNearSavedY, true);
+		assert.equal(made.none.setup.startNearSavedY, true, 'the no-route side starts by the same rule as the route side');
+		assert.equal(made.plain.setup.startNearSavedY, undefined, 'a save point outside a pair keeps the top-down start');
+		const withoutRoute = cp => ({ ...cp, route: undefined, notes: cp.notes.filter(n => !n.startsWith('Route memory: ')), setup: { ...cp.setup, finalCommands: (cp.setup.finalCommands ?? []).filter(c => !c.startsWith('mineagen route ')) } });
+		assert.deepEqual(withoutRoute(made.none), withoutRoute(made.route), 'the pair differs only by the carried route');
+		await assert.rejects(build('--out', path.join(dir, 'bad.json'), '--route', 'false'), /--route takes true or none/);
+	} finally { await rm(dir, { recursive: true, force: true }); }
 });

@@ -9,6 +9,7 @@ export function normalizeQualitySetup(value) {
 	if (value.loadChunks !== undefined && (!Array.isArray(value.loadChunks) || value.loadChunks.length > 8 || value.loadChunks.some(c => !['minecraft:overworld', 'minecraft:the_nether', 'minecraft:the_end'].includes(c.dimension) || !Array.isArray(c.position) || c.position.length !== 3 || c.position.some(n => !Number.isFinite(n) || Math.abs(n) > 29_000_000)))) throw new TypeError('qualitySetup.loadChunks must contain bounded dimension/position pairs');
 	if (value.foodLevelTarget !== undefined && (!Number.isInteger(value.foodLevelTarget) || value.foodLevelTarget < 1 || value.foodLevelTarget > 19)) throw new TypeError('qualitySetup.foodLevelTarget must be 1..19');
 	if (value.requireCover !== undefined && typeof value.requireCover !== 'boolean') throw new TypeError('qualitySetup.requireCover must be boolean');
+	if (value.startNearSavedY !== undefined && typeof value.startNearSavedY !== 'boolean') throw new TypeError('qualitySetup.startNearSavedY must be boolean');
 	if (value.activation !== undefined && value.activation !== 'first-decision') throw new TypeError('Invalid activation stage');
 	if (value.weather !== undefined && !['clear', 'rain', 'thunder'].includes(value.weather)) throw new TypeError('qualitySetup.weather is invalid');
 	if (value.hungerSetupTicks !== undefined && (!Number.isInteger(value.hungerSetupTicks) || value.hungerSetupTicks < 1 || value.hungerSetupTicks > 20)) throw new TypeError('qualitySetup.hungerSetupTicks must be 1..20');
@@ -27,6 +28,17 @@ export function parseLocatedPosition(text) {
 }
 
 // Cover against ghast fire: a solid roof 2..6 blocks above the feet and a solid block beside the head.
+/**
+ * The heights a natural-ground search tries in one column: top down, or nearest the saved height first when the start must
+ * stay by a remembered route (a save point's walk ends where the body stood, and retrace joins only within 3 floors).
+ */
+export function groundScanHeights(top, bottom, savedY, nearest = false) {
+	const heights = Array.from({ length: top - bottom + 1 }, (_, i) => top - i);
+	return nearest ? heights.sort((a, b) => Math.abs(a - savedY) - Math.abs(b - savedY) || b - a) : heights;
+}
+/** Floors a route save point's start may sit from the saved spot: as far as retrace joins a remembered walk. */
+export const ROUTE_START_FLOORS = 3;
+
 export async function qualityCovered(command, dimension, at) {
 	const solid = offset => `unless block ${offset} minecraft:air unless block ${offset} minecraft:cave_air unless block ${offset} minecraft:lava`;
 	const anyOf = async texts => { for (const text of texts) if (/time is \d+/i.test(String((await command(text)).text))) return true; return false; };
@@ -110,7 +122,7 @@ export async function applyQualitySetup(value, command, agent) {
 			let found = false, coverHit = false, fallback = null, fallbackRadius = Infinity;
 			for (const [dx,dz] of offsets) {
 				if (fallback && Math.hypot(dx,dz) > fallbackRadius + 32) break;
-				const heights = heightmapSearch ? [null] : Array.from({length: top-bottom+1}, (_, i) => top-i);
+				const heights = heightmapSearch ? [null] : groundScanHeights(top, bottom, Math.floor(y + 0.5), setup.startNearSavedY);
 				for (const sy of heights) {
 					const where = heightmapSearch ? `positioned ${+pos[1]+dx} 0 ${+pos[3]+dz} positioned over motion_blocking_no_leaves` : `positioned ${+pos[1]+dx} ${sy} ${+pos[3]+dz}`;
 					const base = `execute in ${setup.dimension} ${where} ${floorTest}${heightmapSearch ? ' unless block ~ ~-1 ~ #minecraft:logs' : ''}${biomeTest}${setup.standingOn ? ` if block ~ ~-1 ~ ${setup.standingOn}` : ''}`;
@@ -135,6 +147,13 @@ export async function applyQualitySetup(value, command, agent) {
 				if (/teleported/i.test(response)) { receipts.push({command:fallback,response}); found = true; }
 			}
 			if (setup.requireCover) setup.coverFound = coverHit;
+			if (found && setup.startNearSavedY && !heightmapSearch) {
+				// A start further from the saved spot than retrace joins would measure the walk home without the remembered route.
+				const placed = String((await command(`data get entity ${fixtureActor} Pos`)).text).match(/\[\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?\]/);
+				const floors = placed ? Math.abs(Math.floor(+placed[2] + 0.5) - Math.floor(y + 0.5)) : Infinity;
+				if (floors > ROUTE_START_FLOORS) throw new Error(`QUALITY_SETUP_ROUTE_START: the start is ${floors} floors from the saved spot, more than the ${ROUTE_START_FLOORS} a retrace joins`);
+				receipts.push({ command: 'route start floors from the saved spot', response: String(floors) });
+			}
 			if (!found) throw new Error(heightmapSearch ? `QUALITY_SETUP_SURFACE_GROUND_SEARCH: no sky-exposed standing ground${setup.expectedBiome ? ` in ${setup.expectedBiome}` : ''} near the start` : 'QUALITY_SETUP_NATURAL_GROUND_SEARCH');
 		}
 		if (setup.surface) {
