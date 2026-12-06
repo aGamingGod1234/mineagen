@@ -48751,7 +48751,7 @@
       "status": "checked"
     },
     {
-      "predicate": "While a background step runs, ordinary sightings, routine updates and the coordinator's loop/stall notes do not wake the model (no deadline release) and are summed into the next wake as now.whileActing; the step ending, the body stopping it, danger the reflexes did not handle and direct chat wake it; a running step is now.intent until its action ends or another step replaces it; after:<actionId> chains the next step. A non-food obtain at low health eats or waits for regeneration itself and folds the heal wakes it answers; low health it cannot recover from ends the step LOW_HEALTH, which wakes the model. A vein of needed ore (plan, unmet tool or armour tier, goal text, or the route's iron kit on a Nether-bound goal) within 16 blocks that the carried pickaxe mines, not beside lava or across a drop or climb, wakes a running travel_to or dig_to once per vein as needed_ore_in_reach with now.oreLead naming the step's target to resume; veins in view when the step was chosen do not.",
+      "predicate": "While a background step runs, ordinary sightings, routine updates and the coordinator's loop/stall notes do not wake the model (no deadline release) and are summed into the next wake as now.whileActing; the step ending, the body stopping it, danger the reflexes did not handle and direct chat wake it; a running step is now.intent until its action ends or another step replaces it; after:<actionId> chains the next step. A non-food obtain at low health eats or waits for regeneration itself and folds the heal wakes it answers; low health it cannot recover from ends the step LOW_HEALTH, which wakes the model. A vein of needed ore (plan, unmet tool or armour tier, goal text, or the route's iron kit on a Nether-bound goal) within 16 blocks that the carried pickaxe mines, not beside lava or across a drop or climb, wakes a running travel_to or dig_to once per vein as needed_ore_in_reach, the wake's first line naming the ore, the take and the step's target to resume; during a blocking moveTo or travelTo the same lead ends that call with reasonCode NEEDED_ORE_IN_REACH and the line as oreLead while the walk runs on; veins in view when the step was chosen do not.",
       "checks": [
         {
           "file": "coordinator/test/step-wake-policy.test.mjs",
@@ -48832,12 +48832,17 @@
           "file": "coordinator/test/ore-leads.test.mjs",
           "test": "needed resources: plan has-checks, unmet tool and armour tiers, the route iron kit, or the goal text",
           "type": "node-behavior"
+        },
+        {
+          "file": "coordinator/test/step-wake-policy.test.mjs",
+          "test": "needed ore in reach of a blocking moveTo ends that call with the ore line, and the walk runs on",
+          "type": "node-behavior"
         }
       ],
-      "id": "agent:1de3df70ddf4faab:fd02fb59a8950da8",
+      "id": "agent:1de3df70ddf4faab:a413321e8850ff0d",
       "contract": {
-        "id": "agent:1de3df70ddf4faab:fd02fb59a8950da8",
-        "claim": "A background step runs while you sleep: start it and end your turn. You are woken only when it ends, the body stops it (stuck, or a fork such as low health), danger your reflexes did not handle, a player talks to you, you die or respawn, the goal changes, or needed ore comes within a short detour (now.oreLead). Other sightings and routine updates are summed into that wake (now.whileActing). A running step is your current intent (now.intent) until it ends or another do_step replaces it. When the next step is certain, chain it with after:<actionId> so the body never waits.",
+        "id": "agent:1de3df70ddf4faab:a413321e8850ff0d",
+        "claim": "A background step runs while you sleep: start it and end your turn. You are woken only when it ends, the body stops it (stuck, or a fork such as low health), danger your reflexes did not handle, a player talks to you, you die or respawn, the goal changes, or needed ore comes within a short detour (a wake, or a moveTo or travelTo result). Other sightings and routine updates are summed into that wake (now.whileActing). A running step is your current intent (now.intent) until it ends or another do_step replaces it. When the next step is certain, chain it with after:<actionId> so the body never waits.",
         "kind": "agent-reference",
         "topic": "Steps"
       },
@@ -48943,7 +48948,7 @@
       "id": "agent:13e34df494c1ec73:b62467878ed4e308",
       "contract": {
         "id": "agent:13e34df494c1ec73:b62467878ed4e308",
-        "claim": "Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots, equip a shield in the off hand, and stock 16\u201332 cooked food or at least 128 prepared food points. Carry a sword and cover blocks. Casting tools and armour take 35 iron with the shield. Make the pickaxe and shield early, then finish mining in the same trip. Use seen ore first or stair up to y16 from a dry lower mine. Follow kit preparation returned by the portal walk.",
+        "claim": "Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots, equip a shield in the off hand, and stock 16–32 cooked food or at least 128 prepared food points. Carry a sword and cover blocks. Casting tools and armour take 35 iron with the shield. Make the pickaxe and shield early, then finish mining in the same trip. Use seen ore first or stair up to y16 from a dry lower mine. Follow kit preparation returned by the portal walk.",
         "kind": "agent-reference",
         "topic": "The route"
       },
@@ -48960,7 +48965,7 @@
         {
           "type": "node-behavior",
           "file": "coordinator/test/skill-fits.test.mjs",
-          "test": "at a blaze spawner, skillFits finishes a dragon plan\u2019s rods before an available pearl hunt"
+          "test": "at a blaze spawner, skillFits finishes a dragon plan’s rods before an available pearl hunt"
         },
         {
           "type": "node-behavior",

@@ -214,7 +214,10 @@ test('needed ore in reach of a running step wakes the model once per vein, namin
 		await eventually(() => planner.requests.length === 2);
 		const event = wake(planner.requests[1]);
 		assert.equal(event.trigger, 'needed_ore_in_reach');
-		assert.match(event.now.oreLead, /^iron_ore x2 seen 9 blocks away @9,60,0 \(iron still needed; a carried pickaxe mines it\)\. Take it on the way \(rule 5\): travel_to @9,60,0 then do_step mine @9,60,0, then dig_to \{y:16,maxBlocks:80\} again\. Your dig_to still runs; let it run only if something matters more\.$/);
+		// The wake leads with the ore line (round 1 of the ore-lead rooms: carried last in now, it was let run 6 of 6 times).
+		assert.equal(planner.requests[1].input.split('\n')[0], 'Needed ore on your way: iron_ore x2 9 blocks off your way @9,60,0; iron is still needed and your pickaxe mines it. '
+			+ 'Take it now (rule 5), about 20 s: travel_to @9,60,0 then do_step mine @9,60,0, then dig_to {y:16,maxBlocks:80} again. Your dig_to runs on until you replace it.');
+		assert.equal(event.now.oreLead, undefined, 'not repeated in now');
 		assert.ok(rows.some(({ event: name, verdict, reason }) => name === 'native_wake_filtered' && verdict === 'wake' && reason === 'step dig_to: iron_ore in reach 9 blocks, iron needed'));
 		assert.equal(run.bridge.sent.filter(({ type }) => type === 'action_cancel').length, 0, 'the wake does not stop the step');
 		// The same vein seen again from a step further on folds; a second vein 12 blocks from it wakes.
@@ -225,6 +228,45 @@ test('needed ore in reach of a running step wakes the model once per vein, namin
 		await eventually(() => planner.requests.length === 3);
 		assert.equal(wake(planner.requests[2]).trigger, 'needed_ore_in_reach');
 	} finally { await run.coordinator.stop(); }
+});
+
+test('needed ore in reach of a blocking moveTo ends that call with the ore line, and the walk runs on', async () => {
+	const registry = new AgentRegistry();
+	const planner = new FakePlanner(registry);
+	const rows = [], turns = [];
+	let walked = null;
+	planner.getExecutionSettings = () => ({ provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low' });
+	planner.steerNativeTurn = async () => ({ turnId: 'turn' });
+	planner.requestNativeTurn = (request) => {
+		planner.requests.push(request);
+		// The model's own walk: the call stays open while the body walks.
+		if (planner.requests.length === 1) walked = request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision, turnId: 'turn-1', callId: 'c1',
+			tool: normalizeMinecraftToolCall('moveTo', { x: 0.5, y: 64, z: 60.5 }) });
+		return new Promise((resolve) => turns.push(resolve));
+	};
+	const run = await start({ registry, planner, config: CONFIG, traceWriter: { write(event, fields) { rows.push({ event, ...fields }); } } });
+	try {
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Get iron.' } });
+		run.bridge.emit('observation', observation(1, { attention: true, changedFacts: ['blocks'], items: PICK }));
+		await eventually(() => run.bridge.sent.some(({ type, payload }) => type === 'action_command' && payload.actionType === 'navigate_to'));
+		let result = null;
+		walked.then((value) => { result = value; }, (error) => { result = error; });
+		run.bridge.emit('observation', sightedSample(2, [vein('minecraft:coal_ore', 3, 6)]));
+		await settle();
+		assert.equal(result, null, 'coal is not needed: the walk call stays open');
+		run.bridge.emit('observation', sightedSample(3, [vein('minecraft:iron_ore', 9, 9)]));
+		await eventually(() => result !== null);
+		assert.equal(result.state, 'RUNNING', JSON.stringify(result).slice(0, 300));
+		assert.equal(result.reasonCode, 'NEEDED_ORE_IN_REACH');
+		assert.equal(result.oreLead, 'iron_ore x2 9 blocks off your way @9,60,0; iron is still needed and your pickaxe mines it. '
+			+ 'Take it now (rule 5), about 20 s: travel_to @9,60,0 then do_step mine @9,60,0, then moveTo {tolerance:1,x:0.5,y:64,z:60.5} again. Your moveTo runs on until you replace it.');
+		assert.equal(result.interruptedBy, undefined, 'no danger: no fight or flee hint');
+		assert.equal(run.bridge.sent.filter(({ type }) => type === 'action_cancel').length, 0, 'the walk is not stopped');
+		assert.ok(rows.some(({ event, verdict, reason }) => event === 'native_wake_filtered' && verdict === 'stop' && reason === 'blocking walk: iron_ore in reach 9 blocks, iron needed'));
+	} finally {
+		for (const resolve of turns) resolve({ toolCalls: 1 });
+		await run.coordinator.stop();
+	}
 });
 
 test('needed ore stays folded when the pickaxe cannot mine it or it is out of reach, and wakes once it comes within reach', async () => {

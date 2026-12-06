@@ -61,7 +61,11 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	// Read before presentation copies the observation: the drop clock rides on recovery as a non-enumerable field.
 	const respawnRecovery = trigger === 'respawn' && conversationOnly !== true ? respawnLead(observation.recovery ?? null, observation) : null;
 	observation = presentEventObservation(compactProjectileObservation(observation), { inventoryLimit: normalizedEvent === 'program_planning_due' ? 8 : 32 });
-	const header = continuity !== null && typeof continuity === 'object' ? continuity : null;
+	let header = continuity !== null && typeof continuity === 'object' ? continuity : null;
+	// The needed-ore wake (dynamic-main.mjs) leads with its line instead of carrying it in now: ore-lead rooms round 1, the
+	// line last in now under the routine header was let run in 6 of 6 wakes, each turn ending in about 1 s with no call.
+	const oreLead = trigger === ORE_LEAD_TRIGGER && typeof header?.oreLead === 'string' ? header.oreLead : null;
+	if (oreLead !== null) { const { oreLead: _lead, ...rest } = header; header = rest; }
 	// The header's unresolved failure already states this result; the observation keeps only its replaceable handle.
 	const lastResultInHeader = header?.failure !== undefined && typeof observation.lastResult?.actionId === 'string' && observation.lastResult.state !== 'SUCCEEDED'
 		&& header.failure.startsWith(`${observation.lastResult.actionType} ${observation.lastResult.reasonCode}`);
@@ -351,6 +355,8 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 					: newContext === true && !DANGER_DECISION_TRIGGERS.has(effectiveTrigger)
 						? NEW_CONTEXT_EVENT_INSTRUCTION
 						: status?.decision ? GENERIC_UPDATE_INSTRUCTION : GENERIC_FACTS_INSTRUCTION;
+	if (oreLead !== null) instruction = instruction === GENERIC_UPDATE_INSTRUCTION || instruction === GENERIC_FACTS_INSTRUCTION
+		? `Needed ore on your way: ${oreLead}${status?.decision ? ' Answer program decisions.' : ''}` : `${instruction} Needed ore on your way: ${oreLead}`;
 	// Danger and hazard lines stay as they are; the contexts field still rides on those wakes.
 	if (Array.isArray(contexts) && contexts.length > 0 && !conversationOnly && !isPlanningDue && !hazardContact && !residualBurn && dangerLine === null && !dangerDecision && !DANGER_DECISION_TRIGGERS.has(effectiveTrigger)) {
 		const entered = contexts.map((row) => row.entered).join(', ');
@@ -483,6 +489,8 @@ function runningActionFacts(action, start, authored, player) {
 export const GENERIC_UPDATE_INSTRUCTION = 'Update. Use fresh facts for the goal; answer program decisions.';
 // Without a pending decision, naming one sent the model to programStatus before eating or fleeing (decision evals).
 export const GENERIC_FACTS_INSTRUCTION = 'Update. Use fresh facts for the goal.';
+// The trigger of the needed-ore wake (dynamic-main.mjs STEP_ORE_TRIGGER).
+const ORE_LEAD_TRIGGER = 'needed_ore_in_reach';
 
 function failureRecoveryInstruction(observation, status, unresolvedFailure) {
 	if (status?.decision != null) return null;

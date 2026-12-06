@@ -68,7 +68,7 @@ import { dragonPerchEdge, noteCombatDispatch, rememberEndCrystals, settleCombatR
 import { heldToolBreak } from './held-tool-break.mjs';
 import { SituationChangeTracker } from './situation-changes.mjs';
 import { ContextEntryTracker, uncoveredDangers } from './danger-contexts.mjs';
-import { STALL_STOP_CODE, STALL_STOP_STEPS, WakeFilter, countSkillKinds, stepFolds } from './wake-filter.mjs';
+import { ORE_LEAD_STOP_CODE, STALL_STOP_CODE, STALL_STOP_STEPS, WakeFilter, countSkillKinds, stepFolds } from './wake-filter.mjs';
 import { normalizeMinecraftToolCall } from './native-minecraft-tools.mjs';
 import { searchHoldsSteer } from './search-danger.mjs';
 import { carriedFoodToEat, naturalRegeneration } from './fork-rule.mjs';
@@ -1179,13 +1179,24 @@ export class DynamicCoordinator extends EventEmitter {
 					}
 					// A vein of needed ore in reach of the running step wakes the model once (issue #349): a player stops for it and
 					// carries on. Only a sample the step would fold; danger and a failure still owed keep their own path.
-					const oreLead = step === null || failureSteerOwed || !stepFolds(step, attention, observation) ? null
+					// A blocking walk (moveTo, travelTo) runs inside the model's own call, where no wake arrives until it ends.
+					const blockingWalk = !forcedContinuation && this.#nativeRuntime.blockingWalk?.(record) === true;
+					const oreLead = step === null || blockingWalk || failureSteerOwed || !stepFolds(step, attention, observation) ? null
 						: this.#nativeRuntime.stepOreLead?.(record, observation, () => this.#taskViews.neededResources?.(record) ?? []) ?? null;
 					if (oreLead !== null) {
 						this.#writeTrace('native_wake_filtered', { agentId: record.agentId, goalRevision: record.goalRevision, trigger: attention.trigger, verdict: 'wake', reason: `step ${step}: ${oreLead}` });
 						this.#resumeDeferredWake(record, attention);
 						this.#scheduleNativeTurn(record, { ...wakeRequest, priority: 'urgent', trigger: STEP_ORE_TRIGGER, nativeEvent: { ...wakeRequest.nativeEvent, trigger: STEP_ORE_TRIGGER } });
 						return;
+					}
+					// The same lead ends a blocking walk's call with the ore line, the walk running on (ore-lead rooms round 1: 4 of
+					// 10 walked past with moveTo this way).
+					if (blockingWalk && !failureSteerOwed && stepFolds('travel_to', attention, observation)) {
+						const lead = this.#nativeRuntime.stepOreLead?.(record, observation, () => this.#taskViews.neededResources?.(record) ?? []) ?? null;
+						if (lead !== null) {
+							const stopped = this.#nativeRuntime.interruptBlockingTool(record.agentId, { forkStop: { reasonCode: ORE_LEAD_STOP_CODE, message: lead } });
+							this.#writeTrace('native_wake_filtered', { agentId: record.agentId, goalRevision: record.goalRevision, trigger: attention.trigger, verdict: stopped ? 'stop' : 'fold', reason: `blocking walk: ${lead}` });
+						}
 					}
 					if (stepFolds(step, attention, observation) && !failureSteerOwed && this.#wakeFilter.discovery(record.agentId, { attention, observation, goalText: record.currentGoal }) === null) {
 						this.#wakeFilter.fold(record.agentId, attention.trigger, observation, this.#nativeRuntime.reflexEvents(record));

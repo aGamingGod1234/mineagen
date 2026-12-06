@@ -35,9 +35,12 @@ const FOLDED_LABELS = { resource_discovery: 'resource sighting', structure_sight
 // Issue #349: a running travel_to or dig_to folded the sighting of ore the plan needed, so the model heard of it only
 // when the step ended, by then a line in a long known list far behind. It is woken once per vein for needed ore its
 // pickaxe mines, in reach of a short detour (about 16 blocks, the same dimension: the sample's own view). PR #55's replay
-// of six 19 Nov games woke 14 of 698 dig and travel steps for needed ore within 24 blocks.
-export const ORE_LEAD_STEPS = new Set(['travel_to', 'dig_to']);
+// of six 19 Nov games woke 14 of 698 dig and travel steps for needed ore within 24 blocks. navigate_to is the blocking
+// moveTo walk; a blocking walk runs inside the model's own call, so the lead ends that call instead (dynamic-main.mjs).
+export const ORE_LEAD_STEPS = new Set(['travel_to', 'dig_to', 'navigate_to']);
 export const ORE_LEAD_REACH = 16;
+// The code a blocking walk's call ends with when needed ore comes in reach; the walk itself runs on.
+export const ORE_LEAD_STOP_CODE = 'NEEDED_ORE_IN_REACH';
 // A vein this far below the feet is across a drop (a fall from 4 blocks hurts); this far above, up a climb.
 export const ORE_LEAD_BELOW = 4;
 export const ORE_LEAD_ABOVE = 6;

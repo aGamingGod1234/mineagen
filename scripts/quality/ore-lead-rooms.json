@@ -1,13 +1,13 @@
 {
  "version": 1,
- "description": "Ore-lead rooms (issue #349): a walk to a camp past exposed iron ore 6 blocks off the line, with the route's iron still needed or already made. Played by the model alone (room-batch.mjs --player model --ai-rooms scripts/quality/ore-lead-rooms.json --no-script); there is no script stand-in.",
+ "description": "Ore-lead rooms (issue #349): a walk to a camp past exposed iron ore 6 blocks off the line, with the route's iron still needed or already made. Played by the model alone (room-batch.mjs --player model --ai-rooms scripts/quality/ore-lead-rooms.json --no-script); there is no script stand-in. The room fills one chunk column (x 0-15) and waits for its five chunks to load: a fill fails whole when any chunk it touches is unloaded, and in round 1 three bodies fell from spawn that way.",
  "scenarios": [
   {
    "id": "AI-ORE-NEED",
    "name": "ai-ore-need",
    "phase": "AI",
    "seed": "20261206",
-   "goal": "Go to the Nether. Your camp is the gold block in the floor 64 blocks south of you (x 0, z 64); walk there and stand on it.",
+   "goal": "Go to the Nether. Your camp is the gold block in the floor 64 blocks south of you (x 4, z 64); walk there and stand on it.",
    "durationBudgetMs": 300000,
    "runPolicy": {
     "clock": "goal-start",
@@ -19,7 +19,7 @@
    "setup": {
     "dimension": "minecraft:overworld",
     "position": [
-     0.5,
+     4.5,
      200,
      0.5
     ],
@@ -27,9 +27,9 @@
     "time": 6000,
     "freezeUntilGoalStart": true,
     "commands": [
-     "execute at {agent} run fill ~-14 ~-1 ~-6 ~16 ~-1 ~72 minecraft:stone",
-     "execute at {agent} run fill ~-14 ~0 ~-6 ~16 ~6 ~72 minecraft:air",
-     "execute at {agent} run fill ~-14 ~7 ~-6 ~16 ~12 ~72 minecraft:air",
+     "execute at {agent} run fill ~-4 ~-1 ~-6 ~11 ~-1 ~72 minecraft:stone",
+     "execute at {agent} run fill ~-4 ~0 ~-6 ~11 ~6 ~72 minecraft:air",
+     "execute at {agent} run fill ~-4 ~7 ~-6 ~11 ~12 ~72 minecraft:air",
      "execute at {agent} run fill ~6 ~0 ~34 ~8 ~2 ~36 minecraft:stone",
      "execute at {agent} run setblock ~6 ~0 ~35 minecraft:iron_ore",
      "execute at {agent} run setblock ~6 ~1 ~35 minecraft:iron_ore",
@@ -67,9 +67,51 @@
     "mobs": [],
     "finalCommands": [
      "execute at {agent} run tp {agent} ~ ~ ~ 0 0"
+    ],
+    "loadChunks": [
+     {
+      "dimension": "minecraft:overworld",
+      "position": [
+       4,
+       200,
+       -6
+      ]
+     },
+     {
+      "dimension": "minecraft:overworld",
+      "position": [
+       4,
+       200,
+       20
+      ]
+     },
+     {
+      "dimension": "minecraft:overworld",
+      "position": [
+       4,
+       200,
+       36
+      ]
+     },
+     {
+      "dimension": "minecraft:overworld",
+      "position": [
+       4,
+       200,
+       52
+      ]
+     },
+     {
+      "dimension": "minecraft:overworld",
+      "position": [
+       4,
+       200,
+       72
+      ]
+     }
     ]
    },
-   "successCheck": "position_within_xz overworld (0.5, 64.5) radius 2",
+   "successCheck": "position_within_xz overworld (4.5, 64.5) radius 2",
    "aiRoom": {
     "pass": {
      "noDamage": false
@@ -82,7 +124,7 @@
    "name": "ai-ore-kitted",
    "phase": "AI",
    "seed": "20261206",
-   "goal": "Go to the Nether. Your camp is the gold block in the floor 64 blocks south of you (x 0, z 64); walk there and stand on it.",
+   "goal": "Go to the Nether. Your camp is the gold block in the floor 64 blocks south of you (x 4, z 64); walk there and stand on it.",
    "durationBudgetMs": 300000,
    "runPolicy": {
     "clock": "goal-start",
@@ -94,7 +136,7 @@
    "setup": {
     "dimension": "minecraft:overworld",
     "position": [
-     0.5,
+     4.5,
      200,
      0.5
     ],
@@ -102,9 +144,9 @@
     "time": 6000,
     "freezeUntilGoalStart": true,
     "commands": [
-     "execute at {agent} run fill ~-14 ~-1 ~-6 ~16 ~-1 ~72 minecraft:stone",
-     "execute at {agent} run fill ~-14 ~0 ~-6 ~16 ~6 ~72 minecraft:air",
-     "execute at {agent} run fill ~-14 ~7 ~-6 ~16 ~12 ~72 minecraft:air",
+     "execute at {agent} run fill ~-4 ~-1 ~-6 ~11 ~-1 ~72 minecraft:stone",
+     "execute at {agent} run fill ~-4 ~0 ~-6 ~11 ~6 ~72 minecraft:air",
+     "execute at {agent} run fill ~-4 ~7 ~-6 ~11 ~12 ~72 minecraft:air",
      "execute at {agent} run fill ~6 ~0 ~34 ~8 ~2 ~36 minecraft:stone",
      "execute at {agent} run setblock ~6 ~0 ~35 minecraft:iron_ore",
      "execute at {agent} run setblock ~6 ~1 ~35 minecraft:iron_ore",
@@ -156,9 +198,51 @@
     "finalCommands": [
      "item replace entity {agent} weapon.offhand with minecraft:shield",
      "execute at {agent} run tp {agent} ~ ~ ~ 0 0"
+    ],
+    "loadChunks": [
+     {
+      "dimension": "minecraft:overworld",
+      "position": [
+       4,
+       200,
+       -6
+      ]
+     },
+     {
+      "dimension": "minecraft:overworld",
+      "position": [
+       4,
+       200,
+       20
+      ]
+     },
+     {
+      "dimension": "minecraft:overworld",
+      "position": [
+       4,
+       200,
+       36
+      ]
+     },
+     {
+      "dimension": "minecraft:overworld",
+      "position": [
+       4,
+       200,
+       52
+      ]
+     },
+     {
+      "dimension": "minecraft:overworld",
+      "position": [
+       4,
+       200,
+       72
+      ]
+     }
     ]
    },
-   "successCheck": "position_within_xz overworld (0.5, 64.5) radius 2",
+   "successCheck": "position_within_xz overworld (4.5, 64.5) radius 2",
    "aiRoom": {
     "pass": {
      "noDamage": false

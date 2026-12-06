@@ -55,7 +55,7 @@ import { compileProgramPrecondition, evaluateProgramPrecondition } from './progr
 import { MAX_STANDING_SOURCE_BYTES, StandingOrderBook, standingOrderCause, guardEpisodeFacts } from './standing-orders.mjs';
 import { ReflexBook } from './reflexes.mjs';
 import { searchFor } from './find-search.mjs';
-import { ORE_LEAD_STEPS, STEP_ACTIONS, oreLeadRows, sameVein, stepOreLead } from './wake-filter.mjs';
+import { ORE_LEAD_STEPS, ORE_LEAD_STOP_CODE, STEP_ACTIONS, oreLeadRows, sameVein, stepOreLead } from './wake-filter.mjs';
 import { MINE_REACH, harvestable, oreNeeded } from './need-sources.mjs';
 import { CONTEXT_TRIGGERS, SURVIVAL_TRIGGERS } from './arena-script/program-engine.mjs';
 import { defaultServiceTier } from './constants.mjs';
@@ -148,6 +148,9 @@ function stepTargetText(args) {
 		.map(([key, value]) => `${key}:${typeof value === 'string' ? JSON.stringify(value) : value}`);
 	return parts.length === 0 ? null : `{${parts.slice(0, 8).join(',')}}`;
 }
+
+// The model's tool behind a blocking walk's action, for the ore lead's resume line.
+const BLOCKING_WALK_TOOLS = Object.freeze({ navigate_to: 'moveTo', travel_to: 'travelTo' });
 
 export class NativeToolRuntime {
 	#bridge;
@@ -1685,9 +1688,19 @@ export class NativeToolRuntime {
 		const at = `@${row.x},${row.y},${row.z}`;
 		const target = stepTargetText(active.arguments);
 		const take = `${row.distance > MINE_REACH ? `travel_to ${at} then ` : ''}do_step mine ${at}`;
-		state.line = `${row.blockId.replace(/^minecraft:/, '')} x${Number.isFinite(row.visible) ? row.visible : 1} seen ${Math.round(row.distance)} blocks away ${at} (${resource} still needed; a carried pickaxe mines it). `
-			+ `Take it on the way (rule 5): ${take}, then ${verb}${target === null ? '' : ` ${target}`} again. Your ${verb} still runs; let it run only if something matters more.`;
+		// A blocking walk is named by the model's own tool. Round 1 of the ore-lead rooms: a line that ended "let it run only if
+		// something matters more", last in the input under the routine header, was let run in 6 of 6 wakes.
+		const resume = `${active.awaited === true ? BLOCKING_WALK_TOOLS[active.actionType] ?? verb : verb}${target === null ? '' : ` ${target}`}`;
+		state.line = `${row.blockId.replace(/^minecraft:/, '')} x${Number.isFinite(row.visible) ? row.visible : 1} ${Math.round(row.distance)} blocks off your way ${at}; ${resource} is still needed and your pickaxe mines it. `
+			+ `Take it now (rule 5), about ${Math.round(row.distance / 2 + 15)} s: ${take}, then ${resume} again. Your ${resume.split(' ')[0]} runs on until you replace it.`;
 		return `${row.blockId.replace(/^minecraft:/, '')} in reach ${Math.round(row.distance)} blocks, ${resource} needed`;
+	}
+
+	/** Whether the model's own blocking walk (moveTo, travelTo) runs now, inside its call: no wake reaches it until the call ends. */
+	blockingWalk(record) {
+		const active = this.#actions.get(record.agentId);
+		return active !== undefined && active.goalRevision === record.goalRevision && active.awaited === true && active.engineActionId === undefined
+			&& ORE_LEAD_STEPS.has(active.actionType) && this.#blockingToolRuns.has(record.agentId);
 	}
 
 	/** The ore sighting wake's line (stepOreLead) for the next input, once; null without one. */
@@ -3811,6 +3824,10 @@ export class NativeToolRuntime {
 				const status = this.#actionStatus(record, actionId);
 				if (status.state === 'RUNNING' || status.state === 'PREPARING') {
 					blockingRun?.retainAction(actionLeaseTimeoutMs(requestedActionTimeoutMs(tool)));
+					// Needed ore in reach of a blocking walk (dynamic-main.mjs): the call ends with the ore line, the walk runs on.
+					if (blockingRun.interruptedBy === 'fork' && blockingRun.forkStop?.reasonCode === ORE_LEAD_STOP_CODE) {
+						return { ...status, reasonCode: ORE_LEAD_STOP_CODE, oreLead: this.oreLeadLine(record) ?? blockingRun.forkStop.message };
+					}
 					active.interruptedBy = blockingRun.interruptedBy ?? 'danger';
 					return { ...status, interruptedBy: active.interruptedBy,
 						recoveryHint: `replaceAction with actionId ${actionId} and your authored fight_target/flee_from switches now; cancelAction with the same actionId stops it.${blockingRun.sequence === null && blockingRun.lookAround === null ? '' : ' Later steps were not started.'}` };
