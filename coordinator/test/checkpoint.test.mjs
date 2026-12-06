@@ -170,3 +170,33 @@ test('a save point holding 14 eyes and the granted Nether visit is routed to the
 	// Without it the same pack reads as a fresh Overworld start and is sent back to the first log.
 	assert.doesNotMatch(route([]), /find structure stronghold/);
 });
+
+test('both sides of a way-home pair start on the saved floor, and differ only by the carried route', async () => {
+	const { execFile } = await import('node:child_process');
+	const { readFile, mkdir } = await import('node:fs/promises');
+	const { fileURLToPath } = await import('node:url');
+	const script = fileURLToPath(new URL('../../scripts/quality/make-checkpoint.mjs', import.meta.url));
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'pair-'));
+	try {
+		const run = path.join(dir, 'run');
+		await mkdir(run);
+		const samples = [at(0, OW, [160.5, 64, 0.5]), at(1, OW, [160.5, 64, 2.5]), at(1.1, NE, [20.5, 64, 0.5]), at(1.12, NE, [24.5, 64, 0.5]),
+			at(1.15, NE, [24.5, 64, 4.5], '[{count: 7, Slot: 0b, id: "minecraft:blaze_rod"}]')];
+		await writeFile(path.join(run, 'quality-samples.jsonl'), samples.map(s => JSON.stringify(s)).join('\n') + '\n');
+		await writeFile(path.join(run, 'manifest.json'), JSON.stringify({ world: { seed: 7 } }));
+		const build = (...extra) => new Promise((resolve, reject) => execFile(process.execPath, [script, '--run', run, '--at', 'item:minecraft:blaze_rod>=7', ...extra],
+			(error, stdout, stderr) => error ? reject(new Error(stderr || error.message)) : resolve(stdout)));
+		const made = {};
+		for (const [side, extra] of [['route', ['--route', 'true']], ['none', ['--route', 'none']], ['plain', []]]) {
+			const out = path.join(dir, `${side}.json`);
+			await build('--out', out, ...extra);
+			made[side] = JSON.parse(await readFile(out, 'utf8'));
+		}
+		assert.equal(made.route.setup.startNearSavedY, true);
+		assert.equal(made.none.setup.startNearSavedY, true, 'the no-route side starts by the same rule as the route side');
+		assert.equal(made.plain.setup.startNearSavedY, undefined, 'a save point outside a pair keeps the top-down start');
+		const withoutRoute = cp => ({ ...cp, route: undefined, notes: cp.notes.filter(n => !n.startsWith('Route memory: ')), setup: { ...cp.setup, finalCommands: (cp.setup.finalCommands ?? []).filter(c => !c.startsWith('mineagen route ')) } });
+		assert.deepEqual(withoutRoute(made.none), withoutRoute(made.route), 'the pair differs only by the carried route');
+		await assert.rejects(build('--out', path.join(dir, 'bad.json'), '--route', 'false'), /--route takes true or none/);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});

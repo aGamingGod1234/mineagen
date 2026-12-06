@@ -168,6 +168,16 @@ export const ROUTE_BREAK_BLOCKS = 16;
 const ROUTE_COMMAND_CHARS = 1200;
 
 /**
+ * Start on the standing ground nearest the saved height, not on the highest ground of the cave scan. A carried walk ends
+ * where the body stood, so retrace can join it from there; the no-route side of a way-home pair gets the same start so the
+ * pair differs only by the route.
+ */
+export function withSavedFloorStart(checkpoint) {
+	checkpoint.setup.startNearSavedY = true;
+	return checkpoint;
+}
+
+/**
  * The walked way home a save point carries: the body's sampled positions in the save point's dimension, from the portal
  * it came through to the milestone, filled in between samples (about a second apart) so consecutive footsteps join, as
  * mineagen route commands that run once the body exists. The portal it came through is remembered as well. Blocks it dug
@@ -212,8 +222,7 @@ export function withRoute(checkpoint, samples, { maxFootsteps = 4096 } = {}) {
 	if (portal) commands.push(`mineagen route portal {agent} ${path} ${portal.join(' ')}`);
 	const footsteps = kept.reduce((n, walk) => n + walk.length, 0);
 	checkpoint.setup.finalCommands = [...(checkpoint.setup.finalCommands ?? []).filter(c => !c.startsWith('mineagen route ')), ...commands];
-	// The walk ends where the body stood: start there, not on the highest ground of the cave scan, so retrace can join it.
-	checkpoint.setup.startNearSavedY = true;
+	withSavedFloorStart(checkpoint);
 	checkpoint.route = { dimension, footsteps, walks: kept.length, portal: portal ?? null, fromSample: from };
 	checkpoint.notes = [...(checkpoint.notes ?? []).filter(n => !n.startsWith('Route memory: ')),
 		`Route memory: ${footsteps} footsteps walked in ${path} since the portal${portal ? ` at ${portal.join(',')}` : ''}, in ${kept.length} joined stretch${kept.length === 1 ? '' : 'es'}; the blocks dug or placed along it are not rebuilt.`];
