@@ -314,10 +314,20 @@ try {
 			// each hit in the danger log can be read against the step the reflex was on when it landed.
 			row.trace = [];
 			let traced = '';
+			// With it, where the body and the two nearest mobs stood, each fifth of a second, so a knock-off reads against the
+			// edge it stood by: [ms since release, x, y, z, vx, vz, on ground, [mob x, z, distance]...].
+			row.track = [];
 			const tracer = process.env.FIGHT_TRACE === '1' ? setInterval(() => {
-				const firing = s.observation?.reflexes?.firing;
+				const o = s.observation;
+				const firing = o?.reflexes?.firing;
 				const now = firing ? `${firing.id}|${String(firing.detail ?? '').replace(/^\d+ hit\(s\) back[^;]*; /, '')}` : '';
 				if (now !== traced && row.trace.length < 400) { traced = now; row.trace.push({ atMs: Date.now(), firing: now }); }
+				const p = o?.position, v = o?.velocity, r2 = n => Math.round(Number(n) * 100) / 100;
+				if (p && row.track.length < 600) {
+					const mobs = (o.entities ?? []).filter(x => x.type === `minecraft:${mob}`).sort((a, b) => (a.distance ?? 99) - (b.distance ?? 99)).slice(0, 2);
+					row.track.push([Date.now() - releasedMs, r2(p.x), r2(p.y), r2(p.z), r2(v?.x ?? 0), r2(v?.z ?? 0), o.player?.onGround ?? null,
+						...mobs.map(x => [x.position ? r2(x.position.x) : null, x.position ? r2(x.position.z) : null, r2(x.distance)])]);
+				}
 				s.bridge.send('request_observation', s.record.agentId, { goalRevision: s.record.goalRevision }).catch(() => {});
 			}, 200) : null;
 			const over = async () => {
