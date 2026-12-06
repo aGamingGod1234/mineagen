@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { aiRoomCommands, findRefreshedSignIn, quoteWord, selectAiRooms } from '../../scripts/quality/lib/ai-room-lines.mjs';
 import { armRows } from '../../scripts/quality/lib/room-batch-core.mjs';
 import { normalizeStandIn } from '../../scripts/quality/ai-room-standin.mjs';
@@ -55,6 +56,13 @@ test('an AI room passes only when the check held with no death, and no damage wh
 	const missed = aiRoomRow(room('ai-a'), measured({}, { status: 'EVALUATED', pass: false, source: 'samples' }), times);
 	assert.equal(roomVerdict(missed).verdict, 'FAIL');
 	assert.equal(aiRoomRow(room('ai-a'), measured({}), times).minutesToGoal, 2);
+});
+
+test('a room that stages a death in its setup counts only the deaths beyond it', () => {
+	const staged = room('ai-a', { pass: { stagedDeaths: 1 } });
+	assert.equal(roomVerdict(aiRoomRow(staged, measured({ deaths: 1 }), times)).verdict, 'PASS');
+	const row = aiRoomRow(staged, measured({ deaths: 2 }), times);
+	assert.deepEqual([roomVerdict(row).verdict, row.failReason], ['FAIL', 'died 1x']);
 });
 
 test('an AI room with no model call, a lost counter or an unmeasured run is INVALID, never a pass or a fail', () => {
@@ -320,4 +328,46 @@ test('a fixture\'s own named rows pair keeps the damage its report holds', async
 		const [row] = await roomArmRows(dir);
 		assert.deepEqual([roomVerdict(row).verdict, row.deaths, row.damageTaken], ['PASS', 0, 16]);
 	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a room\'s after-start commands run once, after their delay, with the agent named (a death staged in play)', async () => {
+	const { normalizeQualitySetup, runAfterStart } = await import('../src/benchmark/quality-scenarios.mjs');
+	const base = { dimension: 'minecraft:overworld', position: [0.5, 200, 0.5], commands: [] };
+	assert.throws(() => normalizeQualitySetup({ ...base, afterStart: { delayMs: 4000, commands: ['a\nb'] } }), /afterStart/);
+	assert.throws(() => normalizeQualitySetup({ ...base, afterStart: { commands: ['damage {agent} 100'] } }), /afterStart/);
+	const definition = normalizeQualitySetup({ ...base, afterStart: { delayMs: 4000, commands: ['damage {agent} 100 minecraft:generic', 'kill @e[type=minecraft:item]'] } });
+	const sent = [], slept = [];
+	const receipt = { definition, agent: 'Probe' };
+	await runAfterStart(receipt, async text => { sent.push(text); return { text: '' }; }, async ms => { slept.push(ms); });
+	await runAfterStart(receipt, async text => { sent.push(text); return { text: '' }; }, async ms => { slept.push(ms); });
+	assert.deepEqual(slept, [4000]);
+	assert.deepEqual(sent, ['damage Probe 100 minecraft:generic', 'kill @e[type=minecraft:item]']);
+	assert.equal(receipt.afterStartReceipts.length, 2);
+	assert.throws(() => normalizeQualitySetup({ ...base, afterStart: [] }), /afterStart/);
+	const steps = normalizeQualitySetup({ ...base, afterStart: [{ delayMs: 25000, commands: ['damage {agent} 100'] }, { delayMs: 2000, commands: ['mineagen respawn {agent}'] }] });
+	const stepped = { definition: steps, agent: 'Probe' }, order = [];
+	await runAfterStart(stepped, async text => { order.push(text); return { text: '' }; }, async ms => { order.push(ms); });
+	assert.deepEqual(order, [25000, 'damage Probe 100', 2000, 'mineagen respawn Probe']);
+});
+
+test('the death-drops room plays past its check to the model\'s own report, while other rooms stop at the check', async () => {
+	const { runLadder } = await import('../../scripts/quality/run-ladder.mjs');
+	const { buildQualityScenario } = await import('../../scripts/quality/run-scenarios.mjs');
+	const { mkdtemp, rm } = await import('node:fs/promises');
+	const os = await import('node:os');
+	const out = await mkdtemp(path.join(os.tmpdir(), 'ladder-stop-'));
+	try {
+		const seen = {};
+		let game = null;
+		const execute = async ({ definitions }) => { seen[definitions[0].id] = definitions[0].evaluatorEarlyStop; game ??= buildQualityScenario(definitions[0]); return { runs: [], process: null }; };
+		const scenarioFile = fileURLToPath(new URL('../../scripts/quality/ai-drops-rooms.json', import.meta.url));
+		await runLadder({ scenarioFile, scenarios: null, runs: 1, parallel: 1, out, earlyStop: true }, execute);
+		assert.deepEqual(Object.values(seen), [false]);
+		assert.equal(game.continueAfterDeath, true, 'the staged death must not end the death-drops room');
+		assert.equal(game.playWindowMs, 240000, 'the death-drops budget counts from the goal start');
+		for (const id of Object.keys(seen)) delete seen[id];
+		const roomsFile = fileURLToPath(new URL('../../scripts/quality/ai-rooms.json', import.meta.url));
+		await runLadder({ scenarioFile: roomsFile, scenarios: null, runs: 1, parallel: 1, out, earlyStop: true }, execute);
+		assert.ok(Object.keys(seen).length > 1 && Object.values(seen).every(stop => stop === true));
+	} finally { await rm(out, { recursive: true, force: true }); }
 });

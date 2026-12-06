@@ -207,6 +207,7 @@ export class NativeToolRuntime {
 	#receipts = new Map();
 	/** Structured break evidence per terminal result, for authored programs only: the model already reads it in the message. */
 	#breakOutcomes = new WeakMap();
+	#pickupTargets = new Map();
 	// Private request metadata follows the bounded receipt lifetime; actionStatus never exposes it.
 	#receiptRequests = new WeakMap();
 	#repeatedFailures = new RepeatedFailureLedger();
@@ -3769,7 +3770,23 @@ export class NativeToolRuntime {
 		const sampleStartedAt = performance.now();
 		const sampled = await this.#withPostAction(record, outcome, executionEpoch, outcome);
 		this.#trace('native_tool_post_action_sampled', { agentId: record.agentId, goalRevision: record.goalRevision, traceId, actionId, callId, waitMs: Math.round((performance.now() - sampleStartedAt) * 10) / 10 });
-		return sampled;
+		const pickedItem = this.#pickupTargets.get(actionId);
+		this.#pickupTargets.delete(actionId);
+		const held = pickedItem === undefined ? null : this.#heldAfterPickup(record, pickedItem);
+		return held === null ? sampled : { ...sampled, message: `${sampled.message ? `${sampled.message} ` : ''}${held}`.slice(0, 2_048) };
+	}
+
+	/** After a failed pickup, from the fresh sample: how many of the drop's item the body holds and whether the last death still lists it as missing. */
+	#heldAfterPickup(record, itemId) {
+		const observation = this.#observations.get(record.agentId)?.observation;
+		const items = observation?.inventory?.items;
+		if (!Array.isArray(items) || observation?.continuity?.rememberedSections?.includes('inventory')) return null;
+		const held = items.filter((item) => item?.itemId === itemId).reduce((sum, item) => sum + (Number.isSafeInteger(item.count) ? item.count : 0), 0);
+		const recovery = this.#recovery.snapshot(record.agentId, observation);
+		const missing = recovery?.lastLostInventory?.find((row) => row.itemId === itemId)?.count ?? 0;
+		const name = itemId.replace(/^minecraft:/, '');
+		const death = recovery?.lastDeath ? `; ${missing > 0 ? `${missing} still missing since your last death` : 'none missing since your last death'}` : '';
+		return `That drop was ${name}: you hold ${held} ${name} now${death}.`;
 	}
 
 	#needsPostActionFacts(record, tool) {
@@ -3903,6 +3920,14 @@ export class NativeToolRuntime {
 			at: this.#clock.at(observation) ?? this.#clock.now() });
 		this.#retainReceipt(record, active, { ...result, source: 'server_action_result' });
 		if (payload.breakOutcome !== undefined) this.#breakOutcomes.set(result, payload.breakOutcome);
+		// Issue 334: the remembered drop's item, read before the failed pickup withdraws it, so the result can say what is held.
+		if (active.actionType === 'pick_up_item' && ['ITEM_NOT_FOUND', 'ITEM_UNAVAILABLE'].includes(reasonCode)) {
+			const target = this.#occupancy.knownSources?.(record.agentId, this.#observations.get(record.agentId)?.observation)?.items?.find((row) => row.stableId === active.arguments?.targetSelector);
+			if (typeof target?.itemId === 'string') {
+				this.#pickupTargets.set(active.actionId, target.itemId);
+				while (this.#pickupTargets.size > 16) this.#pickupTargets.delete(this.#pickupTargets.keys().next().value);
+			}
+		}
 		// The receipt's cell is in the world and dimension the action was dispatched in, even if the body has moved since.
 		const latest = this.#observations.get(record.agentId)?.observation;
 		const moved = latest !== undefined && (active.worldId != null && latest.world?.worldId !== active.worldId || active.dimension != null && latest.world?.dimension !== active.dimension);

@@ -3174,3 +3174,23 @@ test('obtain danger interruption retains its live scoop for explicit model cance
 		runtime.onActionResult(record(), { actionId, goalRevision: 3, state: 'CANCELLED', reasonCode: 'ACTION_CANCELLED' });
 	} finally { await runtime.dispose('agent-a', 'test_complete'); }
 });
+
+test('a failed pickup of a remembered drop says how many of its item the body now holds (issue 334)', async () => {
+ // Two arrow stacks merged on the ground, or a walk-over took it first: ITEM_NOT_FOUND read as a lost stack.
+ const sent = [];
+ const sample = (tick, extra) => ({ ready: true, world: { worldId: 'w', dimension: 'minecraft:overworld', gameTime: tick }, observedAtEpochMs: 100000 + tick * 50,
+  player: { x: 0, y: 90, z: 0, yaw: 90, pitch: 0, pose: 'standing' }, blocks: [], landmarks: [], entities: [], ...extra });
+ let runtime;
+ runtime = new NativeToolRuntime({ registry: testRegistry, bridge: { send: async (...args) => sent.push(args) }, requestObservation: async () => {
+  runtime.updateObservation(record(), sample(140, { items: [], inventory: { items: [{ itemId: 'minecraft:arrow', count: 57, slot: 3 }] } }), { eventSequence: 9 });
+  return { freshness: { fresh: true }, eventSequence: 9 };
+ } });
+ runtime.updateObservation(record(), sample(100, { items: [{ stableId: 'drop-arrows', itemId: 'minecraft:arrow', count: 12, x: 2.5, y: 90, z: 1.5 }], inventory: { items: [{ itemId: 'minecraft:arrow', count: 45, slot: 3 }] } }), { eventSequence: 1 });
+ await runtime.initializeMemory('agent-a');
+ const pending = runtime.execute(nativeCall({ kind: 'action', actionType: 'pick_up_item', arguments: { targetSelector: 'drop-arrows' } }), record());
+ for (let attempt = 0; attempt < 8 && sent.length === 0; attempt += 1) await new Promise(resolve => setImmediate(resolve));
+ runtime.onActionResult(record(), { actionId: sent[0][2].actionId, goalRevision: 3, state: 'FAILED', reasonCode: 'ITEM_NOT_FOUND', message: 'Drop not visible' });
+ const result = await pending;
+ assert.equal(result.reasonCode, 'ITEM_NOT_FOUND');
+ assert.match(result.message, /^Drop not visible That drop was arrow: you hold 57 arrow now\.$/);
+});

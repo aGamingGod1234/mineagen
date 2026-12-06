@@ -22,7 +22,7 @@ import { liveSpendUsd, unmeteredProviderCalls } from '../../coordinator/src/benc
 import { requireTokenPrice } from '../../coordinator/src/call-cost.mjs';
 import { defaultModel } from '../../coordinator/src/default-models.mjs';
 import { startAnthropicGateway, PREPARATION_ALLOWANCE_USD } from '../../coordinator/src/benchmark/spend-gate.mjs';
-import { LadderEvaluator, checkAdvancements, evaluateSamples, parseSuccessCheck } from './ladder-evaluator.mjs';
+import { LadderEvaluator, checkAdvancements, evaluateSamples, parseSuccessCheck, stagedDeaths } from './ladder-evaluator.mjs';
 import { spawnOwnedProcess, terminateChildProcess } from '../../coordinator/src/child-process-lifecycle.mjs';
 import { RECORDING_SHUTDOWN_MS, replayRecorderInstalled } from '../run-headless-provider-matrix.mjs';
 import { collectWatchFiles } from './watch-files.mjs';
@@ -357,7 +357,7 @@ export class Observer {
 	/** Ladder only: stop the run once the evaluator-owned success check holds. Nothing is sent to the model. */
 	async checkEvaluatorStop(sample) {
 		if (!this.definition.evaluatorEarlyStop || this.stopRequest || this.startedAt === null) return;
-		this.ladderEvaluator ??= new LadderEvaluator(parseSuccessCheck(this.definition.successCheck), { goalStartAt: this.startedAt, budgetMs: this.definition.durationBudgetMs });
+		this.ladderEvaluator ??= new LadderEvaluator(parseSuccessCheck(this.definition.successCheck), { goalStartAt: this.startedAt, budgetMs: this.definition.durationBudgetMs, afterDeaths: stagedDeaths(this.definition) });
 		for (const prior of this.samples.slice(this.ladderEvaluator.fed ?? 0)) this.ladderEvaluator.push(prior);
 		this.ladderEvaluator.fed = this.samples.length;
 		const result = this.ladderEvaluator.result;

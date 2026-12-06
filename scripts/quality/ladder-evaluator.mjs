@@ -55,6 +55,12 @@ export function parseSuccessCheck(text) {
 	throw new Error(`Unparseable successCheck: ${t}`);
 }
 
+/** Deaths a room stages on purpose (aiRoom.pass.stagedDeaths); its check counts only samples after them. */
+export function stagedDeaths(definition) {
+	const n = definition?.aiRoom?.pass?.stagedDeaths;
+	return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
 export function checkAdvancements(spec) {
 	if (spec.type === 'advancement') return [spec.id];
 	return (spec.of ?? []).flatMap(checkAdvancements);
@@ -98,14 +104,15 @@ function holds(spec, sample, ctx) {
  * Log evidence must carry agent identity and an absolute in-window event time.
  */
 export class LadderEvaluator {
-	constructor(spec, { goalStartAt = null, goalStartTick = null, budgetMs = Infinity, logAdvancements = [], agentName = null } = {}) {
-		Object.assign(this, { spec, goalStartAt, goalStartTick, budgetMs, logAdvancements: logAdvancements.filter(e => e && typeof e === 'object' && agentName && e.agentName === agentName && Number.isFinite(goalStartAt) && Number.isFinite(e.at) && e.at >= goalStartAt && e.at <= goalStartAt + budgetMs), result: null, deathBaseline: null, died: false });
+	constructor(spec, { goalStartAt = null, goalStartTick = null, budgetMs = Infinity, logAdvancements = [], agentName = null, afterDeaths = 0 } = {}) {
+		Object.assign(this, { spec, goalStartAt, goalStartTick, budgetMs, afterDeaths, deathsSeen: 0, logAdvancements: logAdvancements.filter(e => e && typeof e === 'object' && agentName && e.agentName === agentName && Number.isFinite(goalStartAt) && Number.isFinite(e.at) && e.at >= goalStartAt && e.at <= goalStartAt + budgetMs), result: null, deathBaseline: null, died: false });
 	}
 	trackDeath(sample) {
 		const deaths = sample.deathCounter;
 		if (!Number.isFinite(deaths)) return;
 		this.deathBaseline ??= deaths;
-		if (deaths > this.deathBaseline && !this.died) { this.died = true; this.diedAt = sample.at; this.diedTick = sample.gameTime ?? null; }
+		this.deathsSeen = deaths - this.deathBaseline;
+		if (this.deathsSeen > this.afterDeaths && !this.died) { this.died = true; this.diedAt = sample.at; this.diedTick = sample.gameTime ?? null; }
 	}
 	push(sample) {
 		if (this.result) {
@@ -118,6 +125,8 @@ export class LadderEvaluator {
 		if (sample.at < this.goalStartAt || sample.at - this.goalStartAt > this.budgetMs) return null;
 		if (!Number.isFinite(this.goalStartTick) && Number.isFinite(sample.gameTime)) this.goalStartTick = sample.gameTime;
 		this.trackDeath(sample);
+		// A room that stages deaths (the death-drops room) asks its question after them: the kit held before is no answer.
+		if (this.deathsSeen < this.afterDeaths) return null;
 		if (this.died && checkNeedsSurvival(this.spec)) return null;
 		if (holds(this.spec, sample, this)) this.result = { pass: true, passAt: sample.at, timeToPassMs: sample.at - this.goalStartAt, source: 'samples',
 			passTicks: Number.isFinite(sample.gameTime) && Number.isFinite(this.goalStartTick) ? sample.gameTime - this.goalStartTick : null, evidence: evidenceSample(this.spec, sample) };
@@ -281,12 +290,12 @@ export function serverVerifiedPass(protocolRows, goalStartAt = null, budgetMs = 
 
 /** Judge sampled evidence; samples without gameTime get one interpolated from the protocol clock when it is available. */
 export function evaluateSamples(samples, { successCheck, durationBudgetMs, goalStartAt = null, protocolRows = [], logAdvancements = [], agentName = null, requireSampledSuccess = false,
-	setup = null, startingInventory = null, startingInventorySource = null }) {
+	setup = null, startingInventory = null, startingInventorySource = null, aiRoom = null }) {
 	const spec = parseSuccessCheck(successCheck);
 	const clock = protocolClock(protocolRows);
 	const timed = clock.length ? samples.map(s => Number.isFinite(s.gameTime) ? s : { ...s, gameTime: tickAt(clock, s.at) }) : samples;
 	const goalStartTick = Number.isFinite(goalStartAt) && clock.length ? tickAt(clock, goalStartAt) : null;
-	const evaluator = new LadderEvaluator(spec, { goalStartAt, goalStartTick, budgetMs: durationBudgetMs, logAdvancements, agentName });
+	const evaluator = new LadderEvaluator(spec, { goalStartAt, goalStartTick, budgetMs: durationBudgetMs, logAdvancements, agentName, afterDeaths: stagedDeaths({ aiRoom }) });
 	for (const s of timed) evaluator.push(s);
 	let result = evaluator.finish(timed.at(-1)?.at ?? null);
 	// A server goal completion may prove a different predicate. It cannot replace this successCheck.
@@ -302,7 +311,7 @@ export function evaluateSamples(samples, { successCheck, durationBudgetMs, goalS
 }
 
 /** Judge one run from its artifact directory (quality-samples.json, quality-protocol.jsonl, server log). */
-export async function evaluateArtifacts(directory, { successCheck, durationBudgetMs, requireSampledSuccess = false, setup = null }) {
+export async function evaluateArtifacts(directory, { successCheck, durationBudgetMs, requireSampledSuccess = false, setup = null, aiRoom = null }) {
 	parseSuccessCheck(successCheck);
 	const samplesText = await readIf(path.join(directory, 'quality-samples.json'));
 	if (samplesText === null) return { pass: false, status: 'NO_SAMPLES', check: successCheck, timeToPassMs: null, source: null };
@@ -313,7 +322,7 @@ export async function evaluateArtifacts(directory, { successCheck, durationBudge
 	const goalStartAt = resolveGoalWindow(protocol).startedAt ?? runner.budget?.goalStartedAt ?? null;
 	// The kit the fixture actually applied wins over today's ladder.json, which may have changed since the run.
 	const applied = await readIf(path.join(directory, 'quality-setup.json')).then(t => JSON.parse(t ?? '{}')?.definition?.inventory).catch(() => null);
-	return evaluateSamples(samples, { successCheck, durationBudgetMs, requireSampledSuccess, goalStartAt, protocolRows: protocol, agentName, setup,
+	return evaluateSamples(samples, { successCheck, durationBudgetMs, requireSampledSuccess, goalStartAt, protocolRows: protocol, agentName, setup, aiRoom,
 		...(Array.isArray(applied) ? { startingInventory: applied, startingInventorySource: 'applied setup' } : {}),
 		logAdvancements: parseLogAdvancements(await serverLogText(directory), { agentName, goalStartAt, goalEndAt: Number.isFinite(goalStartAt) ? goalStartAt + durationBudgetMs : null }) });
 }
