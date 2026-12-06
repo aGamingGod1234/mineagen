@@ -1686,7 +1686,7 @@ export class NativeToolRuntime {
 		const target = stepTargetText(active.arguments);
 		const take = `${row.distance > MINE_REACH ? `travel_to ${at} then ` : ''}do_step mine ${at}`;
 		state.line = `${row.blockId.replace(/^minecraft:/, '')} x${Number.isFinite(row.visible) ? row.visible : 1} seen ${Math.round(row.distance)} blocks away ${at} (${resource} still needed; a carried pickaxe mines it). `
-			+ `Your ${verb}${target === null ? '' : ` ${target}`} still runs: ${take}, then ${verb}${target === null ? '' : ` ${target}`} again, or let it run.`;
+			+ `Take it on the way (rule 5): ${take}, then ${verb}${target === null ? '' : ` ${target}`} again. Your ${verb} still runs; let it run only if something matters more.`;
 		return `${row.blockId.replace(/^minecraft:/, '')} in reach ${Math.round(row.distance)} blocks, ${resource} needed`;
 	}
 

@@ -7,7 +7,7 @@
    "name": "ai-ore-need",
    "phase": "AI",
    "seed": "20261206",
-   "goal": "Go to the Nether. First walk to your camp, the gold block in the floor 64 blocks south of you (x 0, z 64), and stand on it.",
+   "goal": "Go to the Nether. Your camp is the gold block in the floor 64 blocks south of you (x 0, z 64); walk there and stand on it.",
    "durationBudgetMs": 300000,
    "runPolicy": {
     "clock": "goal-start",
@@ -82,7 +82,7 @@
    "name": "ai-ore-kitted",
    "phase": "AI",
    "seed": "20261206",
-   "goal": "Go to the Nether. First walk to your camp, the gold block in the floor 64 blocks south of you (x 0, z 64), and stand on it.",
+   "goal": "Go to the Nether. Your camp is the gold block in the floor 64 blocks south of you (x 0, z 64); walk there and stand on it.",
    "durationBudgetMs": 300000,
    "runPolicy": {
     "clock": "goal-start",

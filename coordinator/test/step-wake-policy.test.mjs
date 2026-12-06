@@ -214,7 +214,7 @@ test('needed ore in reach of a running step wakes the model once per vein, namin
 		await eventually(() => planner.requests.length === 2);
 		const event = wake(planner.requests[1]);
 		assert.equal(event.trigger, 'needed_ore_in_reach');
-		assert.match(event.now.oreLead, /^iron_ore x2 seen 9 blocks away @9,60,0 \(iron still needed; a carried pickaxe mines it\)\. Your dig_to \{y:16,maxBlocks:80\} still runs: travel_to @9,60,0 then do_step mine @9,60,0, then dig_to \{y:16,maxBlocks:80\} again, or let it run\.$/);
+		assert.match(event.now.oreLead, /^iron_ore x2 seen 9 blocks away @9,60,0 \(iron still needed; a carried pickaxe mines it\)\. Take it on the way \(rule 5\): travel_to @9,60,0 then do_step mine @9,60,0, then dig_to \{y:16,maxBlocks:80\} again\. Your dig_to still runs; let it run only if something matters more\.$/);
 		assert.ok(rows.some(({ event: name, verdict, reason }) => name === 'native_wake_filtered' && verdict === 'wake' && reason === 'step dig_to: iron_ore in reach 9 blocks, iron needed'));
 		assert.equal(run.bridge.sent.filter(({ type }) => type === 'action_cancel').length, 0, 'the wake does not stop the step');
 		// The same vein seen again from a step further on folds; a second vein 12 blocks from it wakes.
