@@ -102,6 +102,13 @@ public final class PovClientStateVerification {
 		tracker.acceptStop(41L);
 		check(tracker.acceptState(fresh, 2, 0) == PovSessionTracker.StateResult.STALE,
 				"an unrelated delayed stop cannot erase the local exit fence");
+		check(!tracker.keepsAcrossLevelChange(), "no session, nothing to keep across a level change");
+		tracker.resetConnection();
+		tracker.acceptState(fresh, 1, 0);
+		check(tracker.keepsAcrossLevelChange(), "a spectate view follows its agent into another level (#343)");
+		tracker.clear();
+		tracker.acceptState(new PovClientSession(43L, PovMode.TAKEOVER, AGENT_A, "Alpha"), 1, 0);
+		check(!tracker.keepsAcrossLevelChange(), "a takeover still ends on a level change");
 		tracker.resetConnection();
 		check(tracker.phase() == PovSessionTracker.Phase.NONE && !tracker.matches(42L),
 				"disconnect resets the binding, pose and menu identity");

@@ -42,7 +42,7 @@ public final class AgentListRow extends AbstractWidget implements ConsoleFocusTa
 		this.onSelect = Objects.requireNonNull(onSelect, "onSelect must not be null");
 		this.onOpen = Objects.requireNonNull(onOpen, "onOpen must not be null");
 		if (width < COMPACT_WIDTH) {
-			setTooltip(Tooltip.create(Component.literal(agent.displayName() + "\n" + AgentControlPresentation.stateLabel(agent.state()))));
+			setTooltip(Tooltip.create(Component.literal(agent.displayName() + "\n" + AgentControlPresentation.stateLabel(agent))));
 		}
 	}
 
@@ -79,7 +79,7 @@ public final class AgentListRow extends AbstractWidget implements ConsoleFocusTa
 			int markWidth = dev.agaminggod.mineagen.client.gui.BrandMarks.draw(graphics,
 					dev.agaminggod.mineagen.client.gui.BrandMarks.forProvider(agent.provider()), textLeft, nameY + 11, 7);
 			int stateLeft = textLeft + (markWidth > 0 ? markWidth + 4 : 0);
-			String state = AgentControlPresentation.stateLabel(agent.state());
+			String state = AgentControlPresentation.stateLabel(agent);
 			String line = fitLabel(state, x + w - 6 - stateLeft);
 			ConsoleDraw.label(graphics, font, line, stateLeft, nameY + 11, stateColor);
 			int after = stateLeft + ConsoleDraw.labelWidth(font, line);
@@ -127,7 +127,7 @@ public final class AgentListRow extends AbstractWidget implements ConsoleFocusTa
 	@Override
 	protected void updateWidgetNarration(NarrationElementOutput output) {
 		output.add(NarratedElementType.TITLE, Component.literal(agent.displayName() + ", "
-				+ AgentControlPresentation.stateLabel(agent.state())));
+				+ AgentControlPresentation.stateLabel(agent)));
 		String hint = ConsoleButton.selectionNarrationKey(selected);
 		if (!hint.isEmpty()) output.add(NarratedElementType.HINT, Component.translatable(hint));
 	}

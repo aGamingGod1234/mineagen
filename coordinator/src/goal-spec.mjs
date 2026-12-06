@@ -6,6 +6,8 @@ const IDENTIFIER = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/;
 const FINGERPRINT = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_CANDIDATES = 64;
+/** The coordinator's own facts for a translation (current goal, its check, recent chat); never sent by Minecraft. */
+export const MAX_GOAL_SPEC_CONTEXT = 2_048;
 const MAX_LEAVES = 16;
 const MAX_DEPTH = 4;
 
@@ -74,7 +76,7 @@ export const GOAL_SPEC_PROPOSAL_SCHEMA = deepFreeze({
 
 export function parseGoalSpecRequest(value) {
 	requireObject(value, 'goal spec request');
-	exactKeys(value, ['requestId', 'originalRequest', 'candidateIds', ...(Object.hasOwn(value, 'playerState') ? ['playerState'] : [])], 'goal spec request');
+	exactKeys(value, ['requestId', 'originalRequest', 'candidateIds', ...['playerState', 'context'].filter((key) => Object.hasOwn(value, key))], 'goal spec request');
 	const candidateIds = requireArray(value.candidateIds, 'candidateIds', MAX_CANDIDATES)
 		.map((candidate, index) => identifier(candidate, `candidateIds[${index}]`));
 	if (new Set(candidateIds).size !== candidateIds.length) fail('INVALID_GOAL_SPEC_REQUEST', 'candidateIds contains a duplicate identifier');
@@ -83,6 +85,7 @@ export function parseGoalSpecRequest(value) {
 		originalRequest: text(value.originalRequest, 'originalRequest', MAX_GOAL_LENGTH),
 		candidateIds,
 		...(value.playerState === undefined ? {} : { playerState: text(value.playerState, 'playerState', 250) }),
+		...(value.context === undefined ? {} : { context: text(value.context, 'context', MAX_GOAL_SPEC_CONTEXT) }),
 	});
 }
 

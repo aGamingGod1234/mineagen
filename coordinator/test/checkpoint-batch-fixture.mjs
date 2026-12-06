@@ -63,6 +63,7 @@ esac
 // game.sh ID ARM SP MINUTES SALT MODEL EFFORT; the run folder sits under ~/ck like a real one. A REFRESH file in the fake root makes the game's own sign-in copy change.
 export const FAKE_GAME = `#!/bin/bash
 id=$1; dir=$HOME/ck/games/$id; raw=$HOME/ck/arms/runs/$id; mkdir -p "$raw/.codex-home" "$raw/server" "$dir/report"; echo world > "$raw/server/level.dat"
+echo "$1 $2 model=$6 effort=$7 auth=$(head -c 40 "$HOME/.codex/auth.json")" >> "$FAKE_BOAT_ROOT/launches.log"
 # A RECORD file gives the game a replay and a world the way a recording server leaves them, and names the run folder at once.
 [ -f "$FAKE_BOAT_ROOT/RECORD" ] && { mkdir -p "$raw/server/recordings/players/agent" "$raw/server/headless-w"; echo replay > "$raw/server/recordings/players/agent/r.zip"; echo world > "$raw/server/headless-w/level.dat"; echo secret > "$raw/server/server.properties"; echo "Running q: $raw" > "$dir/run.log"; }
 # A NODONE file makes each game's first launch end without a done file, as when the launch ssh dropped first.
@@ -77,10 +78,22 @@ id=$1; dir=$HOME/ck/games/$id; raw=$HOME/ck/arms/runs/$id; mkdir -p "$raw/.codex
 [ -f "$HOME/VANISH_ON_START" ] && { touch "$HOME/VANISH"; sleep 3; }
 [ -f "$HOME/HANG" ] && sleep 300
 cp "$HOME/.codex/auth.json" "$raw/.codex-home/auth.json"; [ -f "$FAKE_BOAT_ROOT/REFRESH" ] && echo refreshed >> "$raw/.codex-home/auth.json"
+# A FAILOVER file makes each game's coordinator move to the batch's other sign-in, as when its own account runs dry.
+if [ -f "$FAKE_BOAT_ROOT/FAILOVER" ] && [ -f "$HOME/ck/failover-codex-home/auth.json" ]; then cp "$HOME/ck/failover-codex-home/auth.json" "$raw/.codex-home/auth.json"; echo "$id $(cat "$HOME/.codex/auth.json") $(cat "$HOME/ck/failover-codex-home/auth.json")" >> "$FAKE_BOAT_ROOT/failover.log"; fi
 # A SOURCE_REFRESH file makes the first game that sees it refresh the sign-in at its source (Codex on the batch's computer).
 [ -f "$FAKE_BOAT_ROOT/SOURCE_REFRESH" ] && rm "$FAKE_BOAT_ROOT/SOURCE_REFRESH" 2>/dev/null && echo refreshed >> "$FAKE_BOAT_ROOT/signin/auth.json"
 echo '{"event":"native_token_usage"}' > "$raw/coordinator.jsonl"
 echo "Running q: $raw" > "$dir/run.log"; echo '{}' > "$dir/ledger.json"
+# A STALL file makes each game's first launch start its goal 2 minutes ago and finish no action, then play on as a process
+# named like run-long until the batch stops it, writing its report with the operator stop it found.
+if [ -f "$FAKE_BOAT_ROOT/STALL" ] && [ ! -f "$FAKE_BOAT_ROOT/stalled-$id" ]; then
+  touch "$FAKE_BOAT_ROOT/stalled-$id"; t=$(( $(date +%s%3N) - 120000 ))
+  printf '%s\n' "{\\"envelope\\":{\\"type\\":\\"goal_control\\",\\"agentId\\":\\"a\\",\\"payload\\":{\\"operation\\":\\"start\\",\\"updatedAtEpochMs\\":$t}}}" > "$raw/quality-protocol.jsonl"
+  bash -c ": scripts/quality/run-long.mjs --out $dir/report; sleep 60; true"
+  stop=$(node -e 'try{console.log(JSON.stringify(require(process.argv[1])))}catch{console.log("null")}' "$dir/report/operator-stop.json")
+  echo "{\\"measurementStatus\\":\\"INCOMPLETE\\",\\"operatorStop\\":$stop,\\"timeline\\":{\\"startedAt\\":1795290758148,\\"playedMs\\":60000,\\"stopReason\\":\\"ENDED_EARLY:INTERRUPTED_SIGTERM\\",\\"milestones\\":[{\\"id\\":\\"fortress\\",\\"reached\\":false}],\\"deaths\\":[]}}" > "$dir/report/long-run.json"
+  echo "exit 0 $(date -Is)" > "$dir/done"; exit 0
+fi
 # An EARLY file makes the game earn a blaze rod at once and then play on for a minute as a process named like run-long,
 # writing its report when that ends (as run-long does on a SIGTERM), with the operator stop it found.
 if [ -f "$FAKE_BOAT_ROOT/EARLY" ]; then

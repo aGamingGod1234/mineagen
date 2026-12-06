@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { environmentValue } from './provider-environment.mjs';
 import { rememberCredential } from './provider-key-redaction.mjs';
 import { visibleToolResult } from './player-visible-facts.mjs';
@@ -54,6 +55,14 @@ export class CodexService {
 	#startupSchedule;
 	#startupCancelSchedule;
 	#observationViewSession;
+	// Account failover: the sign-in homes this service may run on, the one in use, and when each blocked one is worth
+	// trying again. Every switch starts a new source generation; each agent remembers the generation it was created on.
+	#failoverHomes;
+	#sourceIndex = 0;
+	#sourceGeneration = 0;
+	#sourceBlockedUntil = new Map();
+	#agentSources = new Map();
+	#switchStopping = null;
 
 	constructor(config, dependencies = {}) {
 		// Evaluation only (decision-eval): a fixed observation-view session id; production leaves it random.
@@ -81,6 +90,11 @@ export class CodexService {
 		if (this.#minecraftWorkspace !== null && typeof this.#minecraftWorkspace.prepare !== 'function') {
 			throw new TypeError('minecraftWorkspace must expose prepare()');
 		}
+		const failoverHomes = dependencies.failoverCodexHomes ?? [];
+		if (!Array.isArray(failoverHomes) || failoverHomes.some((home) => typeof home !== 'string' || home.trim().length === 0)) {
+			throw new TypeError('failoverCodexHomes must be an array of nonblank paths');
+		}
+		this.#failoverHomes = [...new Set(failoverHomes)];
 		const builtinModels = exactLaunchProfileCatalog(this.#config.launchProfile);
 		this.#exactLaunchProfile = builtinModels.length === 1
 			? { provider: 'codex', ...this.#config.launchProfile }
@@ -179,6 +193,7 @@ export class CodexService {
 
 	async #createAgentOnce(profile, recoverySummary, controlProtocol, lifecycleGeneration, resetReason = null) {
 		const transportGeneration = this.#transportGeneration;
+		const sourceGeneration = this.#sourceGeneration;
 		if (this.#catalog.stale && !profilesMatch(this.#exactLaunchProfile, profile)) await this.#catalog.refresh();
 		this.#assertLifecycleCurrent(lifecycleGeneration);
 		this.#catalog.assertSupported(profile.model, profile.reasoningEffort, profile.serviceTier);
@@ -188,7 +203,7 @@ export class CodexService {
 		let minecraftSkillInstructions = '';
 		let permissionProfile = null;
 		if (this.#minecraftWorkspace !== null) {
-			const prepared = await this.#minecraftWorkspace.prepare({ sourceCodexHome: this.#codexEnvironment().CODEX_HOME });
+			const prepared = await this.#minecraftWorkspace.prepare({ sourceCodexHome: this.#sourceCodexHome() });
 			if (prepared === null || typeof prepared !== 'object' || typeof prepared.cwd !== 'string' || !Array.isArray(prepared.selectedCapabilityRoots)) {
 				throw new TypeError('minecraftWorkspace.prepare() must return cwd and selectedCapabilityRoots');
 			}
@@ -271,6 +286,7 @@ export class CodexService {
 			throw new CodexProtocolError('PROVIDER_STOPPED', 'Codex service lifecycle was stopped');
 		}
 		this.#agents.set(profile.agentId, agent);
+		this.#agentSources.set(profile.agentId, sourceGeneration);
 		return agent;
 	}
 
@@ -348,6 +364,9 @@ export class CodexService {
 		// Preparation belongs to the same bounded attempt as transport startup.
 		// Its late continuation must not rewrite a successor's launch environment.
 		const transportStart = Promise.resolve().then(async () => {
+			// The app-server of the sign-in just switched away from finishes stopping before this one starts.
+			await this.#switchStopping;
+			this.#assertStartupCurrent(attempt);
 			await this.#prepareMinecraftLaunch(attempt);
 			this.#assertStartupCurrent(attempt);
 			// Resolve the launch asynchronously (the Windows package lookup) so start() never blocks on spawnSync.
@@ -390,7 +409,7 @@ export class CodexService {
 
 	async #prepareMinecraftLaunch(attempt) {
 		if (this.#minecraftWorkspace === null || typeof this.#transport.setEnvironment !== 'function') return;
-		const prepared = await this.#minecraftWorkspace.prepare({ sourceCodexHome: this.#codexEnvironment().CODEX_HOME, signal: attempt.controller.signal });
+		const prepared = await this.#minecraftWorkspace.prepare({ sourceCodexHome: this.#sourceCodexHome(), signal: attempt.controller.signal });
 		this.#assertStartupCurrent(attempt);
 		if (prepared === null || typeof prepared !== 'object') return;
 		if (prepared.codexHome === undefined) return;
@@ -404,6 +423,66 @@ export class CodexService {
 
 	#codexEnvironment() {
 		return this.#config.environment ?? this.#config.launchProfile?.environment ?? process.env;
+	}
+
+	/** The sign-in home the isolated workspace copies its login from: CODEX_HOME first, then each failover home. */
+	#sourceCodexHome() {
+		return this.#sourceIndex === 0 ? this.#codexEnvironment().CODEX_HOME : this.#failoverHomes[this.#sourceIndex - 1];
+	}
+
+	/** How many sign-ins this service can run on (1 with no failover homes or with an API key, which ignores them). */
+	get credentialSourceCount() {
+		const environment = this.#codexEnvironment();
+		const apiKey = environmentValue(environment, 'OPENAI_API_KEY') ?? environmentValue(environment, 'CODEX_API_KEY');
+		return this.#minecraftWorkspace === null || apiKey !== null ? 1 : 1 + this.#failoverHomes.length;
+	}
+
+	/**
+	 * Account failover. A turn on the sign-in in use failed because that account cannot be used (RATE_LIMITED: allowance
+	 * used up; PROVIDER_NOT_AUTHENTICATED: login expired). The sign-in is marked blocked until retryAtEpochMs, and the
+	 * service moves to the next configured sign-in that is not blocked: every session ends and the app-server stops, so
+	 * the next agent the coordinator creates starts it again on the new sign-in. At most one switch per failure: a failure
+	 * from a session created before the latest switch only reports it (two bots failing together switch once). When
+	 * every sign-in is blocked nothing switches, and retryAtEpochMs says when the first one is worth trying again.
+	 * Returns { switched, alreadySwitched, from, to, sources, retryAtEpochMs }; sign-ins are numbered from 1, never named.
+	 * The switch itself is synchronous, so two failures handled back to back can never both switch; the old app-server
+	 * stops in the background and the next start waits for it.
+	 */
+	failover({ agentId = null, code, retryAtEpochMs = null, now = Date.now() } = {}) {
+		const sources = this.credentialSourceCount;
+		const current = this.#sourceIndex + 1;
+		if (!['RATE_LIMITED', 'PROVIDER_NOT_AUTHENTICATED'].includes(code) || sources < 2) return { switched: false, alreadySwitched: false, from: current, to: current, sources, retryAtEpochMs };
+		const failedGeneration = agentId !== null && this.#agentSources.has(agentId) ? this.#agentSources.get(agentId) : this.#sourceGeneration;
+		if (failedGeneration !== this.#sourceGeneration) return { switched: false, alreadySwitched: true, from: current, to: current, sources, retryAtEpochMs: now };
+		this.#sourceBlockedUntil.set(this.#sourceIndex, Number.isFinite(retryAtEpochMs) && retryAtEpochMs > now ? retryAtEpochMs : now);
+		let next = null;
+		for (let step = 1; step < sources && next === null; step += 1) {
+			const candidate = (this.#sourceIndex + step) % sources;
+			if ((this.#sourceBlockedUntil.get(candidate) ?? 0) <= now) next = candidate;
+		}
+		if (next === null) {
+			const earliest = Math.min(...Array.from({ length: sources }, (_, index) => this.#sourceBlockedUntil.get(index) ?? now));
+			return { switched: false, alreadySwitched: false, from: current, to: current, sources, retryAtEpochMs: earliest };
+		}
+		this.#sourceIndex = next;
+		this.#sourceGeneration += 1;
+		this.#endSessionsForSwitch();
+		const stopping = Promise.resolve().then(() => this.#transport.stop()).catch(() => {})
+			.then(() => { if (this.#switchStopping === stopping) this.#switchStopping = null; });
+		this.#switchStopping = stopping;
+		return { switched: true, alreadySwitched: false, from: current, to: next + 1, sources, retryAtEpochMs: now };
+	}
+
+	/** As a lost transport: every session and start in flight belongs to the old sign-in. */
+	#endSessionsForSwitch() {
+		this.#transportGeneration += 1;
+		this.#startupGeneration += 1;
+		this.#starting?.controller.abort();
+		this.#started = false;
+		const invalidation = new CodexProtocolError('SESSION_INVALIDATED', 'Codex sign-in was switched');
+		const agents = [...this.#agents.values()];
+		this.#agents.clear();
+		for (const agent of agents) agent.invalidateTransport(invalidation);
 	}
 
 	#assertStartupCurrent(attempt) {
@@ -2050,4 +2129,14 @@ function requireRevision(value) {
 function requireText(value, field) {
 	if (typeof value !== 'string' || value.trim().length === 0) throw new TypeError(`${field} must be nonblank`);
 	return value;
+}
+
+/**
+ * Extra Codex sign-in homes for account failover, in the order to try them after CODEX_HOME: one path per entry of
+ * MINEAGEN_CODEX_FAILOVER_HOMES, separated like PATH.
+ */
+export function failoverCodexHomes(environment) {
+	const value = environment?.MINEAGEN_CODEX_FAILOVER_HOMES;
+	if (typeof value !== 'string') return [];
+	return value.split(path.delimiter).map((entry) => entry.trim()).filter((entry) => entry.length > 0);
 }
