@@ -351,15 +351,19 @@ test('a room\'s after-start commands run once, after their delay, with the agent
 
 test('the death-drops room plays past its check to the model\'s own report, while other rooms stop at the check', async () => {
 	const { runLadder } = await import('../../scripts/quality/run-ladder.mjs');
+	const { buildQualityScenario } = await import('../../scripts/quality/run-scenarios.mjs');
 	const { mkdtemp, rm } = await import('node:fs/promises');
 	const os = await import('node:os');
 	const out = await mkdtemp(path.join(os.tmpdir(), 'ladder-stop-'));
 	try {
 		const seen = {};
-		const execute = async ({ definitions }) => { seen[definitions[0].id] = definitions[0].evaluatorEarlyStop; return { runs: [], process: null }; };
+		let game = null;
+		const execute = async ({ definitions }) => { seen[definitions[0].id] = definitions[0].evaluatorEarlyStop; game ??= buildQualityScenario(definitions[0]); return { runs: [], process: null }; };
 		const scenarioFile = new URL('../../scripts/quality/ai-drops-rooms.json', import.meta.url).pathname;
 		await runLadder({ scenarioFile, scenarios: null, runs: 1, parallel: 1, out, earlyStop: true }, execute);
 		assert.deepEqual(Object.values(seen), [false]);
+		assert.equal(game.continueAfterDeath, true, 'the staged death must not end the death-drops room');
+		assert.equal(game.playWindowMs, 240000, 'the death-drops budget counts from the goal start');
 		for (const id of Object.keys(seen)) delete seen[id];
 		const roomsFile = new URL('../../scripts/quality/ai-rooms.json', import.meta.url).pathname;
 		await runLadder({ scenarioFile: roomsFile, scenarios: null, runs: 1, parallel: 1, out, earlyStop: true }, execute);
