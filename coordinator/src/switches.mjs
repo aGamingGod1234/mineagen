@@ -321,6 +321,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'reflex.eatThrough', env: 'MINEAGEN_EAT_THROUGH', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The eat stance keeps eating under a model command instead of sleeping through it; in 8 fresh games on main 069e471 about 19 of 31 deaths read had no food eaten, several with food carried. off is the A/B off arm.',
 		readers: ['ReflexScheduler.java eatThrough (class load)'] }),
+	// ReflexActions.java Defend.weakCounter: static, class load (tests reassign it).
+	entry({ name: 'reflex.weakCounter', env: 'MINEAGEN_WEAK_COUNTER', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'With a melee mob in reach that would kill the body in three hits and no back-out running, defend keeps the shield up and swings only after the mob attacks, instead of trading blows. Traced Nether fight rooms: 36 of 61 unblocked hits outside a fight action landed while defend traded blows. off is the A/B off arm.',
+		readers: ['ReflexActions.java Defend.weakCounter (class load)'] }),
 	// Watcher.java enabled(): per call.
 	entry({ name: 'watch', property: 'mineagen.watch', side: 'server', default: false, parser: flag({ token: 'true', means: 'on', trim: true, anyCase: true }), status: 'diagnostic',
 		reason: 'Writes the arena-watch progress and danger logs the quality reports read; off on players\' servers because it scans the world every few ticks.',
