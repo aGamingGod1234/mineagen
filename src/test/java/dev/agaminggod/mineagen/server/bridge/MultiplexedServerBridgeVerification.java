@@ -895,6 +895,21 @@ public final class MultiplexedServerBridgeVerification {
 		registry.stop(idle.agentId(), now + 8L);
 		AgentTransition resumed = registry.resume(idle.agentId(), now + 9L);
 		assertEquals("resume", invokeGoalOperation(resumed), "same logical goal resumes");
+		assertTrue(!invokeGoalControlPayload(resumed, "resume").has("goal"), "a plain resume carries no goal text");
+		// #328: a steer while paused or disconnected resumes the goal and must carry the steered goal text.
+		registry.stop(idle.agentId(), now + 10L);
+		AgentTransition pausedSteer = registry.steer(idle.agentId(), "Bring it to the chest", now + 10L);
+		assertEquals("steer", invokeGoalOperation(pausedSteer), "a steer while paused is sent as a steer, not a resume");
+		assertTrue(invokeGoalControlPayload(pausedSteer, "steer").get("goal").getAsString().contains("Bring it to the chest"),
+				"a steer while paused sends the steered goal text");
+		registry.disconnect(idle.agentId(), now + 10L);
+		AgentTransition disconnectedSteer = registry.steer(idle.agentId(), "Stay near the base", now + 10L);
+		assertEquals("steer", invokeGoalOperation(disconnectedSteer), "a steer while disconnected is sent as a steer, not a resume");
+		String disconnectedGoal = invokeGoalControlPayload(disconnectedSteer, "steer").get("goal").getAsString();
+		assertTrue(disconnectedGoal.contains("Bring it to the chest") && disconnectedGoal.contains("Stay near the base"),
+				"a steer while disconnected sends every steering instruction");
+		registry.stop(idle.agentId(), now + 10L);
+		assertEquals("resume", invokeGoalOperation(registry.resume(idle.agentId(), now + 10L)), "a plain resume after steers still resumes");
 		registry.stop(idle.agentId(), now + 10L);
 		AgentTransition fresh = registry.start(idle.agentId(), replacement, now + 11L);
 		assertEquals("start", invokeGoalOperation(fresh), "new goal after pause starts rather than resumes");

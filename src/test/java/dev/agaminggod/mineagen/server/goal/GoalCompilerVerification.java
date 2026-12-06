@@ -66,6 +66,7 @@ public final class GoalCompilerVerification {
 		assertions += verifyTranslatedItemConstraints();
 		assertions += GoalTranslationConstraintVerification.verify();
 		assertions += GoalMixedConstraintVerification.verify();
+		assertions += GoalReferBackVerification.verify();
 		assertions += verifyRegistryCategoryTranslation();
 		assertions += verifyInventoryGroupConstraints();
 		assertions += verifyExplicitAlternativeCandidates();
