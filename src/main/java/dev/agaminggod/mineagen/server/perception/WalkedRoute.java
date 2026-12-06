@@ -131,6 +131,8 @@ public final class WalkedRoute {
   if(across>JOIN_REACH || floors>JOIN_FLOORS) return Double.POSITIVE_INFINITY;
   return JOIN_WEIGHT*across+JOIN_FLOOR_COST*floors;
  }
+ /** Whether the body stood (or swam or climbed) in this cell at some point this life or an earlier one. */
+ public boolean contains(Point at) { return edges.containsKey(at); }
  /** Remembered footsteps within radius of at: the stretch of route around a waypoint a leg could not reach. */
  public Set<Point> around(Point at, double radius) {
   Set<Point> out=new HashSet<>();
