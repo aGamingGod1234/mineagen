@@ -472,6 +472,22 @@ public final class ReflexSensors {
 				&& (loaded(mob.getMainHandItem()) || loaded(mob.getOffhandItem()));
 	}
 
+	/**
+	 * reflex.blazeCharge: a blaze lit up at the body counts as a shot coming for defend (its wake and its walls before a hit).
+	 * Off is the A/B off arm.
+	 */
+	static boolean blazeCharge = dev.agaminggod.mineagen.server.Switches.get("reflex.blazeCharge");
+
+	/**
+	 * Whether a blaze is charging a volley at {@code player}: vanilla lights it up (its isOnFire reads the charged flag) for
+	 * 60 ticks before its three fireballs, 6 ticks apart, while the body is its target. A player sees the glow and walls in
+	 * or ducks behind a block before the first shot; reading only fireballs in flight, the shieldless body walled in after a
+	 * fireball had cost it 7.5 to 11.5 health in every blaze fight room (bridge and open field, 0b06dec0).
+	 */
+	static boolean volleyComing(Mob mob, ServerPlayer player) {
+		return blazeCharge && mob instanceof net.minecraft.world.entity.monster.Blaze blaze && blaze.getTarget() == player && blaze.isOnFire();
+	}
+
 	private static boolean loaded(ItemStack hand) {
 		return hand.getItem() instanceof CrossbowItem && CrossbowItem.isCharged(hand);
 	}
@@ -882,7 +898,7 @@ public final class ReflexSensors {
 	}
 
 	/**
-	 * Defend's plain "attacked" from a ranged mob beyond reach that drew at the body within withinS, hit or not: a body
+	 * Defend's plain "attacked" from a ranged mob beyond reach that drew (or, a blaze, charged) at the body within withinS, hit or not: a body
 	 * that sprints off each arrow takes no hit, and defend, waiting for one, never walled in from the skeleton (cover room:
 	 * cover reached in 7 of 15 runs with the sprinting dodge, 12 of 15 when an arrow landed and started defend).
 	 */
@@ -892,7 +908,7 @@ public final class ReflexSensors {
 		// shot at it, and a nearer one doing so must not hide a farther one drawing here.
 		var range = player.getAttackRangeWith(player.getMainHandItem());
 		for (Mob mob : ReflexActions.watchers(player)) {
-			if (mob.getTarget() != player || !ThreatPerception.isRanged(mob) || !shotComing(mob, player)) continue;
+			if (mob.getTarget() != player || !ThreatPerception.isRanged(mob) || !(shotComing(mob, player) || volleyComing(mob, player))) continue;
 			if (range.isInRange(player, mob.getBoundingBox(), 0.0D)) continue;
 			memory.noteDraw(mob, player.tickCount);
 			break;

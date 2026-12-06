@@ -1044,11 +1044,12 @@ final class ReflexActions {
 		/** The focus (or a shot's shooter) when it is a ranged mob standing beyond the weapon's reach, hit or not; else null. */
 		/**
 		 * The nearest ranged mob in sight of the body that is shooting at it now (a bow drawn or a loaded crossbow aimed,
-		 * {@link ReflexSensors#shotComing}) and stands beyond the weapon's reach, or null: under fire before any hit lands.
+		 * {@link ReflexSensors#shotComing}, or a blaze charging a volley at it, {@link ReflexSensors#volleyComing}) and stands
+		 * beyond the weapon's reach, or null: under fire before any hit lands.
 		 */
 		static LivingEntity shootingBeyondReach(ServerPlayer player, ItemStack weapon) {
 			for (Mob mob : watchers(player)) {
-				if (!ThreatPerception.isRanged(mob) || !ReflexSensors.shotComing(mob, player)) continue;
+				if (!ThreatPerception.isRanged(mob) || !(ReflexSensors.shotComing(mob, player) || ReflexSensors.volleyComing(mob, player))) continue;
 				if (!player.getAttackRangeWith(weapon).isInRange(player, mob.getBoundingBox(), 0.0D)) return mob;
 			}
 			return null;

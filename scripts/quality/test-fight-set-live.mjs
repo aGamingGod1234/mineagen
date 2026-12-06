@@ -39,7 +39,7 @@
 // once-a-second observation never carries that one: a dead body sends none). hits: the melee and other hits taken,
 // how many the shield blocked, and the damage the unblocked ones did, from the same log.
 // Env: ARENA_JAR, MOBS (default all ten), PLACES (open,tight,ledge), KITS (iron,chest,none,stone), STANDINS (fight,idle,walk,flee),
-// REPEATS (default 1), DIST (default 8), WINDOW_S (default 40), GROUP, START_HEALTH (default 20). Launch under slot.sh live with
+// REPEATS (default 1), DIST (default 8), WINDOW_S (default 40), GROUP, START_HEALTH (default 20), FOOD (default full). Launch under slot.sh live with
 // ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME set.
 import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
@@ -83,6 +83,9 @@ const BEHIND = process.env.BEHIND || null;
 // START_HEALTH: the body's health when the fight starts (real fights mostly began part-hurt); the setup's own damage is
 // read before the fight's counter starts, so it is not counted.
 const START_HEALTH = Number(process.env.START_HEALTH ?? 20);
+// FOOD: the body's hunger when the fight starts, saturation spent (unset: full, with saturation). At 17 and under health
+// no longer grows back, as in the fortress-floor deaths, where every hit stayed taken.
+const FOOD = process.env.FOOD === undefined ? null : Number(process.env.FOOD);
 const list = (name, fallback) => (process.env[name] ?? fallback).split(',').map(x => x.trim()).filter(Boolean);
 const MOB_LIST = list('MOBS', Object.keys(MOBS).join(',')), PLACES = list('PLACES', 'open,tight,ledge'), KITS = list('KITS', 'iron,none');
 const STANDINS = list('STANDINS', 'fight,idle');
@@ -173,6 +176,21 @@ function fightLog(rows, t0Ms) {
 }
 
 const STONE_KITS = ['stone', 'worn', 'bare'];
+// Hunger burns saturation, then food: fast while full, then a point every 4 s so the read stops on FOOD, not under it.
+async function starve(level) {
+	const food = async () => number(await s.command('data get entity Probe foodLevel'));
+	for (let i = 0; i < 400; i++) {
+		const now = await food();
+		if (now === null) throw new Error('could not read the body\'s food level');
+		if (now <= level) break;
+		await s.command(`effect give Probe minecraft:hunger 1 ${now >= 20 ? 99 : 9} true`);
+		await s.clock.sleep(100);
+	}
+	await s.command('effect clear Probe minecraft:hunger');
+	const left = await food();
+	if (left === null || left > level) throw new Error(`hunger did not fall to ${level} (at ${left})`);
+	return left;
+}
 const weapon = name => STONE_KITS.includes(name) ? 'stone_sword' : 'iron_sword';
 // The far end of each place a walk heads for, and its start: the walk stand-in goes there and back past the mobs.
 const WALK_END = { open: X0 + 20, tight: X0 + 20, ledge: X0 + 20, bridge: X0 + 20, pitshallow: X0 + 20, pitnarrow: X0 + 20, pitdeep: X0 + 20 };
@@ -254,6 +272,7 @@ try {
 			await build(place);
 			if (await s.command('execute if entity Probe[gamemode=spectator]').then(t => /passed/.test(t)).catch(() => false)) await s.command('gamemode survival Probe');
 			await kit(kitName);
+			if (FOOD !== null) row.food = await starve(FOOD);
 			if (place === 'bridge') {
 				// Walked in along the bridge from behind, looking ahead, as a real body arrives at a fight.
 				await s.command(`tp Probe ${X0 - WALK_IN_FROM + 0.5} ${FEET} ${Z0 + 0.5} -90 0`);

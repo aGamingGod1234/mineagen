@@ -325,6 +325,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'reflex.throwRoom', env: 'MINEAGEN_THROW_ROOM', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'In a melee fight the body keeps a hit\'s measured throw (2.7 blocks) from a lethal edge: the step in off an edge uses it, and a run from melee stops with 4 cells of floor ahead instead of running to a dead end. Traced Nether fight rooms: all 15 falls into lava came within 1.5 s of a hit, 11 after a run to the walkway\'s end. off is the A/B off arm.',
 		readers: ['ReflexActions.java Defend.throwRoom (class load)'] }),
+	// ReflexSensors.java blazeCharge: static, class load (tests reassign it).
+	entry({ name: 'reflex.blazeCharge', env: 'MINEAGEN_BLAZE_CHARGE', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'A blaze glowing at the body (it charges for 3 s before its three fireballs) counts as a shot coming, so a body with no shield walls in before the first fireball instead of after it. Fight rooms on main: every shieldless blaze fight walled in only after a fireball had cost it 7.5 to 11.5 health. off is the A/B off arm.',
+		readers: ['ReflexSensors.java blazeCharge (class load)'] }),
 	// Watcher.java enabled(): per call.
 	entry({ name: 'watch', property: 'mineagen.watch', side: 'server', default: false, parser: flag({ token: 'true', means: 'on', trim: true, anyCase: true }), status: 'diagnostic',
 		reason: 'Writes the arena-watch progress and danger logs the quality reports read; off on players\' servers because it scans the world every few ticks.',
