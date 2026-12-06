@@ -252,10 +252,9 @@ test('uses a newer refresh of the same Codex login without replacing newer or di
 	await workspace.prepare();
 	assert.equal(await readFile(isolatedAuth, 'utf8'), newerIsolated, 'newer isolated refresh remains usable');
 
-	const otherSource = auth('other-account', '2026-09-20T00:00:00Z');
-	await writeFile(sourceAuth, otherSource);
+	await writeFile(sourceAuth, auth('other-account', '2026-09-27T00:00:00Z'));
 	await workspace.prepare();
-	assert.equal(await readFile(isolatedAuth, 'utf8'), otherSource, 'a source on another account replaces the refreshed isolated login');
+	assert.equal(await readFile(isolatedAuth, 'utf8'), newerIsolated, 'another account in the same sign-in folder cannot replace independent auth');
 });
 
 test('account failover moves the isolated login to the next sign-in and back to the refreshed first one', async (t) => {
@@ -286,7 +285,15 @@ test('account failover moves the isolated login to the next sign-in and back to 
 	assert.equal(await readFile(isolatedAuth, 'utf8'), sourceB, 'the switch to sign-in B replaces account A');
 	await workspace.prepare({ sourceCodexHome: homeA });
 	assert.equal(await readFile(isolatedAuth, 'utf8'), refreshedA, 'the switch back resumes A\'s refreshed login, not its stale source copy');
+
+	// A coordinator restarted while on sign-in B starts again from sign-in A: the new workspace instance still switches.
+	await workspace.prepare({ sourceCodexHome: homeB });
+	const restarted = new MinecraftAgentWorkspace({ root: path.join(root, 'runtime'), templateRoot }, { sourceCodexHome: homeA });
+	await restarted.prepare({ sourceCodexHome: homeA });
+	assert.equal(authAccountOf(await readFile(isolatedAuth, 'utf8')), 'account-a', 'a restart on sign-in A replaces account B');
 });
+
+const authAccountOf = content => JSON.parse(content).tokens.account_id;
 
 test('uses the platform Codex home for auth when CODEX_HOME is unset', async (t) => {
 	const root = await mkdtemp(path.join(os.tmpdir(), 'minecraft-agent-default-codex-home-'));
