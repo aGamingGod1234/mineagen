@@ -154,6 +154,30 @@ test('goal translation is isolated, coalesced, acknowledged, and does not change
 	}
 });
 
+// #327: the translator session has no history, so the coordinator hands it the current goal and the latest chat lines.
+test('goal translation for a short follow-up request carries the current goal and recent conversation', async () => {
+	const run = await start();
+	try {
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Get 12 ender pearls.' } });
+		await eventually(() => run.registry.get('agent-a').goalRevision === 1);
+		const admitted = new Promise((resolve) => run.coordinator.once('conversationAdmitted', resolve));
+		run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: {
+			sequence: 1, kind: 'player_message', sourceId: 'player-a', sourceName: 'Alex', operator: true, recipientId: 'agent-a', scope: 'direct',
+			text: 'Those pearls are for the eyes.', goalRevision: 1, observedAtEpochMs: 1_787_184_000_001,
+		} });
+		await admitted;
+		run.bridge.emit('goal_spec_request', { agentId: 'agent-a', payload: {
+			requestId: '00000000-0000-0000-0000-000000000327', originalRequest: 'get two more', candidateIds: ['minecraft:ender_pearl'],
+		} });
+		await eventually(() => run.planner.goalSpecRequests.length === 1);
+		const { context } = run.planner.goalSpecRequests[0].request;
+		assert.match(context, /Current goal: "Get 12 ender pearls\."/);
+		assert.match(context, /operator Alex: "Those pearls are for the eyes\."/);
+	} finally {
+		await run.coordinator.stop();
+	}
+});
+
 test('goal translation stays charged against lifecycle capacity until a terminal result', async () => {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);

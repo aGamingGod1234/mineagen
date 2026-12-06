@@ -75,6 +75,14 @@ public final class PovSessionTracker {
 		return true;
 	}
 
+	/**
+	 * A spectate view outlives a level change: the server moves a spectator's body into the agent's level and back,
+	 * and sends a stop for any move it did not make. A takeover still ends there.
+	 */
+	public boolean keepsAcrossLevelChange() {
+		return session != null && !session.takeover();
+	}
+
 	/** Ends a local binding and fences its in-flight packets for this connection. */
 	public boolean clear() {
 		boolean active = session != null;

@@ -148,7 +148,45 @@ public final class DigPlanVerification {
 		check(ServerDigController.stopsVein(9.0D, null, null, false, true, true), "vein mining warns for a visible ranged mob before it targets the body");
 		check(ServerDigController.stopsVein(9.0D, 9.6D, 9.6D, true, false, true), "vein mining warns for a hunting ranged mob closing in out of sight");
 		assertions += 19;
+		assertions += solidColumnAssertions();
 		return assertions;
+	}
+
+	/**
+	 * End game, 6 Dec: a pillar at z-33 from the island up to a top block at y111, then a bridge built ten blocks south
+	 * at the same level. dig_to shaft from the bridge's end saw 50 blocks of open air under it and was refused; the model
+	 * poured water off the bridge and fell. The shaft now walks back along the bridge and digs down the pillar.
+	 */
+	private static int solidColumnAssertions() {
+		java.util.Map<BlockPos, ServerDigController.Ground> seen = new java.util.HashMap<>();
+		java.util.Set<BlockPos> stood = new java.util.HashSet<>();
+		for (int y = 64; y <= 112; y++) stood.add(new BlockPos(0, y, -33));
+		for (int z = -33; z <= -23; z++) {
+			seen.put(new BlockPos(0, 111, z), ServerDigController.Ground.SOLID);
+			seen.put(new BlockPos(0, 112, z), ServerDigController.Ground.OPEN);
+			seen.put(new BlockPos(0, 113, z), ServerDigController.Ground.OPEN);
+			stood.add(new BlockPos(0, 112, z));
+			// Open air under the bridge, seen looking down off it.
+			if (z > -33) for (int y = 86; y <= 110; y++) seen.put(new BlockPos(0, y, z), ServerDigController.Ground.OPEN);
+		}
+		java.util.function.Function<BlockPos, ServerDigController.Ground> ground = at -> seen.getOrDefault(at, ServerDigController.Ground.UNKNOWN);
+		BlockPos end = new BlockPos(0, 112, -23);
+		check(new BlockPos(0, 112, -33).equals(ServerDigController.solidColumnAlong(end, ServerDigController.SHAFT_MOVE_REACH, ground, stood::contains)),
+				"from the bridge's end the shaft finds the pillar it climbed, ten blocks back, by its own footsteps up it");
+		check(ServerDigController.solidColumnAlong(end, 9, ground, stood::contains) == null, "past the reach it is not found");
+		java.util.Set<BlockPos> noClimb = new java.util.HashSet<>(stood);
+		noClimb.removeIf(at -> at.getY() < 112);
+		check(ServerDigController.solidColumnAlong(end, ServerDigController.SHAFT_MOVE_REACH, ground, noClimb::contains) == null,
+				"a bridge with nothing known under it anywhere offers no column");
+		java.util.Map<BlockPos, ServerDigController.Ground> gap = new java.util.HashMap<>(seen);
+		gap.put(new BlockPos(0, 111, -28), ServerDigController.Ground.OPEN);
+		check(ServerDigController.solidColumnAlong(end, ServerDigController.SHAFT_MOVE_REACH, at -> gap.getOrDefault(at, ServerDigController.Ground.UNKNOWN), stood::contains) == null,
+				"a gap seen in the bridge stops the walk back");
+		java.util.Map<BlockPos, ServerDigController.Ground> mined = new java.util.HashMap<>(seen);
+		mined.put(new BlockPos(0, 110, -33), ServerDigController.Ground.OPEN);
+		check(ServerDigController.solidColumnAlong(end, ServerDigController.SHAFT_MOVE_REACH, at -> mined.getOrDefault(at, ServerDigController.Ground.UNKNOWN), stood::contains) == null,
+				"a block seen gone from the pillar outweighs the old footstep on it");
+		return 5;
 	}
 
 	private static void check(boolean value, String reason) {

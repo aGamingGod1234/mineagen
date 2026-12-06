@@ -70,6 +70,17 @@ export function missingNetherEquipment(inventory) {
 }
 
 /**
+ * Iron the route to the Nether still lacks: what ironReserved keeps for the tools, plus the iron armour pieces neither
+ * worn nor carried, less the iron held (ingots and raw). Issue #349: a needed vein passed mid-step wakes the model.
+ */
+export function routeIronShort(inventory) {
+	const items = (inventory?.items ?? []).filter(item => item?.count > 0 && typeof item.itemId === 'string');
+	const armour = missingNetherEquipment({ ...inventory, items }).filter(piece => piece.slot !== 'offhand' && !piece.carried).reduce((sum, piece) => sum + piece.iron, 0);
+	const held = items.filter(item => /^minecraft:(iron_ingot|raw_iron)$/.test(item.itemId)).reduce((sum, item) => sum + item.count, 0);
+	return Math.max(0, ironReserved(items) + armour - held);
+}
+
+/**
  * Iron the rest of the route still needs from what is held now: an iron pickaxe (3), the shield (1), two buckets (3
  * each, a filled one counts) and flint and steel (1). Only iron beyond this goes to armour, so the habit never slows the
  * route to the portal.

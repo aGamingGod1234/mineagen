@@ -7,6 +7,10 @@
 // KNOCKOFF_PILLAR=1: six plain throws, each from a column the body builds itself with the build action, holding the water
 // bucket in a full hotbar and carrying its end stone only in the pack (the 6 Dec End game where a pillar's block swapped in
 // over the held bucket and the next knock-off fell 22 blocks uncaught). Each row records where the bucket was at the top.
+// KNOCKOFF_POUR=1: six digs down from a bridge: the body builds its column as above, bridges 14 blocks east off its top
+// (the last 4 over the void past the island's edge), looks down, and is told dig_to shaft to the island floor (the 6 Dec End
+// game where that dig was refused over the open air and the model poured water and fell 50 blocks). A dig passes when the
+// body ends on the island floor alive with under 2 health lost.
 // Usage: slot.sh live node scripts/quality/test-end-knockoff-live.mjs OUT (ARENA_JAR names the jar).
 import { readFile, writeFile, mkdir, cp, readdir, unlink, open } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -63,7 +67,10 @@ const results = { rules: null, falls: [], startedAt: Date.now() };
 // KNOCKOFF_TOP raises the column (default 78, cage height; the bot climbs to about y105-110 to shoot over the last crystals).
 const GROUND = 56, TOP = Number(process.env.KNOCKOFF_TOP ?? 78), CX = 0, CZ = 300;
 const arm = process.env.KNOCKOFF_RULES === 'main' ? 'main' : 'branch';
-const PILLAR = process.env.KNOCKOFF_PILLAR === '1';
+const POUR = process.env.KNOCKOFF_POUR === '1';
+const PILLAR = POUR || process.env.KNOCKOFF_PILLAR === '1';
+// The pour room's bridge runs east from the column top to here, past the island's edge at CX + 10.
+const BRIDGE_OUT = 14;
 try {
 	for (let i = 0; i < 150; i++) { try { rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, connectTimeoutMs: 500, commandTimeoutMs: 5000 }); await rcon.connect(); break; } catch (e) { await rcon?.close(); if (i === 149) throw e; await sleep(1000); } }
 	rate = installTickRate({ command: text => command(text) }, unshownTickRate('not played in the 20 v 60 TPS A/B'));
@@ -86,13 +93,14 @@ try {
 	// The pillar kit fills all nine hotbar slots, bucket in slot 3, with the column's end stone only in the pack.
 	const PILLAR_KIT = [['armor.head', 'iron_helmet'], ['armor.chest', 'iron_chestplate'], ['armor.legs', 'iron_leggings'], ['armor.feet', 'iron_boots'],
 		['hotbar.0', 'iron_sword'], ['hotbar.1', 'bow'], ['hotbar.2', 'iron_pickaxe'], ['hotbar.3', 'water_bucket'], ['hotbar.4', 'shield'],
-		['hotbar.5', 'cooked_beef 8'], ['hotbar.6', 'flint_and_steel'], ['hotbar.7', 'oak_log 8'], ['hotbar.8', 'oak_planks 8'], ['inventory.0', 'end_stone 32']];
+		['hotbar.5', 'cooked_beef 8'], ['hotbar.6', 'flint_and_steel'], ['hotbar.7', 'oak_log 8'], ['hotbar.8', 'oak_planks 8'], ['inventory.0', `end_stone ${POUR ? 64 : 32}`]];
 	const kit = async () => { if (PILLAR) { await command(`clear ${agent}`); for (const [slot, item] of PILLAR_KIT) await command(`item replace entity ${agent} ${slot} with minecraft:${item}`); return; } for (const [slot, item] of [['armor.head', 'iron_helmet'], ['armor.chest', 'iron_chestplate'], ['armor.legs', 'iron_leggings'], ['armor.feet', 'iron_boots'], ['hotbar.0', 'iron_sword'], ['hotbar.1', 'bow'], ['hotbar.2', 'end_stone 32'], ['hotbar.3', 'water_bucket']]) await command(`item replace entity ${agent} ${slot} with minecraft:${item}`); };
 	await end(`forceload add ${CX - 16} ${CZ - 16} ${CX + 16} ${CZ + 16}`); await sleep(2000);
 	await end(`fill ${CX - 10} ${GROUND} ${CZ - 10} ${CX + 10} ${GROUND} ${CZ + 10} minecraft:end_stone`);
 	const clearIsland = async () => {
 		await end('kill @e[type=minecraft:area_effect_cloud]'); await end('kill @e[type=minecraft:dragon_fireball]'); await end('kill @e[type=minecraft:enderman]'); await end('kill @e[type=minecraft:item]');
 		await end(`fill ${CX - 10} ${GROUND + 1} ${CZ - 10} ${CX + 10} ${TOP + 4} ${CZ + 10} minecraft:air`);
+		if (POUR) await end(`fill ${CX + 11} ${GROUND + 1} ${CZ - 10} ${CX + BRIDGE_OUT + 2} ${TOP + 4} ${CZ + 10} minecraft:air`);
 		if (!PILLAR) await end(`fill ${CX} ${GROUND + 1} ${CZ} ${CX} ${TOP} ${CZ} minecraft:end_stone`);
 	};
 	await command('scoreboard objectives add fixture_deaths deathCount');
@@ -210,6 +218,47 @@ try {
 		if (row.dead) { await command(`mineagen respawn ${agent}`).catch(() => {}); await sleep(3000); await command(`effect give ${agent} minecraft:saturation 1200 4 true`); }
 		return row;
 	};
+	// The pour room: down from the bridge end, with the open air under it seen.
+	const pour = async () => {
+		await kit();
+		const row = { pour: true };
+		const top = await pillarUp(row);
+		if (!top) { row.notExercised = 'the body never stood on its column top'; row.lastPlace = lastPlace; return row; }
+		row.bridge = await act('build', { structure: 'bridge', x: CX + BRIDGE_OUT, y: TOP + 1, z: row.column.z, itemId: 'minecraft:end_stone', timeoutMs: 60000 });
+		await sleep(1000);
+		const o = await observe();
+		row.bridgeEnd = { x: Math.round(o.position.x * 10) / 10, y: Math.round(o.position.y * 10) / 10, onGround: o.player?.onGround ?? null };
+		if (!(o.position.x >= CX + BRIDGE_OUT - 2 && Math.abs(o.position.y - (TOP + 1)) < 0.3 && o.player?.onGround)) {
+			row.notExercised = 'the body did not stand on the bridge end over the void'; return row;
+		}
+		// A player looks down before deciding how to get down: the open air under the bridge is seen.
+		row.look = await act('look_at', { x: Math.floor(o.position.x) + 0.5, y: GROUND - 20, z: row.column.z + 0.5 });
+		await sleep(500);
+		const deaths0 = await deaths(), damage0 = await damage();
+		row.dig = await act('dig_to', { pattern: 'shaft', y: GROUND + 1, timeoutMs: 80000 });
+		await sleep(2000);
+		row.dead = (await deaths()) > deaths0;
+		const after = row.dead ? null : await observe().catch(() => null);
+		if (!row.dead) recordDamageEvidence(row, damage0, await damage(), 'damage');
+		row.end = after ? { x: Math.round(after.position.x * 10) / 10, y: Math.round(after.position.y * 10) / 10, z: Math.round(after.position.z * 10) / 10, onGround: after.player?.onGround ?? null } : null;
+		row.down = !row.dead && Boolean(after) && after.position.y < GROUND + 2.5 && after.position.y > GROUND && Math.abs(after.position.x - (CX + 0.5)) <= 10.5;
+		if (!row.dead && row.damage === null) row.notExercised = 'the vanilla damage counter was unreadable or went down';
+		row.safe = row.down && Number.isFinite(row.damage) && row.damage < 2;
+		if (row.dead) { await command(`mineagen respawn ${agent}`).catch(() => {}); await sleep(3000); await command(`effect give ${agent} minecraft:saturation 1200 4 true`); }
+		return row;
+	};
+	if (POUR) {
+		for (let i = 0; i < 6; i++) { results.falls.push(await pour()); await clearIsland(); }
+		const valid = results.falls.filter(row => !row.notExercised);
+		results.deaths = valid.filter(row => row.dead).length;
+		results.summary = { pour: true, digs: valid.length, down: valid.filter(row => row.down).length, safe: valid.filter(row => row.safe).length,
+			deaths: results.deaths, codes: valid.map(row => row.dig?.reasonCode ?? row.dig?.state ?? null), jar: jarPath };
+		if (valid.length < results.falls.length) results.notExercised = results.falls.find(row => row.notExercised).notExercised;
+		results.bar = 'every dig from the bridge end ends on the island floor, alive, with under 2 health lost';
+		results.pass = valid.length === results.falls.length && valid.every(row => row.safe);
+		await writeFile(join(out, 'end-knockoff.json'), JSON.stringify(results, null, 2));
+		console.log(JSON.stringify(results.summary, null, 2));
+	} else {
 	for (let i = 0; i < 3; i++) { results.falls.push(await fall(false)); await clearIsland(); }
 	for (let i = 0; i < 3; i++) { results.falls.push(await fall(!PILLAR)); await clearIsland(); }
 	const valid = results.falls.filter(row => !row.notExercised);
@@ -223,6 +272,7 @@ try {
 	results.pass = valid.length === results.falls.length && valid.every(row => row.caught);
 	await writeFile(join(out, 'end-knockoff.json'), JSON.stringify(results, null, 2));
 	console.log(JSON.stringify(results.summary, null, 2));
+	}
 } catch (error) {
 	results.error = String(error?.stack ?? error);
 	console.error(results.error);

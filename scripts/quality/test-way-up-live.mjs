@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Provider-free walk back up a remembered route: node scripts/quality/test-way-up-live.mjs OUT_DIR offtrail|blocked [JAR] [--descriptive]
+// Provider-free walk back up a remembered route: node scripts/quality/test-way-up-live.mjs OUT_DIR offtrail|blocked|restart [JAR] [--descriptive]
 // The body walks down a built staircase from open sky into a deep corridor, then is asked to walk its own route back up
 // with travel_to retrace:true to the open-sky footstep where it started, as the model does from now.up's hint. One fresh
 // server per run (route memory starts empty), WAYUP_REPS runs (default 1).
@@ -7,6 +7,8 @@
 //             its footsteps (a side pocket joined to the corridor by a step), so retrace starts off its route.
 //   blocked   the corridor is a loop the body walked both ways round; the shorter side then fills with gravel (a
 //             collapse) before the retrace from the far end, so one remembered stretch cannot be walked.
+//   restart   the server stops at the corridor end and starts again on the same world; the body comes back where it
+//             stood and retraces from there, so the route is only known if route memory was saved with the world.
 // Each row: pass (feet within 2 blocks of the open-sky start), the retrace results by reason (noRoute counts NO_ROUTE),
 // seconds to surface (game time from the first retrace call), and what routeMemory.wayUp reported before it (null on a
 // jar without it). Fixture commands build terrain, set the bed spot, kill the body and fill the collapse only; the body
@@ -19,12 +21,12 @@ import { damageCounter, deathCounter } from './lib/damage-counter.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 
 const cli = process.argv.slice(2);
-const USAGE = 'Usage: test-way-up-live.mjs OUT_DIR offtrail|blocked [JAR] [--descriptive] under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME';
+const USAGE = 'Usage: test-way-up-live.mjs OUT_DIR offtrail|blocked|restart [JAR] [--descriptive] under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME';
 if (cli.includes('--help')) { console.log(USAGE + '\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
 const strict = !cli.includes('--descriptive');
 const [outArg, scenario, jarArg] = cli.filter(arg => !arg.startsWith('--'));
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port = Number(process.env.SLOT_PORT_BASE);
-if (!outArg || !['offtrail', 'blocked'].includes(scenario) || !template || !port || !process.env.JAVA_HOME) {
+if (!outArg || !['offtrail', 'blocked', 'restart'].includes(scenario) || !template || !port || !process.env.JAVA_HOME) {
 	console.error(USAGE);
 	process.exit(2);
 }
@@ -83,6 +85,10 @@ async function move(s, x, y, z) {
 	if (r.state !== 'SUCCEEDED') throw new Error(`outbound move to ${x},${y},${z}: ${r.reasonCode} ${r.message}`);
 	return r;
 }
+const TICK_RATE = unshownTickRate('measured only at 20 TPS so far: retrace legs and the outbound control walk are timed in ticks');
+function follow(s) {
+	s.bridge.on('goal_control', g => { if (g.agentId === s.record.agentId && Number.isSafeInteger(g.payload.goalRevision)) { s.record.goalRevision = g.payload.goalRevision; s.bridge.send('agent_ready', s.record.agentId, { goalRevision: s.record.goalRevision, reconciled: false }).catch(() => {}); } });
+}
 const where = o => ({ x: +o.position.x.toFixed(2), y: +o.position.y.toFixed(2), z: +o.position.z.toFixed(2) });
 
 for (let run = 1; run <= Number(process.env.WAYUP_REPS ?? 1); run++) {
@@ -92,13 +98,13 @@ for (let run = 1; run <= Number(process.env.WAYUP_REPS ?? 1); run++) {
 	await mkdir(dir, { recursive: true });
 	let s = null;
 	try {
-		s = server = await boot(dir, { jar, template, port, seed: SEED, tickRate: unshownTickRate('measured only at 20 TPS so far: retrace legs and the outbound control walk are timed in ticks') });
+		s = server = await boot(dir, { jar, template, port, seed: SEED, tickRate: TICK_RATE });
 		await s.normalRate();
 		await build(s);
 		const registered = s.inbox.wait('agent_registered');
 		await s.command(`execute positioned ${TOP.x} ${TOP.y} ${TOP.z} run mineagen summon gpt-6.1-sol low ${A}`);
 		const e = await registered; s.record = { ...(e.payload.record ?? e.payload), agentId: e.agentId };
-		s.bridge.on('goal_control', g => { if (g.agentId === s.record.agentId && Number.isSafeInteger(g.payload.goalRevision)) { s.record.goalRevision = g.payload.goalRevision; s.bridge.send('agent_ready', s.record.agentId, { goalRevision: s.record.goalRevision, reconciled: false }).catch(() => {}); } });
+		follow(s);
 		await s.bridge.send('agent_ready', s.record.agentId, { goalRevision: s.record.goalRevision, reconciled: false });
 		const started = s.inbox.wait('goal_control', g => g.payload.operation === 'start');
 		await s.command(`mineagen start ${A} Survive for 1200 seconds.`);
@@ -133,6 +139,26 @@ for (let run = 1; run <= Number(process.env.WAYUP_REPS ?? 1); run++) {
 			await s.command(`kill ${A}`); await dead;
 			await act(s, 'respawn', {});
 			await s.idleSleep(1500);
+			await s.fastRate();
+		} else if (scenario === 'restart') {
+			await s.normalRate();
+			row.walkedBeforeRestart = (await s.observe()).routeMemory?.walkedCells ?? null;
+			const record = s.record, ordinal = s.ordinal;
+			await s.stop();
+			// The same world in a new server process: the registry brings the agent and its body back where it stood.
+			s = server = await boot(path.join(dir, 'after-restart'), { jar, template, port, world: path.join(dir, 'server', 'world'), seed: SEED, tickRate: TICK_RATE });
+			await s.normalRate();
+			s.record = { ...record };
+			// The world keeps the actions it ran, so the next action ids carry on from the first server's.
+			s.ordinal = ordinal;
+			follow(s);
+			const started = s.inbox.wait('goal_control', g => g.agentId === record.agentId && g.payload.operation === 'start', 20000);
+			started.catch(() => {});
+			await s.bridge.send('agent_ready', s.record.agentId, { goalRevision: s.record.goalRevision, reconciled: false });
+			await s.idleSleep(3000);
+			row.afterRestart = where(await s.observe());
+			row.walkedAfterRestart = s.observation?.routeMemory?.walkedCells ?? null;
+			console.log(`[${scenario} ${run}] after restart at ${JSON.stringify(row.afterRestart)}, walked cells ${row.walkedBeforeRestart} -> ${row.walkedAfterRestart}`);
 			await s.fastRate();
 		} else {
 			await s.normalRate();

@@ -249,6 +249,40 @@ test('native Codex control reissues a resumed goal after the interrupted turn fa
 	}
 });
 
+// #328: Minecraft sends a steer made while paused as `steer` (it used to send a bare `resume`); the resumed turn must read the steered goal.
+test('native Codex control resumes a paused goal steered with new text on the steered goal', async () => {
+	const registry = new AgentRegistry();
+	const planner = new FakePlanner(registry);
+	planner.requestNativeTurn = async (request) => {
+		planner.requests.push(request);
+		return { status: 'completed', toolCalls: 0 };
+	};
+	const run = await start({
+		registry,
+		planner,
+		config: {
+			bridge: { port: 25570, secret: 's'.repeat(32) },
+			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+		},
+	});
+	try {
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Go to the fortress.' } });
+		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
+		await eventually(() => planner.requests.length === 1);
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'stop', goalRevision: 2 } });
+		await eventually(() => run.registry.get('agent-a').state === DynamicAgentState.PAUSED);
+		const steered = 'Go to the fortress.\n\nSteering instructions (oldest first; later instructions supersede conflicting earlier instructions):\n1. Go home first.';
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'steer', goalRevision: 3, goal: steered } });
+		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 3, eventSequence: 2, observation: { player: { x: 1, y: 64, z: 0 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
+		await eventually(() => planner.requests.length === 2);
+		assert.equal(run.registry.get('agent-a').currentGoal, steered);
+		assert.equal(planner.requests[1].goalRevision, 3);
+		assert.match(planner.requests[1].input, /Go home first/);
+	} finally {
+		await run.coordinator.stop();
+	}
+});
+
 test('old agent removal awaiting reconciliation cannot remove replacement-session state', async () => {
 	const bridge = new FakeBridge();
 	const registry = new AgentRegistry();

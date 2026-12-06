@@ -16,7 +16,7 @@ import { MAX_LEASE_TIMEOUT_MS, actionLeaseTimeoutMs, requestedActionTimeoutMs } 
 import { AgentWorkspaceManager } from './agent-workspace.mjs';
 import { MinecraftAgentWorkspace } from './minecraft-agent-workspace.mjs';
 import { ClaudeProviderService } from './claude-service.mjs';
-import { CodexService } from './codex-service.mjs';
+import { CodexService, failoverCodexHomes } from './codex-service.mjs';
 import { createHealthSampler } from './coordinator-health.mjs';
 import { ControlLatencyRegistry } from './control-latency-registry.mjs';
 import { buildCoordinatorStatus, providerRecoveryComponents } from './coordinator-status.mjs';
@@ -47,7 +47,7 @@ import { classifyRecoveryFailure } from './recovery-policy.mjs';
 import { ReportingTransitionDeduper } from './reporting-transition-deduper.mjs';
 import { NativeToolRuntime } from './native-tool-runtime.mjs';
 import { classifyNativeGoalError } from './native-goal-error-policy.mjs';
-import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, localGoalSpecFeedback } from './goal-spec-translator.mjs';
+import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpecContext, localGoalSpecFeedback } from './goal-spec-translator.mjs';
 import { ProgramRuntimeManager } from './program-runtime-manager.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
 import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor } from './provider-cli-health.mjs';
@@ -68,7 +68,7 @@ import { dragonPerchEdge, noteCombatDispatch, rememberEndCrystals, settleCombatR
 import { heldToolBreak } from './held-tool-break.mjs';
 import { SituationChangeTracker } from './situation-changes.mjs';
 import { ContextEntryTracker, uncoveredDangers } from './danger-contexts.mjs';
-import { STALL_STOP_CODE, STALL_STOP_STEPS, WakeFilter, countSkillKinds, stepFolds } from './wake-filter.mjs';
+import { ORE_LEAD_STOP_CODE, STALL_STOP_CODE, STALL_STOP_STEPS, WakeFilter, countSkillKinds, stepFolds } from './wake-filter.mjs';
 import { normalizeMinecraftToolCall } from './native-minecraft-tools.mjs';
 import { searchHoldsSteer } from './search-danger.mjs';
 import { carriedFoodToEat, naturalRegeneration } from './fork-rule.mjs';
@@ -95,6 +95,7 @@ export { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION
 export { buildNativeEventInput, compactEventInstruction, EVENT_BLOCK_DEFAULTS, EVENT_ITEM_DEFAULTS, GENERIC_FACTS_INSTRUCTION, GENERIC_UPDATE_INSTRUCTION, isLeanDangerWake, LEAN_DANGER_NOTE } from './wake-input.mjs';
 
 const EMPTY_TURN_RETRY_DELAY_MS = 1_000;
+const FAILOVER_RESTART_DELAY_MS = 1_000;
 const GOAL_SPEC_RETRY_BASE_MS = 1_000;
 const GOAL_SPEC_RETRY_MAX_MS = 30_000;
 const GOAL_SPEC_PROPOSAL_RETRY_MS = 5_000;
@@ -106,6 +107,8 @@ const GENERIC_WAKE_TRIGGERS = new Set(['attention', 'observation']);
 // Folded by a running step yet still named on the wake its end brings: what was seen, not how the body moved.
 // A running step's until "seen:<block>" came into view (a verb whose body does not stop itself on it).
 const STEP_UNTIL_TRIGGER = 'step_until_seen';
+// A running travel_to or dig_to came within reach of a vein of needed ore (native-tool-runtime.mjs stepOreLead).
+const STEP_ORE_TRIGGER = 'needed_ore_in_reach';
 // A running step's search has made no progress for minutes (wake-filter.mjs STEP_STALL_WAKE_MS).
 const STEP_STALLED_TRIGGER = 'step_stalled';
 const STEP_NAMED_TRIGGERS = new Set(['resource_discovery', 'structure_sighted', 'lava_heard', 'furnace_ready', 'heal_opportunity']);
@@ -829,7 +832,7 @@ export class DynamicCoordinator extends EventEmitter {
 			let resolveCompletion;
 			const completion = new Promise((resolve) => { resolveCompletion = resolve; });
 			const entry = {
-				agentId: message.agentId, requestId: message.payload.requestId, request: message.payload,
+				agentId: message.agentId, requestId: message.payload.requestId, request: this.#withGoalSpecContext(message.agentId, message.payload),
 				fingerprint, proposal: null, attempts: 0, rejectionAttempts: 0, correctiveFeedback: null, serverRejected: false,
 				translating: false, retryHandle: null, connectionEpoch, completion, resolveCompletion, releaseCapacity,
 			};
@@ -1174,6 +1177,30 @@ export class DynamicCoordinator extends EventEmitter {
 						this.#resumeDeferredWake(record, attention);
 						this.#scheduleNativeTurn(record, { ...wakeRequest, priority: 'urgent', trigger: STEP_UNTIL_TRIGGER, nativeEvent: { ...wakeRequest.nativeEvent, trigger: STEP_UNTIL_TRIGGER } });
 						return;
+					}
+					// A vein of needed ore in reach of the running step wakes the model once (issue #349): a player stops for it and
+					// carries on. Only a sample the step would fold; danger and a failure still owed keep their own path.
+					// A blocking walk (moveTo, travelTo) runs inside the model's own call, where no wake arrives until it ends.
+					const blockingWalk = !forcedContinuation && this.#nativeRuntime.blockingWalk?.(record) === true;
+					const oreLead = step === null || blockingWalk || failureSteerOwed || !stepFolds(step, attention, observation) ? null
+						: this.#nativeRuntime.stepOreLead?.(record, observation, () => this.#taskViews.neededResources?.(record) ?? []) ?? null;
+					if (oreLead !== null) {
+						this.#writeTrace('native_wake_filtered', { agentId: record.agentId, goalRevision: record.goalRevision, trigger: attention.trigger, verdict: 'wake', reason: `step ${step}: ${oreLead}` });
+						this.#resumeDeferredWake(record, attention);
+						this.#scheduleNativeTurn(record, { ...wakeRequest, priority: 'urgent', trigger: STEP_ORE_TRIGGER, nativeEvent: { ...wakeRequest.nativeEvent, trigger: STEP_ORE_TRIGGER } });
+						return;
+					}
+					// The same lead ends a blocking walk's call with the ore line, the walk running on (ore-lead rooms round 1: 4 of
+					// 10 walked past with moveTo this way).
+					if (blockingWalk && !failureSteerOwed && stepFolds('travel_to', attention, observation)) {
+						const lead = this.#nativeRuntime.stepOreLead?.(record, observation, () => this.#taskViews.neededResources?.(record) ?? []) ?? null;
+						if (lead !== null) {
+							// The line rides only this call's result: taken out first, so a stop that does not happen (no run left,
+							// danger already standing, the walk just ended) leaves no stale line for the next unrelated wake.
+							const line = this.#nativeRuntime.oreLeadLine?.(record) ?? lead;
+							const stopped = this.#nativeRuntime.interruptBlockingTool(record.agentId, { forkStop: { reasonCode: ORE_LEAD_STOP_CODE, message: line } });
+							this.#writeTrace('native_wake_filtered', { agentId: record.agentId, goalRevision: record.goalRevision, trigger: attention.trigger, verdict: stopped ? 'stop' : 'fold', reason: `blocking walk: ${lead}` });
+						}
 					}
 					if (stepFolds(step, attention, observation) && !failureSteerOwed && this.#wakeFilter.discovery(record.agentId, { attention, observation, goalText: record.currentGoal }) === null) {
 						this.#wakeFilter.fold(record.agentId, attention.trigger, observation, this.#nativeRuntime.reflexEvents(record));
@@ -3130,8 +3157,18 @@ export class DynamicCoordinator extends EventEmitter {
 		const provider = this.#registry.get(agentId)?.provider;
 		const now = safeClockRead(this.#epochNow) ?? Date.now();
 		this.#usageLedger.recordBlocked(provider, error.code, now);
-		if (!Number.isFinite(error.nextProbeAtEpochMs)) error.nextProbeAtEpochMs = this.#usageLedger.blockedRetryAt(provider, error.code, now);
-		this.#writeTrace('provider_blocked', { agentId, provider, code: error.code, nextProbeAtEpochMs: error.nextProbeAtEpochMs });
+		const retryAt = Number.isFinite(error.nextProbeAtEpochMs) ? error.nextProbeAtEpochMs : this.#usageLedger.blockedRetryAt(provider, error.code, now);
+		// Account failover: with a second sign-in configured, the provider moves to it and the goal restarts almost at once
+		// instead of waiting for this account's reset. With every sign-in blocked, the wait runs to the earliest reset.
+		const failover = this.#codexService.failover?.(provider, { agentId, code: error.code, retryAtEpochMs: retryAt, now })
+			?? { switched: false, alreadySwitched: false, sources: 1, retryAtEpochMs: retryAt };
+		if (failover.switched) this.#usageLedger.accountChanged(provider);
+		error.nextProbeAtEpochMs = failover.switched || failover.alreadySwitched
+			? now + FAILOVER_RESTART_DELAY_MS
+			: Math.max(retryAt, Number.isFinite(failover.retryAtEpochMs) ? failover.retryAtEpochMs : retryAt);
+		this.#writeTrace('provider_blocked', { agentId, provider, code: error.code, nextProbeAtEpochMs: error.nextProbeAtEpochMs,
+			signIns: failover.sources ?? 1, ...(failover.switched ? { switchedFrom: failover.from, switchedTo: failover.to } : {}),
+			...(failover.alreadySwitched ? { alreadySwitched: true } : {}) });
 	}
 
 	#reschedulePendingNativeTurn(request, { released = false } = {}) {
@@ -4294,6 +4331,14 @@ export class DynamicCoordinator extends EventEmitter {
 		return `${this.#serverInstanceId ?? 'disconnected'}\u0000${agentId}\u0000${requestId}`;
 	}
 
+	// #327: a short request ("get two more") needs what it refers back to; the translator session has no history of its own.
+	#withGoalSpecContext(agentId, request) {
+		const record = this.#registry.get(agentId);
+		const context = goalSpecContext({ goal: record?.currentGoal ?? null, goalSpec: record?.currentGoalSpec ?? null,
+			conversation: this.#conversationMemory(agentId).history(4).entries });
+		return context === null ? request : { ...request, context };
+	}
+
 	async #processGoalSpecRequest(key, entry) {
 		if (this.#goalSpecRequests.get(key) !== entry || this.#serverInstanceId === null
 				|| !this.#isConnectionEpochCurrent(entry.connectionEpoch) || entry.translating) return;
@@ -4329,6 +4374,8 @@ export class DynamicCoordinator extends EventEmitter {
 		} catch (error) {
 			if (this.#goalSpecRequests.get(key) !== entry) return;
 			this.#emitRuntimeError(error);
+			// The translator runs on the same sign-in as the bot: a blocked account switches sign-ins here too.
+			this.#noteProviderBlocked(entry.agentId, error);
 			if (error?.code === 'STRICT_SPEND_AUXILIARY_DISABLED') {
 				this.#forgetGoalSpecRequest(key, entry);
 				await this.#reportAgentError(entry.agentId, error, entry.connectionEpoch);
@@ -4495,10 +4542,12 @@ export class DynamicCoordinator extends EventEmitter {
 			// Facts the wake filter held while the model's action ran (hits absorbed, items gained, routine updates).
 			const whileActing = this.#wakeFilter.take(record.agentId, observation);
 			const pace = continuity === null ? null : this.#bodyPace.line(record.agentId);
+			// The ore sighting wake's facts and the step it would interrupt (stepOreLead), once.
+			const oreLead = isPlanning ? null : this.#nativeRuntime.oreLeadLine?.(record) ?? null;
 			const ownPours = this.#nativeRuntime.reflexPours?.(record, observation) ?? [];
 			const input = buildNativeEventInput(record, {
 				...nativeEvent, movementLoop, taskMemory, ownPours, progress: this.#taskViews.progress(record), goalNow: this.#taskViews.goalLine(record), doing: this.#taskViews.doingLine(record), skillFits: this.#taskViews.skillLine?.(record) ?? null,
-				continuity: guardOutcome || reflexes || pace || whileActing ? { ...continuity, ...(guardOutcome ? { guardOutcome } : {}), ...(reflexes ? { reflexes } : {}), ...(whileActing ? { whileActing } : {}), ...(pace ? { pace } : {}) } : continuity, dangerSummary: request.dangerSummary,
+				continuity: guardOutcome || reflexes || pace || whileActing || oreLead ? { ...continuity, ...(guardOutcome ? { guardOutcome } : {}), ...(reflexes ? { reflexes } : {}), ...(whileActing ? { whileActing } : {}), ...(oreLead ? { oreLead } : {}), ...(pace ? { pace } : {}) } : continuity, dangerSummary: request.dangerSummary,
 				awaitingConfirmation: this.#awaitingNativeConfirmation(record, request.lifecycleGeneration),
 				confirmationFacts: this.#nativeConfirmationWaits.get(record.agentId)?.facts ?? null,
 				observation, actionReceipt: request.nativeEvent.observation?.lastResult, newContext: this.#pendingAssessment(record, request, nativeEvent, observation), changed, strategy, contexts, uncovered,
@@ -4772,7 +4821,8 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 	const discoveryEnabled = providerCliHealth.enabled === true;
 	const injectedProviders = dependencies.providerService ?? dependencies.codexService ?? null;
 	const codexProvider = injectedProviders !== null ? null
-		: new CodexService({ ...config.codex, environment: providerEnvironments.codex, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, { transport: dependencies.codexTransport, now: dependencies.now ?? Date.now, workspaceManager, minecraftWorkspace });
+		: new CodexService({ ...config.codex, environment: providerEnvironments.codex, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, { transport: dependencies.codexTransport, now: dependencies.now ?? Date.now, workspaceManager, minecraftWorkspace,
+			failoverCodexHomes: failoverCodexHomes(coordinatorEnvironment) });
 	const codexService = injectedProviders ?? new ProviderService({
 		codex: codexProvider,
 		claude: new ClaudeProviderService({ ...config.claude, environment: providerEnvironments.claude, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, {

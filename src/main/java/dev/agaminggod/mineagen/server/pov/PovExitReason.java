@@ -34,7 +34,10 @@ public enum PovExitReason {
 		return message;
 	}
 
-	/** Dimension changes end the session in v1; the operator re-runs the same command afterwards. */
+	/**
+	 * A takeover still ends when the agent changes dimension; the operator re-runs the same command afterwards.
+	 * A spectator's body follows the agent instead (see {@code PovSessionRuntime}).
+	 */
 	public static String agentDimensionMessage(String dimensionId, PovMode mode, String agentName) {
 		String command = "/" + AgentControlCommandBuilder.ROOT + (mode == PovMode.TAKEOVER ? " takeover " : " spectate ");
 		return "Agent moved to " + dimensionId + ". Run " + command + agentName
@@ -43,7 +46,9 @@ public enum PovExitReason {
 
 	/**
 	 * Picks the single exit reason for one tick, most fundamental first, so a disconnect is never
-	 * reported as a teleport. Body damage only ends takeovers; spectating stays passive.
+	 * reported as a teleport. Body damage only ends takeovers; spectating stays passive. An agent in another dimension
+	 * ends only a takeover: the runtime moves a spectator's body after it. {@code operatorDimensionChanged} is judged
+	 * against the level the session last put the body in, so only a move the session did not make ends it.
 	 */
 	public static Optional<PovExitReason> select(Observation observation) {
 		Objects.requireNonNull(observation, "observation must not be null");
@@ -55,7 +60,7 @@ public enum PovExitReason {
 		if (takeover && PovSession.BodyDamage.reachesExit(observation.bodyDamage())) return Optional.of(BODY_DAMAGED);
 		if (observation.operatorDimensionChanged()) return Optional.of(OPERATOR_DIMENSION_CHANGED);
 		if (observation.operatorMovedBlocks() > TELEPORT_DISTANCE_BLOCKS) return Optional.of(OPERATOR_TELEPORTED);
-		if (observation.agentPresent() && observation.agentDimensionDiffers()) return Optional.of(AGENT_DIMENSION_CHANGED);
+		if (takeover && observation.agentPresent() && observation.agentDimensionDiffers()) return Optional.of(AGENT_DIMENSION_CHANGED);
 		return Optional.empty();
 	}
 

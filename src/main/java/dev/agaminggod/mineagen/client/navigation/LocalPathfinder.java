@@ -456,7 +456,28 @@ public final class LocalPathfinder implements PathPlanner {
 			GridPosition next = position.offset(offset[0], 0, offset[1]);
 			if (view.cellAt(next) == WalkabilityView.Cell.UNLOADED
 					|| view.allowsShortFrontiers() && (view.cellAt(next.above()) == WalkabilityView.Cell.UNLOADED
-					|| view.cellAt(next.below()) == WalkabilityView.Cell.UNLOADED)) return true;
+					|| dropMeetsUnknown(view, next))) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Open air past an edge, seen down to a cell that is not: the landing of a drop is hidden under the lip (a ledge two
+	 * blocks down seen from back on the deck shows its air but not its floor). Walking to the edge and looking down is
+	 * the way on, as at an unseen cell beside it.
+	 */
+	private static boolean dropMeetsUnknown(WalkabilityView view, GridPosition next) {
+		try {
+			if (view.cellAt(next.below()) == WalkabilityView.Cell.UNLOADED) return true;
+			// Only past an open edge: under a wall or overhang the air is no way on from here.
+			if (view.cellAt(next) != WalkabilityView.Cell.CLEAR) return false;
+			for (int drop = 1; drop <= MAX_DROP_BLOCKS + 1; drop++) {
+				WalkabilityView.Cell cell = view.cellAt(next.below(drop));
+				if (cell == WalkabilityView.Cell.UNLOADED) return true;
+				if (cell != WalkabilityView.Cell.CLEAR) return false;
+			}
+		} catch (ArithmeticException exception) {
+			return false;
 		}
 		return false;
 	}
