@@ -42,6 +42,7 @@ public final class ReflexOutageVerification {
 		check(defaults.size() == 16, "the fixture carries the 16 coordinator defaults");
 		schedulerKeepsDefaultsAndRefiresLava(defaults);
 		schedulerDropsModelFiringAndOwedYields(defaults);
+		schedulerKeepsDefaultsPastTheirLifetimeThroughALongOutage(defaults);
 		engineKeepsDefaultsThroughDisconnect();
 		engineEvictsRemovedAgentQuietly();
 		return assertions;
@@ -81,6 +82,35 @@ public final class ReflexOutageVerification {
 		check(gone.ended() != null && "model-dig".equals(gone.ended().ruleId()), "a model firing ends with the coordinator");
 		check(scheduler.rule("model-dig") == null && scheduler.rules().size() == 16, "the model rule is dropped, defaults kept");
 		check(!scheduler.anySuppressed(), "no rule stays put down for a model command that the outage cancelled");
+	}
+
+	/**
+	 * A coordinator outage longer than the defaults' hour-long lifetime: the kept fire, fall and creeper reflexes still fire
+	 * after the hour, and a coordinator that comes back gives them a fresh hour from its resend.
+	 */
+	private static void schedulerKeepsDefaultsPastTheirLifetimeThroughALongOutage(List<ReflexSpec.Rule> defaults) {
+		long hour = 3_600_000L / 50L;
+		ReflexScheduler scheduler = new ReflexScheduler();
+		scheduler.replace(defaults, 0);
+		// The coordinator goes down 5 minutes before the defaults' hour is up.
+		scheduler.keepDefaults(hour - 6_000);
+		long tick = hour + 1;
+		for (String rule : List.of("default-fire", "default-creeper", "default-air", "default-edge")) {
+			ReflexScheduler.Decision decision = scheduler.step(tick, Map.of(rule, new ReflexScheduler.Sense(true, false)),
+					ReflexScheduler.ActionStatus.RUNNING, "", false);
+			check(rule.equals(decision.started()), rule + " fires " + (tick / 20 / 60) + " minutes in, past its hour, while the coordinator is down");
+			scheduler.keepDefaults(tick);
+			tick += 72_000;
+		}
+		check(scheduler.rules().size() == 16, "all 16 defaults outlive a 5-hour outage: " + scheduler.rules().size());
+		check(scheduler.statuses(tick).stream().allMatch(row -> row.expiresInTicks() > hour * 1000),
+				"a kept default reports no end while the coordinator is down");
+		// The coordinator is back and resends the same defaults: they expire an hour after the resend, not at the old hour.
+		scheduler.replace(defaults, tick);
+		scheduler.step(tick + hour - 1, Map.of(), ReflexScheduler.ActionStatus.RUNNING, "", false);
+		check(scheduler.rules().size() == 16, "the resent defaults run their full new hour");
+		scheduler.step(tick + hour, Map.of(), ReflexScheduler.ActionStatus.RUNNING, "", false);
+		check(scheduler.rules().isEmpty(), "with the coordinator back, the defaults expire on their hour again (the coordinator re-arms them)");
 	}
 
 	private static void engineKeepsDefaultsThroughDisconnect() throws Exception {

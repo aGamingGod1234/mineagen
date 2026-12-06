@@ -24,6 +24,12 @@ export class MinecraftAgentWorkspace {
 	#preparationSignal = null;
 	#codexHomeSanitized = false;
 	#lastSyncedSourceAuthHash = undefined;
+	// The isolated login of each account this workspace switched away from, so a switch back resumes its own refreshed
+	// tokens instead of the source copy whose refresh token the isolated home may have already rotated.
+	#leftAccountAuth = new Map();
+	// The sign-in folder the isolated login was last synced from. Only a move to another folder (account failover) lets a
+	// different account replace the isolated login; within one folder an independent login on another account is kept.
+	#lastSourceHome = undefined;
 	// Each DACL repair starts PowerShell. The home is secured once per instance, before anything is written into it;
 	// files created there inherit its owner-only entry, and auth.json is re-secured and verified after each rewrite.
 	#codexHomeSecured = false;
@@ -105,6 +111,7 @@ export class MinecraftAgentWorkspace {
 			await this.#wipeNonAuthFiles();
 			const savedHash = (await this.#readOptionalAuth(path.join(this.root, '.auth-source.sha256')))?.trim();
 			this.#lastSyncedSourceAuthHash = savedHash === 'missing' ? null : /^[a-f0-9]{64}$/.test(savedHash ?? '') ? savedHash : undefined;
+			this.#lastSourceHome = (await this.#readOptionalAuth(path.join(this.root, '.auth-source-home')))?.trim() || undefined;
 			this.#codexHomeSanitized = true;
 		}
 		await this.#syncAuth(sourceCodexHome);
@@ -168,8 +175,17 @@ export class MinecraftAgentWorkspace {
 	}
 
 	async #syncAuth(sourceCodexHome = this.sourceCodexHome) {
-		const destination = path.join(this.codexHome, 'auth.json');
 		const source = path.resolve(sourceCodexHome);
+		await this.#syncAuthFrom(source, this.#lastSourceHome !== undefined && this.#lastSourceHome !== source);
+		// The folder is written down only once it has changed, so a restarted coordinator still knows a switch happened.
+		if (this.#lastSourceHome !== undefined && this.#lastSourceHome !== source) {
+			await this.#replaceContent(`${source}\n`, path.join(this.root, '.auth-source-home'), 0o600);
+		}
+		this.#lastSourceHome = source;
+	}
+
+	async #syncAuthFrom(source, switchedHome) {
+		const destination = path.join(this.codexHome, 'auth.json');
 		if (source === path.resolve(this.codexHome)) {
 			this.#lastSyncedSourceAuthHash = authHash(await this.#readOptionalAuth(destination));
 			return;
@@ -188,6 +204,18 @@ export class MinecraftAgentWorkspace {
 			await this.#commitSourceAuthHash(null, async () => {
 				if (this.#lastSyncedSourceAuthHash !== undefined && isolatedHash === this.#lastSyncedSourceAuthHash) await this.#operation('rm', destination, { force: true });
 			});
+			return;
+		}
+		// Account failover pointed the workspace at another sign-in folder: the isolated login belongs to the old account and
+		// is replaced, however recently it refreshed.
+		const sourceAccount = authAccount(sourceContent);
+		const isolatedAccount = authAccount(isolatedContent);
+		if (switchedHome && sourceAccount !== null && isolatedAccount !== null && sourceAccount !== isolatedAccount) {
+			const kept = this.#leftAccountAuth.get(sourceAccount);
+			const content = kept !== undefined && hasNewerSourceAuth(kept, sourceContent) ? kept : sourceContent;
+			await this.#commitSourceAuthHash(sourceHash, () => this.#replaceCredential(content, destination));
+			this.#leftAccountAuth.set(isolatedAccount, isolatedContent);
+			this.#leftAccountAuth.delete(sourceAccount);
 			return;
 		}
 		// Both homes may refresh the same login independently. Prefer the more recent
@@ -286,6 +314,15 @@ function abandonablePreparationRead(pending, signal) {
 
 function authHash(content) {
 	return content === null ? null : createHash('sha256').update(content).digest('hex');
+}
+
+function authAccount(content) {
+	try {
+		const account = JSON.parse(content)?.tokens?.account_id;
+		return typeof account === 'string' && account.length > 0 ? account : null;
+	} catch {
+		return null;
+	}
 }
 
 function hasNewerSourceAuth(sourceContent, isolatedContent) {

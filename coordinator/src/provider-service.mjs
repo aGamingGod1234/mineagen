@@ -287,6 +287,16 @@ export class ProviderService extends EventEmitter {
 		return settings === undefined ? null : structuredClone(settings);
 	}
 
+	/**
+	 * Account failover for a provider whose sign-in is blocked (see CodexService.failover). A provider without a second
+	 * sign-in, or a stopped service, never switches.
+	 */
+	failover(provider, details = {}) {
+		const service = this.#services.get(provider);
+		if (this.#stopped || typeof service?.failover !== 'function') return { switched: false, alreadySwitched: false, sources: 1, retryAtEpochMs: details.retryAtEpochMs ?? null };
+		return service.failover(details);
+	}
+
 	availabilitySnapshot() {
 		return [...this.#services].map(([provider, service]) => ({ provider, ...(service.availability ?? { playable: true, reasonCode: null, reason: null }) }));
 	}

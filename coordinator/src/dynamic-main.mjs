@@ -16,7 +16,7 @@ import { MAX_LEASE_TIMEOUT_MS, actionLeaseTimeoutMs, requestedActionTimeoutMs } 
 import { AgentWorkspaceManager } from './agent-workspace.mjs';
 import { MinecraftAgentWorkspace } from './minecraft-agent-workspace.mjs';
 import { ClaudeProviderService } from './claude-service.mjs';
-import { CodexService } from './codex-service.mjs';
+import { CodexService, failoverCodexHomes } from './codex-service.mjs';
 import { createHealthSampler } from './coordinator-health.mjs';
 import { ControlLatencyRegistry } from './control-latency-registry.mjs';
 import { buildCoordinatorStatus, providerRecoveryComponents } from './coordinator-status.mjs';
@@ -95,6 +95,7 @@ export { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION
 export { buildNativeEventInput, compactEventInstruction, EVENT_BLOCK_DEFAULTS, EVENT_ITEM_DEFAULTS, GENERIC_FACTS_INSTRUCTION, GENERIC_UPDATE_INSTRUCTION, isLeanDangerWake, LEAN_DANGER_NOTE } from './wake-input.mjs';
 
 const EMPTY_TURN_RETRY_DELAY_MS = 1_000;
+const FAILOVER_RESTART_DELAY_MS = 1_000;
 const GOAL_SPEC_RETRY_BASE_MS = 1_000;
 const GOAL_SPEC_RETRY_MAX_MS = 30_000;
 const GOAL_SPEC_PROPOSAL_RETRY_MS = 5_000;
@@ -3130,8 +3131,18 @@ export class DynamicCoordinator extends EventEmitter {
 		const provider = this.#registry.get(agentId)?.provider;
 		const now = safeClockRead(this.#epochNow) ?? Date.now();
 		this.#usageLedger.recordBlocked(provider, error.code, now);
-		if (!Number.isFinite(error.nextProbeAtEpochMs)) error.nextProbeAtEpochMs = this.#usageLedger.blockedRetryAt(provider, error.code, now);
-		this.#writeTrace('provider_blocked', { agentId, provider, code: error.code, nextProbeAtEpochMs: error.nextProbeAtEpochMs });
+		const retryAt = Number.isFinite(error.nextProbeAtEpochMs) ? error.nextProbeAtEpochMs : this.#usageLedger.blockedRetryAt(provider, error.code, now);
+		// Account failover: with a second sign-in configured, the provider moves to it and the goal restarts almost at once
+		// instead of waiting for this account's reset. With every sign-in blocked, the wait runs to the earliest reset.
+		const failover = this.#codexService.failover?.(provider, { agentId, code: error.code, retryAtEpochMs: retryAt, now })
+			?? { switched: false, alreadySwitched: false, sources: 1, retryAtEpochMs: retryAt };
+		if (failover.switched) this.#usageLedger.accountChanged(provider);
+		error.nextProbeAtEpochMs = failover.switched || failover.alreadySwitched
+			? now + FAILOVER_RESTART_DELAY_MS
+			: Math.max(retryAt, Number.isFinite(failover.retryAtEpochMs) ? failover.retryAtEpochMs : retryAt);
+		this.#writeTrace('provider_blocked', { agentId, provider, code: error.code, nextProbeAtEpochMs: error.nextProbeAtEpochMs,
+			signIns: failover.sources ?? 1, ...(failover.switched ? { switchedFrom: failover.from, switchedTo: failover.to } : {}),
+			...(failover.alreadySwitched ? { alreadySwitched: true } : {}) });
 	}
 
 	#reschedulePendingNativeTurn(request, { released = false } = {}) {
@@ -4337,6 +4348,8 @@ export class DynamicCoordinator extends EventEmitter {
 		} catch (error) {
 			if (this.#goalSpecRequests.get(key) !== entry) return;
 			this.#emitRuntimeError(error);
+			// The translator runs on the same sign-in as the bot: a blocked account switches sign-ins here too.
+			this.#noteProviderBlocked(entry.agentId, error);
 			if (error?.code === 'STRICT_SPEND_AUXILIARY_DISABLED') {
 				this.#forgetGoalSpecRequest(key, entry);
 				await this.#reportAgentError(entry.agentId, error, entry.connectionEpoch);
@@ -4780,7 +4793,8 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 	const discoveryEnabled = providerCliHealth.enabled === true;
 	const injectedProviders = dependencies.providerService ?? dependencies.codexService ?? null;
 	const codexProvider = injectedProviders !== null ? null
-		: new CodexService({ ...config.codex, environment: providerEnvironments.codex, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, { transport: dependencies.codexTransport, now: dependencies.now ?? Date.now, workspaceManager, minecraftWorkspace });
+		: new CodexService({ ...config.codex, environment: providerEnvironments.codex, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, { transport: dependencies.codexTransport, now: dependencies.now ?? Date.now, workspaceManager, minecraftWorkspace,
+			failoverCodexHomes: failoverCodexHomes(coordinatorEnvironment) });
 	const codexService = injectedProviders ?? new ProviderService({
 		codex: codexProvider,
 		claude: new ClaudeProviderService({ ...config.claude, environment: providerEnvironments.claude, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, {

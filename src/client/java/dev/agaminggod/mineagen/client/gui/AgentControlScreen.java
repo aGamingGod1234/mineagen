@@ -382,7 +382,7 @@ public final class AgentControlScreen extends Screen {
 				? agent.displayName() + ", " + AgentControlPresentation.profileLabel(agent)
 				: agent.displayName();
 		appendNarration(narration, Component.literal(identity + ", "
-				+ AgentControlPresentation.stateLabel(agent.state())));
+				+ AgentControlPresentation.stateLabel(agent)));
 		if (!detailed) return;
 		appendNarration(narration, Component.literal(agent.currentGoal().isBlank()
 				? "No current task" : "Task: " + agent.currentGoal()));
@@ -2099,8 +2099,8 @@ public final class AgentControlScreen extends Screen {
 					: snapshot.agents().size() + (snapshot.agents().size() == 1 ? " agent" : " agents") + ". Pick one to give it a task or manage it.";
 			case CREATE -> "Pick a brain, choose how it thinks, and drop it into your world.";
 			case KEYS -> "How each model tool on the server machine signs in.";
-			case TASK -> agent == null ? "" : AgentControlPresentation.stateLabel(agent.state()) + ". Describe one clear outcome; you can queue more later.";
-			case MANAGE -> agent == null ? "" : AgentControlPresentation.profileLabel(agent) + "  ·  " + AgentControlPresentation.stateLabel(agent.state());
+			case TASK -> agent == null ? "" : AgentControlPresentation.stateLabel(agent) + ". Describe one clear outcome; you can queue more later.";
+			case MANAGE -> agent == null ? "" : AgentControlPresentation.profileLabel(agent) + "  ·  " + AgentControlPresentation.stateLabel(agent);
 			case REMOVE_CONFIRM -> "This deletes the agent and its saved progress. It can't be undone.";
 		};
 		int x = page == Page.CREATE || page == Page.KEYS ? layout.formLeft() : layout.contentLeft();
@@ -2659,7 +2659,7 @@ public final class AgentControlScreen extends Screen {
 					agent.displayName(),
 					agent.provider(),
 					AgentModelNames.shortLabel(agent.provider(), agent.model()),
-					AgentControlPresentation.stateLabel(agent.state()),
+					AgentControlPresentation.stateLabel(agent),
 					true,
 					"",
 					agent.state()
