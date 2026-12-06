@@ -1282,6 +1282,29 @@ test('a machine goes back to the warm pool killed and wiped, and the next batch 
 	} finally { await fake.close(); }
 });
 
+test('with deleteStarted a machine the batch started is deleted when it is done, and a reused one goes back running', { skip: process.platform === 'win32' }, async () => {
+	const fake = await fakeBoat();
+	try {
+		const keep = warm(fake);
+		const old = await keep.create();
+		assert.equal(await keep.release(old), true);
+		const pool = warm(fake, { deleteStarted: true });
+		const reused = await pool.create();
+		assert.equal(reused.id, old.id); assert.equal(reused.reused, true);
+		const started = await pool.create();
+		assert.equal(started.reused, false);
+		assert.equal(await pool.release(started), false, 'the caller counts it deleted');
+		assert.equal(await pool.release(reused), true);
+		const deletes = await fake.calls('delete');
+		assert.equal(deletes.length, 1); assert.ok(deletes[0].includes(started.id), 'only the started machine is deleted');
+		assert.equal(fake.exists(started.id), false);
+		assert.ok(fake.exists(reused.id), 'the reused machine is back in the pool, running');
+		const next = await warm(fake).create();
+		assert.equal(next.id, reused.id, 'the next batch leases the returned machine');
+		keep.store.stop(); pool.store.stop();
+	} finally { await fake.close(); }
+});
+
 test('a warm machine that fails its check, or comes from a rebuilt image, is never handed out', { skip: process.platform === 'win32' }, async () => {
 	const fake = await fakeBoat();
 	try {
