@@ -48751,7 +48751,7 @@
       "status": "checked"
     },
     {
-      "predicate": "While a background step runs, ordinary sightings, routine updates and the coordinator's loop/stall notes do not wake the model (no deadline release) and are summed into the next wake as now.whileActing; the step ending, the body stopping it, danger the reflexes did not handle and direct chat wake it; a running step is now.intent until its action ends or another step replaces it; after:<actionId> chains the next step. A non-food obtain at low health eats or waits for regeneration itself and folds the heal wakes it answers; low health it cannot recover from ends the step LOW_HEALTH, which wakes the model.",
+      "predicate": "While a background step runs, ordinary sightings, routine updates and the coordinator's loop/stall notes do not wake the model (no deadline release) and are summed into the next wake as now.whileActing; the step ending, the body stopping it, danger the reflexes did not handle and direct chat wake it; a running step is now.intent until its action ends or another step replaces it; after:<actionId> chains the next step. A non-food obtain at low health eats or waits for regeneration itself and folds the heal wakes it answers; low health it cannot recover from ends the step LOW_HEALTH, which wakes the model. A vein of needed ore (plan, unmet tool or armour tier, goal text, or the route's iron kit on a Nether-bound goal) within 16 blocks that the carried pickaxe mines, not beside lava or across a drop or climb, wakes a running travel_to or dig_to once per vein as needed_ore_in_reach with now.oreLead naming the step's target to resume; veins in view when the step was chosen do not.",
       "checks": [
         {
           "file": "coordinator/test/step-wake-policy.test.mjs",
@@ -48807,12 +48807,37 @@
           "file": "coordinator/test/obtain.test.mjs",
           "test": "a leg stopping LOW_HEALTH at 7 with nothing to recover by hands back LOW_HEALTH with its line and numbers; other damage stops stay danger",
           "type": "node-behavior"
+        },
+        {
+          "file": "coordinator/test/step-wake-policy.test.mjs",
+          "test": "needed ore in reach of a running step wakes the model once per vein, naming the step to resume",
+          "type": "node-behavior"
+        },
+        {
+          "file": "coordinator/test/step-wake-policy.test.mjs",
+          "test": "needed ore stays folded when the pickaxe cannot mine it or it is out of reach, and wakes once it comes within reach",
+          "type": "node-behavior"
+        },
+        {
+          "file": "coordinator/test/step-wake-policy.test.mjs",
+          "test": "needed ore already in view when the step was chosen does not wake it",
+          "type": "node-behavior"
+        },
+        {
+          "file": "coordinator/test/step-wake-policy.test.mjs",
+          "test": "danger in the same sample as needed ore keeps its own wake",
+          "type": "node-behavior"
+        },
+        {
+          "file": "coordinator/test/ore-leads.test.mjs",
+          "test": "needed resources: plan has-checks, unmet tool and armour tiers, the route iron kit, or the goal text",
+          "type": "node-behavior"
         }
       ],
-      "id": "agent:1de3df70ddf4faab:e187f985a644cdc6",
+      "id": "agent:1de3df70ddf4faab:fd02fb59a8950da8",
       "contract": {
-        "id": "agent:1de3df70ddf4faab:e187f985a644cdc6",
-        "claim": "A background step runs while you sleep: start it and end your turn. You are woken only when it ends, the body stops it (stuck, or a fork such as low health), danger your reflexes did not handle, a player talks to you, you die or respawn, or the goal changes. Sightings and routine updates are summed into that wake (now.whileActing). A running step is your current intent (now.intent) until it ends or another do_step replaces it. When the next step is certain, chain it with after:<actionId> so the body never waits.",
+        "id": "agent:1de3df70ddf4faab:fd02fb59a8950da8",
+        "claim": "A background step runs while you sleep: start it and end your turn. You are woken only when it ends, the body stops it (stuck, or a fork such as low health), danger your reflexes did not handle, a player talks to you, you die or respawn, the goal changes, or needed ore comes within a short detour (now.oreLead). Other sightings and routine updates are summed into that wake (now.whileActing). A running step is your current intent (now.intent) until it ends or another do_step replaces it. When the next step is certain, chain it with after:<actionId> so the body never waits.",
         "kind": "agent-reference",
         "topic": "Steps"
       },
@@ -48820,8 +48845,7 @@
         "file": "coordinator/config/minecraft-agent/AGENTS.md",
         "line": 13
       },
-      "status": "partial",
-      "reason": "Death/respawn and goal-change wakes are the unchanged lifecycle paths, not re-tested by the step tests; after chaining is the existing startAction behaviour.",
+      "status": "checked",
       "documentationChecks": [
         {
           "file": "coordinator/test/minecraft-control-reference.test.mjs",
@@ -48919,7 +48943,7 @@
       "id": "agent:13e34df494c1ec73:b62467878ed4e308",
       "contract": {
         "id": "agent:13e34df494c1ec73:b62467878ed4e308",
-        "claim": "Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots, equip a shield in the off hand, and stock 16–32 cooked food or at least 128 prepared food points. Carry a sword and cover blocks. Casting tools and armour take 35 iron with the shield. Make the pickaxe and shield early, then finish mining in the same trip. Use seen ore first or stair up to y16 from a dry lower mine. Follow kit preparation returned by the portal walk.",
+        "claim": "Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots, equip a shield in the off hand, and stock 16\u201332 cooked food or at least 128 prepared food points. Carry a sword and cover blocks. Casting tools and armour take 35 iron with the shield. Make the pickaxe and shield early, then finish mining in the same trip. Use seen ore first or stair up to y16 from a dry lower mine. Follow kit preparation returned by the portal walk.",
         "kind": "agent-reference",
         "topic": "The route"
       },
@@ -48936,7 +48960,7 @@
         {
           "type": "node-behavior",
           "file": "coordinator/test/skill-fits.test.mjs",
-          "test": "at a blaze spawner, skillFits finishes a dragon plan’s rods before an available pearl hunt"
+          "test": "at a blaze spawner, skillFits finishes a dragon plan\u2019s rods before an available pearl hunt"
         },
         {
           "type": "node-behavior",
@@ -48961,10 +48985,10 @@
     {
       "predicate": "Seven general rules of play the model is asked to follow; no runtime enforces them.",
       "checks": [],
-      "id": "agent:13a6b22428cd17c4:f63499c2970bd496",
+      "id": "agent:13a6b22428cd17c4:0f425976505ae192",
       "contract": {
-        "id": "agent:13a6b22428cd17c4:f63499c2970bd496",
-        "claim": "1. Batch the work: never alternate A and B when you can do all of A, then all of B.\n2. Finish what is in front of you before starting something else.\n3. Leave nothing you will need again: pick up what you placed, such as a crafting table or furnace, before moving on.\n4. Reuse before you rebuild: use the table, furnace, tools and blocks you already have.\n5. Take the shortest safe way, then commit: handle obstacles on the way, turn back only when truly blocked or the way is deadly, and do not go back for what you can do where you are.\n6. Every move has a destination: decide where and how far before moving.\n7. Be ready before the risk: the right tool in hand, health, food and gear topped up; back off when you are weaker.",
+        "id": "agent:13a6b22428cd17c4:0f425976505ae192",
+        "claim": "1. Batch the work: never alternate A and B when you can do all of A, then all of B.\n2. Finish what is in front of you before starting something else.\n3. Leave nothing you will need again: pick up what you placed, such as a crafting table or furnace, before moving on.\n4. Reuse before you rebuild: use the table, furnace, tools and blocks you already have.\n5. Take the shortest safe way, then commit: handle obstacles on the way, turn back only when truly blocked or the way is deadly, and do not go back for what you can do where you are. Needed ore a few blocks off the way is on the way: take it, then resume.\n6. Every move has a destination: decide where and how far before moving.\n7. Be ready before the risk: the right tool in hand, health, food and gear topped up; back off when you are weaker.",
         "kind": "agent-reference",
         "topic": "How to play"
       },

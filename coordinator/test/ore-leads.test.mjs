@@ -49,7 +49,7 @@ test('a needed vein beside lava, across a drop or up a climb is no safe detour a
 	assert.equal(oreLeadHazard(iron, view()), null);
 });
 
-test('only an ore a needed resource takes is needed; harvestable reads the game\'s harvest tools', () => {
+test('only an ore a needed resource takes is needed; harvestable reads the harvest tools of the game', () => {
 	const needed = oreNeeded(['iron', 'coal']);
 	assert.equal(needed('minecraft:iron_ore'), 'iron');
 	assert.equal(needed('minecraft:deepslate_coal_ore'), 'coal');
@@ -102,7 +102,7 @@ const step = (id, check) => ({ id, label: id, kind: 'inventory', status: 'pendin
 const sample = (items) => ({ ready: true, observedAtEpochMs: 1_000, world: { worldId: 'w', dimension: 'minecraft:overworld' }, position: { x: 0, y: 64, z: 0 },
 	player: { dead: false, health: 20 }, inventory: { items }, entities: [], blocks: [], landmarks: [] });
 
-test('needed resources: plan has-checks, unmet tool and armour tiers, the route\'s iron, or the goal text', async () => {
+test('needed resources: plan has-checks, unmet tool and armour tiers, the route iron kit, or the goal text', async () => {
 	const planned = async (goal, checks, items = STONE_PICK) => {
 		const views = new LiveTaskViews(), r = record(goal);
 		await views.observe(r, sample(items));
