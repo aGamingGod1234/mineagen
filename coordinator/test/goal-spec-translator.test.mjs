@@ -120,8 +120,7 @@ test('agent planning guidance leaves suggestions revisable and preparation bound
 	// The route line and the plan only suggest; the step is the model's (moved from AGENTS.md to the control workflow topic).
 	assert.match(agent, /now\.route suggests the usual next step and starts nothing; take it or choose better\./);
 	assert.match(agent, /The casting tools are a pickaxe, 2 buckets and flint_and_steel; with them, cast the portal first\./);
-	assert.match(agent, /down a mine, go in with food carried/);
-	assert.match(agent, /Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots, equip a shield in the off hand, and stock 16–32 cooked food/);
+	assert.match(agent, /Before entering the Nether, even after death, wear iron-or-better helmet, chestplate, leggings, boots and an off-hand shield\. Cross from the surface with 16–32 cooked food; a portal lit down a mine is entered at once with the food held, no climb back\./);
 	assert.match(agent, /count 2 with no filled bucket, count 1 with one filled bucket/);
 	assert.match(agent, /Next: water_bucket, find lava, build nether_portal/);
 	assert.match(agent, /Stage facts: capabilities strategy topics/);
