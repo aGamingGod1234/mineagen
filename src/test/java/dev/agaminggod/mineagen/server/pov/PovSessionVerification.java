@@ -19,13 +19,18 @@ import dev.agaminggod.mineagen.agent.AgentRegistry;
 import dev.agaminggod.mineagen.agent.AgentRegistrySnapshotCodec;
 import dev.agaminggod.mineagen.agent.goal.GoalStatus;
 import dev.agaminggod.mineagen.pov.PovMode;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.SavedDataStorage;
 import net.minecraft.world.phys.Vec3;
 
 /** Headless checks for the POV session rules: command grammar, reservations, exits, body damage and lifecycle. */
@@ -43,6 +48,8 @@ public final class PovSessionVerification {
 		verifyStartDecisions();
 		verifyExitSelection();
 		verifyDimensionFollow();
+		verifyParkedHomeSurvivesCrash();
+		verifyParkedBodyEarnsNoAdvancements();
 		verifyBodyDamage();
 		verifyLifecycleTable();
 		verifyExitLifecycle();
@@ -238,6 +245,61 @@ public final class PovSessionVerification {
 		session.bodyMovedBySession(Level.END, new Vec3(0.0D, 272.0D, 0.0D));
 		check(session.takeHome() == home, "hopping on to the End keeps the first departure as home");
 		check(!session.following() && session.takeHome() == null, "home is handed back once");
+	}
+
+	/** A crash while the body waits above the agent must not strand the watcher there on the next login. */
+	private static void verifyParkedHomeSurvivesCrash() {
+		UUID watcher = UUID.randomUUID();
+		PovSession.Home home = new PovSession.Home(new Vec3(10.5D, 64.0D, -3.5D), 90.0F, 5.0F, false, false, false);
+		try {
+			Path path = Files.createTempDirectory("arena-pov-parked-");
+			try (var storage = new SavedDataStorage(path, DataFixers.getDataFixer(), RegistryAccess.EMPTY)) {
+				PovParkedHomes homes = storage.computeIfAbsent(PovParkedHomes.TYPE);
+				homes.park(new PovParkedHomes.Parked(watcher, "minecraft:overworld", home));
+				homes.park(new PovParkedHomes.Parked(watcher, "minecraft:the_nether",
+						new PovSession.Home(new Vec3(1000.0D, 272.0D, -40.0D), 0.0F, 0.0F, true, true, true)));
+				// The autosave before the crash; nothing after it reaches disk.
+				storage.saveAndJoin();
+			}
+			try (var storage = new SavedDataStorage(path, DataFixers.getDataFixer(), RegistryAccess.EMPTY)) {
+				PovParkedHomes homes = storage.computeIfAbsent(PovParkedHomes.TYPE);
+				PovParkedHomes.Parked parked = homes.get(watcher).orElse(null);
+				check(parked != null, "a parked watcher's home survives a crash and restart");
+				check(parked.home().equals(home) && parked.homeLevel().orElseThrow().equals(Level.OVERWORLD),
+						"the first departure is the home kept: re-centres and hops never overwrite it");
+				homes.clear(watcher);
+				check(!homes.contains(watcher), "the login that brings the watcher home clears the entry");
+				storage.saveAndJoin();
+			}
+			try (var storage = new SavedDataStorage(path, DataFixers.getDataFixer(), RegistryAccess.EMPTY)) {
+				check(storage.computeIfAbsent(PovParkedHomes.TYPE).get(watcher).isEmpty(), "a cleared entry stays cleared on disk");
+			}
+		} catch (java.io.IOException failure) {
+			throw new AssertionError("parked-home storage", failure);
+		}
+		check(PovSessionRuntime.restoresOnJoin(true, false, 271.0D, 255),
+				"a body still above the Nether roof after a crash is brought home on login");
+		check(PovSessionRuntime.restoresOnJoin(true, false, 271.5D, 255),
+				"a body still above the End after a crash is brought home on login");
+		check(!PovSessionRuntime.restoresOnJoin(true, true, 64.0D, 320),
+				"a stale entry for a body already home is dropped, not replayed");
+		check(!PovSessionRuntime.restoresOnJoin(true, false, 70.0D, 255),
+				"a watcher who later walked into the Nether on foot is not yanked home by a stale entry");
+		check(!PovSessionRuntime.restoresOnJoin(false, false, 271.0D, 255), "a dead body is left to respawn");
+	}
+
+	/** A body carried into the Nether or End only to watch earns none of the advancements for going there. */
+	private static void verifyParkedBodyEarnsNoAdvancements() {
+		UUID watcher = UUID.randomUUID();
+		UUID other = UUID.randomUUID();
+		PovParkedHomes homes = new PovParkedHomes();
+		check(!PovSessionRuntime.blocksAdvancements(homes, watcher), "a player at home earns advancements");
+		homes.park(new PovParkedHomes.Parked(watcher, "minecraft:overworld",
+				new PovSession.Home(Vec3.ZERO, 0.0F, 0.0F, false, false, false)));
+		check(PovSessionRuntime.blocksAdvancements(homes, watcher), "a body parked over the agent earns no advancements");
+		check(!PovSessionRuntime.blocksAdvancements(homes, other), "other players keep earning advancements");
+		homes.clear(watcher);
+		check(!PovSessionRuntime.blocksAdvancements(homes, watcher), "a body back home earns advancements again");
 	}
 
 	private static void verifyBodyDamage() {

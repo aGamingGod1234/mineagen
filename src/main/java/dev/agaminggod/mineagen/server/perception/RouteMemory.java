@@ -343,6 +343,7 @@ public final class RouteMemory {
 	public Set<WalkedRoute.Point> around(WalkedRoute.Point at, double radius) { return route.around(at, radius); }
 	/** Whether a footstep was remembered in this cell: the block under it held the body then. */
 	public boolean stood(WalkedRoute.Point at) { return route.contains(at); }
+	public WalkedRoute.Proven provenAround(WalkedRoute.Point at, double radius) { return route.provenAround(at, radius); }
 	/** Remembered footsteps straight overhead that cut the walked way to the target short (see WalkedRoute.columnShortcuts). */
 	public java.util.List<WalkedRoute.Point> columnShortcuts(ServerPlayer p, String dimension, double x, double y, double z, int maxRise, double margin, java.util.Set<WalkedRoute.Point> skip) {
 		return route.columnShortcuts(point(p), new WalkedRoute.Point(dimension, (int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z)), maxRise, margin, skip);

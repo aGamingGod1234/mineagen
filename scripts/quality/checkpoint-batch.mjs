@@ -1,5 +1,5 @@
 // Plays real-model games from save points on boat machines, one game per machine, and scores each from its long-run.json.
-//   node scripts/quality/checkpoint-batch.mjs --plan PLAN.json --out FRESH_DIR [--dry-run]
+//   node scripts/quality/checkpoint-batch.mjs --plan PLAN.json --out FRESH_DIR [--dry-run] [--no-signin-probe]
 //   node scripts/quality/checkpoint-batch.mjs --score OUT_DIR        (rescore the games already copied back)
 //   touch OUT_DIR/STOP                                               (start no new game; running games finish)
 // PLAN.json (paths absolute; keep it outside the checkout, since it names the sign-in folder):
@@ -44,6 +44,17 @@
 // "startStall": { "minutes": 12, "actions": 15 } (plan-wide, joined to any stopWhen) stops a game whose model finished
 // fewer actions than that in its first minutes (a sign-in out of allowance, failing turns): it scores unknown, its folder
 // moves to OUT/games/ID.stalled-N, and it is played again on the next sign-in, up to "startStallRetries" times (default 2).
+// "startStall" also stops a game where at least "timeouts" (default 1) of its model turns in those minutes timed out, and at
+// least "timeoutShare" (default 0.2; false turns it off) of them. A slow sign-in keeps finishing actions (skills
+// run on without the model), so the action count alone never sees it. On the 6 Dec batch, { "minutes": 12,
+// "timeoutShare": 0.2 } held for 9 of the 12 games on the slow sign-in and none of the 12 on the healthy one.
+// Sign-in probe (lib/signin-health.mjs): before the first machine is made, and again before a start once the last
+// reading is 15 minutes old, each sign-in answers 4 one-word requests with its current access token (never refreshed).
+// A sign-in is slow when its median first token comes after 3 s or 2 of the 4 fail. A game planned on a slow sign-in
+// moves to one that is not slow and runs fewer than 13 games; with nowhere to go it waits, and when every sign-in is slow
+// no game starts (the batch ends once running games finish). A sign-in without a current token reads unknown and is
+// used as before. "signInProbe": false or --no-signin-probe turns it off; "signInProbe": { "url", "requests", "slowMs",
+// "maxFailures", "cacheMinutes", "timeoutMs", "maxPerSignIn" } changes its settings. state.json keeps each reading.
 // A Nether or End target that a save point already holds (its advancement given back at setup) while the game starts
 // outside that dimension is scored from the sampled dimension track: the minutes to the first sample there.
 // Output: OUT/games/ID/{run.log,done,report/long-run.json,game.tgz (everything, raw journals under raw/)}, OUT/state.json, OUT/summary.json, OUT/summary.txt, OUT/batch.log.
@@ -56,9 +67,10 @@ import { fileURLToPath } from 'node:url';
 import { boat, createMachine, destroyMachine, download, extendMachine, installCodex, machineState, quote, remote, removeCodexSignIn, upload, waitHydrated } from './lib/boat-pool.mjs';
 import { readArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
-import { canStart, codexHomes, expandPlan, loseGame, nextGame, restartStalled, scoreGame, summarize, summaryText } from './lib/checkpoint-batch-core.mjs';
+import { canStart, codexHomes, expandPlan, loseGame, nextGame, restartStalled, routeGame, scoreGame, summarize, summaryText } from './lib/checkpoint-batch-core.mjs';
+import { probeSettings, probeSignIn, readingText } from './lib/signin-health.mjs';
 
-const USAGE = 'Usage: checkpoint-batch.mjs --plan PLAN.json --out FRESH_DIR [--dry-run] | --score OUT_DIR';
+const USAGE = 'Usage: checkpoint-batch.mjs --plan PLAN.json --out FRESH_DIR [--dry-run] [--no-signin-probe] | --score OUT_DIR';
 const args = process.argv.slice(2);
 const flag = name => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args[i + 1]; };
 if (args.includes('--help') || (!flag('score') && (!flag('plan') || !flag('out')))) { console.log(USAGE); process.exit(args.includes('--help') ? 0 : 2); }
@@ -183,6 +195,46 @@ async function meterOk() {
 		state.meter = { left, at: new Date().toISOString() };
 	} catch (error) { await log(`meter unreadable: ${error.message.split('\n')[0].slice(0, 200)}`); }
 	return !meterLow;
+}
+
+// Sign-in health (lib/signin-health.mjs): readings[i] is sign-in i's last probe, taken at most every cacheMinutes.
+const probe = args.includes('--no-signin-probe') ? null : probeSettings(plan, codexVersion);
+let probedAt = 0, readings = [];
+const health = () => authFiles.map((_, i) => readings[i]?.health);
+const allSlow = () => Boolean(probe) && readings.length === authFiles.length && readings.every(r => r.health === 'slow');
+async function checkSignIns() {
+	if (!probe || Date.now() - probedAt < probe.cacheMinutes * 60_000) return;
+	probedAt = Date.now();
+	try {
+		const fresh = await Promise.all(authFiles.map(file => probeSignIn(file, probe, stopAll.signal)));
+		const at = new Date().toISOString();
+		readings = fresh.map(r => ({ ...r, at }));
+		state.signIns = readings.map((r, i) => ({ signIn: i + 1, health: r.health, medianFirstTokenMs: r.medianMs, failures: r.failures, requests: r.requests, at }));
+		for (const [i, r] of readings.entries()) await log(`sign-in probe: ${readingText(i, r)}`);
+		if (allSlow()) await log(`NO HEALTHY SIGN-IN: every sign-in is slow, so no new game starts (a game on a slow sign-in plays ${plan.minutes} min with most model turns timed out); checked again in ${probe.cacheMinutes} min`);
+	} catch (error) { if (!aborted) await log(`sign-in probe failed: ${error.message.split('\n')[0].slice(0, 200)}; the last readings stand`); }
+}
+// The queued game to start next, moved off a slow sign-in when another can take it. A game with nowhere to go waits and
+// the next one in line is tried, so games planned on a healthy sign-in still start.
+const holding = new Set();
+async function pickGame(list) {
+	const first = nextGame(list);
+	if (!first || !probe) return first;
+	await checkSignIns();
+	for (const game of [first, ...list.filter(g => g.state === 'queued' && g !== first)]) {
+		const account = routeGame(game, games, health(), { maxPerSignIn: probe.maxPerSignIn });
+		if (account === null) {
+			if (!holding.has(game.id)) { holding.add(game.id); await log(`${game.id} waits: sign-in ${game.account + 1} is slow and no other sign-in can take it`); }
+			continue;
+		}
+		holding.delete(game.id);
+		if (account !== game.account) {
+			await log(`${readingText(game.account, readings[game.account])}: ${game.id} moves to sign-in ${account + 1}`);
+			game.movedFrom = [...(game.movedFrom ?? []), game.account + 1]; game.account = account;
+		}
+		return game;
+	}
+	return null;
 }
 
 const state = { plan: { ...plan, codexHome: '(private)', codexHomes: authFiles.map((_, i) => `(private sign-in ${i + 1})`) }, startedAt: new Date().toISOString(), codexVersion, arms: pkgs, games, machines: [] };
@@ -501,7 +553,7 @@ async function dimensionTrack(reportDir) {
 
 async function writeSummary(dir, s) {
 	const rows = summarize(s.games, s.plan);
-	await writeFile(path.join(dir, 'summary.json'), JSON.stringify({ rows, games: s.games.map(g => ({ id: g.id, state: g.state, salt: g.salt, signIn: g.account + 1, model: g.model, effort: g.effort, machine: g.machine, attempts: g.attempts, stalledStarts: g.stalledStarts, done: g.done, score: g.score })) }, null, 2));
+	await writeFile(path.join(dir, 'summary.json'), JSON.stringify({ rows, games: s.games.map(g => ({ id: g.id, state: g.state, salt: g.salt, signIn: g.account + 1, model: g.model, effort: g.effort, machine: g.machine, attempts: g.attempts, stalledStarts: g.stalledStarts, movedFrom: g.movedFrom, done: g.done, score: g.score })) }, null, 2));
 	await writeFile(path.join(dir, 'summary.txt'), `${summaryText(rows)}\n`);
 }
 
@@ -666,7 +718,9 @@ try {
 	// Machines: the listed ones, then new ones. A machine that cannot be made is logged and the batch plays on the rest;
 	// the state is saved after each, so every machine made so far is on record, and the cleanup below always runs.
 	for (const id of plan.vms ?? []) machines.push({ id, created: false });
-	for (let i = 0; i < (plan.create ?? 0) && !stopped && !existsSync(path.join(out, 'STOP')); i++) {
+	// The first probe comes before any machine is made: with every sign-in slow, the batch makes and prepares none.
+	await checkSignIns();
+	for (let i = 0; i < (plan.create ?? 0) && !allSlow() && !stopped && !existsSync(path.join(out, 'STOP')); i++) {
 		const failed = async e => { await log(`machine creation failed: ${e.message.split('\n')[0].slice(0, 300)}`); return { id: 'none', lost: true }; };
 		let vm = await addMachine('pool').catch(failed);
 		// A machine that could not be made is replaced by a spare while spares are left.
@@ -676,7 +730,7 @@ try {
 	}
 	await log(`batch: ${games.length} games, ${plan.minutes} min, ${machines.length} machines, deadline ${plan.deadline}`);
 	// Prepare every machine at once (about a minute each), so the first wave starts together; one that fails is retried in the loop.
-	await Promise.all(machines.filter(vm => vm.id !== 'none').map(vm => prepare(vm).then(() => { vm.failingSince = null; return log(`prepared ${vm.id}`); }, error => log(`machine ${vm.id}: ${error.message.split('\n')[0].slice(0, 300)}`))));
+	await Promise.all(machines.filter(vm => vm.id !== 'none' && !allSlow()).map(vm => prepare(vm).then(() => { vm.failingSince = null; return log(`prepared ${vm.id}`); }, error => log(`machine ${vm.id}: ${error.message.split('\n')[0].slice(0, 300)}`))));
 	while (!aborted) {
 	await eachLimited(machines.filter(m => !m.lost && !m.deleted), copyLimit, vm => aborted ? null : tend(vm, () => check(vm)));
 	if (!noMoreGames()) await addRequested().catch(error => log(`could not add machines: ${error.message}`));
@@ -686,7 +740,7 @@ try {
 		if (noMoreGames()) { await tend(vm, () => retire(vm)); continue; }
 		// A game that went GONE on a machine waits for another one, unless no other live machine is left.
 		const others = machines.some(m => m !== vm && !m.lost && !m.deleted);
-		if (underCap() && await meterOk()) await tend(vm, async () => { const game = nextGame(others ? games.filter(g => g.avoid !== vm.id) : games); if (game) await start(vm, game); });
+		if (underCap() && await meterOk()) await tend(vm, async () => { const game = await pickGame(others ? games.filter(g => g.avoid !== vm.id) : games); if (game) await start(vm, game); });
 	}
 	// A failed local write (a full disk) is retried next pass; the state in memory is complete.
 	await save().then(() => writeSummary(out, state)).catch(error => log(`could not write the state: ${error.message}`));
@@ -694,7 +748,7 @@ try {
 	// With no live machine left, a queued game can never start (spares are made only to replace a machine as it is lost
 	// or fails to be made): the batch ends instead of waiting for the deadline.
 	const usable = machines.some(m => !m.lost && !m.deleted);
-	const startable = usable && !stopped && !meterLow && !existsSync(path.join(out, 'STOP')) && canStart(Date.now(), plan) && nextGame(games);
+	const startable = usable && !stopped && !meterLow && !allSlow() && !existsSync(path.join(out, 'STOP')) && canStart(Date.now(), plan) && nextGame(games);
 	if (aborted || (!running && !startable)) break;
 	await new Promise(resolve => { wake = resolve; setTimeout(resolve, POLL_MS); });
 	}
