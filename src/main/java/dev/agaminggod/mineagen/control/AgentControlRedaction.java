@@ -69,7 +69,7 @@ public final class AgentControlRedaction {
 				agent.queuedGoalCount(),
 				canControl ? redactText(agent.lastSummary(), AgentControlAgent.MAX_LAST_SUMMARY_LENGTH) : "",
 				canControl ? redactText(agent.lastError(), AgentControlAgent.MAX_LAST_ERROR_LENGTH) : "",
-				agent.automaticProgress(), agent.entityPresent()
+				agent.automaticProgress(), agent.entityPresent(), agent.awaitingConfirmation()
 		);
 	}
 

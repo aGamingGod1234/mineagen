@@ -19,7 +19,9 @@
 // the wallet's (startLimitsWithWallet in `boat limits`), each such start billed to the wallet; off by default.
 // --machines ID,ID,... (or ROOM_BATCH_MACHINES) uses exactly those running machines instead, made from the image: each is
 // leased so no other batch takes it at once, cleaned the same way, and given back running; none is created or deleted.
-// --ephemeral (or --no-reuse) makes throwaway machines and deletes them, as before. --pool windows plays on the PCs
+// --delete-started (or ROOM_BATCH_DELETE_STARTED=1) keeps leasing warm machines but deletes each machine this batch had to
+// start when the batch is done with it, instead of leaving it idle in the pool (idle machines bill in full); reused ones
+// go back as usual. --ephemeral (or --no-reuse) makes throwaway machines and deletes them, as before. --pool windows plays on the PCs
 // ROOM_BATCH_WINDOWS names (<sshHost>:<slots>:<slotBase>[@HH:MM[-HH:MM]],...; see lib/windows-pool.mjs), one room per
 // slot; @HH:MM[-HH:MM] is a PC's cutoff (and reopen time) on this machine's clock; --vms defaults to every slot.
 // Output: OUT/rooms/ROOM/{ARM/,ARM.log,done.json}, OUT/ARM/result.json and
@@ -55,7 +57,7 @@ import { extraStartsWanted, warmBoatPool } from './lib/boat-warm.mjs';
 import { parseWindowsHosts, windowsPool } from './lib/windows-pool.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const USAGE = 'Usage: room-batch.mjs --commands ROOMS.txt --arm NAME=JAR [--arm NAME=JAR] --pool boat|windows --vms N --out FRESH_DIR [--code REF] [--snapshot NAME] [--type TYPE] [--room-timeout MIN] [--name PREFIX] [--idle-ttl MIN] [--extra-starts] [--machines ID,...] [--valid N] [--keep-worlds] [--ephemeral] [--no-lithium] [--dry-run]\n       room-batch.mjs --player model --jar JAR --codex-auth AUTH.json [--ai-rooms ROOMS.json] [--rooms NAME,...] [--repeats N] [--no-script] [--model M] --pool boat --vms N --out FRESH_DIR [...]';
+const USAGE = 'Usage: room-batch.mjs --commands ROOMS.txt --arm NAME=JAR [--arm NAME=JAR] --pool boat|windows --vms N --out FRESH_DIR [--code REF] [--snapshot NAME] [--type TYPE] [--room-timeout MIN] [--name PREFIX] [--idle-ttl MIN] [--extra-starts] [--machines ID,...] [--valid N] [--keep-worlds] [--delete-started] [--ephemeral] [--no-lithium] [--dry-run]\n       room-batch.mjs --player model --jar JAR --codex-auth AUTH.json [--ai-rooms ROOMS.json] [--rooms NAME,...] [--repeats N] [--no-script] [--model M] --pool boat --vms N --out FRESH_DIR [...]';
 
 function parseFlags(argv) {
 	const flags = { arms: [] };
@@ -67,6 +69,7 @@ function parseFlags(argv) {
 		else if (flag === '--keep-worlds') flags.keepWorlds = true;
 		else if (flag === '--no-lithium') flags.noLithium = true;
 		else if (flag === '--extra-starts') flags.extraStarts = true;
+		else if (flag === '--delete-started') flags.deleteStarted = true;
 		else if (flag === '--codex-auth' && flags.codexAuth) flags.codexAuth += `,${argv[++i]}`;
 		else if (flag === '--ephemeral' || flag === '--no-reuse') flags.ephemeral = true;
 		else if (flag === '--arm') { const [name, ...jar] = String(argv[++i] ?? '').split('='); flags.arms.push({ name, jar: jar.join('=') }); }
@@ -114,6 +117,8 @@ const vms = Number(flags.vms ?? (windowsHosts ? slotCount : machines.length || 1
 if (!Number.isInteger(vms) || vms < 1 || vms > vmCap) fail(`--vms wants 1 to ${vmCap}`);
 if (machines.length && vms > machines.length) fail(`--vms ${vms} is more than the ${machines.length} machines named with --machines`);
 const warmPool = !windowsHosts && !flags.ephemeral;
+const deleteStarted = flags.deleteStarted === true || /^(1|true|yes|on)$/i.test(String(process.env.ROOM_BATCH_DELETE_STARTED ?? '').trim());
+if (deleteStarted && (!warmPool || machines.length)) fail('--delete-started goes with the warm boat pool only (not --ephemeral, --machines or --pool windows)');
 const snapshot = flags.snapshot ?? process.env.ROOM_BATCH_SNAPSHOT;
 const type = flags.type ?? process.env.ROOM_BATCH_TYPE ?? 'default';
 const roomTimeoutMs = Number(flags.roomTimeout ?? 40) * 60_000;
@@ -189,7 +194,7 @@ const logFile = path.join(out, 'batch.log');
 // A failed log write (a full disk) must never end the process before the machines are deleted.
 const log = async message => { const line = `${new Date().toISOString()} ${message}`; console.log(line); await writeFile(logFile, line + '\n', { flag: 'a' }).catch(() => {}); };
 const pool = windowsHosts ? windowsPool({ hosts: windowsHosts, batchName: batch.name, bundle, log })
-	: warmPool ? warmBoatPool({ snapshot, type, ttlSeconds: 7200, idleTtlSeconds: Math.round(idleTtlMinutes * 60), startsPerMinute, extraStarts, machines: machines.length ? machines : null, batch: batch.name, bundle, log })
+	: warmPool ? warmBoatPool({ snapshot, type, ttlSeconds: 7200, idleTtlSeconds: Math.round(idleTtlMinutes * 60), startsPerMinute, extraStarts, deleteStarted, machines: machines.length ? machines : null, batch: batch.name, bundle, log })
 	: boatPool({ snapshot, type, ttlSeconds: 7200, namePrefix: batch.name, bundle, log });
 const began = new Date().toISOString();
 // A model batch stops at the first fetched room whose Codex sign-in was refreshed: the rotation can sign out every other

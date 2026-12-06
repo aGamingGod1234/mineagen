@@ -452,7 +452,8 @@ public final class ServerAgentConversationRouter implements AgentConversationRou
 		return new PendingGoalDraft(
 				UUID.randomUUID(), target.agentId(), playerId, event.text(),
 				sourceLevel.dimension().identifier().toString(),
-				goalCompiler.candidateIdsFor(event.text(), manager.server().registryAccess(), liveAdvancementTitles()),
+				manager.draftCandidateIds(target, event.text(),
+						goalCompiler.candidateIdsFor(event.text(), manager.server().registryAccess(), liveAdvancementTitles())),
 				goalCompiler.supportedTranslationConstraintFor(event.text(), manager.server().registryAccess()), proposed, intent,
 				manager.server().getTickCount(), target.goalRevision(), PendingGoalDraft.expectedGoalIdFor(target)
 		);

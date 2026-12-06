@@ -11,9 +11,10 @@
 // Before a machine goes to a batch, and again when it comes back, cleanScript() kills whatever the last batch left running
 // under ~/batch or on the image's Java, checks no room port is still held, and wipes ~/batch and the fixture worlds cache,
 // so a warm machine starts a room the way a fresh one does. The image (Java, template, prepared servers) stays. No
-// batch ever deletes or stops a machine: one that fails the check is set aside, still running, for a look or a prune.
+// batch ever deletes or stops a machine (unless it asks to delete the ones it started, deleteStarted): one that fails the
+// check is set aside, still running, for a look or a prune.
 import { createHash, randomBytes } from 'node:crypto';
-import { boat, boatPool, createMachine, execRemote, extendMachine, machineUsage, quote, waitHydrated } from './boat-pool.mjs';
+import { boat, boatPool, createMachine, destroyMachine, execRemote, extendMachine, machineUsage, quote, waitHydrated } from './boat-pool.mjs';
 import { leaseStore } from './pool-leases.mjs';
 
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
@@ -128,9 +129,12 @@ export function cleanScript({ marker, imageDir = 'rooms', mode = 'check', ports 
  * boatPool bundle for prepare/start/poll/fetch. store and boat calls are injectable for tests.
  * machines: ids of running machines to use instead of the pool. Only those are leased; none is ever created or deleted,
  * and one that fails its cleaning is left running for a look.
+ * deleteStarted: a machine this pool started for the batch (not one it reused or was named) is deleted when the batch gives
+ * it back, instead of idling in the pool (room-batch --delete-started): idle machines bill in full, so a batch that knows
+ * no other batch will want its machine soon lets it go at once.
  */
 export function warmBoatPool({ snapshot, type = 'default', ttlSeconds = 7200, idleTtlSeconds = 3600, startsPerMinute = 20, startReserve = 5, extraStarts = false,
-	minRemainingSeconds = 120, roomPorts = [28000, 29999], machines = null, batch = null, bundle = null, imageDir = 'rooms', waitSeconds, log = console.log, store = leaseStore({ log }) } = {}) {
+	minRemainingSeconds = 120, roomPorts = [28000, 29999], machines = null, batch = null, bundle = null, imageDir = 'rooms', waitSeconds, deleteStarted = false, log = console.log, store = leaseStore({ log }) } = {}) {
 	// prepare, start, poll, alive and fetch are the ephemeral pool's; only where machines come from and go to differs.
 	const base = bundle ? boatPool({ snapshot, type, ttlSeconds, namePrefix: 'unused', bundle, imageDir, log, ...(waitSeconds ? { waitSeconds } : {}) }) : {};
 	let identity = null, listing = null, limits = null, adoptable = null;
@@ -286,9 +290,18 @@ export function warmBoatPool({ snapshot, type = 'default', ttlSeconds = 7200, id
 			if (!await store.verify(vm.name)) throw new Error(`the lease on ${vm.id} was broken by another batch`);
 			return base.start(vm, job, options);
 		},
-		/** Gives a machine back to the pool running: its rooms killed, its batch folder wiped, its deadline the idle TTL. */
+		/**
+		 * Gives a machine back to the pool running: its rooms killed, its batch folder wiped, its deadline the idle TTL. With
+		 * deleteStarted, a machine this batch started is deleted instead (false: the caller counts it deleted).
+		 */
 		async release(vm) {
 			if (!await store.verify(vm.name)) { log(`machine ${vm.id} now belongs to another batch: left alone`); return true; }
+			if (deleteStarted && !vm.reused && !vm.adopted) {
+				await destroyMachine(vm.id);
+				await store.drop(vm.name, { idle: false });
+				log(`machine ${vm.id} deleted: this batch started it (--delete-started)`);
+				return false;
+			}
 			// Explicit selection uses its own cleaning policy. Keepalive still ranks any member of this pool.
 			const idle = !vm.adopted || vm.inPool;
 			try {

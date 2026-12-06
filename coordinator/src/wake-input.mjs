@@ -21,7 +21,7 @@ import { nightFor } from './night-cover.mjs';
 import { provenance } from './fact-provenance.mjs';
 import { dangerGlance } from './danger-glance.mjs';
 import { asArray, hudFacts, inHazardContact, LAVA_FLOW_TRIGGER, lavaFlowLine } from './observation-facts.mjs';
-import { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION, compactHealingForEvent, DANGER_DECISION_TRIGGERS, dangerDecisionInstruction, dangerFactLine, FIRE_CONTACT_INSTRUCTION, HAZARD_CONTACT_INSTRUCTION, HEALING_EVENT_TRIGGERS, healingFacts, lowEligibleBody, NO_TASK_DANGER_INSTRUCTION, NO_TASK_HEAL_INSTRUCTION, survivalFactLine, TASK_HEAL_INSTRUCTION, threatOutlook } from './danger-lines.mjs';
+import { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION, compactHealingForEvent, DANGER_DECISION_TRIGGERS, dangerDecisionInstruction, dangerFactLine, FIRE_CONTACT_INSTRUCTION, HAZARD_CONTACT_INSTRUCTION, HEALING_EVENT_TRIGGERS, healingFacts, lowEligibleBody, nativeSteerInterruption, NO_TASK_DANGER_INSTRUCTION, NO_TASK_HEAL_INSTRUCTION, survivalFactLine, TASK_HEAL_INSTRUCTION, threatOutlook } from './danger-lines.mjs';
 
 const PLANNING_EVENT_INSTRUCTION = 'Planning due soon; prepare the next intention while the current routine runs. Advisory: no pending decisionId needed. Use current programVersion and timing; do not blindly renew or cancel the program.';
 
@@ -48,6 +48,45 @@ function newestFirst(entry, eventSequence, observation) {
 	const theirs = Number.isFinite(entry?.observation?.eventSequence) ? entry.observation.eventSequence : entry?.eventSequence;
 	return Number.isFinite(own) && Number.isFinite(theirs) && theirs <= own;
 }
+// Owed history counts in full toward the wake budget, so trimming never erases an undelivered danger or failure. Without a
+// bound it grew with the step: in decision logs from 24 Nov on, 49 of 334 wakes carrying it held over 16 KB of it, up to
+// 155 KB. Past this many bytes the oldest entries keep only their core facts, non-danger entries first, then danger
+// entries, which always keep their threat rows, hits and health.
+export const MAX_OWED_EVENT_BYTES = 16_384;
+const OWED_CORE_KEYS = ['event', 'trigger', 'eventSequence', 'notice', 'danger', 'dangerSinceLastUpdate', 'threatOutlook', 'healing', 'program'];
+const OWED_CORE_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'lastResult', 'toolBroke', 'death', 'deathScreen', 'recovery', 'failureClass', 'world'];
+const OWED_DANGER_KEYS = ['combat', 'noRuleFor'];
+const OWED_DANGER_HUD_KEYS = ['threats', 'health', 'inLava', 'onFire', 'suffocating', 'air'];
+const OWED_DANGER_PLAYER_KEYS = ['health', 'lastAttacker', 'threats', 'incomingProjectiles', 'harm', 'clouds'];
+const pick = (value, keys) => Object.fromEntries(keys.filter((key) => value?.[key] !== undefined).map((key) => [key, value[key]]));
+function owedCore(facts, danger) {
+	const core = { ...pick(facts, OWED_CORE_KEYS), ...(danger ? pick(facts, OWED_DANGER_KEYS) : {}) };
+	if (danger && facts.hud != null && typeof facts.hud === 'object') core.hud = pick(facts.hud, OWED_DANGER_HUD_KEYS);
+	if (facts.observation != null && typeof facts.observation === 'object') {
+		const observation = pick(facts.observation, OWED_CORE_OBSERVATION_KEYS);
+		if (danger && facts.observation.player != null) observation.player = pick(facts.observation.player, OWED_DANGER_PLAYER_KEYS);
+		if (Object.keys(observation).length > 0) core.observation = observation;
+	}
+	core.shortened = true;
+	return core;
+}
+function fitOwedEvents(raw, facts) {
+	const size = (value) => Buffer.byteLength(JSON.stringify(value), 'utf8');
+	let bytes = size(facts);
+	if (bytes <= MAX_OWED_EVENT_BYTES) return facts;
+	const fitted = [...facts];
+	const danger = raw.map((entry) => nativeSteerInterruption({ nativeEvent: entry }) === 'danger');
+	for (const pass of [false, true]) {
+		for (let index = 0; index < fitted.length && bytes > MAX_OWED_EVENT_BYTES; index += 1) {
+			if (danger[index] !== pass || fitted[index] == null || typeof fitted[index] !== 'object') continue;
+			const core = owedCore(fitted[index], pass);
+			bytes -= size(fitted[index]) - size(core);
+			fitted[index] = core;
+		}
+	}
+	return fitted;
+}
+
 function historicalObservation(observation) {
 	const kept = Object.fromEntries(HISTORICAL_OBSERVATION_KEYS.filter((key) => observation[key] !== undefined).map((key) => [key, observation[key]]));
 	if (typeof observation.world?.dimension === 'string') kept.world = { dimension: observation.world.dimension };
@@ -258,6 +297,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 		observation: isPlanningDue ? compactPlanningDueObservation(compactObservation) : compactObservation,
 		conversation: unreadConversation,
 	};
+	if (payload.mergedEvents !== undefined) payload.mergedEvents = fitOwedEvents(mergedEvents, payload.mergedEvents);
 	// Authoritative persisted steering has its own schema-derived bound. Reserve
 	// its actual encoded bytes once, so even escaped/non-ASCII history cannot
 	// consume the optional event/unread budget or force instructions out of it.

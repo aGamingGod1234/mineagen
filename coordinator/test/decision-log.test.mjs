@@ -269,17 +269,71 @@ test('drops with no later row still reach the coverage row, which is written tho
  assert.equal(coverage.unreportedGap.droppedRows, 4);
 });
 
-test('a result after a restart has no live decision link, but the reader joins it to its decision through the action link on disk', async t => {
+test('a result after a coordinator restart is written linked to the decision the old coordinator made, with no offline join', async t => {
  const directory = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-'));
  t.after(() => rm(directory, { recursive: true, force: true }));
  const before = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 1_000, sessionId: 'before' });
- call(before); await before.close();
- const after = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 2_000, sessionId: 'after' });
- after.actionResult(record.agentId, { actionId: 'a1', state: 'SUCCEEDED', message: 'Arrived late' }); await after.close();
+ call(before); before.linkAction({ agentId: record.agentId, callId: 'c1', actionId: 'a2' }); await before.close();
+ const decisionId = (await rowsOf(directory)).find(row => row.type === 'decision')?.decisionId;
+ assert.equal(typeof decisionId, 'string');
+ // The new coordinator gets the results at once, before its log finished reading the old session back.
+ const after = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 2_000, sessionId: 'after', keepSessions: 1 });
+ after.actionResult(record.agentId, { actionId: 'a1', state: 'SUCCEEDED', message: 'Arrived late' });
+ after.actionResult(record.agentId, { actionId: 'a2', state: 'SUCCEEDED', message: 'Linked by action_link' });
+ after.actionResult(record.agentId, { actionId: 'unknown', state: 'SUCCEEDED' });
+ await after.close();
  const rows = await rowsOf(directory);
- assert.equal(rows.find(row => row.type === 'action_result').decisionId, null);
- assert.equal(rows.find(row => row.type === 'coverage' && row.session.endsWith('after')).unlinkedResults, 1, 'coverage counts the unlinked result');
- assert.match(timeline(rows), /walk_to[^\n]*\n\s+Result:[^\n]*\n\s+Result: [^\n]*Arrived late/);
+ const results = rows.filter(row => row.type === 'action_result');
+ assert.deepEqual(results.map(row => [row.actionId, row.decisionId, row.callId]), [['a1', decisionId, 'c1'], ['a2', decisionId, 'c1'], ['unknown', null, null]]);
+ assert.equal(rows.some(row => row.session?.endsWith('before')), false, 'the old session was pruned after its links were read');
+ assert.equal(rows.find(row => row.type === 'coverage' && row.session.endsWith('after')).unlinkedResults, 1, 'only the unknown action is unlinked');
+});
+
+test('restored links never replace a link the new session made, and a later session restores from the newest one', async t => {
+ const directory = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-'));
+ t.after(() => rm(directory, { recursive: true, force: true }));
+ const first = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 1_000, sessionId: 'first' });
+ call(first); await first.close();
+ const second = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 2_000, sessionId: 'second' });
+ call(second); second.actionResult(record.agentId, { actionId: 'a1', state: 'SUCCEEDED' }); await second.close();
+ const third = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 3_000, sessionId: 'third' });
+ third.actionResult(record.agentId, { actionId: 'a1', state: 'SUCCEEDED', message: 'third' }); await third.close();
+ const rows = await rowsOf(directory);
+ const secondDecision = rows.find(row => row.type === 'decision' && row.decisionId.startsWith('2000-second'))?.decisionId;
+ assert.equal(rows.find(row => row.type === 'action_result' && row.result?.message === 'third').decisionId, secondDecision);
+ const secondResult = rows.find(row => row.type === 'action_result' && row.decisionId?.startsWith('2000-second') && row.result?.message === undefined);
+ assert.ok(secondResult, 'the second session linked its own action to its own decision, not the first session\'s');
+});
+
+test('an action that outlives two restarts, or whose link rolled two files back, still links its result', async t => {
+ const directory = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-'));
+ t.after(() => rm(directory, { recursive: true, force: true }));
+ // Small files: the first session's link rolls back to .2 under later rows of the same session.
+ const first = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 1_000, sessionId: 'first', rotation: { maxFileBytes: 4096, retainedGenerations: 2 } });
+ call(first);
+ for (let i = 0; i < 12; i++) first.actionResult(record.agentId, { actionId: `filler-${i}`, state: 'SUCCEEDED', message: 'x'.repeat(400) });
+ await first.close();
+ const names = await readdir(directory);
+ const linkFile = (await Promise.all(names.map(async name => [name, await readFile(path.join(directory, name), 'utf8')])))
+  .find(([, content]) => content.includes('"tool_result"'))?.[0];
+ assert.match(linkFile, /\.jsonl\.2$/, 'the link sits two files back');
+ const decisionId = (await rowsOf(directory)).find(row => row.type === 'decision')?.decisionId;
+ // A second coordinator never hears of the action; a third gets its result.
+ const second = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 2_000, sessionId: 'second' });
+ second.actionResult(record.agentId, { actionId: 'other', state: 'SUCCEEDED' }); await second.close();
+ const third = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 3_000, sessionId: 'third' });
+ third.actionResult(record.agentId, { actionId: 'a1', state: 'SUCCEEDED', message: 'third' }); await third.close();
+ const result = (await rowsOf(directory)).find(row => row.type === 'action_result' && row.result?.message === 'third');
+ assert.equal(result.decisionId, decisionId);
+});
+
+test('results a full queue drops still count as unlinked in coverage', async t => {
+ const { log, directory } = await fixture(t, { maxPending: 1 });
+ for (let i = 0; i < 5; i++) log.actionResult(record.agentId, { actionId: `unknown-${i}`, state: 'SUCCEEDED' });
+ await log.close();
+ const coverage = (await rowsOf(directory)).find(row => row.type === 'coverage');
+ assert.equal(coverage.droppedRows, 4);
+ assert.equal(coverage.unlinkedResults, 5);
 });
 
 test('the reader shows each gap: rotated-away rows, dropped rows and pruned sessions', () => {

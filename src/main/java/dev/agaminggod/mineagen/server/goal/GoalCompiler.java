@@ -415,8 +415,33 @@ public final class GoalCompiler {
 		}
 	}
 
-	public boolean translationRequiresOperatorConfirmation(String request, RegistryAccess registries) {
+	// The object of a request that only points back at an earlier one: a pronoun or quantity word, or lost things "back".
+	private static final Pattern REFER_BACK_OBJECT = Pattern.compile("^(?:(?:" + COUNT + "|(?:a )?few|(?:a )?couple(?: of)?|some|the|my|our)\\s+)*"
+			+ "(?:more|another(?: one)?|it|them|those|these|that|this|(?:the )?same(?: again)?|the rest(?: of (?:it|them))?"
+			+ "|(?:gear|stuff|things|items|everything|loot) back)(?:\\s+(?:again|too|as well))*$");
+
+	/** True when the request's object only refers back to an earlier goal or message, so its words name nothing. */
+	public static boolean refersBack(String request) {
+		if (request == null) return false;
 		String command = normalizedCommand(request);
+		Matcher item = ITEM.matcher(command);
+		String object = item.matches() ? (item.group(2) == null ? "" : item.group(2) + " ") + item.group(3) : command;
+		return REFER_BACK_OBJECT.matcher(object).matches();
+	}
+
+	public boolean translationRequiresOperatorConfirmation(String request, RegistryAccess registries) {
+		return translationRequiresOperatorConfirmation(request, registries, candidateIdsFor(request, registries));
+	}
+
+	/**
+	 * offeredCandidates are the identifiers the server offered the translator. A request whose object only refers back
+	 * ("two more", "my gear back") is factual when the server grounded it in the current goal or the last death
+	 * (GoalDraftCandidates). Any other request keeps the rule its own words give.
+	 */
+	public boolean translationRequiresOperatorConfirmation(String request, RegistryAccess registries, List<String> offeredCandidates) {
+		Objects.requireNonNull(offeredCandidates, "offeredCandidates must not be null");
+		String command = normalizedCommand(request);
+		boolean grounded = refersBack(request) && !offeredCandidates.isEmpty();
 		if (SUBJECTIVE.matcher(command).find() || BLOCK.matcher(command).matches()) return true;
 		// Factual constraints prove recognized position and duration clauses as well as items/kills.
 		// Creation and unresolved clauses still need an explicit completion witness.
@@ -430,9 +455,10 @@ public final class GoalCompiler {
 			constraint = translationConstraintFor(request, registries);
 		} catch (AgentDomainException exception) {
 			if (!isUnsupportedTranslationCatalog(exception)) throw exception;
-			return true;
+			// "get two more" reads as an item named "more"; "get a flux capacitor" names an unknown item and still needs the operator.
+			return !grounded;
 		}
-		return constraint.factualPredicates().isEmpty() && candidateIdsFor(request, registries).isEmpty()
+		return constraint.factualPredicates().isEmpty() && candidateIdsFor(request, registries).isEmpty() && !grounded
 				&& !SURVIVE.matcher(command).matches() && !POSITION.matcher(command).matches();
 	}
 

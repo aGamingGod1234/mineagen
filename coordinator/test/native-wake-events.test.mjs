@@ -226,6 +226,44 @@ test('86 owed danger wakes from a long step stay in order and the wake stays bou
 	assert.equal(merged.nativeEvent.mergedEvents[0].observation.blocks.length, 120);
 });
 
+test('owed history past 16 KB shortens its oldest non-danger entries first and keeps every threat row and failure', () => {
+	// Decision logs from 24 Nov on: 49 of 334 wakes carrying owed history held over 16 KB of it, up to 155 KB.
+	const watched = (sequence) => Array.from({ length: 10 }, (_, index) => ({ uuid: `00000000-0000-4000-8000-${String(sequence * 100 + index).padStart(12, '0')}`,
+		type: 'minecraft:blaze', distance: 12 + index, bearing: index * 10, signals: ['ranged_sight'], lineOfSight: true, risk: 65.4, expectedHitDamage: 6 }));
+	const attention = (sequence) => ({ goalRevision: 1, priority: 'urgent', trigger: 'attention', nativeEvent: { event: 'observation', trigger: 'attention', eventSequence: sequence,
+		observation: { observedAtEpochMs: sequence, player: { health: 20, x: sequence, y: 64, z: 0, threats: watched(sequence) }, world: { dimension: 'minecraft:the_nether' } } } });
+	const hit = (sequence) => ({ goalRevision: 1, priority: 'urgent', trigger: 'damage', nativeEvent: { event: 'observation', trigger: 'damage', eventSequence: sequence,
+		observation: { observedAtEpochMs: sequence, player: { health: 12, x: sequence, y: 64, z: 0, lastAttacker: { type: 'minecraft:blaze' }, threats: watched(sequence) }, world: { dimension: 'minecraft:the_nether' } } } });
+	const failed = ended(3, 'FAILED');
+	failed.nativeEvent.result.failure = 'the bridge to the fortress failed';
+	let merged = null;
+	for (let sequence = 1; sequence <= 30; sequence += 1) {
+		const next = sequence === 3 ? failed : sequence % 10 === 5 ? hit(sequence) : attention(sequence);
+		merged = merged === null ? next : mergePlannerRequest(merged, next);
+	}
+	const payload = parse(buildNativeEventInput(record, merged.nativeEvent));
+	const owed = payload.mergedEvents;
+	assert.equal(owed.length, 30, 'every owed event is still listed');
+	assert.deepEqual(owed.map((entry) => entry.eventSequence ?? entry.observation?.eventSequence), Array.from({ length: 30 }, (_, index) => index + 1));
+	const bytes = Buffer.byteLength(JSON.stringify(owed));
+	const hits = owed.filter((entry) => entry.trigger === 'damage');
+	const hitBytes = hits.reduce((total, entry) => total + Buffer.byteLength(JSON.stringify(entry)), 0);
+	assert.ok(bytes <= 16_384 + hitBytes, `owed history ${bytes} bytes`);
+	assert.equal(hits.length, 3, 'each hit stays');
+	for (const entry of hits) {
+		assert.equal(entry.hud?.threats?.length ?? entry.observation?.player?.threats?.length, 10, 'a hit keeps all its threat rows');
+		assert.ok(JSON.stringify(entry).includes('minecraft:blaze'), 'a hit keeps its attacker');
+	}
+	const failure = owed.find((entry) => entry.eventSequence === 3);
+	assert.equal(failure.program.result.failure, 'the bridge to the fortress failed', 'an owed failure keeps its explanation');
+	assert.equal(failure.program.result.receipts.at(-1).state, 'FAILED');
+	assert.equal(owed[0].shortened, true, 'the oldest non-danger entry is shortened first');
+	assert.equal(owed[0].trigger, 'attention');
+	assert.equal(owed.at(-1).shortened, undefined, 'the newest entry keeps its full facts');
+	// The raw queue is untouched: steering still reads each owed event's full facts.
+	assert.equal(merged.nativeEvent.mergedEvents[0].observation.player.threats.length, 10);
+});
+
 test('a promoted aiming threat row interrupts and reaches model input', () => {
 	const skeleton = '00000000-0000-4000-8000-000000000009';
 	const entries = Array.from({ length: 7 }, (_, index) => ({ uuid: `00000000-0000-4000-8000-00000000000${index}`, type: 'minecraft:zombie', distance: 6, signals: ['attacked'] }));

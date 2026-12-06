@@ -8,6 +8,21 @@ public final class AgentControlPresentation {
 	private AgentControlPresentation() {
 	}
 
+	/**
+	 * The state line for {@code agent}: a deciding agent (PLANNING, or STARTING between actions) whose finished goal waits
+	 * for the operator's confirmation is not thinking, so it says what it waits for. Every roster and panel line uses this.
+	 */
+	public static String stateLabel(AgentControlAgent agent) {
+		Objects.requireNonNull(agent, "agent must not be null");
+		return awaitingConfirmation(agent.state(), agent.awaitingConfirmation())
+				? AgentNowCard.WAITING_FOR_CONFIRMATION : stateLabel(agent.state());
+	}
+
+	static boolean awaitingConfirmation(String state, boolean waiting) {
+		String raw = Objects.requireNonNull(state, "state must not be null").toUpperCase(Locale.ROOT);
+		return waiting && (raw.equals("PLANNING") || raw.equals("STARTING"));
+	}
+
 	public static String stateLabel(String state) {
 		return switch (Objects.requireNonNull(state, "state must not be null").toUpperCase(Locale.ROOT)) {
 			case "IDLE" -> "Ready";
