@@ -87,15 +87,20 @@ async function register(s) {
 }
 
 async function reset(s, scenario) {
+	const [x, y, z] = scenario === 'moat' ? MOAT_START : START;
+	// The body moves to its start before the room is built: it is summoned where the moat's lava goes.
+	await s.command(`tp ${AGENT} ${x} ${y} ${z} -90 20`);
 	await s.command(`kill @e[type=!minecraft:player,x=${SX},y=${FEET},z=${SZ},distance=..32]`);
 	await build(s, scenario);
 	await s.command(`clear ${AGENT}`);
 	await s.command(`item replace entity ${AGENT} hotbar.0 with minecraft:stone_pickaxe`);
 	await s.command(`item replace entity ${AGENT} hotbar.1 with minecraft:cobblestone 16`);
-	await s.command(`effect give ${AGENT} minecraft:instant_health 1 10 true`);
-	const [x, y, z] = scenario === 'moat' ? MOAT_START : START;
 	await s.command(`tp ${AGENT} ${x} ${y} ${z} -90 20`);
 	await s.gameSleep(1500);
+	// A trial starts with the body not burning and at full health, so fire left from setup never reads as the call's harm.
+	for (let n = 0; n < 40 && Number((/(-?\d+)s?\s*$/.exec(String(await s.command(`data get entity ${AGENT} Fire`)).trim()) ?? [])[1]) > 0; n++) await s.gameSleep(500);
+	await s.command(`effect give ${AGENT} minecraft:instant_health 1 10 true`);
+	await s.gameSleep(200);
 }
 
 async function trial(s, scenario, repeat) {
