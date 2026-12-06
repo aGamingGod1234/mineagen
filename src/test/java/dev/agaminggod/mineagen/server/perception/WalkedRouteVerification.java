@@ -95,7 +95,25 @@ public final class WalkedRouteVerification {
   check(fall.version()==v,"standing still does not change the route");
   fall.step(p("ow",11,50,0),false);
   check(fall.version()>v,"a new footstep changes the route");
-  return 34;
+  // Saved with the world: the route read back walks the same way, with its hazards, and the next footstep starts a new walk.
+  java.util.List<String> dims=new java.util.ArrayList<>();
+  com.google.gson.JsonObject saved=r.write(1_000,dims);
+  WalkedRoute back=new WalkedRoute();back.read(com.google.gson.JsonParser.parseString(saved.toString()).getAsJsonObject(),dims);
+  check(back.size()==r.size(),"a saved route keeps every footstep");
+  WalkedRoute.Path again=back.path(p("ow",0,64,0),p("ow",12,64,12));
+  check(again!=null && again.length()==24 && again.hazards().contains("seen lava nearby"),"a saved route walks the same way with its hazards");
+  check(back.path(p("ow",100,64,100),p("ow",12,64,12))==null,"a saved route keeps lives apart");
+  back.step(p("ow",13,64,12),false);
+  check(back.path(p("ow",13,64,12),p("ow",0,64,0))==null,"the first footstep after a load is not linked to the last saved one");
+  WalkedRoute capped=new WalkedRoute();capped.read(r.write(5,new java.util.ArrayList<>(dims)),new java.util.ArrayList<>(dims));
+  check(capped.size()==5 && capped.path(p("ow",12,64,8),p("ow",12,64,12))!=null && capped.path(p("ow",0,64,0),p("ow",12,64,12))==null,"over the bound the newest footsteps are saved");
+  RouteMemory memory=RouteMemory.blank();
+  com.google.gson.JsonObject file=com.google.gson.JsonParser.parseString("{\"format\":1,\"dimensions\":[\"minecraft:the_nether\"],\"footsteps\":[0,0,70,0,0,3,70,0],\"links\":[0,1,1,0],\"hazards\":[[1,\"portal transition\"]],\"sky\":[],\"portal\":[0,0,70,1],\"death\":[0,3,70,0],\"resources\":[]}").getAsJsonObject();
+  memory.read(file);
+  check(memory.write().equals(file),"a route memory file reads back to the same file");
+  boolean refused=false;try{RouteMemory.blank().read(com.google.gson.JsonParser.parseString("{\"format\":2}").getAsJsonObject());}catch(IllegalArgumentException expected){refused=true;}
+  check(refused,"a route memory file of an unknown format is refused");
+  return 42;
  }
  private static WalkedRoute.Point p(String d,int x,int y,int z) {return new WalkedRoute.Point(d,x,y,z);}
  private static void check(boolean condition,String message) {if(!condition) throw new AssertionError(message);}
