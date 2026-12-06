@@ -25,6 +25,8 @@ const server = http.createServer((req, res) => {
 	hits[token] = (hits[token] ?? 0) + 1;
 	req.resume();
 	if (token === 'refused') { res.writeHead(401); res.end('no'); return; }
+	// The probe must send the headers Codex sends, as the live probe did.
+	if (!/^codex_cli_rs\\/\\S+$/.test(req.headers['user-agent'] ?? '') || !req.headers.version || req.headers.originator !== 'codex_cli_rs') { res.writeHead(400); res.end('headers'); return; }
 	res.writeHead(200, { 'content-type': 'text/event-stream' });
 	const send = e => res.write('data: ' + JSON.stringify(e) + '\\n\\n');
 	send({ type: 'response.created' });
@@ -37,7 +39,7 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port));
 `;
 async function startStub() {
 	const child = spawn(process.execPath, ['-e', STUB], { stdio: ['ignore', 'pipe', 'inherit'] });
-	const port = await new Promise((resolve, reject) => { child.stdout.once('data', d => resolve(Number(String(d).trim()))); child.once('error', reject); });
+	const port = await new Promise((resolve, reject) => { child.stdout.once('data', d => resolve(Number(String(d).trim()))); child.once('error', reject); child.once('exit', code => reject(new Error(`stub exited ${code}`))); });
 	return { url: `http://127.0.0.1:${port}/responses`, hits: async () => (await fetch(`http://127.0.0.1:${port}/hits`)).json(), stop: () => child.kill() };
 }
 const authWith = (dir, token) => { mkdirSync(dir, { recursive: true }); writeFileSync(path.join(dir, 'auth.json'), JSON.stringify({ tokens: { access_token: token, account_id: 'test-account' } })); return dir; };
@@ -99,6 +101,10 @@ test('a game on a slow sign-in moves to one that is not slow and has room, healt
 	assert.equal(routeGame(game, [game, ...busy], ['slow', 'healthy']), null, '13 games on the other sign-in: the game waits');
 	assert.equal(routeGame(game, [game, ...busy.slice(1)], ['slow', 'healthy']), 1);
 	assert.equal(routeGame(game, [game, ...busy], ['slow', 'healthy', 'healthy']), 2);
+	// Once a sign-in is slow, games planned on the healthy one respect the cap too, so moved games cannot push it past 13.
+	const own = { id: 'h', account: 1, state: 'queued' };
+	assert.equal(routeGame(own, [own, ...busy], ['slow', 'healthy']), null);
+	assert.equal(routeGame(own, [own, ...busy], ['healthy', 'healthy']), 1, 'all healthy: as planned, no cap');
 });
 
 // Turns of a slow sign-in, from the 6 Dec batch's shape: few turns in the first minutes, most of them timed out.
@@ -108,9 +114,10 @@ const actions = (at, n) => Array.from({ length: n }, (_, i) => ({ envelope: { ty
 
 test('startStall timeoutShare stops a game whose actions finish but whose model turns mostly time out in the first minutes', () => {
 	assert.deepEqual(parseStopWhen({ startStall: { minutes: 12, actions: 15, timeoutShare: 0.2 } }), { startStall: { minutes: 12, actions: 15, timeoutShare: 0.2, timeouts: 1 } });
-	assert.deepEqual(parseStopWhen({ startStall: { minutes: 12, actions: 15 } }), { startStall: { minutes: 12, actions: 15 } }, 'unchanged without it');
+	assert.deepEqual(parseStopWhen({ startStall: { minutes: 12, actions: 15 } }), { startStall: { minutes: 12, actions: 15, timeoutShare: 0.2, timeouts: 1 } }, 'on by default');
+	assert.deepEqual(parseStopWhen({ startStall: { minutes: 12, actions: 15, timeoutShare: false } }), { startStall: { minutes: 12, actions: 15 } }, 'false turns it off');
 	assert.throws(() => parseStopWhen({ startStall: { minutes: 12, actions: 15, timeoutShare: 1.5 } }), /timeoutShare/);
-	assert.throws(() => parseStopWhen({ startStall: { minutes: 12, actions: 15, timeouts: 2 } }), /goes with timeoutShare/);
+	assert.throws(() => parseStopWhen({ startStall: { minutes: 12, actions: 15, timeoutShare: false, timeouts: 2 } }), /goes with timeoutShare/);
 	const spec = parseStopWhen({ startStall: { minutes: 12, actions: 15, timeoutShare: 0.2 } });
 	const goalAt = 1_000_000;
 	const slow = feed(freshState(), [goalRow(goalAt), ...actions(goalAt, 40)], spec);

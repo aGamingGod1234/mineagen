@@ -11,7 +11,7 @@
 //                                                        so the game measured nothing; the batch plays it again (STALLED_START)
 //   { "startStall": { "minutes": 12, "actions": 15,      also a stalled start: at least `timeouts` (default 1) of the model
 //                     "timeoutShare": 0.2 } }            turns in those minutes timed out (PLANNING_TIMEOUT), and at least
-//                                                        that share of them. A slow sign-in still finishes actions, since
+//                                                        that share of them (default 0.2; false turns it off). A slow sign-in still finishes actions, since
 //                                                        skills run on without the model, so only this rule sees it.
 // Keys combine: the first that holds ends the game. Only play after the goal started counts, so a save point's own
 // inventory and the advancements it gives back at setup never answer the question by themselves.
@@ -56,9 +56,10 @@ export function parseStopWhen(spec) {
 	if (spec.startStall !== undefined) {
 		const { minutes, actions, timeoutShare, timeouts } = spec.startStall ?? {};
 		if (!(Number.isFinite(minutes) && minutes >= 1 && Number.isInteger(actions) && actions >= 1)) throw new Error('startStall takes minutes (at least 1) and actions (a whole number, at least 1), such as { "minutes": 12, "actions": 15 }');
-		if (timeoutShare !== undefined && !(Number.isFinite(timeoutShare) && timeoutShare > 0 && timeoutShare <= 1)) throw new Error('startStall.timeoutShare is a share of model turns above 0 and at most 1, such as 0.2');
-		if (timeouts !== undefined && !(timeoutShare !== undefined && Number.isInteger(timeouts) && timeouts >= 1)) throw new Error('startStall.timeouts (a whole number, at least 1) goes with timeoutShare');
-		out.startStall = { minutes, actions, ...(timeoutShare !== undefined ? { timeoutShare, timeouts: timeouts ?? 1 } : {}) };
+		if (timeoutShare !== undefined && timeoutShare !== false && !(Number.isFinite(timeoutShare) && timeoutShare > 0 && timeoutShare <= 1)) throw new Error('startStall.timeoutShare is a share of model turns above 0 and at most 1, such as 0.2, or false');
+		if (timeouts !== undefined && !(timeoutShare !== false && Number.isInteger(timeouts) && timeouts >= 1)) throw new Error('startStall.timeouts (a whole number, at least 1) goes with timeoutShare');
+		// On the 6 Dec batch 0.2 held for 9 of 12 games on a slow sign-in and none of 12 on a healthy one.
+		out.startStall = { minutes, actions, ...(timeoutShare !== false ? { timeoutShare: timeoutShare ?? 0.2, timeouts: timeouts ?? 1 } : {}) };
 	}
 	if (!Object.keys(out).length) throw new Error('stopWhen needs advancement, items, stallMinutes, carried or startStall');
 	return out;

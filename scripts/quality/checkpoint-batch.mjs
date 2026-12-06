@@ -44,8 +44,8 @@
 // "startStall": { "minutes": 12, "actions": 15 } (plan-wide, joined to any stopWhen) stops a game whose model finished
 // fewer actions than that in its first minutes (a sign-in out of allowance, failing turns): it scores unknown, its folder
 // moves to OUT/games/ID.stalled-N, and it is played again on the next sign-in, up to "startStallRetries" times (default 2).
-// "startStall" can also take "timeoutShare" (and "timeouts", default 1): a game where at least that many of its model turns
-// in those minutes timed out, and at least that share of them, stalled too. A slow sign-in keeps finishing actions (skills
+// "startStall" also stops a game where at least "timeouts" (default 1) of its model turns in those minutes timed out, and at
+// least "timeoutShare" (default 0.2; false turns it off) of them. A slow sign-in keeps finishing actions (skills
 // run on without the model), so the action count alone never sees it. On the 6 Dec batch, { "minutes": 12,
 // "timeoutShare": 0.2 } held for 9 of the 12 games on the slow sign-in and none of the 12 on the healthy one.
 // Sign-in probe (lib/signin-health.mjs): before the first machine is made, and again before a start once the last
@@ -198,7 +198,7 @@ async function meterOk() {
 }
 
 // Sign-in health (lib/signin-health.mjs): readings[i] is sign-in i's last probe, taken at most every cacheMinutes.
-const probe = args.includes('--no-signin-probe') ? null : probeSettings(plan);
+const probe = args.includes('--no-signin-probe') ? null : probeSettings(plan, codexVersion);
 let probedAt = 0, readings = [];
 const health = () => authFiles.map((_, i) => readings[i]?.health);
 const allSlow = () => Boolean(probe) && readings.length === authFiles.length && readings.every(r => r.health === 'slow');

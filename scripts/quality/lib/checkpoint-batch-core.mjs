@@ -87,14 +87,16 @@ export function nextGame(games) {
  * The sign-in a game starts on, given each sign-in's probe reading (lib/signin-health.mjs: healthy, slow, unknown, or
  * none yet). A game keeps its own sign-in unless that one is slow; then it moves to another sign-in that is not slow and
  * runs fewer than `maxPerSignIn` games, healthy before unknown, then the least busy. Returns the sign-in's index, or null
- * when every other sign-in is slow or full: the game waits. The cap applies only to a moved game, so a batch whose
- * sign-ins are all healthy splits its games as expandPlan planned.
+ * when every usable sign-in is full: the game waits. The cap applies once any sign-in reads slow, to the games planned on
+ * a healthy sign-in too (they would fill it past the cap beside the moved ones); a batch whose sign-ins all read healthy
+ * splits its games as expandPlan planned.
  */
 export function routeGame(game, games, health, { maxPerSignIn = 13 } = {}) {
-	if (health[game.account] !== 'slow') return game.account;
 	const running = i => games.filter(g => g.state === 'running' && g.account === i).length;
+	if (!health.includes('slow')) return game.account;
+	if (health[game.account] !== 'slow' && running(game.account) < maxPerSignIn) return game.account;
 	const rank = i => [health[i] === 'healthy' ? 0 : 1, running(i)];
-	const options = health.map((_, i) => i).filter(i => i !== game.account && health[i] !== 'slow' && running(i) < maxPerSignIn)
+	const options = health.map((_, i) => i).filter(i => health[i] !== 'slow' && running(i) < maxPerSignIn)
 		.sort((a, b) => rank(a)[0] - rank(b)[0] || rank(a)[1] - rank(b)[1] || a - b);
 	return options[0] ?? null;
 }

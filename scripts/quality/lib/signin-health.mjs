@@ -10,10 +10,10 @@ export const PROBE_URL = 'https://chatgpt.com/backend-api/codex/responses';
 export const PROBE_DEFAULTS = { requests: 4, slowMs: 3_000, maxFailures: 2, cacheMinutes: 15, timeoutMs: 20_000, maxPerSignIn: 13 };
 
 /** The checked probe settings of a plan ("signInProbe": false, or an object of overrides), or null when it is off. */
-export function probeSettings(plan) {
+export function probeSettings(plan, codexVersion = '0.174.0') {
 	if (plan.signInProbe === false) return null;
 	const given = plan.signInProbe && typeof plan.signInProbe === 'object' ? plan.signInProbe : {};
-	return { url: PROBE_URL, model: plan.model ?? 'gpt-6.2-sol', ...PROBE_DEFAULTS, ...given };
+	return { url: PROBE_URL, model: plan.model ?? 'gpt-6.2-sol', codexVersion, ...PROBE_DEFAULTS, ...given };
 }
 
 /** The access token and account of an auth.json, or null when it holds none or the token has run out. */
@@ -38,7 +38,9 @@ export async function probeOnce(access, settings, signal) {
 	const started = performance.now(), session = randomUUID();
 	const body = { model: settings.model, instructions: 'You are a terse assistant.', input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Reply with the single word: ok' }] }],
 		tools: [], tool_choice: 'auto', parallel_tool_calls: false, reasoning: { effort: 'low' }, store: false, stream: true, include: [], prompt_cache_key: session };
-	const headers = { authorization: `Bearer ${access.token}`, 'content-type': 'application/json', accept: 'text/event-stream', originator: 'codex_cli_rs', 'openai-beta': 'responses=experimental', session_id: session };
+	// The headers Codex itself sends (as the 7 Dec live probe did), so the endpoint treats the probe as a game's request.
+	const headers = { authorization: `Bearer ${access.token}`, 'content-type': 'application/json', accept: 'text/event-stream', originator: 'codex_cli_rs', 'openai-beta': 'responses=experimental',
+		session_id: session, version: settings.codexVersion, 'user-agent': `codex_cli_rs/${settings.codexVersion}` };
 	if (access.account) headers['chatgpt-account-id'] = access.account;
 	const timeout = AbortSignal.timeout(settings.timeoutMs);
 	try {
