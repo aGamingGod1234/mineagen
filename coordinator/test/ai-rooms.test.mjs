@@ -57,6 +57,13 @@ test('an AI room passes only when the check held with no death, and no damage wh
 	assert.equal(aiRoomRow(room('ai-a'), measured({}), times).minutesToGoal, 2);
 });
 
+test('a room that stages a death in its setup counts only the deaths beyond it', () => {
+	const staged = room('ai-a', { pass: { stagedDeaths: 1 } });
+	assert.equal(roomVerdict(aiRoomRow(staged, measured({ deaths: 1 }), times)).verdict, 'PASS');
+	const row = aiRoomRow(staged, measured({ deaths: 2 }), times);
+	assert.deepEqual([roomVerdict(row).verdict, row.failReason], ['FAIL', 'died 1x']);
+});
+
 test('an AI room with no model call, a lost counter or an unmeasured run is INVALID, never a pass or a fail', () => {
 	for (const [metrics, status, why] of [[{ modelCalls: 0, playModelCalls: 0 }, 'MEASURED', /no gameplay call/], [{ damageTaken: null }, 'MEASURED', /damage counter/], [{ deaths: undefined }, 'MEASURED', /death counter/], [{}, 'INCOMPLETE', /status INCOMPLETE/],
 		[{ tokenReconciliation: { complete: false }, coverage: { jsonlDroppedLines: 2 } }, 'INCOMPLETE', /status INCOMPLETE/]]) {
