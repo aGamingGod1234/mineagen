@@ -88,7 +88,8 @@ public final class RouteMemory {
 			for (ServerPlayer p : ticking.getPlayerList().getPlayers()) of(p).observe(p);
 		});
 		// With every world save (autosave, /save-all, shutdown): a crash loses at most the footsteps since the last one.
-		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.AFTER_SAVE.register((saved, flush, force) -> saveAll(saved));
+		// A flushing save (save-all flush, shutdown) returns only once the files are on disk: fixtures copy the world next.
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.AFTER_SAVE.register((saved, flush, force) -> { saveAll(saved); if (flush) awaitWrites(); });
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(stopping -> { saveAll(stopping); finishWrites(); PLAYERS.clear(); server = null; });
 	}
 
@@ -165,6 +166,20 @@ public final class RouteMemory {
 			return thread;
 		});
 		return writer;
+	}
+
+	/** Waits for the route files queued so far. */
+	private static void awaitWrites() {
+		java.util.concurrent.ExecutorService pending;
+		synchronized (RouteMemory.class) { pending = writer; }
+		if (pending == null) return;
+		try {
+			pending.submit(() -> { }).get(30, java.util.concurrent.TimeUnit.SECONDS);
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+		} catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException | java.util.concurrent.RejectedExecutionException exception) {
+			LOGGER.warn("Route memory files still writing after a flushing save", exception);
+		}
 	}
 
 	/** Waits for every queued route file: the server is stopping, and a restart in this JVM reads them back. */

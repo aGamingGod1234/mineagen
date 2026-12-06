@@ -77,8 +77,8 @@ function owedCore(facts, danger) {
 	return core;
 }
 const healthOf = (value) => (typeof value === 'number' ? value : typeof value === 'string' ? Number.parseFloat(value) : Number.NaN);
-// A long fight lists the same mobs in every owed entry: in decision logs from 24 Nov on, threat rows were the largest
-// part of 23 of the 48 owed lists still over the bound after shortening. Each mob keeps its full row where a shortened
+// A long fight lists the same mobs in every owed entry: replaying 2,686 logged owed lists (games of 24 Nov-6 Dec), 48
+// stayed over the bound after shortening, and threat rows were the largest part of 23 of them. Each mob keeps its full row where a shortened
 // entry first listed it, with how many shortened entries listed it, its latest distance, and the hits it landed with the
 // health they took (a damage entry naming it as last attacker, against the health of the entry before). Rows without a
 // UUID stay where they are. Returns the bytes of the rows kept, one per mob: they are never dropped, so they sit outside
@@ -104,6 +104,7 @@ function groupOwedThreats(fitted) {
 				group.sightings += 1;
 				if (row.distance !== undefined) group.latestDistance = row.distance;
 				if (row.targeting === true) group.targeting = true;
+				if (row.swelling === true) group.swelling = true;
 				if (Array.isArray(row.signals)) group.signals = [...new Set([...(group.signals ?? []), ...row.signals])];
 				folded += 1;
 				return [];

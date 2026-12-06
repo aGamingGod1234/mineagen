@@ -311,6 +311,20 @@ test('a long fight lists each mob once in its shortened owed entries, with sight
 	}
 	const full = owed.filter((entry) => entry.shortened !== true);
 	assert.ok(full.length > 0 && full.every((entry) => listed(entry).length === 8), 'the newest entries keep every row of their own');
+	// The model reads the encoded wake, with lean input on or off: the folded counts reach it.
+	for (const lean of ['', '1']) {
+		const saved = process.env.ARENA_LEAN_INPUT;
+		process.env.ARENA_LEAN_INPUT = lean;
+		try {
+			const seen = decodeModelFacts(parse(encodeNativeEventInput(buildNativeEventInput(record, merged.nativeEvent)))).mergedEvents;
+			const rows = seen.filter((entry) => entry.shortened === true).flatMap((entry) => [...(entry.observation?.threats ?? []), ...(entry.hud?.threats ?? []), ...(entry.observation?.player?.threats ?? [])]);
+			const row = rows.find((candidate) => candidate.uuid === blaze(0));
+			assert.ok(row, `lean ${lean || 'off'}: the attacker's row reaches the model`);
+			assert.deepEqual([row.sightings, row.latestDistance, row.hits, row.healthLost], [attacker.sightings, attacker.latestDistance, attacker.hits, attacker.healthLost], `lean ${lean || 'off'}`);
+		} finally {
+			if (saved === undefined) delete process.env.ARENA_LEAN_INPUT; else process.env.ARENA_LEAN_INPUT = saved;
+		}
+	}
 	// The raw queue is untouched: steering still reads each owed event's full facts.
 	assert.equal(merged.nativeEvent.mergedEvents.at(-1).observation.player.threats.length, 8);
 });
