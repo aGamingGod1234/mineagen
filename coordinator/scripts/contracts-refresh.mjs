@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { discoverContracts, contractSnapshot } from '../test/helpers/contract-inventory.mjs';
+import { discoverContracts, contractSnapshot, readClaimsTable, formatClaimsTable } from '../test/helpers/contract-inventory.mjs';
 
 // Refresh locations without granting behavioral approval. Changed snapshots
 // keep their old witnesses for review, but CI rejects review-required entries.
@@ -42,8 +42,8 @@ export function refreshClaims(table, current) {
 
 export function main() {
 	const file = new URL('../test/contracts/claims.json', import.meta.url);
-	const result = refreshClaims(JSON.parse(readFileSync(file, 'utf8')), discoverContracts());
-	writeFileSync(file, JSON.stringify(result.table, null, 2) + '\n');
+	const result = refreshClaims(readClaimsTable(readFileSync(file, 'utf8')), discoverContracts());
+	writeFileSync(file, formatClaimsTable(result.table));
 	for (const detail of result.details) {
 		console.log(`${detail.kind}: ${detail.id}`);
 		if (detail.before !== undefined) console.log(`  Before: ${detail.before}`);

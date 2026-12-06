@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { discoverContracts, contractSnapshot, contractChanges, CONTROL_FILE } from './helpers/contract-inventory.mjs';
+import { discoverContracts, contractSnapshot, contractChanges, readClaimsTable, CONTROL_FILE } from './helpers/contract-inventory.mjs';
 import { refreshClaims } from '../scripts/contracts-refresh.mjs';
 import { MINECRAFT_DYNAMIC_TOOLS } from '../src/native-minecraft-tools.mjs';
 
@@ -112,7 +112,7 @@ test('production packaging imports compact descriptions and leaves behavioral ev
 	const includes = gradle.match(/def coordinatorRuntimeIncludes = \[([\s\S]*?)\]/)[1];
 	assert.match(includes, /'src\/\*\*'/);
 	assert.doesNotMatch(includes, /'test(?:\/|')|'\*\*'/);
-	const evidence = JSON.parse(readFileSync(new URL('test/contracts/claims.json', root), 'utf8'));
+	const evidence = readClaimsTable(readFileSync(new URL('test/contracts/claims.json', root), 'utf8'));
 	assert.deepEqual(Object.keys(evidence).sort(), ['atomicPredicates', 'claims', 'commonRules', 'version']);
 	for (const entry of evidence.claims) {
 		assert.equal(Object.hasOwn(entry.contract, 'source'), false);

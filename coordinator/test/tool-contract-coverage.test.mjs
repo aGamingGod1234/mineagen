@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
-import { discoverContracts, contractChanges } from './helpers/contract-inventory.mjs';
+import { discoverContracts, contractChanges, readClaimsTable } from './helpers/contract-inventory.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { MINECRAFT_DYNAMIC_TOOLS, NATIVE_AGENT_INSTRUCTIONS } from '../src/native-minecraft-tools.mjs';
 import { ARENA_SCRIPT_API_REFERENCE } from '../src/prompts.mjs';
 import { parse } from 'acorn';
 
-const table = JSON.parse(readFileSync(new URL('contracts/claims.json', import.meta.url), 'utf8'));
+const table = readClaimsTable(readFileSync(new URL('contracts/claims.json', import.meta.url), 'utf8'));
 const descriptions = JSON.parse(readFileSync(new URL('../src/tool-descriptions.json', import.meta.url), 'utf8'));
 const discovered = discoverContracts();
 const root = new URL('../../', import.meta.url);

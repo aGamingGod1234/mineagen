@@ -84,11 +84,6 @@
     "reason": "Operating-system folder/file or GUI terminology, not a named machine."
   },
   {
-    "file": "coordinator/test/contracts/claims.json",
-    "rule": "file exceeds 2 MB",
-    "reason": "Reviewed executable contract table, not recordings or a dump."
-  },
-  {
     "file": "src/test/java/dev/agaminggod/mineagen/client/control/UsageCardsRenderVerification.java",
     "line": 23,
     "rule": "recorded usage",
@@ -143,34 +138,6 @@
     "rule": "recorded usage",
     "sha256": "3fe77880c3d68e38292d42673ee9c1d45595c4b171cdd61e6e673b57b3042fa4",
     "reason": "Authored test inputs: replaced ambiguous captured totals/costs with invented values; 93 assertions and headless rendering pass. No account observation."
-  },
-  {
-    "file": "coordinator/test/benchmark-recorder.test.mjs",
-    "line": 89,
-    "rule": "credential",
-    "sha256": "f67d4a893aa6cbb81ac4429f8d2923ef00d5d833f0b41339d0166dcbc5d023d7",
-    "reason": "Invented key shape in a redaction, sanitizer or environment test; not a real credential."
-  },
-  {
-    "file": "coordinator/test/benchmark-recorder.test.mjs",
-    "line": 90,
-    "rule": "credential",
-    "sha256": "eb9ba7e6ae07fc01aaee3f176a2d5125cf9c909218f5d877bbf8a10b4c2c7fb9",
-    "reason": "Invented key shape in a redaction, sanitizer or environment test; not a real credential."
-  },
-  {
-    "file": "coordinator/test/benchmark-recorder.test.mjs",
-    "line": 102,
-    "rule": "credential",
-    "sha256": "b85cb6f69a7dd08b21c558974889be01fe8258c2145b61f89c2beecd041505f0",
-    "reason": "Invented key shape in a redaction, sanitizer or environment test; not a real credential."
-  },
-  {
-    "file": "coordinator/test/benchmark-recorder.test.mjs",
-    "line": 103,
-    "rule": "credential",
-    "sha256": "eb8984c854e5c7a9ff5e52a6afacbb738f22cf74df34cc6c21c45ced96067e4a",
-    "reason": "Invented key shape in a redaction, sanitizer or environment test; not a real credential."
   },
   {
     "file": "coordinator/test/control-latency-registry.test.mjs",
