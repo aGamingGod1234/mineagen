@@ -112,8 +112,10 @@ export function aiRoomRow(room, run, { startedAt, finishedAt }) {
 	if (run.evaluation?.status !== 'EVALUATED') integrity.push({ file: 'evaluation', error: `check not evaluated (${run.evaluation?.status ?? 'none'})` });
 	const noDamage = room.aiRoom?.pass?.noDamage === true;
 	const checkHeld = ladder.result === 'PASS';
-	const pass = checkHeld && m.deaths === 0 && (!noDamage || m.damageTaken === 0);
-	const failReason = pass ? null : !checkHeld ? `check not met: ${ladder.progressText ?? room.successCheck}` : m.deaths ? `died ${m.deaths}x` : `took ${m.damageTaken} damage`;
+	// A room that stages a death in its setup (the death-drops room) counts only deaths beyond those.
+	const staged = Number.isSafeInteger(room.aiRoom?.pass?.stagedDeaths) ? room.aiRoom.pass.stagedDeaths : 0;
+	const pass = checkHeld && m.deaths <= staged && (!noDamage || m.damageTaken === 0);
+	const failReason = pass ? null : !checkHeld ? `check not met: ${ladder.progressText ?? room.successCheck}` : m.deaths > staged ? `died ${m.deaths - staged}x` : `took ${m.damageTaken} damage`;
 	return { name: room.name, room: room.name, scenario: room.id, player: 'model', provider: run.profile?.provider ?? null, model: run.profile?.model ?? null, effort: run.profile?.reasoningEffort ?? null,
 		pass, ...(failReason ? { failReason } : {}), ...(integrity.length ? { integrity } : {}), check: room.successCheck, checkHeld, noDamage,
 		deaths: Number.isFinite(m.deaths) ? m.deaths : null, damageTaken: Number.isFinite(m.damageTaken) ? m.damageTaken : null,

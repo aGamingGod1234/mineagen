@@ -16,6 +16,7 @@ export function normalizeQualitySetup(value) {
 	if (value.randomSalt !== undefined && (!Number.isInteger(value.randomSalt) || value.randomSalt < -2147483648 || value.randomSalt > 2147483647)) throw new TypeError('qualitySetup.randomSalt must be a 32-bit integer');
 	if (value.usedBedSpawn !== undefined && (value.usedBedSpawn.dimension !== 'minecraft:overworld' || !Array.isArray(value.usedBedSpawn.position) || value.usedBedSpawn.position.length !== 3 || value.usedBedSpawn.position.some(n => !Number.isInteger(n) || Math.abs(n) > 29_000_000))) throw new TypeError('qualitySetup.usedBedSpawn needs an Overworld bed position');
 	if (value.finalCommands !== undefined && (!Array.isArray(value.finalCommands) || value.finalCommands.length > 128 || value.finalCommands.some(c => typeof c !== 'string' || /[\r\n]/.test(c) || c.length > 4096))) throw new TypeError('qualitySetup.finalCommands must contain bounded single-line commands');
+	if (value.afterStart !== undefined && !afterStartSteps(value.afterStart).every(validAfterStartStep)) throw new TypeError('qualitySetup.afterStart needs a step, or a list of up to 8 steps, each with delayMs 0..60000 and up to 32 single-line RCON commands');
 	if (value.advancements !== undefined && (!Array.isArray(value.advancements) || value.advancements.length > 128 || value.advancements.some(a => typeof a !== 'string' || !/^[a-z0-9_]+\/[a-z0-9_\/]+$/.test(a)))) throw new TypeError('qualitySetup.advancements must be advancement ids such as story/enter_the_nether');
 	if (!Array.isArray(value.commands) || value.commands.length > 128 || value.commands.some(c => typeof c !== 'string' || /[\r\n]/.test(c) || c.length > 4096)) throw new TypeError('qualitySetup.commands must contain bounded single-line RCON commands');
 	return structuredClone(value);
@@ -47,6 +48,12 @@ export async function qualityCovered(command, dimension, at) {
 	return await anyOf(roof) && await anyOf(wall);
 }
 
+/** True when the server refused a fixture command; killing entities that are already gone is not a refusal. */
+function refusedResponse(text, response) {
+	return /unknown|incorrect argument|no entity was found|no player was found|not a valid|failed|could not|not loaded|is invulnerable/i.test(response)
+		&& !(/\brun kill\b|^kill\b/.test(text) && /no entity was found/i.test(response));
+}
+
 export async function applyQualitySetup(value, command, agent) {
 	const setup = normalizeQualitySetup(value);
 	const receipts = [];
@@ -55,7 +62,7 @@ export async function applyQualitySetup(value, command, agent) {
 	const run = async text => {
 		const result = await command(text.replaceAll('{agent}', fixtureActor));
 		const response = String(result.text ?? result);
-		if (/unknown|incorrect argument|no entity was found|no player was found|not a valid|failed|could not|not loaded|is invulnerable/i.test(response) && !( /\brun kill\b|^kill\b/.test(text) && /no entity was found/i.test(response))) throw new Error(`QUALITY_SETUP: ${text}: ${response}`);
+		if (refusedResponse(text, response)) throw new Error(`QUALITY_SETUP: ${text}: ${response}`);
 		receipts.push({ command: text, response });
 	};
 	// Build around an evaluator-only marker; the real player stays in survival throughout.
@@ -330,6 +337,37 @@ export async function applyQualitySetup(value, command, agent) {
 		for (const chunk of extraTickets.reverse()) await command(`execute in ${chunk.dimension} run forceload remove ${chunk.ticket}`).catch(()=>{});
 		await command(`execute in ${setup.dimension} run forceload remove ${ticket}`);
 	}
+}
+
+/**
+ * Room commands run a fixed time after the goal starts: a staged event the coordinator has to see happen in play, such
+ * as a death (one before the start leaves the body dead and the goal refused, and the coordinator never ingests it).
+ */
+export async function runAfterStart(receipt, command, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+	const after = receipt?.definition?.afterStart;
+	if (!after || receipt.afterStartAt) return receipt;
+	// Each step's delay counts from the end of the one before, so a death and the respawn after it are two steps.
+	for (const step of afterStartSteps(after)) {
+		await sleep(step.delayMs);
+		for (const text of step.commands) {
+			const result = await command(text.replaceAll('{agent}', receipt.agent));
+			const response = String(result?.text ?? result);
+			(receipt.afterStartReceipts ??= []).push({ command: text, response, at: Date.now() });
+			// A staged event that did not happen leaves the room scoring its setup state: the game is invalid, not played on.
+			if (refusedResponse(text, response)) throw new Error(`QUALITY_AFTER_START: ${text}: ${response}`);
+		}
+	}
+	receipt.afterStartAt = Date.now();
+	return receipt;
+}
+
+function afterStartSteps(after) {
+	return Array.isArray(after) ? (after.length >= 1 && after.length <= 8 ? after : [null]) : [after];
+}
+
+function validAfterStartStep(step) {
+	return Number.isInteger(step?.delayMs) && step.delayMs >= 0 && step.delayMs <= 60000 && Array.isArray(step.commands) && step.commands.length <= 32
+		&& step.commands.every(c => typeof c === 'string' && !/[\r\n]/.test(c) && c.length <= 4096);
 }
 
 export async function activateQualitySetup(receipt, command, {stage='goal-start'} = {}) {

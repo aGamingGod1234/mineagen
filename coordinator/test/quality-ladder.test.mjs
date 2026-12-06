@@ -390,3 +390,19 @@ test('results saved before progress existed still load, report n/a and rescore w
 		assert.equal(JSON.parse(await readFile(path.join(dir, 'ladder-rescored.json'), 'utf8'))[0].progress[0].bestEarned, 4);
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('a room that stages a death counts its check only after that death (the kit held before is no answer)', async () => {
+	const { evaluateSamples } = await import('../../scripts/quality/ladder-evaluator.mjs');
+	const kit = nbt(['iron_pickaxe', 1]);
+	const check = { successCheck: 'all: inventory iron_pickaxe >=1', durationBudgetMs: 60000, goalStartAt: 0, aiRoom: { pass: { stagedDeaths: 1 } } };
+	const before = [sample(0, 0, { inventoryNbt: kit }), sample(1000, 20, { inventoryNbt: kit })];
+	const dead = sample(2000, 40, { deathCounter: 1, inventoryNbt: '[]' });
+	assert.equal(evaluateSamples(before, check).pass, false);
+	assert.equal(evaluateSamples([...before, dead], check).pass, false);
+	const back = evaluateSamples([...before, dead, sample(3000, 60, { deathCounter: 1, inventoryNbt: kit })], check);
+	assert.deepEqual([back.pass, back.passAt, back.died], [true, 3000, undefined]);
+	const again = evaluateSamples([...before, dead, sample(3000, 60, { deathCounter: 2, inventoryNbt: '[]' })], check);
+	assert.deepEqual([again.pass, again.died], [false, true]);
+	// Without staged deaths the kit held at the start still answers at once.
+	assert.equal(evaluateSamples(before, { ...check, aiRoom: null }).passAt, 0);
+});
