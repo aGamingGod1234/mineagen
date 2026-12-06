@@ -592,6 +592,16 @@ public final class WalkedRoute {
 	 * rows, the links between kept footsteps as index pairs, and their hazards. dims collects the dimension names.
 	 */
 	JsonObject write(int maxFootsteps, List<String> dimsOut) {
+		StringBuilder text = new StringBuilder("{");
+		writeTo(text, maxFootsteps, dimsOut);
+		return com.google.gson.JsonParser.parseString(text.append('}').toString()).getAsJsonObject();
+	}
+
+	/**
+	 * Appends the saved route (see write) as the "footsteps", "links" and "hazards" members of an open JSON object. A
+	 * full route is about 300,000 numbers; appended as text they cost no boxed tree on the server thread.
+	 */
+	void writeTo(StringBuilder out, int maxFootsteps, List<String> dimsOut) {
 		int keptCount = Math.min(nodeCount, maxFootsteps);
 		int[] keptIds = new int[keptCount];
 		int skip = nodeCount - keptCount;
@@ -599,37 +609,75 @@ public final class WalkedRoute {
 		for (int i = 0; i < skip && cur >= 0; i++) cur = nLruNext[cur];
 		int[] idToSlot = new int[nodeCount];
 		Arrays.fill(idToSlot, -1);
-		JsonArray steps = new JsonArray(), links = new JsonArray(), marks = new JsonArray();
-		for (int i = 0; i < keptCount && cur >= 0; i++, cur = nLruNext[cur]) {
-			keptIds[i] = cur;
-			idToSlot[cur] = i;
+		int kept = 0;
+		out.append("\"footsteps\":[");
+		for (; kept < keptCount && cur >= 0; kept++, cur = nLruNext[cur]) {
+			keptIds[kept] = cur;
+			idToSlot[cur] = kept;
 			String dName = dims.get(nDim[cur]);
 			int d = dimsOut.indexOf(dName);
 			if (d < 0) { d = dimsOut.size(); dimsOut.add(dName); }
-			steps.add(d); steps.add(nx[cur]); steps.add(ny[cur]); steps.add(nz[cur]);
+			if (kept > 0) out.append(',');
+			out.append(d).append(',').append(nx[cur]).append(',').append(ny[cur]).append(',').append(nz[cur]);
 		}
-		for (int i = 0; i < keptCount; i++) {
-			int id = keptIds[i];
-			for (int e = nFirstEdge[id]; e >= 0; e = eNext[e]) {
+		out.append("],\"links\":[");
+		boolean first = true;
+		for (int i = 0; i < kept; i++) {
+			for (int e = nFirstEdge[keptIds[i]]; e >= 0; e = eNext[e]) {
 				int toSlot = idToSlot[eTarget[e]];
-				if (toSlot >= 0) { links.add(i); links.add(toSlot); }
+				if (toSlot < 0) continue;
+				if (!first) out.append(',');
+				out.append(i).append(',').append(toSlot);
+				first = false;
 			}
+		}
+		out.append("],\"hazards\":[");
+		first = true;
+		for (int i = 0; i < kept; i++) {
+			int id = keptIds[i];
 			int mask = nHazardMask[id] & 0xFF;
 			if (mask != 0) {
 				for (int h = 0; h < KNOWN_HAZARDS.length; h++) {
-					if ((mask & (1 << h)) != 0) { JsonArray m = new JsonArray(); m.add(i); m.add(KNOWN_HAZARDS[h]); marks.add(m); }
+					if ((mask & (1 << h)) == 0) continue;
+					if (!first) out.append(',');
+					jsonString(out.append('[').append(i).append(','), KNOWN_HAZARDS[h]).append(']');
+					first = false;
 				}
 			}
 			if (extraHazards != null) {
 				LinkedHashSet<String> extra = extraHazards.get(id);
-				if (extra != null) for (String h : extra) { JsonArray m = new JsonArray(); m.add(i); m.add(h); marks.add(m); }
+				if (extra != null) for (String h : extra) {
+					if (!first) out.append(',');
+					jsonString(out.append('[').append(i).append(','), h).append(']');
+					first = false;
+				}
 			}
 		}
-		JsonObject out = new JsonObject();
-		out.add("footsteps", steps);
-		out.add("links", links);
-		out.add("hazards", marks);
-		return out;
+		out.append(']');
+	}
+
+	/** A JSON string exactly as Gson's JsonWriter writes it (not HTML-safe), so saved files keep the same bytes. */
+	static StringBuilder jsonString(StringBuilder out, String value) {
+		out.append('"');
+		for (int i = 0; i < value.length(); i++) {
+			char c = value.charAt(i);
+			switch (c) {
+				case '"' -> out.append("\\\"");
+				case '\\' -> out.append("\\\\");
+				case '\t' -> out.append("\\t");
+				case '\b' -> out.append("\\b");
+				case '\n' -> out.append("\\n");
+				case '\r' -> out.append("\\r");
+				case '\f' -> out.append("\\f");
+				case '\u2028' -> out.append("\\u2028");
+				case '\u2029' -> out.append("\\u2029");
+				default -> {
+					if (c < 0x20) out.append(String.format("\\u%04x", (int) c));
+					else out.append(c);
+				}
+			}
+		}
+		return out.append('"');
 	}
 
 	/** Adds a saved route (see write); the next footstep starts a new walk, never a link from the last saved one. */
@@ -655,10 +703,11 @@ public final class WalkedRoute {
 		version++;
 	}
 
-	static void writePoint(JsonArray out, Point p, List<String> dims) {
+	/** Appends a point as its 4 numbers [dimension, x, y, z], without brackets; dims collects the dimension names. */
+	static StringBuilder writePoint(StringBuilder out, Point p, List<String> dims) {
 		int d = dims.indexOf(p.dimension);
 		if (d < 0) { d = dims.size(); dims.add(p.dimension); }
-		out.add(d); out.add(p.x); out.add(p.y); out.add(p.z);
+		return out.append(d).append(',').append(p.x).append(',').append(p.y).append(',').append(p.z);
 	}
 
 	static List<Point> readPoints(JsonArray flat, List<String> dims) {

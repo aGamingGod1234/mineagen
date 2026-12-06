@@ -31,8 +31,10 @@ public final class RouteMemory {
 	static final int MAX_SAVED_RESOURCES = 1_024;
 	/** A file larger than this is not read: a full route is about 1.5 MB. */
 	static final long MAX_FILE_BYTES = 8L << 20;
+	private static java.util.concurrent.ExecutorService writer;
 	private int changes;
-	private String savedStamp;
+	/** The stamp of the last file text handed to the writer; cleared by the writer when that write fails. */
+	private volatile String savedStamp;
 	private final WalkedRoute route = new WalkedRoute();
 	private final Map<String, Long2ObjectLinkedOpenHashMap<ResourceEntry>> resources = new HashMap<>();
 	private WalkedRoute.Point death;
@@ -61,6 +63,12 @@ public final class RouteMemory {
 			r.addProperty("dimension", dimension);
 			return r;
 		}
+
+		/** The same object as toJson, appended to a saved file's text. */
+		void writeTo(StringBuilder out, String dimension) {
+			WalkedRoute.jsonString(out.append("{\"blockId\":"), blockId).append(",\"x\":").append(x).append(",\"y\":").append(y).append(",\"z\":").append(z);
+			WalkedRoute.jsonString(WalkedRoute.jsonString(out.append(",\"kind\":"), RESOURCE_KINDS[kindIndex]).append(",\"dimension\":"), dimension).append('}');
+		}
 	}
 
 	private RouteMemory() {}
@@ -80,8 +88,9 @@ public final class RouteMemory {
 			for (ServerPlayer p : ticking.getPlayerList().getPlayers()) of(p).observe(p);
 		});
 		// With every world save (autosave, /save-all, shutdown): a crash loses at most the footsteps since the last one.
-		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.AFTER_SAVE.register((saved, flush, force) -> saveAll(saved));
-		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(stopping -> { saveAll(stopping); PLAYERS.clear(); server = null; });
+		// A flushing save (save-all flush, shutdown) returns only once the files are on disk: fixtures copy the world next.
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.AFTER_SAVE.register((saved, flush, force) -> { saveAll(saved); if (flush) awaitWrites(); });
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(stopping -> { saveAll(stopping); finishWrites(); PLAYERS.clear(); server = null; });
 	}
 
 	/**
@@ -121,46 +130,106 @@ public final class RouteMemory {
 		return m;
 	}
 
+	/**
+	 * Takes each changed memory's file text on the server thread, then writes it on one background thread, in order, so
+	 * no tick waits on the disk. A full-cap route took 12.2 ms and 24 MB of garbage per bot to save on the tick before
+	 * (tree build and print), plus 1.6-2.4 ms (up to 9 ms) to write; the text now takes about 4.4 ms and 5.5 MB.
+	 */
 	private static void saveAll(MinecraftServer s) {
 		for (Map.Entry<UUID, RouteMemory> e : PLAYERS.entrySet()) {
 			RouteMemory m = e.getValue();
 			String stamp = m.stamp();
 			if (stamp.equals(m.savedStamp)) continue;
 			Path dir = folder(s), file = dir.resolve(e.getKey() + ".json"), staged = dir.resolve(e.getKey() + ".json.tmp");
-			try {
-				Files.createDirectories(dir);
-				Files.writeString(staged, m.write().toString());
-				try { Files.move(staged, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
-				catch (AtomicMoveNotSupportedException ignored) { Files.move(staged, file, StandardCopyOption.REPLACE_EXISTING); }
-				m.savedStamp = stamp;
-			} catch (IOException | RuntimeException exception) {
-				LOGGER.warn("Could not save route memory {}", file.getFileName(), exception);
-			}
+			String text;
+			try { text = m.text(); }
+			catch (RuntimeException exception) { LOGGER.warn("Could not save route memory {}", file.getFileName(), exception); continue; }
+			m.savedStamp = stamp;
+			writer().execute(() -> {
+				try {
+					Files.createDirectories(dir);
+					Files.writeString(staged, text);
+					try { Files.move(staged, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+					catch (AtomicMoveNotSupportedException ignored) { Files.move(staged, file, StandardCopyOption.REPLACE_EXISTING); }
+				} catch (IOException | RuntimeException exception) {
+					LOGGER.warn("Could not save route memory {}", file.getFileName(), exception);
+					m.savedStamp = null; // the next world save tries again
+				}
+			});
 		}
 	}
 
-	private String stamp() { return route.version() + "/" + skyVersion + "/" + changes; }
+	private static synchronized java.util.concurrent.ExecutorService writer() {
+		if (writer == null) writer = java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+			Thread thread = new Thread(task, "mineagen-route-memory-writer");
+			thread.setDaemon(true);
+			return thread;
+		});
+		return writer;
+	}
 
-	JsonObject write() {
+	/** Waits for the route files queued so far. */
+	private static void awaitWrites() {
+		java.util.concurrent.ExecutorService pending;
+		synchronized (RouteMemory.class) { pending = writer; }
+		if (pending == null) return;
+		try {
+			pending.submit(() -> { }).get(30, java.util.concurrent.TimeUnit.SECONDS);
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+		} catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException | java.util.concurrent.RejectedExecutionException exception) {
+			LOGGER.warn("Route memory files still writing after a flushing save", exception);
+		}
+	}
+
+	/** Waits for every queued route file: the server is stopping, and a restart in this JVM reads them back. */
+	private static void finishWrites() {
+		java.util.concurrent.ExecutorService pending;
+		synchronized (RouteMemory.class) { pending = writer; writer = null; }
+		if (pending == null) return;
+		pending.shutdown();
+		try {
+			if (!pending.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS)) LOGGER.warn("Route memory files still writing after 30 s at shutdown");
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+	String stamp() { return route.version() + "/" + skyVersion + "/" + changes; }
+
+	/** The saved file as a JSON tree; the server writes its text instead (text()). */
+	JsonObject write() { return JsonParser.parseString(text()).getAsJsonObject(); }
+
+	/**
+	 * The saved file's text: the same JSON, byte for byte, that printing a tree of it gave (#373), so every saved file
+	 * still loads. A full route held about 300,000 boxed tree values per bot on each autosave; as text it holds none.
+	 */
+	String text() {
 		List<String> dims = new ArrayList<>();
-		JsonObject out = route.write(MAX_SAVED_FOOTSTEPS, dims);
-		out.addProperty("format", FILE_FORMAT);
-		JsonArray open = new JsonArray(); for (WalkedRoute.Point p : sky) WalkedRoute.writePoint(open, p, dims); out.add("sky", open);
-		if (lastPortal != null) { JsonArray a = new JsonArray(); WalkedRoute.writePoint(a, lastPortal, dims); out.add("portal", a); }
-		if (death != null) { JsonArray a = new JsonArray(); WalkedRoute.writePoint(a, death, dims); out.add("death", a); }
-		JsonArray kept = new JsonArray();
+		StringBuilder out = new StringBuilder(64 + 40 * route.size()).append('{');
+		route.writeTo(out, MAX_SAVED_FOOTSTEPS, dims);
+		out.append(",\"format\":").append(FILE_FORMAT).append(",\"sky\":[");
+		boolean first = true;
+		for (WalkedRoute.Point p : sky) { if (!first) out.append(','); WalkedRoute.writePoint(out, p, dims); first = false; }
+		out.append(']');
+		if (lastPortal != null) WalkedRoute.writePoint(out.append(",\"portal\":["), lastPortal, dims).append(']');
+		if (death != null) WalkedRoute.writePoint(out.append(",\"death\":["), death, dims).append(']');
+		out.append(",\"resources\":[");
+		first = true;
 		for (Map.Entry<String, Long2ObjectLinkedOpenHashMap<ResourceEntry>> entry : resources.entrySet()) {
-			String dim = entry.getKey();
 			Long2ObjectLinkedOpenHashMap<ResourceEntry> seen = entry.getValue();
 			int skip = Math.max(0, seen.size() - MAX_SAVED_RESOURCES);
 			int i = 0;
 			for (ResourceEntry r : seen.values()) {
-				if (i++ >= skip) kept.add(r.toJson(dim));
+				if (i++ < skip) continue;
+				if (!first) out.append(',');
+				r.writeTo(out, entry.getKey());
+				first = false;
 			}
 		}
-		out.add("resources", kept);
-		JsonArray names = new JsonArray(); dims.forEach(names::add); out.add("dimensions", names);
-		return out;
+		out.append("],\"dimensions\":[");
+		for (int i = 0; i < dims.size(); i++) WalkedRoute.jsonString(i == 0 ? out : out.append(','), dims.get(i));
+		return out.append("]}").toString();
 	}
 
 	private static byte resourceKindIndex(String id) {
@@ -234,15 +303,22 @@ public final class RouteMemory {
 		if (lastPosition != null && !lastPosition.dimension().equals(at.dimension()) && lastPortal != null && lastPosition.distance(lastPortal) <= 5) route.step(lastPortal, true);
 		if (p.onGround() || p.isInWater() || p.onClimbable() || lastPosition != null && !lastPosition.dimension().equals(at.dimension())) {
 			route.step(at, portal);
-			if (p.onGround() && !at.equals(lastPosition) && ServerObservationCollector.skyOpenAt(p.level(), new BlockPos(at.x(), at.y() + 1, at.z()))) {
-				// A footstep new to the set changes which sky spots exist (and, once full, evicts the oldest): the way up is stale.
-				if (!sky.remove(at)) skyVersion++;
-				sky.add(at);
-				if (sky.size() > SKY_FOOTSTEPS) sky.remove(sky.iterator().next());
-			}
+			if (p.onGround() && !at.equals(lastPosition) && ServerObservationCollector.skyOpenAt(p.level(), new BlockPos(at.x(), at.y() + 1, at.z()))) stoodUnderSky(at);
 		}
 		if (p.onClimbable() && !route.climbable(at)) { route.mark(at, WalkedRoute.CLIMBABLE); changes++; }
 		lastPosition = at;
+	}
+
+	/** A footstep under open sky becomes the newest sky spot. */
+	void stoodUnderSky(WalkedRoute.Point at) {
+		if (!sky.isEmpty() && sky.getLast().equals(at)) return;
+		// Walked again, it only moves to the newest end: the way up is the same, but the saved order (which spot the cap
+		// drops first) changed, so the next world save writes it. A footstep new to the set changes which sky spots exist
+		// (and, once full, evicts the oldest): the way up is stale.
+		if (sky.remove(at)) changes++;
+		else skyVersion++;
+		sky.add(at);
+		if (sky.size() > SKY_FOOTSTEPS) sky.remove(sky.iterator().next());
 	}
 
 	/** The nearest portal this body touched or saw in its current dimension since its last death; null when none. */
