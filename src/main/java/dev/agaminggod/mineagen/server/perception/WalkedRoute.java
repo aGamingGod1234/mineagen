@@ -279,6 +279,41 @@ public final class WalkedRoute {
 		return findNode(dimId(at.dimension, false), at.x, at.y, at.z) >= 0;
 	}
 
+	/** Cells a stretch of route proves: see {@link #provenAround}. */
+	public record Proven(Set<Point> floors, Set<Point> open) {}
+
+	/**
+	 * What the body's own steps within radius of at prove about the ground there: each footstep's floor held and its feet
+	 * and head cells were open, and a step between two footsteps side by side and one block apart in height passed the
+	 * lower one's column at the upper one's height (the headroom a dug staircase's way back up jumps through). A climbed
+	 * footstep proves no floor.
+	 */
+	public Proven provenAround(Point at, double radius) {
+		Set<Point> floors = new HashSet<>(), open = new HashSet<>();
+		int dId = dimId(at.dimension, false);
+		if (dId < 0) return new Proven(floors, open);
+		double r2 = radius * radius;
+		Long2IntOpenHashMap buckets = spatialBuckets.get(dId);
+		int bx0 = (int) Math.floor(at.x - radius) >> 2, bx1 = (int) Math.floor(at.x + radius) >> 2;
+		int by0 = (int) Math.floor(at.y - radius) >> 2, by1 = (int) Math.floor(at.y + radius) >> 2;
+		int bz0 = (int) Math.floor(at.z - radius) >> 2, bz1 = (int) Math.floor(at.z + radius) >> 2;
+		for (int bx = bx0; bx <= bx1; bx++) for (int by = by0; by <= by1; by++) for (int bz = bz0; bz <= bz1; bz++) {
+			for (int a = buckets.get(packPos(bx, by, bz)); a >= 0; a = nNextSpatial[a]) {
+				if (distSq(nx[a], ny[a], nz[a], at.x, at.y, at.z) > r2) continue;
+				if ((nHazardMask[a] & 1) == 0) floors.add(new Point(at.dimension, nx[a], ny[a] - 1, nz[a]));
+				open.add(new Point(at.dimension, nx[a], ny[a], nz[a]));
+				open.add(new Point(at.dimension, nx[a], ny[a] + 1, nz[a]));
+				for (int e = nFirstEdge[a]; e >= 0; e = eNext[e]) {
+					int b = eTarget[e];
+					if (nDim[b] != nDim[a] || Math.abs(nx[a] - nx[b]) + Math.abs(nz[a] - nz[b]) != 1 || ny[a] - ny[b] != 1) continue;
+					open.add(new Point(at.dimension, nx[b], ny[a], nz[b]));
+					open.add(new Point(at.dimension, nx[b], ny[a] + 1, nz[b]));
+				}
+			}
+		}
+		return new Proven(floors, open);
+	}
+
 	/** Remembered footsteps within radius of at: the stretch of route around a waypoint a leg could not reach. */
 	public Set<Point> around(Point at, double radius) {
 		int dId = dimId(at.dimension, false);

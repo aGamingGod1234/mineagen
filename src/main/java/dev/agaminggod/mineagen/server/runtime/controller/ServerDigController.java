@@ -567,7 +567,8 @@ public final class ServerDigController implements ServerController {
 			return TickResult.succeeded("DIG_LIMIT_REACHED", summary(player, "Mined the maxBlocks limit of " + maxBlocks + " before the goal; call dig_to again to go on"));
 		}
 		Direction toward = towardTarget(targetX, targetZ, feet);
-		if (toward != null && detourSteps <= 0) heading = toward;
+		if ((targetX != null || targetZ != null) && detourSteps <= 0 && turnsAtColumn(active)) heading = stairHeading(toward, heading, lastStepHeading);
+		else if (toward != null && detourSteps <= 0) heading = toward;
 		if (twoColumn && lastStepHeading != null && detourSteps <= 0 && !crossNext) heading = lastStepHeading.getOpposite();
 		if (plannedFall > 0.0F && steps > dropStep + 1) plannedFall = 0.0F;
 		sealsThisStep = 0;
@@ -813,6 +814,21 @@ public final class ServerDigController implements ServerController {
 			case TUNNEL -> (targetX != null || targetZ != null)
 					&& (targetX == null || at.getX() == targetX) && (targetZ == null || at.getZ() == targetZ);
 		};
+	}
+
+	private static boolean turnsAtColumn(Pattern pattern) {
+		return pattern == Pattern.STAIRS_DOWN || pattern == Pattern.STEEP_DOWN || pattern == Pattern.STAIRS_UP;
+	}
+
+	/**
+	 * The heading of the next stair step toward an x/z goal. At the goal's column, or past it with height still to go, the
+	 * stairs turn a corner instead of going straight back over the flight just dug: in one plane each flight back cut the
+	 * floor out from under the step above it, and the way back up the trip's own stairs was gone (a retrace with build
+	 * off stopped at its foot 10 of 10). Round the column the corners make a 2x2 spiral, as a player digs one.
+	 */
+	static Direction stairHeading(Direction toward, Direction heading, Direction lastStep) {
+		if (lastStep != null && (toward == null || toward == lastStep.getOpposite())) return lastStep.getClockWise();
+		return toward != null ? toward : heading;
 	}
 
 	static Direction towardTarget(Integer targetX, Integer targetZ, BlockPos at) {
