@@ -446,6 +446,8 @@ function normalizeProtocolV2Payload(type, value) {
 			};
 		}
 		case 'goal_spec_request':
+			// context is the coordinator's own facts, added after receipt; Minecraft never sends it.
+			if (value !== null && typeof value === 'object' && Object.hasOwn(value, 'context')) throw new ProtocolV2Error('INVALID_PAYLOAD', 'goal_spec_request must not include context');
 			return parseGoalSpecRequest(value);
 		case 'goal_spec_proposal':
 			return parseGoalSpecProposal(value);
