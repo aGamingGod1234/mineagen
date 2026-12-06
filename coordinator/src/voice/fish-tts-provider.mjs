@@ -1,3 +1,4 @@
+import { typedError } from './voice-errors.mjs';
 import { readBoundedResponseBody } from './bounded-response-body.mjs';
 import { MAX_TTS_AUDIO_SECONDS } from './pcm-audio.mjs';
 
@@ -94,8 +95,3 @@ function requireText(value, name) {
 	if (typeof value !== 'string' || value.trim() === '') throw new TypeError(`${name} must not be blank`);
 }
 
-function typedError(code, message) {
-	const error = new Error(message);
-	error.code = code;
-	return error;
-}

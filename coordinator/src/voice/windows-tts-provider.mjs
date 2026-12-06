@@ -1,3 +1,4 @@
+import { typedError } from './voice-errors.mjs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
@@ -177,8 +178,3 @@ function timeoutError() {
 	return error;
 }
 
-function typedError(code, message) {
-	const error = new Error(message);
-	error.code = code;
-	return error;
-}

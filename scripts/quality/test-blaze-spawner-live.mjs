@@ -27,6 +27,7 @@ import { MOD_JAR } from './mod-jar.mjs';
 import { deathCounter, deathEvidence, damageCounter, recordDamageEvidence } from './lib/damage-counter.mjs';
 import { installTickRate, unshownTickRate } from './watch-replay.mjs';
 import { refusedBeforeRunning } from './lib/room-evidence.mjs';
+import { Inbox } from './lib/fixture-play.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const jarPath = resolve(process.env.ARENA_JAR ?? join(root, MOD_JAR));
@@ -114,13 +115,6 @@ const FIXTURE_RATE = unshownTickRate('not yet in a 10-repeat 20 vs 60 TPS A/B (i
 let rate = null, windowEnd = null;
 const cancelTimers = [];
 const now = () => rate ? rate.clock.now() : Date.now();
-class Inbox {
-	events = []; waiters = [];
-	constructor(bridge) { bridge.on('message', e => this.accept(e)); bridge.on('ready', e => this.accept({ type: 'ready', ...e })); }
-	accept(e) { const i = this.waiters.findIndex(w => w.type === e.type && w.match(e)); if (i >= 0) this.waiters.splice(i, 1)[0].done(e); else { this.events.push(e); if (this.events.length > 1024) this.events.shift(); } }
-	// abort (a promise) ends the wait as a timeout does, removing the waiter: the measurement window's end on the game clock.
-	wait(type, match = () => true, ms = 30000, abort = null) { const i = this.events.findIndex(e => e.type === type && match(e)); if (i >= 0) return Promise.resolve(this.events.splice(i, 1)[0]); return new Promise((res, rej) => { let over = false; const expire = () => { if (over) return; over = true; clearTimeout(t); this.waiters = this.waiters.filter(x => x !== w); rej(new Error(`TIMEOUT ${type}`)); }; const w = { type, match, done: e => { over = true; clearTimeout(t); res(e); } }; const t = setTimeout(expire, ms); abort?.then(expire); this.waiters.push(w); }); }
-}
 let rcon, bridge, record, observation, inbox, ordinal = 0;
 let lastWindowObservation = null, lastWindowObservationAt = 0;
 let agent = 'Blazer', trialOrdinal = 0;

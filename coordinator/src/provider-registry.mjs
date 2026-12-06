@@ -35,7 +35,3 @@ export const PROVIDER_REGISTRY = Object.freeze({
 });
 
 export const LIMIT_KINDS = Object.freeze(['plan_percent', 'credits', 'requests', 'unknown']);
-
-export function providerEntry(provider) {
-	return Object.hasOwn(PROVIDER_REGISTRY, provider) ? PROVIDER_REGISTRY[provider] : null;
-}

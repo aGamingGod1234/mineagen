@@ -21,6 +21,7 @@ import { createExecutionSettings } from './provider-identity.mjs';
 import { ToolResponseSummary } from './tool-response-summary.mjs';
 import { NativeCallLog } from './native-call-log.mjs';
 import { ContextCarryOver, DEFAULT_CONTEXT_ROTATION_TOKENS } from './context-carry-over.mjs';
+import { createSilenceDeadline, nativeToken, resolveSteerInput, validateControlProtocol, withDeadline } from './provider-common.mjs';
 
 const DEFAULT_PLANNING_TIMEOUT_MS = 45_000;
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000;
@@ -34,7 +35,6 @@ const MAX_PUBLIC_AGENT_MESSAGE_CANDIDATE_CHARS = 1_280;
 const PROFILE_CONFLICT_MESSAGE = 'Agent profile is immutable for the active Codex session';
 const CLIENT_INFO = Object.freeze({ name: 'mineagen-coordinator', title: 'Mineagen', version: '2.0.0' });
 const CLIENT_CAPABILITIES = Object.freeze({ experimentalApi: true, requestAttestation: false });
-const CONTROL_PROTOCOLS = new Set(['arena_script', 'native_tools', 'goal_spec']);
 
 export class CodexService {
 	#config;
@@ -1390,7 +1390,6 @@ function codexTokenUsage(value) {
 	};
 }
 
-function nativeToken(value) { return Number.isSafeInteger(value) && value >= 0 ? value : null; }
 function providerTiming(durationMs, apiDurationMs, queueWaitMs) { return { durationMs, apiDurationMs, ...(Number.isFinite(queueWaitMs) && queueWaitMs >= 0 ? { queueWaitMs } : {}) }; }
 function isRateLimitError(error) { return isCodexAllowanceError(error?.codexErrorInfo ?? null); }
 
@@ -1474,11 +1473,6 @@ function isBlockingNativeTool(tool) {
 		|| tool?.kind === 'action' && tool.actionType !== 'chat';
 }
 
-async function resolveSteerInput(input) {
-	const resolved = typeof input === 'function' ? await input() : input;
-	if (typeof resolved !== 'string' || resolved.trim().length === 0) throw new TypeError('native steer builder must return nonblank text');
-	return resolved;
-}
 
 async function takeActiveToolSteer(control) {
 	if (control === null) return null;
@@ -1962,39 +1956,7 @@ function withTimeout(promise, timeoutMs, schedule, cancelSchedule) {
 }
 
 function createProviderSilenceDeadline(timeoutMs, schedule, cancelSchedule) {
-	let handle = null;
-	let generation = 0;
-	let disposed = false;
-	let paused = false;
-	let rejectDeadline;
-	const promise = new Promise((_, reject) => { rejectDeadline = reject; });
-	const clear = () => {
-		generation += 1;
-		if (handle !== null) cancelSchedule(handle);
-		handle = null;
-	};
-	const restart = () => {
-		if (disposed) return;
-		clear();
-		if (paused) return;
-		const expectedGeneration = generation;
-		handle = schedule(() => {
-			if (disposed || generation !== expectedGeneration) return;
-			handle = null;
-			rejectDeadline(new CodexProtocolError('PLANNING_TIMEOUT', `Codex provider was silent for ${timeoutMs} ms`));
-		}, timeoutMs);
-	};
-	return {
-		promise,
-		pause() { paused = true; clear(); },
-		resume() { paused = false; restart(); },
-		restart,
-		dispose() {
-			if (disposed) return;
-			disposed = true;
-			clear();
-		},
-	};
+	return createSilenceDeadline(timeoutMs, schedule, cancelSchedule, () => new CodexProtocolError('PLANNING_TIMEOUT', `Codex provider was silent for ${timeoutMs} ms`));
 }
 
 function safeVerbose(callback, stage, message) {
@@ -2075,15 +2037,10 @@ export function nativeRecoveryInstructions(summary) {
 }
 
 function withStartupDeadline(promise, timeoutMs, schedule, cancelSchedule, controller) {
-	let handle;
-	const timeout = new Promise((_, reject) => {
-		handle = schedule(() => {
-			controller.abort();
-			reject(new CodexProtocolError('PROVIDER_START_TIMEOUT', `Codex startup exceeded ${timeoutMs} ms`));
-		}, timeoutMs);
-		handle?.unref?.();
+	return withDeadline(promise, timeoutMs, schedule, cancelSchedule, () => {
+		controller.abort();
+		return new CodexProtocolError('PROVIDER_START_TIMEOUT', `Codex startup exceeded ${timeoutMs} ms`);
 	});
-	return Promise.race([promise, timeout]).finally(() => cancelSchedule(handle));
 }
 
 function exactLaunchProfileCatalog(profile) {
@@ -2108,11 +2065,6 @@ function assertReconciliationActive(signal) {
 
 export function goalSpecInstructions() {
 	return 'Translate one player request into one bounded Minecraft goal predicate with an advisory plan. Use only caller-supplied identifiers for the final predicate; prerequisite checks may use ordinary Minecraft identifiers. Suggest short capability milestones with minimal verifiable outcomes, not methods or stockpile quotas. The controlling model chooses and revises all actions and routes. Return only schema-valid JSON.';
-}
-
-function validateControlProtocol(value) {
-	if (!CONTROL_PROTOCOLS.has(value)) throw new TypeError("controlProtocol must be 'arena_script', 'native_tools', or 'goal_spec'");
-	return value;
 }
 
 function requireNestedId(value, key, method) {

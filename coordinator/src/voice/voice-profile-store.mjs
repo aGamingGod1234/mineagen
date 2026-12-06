@@ -1,3 +1,4 @@
+import { abortError } from './voice-errors.mjs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { openAiVoiceForProfile } from './openai-voice-catalog.mjs';
@@ -659,8 +660,3 @@ function abortReason(signal) {
 	return error;
 }
 
-function abortError(message) {
-	const error = new Error(message);
-	error.name = 'AbortError';
-	return error;
-}

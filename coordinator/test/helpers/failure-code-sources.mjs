@@ -20,7 +20,7 @@ function walk(directory, extension, files = []) {
 }
 
 // Files that only read finished codes: presentation of results and expected simulator outcomes.
-const CONSUMERS = ['AgentActivityPresentation.java', 'AgentFeedPolicy.java', 'simulator-scenarios.mjs'];
+const CONSUMERS = ['AgentActivityPresentation.java', 'AgentFeedPolicy.java'];
 
 function scan(files, producer, literal, end, root, codes) {
 	for (const file of files.filter((candidate) => !CONSUMERS.some((name) => candidate.endsWith(name)))) {

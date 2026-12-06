@@ -32,7 +32,7 @@ import {
 } from './constants.mjs';
 import { encodeJsonLine, JsonlDecoder } from './jsonl.mjs';
 import { MessageIdGenerator } from './message-id.mjs';
-import { ValidationError, validateAction, validateActionCommandPayload } from './schema.mjs';
+import { validateAction, validateActionCommandPayload } from './schema.mjs';
 import { parseGoalSpec, parseGoalSpecProposal, parseGoalSpecRequest } from './goal-spec.mjs';
 import { assertProviderServiceTier, normalizeProviderId } from './provider-identity.mjs';
 import { validateRegisteredAgentContract } from './registered-agent-contract.mjs';

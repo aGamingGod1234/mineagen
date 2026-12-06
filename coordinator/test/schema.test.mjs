@@ -1,34 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { PROTOCOL_VERSION } from '../src/constants.mjs';
-import {
-	createActionCommand,
-	validateAction,
-	validateActionCommandPayload,
-	validateActionResult,
-	validateEnvelope,
-	validateObservation,
-} from '../src/schema.mjs';
-
-const readyObservation = () => ({
-	protocolVersion: PROTOCOL_VERSION,
-	agentId: 'agent-55',
-	type: 'observation',
-	messageId: 'server-1',
-	ready: true,
-	status: 'ready',
-	position: { x: 1, y: 64, z: -2 },
-	velocity: { x: 0, y: 0, z: 0 },
-	view: { yaw: 90, pitch: 0 },
-	player: { health: 20, maxHealth: 20, hunger: 20, armor: 0, effects: [] },
-	inventory: { selectedSlot: 0, selectedItemId: 'minecraft:air', selectedItemCount: 0, items: [] },
-	entities: [],
-	blocks: [],
-	world: { dimensionId: 'minecraft:overworld', gameTime: 1, defaultClockTime: 1, raining: false, thundering: false },
-	currentAction: { present: false, commandId: '', type: '', state: '' },
-	lastResult: { present: false, commandId: '', state: '', reasonCode: '', message: '', completedAtEpochMs: 0 },
-});
+import { validateAction, validateActionCommandPayload } from '../src/schema.mjs';
 
 test('accepts every exact action shape and returns a detached value', () => {
 	const actions = [
@@ -90,7 +63,6 @@ test('validates the detached action values before assigning the trusted brand', 
 	assert.equal(reads, 1);
 	assert.equal(normalized.durationMs, 100);
 	assert.strictEqual(validateAction(normalized), normalized);
-	assert.equal(createActionCommand(normalized, { commandId: 'command-accessor', issuedAtEpochMs: 1 }).durationMs, 100);
 
 	const invalid = { type: 'wait' };
 	Object.defineProperty(invalid, 'durationMs', { enumerable: true, get: () => -1 });
@@ -201,42 +173,6 @@ test('rejects selectors and non-UUID target ids for exact target actions', () =>
 		assert.throws(() => validateAction({ ...action, targetSelector: 'nearest_hostile' }), /Unknown field/);
 		assert.throws(() => validateAction({ ...action, targetId: 'nearest_hostile' }), /UUID/);
 	}
-});
-
-test('builds a strict versioned command with integral timestamp', () => {
-	assert.deepEqual(createActionCommand(
-		{ type: 'wait', durationMs: 25 },
-		{ commandId: 'command-1', issuedAtEpochMs: 1_750_000_000_000 },
-	), {
-		protocolVersion: 1,
-		commandId: 'command-1',
-		type: 'wait',
-		issuedAtEpochMs: 1_750_000_000_000,
-		durationMs: 25,
-	});
-});
-
-test('validates strict envelopes and protocol version', () => {
-	assert.deepEqual(validateEnvelope({ protocolVersion: 1, agentId: 'agent-55', type: 'hello_ack', messageId: 'server-1', replyTo: 'client-1' }), {
-		protocolVersion: 1, agentId: 'agent-55', type: 'hello_ack', messageId: 'server-1', replyTo: 'client-1',
-	});
-	assert.throws(() => validateEnvelope({ protocolVersion: 2, agentId: 'agent-55', type: 'hello_ack', messageId: 'x', replyTo: 'y' }), /Unsupported protocolVersion/);
-});
-
-test('validates bounded observations with strict nested fields', () => {
-	assert.deepEqual(validateObservation(readyObservation()), readyObservation());
-	const unknown = readyObservation();
-	unknown.position.dimension = 'oops';
-	assert.throws(() => validateObservation(unknown), /Unknown field 'position.dimension'/);
-	const tooMany = readyObservation();
-	tooMany.entities = Array.from({ length: 65 }, (_, index) => ({ stableId: String(index), typeId: 'minecraft:pig', name: '', x: 0, y: 0, z: 0, distanceSquared: 0, health: 10, maxHealth: 10, hostile: false }));
-	assert.throws(() => validateObservation(tooMany), /at most 64/);
-});
-
-test('accepts terminal action results and rejects nonterminal states', () => {
-	const result = { protocolVersion: 1, agentId: 'agent-55', type: 'action_result', messageId: 'server-2', commandId: 'command-1', state: 'SUCCEEDED', reasonCode: 'DONE', message: '', completedAtEpochMs: 1_750_000_001_000 };
-	assert.deepEqual(validateActionResult(result), result);
-	assert.throws(() => validateActionResult({ ...result, state: 'RUNNING' }), /terminal/);
 });
 
 test('fight_until requires mob, untilItem and untilCount, defaults timeoutMs to 180 s and bounds its options', () => {

@@ -1,3 +1,4 @@
+import { typedError, abortError } from './voice-errors.mjs';
 import { TtsAdmissionQueue } from './tts-admission-queue.mjs';
 import { createServer } from 'node:http';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -1244,11 +1245,6 @@ function isAuthenticationNonce(value) {
 	return typeof value === 'string' && /^[A-Za-z0-9_-]{32}$/.test(value);
 }
 
-function typedError(code, message) {
-	const error = new Error(message);
-	error.code = code;
-	return error;
-}
 
 function awaitAbortable(value, signal) {
 	if (signal.aborted) return Promise.reject(abortReason(signal));
@@ -1276,8 +1272,3 @@ function abortReason(signal) {
 	return error;
 }
 
-function abortError(message) {
-	const error = new Error(message);
-	error.name = 'AbortError';
-	return error;
-}

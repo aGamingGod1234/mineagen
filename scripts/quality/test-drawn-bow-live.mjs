@@ -24,6 +24,7 @@ import { MOD_JAR } from './mod-jar.mjs';
 import { installTickRate, fixtureTickRate } from './watch-replay.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { statCounter, shieldShareVerdict } from './lib/damage-counter.mjs';
+import { Inbox, connectRcon } from './lib/fixture-play.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const USAGE = 'Usage: test-drawn-bow-live.mjs [OUT_DIR] [--strict|--descriptive] under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME (DISTANCES, REPEATS, CASE_SECONDS, DRAWN_MIN_SHARE, RULE_ARMS, SHOOTER, ARENA_JAR)';
@@ -51,16 +52,6 @@ const child = spawn(`${process.env.JAVA_HOME}/bin/java`, [`-Dmineagen.bridgePort
 await writeFile(join(out, 'server.pid'), String(child.pid));
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-class Inbox {
-	events = []; waiters = [];
-	constructor(bridge) { bridge.on('message', (event) => this.accept(event)); bridge.on('ready', (event) => this.accept({ type: 'ready', ...event })); }
-	accept(event) { const index = this.waiters.findIndex((waiter) => waiter.type === event.type && waiter.match(event)); if (index >= 0) this.waiters.splice(index, 1)[0].done(event); else { this.events.push(event); if (this.events.length > 1024) this.events.shift(); } }
-	wait(type, match = () => true, ms = 30000) {
-		const index = this.events.findIndex((event) => event.type === type && match(event));
-		if (index >= 0) return Promise.resolve(this.events.splice(index, 1)[0]);
-		return new Promise((resolveWait, reject) => { const waiter = { type, match, done: (event) => { clearTimeout(timer); resolveWait(event); } }; const timer = setTimeout(() => { this.waiters = this.waiters.filter((entry) => entry !== waiter); reject(new Error(`TIMEOUT ${type}`)); }, ms); this.waiters.push(waiter); });
-	}
-}
 
 let rcon, bridge, record, observation, inbox, revision = 0, ordinal = 0, rate;
 const agent = 'Reflex';
@@ -99,7 +90,7 @@ const acceptance = { startedAt: Date.now() };
 const only = (process.env.REFLEX_ONLY ?? '').split(',').filter(Boolean);
 let o;
 try {
-	for (let attempt = 0; attempt < 150; attempt += 1) { try { rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, connectTimeoutMs: 500, commandTimeoutMs: 5000 }); await rcon.connect(); break; } catch (error) { await rcon?.close(); if (attempt === 149) throw error; await sleep(1000); } }
+	rcon = await connectRcon(port + 1, secret);
 	// FIXTURE_TICK_RATE: each case is set up at 20 (skeleton and arrows cleared, health topped up, the rule echoed) and
 	// the server runs at the fixture rate from the skeleton's summon to the end of the CASE_SECONDS window, which is game
 	// time on the fixture clock. The counters are read back at 20.

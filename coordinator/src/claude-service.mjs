@@ -25,6 +25,7 @@ import { recordProviderTurn } from './provider-turn-recorder.mjs';
 import { estimateTokenCostUsd } from './call-cost.mjs';
 import { reportVisibleOutput } from './verbose-output.mjs';
 import { parseClaudeRateLimitEvent } from './provider-discovery.mjs';
+import { createSilenceDeadline as createSharedSilenceDeadline, nativeToken, resolveSteerInput, validateControlProtocol, withDeadline } from './provider-common.mjs';
 
 export const CLAUDE_MODELS = Object.freeze({
 	'claude-opus-5-5': 'Claude Opus 5.5',
@@ -34,7 +35,6 @@ export const CLAUDE_MODELS = Object.freeze({
 // Claude agents are offered only Low through High; xhigh and max are deliberately excluded.
 export const CLAUDE_REASONING_EFFORTS = Object.freeze(['low', 'medium', 'high']);
 
-const CONTROL_PROTOCOLS = new Set(['arena_script', 'native_tools', 'goal_spec']);
 const MCP_SERVER_NAME = 'minecraft';
 const DEFAULT_PLANNING_TIMEOUT_MS = 120_000;
 const DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
@@ -2055,12 +2055,6 @@ function discardPendingSteer(pending) {
 	try { pending.onDiscard?.(); } catch { /* cleanup reporting cannot interrupt the next steer */ }
 }
 
-async function resolveSteerInput(input) {
-	const resolved = typeof input === 'function' ? await input() : input;
-	if (typeof resolved !== 'string' || resolved.trim().length === 0) throw new TypeError('native steer builder must return nonblank text');
-	return resolved;
-}
-
 function mcpContent({ success, contentItems }) {
 	return {
 		content: contentItems.map((item) => ({ type: 'text', text: item.text })),
@@ -2069,45 +2063,7 @@ function mcpContent({ success, contentItems }) {
 }
 
 function createSilenceDeadline(timeoutMs, schedule, cancelSchedule) {
-	let handle = null;
-	let generation = 0;
-	let disposed = false;
-	let paused = 0;
-	let rejectDeadline;
-	const promise = new Promise((_, reject) => { rejectDeadline = reject; });
-	void promise.catch(() => {});
-	const clear = () => {
-		generation += 1;
-		if (handle !== null) cancelSchedule(handle);
-		handle = null;
-	};
-	const restart = () => {
-		if (disposed) return;
-		clear();
-		if (paused > 0) return;
-		const expected = generation;
-		handle = schedule(() => {
-			if (disposed || generation !== expected) return;
-			handle = null;
-			rejectDeadline(new ClaudeProviderError('PLANNING_TIMEOUT', `Claude provider was silent for ${timeoutMs} ms`));
-		}, timeoutMs);
-	};
-	return {
-		promise,
-		restart,
-		pause() { paused += 1; clear(); },
-		resume() { paused = Math.max(0, paused - 1); restart(); },
-		dispose() { disposed = true; clear(); },
-	};
-}
-
-function withDeadline(promise, timeoutMs, schedule, cancelSchedule, createError) {
-	let handle;
-	const timeout = new Promise((_, reject) => {
-		handle = schedule(() => reject(createError()), timeoutMs);
-		handle?.unref?.();
-	});
-	return Promise.race([promise, timeout]).finally(() => cancelSchedule(handle));
+	return createSharedSilenceDeadline(timeoutMs, schedule, cancelSchedule, () => new ClaudeProviderError('PLANNING_TIMEOUT', `Claude provider was silent for ${timeoutMs} ms`), { refCounted: true });
 }
 
 function validateServiceConfig(config) {
@@ -2154,11 +2110,6 @@ function validateProfile(value, config) {
 	if (profile.provider !== 'claude') throw new ClaudeProviderError('PROVIDER_MISMATCH', `Expected claude profile, received ${profile.provider}`);
 	if (!config.models.includes(profile.model)) throw new ClaudeProviderError('UNSUPPORTED_MODEL', `claude model '${profile.model}' is not configured`);
 	return profile;
-}
-
-function validateControlProtocol(value) {
-	if (!CONTROL_PROTOCOLS.has(value)) throw new TypeError("controlProtocol must be 'arena_script', 'native_tools', or 'goal_spec'");
-	return value;
 }
 
 function assertSameSession(entry, profile, protocol) {
@@ -2241,7 +2192,6 @@ function boundedArguments(args) {
 }
 
 function excerpt(value) { return JSON.stringify(redactCredentialText(typeof value === 'string' ? value : JSON.stringify(value ?? '')).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 512)); }
-function nativeToken(value) { return Number.isSafeInteger(value) && value >= 0 ? value : null; }
 function finiteDuration(value) { return Number.isFinite(value) && value >= 0 ? Math.round(value) : null; }
 function requireText(value, field) { if (typeof value !== 'string' || value.trim().length === 0) throw new TypeError(`${field} must be nonblank`); return value.trim(); }
 function requireStringArray(value, field) { if (!Array.isArray(value) || value.length === 0) throw new TypeError(`${field} must be a nonempty array`); return [...new Set(value.map((entry) => requireText(entry, field)))]; }
