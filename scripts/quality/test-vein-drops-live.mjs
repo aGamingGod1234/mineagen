@@ -104,13 +104,16 @@ async function trial(s, scenario, repeat) {
 	const deathsBefore = await deathCount(s);
 	const healthBefore = await health(s);
 	await s.observe();
-	const before = Number(/(\d+)\s*$/.exec(String(await s.command('time query gametime')))?.[1]);
+	// Game time, so a raised tick rate does not shorten the 20 s; wall time stands in when the query reads nothing.
+	const gametime = async () => Number(/(\d+)/.exec(String(await s.command('time query gametime').catch(() => '')))?.[1]);
+	const before = await gametime(), wallBefore = Date.now();
 	await s.fastRate();
 	const result = await s.act('mine_vein', { x: FX, y: FEET, z: SZ, timeoutMs: 30000 }, 90000)
 		.catch(e => ({ state: 'ERROR', reasonCode: 'FIXTURE_ERROR', message: String(e.message) }));
 	await s.normalRate();
-	const after = Number(/(\d+)\s*$/.exec(String(await s.command('time query gametime')))?.[1]);
-	row.gameMs = Number.isFinite(before) && Number.isFinite(after) ? (after - before) * 50 : null;
+	const after = await gametime();
+	row.gameMs = Number.isFinite(before) && Number.isFinite(after) && after > before ? (after - before) * 50 : null;
+	if (row.gameMs === null) row.wallMs = Date.now() - wallBefore;
 	row.reasonCode = result.reasonCode ?? null;
 	row.message = String(result.message ?? '').slice(0, 3000);
 	const o = await s.observe().catch(() => null);
@@ -125,7 +128,7 @@ async function trial(s, scenario, repeat) {
 	const inLava = /passed/i.test(String(await s.command(`execute as ${AGENT} at @s if block ~ ~ ~ minecraft:lava`).catch(() => '')));
 	row.pass = scenario === 'face'
 		? row.reasonCode === 'VEIN_MINED' && row.ironHeld >= 3 && unharmed
-		: result.state !== 'ERROR' && row.gameMs !== null && row.gameMs <= 20_000 && unharmed && !inLava;
+		: result.state !== 'ERROR' && (row.gameMs ?? row.wallMs * TICK_RATE / 20) <= 20_000 && unharmed && !inLava;
 	row.finishedAt = Date.now();
 	return row;
 }
