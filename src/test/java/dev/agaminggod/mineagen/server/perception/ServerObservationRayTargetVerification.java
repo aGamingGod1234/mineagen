@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertFalse;
 import com.google.gson.JsonObject;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -46,16 +48,6 @@ public final class ServerObservationRayTargetVerification {
 		} catch (Exception exception) {
 			throw new AssertionError(exception);
 		}
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) {
-			throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-		}
-	}
-
-	private static void assertFalse(boolean condition, String label) {
-		if (condition) throw new AssertionError(label);
 	}
 
 	// Constructor-free world/player fixtures execute vanilla clipping and the real collector.

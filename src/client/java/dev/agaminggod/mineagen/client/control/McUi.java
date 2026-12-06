@@ -2,7 +2,6 @@ package dev.agaminggod.mineagen.client.control;
 
 import dev.agaminggod.mineagen.client.compat.McClientCompat;
 
-import com.mojang.blaze3d.platform.IconSet;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.Image;

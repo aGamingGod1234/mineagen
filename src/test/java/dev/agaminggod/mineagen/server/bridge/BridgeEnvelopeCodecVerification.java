@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.bridge;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.protocol.ProtocolConstants;
@@ -148,9 +149,4 @@ public final class BridgeEnvelopeCodecVerification {
 		}
 	}
 
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) {
-			throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-		}
-	}
 }

@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.input;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import carpet.fakes.ServerPlayerInterface;
 import carpet.helpers.EntityPlayerActionPack;
 import dev.agaminggod.mineagen.agent.AgentId;
@@ -8,7 +9,6 @@ import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Input;
@@ -320,7 +320,4 @@ public final class CarpetInputStateVerification {
 		@Override public void swing(InteractionHand hand) { }
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

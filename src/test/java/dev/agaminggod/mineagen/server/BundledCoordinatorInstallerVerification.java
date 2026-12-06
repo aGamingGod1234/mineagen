@@ -1,5 +1,9 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
+import static dev.agaminggod.mineagen.verification.Verify.deleteTree;
+import static dev.agaminggod.mineagen.verification.Verify.restoreProperty;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -979,23 +983,6 @@ public final class BundledCoordinatorInstallerVerification {
 	private record EntryData(String path, String hash) {
 	}
 
-	private static void deleteTree(Path root) throws IOException {
-		if (!Files.exists(root)) return;
-		try (var paths = Files.walk(root)) {
-			for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
-		}
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!java.util.Objects.equals(expected, actual)) {
-			throw new AssertionError(label + ": expected=" + expected + ", actual=" + actual);
-		}
-	}
-
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
-	}
-
 	private static void assertFalse(boolean condition, String label) {
 		assertTrue(!condition, label);
 	}
@@ -1009,8 +996,4 @@ public final class BundledCoordinatorInstallerVerification {
 		assertEquals(expected, permissions, label);
 	}
 
-	private static void restoreProperty(String name, String value) {
-		if (value == null) System.clearProperty(name);
-		else System.setProperty(name, value);
-	}
 }

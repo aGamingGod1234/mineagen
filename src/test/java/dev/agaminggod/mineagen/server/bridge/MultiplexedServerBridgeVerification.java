@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.bridge;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.serialization.Codec;
@@ -45,7 +47,6 @@ import java.lang.reflect.Field;
 import java.net.ServerSocket;
 import java.lang.reflect.Method;
 import java.net.InetAddress;
-import java.net.Proxy;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
@@ -5398,14 +5399,6 @@ public final class MultiplexedServerBridgeVerification {
 			return;
 		}
 		throw new AssertionError(label + " did not throw " + code);
-	}
-
-	private static void assertTrue(boolean value, String label) {
-		if (!value) throw new AssertionError(label);
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
 	}
 
 	private static void assertThrows(Class<? extends Throwable> type, Runnable action, String label) {

@@ -38,10 +38,6 @@ public final class AgentRuntimeRouter {
 		return registry.completeGoal(agentId, goalRevision, System.currentTimeMillis());
 	}
 
-	public AgentTransition goalSatisfied(AgentId agentId, long goalRevision, GoalEvidence evidence) {
-		return registry.satisfyGoal(agentId, goalRevision, evidence, System.currentTimeMillis());
-	}
-
 	public AgentRecord coordinatorCompleted(AgentId agentId, long goalRevision) {
 		return registry.coordinatorCompleted(agentId, goalRevision, System.currentTimeMillis());
 	}

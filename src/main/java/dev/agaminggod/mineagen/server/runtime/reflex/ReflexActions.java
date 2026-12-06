@@ -4587,10 +4587,6 @@ final class ReflexActions {
 					+ " s (raw 1 HP/s); dry ground does not extinguish" : "; no longer burning";
 		}
 
-		static boolean touchesFire(ServerPlayer player) {
-			return HazardExits.contact(player) == HazardExits.Contact.FIRE;
-		}
-
 		/** Lava within {@code radius} horizontal cells of the feet or head cell, or up to two above the head. */
 		private static boolean lavaWithin(ServerPlayer player, GridPosition cell, int radius) {
 			BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();

@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentId;
 import java.lang.reflect.Field;
@@ -128,5 +129,4 @@ public final class PerceivedHarmVerification {
 		return 1;
 	}
 
-	private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 }

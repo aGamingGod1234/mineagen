@@ -24,6 +24,7 @@ import { MOD_JAR } from './mod-jar.mjs';
 import { installTickRate, unshownTickRate } from './watch-replay.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { damageCounter, recordDamageEvidence, deathCounter, recordDeathEvidence } from './lib/damage-counter.mjs';
+import { Inbox, connectRcon } from './lib/fixture-play.mjs';
 
 const USAGE = 'Usage: slot.sh live node scripts/quality/test-end-knockoff-live.mjs OUT (ARENA_JAR names the jar; KNOCKOFF_RULES=main leaves out default-end-fall)';
 if (process.argv.includes('--help')) { console.log(USAGE + '\n' + EDIT_LOOP_HELP + '\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
@@ -46,12 +47,6 @@ const log = await open(join(out, 'server.log'), 'a');
 const child = spawn(`${process.env.JAVA_HOME}/bin/java`, [`-Dmineagen.bridgePort=${port}`, '-Dmineagen.coordinatorAutoStart=false', `-Dmineagen.bridgeSecretFile=${join(out, 'secret.txt')}`, '-Xms512M', '-Xmx2G', '-jar', 'fabric-server-launch.jar', 'nogui'], { cwd: server, stdio: ['ignore', log.fd, log.fd] });
 await writeFile(join(out, 'server.pid'), String(child.pid));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-class Inbox {
-	events = []; waiters = [];
-	constructor(bridge) { bridge.on('message', e => this.accept(e)); bridge.on('ready', e => this.accept({ type: 'ready', ...e })); }
-	accept(e) { const i = this.waiters.findIndex(w => w.type === e.type && w.match(e)); if (i >= 0) this.waiters.splice(i, 1)[0].done(e); else { this.events.push(e); if (this.events.length > 1024) this.events.shift(); } }
-	wait(type, match = () => true, ms = 30000) { const i = this.events.findIndex(e => e.type === type && match(e)); if (i >= 0) return Promise.resolve(this.events.splice(i, 1)[0]); return new Promise((res, rej) => { const w = { type, match, done: e => { clearTimeout(t); res(e); } }; const t = setTimeout(() => { this.waiters = this.waiters.filter(x => x !== w); rej(new Error(`TIMEOUT ${type}`)); }, ms); this.waiters.push(w); }); }
-}
 let rcon, bridge, record, observation, inbox, revision = 0, rate;
 const agent = 'Climber';
 const command = async s => {
@@ -72,7 +67,7 @@ const PILLAR = POUR || process.env.KNOCKOFF_PILLAR === '1';
 // The pour room's bridge runs east from the column top to here, past the island's edge at CX + 10.
 const BRIDGE_OUT = 14;
 try {
-	for (let i = 0; i < 150; i++) { try { rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, connectTimeoutMs: 500, commandTimeoutMs: 5000 }); await rcon.connect(); break; } catch (e) { await rcon?.close(); if (i === 149) throw e; await sleep(1000); } }
+	rcon = await connectRcon(port + 1, secret);
 	rate = installTickRate({ command: text => command(text) }, unshownTickRate('not played in the 20 v 60 TPS A/B'));
 	bridge = new MultiplexedServerBridge({ port, secret }, {}); inbox = new Inbox(bridge);
 	bridge.on('observation', e => { rate.clock.observe(e.payload?.world?.gameTime); if (e.agentId === record?.agentId && e.payload.ready) observation = e.payload; });

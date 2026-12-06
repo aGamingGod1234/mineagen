@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.pov;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.pov.OperatorInputPayload;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
@@ -677,10 +678,6 @@ public final class OperatorBodyControlVerification {
 	private static AgentInputState state(float forward, boolean attack) {
 		return new AgentInputState(forward, 0.0F, false, false, false, attack, false, 0.0F, 0.0F, 0,
 				InteractionHand.MAIN_HAND);
-	}
-
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
 	}
 
 	private static final class RecordingSink implements InputStateSink {

@@ -84,14 +84,6 @@ export class RecoveryProgressStore {
 	}
 }
 
-export function wrapObservationWithRecovery(observation, snapshot) {
-	return attachRecovery(observation, snapshot);
-}
-
-export function deriveRecoveryFacts(record, observation = {}) {
-	return deriveRecovery(record, observation);
-}
-
 export function hasDurableObservationFacts(observation) {
 	if (observation === null || typeof observation !== 'object') return false;
 	return observation.death != null

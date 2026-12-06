@@ -2,7 +2,6 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.compat.McCompat;
 
-import carpet.helpers.EntityPlayerActionPack;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.LocalPathfinder;
 import dev.agaminggod.mineagen.client.navigation.PathNode;

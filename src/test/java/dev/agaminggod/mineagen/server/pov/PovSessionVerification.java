@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.pov;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -424,11 +425,6 @@ public final class PovSessionVerification {
 			return new PovExitReason.Observation(mode, online, alive, mayControl, dimensionChanged, moved,
 					registered, present, elsewhere, damage);
 		}
-	}
-
-	private static void check(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
-		pass(label);
 	}
 
 	private static boolean stays(Observed observed) {

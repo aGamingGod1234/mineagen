@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import java.util.Objects;
 
 public final class BreakSpeedAdvisorVerification {
@@ -25,9 +26,4 @@ public final class BreakSpeedAdvisorVerification {
 		return 12;
 	}
 
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!Objects.equals(expected, actual)) {
-			throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-		}
-	}
 }

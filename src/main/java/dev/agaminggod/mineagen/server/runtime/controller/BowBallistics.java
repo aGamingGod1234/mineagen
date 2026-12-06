@@ -49,17 +49,6 @@ public final class BowBallistics {
 		return Double.NaN;
 	}
 
-	/** The flight ticks to cover {@code horizontal} blocks at this pitch, or -1 when it never does. */
-	static int ticksTo(double horizontal, double pitch, double speed) {
-		double x = 0.0D, vx = Math.cos(pitch) * speed;
-		for (int tick = 1; tick <= MAX_TICKS; tick++) {
-			x += vx;
-			if (x >= horizontal) return tick;
-			vx *= DRAG;
-		}
-		return -1;
-	}
-
 	/** Launch pitch (radians, positive up) of the low arc through ({@code horizontal}, {@code rise}), or NaN out of range. */
 	static double pitch(double horizontal, double rise, double speed) {
 		if (speed <= 0.0D) return Double.NaN;

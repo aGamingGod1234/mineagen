@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import java.util.Collections;
 import java.util.List;
 import net.minecraft.world.phys.Vec3;
@@ -37,7 +38,4 @@ public final class ActionResultFactsVerification {
 		return 20 + FailureBlockerVerification.verify() + dev.agaminggod.mineagen.server.runtime.controller.AcquiredResultTerrainVerification.verify();
 	}
 
-	private static void assertEquals(Object expected, Object actual, String message) {
-		if (!java.util.Objects.equals(expected, actual)) throw new AssertionError(message + " expected=" + expected + " actual=" + actual);
-	}
 }

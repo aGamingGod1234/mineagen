@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import java.util.UUID;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -30,7 +31,4 @@ public final class PickupReceiptsVerification {
 		return 8;
 	}
 
-	private static void assertEquals(Object expected, Object actual, String message) {
-		if (!java.util.Objects.equals(expected, actual)) throw new AssertionError(message + " expected=" + expected + " actual=" + actual);
-	}
 }

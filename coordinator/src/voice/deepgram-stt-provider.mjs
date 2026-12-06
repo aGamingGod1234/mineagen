@@ -1,3 +1,4 @@
+import { typedError } from './voice-errors.mjs';
 import { readBoundedResponseBody } from './bounded-response-body.mjs';
 
 const DEFAULT_ENDPOINT = 'https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&language=en&encoding=linear16&sample_rate=48000&channels=1';
@@ -78,8 +79,3 @@ export class NoSttProvider {
 	}
 }
 
-function typedError(code, message) {
-	const error = new Error(message);
-	error.code = code;
-	return error;
-}

@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.bridge;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.server.AgentSavedData;
 import dev.agaminggod.mineagen.server.AgentChatSanitizer;
@@ -187,12 +188,6 @@ public final class AgentVerboseVerification {
 			BridgeEnvelopeCodec codec
 	) throws Exception {
 		return MultiplexedServerBridgeVerification.pollBridgeResponse(bridge, socket, reader, codec);
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!java.util.Objects.equals(expected, actual)) {
-			throw new AssertionError(label + ": expected=" + expected + ", actual=" + actual);
-		}
 	}
 
 	private static void assertThrows(Runnable action, String label) {

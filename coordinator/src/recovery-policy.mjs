@@ -97,10 +97,6 @@ export function classifyRecoveryFailure(errorOrCode) {
 	});
 }
 
-export function isRecoveryFailure(errorOrCode) {
-	return classifyRecoveryFailure(errorOrCode).retryable;
-}
-
 function normalizeCode(value) {
 	return typeof value === 'string' && /^[A-Z0-9_]{1,128}$/.test(value) ? value : 'UNKNOWN_ERROR';
 }

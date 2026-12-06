@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import com.google.gson.JsonObject;
 import java.lang.reflect.Field;
 import java.util.List;
@@ -10,7 +11,6 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
 import dev.agaminggod.mineagen.compat.McEntityTypes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -132,5 +132,4 @@ public final class PlayerHudInspectionVerification {
 		@Override public net.minecraft.world.level.block.state.BlockState getBlockState(BlockPos position) { return net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(); }
 	}
 
-	private static void check(boolean condition, String label) { if (!condition) throw new AssertionError(label); }
 }

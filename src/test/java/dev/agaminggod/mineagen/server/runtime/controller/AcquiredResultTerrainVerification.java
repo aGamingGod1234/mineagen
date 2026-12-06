@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import java.util.HashMap;
 import java.util.Map;
@@ -45,7 +46,4 @@ public final class AcquiredResultTerrainVerification {
 		return 10;
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

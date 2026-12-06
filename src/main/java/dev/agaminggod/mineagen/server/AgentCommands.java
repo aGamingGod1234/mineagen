@@ -12,7 +12,6 @@ import dev.agaminggod.mineagen.agent.AgentGameMode;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.agent.AgentTransition;
-import dev.agaminggod.mineagen.control.AgentControlCatalog;
 import dev.agaminggod.mineagen.control.AgentControlCommandBuilder;
 import dev.agaminggod.mineagen.pov.PovMode;
 import dev.agaminggod.mineagen.server.pov.PovCommands;

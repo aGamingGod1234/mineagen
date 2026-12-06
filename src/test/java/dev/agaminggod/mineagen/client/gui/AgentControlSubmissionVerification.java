@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.client.gui;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class AgentControlSubmissionVerification {
@@ -46,10 +47,6 @@ public final class AgentControlSubmissionVerification {
 		assertEquals(2, retryCommands.get(), "retry dispatches only after the failed transport");
 		assertEquals(1, retryCloses.get(), "only an accepted retry closes the UI");
 		return 7;
-	}
-
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
 	}
 
 	private static void assertEquals(int expected, int actual, String label) {

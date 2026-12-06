@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.world.level.block.Blocks;
@@ -51,9 +52,4 @@ public final class SkyOpenVerification {
 		System.out.println("PASS: " + verify() + " sky above assertions");
 	}
 
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) {
-			throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-		}
-	}
 }

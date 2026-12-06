@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 public final class FailureChatThrottleVerification {
 	private FailureChatThrottleVerification() {
 	}
@@ -19,7 +20,4 @@ public final class FailureChatThrottleVerification {
 		return 7;
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

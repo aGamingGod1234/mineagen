@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import dev.agaminggod.mineagen.control.AgentControlRedaction;
 import dev.agaminggod.mineagen.control.AgentControlSnapshot;
 import java.util.List;
@@ -47,7 +48,4 @@ public final class CoordinatorExhaustedStatusSnapshotVerification {
 		return assertions + 1;
 	}
 
-	private static void assertTrue(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

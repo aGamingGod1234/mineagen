@@ -1,5 +1,8 @@
 package dev.agaminggod.mineagen.server.runtime;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertFalse;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentGameMode;
@@ -1194,18 +1197,6 @@ public final class ServerActionExecutorVerification {
 		} catch (ReflectiveOperationException exception) {
 			throw new AssertionError("could not allocate item-pickup cleanup probe", exception);
 		}
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-	}
-
-	private static void assertTrue(boolean value, String label) {
-		if (!value) throw new AssertionError(label);
-	}
-
-	private static void assertFalse(boolean value, String label) {
-		if (value) throw new AssertionError(label);
 	}
 
 	private static void assertDoesNotThrow(Runnable action, String label) {

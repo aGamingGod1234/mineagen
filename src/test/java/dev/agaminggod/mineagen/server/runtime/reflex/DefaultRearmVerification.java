@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.reflex;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
 import java.util.Map;
@@ -102,7 +103,4 @@ public final class DefaultRearmVerification {
 		return Map.of(id, new ReflexScheduler.Sense(truth, false));
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

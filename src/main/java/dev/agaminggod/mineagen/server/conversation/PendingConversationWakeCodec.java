@@ -2,7 +2,6 @@ package dev.agaminggod.mineagen.server.conversation;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
@@ -12,7 +11,6 @@ import dev.agaminggod.mineagen.agent.AgentGoal;
 import dev.agaminggod.mineagen.agent.AgentGoalCodec;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.goal.GoalStatus;
-import java.util.ArrayList;
 import java.util.UUID;
 
 public final class PendingConversationWakeCodec {

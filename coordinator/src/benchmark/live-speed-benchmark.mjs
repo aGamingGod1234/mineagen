@@ -154,69 +154,6 @@ export function deriveRunMetrics({ traceRows = [], protocolRows = [], goalStarte
 	});
 }
 
-export function summarizeSpeedBenchmark(runs = []) {
-	const groups = new Map();
-	for (const run of runs) {
-		const profile = normalizeProfile(run.profile);
-		const key = [run.scenario, profile.provider, profile.model, profile.reasoningEffort, profile.serviceTier].join('|');
-		if (!groups.has(key)) groups.set(key, { scenario: run.scenario, profile, runs: [] });
-		groups.get(key).runs.push(run);
-	}
-	return [...groups.values()].map((group) => {
-		const passedRuns = group.runs.filter((run) => run.status === 'PASSED' && run.metrics);
-		const metricNames = ['wallTimeMs', 'wallTimeToVerifiedMs', 'wallTimeToObjectiveMs', 'modelRounds', 'costEstimateUsd', 'medianModelRoundMs', 'p90ModelRoundMs', 'bodyIdleTimeMs', 'bodyIdleShare', 'actionsPerMinute'];
-		const metrics = Object.fromEntries(metricNames.map((name) => [name, summarizeSamples(passedRuns.map((run) => run.metrics?.[name]))]));
-		const tokens = Object.fromEntries(['input', 'cacheRead', 'cacheWrite', 'output'].map((name) => [name, summarizeSamples(passedRuns.map((run) => run.metrics?.tokens?.[name]))]));
-		const tickTime = Object.fromEntries(['meanMs', 'p95Ms', 'maxMs'].map((name) => [name, summarizeSamples(passedRuns.map((run) => run.metrics?.tickTime?.[name]))]));
-		return Object.freeze({ scenario: group.scenario, profile: group.profile, attempts: group.runs.length, passed: passedRuns.length,
-			failed: group.runs.length - passedRuns.length, metrics, tokens, tickTime });
-	});
-}
-
-export function compareSpeedBenchmarks(baseline, candidate) {
-	const baselineSummary = summarizeSpeedBenchmark(baseline?.runs ?? []);
-	const candidateSummary = summarizeSpeedBenchmark(candidate?.runs ?? []);
-	const candidates = new Map(candidateSummary.map((row) => [summaryKey(row), row]));
-	return baselineSummary.map((before) => {
-		const after = candidates.get(summaryKey(before)) ?? null;
-		const dimensions = ['wallTimeMs', 'wallTimeToVerifiedMs', 'actionsPerMinute', 'costEstimateUsd', 'medianModelRoundMs', 'p90ModelRoundMs', 'bodyIdleShare'];
-		const change = Object.fromEntries(dimensions.map((name) => {
-			const baselineMedian = before.metrics[name]?.median ?? null;
-			const candidateMedian = after?.metrics[name]?.median ?? null;
-			const delta = baselineMedian === null || candidateMedian === null ? null : round(candidateMedian - baselineMedian, 3);
-			return [name, { delta, percent: baselineMedian === null || baselineMedian === 0 || candidateMedian === null ? null : round(delta / baselineMedian * 100, 3) }];
-		}));
-		return Object.freeze({ scenario: before.scenario, profile: before.profile,
-			baseline: { attempts: before.attempts, passed: before.passed, wallTimeMs: before.metrics.wallTimeMs, wallTimeToVerifiedMs: before.metrics.wallTimeToVerifiedMs,
-				costEstimateUsd: before.metrics.costEstimateUsd, p90ModelRoundMs: before.metrics.p90ModelRoundMs },
-			candidate: after === null ? null : { attempts: after.attempts, passed: after.passed, wallTimeMs: after.metrics.wallTimeMs, wallTimeToVerifiedMs: after.metrics.wallTimeToVerifiedMs,
-				costEstimateUsd: after.metrics.costEstimateUsd, p90ModelRoundMs: after.metrics.p90ModelRoundMs }, change });
-	});
-}
-
-export function formatSpeedSummaryMarkdown(report) {
-	const rows = summarizeSpeedBenchmark(report.runs ?? []);
-	const lines = [
-		'# Live speed benchmark', '',
-		`- Base commit: \`${report.sourceCommit ?? 'unknown'}\``,
-		`- Seed: \`${report.seed ?? SPEED_BENCHMARK_SEED}\``,
-		`- Captured: ${report.capturedAt ?? 'unknown'}`,
-		'- Method: live headless Fabric server, real coordinator and provider CLI sessions; one fresh arena per repetition.',
-		'- Cost uses the shared token-cost proxy: Codex fast tier is modeled at 2x and Claude weights are fitted to reported CLI costs. It does not represent subscription billing.',
-		'- Body idle and model round times come from coordinator traces observed by the harness on approximately 20 ms polls because trace rows have no wall timestamps.',
-		'- Tick mean/p95/max are statistics of periodic RCON tick-query samples, not a full per-tick histogram.', '',
-		'- Spread is the maximum minus minimum among successful repetitions.',
-		'| Scenario | Provider / model | Passed | Goal wall time median (spread) | Verified wall time median (spread) | Rounds | Uncached input / cache read / cache write / output tokens | Cost median | Model round p50 / p90 | Body idle median / share | Actions/min | Tick mean / p95 / max |',
-		'|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
-	];
-	for (const row of rows) {
-		const p = row.profile, m = row.metrics, tokens = row.tokens, tick = row.tickTime;
-		lines.push(`| ${row.scenario} | ${p.provider} / ${p.model} (${p.reasoningEffort}, ${p.serviceTier}) | ${row.passed}/${row.attempts} | ${formatSpread(m.wallTimeMs, ' ms')} | ${formatSpread(m.wallTimeToVerifiedMs, ' ms')} | ${formatSpread(m.modelRounds, '')} | ${formatSpread(tokens.input, '')} / ${formatSpread(tokens.cacheRead, '')} / ${formatSpread(tokens.cacheWrite, '')} / ${formatSpread(tokens.output, '')} | ${formatSpread(m.costEstimateUsd, ' USD')} | ${formatSpread(m.medianModelRoundMs, ' ms')} / ${formatSpread(m.p90ModelRoundMs, ' ms')} | ${formatSpread(m.bodyIdleTimeMs, ' ms')} / ${formatSpread(m.bodyIdleShare, '%', 100)} | ${formatSpread(m.actionsPerMinute, '')} | ${formatSpread(tick.meanMs, ' ms')} / ${formatSpread(tick.p95Ms, ' ms')} / ${formatSpread(tick.maxMs, ' ms')} |`);
-	}
-	lines.push('', '## Run notes', '', 'Each attempt is stored in the JSON with its status, trace-derived metrics, objective verification, tick samples, and artifact directory. A failed or timed-out run remains in the results and does not contribute to successful-run medians.', '');
-	return lines.join('\n');
-}
-
 function normalizeProfile(profile) {
 	if (!profile || typeof profile !== 'object' || Array.isArray(profile)) throw new TypeError('profile must be an object');
 	for (const field of ['provider', 'model', 'reasoningEffort', 'serviceTier']) if (typeof profile[field] !== 'string' || profile[field].trim() === '') throw new TypeError(`profile.${field} must be nonblank`);
@@ -329,22 +266,10 @@ function percentile(values, fraction) {
 	if (fraction === 0.5 && clean.length % 2 === 0) return round((clean[clean.length / 2 - 1] + clean[clean.length / 2]) / 2, 3);
 	return round(clean[Math.ceil(clean.length * fraction) - 1], 3);
 }
-function summarizeSamples(values) {
-	const clean = values.filter(Number.isFinite).sort((a, b) => a - b);
-	if (!clean.length) return Object.freeze({ count: 0, median: null, min: null, max: null, spread: null });
-	const median = percentile(clean, 0.5);
-	return Object.freeze({ count: clean.length, median, min: round(clean[0], 3), max: round(clean.at(-1), 3), spread: round(clean.at(-1) - clean[0], 3) });
-}
 function summarizeTickSamples(values) {
 	const clean = values.filter(Number.isFinite);
 	return Object.freeze({ count: clean.length, meanMs: clean.length ? round(clean.reduce((sum, value) => sum + value, 0) / clean.length, 3) : null,
 		p95Ms: percentile(clean, 0.95), maxMs: clean.length ? round(Math.max(...clean), 3) : null });
 }
-function summaryKey(row) { return [row.scenario, row.profile.provider, row.profile.model, row.profile.reasoningEffort, row.profile.serviceTier].join('|'); }
 function tokenValue(value, fallback = 0) { return Number.isFinite(value) && value >= 0 ? value : fallback; }
 function round(value, places = 3) { const factor = 10 ** places; return Math.round(value * factor) / factor; }
-function formatSpread(summary, suffix, multiplier = 1) {
-	if (summary?.median === null || summary === null || summary === undefined) return 'n/a';
-	const median = round(summary.median * multiplier, 3), spread = round(summary.spread * multiplier, 3);
-	return `${median}${suffix} (${spread}${suffix})`;
-}

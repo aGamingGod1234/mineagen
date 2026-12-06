@@ -91,18 +91,6 @@ public final class AgentControlClient {
 		return catalogAuthoritative;
 	}
 
-	public static String openControlKeyLabel() {
-		return OPEN_CONTROL.getTranslatedKeyMessage().getString();
-	}
-
-	public static Set<String> hiddenAgentIds() {
-		return HIDDEN_AGENT_IDS;
-	}
-
-	public static Set<String> automaticAgentIds() {
-		return AUTOMATIC_AGENT_IDS;
-	}
-
 	public static Set<String> knownAgentIds() {
 		return KNOWN_AGENT_IDS;
 	}

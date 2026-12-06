@@ -130,10 +130,6 @@ public final class DangerLog {
 		return taken;
 	}
 
-	public boolean threatOpen() {
-		return !open.isEmpty();
-	}
-
 	/** One Watcher tick: dangers the scan found, the firing running now (or null) and the action running now (or null). */
 	public void observe(List<Danger> dangers, long gameTime, long epochMs, FiringNow firing, Command running) {
 		active = running;

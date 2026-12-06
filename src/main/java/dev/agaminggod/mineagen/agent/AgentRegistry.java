@@ -599,18 +599,6 @@ public final class AgentRegistry {
 		}
 	}
 
-	public synchronized AgentRecord updateRecovery(
-			AgentId id,
-			String summary,
-			String inventorySnapshot,
-			long nowEpochMs
-	) {
-		AgentRecord revised = require(id).withRecovery(summary, inventorySnapshot, nowEpochMs);
-		records.put(id, revised);
-		onChange.run();
-		return revised;
-	}
-
 	public synchronized AgentRecord remove(AgentId id) {
 		AgentRecord removed = records.remove(Objects.requireNonNull(id, "id must not be null"));
 		if (removed == null) {

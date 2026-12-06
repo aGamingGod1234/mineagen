@@ -91,6 +91,85 @@ const contentId = text => createHash('sha256').update(text).digest('hex').slice(
 
 export function contractSnapshot({ location, source, ...contract }) { return contract; }
 
+export function readClaimsTable(rawText) {
+	const data = typeof rawText === 'string' ? JSON.parse(rawText) : rawText;
+	if (data.version !== 3) return data;
+	const { files = [], witnesses = [] } = data;
+	const decodeCheck = item => {
+		const w = typeof item === 'number' ? witnesses[item] : item;
+		if (Array.isArray(w)) {
+			const [f, test, kind, extra] = w;
+			const base = { file: files[f], test, type: kind === 'j' ? 'java-behavior' : 'node-behavior' };
+			if (kind === 'j' && !extra?.noCmd) base.command = 'gradlew verifyCore';
+			return extra ? { ...base, ...extra } : base;
+		}
+		return typeof w.file === 'number' ? { ...w, file: files[w.file] } : { ...w };
+	};
+	const decodeLoc = loc => Array.isArray(loc) ? { file: files[loc[0]], line: loc[1] } : loc;
+	const decodeEntry = (entry, isClaim) => {
+		const out = { ...entry, status: entry.status ?? 'checked', location: decodeLoc(entry.location) };
+		if (entry.checks) out.checks = entry.checks.map(decodeCheck);
+		if (entry.documentationChecks) out.documentationChecks = entry.documentationChecks.map(decodeCheck);
+		if (isClaim && entry.contract && !Object.hasOwn(entry.contract, 'id')) out.contract = { id: entry.id, ...entry.contract };
+		return out;
+	};
+	const claims = (data.claims ?? []).map(e => decodeEntry(e, true));
+	const byId = new Map(claims.map(c => [c.id, c]));
+	for (const c of claims) {
+		if (c.contract && !Object.hasOwn(c.contract, 'claim') && c.contract.parent && byId.has(c.contract.parent)) {
+			c.contract = { id: c.contract.id, claim: byId.get(c.contract.parent).contract.claim, ...c.contract };
+		}
+	}
+	return {
+		version: 2,
+		atomicPredicates: (data.atomicPredicates ?? []).map(e => decodeEntry(e, false)),
+		commonRules: data.commonRules ?? [],
+		claims,
+	};
+}
+
+export function formatClaimsTable(table) {
+	const fileIds = new Map(), files = [], witnessIds = new Map(), witnesses = [];
+	const fileId = f => {
+		if (!fileIds.has(f)) { fileIds.set(f, files.length); files.push(f); }
+		return fileIds.get(f);
+	};
+	const encodeCheck = check => {
+		const keys = Object.keys(check);
+		let repr;
+		if (check.type === 'node-behavior' && keys.length === 3 && check.file && check.test) {
+			repr = [fileId(check.file), check.test];
+		} else if (check.type === 'java-behavior' && check.file && check.test && check.command === 'gradlew verifyCore' && keys.length === 4) {
+			repr = [fileId(check.file), check.test, 'j'];
+		} else {
+			repr = check.file !== undefined ? { ...check, file: fileId(check.file) } : { ...check };
+		}
+		const key = JSON.stringify(repr);
+		if (!witnessIds.has(key)) { witnessIds.set(key, witnesses.length); witnesses.push(repr); }
+		return witnessIds.get(key);
+	};
+	const encodeLoc = loc => loc && typeof loc.file === 'string' ? [fileId(loc.file), loc.line] : loc;
+	const parentClaims = new Map((table.claims ?? []).map(c => [c.id, c.contract?.claim]));
+	const encodeEntry = (entry, isClaim) => {
+		const out = { ...entry };
+		if (out.status === 'checked') delete out.status;
+		if (out.location) out.location = encodeLoc(out.location);
+		if (out.checks) out.checks = out.checks.map(encodeCheck);
+		if (out.documentationChecks) out.documentationChecks = out.documentationChecks.map(encodeCheck);
+		if (isClaim && out.contract) {
+			const c = { ...out.contract };
+			if (c.id === out.id) delete c.id;
+			if (c.parent && c.claim !== undefined && parentClaims.get(c.parent) === c.claim) delete c.claim;
+			out.contract = c;
+		}
+		return out;
+	};
+	const atomicPredicates = (table.atomicPredicates ?? []).map(e => encodeEntry(e, false));
+	const claims = (table.claims ?? []).map(e => encodeEntry(e, true));
+	const arr = items => '[\n' + items.map(x => '  ' + JSON.stringify(x)).join(',\n') + '\n]';
+	return `{\n"version": 3,\n"commonRules": ${arr(table.commonRules ?? [])},\n"files": ${arr(files)},\n"witnesses": ${arr(witnesses)},\n"atomicPredicates": ${arr(atomicPredicates)},\n"claims": ${arr(claims)}\n}\n`;
+}
+
 export function contractChanges(current, reviewed) {
 	const entries = new Map(reviewed.map(entry => [entry.id, entry]));
 	const changes = [];

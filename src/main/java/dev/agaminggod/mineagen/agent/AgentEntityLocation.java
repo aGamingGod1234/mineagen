@@ -109,10 +109,6 @@ public record AgentEntityLocation(
 		return exactX.isPresent();
 	}
 
-	public boolean hasView() {
-		return yaw.isPresent();
-	}
-
 	private static void validateFinite(OptionalDouble value, String label) {
 		if (value.isPresent() && !Double.isFinite(value.getAsDouble())) {
 			throw new AgentDomainException("INVALID_ENTITY_LOCATION", label + " must be finite");

@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertFalse;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import dev.agaminggod.mineagen.agent.AgentId;
 
 public final class ResourceLeaseManagerVerification {
@@ -41,11 +43,4 @@ public final class ResourceLeaseManagerVerification {
 		return 12;
 	}
 
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
-	}
-
-	private static void assertFalse(boolean condition, String label) {
-		if (condition) throw new AssertionError(label);
-	}
 }

@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import dev.agaminggod.mineagen.agent.AgentDeathSnapshot;
 import dev.agaminggod.mineagen.agent.AgentLifecycleState;
 import dev.agaminggod.mineagen.agent.AgentRecord;
@@ -71,13 +73,4 @@ public final class AgentDeathCaptureVerification {
 		return assertions + 1;
 	}
 
-	private static void assertTrue(boolean value, String message) {
-		if (!value) throw new AssertionError(message);
-	}
-
-	private static void assertEquals(Object expected, Object actual, String message) {
-		if (!java.util.Objects.equals(expected, actual)) {
-			throw new AssertionError(message + ": expected=" + expected + ", actual=" + actual);
-		}
-	}
 }

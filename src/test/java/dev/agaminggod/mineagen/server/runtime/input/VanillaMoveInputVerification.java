@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.input;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 /** LocalPlayer.modifyInput parity for Carpet bodies: friction, item use, crouch/crawl and diagonal mapping. */
 public final class VanillaMoveInputVerification {
 	private static final float EPSILON = 1.0E-5F;
@@ -68,7 +69,4 @@ public final class VanillaMoveInputVerification {
 		return Math.abs(actual - expected) < EPSILON;
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

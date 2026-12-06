@@ -4,7 +4,6 @@ import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.control.AgentControlAgent;
 import dev.agaminggod.mineagen.control.LiveTaskViewData;
 import dev.agaminggod.mineagen.control.LiveTaskViewPayload;
-import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics;

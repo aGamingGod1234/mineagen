@@ -31,7 +31,6 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.player.Player;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -121,10 +120,6 @@ public final class PovClient {
 		return TRACKER.session().map(PovClientSession::takeover).orElse(false);
 	}
 
-	public static boolean signalLost() {
-		return TRACKER.phase() == PovSessionTracker.Phase.SIGNAL_LOST;
-	}
-
 	/** Asks the server to end the view; permission checks and the actual exit stay server-side. */
 	public static void requestExit() {
 		Minecraft client = Minecraft.getInstance();
@@ -139,11 +134,6 @@ public final class PovClient {
 	/** The exit key, pressed inside a screen (key mappings are only polled with no screen open). */
 	public static boolean isExitKey(net.minecraft.client.input.KeyEvent event) {
 		return EXIT_VIEW.matches(event);
-	}
-
-	/** The exit key's current binding, as the controls screen names it. */
-	public static Component exitKeyName() {
-		return EXIT_VIEW.getTranslatedKeyMessage();
 	}
 
 	public static Optional<PovVitals> vitals() {

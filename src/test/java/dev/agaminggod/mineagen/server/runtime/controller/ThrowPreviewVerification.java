@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.Shapes;
 
@@ -43,5 +44,4 @@ public final class ThrowPreviewVerification {
 		check(!noImpact.has("aimOffset"), "a flight with no impact cell reports no aim offset");
 		return 14;
 	}
-	private static void check(boolean value, String reason) { if (!value) throw new AssertionError(reason); }
 }

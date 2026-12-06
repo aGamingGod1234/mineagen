@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.SplittableRandom;
@@ -318,7 +319,4 @@ public final class SightBlockersVerification {
 		return !ObservationVisibility.lavaBetween(level, eye, target, position);
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

@@ -1,5 +1,8 @@
 package dev.agaminggod.mineagen.server.voice;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertFalse;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -493,17 +496,4 @@ public final class VoiceSubsystemRuntimeVerification {
 		@Override public void close() { }
 	}
 
-	private static void assertTrue(boolean value, String label) {
-		if (!value) throw new AssertionError(label);
-	}
-
-	private static void assertFalse(boolean value, String label) {
-		if (value) throw new AssertionError(label);
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!java.util.Objects.equals(expected, actual)) {
-			throw new AssertionError(label + ": expected=" + expected + ", actual=" + actual);
-		}
-	}
 }

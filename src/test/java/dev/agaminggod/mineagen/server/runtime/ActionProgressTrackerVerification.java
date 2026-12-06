@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 public final class ActionProgressTrackerVerification {
 	private ActionProgressTrackerVerification() {
 	}
@@ -34,9 +35,4 @@ public final class ActionProgressTrackerVerification {
 		return 17;
 	}
 
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) {
-			throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-		}
-	}
 }

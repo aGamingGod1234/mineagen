@@ -38,7 +38,6 @@ import dev.agaminggod.mineagen.server.runtime.input.InputLease;
 import dev.agaminggod.mineagen.server.runtime.input.InputOwner;
 import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController;
 import dev.agaminggod.mineagen.mixin.EntityPlayerActionPackAccessor;
-import dev.agaminggod.mineagen.server.voice.VoiceReceipt;
 import dev.agaminggod.mineagen.server.voice.VoiceRequest;
 import dev.agaminggod.mineagen.server.voice.VoiceSubsystemRuntime;
 import java.util.ArrayList;
@@ -48,7 +47,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -1411,14 +1409,6 @@ public final class ServerActionExecutor {
 
 	private void publish(ServerActionResult result) {
 		attemptPublication(null, retainPublication(result, null));
-	}
-
-	private void publishRespawn(ServerActionResult result, AgentTransition transition, Runnable commit) {
-		respawnResultSink.publish(result, transition, commit);
-		lastResults.put(result.agentId(), result);
-		try {
-			AgentChatReporter.result(manager, manager.registry().require(result.agentId()), result);
-		} catch (AgentDomainException ignored) { }
 	}
 
 	private static ServerActionResult result(

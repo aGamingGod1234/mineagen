@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.voice;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -84,5 +85,4 @@ final class VoiceAudienceDeliveryVerification {
 		check(delivered.equals(List.of(near, driven)), "no human in range: only driven bodies in range get text: " + delivered);
 	}
 
-	private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 }

@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -120,10 +121,6 @@ public final class BreakExposureEvidenceVerification {
 
 	private static BreakExposureEvidence.Snapshot capture(Fixture world) {
 		return BreakExposureEvidence.capture(world, CollisionContext.empty(), EYE, EAST, REMOVED, position -> true);
-	}
-
-	private static void check(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
 	}
 
 	private static final class Fixture implements BlockGetter {

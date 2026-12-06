@@ -66,10 +66,5 @@ public final class CoordinatorLaunchPolicy {
 			exhausted = false;
 			recentExits.clear();
 		}
-
-		/** Kept for source compatibility; supervisors call this only after authenticated stability. */
-		public void resetAfterAuthentication() {
-			resetAfterStability();
-		}
 	}
 }

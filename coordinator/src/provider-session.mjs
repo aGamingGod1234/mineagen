@@ -39,7 +39,3 @@ export function createSessionMetadata(profile, {
 		resetReason,
 	});
 }
-
-export function sameProfileFingerprint(left, right) {
-	return profileFingerprint(left) === profileFingerprint(right);
-}

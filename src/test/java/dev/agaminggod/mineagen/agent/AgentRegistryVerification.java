@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.agent;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import dev.agaminggod.mineagen.agent.goal.GoalEvidence;
 import dev.agaminggod.mineagen.agent.goal.GoalStatus;
 import java.util.ArrayList;
@@ -782,15 +784,4 @@ public final class AgentRegistryVerification {
 		}
 	}
 
-	private static void assertTrue(boolean value, String label) {
-		if (!value) {
-			throw new AssertionError(label + ": expected true");
-		}
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) {
-			throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-		}
-	}
 }

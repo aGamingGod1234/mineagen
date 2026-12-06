@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.input;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.List;
 import net.minecraft.world.InteractionHand;
 
@@ -75,7 +76,6 @@ public final class ControlSequenceVerification {
 	private static ControlSequence.Facts facts(double health, boolean fire) {
 		return new ControlSequence.Facts(health, 20, 300, fire, false, true, false, false, false);
 	}
-	private static void check(boolean value, String reason) { if (!value) throw new AssertionError(reason); }
 	private static void reject(Runnable action, String reason) {
 		try { action.run(); } catch (IllegalArgumentException expected) { return; }
 		throw new AssertionError(reason);

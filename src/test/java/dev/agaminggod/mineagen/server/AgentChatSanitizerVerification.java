@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 public final class AgentChatSanitizerVerification {
 	private AgentChatSanitizerVerification() {
 	}
@@ -49,7 +50,4 @@ public final class AgentChatSanitizerVerification {
 		}
 	}
 
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) throw new AssertionError(label + ": expected=" + expected + ", actual=" + actual);
-	}
 }

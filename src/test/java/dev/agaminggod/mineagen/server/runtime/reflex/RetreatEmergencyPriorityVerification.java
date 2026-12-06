@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.reflex;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -52,7 +53,4 @@ public final class RetreatEmergencyPriorityVerification {
 		return scheduler.step(tick, senses, RUNNING, "", false);
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

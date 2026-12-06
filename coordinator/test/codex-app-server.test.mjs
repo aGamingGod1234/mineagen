@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { buildCodexArgs, checkCodexModelProfile, CodexAgent, CodexProtocolError, CodexStdioTransport, listCodexModels, resolveCodexLaunch, resolveCodexLaunchAsync } from '../src/codex-app-server.mjs';
+import { buildCodexArgs, CodexProtocolError, CodexStdioTransport, listCodexModels, resolveCodexLaunch, resolveCodexLaunchAsync } from '../src/codex-app-server.mjs';
 import { finishDecisionJson } from './provider-decision-fixtures.mjs';
 
 const model = {
@@ -614,92 +614,4 @@ test('Codex desktop discovery writes a shared-sanitized bounded failure', (t) =>
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
-});
-
-test('initializes before catalog validation and thread start', async () => {
-	const transport = new FakeCodexTransport();
-	const agent = new CodexAgent(config, transport);
-	await agent.start();
-	assert.deepEqual(transport.methods(), ['initialize', 'initialized', 'model/list', 'thread/start']);
-	const initialize = transport.calls.find((call) => call.method === 'initialize').params;
-	assert.deepEqual(initialize.capabilities, { experimentalApi: true, requestAttestation: false });
-	assert.equal(transport.calls.find((call) => call.method === 'model/list').params.includeHidden, false);
-	const thread = transport.calls.find((call) => call.method === 'thread/start').params;
-	assert.deepEqual({ model: thread.model, serviceTier: thread.serviceTier, approvalPolicy: thread.approvalPolicy, sandbox: thread.sandbox, dynamicTools: thread.dynamicTools, environments: thread.environments }, {
-		model: 'gpt-5.5', serviceTier: 'fast', approvalPolicy: 'never', sandbox: 'read-only', dynamicTools: [], environments: [],
-	});
-	await agent.stop();
-});
-
-test('runs a persistent-thread turn with exact effort and extracts the final agent message', async () => {
-	const transport = new FakeCodexTransport();
-	const agent = new CodexAgent(config, transport);
-	await agent.start();
-	const decision = await agent.decide('compact state');
-	assert.equal(decision.directive, 'finish');
-	const turn = transport.calls.find((call) => call.method === 'turn/start').params;
-	assert.equal(turn.threadId, 'thread-1');
-	assert.equal(turn.model, 'gpt-5.5');
-	assert.equal(turn.effort, 'xhigh');
-	assert.equal(turn.serviceTier, 'fast');
-	assert.deepEqual(turn.environments, []);
-	await agent.stop();
-});
-
-test('uses streamed agent-message deltas when a completed message item is absent', async () => {
-	const transport = new FakeCodexTransport();
-	transport.autoComplete = false;
-	const agent = new CodexAgent(config, transport);
-	await agent.start();
-	const decisionPromise = agent.decide('compact state');
-	await Promise.resolve();
-	const text = finishDecisionJson();
-	transport.emit('notification', { method: 'item/agentMessage/delta', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'message-1', delta: text } });
-	transport.emit('notification', { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed', items: [], error: null } } });
-	assert.equal((await decisionPromise).directive, 'finish');
-	await agent.stop();
-});
-
-test('rejects an over-budget streamed Codex decision before parsing it', async () => {
-	const transport = new FakeCodexTransport();
-	transport.autoComplete = false;
-	const agent = new CodexAgent({ ...config, maxDecisionBytes: 32 }, transport);
-	await agent.start();
-	const decision = agent.decide('compact state');
-	await Promise.resolve();
-	transport.emit('notification', {
-		method: 'item/agentMessage/delta',
-		params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'message-1', delta: 'x'.repeat(33) },
-	});
-	transport.emit('notification', {
-		method: 'turn/completed',
-		params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed', items: [], error: null } },
-	});
-	await assert.rejects(decision, (error) => error?.code === 'TURN_OUTPUT_LIMIT');
-	await agent.stop();
-});
-
-test('fails closed when model effort or Fast tier is absent', async () => {
-	const transport = new FakeCodexTransport();
-	transport.models = [{ ...model, supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }];
-	await assert.rejects(() => new CodexAgent(config, transport).start(), (error) => error instanceof CodexProtocolError && error.code === 'MODEL_PROFILE_UNAVAILABLE');
-});
-
-test('checks a live catalog profile without starting a planner thread', async () => {
-	const transport = new FakeCodexTransport();
-	const checked = await checkCodexModelProfile(config, transport);
-	assert.equal(checked.model, 'gpt-5.5');
-	assert.deepEqual(transport.methods(), ['initialize', 'initialized', 'model/list']);
-	assert.equal(transport.calls.find((call) => call.method === 'model/list').params.includeHidden, false);
-});
-
-test('restarts a failed app-server into a fresh persistent thread', async () => {
-	const transport = new FakeCodexTransport();
-	const agent = new CodexAgent(config, transport);
-	await agent.start();
-	await agent.restart();
-	assert.equal(transport.calls.filter((call) => call.method === 'thread/start').length, 2);
-	assert.equal(transport.calls.filter((call) => call.method === '$start').length, 2);
-	assert.equal(transport.calls.filter((call) => call.method === '$stop').length, 1);
-	await agent.stop();
 });

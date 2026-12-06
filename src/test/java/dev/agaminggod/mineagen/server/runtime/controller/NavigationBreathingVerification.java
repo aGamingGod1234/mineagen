@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.server.perception.WaterAirFacts;
 import net.minecraft.world.phys.Vec3;
 
@@ -56,5 +57,4 @@ public final class NavigationBreathingVerification {
 		check(out != null && out.message().contains("Reached breathable air"), "half a second out of water counts as air");
 		return assertions + 8;
 	}
-	private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 }

@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import java.util.UUID;
 
 public final class OfflineAgentProfileLookupVerification {
@@ -29,7 +30,4 @@ public final class OfflineAgentProfileLookupVerification {
 		return 7;
 	}
 
-	private static void assertTrue(boolean value, String label) {
-		if (!value) throw new AssertionError(label);
-	}
 }

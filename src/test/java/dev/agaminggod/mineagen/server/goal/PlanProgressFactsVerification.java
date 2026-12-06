@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.goal;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.agent.AgentId;
 import java.util.List;
 
@@ -88,7 +89,4 @@ public final class PlanProgressFactsVerification {
 		return 9;
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

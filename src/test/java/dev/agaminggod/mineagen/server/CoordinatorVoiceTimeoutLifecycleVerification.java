@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.restoreProperty;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -103,11 +105,6 @@ public final class CoordinatorVoiceTimeoutLifecycleVerification {
 		return path;
 	}
 
-	private static void restoreProperty(String name, String value) {
-		if (value == null) System.clearProperty(name);
-		else System.setProperty(name, value);
-	}
-
 	private static void deleteTree(Path root) throws Exception {
 		if (!Files.exists(root)) return;
 		try (var paths = Files.walk(root)) {
@@ -115,9 +112,4 @@ public final class CoordinatorVoiceTimeoutLifecycleVerification {
 		}
 	}
 
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!Objects.equals(expected, actual)) {
-			throw new AssertionError(label + ": expected=" + expected + ", actual=" + actual);
-		}
-	}
 }

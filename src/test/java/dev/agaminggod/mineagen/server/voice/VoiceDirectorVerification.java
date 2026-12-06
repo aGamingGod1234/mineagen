@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.voice;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import dev.agaminggod.mineagen.agent.AgentId;
@@ -42,7 +43,4 @@ public final class VoiceDirectorVerification {
 		return 11;
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

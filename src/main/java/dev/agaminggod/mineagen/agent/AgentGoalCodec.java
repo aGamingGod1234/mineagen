@@ -9,7 +9,6 @@ import dev.agaminggod.mineagen.agent.goal.GoalSpec;
 import dev.agaminggod.mineagen.agent.goal.GoalSpecCodec;
 import dev.agaminggod.mineagen.agent.goal.GoalStatus;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;

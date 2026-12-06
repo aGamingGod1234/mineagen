@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 public final class GameClockVerification {
 	private GameClockVerification() {
 	}
@@ -41,10 +42,6 @@ public final class GameClockVerification {
 		} finally {
 			GameClock.serverStopped();
 		}
-	}
-
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
 	}
 
 	private static void assertEquals(long expected, long actual, String label) {

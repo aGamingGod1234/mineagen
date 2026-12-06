@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.List;
 import net.minecraft.core.Direction;
 
@@ -39,7 +40,4 @@ public final class RestSpotVerification {
 		return assertions;
 	}
 
-	private static void check(boolean value, String reason) {
-		if (!value) throw new AssertionError(reason);
-	}
 }

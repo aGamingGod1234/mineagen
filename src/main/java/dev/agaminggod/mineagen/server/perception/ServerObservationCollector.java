@@ -631,14 +631,6 @@ public final class ServerObservationCollector {
 	}
 
 	/**
-	 * Samples the supplied roster, allowing the bridge to reuse the visibility-filtered
-	 * roster it already computed for observation scheduling.
-	 */
-	public List<AgentId> changedActiveAgents(List<AgentRecord> records) {
-		return changedActiveAgentSamples(records).stream().map(RawPlayerChange::agentId).toList();
-	}
-
-	/**
 	 * Agents whose raw state reached an edge the attention policy raises as a fact. The baseline refreshes on every
 	 * sample, so quiet churn (safe air, landing, regeneration, footsteps) never reaches the bridge between heartbeats.
 	 */

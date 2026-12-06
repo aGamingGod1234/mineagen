@@ -4,31 +4,21 @@ import {
 	CONTROL_BRANCH_CONDITIONS,
 	CONTROL_THRESHOLD_MAXIMA,
 	BLOCK_FACES,
-	MAX_BLOCKS,
 	MAX_CONVERSATION_LENGTH,
 	MAX_COMMAND_ID_LENGTH,
 	MAX_DESIRED_STATE_LENGTH,
 	MAX_DURATION_MS,
-	MAX_EFFECTS,
-	MAX_ENTITIES,
 	MAX_IDENTIFIER_LENGTH,
-	MAX_INVENTORY_SUMMARIES,
 	MAX_MOVEMENT_TOLERANCE,
 	MAX_PROVENANCE_TEXT_LENGTH,
 	MAX_REASON_CODE_LENGTH,
-	MAX_RESULT_MESSAGE_LENGTH,
-	MAX_TARGET_SELECTOR_LENGTH,
 	MAX_TARGET_ID_LENGTH,
 	MAX_VOICE_TEXT_LENGTH,
 	MIN_DURATION_MS,
 	MIN_MOVEMENT_TOLERANCE,
-	PROTOCOL_VERSION,
-	TERMINAL_ACTION_STATES,
 } from './constants.mjs';
 
-const ENVELOPE_KEYS = ['protocolVersion', 'agentId', 'type', 'messageId'];
 const ACTION_TYPES = new Set(Object.keys(ACTION_FIELDS));
-const TERMINAL_STATES = new Set(TERMINAL_ACTION_STATES);
 const FACES = new Set(BLOCK_FACES);
 const TRUSTED_ACTIONS = new WeakSet();
 export const MAX_ACTION_ARGUMENT_BYTES = 32_768;
@@ -477,174 +467,6 @@ function validateOptionalMenuSession(action) {
 	for (const field of ['containerId', 'stateId']) requireIntRange(action[field], field, 0, INTEGER_MAX);
 }
 
-export function createActionCommand(actionValue, { commandId, issuedAtEpochMs }) {
-	const action = validateAction(actionValue);
-	requireText(commandId, 'commandId', MAX_COMMAND_ID_LENGTH);
-	requirePositiveSafeInteger(issuedAtEpochMs, 'issuedAtEpochMs');
-	return {
-		protocolVersion: PROTOCOL_VERSION,
-		commandId,
-		type: action.type,
-		issuedAtEpochMs,
-		...Object.fromEntries(ACTION_FIELDS[action.type].map((field) => [field, action[field]])),
-	};
-}
-
-export function validateEnvelope(value, extraKeys) {
-	const message = requireObject(value, 'message');
-	const inferredExtraKeys = extraKeys ?? envelopeExtraKeys(message.type);
-	requireKeys(message, [...ENVELOPE_KEYS, ...inferredExtraKeys], 'message');
-	if (!Number.isSafeInteger(message.protocolVersion) || message.protocolVersion !== PROTOCOL_VERSION) {
-		throw invalid('UNSUPPORTED_VERSION', `Unsupported protocolVersion ${String(message.protocolVersion)}; expected ${PROTOCOL_VERSION}`);
-	}
-	requireText(message.agentId, 'message.agentId', MAX_COMMAND_ID_LENGTH);
-	requireText(message.type, 'message.type', MAX_COMMAND_ID_LENGTH);
-	requireText(message.messageId, 'message.messageId', MAX_COMMAND_ID_LENGTH);
-	if (message.type === 'hello_ack') requireText(message.replyTo, 'message.replyTo', MAX_COMMAND_ID_LENGTH);
-	return structuredClone(message);
-}
-
-export function validateObservation(value) {
-	const observation = validateEnvelope(value, [
-		'ready', 'status', 'position', 'velocity', 'view', 'player', 'inventory', 'entities', 'blocks',
-		'world', 'currentAction', 'lastResult',
-	]);
-	if (observation.type !== 'observation') throw invalid('INVALID_FIELD', "message.type must be 'observation'");
-	requireBoolean(observation.ready, 'ready');
-	requireText(observation.status, 'status', MAX_REASON_CODE_LENGTH);
-	if (observation.ready && observation.status !== 'ready') throw invalid('INVALID_FIELD', "ready observation status must be 'ready'");
-	validateVector(observation.position, 'position', ['x', 'y', 'z']);
-	validateVector(observation.velocity, 'velocity', ['x', 'y', 'z']);
-	validateVector(observation.view, 'view', ['yaw', 'pitch']);
-	validatePlayer(observation.player);
-	validateInventory(observation.inventory);
-	validateArray(observation.entities, 'entities', MAX_ENTITIES, validateEntity);
-	validateArray(observation.blocks, 'blocks', MAX_BLOCKS, validateBlock);
-	validateWorld(observation.world);
-	validateActionStatus(observation.currentAction);
-	validateResultStatus(observation.lastResult);
-	return observation;
-}
-
-export function validateActionResult(value) {
-	const result = validateEnvelope(value, ['commandId', 'state', 'reasonCode', 'message', 'completedAtEpochMs']);
-	if (result.type !== 'action_result') throw invalid('INVALID_FIELD', "message.type must be 'action_result'");
-	requireText(result.commandId, 'commandId', MAX_COMMAND_ID_LENGTH);
-	if (!TERMINAL_STATES.has(result.state)) throw invalid('INVALID_FIELD', 'action result state must be terminal');
-	requireText(result.reasonCode, 'reasonCode', MAX_REASON_CODE_LENGTH);
-	requireText(result.message, 'message', MAX_RESULT_MESSAGE_LENGTH, true);
-	requirePositiveSafeInteger(result.completedAtEpochMs, 'completedAtEpochMs');
-	return result;
-}
-
-export function validateActionProgress(value) {
-	const progress = validateEnvelope(value, ['commandId', 'actionType', 'state', 'elapsedMs', 'message', 'observedAtEpochMs']);
-	if (progress.type !== 'action_progress') throw invalid('INVALID_FIELD', "message.type must be 'action_progress'");
-	requireText(progress.commandId, 'commandId', MAX_COMMAND_ID_LENGTH);
-	if (!ACTION_TYPES.has(progress.actionType)) throw invalid('UNKNOWN_ACTION', `Unsupported action '${progress.actionType}'`);
-	if (progress.state !== 'RUNNING') throw invalid('INVALID_FIELD', "action progress state must be 'RUNNING'");
-	requireNonNegativeSafeInteger(progress.elapsedMs, 'elapsedMs');
-	requireText(progress.message, 'message', MAX_RESULT_MESSAGE_LENGTH, true);
-	requirePositiveSafeInteger(progress.observedAtEpochMs, 'observedAtEpochMs');
-	return progress;
-}
-
-function envelopeExtraKeys(type) {
-	if (type === 'hello_ack') return ['replyTo'];
-	return [];
-}
-
-function validatePlayer(value) {
-	const player = requireObject(value, 'player');
-	requireKeys(player, ['health', 'maxHealth', 'hunger', 'armor', 'effects'], 'player');
-	requireNonNegativeFinite(player.health, 'player.health');
-	requireNonNegativeFinite(player.maxHealth, 'player.maxHealth');
-	requireNonNegativeSafeInteger(player.hunger, 'player.hunger');
-	requireNonNegativeSafeInteger(player.armor, 'player.armor');
-	validateArray(player.effects, 'player.effects', MAX_EFFECTS, (effect, path) => {
-		effect = requireObject(effect, path);
-		requireKeys(effect, ['effectId', 'amplifier', 'durationTicks', 'ambient', 'visible'], path);
-		requireText(effect.effectId, `${path}.effectId`, MAX_IDENTIFIER_LENGTH);
-		requireNonNegativeSafeInteger(effect.amplifier, `${path}.amplifier`);
-		requireNonNegativeSafeInteger(effect.durationTicks, `${path}.durationTicks`);
-		requireBoolean(effect.ambient, `${path}.ambient`);
-		requireBoolean(effect.visible, `${path}.visible`);
-	});
-}
-
-function validateInventory(value) {
-	const inventory = requireObject(value, 'inventory');
-	requireKeys(inventory, ['selectedSlot', 'selectedItemId', 'selectedItemCount', 'items'], 'inventory');
-	if (!Number.isSafeInteger(inventory.selectedSlot) || inventory.selectedSlot < 0 || inventory.selectedSlot > 8) throw invalid('OUT_OF_RANGE', 'inventory.selectedSlot must be between 0 and 8');
-	requireText(inventory.selectedItemId, 'inventory.selectedItemId', MAX_IDENTIFIER_LENGTH);
-	requireNonNegativeSafeInteger(inventory.selectedItemCount, 'inventory.selectedItemCount');
-	validateArray(inventory.items, 'inventory.items', MAX_INVENTORY_SUMMARIES, (item, path) => {
-		item = requireObject(item, path);
-		requireKeys(item, ['itemId', 'count'], path);
-		requireText(item.itemId, `${path}.itemId`, MAX_IDENTIFIER_LENGTH);
-		requirePositiveSafeInteger(item.count, `${path}.count`);
-	});
-}
-
-function validateEntity(value, path) {
-	const entity = requireObject(value, path);
-	requireKeys(entity, ['stableId', 'typeId', 'name', 'x', 'y', 'z', 'distanceSquared', 'health', 'maxHealth', 'hostile'], path);
-	requireText(entity.stableId, `${path}.stableId`, MAX_IDENTIFIER_LENGTH);
-	requireText(entity.typeId, `${path}.typeId`, MAX_IDENTIFIER_LENGTH);
-	requireText(entity.name, `${path}.name`, MAX_IDENTIFIER_LENGTH, true);
-	for (const field of ['x', 'y', 'z']) requireFinite(entity[field], `${path}.${field}`);
-	for (const field of ['distanceSquared', 'health', 'maxHealth']) requireNonNegativeFinite(entity[field], `${path}.${field}`);
-	requireBoolean(entity.hostile, `${path}.hostile`);
-}
-
-function validateBlock(value, path) {
-	const block = requireObject(value, path);
-	requireKeys(block, ['x', 'y', 'z', 'blockId', 'fluidId', 'collisionShapeEmpty', 'fullCollisionBlock', 'distanceSquared'], path);
-	for (const field of ['x', 'y', 'z']) requireInt32(block[field], `${path}.${field}`);
-	requireText(block.blockId, `${path}.blockId`, MAX_IDENTIFIER_LENGTH);
-	requireText(block.fluidId, `${path}.fluidId`, MAX_IDENTIFIER_LENGTH);
-	requireBoolean(block.collisionShapeEmpty, `${path}.collisionShapeEmpty`);
-	requireBoolean(block.fullCollisionBlock, `${path}.fullCollisionBlock`);
-	requireNonNegativeFinite(block.distanceSquared, `${path}.distanceSquared`);
-}
-
-function validateWorld(value) {
-	const world = requireObject(value, 'world');
-	requireKeys(world, ['dimensionId', 'gameTime', 'defaultClockTime', 'raining', 'thundering'], 'world');
-	requireText(world.dimensionId, 'world.dimensionId', MAX_IDENTIFIER_LENGTH, true);
-	requireSafeInteger(world.gameTime, 'world.gameTime');
-	requireSafeInteger(world.defaultClockTime, 'world.defaultClockTime');
-	requireBoolean(world.raining, 'world.raining');
-	requireBoolean(world.thundering, 'world.thundering');
-}
-
-function validateActionStatus(value) {
-	const status = requireObject(value, 'currentAction');
-	requireKeys(status, ['present', 'commandId', 'type', 'state'], 'currentAction');
-	requireBoolean(status.present, 'currentAction.present');
-	requirePresenceText(status.commandId, 'currentAction.commandId', status.present, MAX_COMMAND_ID_LENGTH);
-	requirePresenceText(status.type, 'currentAction.type', status.present, MAX_REASON_CODE_LENGTH);
-	requirePresenceText(status.state, 'currentAction.state', status.present, MAX_REASON_CODE_LENGTH);
-}
-
-function validateResultStatus(value) {
-	const result = requireObject(value, 'lastResult');
-	requireKeys(result, ['present', 'commandId', 'state', 'reasonCode', 'message', 'completedAtEpochMs'], 'lastResult');
-	requireBoolean(result.present, 'lastResult.present');
-	requirePresenceText(result.commandId, 'lastResult.commandId', result.present, MAX_COMMAND_ID_LENGTH);
-	requirePresenceText(result.state, 'lastResult.state', result.present, MAX_REASON_CODE_LENGTH);
-	requirePresenceText(result.reasonCode, 'lastResult.reasonCode', result.present, MAX_REASON_CODE_LENGTH);
-	requireText(result.message, 'lastResult.message', MAX_RESULT_MESSAGE_LENGTH, true);
-	if (result.present) requirePositiveSafeInteger(result.completedAtEpochMs, 'lastResult.completedAtEpochMs');
-	else if (result.completedAtEpochMs !== 0) throw invalid('INVALID_FIELD', 'absent result must have a zero completion timestamp');
-}
-
-function validateVector(value, path, fields) {
-	const vector = requireObject(value, path);
-	requireKeys(vector, fields, path);
-	for (const field of fields) requireFinite(vector[field], `${path}.${field}`);
-}
-
 function validateArray(value, path, maximum, validator) {
 	if (!isExactArray(value)) throw invalid('INVALID_FIELD', `${path} must be a dense native array without custom properties`);
 	if (value.length > maximum) throw invalid('OUT_OF_RANGE', `${path} must contain at most ${maximum} entries`);
@@ -675,11 +497,6 @@ function requireCoordinates(value, integral, path) {
 
 function requireDuration(value, path) {
 	if (!Number.isSafeInteger(value) || value < MIN_DURATION_MS || value > MAX_DURATION_MS) throw invalid('OUT_OF_RANGE', `${path} must be an integer between ${MIN_DURATION_MS} and ${MAX_DURATION_MS}`);
-}
-
-function requirePresenceText(value, path, present, maximum) {
-	requireText(value, path, maximum, !present);
-	if (present === (value.length === 0)) throw invalid('INVALID_FIELD', `${path} presence must match its presence flag`);
 }
 
 function requireObject(value, path) {

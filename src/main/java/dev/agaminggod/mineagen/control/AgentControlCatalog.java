@@ -117,10 +117,6 @@ public final class AgentControlCatalog {
 				.orElseGet(() -> 0x808080 | (provider.toLowerCase(Locale.ROOT).hashCode() & 0x7F7F7F));
 	}
 
-	public static String providerLabel(String provider) {
-		return providerRow(provider).map(AgentControlProvider::label).orElse(provider == null ? "" : provider);
-	}
-
 	private static AgentControlModelOption requireOption(String provider, String model) {
 		String checkedProvider = requireProvider(provider);
 		String checkedModel = Objects.requireNonNull(model, "model must not be null");

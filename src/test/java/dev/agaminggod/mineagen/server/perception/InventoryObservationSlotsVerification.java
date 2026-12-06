@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 public final class InventoryObservationSlotsVerification {
 	private InventoryObservationSlotsVerification() {
 	}
@@ -28,10 +29,6 @@ public final class InventoryObservationSlotsVerification {
 				"ordinary storage slot remains visible numerically"
 		);
 		return 10;
-	}
-
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
 	}
 
 	private static void assertFalse(boolean condition, String label) {

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { presentAppearanceWake } from './appearance-wake-presentation.mjs';
 import { presentEyeFlightWake } from './eye-flight-presentation.mjs';
-import { NEW_CONTEXT_EVENT_INSTRUCTION, isNewContextEventInput } from './native-event-instructions.mjs';
+import { isNewContextEventInput } from './native-event-instructions.mjs';
 import { withFailureSchema } from './failure-schema.mjs';
 import { leanInputEnabled, presentLeanObservation, presentLeanWake, withoutWorldId } from './lean-input.mjs';
 

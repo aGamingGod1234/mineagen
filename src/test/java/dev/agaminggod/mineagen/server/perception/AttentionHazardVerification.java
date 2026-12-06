@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertFalse;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
@@ -316,11 +318,4 @@ public final class AttentionHazardVerification {
 		};
 	}
 
-	private static void assertTrue(boolean value, String label) {
-		if (!value) throw new AssertionError(label);
-	}
-
-	private static void assertFalse(boolean value, String label) {
-		if (value) throw new AssertionError(label);
-	}
 }

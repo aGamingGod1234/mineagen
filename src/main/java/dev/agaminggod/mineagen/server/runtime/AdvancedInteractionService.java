@@ -5,7 +5,6 @@ import dev.agaminggod.mineagen.compat.McCompat;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentId;
-import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerRangedUseController;
 import dev.agaminggod.mineagen.server.runtime.transaction.ServerTransactionAdapter;
 import dev.agaminggod.mineagen.server.runtime.transaction.TransactionPostcondition;
@@ -376,7 +375,6 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 	}
 
 	public Result respawn() { return unavailable("RESPAWN_REQUIRES_SERVER_TICK_DEATH_RECONCILER"); }
-	public Result chunkTicket() { return unavailable("CHUNK_TICKET_REQUIRES_VERSION_VALIDATED_TICKET_TYPE"); }
 
 	private abstract class Transaction implements ActiveTransaction {
 		final ServerPlayer player;

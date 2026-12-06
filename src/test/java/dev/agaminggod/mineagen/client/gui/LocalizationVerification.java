@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.client.gui;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.agaminggod.mineagen.client.gui.widget.ConsoleButton;
@@ -230,7 +231,4 @@ public final class LocalizationVerification {
 		}
 	}
 
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
-	}
 }

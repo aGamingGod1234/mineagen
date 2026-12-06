@@ -4,7 +4,6 @@ import dev.agaminggod.mineagen.compat.McCompat;
 
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
-import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuStackIdentity;
 import dev.agaminggod.mineagen.server.runtime.transaction.ServerTransactionAdapter;
 import java.util.ArrayList;

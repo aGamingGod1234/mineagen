@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.client.gui;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import dev.agaminggod.mineagen.control.AgentControlCatalog;
 import dev.agaminggod.mineagen.control.AgentControlModelOption;
 import java.util.List;
@@ -298,16 +300,6 @@ public final class AgentControlLayoutVerification {
 		assertTrue(!gate.request(), "a rebuild asked for inside a click waits until the click is handled");
 		assertTrue(gate.exit(), "the waiting rebuild runs once the click finishes, so focus lands on the new widget");
 		assertTrue(!gate.exit(), "nothing runs twice");
-	}
-
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!java.util.Objects.equals(expected, actual)) {
-			throw new AssertionError(label + ": expected=" + expected + ", actual=" + actual);
-		}
 	}
 
 	private static void assertThrows(Class<? extends Throwable> expected, Runnable action, String label) {
