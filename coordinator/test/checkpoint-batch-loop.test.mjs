@@ -142,6 +142,64 @@ test('checkpoint batch ends a game once its stopWhen question is answered and sc
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('checkpoint batch launches each arm with its own model and effort', posixOnly, () => {
+	const root = setup({ plan: { model: 'gpt-6.2-sol', effort: 'low' } });
+	const plan = JSON.parse(readFileSync(path.join(root, 'plan.json'), 'utf8'));
+	plan.arms.other.effort = 'medium';
+	writeFileSync(path.join(root, 'plan.json'), JSON.stringify(plan));
+	try {
+		run(root);
+		const launches = readFileSync(path.join(root, 'launches.log'), 'utf8').trim().split('\n').map(line => line.split(' ').slice(0, 4).join(' ')).sort();
+		assert.deepEqual(launches, ['nether-r1-main main model=gpt-6.2-sol effort=low', 'nether-r1-other other model=gpt-6.2-sol effort=medium', 'nether-r2-main main model=gpt-6.2-sol effort=low', 'nether-r2-other other model=gpt-6.2-sol effort=medium']);
+		const summary = JSON.parse(readFileSync(path.join(root, 'out/summary.json'), 'utf8'));
+		assert.deepEqual(summary.games.map(g => `${g.id} ${g.effort}`).sort(), ['nether-r1-main low', 'nether-r1-other medium', 'nether-r2-main low', 'nether-r2-other medium']);
+	} finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('checkpoint batch stops a game that stalls at the start and plays it again on the next sign-in', posixOnly, () => {
+	const root = setup({ plan: { startStall: { minutes: 1, actions: 5 } } });
+	mkdirSync(path.join(root, 'signin2')); writeFileSync(path.join(root, 'signin2/auth.json'), '{"tokens":"second"}');
+	const plan = JSON.parse(readFileSync(path.join(root, 'plan.json'), 'utf8'));
+	delete plan.codexHome; plan.codexHomes = [path.join(root, 'signin'), path.join(root, 'signin2')];
+	writeFileSync(path.join(root, 'plan.json'), JSON.stringify(plan));
+	writeFileSync(path.join(root, 'STALL'), '');
+	try {
+		const started = Date.now();
+		run(root);
+		assert.ok(Date.now() - started < 55_000, `the stalled games were not stopped (${Date.now() - started} ms)`);
+		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
+		assert.equal(log.match(/stalled at the start on sign-in (\d) \(STALLED_START: 0 actions finished in the first 1 min \(fewer than 5\)\): played again on sign-in (?!\1)\d/g)?.length, 4);
+		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
+		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
+		assert.ok(state.games.every(g => g.stalledStarts === 1 && g.score.known && g.score.targets.fortress === 2), 'every replay played and scored');
+		for (const g of state.games) assert.ok(existsSync(path.join(root, 'out/games', `${g.id}.stalled-1/report/long-run.json`)), `${g.id}'s stalled run is kept`);
+		// Each game's two launches ran on different sign-ins.
+		const auths = readFileSync(path.join(root, 'launches.log'), 'utf8').trim().split('\n').map(line => line.split(' ')).reduce((m, [id, , , , auth]) => ({ ...m, [id]: [...(m[id] ?? []), auth] }), {});
+		for (const [id, list] of Object.entries(auths)) { assert.equal(list.length, 2, id); assert.notEqual(list[0], list[1], `${id} played again on the other sign-in`); }
+		assert.match(readFileSync(path.join(root, 'out/summary.txt'), 'utf8'), /2 stalled starts played again/);
+		assert.equal(leftSignIns(root), '0');
+	} finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('checkpoint batch makes the machines asked for in ADD_MACHINES mid-run and deletes them at the end', posixOnly, () => {
+	const root = setup();
+	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'SLOW'), '');
+	try {
+		// The out folder must start empty, so the request goes in once the batch has begun.
+		execFileSync('bash', ['-c', `(until [ -f "${root}/out/batch.log" ]; do sleep 0.05; done; echo 5 > "${root}/out/ADD_MACHINES") & node ${JSON.stringify(path.resolve('../scripts/quality/checkpoint-batch.mjs'))} --plan ${root}/plan.json --out ${root}/out; wait`], {
+			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200' }, encoding: 'utf8', timeout: 120_000 });
+		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
+		const added = Number(log.match(/adding (\d+) machines? \(asked for 5\)/)?.[1]);
+		assert.ok(added >= 1 && added <= 2, `made at most the queued games' worth of machines: ${added}`);
+		assert.equal(readFileSync(path.join(root, 'new.log'), 'utf8').trim().split('\n').length, added);
+		assert.equal(existsSync(path.join(root, 'out/ADD_MACHINES')), false, 'the request is used once');
+		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
+		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
+		assert.ok(state.machines.filter(m => m.created).length === added && state.machines.filter(m => m.created).every(m => m.deleted), 'added machines are deleted at the end');
+		assert.equal(leftSignIns(root), '0');
+	} finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('checkpoint batch gives created machines a boat deadline and deletes them at the end', posixOnly, () => {
 	const root = setup({ plan: { vms: [], create: 2, drain: undefined } });
 	try {
