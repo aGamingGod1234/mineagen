@@ -136,6 +136,33 @@ public final class CombatPlanningVerification {
 				&& !CombatPlanning.edgeAhead(bridge, feet, -90.0F, 6), "a run sees the bridge's end over lava only within its cells");
 		check(CombatPlanning.edgeAhead(bridge, feet, 45.0F, 4), "a diagonal run off a 3-wide bridge meets its side within 4 cells");
 		check(!CombatPlanning.edgeAhead(corridor, feet, 90.0F, 6), "a back wall is no edge: the run stops at it, not over it");
+		// The same bridge seen only at deck level: past its end the eye never saw down to the lava.
+		WalkabilityView darkDrop = position -> {
+			if (position.y() > 63) return WalkabilityView.Cell.CLEAR;
+			boolean deck = position.y() == 63 && position.x() >= -4 && Math.abs(position.z()) <= 1;
+			return deck ? WalkabilityView.Cell.SAFE_SUPPORT : WalkabilityView.Cell.UNLOADED;
+		};
+		check(CombatPlanning.edgeAhead(darkDrop, feet, 90.0F, 5) && !CombatPlanning.edgeAhead(darkDrop, feet, 90.0F, 4),
+				"a drop whose bottom the eye has not seen is an edge, at the same cell as a seen one");
+		// One block down onto seen floor (stairs) is floor, not an edge.
+		WalkabilityView steps = position -> {
+			int top = position.x() < -2 ? 62 : 63;
+			if (position.y() == top) return WalkabilityView.Cell.SAFE_SUPPORT;
+			return position.y() > top ? WalkabilityView.Cell.CLEAR : WalkabilityView.Cell.BLOCKED;
+		};
+		check(!CombatPlanning.edgeAhead(steps, feet, 90.0F, 6), "a seen step down onto floor is no edge");
+		WalkabilityView behind = position -> position.x() < 0 ? WalkabilityView.Cell.UNLOADED
+				: position.y() == 63 ? WalkabilityView.Cell.SAFE_SUPPORT : WalkabilityView.Cell.CLEAR;
+		check(!CombatPlanning.edgeAhead(behind, feet, 90.0F, 4), "ground never seen at all (behind the body) is no edge yet");
+		// A walk back west along the bridge to its end stops with 4 cells of floor ahead; one along the corridor to its wall does not.
+		List<GridPosition> west = List.of(new GridPosition(-1, 64, 0), new GridPosition(-2, 64, 0), new GridPosition(-3, 64, 0), new GridPosition(-4, 64, 0));
+		List<GridPosition> cut = CombatPlanning.shortOfEdge(bridge, feet, west, 4);
+		check(cut == null, "a walk back that only nears the bridge's end is no walk at all: every cell has the end within 4 (" + cut + ")");
+		check(CombatPlanning.shortOfEdge(bridge, new GridPosition(6, 64, 0), List.of(new GridPosition(4, 64, 0), new GridPosition(2, 64, 0),
+				new GridPosition(0, 64, 0), new GridPosition(-2, 64, 0), new GridPosition(-4, 64, 0)), 4).getLast().x() == 0,
+				"a walk back to the bridge's end stops at the last cell with 4 cells of floor ahead");
+		check(CombatPlanning.shortOfEdge(corridor, feet, List.of(new GridPosition(-1, 64, 0), new GridPosition(-2, 64, 0), new GridPosition(-3, 64, 0)), 4).size() == 3,
+				"a walk back to a wall keeps all its cells");
 		CombatPlanning.RunRoom back = CombatPlanning.runRoom(corridor, feet, zombie);
 		check(back.deadEnd(14.0D), "a corridor whose back wall stands 3 blocks behind is a dead end (gain " + back.gain() + ")");
 		WalkabilityView open = position -> position.y() == 63 ? WalkabilityView.Cell.SAFE_SUPPORT : WalkabilityView.Cell.CLEAR;

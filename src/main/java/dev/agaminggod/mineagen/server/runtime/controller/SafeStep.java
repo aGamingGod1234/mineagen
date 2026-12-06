@@ -239,6 +239,11 @@ public final class SafeStep {
 		return CombatPlanning.edgeAhead(ObservedTerrain.of(player), standing(player), yaw, cells);
 	}
 
+	/** As {@link CombatPlanning#shortOfEdge}, from where the body stands, on the terrain as it knows it. */
+	public static List<GridPosition> shortOfEdge(ServerPlayer player, List<GridPosition> path, int cells) {
+		return CombatPlanning.shortOfEdge(ObservedTerrain.of(player), standing(player), path, cells);
+	}
+
 	public static GridPosition standing(ServerPlayer player) {
 		return standing(ObservedTerrain.of(player), CombatMoveText.feet(player), player.onGround() || player.isInWater() || player.onClimbable());
 	}

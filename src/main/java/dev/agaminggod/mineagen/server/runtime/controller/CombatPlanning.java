@@ -710,8 +710,9 @@ public final class CombatPlanning {
 	}
 
 	/**
-	 * Whether lava or a damaging drop lies within {@code cells} straight along {@code yaw} from {@code feet}, at feet level and
-	 * before any wall: a run that way ends at a dead end over it, as at a bridge's or a ledge's end.
+	 * Whether the floor straight along {@code yaw} from {@code feet} runs out within {@code cells} before any wall, as the
+	 * player knows it: lava, a damaging drop, or seen air over ground the eye has not seen to a floor (a dark drop). A run that way
+	 * ends at a dead end over it, as at a bridge's or a ledge's end. A seen step down onto floor within a safe drop is floor.
 	 */
 	public static boolean edgeAhead(WalkabilityView world, GridPosition feet, float yaw, int cells) {
 		double radians = Math.toRadians(yaw);
@@ -719,10 +720,33 @@ public final class CombatPlanning {
 		double dz = Math.cos(radians);
 		for (int step = 1; step <= cells; step++) {
 			GridPosition cell = new GridPosition(feet.x() + (int) Math.round(dx * step), feet.y(), feet.z() + (int) Math.round(dz * step));
+			if (walkable(world, cell)) continue;
 			if (unsafeColumn(world, cell) != null) return true;
-			if (!walkable(world, cell) && !open(world, cell)) return false;
+			// A wall, or a cell the eye has not seen at all (behind the body as it turns to run): no edge known yet.
+			if (!open(world, cell)) return false;
+			int below = 1;
+			while (below <= LocalPathfinder.MAX_DROP_BLOCKS && open(world, cell.below(below))) below++;
+			if (world.cellAt(cell.below(below)) != WalkabilityView.Cell.SAFE_SUPPORT) return true;
 		}
 		return false;
+	}
+
+	/**
+	 * {@code path} from {@code start} cut back while its last step heads straight at an edge ({@link #edgeAhead}) within
+	 * {@code cells}: a walk away along known ground that would end at a dead end over lava ends that much short of it.
+	 * Null when nothing of the path is left.
+	 */
+	public static List<GridPosition> shortOfEdge(WalkabilityView world, GridPosition start, List<GridPosition> path, int cells) {
+		int keep = path.size();
+		while (keep > 0) {
+			GridPosition end = path.get(keep - 1);
+			GridPosition before = keep >= 2 ? path.get(keep - 2) : start;
+			if (before.x() == end.x() && before.z() == end.z()) break;
+			float yaw = (float) Math.toDegrees(Math.atan2(-(end.x() - before.x()), end.z() - before.z()));
+			if (!edgeAhead(world, end, yaw, cells)) break;
+			keep--;
+		}
+		return keep == 0 ? null : keep == path.size() ? path : List.copyOf(path.subList(0, keep));
 	}
 
 	/** Lava, fire or another hazard at or under this cell, or a drop deeper than a damage-free one; null when safe. */

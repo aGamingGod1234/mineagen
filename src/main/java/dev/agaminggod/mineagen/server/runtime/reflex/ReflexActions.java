@@ -757,14 +757,14 @@ final class ReflexActions {
 		/** A melee hit's shove with no knockback of its own (a zombie's, a small magma cube's): the brace reach. */
 		static final double MELEE_SHOVE = 1.4D;
 		/**
-		 * reflex.throwRoom: the same shove as measured, and runs from melee that stop with that room left before an edge.
-		 * Traced Nether fight rooms (6 Dec, wither skeletons and zombified piglins, 83 unblocked hits on a standing body): a
-		 * hit threw the body a median 1.45 blocks and 2.7 at the 90th percentile. All 15 falls into lava came within 1.5 s of a
-		 * hit, 11 of them after a run to the walkway's dead end and a step in that left it about 1.5 from the edge.
+		 * reflex.throwRoom: runs from melee stop with a throw's room of floor left before an edge. Traced Nether fight rooms
+		 * (6 Dec, wither skeletons and zombified piglins, 83 unblocked hits on a standing body): a hit threw the body a median
+		 * 1.45 blocks and 2.7 at the 90th percentile. All 15 falls into lava came within 1.5 s of a hit, 11 of them after a run
+		 * to the walkway's dead end and a step in that left it about 1.5 from the edge. The step in keeps MELEE_SHOVE: planning
+		 * it for 2.7 found no stand on a 3-wide walkway and the body fought at the brink instead (step-ins 101 v 27 fights).
 		 */
 		static boolean throwRoom = dev.agaminggod.mineagen.server.Switches.get("reflex.throwRoom");
-		static final double MEASURED_SHOVE = 2.7D;
-		/** Cells of floor a run from melee keeps ahead of it before a lethal edge: the measured shove, rounded up, and one. */
+		/** Cells of floor a run from melee keeps ahead of it before a lethal edge: the 2.7 throw, rounded up, and one. */
 		static final int ROOM_CELLS = 4;
 		/** Blocks a hit's throw carries the body per point of the mob's attack knockback (a hoglin's 1.0 threw it 3.7). */
 		static final double THROW_PER_KNOCKBACK = 3.0D;
@@ -776,7 +776,7 @@ final class ReflexActions {
 		static double throwReach(Mob mob) {
 			var knockback = net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_KNOCKBACK;
 			double strength = mob.getAttributes().hasAttribute(knockback) ? mob.getAttributeValue(knockback) : 0.0D;
-			return Math.min(MAX_THROW, (throwRoom ? MEASURED_SHOVE : MELEE_SHOVE) + THROW_PER_KNOCKBACK * Math.max(0.0D, strength));
+			return Math.min(MAX_THROW, MELEE_SHOVE + THROW_PER_KNOCKBACK * Math.max(0.0D, strength));
 		}
 
 		/**
@@ -3151,6 +3151,9 @@ final class ReflexActions {
 			var perch = perchZones(player);
 			List<GridPosition> path = SafeStep.awayPath(player, origin.x, origin.z, MAX_PATH_STEPS, MAX_PATH_CELLS, PATH_MIN_GAIN,
 					cell -> runsIntoCloud(player, cell) || keepClearOfPack && packOnCell(player, cell) || perch != null && perch.unsafeCell(cell), maxDrop, preferred);
+			// From melee, the way back ends a throw's room short of a dead end over lava, as a straight run does (reflex.throwRoom).
+			if (path != null && Defend.throwRoom && creeper == null && !meleeNear(player, PACK_RANGE).isEmpty())
+				path = SafeStep.shortOfEdge(player, path, Defend.ROOM_CELLS);
 			if (path == null) return null;
 			walk = new PathWalk(path);
 			GridPosition end = path.getLast();
