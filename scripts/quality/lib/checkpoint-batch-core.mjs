@@ -28,7 +28,11 @@ export function expandPlan(plan, { salt = () => randomInt(-2147483648, 214748364
 		need(NAME.test(name), `arm name ${name} must be lower-case letters, digits and dashes`);
 		need(typeof arm.root === 'string' && typeof arm.ref === 'string' && typeof arm.jar === 'string', `arm ${name} needs root, ref and jar`);
 		for (const key of Object.keys(arm.env ?? {})) need(/^[A-Z][A-Z0-9_]*$/.test(key), `arm ${name}: env name ${key} is not a plain variable name`);
+		// An arm's own model and reasoning effort replace the plan's, so one batch can cross efforts on shared salts.
+		for (const key of ['model', 'effort']) need(arm[key] === undefined || (typeof arm[key] === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(arm[key])), `arm ${name}: ${key} must be a plain name such as low or gpt-6.2-sol`);
 	}
+	if (plan.startStall !== undefined) try { parseStopWhen({ startStall: plan.startStall }); } catch (error) { errors.push(error.message); }
+	need(plan.startStallRetries === undefined || (Number.isInteger(plan.startStallRetries) && plan.startStallRetries >= 0), 'startStallRetries must be a whole number');
 	const points = Object.entries(plan.savepoints ?? {});
 	need(points.length >= 1, 'savepoints needs at least one save point');
 	for (const [name, point] of points) {
@@ -58,8 +62,9 @@ export function expandPlan(plan, { salt = () => randomInt(-2147483648, 214748364
 			// (the deadline, STOP, the meter, MAX_RUNNING) never always drops the same arm of one save point.
 			const order = (repeat - 1 + points.findIndex(([n]) => n === name)) % 2 ? [...mine].reverse() : mine;
 			// A save point's own stopWhen replaces the plan's; neither leaves the game to play its whole window, as before.
-			const stopWhen = point.stopWhen ?? plan.stopWhen;
-			for (const arm of order) games.push({ id: `${name}-r${repeat}-${arm}`, savepoint: name, repeat, arm, salt: shared, account: (repeat - 1 + armNames.indexOf(arm) + points.findIndex(([n]) => n === name)) % accounts, attempts: 0, state: 'queued', ...(stopWhen ? { stopWhen: parseStopWhen(stopWhen) } : {}) });
+			// The plan's startStall joins either: a game whose model barely acts in its first minutes is stopped and played again.
+			const stopWhen = (point.stopWhen ?? plan.stopWhen) || plan.startStall ? { ...(point.stopWhen ?? plan.stopWhen), ...(plan.startStall ? { startStall: plan.startStall } : {}) } : null;
+			for (const arm of order) games.push({ id: `${name}-r${repeat}-${arm}`, savepoint: name, repeat, arm, salt: shared, model: plan.arms[arm].model ?? plan.model ?? 'gpt-6.2-sol', effort: plan.arms[arm].effort ?? plan.effort ?? 'low', account: (repeat - 1 + armNames.indexOf(arm) + points.findIndex(([n]) => n === name)) % accounts, attempts: 0, state: 'queued', ...(stopWhen ? { stopWhen: parseStopWhen(stopWhen) } : {}) });
 		}
 	}
 	return games;
@@ -87,6 +92,21 @@ export function loseGame(games, id, reason) {
 	return game;
 }
 
+/**
+ * A game stopped because its model barely acted in its first minutes (stopWhen startStall: a sign-in out of allowance,
+ * failing turns) measured nothing. It goes back to the front of the queue on the next sign-in, up to `retries` times, and
+ * is then left unknown. Returns true when it was queued again.
+ */
+export function restartStalled(games, id, { retries = 2, accounts = 1 } = {}) {
+	const game = games.find(g => g.id === id);
+	game.stalledStarts = (game.stalledStarts ?? 0) + 1;
+	if (game.stalledStarts > retries) return false;
+	game.account = (game.account + 1) % Math.max(1, accounts);
+	for (const key of ['stoppedEarly', 'score', 'done', 'machine', 'startedAt', 'endedAt']) delete game[key];
+	game.state = 'queued'; games.splice(games.indexOf(game), 1); games.unshift(game);
+	return true;
+}
+
 // observerErrors that mean the game's journals were lost or damaged (long-run-artifacts.mjs): deaths come only from the
 // protocol journal, and first-seen times from a fallback can be late enough to pass an inherited item as earned.
 const LOST_EVIDENCE = /malformed records|Live observer capture unavailable|^[\w.-]+\.jsonl?: /;
@@ -95,7 +115,7 @@ const LOST_EVIDENCE = /malformed records|Live observer capture unavailable|^[\w.
  * Scores one game from its long-run.json. A target counts only when it was first seen more than `inheritedMs` after
  * the goal started: anything held at the first sample came with the save point. A missing report is unknown, never 0.
  */
-export function scoreGame(report, targets, { inheritedMs = 30_000 } = {}) {
+export function scoreGame(report, targets, { inheritedMs = 30_000, track = null } = {}) {
 	const timeline = report?.timeline ?? report;
 	const unknown = why => ({ known: false, why, targets: Object.fromEntries(targets.map(t => [t, null])), deaths: null, stopReason: timeline?.stopReason ?? null });
 	// A game that failed before any gameplay was observed still writes a report, with a fallback timeline of unreached
@@ -108,6 +128,8 @@ export function scoreGame(report, targets, { inheritedMs = 30_000 } = {}) {
 	// timeline's, which then only says the game was killed, in the order run-long.mjs stopOf and gate-report.mjs use.
 	// report.stop holds the operator's reason when there is one, else the timeline's.
 	const reason = report?.stop?.reason ?? report?.operatorStop?.reason ?? timeline.stopReason ?? report?.stopRequest?.reason ?? null;
+	// A game stopped for a stalled start (its model barely acted) measured nothing: unknown, and the batch plays it again.
+	if (typeof reason === 'string' && reason.startsWith('STALLED_START')) return { ...unknown('stalled start'), stalledStart: true, stopReason: reason };
 	const early = Boolean(report?.operatorStop?.reason) || (typeof timeline.stopReason === 'string' && timeline.stopReason.startsWith('ENDED_EARLY:'));
 	if (early && [null, 'other'].includes(stopKind(reason))) return { ...unknown('ended early'), endedEarly: true, stopReason: reason };
 	if ((report?.observerErrors ?? []).some(e => LOST_EVIDENCE.test(String(e)))) return unknown('journals lost or damaged');
@@ -118,14 +140,39 @@ export function scoreGame(report, targets, { inheritedMs = 30_000 } = {}) {
 	for (const id of targets) {
 		const m = byId.get(id);
 		if (!m) { result[id] = null; continue; }
-		if (m.reached && Number.isFinite(m.elapsedMs) && m.elapsedMs <= inheritedMs) { inherited.push(id); result[id] = null; continue; }
+		if (m.reached && Number.isFinite(m.elapsedMs) && m.elapsedMs <= inheritedMs) {
+			// A save point that holds a dimension's advancement (enter_the_nether) but starts outside it: the timeline's first
+			// sighting is the advancement given back at setup, so the entry is read from the sampled dimension track instead.
+			const entry = reentry(id, track, timeline.startedAt);
+			if (entry !== undefined) { result[id] = entry; continue; }
+			inherited.push(id); result[id] = null; continue;
+		}
 		// A game stopped because its question was answered (stopWhen) never played on to the targets it had not reached:
 		// they are unobserved, not misses.
 		result[id] = m.reached ? Math.round(m.elapsedMs / 600) / 100 : answered ? null : false;
 	}
 	const deaths = Array.isArray(timeline.deaths) ? timeline.deaths.length + (timeline.unexplainedDeaths ?? 0) : null;
+	const tokens = timeline.totals?.tokens;
+	const decisionMs = report?.stageScore?.timing?.decisionP50Ms;
 	return { known: true, targets: result, inherited, deaths, deathCauses: (timeline.deaths ?? []).map(d => d.cause), playedMinutes: Number.isFinite(timeline.playedMs) ? Math.round(timeline.playedMs / 600) / 100 : null,
-		stopReason: reason, furthest: timeline.furthestMilestone ?? null, calls: timeline.totals?.calls ?? null };
+		stopReason: reason, furthest: timeline.furthestMilestone ?? null, calls: timeline.totals?.calls ?? null,
+		// What the model's thinking cost: tokens for the game and the median time from a wake to the model's decision.
+		tokens: tokens ? { input: (tokens.input ?? 0) + (tokens.cacheRead ?? 0), output: tokens.output ?? 0 } : null, decisionP50Ms: Number.isFinite(decisionMs) ? Math.round(decisionMs) : null };
+}
+
+const DIMENSION_OF = { nether: 'minecraft:the_nether', end: 'minecraft:the_end' };
+/**
+ * Minutes from the goal start to the first sample in a target's dimension, when the game started outside it (a re-entry);
+ * false when it never got there; undefined when the target has no dimension, there is no track, or the game started in it.
+ * track: samples { atMs, dim } (the progress journal), in time order.
+ */
+export function reentry(id, track, startedAt) {
+	const dim = DIMENSION_OF[id];
+	if (!dim || !Array.isArray(track) || !Number.isFinite(startedAt)) return undefined;
+	const after = track.filter(s => Number.isFinite(s.atMs) && s.atMs >= startedAt);
+	if (!after.length || after[0].dim === dim) return undefined;
+	const first = after.find(s => s.dim === dim);
+	return first ? Math.round((first.atMs - startedAt) / 600) / 100 : false;
 }
 
 /** Per save point and arm: games, games with a known report, and for each target how many reached it and their minutes. */
@@ -135,7 +182,8 @@ export function summarize(games, plan) {
 		for (const arm of point.arms ?? Object.keys(plan.arms)) {
 			const mine = games.filter(g => g.savepoint === name && g.arm === arm);
 			const known = mine.filter(g => g.score?.known);
-			const row = { savepoint: name, arm, games: mine.length, known: known.length, lost: mine.filter(g => g.state === 'lost').length, endedEarly: mine.filter(g => g.score?.endedEarly).length, targets: {} };
+			const row = { savepoint: name, arm, games: mine.length, known: known.length, lost: mine.filter(g => g.state === 'lost').length, endedEarly: mine.filter(g => g.score?.endedEarly).length,
+				stalledStarts: mine.reduce((n, g) => n + (g.stalledStarts ?? 0), 0), targets: {} };
 			for (const target of point.targets) {
 				const minutes = known.map(g => g.score.targets[target]).filter(v => typeof v === 'number').sort((a, b) => a - b);
 				row.targets[target] = { reached: minutes.length, of: known.filter(g => g.score.targets[target] !== null).length, minutes };
@@ -143,6 +191,9 @@ export function summarize(games, plan) {
 			const deaths = known.map(g => g.score.deaths).filter(Number.isFinite);
 			row.deaths = deaths.length ? deaths.reduce((a, b) => a + b, 0) : null;
 			row.deathsPerGame = deaths.length ? Math.round(row.deaths / deaths.length * 100) / 100 : null;
+			const median = values => { const v = values.filter(Number.isFinite).sort((a, b) => a - b); return v.length ? (v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : null; };
+			row.outputTokensPerGame = median(known.map(g => g.score.tokens?.output));
+			row.decisionP50Ms = median(known.map(g => g.score.decisionP50Ms));
 			rows.push(row);
 		}
 	}
@@ -153,7 +204,8 @@ export function summaryText(rows) {
 	const lines = [];
 	for (const r of rows) {
 		const targets = Object.entries(r.targets).map(([t, v]) => `${t} ${v.reached}/${v.of}${v.minutes.length ? ` (min ${v.minutes.join(', ')})` : ''}`).join('; ');
-		lines.push(`${r.savepoint} / ${r.arm}: ${r.known}/${r.games} games scored${r.lost ? `, ${r.lost} lost` : ''}${r.endedEarly ? `, ${r.endedEarly} ended early` : ''}; ${targets}; deaths ${r.deaths ?? 'unknown'}${r.deathsPerGame === null ? '' : ` (${r.deathsPerGame} per game)`}`);
+		const cost = [r.outputTokensPerGame == null ? null : `${Math.round(r.outputTokensPerGame)} output tokens a game`, r.decisionP50Ms == null ? null : `decision ${(r.decisionP50Ms / 1000).toFixed(1)} s (median of game medians)`].filter(Boolean);
+		lines.push(`${r.savepoint} / ${r.arm}: ${r.known}/${r.games} games scored${r.lost ? `, ${r.lost} lost` : ''}${r.endedEarly ? `, ${r.endedEarly} ended early` : ''}${r.stalledStarts ? `, ${r.stalledStarts} stalled starts played again` : ''}; ${targets}; deaths ${r.deaths ?? 'unknown'}${r.deathsPerGame === null ? '' : ` (${r.deathsPerGame} per game)`}${cost.length ? `; ${cost.join(', ')}` : ''}`);
 	}
 	return lines.join('\n');
 }

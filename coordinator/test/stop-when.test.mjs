@@ -14,7 +14,7 @@ const seen = (at, items, dimension = 'minecraft:overworld') => ({ envelope: { ty
 test('stopWhen checks its keys and names what is wrong', () => {
 	assert.deepEqual(parseStopWhen({ advancement: 'nether/obtain_blaze_rod' }), { advancement: ['minecraft:nether/obtain_blaze_rod'] });
 	assert.deepEqual(parseStopWhen({ items: { ender_pearl: 12 }, stallMinutes: 30 }), { items: { 'minecraft:ender_pearl': 12 }, stallMinutes: 30 });
-	assert.throws(() => parseStopWhen({}), /needs advancement, items, stallMinutes or carried/);
+	assert.throws(() => parseStopWhen({}), /needs advancement, items, stallMinutes, carried or startStall/);
 	assert.throws(() => parseStopWhen({ pearls: 12 }), /unknown key pearls/);
 	assert.throws(() => parseStopWhen({ items: { 'minecraft:ender_pearl': 0 } }), /maps item ids to counts/);
 	assert.throws(() => parseStopWhen({ stallMinutes: 0 }), /at least 1/);
@@ -105,4 +105,30 @@ test('an answered game scores the targets it never played on to as unobserved, a
 	assert.deepEqual(answered.targets, { blaze_rod: 30, ender_pearl: null });
 	const stalled = scoreGame(report('STALL: no new advancement, item kind or dimension for 30 min'), ['blaze_rod', 'ender_pearl']);
 	assert.deepEqual(stalled.targets, { blaze_rod: 30, ender_pearl: false });
+});
+
+const result = (id, at, state = 'SUCCEEDED') => ({ envelope: { type: 'action_result', agentId: 'a', payload: { actionId: id, state, observedAtEpochMs: at } } });
+
+test('a start stall is too few finished actions in the first minutes, and the game scores unknown, not as misses', () => {
+	const spec = parseStopWhen({ startStall: { minutes: 10, actions: 3 } });
+	assert.deepEqual(spec, { startStall: { minutes: 10, actions: 3 } });
+	assert.throws(() => parseStopWhen({ startStall: { minutes: 10 } }), /startStall takes minutes/);
+	const min = 60_000;
+	// Two receipts (one repeated) and a running action in the first 10 minutes; the third finishes too late to count.
+	const slow = feed(freshState(), [start(0), result('x', 1 * min), result('x', 2 * min), result('y', 3 * min), result('z', 4 * min, 'RUNNING'), result('z', 11 * min)], spec);
+	assert.equal(verdict(slow, spec, 9 * min), null, 'the window has not passed yet');
+	assert.equal(verdict(slow, spec, 10 * min), 'STALLED_START: 2 actions finished in the first 10 min (fewer than 3)');
+	const playing = feed(freshState(), [start(0), result('x', min), result('y', 2 * min), result('z', 3 * min, 'FAILED')], spec);
+	assert.equal(verdict(playing, spec, 60 * min), null, 'three finished actions is playing, failed or not');
+	const report = { operatorStop: { reason: verdict(slow, spec, 10 * min) }, timeline: { startedAt: 1, playedMs: 10 * min, stopReason: 'ENDED_EARLY:INTERRUPTED_SIGTERM', milestones: [{ id: 'nether', reached: false }], deaths: [] } };
+	const score = scoreGame(report, ['nether']);
+	assert.equal(score.known, false); assert.equal(score.stalledStart, true); assert.deepEqual(score.targets, { nether: null });
+});
+
+test('a plan startStall joins every save point stopWhen, and alone gives each game one', () => {
+	const base = { minutes: 60, deadline: '2026-11-26T09:00:00+08:00', codexHome: '/s', arms: { main: { root: '/r', ref: 'HEAD', jar: '/j' } } };
+	const games = expandPlan({ ...base, startStall: { minutes: 12, actions: 15 }, savepoints: {
+		fresh: { fresh: true, repeats: 1, targets: ['nether'] }, rods: { fresh: true, repeats: 1, targets: ['blaze_rod'], stopWhen: { stallMinutes: 30 } } } }, { salt: () => 1 });
+	assert.deepEqual(games.map(g => g.stopWhen), [{ startStall: { minutes: 12, actions: 15 } }, { stallMinutes: 30, startStall: { minutes: 12, actions: 15 } }]);
+	assert.throws(() => expandPlan({ ...base, startStall: { minutes: 12 }, savepoints: { fresh: { fresh: true, repeats: 1, targets: ['nether'] } } }), /startStall takes minutes/);
 });
