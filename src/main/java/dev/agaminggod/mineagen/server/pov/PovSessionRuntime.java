@@ -479,8 +479,14 @@ public final class PovSessionRuntime {
 		if (move == BodyMove.RETURN_HOME) return returnHome(server, session, operator);
 		if (move != BodyMove.HIDE) return true;
 		Abilities abilities = operator.getAbilities();
-		session.leaveHome(new PovSession.Home(operator.position(), operator.getYRot(), operator.getXRot(),
-				abilities.invulnerable, abilities.mayfly, abilities.flying));
+		if (!session.following()) {
+			PovSession.Home home = new PovSession.Home(operator.position(), operator.getYRot(), operator.getXRot(),
+					abilities.invulnerable, abilities.mayfly, abilities.flying);
+			session.leaveHome(home);
+			// Recorded before the teleport: it survives a crash while away and blocks advancements on arrival.
+			PovParkedHomes.get(server).park(new PovParkedHomes.Parked(operator.getUUID(),
+					session.homeDimension().identifier().toString(), home));
+		}
 		abilities.invulnerable = true;
 		abilities.mayfly = true;
 		abilities.flying = true;
@@ -507,10 +513,64 @@ public final class PovSessionRuntime {
 		abilities.flying = home.flying();
 		operator.onUpdateAbilities();
 		ServerLevel level = server.getLevel(session.homeDimension());
-		boolean moved = level != null && operator.isAlive() && operator.teleportTo(level, home.position().x, home.position().y,
-				home.position().z, Set.<Relative>of(), home.yaw(), home.pitch(), false);
-		settle(session, operator);
-		return moved;
+		try {
+			boolean moved = level != null && operator.isAlive() && operator.teleportTo(level, home.position().x, home.position().y,
+					home.position().z, Set.<Relative>of(), home.yaw(), home.pitch(), false);
+			settle(session, operator);
+			return moved;
+		} finally {
+			// Cleared only after the trip home, so the arrival does not earn advancements either.
+			PovParkedHomes.get(server).clear(operator.getUUID());
+		}
+	}
+
+	/**
+	 * A parked entry still present at login means the server stopped without the session taking the body home (a
+	 * crash). The body is restored only while it is still where the session left it: away from its home level and
+	 * above the build limit. Otherwise the entry is stale (a clean exit whose clear never reached disk) and is dropped.
+	 */
+	static boolean restoresOnJoin(boolean alive, boolean inHomeLevel, double y, int levelMaxY) {
+		return alive && !inHomeLevel && y >= levelMaxY;
+	}
+
+	/** Called on login, before the body's first tick, so a survival watcher never falls from its parking spot. */
+	public static void onPlayerJoin(ServerPlayer player) {
+		MinecraftServer server = player.level().getServer();
+		PovParkedHomes homes = PovParkedHomes.get(server);
+		PovParkedHomes.Parked parked = homes.get(player.getUUID()).orElse(null);
+		if (parked == null) return;
+		try {
+			ServerLevel level = parked.homeLevel().map(server::getLevel).orElse(null);
+			if (level == null || !restoresOnJoin(player.isAlive(), player.level().dimension().equals(level.dimension()),
+					player.getY(), player.level().getMaxY())) {
+				LOGGER.info("Dropped the stale spectate home of {}: the body is not waiting away", player.getScoreboardName());
+				return;
+			}
+			PovSession.Home home = parked.home();
+			Abilities abilities = player.getAbilities();
+			abilities.invulnerable = home.invulnerable();
+			abilities.mayfly = home.mayfly();
+			abilities.flying = home.flying();
+			player.onUpdateAbilities();
+			boolean moved = player.teleportTo(level, home.position().x, home.position().y, home.position().z,
+					Set.<Relative>of(), home.yaw(), home.pitch(), false);
+			player.setDeltaMovement(Vec3.ZERO);
+			player.resetFallDistance();
+			LOGGER.info("Brought {} home after a spectate session the server did not end: {}", player.getScoreboardName(),
+					moved ? "moved" : "teleport failed");
+		} finally {
+			homes.clear(player.getUUID());
+		}
+	}
+
+	/** A body parked over an agent is only watching: it earns no advancements for the places it is carried to. */
+	public static boolean blocksAdvancements(ServerPlayer player) {
+		MinecraftServer server = player.level().getServer();
+		return server != null && blocksAdvancements(PovParkedHomes.get(server), player.getUUID());
+	}
+
+	static boolean blocksAdvancements(PovParkedHomes homes, UUID player) {
+		return homes.contains(player);
 	}
 
 	private static void settle(PovSession session, ServerPlayer operator) {

@@ -133,9 +133,48 @@ public final class WalkedRouteVerification {
   com.google.gson.JsonObject file=com.google.gson.JsonParser.parseString("{\"format\":1,\"dimensions\":[\"minecraft:the_nether\"],\"footsteps\":[0,0,70,0,0,3,70,0],\"links\":[0,1,1,0],\"hazards\":[[1,\"portal transition\"]],\"sky\":[],\"portal\":[0,0,70,1],\"death\":[0,3,70,0],\"resources\":[]}").getAsJsonObject();
   memory.read(file);
   check(memory.write().equals(file),"a route memory file reads back to the same file");
+  // A sky spot walked again moves to the newest end; past the 4,096 cap that order decides which spot is dropped next,
+  // so it must reach the saved file at the next world save.
+  RouteMemory open=RouteMemory.blank();
+  for(int i=0;i<RouteMemory.SKY_FOOTSTEPS;i++) open.stoodUnderSky(p("minecraft:overworld",i,70,0));
+  String stamped=open.stamp();
+  open.stoodUnderSky(p("minecraft:overworld",0,70,0));
+  check(!open.stamp().equals(stamped),"a sky spot walked again past the cap is saved at the next world save");
+  stamped=open.stamp();
+  open.stoodUnderSky(p("minecraft:overworld",0,70,0));
+  check(open.stamp().equals(stamped),"standing on the newest sky spot again changes nothing");
+  RouteMemory reopened=RouteMemory.blank();reopened.read(open.write());
+  reopened.stoodUnderSky(p("minecraft:overworld",-1,70,0));
+  com.google.gson.JsonArray keptSky=reopened.write().getAsJsonArray("sky");
+  check(keptSky.size()==RouteMemory.SKY_FOOTSTEPS*4 && keptSky.get(keptSky.size()-7).getAsInt()==0 && keptSky.get(1).getAsInt()==2,"after a restart the cap drops the oldest sky spot, not the one walked again");
+  // The saved text is the same JSON, byte for byte, that printing a tree of the file gives, escapes included.
+  com.google.gson.JsonObject odd=new com.google.gson.JsonObject();
+  com.google.gson.JsonArray oddDims=new com.google.gson.JsonArray();oddDims.add("minecraft:overworld");
+  com.google.gson.JsonArray oddSteps=new com.google.gson.JsonArray();for(int value:new int[]{0,1,64,-2,0,2,64,-2}) oddSteps.add(value);
+  com.google.gson.JsonArray oddLinks=new com.google.gson.JsonArray();oddLinks.add(0);oddLinks.add(1);
+  com.google.gson.JsonArray oddHazard=new com.google.gson.JsonArray();oddHazard.add(1);oddHazard.add("a \"quoted\" \\ tab\t\u0001 line\u2028 é");
+  com.google.gson.JsonArray oddHazards=new com.google.gson.JsonArray();oddHazards.add(oddHazard);
+  odd.add("footsteps",oddSteps);odd.add("links",oddLinks);odd.add("hazards",oddHazards);
+  odd.addProperty("format",1);
+  com.google.gson.JsonArray oddSky=new com.google.gson.JsonArray();for(int value:new int[]{0,2,64,-2}) oddSky.add(value);
+  odd.add("sky",oddSky);
+  com.google.gson.JsonObject oddResource=new com.google.gson.JsonObject();
+  oddResource.addProperty("blockId","minecraft:oak_log");oddResource.addProperty("x",5);oddResource.addProperty("y",70);oddResource.addProperty("z",-9);
+  oddResource.addProperty("kind","wood");oddResource.addProperty("dimension","minecraft:overworld");
+  com.google.gson.JsonArray oddResources=new com.google.gson.JsonArray();oddResources.add(oddResource);
+  odd.add("resources",oddResources);odd.add("dimensions",oddDims);
+  RouteMemory oddMemory=RouteMemory.blank();oddMemory.read(odd);
+  check(oddMemory.text().equals(odd.toString()),"route memory text matches the tree print byte for byte");
   boolean refused=false;try{RouteMemory.blank().read(com.google.gson.JsonParser.parseString("{\"format\":2}").getAsJsonObject());}catch(IllegalArgumentException expected){refused=true;}
   check(refused,"a route memory file of an unknown format is refused");
-  return 42;
+  // A dug staircase down east: 5,23 -> 6,22 -> 7,21. Its way back up jumps through 7,23, above the head at the foot.
+  WalkedRoute stairs=new WalkedRoute();
+  stairs.step(p("ow",5,23,0),false);stairs.step(p("ow",6,22,0),false);stairs.step(p("ow",7,21,0),false);
+  WalkedRoute.Proven proven=stairs.provenAround(p("ow",7,21,0),8);
+  check(proven.open().contains(p("ow",7,23,0)) && proven.open().contains(p("ow",7,22,0)) && proven.open().contains(p("ow",6,24,0)),"a step down proves the lower column open at the upper step's height");
+  check(proven.floors().contains(p("ow",5,22,0)) && proven.floors().contains(p("ow",6,21,0)) && !proven.open().contains(p("ow",6,21,0)),"each footstep proves its floor, never an open cell under it");
+  check(!stairs.provenAround(p("ow",40,21,0),8).open().contains(p("ow",7,23,0)),"only footsteps within the radius count");
+  return 45;
  }
  private static WalkedRoute.Point p(String d,int x,int y,int z) {return new WalkedRoute.Point(d,x,y,z);}
  private static void check(boolean condition,String message) {if(!condition) throw new AssertionError(message);}
