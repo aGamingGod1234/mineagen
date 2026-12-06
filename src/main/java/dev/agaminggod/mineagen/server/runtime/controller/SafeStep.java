@@ -234,6 +234,11 @@ public final class SafeStep {
 		return CombatPlanning.edgeWithin(ObservedTerrain.of(player), standing(player), yaw, cells);
 	}
 
+	/** Whether lava or a damaging drop lies within {@code cells} straight along {@code yaw}, before any wall (seen terrain). */
+	public static boolean edgeAhead(ServerPlayer player, float yaw, int cells) {
+		return CombatPlanning.edgeAhead(ObservedTerrain.of(player), standing(player), yaw, cells);
+	}
+
 	public static GridPosition standing(ServerPlayer player) {
 		return standing(ObservedTerrain.of(player), CombatMoveText.feet(player), player.onGround() || player.isInWater() || player.onClimbable());
 	}

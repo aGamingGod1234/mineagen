@@ -131,6 +131,11 @@ public final class CombatPlanningVerification {
 			if (column && position.y() == 63) return WalkabilityView.Cell.SAFE_SUPPORT;
 			return column && position.y() >= 64 && position.y() <= 66 ? WalkabilityView.Cell.CLEAR : WalkabilityView.Cell.BLOCKED;
 		};
+		// A reflex run along that bridge: its end 5 cells west is past 4 cells of floor; 5 cells reach it; east runs on.
+		check(!CombatPlanning.edgeAhead(bridge, feet, 90.0F, 4) && CombatPlanning.edgeAhead(bridge, feet, 90.0F, 5)
+				&& !CombatPlanning.edgeAhead(bridge, feet, -90.0F, 6), "a run sees the bridge's end over lava only within its cells");
+		check(CombatPlanning.edgeAhead(bridge, feet, 45.0F, 4), "a diagonal run off a 3-wide bridge meets its side within 4 cells");
+		check(!CombatPlanning.edgeAhead(corridor, feet, 90.0F, 6), "a back wall is no edge: the run stops at it, not over it");
 		CombatPlanning.RunRoom back = CombatPlanning.runRoom(corridor, feet, zombie);
 		check(back.deadEnd(14.0D), "a corridor whose back wall stands 3 blocks behind is a dead end (gain " + back.gain() + ")");
 		WalkabilityView open = position -> position.y() == 63 ? WalkabilityView.Cell.SAFE_SUPPORT : WalkabilityView.Cell.CLEAR;

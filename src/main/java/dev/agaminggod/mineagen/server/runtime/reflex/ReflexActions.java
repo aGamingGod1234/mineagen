@@ -756,6 +756,16 @@ final class ReflexActions {
 
 		/** A melee hit's shove with no knockback of its own (a zombie's, a small magma cube's): the brace reach. */
 		static final double MELEE_SHOVE = 1.4D;
+		/**
+		 * reflex.throwRoom: the same shove as measured, and runs from melee that stop with that room left before an edge.
+		 * Traced Nether fight rooms (6 Dec, wither skeletons and zombified piglins, 83 unblocked hits on a standing body): a
+		 * hit threw the body a median 1.45 blocks and 2.7 at the 90th percentile. All 15 falls into lava came within 1.5 s of a
+		 * hit, 11 of them after a run to the walkway's dead end and a step in that left it about 1.5 from the edge.
+		 */
+		static boolean throwRoom = dev.agaminggod.mineagen.server.Switches.get("reflex.throwRoom");
+		static final double MEASURED_SHOVE = 2.7D;
+		/** Cells of floor a run from melee keeps ahead of it before a lethal edge: the measured shove, rounded up, and one. */
+		static final int ROOM_CELLS = 4;
 		/** Blocks a hit's throw carries the body per point of the mob's attack knockback (a hoglin's 1.0 threw it 3.7). */
 		static final double THROW_PER_KNOCKBACK = 3.0D;
 		static final double MAX_THROW = 4.5D;
@@ -766,7 +776,7 @@ final class ReflexActions {
 		static double throwReach(Mob mob) {
 			var knockback = net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_KNOCKBACK;
 			double strength = mob.getAttributes().hasAttribute(knockback) ? mob.getAttributeValue(knockback) : 0.0D;
-			return Math.min(MAX_THROW, MELEE_SHOVE + THROW_PER_KNOCKBACK * Math.max(0.0D, strength));
+			return Math.min(MAX_THROW, (throwRoom ? MEASURED_SHOVE : MELEE_SHOVE) + THROW_PER_KNOCKBACK * Math.max(0.0D, strength));
 		}
 
 		/**
@@ -2883,12 +2893,22 @@ final class ReflexActions {
 			if (creeper != null && lastHeading != null && Math.abs(Mth.wrapDegrees(lastHeading - away)) <= 90.0F
 					&& SafeStep.blocked(player, lastHeading) == null && !runsIntoCloud(player, lastHeading)
 					&& !runsTowardVoid(player, lastHeading)) heading = lastHeading;
+			// From melee, a heading with a lethal edge straight ahead within a hit's throw is a dead end (reflex.throwRoom).
+			boolean room = Defend.throwRoom && creeper == null && !meleeNear(player, PACK_RANGE).isEmpty();
 			if (heading == null) heading = SafeStep.heading(player, away, offsets, lastHeading,
-					List.of(yaw -> runsIntoCloud(player, yaw) || runsTowardVoid(player, yaw) || runsIntoPerch(player, yaw),
+					List.of(yaw -> runsIntoCloud(player, yaw) || runsTowardVoid(player, yaw) || runsIntoPerch(player, yaw)
+									|| room && SafeStep.edgeAhead(player, yaw, Defend.ROOM_CELLS),
+							yaw -> runsIntoCloud(player, yaw) || runsTowardVoid(player, yaw) || runsIntoPerch(player, yaw),
 							yaw -> runsTowardVoid(player, yaw) || runsIntoPerch(player, yaw)), maxDrop);
 			// SafeStep's last fallback drops every filter: never a heading into a perched dragon's head, neck or wings.
 			if (heading != null && runsIntoPerch(player, heading)) heading = null;
 			lastHeading = heading;
+			// Every way left runs to a dead end over lava or a drop: the run ends with a throw's room of floor still behind the
+			// body, where it fights, instead of at the end, where the next hit throws it off (fight rooms: 11 of 15 falls).
+			if (room && heading != null && SafeStep.edgeAhead(player, heading, Defend.ROOM_CELLS)) {
+				String why = String.format(Locale.ROOT, "ran %.1f blocks; stopped with room to fight: an edge %d ahead", moved, Defend.ROOM_CELLS);
+				return end(player, input, moved >= 1.0D ? Step.done(why) : Step.failed(why));
+			}
 			// No level heading out of a breath cloud (a bridge, a column top, a platform rim): the cloud is half a block high,
 			// so a block placed under the feet lifts the body out of it, where running back across it or a drop cost a hit or
 			// more each second. Dragon room: 6 of 14 deaths were breath with no heading out.

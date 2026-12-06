@@ -709,6 +709,22 @@ public final class CombatPlanning {
 		return null;
 	}
 
+	/**
+	 * Whether lava or a damaging drop lies within {@code cells} straight along {@code yaw} from {@code feet}, at feet level and
+	 * before any wall: a run that way ends at a dead end over it, as at a bridge's or a ledge's end.
+	 */
+	public static boolean edgeAhead(WalkabilityView world, GridPosition feet, float yaw, int cells) {
+		double radians = Math.toRadians(yaw);
+		double dx = -Math.sin(radians);
+		double dz = Math.cos(radians);
+		for (int step = 1; step <= cells; step++) {
+			GridPosition cell = new GridPosition(feet.x() + (int) Math.round(dx * step), feet.y(), feet.z() + (int) Math.round(dz * step));
+			if (unsafeColumn(world, cell) != null) return true;
+			if (!walkable(world, cell) && !open(world, cell)) return false;
+		}
+		return false;
+	}
+
 	/** Lava, fire or another hazard at or under this cell, or a drop deeper than a damage-free one; null when safe. */
 	/**
 	 * Whether lava or a damaging drop lies within {@code cells} along {@code yaw} from {@code feet}, on the line or beside
