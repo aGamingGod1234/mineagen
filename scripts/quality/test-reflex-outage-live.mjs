@@ -4,7 +4,10 @@
  * dynamic coordinator with its real bridge arms the default rules and one model rule, then stops. While no coordinator
  * is connected the body is dropped into lava; a fresh coordinator then connects, and the body is removed.
  *
- *   node scripts/quality/test-reflex-outage-live.mjs --jar MOD_JAR --out FRESH_DIR [--repeats 3]
+ * --long-outage first runs the server past the default rules' one-hour lifetime (a tick sprint in peaceful), then, still
+ * with no coordinator, shoves the body toward a drop, sets fire at its feet and brings a creeper to it before the lava.
+ *
+ *   node scripts/quality/test-reflex-outage-live.mjs --jar MOD_JAR --out FRESH_DIR [--repeats 3] [--long-outage]
  *
  * Needs JAVA_HOME, ARENA_HEADLESS_SERVER_TEMPLATE and SLOT_PORT_BASE. No model calls. Prints one JSON row per repeat.
  */
@@ -97,7 +100,96 @@ async function lavaDrop(command) {
 	return { alive, escaped: alive && out, secondsInLava: lavaPolls / 5, healthLost: Math.round((health0 - (health > 0 ? health : 0)) * 10) / 10 };
 }
 
-async function repeat(dir, jar, port) {
+const OUTAGE_TICKS = 3_600_000 / 50 + 1_200;
+const gametime = async command => Number(/(\d+)/.exec(await command('time query gametime'))?.[1]);
+const entityNumber = async (command, what) => number(await command(`data get entity ${AGENT} ${what}`).catch(() => ''));
+async function feet(command) {
+	const [x, y, z] = [0, 1, 2].map(async index => entityNumber(command, `Pos[${index}]`));
+	return { x: await x, y: await y, z: await z };
+}
+async function heal(command) {
+	await command(`effect clear ${AGENT}`);
+	await command(`extinguish ${AGENT}`).catch(() => {});
+	await command(`effect give ${AGENT} minecraft:instant_health 1 5 true`);
+	await sleep(500);
+}
+const dead = async (command, deaths0) => (number(await command(`scoreboard players get ${AGENT} deaths`)) || 0) > deaths0 || !((await entityNumber(command, 'Health')) > 0);
+
+/** Past the default rules' lifetime with no coordinator: peaceful and fed, so the wait itself hurts nothing. */
+async function outlast(command) {
+	await command('difficulty peaceful');
+	await command(`effect give ${AGENT} minecraft:saturation 1200 4 true`);
+	const start = await gametime(command);
+	await command(`tick sprint ${OUTAGE_TICKS}`);
+	await until(async () => (await gametime(command).catch(() => 0)) >= start + OUTAGE_TICKS, 900_000, 'the sprint past one hour');
+	await sleep(2000);
+	await command('difficulty easy');
+	return { ticks: (await gametime(command)) - start };
+}
+
+/** A shove toward a 30-block drop off a three-wide ledge: a braced body is walked back (the default edge rule). */
+async function edgeShove(command, deaths0) {
+	await command('fill -8 50 12 8 50 24 minecraft:stone');
+	await command('fill -8 51 12 8 84 24 minecraft:air');
+	await command('fill -6 80 16 6 80 18 minecraft:stone');
+	await heal(command);
+	await command(`effect give ${AGENT} minecraft:resistance 30 255 true`);
+	for (const yaw of [0, 180, -90]) { await command(`tp ${AGENT} 0.5 81 17.5 ${yaw} 70`); await sleep(700); }
+	const start = await feet(command);
+	await command('summon minecraft:small_fireball 0.5 81.9 14.5 {Motion:[0.0,0.0,0.6],acceleration_power:0.0}');
+	let minY = start.y;
+	for (let i = 0; i < 25; i++) { await sleep(200); minY = Math.min(minY, (await feet(command)).y); }
+	await command(`effect clear ${AGENT} minecraft:resistance`);
+	return { fell: Math.round((start.y - minY) * 10) / 10, offLedge: start.y - minY > 3, alive: !(await dead(command, deaths0)) };
+}
+
+/** Fire on netherrack at the feet inside a one-cell cobblestone shelter: it never burns out alone, only a punch ends it. */
+async function shelterFire(command, deaths0) {
+	await command('fill -3 79 27 3 79 33 minecraft:stone');
+	await command('fill -3 80 27 3 84 33 minecraft:air');
+	await command('fill -3 80 27 3 80 33 minecraft:stone');
+	await command('setblock 0 80 30 minecraft:netherrack');
+	await heal(command);
+	await command(`tp ${AGENT} 0.5 81 30.5 -90 30`); await sleep(700);
+	await command('fill -1 81 29 1 82 31 minecraft:cobblestone hollow');
+	await command('fill -1 83 29 1 83 31 minecraft:cobblestone');
+	await command('setblock 1 82 30 minecraft:air');
+	for (const yaw of [-90, 0, 90, 180]) { await command(`tp ${AGENT} 0.5 81 30.5 ${yaw} 60`); await sleep(400); }
+	const health0 = await entityNumber(command, 'Health');
+	await command('setblock 0 81 30 minecraft:fire');
+	let fireOutS = null;
+	for (let i = 0; i < 25 && fireOutS === null; i++) {
+		await sleep(200);
+		if (!/passed/i.test(await command('execute if block 0 81 30 minecraft:fire').catch(() => 'passed'))) fireOutS = (i + 1) / 5;
+	}
+	const health = await entityNumber(command, 'Health');
+	await command('setblock 0 81 30 minecraft:air');
+	await command('fill -1 81 29 1 83 31 minecraft:air');
+	return { fireOut: fireOutS !== null, fireOutS, healthLost: Math.round((health0 - (health > 0 ? health : 0)) * 10) / 10, alive: !(await dead(command, deaths0)) };
+}
+
+/** A creeper walks up to the body on an open floor and lights its fuse; vanilla cancels the fuse past 7 blocks. */
+async function creeper(command, deaths0) {
+	await command('fill -24 79 -40 24 79 -8 minecraft:stone');
+	await command('fill -24 80 -40 24 86 -8 minecraft:air');
+	await heal(command);
+	await command(`tp ${AGENT} 0.5 80 -24.5 0 0`); await sleep(700);
+	const health0 = await entityNumber(command, 'Health'), start = await feet(command);
+	await command('summon minecraft:creeper 0.5 80 -18.5 {PersistenceRequired:1b}');
+	let exploded = false, alive = true, far = 0;
+	for (let i = 0; i < 60 && !exploded; i++) {
+		await sleep(250);
+		if (await dead(command, deaths0)) { alive = false; break; }
+		const at = await feet(command);
+		far = Math.max(far, Math.hypot(at.x - start.x, at.z - start.z));
+		exploded = !/passed/i.test(await command('execute if entity @e[type=minecraft:creeper]').catch(() => 'passed'));
+	}
+	await command('kill @e[type=minecraft:creeper]').catch(() => {});
+	const health = alive ? await entityNumber(command, 'Health') : 0;
+	return { exploded, alive: alive && health > 0, movedAway: Math.round(far * 10) / 10, healthLost: Math.round((health0 - (health > 0 ? health : 0)) * 10) / 10 };
+}
+
+async function repeat(dir, jar, port, longOutage = false) {
 	const row = { startedAt: Date.now() };
 	const trace = [];
 	const log = (actor, event, fields) => trace.push({ actor, event, at: Date.now(), ...fields });
@@ -107,7 +199,7 @@ async function repeat(dir, jar, port) {
 			onBridge: async (session, connection) => { first = await startCoordinator(session.bridge, connection, 'coordinator-1', log); } });
 		const command = text => s.command(text);
 		// The pad's chunk is loaded before it is built, so the body lands on it rather than falling to the flat floor.
-		await command('forceload add -16 -16 15 15');
+		await command(longOutage ? 'forceload add -48 -48 47 47' : 'forceload add -16 -16 15 15');
 		await until(async () => /passed/i.test(await command('execute if loaded 0 80 0').catch(() => '')), 30000, 'pad chunk loaded');
 		await command('fill -4 79 -4 4 79 4 minecraft:stone');
 		await command('fill -4 80 -4 4 80 0 minecraft:stone');
@@ -130,7 +222,15 @@ async function repeat(dir, jar, port) {
 		await first.coordinator.stop().catch(() => {});
 		await sleep(3000);
 		row.deathsBeforeOutage = number(await command(`scoreboard players get ${AGENT} deaths`)) || 0;
-		row.outage = await lavaDrop(command);
+		if (longOutage) {
+			// Each hazard runs only while the body lives: a death ends the outage cases there.
+			row.long = { wait: await outlast(command) };
+			for (const [name, hazard] of [['edge', edgeShove], ['fire', shelterFire], ['creeper', creeper]]) {
+				row.long[name] = await hazard(command, row.deathsBeforeOutage);
+				if (!row.long[name].alive) break;
+			}
+		}
+		if (!longOutage || Object.values(row.long).every(entry => entry.alive !== false)) row.outage = await lavaDrop(command);
 		// Back on the pad for the restart.
 		await command(`effect give ${AGENT} minecraft:instant_health 1 5 true`);
 		await command(`fill -4 80 1 4 80 3 minecraft:stone`);
@@ -175,19 +275,24 @@ async function repeat(dir, jar, port) {
 	// The bar: alive and out of the lava with no coordinator, the defaults still there when the next one connects, and a
 	// quiet removal.
 	if (!row.error) {
-		row.pass = row.outage?.alive === true && row.outage.escaped === true && row.afterRestart?.defaults === 16 && row.afterRestart.firing === null
+		// The long outage adds: fire put out and a fusing creeper survived (the ledge shove is recorded, not judged:
+		// an empty-handed knock can lift the body off before any reflex acts).
+		const longPass = !longOutage || (row.long?.fire?.fireOut === true && row.long?.creeper?.alive === true);
+		row.pass = longPass && row.outage?.alive === true && row.outage.escaped === true && row.afterRestart?.defaults === 16 && row.afterRestart.firing === null
 			&& row.afterRemove?.reflexErrorLines === 0;
-		if (!row.pass) row.failReason = !row.outage?.escaped ? 'not out of the lava during the outage' : row.afterRestart?.defaults !== 16 ? 'defaults not kept through the restart' : 'removal logged reflex errors';
+		if (!row.pass) row.failReason = !longPass ? (row.long?.fire?.fireOut !== true ? 'fire not put out after an hour without a coordinator' : 'did not survive the creeper after an hour without a coordinator')
+			: !row.outage?.escaped ? 'not out of the lava during the outage' : row.afterRestart?.defaults !== 16 ? 'defaults not kept through the restart' : 'removal logged reflex errors';
 	}
 	return row;
 }
 
-const HELP = `Usage: test-reflex-outage-live.mjs --jar MOD_JAR --out FRESH_DIR [--repeats N]
+const HELP = `Usage: test-reflex-outage-live.mjs --jar MOD_JAR --out FRESH_DIR [--repeats N] [--long-outage]
 Production coordinator restart with a body in lava while no coordinator is connected. No model calls.
+--long-outage: first wait out the default rules' hour, then a ledge shove, fire and a creeper before the lava.
 Requires JAVA_HOME, ARENA_HEADLESS_SERVER_TEMPLATE and a slot.sh live reservation (SLOT_PORT_BASE).
 Strict: exit 1 = unmet acceptance, exit 2 = invalid evidence.`;
 async function main() {
-	const { values } = parseArgs({ allowPositionals: true, options: { jar: { type: 'string' }, out: { type: 'string' }, repeats: { type: 'string', default: '1' }, help: { type: 'boolean' } } });
+	const { values } = parseArgs({ allowPositionals: true, options: { jar: { type: 'string' }, out: { type: 'string' }, repeats: { type: 'string', default: '1' }, 'long-outage': { type: 'boolean' }, help: { type: 'boolean' } } });
 	if (values.help) { console.log(HELP); return; }
 	if (!values.jar || !values.out || !process.env.JAVA_HOME || !process.env.ARENA_HEADLESS_SERVER_TEMPLATE || !process.env.SLOT_PORT_BASE)
 		throw new Error('Use --help; jar, output, Java, template and live slot are required');
@@ -198,7 +303,7 @@ async function main() {
 	for (let index = 0; index < Number(values.repeats); index++) {
 		const dir = path.join(out, `r${index + 1}`);
 		await mkdir(dir);
-		const row = await repeat(dir, jar, Number(process.env.SLOT_PORT_BASE));
+		const row = await repeat(dir, jar, Number(process.env.SLOT_PORT_BASE), values['long-outage'] === true);
 		console.log(JSON.stringify(row));
 		rows.push(row);
 	}
