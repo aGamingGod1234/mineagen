@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.HashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.BlockGetter;
@@ -68,7 +69,4 @@ public final class EntityHitboxSightVerification {
 		return 15;
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

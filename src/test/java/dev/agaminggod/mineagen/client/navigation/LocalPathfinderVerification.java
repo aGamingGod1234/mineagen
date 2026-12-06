@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.client.navigation;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -844,18 +846,6 @@ public final class LocalPathfinderVerification {
 
 	private static GridPosition position(int x, int y, int z) {
 		return new GridPosition(x, y, z);
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) {
-			throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-		}
-	}
-
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) {
-			throw new AssertionError(label);
-		}
 	}
 
 	private static <T extends Throwable> void expectThrows(

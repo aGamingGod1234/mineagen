@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.world.level.Level;
@@ -78,11 +80,4 @@ public final class ItemPickupProgressVerification {
 		return 23;
 	}
 
-	private static void assertTrue(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
-
-	private static void assertEquals(Object expected, Object actual, String message) {
-		if (!expected.equals(actual)) throw new AssertionError(message + " expected=" + expected + " actual=" + actual);
-	}
 }

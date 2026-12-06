@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.lang.reflect.Field;
@@ -8,15 +10,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import net.minecraft.core.Holder;
-import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.TagKey;
 import net.minecraft.util.context.ContextMap;
-import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.Items;
@@ -24,7 +23,6 @@ import net.minecraft.world.item.crafting.display.FurnaceRecipeDisplay;
 import net.minecraft.world.item.crafting.display.ShapedCraftingRecipeDisplay;
 import net.minecraft.world.item.crafting.display.ShapelessCraftingRecipeDisplay;
 import net.minecraft.world.item.crafting.display.SlotDisplay;
-import net.minecraft.world.item.crafting.display.SlotDisplayContext;
 import net.minecraft.world.item.crafting.display.SmithingRecipeDisplay;
 
 public final class PlayerKnowledgeInspectionVerification {
@@ -160,14 +158,6 @@ public final class PlayerKnowledgeInspectionVerification {
 
 	private static String firstItem(JsonObject slot) {
 		return slot.getAsJsonArray("alternatives").get(0).getAsJsonObject().get("itemId").getAsString();
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!Objects.equals(expected, actual)) throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-	}
-
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
 	}
 
 	private static final class ComponentBindings implements AutoCloseable {

@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.bridge;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.control.AgentControlModelOption;
@@ -210,10 +211,6 @@ public final class CoordinatorStatusVerification {
 		latencies.add(latency);
 		payload.add("latencies", latencies);
 		return payload;
-	}
-
-	private static void assertTrue(boolean value, String label) {
-		if (!value) throw new AssertionError(label);
 	}
 
 	private static void assertThrows(Runnable action, String label) {

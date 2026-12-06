@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.client.control;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import dev.agaminggod.mineagen.agent.AgentIdentity;
 import dev.agaminggod.mineagen.control.AgentControlAgent;
 import dev.agaminggod.mineagen.control.AgentControlCatalog;
@@ -209,17 +211,8 @@ public final class AgentClientPresentationVerification {
 		return assertions + 1;
 	}
 
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
-	}
-
 	private static void assertFalse(boolean condition, String label) {
 		assertTrue(!condition, label);
 	}
 
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) {
-			throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-		}
-	}
 }

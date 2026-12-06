@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -106,7 +107,4 @@ public final class HazardSightVerification {
 		return assertions;
 	}
 
-	private static void check(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
-	}
 }

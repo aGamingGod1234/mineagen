@@ -18,9 +18,4 @@ public final class Instincts {
 		if (forced != null) return forced;
 		return dev.agaminggod.mineagen.server.Switches.get("instincts");
 	}
-
-	/** Verifications only: force the arm on or off ({@code null} reads the environment again). */
-	public static void overrideForTests(Boolean value) {
-		override = value;
-	}
 }

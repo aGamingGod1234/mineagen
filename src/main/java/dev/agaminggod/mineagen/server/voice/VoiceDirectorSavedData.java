@@ -66,10 +66,6 @@ public final class VoiceDirectorSavedData extends SavedData {
 
 	public Map<String, VoiceProfile> profiles() { return Map.copyOf(profiles); }
 
-	public void removeProfile(AgentId agentId) {
-		if (profiles.remove(agentId.toString()) != null) setDirty();
-	}
-
 	public void putProfile(AgentId agentId, VoiceProfile profile) {
 		Objects.requireNonNull(agentId, "agentId must not be null");
 		Objects.requireNonNull(profile, "profile must not be null");

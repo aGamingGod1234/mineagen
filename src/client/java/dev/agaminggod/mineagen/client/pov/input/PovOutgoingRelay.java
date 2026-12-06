@@ -6,7 +6,6 @@ import dev.agaminggod.mineagen.client.pov.PovClient;
 import dev.agaminggod.mineagen.client.pov.screen.PovScreens;
 import dev.agaminggod.mineagen.pov.OperatorAction;
 import dev.agaminggod.mineagen.pov.OperatorTextPayload;
-import java.util.List;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ServerboundContainerSlotStateChangedPacket;

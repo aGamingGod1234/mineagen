@@ -68,15 +68,6 @@ public final class ServerAgentConversationRouter implements AgentConversationRou
 		return deliverAgentMessage(sourceAgentId, audience, recipientId, text, false, true);
 	}
 
-	public DeliveryReceipt deliverAgentMessageToPlayers(
-			AgentId sourceAgentId,
-			ConversationAudience audience,
-			String recipientId,
-			String text
-	) {
-		return deliverAgentMessage(sourceAgentId, audience, recipientId, text, true, false);
-	}
-
 	private DeliveryReceipt deliverAgentMessage(
 			AgentId sourceAgentId,
 			ConversationAudience audience,

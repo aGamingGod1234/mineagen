@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import com.google.gson.JsonObject;
 import com.mojang.authlib.GameProfile;
 import dev.agaminggod.mineagen.server.runtime.input.RidingJumpInput;
@@ -74,5 +75,4 @@ public final class PlayerHudExtrasVerification {
 	}
 
 	private static JsonObject first(JsonObject tab) { return tab.getAsJsonArray("entries").get(0).getAsJsonObject(); }
-	private static void check(boolean condition, String label) { if (!condition) throw new AssertionError(label); }
 }

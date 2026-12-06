@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.UUID;
 import net.minecraft.world.phys.Vec3;
 
@@ -71,7 +72,4 @@ public final class EndermanHuntLeadsVerification {
 		return assertions;
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

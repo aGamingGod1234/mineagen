@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime.transaction;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.protocol.ActionType;
@@ -178,14 +180,6 @@ public final class TransactionProtocolVerification {
 			else throw new IllegalArgumentException("Unsupported fixture value: " + value);
 		}
 		return object;
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-	}
-
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
 	}
 
 	private static void assertThrows(Class<? extends Throwable> expected, ThrowingRunnable action, String label) {

@@ -38,7 +38,6 @@ import net.minecraft.stats.Stat;
 import net.minecraft.stats.StatType;
 import net.minecraft.world.scores.ScoreAccess;
 import net.minecraft.world.scores.ScoreHolder;
-import net.minecraft.world.entity.EntityType;
 import dev.agaminggod.mineagen.compat.McEntityTypes;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.RespawnAnchorBlock;
@@ -476,29 +475,6 @@ public final class OfflineAgentPlayers {
 				|| !replacement.isAlive()) {
 			throw new AgentDomainException("PLAYER_SPAWN_FAILED", "Vanilla did not replace the connected agent player");
 		}
-		return replacement;
-	}
-
-	/** Cast respawn replaces the body without applying the human hardcore death policy. */
-	static ServerPlayer respawnConnectedActor(ServerPlayer player) {
-		EntityPlayerMPFake fake = requireFakePlayer(player);
-		if (fake.isAlive()) {
-			throw new AgentDomainException("AGENT_NOT_DEAD", "Only a dead connected actor can be respawned");
-		}
-		UUID expectedUuid = fake.getUUID();
-		String expectedName = fake.getGameProfile().name();
-		fake.resetLastActionTime();
-		var connection = fake.connection;
-		ServerPlayer replacement = fake.level().getServer().getPlayerList()
-				.respawn(fake, false, net.minecraft.world.entity.Entity.RemovalReason.KILLED);
-		connection.player = replacement;
-		connection.resetPosition();
-		((ServerGamePacketListenerInvoker) connection).mineagen$restartClientLoadTimerAfterRespawn();
-		if (replacement == fake || !isManagedFakePlayer(replacement, expectedUuid, expectedName)
-				|| !replacement.isAlive()) {
-			throw new AgentDomainException("PLAYER_SPAWN_FAILED", "Vanilla did not replace the connected agent player");
-		}
-		replacement.setGameMode(GameType.SURVIVAL);
 		return replacement;
 	}
 

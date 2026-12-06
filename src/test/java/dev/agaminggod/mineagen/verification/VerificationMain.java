@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.verification;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentRegistryVerification;
 import dev.agaminggod.mineagen.agent.GoalSpecVerification;
@@ -1058,20 +1060,6 @@ public final class VerificationMain {
 		}
 
 		throw new AssertionError(label + " did not throw ProtocolException");
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) {
-			throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-		}
-		pass(label);
-	}
-
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) {
-			throw new AssertionError(label);
-		}
-		pass(label);
 	}
 
 	private static void assertDoesNotThrow(ThrowingRunnable action, String label) {

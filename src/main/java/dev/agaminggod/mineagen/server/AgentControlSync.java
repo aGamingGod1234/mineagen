@@ -117,11 +117,6 @@ public final class AgentControlSync {
 				connection != null && connection.isMemoryConnection());
 	}
 
-	private static void publishControlDenial(ServerPlayer player, String message) {
-		player.sendSystemMessage(Component.literal(message));
-		requestSnapshot(player);
-	}
-
 	/**
 	 * Records what happened to a control command a player ran, for that player's next snapshot. Chat output is
 	 * unchanged; this only lets the Control Center show the same answer. Console sources are ignored.

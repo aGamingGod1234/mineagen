@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.client.gui;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 public final class AgentRosterGridLayoutVerification {
 	private AgentRosterGridLayoutVerification() {
 	}
@@ -287,15 +289,4 @@ public final class AgentRosterGridLayoutVerification {
 		}
 	}
 
-	private static void assertTrue(boolean actual, String label) {
-		if (!actual) {
-			throw new AssertionError(label);
-		}
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!java.util.Objects.equals(expected, actual)) {
-			throw new AssertionError(label + ": expected=" + expected + ", actual=" + actual);
-		}
-	}
 }

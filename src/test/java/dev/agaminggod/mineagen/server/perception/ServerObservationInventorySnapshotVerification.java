@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponentMap;
@@ -189,10 +190,6 @@ public final class ServerObservationInventorySnapshotVerification {
 		public boolean stillValid(Player player) {
 			return true;
 		}
-	}
-
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
 	}
 
 	private static void assertFalse(boolean condition, String label) {

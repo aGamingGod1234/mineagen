@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.input;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 public final class SneakSettlingVerification {
 	private SneakSettlingVerification() { }
 	public static int verify() {
@@ -23,5 +24,4 @@ public final class SneakSettlingVerification {
 		check(!new SneakSettling().hold(false, speed), "a new explicit non-sneak control inherits no settling policy");
 		return 8 + ticks + 10;
 	}
-	private static void check(boolean value, String reason) { if (!value) throw new AssertionError(reason); }
 }

@@ -1,5 +1,8 @@
 package dev.agaminggod.mineagen.server.runtime.transaction;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertFalse;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import java.util.List;
 
 public final class TransactionPostconditionVerification {
@@ -191,20 +194,6 @@ public final class TransactionPostconditionVerification {
 				|| !reason.equals(failed.reasonCode())) {
 			throw new AssertionError(label + ": expected " + reason + " but got " + verdict);
 		}
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) {
-			throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-		}
-	}
-
-	private static void assertTrue(boolean value, String label) {
-		if (!value) throw new AssertionError(label);
-	}
-
-	private static void assertFalse(boolean value, String label) {
-		if (value) throw new AssertionError(label);
 	}
 
 	private static void assertThrows(Class<? extends Throwable> type, Runnable action, String label) {

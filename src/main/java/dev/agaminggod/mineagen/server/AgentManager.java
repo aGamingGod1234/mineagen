@@ -27,7 +27,6 @@ import dev.agaminggod.mineagen.server.goal.GoalSpecRequestSink;
 import dev.agaminggod.mineagen.server.goal.GoalSubmission;
 import dev.agaminggod.mineagen.server.goal.GoalSubmissionFlow;
 import dev.agaminggod.mineagen.server.goal.DraftIntent;
-import dev.agaminggod.mineagen.agent.AgentEntities;
 import dev.agaminggod.mineagen.agent.AgentEntity;
 import dev.agaminggod.mineagen.server.conversation.ConversationEvent;
 import dev.agaminggod.mineagen.server.conversation.ModelTaskAdoption;
@@ -751,12 +750,6 @@ public final class AgentManager {
 		if (PendingGoalDraft.SYSTEM_REQUESTER_ID.equals(playerId)) return true;
 		ServerPlayer player = server == null ? null : server.getPlayerList().getPlayer(playerId);
 		return player != null && GoalControl.mayControl(player.createCommandSourceStack());
-	}
-
-	/** Requester records are provenance, never a substitute for live operator authority. */
-	public boolean mayConfirmAsModelTaskRequester(AgentId agentId, UUID playerId) {
-		AgentRecord record = savedData.registry().require(agentId);
-		return modelTaskRequesters().mayConfirm(agentId, record.currentGoal().map(dev.agaminggod.mineagen.agent.AgentGoal::goalId), playerId, currentGoalAuthority(playerId));
 	}
 
 	private PendingGoalDraft translatedSubmissionDraft(

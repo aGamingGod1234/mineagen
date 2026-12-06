@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.pov;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.List;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket;
@@ -34,7 +35,4 @@ public final class PovMessageRelayVerification {
 		return 8;
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

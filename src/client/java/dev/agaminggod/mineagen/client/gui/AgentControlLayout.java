@@ -114,10 +114,6 @@ public record AgentControlLayout(
 		return contentRight - contentLeft;
 	}
 
-	public int contentHeight() {
-		return contentBottom - contentTop;
-	}
-
 	public int canvasWidth() {
 		return canvasRight - canvasLeft;
 	}

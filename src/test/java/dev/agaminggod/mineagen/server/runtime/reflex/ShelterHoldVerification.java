@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.reflex;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.protocol.ActionType;
 
 /** The shelter hold's timing: on under fire when weak, off once quiet, never past its cap, not again for the same fire. */
@@ -27,7 +28,4 @@ final class ShelterHoldVerification {
 		return checks;
 	}
 
-	private static void check(boolean ok, String what) {
-		if (!ok) throw new AssertionError(what);
-	}
 }

@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import java.util.List;
 import net.minecraft.world.phys.AABB;
@@ -40,7 +41,4 @@ public final class DragonPerchSafetyVerification {
 		return assertions;
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

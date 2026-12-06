@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -93,10 +94,6 @@ public final class ObservationBlockTagsVerification {
 		for (String tag : tags) values.add(tag);
 		row.add("tags", values);
 		return row;
-	}
-
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
 	}
 
 	public static void main(String[] args) {

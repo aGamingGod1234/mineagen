@@ -1115,10 +1115,6 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		return shallowWater.getOrDefault(position, false);
 	}
 
-	CacheMetrics cacheMetrics() {
-		return new CacheMetrics(cacheHits, cacheMisses, cells.size());
-	}
-
 	record CacheMetrics(long hits, long misses, int cachedCells) { }
 
 	/** A steering point inside this cell, with the whole player footprint supported and body clear. */

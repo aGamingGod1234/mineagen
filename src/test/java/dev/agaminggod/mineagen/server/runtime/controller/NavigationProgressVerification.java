@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.PathNode;
 import dev.agaminggod.mineagen.client.navigation.PathOutcome;
@@ -199,15 +201,4 @@ public final class NavigationProgressVerification {
 		}
 	}
 
-	private static void assertEquals(Object expected, Object actual, String message) {
-		if (!expected.equals(actual)) {
-			throw new AssertionError(message + " (expected=" + expected + ", actual=" + actual + ")");
-		}
-	}
-
-	private static void assertTrue(boolean condition, String message) {
-		if (!condition) {
-			throw new AssertionError(message);
-		}
-	}
 }

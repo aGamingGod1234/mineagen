@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.server.runtime.controller.SwimPlanning;
 import net.minecraft.world.level.block.Blocks;
@@ -124,5 +125,4 @@ public final class WaterAirFactsVerification {
 		JsonObject player = new JsonObject(); player.addProperty("underWater", true); player.addProperty("air", air);
 		WaterAirFacts.add(player, view, 0, eyeY, 0, air, velocityY, true); return player;
 	}
-	private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 }

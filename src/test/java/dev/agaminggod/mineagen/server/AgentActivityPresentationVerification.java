@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.server.runtime.ServerActionResult;
@@ -72,11 +74,4 @@ public final class AgentActivityPresentationVerification {
 				ActionType.CRAFT_INVENTORY, state, reason, message, 1L, 1L);
 	}
 
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) throw new AssertionError(label + ": expected=" + expected + ", actual=" + actual);
-	}
-
-	private static void assertTrue(boolean value, String label) {
-		if (!value) throw new AssertionError(label);
-	}
 }

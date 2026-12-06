@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.client.gui;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import dev.agaminggod.mineagen.client.gui.widget.ConsoleCycleButton;
 
 public final class ConsoleThemeVerification {
@@ -87,7 +88,4 @@ public final class ConsoleThemeVerification {
 		return 41;
 	}
 
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
-	}
 }

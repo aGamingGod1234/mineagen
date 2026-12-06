@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Predicate;
@@ -491,7 +492,4 @@ public final class BreakSightlineVerification {
 		};
 	}
 
-	private static void check(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
-	}
 }

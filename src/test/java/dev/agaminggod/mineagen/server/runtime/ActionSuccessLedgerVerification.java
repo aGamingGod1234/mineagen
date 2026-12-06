@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.protocol.ActionType;
 
@@ -34,7 +35,4 @@ public final class ActionSuccessLedgerVerification {
 		return new ServerActionResult(agent, revision, "action-" + type.wireName(), type, "trace-ledger", state, state == ServerActionState.SUCCEEDED ? "DONE" : "FAILED", "test", 1L, 1L);
 	}
 
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-	}
 }

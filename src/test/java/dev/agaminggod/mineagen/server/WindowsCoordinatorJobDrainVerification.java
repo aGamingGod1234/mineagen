@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -52,7 +53,4 @@ public final class WindowsCoordinatorJobDrainVerification {
 		return 8;
 	}
 
-	private static void check(boolean value, String message) {
-		if (!value) throw new AssertionError(message);
-	}
 }

@@ -149,11 +149,6 @@ public final class ObservationVisibility {
 			return ObservationVisibility.traceBlock(level, CollisionContext.of(observer), eye, position);
 		}
 
-		public boolean lavaHides(BlockPos position) {
-			Objects.requireNonNull(position, "position must not be null");
-			return lavaBetween(level, eye, Vec3.atCenterOf(position), position);
-		}
-
 		/** {@link ObservationVisibility#seesCell} from this eye; open air counts, lava hides what is behind it. */
 		public boolean seesCell(BlockPos position) {
 			Objects.requireNonNull(position, "position must not be null");

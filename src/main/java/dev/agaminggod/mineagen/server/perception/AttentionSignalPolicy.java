@@ -30,10 +30,6 @@ public final class AttentionSignalPolicy {
 		return before > CRITICAL_FOOD && after <= CRITICAL_FOOD;
 	}
 
-	static boolean fallBecameHazardous(double before, double after) {
-		return before < HAZARDOUS_FALL_DISTANCE && after >= HAZARDOUS_FALL_DISTANCE;
-	}
-
 	private static double fallDamage(JsonObject player) {
 		Double damage = number(player, "fallDamage");
 		Double distance = number(player, "fallDistance");
@@ -218,12 +214,6 @@ public final class AttentionSignalPolicy {
 		Double left = number(before, field);
 		Double right = number(after, field);
 		return left != null && right != null && left > threshold && right <= threshold;
-	}
-
-	private static boolean crossedAtOrAbove(JsonObject before, JsonObject after, String field, double threshold) {
-		Double left = number(before, field);
-		Double right = number(after, field);
-		return left != null && right != null && left < threshold && right >= threshold;
 	}
 
 	/**

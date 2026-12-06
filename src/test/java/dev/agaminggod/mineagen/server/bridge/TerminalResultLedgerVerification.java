@@ -1,5 +1,8 @@
 package dev.agaminggod.mineagen.server.bridge;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertFalse;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.server.runtime.ServerActionResult;
@@ -102,18 +105,6 @@ public final class TerminalResultLedgerVerification {
 				agent, goalRevision, actionId, ActionType.WAIT, "trace-" + actionId,
 				ServerActionState.SUCCEEDED, "DONE", "done", 1L, 1_750_000_000_001L, true, true
 		);
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-	}
-
-	private static void assertTrue(boolean value, String label) {
-		if (!value) throw new AssertionError(label);
-	}
-
-	private static void assertFalse(boolean value, String label) {
-		if (value) throw new AssertionError(label);
 	}
 
 	private static void expectFailure(Runnable operation, String label) {

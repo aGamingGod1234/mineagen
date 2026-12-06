@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import dev.agaminggod.mineagen.compat.TestCompat;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.network.chat.Component;
@@ -27,9 +28,4 @@ public final class GoalControlVerification {
 				permissions, Component.literal("Permission check")));
 	}
 
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) {
-			throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-		}
-	}
 }

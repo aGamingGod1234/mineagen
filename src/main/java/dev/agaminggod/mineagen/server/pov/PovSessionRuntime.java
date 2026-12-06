@@ -280,11 +280,6 @@ public final class PovSessionRuntime {
 		endSessionsFor(server, agentId, PovExitReason.AGENT_REMOVED, false);
 	}
 
-	/** Another runtime claims the agent; only the exclusive takeover yields, spectators keep watching. */
-	public static void onAgentClaimed(MinecraftServer server, AgentId agentId, PovExitReason reason) {
-		endSessionsFor(server, agentId, reason, true);
-	}
-
 	private static void endSessionsFor(MinecraftServer server, AgentId agentId, PovExitReason reason, boolean takeoverOnly) {
 		State state = server == null ? null : STATES.get(server);
 		if (state == null) return;

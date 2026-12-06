@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import com.google.gson.JsonObject;
 import net.minecraft.world.phys.Vec3;
 
@@ -246,7 +247,4 @@ public final class PlayerObservationEventsVerification {
 		return 10;
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

@@ -13,8 +13,6 @@ import java.util.UUID;
 import javax.imageio.ImageIO;
 import javax.swing.JPanel;
 import javax.swing.JFrame;
-import javax.swing.JLabel;
-import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 
 /** Exercises the real Swing graph without opening a window or starting Minecraft. */

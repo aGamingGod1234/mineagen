@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.pov;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.pov.OperatorAction;
 import dev.agaminggod.mineagen.pov.OperatorTextPayload;
 import io.netty.buffer.Unpooled;
@@ -11,7 +12,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.protocol.game.ClientboundOpenSignEditorPacket;
 import net.minecraft.network.protocol.game.ClientboundSetChunkCacheRadiusPacket;
 import net.minecraft.network.protocol.game.ServerboundSetBeaconPacket;
 import net.minecraft.world.InteractionHand;
@@ -148,7 +148,4 @@ public final class PovRelayVerification {
 		throw new AssertionError(message);
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 public final class SurvivalReflexVerification {
 	private SurvivalReflexVerification() {
 	}
@@ -8,12 +10,6 @@ public final class SurvivalReflexVerification {
 		assertTrue(classIsAbsent("dev.agaminggod.mineagen.server.runtime.controller.DamageReplanSignal"),
 				"health changes must not expose a server-side replan or stop classifier");
 		return 1;
-	}
-
-	private static void assertEquals(Object expected, Object actual, String message) {
-		if (!expected.equals(actual)) {
-			throw new AssertionError(message + " (expected=" + expected + ", actual=" + actual + ")");
-		}
 	}
 
 	private static boolean classIsAbsent(String name) {
@@ -25,7 +21,4 @@ public final class SurvivalReflexVerification {
 		}
 	}
 
-	private static void assertTrue(boolean value, String message) {
-		if (!value) throw new AssertionError(message);
-	}
 }

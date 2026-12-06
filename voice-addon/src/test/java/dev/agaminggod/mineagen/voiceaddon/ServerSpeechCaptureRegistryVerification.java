@@ -1,6 +1,5 @@
 package dev.agaminggod.mineagen.voiceaddon;
 
-import de.maxhenkel.voicechat.api.events.MicrophonePacketEvent;
 import dev.agaminggod.mineagen.server.voice.VoiceSubsystemConfiguration;
 import java.util.ArrayList;
 import java.util.List;

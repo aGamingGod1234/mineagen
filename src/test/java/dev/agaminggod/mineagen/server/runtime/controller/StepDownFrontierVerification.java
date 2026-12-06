@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.LocalPathfinder;
 import dev.agaminggod.mineagen.client.navigation.PathPlan;
@@ -92,7 +93,4 @@ public final class StepDownFrontierVerification {
 		return 3;
 	}
 
-	private static void check(boolean value, String reason) {
-		if (!value) throw new AssertionError(reason);
-	}
 }

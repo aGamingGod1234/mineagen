@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.client.pov.input;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.List;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
@@ -7,8 +8,6 @@ import net.minecraft.network.protocol.game.ServerboundEditBookPacket;
 import net.minecraft.network.protocol.game.ServerboundRenameItemPacket;
 import net.minecraft.network.protocol.game.ServerboundSelectTradePacket;
 import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
-import net.minecraft.network.protocol.game.ServerboundSignUpdatePacket;
-import net.minecraft.world.InteractionHand;
 
 /** Which vanilla screen packets a takeover relays to the agent, and which a spectator's mirror drops. */
 public final class PovOutgoingRelayVerification {
@@ -34,7 +33,4 @@ public final class PovOutgoingRelayVerification {
 		return 7;
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

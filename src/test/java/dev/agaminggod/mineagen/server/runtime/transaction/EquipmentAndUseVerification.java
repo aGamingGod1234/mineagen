@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime.transaction;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertFalse;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerRangedUseController;
 import java.util.Map;
 import java.util.UUID;
@@ -64,11 +66,4 @@ public final class EquipmentAndUseVerification {
 		return 23;
 	}
 
-	private static void assertTrue(boolean value, String label) {
-		if (!value) throw new AssertionError(label);
-	}
-
-	private static void assertFalse(boolean value, String label) {
-		if (value) throw new AssertionError(label);
-	}
 }

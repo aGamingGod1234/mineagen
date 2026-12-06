@@ -206,13 +206,6 @@ public final class ConsoleDraw {
 		return a << 24 | (color & 0xFFFFFF);
 	}
 
-	static int nearestRadius(int radius) {
-		if (radius >= 8) return 8;
-		if (radius >= 6) return 6;
-		if (radius >= 4) return 4;
-		return 3;
-	}
-
 	private static void shape(GuiGraphicsExtractor graphics, String kind, int radius, int x, int y, int width, int height, int color) {
 		int scale = guiScale();
 		int set = Math.min(scale, MAX_SHAPE_SCALE);

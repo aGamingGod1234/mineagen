@@ -109,10 +109,6 @@ public final class AgentEntity extends PathfinderMob {
 		return AgentVisualIdentity.normalizedVariant(entityData.get(SKIN_VARIANT));
 	}
 
-	public SimpleContainer getAgentInventory() {
-		return agentInventory;
-	}
-
 	@Override
 	protected void registerGoals() {
 		// The server action engine owns movement and interaction. No autonomous mob goals are registered.

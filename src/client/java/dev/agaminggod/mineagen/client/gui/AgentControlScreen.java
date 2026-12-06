@@ -16,7 +16,6 @@ import dev.agaminggod.mineagen.client.gui.widget.ConsoleEditBox;
 import dev.agaminggod.mineagen.control.AgentControlActions;
 import dev.agaminggod.mineagen.control.AgentControlAgent;
 import dev.agaminggod.mineagen.control.AgentControlCatalog;
-import dev.agaminggod.mineagen.control.AgentControlModelOption;
 import dev.agaminggod.mineagen.control.AgentControlCommandBuilder;
 import dev.agaminggod.mineagen.control.AgentControlPresentation;
 import dev.agaminggod.mineagen.control.AgentControlSelectionState;

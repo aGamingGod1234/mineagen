@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.client.navigation.*;
 import dev.agaminggod.mineagen.world.WorldMutationRevisions;
 import net.minecraft.world.phys.AABB;
@@ -309,7 +310,4 @@ public final class NavigationPreparationVerification {
 		@Override public TraversalType traversalAt(GridPosition position) { traversals++; return TraversalType.WALK; }
 	}
 
-	private static void check(boolean condition, String message) {
-		if (!condition) throw new AssertionError(message);
-	}
 }

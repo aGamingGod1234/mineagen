@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.input;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import java.util.Objects;
 
 public final class RidingJumpInputVerification {
@@ -65,9 +66,4 @@ public final class RidingJumpInputVerification {
 		return heldTicks + 1;
 	}
 
-	private static void assertEquals(Object expected, Object actual, String message) {
-		if (!Objects.equals(expected, actual)) {
-			throw new AssertionError(message + ": expected " + expected + ", got " + actual);
-		}
-	}
 }

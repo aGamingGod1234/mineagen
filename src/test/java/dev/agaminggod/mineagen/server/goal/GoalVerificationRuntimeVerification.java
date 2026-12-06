@@ -5,7 +5,6 @@ import com.google.gson.JsonParser;
 import dev.agaminggod.mineagen.agent.AgentDeathSnapshot;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentLifecycleState;
-import dev.agaminggod.mineagen.agent.AgentProfile;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.agent.AgentRegistry;
 import dev.agaminggod.mineagen.agent.AgentRegistrySnapshotCodec;

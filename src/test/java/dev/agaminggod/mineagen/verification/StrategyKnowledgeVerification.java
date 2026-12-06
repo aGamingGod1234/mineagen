@@ -22,7 +22,6 @@ import net.minecraft.SharedConstants;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.component.DataComponentInitializers;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.world.item.Item;
 
 /** Verifies the knowledge page against the resolved vanilla data, without a world or server. */

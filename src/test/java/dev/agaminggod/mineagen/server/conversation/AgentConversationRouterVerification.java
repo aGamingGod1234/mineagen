@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.conversation;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentLifecycleState;
@@ -441,9 +442,4 @@ public final class AgentConversationRouterVerification {
 		throw new AssertionError("expected failure " + expectedCode);
 	}
 
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) {
-			throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-		}
-	}
 }

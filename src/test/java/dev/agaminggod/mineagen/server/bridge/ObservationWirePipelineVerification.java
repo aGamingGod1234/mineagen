@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.bridge;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -270,14 +272,6 @@ public final class ObservationWirePipelineVerification {
 		for (int index = 0; index < 12; index++) tags.add("#minecraft:tag_" + index);
 		row.add("tags", tags);
 		return row;
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-	}
-
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
 	}
 
 	public static void main(String[] args) {

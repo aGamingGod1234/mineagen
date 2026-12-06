@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -577,10 +578,6 @@ public final class CoordinatorProcessOwnershipVerification {
 		@Override public boolean destroyForcibly() { forcedDestroyAttempts++; return false; }
 		@Override public boolean isAlive() { return true; }
 		@Override public int compareTo(ProcessHandle other) { return Long.compare(pid, other.pid()); }
-	}
-
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
 	}
 
 }

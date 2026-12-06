@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.input;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard;
 import net.minecraft.world.InteractionHand;
 import dev.agaminggod.mineagen.agent.AgentId;
@@ -68,7 +69,4 @@ public final class BrinkGuardIngressVerification {
 		return new AgentInputState(0, 0, jump, sneak, false, attack, use, 0, 0, 0, InteractionHand.MAIN_HAND);
 	}
 
-	private static void check(boolean value, String reason) {
-		if (!value) throw new AssertionError(reason);
-	}
 }

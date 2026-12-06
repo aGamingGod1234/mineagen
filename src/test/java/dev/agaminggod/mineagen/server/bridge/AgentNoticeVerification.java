@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.bridge;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.server.AgentChatReporter;
 import dev.agaminggod.mineagen.server.AgentSavedData;
@@ -197,12 +198,6 @@ public final class AgentNoticeVerification {
 				secret, "coordinator", clientNonce, serverNonce, response.serverInstanceId(), null
 		));
 		send(socket, codec, new BridgeEnvelope(2, response.serverInstanceId(), "server", "hello", messageId, hello));
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!java.util.Objects.equals(expected, actual)) {
-			throw new AssertionError(label + ": expected=" + expected + ", actual=" + actual);
-		}
 	}
 
 	private static void assertThrows(Runnable action, String label) {

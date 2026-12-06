@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentGameMode;
 import dev.agaminggod.mineagen.agent.AgentId;
@@ -100,9 +102,5 @@ public final class AgentSummonNameVerification {
 		}
 	}
 
-	private static void assertTrue(boolean value, String message) { if (!value) throw new AssertionError(message); }
 	private static void assertFalse(boolean value, String message) { assertTrue(!value, message); }
-	private static void assertEquals(Object expected, Object actual, String message) {
-		if (!expected.equals(actual)) throw new AssertionError(message + ": expected " + expected + ", got " + actual);
-	}
 }

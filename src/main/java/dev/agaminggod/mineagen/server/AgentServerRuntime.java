@@ -2,7 +2,6 @@ package dev.agaminggod.mineagen.server;
 
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentLifecycleState;
-import dev.agaminggod.mineagen.control.AgentControlCatalog;
 import dev.agaminggod.mineagen.control.AgentControlModelOption;
 import dev.agaminggod.mineagen.server.bridge.MultiplexedServerBridge;
 import dev.agaminggod.mineagen.server.bridge.BridgeProtocolException;
@@ -507,11 +506,6 @@ public final class AgentServerRuntime {
 		return bridge == null ? List.of() : bridge.catalogModels();
 	}
 
-	public static List<dev.agaminggod.mineagen.control.AgentControlProvider> providerCatalog(MinecraftServer server) {
-		MultiplexedServerBridge bridge = bridge(server);
-		return bridge == null ? List.of() : bridge.catalogProviders();
-	}
-
 	public static void reloadProviderCredentials(MinecraftServer server) {
 		CoordinatorProcessSupervisor supervisor = COORDINATORS.get(server);
 		if (supervisor != null) supervisor.requestCredentialReload();
@@ -638,10 +632,6 @@ public final class AgentServerRuntime {
 			}
 			throw exception;
 		}
-	}
-
-	public static boolean hasVoiceConsent(MinecraftServer server, UUID playerId) {
-		return VoiceConsentRegistry.granted(server, playerId);
 	}
 
 	private static void reportProactiveGoalVerification(

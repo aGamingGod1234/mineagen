@@ -1,7 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
-import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import java.util.HashMap;
 import java.util.Map;

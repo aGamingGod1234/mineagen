@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import net.minecraft.world.phys.AABB;
@@ -324,7 +325,4 @@ public final class BrinkGuardVerification {
 		return new AABB(x - 0.3D, 64.0D, z - 0.3D, x + 0.3D, 65.8D, z + 0.3D);
 	}
 
-	private static void check(boolean value, String reason) {
-		if (!value) throw new AssertionError(reason);
-	}
 }

@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.Set;
 
 public final class AgentFeedVerification {
@@ -257,7 +258,4 @@ public final class AgentFeedVerification {
 		return 24;
 	}
 
-	private static void check(boolean value, String message) {
-		if (!value) throw new AssertionError(message);
-	}
 }

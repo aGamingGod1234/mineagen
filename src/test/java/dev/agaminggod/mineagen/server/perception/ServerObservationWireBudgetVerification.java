@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.server.bridge.BridgeEnvelope;
@@ -203,11 +205,4 @@ public final class ServerObservationWireBudgetVerification {
 		throw new AssertionError(label + " did not throw " + type.getSimpleName());
 	}
 
-	private static void assertTrue(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
-	}
-
-	private static void assertEquals(Object expected, Object actual, String label) {
-		if (!expected.equals(actual)) throw new AssertionError(label + ": expected <" + expected + "> but was <" + actual + ">");
-	}
 }

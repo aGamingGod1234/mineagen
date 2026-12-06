@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server;
 
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import dev.agaminggod.mineagen.agent.AgentEntityLocation;
 import dev.agaminggod.mineagen.agent.AgentGameMode;
 import dev.agaminggod.mineagen.agent.AgentId;
@@ -154,7 +155,4 @@ public final class AgentRecoverySpawnPolicyVerification {
 		}
 	}
 
-	private static void assertEquals(Object expected, Object actual, String message) {
-		if (!expected.equals(actual)) throw new AssertionError(message + ": expected=" + expected + ", actual=" + actual);
-	}
 }

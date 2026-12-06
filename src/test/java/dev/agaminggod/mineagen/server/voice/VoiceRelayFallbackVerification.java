@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.voice;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import carpet.patches.EntityPlayerMPFake;
 import com.google.gson.JsonObject;
 import com.mojang.authlib.GameProfile;
@@ -147,7 +148,6 @@ final class VoiceRelayFallbackVerification {
 			throws ReflectiveOperationException {
 		unsafe.putObject(target, unsafe.objectFieldOffset(owner.getDeclaredField(field)), value);
 	}
-	private static void check(boolean passed, String label) { if (!passed) throw new AssertionError(label); }
 
 	private static final class FixturePlayers extends DedicatedPlayerList {
 		ServerPlayer speaker;

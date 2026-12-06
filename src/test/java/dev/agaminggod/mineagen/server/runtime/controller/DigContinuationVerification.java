@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.verification.Verify.check;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.agaminggod.mineagen.protocol.ActionType;
@@ -85,5 +86,4 @@ public final class DigContinuationVerification {
 		return n;
 	}
 	private static Object value(Object instance,String name) throws Exception { Field field=instance.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(instance); }
-	private static void check(boolean ok,String why) { if(!ok) throw new AssertionError(why); }
 }
