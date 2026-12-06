@@ -60,24 +60,7 @@ public final class SeenTerrain {
 			if (entity instanceof ServerPlayer player) forget(player);
 		});
 		ServerLifecycleEvents.SERVER_STOPPING.register(server -> { PLAYERS.clear(); CloudDanger.clear(); });
-		net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.AFTER.register((level, player, position, state, blockEntity) -> {
-			if (player instanceof ServerPlayer body && level == body.level()) broke(body, position);
-		});
 		registered = true;
-	}
-
-	/**
-	 * A block this body broke itself: it knows the cell is open now, wherever it looks next, as a player knows the block
-	 * they just mined is gone. Without it the stone seen before the cut stayed remembered over a staircase's headroom
-	 * (the cell above the head on the way back up is outside the view), so a retrace up the trip's own stairs found no way.
-	 */
-	public static synchronized void broke(ServerPlayer player, net.minecraft.core.BlockPos position) {
-		ServerLevel level = player.level();
-		long tick = level.getGameTime();
-		PlayerMemory state = state(player, level, tick);
-		state.memory.learn(position.asLong(), level.getBlockState(position), tick, WALKED_MEMORY_TICKS);
-		// This tick's reader may already hold the cell as it was.
-		state.reader = null;
 	}
 
 	/**
