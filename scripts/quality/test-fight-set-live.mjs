@@ -13,6 +13,7 @@
 //           body is set down on a 4-block stub it never saw, so every back-out read "unseen ground" behind it.
 // Kits (KITS): iron  iron sword, shield in the off hand, full iron armour, cobblestone 64, cooked beef 8.
 //              none  the same without armour.
+//              chest  the same with only an iron chestplate (what the iron-trip armour habit makes first).
 //              stone  what real games met their deaths with: a stone sword, a shield, 16 cobblestone, no armour, no food.
 // Stand-ins (STANDINS): fight  the model's call: fight_target on the mob (pursue, shield, flee at 6, 15 s) until it dies,
 //                              the body dies or the window ends; nothing else.
@@ -30,7 +31,7 @@
 // firings: every reflex firing the server's danger log ended inside the fight, the one a death cut short included (the
 // once-a-second observation never carries that one: a dead body sends none). hits: the melee and other hits taken,
 // how many the shield blocked, and the damage the unblocked ones did, from the same log.
-// Env: ARENA_JAR, MOBS (default all ten), PLACES (open,tight,ledge), KITS (iron,none,stone), STANDINS (fight,idle,walk,flee),
+// Env: ARENA_JAR, MOBS (default all ten), PLACES (open,tight,ledge), KITS (iron,chest,none,stone), STANDINS (fight,idle,walk,flee),
 // REPEATS (default 1), DIST (default 8), WINDOW_S (default 40), GROUP, START_HEALTH (default 20). Launch under slot.sh live with
 // ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME set.
 import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
@@ -82,7 +83,7 @@ const REPEATS = Number(process.env.REPEATS ?? 1), DIST = Number(process.env.DIST
 for (const m of MOB_LIST) if (!MOBS[m]) { console.error(`unknown mob ${m}`); process.exit(2); }
 if (BEHIND && !MOBS[BEHIND]) { console.error(`unknown BEHIND mob ${BEHIND}`); process.exit(2); }
 for (const p of PLACES) if (!['open', 'tight', 'ledge', 'bridge'].includes(p)) { console.error(`unknown place ${p}`); process.exit(2); }
-for (const k of KITS) if (!['iron', 'none', 'stone'].includes(k)) { console.error(`unknown kit ${k}`); process.exit(2); }
+for (const k of KITS) if (!['iron', 'chest', 'none', 'stone'].includes(k)) { console.error(`unknown kit ${k}`); process.exit(2); }
 for (const t of STANDINS) if (!['fight', 'idle', 'walk', 'flee'].includes(t)) { console.error(`unknown stand-in ${t}`); process.exit(2); }
 const planned = MOB_LIST.length * PLACES.length * KITS.length * STANDINS.length * REPEATS;
 
@@ -165,6 +166,7 @@ async function kit(name) {
 	await s.command(`item replace entity Probe hotbar.1 with minecraft:cobblestone ${name === 'stone' ? 16 : 64}`);
 	if (name !== 'stone') await s.command('item replace entity Probe hotbar.2 with minecraft:cooked_beef 8');
 	await s.command('item replace entity Probe weapon.offhand with minecraft:shield');
+	if (name === 'chest') await s.command('item replace entity Probe armor.chest with minecraft:iron_chestplate');
 	if (name === 'iron') for (const [slot, item] of [['head', 'helmet'], ['chest', 'chestplate'], ['legs', 'leggings'], ['feet', 'boots']]) {
 		await s.command(`item replace entity Probe armor.${slot} with minecraft:iron_${item}`);
 	}
