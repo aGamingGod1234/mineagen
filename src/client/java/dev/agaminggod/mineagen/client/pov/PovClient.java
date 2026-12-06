@@ -108,7 +108,7 @@ public final class PovClient {
 			TRACKER.resetConnection();
 		}));
 		ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register((client, level) -> {
-			if (TRACKER.session().isPresent() && sessionLevel != null && level != sessionLevel) endLocal(client);
+			if (TRACKER.session().isPresent() && sessionLevel != null && level != sessionLevel && !followLevel(client)) endLocal(client);
 		});
 		registered = true;
 	}
@@ -243,11 +243,12 @@ public final class PovClient {
 		return HANDS;
 	}
 
-	/** Called after vanilla rebuilt the local player; keeps the view in the same level, ends it otherwise. */
+	/** Called after vanilla rebuilt the local player; keeps the view in the same level or a spectate view's new one. */
 	public static void afterRespawn(Minecraft client) {
 		PovClientSession current = TRACKER.session().orElse(null);
 		if (current == null) return;
-		if (client.level == null || client.player == null || (sessionLevel != null && client.level != sessionLevel)) {
+		if (client.level == null || client.player == null
+				|| (sessionLevel != null && client.level != sessionLevel && !followLevel(client))) {
 			endLocal(client);
 			return;
 		}
@@ -329,7 +330,7 @@ public final class PovClient {
 		if (current == null) return;
 		if (client.level == null || client.player == null) return;
 		if (sessionLevel == null) sessionLevel = client.level;
-		else if (client.level != sessionLevel) {
+		else if (client.level != sessionLevel && !followLevel(client)) {
 			endLocal(client);
 			return;
 		}
@@ -492,6 +493,23 @@ public final class PovClient {
 		float height = entity == null ? 0.0F : entity.getEyeHeight();
 		camera.mineagen$setEyeHeight(height);
 		camera.mineagen$setEyeHeightOld(height);
+	}
+
+	/**
+	 * The server moved a spectator's body into the agent's new level (or home again): keep the session and let the next
+	 * bind find the agent there. What belonged to the old level goes: the signal-loss marker and the last position it
+	 * would park the camera at. False for a takeover, which still ends on a level change.
+	 */
+	private static boolean followLevel(Minecraft client) {
+		if (!TRACKER.keepsAcrossLevelChange() || client.level == null || client.player == null) return false;
+		sessionLevel = client.level;
+		hasLastPosition = false;
+		discardAnchor();
+		resetFollow();
+		HANDS.reset();
+		// The old local player is gone; exit restores the camera to the new one.
+		if (cameraCaptured) previousCamera = client.player;
+		return true;
 	}
 
 	// Server stop, disconnect, level change or a silent server: restore everything the view changed.

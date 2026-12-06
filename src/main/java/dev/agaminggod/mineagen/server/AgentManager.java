@@ -112,6 +112,9 @@ public final class AgentManager {
 	private Set<AgentId> pendingLegacyCanonicalRemovals = new LinkedHashSet<>();
 	private Map<AgentId, ServerPlayer> retainedDeadPlayers = new LinkedHashMap<>();
 	private final Set<AgentId> pendingAgentRegistrations = ConcurrentHashMap.newKeySet();
+	// Items each body carried when it last died, so "get my gear back" can name them (#327). Memory only: kept past the
+	// respawn, replaced by the next death. Created lazily, like retainedDeadPlayers, for managers built without a constructor.
+	private Map<AgentId, List<String>> itemsAtLastDeath;
 	private final Set<AgentId> pendingEntityRecoveries = new LinkedHashSet<>();
 	private final PendingSpawnCancellationLedger cancelledPlayerSpawns =
 			new PendingSpawnCancellationLedger(CANCELLED_SPAWN_RETENTION_MS);
@@ -151,6 +154,11 @@ public final class AgentManager {
 				OfflineAgentPlayers.clearIdentityCache();
 			}
 		}
+	}
+
+	private synchronized Map<AgentId, List<String>> itemsAtLastDeath() {
+		if (itemsAtLastDeath == null) itemsAtLastDeath = new ConcurrentHashMap<>();
+		return itemsAtLastDeath;
 	}
 
 	private synchronized Map<AgentId, ServerPlayer> retainedDeadPlayers() {
@@ -514,7 +522,7 @@ public final class AgentManager {
 		compiler.supportedTranslationConstraintFor(draft.originalRequest(), registries).validate(predicate, draft.dimensionId());
 		if ((draft.intent() == DraftIntent.TRANSLATE_START || draft.intent() == DraftIntent.TRANSLATE_QUEUE
 				|| draft.intent() == DraftIntent.TRANSLATE_REPLACE)
-				&& compiler.translationRequiresOperatorConfirmation(draft.originalRequest(), registries)
+				&& compiler.translationRequiresOperatorConfirmation(draft.originalRequest(), registries, draft.candidateIds())
 				&& !GoalCompiler.requiresConfirmationOnEveryPath(predicate)) {
 			throw new AgentDomainException("GOAL_TRANSLATION_REQUIRES_CONFIRMATION",
 					"This open or subjective task needs operator confirmation before it can be marked complete");
@@ -759,7 +767,8 @@ public final class AgentManager {
 			GoalSubmission.Operation operation
 	) {
 		UUID requester = PendingGoalDraft.requesterId(requestingPlayerId);
-		List<String> candidateIds = goalCompiler.candidateIdsFor(prompt, server.registryAccess(), liveAdvancementTitles());
+		List<String> candidateIds = draftCandidateIds(record,
+				goalCompiler.candidateIdsFor(prompt, server.registryAccess(), liveAdvancementTitles()));
 		var constraint = goalCompiler.supportedTranslationConstraintFor(prompt, server.registryAccess());
 		constraint.requireCatalog(candidateIds);
 		return new PendingGoalDraft(
@@ -1338,6 +1347,12 @@ public final class AgentManager {
 		return true;
 	}
 
+	/** Identifiers a goal translation for this agent may use: the request's own, or what a request naming nothing refers back to. */
+	public List<String> draftCandidateIds(AgentRecord record, List<String> spoken) {
+		return dev.agaminggod.mineagen.server.goal.GoalDraftCandidates.ground(spoken, record.currentGoal(),
+				itemsAtLastDeath().getOrDefault(record.agentId(), List.of()));
+	}
+
 	public boolean captureDeath(ServerPlayer player, DamageSource source) {
 		Objects.requireNonNull(player, "player must not be null");
 		Objects.requireNonNull(source, "source must not be null");
@@ -1353,6 +1368,8 @@ public final class AgentManager {
 			cause = "Agent died";
 		}
 		AgentInputRuntime.clear(server, matchedRecord.orElseThrow().agentId());
+		// Before vanilla drops the inventory: this runs from ALLOW_DEATH.
+		itemsAtLastDeath().put(matchedRecord.orElseThrow().agentId(), dev.agaminggod.mineagen.server.goal.GoalStartFacts.heldItemIds(player));
 		AgentDeathSnapshot snapshot = deathSnapshot(player, cause, now);
 		snapshot = new AgentDeathSnapshot(snapshot.cause(), snapshot.dimensionId(), snapshot.x(), snapshot.y(), snapshot.z(),
 				snapshot.respawnDimensionId(), snapshot.respawnX(), snapshot.respawnY(), snapshot.respawnZ(), snapshot.respawnYaw(),
@@ -1776,6 +1793,7 @@ public final class AgentManager {
 						OfflineAgentPlayers.uuidsOwnedByOtherAgents(record.agentId(), records()))
 				: Optional.of(pendingLegacy.legacyPlayer());
 		retainedDeadPlayers().remove(record.agentId());
+		itemsAtLastDeath().remove(record.agentId());
 		PovSessionRuntime.onAgentRemoved(server, record.agentId());
 		// While the agent is still registered, so its firing ends on the real body and its lease is returned.
 		dev.agaminggod.mineagen.server.runtime.reflex.ReflexEngine.existing(server).ifPresent(reflexes -> reflexes.forget(record.agentId()));
