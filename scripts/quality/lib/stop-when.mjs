@@ -177,11 +177,14 @@ export function check(gameDir, spec, now = Date.now()) {
 		feed(state, read.rows, spec); state.offset = read.offset;
 	}
 	// A run without the usage journal (an older arm) gives no timeout verdict, never a stall.
-	if (raw && spec.startStall?.timeoutShare) for (;;) {
-		state.usageOffset ??= 0;
-		const read = readFrom(path.join(raw, 'quality-provider-usage.jsonl'), state.usageOffset, 64 * 1024 * 1024);
-		if (read.offset === state.usageOffset) break;
-		feedTurns(state, read.rows, spec); state.usageOffset = read.offset;
+	if (raw && spec.startStall?.timeoutShare) {
+		for (;;) {
+			state.usageOffset ??= 0;
+			const read = readFrom(path.join(raw, 'quality-provider-usage.jsonl'), state.usageOffset, 64 * 1024 * 1024);
+			if (read.offset === state.usageOffset) break;
+			feedTurns(state, read.rows, spec); state.usageOffset = read.offset;
+		}
+		if (state.goalAt !== null && state.earlyTurns?.length) feedTurns(state, [], spec);
 	}
 	const reason = verdict(state, spec, now);
 	writeFileSync(`${stateFile}.tmp`, JSON.stringify(state)); renameSync(`${stateFile}.tmp`, stateFile);

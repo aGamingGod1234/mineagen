@@ -157,6 +157,16 @@ test('the machine-side check reads the usage journal beside the protocol journal
 		assert.equal(result.stop, true);
 		assert.equal(result.reason, 'STALLED_START: 2 of 3 model turns timed out in the first 12 min (at least 20%)');
 		assert.equal(JSON.parse(readFileSync(path.join(game, 'report/operator-stop.json'), 'utf8')).reason, result.reason);
+		// Turns read before the goal start is known flush on the next check even if no newer turn was written yet.
+		const raw2 = path.join(root, 'raw2'), game2 = path.join(root, 'game2');
+		mkdirSync(raw2); mkdirSync(path.join(game2, 'report'), { recursive: true });
+		writeFileSync(path.join(game2, 'run.log'), `Running q: ${raw2}\n`);
+		writeFileSync(path.join(raw2, 'quality-provider-usage.jsonl'), turns(goalAt, [[120, true], [240, false]]).map(r => JSON.stringify(r)).join('\n') + '\n');
+		assert.deepEqual(check(game2, spec), { stop: false }, 'buffered while goalAt is unknown');
+		writeFileSync(path.join(raw2, 'quality-protocol.jsonl'), [goalRow(goalAt), ...actions(goalAt, 30)].map(r => JSON.stringify(r)).join('\n') + '\n');
+		const flushed = check(game2, spec);
+		assert.equal(flushed.stop, true, 'buffered turns flush once goalAt arrives even with no new usage rows');
+		assert.equal(flushed.reason, 'STALLED_START: 1 of 2 model turns timed out in the first 12 min (at least 20%)');
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
