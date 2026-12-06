@@ -64,6 +64,22 @@ public final class RouteMemory {
   net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.AFTER_SAVE.register((saved, flush, force) -> saveAll(saved));
   net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(stopping -> { saveAll(stopping); PLAYERS.clear(); server=null; });
  }
+ /**
+  * Save-point setup only: footsteps the player walked in order in one dimension, linked as if walked now, and the
+  * portal it came through. A save point regenerates its world from the seed, so this is how it carries the walked way
+  * home; returns the remembered footstep count.
+  */
+ public static int remember(UUID id, String dimension, List<int[]> footsteps) {
+  RouteMemory m=memory(id);
+  m.route.disconnect();
+  for(int[] at:footsteps) m.route.step(new WalkedRoute.Point(dimension,at[0],at[1],at[2]),false);
+  m.route.disconnect();m.changes++;
+  return m.route.size();
+ }
+ public static void rememberPortal(UUID id, String dimension, int x, int y, int z) {
+  RouteMemory m=memory(id);
+  m.lastPortal=new WalkedRoute.Point(dimension,x,y,z);m.changes++;
+ }
  /** The folder holding one route file per player UUID, also where a save point puts the route it carries. */
  public static Path folder(MinecraftServer s) { return s.getWorldPath(LevelResource.ROOT).resolve("data").resolve("mineagen-route-memory"); }
  private static RouteMemory load(UUID id) {
@@ -241,6 +257,8 @@ public final class RouteMemory {
   }
   JsonObject way=wayUp(p);
   if(way!=null) out.add("wayUp",way);
+  WalkedRoute.Point home=portal(p);
+  if(home!=null) { JsonObject v=new JsonObject();v.addProperty("dimension",home.dimension());v.addProperty("x",home.x());v.addProperty("y",home.y());v.addProperty("z",home.z());out.add("portal",v); }
   JsonArray nearest=new JsonArray();
   for(String kind:List.of("wood","planks","crafting table","chest")) resources.getOrDefault(point(p).dimension(),new LinkedHashMap<>()).values().stream()
     .filter(r->r.get("kind").getAsString().equals(kind)).min(Comparator.comparingDouble(r->Math.pow(r.get("x").getAsDouble()-p.getX(),2)+Math.pow(r.get("y").getAsDouble()-p.getY(),2)+Math.pow(r.get("z").getAsDouble()-p.getZ(),2))).ifPresent(nearest::add);

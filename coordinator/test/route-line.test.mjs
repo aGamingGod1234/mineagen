@@ -175,6 +175,11 @@ test('in the Nether with rods and pearls held, the way home names the remembered
 	const overworldOnly = emptyKnown();
 	overworldOnly.frames.push({ dimension: 'minecraft:overworld', x: 100, y: 60, z: 100, lit: true });
 	assert.match(routeLine({ observation: o, known: overworldOnly, evaluate: evaluatePlanCheck }), /return home through the portal \(/);
+	// Nothing seen by this coordinator (a save point's fresh world, a restarted server): the body's own route memory names it.
+	const carried = { ...o, routeMemory: { walkedCells: 40, portal: { dimension: 'minecraft:the_nether', x: 6, y: 76, z: 3 } } };
+	assert.match(routeLine({ observation: carried, known: emptyKnown(), evaluate: evaluatePlanCheck }), /return home through the portal at 6,76,3/);
+	const elsewhere = { ...o, routeMemory: { walkedCells: 40, portal: { dimension: 'minecraft:overworld', x: 6, y: 76, z: 3 } } };
+	assert.match(routeLine({ observation: elsewhere, known: emptyKnown(), evaluate: evaluatePlanCheck }), /return home through the portal \(/);
 });
 
 test('in a warped forest with pearls short, the route names the hunt there before the fortress', () => {

@@ -613,7 +613,8 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		const here = o.position ?? o.player?.position ?? {};
 		const home = knownPortal(o, memory, 'minecraft:the_nether') ?? (known?.frames ?? [])
 			.filter(f => f?.lit === true && f.dimension === 'minecraft:the_nether' && [f.x, f.y, f.z].every(Number.isFinite))
-			.sort((a, b) => Math.hypot(a.x - (here.x ?? 0), a.z - (here.z ?? 0)) - Math.hypot(b.x - (here.x ?? 0), b.z - (here.z ?? 0)))[0];
+			.sort((a, b) => Math.hypot(a.x - (here.x ?? 0), a.z - (here.z ?? 0)) - Math.hypot(b.x - (here.x ?? 0), b.z - (here.z ?? 0)))[0]
+			?? ownPortal(o, 'minecraft:the_nether');
 		return line(home ? `return home through the portal at ${home.x},${home.y},${home.z}` : 'return home through the portal', planFacts);
 	}
 	const visitedNether = ok('visited:minecraft:the_nether') || [...(known.advancements ?? []), ...(o.advancements ?? [])]
@@ -760,6 +761,15 @@ function litFrame(o, known) {
 // knownSources already scopes and withdraws sources. Never refill an empty result from historical frames or poi.
 function overworldPortal(o, memory) {
 	return knownPortal(o, memory, 'minecraft:overworld');
+}
+
+/**
+ * The portal the body's own route memory holds for `dimension` (the one it last came through there): kept with the
+ * world across a server restart and carried by a save point, whose regenerated world this coordinator never saw.
+ */
+function ownPortal(o, dimension) {
+	const own = o.routeMemory?.portal;
+	return o.world?.dimension === dimension && own?.dimension === dimension && [own.x, own.y, own.z].every(Number.isFinite) ? own : null;
 }
 
 /** The nearest remembered nether_portal in `dimension`, when the body is in it; null otherwise. */

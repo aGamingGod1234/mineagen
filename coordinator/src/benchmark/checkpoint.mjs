@@ -159,6 +159,63 @@ export function lastCrossing(samples, i) {
 	return null;
 }
 
+/** One footstep in the mod's route memory: the block the feet stand in, as RouteMemory.point counts it. */
+function footstep({ x, y, z }) { return [Math.floor(x), Math.floor(y + 0.5), Math.floor(z)]; }
+
+/** Samples further apart than this are not one walk (a fall, a teleport, a respawn): the remembered route breaks there. */
+export const ROUTE_BREAK_BLOCKS = 16;
+/** A vanilla RCON command is read into a 1,460-byte buffer: each route command stays well under it. */
+const ROUTE_COMMAND_CHARS = 1200;
+
+/**
+ * The walked way home a save point carries: the body's sampled positions in the save point's dimension, from the portal
+ * it came through to the milestone, filled in between samples (about a second apart) so consecutive footsteps join, as
+ * mineagen route commands that run once the body exists. The portal it came through is remembered as well. Blocks it dug
+ * or placed on the way are not rebuilt: a footstep through a tunnel the regenerated world lacks is still remembered.
+ */
+export function withRoute(checkpoint, samples, { maxFootsteps = 4096 } = {}) {
+	const index = checkpoint.sampleIndex, dimension = samples[index]?.dimension;
+	if (!dimension) throw new Error('No milestone sample for the route');
+	let from = index;
+	while (from > 0 && samples[from - 1].dimension === dimension) from--;
+	const walks = [];
+	let last = null;
+	for (let k = from; k <= index; k++) {
+		const at = footstep(samples[k].position);
+		const gap = last ? Math.max(...at.map((v, axis) => Math.abs(v - last[axis]))) : Infinity;
+		if (gap === 0) continue;
+		if (!last || Math.hypot(at[0] - last[0], at[1] - last[1], at[2] - last[2]) > ROUTE_BREAK_BLOCKS) walks.push([]);
+		else for (let t = 1; t < gap; t++) walks.at(-1).push(last.map((v, axis) => Math.round(v + (at[axis] - v) * t / gap)));
+		walks.at(-1).push(at);
+		last = at;
+	}
+	// The newest footsteps, as the mod keeps them.
+	let budget = maxFootsteps;
+	const kept = walks.reverse().map(walk => { const take = walk.slice(Math.max(0, walk.length - budget)); budget -= take.length; return take; }).filter(w => w.length > 1).reverse();
+	const path = dimension.replace(/^minecraft:/, '');
+	const commands = [];
+	for (const walk of kept) {
+		// Each command starts on the previous one's last footstep, so the remembered walk stays joined across commands.
+		let line = [];
+		for (const at of walk) {
+			const next = [...line, at.join(' ')];
+			if (line.length > 1 && `mineagen route remember {agent} ${path} ${next.join(';')}`.length > ROUTE_COMMAND_CHARS) {
+				commands.push(`mineagen route remember {agent} ${path} ${line.join(';')}`);
+				line = [line.at(-1), at.join(' ')];
+			} else line = next;
+		}
+		if (line.length > 1) commands.push(`mineagen route remember {agent} ${path} ${line.join(';')}`);
+	}
+	const portal = (checkpoint.setup.loadChunks ?? []).find(c => c.dimension === dimension && dimension !== DIMS.overworld)?.position;
+	if (portal) commands.push(`mineagen route portal {agent} ${path} ${portal.join(' ')}`);
+	const footsteps = kept.reduce((n, walk) => n + walk.length, 0);
+	checkpoint.setup.finalCommands = [...(checkpoint.setup.finalCommands ?? []).filter(c => !c.startsWith('mineagen route ')), ...commands];
+	checkpoint.route = { dimension, footsteps, walks: kept.length, portal: portal ?? null, fromSample: from };
+	checkpoint.notes = [...(checkpoint.notes ?? []).filter(n => !n.startsWith('Route memory: ')),
+		`Route memory: ${footsteps} footsteps walked in ${path} since the portal${portal ? ` at ${portal.join(',')}` : ''}, in ${kept.length} joined stretch${kept.length === 1 ? '' : 'es'}; the blocks dug or placed along it are not rebuilt.`];
+	return checkpoint;
+}
+
 export function buildCheckpoint(samples, { milestone, seed, source = null }) {
 	if (!samples.length) throw new Error('No samples');
 	const test = milestoneTest(milestone);

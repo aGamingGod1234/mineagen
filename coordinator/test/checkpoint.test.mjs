@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { buildCheckpoint, parseInventory, parseEquipment, withBedSpawn } from '../src/benchmark/checkpoint.mjs';
+import { buildCheckpoint, parseInventory, parseEquipment, withBedSpawn, withRoute } from '../src/benchmark/checkpoint.mjs';
 import { buildLongRunDefinition } from '../src/benchmark/long-run.mjs';
 import { applyQualitySetup } from '../src/benchmark/quality-scenarios.mjs';
 import { normalizeHeadlessScenario } from '../src/headless-matrix.mjs';
@@ -58,6 +58,24 @@ test('a Nether save point rebuilds both portals of the last crossing, off the st
 	assert.deepEqual(cp.setup.loadChunks.map(c => c.dimension), [OW, NE]);
 	const fortress = buildCheckpoint([at(0, NE, [68.5, 42, 64.5]), at(3, NE, [200.5, 50, 10.5], '[]', { advancements: ['nether/find_fortress'] })], { milestone: 'fortress', seed: 7 });
 	assert.ok(fortress.setup.commands.includes('execute in minecraft:the_nether run fill 68 42 64 69 44 64 minecraft:nether_portal[axis=x]'));
+});
+
+test('a save point carries the walked way home: joined footsteps since the portal, the portal, a break at a fall', () => {
+	// Overworld, then through the portal at 20,64,0 and a second apart: 4 blocks east, a 30-block drop, then 3 north.
+	const samples = [at(0, OW, [160.5, 64, 0.5]), at(1, OW, [160.5, 64, 2.5]), at(1.1, NE, [20.5, 64, 0.5]), at(1.12, NE, [24.5, 64, 0.5]),
+		at(1.13, NE, [24.5, 64.4, 1.5]), at(1.14, NE, [24.5, 34, 1.5]), at(1.15, NE, [24.5, 34, 4.5], '[{count: 7, Slot: 0b, id: "minecraft:blaze_rod"}]')];
+	const cp = withRoute(buildCheckpoint(samples, { milestone: 'item:minecraft:blaze_rod>=7', seed: 7 }), samples);
+	const route = cp.setup.finalCommands.filter(c => c.startsWith('mineagen route remember'));
+	assert.deepEqual(route, ['mineagen route remember {agent} the_nether 20 64 0;21 64 0;22 64 0;23 64 0;24 64 0;24 64 1',
+		'mineagen route remember {agent} the_nether 24 34 1;24 34 2;24 34 3;24 34 4']);
+	assert.equal(cp.setup.finalCommands.at(-1), `mineagen route portal {agent} the_nether ${cp.setup.loadChunks[1].position.join(' ')}`);
+	assert.deepEqual({ footsteps: cp.route.footsteps, walks: cp.route.walks }, { footsteps: 10, walks: 2 });
+	// A long walk is cut into commands a vanilla RCON packet holds, each starting on the last one's final footstep.
+	const long = [at(0, NE, [0.5, 64, 0.5]), ...Array.from({ length: 200 }, (_, i) => at(0.01 * (i + 1), NE, [0.5 + 3 * (i + 1), 64, 0.5])), at(3, NE, [600.5, 64, 0.5], '[{count: 7, Slot: 0b, id: "minecraft:blaze_rod"}]')];
+	const lines = withRoute(buildCheckpoint(long, { milestone: 'item:minecraft:blaze_rod>=7', seed: 7 }), long).setup.finalCommands.filter(c => c.startsWith('mineagen route remember'));
+	assert.ok(lines.length > 1 && lines.every(c => c.length <= 1200));
+	for (let i = 1; i < lines.length; i++) assert.equal(lines[i].split(' the_nether ')[1].split(';')[0], lines[i - 1].split(';').at(-1));
+	assert.equal(lines.flatMap(c => c.split(' the_nether ')[1].split(';')).length - (lines.length - 1), 601);
 });
 
 test('a checkpoint long run keeps the long-run rules and replaces only seed and start', async () => {
