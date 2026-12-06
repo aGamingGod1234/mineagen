@@ -32,6 +32,59 @@ const FOLDED_LABELS = { resource_discovery: 'resource sighting', structure_sight
 	furnace_ready: 'furnace update', context_entry: 'context entered', no_progress: 'plan-stall note', repeated_result: 'repeated-result note', movement_loop: 'movement loop (the body kept going)',
 	search_danger: 'danger the search answered itself' };
 
+// Issue #349: a running travel_to or dig_to folded the sighting of ore the plan needed, so the model heard of it only
+// when the step ended, by then a line in a long known list far behind. It is woken once per vein for needed ore its
+// pickaxe mines, in reach of a short detour (about 16 blocks, the same dimension: the sample's own view). PR #55's replay
+// of six 19 Nov games woke 14 of 698 dig and travel steps for needed ore within 24 blocks.
+export const ORE_LEAD_STEPS = new Set(['travel_to', 'dig_to']);
+export const ORE_LEAD_REACH = 16;
+// A vein this far below the feet is across a drop (a fall from 4 blocks hurts); this far above, up a climb.
+export const ORE_LEAD_BELOW = 4;
+export const ORE_LEAD_ABOVE = 6;
+// Lava seen this close to the vein makes the detour a hazard (need-sources marks it "lava seen nearby" at 3 too).
+export const ORE_LEAD_LAVA = 3;
+// Ore of one kind within this many blocks of a known vein is that vein seen again.
+const ORE_LEAD_SAME = 8;
+const oreFamily = (id) => short(id ?? '').replace(/^deepslate_/u, '');
+
+/** The vein rows a sample shows now within ORE_LEAD_REACH, each with its distance from the body. */
+export function oreLeadRows(observation) {
+	if (observation?.continuity?.rememberedSections?.includes('sighted')) return [];
+	return rowsOf(observation?.sighted?.veins).filter((row) => typeof row?.blockId === 'string' && [row.x, row.y, row.z].every(Number.isFinite)
+		&& Number.isFinite(row.distance) && row.distance <= ORE_LEAD_REACH);
+}
+
+/** Why a vein row is no safe detour from where the body stands (lava beside it, a drop, a climb), or null. */
+export function oreLeadHazard(row, observation) {
+	const feet = observation?.player?.y ?? observation?.position?.y;
+	if (Number.isFinite(feet) && row.y < Math.floor(feet) - ORE_LEAD_BELOW) return 'below a drop';
+	if (Number.isFinite(feet) && row.y > Math.floor(feet) + ORE_LEAD_ABOVE) return 'up a climb';
+	const lava = [...rowsOf(observation?.blocks), ...rowsOf(observation?.sighted?.blocks), ...rowsOf(observation?.landmarks), ...rowsOf(observation?.world?.landmarks)]
+		.some((cell) => /(^|:)lava$/u.test(cell?.blockId ?? '') && [cell.x, cell.y, cell.z].every(Number.isFinite)
+			&& Math.hypot(cell.x - row.x, cell.y - row.y, cell.z - row.z) <= ORE_LEAD_LAVA);
+	return lava ? 'lava beside it' : null;
+}
+
+/** Whether two vein rows are one vein: the same ore (deepslate or not) within ORE_LEAD_SAME blocks. */
+export function sameVein(left, right) {
+	return oreFamily(left.blockId) === oreFamily(right.blockId) && Math.hypot(left.x - right.x, left.y - right.y, left.z - right.z) < ORE_LEAD_SAME;
+}
+
+/**
+ * The vein a running step's sample should wake the model for, or null: a row in reach (oreLeadRows) that is no vein in
+ * `known` (veins in reach already seen during this step), that `needed(blockId)` names a needed resource for, that
+ * `harvests(blockId)` (a carried pickaxe mines it) and that is no hazard. Returns { row, resource }.
+ */
+export function stepOreLead({ step, observation, known = [], needed, harvests }) {
+	if (!ORE_LEAD_STEPS.has(step) || typeof needed !== 'function' || typeof harvests !== 'function') return null;
+	for (const row of oreLeadRows(observation).sort((left, right) => left.distance - right.distance)) {
+		if (known.some((other) => sameVein(other, row))) continue;
+		const resource = needed(row.blockId);
+		if (resource !== null && harvests(row.blockId) && oreLeadHazard(row, observation) === null) return { row, resource };
+	}
+	return null;
+}
+
 /**
  * Whether this attention is folded into the next wake because a step owns the body. step: the running step's verb
  * (or null), attention: the classified wake { trigger, priority }. A major discovery (decide() wakes for it) is not

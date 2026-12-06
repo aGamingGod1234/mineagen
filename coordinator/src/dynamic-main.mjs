@@ -106,6 +106,8 @@ const GENERIC_WAKE_TRIGGERS = new Set(['attention', 'observation']);
 // Folded by a running step yet still named on the wake its end brings: what was seen, not how the body moved.
 // A running step's until "seen:<block>" came into view (a verb whose body does not stop itself on it).
 const STEP_UNTIL_TRIGGER = 'step_until_seen';
+// A running travel_to or dig_to came within reach of a vein of needed ore (native-tool-runtime.mjs stepOreLead).
+const STEP_ORE_TRIGGER = 'needed_ore_in_reach';
 // A running step's search has made no progress for minutes (wake-filter.mjs STEP_STALL_WAKE_MS).
 const STEP_STALLED_TRIGGER = 'step_stalled';
 const STEP_NAMED_TRIGGERS = new Set(['resource_discovery', 'structure_sighted', 'lava_heard', 'furnace_ready', 'heal_opportunity']);
@@ -1173,6 +1175,16 @@ export class DynamicCoordinator extends EventEmitter {
 						this.#writeTrace('native_wake_filtered', { agentId: record.agentId, goalRevision: record.goalRevision, trigger: attention.trigger, verdict: 'wake', reason: `step ${step} until seen:${untilSeen}` });
 						this.#resumeDeferredWake(record, attention);
 						this.#scheduleNativeTurn(record, { ...wakeRequest, priority: 'urgent', trigger: STEP_UNTIL_TRIGGER, nativeEvent: { ...wakeRequest.nativeEvent, trigger: STEP_UNTIL_TRIGGER } });
+						return;
+					}
+					// A vein of needed ore in reach of the running step wakes the model once (issue #349): a player stops for it and
+					// carries on. Only a sample the step would fold; danger and a failure still owed keep their own path.
+					const oreLead = step === null || failureSteerOwed || !stepFolds(step, attention, observation) ? null
+						: this.#nativeRuntime.stepOreLead?.(record, observation, () => this.#taskViews.neededResources?.(record) ?? []) ?? null;
+					if (oreLead !== null) {
+						this.#writeTrace('native_wake_filtered', { agentId: record.agentId, goalRevision: record.goalRevision, trigger: attention.trigger, verdict: 'wake', reason: `step ${step}: ${oreLead}` });
+						this.#resumeDeferredWake(record, attention);
+						this.#scheduleNativeTurn(record, { ...wakeRequest, priority: 'urgent', trigger: STEP_ORE_TRIGGER, nativeEvent: { ...wakeRequest.nativeEvent, trigger: STEP_ORE_TRIGGER } });
 						return;
 					}
 					if (stepFolds(step, attention, observation) && !failureSteerOwed && this.#wakeFilter.discovery(record.agentId, { attention, observation, goalText: record.currentGoal }) === null) {
@@ -4495,10 +4507,12 @@ export class DynamicCoordinator extends EventEmitter {
 			// Facts the wake filter held while the model's action ran (hits absorbed, items gained, routine updates).
 			const whileActing = this.#wakeFilter.take(record.agentId, observation);
 			const pace = continuity === null ? null : this.#bodyPace.line(record.agentId);
+			// The ore sighting wake's facts and the step it would interrupt (stepOreLead), once.
+			const oreLead = isPlanning ? null : this.#nativeRuntime.oreLeadLine?.(record) ?? null;
 			const ownPours = this.#nativeRuntime.reflexPours?.(record, observation) ?? [];
 			const input = buildNativeEventInput(record, {
 				...nativeEvent, movementLoop, taskMemory, ownPours, progress: this.#taskViews.progress(record), goalNow: this.#taskViews.goalLine(record), doing: this.#taskViews.doingLine(record), skillFits: this.#taskViews.skillLine?.(record) ?? null,
-				continuity: guardOutcome || reflexes || pace || whileActing ? { ...continuity, ...(guardOutcome ? { guardOutcome } : {}), ...(reflexes ? { reflexes } : {}), ...(whileActing ? { whileActing } : {}), ...(pace ? { pace } : {}) } : continuity, dangerSummary: request.dangerSummary,
+				continuity: guardOutcome || reflexes || pace || whileActing || oreLead ? { ...continuity, ...(guardOutcome ? { guardOutcome } : {}), ...(reflexes ? { reflexes } : {}), ...(whileActing ? { whileActing } : {}), ...(oreLead ? { oreLead } : {}), ...(pace ? { pace } : {}) } : continuity, dangerSummary: request.dangerSummary,
 				awaitingConfirmation: this.#awaitingNativeConfirmation(record, request.lifecycleGeneration),
 				confirmationFacts: this.#nativeConfirmationWaits.get(record.agentId)?.facts ?? null,
 				observation, actionReceipt: request.nativeEvent.observation?.lastResult, newContext: this.#pendingAssessment(record, request, nativeEvent, observation), changed, strategy, contexts, uncovered,

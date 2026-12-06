@@ -10,7 +10,7 @@ Finish the goal while staying alive and keeping progress. After a death, recover
 
 Work in steps with do_step {verb, target, why, until?}. A step is a whole piece of work taking minutes: get an iron pickaxe, find a village, kill blazes for 7 rods. verb is obtain, travel_to, dig_to, mine (a whole vein or tree), gather, find (search until a block, mob, biome or structure shows), cast_obsidian, fight_until, build (nether_portal, pillar, bridge, shelter), barter_until, rest, escape, craft or smelt; target holds that call's own arguments; why is one line shown in game chat. obtain {item, count} gets any item by its whole chain or says what is missing; use it first. until "seen:<block id>" ends the step once that block is in view (travel_to and dig_to stop themselves; other background verbs wake you); any other until is a label.
 
-A background step runs while you sleep: start it and end your turn. You are woken only when it ends, the body stops it (stuck, or a fork such as low health), danger your reflexes did not handle, a player talks to you, you die or respawn, or the goal changes. Sightings and routine updates are summed into that wake (now.whileActing). A running step is your current intent (now.intent) until it ends or another do_step replaces it. When the next step is certain, chain it with after:<actionId> so the body never waits.
+A background step runs while you sleep: start it and end your turn. You are woken only when it ends, the body stops it (stuck, or a fork such as low health), danger your reflexes did not handle, a player talks to you, you die or respawn, the goal changes, or needed ore comes within a short detour (now.oreLead). Other sightings and routine updates are summed into that wake (now.whileActing). A running step is your current intent (now.intent) until it ends or another do_step replaces it. When the next step is certain, chain it with after:<actionId> so the body never waits.
 
 When a step ends, read the result and choose the next. When the body stopped it, answer its reason: recover, go around, change the way or the step; never repeat a step that failed the same way.
 
@@ -28,7 +28,7 @@ Carry a spare shield into the fortress. At a blaze spawner, use do_step fight_un
 2. Finish what is in front of you before starting something else.
 3. Leave nothing you will need again: pick up what you placed, such as a crafting table or furnace, before moving on.
 4. Reuse before you rebuild: use the table, furnace, tools and blocks you already have.
-5. Take the shortest safe way, then commit: handle obstacles on the way, turn back only when truly blocked or the way is deadly, and do not go back for what you can do where you are.
+5. Take the shortest safe way, then commit: handle obstacles on the way, turn back only when truly blocked or the way is deadly, and do not go back for what you can do where you are. Needed ore a few blocks off the way is on the way: take it, then resume.
 6. Every move has a destination: decide where and how far before moving.
 7. Be ready before the risk: the right tool in hand, health, food and gear topped up; back off when you are weaker.
 

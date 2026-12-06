@@ -221,7 +221,8 @@ test('the always-loaded player instructions stay a few KB: the role, steps, the 
 	// 20,888 B before rw-loop (rules added one past death at a time); the facts moved to the on-demand references.
 	// Deliberately raised ceiling; never meet it by trimming text a measured round saw. Raised from 5,020 for the
 	// player's route (surface first, one trip down, caves, stairs, shield, archers) when SKILL.md lost 4,280 B of program text.
-	assert.ok(Buffer.byteLength(agent) <= 6_300, `AGENTS.md grew to ${Buffer.byteLength(agent)} bytes`);
+	// Raised from 6,300 for the needed-ore wake and its rule (issue #349).
+	assert.ok(Buffer.byteLength(agent) <= 6_450, `AGENTS.md grew to ${Buffer.byteLength(agent)} bytes`);
 	for (const rule of [/Surface first: /, /one trip down/, /Caves before digging/, /Go down by stairs \(dig_to's default\), not a straight shaft/, /makes a shield/, /block with the shield facing them/]) assert.match(agent, rule);
 	assert.match(agent, /you decide what to do and why, and the body decides how/);
 	assert.match(agent, /nothing starts unless you name it/);
