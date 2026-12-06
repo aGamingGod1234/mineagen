@@ -384,6 +384,8 @@ test('protocol v2 carries bounded goal translation requests, proposals, and resu
 		requestId: request.requestId, status: 'accepted', reasonCode: 'PROPOSAL_STAGED',
 	}), { requestId: request.requestId, status: 'accepted', reasonCode: 'PROPOSAL_STAGED' });
 	assert.throws(() => validateProtocolV2Payload('goal_spec_request', { ...request, extra: true }), /field/i);
+	// The coordinator adds context from its own records; a context arriving from Minecraft is refused.
+	assert.throws(() => validateProtocolV2Payload('goal_spec_request', { ...request, context: 'Current goal: "x".' }), /context/i);
 	assert.throws(() => validateProtocolV2Payload('goal_spec_proposal', {
 		...proposal, predicate: { type: 'action_success_count', count: 1 },
 	}), error => error?.code === 'UNKNOWN_GOAL_PREDICATE');

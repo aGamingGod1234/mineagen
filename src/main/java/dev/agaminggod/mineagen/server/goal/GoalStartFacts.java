@@ -25,6 +25,20 @@ public final class GoalStartFacts {
 		if (!offhand.isEmpty()) carried.merge(BuiltInRegistries.ITEM.getKey(offhand.getItem()).getPath(), offhand.getCount(), Integer::sum);
 		return describe(player.level().dimension().identifier().toString(), worn, carried);
 	}
+	/** Every item the body holds, worn and offhand included, as namespaced IDs: gear and End-trip items first. */
+	public static java.util.List<String> heldItemIds(ServerPlayer player) {
+		java.util.Set<String> held = new java.util.LinkedHashSet<>();
+		for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET, EquipmentSlot.OFFHAND}) {
+			var stack = player.getItemBySlot(slot);
+			if (!stack.isEmpty()) held.add(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+		}
+		var inventory = player.getInventory();
+		for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+			var stack = inventory.getItem(slot);
+			if (!stack.isEmpty()) held.add(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+		}
+		return held.stream().sorted(java.util.Comparator.comparingInt(id -> priority(id.substring(id.indexOf(':') + 1)))).toList();
+	}
 	public static String describe(String dimension, Map<String, Integer> worn, Map<String, Integer> carried) {
 		StringBuilder result = new StringBuilder(dimension);
 		append(result, "; worn:", worn);

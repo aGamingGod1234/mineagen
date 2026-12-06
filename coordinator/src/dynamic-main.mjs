@@ -47,7 +47,7 @@ import { classifyRecoveryFailure } from './recovery-policy.mjs';
 import { ReportingTransitionDeduper } from './reporting-transition-deduper.mjs';
 import { NativeToolRuntime } from './native-tool-runtime.mjs';
 import { classifyNativeGoalError } from './native-goal-error-policy.mjs';
-import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, localGoalSpecFeedback } from './goal-spec-translator.mjs';
+import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpecContext, localGoalSpecFeedback } from './goal-spec-translator.mjs';
 import { ProgramRuntimeManager } from './program-runtime-manager.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
 import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor } from './provider-cli-health.mjs';
@@ -830,7 +830,7 @@ export class DynamicCoordinator extends EventEmitter {
 			let resolveCompletion;
 			const completion = new Promise((resolve) => { resolveCompletion = resolve; });
 			const entry = {
-				agentId: message.agentId, requestId: message.payload.requestId, request: message.payload,
+				agentId: message.agentId, requestId: message.payload.requestId, request: this.#withGoalSpecContext(message.agentId, message.payload),
 				fingerprint, proposal: null, attempts: 0, rejectionAttempts: 0, correctiveFeedback: null, serverRejected: false,
 				translating: false, retryHandle: null, connectionEpoch, completion, resolveCompletion, releaseCapacity,
 			};
@@ -4303,6 +4303,14 @@ export class DynamicCoordinator extends EventEmitter {
 
 	#goalSpecRequestKey(agentId, requestId) {
 		return `${this.#serverInstanceId ?? 'disconnected'}\u0000${agentId}\u0000${requestId}`;
+	}
+
+	// #327: a short request ("get two more") needs what it refers back to; the translator session has no history of its own.
+	#withGoalSpecContext(agentId, request) {
+		const record = this.#registry.get(agentId);
+		const context = goalSpecContext({ goal: record?.currentGoal ?? null, goalSpec: record?.currentGoalSpec ?? null,
+			conversation: this.#conversationMemory(agentId).history(4).entries });
+		return context === null ? request : { ...request, context };
 	}
 
 	async #processGoalSpecRequest(key, entry) {
