@@ -212,6 +212,8 @@ export function withRoute(checkpoint, samples, { maxFootsteps = 4096 } = {}) {
 	if (portal) commands.push(`mineagen route portal {agent} ${path} ${portal.join(' ')}`);
 	const footsteps = kept.reduce((n, walk) => n + walk.length, 0);
 	checkpoint.setup.finalCommands = [...(checkpoint.setup.finalCommands ?? []).filter(c => !c.startsWith('mineagen route ')), ...commands];
+	// The walk ends where the body stood: start there, not on the highest ground of the cave scan, so retrace can join it.
+	checkpoint.setup.startNearSavedY = true;
 	checkpoint.route = { dimension, footsteps, walks: kept.length, portal: portal ?? null, fromSample: from };
 	checkpoint.notes = [...(checkpoint.notes ?? []).filter(n => !n.startsWith('Route memory: ')),
 		`Route memory: ${footsteps} footsteps walked in ${path} since the portal${portal ? ` at ${portal.join(',')}` : ''}, in ${kept.length} joined stretch${kept.length === 1 ? '' : 'es'}; the blocks dug or placed along it are not rebuilt.`];

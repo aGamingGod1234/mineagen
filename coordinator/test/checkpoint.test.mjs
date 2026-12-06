@@ -70,6 +70,7 @@ test('a save point carries the walked way home: joined footsteps since the porta
 		'mineagen route remember {agent} the_nether 24 34 1;24 34 2;24 34 3;24 34 4']);
 	assert.equal(cp.setup.finalCommands.at(-1), `mineagen route portal {agent} the_nether ${cp.setup.loadChunks[1].position.join(' ')}`);
 	assert.deepEqual({ footsteps: cp.route.footsteps, walks: cp.route.walks }, { footsteps: 10, walks: 2 });
+	assert.equal(cp.setup.startNearSavedY, true, 'a save point with a walk starts by its end, not on the highest cave ground');
 	// A long walk is cut into commands a vanilla RCON packet holds, each starting on the last one's final footstep.
 	const long = [at(0, NE, [0.5, 64, 0.5]), ...Array.from({ length: 200 }, (_, i) => at(0.01 * (i + 1), NE, [0.5 + 3 * (i + 1), 64, 0.5])), at(3, NE, [600.5, 64, 0.5], '[{count: 7, Slot: 0b, id: "minecraft:blaze_rod"}]')];
 	const lines = withRoute(buildCheckpoint(long, { milestone: 'item:minecraft:blaze_rod>=7', seed: 7 }), long).setup.finalCommands.filter(c => c.startsWith('mineagen route remember'));
