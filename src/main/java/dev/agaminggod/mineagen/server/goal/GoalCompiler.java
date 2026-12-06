@@ -439,7 +439,9 @@ public final class GoalCompiler {
 			constraint = translationConstraintFor(request, registries);
 		} catch (AgentDomainException exception) {
 			if (!isUnsupportedTranslationCatalog(exception)) throw exception;
-			return true;
+			// "get two more" reads as an item named "more". It is factual only when its words name nothing and the
+			// server offered grounded identifiers; an unknown or too-broad named object still needs the operator.
+			return offeredCandidates.isEmpty() || !candidateIdsFor(request, registries).isEmpty();
 		}
 		return constraint.factualPredicates().isEmpty() && offeredCandidates.isEmpty()
 				&& !SURVIVE.matcher(command).matches() && !POSITION.matcher(command).matches();
