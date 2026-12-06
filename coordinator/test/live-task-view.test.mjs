@@ -322,3 +322,40 @@ test('a step intent starts with its admitted action and ends with it; a rejected
  runtime.onActionResult(record,{actionId:c.actionId,goalRevision:1,state:'SUCCEEDED',reasonCode:'DIG_GOAL_REACHED'});await settle();
  assert.equal(intent(),undefined,'the step replaced the authored intent and retired with its action');
 });
+
+test('at the death spot the lead splits lost stacks into in view, seen earlier and not seen, and says sight is a cone', async () => {
+	const { deathDropsLead } = await import('../src/live-task-view.mjs');
+	// Issue 334: End death, sword and leggings never seen on the revisit; the empty item list read as "nothing here".
+	const recovery = {
+		lastDeath: { dimensionId: 'minecraft:overworld', x: 10.5, y: 64, z: 10.5 },
+		lastLostInventory: [{ itemId: 'minecraft:iron_sword', count: 1 }, { itemId: 'minecraft:iron_leggings', count: 1 }, { itemId: 'minecraft:iron_pickaxe', count: 1 }, { itemId: 'minecraft:shield', count: 1 }],
+		dropTicking: { simulationDistance: 6, tickedSeconds: 70, tickingNow: true },
+	};
+	const observation = { entities: [{ type: 'minecraft:item', stableId: 'a', itemId: 'minecraft:iron_pickaxe', count: 1, x: 12, y: 64, z: 9 }], coverage: { sections: { entities: { returned: 1 } } } };
+	const known = { items: [{ stableId: 'b', itemId: 'minecraft:shield', count: 1, x: 7, y: 64, z: 13 }, { stableId: 'c', itemId: 'minecraft:iron_sword', count: 1, x: 90, y: 64, z: 90 }] };
+	const lead = deathDropsLead(recovery, { x: 11, y: 64, z: 12 }, 'minecraft:overworld', [], observation, known);
+	assert.equal(lead, 'at your death spot @10,64,10: in view: iron_pickaxe; seen here earlier: shield; not seen: iron_sword, iron_leggings (~3 min of drop time left); you see drops only in front of you with clear sight, so behind you, past pillars and under ledges stay unchecked until you look there');
+	// A limited sample never reads as "not seen".
+	const limited = deathDropsLead(recovery, { x: 11, y: 64, z: 12 }, 'minecraft:overworld', [], { ...observation, coverage: { sections: { entities: { returned: 1, visibilityChecksLimited: true } } } }, known);
+	assert.match(limited, /not in this incomplete item list: iron_sword, iron_leggings .*cut short, so missing here is not gone$/);
+	const remembered = deathDropsLead(recovery, { x: 11, y: 64, z: 12 }, 'minecraft:overworld', [], { ...observation, continuity: { rememberedSections: ['entities'] } }, null);
+	assert.match(remembered, /not in this incomplete item list: iron_sword, iron_leggings, iron_pickaxe, shield/);
+	// Every stack in view: no search hint.
+	const all = { entities: ['iron_sword', 'iron_leggings', 'iron_pickaxe', 'shield'].map((id, i) => ({ type: 'minecraft:item', stableId: `s${i}`, itemId: `minecraft:${id}`, count: 1, x: 10 + i, y: 64, z: 10 })) };
+	assert.equal(deathDropsLead(recovery, { x: 11, y: 64, z: 12 }, 'minecraft:overworld', [], all), 'at your death spot @10,64,10: in view: iron_sword, iron_leggings, iron_pickaxe, shield (~3 min of drop time left)');
+	// Far away it stays the ordinary lead; the void and another dimension never give the death-spot line.
+	assert.match(deathDropsLead(recovery, { x: 40, y: 64, z: 10 }, 'minecraft:overworld', [], observation, known), /^death drops 30m /);
+	assert.match(deathDropsLead(recovery, { x: 11, y: 64, z: 12 }, 'minecraft:the_nether', [], observation, known), /^death drops in the Overworld/);
+	assert.equal(deathDropsLead({ ...recovery, lastDeath: { ...recovery.lastDeath, y: -70 } }, { x: 11, y: -70, z: 12 }, 'minecraft:overworld', [], observation, known), null);
+});
+
+test('once the drop clock is spent the death spot says what is gone, and nothing elsewhere', async () => {
+	const { deathDropsLead } = await import('../src/live-task-view.mjs');
+	const recovery = {
+		lastDeath: { dimensionId: 'minecraft:overworld', x: 10.5, y: 64, z: 10.5 },
+		lastLostInventory: [{ itemId: 'minecraft:iron_sword', count: 1 }],
+		dropTicking: { simulationDistance: 6, tickedSeconds: 300, tickingNow: true },
+	};
+	assert.equal(deathDropsLead(recovery, { x: 11, y: 64, z: 12 }, 'minecraft:overworld', []), 'death drops @10,64,10: their 5 min are up; iron_sword still missing despawned, nothing left to find here');
+	assert.equal(deathDropsLead(recovery, { x: 60, y: 64, z: 12 }, 'minecraft:overworld', []), null);
+});

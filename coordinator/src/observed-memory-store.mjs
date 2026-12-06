@@ -413,7 +413,8 @@ export class ObservedMemoryStore {
 		const blocks = [];
 		if (blockPattern instanceof RegExp) for (const block of scope.blocks.values()) if (blockPattern.test(block.blockId)) blocks.push({ blockId: block.blockId, x: block.x, y: block.y, z: block.z, ...(block.blockState ? { blockState: block.blockState } : {}), tick: block.lastSeenTick });
 		return { sightings: [...scope.search.sightings.values()].map((row) => ({ ...row })), blocks, placed: [...scope.search.placed.values()],
-			trail: [...scope.search.trail.values()].map(({ x, z }) => ({ x, z })), tick: scope.tick };
+			trail: [...scope.search.trail.values()].map(({ x, z }) => ({ x, z })), tick: scope.tick,
+			items: [...scope.items.values()].map(({ stableId, itemId, count, x, y, z, lastSeenTick }) => ({ stableId, itemId, count, x, y, z, tick: lastSeenTick })) };
 	}
 	/** Blocks the agent placed in the observation's world and dimension, as { x, y, z, blockId }. */
 	ownPlacements(agentId, observation) {

@@ -905,7 +905,7 @@ export class LiveTaskViews {
   const memory = this.#memory(record, state);
   const unmet = firstUnfinished(state);
   const drops = deathDropsLead(recovery, memory.position, observation?.world?.dimension ?? state.liveDimension,
-   unmet && unmet.status !== 'complete' ? stepNeeds(unmet, state).filter(Boolean).map(need => need.id) : [], observation);
+   unmet && unmet.status !== 'complete' ? stepNeeds(unmet, state).filter(Boolean).map(need => need.id) : [], observation, memory.known);
   const needs = this.#options(record, state, memory), known = knownLine(memory);
   const spawn = this.#spawnOption(state);
   // Rods or pearls still open in the plan, or a progression goal without one.
@@ -1057,10 +1057,9 @@ const GEAR_ID = /_(pickaxe|axe|sword|shovel|hoe|helmet|chestplate|leggings|boots
 const material = id => id.replace(/^minecraft:(raw_)?/, '').split('_')[0];
 const DIMENSION_NAMES = { 'minecraft:overworld': 'the Overworld', 'minecraft:the_nether': 'the Nether', 'minecraft:the_end': 'the End' };
 /** The last death's lost gear and need materials as a source lead, while its drops can still exist; null otherwise. */
-export function deathDropsLead(recovery, position, dimension, ids, observation = null) {
+export function deathDropsLead(recovery, position, dimension, ids, observation = null, known = null) {
  const death = recovery?.lastDeath, clock = recovery?.dropTicking;
  if (!death || !position || typeof death.dimensionId !== 'string' || !Array.isArray(recovery.lastLostInventory)) return null;
- if (clock && clock.tickedSeconds >= 300) return null;
  // The void keeps nothing: Sol was offered a kit at y-229 below the End island.
  const loss = dropLoss(death);
  if (loss === 'void') return null;
@@ -1068,6 +1067,13 @@ export function deathDropsLead(recovery, position, dimension, ids, observation =
  const lost = recovery.lastLostInventory.filter(({ itemId, count }) => count > 0 && (ids.includes(itemId) || GEAR_ID.test(itemId) || materials.has(material(itemId))));
  if (lost.length === 0) return null;
  const cell = `@${Math.floor(death.x)},${Math.floor(death.y)},${Math.floor(death.z)}`;
+ const names = rows => rows.slice(0, 6).map(({ itemId }) => itemId.replace(/^minecraft:/, '')).join(', ') + (rows.length > 6 ? ` +${rows.length - 6} more` : '');
+ const atSpot = death.dimensionId === dimension && Math.hypot(death.x - position.x, death.z - position.z) <= DEATH_SPOT_REACH && Math.abs(death.y - position.y) <= 6;
+ if (clock && clock.tickedSeconds >= 300) {
+  // Issue 334: once the clock is spent the stacks still missing are gone, and a player standing there knows to stop looking.
+  return atSpot ? `death drops ${cell}: their 5 min are up; ${names(lost)} still missing despawned, nothing left to find here` : null;
+ }
+ if (atSpot) return deathSpotLine(lost, cell, clock, loss, observation, known, death, names);
  // A Nether death respawns the player in the Overworld; the kit waits there, its clock paused while no one is near
  // (run d9-nether-e lost full iron and a blaze rod at the fortress and rebuilt from logs for 30 min instead).
  const distance = Math.round(Math.hypot(death.x - position.x, death.z - position.z)), dy = Math.round(death.y - position.y);
@@ -1077,6 +1083,36 @@ export function deathDropsLead(recovery, position, dimension, ids, observation =
  const left = clock ? (clock.tickedSeconds >= 240 ? 'under 1 min' : `~${Math.floor((300 - clock.tickedSeconds) / 60)} min`) + ` of drop time left${clock.tickingNow ? ', ageing' : ', paused while you are away'}` : 'drop time unknown';
  const way = death.dimensionId !== dimension ? wayBackShort(death, observation) : null;
  return `death drops ${where}${loss === 'lava' ? ' (died in lava: what fell in burned)' : ''}: ${items}${lost.length > 6 ? ` +${lost.length - 6} more` : ''} (${left})${way ? `; ${way}` : ''}`;
+}
+// Within this flat distance of the death cell the body stands among its drops (they scatter 2-3 blocks): sight is the search.
+const DEATH_SPOT_REACH = 6;
+/**
+ * At the death spot (issue 334): which lost stacks are in view now, which were seen here earlier, and which none of the
+ * samples showed. Drops show only inside the view cone with clear sight, so an empty list there means "not in front of
+ * you", and a limited sample means the list is incomplete. The search stays the model's call.
+ */
+function deathSpotLine(lost, cell, clock, loss, observation, known, death, names) {
+ const sections = observation?.continuity?.rememberedSections ?? [];
+ const current = sections.includes('entities') || sections.includes('items') ? null
+  : (observation?.items ?? observation?.entities?.filter(row => row?.type === 'minecraft:item') ?? []);
+ const entities = observation?.entities, coverage = observation?.coverage?.sections?.entities;
+ const limited = current === null || coverage?.visibilityChecksLimited === true || (Array.isArray(entities) && entities.length >= 64)
+  || (Number.isSafeInteger(coverage?.returned) && Array.isArray(entities) && coverage.returned !== entities.length);
+ const near = row => row && typeof row.itemId === 'string' && [row.x, row.z].every(Number.isFinite)
+  && Math.hypot(row.x - death.x, row.z - death.z) <= DEATH_SPOT_REACH + 4 && (!Number.isFinite(row.y) || Math.abs(row.y - death.y) <= 8);
+ const inView = new Set((current ?? []).filter(near).map(row => row.itemId));
+ const earlier = new Set((known?.items ?? []).filter(near).map(row => row.itemId));
+ const seen = lost.filter(({ itemId }) => inView.has(itemId));
+ const before = lost.filter(({ itemId }) => !inView.has(itemId) && earlier.has(itemId));
+ const unseen = lost.filter(({ itemId }) => !inView.has(itemId) && !earlier.has(itemId));
+ const left = clock ? `${clock.tickedSeconds >= 240 ? 'under 1 min' : `~${Math.floor((300 - clock.tickedSeconds) / 60)} min`} of drop time left` : 'drop time unknown';
+ const parts = [];
+ if (seen.length) parts.push(`in view: ${names(seen)}`);
+ if (before.length) parts.push(`seen here earlier: ${names(before)}`);
+ if (unseen.length) parts.push(`${limited ? 'not in this incomplete item list' : 'not seen'}: ${names(unseen)}`);
+ const sight = unseen.length === 0 ? '' : limited ? '; this sample\'s item list is cut short, so missing here is not gone'
+  : '; you see drops only in front of you with clear sight, so behind you, past pillars and under ledges stay unchecked until you look there';
+ return `at your death spot ${cell}${loss === 'lava' ? ' (died in lava: what fell in burned)' : ''}: ${parts.join('; ')} (${left})${sight}`;
 }
 /** The way back through a portal, short: the portal in view or remembered, and where the far side puts you. */
 function wayBackShort(death, observation) {
