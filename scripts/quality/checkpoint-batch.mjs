@@ -6,7 +6,8 @@
 //   { "minutes": 90, "deadline": "2026-11-22T01:00:00+08:00", "model": "gpt-6.2-sol", "effort": "low",
 //     "codexHomes": ["/folder/holding/auth.json", "/another/sign-in"] (or one "codexHome"), "snapshot": "mineagen-rooms-263", "type": "default",
 //     "vms": ["bx_..."], "create": 4, "spares": 2, "name": "ckpt-night",
-//     "arms": { "main": { "root": "/checkout", "ref": "COMMIT", "jar": "/main.jar", "env": {} }, "int": { ... } },
+//     "arms": { "main": { "root": "/checkout", "ref": "COMMIT", "jar": "/main.jar", "env": {} }, "int": { ..., "effort": "medium", "model": "..." } },
+//       (an arm's effort and model replace the plan's for that arm only; every arm of a repeat still shares its salt)
 //     "meter": { "command": "prints the percent of the Codex allowance left", "floorPercent": 10 },
 //     "copyConcurrency": 8 (games copied home at once), "drain": "delete" (delete every machine, listed ones too, once it has no further game),
 //     "savepoints": { "nether": { "file": "/sp/9-nether-entry-123456789-v2.json", "repeats": 4, "targets": ["fortress", "blaze_rod"], "arms": ["main", "int"] } } }  (arms optional: default all)
@@ -40,6 +41,11 @@
 // its machine to the next queued game: { "advancement": "nether/obtain_blaze_rod" }, { "items": { "minecraft:ender_pearl": 12 } }
 // or { "stallMinutes": 30 } (no new advancement, item kind or dimension for that long); see lib/stop-when.mjs. Without it
 // every game plays its whole window. A target not reached by an answered game scores as unobserved, not as a miss.
+// "startStall": { "minutes": 12, "actions": 15 } (plan-wide, joined to any stopWhen) stops a game whose model finished
+// fewer actions than that in its first minutes (a sign-in out of allowance, failing turns): it scores unknown, its folder
+// moves to OUT/games/ID.stalled-N, and it is played again on the next sign-in, up to "startStallRetries" times (default 2).
+// A Nether or End target that a save point already holds (its advancement given back at setup) while the game starts
+// outside that dimension is scored from the sampled dimension track: the minutes to the first sample there.
 // Output: OUT/games/ID/{run.log,done,report/long-run.json,game.tgz (everything, raw journals under raw/)}, OUT/state.json, OUT/summary.json, OUT/summary.txt, OUT/batch.log.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -50,7 +56,7 @@ import { fileURLToPath } from 'node:url';
 import { boat, createMachine, destroyMachine, download, extendMachine, installCodex, machineState, quote, remote, removeCodexSignIn, upload, waitHydrated } from './lib/boat-pool.mjs';
 import { readArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
-import { canStart, codexHomes, expandPlan, loseGame, nextGame, scoreGame, summarize, summaryText } from './lib/checkpoint-batch-core.mjs';
+import { canStart, codexHomes, expandPlan, loseGame, nextGame, restartStalled, scoreGame, summarize, summaryText } from './lib/checkpoint-batch-core.mjs';
 
 const USAGE = 'Usage: checkpoint-batch.mjs --plan PLAN.json --out FRESH_DIR [--dry-run] | --score OUT_DIR';
 const args = process.argv.slice(2);
@@ -108,7 +114,7 @@ const recordingKit = plan.recording ? (() => {
 const keepsWorlds = plan.keepWorld === true || Boolean(recordingKit);
 if (/^rbpool/.test(plan.name ?? '')) throw new Error('plan.name must not start with rbpool: the warm-pool guard deletes unleased rbpool machines');
 if (args.includes('--dry-run')) {
-	for (const g of games) console.log(`${g.id} salt ${g.salt} sign-in ${g.account + 1}`);
+	for (const g of games) console.log(`${g.id} salt ${g.salt} sign-in ${g.account + 1} ${g.model} ${g.effort}`);
 	console.log(`${games.length} games, ${plan.minutes} min each, last start ${new Date(Date.parse(plan.deadline) - (plan.minutes + 10) * 60_000).toISOString()}`);
 	process.exit(0);
 }
@@ -193,6 +199,7 @@ const abort = () => { stopped = true; if (!aborted) { aborted = true; abortedAt 
 process.on('SIGINT', () => { stopped = true; if (++interrupts > 1) abort(); });
 // SIGTERM (systemctl stop, a shutdown) ends the running games and cleans up at once, because its sender kills the
 // runner soon after (systemd after 90 s by default). touch OUT/STOP is the gentle stop.
+//   echo N > OUT/ADD_MACHINES   (make N more machines for the games still queued; read once at the next pass)
 process.on('SIGTERM', abort);
 // A hang-up (one terminal close can send two) only stops new starts: running games finish and are copied home, and it
 // does not count toward a second Ctrl-C. The terminal is gone, so writes to it fail; those are ignored and batch.log
@@ -225,6 +232,25 @@ function underCap() {
 	let cap;
 	try { cap = Number(readFileSync(path.join(out, 'MAX_RUNNING'), 'utf8').trim()); } catch { return true; }
 	return !Number.isFinite(cap) || games.filter(g => g.state === 'running').length < cap;
+}
+
+// OUT/ADD_MACHINES holds a number: that many more machines are made (up to the queued games no free machine can take) at the next pass and
+// the file is removed, so a batch can grow as machines free up elsewhere. Each is prepared and takes games like the rest,
+// and is deleted like any machine the batch created.
+async function addRequested() {
+	const file = path.join(out, 'ADD_MACHINES');
+	if (!existsSync(file)) return;
+	const want = Number(readFileSync(file, 'utf8').trim());
+	await rm(file, { force: true });
+	if (!Number.isInteger(want) || want < 1) { await log('ADD_MACHINES must hold a whole number of machines: ignored'); return; }
+	// Machines already free take queued games first: only the rest need a new machine.
+	const free = machines.filter(m => !m.lost && !m.deleted && !m.game).length;
+	const n = Math.max(0, Math.min(want, games.filter(g => g.state === 'queued').length - free));
+	await log(`adding ${n} machine${n === 1 ? '' : 's'} (asked for ${want})`);
+	for (let i = 0; i < n && !stopped; i++) {
+		const vm = await addMachine('added').catch(async error => { await log(`machine creation failed: ${error.message.split('\n')[0].slice(0, 300)}`); return null; });
+		if (vm) { machines.push(vm); await save().catch(() => {}); }
+	}
 }
 
 async function prepare(vm) {
@@ -333,8 +359,8 @@ async function launch(vm, game) {
 	vm.launchFailingSince = null;
 	game.state = 'running'; game.attempts++; game.machine = vm.id; game.startedAt = new Date().toISOString(); vm.game = game.id;
 	game.timingOut = false; game.localCopyFailures = 0;
-	await remote(vm.id, `rm -rf ~/ck/games/${game.id}; mkdir -p ~/ck/games/${game.id}\nsetsid nohup ~/ck/game.sh ${game.id} ${game.arm} "$HOME/ck/sp/${game.savepoint}.json" ${plan.minutes} ${game.salt} ${quote(plan.model ?? 'gpt-6.2-sol')} ${quote(plan.effort ?? 'low')} > /dev/null 2>&1 < /dev/null &\necho started`, live);
-	await log(`started ${game.id} on ${vm.id} (salt ${game.salt}, sign-in ${game.account + 1}, attempt ${game.attempts})`);
+	await remote(vm.id, `rm -rf ~/ck/games/${game.id}; mkdir -p ~/ck/games/${game.id}\nsetsid nohup ~/ck/game.sh ${game.id} ${game.arm} "$HOME/ck/sp/${game.savepoint}.json" ${plan.minutes} ${game.salt} ${quote(game.model)} ${quote(game.effort)} > /dev/null 2>&1 < /dev/null &\necho started`, live);
+	await log(`started ${game.id} on ${vm.id} (salt ${game.salt}, sign-in ${game.account + 1}, ${game.model} at ${game.effort} effort, attempt ${game.attempts})`);
 }
 
 async function fetch(vm, game) {
@@ -382,6 +408,16 @@ if [ -n "$raw" ] && [ -d "$raw" ]; then rm -rf raw; mkdir raw
 	game.score = await scoreFrom(out, game, plan);
 	game.state = 'done'; game.endedAt = new Date().toISOString();
 	await log(`finished ${game.id}: ${game.done}; ${JSON.stringify(game.score.targets)} deaths ${game.score.deaths ?? 'unknown'}`);
+	// The batch's own stop record wins when an older arm's report did not keep the reason.
+	if (!game.score.stalledStart && game.stoppedEarly?.startsWith('STALLED_START')) game.score = { known: false, why: 'stalled start', stalledStart: true, targets: Object.fromEntries(plan.savepoints[game.savepoint].targets.map(t => [t, null])), deaths: null, stopReason: game.stoppedEarly };
+	if (game.score.stalledStart) {
+		// Kept beside the next attempt for a look; the next attempt starts on the next sign-in.
+		const reason = game.score.stopReason, from = game.account + 1;
+		const kept = `${game.id}.stalled-${(game.stalledStarts ?? 0) + 1}`;
+		await rename(dest, path.join(out, 'games', kept)).catch(error => log(`could not keep ${game.id}'s stalled run as ${kept}: ${error.message}`));
+		const again = restartStalled(games, game.id, { retries: plan.startStallRetries ?? 2, accounts: authFiles.length });
+		await log(again ? `${game.id} stalled at the start on sign-in ${from} (${reason}): played again on sign-in ${game.account + 1}` : `${game.id} stalled at the start ${game.stalledStarts} times: left unknown`);
+	}
 }
 
 // Copies the recordings and world of a game that will not get its normal copy to OUT/salvage/ (a later attempt of the
@@ -431,12 +467,27 @@ async function scoreFrom(dir, game, p) {
 	// Large report fields live in report-artifacts/ beside it; the reader restores them and checks their hashes.
 	const report = await readArtifactReport(file).catch(() => null);
 	// A fresh world inherits nothing, so a target earned in its first 30 s counts.
-	return scoreGame(report, p.savepoints[game.savepoint].targets, p.savepoints[game.savepoint].fresh ? { inheritedMs: -1 } : undefined);
+	if (p.savepoints[game.savepoint].fresh) return scoreGame(report, p.savepoints[game.savepoint].targets, { inheritedMs: -1 });
+	return scoreGame(report, p.savepoints[game.savepoint].targets, { track: await dimensionTrack(path.join(dir, 'games', game.id, 'report')) });
+}
+
+// The sampled dimension track (report/arena-watch/*-progress.jsonl, one sample about every 5 s), for re-entry scores; null
+// when the game has none.
+async function dimensionTrack(reportDir) {
+	const files = await readdir(path.join(reportDir, 'arena-watch')).catch(() => []);
+	const file = files.find(name => name.endsWith('-progress.jsonl'));
+	if (!file) return null;
+	const track = [];
+	for (const line of (await readFile(path.join(reportDir, 'arena-watch', file), 'utf8')).split('\n')) {
+		if (!line) continue;
+		try { const row = JSON.parse(line); if (Number.isFinite(row.atMs) && typeof row.dim === 'string') track.push({ atMs: row.atMs, dim: row.dim }); } catch { /* a damaged line is skipped */ }
+	}
+	return track.sort((a, b) => a.atMs - b.atMs);
 }
 
 async function writeSummary(dir, s) {
 	const rows = summarize(s.games, s.plan);
-	await writeFile(path.join(dir, 'summary.json'), JSON.stringify({ rows, games: s.games.map(g => ({ id: g.id, state: g.state, salt: g.salt, signIn: g.account + 1, machine: g.machine, attempts: g.attempts, done: g.done, score: g.score })) }, null, 2));
+	await writeFile(path.join(dir, 'summary.json'), JSON.stringify({ rows, games: s.games.map(g => ({ id: g.id, state: g.state, salt: g.salt, signIn: g.account + 1, model: g.model, effort: g.effort, machine: g.machine, attempts: g.attempts, stalledStarts: g.stalledStarts, done: g.done, score: g.score })) }, null, 2));
 	await writeFile(path.join(dir, 'summary.txt'), `${summaryText(rows)}\n`);
 }
 
@@ -614,6 +665,7 @@ try {
 	await Promise.all(machines.filter(vm => vm.id !== 'none').map(vm => prepare(vm).then(() => { vm.failingSince = null; return log(`prepared ${vm.id}`); }, error => log(`machine ${vm.id}: ${error.message.split('\n')[0].slice(0, 300)}`))));
 	while (!aborted) {
 	await eachLimited(machines.filter(m => !m.lost && !m.deleted), copyLimit, vm => aborted ? null : tend(vm, () => check(vm)));
+	if (!noMoreGames()) await addRequested().catch(error => log(`could not add machines: ${error.message}`));
 	// Starts stay one at a time, so two machines never take the same game.
 	for (const vm of machines.filter(m => !m.lost && !m.deleted && m.prepared && !m.game)) {
 		if (aborted) break;
