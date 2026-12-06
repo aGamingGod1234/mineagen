@@ -343,6 +343,13 @@ test('at the death spot the lead splits lost stacks into in view, seen earlier a
 	// Every stack in view: no search hint.
 	const all = { entities: ['iron_sword', 'iron_leggings', 'iron_pickaxe', 'shield'].map((id, i) => ({ type: 'minecraft:item', stableId: `s${i}`, itemId: `minecraft:${id}`, count: 1, x: 10 + i, y: 64, z: 10 })) };
 	assert.equal(deathDropsLead(recovery, { x: 11, y: 64, z: 12 }, 'minecraft:overworld', [], all), 'at your death spot @10,64,10: in view: iron_sword, iron_leggings, iron_pickaxe, shield (~3 min of drop time left)');
+	// A stack held again in full is back, never "not seen" (drops room: the bot held its shield and reported it lost).
+	const holding = { ...observation, inventory: { items: [{ itemId: 'minecraft:shield', count: 1 }, { itemId: 'minecraft:iron_sword', count: 1 }] } };
+	assert.equal(deathDropsLead(recovery, { x: 11, y: 64, z: 12 }, 'minecraft:overworld', [], holding, known), 'at your death spot @10,64,10: back in your inventory: iron_sword, shield; in view: iron_pickaxe; not seen: iron_leggings (~3 min of drop time left); you see drops only in front of you with clear sight, so behind you, past pillars and under ledges stay unchecked until you look there');
+	// A remembered inventory proves nothing held now.
+	assert.doesNotMatch(deathDropsLead(recovery, { x: 11, y: 64, z: 12 }, 'minecraft:overworld', [], { ...holding, continuity: { rememberedSections: ['inventory'] } }, known), /back in your inventory/);
+	const everything = { inventory: { items: recovery.lastLostInventory.map(row => ({ ...row })) } };
+	assert.equal(deathDropsLead(recovery, { x: 11, y: 64, z: 12 }, 'minecraft:overworld', [], everything), 'at your death spot @10,64,10: back in your inventory: iron_sword, iron_leggings, iron_pickaxe, shield (~3 min of drop time left)');
 	// Far away it stays the ordinary lead; the void and another dimension never give the death-spot line.
 	assert.match(deathDropsLead(recovery, { x: 40, y: 64, z: 10 }, 'minecraft:overworld', [], observation, known), /^death drops 30m /);
 	assert.match(deathDropsLead(recovery, { x: 11, y: 64, z: 12 }, 'minecraft:the_nether', [], observation, known), /^death drops in the Overworld/);
@@ -358,4 +365,6 @@ test('once the drop clock is spent the death spot says what is gone, and nothing
 	};
 	assert.equal(deathDropsLead(recovery, { x: 11, y: 64, z: 12 }, 'minecraft:overworld', []), 'death drops @10,64,10: their 5 min are up; iron_sword still missing despawned, nothing left to find here');
 	assert.equal(deathDropsLead(recovery, { x: 60, y: 64, z: 12 }, 'minecraft:overworld', []), null);
+	const two = { ...recovery, lastLostInventory: [...recovery.lastLostInventory, { itemId: 'minecraft:shield', count: 1 }] };
+	assert.equal(deathDropsLead(two, { x: 11, y: 64, z: 12 }, 'minecraft:overworld', [], { inventory: { items: [{ itemId: 'minecraft:shield', count: 1 }] } }), 'death drops @10,64,10: their 5 min are up; back in your inventory: shield; iron_sword still missing despawned, nothing left to find here');
 });

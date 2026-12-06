@@ -1069,11 +1069,18 @@ export function deathDropsLead(recovery, position, dimension, ids, observation =
  const cell = `@${Math.floor(death.x)},${Math.floor(death.y)},${Math.floor(death.z)}`;
  const names = rows => rows.slice(0, 6).map(({ itemId }) => itemId.replace(/^minecraft:/, '')).join(', ') + (rows.length > 6 ? ` +${rows.length - 6} more` : '');
  const atSpot = death.dimensionId === dimension && Math.hypot(death.x - position.x, death.z - position.z) <= DEATH_SPOT_REACH && Math.abs(death.y - position.y) <= 6;
+ // A stack held again in full is back, not missing: a drops room bot holding its shield read "not seen: shield" and reported it lost.
+ const held = observation?.ready !== false && !observation?.continuity?.rememberedSections?.includes('inventory') && Array.isArray(observation?.inventory?.items) ? observation.inventory.items : null;
+ const holds = itemId => (held ?? []).filter(i => i?.itemId === itemId).reduce((n, i) => n + (i.count > 0 ? i.count : 0), 0);
+ const back = held && atSpot ? lost.filter(({ itemId, count }) => holds(itemId) >= count) : [];
+ const missing = lost.filter(row => !back.includes(row));
+ const backPart = back.length ? `back in your inventory: ${names(back)}` : '';
  if (clock && clock.tickedSeconds >= 300) {
   // Issue 334: once the clock is spent the stacks still missing are gone, and a player standing there knows to stop looking.
-  return atSpot ? `death drops ${cell}: their 5 min are up; ${names(lost)} still missing despawned, nothing left to find here` : null;
+  if (!atSpot) return null;
+  return `death drops ${cell}: their 5 min are up; ${[backPart, missing.length ? `${names(missing)} still missing despawned, nothing left to find here` : ''].filter(Boolean).join('; ')}`;
  }
- if (atSpot) return deathSpotLine(lost, cell, clock, loss, observation, known, death, names);
+ if (atSpot) return deathSpotLine(missing, cell, clock, loss, observation, known, death, names, backPart);
  // A Nether death respawns the player in the Overworld; the kit waits there, its clock paused while no one is near
  // (run d9-nether-e lost full iron and a blaze rod at the fortress and rebuilt from logs for 30 min instead).
  const distance = Math.round(Math.hypot(death.x - position.x, death.z - position.z)), dy = Math.round(death.y - position.y);
@@ -1091,7 +1098,7 @@ const DEATH_SPOT_REACH = 6;
  * samples showed. Drops show only inside the view cone with clear sight, so an empty list there means "not in front of
  * you", and a limited sample means the list is incomplete. The search stays the model's call.
  */
-function deathSpotLine(lost, cell, clock, loss, observation, known, death, names) {
+function deathSpotLine(lost, cell, clock, loss, observation, known, death, names, backPart = '') {
  const sections = observation?.continuity?.rememberedSections ?? [];
  const current = sections.includes('entities') || sections.includes('items') ? null
   : (observation?.items ?? observation?.entities?.filter(row => row?.type === 'minecraft:item') ?? []);
@@ -1106,7 +1113,7 @@ function deathSpotLine(lost, cell, clock, loss, observation, known, death, names
  const before = lost.filter(({ itemId }) => !inView.has(itemId) && earlier.has(itemId));
  const unseen = lost.filter(({ itemId }) => !inView.has(itemId) && !earlier.has(itemId));
  const left = clock ? `${clock.tickedSeconds >= 240 ? 'under 1 min' : `~${Math.floor((300 - clock.tickedSeconds) / 60)} min`} of drop time left` : 'drop time unknown';
- const parts = [];
+ const parts = backPart ? [backPart] : [];
  if (seen.length) parts.push(`in view: ${names(seen)}`);
  if (before.length) parts.push(`seen here earlier: ${names(before)}`);
  if (unseen.length) parts.push(`${limited ? 'not in this incomplete item list' : 'not seen'}: ${names(unseen)}`);
