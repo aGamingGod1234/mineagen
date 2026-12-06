@@ -95,7 +95,47 @@ public final class WalkedRouteVerification {
   check(fall.version()==v,"standing still does not change the route");
   fall.step(p("ow",11,50,0),false);
   check(fall.version()>v,"a new footstep changes the route");
-  return 34;
+  // Saved with the world: the route read back walks the same way, with its hazards, and the next footstep starts a new walk.
+  java.util.List<String> dims=new java.util.ArrayList<>();
+  com.google.gson.JsonObject saved=r.write(1_000,dims);
+  WalkedRoute back=new WalkedRoute();back.read(com.google.gson.JsonParser.parseString(saved.toString()).getAsJsonObject(),dims);
+  check(back.size()==r.size(),"a saved route keeps every footstep");
+  WalkedRoute.Path again=back.path(p("ow",0,64,0),p("ow",12,64,12));
+  check(again!=null && again.length()==24 && again.hazards().contains("seen lava nearby"),"a saved route walks the same way with its hazards");
+  check(back.path(p("ow",100,64,100),p("ow",12,64,12))==null,"a saved route keeps lives apart");
+  back.step(p("ow",13,64,12),false);
+  WalkedRoute.Path rejoin=back.path(p("ow",13,64,12),p("ow",0,64,0));
+  check(rejoin!=null && rejoin.points().getLast().equals(p("ow",0,64,0)),"a footstep after a load walks back along the saved route");
+  WalkedRoute capped=new WalkedRoute();capped.read(r.write(5,new java.util.ArrayList<>(dims)),new java.util.ArrayList<>(dims));
+  check(capped.size()==5 && capped.path(p("ow",12,64,8),p("ow",12,64,12))!=null && capped.path(p("ow",0,64,0),p("ow",12,64,12))==null,"over the bound the newest footsteps are saved");
+  // A footstep walked again counts as new for the save cap (review finding on #373).
+  WalkedRoute back9=new WalkedRoute();
+  for(int x=0;x<10;x++) back9.step(p("ow",x,64,0),false);
+  for(int x=8;x>=0;x--) back9.step(p("ow",x,64,0),false);
+  WalkedRoute keptBack=new WalkedRoute();keptBack.read(back9.write(5,new java.util.ArrayList<>(dims)),new java.util.ArrayList<>(dims));
+  check(keptBack.path(p("ow",4,64,0),p("ow",0,64,0))!=null && keptBack.around(p("ow",9,64,0),0.5).isEmpty() && !keptBack.around(p("ow",0,64,0),0.5).isEmpty(),"over the bound the footsteps walked last are saved, even ones walked before");
+  check(back9.mark(p("ow",0,64,0),"seen lava nearby") && !back9.mark(p("ow",0,64,0),"seen lava nearby"),"a hazard reports whether it is new, so a new one is saved");
+  // A save-point walk too long for one command arrives in chunks and stays one route (review finding on #373).
+  WalkedRoute chunked=new WalkedRoute();
+  java.util.List<WalkedRoute.Point> first=new java.util.ArrayList<>(),second=new java.util.ArrayList<>();
+  for(int x=0;x<40;x++) first.add(p("ne",x,70,0));
+  for(int x=40;x<80;x++) second.add(p("ne",x,70,0));
+  chunked.appendWalk(first);chunked.appendWalk(second);
+  WalkedRoute.Path home=chunked.path(p("ne",79,70,0),p("ne",0,70,0));
+  check(home!=null && home.points().getLast().equals(p("ne",0,70,0)),"a walk given in two chunks retraces end to end");
+  WalkedRoute apart=new WalkedRoute();apart.appendWalk(first);apart.appendWalk(java.util.List.of(p("ne",200,70,0),p("ne",201,70,0)));
+  check(apart.path(p("ne",201,70,0),p("ne",0,70,0))==null,"a chunk far from the last one's end starts a separate walk");
+  // A resource seen again counts as new for the save cap (review finding on #373).
+  java.util.LinkedHashMap<String,com.google.gson.JsonObject> notes=new java.util.LinkedHashMap<>();
+  com.google.gson.JsonObject log=new com.google.gson.JsonObject();log.addProperty("kind","wood");
+  check(RouteMemory.note(notes,"a",log) && RouteMemory.note(notes,"b",log.deepCopy()) && !RouteMemory.note(notes,"a",log.deepCopy()) && notes.keySet().iterator().next().equals("b"),"a resource seen again is the newest and changes nothing");
+  RouteMemory memory=RouteMemory.blank();
+  com.google.gson.JsonObject file=com.google.gson.JsonParser.parseString("{\"format\":1,\"dimensions\":[\"minecraft:the_nether\"],\"footsteps\":[0,0,70,0,0,3,70,0],\"links\":[0,1,1,0],\"hazards\":[[1,\"portal transition\"]],\"sky\":[],\"portal\":[0,0,70,1],\"death\":[0,3,70,0],\"resources\":[]}").getAsJsonObject();
+  memory.read(file);
+  check(memory.write().equals(file),"a route memory file reads back to the same file");
+  boolean refused=false;try{RouteMemory.blank().read(com.google.gson.JsonParser.parseString("{\"format\":2}").getAsJsonObject());}catch(IllegalArgumentException expected){refused=true;}
+  check(refused,"a route memory file of an unknown format is refused");
+  return 42;
  }
  private static WalkedRoute.Point p(String d,int x,int y,int z) {return new WalkedRoute.Point(d,x,y,z);}
  private static void check(boolean condition,String message) {if(!condition) throw new AssertionError(message);}

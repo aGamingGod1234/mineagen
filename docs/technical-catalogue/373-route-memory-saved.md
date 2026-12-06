@@ -1,0 +1,5 @@
+# #373 The bot's walked routes are saved with the world, and save points carry the way home
+
+- **Problem:** The bot remembers every block it walked, so it can retrace its steps out of a tunnel or back to its portal. That memory lived only in the server's RAM. A server restart wiped it, and every game started from a save point began with no memory at all, so a bot placed at a fortress with blaze rods had no idea where its portal was.
+- **Solution:** The memory is now written into the world folder at each save, bounded to the newest 32,768 footsteps, and read back when the bot is next seen. Save points replay the source game's walk into the new world with a few short commands, so the bot starts knowing its way home and the portal it came through.
+- **Result:** In a restart test (measured, 3 runs per side on one test machine), the bot walks down into a deep corridor, the server is restarted, then it walks back to the open sky. Before: 0 of 3 got out, and every attempt answered "no route". After: 3 of 3 got out, in 14 s each, with all 30 remembered footsteps kept. Rods-home save point games: see the pull request.

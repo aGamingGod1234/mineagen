@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 import java.util.*;
 
 /** A graph of actual footsteps, never a map of unseen terrain. Disconnected lives do not invent an edge. */
@@ -10,7 +12,8 @@ public final class WalkedRoute {
  }
  /** join: how far the body stood off the remembered route where it joined it (0 when it stood on it). */
  public record Path(List<Point> points, double length, Set<String> hazards, double join) {}
- private final Map<Point, Set<Point>> edges = new HashMap<>();
+ /** Footsteps in the order last walked, so a saved route keeps the newest when it must drop some. */
+ private final Map<Point, Set<Point>> edges = new LinkedHashMap<>();
  private final Map<Point, Set<String>> hazards = new HashMap<>();
  private Point previous;
  private boolean portal;
@@ -18,8 +21,25 @@ public final class WalkedRoute {
  /** Changes whenever a footstep or link is added, so a search over the route can be cached until it does. */
  public int version() { return version; }
  public void disconnect() { previous = null; portal = false; }
+ /** The last footstep of the last save-point walk, so a walk given in several commands stays one route. */
+ private Point walkTail;
+ /**
+  * Save-point setup: footsteps walked in order, linked as if walked now. A walk too long for one command arrives in
+  * chunks; a chunk that starts within a step of the last one's end continues it instead of starting a separate piece.
+  */
+ public void appendWalk(List<Point> walk) {
+  disconnect();
+  if (walk.isEmpty()) return;
+  if (walkTail != null && edges.containsKey(walkTail) && walkTail.dimension.equals(walk.getFirst().dimension) && walkTail.distance(walk.getFirst()) <= 5) previous = walkTail;
+  for (Point at : walk) step(at, false);
+  walkTail = walk.getLast();
+  disconnect();
+ }
  public void step(Point at, boolean atPortal) {
-  if (edges.putIfAbsent(at, new LinkedHashSet<>()) == null) version++;
+  Set<Point> links = edges.get(at);
+  if (links == null) { edges.put(at, new LinkedHashSet<>()); version++; }
+  // Walked again: it moves to the newest end, so the save cap never drops it as old. The route itself is unchanged.
+  else if (!at.equals(previous)) { edges.remove(at); edges.put(at, links); }
   if (previous != null && !previous.equals(at)) {
    if (previous.dimension.equals(at.dimension) && previous.distance(at) <= 5) connect(previous, at, true, !atPortal && !portal);
    else if (!previous.dimension.equals(at.dimension) && portal) {
@@ -36,7 +56,8 @@ public final class WalkedRoute {
   if (walked && a.dimension.equals(b.dimension) && a.distance(b)>1.75) { mark(a,"jump or gap: blocks may be needed on return"); mark(b,"jump or gap: blocks may be needed on return"); }
   if (walked && a.dimension.equals(b.dimension) && Math.abs(a.y-b.y)>1) { mark(a,"vertical step: blocks may be needed on return"); mark(b,"vertical step: blocks may be needed on return"); }
  }
- public void mark(Point at, String hazard) { hazards.computeIfAbsent(at, k -> new LinkedHashSet<>()).add(hazard); }
+ /** True when the hazard is new at this footstep. */
+ public boolean mark(Point at, String hazard) { return hazards.computeIfAbsent(at, k -> new LinkedHashSet<>()).add(hazard); }
  public int size() { return edges.size(); }
  public boolean climbable(Point at) { return hazards.getOrDefault(at,Set.of()).contains(CLIMBABLE); }
  public Path path(Point from, Point target) { return path(from, target, Set.of()); }
@@ -137,6 +158,39 @@ public final class WalkedRoute {
  public Set<Point> around(Point at, double radius) {
   Set<Point> out=new HashSet<>();
   for(Point p:edges.keySet()) if(p.distance(at)<=radius) out.add(p);
+  return out;
+ }
+ /**
+  * The route as saved with the world: the newest maxFootsteps footsteps (oldest first) as flat [dimension, x, y, z]
+  * rows, the links between kept footsteps as index pairs, and their hazards. dims collects the dimension names.
+  */
+ JsonObject write(int maxFootsteps, List<String> dims) {
+  List<Point> kept=new ArrayList<>(edges.keySet());
+  if(kept.size()>maxFootsteps) kept=kept.subList(kept.size()-maxFootsteps,kept.size());
+  Map<Point,Integer> index=new HashMap<>();
+  JsonArray steps=new JsonArray(), links=new JsonArray(), marks=new JsonArray();
+  for(Point p:kept) { index.put(p,index.size()); writePoint(steps,p,dims); }
+  for(Point p:kept) for(Point next:edges.get(p)) { Integer to=index.get(next); if(to!=null) { links.add(index.get(p)); links.add(to); } }
+  for(Point p:kept) for(String hazard:hazards.getOrDefault(p,Set.of())) { JsonArray m=new JsonArray(); m.add(index.get(p)); m.add(hazard); marks.add(m); }
+  JsonObject out=new JsonObject(); out.add("footsteps",steps); out.add("links",links); out.add("hazards",marks); return out;
+ }
+ /** Adds a saved route (see write); the next footstep starts a new walk, never a link from the last saved one. */
+ void read(JsonObject in, List<String> dims) {
+  List<Point> steps=readPoints(in.getAsJsonArray("footsteps"),dims);
+  for(Point p:steps) edges.putIfAbsent(p,new LinkedHashSet<>());
+  JsonArray links=in.getAsJsonArray("links");
+  for(int i=0;i+1<links.size();i+=2) edges.get(steps.get(links.get(i).getAsInt())).add(steps.get(links.get(i+1).getAsInt()));
+  for(var e:in.getAsJsonArray("hazards")) { JsonArray m=e.getAsJsonArray(); mark(steps.get(m.get(0).getAsInt()),m.get(1).getAsString()); }
+  disconnect(); version++;
+ }
+ static void writePoint(JsonArray out, Point p, List<String> dims) {
+  int d=dims.indexOf(p.dimension); if(d<0) { d=dims.size(); dims.add(p.dimension); }
+  out.add(d); out.add(p.x); out.add(p.y); out.add(p.z);
+ }
+ static List<Point> readPoints(JsonArray flat, List<String> dims) {
+  if(flat.size()%4!=0) throw new IllegalArgumentException("footsteps are not [dimension, x, y, z] rows");
+  List<Point> out=new ArrayList<>(flat.size()/4);
+  for(int i=0;i<flat.size();i+=4) out.add(new Point(dims.get(flat.get(i).getAsInt()),flat.get(i+1).getAsInt(),flat.get(i+2).getAsInt(),flat.get(i+3).getAsInt()));
   return out;
  }
  static boolean stairCorner(Point a,Point b,Point p) {

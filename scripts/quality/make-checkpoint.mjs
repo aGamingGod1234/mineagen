@@ -4,11 +4,13 @@
 // A bed spawn: add --bed-spawn X,Y,Z (the bed's foot cell in the Overworld; its head goes one block east) and optionally
 // --bed-item true; --from CHECKPOINT.json adds it to an existing save point instead of building one from a run (a bed the
 // save point already had is replaced).
+// --route true: the save point also carries its walked way home, the route memory of the body's footsteps in the
+// milestone's dimension since its portal and that portal (checkpoint.mjs withRoute).
 import { createReadStream, existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
-import { buildCheckpoint, NAMED_MILESTONES, withBedSpawn } from '../../coordinator/src/benchmark/checkpoint.mjs';
+import { buildCheckpoint, NAMED_MILESTONES, withBedSpawn, withRoute } from '../../coordinator/src/benchmark/checkpoint.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, i, all) => (i % 2 ? pairs : [...pairs, [value.replace(/^--/, ''), all[i + 1]]]), []));
 const bed = args['bed-spawn'] === undefined ? null : args['bed-spawn'].split(',').map(Number);
@@ -31,5 +33,6 @@ const samples = [];
 for await (const line of readline.createInterface({ input: createReadStream(path.join(dir, 'quality-samples.jsonl')) })) if (line.trim()) samples.push(JSON.parse(line));
 const checkpoint = buildCheckpoint(samples, { milestone: args.at, seed: manifest.world.seed, source: dir });
 if (bed) withBedSpawn(checkpoint, bed, { item: args['bed-item'] === 'true' });
+if (args.route === 'true') withRoute(checkpoint, samples);
 await writeFile(path.resolve(args.out), JSON.stringify(checkpoint, null, '\t') + '\n');
-console.log(`${args.at}: minute ${checkpoint.minute}, ${checkpoint.setup.dimension} ${checkpoint.setup.position.map(Math.round).join(' ')}, ${checkpoint.setup.inventory.length} stacks, ${Object.keys(checkpoint.setup.armour).length} armour, portals ${checkpoint.setup.commands.length ? 'rebuilt' : 'none'}, deaths before ${checkpoint.deathsBefore}`);
+console.log(`${args.at}: minute ${checkpoint.minute}, ${checkpoint.setup.dimension} ${checkpoint.setup.position.map(Math.round).join(' ')}, ${checkpoint.setup.inventory.length} stacks, ${Object.keys(checkpoint.setup.armour).length} armour, portals ${checkpoint.setup.commands.length ? 'rebuilt' : 'none'}, deaths before ${checkpoint.deathsBefore}${checkpoint.route ? `, route ${checkpoint.route.footsteps} footsteps` : ''}`);

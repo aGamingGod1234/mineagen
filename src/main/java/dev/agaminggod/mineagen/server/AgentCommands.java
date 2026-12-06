@@ -128,6 +128,7 @@ public final class AgentCommands {
 								.requires(GoalControl::mayControl)
 								.then(agentArgument().executes(AgentCommands::toggleAutomatic)))
 						.then(voiceCommands())
+						.then(RouteMemoryCommands.command())
 						.then(PovCommands.command("spectate", PovMode.SPECTATE, AgentCommands::povAgentArgument))
 						.then(PovCommands.command("takeover", PovMode.TAKEOVER, AgentCommands::povAgentArgument))
 						);
