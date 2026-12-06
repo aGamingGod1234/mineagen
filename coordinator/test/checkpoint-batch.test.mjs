@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canStart, expandPlan, loseGame, nextGame, scoreGame, summarize, summaryText } from '../../scripts/quality/lib/checkpoint-batch-core.mjs';
+import { canStart, expandPlan, loseGame, nextGame, reentry, restartStalled, scoreGame, summarize, summaryText } from '../../scripts/quality/lib/checkpoint-batch-core.mjs';
 
 const plan = () => ({
 	minutes: 90, deadline: '2026-11-22T01:00:00+08:00', codexHome: '/x',
@@ -126,4 +126,63 @@ test('checkpoint batch counts a target a fresh world earned in its first 30 seco
 	const report = { timeline: { startedAt: 1, stopReason: 'WALL_CLOCK_BUDGET', milestones: [{ id: 'wood', reached: true, elapsedMs: 20_000 }], deaths: [] } };
 	assert.equal(scoreGame(report, ['wood']).targets.wood, null);
 	assert.equal(scoreGame(report, ['wood'], { inheritedMs: -1 }).targets.wood, 0.33);
+});
+
+test('checkpoint batch crosses model and effort per arm on one shared salt per repeat', () => {
+	const p = plan();
+	p.model = 'gpt-6.2-sol'; p.effort = 'low';
+	p.arms = { old: { root: '/a', ref: 'OLD', jar: '/a.jar' }, now: { root: '/a', ref: 'HEAD', jar: '/b.jar' }, think: { root: '/a', ref: 'HEAD', jar: '/b.jar', effort: 'medium' }, other: { root: '/a', ref: 'HEAD', jar: '/b.jar', model: 'gpt-x', effort: 'high' } };
+	let n = 0;
+	const games = expandPlan(p, { salt: () => ++n });
+	for (const point of ['nether', 'eyes']) for (const repeat of [1, 2]) {
+		const mine = games.filter(g => g.savepoint === point && g.repeat === repeat);
+		if (!mine.length) continue;
+		assert.equal(mine.length, 4); assert.equal(new Set(mine.map(g => g.salt)).size, 1, `${point} r${repeat} shares one salt over all four arms`);
+	}
+	const byArm = Object.fromEntries(games.filter(g => g.repeat === 1 && g.savepoint === 'nether').map(g => [g.arm, `${g.model} ${g.effort}`]));
+	assert.deepEqual(byArm, { old: 'gpt-6.2-sol low', now: 'gpt-6.2-sol low', think: 'gpt-6.2-sol medium', other: 'gpt-x high' });
+	// Without plan values the defaults of the launch line before per-arm settings stay.
+	const bare = plan();
+	assert.deepEqual([...new Set(expandPlan(bare, { salt: () => 1 }).map(g => `${g.model} ${g.effort}`))], ['gpt-6.2-sol low']);
+	bare.arms.int.effort = 'very high';
+	assert.throws(() => expandPlan(bare), /arm int: effort must be a plain name/);
+});
+
+test('checkpoint batch scores a Nether re-entry from the dimension track when the save point holds the advancement', () => {
+	const startedAt = 1_000_000, min = 60_000;
+	// enter_the_nether came back with the save point at setup (100 ms in), while the body stood in the Overworld.
+	const report = { timeline: { startedAt, playedMs: 60 * min, stopReason: 'WALL_CLOCK_BUDGET', milestones: [{ id: 'nether', reached: true, elapsedMs: 100 }, { id: 'fortress', reached: true, elapsedMs: 100 }], deaths: [] } };
+	const track = [{ atMs: startedAt - 5000, dim: 'minecraft:the_nether' }, { atMs: startedAt + 5000, dim: 'minecraft:overworld' }, { atMs: startedAt + 11.4 * min, dim: 'minecraft:the_nether' }];
+	const back = scoreGame(report, ['nether', 'fortress'], { track });
+	assert.deepEqual(back.targets, { nether: 11.4, fortress: null }, 'the re-entry counts; an inherited fortress stays inherited');
+	assert.deepEqual(back.inherited, ['fortress']);
+	assert.equal(scoreGame(report, ['nether'], { track: track.slice(0, 2) }).targets.nether, false, 'never back in the Nether is a miss');
+	assert.equal(scoreGame(report, ['nether'], { track: [{ atMs: startedAt + 1000, dim: 'minecraft:the_nether' }] }).targets.nether, null, 'a start in the Nether inherits it');
+	assert.equal(scoreGame(report, ['nether']).targets.nether, null, 'with no track it stays unknown');
+	assert.equal(reentry('fortress', track, startedAt), undefined);
+});
+
+test('checkpoint batch plays a stalled start again on the next sign-in, at most the retries allowed', () => {
+	const games = expandPlan(plan(), { salt: () => 7 });
+	const game = games.find(g => g.id === 'eyes-r1-main');
+	Object.assign(game, { state: 'done', account: 0, stoppedEarly: 'STALLED_START: 1 actions', score: { known: false } });
+	assert.equal(restartStalled(games, game.id, { retries: 1, accounts: 2 }), true);
+	assert.equal(games[0], game); assert.equal(game.state, 'queued'); assert.equal(game.account, 1);
+	assert.equal(game.stoppedEarly, undefined, 'the next attempt is checked again');
+	assert.equal(restartStalled(games, game.id, { retries: 1, accounts: 2 }), false);
+	assert.equal(game.stalledStarts, 2);
+	const rows = summarize(games, plan());
+	assert.equal(rows.find(r => r.savepoint === 'eyes' && r.arm === 'main').stalledStarts, 2);
+});
+
+test('checkpoint batch reports output tokens and decision time per arm', () => {
+	const timeline = (output, calls) => ({ startedAt: 1, playedMs: 60_000, stopReason: 'WALL_CLOCK_BUDGET', milestones: [{ id: 'fortress', reached: false }], deaths: [], totals: { calls, tokens: { input: 100, cacheRead: 900, cacheWrite: 0, output } } });
+	const score = scoreGame({ timeline: timeline(2000, 40), stageScore: { timing: { decisionP50Ms: 2995.8 } } }, ['fortress']);
+	assert.deepEqual(score.tokens, { input: 1000, output: 2000 }); assert.equal(score.decisionP50Ms, 2996);
+	const p = plan(); delete p.savepoints.eyes; p.savepoints.nether.repeats = 1;
+	const games = expandPlan(p, { salt: () => 1 }).map(g => ({ ...g, state: 'done' }));
+	games[0].score = score; games[1].score = scoreGame({ timeline: timeline(4000, 40) }, ['fortress']);
+	const rows = summarize(games, p);
+	assert.deepEqual(rows.map(r => [r.arm, r.outputTokensPerGame, r.decisionP50Ms]), [['main', 2000, 2996], ['int', 4000, null]]);
+	assert.match(summaryText(rows), /main: .*2000 output tokens a game, decision 3\.0 s/);
 });
