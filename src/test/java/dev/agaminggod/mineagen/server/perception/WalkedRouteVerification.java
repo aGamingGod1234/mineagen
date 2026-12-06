@@ -104,7 +104,8 @@ public final class WalkedRouteVerification {
   check(again!=null && again.length()==24 && again.hazards().contains("seen lava nearby"),"a saved route walks the same way with its hazards");
   check(back.path(p("ow",100,64,100),p("ow",12,64,12))==null,"a saved route keeps lives apart");
   back.step(p("ow",13,64,12),false);
-  check(back.path(p("ow",13,64,12),p("ow",0,64,0))==null,"the first footstep after a load is not linked to the last saved one");
+  WalkedRoute.Path rejoin=back.path(p("ow",13,64,12),p("ow",0,64,0));
+  check(rejoin!=null && rejoin.points().getLast().equals(p("ow",0,64,0)),"a footstep after a load walks back along the saved route");
   WalkedRoute capped=new WalkedRoute();capped.read(r.write(5,new java.util.ArrayList<>(dims)),new java.util.ArrayList<>(dims));
   check(capped.size()==5 && capped.path(p("ow",12,64,8),p("ow",12,64,12))!=null && capped.path(p("ow",0,64,0),p("ow",12,64,12))==null,"over the bound the newest footsteps are saved");
   RouteMemory memory=RouteMemory.blank();
