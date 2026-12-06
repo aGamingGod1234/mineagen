@@ -269,17 +269,40 @@ test('drops with no later row still reach the coverage row, which is written tho
  assert.equal(coverage.unreportedGap.droppedRows, 4);
 });
 
-test('a result after a restart has no live decision link, but the reader joins it to its decision through the action link on disk', async t => {
+test('a result after a coordinator restart is written linked to the decision the old coordinator made, with no offline join', async t => {
  const directory = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-'));
  t.after(() => rm(directory, { recursive: true, force: true }));
  const before = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 1_000, sessionId: 'before' });
- call(before); await before.close();
- const after = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 2_000, sessionId: 'after' });
- after.actionResult(record.agentId, { actionId: 'a1', state: 'SUCCEEDED', message: 'Arrived late' }); await after.close();
+ call(before); before.linkAction({ agentId: record.agentId, callId: 'c1', actionId: 'a2' }); await before.close();
+ const decisionId = (await rowsOf(directory)).find(row => row.type === 'decision')?.decisionId;
+ assert.equal(typeof decisionId, 'string');
+ // The new coordinator gets the results at once, before its log finished reading the old session back.
+ const after = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 2_000, sessionId: 'after', keepSessions: 1 });
+ after.actionResult(record.agentId, { actionId: 'a1', state: 'SUCCEEDED', message: 'Arrived late' });
+ after.actionResult(record.agentId, { actionId: 'a2', state: 'SUCCEEDED', message: 'Linked by action_link' });
+ after.actionResult(record.agentId, { actionId: 'unknown', state: 'SUCCEEDED' });
+ await after.close();
  const rows = await rowsOf(directory);
- assert.equal(rows.find(row => row.type === 'action_result').decisionId, null);
- assert.equal(rows.find(row => row.type === 'coverage' && row.session.endsWith('after')).unlinkedResults, 1, 'coverage counts the unlinked result');
- assert.match(timeline(rows), /walk_to[^\n]*\n\s+Result:[^\n]*\n\s+Result: [^\n]*Arrived late/);
+ const results = rows.filter(row => row.type === 'action_result');
+ assert.deepEqual(results.map(row => [row.actionId, row.decisionId, row.callId]), [['a1', decisionId, 'c1'], ['a2', decisionId, 'c1'], ['unknown', null, null]]);
+ assert.equal(rows.some(row => row.session?.endsWith('before')), false, 'the old session was pruned after its links were read');
+ assert.equal(rows.find(row => row.type === 'coverage' && row.session.endsWith('after')).unlinkedResults, 1, 'only the unknown action is unlinked');
+});
+
+test('restored links never replace a link the new session made, and a later session restores from the newest one', async t => {
+ const directory = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-'));
+ t.after(() => rm(directory, { recursive: true, force: true }));
+ const first = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 1_000, sessionId: 'first' });
+ call(first); await first.close();
+ const second = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 2_000, sessionId: 'second' });
+ call(second); second.actionResult(record.agentId, { actionId: 'a1', state: 'SUCCEEDED' }); await second.close();
+ const third = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 3_000, sessionId: 'third' });
+ third.actionResult(record.agentId, { actionId: 'a1', state: 'SUCCEEDED', message: 'third' }); await third.close();
+ const rows = await rowsOf(directory);
+ const secondDecision = rows.find(row => row.type === 'decision' && row.decisionId.startsWith('2000-second'))?.decisionId;
+ assert.equal(rows.find(row => row.type === 'action_result' && row.result?.message === 'third').decisionId, secondDecision);
+ const secondResult = rows.find(row => row.type === 'action_result' && row.decisionId?.startsWith('2000-second') && row.result?.message === undefined);
+ assert.ok(secondResult, 'the second session linked its own action to its own decision, not the first session\'s');
 });
 
 test('the reader shows each gap: rotated-away rows, dropped rows and pruned sessions', () => {

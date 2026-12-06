@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { readdir, stat, unlink } from 'node:fs/promises';
+import { open, readdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { BestEffortDiagnosticQueue } from './best-effort-diagnostic-queue.mjs';
 import { sanitizeDiagnosticText, sanitizeDiagnosticValue, truncateDiagnosticUtf8 } from './diagnostic-sanitizer.mjs';
@@ -23,6 +23,8 @@ function actionText(name, args) {
 }
 const limitMap = (map, size) => { while (map.size > size) map.delete(map.keys().next().value); return map; };
 const LINK_LIMIT = 4096;
+// A restart restores action links from the end of the previous session's newest file and roll, this much of each.
+const RESTORE_TAIL_BYTES = 2 * MiB;
 // Today's budget: per bot and session an active file and two rolls of 4 MiB, and the four newest sessions in the folder.
 export const DEFAULT_DECISION_LOG_RETENTION = Object.freeze({ maxFileBytes: 4 * MiB, retainedGenerations: 2, keepSessions: 4, maxPending: 64 });
 const SESSION_FILE = /^decision-\d+-[a-zA-Z0-9-]+--[a-zA-Z0-9_-]+\.jsonl(?:\.\d+)?$/;
@@ -32,8 +34,8 @@ const SESSION_FILE = /^decision-\d+-[a-zA-Z0-9-]+--[a-zA-Z0-9_-]+\.jsonl(?:\.\d+
  * Every loss is written into the log itself, so a reader can tell each gap's cause: session_start names the sessions
  * pruned at startup (repeated in each rotated and coverage row, since the first file can rotate away), rotated (first row of each new file) the rows the dropped oldest roll held, gap the rows a full
  * queue dropped or a failed write lost before it, and coverage (at close) the totals. Live action-to-decision links are
- * kept in memory; action_link and tool_result rows carry them on disk, so a reader joins a result to its decision by
- * actionId across rolls and restarts.
+ * kept in memory; action_link and tool_result rows carry them on disk. A new session (a coordinator restart) first reads
+ * the previous session's links back, so a result of an action the old coordinator started still names its decision.
  */
 export class DecisionLog {
  #directory; #session; #enabled; #now; #rotation; #keepSessions; #queue; #sinks = new Map(); #latest = new Map();
@@ -46,7 +48,8 @@ export class DecisionLog {
   if (!Number.isSafeInteger(keepSessions) || keepSessions < 1) throw new TypeError('keepSessions must be a positive integer');
   this.#keepSessions = keepSessions;
   this.#session = `${now()}-${sessionId.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 64)}`;
-  this.#ready = enabled ? this.#prune().catch(() => {}) : Promise.resolve();
+  // Links are restored before pruning, which may delete the previous session's files.
+  this.#ready = enabled ? this.#restoreLinks().catch(() => {}).then(() => this.#prune()).catch(() => {}) : Promise.resolve();
   this.#closeTimeoutMs = queueOptions.closeTimeoutMs ?? 1_000;
   this.#queue = new BestEffortDiagnosticQueue({ ...queueOptions, ready: this.#ready, maxPending, retainTimedOutOperation: true });
  }
@@ -151,9 +154,12 @@ export class DecisionLog {
  }
  actionResult(agentId, result) {
   const actionId = result?.actionId ?? null;
-  const link = this.#links.get(`${agentId}:action:${actionId}`) ?? { decisionId: null, callId: null };
-  if (link.decisionId === null) this.#unlinkedResults++;
-  this.#write(agentId, { type: 'action_result', time: this.#now(), agentId, ...link, actionId, result });
+  // The link is looked up when the row is written, after the previous session's links were restored.
+  this.#write(agentId, { type: 'action_result', time: this.#now(), agentId, decisionId: null, callId: null, actionId, result: clean(result) }, () => {
+   const link = this.#links.get(`${agentId}:action:${actionId}`) ?? { decisionId: null, callId: null };
+   if (link.decisionId === null) this.#unlinkedResults++;
+   return link;
+  });
  }
  /** ArenaScript providers return a single structured decision rather than native tool items. */
  record(fields) {
@@ -167,19 +173,23 @@ export class DecisionLog {
   if (decision?.action) turn.onEvent({ type: 'tool', index: 0, name: decision.action.type ?? decision.action.kind ?? 'action', arguments: decision.action, callId: null, at: this.#now() });
   turn.finish();
  }
- #write(agentId, row) {
+ #encode(agentId, row) {
+  const encoded = JSON.stringify(clean(row));
+  if (Buffer.byteLength(encoded) <= MAX_ROW_BYTES) return encoded;
+  // Explicit omission preserves valid JSON and correlation even for a pathological provider payload.
+  return JSON.stringify({ type: row.type, time: row.time, agentId, decisionId: row.decisionId, callId: row.callId,
+   actionId: row.actionId, truncated: true, content: truncateDiagnosticUtf8(encoded, MAX_ROW_BYTES / 2) });
+ }
+ /** resolveLink, when given, fills the row's link fields at write time, once restored links are in. */
+ #write(agentId, row, resolveLink = null) {
   if (!this.#enabled || this.#closed) return;
-  let encoded = JSON.stringify(clean(row));
-  if (Buffer.byteLength(encoded) > MAX_ROW_BYTES) {
-   // Explicit omission preserves valid JSON and correlation even for a pathological provider payload.
-   encoded = JSON.stringify({ type: row.type, time: row.time, agentId, decisionId: row.decisionId, callId: row.callId,
-    actionId: row.actionId, truncated: true, content: truncateDiagnosticUtf8(encoded, MAX_ROW_BYTES / 2) });
-  }
+  let encoded = resolveLink === null ? this.#encode(agentId, row) : null;
   const stats = this.#stat(agentId), time = Number.isFinite(row.time) ? row.time : this.#now();
   // Losses before this row are reported in a gap row written just ahead of it.
   const gap = stats.gap; stats.gap = { droppedRows: 0, failedWrites: 0, from: null, to: null };
   const lost = gap.droppedRows + gap.failedWrites > 0;
   const accepted = this.#queue.submit(async () => {
+   encoded ??= this.#encode(agentId, { ...row, ...resolveLink() });
    const lines = lost ? `${JSON.stringify({ type: 'gap', time: this.#now(), agentId, session: this.#session, ...gap })}\n${encoded}\n` : `${encoded}\n`;
    try { await (await this.#sink(agentId)).append(lines, { encoding: 'utf8', mode: 0o600 }); }
    catch (error) { this.#lose(stats, 'failedWrites', time, lost ? gap : null); throw error; }
@@ -229,6 +239,25 @@ export class DecisionLog {
    droppedRows: stats.droppedRows, failedWrites: stats.failedWrites, unreportedGap: stats.gap.droppedRows + stats.gap.failedWrites > 0 ? { ...stats.gap } : null,
    linkEvictions: this.#linkEvictions, unlinkedResults: this.#unlinkedResults, queueDropped: this.#queue.droppedCount, retention: this.#retention(), prunedSessions: this.#pruned };
  }
+ /** Reads the action links of the newest earlier session back into memory; links this session already made win. */
+ async #restoreLinks() {
+  let names; try { names = await readdir(this.#directory); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  const sessionOf = name => name.slice(9, name.indexOf('--'));
+  const previous = [...new Set(names.filter(n => SESSION_FILE.test(n)).map(sessionOf))].filter(s => s !== this.#session)
+   .sort((a, b) => Number(b.split('-')[0]) - Number(a.split('-')[0]))[0];
+  if (previous === undefined) return;
+  const files = names.filter(n => SESSION_FILE.test(n) && sessionOf(n) === previous && /\.jsonl(?:\.1)?$/.test(n))
+   .sort((a, b) => (a.endsWith('.1') ? 0 : 1) - (b.endsWith('.1') ? 0 : 1));
+  const restored = new Map();
+  for (const name of files) {
+   for (const line of await tailLines(path.join(this.#directory, name), RESTORE_TAIL_BYTES)) {
+    let row; try { row = JSON.parse(line); } catch { continue; }
+    if ((row?.type !== 'action_link' && row?.type !== 'tool_result') || typeof row.decisionId !== 'string' || row.actionId == null || row.agentId == null) continue;
+    restored.set(`${row.agentId}:action:${row.actionId}`, { decisionId: row.decisionId, callId: row.callId ?? null });
+   }
+  }
+  for (const [key, value] of [...restored].slice(-LINK_LIMIT)) if (!this.#links.has(key)) this.#link(key, value);
+ }
  async #prune() {
   let names; try { names = await readdir(this.#directory); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
   const files = names.filter(n => SESSION_FILE.test(n));
@@ -264,4 +293,17 @@ export class DecisionLog {
   })();
   return this.#closing;
  }
+}
+
+/** The complete lines in the last maxBytes of a file (a cut first line is dropped). */
+async function tailLines(file, maxBytes) {
+ const handle = await open(file, 'r');
+ try {
+  const { size } = await handle.stat();
+  const start = Math.max(0, size - maxBytes);
+  const buffer = Buffer.alloc(size - start);
+  await handle.read(buffer, 0, buffer.length, start);
+  const lines = buffer.toString('utf8').split('\n');
+  return start > 0 ? lines.slice(1) : lines;
+ } finally { await handle.close(); }
 }
