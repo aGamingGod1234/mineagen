@@ -147,7 +147,9 @@ function fightLog(rows, t0Ms) {
 		ms: Number.isFinite(r.durationTicks) ? r.durationTicks * 50 : null, detail: String(r.detail ?? '').slice(0, 240) }));
 	const damage = rows.filter(r => r.type === 'damage');
 	const melee = damage.filter(r => r.damageType === 'minecraft:mob_attack');
-	const sum = list => Math.round(list.reduce((n, r) => n + (Number(r.taken ?? r.amount) || 0), 0) * 10) / 10;
+	// A lethal row has no taken (its amount is before armour): what it cost is the health and absorption it took away.
+	const cost = r => r.taken ?? (r.lethal ? (Number(r.healthDrop) || 0) + Math.max(0, (Number(r.absorptionBefore) || 0) - (Number(r.absorptionAfter) || 0)) : r.amount);
+	const sum = list => Math.round(list.reduce((n, r) => n + (Number(cost(r)) || 0), 0) * 10) / 10;
 	const unblocked = melee.filter(r => !r.blocked);
 	const hits = { melee: melee.length, meleeBlocked: melee.length - unblocked.length, meleeUnblockedDamage: sum(unblocked), other: damage.length - melee.length, otherDamage: sum(damage.filter(r => r.damageType !== 'minecraft:mob_attack')),
 		firstMeleeUnblocked: melee.length ? !melee[0].blocked : null, unblockedBy: {} };
@@ -157,7 +159,7 @@ function fightLog(rows, t0Ms) {
 
 const weapon = name => name === 'stone' ? 'stone_sword' : 'iron_sword';
 // The far end of each place a walk heads for, and its start: the walk stand-in goes there and back past the mobs.
-const WALK_END = { open: X0 + 20, tight: X0 + 20, ledge: X0 + 20 };
+const WALK_END = { open: X0 + 20, tight: X0 + 20, ledge: X0 + 20, bridge: X0 + 20 };
 
 async function kit(name) {
 	await s.command('clear Probe'); await s.command('effect clear Probe');
@@ -279,6 +281,8 @@ try {
 			await s.fastRate();
 			// The mobs stood still (NoAI) through the setup, the reflex arming and the counter baselines: none could hit before
 			// the measured window. They start now.
+			// The danger log window opens before the release, so a hit in its first ticks is this fight's.
+			const releasedMs = Date.now();
 			await s.command('execute as @e[tag=fightset] run data merge entity @s {NoAI:0b}');
 			const t0 = s.clock.now();
 			row.t0Ms = Date.now();
@@ -361,9 +365,11 @@ try {
 				row.ended = ended;
 			} finally { clearInterval(sampler); clearInterval(watcher); if (tracer) clearInterval(tracer); watch(); }
 			row.seconds = Math.round((s.clock.now() - t0) / 1000);
-			// The log is written as rows happen; the firing a death cut short lands within a tick or two of the death.
+			// The log is written as rows happen; the firing a death cut short lands within a tick or two of the death. Read
+			// after a short wait, but only rows up to just past the window's end, so nothing after it counts as this fight's.
+			const endedMs = Date.now();
 			await s.clock.sleep(1500);
-			Object.assign(row, fightLog(await dangerRows(row.t0Ms, Date.now()), row.t0Ms));
+			Object.assign(row, fightLog(await dangerRows(releasedMs, endedMs + 250), row.t0Ms));
 			await s.normalRate();
 			const left = await alive();
 			if (left === null) throw new Error('could not count the fight\'s mobs');
