@@ -7,11 +7,12 @@
 // The body stands 2.5 blocks west of the face with a stone pickaxe, facing it, and makes the call a model makes:
 // mine_vein on the lowest ore (timeoutMs 30000).
 // Scenarios: face (the room's face on a stone floor), moat (the body a block further back, 3.5 blocks off the face, with
-// a lava moat one block wide across the whole floor in front of its feet: the drops land past it, where no walk goes
-// without crossing lava; 3 blocks off the ore, so break_block's lava-behind gate, 2.5 blocks, lets the vein be mined).
+// a lava moat one block wide across the whole floor in front of its feet: the drops land past it, so the only ways to
+// them are to plug the moat (the walk's own lava seal puts a block in it) or to leave them; 3 blocks off the ore, so
+// break_block's lava-behind gate, 2.5 blocks, lets the vein be mined).
 // Per row, face: pass = the call succeeds (VEIN_MINED) with 3 raw iron in the inventory when it hands back, alive, no damage.
-// moat: pass = the call hands back inside 20 s of game time, the body alive and unharmed, not standing in lava (the drops
-// stay where they lie; a control that the walk to them never crosses lava or stalls).
+// moat: pass = the call hands back inside 20 s of game time, the body alive and unharmed, not standing in lava (a control
+// that the walk to the drops never steps into lava or stalls, whether it fetches them or leaves them).
 // Env: ARENA_JAR, SCENARIOS (comma list), REPEATS (trials per scenario, default 5).
 // Launch under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME set.
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
