@@ -37,7 +37,10 @@ import net.minecraft.world.phys.shapes.CollisionContext;
  * cell beside a trunk and one step into the trunk's own column, and stops and hands back on lava seen or heard behind a
  * block or opened by one, damage, a sensed hostile, a full inventory, maxBlocks or the timeout. A tree whose seen logs
  * it cannot all reach (or that has more than maxBlocks) is refused before the first swing, so it never leaves floating
- * logs it knew about. The model chose the block; nothing here picks another tree or vein.
+ * logs it knew about. The model chose the block; nothing here picks another tree or vein. A mined ore vein with
+ * {@link #collectsDrops} picks up the drops its own blocks let fall before it reports VEIN_MINED, as a player grabs the
+ * ore it just mined, by pick_up_item's walk ({@link KillDropCollector}) within {@link #COLLECT_MS}; a drop it cannot
+ * reach, one over lava and one the inventory has no room for stay, and the result says which and why.
  */
 public final class ServerVeinController implements ServerController {
 	/** Admits one break_block and holds its final tool (throws its refusal); swinging starts on its first tick. */
@@ -57,7 +60,13 @@ public final class ServerVeinController implements ServerController {
 	 */
 	static final int RELOOK_TICKS = 24;
 
-	private enum Phase { PLAN, APPROACH, OPEN_COLUMN, ENTER, CUT, RELOOK }
+	/**
+	 * The most a vein spends walking to its own drops after the last block (L16 rooms, 6 Dec: the next walk started 0.0-1.4
+	 * s after VEIN_MINED and left all 3 raw iron in 2 of 10 runs; 21 of 30 came into the inventory over the round).
+	 */
+	static final long COLLECT_MS = 8_000L;
+
+	private enum Phase { PLAN, APPROACH, OPEN_COLUMN, ENTER, CUT, RELOOK, COLLECT }
 
 	private final BlockPos target;
 	private final int maxBlocks;
@@ -87,6 +96,15 @@ public final class ServerVeinController implements ServerController {
 	/** Stances already walked to (or tried): a refused walk gives the next candidate its turn, never the same one again. */
 	private final Set<BlockPos> triedStances = new HashSet<>();
 	private boolean underOnly;
+	/** Who may take a drop; null leaves a vein's drops where they fell (the result is reported at the last block). */
+	private java.util.function.BiPredicate<ServerPlayer, net.minecraft.world.entity.Entity> mayTake;
+	/** Items lying near the block being broken before its break, so only what the break let fall counts as its drop. */
+	private Set<java.util.UUID> itemsBefore = Set.of();
+	/** Drops the vein's own broken blocks let fall, in break order. */
+	private final LinkedHashSet<java.util.UUID> drops = new LinkedHashSet<>();
+	private KillDropCollector collector;
+	/** The VEIN_MINED text, fixed at the last block, while the drops are collected. */
+	private String minedText;
 
 	public ServerVeinController(BlockPos target, int maxBlocks, long timeoutMs, long now, Environment environment) {
 		if (maxBlocks < 1 || maxBlocks > VeinPlan.MAX_BLOCKS) throw new IllegalArgumentException("maxBlocks must be 1.." + VeinPlan.MAX_BLOCKS);
@@ -96,6 +114,12 @@ public final class ServerVeinController implements ServerController {
 		this.startedAt = now;
 		this.deadline = now + timeoutMs;
 		this.environment = environment;
+	}
+
+	/** Picks up the vein's own drops before reporting; {@code mayTake} is the protection policy's pickup rule. */
+	public ServerVeinController collectsDrops(java.util.function.BiPredicate<ServerPlayer, net.minecraft.world.entity.Entity> mayTake) {
+		this.mayTake = mayTake;
+		return this;
 	}
 
 	@Override
@@ -113,6 +137,7 @@ public final class ServerVeinController implements ServerController {
 			case ENTER -> enter(player, now);
 			case CUT -> cut(player, now);
 			case RELOOK -> relook(player, now);
+			case COLLECT -> collect(player, now);
 		};
 	}
 
@@ -120,8 +145,10 @@ public final class ServerVeinController implements ServerController {
 	public void cancel(ServerPlayer player) {
 		if (approach != null) approach.cancel(player);
 		if (breaking != null) breaking.cancel(player);
+		if (collector != null) collector.cancel(player);
 		approach = null;
 		breaking = null;
+		collector = null;
 		input.release();
 	}
 
@@ -305,6 +332,7 @@ public final class ServerVeinController implements ServerController {
 			TickResult guarded = piglinGuard(player, at, now);
 			if (guarded != null) return guarded;
 		}
+		itemsBefore = leaf || mayTake == null ? Set.of() : itemIds(itemsNear(player, at));
 		try {
 			breaking = environment.breakBlock(player, at, Math.max(1L, Math.min(BLOCK_TIMEOUT_MS, deadline - now)));
 		} catch (AgentDomainException refused) {
@@ -375,7 +403,10 @@ public final class ServerVeinController implements ServerController {
 		breakingAt = null;
 		if (result.state() == State.SUCCEEDED) {
 			if (leaf) leaves++;
-			else broken.add(at);
+			else {
+				broken.add(at);
+				if (mayTake != null) witnessDrops(player, at);
+			}
 			String lava = lavaBeside(player, at);
 			if (lava != null) return stop(player, "LAVA_OPENED", "Lava " + lava + " beside the opening at " + cell(at), false, now);
 			return TickResult.running(progress());
@@ -453,7 +484,54 @@ public final class ServerVeinController implements ServerController {
 				+ " in reach lies under the body and no seen standing cell beside it reaches one; step off it and call again" + left(player), 0.0D);
 		if (broken.isEmpty()) return TickResult.failed("NOTHING_MINED", "No block of the " + noun() + " at " + cell(target)
 				+ " was in reach and sight" + left(player), 0.0D);
-		return TickResult.succeeded(kind == VeinPlan.Kind.TREE ? "TREE_FELLED" : "VEIN_MINED", facts(now) + (why == null ? "" : "; " + why) + left(player));
+		String text = facts(now) + (why == null ? "" : "; " + why) + left(player);
+		if (kind == VeinPlan.Kind.VEIN && mayTake != null && anyAlive(player, drops) && deadline - now > 1_000L) {
+			minedText = text;
+			collector = new KillDropCollector(drops, mayTake, now, Math.min(COLLECT_MS, deadline - now - 500L));
+			phase = Phase.COLLECT;
+			return TickResult.running(progress());
+		}
+		return TickResult.succeeded(kind == VeinPlan.Kind.TREE ? "TREE_FELLED" : "VEIN_MINED", text);
+	}
+
+	/** Walks to each drop the vein let fall, one at a time, then reports the vein with what came in and what was left. */
+	private TickResult collect(ServerPlayer player, long now) {
+		String summary = collector.tick(player, now);
+		if (summary == null) return TickResult.running(progress());
+		collector.cancel(player);
+		collector = null;
+		input.release();
+		return TickResult.succeeded("VEIN_MINED", minedText + "; drops: " + summary);
+	}
+
+	/**
+	 * The items a break let fall beside the block: remembered where they fell (the body was looking at the block as it
+	 * broke), so the walk to them knows where to go even once the pocket's rim hides them.
+	 */
+	private void witnessDrops(ServerPlayer player, BlockPos at) {
+		for (net.minecraft.world.entity.item.ItemEntity item : itemsNear(player, at)) {
+			if (itemsBefore.contains(item.getUUID())) continue;
+			dev.agaminggod.mineagen.server.perception.ObservedDrops.remember(player, item, dev.agaminggod.mineagen.server.perception.ObservedDrops.Source.BREAK);
+			drops.add(item.getUUID());
+		}
+		itemsBefore = Set.of();
+	}
+
+	private static List<net.minecraft.world.entity.item.ItemEntity> itemsNear(ServerPlayer player, BlockPos at) {
+		return player.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, new net.minecraft.world.phys.AABB(at).inflate(1.0D),
+				item -> item.isAlive() && !item.getItem().isEmpty());
+	}
+
+	static Set<java.util.UUID> itemIds(List<net.minecraft.world.entity.item.ItemEntity> items) {
+		Set<java.util.UUID> ids = new HashSet<>();
+		for (var item : items) ids.add(item.getUUID());
+		return ids;
+	}
+
+	private static boolean anyAlive(ServerPlayer player, java.util.Collection<java.util.UUID> ids) {
+		var level = (net.minecraft.server.level.ServerLevel) player.level();
+		for (java.util.UUID id : ids) if (level.getEntity(id) instanceof net.minecraft.world.entity.item.ItemEntity item && item.isAlive()) return true;
+		return false;
 	}
 
 	private TickResult stop(ServerPlayer player, String code, String why, boolean timedOut, long now) {

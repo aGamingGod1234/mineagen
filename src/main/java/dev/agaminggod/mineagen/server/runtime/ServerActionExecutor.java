@@ -933,7 +933,8 @@ public final class ServerActionExecutor {
 				int maxBlocks = arguments.has("maxBlocks") ? integer(arguments, "maxBlocks")
 						: dev.agaminggod.mineagen.server.runtime.controller.VeinPlan.DEFAULT_MAX_BLOCKS;
 				yield ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerVeinController(
-						at, maxBlocks, integer(arguments, "timeoutMs"), GameClock.nowMs(), (body, cell, timeoutMs) -> veinBreak(request, body, cell, timeoutMs)));
+						at, maxBlocks, integer(arguments, "timeoutMs"), GameClock.nowMs(), (body, cell, timeoutMs) -> veinBreak(request, body, cell, timeoutMs))
+						.collectsDrops(protection::mayTakeEntity));
 			}
 			case BUILD_SHELTER -> ActiveAction.controller(request, player, shelterController(request, arguments));
 			case BUILD -> ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController(
