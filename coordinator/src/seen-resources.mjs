@@ -178,13 +178,20 @@ export function forgetResourceResult(memory, observation, { actionType, argument
 /**
  * Merges blocks the body knows of without a sight line now (an ore a dig sighted through rock, kept in the observed-
  * memory store) as rows with `enclosed: true`. A row also seen along a sight line keeps `enclosed: false`.
+ * Like rememberResources, a block past RESOURCE_KEEP_RADIUS, or at a cell the observation shows holding something else
+ * now, is not merged: the store is copied every few seconds and would otherwise bring back every far or mined-out lead.
  */
 export function rememberKnownBlocks(memory, observation, blocks, { now = Date.now(), source = 'vein', tick = null } = {}) {
 	const body = bodyOf(observation);
 	if (body === null || !Array.isArray(blocks)) return memory;
+	const shown = new Map();
+	for (const row of list(observation?.blocks)) if (finite(row?.x, row?.y, row?.z)) shown.set(`${row.x},${row.y},${row.z}`, id(row.blockId));
 	for (const block of blocks) {
 		const blockId = id(block?.blockId);
 		if (!finite(block?.x, block?.y, block?.z) || TERRAIN.test(blockId)) continue;
+		if (Math.hypot(Math.floor(block.x) + 0.5 - body.x, Math.floor(block.z) + 0.5 - body.z) > RESOURCE_KEEP_RADIUS) continue;
+		const now_ = shown.get(`${Math.floor(block.x)},${Math.floor(block.y)},${Math.floor(block.z)}`);
+		if (now_ !== undefined && now_ !== blockId) continue;
 		const key = `${body.dimension}|${blockId}@${Math.floor(block.x)},${Math.floor(block.y)},${Math.floor(block.z)}`;
 		// The store keeps the game tick each block was last seen: its age, not the time of this copy, so a block not seen
 		// for 30 min (mined out of sight, say) ages out instead of being refreshed every few seconds.

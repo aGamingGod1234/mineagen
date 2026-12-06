@@ -55,7 +55,8 @@ import { compileProgramPrecondition, evaluateProgramPrecondition } from './progr
 import { MAX_STANDING_SOURCE_BYTES, StandingOrderBook, standingOrderCause, guardEpisodeFacts } from './standing-orders.mjs';
 import { ReflexBook } from './reflexes.mjs';
 import { searchFor } from './find-search.mjs';
-import { STEP_ACTIONS } from './wake-filter.mjs';
+import { ORE_LEAD_STEPS, ORE_LEAD_STOP_CODE, STEP_ACTIONS, oreLeadRows, sameVein, stepOreLead } from './wake-filter.mjs';
+import { MINE_REACH, harvestable, oreNeeded } from './need-sources.mjs';
 import { CONTEXT_TRIGGERS, SURVIVAL_TRIGGERS } from './arena-script/program-engine.mjs';
 import { defaultServiceTier } from './constants.mjs';
 import { actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
@@ -138,6 +139,29 @@ const HANDLE_CONTRACT_CODES = new Set(['STALE_PROGRAM_DECISION', 'PROGRAM_REPLAC
 // Waiting only stops repeating the finished work; new operator requests stay the model's to act on.
 export const AWAITING_CONFIRMATION_MESSAGE = 'The remaining condition requires operator confirmation. Report completion once, then end this turn when safe. Do not repeat the finished work or finish checks while waiting. You still own your body: defend, flee, escape hazards, breathe, eat or equip as needed without operator permission; confirmation stays pending. Only operator:true direct/voice requests may change work; other messages supply facts or invite replies. After handling a new operator request, call finish again.';
 
+
+/** A running travel_to or dig_to's own target arguments as compact text ({x:120,y:64,z:-30}), or null. */
+function stepTargetText(args) {
+	if (args === null || typeof args !== 'object') return null;
+	// timeoutMs and stopWhenSeen are set by do_step itself, not part of the target the model gave.
+	const parts = Object.entries(args).filter(([key]) => key !== 'timeoutMs' && key !== 'stopWhenSeen').filter(([, value]) => Number.isFinite(value) || typeof value === 'string' && value.length <= 24)
+		.map(([key, value]) => `${key}:${typeof value === 'string' ? JSON.stringify(value) : value}`);
+	return parts.length === 0 ? null : `{${parts.slice(0, 8).join(',')}}`;
+}
+
+/**
+ * How far a vein lies off the walk, in blocks across the ground: from the straight line between the body and the walk's
+ * x,z target, or null without one (a dig_to by depth). The ore lead's detour is this, not the distance from the body.
+ */
+function offWay(row, player, args) {
+	if (![player?.x, player?.z, args?.x, args?.z].every(Number.isFinite)) return null;
+	const dx = args.x - player.x, dz = args.z - player.z, length = dx * dx + dz * dz;
+	const along = length === 0 ? 0 : Math.min(1, Math.max(0, ((row.x + 0.5 - player.x) * dx + (row.z + 0.5 - player.z) * dz) / length));
+	return Math.hypot(row.x + 0.5 - (player.x + along * dx), row.z + 0.5 - (player.z + along * dz));
+}
+
+// The model's tool behind a blocking walk's action, for the ore lead's resume line.
+const BLOCKING_WALK_TOOLS = Object.freeze({ navigate_to: 'moveTo', travel_to: 'travelTo' });
 
 export class NativeToolRuntime {
 	#bridge;
@@ -235,6 +259,9 @@ export class NativeToolRuntime {
 	#steps = new Map();
 	// The admitted background do_step per agent: its intent's action id, the leg running now and its until sighting.
 	#stepRuns = new Map();
+	// Per agent, for the ore sighting wake (stepOreLead): the step it follows and the veins in reach seen during it, and
+	// the wake line still to show (oreLeadLine).
+	#oreLeads = new Map();
 	// Workstations obtain placed and has not picked up yet, per agent, across obtain calls.
 	#obtainPlaced = new Map();
 	#kitHabit = false;
@@ -1637,6 +1664,64 @@ export class NativeToolRuntime {
 		if (!shown) return null;
 		entry.seenWoken = true;
 		return entry.seen;
+	}
+
+	/**
+	 * Why a running travel_to or dig_to should wake the model for a vein of needed ore in reach (wake-filter.mjs
+	 * stepOreLead), once per vein per step, or null. One step is a do_step with its keepGoing legs, or the model's own
+	 * action. Veins in reach in the sample the step was chosen from were in the model's view, so they are known; every vein
+	 * in reach seen since joins them. neededNames() gives the needed resource names; it is asked only when a new vein is in reach.
+	 */
+	stepOreLead(record, observation, neededNames) {
+		const active = this.#actions.get(record.agentId);
+		if (active === undefined || active.goalRevision !== record.goalRevision || active.engineActionId !== undefined
+			|| active.cancelling === true || active.cancellationUncertain === true) return null;
+		const run = this.#stepRuns.get(record.agentId);
+		const owned = run?.goalRevision === record.goalRevision && run.actionId === active.actionId;
+		const verb = owned ? run.verb : active.actionType;
+		if (!ORE_LEAD_STEPS.has(verb)) return null;
+		const key = owned ? run : active.actionId;
+		const rows = oreLeadRows(observation);
+		let state = this.#oreLeads.get(record.agentId);
+		if (state?.key !== key) {
+			state = { key, goalRevision: record.goalRevision, known: [...(active.startVeins ?? [])], line: state?.goalRevision === record.goalRevision ? state.line : null };
+			this.#oreLeads.set(record.agentId, state);
+		}
+		if (!rows.some((row) => !state.known.some((other) => sameVein(other, row)))) return null;
+		const items = observation?.inventory?.items ?? [];
+		let needed;
+		const lead = stepOreLead({ step: verb, observation, known: state.known, needed: (blockId) => (needed ??= oreNeeded(neededNames()))(blockId),
+			harvests: (blockId) => harvestable(blockId, items) });
+		for (const row of rows) if (!state.known.some((other) => sameVein(other, row))) state.known.push(row);
+		state.known = state.known.slice(-64);
+		if (lead === null) return null;
+		const { row, resource } = lead;
+		const at = `@${row.x},${row.y},${row.z}`;
+		const target = stepTargetText(active.arguments);
+		const take = `${row.distance > MINE_REACH ? `travel_to ${at} then ` : ''}do_step mine ${at}`;
+		// A blocking walk is named by the model's own tool. Round 1 of the ore-lead rooms: a line that ended "let it run only if
+		// something matters more", last in the input under the routine header, was let run in 6 of 6 wakes.
+		const resume = `${active.awaited === true ? BLOCKING_WALK_TOOLS[active.actionType] ?? verb : verb}${target === null ? '' : ` ${target}`}`;
+		const off = Math.round(offWay(row, observation?.player, active.arguments) ?? row.distance);
+		state.line = `${row.blockId.replace(/^minecraft:/, '')} x${Number.isFinite(row.visible) ? row.visible : 1} ${off} blocks off your way ${at}, ${Math.round(row.distance)} from you; ${resource} is still needed and your pickaxe mines it. `
+			+ `Take it now (rule 5), about ${Math.round(off / 2 + 15)} s: ${take}, then ${resume} again. Your ${resume.split(' ')[0]} runs on until you replace it.`;
+		return `${row.blockId.replace(/^minecraft:/, '')} in reach ${Math.round(row.distance)} blocks, ${resource} needed`;
+	}
+
+	/** Whether the model's own blocking walk (moveTo, travelTo) runs now, inside its call: no wake reaches it until the call ends. */
+	blockingWalk(record) {
+		const active = this.#actions.get(record.agentId);
+		return active !== undefined && active.goalRevision === record.goalRevision && active.awaited === true && active.engineActionId === undefined
+			&& ORE_LEAD_STEPS.has(active.actionType) && this.#blockingToolRuns.has(record.agentId);
+	}
+
+	/** The ore sighting wake's line (stepOreLead) for the next input, once; null without one. */
+	oreLeadLine(record) {
+		const state = this.#oreLeads.get(record.agentId);
+		if (state?.goalRevision !== record.goalRevision || state.line === null) return null;
+		const line = state.line;
+		state.line = null;
+		return line;
 	}
 
 	/** The request with any earlier keepGoing leg handle mapped to the leg running now (or the chain's last leg). */
@@ -3664,7 +3749,7 @@ export class NativeToolRuntime {
 		result.catch(() => {});
 		const blockingRun = waitForCompletion ? this.#blockingToolRuns.get(record.agentId) ?? null : null;
 		const startedFrom = record.goalRevision === this.#observations.get(record.agentId)?.goalRevision ? observationPosition(this.#observations.get(record.agentId)?.observation) : null;
-		const active = { actionId, goalRevision: record.goalRevision, actionType: tool.actionType, arguments: structuredClone(tool.arguments), from: startedFrom, worldId: this.#worldId(record), dimension: this.#dimension(record), result, resolve: resolveAction, reject: rejectAction, dispatched: false, dispatchPending: true, startPosition: this.#startSample(record, latest), ...(programCommand === null ? {} : { engineActionId: programCommand.actionId, fromProgram: true }), ...(sequenceIndex === null ? {} : { inSequence: true }), ...(waitForCompletion && programCommand === null ? { awaited: true } : {}), ...(pausedProgram ? { pausedProgram: true } : {}) };
+		const active = { actionId, goalRevision: record.goalRevision, actionType: tool.actionType, arguments: structuredClone(tool.arguments), from: startedFrom, worldId: this.#worldId(record), dimension: this.#dimension(record), result, resolve: resolveAction, reject: rejectAction, dispatched: false, dispatchPending: true, startPosition: this.#startSample(record, latest), ...(ORE_LEAD_STEPS.has(tool.actionType) && latest?.goalRevision === record.goalRevision ? { startVeins: oreLeadRows(latest.observation) } : {}), ...(programCommand === null ? {} : { engineActionId: programCommand.actionId, fromProgram: true }), ...(sequenceIndex === null ? {} : { inSequence: true }), ...(waitForCompletion && programCommand === null ? { awaited: true } : {}), ...(pausedProgram ? { pausedProgram: true } : {}) };
 		if (blockingRun !== null) {
 			blockingRun.trackAction(result);
 		}
@@ -3751,6 +3836,11 @@ export class NativeToolRuntime {
 				const status = this.#actionStatus(record, actionId);
 				if (status.state === 'RUNNING' || status.state === 'PREPARING') {
 					blockingRun?.retainAction(actionLeaseTimeoutMs(requestedActionTimeoutMs(tool)));
+					// Needed ore in reach of a blocking walk (dynamic-main.mjs): the call ends with the ore line, the walk runs on.
+					if (blockingRun.interruptedBy === 'fork' && blockingRun.forkStop?.reasonCode === ORE_LEAD_STOP_CODE) {
+						return { ...status, reasonCode: ORE_LEAD_STOP_CODE, oreLead: this.oreLeadLine(record) ?? blockingRun.forkStop.message,
+							...(blockingRun.sequence === null && blockingRun.lookAround === null ? {} : { note: 'Later steps were not started.' }) };
+					}
 					active.interruptedBy = blockingRun.interruptedBy ?? 'danger';
 					return { ...status, interruptedBy: active.interruptedBy,
 						recoveryHint: `replaceAction with actionId ${actionId} and your authored fight_target/flee_from switches now; cancelAction with the same actionId stops it.${blockingRun.sequence === null && blockingRun.lookAround === null ? '' : ' Later steps were not started.'}` };
@@ -4001,6 +4091,7 @@ export class NativeToolRuntime {
 		this.#blockingToolRuns.delete(agentId);
 		this.#steps.delete(agentId);
 		this.#stepRuns.delete(agentId);
+		this.#oreLeads.delete(agentId);
 		this.#armedDangerInterrupts.delete(agentId);
 		this.#sequenceFinishReservations.delete(agentId);
 		const chain = this.#legChains.get(agentId);

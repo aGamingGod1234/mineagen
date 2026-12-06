@@ -68,7 +68,7 @@ import { dragonPerchEdge, noteCombatDispatch, rememberEndCrystals, settleCombatR
 import { heldToolBreak } from './held-tool-break.mjs';
 import { SituationChangeTracker } from './situation-changes.mjs';
 import { ContextEntryTracker, uncoveredDangers } from './danger-contexts.mjs';
-import { STALL_STOP_CODE, STALL_STOP_STEPS, WakeFilter, countSkillKinds, stepFolds } from './wake-filter.mjs';
+import { ORE_LEAD_STOP_CODE, STALL_STOP_CODE, STALL_STOP_STEPS, WakeFilter, countSkillKinds, stepFolds } from './wake-filter.mjs';
 import { normalizeMinecraftToolCall } from './native-minecraft-tools.mjs';
 import { searchHoldsSteer } from './search-danger.mjs';
 import { carriedFoodToEat, naturalRegeneration } from './fork-rule.mjs';
@@ -107,6 +107,8 @@ const GENERIC_WAKE_TRIGGERS = new Set(['attention', 'observation']);
 // Folded by a running step yet still named on the wake its end brings: what was seen, not how the body moved.
 // A running step's until "seen:<block>" came into view (a verb whose body does not stop itself on it).
 const STEP_UNTIL_TRIGGER = 'step_until_seen';
+// A running travel_to or dig_to came within reach of a vein of needed ore (native-tool-runtime.mjs stepOreLead).
+const STEP_ORE_TRIGGER = 'needed_ore_in_reach';
 // A running step's search has made no progress for minutes (wake-filter.mjs STEP_STALL_WAKE_MS).
 const STEP_STALLED_TRIGGER = 'step_stalled';
 const STEP_NAMED_TRIGGERS = new Set(['resource_discovery', 'structure_sighted', 'lava_heard', 'furnace_ready', 'heal_opportunity']);
@@ -1175,6 +1177,27 @@ export class DynamicCoordinator extends EventEmitter {
 						this.#resumeDeferredWake(record, attention);
 						this.#scheduleNativeTurn(record, { ...wakeRequest, priority: 'urgent', trigger: STEP_UNTIL_TRIGGER, nativeEvent: { ...wakeRequest.nativeEvent, trigger: STEP_UNTIL_TRIGGER } });
 						return;
+					}
+					// A vein of needed ore in reach of the running step wakes the model once (issue #349): a player stops for it and
+					// carries on. Only a sample the step would fold; danger and a failure still owed keep their own path.
+					// A blocking walk (moveTo, travelTo) runs inside the model's own call, where no wake arrives until it ends.
+					const blockingWalk = !forcedContinuation && this.#nativeRuntime.blockingWalk?.(record) === true;
+					const oreLead = step === null || blockingWalk || failureSteerOwed || !stepFolds(step, attention, observation) ? null
+						: this.#nativeRuntime.stepOreLead?.(record, observation, () => this.#taskViews.neededResources?.(record) ?? []) ?? null;
+					if (oreLead !== null) {
+						this.#writeTrace('native_wake_filtered', { agentId: record.agentId, goalRevision: record.goalRevision, trigger: attention.trigger, verdict: 'wake', reason: `step ${step}: ${oreLead}` });
+						this.#resumeDeferredWake(record, attention);
+						this.#scheduleNativeTurn(record, { ...wakeRequest, priority: 'urgent', trigger: STEP_ORE_TRIGGER, nativeEvent: { ...wakeRequest.nativeEvent, trigger: STEP_ORE_TRIGGER } });
+						return;
+					}
+					// The same lead ends a blocking walk's call with the ore line, the walk running on (ore-lead rooms round 1: 4 of
+					// 10 walked past with moveTo this way).
+					if (blockingWalk && !failureSteerOwed && stepFolds('travel_to', attention, observation)) {
+						const lead = this.#nativeRuntime.stepOreLead?.(record, observation, () => this.#taskViews.neededResources?.(record) ?? []) ?? null;
+						if (lead !== null) {
+							const stopped = this.#nativeRuntime.interruptBlockingTool(record.agentId, { forkStop: { reasonCode: ORE_LEAD_STOP_CODE, message: lead } });
+							this.#writeTrace('native_wake_filtered', { agentId: record.agentId, goalRevision: record.goalRevision, trigger: attention.trigger, verdict: stopped ? 'stop' : 'fold', reason: `blocking walk: ${lead}` });
+						}
 					}
 					if (stepFolds(step, attention, observation) && !failureSteerOwed && this.#wakeFilter.discovery(record.agentId, { attention, observation, goalText: record.currentGoal }) === null) {
 						this.#wakeFilter.fold(record.agentId, attention.trigger, observation, this.#nativeRuntime.reflexEvents(record));
@@ -4516,10 +4539,12 @@ export class DynamicCoordinator extends EventEmitter {
 			// Facts the wake filter held while the model's action ran (hits absorbed, items gained, routine updates).
 			const whileActing = this.#wakeFilter.take(record.agentId, observation);
 			const pace = continuity === null ? null : this.#bodyPace.line(record.agentId);
+			// The ore sighting wake's facts and the step it would interrupt (stepOreLead), once.
+			const oreLead = isPlanning ? null : this.#nativeRuntime.oreLeadLine?.(record) ?? null;
 			const ownPours = this.#nativeRuntime.reflexPours?.(record, observation) ?? [];
 			const input = buildNativeEventInput(record, {
 				...nativeEvent, movementLoop, taskMemory, ownPours, progress: this.#taskViews.progress(record), goalNow: this.#taskViews.goalLine(record), doing: this.#taskViews.doingLine(record), skillFits: this.#taskViews.skillLine?.(record) ?? null,
-				continuity: guardOutcome || reflexes || pace || whileActing ? { ...continuity, ...(guardOutcome ? { guardOutcome } : {}), ...(reflexes ? { reflexes } : {}), ...(whileActing ? { whileActing } : {}), ...(pace ? { pace } : {}) } : continuity, dangerSummary: request.dangerSummary,
+				continuity: guardOutcome || reflexes || pace || whileActing || oreLead ? { ...continuity, ...(guardOutcome ? { guardOutcome } : {}), ...(reflexes ? { reflexes } : {}), ...(whileActing ? { whileActing } : {}), ...(oreLead ? { oreLead } : {}), ...(pace ? { pace } : {}) } : continuity, dangerSummary: request.dangerSummary,
 				awaitingConfirmation: this.#awaitingNativeConfirmation(record, request.lifecycleGeneration),
 				confirmationFacts: this.#nativeConfirmationWaits.get(record.agentId)?.facts ?? null,
 				observation, actionReceipt: request.nativeEvent.observation?.lastResult, newContext: this.#pendingAssessment(record, request, nativeEvent, observation), changed, strategy, contexts, uncovered,
