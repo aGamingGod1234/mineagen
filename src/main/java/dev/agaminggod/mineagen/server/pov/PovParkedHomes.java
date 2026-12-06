@@ -22,7 +22,7 @@ import net.minecraft.world.phys.Vec3;
  * Where each spectator's body stood before it followed an agent out of its level, for as long as it waits away. A clean
  * exit takes the body home and clears the entry before the player is saved; the entry only outlives a session when the
  * server crashed while the body waited above the agent, and the next login uses it to bring the body home.
- * It is saved with the world in the same autosave as the player files, so the two agree after a crash.
+ * It is written in the same save pass as the player files, so after a crash the two describe the same moment.
  */
 public final class PovParkedHomes extends SavedData {
 	static final int MAX_ENTRIES = 1024;
