@@ -151,7 +151,9 @@ public final class LocalPathfinder implements PathPlanner {
 		private int labelCount;
 
 		// Distinct reached cells: open-addressed table mapping (x, y, z) -> cellIdx + 1.
+		// cellRep stores the immutable first label allocated for each cell so coordinates stay valid if cellHead becomes -1.
 		private int[] cellHead = new int[INITIAL_CELLS];
+		private int[] cellRep = new int[INITIAL_CELLS];
 		private byte[] cellFlags = new byte[INITIAL_CELLS];
 		private int[] cellTable = new int[INITIAL_TABLE];
 		private int cellCount;
@@ -234,8 +236,8 @@ public final class LocalPathfinder implements PathPlanner {
 		public int farthestExplored() {
 			int farthest = 0;
 			for (int i = 0; i < cellCount; i++) {
-				int head = cellHead[i];
-				int dist = distanceFromStart(lx[head], ly[head], lz[head]);
+				int rep = cellRep[i];
+				int dist = distanceFromStart(lx[rep], ly[rep], lz[rep]);
 				if (dist > farthest) farthest = dist;
 			}
 			return farthest;
@@ -435,8 +437,8 @@ public final class LocalPathfinder implements PathPlanner {
 				int entry = table[slot];
 				if (entry == 0) return -1;
 				int cell = entry - 1;
-				int head = cellHead[cell];
-				if (lx[head] == x && ly[head] == y && lz[head] == z) return cell;
+				int rep = cellRep[cell];
+				if (lx[rep] == x && ly[rep] == y && lz[rep] == z) return cell;
 				slot = (slot + 1) & mask;
 			}
 		}
@@ -446,10 +448,12 @@ public final class LocalPathfinder implements PathPlanner {
 			if (cell == cellHead.length) {
 				int next = cellHead.length + (cellHead.length >>> 1);
 				cellHead = Arrays.copyOf(cellHead, next);
+				cellRep = Arrays.copyOf(cellRep, next);
 				cellFlags = Arrays.copyOf(cellFlags, next);
 			}
 			if ((cell + 1) * 4 >= cellTable.length * 3) rehashCells();
 			cellHead[cell] = labelIdx;
+			cellRep[cell] = labelIdx;
 			cellFlags[cell] = 0;
 			int[] table = cellTable;
 			int mask = table.length - 1;
@@ -463,8 +467,8 @@ public final class LocalPathfinder implements PathPlanner {
 			int[] nextTable = new int[cellTable.length << 1];
 			int mask = nextTable.length - 1;
 			for (int cell = 0; cell < cellCount; cell++) {
-				int head = cellHead[cell];
-				int slot = mixCoords(lx[head], ly[head], lz[head]) & mask;
+				int rep = cellRep[cell];
+				int slot = mixCoords(lx[rep], ly[rep], lz[rep]) & mask;
 				while (nextTable[slot] != 0) slot = (slot + 1) & mask;
 				nextTable[slot] = cell + 1;
 			}
@@ -574,7 +578,7 @@ public final class LocalPathfinder implements PathPlanner {
 			return cheapest;
 		}
 
-		private int discardAllLabelsInCell(int cell) {
+		int discardAllLabelsInCell(int cell) {
 			int discarded = 0;
 			for (int id = cellHead[cell]; id >= 0; id = lNextInCell[id]) {
 				lFlags[id] |= LABEL_DISCARDED;

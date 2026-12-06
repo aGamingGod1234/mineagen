@@ -232,6 +232,9 @@ public final class LavaSpread {
 	 */
 	public static Prediction predict(Read read, LongArrayList seeds, int dropOff, int slopeFind, double stepSeconds, int maxSteps) {
 		if (seeds.isEmpty()) return Prediction.NONE;
+		if (slopeFind > 64) {
+			throw new IllegalArgumentException("slopeFind exceeds maximum supported radius 64: " + slopeFind);
+		}
 		int sMinX = Integer.MAX_VALUE, sMaxX = Integer.MIN_VALUE;
 		int sMinY = Integer.MAX_VALUE, sMaxY = Integer.MIN_VALUE;
 		int sMinZ = Integer.MAX_VALUE, sMaxZ = Integer.MIN_VALUE;
@@ -287,10 +290,15 @@ public final class LavaSpread {
 		if (qSize == 0) return Prediction.NONE;
 
 		int[] distances = new int[4];
-		int[] bfsX = scratch.bfsX;
-		int[] bfsZ = scratch.bfsZ;
-		int[] bfsD = scratch.bfsD;
-		int[] bfsSeen = scratch.bfsSeen;
+		final boolean wideBfs = slopeFind > 4;
+		final int bfsRadius = wideBfs ? slopeFind : 4;
+		final int bfsSide = bfsRadius * 2 + 1;
+		final int bfsArea = bfsSide * bfsSide;
+		int[] bfsX = wideBfs ? new int[bfsArea] : scratch.bfsX;
+		int[] bfsZ = wideBfs ? new int[bfsArea] : scratch.bfsZ;
+		int[] bfsD = wideBfs ? new int[bfsArea] : scratch.bfsD;
+		int[] bfsSeen = wideBfs ? new int[bfsArea] : scratch.bfsSeen;
+		int wideBfsGen = 0;
 
 		while (qSize > 0) {
 			long key = qKey[qHead];
@@ -349,9 +357,15 @@ public final class LavaSpread {
 					if (nIdx >= 0 && grid.noDrop[nIdx] != 0) {
 						dist = NO_DROP;
 					} else {
-						int gen = ++scratch.bfsGen;
-						if (gen == Integer.MAX_VALUE) { Arrays.fill(bfsSeen, 0); gen = scratch.bfsGen = 1; }
-						dist = slopeDistanceBfs(grid, x, y, z, nx, nz, slopeFind, bfsX, bfsZ, bfsD, bfsSeen, gen, nIdx);
+						int gen;
+						if (wideBfs) {
+							gen = ++wideBfsGen;
+							if (gen == Integer.MAX_VALUE) { Arrays.fill(bfsSeen, 0); gen = wideBfsGen = 1; }
+						} else {
+							gen = ++scratch.bfsGen;
+							if (gen == Integer.MAX_VALUE) { Arrays.fill(bfsSeen, 0); gen = scratch.bfsGen = 1; }
+						}
+						dist = slopeDistanceBfs(grid, x, y, z, nx, nz, slopeFind, bfsRadius, bfsSide, bfsX, bfsZ, bfsD, bfsSeen, gen, nIdx);
 					}
 				}
 				distances[d] = dist;
@@ -412,10 +426,10 @@ public final class LavaSpread {
 	 * computed via BFS in O(area) instead of O(3^slopeFind).
 	 */
 	private static int slopeDistanceBfs(LocalGrid grid, int originX, int y, int originZ,
-			int sx, int sz, int slopeFind, int[] qx, int[] qz, int[] qd, int[] seen, int gen, int startIdx) {
-		seen[4 * 9 + 4] = gen;
-		int odx = originX - sx + 4, odz = originZ - sz + 4;
-		int originSlot = (odx >= 0 && odx < 9 && odz >= 0 && odz < 9) ? odx * 9 + odz : -1;
+			int sx, int sz, int slopeFind, int radius, int side, int[] qx, int[] qz, int[] qd, int[] seen, int gen, int startIdx) {
+		seen[radius * side + radius] = gen;
+		int odx = originX - sx + radius, odz = originZ - sz + radius;
+		int originSlot = (odx >= 0 && odx < side && odz >= 0 && odz < side) ? odx * side + odz : -1;
 		boolean blockedByOrigin = false;
 		if (originSlot >= 0) seen[originSlot] = gen;
 		int head = 0, tail = 0;
@@ -426,7 +440,7 @@ public final class LavaSpread {
 			int nextDepth = depth + 1;
 			for (int d = 0; d < 4; d++) {
 				int nx = cx + SIDES_X[d], nz = cz + SIDES_Z[d];
-				int slot = (nx - sx + 4) * 9 + (nz - sz + 4);
+				int slot = (nx - sx + radius) * side + (nz - sz + radius);
 				if (seen[slot] == gen) {
 					if (slot == originSlot && depth > 0) blockedByOrigin = true;
 					continue;

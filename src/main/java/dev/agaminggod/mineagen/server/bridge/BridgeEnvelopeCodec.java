@@ -669,7 +669,7 @@ public final class BridgeEnvelopeCodec {
 		}
 
 		private JsonElement readValue(int depth) {
-			if (depth > 128) throw malformed("JSON nesting too deep");
+			if (depth >= 64) return readValueIterative();
 			skipWs();
 			if (pos >= len) throw malformed("Unexpected end of JSON");
 			return switch (s.charAt(pos)) {
@@ -682,6 +682,100 @@ public final class BridgeEnvelopeCodec {
 				case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' -> readNumber();
 				default -> throw malformed("Protocol line has an invalid JSON token");
 			};
+		}
+
+		// Iterative fallback for deeply nested JSON so valid lines within MAX_LINE_BYTES never fail with depth errors or StackOverflowError.
+		private JsonElement readValueIterative() {
+			java.util.ArrayList<JsonElement> stack = new java.util.ArrayList<>();
+			java.util.ArrayList<String> keys = new java.util.ArrayList<>();
+			while (true) {
+				skipWs();
+				if (pos >= len) throw malformed("Unexpected end of JSON");
+				char c = s.charAt(pos);
+				JsonElement value;
+				if (c == '{') {
+					pos++;
+					JsonObject obj = new JsonObject();
+					skipWs();
+					if (pos < len && s.charAt(pos) == '}') {
+						pos++;
+						value = obj;
+					} else {
+						if (pos >= len || s.charAt(pos) != '"') throw malformed("Expected field name");
+						String name = readString();
+						skipWs();
+						if (pos >= len || s.charAt(pos) != ':') throw malformed("Expected ':'");
+						pos++;
+						stack.add(obj);
+						keys.add(name);
+						continue;
+					}
+				} else if (c == '[') {
+					pos++;
+					JsonArray arr = new JsonArray();
+					skipWs();
+					if (pos < len && s.charAt(pos) == ']') {
+						pos++;
+						value = arr;
+					} else {
+						stack.add(arr);
+						keys.add(null);
+						continue;
+					}
+				} else {
+					value = switch (c) {
+						case '"' -> new JsonPrimitive(readString());
+						case 't' -> readTrue();
+						case 'f' -> readFalse();
+						case 'n' -> readNull();
+						case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' -> readNumber();
+						default -> throw malformed("Protocol line has an invalid JSON token");
+					};
+				}
+				while (true) {
+					if (stack.isEmpty()) return value;
+					int top = stack.size() - 1;
+					JsonElement parent = stack.get(top);
+					if (parent instanceof JsonObject obj) {
+						String key = keys.get(top);
+						if (obj.asMap().put(key, value) != null) {
+							throw new BridgeProtocolException("DUPLICATE_FIELD", "Duplicate JSON field: " + key);
+						}
+						skipWs();
+						if (pos >= len) throw malformed("Unterminated object");
+						char next = s.charAt(pos++);
+						if (next == '}') {
+							stack.remove(top);
+							keys.remove(top);
+							value = obj;
+							continue;
+						}
+						if (next != ',') throw malformed("Expected ',' or '}'");
+						skipWs();
+						if (pos >= len || s.charAt(pos) != '"') throw malformed("Expected field name");
+						String nextKey = readString();
+						skipWs();
+						if (pos >= len || s.charAt(pos) != ':') throw malformed("Expected ':'");
+						pos++;
+						keys.set(top, nextKey);
+						break;
+					} else {
+						JsonArray arr = (JsonArray) parent;
+						arr.add(value);
+						skipWs();
+						if (pos >= len) throw malformed("Unterminated array");
+						char next = s.charAt(pos++);
+						if (next == ']') {
+							stack.remove(top);
+							keys.remove(top);
+							value = arr;
+							continue;
+						}
+						if (next != ',') throw malformed("Expected ',' or ']'");
+						break;
+					}
+				}
+			}
 		}
 
 		private JsonObject readObject(int depth) {

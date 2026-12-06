@@ -99,7 +99,22 @@ public final class BridgeEnvelopeCodecVerification {
 		assertEquals(ProtocolConstants.MAX_RESULT_MESSAGE_LENGTH - 1, emojiBounded.length(), "emoji rejection clamp does not split a surrogate pair");
 		assertEquals(false, Character.isHighSurrogate(emojiBounded.charAt(emojiBounded.length() - 1)), "emoji rejection clamp leaves valid UTF-16");
 		assertEquals("Action rejected", MultiplexedServerBridge.boundedRejectionMessage(" \t"), "blank rejection has stable fallback");
-		return 27;
+		// Valid deeply nested JSON (>128 levels) must still decode without artificial nesting rejection, while preserving duplicate-key checks.
+		String deepLine = "{\"protocolVersion\":2,\"serverInstanceId\":\"server-instance\",\"agentId\":\"agent\",\"type\":\"observation\",\"messageId\":\"deep\",\"payload\":{\"nested\":"
+				+ "[".repeat(200) + "{\"ok\":true}" + "]".repeat(200) + "}}";
+		BridgeEnvelope deepDecoded = codec.decode(deepLine);
+		com.google.gson.JsonElement cursor = deepDecoded.payload().get("nested");
+		for (int i = 0; i < 200; i++) cursor = cursor.getAsJsonArray().get(0);
+		assertEquals(true, cursor.getAsJsonObject().get("ok").getAsBoolean(), "deeply nested valid envelope preserves inner value");
+		String deepObj = "{\"protocolVersion\":2,\"serverInstanceId\":\"server-instance\",\"agentId\":\"agent\",\"type\":\"observation\",\"messageId\":\"deep-obj\",\"payload\":{\"nested\":"
+				+ "{\"k\":".repeat(160) + "42" + "}".repeat(160) + "}}";
+		com.google.gson.JsonElement objCursor = codec.decode(deepObj).payload().get("nested");
+		for (int i = 0; i < 160; i++) objCursor = objCursor.getAsJsonObject().get("k");
+		assertEquals(42, objCursor.getAsInt(), "deeply nested valid object preserves inner value");
+		String deepDup = "{\"protocolVersion\":2,\"serverInstanceId\":\"server-instance\",\"agentId\":\"agent\",\"type\":\"observation\",\"messageId\":\"deep-dup\",\"payload\":{\"nested\":"
+				+ "[".repeat(200) + "{\"a\":1,\"a\":2}" + "]".repeat(200) + "}}";
+		expectFailure(() -> codec.decode(deepDup), "DUPLICATE_FIELD");
+		return 30;
 	}
 
 	private static JsonObject actionPayload(String actionId, String type, JsonObject arguments) {
