@@ -111,7 +111,7 @@ const result = (id, at, state = 'SUCCEEDED') => ({ envelope: { type: 'action_res
 
 test('a start stall is too few finished actions in the first minutes, and the game scores unknown, not as misses', () => {
 	const spec = parseStopWhen({ startStall: { minutes: 10, actions: 3 } });
-	assert.deepEqual(spec, { startStall: { minutes: 10, actions: 3 } });
+	assert.deepEqual(spec, { startStall: { minutes: 10, actions: 3, timeoutShare: 0.2, timeouts: 1 } });
 	assert.throws(() => parseStopWhen({ startStall: { minutes: 10 } }), /startStall takes minutes/);
 	const min = 60_000;
 	// Two receipts (one repeated) and a running action in the first 10 minutes; the third finishes too late to count.
@@ -129,6 +129,6 @@ test('a plan startStall joins every save point stopWhen, and alone gives each ga
 	const base = { minutes: 60, deadline: '2026-11-26T09:00:00+08:00', codexHome: '/s', arms: { main: { root: '/r', ref: 'HEAD', jar: '/j' } } };
 	const games = expandPlan({ ...base, startStall: { minutes: 12, actions: 15 }, savepoints: {
 		fresh: { fresh: true, repeats: 1, targets: ['nether'] }, rods: { fresh: true, repeats: 1, targets: ['blaze_rod'], stopWhen: { stallMinutes: 30 } } } }, { salt: () => 1 });
-	assert.deepEqual(games.map(g => g.stopWhen), [{ startStall: { minutes: 12, actions: 15 } }, { stallMinutes: 30, startStall: { minutes: 12, actions: 15 } }]);
+	assert.deepEqual(games.map(g => g.stopWhen), [{ startStall: { minutes: 12, actions: 15, timeoutShare: 0.2, timeouts: 1 } }, { stallMinutes: 30, startStall: { minutes: 12, actions: 15, timeoutShare: 0.2, timeouts: 1 } }]);
 	assert.throws(() => expandPlan({ ...base, startStall: { minutes: 12 }, savepoints: { fresh: { fresh: true, repeats: 1, targets: ['nether'] } } }), /startStall takes minutes/);
 });

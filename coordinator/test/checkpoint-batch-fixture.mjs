@@ -85,10 +85,16 @@ if [ -f "$FAKE_BOAT_ROOT/FAILOVER" ] && [ -f "$HOME/ck/failover-codex-home/auth.
 echo '{"event":"native_token_usage"}' > "$raw/coordinator.jsonl"
 echo "Running q: $raw" > "$dir/run.log"; echo '{}' > "$dir/ledger.json"
 # A STALL file makes each game's first launch start its goal 2 minutes ago and finish no action, then play on as a process
-# named like run-long until the batch stops it, writing its report with the operator stop it found.
-if [ -f "$FAKE_BOAT_ROOT/STALL" ] && [ ! -f "$FAKE_BOAT_ROOT/stalled-$id" ]; then
+# named like run-long until the batch stops it, writing its report with the operator stop it found. A TIMEOUTS file does
+# the same, except the game finishes 20 actions and 3 of its 4 model turns time out, as on a slow sign-in.
+if { [ -f "$FAKE_BOAT_ROOT/STALL" ] || [ -f "$FAKE_BOAT_ROOT/TIMEOUTS" ]; } && [ ! -f "$FAKE_BOAT_ROOT/stalled-$id" ]; then
   touch "$FAKE_BOAT_ROOT/stalled-$id"; t=$(( $(date +%s%3N) - 120000 ))
   printf '%s\n' "{\\"envelope\\":{\\"type\\":\\"goal_control\\",\\"agentId\\":\\"a\\",\\"payload\\":{\\"operation\\":\\"start\\",\\"updatedAtEpochMs\\":$t}}}" > "$raw/quality-protocol.jsonl"
+  if [ -f "$FAKE_BOAT_ROOT/TIMEOUTS" ]; then
+    for n in $(seq 1 20); do printf '%s\n' "{\\"envelope\\":{\\"type\\":\\"action_result\\",\\"agentId\\":\\"a\\",\\"payload\\":{\\"actionId\\":\\"act-$n\\",\\"state\\":\\"SUCCEEDED\\"}},\\"observedAtMs\\":$((t + 1000 * n))}" >> "$raw/quality-protocol.jsonl"; done
+    for n in 1 2 3; do printf '%s\n' "{\\"outcome\\":\\"error\\",\\"error\\":{\\"code\\":\\"PLANNING_TIMEOUT\\",\\"category\\":\\"timeout\\"},\\"observedAtMs\\":$((t + 10000 * n))}" >> "$raw/quality-provider-usage.jsonl"; done
+    printf '%s\n' "{\\"outcome\\":\\"success\\",\\"observedAtMs\\":$((t + 40000))}" >> "$raw/quality-provider-usage.jsonl"
+  fi
   bash -c ": scripts/quality/run-long.mjs --out $dir/report; sleep 60; true"
   stop=$(node -e 'try{console.log(JSON.stringify(require(process.argv[1])))}catch{console.log("null")}' "$dir/report/operator-stop.json")
   echo "{\\"measurementStatus\\":\\"INCOMPLETE\\",\\"operatorStop\\":$stop,\\"timeline\\":{\\"startedAt\\":1795290758148,\\"playedMs\\":60000,\\"stopReason\\":\\"ENDED_EARLY:INTERRUPTED_SIGTERM\\",\\"milestones\\":[{\\"id\\":\\"fortress\\",\\"reached\\":false}],\\"deaths\\":[]}}" > "$dir/report/long-run.json"
@@ -141,7 +147,7 @@ export function setup({ refresh = false, record = false, plan: overrides = {} } 
 	writeFileSync(path.join(root, 'plan.json'), JSON.stringify({ ...plan, ...(record ? { recording: kit } : {}), ...overrides }));
 	return root;
 }
-export const run = (root, env = {}) => execFileSync('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
+export const run = (root, env = {}, extraArgs = []) => execFileSync('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out'), ...extraArgs], {
 	env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200', ...env },
 	encoding: 'utf8', timeout: 120_000 });
 // The fake boat CLI and fake games are bash scripts; the batch itself runs only from Linux or macOS hosts.

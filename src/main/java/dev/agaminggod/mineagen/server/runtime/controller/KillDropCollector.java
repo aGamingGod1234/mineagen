@@ -165,7 +165,7 @@ public final class KillDropCollector {
 			Entity entity = ((net.minecraft.server.level.ServerLevel) player.level()).getEntity(id);
 			if (!(entity instanceof ItemEntity item) || !item.isAlive() || item.getItem().isEmpty()) {
 				notes.add(PickupReceipts.collected(player, id) > 0 ? "picked up " + ObservedDrops.describe(player, id) + " on the way"
-						: "left " + ObservedDrops.describe(player, id) + ": it is gone (burnt, despawned or taken)");
+						: "left " + ObservedDrops.describe(player, id) + ": it is gone (burnt, despawned, taken, or merged into a drop beside it)");
 				continue;
 			}
 			String label = item.getItem().getCount() + "x " + BuiltInRegistries.ITEM.getKey(item.getItem().getItem()) + " uuid=" + id;

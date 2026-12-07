@@ -10,8 +10,13 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserPrincipal;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -83,7 +88,7 @@ public final class BoatAccountVerification {
 			signIn.get(10, TimeUnit.SECONDS);
 			check(tokenRequests.size() == 1 && BoatAccount.oauthSignedIn(root), "code exchanged once and saved");
 			Path sealed = root.resolve("runtime/boat/oauth.key");
-			check(PosixFilePermissions.toString(Files.getPosixFilePermissions(sealed)).equals("rw-------"), "token file owner-only");
+			check(ownerOnly(sealed), "token file owner-only");
 
 			// Runs on boat: the runner gets a fresh access token file; the 60 s token is refreshed and the rotated refresh token kept.
 			BoatAccount.saveSettings(root, new BoatAccount.Settings(true, true));
@@ -92,7 +97,7 @@ public final class BoatAccountVerification {
 			Path tokenFile = Path.of(environment.get("MINEAGEN_BOAT_TOKEN_FILE"));
 			check(tokenRequests.size() == 2 && "refresh-1".equals(tokenRequests.get(1).get("refresh_token")), "expiring token refreshed with the saved refresh token");
 			check(Files.readString(tokenFile).equals("access-2"), "runner reads the newest access token");
-			check(PosixFilePermissions.toString(Files.getPosixFilePermissions(tokenFile)).equals("rw-------"), "access token file owner-only");
+			check(ownerOnly(tokenFile), "access token file owner-only");
 			BoatAccount.freshAccessToken(root);
 			check(tokenRequests.size() == 3 && "refresh-2".equals(tokenRequests.get(2).get("refresh_token")), "rotated refresh token used next");
 			check(!environment.containsKey("MINEAGEN_BOAT_BACKEND"), "OAuth wins over the command-line tool");
@@ -113,6 +118,16 @@ public final class BoatAccountVerification {
 			if (platformClient == null) System.clearProperty("mineagen.boatClientId"); else System.setProperty("mineagen.boatClientId", platformClient);
 		}
 		return checks;
+	}
+
+	/** rw------- where the file system has POSIX modes; otherwise (Windows) an ACL that allows only the file's owner. */
+	private static boolean ownerOnly(Path file) throws Exception {
+		if (Files.getFileStore(file).supportsFileAttributeView("posix")) return PosixFilePermissions.toString(Files.getPosixFilePermissions(file)).equals("rw-------");
+		AclFileAttributeView acl = Files.getFileAttributeView(file, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		if (acl == null) return true;
+		UserPrincipal owner = Files.getOwner(file);
+		List<AclEntry> entries = acl.getAcl();
+		return !entries.isEmpty() && entries.stream().allMatch(entry -> entry.type() != AclEntryType.ALLOW || entry.principal().equals(owner));
 	}
 
 	private static Map<String, String> form(String raw) {

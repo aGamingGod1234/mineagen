@@ -21,6 +21,12 @@ abstract class PlayerAdvancementsMixin {
 	@Shadow private ServerPlayer player;
 	@Shadow public abstract AdvancementProgress getOrStartProgress(AdvancementHolder holder);
 
+	// Declared first so it runs ahead of the capture below.
+	@Inject(method = "award", at = @At("HEAD"), cancellable = true)
+	private void mineagen$blockParkedSpectator(AdvancementHolder holder, String criterion, CallbackInfoReturnable<Boolean> callback) {
+		if (dev.agaminggod.mineagen.server.pov.PovSessionRuntime.blocksAdvancements(player)) callback.setReturnValue(false);
+	}
+
 	@Inject(method = "award", at = @At("HEAD"))
 	private void mineagen$captureAdvancementProgress(AdvancementHolder holder, String criterion, CallbackInfoReturnable<Boolean> callback, @Share("wasDone") LocalBooleanRef wasDone) {
 		wasDone.set(player instanceof EntityPlayerMPFake && holder.value().display().isPresent()

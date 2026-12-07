@@ -191,7 +191,7 @@ const DROPPED_OBSERVATION = ['itemTags', 'blockTags', 'coverage', 'snapshotCount
 	'itemDefaults', 'blockDefaults', 'landmarkDefaults', 'blockOmittedFields'];
 
 /** Lean observation: the essential body, threats in range, near rows; the full snapshot stays an observe away. */
-export function presentLeanObservation(observation, threatRows = null) {
+export function presentLeanObservation(observation, threatRows = null, maxThreats = MAX_THREATS) {
 	if (!record(observation)) return observation;
 	const rowsOf = value => Array.isArray(value) ? value : Array.isArray(value?.entries) ? value.entries : null;
 	const threats = rowsOf(threatRows) ?? rowsOf(observation.threats) ?? rowsOf(observation.player?.threats) ?? [];
@@ -203,19 +203,19 @@ export function presentLeanObservation(observation, threatRows = null) {
 		switch (key) {
 			case 'threats': {
 				if (record(value) && Array.isArray(value.entries)) {
-					const entries = nearest(value.entries, MAX_THREATS).map(leanThreat);
+					const entries = nearest(value.entries, maxThreats).map(leanThreat);
 					out.threats = { ...value, entries, ...(value.entries.length > entries.length ? { omittedEntries: value.entries.length - entries.length } : {}) };
 					break;
 				}
 				if (!Array.isArray(value)) { out.threats = value; break; }
-				const rows = nearest(value, MAX_THREATS).map(leanThreat);
+				const rows = nearest(value, maxThreats).map(leanThreat);
 				out.threats = rows;
 				if (value.length > rows.length) out.threatsOmitted = value.length - rows.length;
 				break;
 			}
 			case 'player': {
 				const player = leanPlayer(value, threatIds);
-				if (record(player) && Array.isArray(player.threats)) player.threats = nearest(player.threats, MAX_THREATS).map(leanThreat);
+				if (record(player) && Array.isArray(player.threats)) player.threats = nearest(player.threats, maxThreats).map(leanThreat);
 				out.player = player;
 				break;
 			}
@@ -281,15 +281,15 @@ function leanTaskMemory(memory) {
 }
 
 /** Lean event payload (parsed wake JSON). Combat prose is shortened at its source (combatFacts lean variant). */
-export function presentLeanWake(value) {
+export function presentLeanWake(value, maxThreats = MAX_THREATS) {
 	if (!record(value)) return value;
 	const out = { ...value };
 	const threatRows = Array.isArray(value.hud?.threats) ? value.hud.threats : null;
 	if (record(value.hud) && Array.isArray(value.hud.threats)) {
-		const rows = nearest(value.hud.threats, MAX_THREATS).map(leanThreat);
+		const rows = nearest(value.hud.threats, maxThreats).map(leanThreat);
 		out.hud = { ...value.hud, threats: rows, ...(value.hud.threats.length > rows.length ? { threatsOmitted: value.hud.threats.length - rows.length } : {}) };
 	}
-	if (record(value.observation)) out.observation = presentLeanObservation(value.observation, threatRows);
+	if (record(value.observation)) out.observation = presentLeanObservation(value.observation, threatRows, maxThreats);
 	if (record(value.now)) out.now = leanNow(value.now);
 	if (record(value.program)) out.program = leanProgram(value.program);
 	if (record(value.taskMemory)) out.taskMemory = leanTaskMemory(value.taskMemory);
@@ -297,7 +297,9 @@ export function presentLeanWake(value) {
 	if (Array.isArray(value.mergedEvents)) out.mergedEvents = value.mergedEvents.map(entry => {
 		if (!record(entry)) return entry;
 		const { combat: _combat, ...rest } = entry;
-		return presentLeanWake(rest);
+		// A shortened owed entry lists each mob once for the whole owed history (wake-input.mjs fitOwedEvents): a row
+		// cut here would be gone from every entry.
+		return presentLeanWake(rest, rest.shortened === true ? Infinity : MAX_THREATS);
 	});
 	return out;
 }

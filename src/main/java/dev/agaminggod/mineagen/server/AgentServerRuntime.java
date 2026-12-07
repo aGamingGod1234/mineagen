@@ -140,6 +140,8 @@ public final class AgentServerRuntime {
 		// Where each body last breathed and the way it swam since, for the escape job's way back to air.
 		dev.agaminggod.mineagen.server.perception.LastBreath.register();
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+			// A watcher left parked over an agent by a crash comes home before its body ticks.
+			PovSessionRuntime.onPlayerJoin(handler.getPlayer());
 			dev.agaminggod.mineagen.server.audit.InterventionAuditHook.playerJoined(server, handler.getPlayer());
 			WorldPlayerNames.get(server).remember(handler.getPlayer().getGameProfile().name(), handler.getPlayer().getUUID());
 			VoiceConsentRegistry.playerConnected(server, handler.getPlayer().getUUID());

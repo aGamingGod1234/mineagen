@@ -102,7 +102,24 @@ export function respawnLead(recovery, observation, { now = observation?.observed
 	const items = lostItemsText(rows);
 	const route = recoveryRoute(death, observation);
 	if (loss === 'lava') return `Respawned. You died in lava ${where} (${cause}): drops that fell into it burned; any that landed beside it wait there (${dropClockText(clock)}). Carried then: ${items}.${route ? ` ${route}` : ''}`;
-	return `Respawned. Your drops wait where you died ${where} (${cause}): ${items}; ${dropClockText(clock)}.${route ? ` ${route}` : ''}`;
+	const sight = deathSiteSight(death, observation);
+	return `Respawned. Your drops wait where you died ${where} (${cause}): ${items}; ${dropClockText(clock)}.${sight ? ` ${sight[0].toUpperCase()}${sight.slice(1)}.` : ''}${route ? ` ${route}` : ''}`;
+}
+
+/**
+ * The mod's sight fact for the death spot (routeMemory.death.outOfSight): the ground round it a drop could lie on that
+ * is out of sight from where the body stands. Drops show only in sight, so an item there is unseen, not gone. Null when
+ * the fact is missing or for another death spot.
+ */
+export function deathSiteSight(death, observation) {
+	const spot = observation?.routeMemory?.death, fact = spot?.outOfSight;
+	if (!finite(death) || !fact || !Number.isSafeInteger(fact.floorCells) || !Number.isSafeInteger(fact.outOfSight)) return null;
+	if (spot.dimension !== death.dimensionId || [['x', spot.x], ['y', spot.y], ['z', spot.z]].some(([k, v]) => v !== Math.floor(death[k]))) return null;
+	if (fact.outOfSight === 0) return `all ${fact.floorCells} floor cells within ${fact.radius} of the death spot are in sight from here`;
+	const rows = (Array.isArray(fact.nearest) ? fact.nearest : []).filter(finite)
+		.map((r) => `${r.x},${r.y},${r.z}${typeof r.cover === 'string' ? ` behind ${r.cover.replace(/^minecraft:/, '')}` : ''}`);
+	const more = fact.outOfSight > rows.length ? ` +${fact.outOfSight - rows.length} more` : '';
+	return `out of sight from here, where unseen drops can lie: ${fact.outOfSight} of ${fact.floorCells} floor cells within ${fact.radius} of the death spot${rows.length ? `, nearest ${rows.join('; ')}${more}` : ''}`;
 }
 
 /** Only held items, worn slots and remembered sightings; no terrain scan or autonomous recovery choice. */
