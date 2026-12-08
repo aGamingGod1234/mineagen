@@ -493,6 +493,24 @@ public final class ReflexSensors {
 		return blazeCharge && targetsBody && lit;
 	}
 
+	/**
+	 * reflex.blazeBoxExit: once a body has walled in from a blaze, a home-walk waiting under the shelter hold is let out of
+	 * the box in the lull between volleys instead of sitting boxed. Off is the A/B off arm (the #395 behaviour: the box is
+	 * kept while the blaze lives).
+	 */
+	static boolean blazeBoxExit = dev.agaminggod.mineagen.server.Switches.get("reflex.blazeBoxExit");
+
+	/**
+	 * Without a server: whether to let the body leave its blaze box now. The switch is on, a plain home-walk is waiting under
+	 * the hold ({@code heldWalk}), the body stands in a wall-in it closed round itself ({@code sheltered}), and that box's
+	 * shooter is a blaze that is alive but resting unlit ({@code !blazeLit}) between volleys. Never while the blaze is lit (a
+	 * volley charging), so the body does not step out into the three fireballs, and never with no walk waiting (an idle stand
+	 * keeps the box): that keeps the #395 standing-fight win, where the body takes no blaze damage behind its walls.
+	 */
+	static boolean leaveBlazeBox(boolean heldWalk, boolean sheltered, boolean shooterIsBlaze, boolean blazeAlive, boolean blazeLit) {
+		return blazeBoxExit && heldWalk && sheltered && shooterIsBlaze && blazeAlive && !blazeLit;
+	}
+
 	private static boolean loaded(ItemStack hand) {
 		return hand.getItem() instanceof CrossbowItem && CrossbowItem.isCharged(hand);
 	}

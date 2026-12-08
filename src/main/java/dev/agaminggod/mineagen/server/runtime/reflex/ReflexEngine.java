@@ -304,6 +304,27 @@ public final class ReflexEngine {
 		return !firing || !runKeeps && (!holding || nonWalkStarted);
 	}
 
+	/**
+	 * Whether an owed yield is kept because a defend firing is still building its walls: the owed walk waits until the box is
+	 * whole, even once the shelter hold has gone quiet or run out. WallIn ends its own build, so this clears on its own.
+	 */
+	static boolean buildKeeps(boolean owed, boolean owedByBuild, boolean buildingNow) {
+		return owed && owedByBuild && buildingNow;
+	}
+
+	/**
+	 * Whether a model command's yield is put off rather than taken at once: a shelter hold, a run hold, or a defend firing
+	 * still building its walls. The last is what keeps a reissued walk from ending a half-built box (the #395 mid-build death).
+	 */
+	static boolean deferReissue(boolean sheltering, boolean runHolds, boolean building) {
+		return sheltering || runHolds || building;
+	}
+
+	/** Whether the agent's current firing is a defend still building a wall-in round the body (walls started, not yet whole). */
+	private static boolean buildingNow(AgentReflexes agent) {
+		return agent.scheduler.current() != null && agent.behaviour instanceof ReflexActions.Defend defend && defend.wallingIn();
+	}
+
 	/** reflex.holdRun: read at class load; tests reassign it. */
 	static boolean holdRun = dev.agaminggod.mineagen.server.Switches.get("reflex.holdRun");
 	/** The longest a run hold keeps a command waiting (10 s): one cover run is 8 s at most, a retreat 4 s. */
@@ -424,6 +445,10 @@ public final class ReflexEngine {
 		volatile boolean runHolds;
 		/** The owed yield was put off by {@link #runHolds}: when it is paid, the rules that would take the body back wait. */
 		boolean owedByRun;
+		/** A defend firing is building a wall-in round the body now (walls started, not yet whole): a reissued walk waits for it. */
+		volatile boolean building;
+		/** The owed yield was put off by {@link #building}: it is not paid until the walls are whole, so a reissue never drops a half-built box. */
+		boolean owedByBuild;
 		/** Game tick the run hold began owing its yield; the command takes the body after {@link #RUN_HOLD_MAX_TICKS} at most. */
 		long owedSince = -1L;
 		/** The action running when the put-off yield was asked: the one the command replaces, not the command itself. */
@@ -480,10 +505,11 @@ public final class ReflexEngine {
 		agent.revision = revision;
 		// A held shield composes with a command that only moves; that is decided once the command has started.
 		// Under fire with no shield (or low), a cover or defend firing keeps the body: the command waits (ShelterHold).
-		if (yield && (agent.sheltering || agent.runHolds)) {
+		if (yield && deferReissue(agent.sheltering, agent.runHolds, agent.building)) {
 			if (!agent.yieldOwed) agent.owedSince = -1L;
 			agent.yieldOwed = true;
 			agent.owedByRun |= agent.runHolds;
+			agent.owedByBuild |= agent.building;
 			agent.owedBaselineId = agent.lastActiveId;
 		}
 		else if (yield && !clutching(agent)) end(agentId, agent, commandYield(agent.scheduler, agent.command, holdsMoving(agent), now));
@@ -528,6 +554,7 @@ public final class ReflexEngine {
 				agent.command = new CommandFollower();
 				agent.yieldOwed = false;
 				agent.owedByRun = false;
+				agent.owedByBuild = false;
 				agent.owedSince = -1L;
 				agent.owedBaselineId = null;
 				changed.add(agentId);
@@ -679,6 +706,14 @@ public final class ReflexEngine {
 		if (ShelterHold.danger(player) || player.isInLava() || player.isOnFire()) agent.lastHazardTick = gameTime;
 		agent.holding = agent.shelter.tick(ShelterHold.on(agent.scheduler.current() != null && ShelterHold.shelters(agent.behaviour),
 				agent.lastSafetyTick, agent.lastHazardTick, gameTime), true, gameTime);
+		// reflex.blazeBoxExit: once the walls are whole and the blaze rests unlit between volleys, a waiting home-walk is let
+		// out of the box (the hold releases) so the body keeps moving home instead of sitting boxed. Never while the blaze is
+		// lit (a volley charging), and never with no walk waiting (an idle stand keeps the box: the #395 standing-fight win).
+		net.minecraft.world.entity.LivingEntity boxShooter = ReflexActions.WallIn.shelterShooter(player);
+		if (ReflexSensors.leaveBlazeBox(ShelterHold.heldWalk(activeType), ReflexActions.WallIn.sheltered(player),
+				boxShooter instanceof net.minecraft.world.entity.monster.Blaze, boxShooter != null, boxShooter != null && boxShooter.isOnFire())) {
+			agent.holding = false;
+		}
 		// The put-off yield is paid once the hold ends, the firing ends, or the command turns out not to be a plain walk
 		// (a fight, escape or spawner back-out takes the body at once).
 		agent.lastActiveId = active == null ? null : active.actionId();
@@ -688,10 +723,14 @@ public final class ReflexEngine {
 		boolean runKeeps = agent.yieldOwed && agent.owedByRun && runHolds(agent, player.level().dimension() == net.minecraft.world.level.Level.END);
 		if (runKeeps && agent.owedSince < 0L) agent.owedSince = gameTime;
 		if (runKeeps && gameTime - agent.owedSince >= RUN_HOLD_MAX_TICKS) runKeeps = false;
-		if (agent.yieldOwed && owedPaid(agent.scheduler.current() != null, runKeeps, agent.holding, replacementStarted && !ShelterHold.heldWalk(activeType))) {
+		// A defend firing still mid-wall-build keeps the owed yield until the walls are whole, so a reissued walk never drops a
+		// half-built box (the one new death in #395). WallIn ends its own build (done or failed), so the hold is self-bounded.
+		boolean buildKeeps = buildKeeps(agent.yieldOwed, agent.owedByBuild, buildingNow(agent));
+		if (agent.yieldOwed && !buildKeeps && owedPaid(agent.scheduler.current() != null, runKeeps, agent.holding, replacementStarted && !ShelterHold.heldWalk(activeType))) {
 			boolean byRun = agent.owedByRun;
 			agent.yieldOwed = false;
 			agent.owedByRun = false;
+			agent.owedByBuild = false;
 			agent.owedSince = -1L;
 			if (agent.scheduler.current() != null && !clutching(agent)) end(agentId, agent, commandYield(agent.scheduler, agent.command, holdsMoving(agent), now));
 			else if (byRun && agent.scheduler.current() == null) {
@@ -831,6 +870,8 @@ public final class ReflexEngine {
 		}
 		agent.sheltering = agent.holding && !inEnd && agent.scheduler.current() != null && ShelterHold.shelters(agent.behaviour);
 		agent.runHolds = runHolds(agent, inEnd);
+		// A defend firing still building its walls holds a reissued walk off until the box is whole (the #395 mid-build death).
+		agent.building = !inEnd && buildingNow(agent);
 		// Between firings a hidden body under the hold waits in its cover: the walk resumes once the danger ends.
 		// Never in the End (a cornered breath run hands the body back to the command on purpose), nor in fire or lava.
 		boolean waitsInCover = agent.holding && active != null && ShelterHold.heldWalk(activeType) && !ShelterHold.shooterSees(player)
