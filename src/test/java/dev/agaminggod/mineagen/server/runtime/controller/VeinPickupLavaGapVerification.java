@@ -48,6 +48,7 @@ public final class VeinPickupLavaGapVerification {
 		verifyMoatRefusedWithGuard();
 		verifyDryDetourTakenWithGuard();
 		verifyDryGapStillJumpedWithGuard();
+		verifyUnseenFallLavaRefusedWithGuard();
 		return assertions;
 	}
 
@@ -86,6 +87,23 @@ public final class VeinPickupLavaGapVerification {
 		check(jumpsGap(plan), "the guard leaves a dry one-wide gap jump alone");
 	}
 
+	/**
+	 * A gap the body would clear whose fall it has not mapped and that hides lava below the rim. The gap floor itself is
+	 * seen clear, so the swept-jump arc is decided and the unguarded walk jumps the gap (the fall only charges exposure
+	 * cost). With the guard, a fall the body cannot read to the bottom as lava-free is refused, so the drop over the
+	 * unmapped shaft is left rather than risked. This is the case the swept-jump check does not already cover (it reads
+	 * only the rim, {@code from.y()-1}), and the one that would fail open if the guard only refused lava it had seen.
+	 */
+	private static void verifyUnseenFallLavaRefusedWithGuard() {
+		PathPlan unguarded = new LocalPathfinder().findPath(deepGapHidingLava(), START, DROP);
+		check(unguarded.outcome() == PathOutcome.FOUND, "with no guard a route over the unmapped-fall gap is found");
+		check(jumpsGap(unguarded), "with no guard the walk jumps a gap whose fall hides lava it has not seen");
+
+		PathPlan guarded = new LocalPathfinder().findPath(deepGapHidingLava().refusesLavaGapJumps(), START, DROP);
+		check(guarded.outcome() != PathOutcome.FOUND, "the guard refuses a gap whose fall it cannot prove lava-free: no route");
+		check(guarded.nodes().isEmpty(), "a refused unmapped-fall plan carries no route");
+	}
+
 	private static boolean jumpsGap(PathPlan plan) {
 		return plan.nodes().stream().anyMatch(node -> node.traversal() == TraversalType.JUMP_GAP);
 	}
@@ -107,6 +125,18 @@ public final class VeinPickupLavaGapVerification {
 		return build(world);
 	}
 
+	/**
+	 * The deck at y 63 from x 0..4 with a one-block gap at x 2. The gap rim (y 63) is seen clear so the body will jump,
+	 * but the shaft below is unmapped (unseen) and hides lava two blocks down, within a slip's reach.
+	 */
+	private static MinecraftNavigationWorld deepGapHidingLava() {
+		World world = new World();
+		for (int x = 0; x <= 4; x++) if (x != 2) world.set(x, 63, 0, STONE);
+		world.set(2, 61, 0, LAVA);
+		for (int y = 62; y >= 59; y--) world.hide(2, y, 0);
+		return build(world);
+	}
+
 	private static MinecraftNavigationWorld build(World world) {
 		return new MinecraftNavigationWorld(world, new SeenTerrain.Reader<>(new SeenTerrain.Memory<>(), world, 1L, null));
 	}
@@ -114,9 +144,15 @@ public final class VeinPickupLavaGapVerification {
 	/** A synthetic block world the body has seen everywhere in reach: explicit blocks, deep stone below, air elsewhere. */
 	static final class World implements BlockGetter, SeenTerrain.Source<BlockState> {
 		private final Map<Long, BlockState> states = new HashMap<>();
+		private final java.util.Set<Long> hidden = new java.util.HashSet<>();
 
 		void set(int x, int y, int z, BlockState state) {
 			states.put(BlockPos.asLong(x, y, z), state);
+		}
+
+		/** Marks a cell the body has not yet seen: {@link #sees} returns false for it though the block is set. */
+		void hide(int x, int y, int z) {
+			hidden.add(BlockPos.asLong(x, y, z));
 		}
 
 		@Override public BlockState getBlockState(BlockPos position) {
@@ -131,6 +167,7 @@ public final class VeinPickupLavaGapVerification {
 		@Override public int getMinY() { return -64; }
 		@Override public BlockState live(int x, int y, int z) { return getBlockState(new BlockPos(x, y, z)); }
 		@Override public boolean sees(int x, int y, int z) {
+			if (hidden.contains(BlockPos.asLong(x, y, z))) return false;
 			return x >= -2 && x <= 6 && z >= -2 && z <= 3 && y >= 54 && y <= 67;
 		}
 		@Override public boolean touches(int x, int y, int z) { return x == 0 && z == 0 && y >= 63 && y <= 65; }
