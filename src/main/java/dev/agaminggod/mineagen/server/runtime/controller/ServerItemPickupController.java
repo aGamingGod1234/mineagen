@@ -48,6 +48,8 @@ public final class ServerItemPickupController implements ServerController {
 	 * drop pickup, which does not hold.
 	 */
 	private KnockbackHolds knockbackHolds;
+	/** The drop-collecting pickup (mine_vein, {@link KillDropCollector}) refuses to jump a gap floored by lava for a drop. */
+	private boolean refuseLavaGapJumps;
 
 	public ServerItemPickupController(ServerPlayer player, ItemEntity item, long startedAt) {
 		this(player, item, startedAt, DEFAULT_TIMEOUT_MS);
@@ -77,6 +79,12 @@ public final class ServerItemPickupController implements ServerController {
 
 	public ServerItemPickupController crouched(boolean crouched) {
 		this.crouched = crouched;
+		return this;
+	}
+
+	/** This pickup's walk never jumps a gap floored by lava: it routes round the lava or, finding no seen way, leaves the drop. */
+	public ServerItemPickupController refusesLavaGapJumps() {
+		this.refuseLavaGapJumps = true;
 		return this;
 	}
 
@@ -144,8 +152,11 @@ public final class ServerItemPickupController implements ServerController {
 					},
 					// The walk limit is checked before every step and may grow once a route is planned, so the walk itself runs
 					// to the call's timeout.
-					() -> walk(currentTarget, pickupRegion, nowEpochMs, remainingNavigationTimeout(timeoutMs, elapsedMs), replansSpent, crouched,
-							keepLevel, startingY, knockbackHolds)
+					() -> {
+						ServerNavigationController move = walk(currentTarget, pickupRegion, nowEpochMs, remainingNavigationTimeout(timeoutMs, elapsedMs), replansSpent, crouched,
+								keepLevel, startingY, knockbackHolds);
+						return refuseLavaGapJumps ? move.refusesLavaGapJumps() : move;
+					}
 			);
 			navigationTarget = currentTarget;
 		}

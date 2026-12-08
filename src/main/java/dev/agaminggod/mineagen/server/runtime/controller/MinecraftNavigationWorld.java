@@ -273,7 +273,36 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	@Override
 	public boolean canJumpGap(GridPosition from, GridPosition to) {
 		// Endpoint clearance alone misses a ceiling above the empty trench: the jump hits it and falls.
-		return canJumpFrom(from) && Boolean.TRUE.equals(sweptJump(from, to));
+		if (!(canJumpFrom(from) && Boolean.TRUE.equals(sweptJump(from, to)))) return false;
+		// A drop-collecting pickup never jumps a gap floored by lava for a drop; the planner routes round it, or the
+		// drop is left (L16 lava-moat, 6 Dec: the mine_vein pickup walk jumped a one-wide lava moat in 3 of 5 trials).
+		return !refuseLavaGapJumps || !gapFlooredByLava(from, to);
+	}
+
+	/** Set by {@link #refusesLavaGapJumps}: a gap jump whose gap is floored by lava is refused at edge generation. */
+	private boolean refuseLavaGapJumps;
+
+	/** Refuses gap jumps over lava, so a route never crosses lava: the drop-collecting pickup walk turns this on. */
+	MinecraftNavigationWorld refusesLavaGapJumps() {
+		refuseLavaGapJumps = true;
+		return this;
+	}
+
+	/**
+	 * The one-wide gap a jump from {@code from} to {@code to} clears is floored by lava: lava in the gap cell or in the
+	 * fall under it, before any floor, within a slip's reach (LocalPathfinder#MAX_DROP_BLOCKS). Read lava-specific
+	 * ({@link #isLava}, not {@link Cell#HAZARD}, which also covers fire a gap jump may legally clear), over the same column
+	 * {@link #gapExposureCost} reads for its cost.
+	 */
+	private boolean gapFlooredByLava(GridPosition from, GridPosition to) {
+		int gx = (from.x() + to.x()) / 2;
+		int gz = (from.z() + to.z()) / 2;
+		int gy = from.y();
+		for (int depth = 0; depth <= dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_DROP_BLOCKS + 1; depth++) {
+			if (isLava(stateAt(gx, gy - depth, gz))) return true;
+			if (depth > 0 && cellAt(gx, gy - depth, gz) == Cell.SAFE_SUPPORT) return false;
+		}
+		return false;
 	}
 
 	private static final double[] JUMP_SPEEDS = {0.25D, 0.1D, 0.1D, 0.25D};

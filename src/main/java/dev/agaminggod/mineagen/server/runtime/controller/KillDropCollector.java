@@ -41,6 +41,8 @@ public final class KillDropCollector {
 	/** Set by {@link #makingRoom}: who may Q-drop junk to make room for a drop; null leaves a drop with no room behind. */
 	private java.util.function.Predicate<ServerPlayer> mayDrop;
 	private int roomStacks;
+	/** Set by {@link #refusingLavaGaps}: each drop's pickup walk refuses to jump a gap floored by lava (mine_vein's ore collect). */
+	private boolean refuseLavaGaps;
 	/**
 	 * A drop that fell over an edge below the feet: the pickup walk stops at the brink, which will not step off onto
 	 * ground it has not seen (22 Nov checkpoints: a rod fell off a fortress deck, the walk timed out at the brink and the
@@ -71,6 +73,12 @@ public final class KillDropCollector {
 
 	public KillDropCollector crouched(boolean crouched) {
 		this.crouched = crouched;
+		return this;
+	}
+
+	/** Each drop's walk never crosses lava: a gap floored by lava is not jumped, so the drop is left rather than crossed for. */
+	public KillDropCollector refusingLavaGaps() {
+		this.refuseLavaGaps = true;
 		return this;
 	}
 
@@ -185,6 +193,7 @@ public final class KillDropCollector {
 				if (!InventoryRoom.canTake(player, item.getItem())) { notes.add("left " + label + ": INVENTORY_FULL"); continue; }
 			}
 			current = new ServerItemPickupController(player, item, nowEpochMs, left).crouched(crouched);
+			if (refuseLavaGaps) current.refusesLavaGapJumps();
 			currentLabel = label;
 			currentId = id;
 		}

@@ -161,6 +161,8 @@ public final class ServerNavigationController implements ServerController {
 	private long stallTimeoutMs = STALL_TIMEOUT_MS;
 	private int maxReplans = MAX_REPLANS;
 	private boolean seenRouteOnly;
+	/** The drop-collecting pickup walk refuses a gap jump over lava, so its route never crosses lava for a drop. */
+	private boolean refuseLavaGapJumps;
 	private Vec3 shieldToward;
 	private Map<BlockPos, BlockState> walkedGround = Map.of();
 
@@ -240,6 +242,12 @@ public final class ServerNavigationController implements ServerController {
 	 */
 	ServerNavigationController seenRouteOnly() {
 		this.seenRouteOnly = true;
+		return this;
+	}
+
+	/** Refuses a gap jump over lava so this route never crosses lava: the drop-collecting pickup walk turns this on. */
+	ServerNavigationController refusesLavaGapJumps() {
+		this.refuseLavaGapJumps = true;
 		return this;
 	}
 
@@ -1960,6 +1968,7 @@ public final class ServerNavigationController implements ServerController {
 			}
 		}
 		if (movementLevel != null) navigationWorld.onLevel(movementLevel);
+		if (refuseLavaGapJumps) navigationWorld.refusesLavaGapJumps();
 		return portalAware(navigationWorld);
 	}
 

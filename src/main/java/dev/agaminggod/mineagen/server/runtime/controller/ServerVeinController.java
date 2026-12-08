@@ -487,7 +487,7 @@ public final class ServerVeinController implements ServerController {
 		String text = facts(now) + (why == null ? "" : "; " + why) + left(player);
 		if (kind == VeinPlan.Kind.VEIN && mayTake != null && anyAlive(player, drops) && deadline - now > 1_000L) {
 			minedText = text;
-			collector = new KillDropCollector(drops, mayTake, now, Math.min(COLLECT_MS, deadline - now - 500L));
+			collector = new KillDropCollector(drops, mayTake, now, Math.min(COLLECT_MS, deadline - now - 500L)).refusingLavaGaps();
 			phase = Phase.COLLECT;
 			return TickResult.running(progress());
 		}
