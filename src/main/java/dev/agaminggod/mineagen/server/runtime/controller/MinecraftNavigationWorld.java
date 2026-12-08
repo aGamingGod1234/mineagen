@@ -289,23 +289,24 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	}
 
 	/**
-	 * The one-wide gap a jump from {@code from} to {@code to} clears holds no lava the body could fall into: the fall under
-	 * the gap, read down to a slip's reach (LocalPathfinder#MAX_DROP_BLOCKS), is seen the whole way and lava-free, whether
-	 * it ends at a seen floor or stays open (a deep dry shaft). Lava seen in the column, or a cell the body has not seen
-	 * before any floor (it cannot rule lava out there), is not proven safe. Read lava-specific ({@link #isLava}, not
-	 * {@link Cell#HAZARD}, which also covers fire a gap jump may legally clear), over the column {@link #gapExposureCost}
-	 * reads for its cost.
+	 * The one-wide gap a jump from {@code from} to {@code to} clears holds no lava a slip could drop into: the whole fall
+	 * under the gap, read from the rim down to where it stops, is seen and lava-free. The scan ends at the first cell that
+	 * halts a fall ({@link Cell#SAFE_SUPPORT}, {@link Cell#BLOCKED} or {@link Cell#WATER}) with no lava seen above it:
+	 * proven safe. Lava seen anywhere in the fall, a cell the body has not seen before the fall stops (it cannot rule lava
+	 * out there), or a fall that reaches the world floor without ever stopping is not proven safe. Read lava-specific
+	 * ({@link #isLava}, not {@link Cell#HAZARD}, which also covers fire a gap jump may legally clear): a non-lava hazard in
+	 * the fall only keeps the scan going, so it can never let lava through.
 	 */
 	private boolean gapProvenLavaFree(GridPosition from, GridPosition to) {
 		int gx = (from.x() + to.x()) / 2;
 		int gz = (from.z() + to.z()) / 2;
-		int gy = from.y();
-		for (int depth = 1; depth <= dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_DROP_BLOCKS + 1; depth++) {
-			BlockState state = stateAt(gx, gy - depth, gz);
+		for (int gy = from.y() - 1; !level.isOutsideBuildHeight(gy); gy--) {
+			BlockState state = stateAt(gx, gy, gz);
 			if (state == null || isLava(state)) return false;
-			if (cellAt(gx, gy - depth, gz) == Cell.SAFE_SUPPORT) return true;
+			Cell cell = cellAt(gx, gy, gz);
+			if (cell == Cell.SAFE_SUPPORT || cell == Cell.BLOCKED || cell == Cell.WATER) return true;
 		}
-		return true;
+		return false;
 	}
 
 	private static final double[] JUMP_SPEEDS = {0.25D, 0.1D, 0.1D, 0.25D};

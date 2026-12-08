@@ -49,6 +49,7 @@ public final class VeinPickupLavaGapVerification {
 		verifyDryDetourTakenWithGuard();
 		verifyDryGapStillJumpedWithGuard();
 		verifyUnseenFallLavaRefusedWithGuard();
+		verifyDeepSeenLavaRefusedWithGuard();
 		return assertions;
 	}
 
@@ -104,6 +105,21 @@ public final class VeinPickupLavaGapVerification {
 		check(guarded.nodes().isEmpty(), "a refused unmapped-fall plan carries no route");
 	}
 
+	/**
+	 * A gap the body would clear whose fall drops onto seen lava six blocks down, past a short slip's reach. The rim is
+	 * seen clear so the unguarded walk jumps it; the guard reads the fall to the lava and refuses, leaving the drop. This
+	 * is the case a guard that looked only a few blocks under the rim would miss.
+	 */
+	private static void verifyDeepSeenLavaRefusedWithGuard() {
+		PathPlan unguarded = new LocalPathfinder().findPath(deepLavaPit(), START, DROP);
+		check(unguarded.outcome() == PathOutcome.FOUND, "with no guard a route over the deep-lava pit is found");
+		check(jumpsGap(unguarded), "with no guard the walk jumps a gap whose fall lands in lava six blocks down");
+
+		PathPlan guarded = new LocalPathfinder().findPath(deepLavaPit().refusesLavaGapJumps(), START, DROP);
+		check(guarded.outcome() != PathOutcome.FOUND, "the guard reads the whole fall and refuses the deep-lava gap: no route");
+		check(guarded.nodes().isEmpty(), "a refused deep-lava plan carries no route");
+	}
+
 	private static boolean jumpsGap(PathPlan plan) {
 		return plan.nodes().stream().anyMatch(node -> node.traversal() == TraversalType.JUMP_GAP);
 	}
@@ -134,6 +150,17 @@ public final class VeinPickupLavaGapVerification {
 		for (int x = 0; x <= 4; x++) if (x != 2) world.set(x, 63, 0, STONE);
 		world.set(2, 61, 0, LAVA);
 		for (int y = 62; y >= 59; y--) world.hide(2, y, 0);
+		return build(world);
+	}
+
+	/**
+	 * The deck at y 63 from x 0..4 with a one-block gap at x 2; the whole fall is seen, dry down to lava six blocks below
+	 * the body (y 58), well past the few blocks under the rim a short-sighted guard would read.
+	 */
+	private static MinecraftNavigationWorld deepLavaPit() {
+		World world = new World();
+		for (int x = 0; x <= 4; x++) if (x != 2) world.set(x, 63, 0, STONE);
+		world.set(2, 58, 0, LAVA);
 		return build(world);
 	}
 
