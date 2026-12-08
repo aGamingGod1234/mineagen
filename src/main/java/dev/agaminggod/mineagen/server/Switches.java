@@ -110,6 +110,8 @@ public final class Switches {
 		new Switch("reflex.throwRoom", "MINEAGEN_THROW_ROOM", null, "server", true, OFF_WORD, null, "default-on"),
 		// ReflexSensors.java blazeCharge: class load (tests reassign it).
 		new Switch("reflex.blazeCharge", "MINEAGEN_BLAZE_CHARGE", null, "server", true, OFF_WORD, null, "default-on"),
+		// ReflexSensors.java blazeBoxExit: class load (tests reassign it).
+		new Switch("reflex.blazeBoxExit", "MINEAGEN_BLAZE_BOX_EXIT", null, "server", true, OFF_WORD, null, "default-on"),
 		// Watcher.java enabled(): per call.
 		new Switch("watch", null, "mineagen.watch", "server", false, TRUE_WORD, null, "diagnostic"),
 		// ReflexScheduler.java rearmTicks(): per disable; property or env.

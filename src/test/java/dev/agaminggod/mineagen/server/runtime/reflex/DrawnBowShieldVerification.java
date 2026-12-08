@@ -25,6 +25,7 @@ public final class DrawnBowShieldVerification {
 		raiseLeavesTimeBeforeTheRelease();
 		loadedCrossbowAimedAtTheBodyIsDrawn();
 		chargingBlazeIsAShotComing();
+		leaveTheBlazeBoxInTheLull();
 		headFacingIsHorizontal();
 		bouncedArrowIsNoShot();
 		grazingArrowIsMetWhereItStrikes();
@@ -85,6 +86,33 @@ public final class DrawnBowShieldVerification {
 			check(!ReflexSensors.charging(true, true), "with reflex.blazeCharge off the glow is not read (the A/B off arm)");
 		} finally {
 			ReflexSensors.blazeCharge = saved;
+		}
+	}
+
+	/**
+	 * reflex.blazeBoxExit: once a body has walled in from a blaze, a waiting home-walk leaves the box in the lull between
+	 * volleys (the blaze alive but unlit), never while it is lit (a volley charging) and never with no walk waiting (an idle
+	 * stand keeps the box, so the #395 standing-fight win stands). Off is the A/B off arm: the box is kept while the blaze lives.
+	 */
+	private static void leaveTheBlazeBoxInTheLull() {
+		boolean saved = ReflexSensors.blazeBoxExit;
+		try {
+			ReflexSensors.blazeBoxExit = true;
+			check(ReflexSensors.leaveBlazeBox(true, true, true, true, false),
+					"a home-walk waiting in a blaze box leaves it in the lull (the blaze alive but resting unlit)");
+			check(!ReflexSensors.leaveBlazeBox(true, true, true, true, true),
+					"it does not leave while the blaze is lit (a volley charging): it would step into the three fireballs");
+			check(!ReflexSensors.leaveBlazeBox(false, true, true, true, false),
+					"with no home-walk waiting (an idle stand) the box is kept: the standing-fight win stands");
+			check(!ReflexSensors.leaveBlazeBox(true, false, true, true, false),
+					"with no closed box round the body there is nothing to leave");
+			check(!ReflexSensors.leaveBlazeBox(true, true, false, true, false),
+					"a box whose shooter is not a blaze (a skeleton) has no between-volley lull to read");
+			ReflexSensors.blazeBoxExit = false;
+			check(!ReflexSensors.leaveBlazeBox(true, true, true, true, false),
+					"with reflex.blazeBoxExit off the box is kept while the blaze lives (the #395 off arm)");
+		} finally {
+			ReflexSensors.blazeBoxExit = saved;
 		}
 	}
 

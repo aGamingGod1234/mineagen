@@ -329,6 +329,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'reflex.blazeCharge', env: 'MINEAGEN_BLAZE_CHARGE', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A blaze glowing at the body (it charges for 3 s before its three fireballs) counts as a shot coming, so a body with no shield walls in before the first fireball instead of after it. Fight rooms on main: every shieldless blaze fight walled in only after a fireball had cost it 7.5 to 11.5 health. off is the A/B off arm.',
 		readers: ['ReflexSensors.java blazeCharge (class load)'] }),
+	// ReflexSensors.java blazeBoxExit: static, class load (tests reassign it).
+	entry({ name: 'reflex.blazeBoxExit', env: 'MINEAGEN_BLAZE_BOX_EXIT', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'Once a body has walled in from a blaze and the walls bought safety, a home-walk waiting under the shelter hold is let out of the box in the lull between volleys (the blaze alive but resting unlit), so the body keeps moving home instead of sitting boxed. It is never let out while the blaze is lit (a volley charging), and with no home-walk waiting (an idle stand) the box is kept. off is the A/B off arm.',
+		readers: ['ReflexSensors.java blazeBoxExit (class load)'] }),
 	// Watcher.java enabled(): per call.
 	entry({ name: 'watch', property: 'mineagen.watch', side: 'server', default: false, parser: flag({ token: 'true', means: 'on', trim: true, anyCase: true }), status: 'diagnostic',
 		reason: 'Writes the arena-watch progress and danger logs the quality reports read; off on players\' servers because it scans the world every few ticks.',

@@ -3766,6 +3766,13 @@ final class ReflexActions {
 			return Defend.nearestChaser(player, PACK_RANGE) >= PACK_RANGE;
 		}
 
+		/** The living shooter the body's current wall-in closed round it, or null (no shelter, or it is gone). For reflex.blazeBoxExit. */
+		static LivingEntity shelterShooter(ServerPlayer player) {
+			Shelter shelter = SHELTERS.get(player.getUUID());
+			if (shelter == null) return null;
+			return player.level().getEntity(shelter.shooterId()) instanceof LivingEntity shooter && shooter.isAlive() ? shooter : null;
+		}
+
 		/** Range within which a living ranged mob that sees the body makes a roofless shelter no cover. */
 		static final double ROOFLESS_SHOOTER_RANGE = 24.0D;
 
