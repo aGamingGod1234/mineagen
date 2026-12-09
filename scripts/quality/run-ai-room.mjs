@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // One AI room: a practice room played by the real model through the production coordinator.
-//   node scripts/quality/run-ai-room.mjs ROOMS.json ROOM_ID OUT_DIR JAR [--model M] [--effort E] [--service-tier T]
+//   node scripts/quality/run-ai-room.mjs ROOMS.json ROOM_ID OUT_DIR JAR [--provider codex|claude] [--model M] [--effort E] [--service-tier T]
 // ROOMS.json is a scenario file (scripts/quality/ai-rooms.json): seed, goal text, setup, durationBudgetMs (the time
 // cap) and successCheck, plus aiRoom { standIn, pass: { noDamage } }. The room plays through run-ladder.mjs, the same
 // runner the route ladder uses: run-scenarios.mjs starts a fresh fixed-seed server, applies the setup, launches the
@@ -19,12 +19,16 @@
 // the warm pool wipes on every lease and return, so even a room killed with -9 leaves no copy on a reusable machine) and
 // deletes it after. A machine without the codex CLI gets @openai/codex@CODEX_CLI_VERSION (default below) under ~/.local.
 // When Codex rewrote the sign-in during the room, the room exits 4 and says so; room-batch stops the batch on it.
+// Claude (--provider claude; default model claude-opus-5-5): CLAUDE_AUTH_FILE holds one line, CLAUDE_CODE_OAUTH_TOKEN=...
+// or ANTHROPIC_API_KEY=..., which the room puts in its own environment for the coordinator's Claude Code; nothing is
+// written beside it. A machine without the claude CLI gets @anthropic-ai/claude-code@CLAUDE_CLI_VERSION under ~/.local.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmod, copyFile, cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { defaultServiceTier } from '../../coordinator/src/constants.mjs';
 import { ladderRow, parseLadderArgs, runLadder } from './run-ladder.mjs';
 import { finishRun } from './lib/fixture-run.mjs';
 
@@ -51,6 +55,8 @@ export async function signInChanged(sentHash, files) {
 }
 
 export const CODEX_CLI_VERSION = '0.171.0';
+export const CLAUDE_CLI_VERSION = '2.1.337';
+const DEFAULT_MODELS = { codex: 'gpt-6.2-sol', claude: 'claude-opus-5-5' };
 export const SIGN_IN_REFRESHED_EXIT = 4;
 
 // Windows runs codex and npm through their .cmd shims, which only a shell can start; the arguments here are fixed words.
@@ -84,9 +90,34 @@ export async function prepareCodex(env = process.env, { exec = execFileSync, pla
 	return { cli, home, sentHash, cleanup: () => home ? rm(home, { recursive: true, force: true }) : Promise.resolve() };
 }
 
-const USAGE = `Usage: run-ai-room.mjs ROOMS.json ROOM_ID OUT_DIR JAR [--model gpt-6.2-sol] [--effort low] [--service-tier default]
-	Plays one AI room with the Codex provider. Requires JAVA_HOME, ARENA_HEADLESS_SERVER_TEMPLATE, SLOT_PORT_BASE and a
-	signed-in codex CLI on PATH. Exit 1 = the room was failed, exit 2 = invalid evidence; --descriptive exits 0.`;
+/** Puts a signed-in claude CLI within reach of the coordinator: the sign-in line from CLAUDE_AUTH_FILE goes into env. */
+export async function prepareClaude(env = process.env, { exec = execFileSync, platform = process.platform, userHome = os.homedir() } = {}) {
+	const prefix = path.join(userHome, '.local');
+	env.PATH = [platform === 'win32' ? prefix : path.join(prefix, 'bin'), env.PATH].filter(Boolean).join(platform === 'win32' ? ';' : ':');
+	const run = runTool(exec, platform);
+	const wanted = env.CLAUDE_CLI_VERSION ?? CLAUDE_CLI_VERSION;
+	if (!/^[0-9A-Za-z.+-]+$/.test(wanted)) throw new Error(`CLAUDE_CLI_VERSION must be a version, got ${wanted}`);
+	const version = () => { try { return run('claude', ['--version'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; } };
+	let cli = version();
+	if (!cli || (env.CLAUDE_CLI_VERSION && cli.split(/\s+/)[0] !== wanted)) {
+		run('npm', ['install', '-g', '--prefix', prefix, `@anthropic-ai/claude-code@${wanted}`], { env, stdio: ['ignore', 'ignore', 'inherit'], timeout: 5 * 60_000 });
+		cli = version();
+		if (!cli) throw new Error(`claude CLI ${wanted} did not install`);
+	}
+	// Only the sign-in the room was given reaches Claude Code: no inherited key, token, endpoint or config folder.
+	if (env.CLAUDE_AUTH_FILE) {
+		const line = (await readFile(env.CLAUDE_AUTH_FILE, 'utf8')).trim();
+		const match = /^(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY)=(\S+)$/.exec(line);
+		if (!match) throw new Error('CLAUDE_AUTH_FILE must hold one line: CLAUDE_CODE_OAUTH_TOKEN=... or ANTHROPIC_API_KEY=...');
+		for (const key of ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CONFIG_DIR']) delete env[key];
+		env[match[1]] = match[2];
+	}
+	return { cli, home: null, sentHash: null, cleanup: () => Promise.resolve() };
+}
+
+const USAGE = `Usage: run-ai-room.mjs ROOMS.json ROOM_ID OUT_DIR JAR [--provider codex|claude] [--model gpt-6.2-sol] [--effort low] [--service-tier default (Codex) | priority (Claude)]
+	Plays one AI room with the Codex provider (or Claude). Requires JAVA_HOME, ARENA_HEADLESS_SERVER_TEMPLATE, SLOT_PORT_BASE and a
+	signed-in codex CLI on PATH (Claude: CLAUDE_AUTH_FILE or a signed-in claude CLI). Exit 1 = the room was failed, exit 2 = invalid evidence; --descriptive exits 0.`;
 
 /** The room's row from the ladder's run: pass, counters, and every reason the evidence is not complete. */
 export function aiRoomRow(room, run, { startedAt, finishedAt }) {
@@ -125,8 +156,9 @@ export function aiRoomRow(room, run, { startedAt, finishedAt }) {
 		tickRate: 20, startedAt, finishedAt };
 }
 
-export function aiRoomLadderArgs({ rooms, id, out, jar, model = 'gpt-6.2-sol', effort = 'low', serviceTier = 'default', env = process.env }) {
-	return ['--scenario-file', rooms, '--scenarios', id, '--provider', 'codex', '--model', model, '--effort', effort, '--service-tier', serviceTier,
+export function aiRoomLadderArgs({ rooms, id, out, jar, provider = 'codex', model = DEFAULT_MODELS[provider], effort = 'low', serviceTier = defaultServiceTier(provider), env = process.env }) {
+	if (!(provider in DEFAULT_MODELS)) throw new Error(`--provider takes codex or claude, got ${provider}`);
+	return ['--scenario-file', rooms, '--scenarios', id, '--provider', provider, '--model', model, '--effort', effort, '--service-tier', serviceTier,
 		'--jar', jar, '--out', path.join(out, 'ladder'), '--port-base', String(env.SLOT_PORT_BASE),
 		'--java', path.join(env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java'), '--server-template', env.ARENA_HEADLESS_SERVER_TEMPLATE];
 }
@@ -137,7 +169,7 @@ async function main(args) {
 	const [rooms, id, out, jar, ...rest] = argv;
 	const flags = {};
 	for (let i = 0; i < rest.length; i += 2) {
-		if (!['--model', '--effort', '--service-tier'].includes(rest[i]) || !rest[i + 1]) throw new Error(`unexpected argument ${rest[i]}\n${USAGE}`);
+		if (!['--provider', '--model', '--effort', '--service-tier'].includes(rest[i]) || !rest[i + 1]) throw new Error(`unexpected argument ${rest[i]}\n${USAGE}`);
 		flags[rest[i].slice(2).replace(/-(\w)/g, (_, ch) => ch.toUpperCase())] = rest[i + 1];
 	}
 	if (!rooms || !id || !out || !jar) throw new Error(USAGE);
@@ -149,13 +181,13 @@ async function main(args) {
 	const startedAt = Date.now();
 	let row, codex = null;
 	try {
-		codex = await prepareCodex();
+		codex = flags.provider === 'claude' ? await prepareClaude() : await prepareCodex();
 		const options = parseLadderArgs(aiRoomLadderArgs({ rooms: path.resolve(rooms), id: room.id, out: path.resolve(out), jar: path.resolve(jar), ...flags }));
 		const [run] = await runLadder(options);
 		const refreshed = codex.sentHash ? await signInChanged(codex.sentHash, [path.join(codex.home, 'auth.json'), ...(run?.artifacts ? [path.join(run.artifacts, 'provider-workspaces', 'minecraft-agent', '.codex-home', 'auth.json')] : [])]) : null;
 		// The run's own artifacts sit outside OUT on a machine the batch wipes, so a room whose copy failed has no evidence.
 		const copyError = await keepArtifacts(run, path.resolve(out));
-		row = { ...aiRoomRow(room, run, { startedAt, finishedAt: Date.now() }), codexCli: codex.cli, signInRefreshed: Boolean(refreshed) };
+		row = { ...aiRoomRow(room, run, { startedAt, finishedAt: Date.now() }), [flags.provider === 'claude' ? 'claudeCli' : 'codexCli']: codex.cli, signInRefreshed: Boolean(refreshed) };
 		if (copyError) (row.integrity ??= []).push({ file: 'artifacts', error: `evidence not kept: ${copyError}` });
 		if (refreshed) {
 			(row.integrity ??= []).push({ file: 'sign-in', error: 'Codex refreshed the sign-in during this room: stop the batch, the other copies may be signed out' });

@@ -19,7 +19,7 @@ if [ -f "$F/OUTAGE" ]; then
   echo "connection refused" >&2; exit 1; fi
 [ -f "$F/$1/VANISH" ] && { echo "sandbox not found: $1" >&2; exit 1; }
 map() { case $1 in bx_*:*) echo "$F/\${1%%:*}/\${1#*:}";; *) echo "$1";; esac; }
-seed() { mkdir -p "$1/rooms/jdk/bin" "$1/rooms/template-26.3/mods" "$1/.local/bin"; : > "$1/rooms/jdk/bin/java"; chmod +x "$1/rooms/jdk/bin/java"; printf '#!/bin/bash\\necho codex-cli 0.1.0\\n' > "$1/.local/bin/codex"; chmod +x "$1/.local/bin/codex"; }
+seed() { mkdir -p "$1/rooms/jdk/bin" "$1/rooms/template-26.3/mods" "$1/.local/bin"; : > "$1/rooms/jdk/bin/java"; chmod +x "$1/rooms/jdk/bin/java"; printf '#!/bin/bash\\necho codex-cli 0.1.0\\n' > "$1/.local/bin/codex"; chmod +x "$1/.local/bin/codex"; printf '#!/bin/bash\\necho 2.1.0 \\(Claude Code\\)\\n' > "$1/.local/bin/claude"; chmod +x "$1/.local/bin/claude"; }
 case $cmd in
   ssh) id=$1; shift; [ "$1" = -- ] && shift; [ -f "$F/$id.deleted" ] && { echo gone >&2; exit 255; }
     # A STALLSSH file makes every ssh hang for minutes in a child that holds the pipes, as a stalled ssh under boat does.
@@ -63,7 +63,7 @@ esac
 // game.sh ID ARM SP MINUTES SALT MODEL EFFORT; the run folder sits under ~/ck like a real one. A REFRESH file in the fake root makes the game's own sign-in copy change.
 export const FAKE_GAME = `#!/bin/bash
 id=$1; dir=$HOME/ck/games/$id; raw=$HOME/ck/arms/runs/$id; mkdir -p "$raw/.codex-home" "$raw/server" "$dir/report"; echo world > "$raw/server/level.dat"
-echo "$1 $2 model=$6 effort=$7 auth=$(head -c 40 "$HOME/.codex/auth.json") $(grep -s '^ARENA_BUILD_COMMIT=' "$HOME/ck/arms/$2/env")" >> "$FAKE_BOAT_ROOT/launches.log"
+echo "$1 $2 model=$6 effort=$7 auth=$(head -c 40 "$HOME/.codex/auth.json" 2>/dev/null) provider=\${8:-} claude=$(head -c 40 "$HOME/ck/claude-home/auth.json" 2>/dev/null) $(grep -s '^ARENA_BUILD_COMMIT=' "$HOME/ck/arms/$2/env")" >> "$FAKE_BOAT_ROOT/launches.log"
 # A RECORD file gives the game a replay and a world the way a recording server leaves them, and names the run folder at once.
 [ -f "$FAKE_BOAT_ROOT/RECORD" ] && { mkdir -p "$raw/server/recordings/players/agent" "$raw/server/headless-w"; echo replay > "$raw/server/recordings/players/agent/r.zip"; echo world > "$raw/server/headless-w/level.dat"; echo secret > "$raw/server/server.properties"; echo "Running q: $raw" > "$dir/run.log"; }
 # A NODONE file makes each game's first launch end without a done file, as when the launch ssh dropped first.
@@ -122,6 +122,7 @@ export function setup({ refresh = false, record = false, plan: overrides = {} } 
 	const bin = path.join(root, 'bin'); mkdirSync(bin);
 	writeFileSync(path.join(bin, 'boat'), FAKE_BOAT); chmodSync(path.join(bin, 'boat'), 0o755);
 	writeFileSync(path.join(bin, 'codex'), '#!/bin/bash\necho codex-cli 0.1.0\n'); chmodSync(path.join(bin, 'codex'), 0o755);
+	writeFileSync(path.join(bin, 'claude'), '#!/bin/bash\necho "2.1.0 (Claude Code)"\n'); chmodSync(path.join(bin, 'claude'), 0o755);
 	writeFileSync(path.join(bin, 'eatmydata'), '#!/bin/bash\nexec "$@"\n'); chmodSync(path.join(bin, 'eatmydata'), 0o755);
 	writeFileSync(path.join(root, 'fake-game.sh'), FAKE_GAME);
 	if (refresh) writeFileSync(path.join(root, 'REFRESH'), '');
@@ -130,6 +131,7 @@ export function setup({ refresh = false, record = false, plan: overrides = {} } 
 		mkdirSync(path.join(home, 'rooms/template-26.3/mods'), { recursive: true });
 		mkdirSync(path.join(home, 'rooms/jdk/bin'), { recursive: true }); writeFileSync(path.join(home, 'rooms/jdk/bin/java'), ''); chmodSync(path.join(home, 'rooms/jdk/bin/java'), 0o755);
 		mkdirSync(path.join(home, '.local/bin'), { recursive: true }); writeFileSync(path.join(home, '.local/bin/codex'), '#!/bin/bash\necho codex-cli 0.1.0\n'); chmodSync(path.join(home, '.local/bin/codex'), 0o755);
+		writeFileSync(path.join(home, '.local/bin/claude'), '#!/bin/bash\necho "2.1.0 (Claude Code)"\n'); chmodSync(path.join(home, '.local/bin/claude'), 0o755);
 	}
 	// A tiny arm checkout (the batch packs git archive REF plus coordinator/node_modules).
 	const arm = path.join(root, 'arm'); mkdirSync(path.join(arm, 'coordinator/node_modules'), { recursive: true });
@@ -141,6 +143,7 @@ export function setup({ refresh = false, record = false, plan: overrides = {} } 
 	writeFileSync(path.join(root, 'mod.jar'), 'jar'); writeFileSync(path.join(root, 'sp.json'), '{}');
 	writeFileSync(path.join(root, 'lithium-fabric-0.1+mc26.3.jar'), 'lithium');
 	mkdirSync(path.join(root, 'signin')); writeFileSync(path.join(root, 'signin/auth.json'), '{"tokens":"fake"}');
+	writeFileSync(path.join(root, 'claude-signin.env'), 'CLAUDE_CODE_OAUTH_TOKEN=fake-claude-token\n');
 	const plan = { minutes: 1, deadline: new Date(Date.now() + 3 * 3_600_000).toISOString(), codexHome: path.join(root, 'signin'),
 		vms: ['bx_aaaaaaaa', 'bx_bbbbbbbb'], drain: 'delete', copyConcurrency: 2, lithium: path.join(root, 'lithium-fabric-0.1+mc26.3.jar'),
 		arms: { main: { root: arm, ref: 'HEAD', jar: path.join(root, 'mod.jar') }, other: { root: arm, ref: 'HEAD', jar: path.join(root, 'mod.jar'), env: { A_SWITCH: 'on', B_SWITCH: '2' } } },

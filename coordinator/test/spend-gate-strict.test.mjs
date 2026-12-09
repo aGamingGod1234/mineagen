@@ -80,3 +80,19 @@ test('strict CLI keep-all context edit launches, but server compaction cannot re
  }
  assert.equal(outbound.length, 1);
 });
+
+test('strict gateway admits the request shape Claude Code 2.1.3xx sends: a text system message with effort, omitted thinking', async t => {
+ const { outbound, send } = await fixture(t);
+ const environment = { role: 'system', content: [{ type: 'text', text: '# Environment', cache_control: { type: 'ephemeral' } }], output_config: { effort: 'low' } };
+ const body = { ...request(), messages: [{ role: 'user', content: 'play' }, environment], thinking: { type: 'adaptive', display: 'omitted' }, output_config: { effort: 'low' },
+  context_management: { edits: [{ type: 'clear_thinking_20251015', keep: 'all' }] }, metadata: { user_id: 'x' }, tools: [], stream: true };
+ assert.equal(await send(body, '/v1/messages?beta=true'), 200);
+ assert.equal(outbound.length, 1);
+ // A system message stays text only, and per-message settings are limited to effort.
+ for (const message of [{ ...environment, content: [{ type: 'tool_use', id: 'x', name: 'act', input: {} }] }, { ...environment, output_config: { effort: 'low', task_budget: 1 } },
+  { ...environment, role: 'developer' }, { role: 'user', content: 'play', output_config: { effort: 'turbo' } }]) {
+  assert.equal(await send({ ...body, messages: [{ role: 'user', content: 'play' }, message] }), 400, JSON.stringify(message));
+ }
+ assert.equal(await send({ ...body, thinking: { type: 'adaptive', display: 'full' } }), 400);
+ assert.equal(outbound.length, 1);
+});

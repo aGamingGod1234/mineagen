@@ -202,6 +202,12 @@ export async function installCodex(id, { authFile, version, signal = null }) {
 	await upload(id, authFile, '.codex/auth.json', { signal });
 	return (await remote(id, 'chmod 600 ~/.codex/auth.json; sha256sum ~/.codex/auth.json | cut -c1-64', { signal })).trim();
 }
+/** Installs the given Claude Code version under ~/.local (the npm package; checked by its own --version). */
+export async function installClaude(id, { version, signal = null }) {
+	if (!/^[0-9][0-9A-Za-z.+-]*$/.test(version)) throw new Error(`bad claude version ${version}`);
+	await remote(id, `set -e; [ "$(~/.local/bin/claude --version 2>/dev/null | awk '{print $1}')" = ${quote(version)} ] || npm i -g --prefix ~/.local @anthropic-ai/claude-code@${quote(version)} >/dev/null 2>&1
+[ "$(~/.local/bin/claude --version | awk '{print $1}')" = ${quote(version)} ]`, { timeoutMs: 15 * 60_000, signal });
+}
 export const codexSignInHash = async id => (await remote(id, 'sha256sum ~/.codex/auth.json | cut -c1-64')).trim();
 // A sign-in or folder that is not there is fine; a removal that fails (a folder no longer writable) rejects, so callers
 // retry it or name the machine as still signed in instead of marking it clean.

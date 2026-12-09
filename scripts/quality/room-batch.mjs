@@ -35,6 +35,7 @@
 // a run without Lithium only when that template has none.
 // AI rooms (the real model plays the room through the production coordinator), instead of --commands and --arm:
 //   node scripts/quality/room-batch.mjs --player model --jar JAR --codex-auth AUTH.json [--ai-rooms ROOMS.json]
+//     (or --provider claude --claude-auth FILE holding one CLAUDE_CODE_OAUTH_TOKEN=... line, to play the rooms with Claude)
 //     [--rooms NAME,...] [--repeats N] [--no-script] [--model M] --pool boat --vms N --out FRESH_DIR
 // plays each chosen room of ROOMS.json (default scripts/quality/ai-rooms.json) N times with arm "ai" (run-ai-room.mjs)
 // beside arm "script" (the room's practice-room stand-in), both on JAR at 20 ticks per second (lib/ai-room-lines.mjs).
@@ -57,7 +58,7 @@ import { extraStartsWanted, warmBoatPool } from './lib/boat-warm.mjs';
 import { parseWindowsHosts, windowsPool } from './lib/windows-pool.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const USAGE = 'Usage: room-batch.mjs --commands ROOMS.txt --arm NAME=JAR [--arm NAME=JAR] --pool boat|windows --vms N --out FRESH_DIR [--code REF] [--snapshot NAME] [--type TYPE] [--room-timeout MIN] [--name PREFIX] [--idle-ttl MIN] [--extra-starts] [--machines ID,...] [--valid N] [--keep-worlds] [--delete-started] [--ephemeral] [--no-lithium] [--dry-run]\n       room-batch.mjs --player model --jar JAR --codex-auth AUTH.json [--ai-rooms ROOMS.json] [--rooms NAME,...] [--repeats N] [--no-script] [--model M] --pool boat --vms N --out FRESH_DIR [...]';
+const USAGE = 'Usage: room-batch.mjs --commands ROOMS.txt --arm NAME=JAR [--arm NAME=JAR] --pool boat|windows --vms N --out FRESH_DIR [--code REF] [--snapshot NAME] [--type TYPE] [--room-timeout MIN] [--name PREFIX] [--idle-ttl MIN] [--extra-starts] [--machines ID,...] [--valid N] [--keep-worlds] [--delete-started] [--ephemeral] [--no-lithium] [--dry-run]\n       room-batch.mjs --player model --jar JAR --codex-auth AUTH.json | --provider claude --claude-auth TOKEN.env [--ai-rooms ROOMS.json] [--rooms NAME,...] [--repeats N] [--no-script] [--model M] --pool boat --vms N --out FRESH_DIR [...]';
 
 function parseFlags(argv) {
 	const flags = { arms: [] };
@@ -87,13 +88,17 @@ if (flags.player !== undefined) {
 	if (flags.player !== 'model') fail('--player takes model (the default player is the room\'s own script)');
 	if (flags.commands || flags.arms.length) fail('--player model makes its own room lines and arms: give --jar, not --commands or --arm');
 	if (!flags.jar || !existsSync(flags.jar)) fail('--player model needs --jar JAR');
+	// --provider claude plays the model rooms with Claude, signed in from --claude-auth (one CLAUDE_CODE_OAUTH_TOKEN=... line).
+	const provider = flags.provider ?? 'codex';
+	if (!['codex', 'claude'].includes(provider)) fail('--provider takes codex or claude');
 	// Several sign-ins (comma-separated, or --codex-auth given more than once) are taken in turn, room by room.
-	const authFiles = String(flags.codexAuth ?? process.env.ROOM_BATCH_CODEX_AUTH ?? '').split(',').map(item => item.trim()).filter(Boolean);
-	if (!authFiles.length || authFiles.some(file => !existsSync(file))) fail('--player model needs the Codex sign-in file: --codex-auth FILE[,FILE] or ROOM_BATCH_CODEX_AUTH');
+	const authFiles = String((provider === 'claude' ? flags.claudeAuth ?? process.env.ROOM_BATCH_CLAUDE_AUTH : flags.codexAuth ?? process.env.ROOM_BATCH_CODEX_AUTH) ?? '').split(',').map(item => item.trim()).filter(Boolean);
+	if (!authFiles.length || authFiles.some(file => !existsSync(file))) fail(provider === 'claude' ? '--provider claude needs the Claude sign-in file: --claude-auth FILE or ROOM_BATCH_CLAUDE_AUTH'
+		: '--player model needs the Codex sign-in file: --codex-auth FILE[,FILE] or ROOM_BATCH_CODEX_AUTH');
 	const roomsFile = path.resolve(flags.aiRooms ?? path.join(root, 'scripts/quality/ai-rooms.json'));
 	try {
 		const chosen = selectAiRooms(JSON.parse(readFileSync(roomsFile, 'utf8')).scenarios, flags.rooms);
-		commandsText = aiRoomCommands({ scenarios: chosen, roomsPath: roomsFile, repeats: Number(flags.repeats ?? 1), script: !flags.noScript, authFiles: authFiles.map(file => path.resolve(file)), model: flags.model ?? null });
+		commandsText = aiRoomCommands({ scenarios: chosen, roomsPath: roomsFile, repeats: Number(flags.repeats ?? 1), script: !flags.noScript, authFiles: authFiles.map(file => path.resolve(file)), model: flags.model ?? null, provider });
 	} catch (error) { fail(error.message); }
 	flags.arms = [{ name: AI_ARM, jar: flags.jar }, ...(flags.noScript ? [] : [{ name: SCRIPT_ARM, jar: flags.jar }])];
 }

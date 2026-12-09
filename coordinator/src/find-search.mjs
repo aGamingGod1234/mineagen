@@ -22,7 +22,7 @@ export const caveLog = (blockId, y, dimension, bodyY = Infinity) => /_(log|stem)
 	&& (dimension ?? 'minecraft:overworld') === 'minecraft:overworld' && y < TREE_MIN_Y && !(Number.isFinite(bodyY) && y >= bodyY - CAVE_LOG_MARGIN);
 export const MIN_FIND_WITHIN = 16;
 export const MAX_FIND_WITHIN = 2048;
-// Every tool call is held by the provider for at most 600 s (MCP_TOOL_TIMEOUT); a search ends in time to report.
+// A search ends inside the 600 s action ceiling (MAX_DURATION_MS) in time to report.
 export const DEFAULT_FIND_TIMEOUT_MS = 540_000;
 export const MAX_FIND_TIMEOUT_MS = 570_000;
 const MIN_LEG_MS = 5_000;
