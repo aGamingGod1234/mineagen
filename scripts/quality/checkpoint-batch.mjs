@@ -9,6 +9,10 @@
 //     "arms": { "main": { "root": "/checkout", "ref": "COMMIT", "jar": "/main.jar", "env": {} }, "int": { ..., "effort": "medium", "model": "..." } },
 //       (an arm's effort and model replace the plan's for that arm only; every arm of a repeat still shares its salt)
 //     "meter": { "command": "prints the percent of the Codex allowance left", "floorPercent": 10 },
+//     "provider": "codex" (default) or "claude", plan-wide or per arm (an arm's provider replaces the plan's, so Claude and
+//       GPT can play the same salts side by side; a Claude arm names its own model, such as claude-opus-5-5),
+//     "claudeSignIn": "/file/holding/CLAUDE_CODE_OAUTH_TOKEN=... or ANTHROPIC_API_KEY=..." (one line; needed by Claude games),
+//     "maxCostUsd": 100 (each game's run-long cap; Claude play goes through run-long's local gateway, which stops the game there),
 //     "copyConcurrency": 8 (games copied home at once), "drain": "delete" (delete every machine, listed ones too, once it has no further game),
 //     "savepoints": { "nether": { "file": "/sp/9-nether-entry-123456789-v2.json", "repeats": 4, "targets": ["fortress", "blaze_rod"], "arms": ["main", "int"] } } }  (arms optional: default all)
 //   A save point { "fresh": true } in place of "file" plays a new random world with an empty inventory (no save point,
@@ -21,8 +25,8 @@
 //   machine whose copy failed is kept (retried up to 3 times), and the last line of batch.log names it.
 // Each arm is `git archive REF` of its root plus that root's coordinator/node_modules, and its jar. Every repeat of a
 // save point draws one loot salt that all arms share (lib/checkpoint-batch-core.mjs). A game runs scripts/quality/run-long.mjs
-// --checkpoint under eatmydata (boat disks sync slowly; see lib/boat-pool.mjs) with the Codex provider, the observer cap in
-// log mode and the arm's env. Listed machines (vms) are kept for reuse, since boat starts are scarce; machines the batch
+// --checkpoint under eatmydata (boat disks sync slowly; see lib/boat-pool.mjs) with the arm's provider (Codex: the observer
+// cap in log mode; Claude: the Claude Code version installed here, signed in from claudeSignIn) and the arm's env. Listed machines (vms) are kept for reuse, since boat starts are scarce; machines the batch
 // created (create, spares) are deleted when it ends, and with drain "delete" every machine is deleted as soon as it has no
 // further game, because an idle machine bills in full. A created machine has a boat deadline (--ttl) that each pass
 // pushes back while the batch runs, so a runner that dies (SIGKILL, a reboot) leaves no machine billing for long.
@@ -64,7 +68,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boat, createMachine, destroyMachine, download, extendMachine, installCodex, machineState, quote, remote, removeCodexSignIn, upload, waitHydrated } from './lib/boat-pool.mjs';
+import { boat, createMachine, destroyMachine, download, extendMachine, installClaude, installCodex, machineState, quote, remote, removeCodexSignIn, upload, waitHydrated } from './lib/boat-pool.mjs';
 import { readArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
 import { canStart, codexHomes, expandPlan, loseGame, nextGame, restartStalled, routeGame, scoreGame, summarize, summaryText } from './lib/checkpoint-batch-core.mjs';
@@ -100,8 +104,27 @@ if (flag('score')) {
 const plan = JSON.parse(await readFile(path.resolve(flag('plan')), 'utf8'));
 const out = path.resolve(flag('out'));
 const games = expandPlan(plan);
+// Which model family plays each game: the arm's provider, else the plan's, else Codex.
+const PROVIDERS = new Set(['codex', 'claude']);
+for (const [name, arm] of Object.entries(plan.arms)) {
+	const provider = arm.provider ?? plan.provider ?? 'codex';
+	if (!PROVIDERS.has(provider)) throw new Error(`arm ${name}: provider must be codex or claude`);
+	const model = arm.model ?? plan.model;
+	if (provider === 'claude' && !/^claude-/.test(model ?? '')) throw new Error(`arm ${name}: a Claude arm needs a Claude model (arm or plan "model", such as claude-opus-5-5)`);
+}
+for (const game of games) game.provider ??= plan.arms[game.arm].provider ?? plan.provider ?? 'codex';
+const playsCodex = games.some(g => g.provider === 'codex'), playsClaude = games.some(g => g.provider === 'claude');
+if (plan.maxCostUsd !== undefined && !(Number.isFinite(plan.maxCostUsd) && plan.maxCostUsd > 0)) throw new Error('maxCostUsd must be a positive number of dollars');
+const maxCostUsd = plan.maxCostUsd ?? 100;
+// The Claude sign-in: one NAME=value line the game exports. It goes to each machine as ~/ck/claude-home/auth.json, so the
+// sign-off that removes every auth.json under ~/ck (removeCodexSignIn) and the copy-back's auth.json exclusion cover it.
+const claudeSignIn = playsClaude ? path.resolve(plan.claudeSignIn ?? '') : null;
+if (playsClaude) {
+	if (!plan.claudeSignIn || !existsSync(claudeSignIn)) throw new Error('Claude games need claudeSignIn: a file holding CLAUDE_CODE_OAUTH_TOKEN=... or ANTHROPIC_API_KEY=...');
+	if (!/^(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY)=\S+\n?$/.test(readFileSync(claudeSignIn, 'utf8'))) throw new Error('claudeSignIn must hold one line: CLAUDE_CODE_OAUTH_TOKEN=... or ANTHROPIC_API_KEY=...');
+}
 // Each game gets its sign-in copied to its machine just before it starts (game.account picks it; see expandPlan).
-const authFiles = codexHomes(plan).map(home => path.join(home, 'auth.json'));
+const authFiles = playsCodex ? codexHomes(plan).map(home => path.join(home, 'auth.json')) : [];
 for (const file of authFiles) if (!existsSync(file)) throw new Error(`no Codex sign-in at ${file}`);
 const authFile = authFiles[0];
 for (const [name, point] of Object.entries(plan.savepoints)) if (!point.fresh && !existsSync(point.file)) throw new Error(`save point ${name}: no file ${point.file}`);
@@ -126,7 +149,7 @@ const recordingKit = plan.recording ? (() => {
 const keepsWorlds = plan.keepWorld === true || Boolean(recordingKit);
 if (/^rbpool/.test(plan.name ?? '')) throw new Error('plan.name must not start with rbpool: the warm-pool guard deletes unleased rbpool machines');
 if (args.includes('--dry-run')) {
-	for (const g of games) console.log(`${g.id} salt ${g.salt} sign-in ${g.account + 1} ${g.model} ${g.effort}`);
+	for (const g of games) console.log(`${g.id} salt ${g.salt} ${g.provider === 'claude' ? 'Claude sign-in' : `sign-in ${g.account + 1}`} ${g.model} ${g.effort}`);
 	console.log(`${games.length} games, ${plan.minutes} min each, last start ${new Date(Date.parse(plan.deadline) - (plan.minutes + 10) * 60_000).toISOString()}`);
 	process.exit(0);
 }
@@ -140,7 +163,9 @@ await mkdir(path.join(out, 'pkg'), { recursive: true });
 const log = async line => { const text = `${new Date().toISOString()} ${line}`; console.log(text); await appendFile(path.join(out, 'batch.log'), `${text}\n`).catch(() => {}); };
 // launchedAuth: the sign-in hash each running game was launched with, kept out of state.json.
 const authShas = authFiles.map(sha), launchedAuth = new Map();
-const codexVersion = execFileSync('codex', ['--version'], { encoding: 'utf8' }).trim().split(/\s+/).pop();
+const codexVersion = playsCodex ? execFileSync('codex', ['--version'], { encoding: 'utf8' }).trim().split(/\s+/).pop() : null;
+// Machines get the Claude Code version this computer runs ("2.1.337 (Claude Code)").
+const claudeVersion = playsClaude ? execFileSync('claude', ['--version'], { encoding: 'utf8' }).trim().split(/\s+/)[0] : null;
 
 // Package each arm once.
 const pkgs = {};
@@ -158,10 +183,17 @@ const freshFile = path.join(out, 'pkg', 'fresh.json');
 await writeFile(freshFile, 'FRESH\n');
 const gameScript = path.join(out, 'pkg', 'game.sh');
 await writeFile(gameScript, `#!/bin/bash
-# game.sh ID ARM SAVEPOINT_FILE MINUTES SALT MODEL EFFORT: one game on this machine; writes ~/ck/games/ID/done when it ends.
-id=$1 arm=$2 sp=$3 mins=$4 salt=$5 model=$6 effort=$7
+# game.sh ID ARM SAVEPOINT_FILE MINUTES SALT MODEL EFFORT PROVIDER: one game on this machine; writes ~/ck/games/ID/done when it ends.
+id=$1 arm=$2 sp=$3 mins=$4 salt=$5 model=$6 effort=$7 provider=\${8:-codex}
 dir=$HOME/ck/games/$id; mkdir -p "$dir"; echo $$ > "$dir/sid"
-unset OPENAI_API_KEY CODEX_API_KEY ANTHROPIC_API_KEY CODEX_HOME MINEAGEN_CODEX_FAILOVER_HOMES
+unset OPENAI_API_KEY CODEX_API_KEY ANTHROPIC_API_KEY CODEX_HOME MINEAGEN_CODEX_FAILOVER_HOMES CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CONFIG_DIR
+# Claude plays through run-long's local spend gateway, which stops the game at the cost cap; Codex is observer-metered.
+if [ "$provider" = claude ]; then
+  while IFS='=' read -r key value; do case $key in CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY) export "$key=$value";; esac; done < "$HOME/ck/claude-home/auth.json"
+  play=(--provider claude --model "$model" --effort "$effort" --service-tier default)
+else
+  play=(--provider codex --model "$model" --effort "$effort" --service-tier default --codex-observer-cap yes --spend-cap-mode log)
+fi
 # The batch's other sign-in, when it has one: the coordinator moves to it if this game's account runs dry or logs out.
 [ -f "$HOME/ck/failover-codex-home/auth.json" ] && export MINEAGEN_CODEX_FAILOVER_HOMES="$HOME/ck/failover-codex-home"
 while IFS='=' read -r key value; do [ -n "$key" ] && export "$key=$value"; done < "$HOME/ck/arms/$arm/env"
@@ -171,8 +203,7 @@ cd "$HOME/ck/arms/$arm/$arm" || exit 1
 # A fresh save point's file holds only FRESH: a new world with an empty inventory, no save point. The repeat's salt is
 # its world seed, so every arm of a repeat plays the same world.
 start=(--checkpoint "$sp" --random-salt "$salt"); grep -qx FRESH "$sp" && start=(--seed "$salt")
-eatmydata node scripts/quality/run-long.mjs --provider codex --model "$model" --effort "$effort" --service-tier default \\
-  --codex-observer-cap yes --spend-cap-mode log "\${start[@]}" --budget-minutes "$mins" --max-total-cost-usd 100 \\
+eatmydata node scripts/quality/run-long.mjs "\${play[@]}" "\${start[@]}" --budget-minutes "$mins" --max-total-cost-usd ${maxCostUsd} \\
   --ledger "$dir/ledger.json" --port-base 26900 --jar "$HOME/ck/arms/$arm/mod.jar" --coordinator-root "$HOME/ck/arms/$arm/$arm" \\
   --java "$HOME/rooms/jdk/bin/java" --server-template "$template" --out "$dir/report" > "$dir/run.log" 2>&1 < /dev/null
 echo "exit $? $(date -Is)" > "$dir/done"
@@ -198,7 +229,7 @@ async function meterOk() {
 }
 
 // Sign-in health (lib/signin-health.mjs): readings[i] is sign-in i's last probe, taken at most every cacheMinutes.
-const probe = args.includes('--no-signin-probe') ? null : probeSettings(plan, codexVersion);
+const probe = args.includes('--no-signin-probe') || !playsCodex ? null : probeSettings(plan, codexVersion);
 let probedAt = 0, readings = [];
 const health = () => authFiles.map((_, i) => readings[i]?.health);
 const allSlow = () => Boolean(probe) && readings.length === authFiles.length && readings.every(r => r.health === 'slow');
@@ -222,6 +253,8 @@ async function pickGame(list) {
 	if (!first || !probe) return first;
 	await checkSignIns();
 	for (const game of [first, ...list.filter(g => g.state === 'queued' && g !== first)]) {
+		// The probe reads Codex sign-ins; a Claude game has its own sign-in and starts as planned.
+		if (game.provider === 'claude') return game;
 		const account = routeGame(game, games, health(), { maxPerSignIn: probe.maxPerSignIn });
 		if (account === null) {
 			if (!holding.has(game.id)) { holding.add(game.id); await log(`${game.id} waits: sign-in ${game.account + 1} is slow and no other sign-in can take it`); }
@@ -237,7 +270,7 @@ async function pickGame(list) {
 	return null;
 }
 
-const state = { plan: { ...plan, codexHome: '(private)', codexHomes: authFiles.map((_, i) => `(private sign-in ${i + 1})`) }, startedAt: new Date().toISOString(), codexVersion, arms: pkgs, games, machines: [] };
+const state = { plan: { ...plan, codexHome: '(private)', codexHomes: authFiles.map((_, i) => `(private sign-in ${i + 1})`), ...(plan.claudeSignIn ? { claudeSignIn: '(private)' } : {}) }, startedAt: new Date().toISOString(), codexVersion, claudeVersion, arms: pkgs, games, machines: [] };
 const save = async () => { await writeFile(path.join(out, 'state.json.tmp'), JSON.stringify(state, null, 2)); await rename(path.join(out, 'state.json.tmp'), path.join(out, 'state.json')); };
 let created = 0, spares = plan.spares ?? 0, stopped = false, aborted = false, abortedAt = 0, interrupts = 0, wake = () => {};
 // Every boat call of the loop (preparing, launching, checking, copying home) carries this signal, so an abort kills a
@@ -310,8 +343,11 @@ async function addRequested() {
 async function prepare(vm) {
 	await remote(vm.id, 'set -e; mkdir -p ~/ck/arms ~/ck/sp ~/ck/games; command -v eatmydata >/dev/null; test -x ~/rooms/jdk/bin/java', live);
 	vm.signInRemoved = false;
-	const want = sha(authFile), hash = await installCodex(vm.id, { authFile, version: codexVersion, ...live });
-	if (hash !== want) throw new Error(`sign-in copy on ${vm.id} does not match its source`);
+	if (playsCodex) {
+		const want = sha(authFile), hash = await installCodex(vm.id, { authFile, version: codexVersion, ...live });
+		if (hash !== want) throw new Error(`sign-in copy on ${vm.id} does not match its source`);
+	}
+	if (playsClaude) await installClaude(vm.id, { version: claudeVersion, ...live });
 	for (const [name, pkg] of Object.entries(pkgs)) {
 		await upload(vm.id, pkg.tar, `ck/arms/${name}.tar.gz`, live);
 		await upload(vm.id, plan.arms[name].jar, `ck/arms/${name}.jar`, live);
@@ -401,6 +437,15 @@ function dropDue(vm, live, since) {
 	return live === false || Date.now() - vm[since] > LOST_AFTER_MS;
 }
 async function launch(vm, game) {
+	if (game.provider === 'claude') {
+		// Marked before the upload, as for Codex: a launch that fails after the sign-in landed must still have it taken off.
+		vm.signInRemoved = false;
+		await remote(vm.id, 'mkdir -p ~/ck/claude-home && chmod 700 ~/ck/claude-home', live);
+		await upload(vm.id, claudeSignIn, 'ck/claude-home/auth.json', live);
+		const copied = (await remote(vm.id, 'chmod 600 ~/ck/claude-home/auth.json; sha256sum ~/ck/claude-home/auth.json | cut -c1-64', live)).trim();
+		if (copied !== sha(claudeSignIn)) throw new Error(`the Claude sign-in did not copy intact to ${vm.id}`);
+		return startGame(vm, game, 'the Claude sign-in');
+	}
 	// Codex on this computer refreshed the sign-in at its source: this game and later ones take the new copy.
 	const source = sha(authFiles[game.account]);
 	if (source !== authShas[game.account]) { authShas[game.account] = source; await log(`SIGN-IN REFRESHED at its source (sign-in ${game.account + 1}): later games take the new copy`); }
@@ -421,11 +466,14 @@ async function launch(vm, game) {
 		if (copiedFailover !== failoverSource) throw new Error(`sign-in ${failover + 1} did not copy intact to ${vm.id}`);
 	}
 	launchedAuth.set(game.id, failoverSource === null ? [source] : [source, failoverSource]);
+	return startGame(vm, game, `sign-in ${game.account + 1}`);
+}
+async function startGame(vm, game, signIn) {
 	vm.launchFailingSince = null;
 	game.state = 'running'; game.attempts++; game.machine = vm.id; game.startedAt = new Date().toISOString(); vm.game = game.id;
 	game.timingOut = false; game.localCopyFailures = 0;
-	await remote(vm.id, `rm -rf ~/ck/games/${game.id}; mkdir -p ~/ck/games/${game.id}\nsetsid nohup ~/ck/game.sh ${game.id} ${game.arm} "$HOME/ck/sp/${game.savepoint}.json" ${plan.minutes} ${game.salt} ${quote(game.model)} ${quote(game.effort)} > /dev/null 2>&1 < /dev/null &\necho started`, live);
-	await log(`started ${game.id} on ${vm.id} (salt ${game.salt}, sign-in ${game.account + 1}, ${game.model} at ${game.effort} effort, attempt ${game.attempts})`);
+	await remote(vm.id, `rm -rf ~/ck/games/${game.id}; mkdir -p ~/ck/games/${game.id}\nsetsid nohup ~/ck/game.sh ${game.id} ${game.arm} "$HOME/ck/sp/${game.savepoint}.json" ${plan.minutes} ${game.salt} ${quote(game.model)} ${quote(game.effort)} ${quote(game.provider)} > /dev/null 2>&1 < /dev/null &\necho started`, live);
+	await log(`started ${game.id} on ${vm.id} (salt ${game.salt}, ${signIn}, ${game.model} at ${game.effort} effort, attempt ${game.attempts})`);
 }
 
 async function fetch(vm, game) {
@@ -436,7 +484,7 @@ async function fetch(vm, game) {
 if [ -n "$raw" ] && [ -d "$raw" ]; then rm -rf raw; mkdir raw
   if (set -o pipefail; tar -C "$raw" --exclude=server --exclude=.codex-home --exclude=auth.json --exclude=rcon-password.txt --exclude=secret.txt -cf - . | tar -C raw -xf -); then ${keepsWorlds ? 'worlds=yes; for w in $(find "$raw/server" -maxdepth 2 -name level.dat -printf \'%h\\n\'); do tar -C "$(dirname "$w")" -czf "world-$(basename "$w").tgz" "$(basename "$w")" || worlds=no; done; ' : 'worlds=yes; '}if [ -d "$raw/server/recordings" ]; then tar -C "$raw/server" -cf recordings.tar recordings || worlds=no; fi; if [ $worlds = yes ]; then rm -rf "$raw/server"; else staged=no; echo world-failed; fi; else staged=no; rm -rf raw; echo stage-failed; fi; fi
 [ -n "$raw" ] && find "$raw" -path '*.codex-home/auth.json' -exec sha256sum {} + 2>/dev/null | cut -c1-64 | sed 's/^/run=/'
-[ $staged = yes ] && tar --exclude=auth.json --exclude=.codex-home -czf ../${game.id}.tgz . && echo ok; echo tgz=$(sha256sum ../${game.id}.tgz | cut -c1-64); sha256sum ~/.codex/auth.json | cut -c1-64`, { timeoutMs: 15 * 60_000, ...live });
+[ $staged = yes ] && tar --exclude=auth.json --exclude=.codex-home -czf ../${game.id}.tgz . && echo ok; echo tgz=$(sha256sum ../${game.id}.tgz | cut -c1-64); { sha256sum ~/.codex/auth.json 2>/dev/null || echo none; } | cut -c1-64`, { timeoutMs: 15 * 60_000, ...live });
 	const lines = text.trim().split('\n'), remoteSha = lines.pop();
 	// The game's coordinator works on its own copy of the sign-in (.codex-home under the run folder), so a refresh during
 	// the game shows there, not in ~/.codex: both are compared with the copy the game was launched with.
@@ -444,7 +492,8 @@ if [ -n "$raw" ] && [ -d "$raw" ]; then rm -rf raw; mkdir raw
 	// The copy was the source as it was at launch; a refresh there stays there and is removed at the end.
 	// A game that failed over to the other sign-in holds that copy instead, which is no refresh.
 	const launched = launchedAuth.get(game.id) ?? [authShas[game.account]];
-	const changed = [remoteSha, ...runShas].some(hash => !launched.includes(hash));
+	// A Claude game carries no Codex sign-in of its own: a Codex copy on its machine belongs to other games.
+	const changed = game.provider !== 'claude' && [remoteSha, ...runShas].some(hash => !launched.includes(hash));
 	if (changed) await log(`SIGN-IN REFRESHED on ${vm.id}${runShas.some(h => !launched.includes(h)) ? ' (the game\'s own copy)' : ''}: Codex refreshed it there; the batch plays on`);
 	// No "ok" means tar failed on the machine (its disk full, say): a machine-side failure, not a local one, so it counts
 	// against the machine instead of being copied again forever. The sign-in hashes above were already compared.
