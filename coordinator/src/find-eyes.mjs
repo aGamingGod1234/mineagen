@@ -349,6 +349,9 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			if (!current && !last.dropId && !last.searchedDrop && gap > 4 && gap <= DROP_SEARCH_BLOCKS) {
 				last.searchedDrop = true;
 				const end = await act('travel_to', bounded({ x: dropAt.x, z: dropAt.z, tolerance: last.droppedAt ? 1 : 2, build: true }));
+				// A walk a mob cut short is walked again on the next find, not counted as searched (eye room g1, 10 Dec: the
+				// eye 12 blocks off was named left behind after a hostile stopped the only walk there).
+				if (keep && end?.reasonCode === 'FIND_DANGER') last.searchedDrop = false;
 				if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
 				if (Number.isFinite(last.eyesAfter) && eyesHeld(o) > last.eyesAfter) continue;
 				current = visibleDrop();
@@ -370,6 +373,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			if (!current && point(landed) && !last.steppedOn && Math.hypot(landed.x - o.player.x, landed.z - o.player.z) <= 4) {
 				last.steppedOn = true;
 				const end = await act('move_to', { x: landed.x, y: Math.abs(landed.y - o.player.y) <= 2 ? landed.y : o.player.y, z: landed.z, tolerance: 0.5, sprint: false });
+				if (keep && end?.reasonCode === 'FIND_DANGER') last.steppedOn = false;
 				if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
 				if (Number.isFinite(last.eyesAfter) && eyesHeld(o) > last.eyesAfter) continue;
 				current = visibleDrop();

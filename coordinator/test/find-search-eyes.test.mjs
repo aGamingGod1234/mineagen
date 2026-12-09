@@ -430,3 +430,21 @@ test('kept, an eye lost from view at the hand is followed by a climb and a secon
 		});
 	}
 });
+test('kept, a walk to a dropped eye that a mob cut short is walked again on the next find', async () => {
+	for (const value of ['on', undefined]) {
+		await withKeep(value, async () => {
+			const b = fake({ eyes: 12, event: flight({ outcome: 'dropped', droppedAt: { x: -12, y: 70, z: 0 } }) });
+			const original = b.act;
+			let cut = true;
+			b.act = async (type, args, options) => {
+				if (type === 'travel_to' && cut && Math.round(args.x) === -12) { cut = false; b.calls.push({ type, args }); return { state: 'FAILED', reasonCode: 'HOSTILE_NEAR', interruptedBy: 'HOSTILE_NEAR' }; }
+				return original(type, args, options);
+			};
+			const first = await searchFor(target, b);
+			assert.equal(first.reasonCode, 'FIND_DANGER');
+			await searchFor(target, b);
+			const walks = b.calls.filter(c => c.type === 'travel_to' && Math.round(c.args.x) === -12).length;
+			assert.equal(walks, value === 'on' ? 2 : 1);
+		});
+	}
+});
