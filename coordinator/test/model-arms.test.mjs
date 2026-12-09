@@ -151,10 +151,15 @@ test('run-long takes --spend-cap-mode log for Codex only and records the cap mod
 		const options = parseLongArgs([...base, '--out', path.join(dir, 'out'), '--ledger', path.join(dir, 'ledger.json'), '--provider', 'codex', '--model', 'gpt-6.2-sol', '--codex-observer-cap', 'yes', '--spend-cap-mode', 'log']);
 		let seen;
 		const crossed = { at: 1, atMs: 300_000, capUsd: 3.6, spentUsd: 3.2, perCallUsd: 0.5 };
+		// checkpoint-batch.mjs names the unpacked arm's commit in ARENA_BUILD_COMMIT; the game record carries it.
+		const savedCommit = process.env.ARENA_BUILD_COMMIT;
+		process.env.ARENA_BUILD_COMMIT = '3DAA9ED55ABC';
 		const report = await runLong(options, { execute: async (o) => { seen = o; return { jar: null, runs: [{ termination: 'PASSED', measurementStatus: 'MEASURED', observerErrors: [], metrics: { modelCalls: 1, costEstimateUsd: 3.9 }, unmeteredProviderCalls: 0, spendCap: { mode: 'log', capUsd: 3.6, crossed } }] }; } });
 		assert.equal(seen.definitions[0].spendCapMode, 'log');
 		assert.equal(seen.definitions[0].spendCapUsd, 3.6);
+		if (savedCommit === undefined) delete process.env.ARENA_BUILD_COMMIT; else process.env.ARENA_BUILD_COMMIT = savedCommit;
 		assert.equal(seen.model, 'gpt-6.2-sol');
+		assert.equal(report.build.commit, '3daa9ed55abc', 'the named commit is the record\'s commit');
 		assert.deepEqual(report.spendCap, { mode: 'log', stopAtUsd: 3.6, crossed });
 		assert.deepEqual(report.stop, { kind: 'other', reason: report.timeline.stopReason });
 		assert.deepEqual(stopOf({ operatorStop: { reason: 'OPERATOR_STALL_45MIN' }, timeline: { stopReason: 'ENDED_EARLY:INTERRUPTED_SIGTERM' } }), { kind: 'stall', reason: 'OPERATOR_STALL_45MIN' });

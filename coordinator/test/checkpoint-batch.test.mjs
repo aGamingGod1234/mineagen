@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canStart, expandPlan, loseGame, nextGame, reentry, restartStalled, scoreGame, summarize, summaryText } from '../../scripts/quality/lib/checkpoint-batch-core.mjs';
+import { canStart, expandPlan, loseGame, moveWithPartners, nextGame, pairSplits, reentry, restartStalled, routeGame, scoreGame, summarize, summaryText } from '../../scripts/quality/lib/checkpoint-batch-core.mjs';
 
 const plan = () => ({
 	minutes: 90, deadline: '2026-11-22T01:00:00+08:00', codexHome: '/x',
@@ -102,15 +102,54 @@ test('checkpoint batch plays a save point only with the arms it lists', () => {
 	assert.throws(() => expandPlan(p), /arms must list arms of the plan/);
 });
 
-test('checkpoint batch splits every arm evenly over the sign-ins and gives the arms of a repeat different ones', () => {
+test('checkpoint batch puts both arms of a repeat on one world and one sign-in, and rotates repeats over the sign-ins', () => {
 	const p = plan(); p.codexHomes = ['/one', '/two']; delete p.codexHome; p.savepoints.nether.repeats = 4;
 	const games = expandPlan(p, { salt: () => 1 });
 	for (const arm of ['main', 'int']) {
 		const mine = games.filter(g => g.arm === arm && g.savepoint === 'nether').map(g => g.account);
 		assert.equal(mine.filter(a => a === 0).length, mine.filter(a => a === 1).length, arm);
 	}
-	for (const repeat of [1, 2, 3, 4]) assert.deepEqual(new Set(games.filter(g => g.savepoint === 'nether' && g.repeat === repeat).map(g => g.account)).size, 2);
+	for (const repeat of [1, 2, 3, 4]) assert.equal(new Set(games.filter(g => g.savepoint === 'nether' && g.repeat === repeat).map(g => g.account)).size, 1, `nether r${repeat} on one sign-in`);
+	assert.deepEqual(games.filter(g => g.savepoint === 'nether').map(g => `${g.id}:${g.account + 1}`),
+		['nether-r1-main:1', 'nether-r1-int:1', 'nether-r2-int:2', 'nether-r2-main:2', 'nether-r3-main:1', 'nether-r3-int:1', 'nether-r4-int:2', 'nether-r4-main:2'],
+		'A then B on one world, B then A on the next, sign-ins alternating by repeat');
+	assert.deepEqual(pairSplits(games.map(g => ({ ...g, state: 'done' }))), []);
 	assert.ok(expandPlan(plan(), { salt: () => 1 }).every(g => g.account === 0));
+});
+
+test('checkpoint batch keeps three arms, odd repeats and a save point with fewer arms paired on one world and sign-in', () => {
+	const p = plan(); p.codexHomes = ['/one', '/two']; delete p.codexHome;
+	p.arms.third = { root: '/c', ref: 'HEAD', jar: '/c.jar' };
+	p.savepoints.nether.repeats = 3; p.savepoints.eyes.repeats = 3; p.savepoints.eyes.arms = ['main', 'third'];
+	let n = 0;
+	const games = expandPlan(p, { salt: () => ++n });
+	for (const point of ['nether', 'eyes']) for (const repeat of [1, 2, 3]) {
+		const mine = games.filter(g => g.savepoint === point && g.repeat === repeat);
+		assert.equal(mine.length, point === 'nether' ? 3 : 2);
+		assert.equal(new Set(mine.map(g => g.salt)).size, 1, `${point} r${repeat}: one world`);
+		assert.equal(new Set(mine.map(g => g.account)).size, 1, `${point} r${repeat}: one sign-in`);
+	}
+	// The two save points start on different sign-ins, so with odd repeats neither sign-in carries every extra game.
+	assert.notEqual(games.find(g => g.savepoint === 'nether' && g.repeat === 1).account, games.find(g => g.savepoint === 'eyes' && g.repeat === 1).account);
+	assert.deepEqual(games.filter(g => g.savepoint === 'nether' && g.repeat === 2).map(g => g.arm), ['third', 'int', 'main'], 'the order flips each repeat');
+});
+
+test('checkpoint batch moves a pair together off a slow sign-in and reports a pair whose arms played apart', () => {
+	const p = plan(); p.codexHomes = ['/one', '/two']; delete p.codexHome;
+	const games = expandPlan(p, { salt: () => 1 });
+	const [first, second] = games.filter(g => g.savepoint === 'nether' && g.repeat === 1);
+	const to = routeGame(first, games, ['slow', 'healthy']);
+	assert.equal(to, 1);
+	assert.deepEqual(moveWithPartners(games, first, to), [second.id]);
+	assert.equal(second.account, 1, 'the queued partner follows');
+	assert.deepEqual(second.movedFrom, [1]);
+	assert.equal(routeGame(second, games, ['slow', 'healthy']), 1);
+	// A partner that already started stays where it played, and the summary lists the pair as split.
+	const [a, b] = games.filter(g => g.savepoint === 'nether' && g.repeat === 2);
+	Object.assign(a, { state: 'done' });
+	assert.deepEqual(moveWithPartners(games, b, 0), []);
+	b.state = 'running';
+	assert.deepEqual(pairSplits(games), [{ savepoint: 'nether', repeat: 2, signIns: { int: 2, main: 1 } }]);
 });
 
 test('checkpoint batch plays a fresh world (fresh: true, no file) and allows windows up to the launcher limit of 6 hours', () => {
@@ -141,6 +180,12 @@ test('checkpoint batch crosses model and effort per arm on one shared salt per r
 	}
 	const byArm = Object.fromEntries(games.filter(g => g.repeat === 1 && g.savepoint === 'nether').map(g => [g.arm, `${g.model} ${g.effort}`]));
 	assert.deepEqual(byArm, { old: 'gpt-6.2-sol low', now: 'gpt-6.2-sol low', think: 'gpt-6.2-sol medium', other: 'gpt-x high' });
+	assert.ok(games.every(g => g.provider === 'codex'), 'codex unless an arm names its provider');
+	p.arms.other.provider = 'claude';
+	assert.deepEqual(expandPlan(p, { salt: () => 1 }).filter(g => g.repeat === 1 && g.savepoint === 'nether').map(g => `${g.arm} ${g.provider}`).sort(), ['now codex', 'old codex', 'other claude', 'think codex']);
+	assert.equal(summarize(expandPlan(p, { salt: () => 1 }), p).find(r => r.arm === 'other').provider, 'claude');
+	p.arms.other.provider = 'gemini';
+	assert.throws(() => expandPlan(p), /arm other: provider must be codex or claude/);
 	// Without plan values the defaults of the launch line before per-arm settings stay.
 	const bare = plan();
 	assert.deepEqual([...new Set(expandPlan(bare, { salt: () => 1 }).map(g => `${g.model} ${g.effort}`))], ['gpt-6.2-sol low']);
@@ -168,6 +213,7 @@ test('checkpoint batch plays a stalled start again on the next sign-in, at most 
 	Object.assign(game, { state: 'done', account: 0, stoppedEarly: 'STALLED_START: 1 actions', score: { known: false } });
 	assert.equal(restartStalled(games, game.id, { retries: 1, accounts: 2 }), true);
 	assert.equal(games[0], game); assert.equal(game.state, 'queued'); assert.equal(game.account, 1);
+	assert.equal(games.find(g => g.id === 'eyes-r1-int').account, 1, 'its partner that had not started moves with it');
 	assert.equal(game.stoppedEarly, undefined, 'the next attempt is checked again');
 	assert.equal(restartStalled(games, game.id, { retries: 1, accounts: 2 }), false);
 	assert.equal(game.stalledStarts, 2);
