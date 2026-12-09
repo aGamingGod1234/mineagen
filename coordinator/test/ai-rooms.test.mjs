@@ -109,11 +109,11 @@ test('the Claude sign-in line reaches the room environment and nothing inherited
 		await writeFile(file, 'CLAUDE_CODE_OAUTH_TOKEN=tok-123\n');
 		const env = { CLAUDE_AUTH_FILE: file, ANTHROPIC_API_KEY: 'old', ANTHROPIC_BASE_URL: 'https://elsewhere.invalid', PATH: '/usr/bin' }, calls = [];
 		const exec = (cmd, args) => { calls.push([cmd, ...args].join(' ')); if (cmd === 'claude') return '2.1.337 (Claude Code)\n'; throw new Error('unexpected'); };
-		const claude = await prepareClaude(env, { exec, userHome: '/home/x' });
+		const claude = await prepareClaude(env, { exec, platform: 'linux', userHome: '/home/x' });
 		assert.equal(claude.cli, '2.1.337 (Claude Code)');
 		assert.deepEqual(calls, ['claude --version']);
 		assert.deepEqual([env.CLAUDE_CODE_OAUTH_TOKEN, env.ANTHROPIC_API_KEY, env.ANTHROPIC_BASE_URL], ['tok-123', undefined, undefined]);
-		assert.match(env.PATH, /^\/home\/x\/\.local\/bin:/);
+		assert.ok(env.PATH.startsWith(`${path.join('/home/x', '.local', 'bin')}:`), env.PATH);
 		await writeFile(file, 'token with spaces\n');
 		await assert.rejects(prepareClaude({ CLAUDE_AUTH_FILE: file, PATH: '' }, { exec }), /one line/);
 		let installed = false;
