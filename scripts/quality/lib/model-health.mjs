@@ -101,7 +101,7 @@ const JOURNALS = ['quality-usage.jsonl', 'quality-provider-usage.jsonl'];
  * Null when the folder has no report or no journals: unknown, never valid.
  */
 export async function gameFolderHealth(dir, { provider = null, effort = null } = {}) {
-	const { readFile, readdir, mkdir } = await import('node:fs/promises');
+	const { readFile, readdir } = await import('node:fs/promises');
 	const { existsSync } = await import('node:fs');
 	const { execFileSync } = await import('node:child_process');
 	const report = JSON.parse(await readFile(path.join(dir, 'report', 'long-run.json'), 'utf8').catch(() => 'null'));
@@ -110,9 +110,10 @@ export async function gameFolderHealth(dir, { provider = null, effort = null } =
 	if (!finite(startedAt)) return null;
 	const raw = path.join(dir, 'raw');
 	if (!JOURNALS.every(name => existsSync(path.join(raw, name))) && existsSync(path.join(dir, 'game.tgz'))) {
-		const members = execFileSync('tar', ['-tzf', path.join(dir, 'game.tgz')], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n')
-			.filter(m => JOURNALS.some(name => m === `./raw/${name}` || m.startsWith(`./raw/${name}.`) && /^\d+$/.test(m.slice(`./raw/${name}.`.length))));
-		if (members.length) { await mkdir(dir, { recursive: true }); execFileSync('tar', ['-xzf', path.join(dir, 'game.tgz'), '-C', dir, ...members], { stdio: 'ignore' }); }
+		// tar runs inside the game folder with relative names: GNU tar reads a Windows drive letter ("D:") as a remote host.
+		const members = execFileSync('tar', ['-tzf', 'game.tgz'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28 }).split(/\r?\n/)
+			.filter(m => JOURNALS.some(name => { const file = m.replace(/^\.\//, ''); return file === `raw/${name}` || file.startsWith(`raw/${name}.`) && /^\d+$/.test(file.slice(`raw/${name}.`.length)); }));
+		if (members.length) execFileSync('tar', ['-xzf', 'game.tgz', ...members], { cwd: dir, stdio: 'ignore' });
 	}
 	if (!existsSync(raw) || !(await readdir(raw)).some(n => JOURNALS.some(j => n.startsWith(j)))) return null;
 	const profile = score?.identity?.profile ?? report?.profile ?? {};

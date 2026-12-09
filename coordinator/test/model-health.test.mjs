@@ -90,7 +90,7 @@ test('a copied game folder is judged from its report and the journals in game.tg
 		await mkdir(path.join(pack, 'raw'), { recursive: true });
 		await writeFile(path.join(pack, 'raw', 'quality-usage.jsonl'), answers(10, 12_000, 0, 20).map(a => JSON.stringify({ event: 'native_model_call', agentId: 'a', goalRevision: 1, totalMs: a.ms, at: a.at })).join('\n') + '\n');
 		const { execFileSync } = await import('node:child_process');
-		execFileSync('tar', ['-czf', path.join(dir, 'game.tgz'), '-C', pack, '.']);
+		execFileSync('tar', ['-czf', path.join('..', 'game.tgz'), '.'], { cwd: pack });
 		const h = await gameFolderHealth(dir);
 		assert.equal(h.verdict, 'invalid');
 		assert.equal(h.answers.count, 10);
