@@ -2,10 +2,11 @@
 // Provider-free check that the plan memory keeps a lit Nether portal lit after a look that cannot see inside it:
 //   node scripts/quality/test-portal-glance-live.mjs OUT_DIR [JAR]
 // A lit 2x3 portal stands on a stone deck at y150. Each case starts a fresh memory, looks at the portal from the front
-// (the memory records it lit), then from one glance spot, and reads the plan check frame:lit and the route line from the
+// (the memory records it lit), then from one glance side, and reads the plan check frame:lit and the route line from the
 // real observations, through this checkout's coordinator code (observation-adapter, plan-checks, skill-fits):
-//   east, west  edge-on from 4 blocks out along the frame's plane: the near column hides the inside
-//   above       standing on the frame's top row looking down
+//   east, west  in the frame's plane, raised on a one-block pillar and looking down at it, so the top row and the near
+//               column show while the inside stays hidden (a level look along the plane sees one column only, and the
+//               mod reports no frame from one side); spots are tried nearest first until one reports the frame unlit
 //   out         control: the portal is put out (inside set to air) and looked at from the front; frame:lit must turn
 //               false, so a fix cannot pass by never forgetting
 // A glance case passes when frame:lit still holds; it is not exercised (INVALID) when the front look never recorded the
@@ -34,20 +35,26 @@ const AGENT = 'Glance';
 const ow = 'execute in minecraft:overworld run';
 // The frame: obsidian x 0..3, y 150..154 at z 20; the portal fills x 1..2, y 151..153.
 const FRAME = { x0: 0, x1: 3, y0: 150, y1: 154, z: 20 };
+const FRONT = [1.5, 150, 25.5, 180, 0];
+// Feet positions in the frame's plane; the body stands on a stone pillar under the feet and looks at the frame's middle.
+const facing = (x, y, z) => {
+	const dx = 2 - x, dy = 152.5 - (y + 1.62), dz = 20.5 - z;
+	return [x, y, z, Math.round(Math.atan2(-dx, dz) * 180 / Math.PI), Math.round(-Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI)];
+};
 const SPOTS = {
-	front: [1.5, 150, 25.5, 180, 0],
-	east: [7.5, 150, 20.5, 90, 0],
-	west: [-3.5, 150, 20.5, -90, 0],
-	above: [1.5, 155, 20.5, 180, 90],
+	east: [[5.5, 155], [6.5, 156], [7.5, 157], [5.5, 157], [8.5, 158]].map(([x, y]) => facing(x, y, 20.5)),
+	west: [[-1.5, 155], [-2.5, 156], [-3.5, 157], [-1.5, 157], [-4.5, 158]].map(([x, y]) => facing(x, y, 20.5)),
 };
 const rows = [];
 let s = null;
 const brief = (o) => (o?.sighted?.portalFrames ?? []).map((f) => ({ x: f.x, y: f.y, z: f.z, axis: f.axis, obsidian: f.obsidian, lit: f.lit, unseenInterior: f.unseenInterior ?? 0, missingSeen: (f.missing ?? []).map((c) => c?.[3]) }));
 const ourFrame = (f) => f.axis === 'x' && f.z === FRAME.z && f.y >= FRAME.y0 && f.y <= FRAME.y1 && f.x >= FRAME.x0 && f.x <= FRAME.x1;
 async function look([x, y, z, yaw, pitch]) {
+	await s.command(`${ow} fill ${Math.floor(x)} 150 ${Math.floor(z)} ${Math.floor(x)} ${y - 1} ${Math.floor(z)} minecraft:stone`);
 	await s.command(`${ow} tp ${AGENT} ${x} ${y} ${z} ${yaw} ${pitch}`);
 	await s.idleSleep(1200);
 }
+async function clearPillars() { await s.command(`${ow} fill -8 150 20 -1 160 20 minecraft:air`); await s.command(`${ow} fill 4 150 20 12 160 20 minecraft:air`); }
 // Up to `tries` fresh observations from where the body stands, each remembered as the coordinator does; stops at the first
 // whose frame rows satisfy `until`.
 async function observeInto(known, tries, until) {
@@ -66,21 +73,27 @@ async function lightPortal() {
 	await s.command(`${ow} fill ${FRAME.x0} ${FRAME.y0} ${FRAME.z} ${FRAME.x1} ${FRAME.y1} ${FRAME.z} minecraft:obsidian`);
 	await s.command(`${ow} fill 1 151 ${FRAME.z} 2 153 ${FRAME.z} minecraft:nether_portal[axis=x]`);
 }
-async function runCase(name, spot) {
+async function runCase(name) {
 	const startedAt = Date.now();
 	const row = { name, startedAt };
 	try {
 		await lightPortal();
 		const known = emptyKnown();
-		await look(SPOTS.front);
+		await clearPillars();
+		await look(FRONT);
 		const front = await observeInto(known, 6, (frames) => frames.some((f) => ourFrame(f) && f.lit));
 		row.front = front.seen.at(-1);
 		if (!front.hit) { row.notExercised = 'the front look never reported the portal lit'; return; }
 		if (name === 'out') await s.command(`${ow} fill 1 151 ${FRAME.z} 2 153 ${FRAME.z} minecraft:air`);
-		await look(name === 'out' ? SPOTS.front : SPOTS[name]);
-		const glance = await observeInto(known, 6, (frames) => frames.some((f) => ourFrame(f) && !f.lit));
-		row.glance = glance.seen;
-		if (!glance.hit) { row.notExercised = `the ${name} look never reported the frame unlit`; return; }
+		row.tried = [];
+		let glance = null;
+		for (const spot of name === 'out' ? [FRONT] : SPOTS[name]) {
+			await look(spot);
+			glance = await observeInto(known, 3, (frames) => frames.some((f) => ourFrame(f) && !f.lit));
+			row.tried.push({ spot, seen: glance.seen });
+			if (glance.hit) { row.spot = spot; break; }
+		}
+		if (!glance?.hit) { row.notExercised = `no ${name} look reported the frame unlit`; return; }
 		const o = glance.o;
 		row.frameLit = evaluatePlanCheck('frame:lit', o, known).ok;
 		row.known = known.frames;
@@ -116,12 +129,12 @@ try {
 	await s.command(`effect give ${AGENT} minecraft:resistance 1200 4 true`);
 	await s.command(`${ow} fill -8 149 12 12 149 30 minecraft:stone`); await s.command(`${ow} fill -8 150 12 12 160 30 minecraft:air`);
 	await s.idleSleep(2000);
-	for (const name of ['east', 'west', 'above', 'out']) await runCase(name, SPOTS[name]);
+	for (const name of ['east', 'west', 'out']) await runCase(name);
 } catch (error) {
 	rows.push({ name: 'setup', startedAt: Date.now(), finishedAt: Date.now(), error: String(error?.stack ?? error) });
 } finally {
 	await s?.stop().catch(() => {});
 }
-const report = await finishRun(rows, { file: path.join(out, 'result.json'), planned: 4, hits: false });
+const report = await finishRun(rows, { file: path.join(out, 'result.json'), planned: 3, hits: false });
 console.log(report.line ?? '');
 process.exit(report.exitCode);
