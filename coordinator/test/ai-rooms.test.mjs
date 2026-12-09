@@ -12,6 +12,7 @@ import { roomVerdict } from '../../scripts/quality/lib/fixture-run.mjs';
 import { aiRoomRow, aiRoomLadderArgs, copyArtifacts, keepArtifacts, prepareClaude, prepareCodex, signInChanged } from '../../scripts/quality/run-ai-room.mjs';
 import { compareArms, formatComparison, readBatchArms, roomArmRows } from '../../scripts/quality/ai-room-report.mjs';
 import { parseLadderArgs } from '../../scripts/quality/run-ladder.mjs';
+import { assertProviderServiceTier } from '../src/provider-identity.mjs';
 
 const room = (name, extra = {}) => ({ id: name.toUpperCase(), name, seed: '1', goal: 'g', durationBudgetMs: 600000, setup: {}, successCheck: 'survive_duration: 0 ticks',
 	aiRoom: { standIn: `BUILD_ONLY=${name} node scripts/quality/test-build-live.mjs scripts/quality/build-spots.json $OUT $JAR --descriptive`, ...extra } });
@@ -93,7 +94,8 @@ test('an AI room plays through the ladder runner with Codex on the slot ports', 
 test('a Claude AI room plays through the ladder runner with Claude Opus 5.5 by default', () => {
 	const env = { SLOT_PORT_BASE: '28100', JAVA_HOME: '/jdk', ARENA_HEADLESS_SERVER_TEMPLATE: '/t' };
 	const options = parseLadderArgs(aiRoomLadderArgs({ rooms: '/r.json', id: 'AI-A', out: '/o', jar: '/j.jar', provider: 'claude', env }));
-	assert.deepEqual([options.provider, options.model, options.effort, options.serviceTier], ['claude', 'claude-opus-5-5', 'low', 'default']);
+	assert.deepEqual([options.provider, options.model, options.effort, options.serviceTier], ['claude', 'claude-opus-5-5', 'low', 'priority']);
+	assert.equal(assertProviderServiceTier('claude', options.serviceTier), 'priority', 'the coordinator rejects any other tier for Claude at game start');
 	assert.throws(() => aiRoomLadderArgs({ rooms: '/r.json', id: 'AI-A', out: '/o', jar: '/j.jar', provider: 'gemini', env }), /codex or claude/);
 	const text = aiRoomCommands({ scenarios: [room('ai-a')], roomsPath: '/r', script: false, authFile: '/x/claude.env', provider: 'claude' });
 	assert.match(text, /^@ai-a-r1:ai CLAUDE_AUTH_FILE=\/x\/claude\.env node scripts\/quality\/run-ai-room\.mjs \/r \S+ \$OUT \$JAR --provider claude --descriptive$/m);

@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { assertProviderServiceTier } from '../src/provider-identity.mjs';
 import { setup, run, posixOnly, leftSignIns } from './checkpoint-batch-fixture.mjs';
 
 // A batch where a Claude arm and a GPT arm play the same save points: each game starts with its own provider and sign-in,
@@ -29,7 +30,8 @@ test('checkpoint batch plays a Claude arm beside a GPT arm on the same salts, ea
 		for (const repeat of [1, 2]) assert.equal(new Set(state.games.filter(g => g.repeat === repeat).map(g => g.salt)).size, 1);
 		const script = readFileSync(path.join(root, 'out/pkg/game.sh'), 'utf8');
 		assert.match(script, /--max-total-cost-usd 250/);
-		assert.match(script, /play=\(--provider claude --model "\$model" --effort "\$effort" --service-tier default\)/);
+		const claudeTier = script.match(/play=\(--provider claude --model "\$model" --effort "\$effort" --service-tier (\w+)\)/)?.[1];
+		assert.equal(assertProviderServiceTier('claude', claudeTier), 'priority', 'the coordinator rejects any other tier for Claude at game start');
 		for (const g of state.games) assert.doesNotMatch(execFileSync('tar', ['-tzf', path.join(root, 'out/games', g.id, 'game.tgz')], { encoding: 'utf8' }), /auth\.json|claude-home/);
 		assert.equal(leftSignIns(root), '0');
 		assert.doesNotMatch(readFileSync(path.join(root, 'out/batch.log'), 'utf8'), /SIGN-IN REFRESHED/);

@@ -187,10 +187,10 @@ await writeFile(gameScript, `#!/bin/bash
 id=$1 arm=$2 sp=$3 mins=$4 salt=$5 model=$6 effort=$7 provider=\${8:-codex}
 dir=$HOME/ck/games/$id; mkdir -p "$dir"; echo $$ > "$dir/sid"
 unset OPENAI_API_KEY CODEX_API_KEY ANTHROPIC_API_KEY CODEX_HOME MINEAGEN_CODEX_FAILOVER_HOMES CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CONFIG_DIR
-# Claude plays through run-long's local spend gateway, which stops the game at the cost cap; Codex is observer-metered.
+# Claude has no speed modes, so its only tier is priority. Claude plays through run-long's local spend gateway, which stops the game at the cost cap; Codex is observer-metered.
 if [ "$provider" = claude ]; then
   while IFS='=' read -r key value; do case $key in CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY) export "$key=$value";; esac; done < "$HOME/ck/claude-home/auth.json"
-  play=(--provider claude --model "$model" --effort "$effort" --service-tier default)
+  play=(--provider claude --model "$model" --effort "$effort" --service-tier priority)
 else
   play=(--provider codex --model "$model" --effort "$effort" --service-tier default --codex-observer-cap yes --spend-cap-mode log)
 fi

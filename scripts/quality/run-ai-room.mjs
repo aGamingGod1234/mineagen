@@ -28,6 +28,7 @@ import { chmod, copyFile, cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { defaultServiceTier } from '../../coordinator/src/constants.mjs';
 import { ladderRow, parseLadderArgs, runLadder } from './run-ladder.mjs';
 import { finishRun } from './lib/fixture-run.mjs';
 
@@ -114,7 +115,7 @@ export async function prepareClaude(env = process.env, { exec = execFileSync, pl
 	return { cli, home: null, sentHash: null, cleanup: () => Promise.resolve() };
 }
 
-const USAGE = `Usage: run-ai-room.mjs ROOMS.json ROOM_ID OUT_DIR JAR [--provider codex|claude] [--model gpt-6.2-sol] [--effort low] [--service-tier default]
+const USAGE = `Usage: run-ai-room.mjs ROOMS.json ROOM_ID OUT_DIR JAR [--provider codex|claude] [--model gpt-6.2-sol] [--effort low] [--service-tier default (Codex) | priority (Claude)]
 	Plays one AI room with the Codex provider (or Claude). Requires JAVA_HOME, ARENA_HEADLESS_SERVER_TEMPLATE, SLOT_PORT_BASE and a
 	signed-in codex CLI on PATH (Claude: CLAUDE_AUTH_FILE or a signed-in claude CLI). Exit 1 = the room was failed, exit 2 = invalid evidence; --descriptive exits 0.`;
 
@@ -155,7 +156,7 @@ export function aiRoomRow(room, run, { startedAt, finishedAt }) {
 		tickRate: 20, startedAt, finishedAt };
 }
 
-export function aiRoomLadderArgs({ rooms, id, out, jar, provider = 'codex', model = DEFAULT_MODELS[provider], effort = 'low', serviceTier = 'default', env = process.env }) {
+export function aiRoomLadderArgs({ rooms, id, out, jar, provider = 'codex', model = DEFAULT_MODELS[provider], effort = 'low', serviceTier = defaultServiceTier(provider), env = process.env }) {
 	if (!(provider in DEFAULT_MODELS)) throw new Error(`--provider takes codex or claude, got ${provider}`);
 	return ['--scenario-file', rooms, '--scenarios', id, '--provider', provider, '--model', model, '--effort', effort, '--service-tier', serviceTier,
 		'--jar', jar, '--out', path.join(out, 'ladder'), '--port-base', String(env.SLOT_PORT_BASE),
