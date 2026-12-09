@@ -22,6 +22,27 @@ function sample(at, { y = 60, items = kit, blocks = [], sighted, dimension = 'mi
 }
 const lava = (x, y, z) => ({ blockId: 'minecraft:lava', state: { level: '0' }, x, y, z });
 
+test('a look that sees none of a lit frame\'s inside keeps it lit; a look at its inside or a gap records it out', () => {
+ const known = emptyKnown();
+ const frame = (fields) => ({ sighted: { portalFrames: [{ axis: 'x', interior: [2, 3], obsidian: 10, needed: 10, missing: [], blocked: [], lit: true, x: 202, y: -52, z: 33, ...fields }] } });
+ const unseen = (n) => Array.from({ length: n }, (_, i) => [200 + i, -52, 33, 'unseen']);
+ const read = (o) => ['frame:lit', 'frame:10'].map(check => evaluatePlanCheck(check, o, known).ok);
+ rememberPlanFacts(known, sample(T0, frame({})));
+ // The 6 Dec side glance: edge-on, all 6 inside cells and 6 obsidian hidden.
+ const glance = sample(T0 + 1, frame({ obsidian: 4, missing: unseen(6), unseenInterior: 6, lit: false }));
+ assert.equal(rememberPlanFacts(known, glance), false);
+ assert.deepEqual(read(glance), [true, true]);
+ // A look that sees an inside cell as air means the portal went out.
+ const out = sample(T0 + 2, frame({ obsidian: 10, unseenInterior: 3, lit: false }));
+ assert.equal(rememberPlanFacts(known, out), true);
+ assert.deepEqual(read(out), [false, true]);
+ rememberPlanFacts(known, sample(T0 + 3, frame({})));
+ // A frame cell seen as air (a broken corner) is a real gap even with the inside hidden.
+ const broken = sample(T0 + 4, frame({ obsidian: 9, missing: [[202, -52, 33, 'air']], unseenInterior: 6, lit: false }));
+ rememberPlanFacts(known, broken);
+ assert.deepEqual(read(broken), [false, false]);
+});
+
 test('stage terms parse, stay bounded and read observed depth, lava, frames and crystals', () => {
  for (const check of ['y<=-50', 'y>=10', 'lava:10', 'frame:10', 'frame:lit', 'crystals<=0', 'seen:minecraft:spawner', 'y<=-50 & lava:4']) assert.equal(validateTaskPlan({ steps: [step('s', check)] }).steps[0].check, check);
  for (const check of ['y<-50', 'y<=-9999', 'lava:0', 'lava:33', 'frame:0', 'frame:dark', 'crystals<=100', 'seen:minecraft:chest']) assert.throws(() => parsePlanCheck(check), /Invalid plan check/);
