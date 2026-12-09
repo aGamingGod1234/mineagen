@@ -11,10 +11,17 @@
 //   bridge  the ledge's bridge running 38 blocks back behind the body, which walks in along it from 24 blocks back
 //           before the mobs come, as a real body arrives: the way it came stays known ground behind it. On the ledge the
 //           body is set down on a 4-block stub it never saw, so every back-out read "unseen ground" behind it.
+//   pitshallow, pitnarrow, pitdeep  the open field with a cave hole across it 3 blocks behind the body, which walks in
+//           beside the hole from 20 blocks off to one side (so it has seen the lip) before the mobs come ahead of it:
+//           pitshallow a 3-wide trench 1 deep (a step down, nothing to fear); pitnarrow a 1-wide slot 3 deep whose floor
+//           the body cannot see from beside it (no fall damage, but no way out but up); pitdeep a 3-wide shaft 16 deep
+//           (a fall that hurts badly). A hit's knockback throws the body toward the hole.
 // Kits (KITS): iron  iron sword, shield in the off hand, full iron armour, cobblestone 64, cooked beef 8.
 //              none  the same without armour.
 //              chest  the same with only an iron chestplate (what the iron-trip armour habit makes first).
 //              stone  what real games met their deaths with: a stone sword, a shield, 16 cobblestone, no armour, no food.
+//              worn   the stone kit with a shield 3 blocked fireballs from breaking (the fortress-floor save point's).
+//              bare   the stone kit without a shield: how real games came back to the Nether after a death.
 // Stand-ins (STANDINS): fight  the model's call: fight_target on the mob (pursue, shield, flee at 6, 15 s) until it dies,
 //                              the body dies or the window ends; nothing else.
 //                       idle   no model call at all: the default reflexes alone, as between turns or while it thinks.
@@ -32,7 +39,7 @@
 // once-a-second observation never carries that one: a dead body sends none). hits: the melee and other hits taken,
 // how many the shield blocked, and the damage the unblocked ones did, from the same log.
 // Env: ARENA_JAR, MOBS (default all ten), PLACES (open,tight,ledge), KITS (iron,chest,none,stone), STANDINS (fight,idle,walk,flee),
-// REPEATS (default 1), DIST (default 8), WINDOW_S (default 40), GROUP, START_HEALTH (default 20). Launch under slot.sh live with
+// REPEATS (default 1), DIST (default 8), WINDOW_S (default 40), GROUP, START_HEALTH (default 20), FOOD (default full). Launch under slot.sh live with
 // ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME set.
 import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
@@ -76,14 +83,18 @@ const BEHIND = process.env.BEHIND || null;
 // START_HEALTH: the body's health when the fight starts (real fights mostly began part-hurt); the setup's own damage is
 // read before the fight's counter starts, so it is not counted.
 const START_HEALTH = Number(process.env.START_HEALTH ?? 20);
+// FOOD: the body's hunger when the fight starts, saturation spent (unset: full, with saturation). At 17 and under health
+// no longer grows back, as in the fortress-floor deaths, where every hit stayed taken.
+const FOOD = process.env.FOOD === undefined ? null : Number(process.env.FOOD);
 const list = (name, fallback) => (process.env[name] ?? fallback).split(',').map(x => x.trim()).filter(Boolean);
 const MOB_LIST = list('MOBS', Object.keys(MOBS).join(',')), PLACES = list('PLACES', 'open,tight,ledge'), KITS = list('KITS', 'iron,none');
 const STANDINS = list('STANDINS', 'fight,idle');
 const REPEATS = Number(process.env.REPEATS ?? 1), DIST = Number(process.env.DIST ?? 8), WINDOW_S = Number(process.env.WINDOW_S ?? 40);
 for (const m of MOB_LIST) if (!MOBS[m]) { console.error(`unknown mob ${m}`); process.exit(2); }
 if (BEHIND && !MOBS[BEHIND]) { console.error(`unknown BEHIND mob ${BEHIND}`); process.exit(2); }
-for (const p of PLACES) if (!['open', 'tight', 'ledge', 'bridge'].includes(p)) { console.error(`unknown place ${p}`); process.exit(2); }
-for (const k of KITS) if (!['iron', 'chest', 'none', 'stone'].includes(k)) { console.error(`unknown kit ${k}`); process.exit(2); }
+const PITS = { pitshallow: { x0: -5, depth: 1 }, pitnarrow: { x0: -3, depth: 3 }, pitdeep: { x0: -5, depth: 16 } };
+for (const p of PLACES) if (!['open', 'tight', 'ledge', 'bridge', ...Object.keys(PITS)].includes(p)) { console.error(`unknown place ${p}`); process.exit(2); }
+for (const k of KITS) if (!['iron', 'chest', 'none', 'stone', 'worn', 'bare'].includes(k)) { console.error(`unknown kit ${k}`); process.exit(2); }
 for (const t of STANDINS) if (!['fight', 'idle', 'walk', 'flee'].includes(t)) { console.error(`unknown stand-in ${t}`); process.exit(2); }
 const planned = MOB_LIST.length * PLACES.length * KITS.length * STANDINS.length * REPEATS;
 
@@ -110,6 +121,13 @@ async function build(place) {
 	for (let x = FIELD.x0; x <= FIELD.x1; x += 16) await s.command(`fill ${x} 92 ${FIELD.z0} ${Math.min(FIELD.x1, x + 15)} 110 ${FIELD.z1} minecraft:air`);
 	await s.command(`fill ${X0 - 6} 92 ${Z0 - 8} ${X0 + 26} 99 ${Z0 + 8} minecraft:stone`);
 	if (place === 'open') await s.command(`fill ${FIELD.x0} 100 ${FIELD.z0} ${FIELD.x1} 100 ${FIELD.z1} minecraft:stone`);
+	else if (PITS[place]) {
+		// The open field, then rock under the hole's line, then the hole cut from x0 to x = -3 the whole field across.
+		const pit = PITS[place];
+		await s.command(`fill ${FIELD.x0} 100 ${FIELD.z0} ${FIELD.x1} 100 ${FIELD.z1} minecraft:stone`);
+		await s.command(`fill ${X0 - 7} ${99 - pit.depth} ${FIELD.z0} ${X0 - 1} 99 ${FIELD.z1} minecraft:stone`);
+		await s.command(`fill ${X0 + pit.x0} ${101 - pit.depth} ${FIELD.z0} ${X0 - 3} 100 ${FIELD.z1} minecraft:air`);
+	}
 	else if (place === 'tight') {
 		// Solid rock with a corridor 2 wide (z 0 and 1) and 3 high cut through it.
 		await s.command(`fill ${X0 - 6} 100 ${Z0 - 3} ${X0 + 26} 105 ${Z0 + 4} minecraft:stone`);
@@ -157,17 +175,36 @@ function fightLog(rows, t0Ms) {
 	return { firings, hits };
 }
 
-const weapon = name => name === 'stone' ? 'stone_sword' : 'iron_sword';
+const STONE_KITS = ['stone', 'worn', 'bare'];
+// Hunger burns saturation, then food: fast while full, then a point every 4 s so the read stops on FOOD, not under it.
+async function starve(level) {
+	const food = async () => number(await s.command('data get entity Probe foodLevel'));
+	for (let i = 0; i < 400; i++) {
+		const now = await food();
+		if (now === null) throw new Error('could not read the body\'s food level');
+		if (now <= level) break;
+		await s.command(`effect give Probe minecraft:hunger 1 ${now >= 20 ? 99 : 9} true`);
+		await s.clock.sleep(100);
+	}
+	await s.command('effect clear Probe minecraft:hunger');
+	const left = await food();
+	if (left === null || left > level) throw new Error(`hunger did not fall to ${level} (at ${left})`);
+	return left;
+}
+const weapon = name => STONE_KITS.includes(name) ? 'stone_sword' : 'iron_sword';
 // The far end of each place a walk heads for, and its start: the walk stand-in goes there and back past the mobs.
-const WALK_END = { open: X0 + 20, tight: X0 + 20, ledge: X0 + 20, bridge: X0 + 20 };
+const WALK_END = { open: X0 + 20, tight: X0 + 20, ledge: X0 + 20, bridge: X0 + 20, pitshallow: X0 + 20, pitnarrow: X0 + 20, pitdeep: X0 + 20 };
 
 async function kit(name) {
 	await s.command('clear Probe'); await s.command('effect clear Probe');
 	await s.command('effect give Probe minecraft:instant_health 1 4 true'); await s.command('effect give Probe minecraft:saturation 1 20 true');
 	await s.command(`item replace entity Probe hotbar.0 with minecraft:${weapon(name)}`);
-	await s.command(`item replace entity Probe hotbar.1 with minecraft:cobblestone ${name === 'stone' ? 16 : 64}`);
-	if (name !== 'stone') await s.command('item replace entity Probe hotbar.2 with minecraft:cooked_beef 8');
-	await s.command('item replace entity Probe weapon.offhand with minecraft:shield');
+	await s.command(`item replace entity Probe hotbar.1 with minecraft:cobblestone ${STONE_KITS.includes(name) ? 16 : 64}`);
+	if (!STONE_KITS.includes(name)) await s.command('item replace entity Probe hotbar.2 with minecraft:cooked_beef 8');
+	// A blocked blaze fireball costs a shield 6 of its 336 uses: at 318 used, the third one breaks it.
+	if (name === 'worn') await s.command('item replace entity Probe weapon.offhand with minecraft:shield[damage=318]');
+	else if (name !== 'bare') await s.command('item replace entity Probe weapon.offhand with minecraft:shield');
+	else await s.command('item replace entity Probe weapon.offhand with minecraft:air');
 	// Worn armour is set slot by slot, so a kit after the iron one never keeps its other pieces.
 	for (const slot of ['head', 'chest', 'legs', 'feet']) await s.command(`item replace entity Probe armor.${slot} with minecraft:air`);
 	if (name === 'chest') await s.command('item replace entity Probe armor.chest with minecraft:iron_chestplate');
@@ -235,6 +272,7 @@ try {
 			await build(place);
 			if (await s.command('execute if entity Probe[gamemode=spectator]').then(t => /passed/.test(t)).catch(() => false)) await s.command('gamemode survival Probe');
 			await kit(kitName);
+			if (FOOD !== null) row.food = await starve(FOOD);
 			if (place === 'bridge') {
 				// Walked in along the bridge from behind, looking ahead, as a real body arrives at a fight.
 				await s.command(`tp Probe ${X0 - WALK_IN_FROM + 0.5} ${FEET} ${Z0 + 0.5} -90 0`);
@@ -244,6 +282,15 @@ try {
 				row.walkIn = { state: walk.state, reasonCode: walk.reasonCode };
 				if (walk.state !== 'SUCCEEDED') throw new Error(`walk in along the bridge failed: ${walk.state} ${walk.reasonCode ?? ''} ${String(walk.message ?? '').slice(0, 200)}`);
 				// Faced down the bridge, where the mobs will come from, as the walk ended.
+				await s.command(`tp Probe ${X0 + 0.5} ${FEET} ${Z0 + 0.5} -90 0`);
+			} else if (PITS[place]) {
+				// Walked in beside the hole, which lies to its right all the way, as a body comes along a cave floor.
+				await s.command(`tp Probe ${X0 + 0.5} ${FEET} ${Z0 - WALK_IN_FROM + 4.5} 0 0`);
+				await s.observe();
+				const walk = await s.act('navigate_to', { x: X0 + 0.5, y: FEET, z: Z0 + 0.5, tolerance: 0.5, sprint: false, timeoutMs: 20000 }, 35000)
+					.catch(error => ({ state: 'ERROR', message: String(error?.message ?? error) }));
+				row.walkIn = { state: walk.state, reasonCode: walk.reasonCode };
+				if (walk.state !== 'SUCCEEDED') throw new Error(`walk in beside the hole failed: ${walk.state} ${walk.reasonCode ?? ''} ${String(walk.message ?? '').slice(0, 200)}`);
 				await s.command(`tp Probe ${X0 + 0.5} ${FEET} ${Z0 + 0.5} -90 0`);
 			} else await s.command(`tp Probe ${X0 + 0.5} ${FEET} ${Z0 + 0.5} -90 0`);
 			await s.observe();

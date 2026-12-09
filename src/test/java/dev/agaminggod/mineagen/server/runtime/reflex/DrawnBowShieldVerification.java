@@ -24,6 +24,7 @@ public final class DrawnBowShieldVerification {
 		modelRulesKeepTheArrowOnly();
 		raiseLeavesTimeBeforeTheRelease();
 		loadedCrossbowAimedAtTheBodyIsDrawn();
+		chargingBlazeIsAShotComing();
 		headFacingIsHorizontal();
 		bouncedArrowIsNoShot();
 		grazingArrowIsMetWhereItStrikes();
@@ -67,6 +68,24 @@ public final class DrawnBowShieldVerification {
 		check(ReflexSensors.CROSSBOW_RANGE == 8.0D, "a loaded crossbow is read only inside vanilla's crossbow range, where a piglin fires");
 		// The shortest loaded hold (20 ticks) still leaves the 5-tick raise and about 5 ticks to turn.
 		check(20 >= 5 + 5, "the shield is up and turned before the crossbow fires");
+	}
+
+	/**
+	 * A shieldless body walled in from a blaze only after a fireball had cost it 7.5 to 11.5 health (fight rooms, bridge
+	 * and open field): a blaze lights up for 60 ticks before its volley, and that glow is the warning.
+	 */
+	private static void chargingBlazeIsAShotComing() {
+		boolean saved = ReflexSensors.blazeCharge;
+		try {
+			ReflexSensors.blazeCharge = true;
+			check(ReflexSensors.charging(true, true), "a blaze lit up while it targets the body is a volley coming");
+			check(!ReflexSensors.charging(false, true), "one lit up at another target is not");
+			check(!ReflexSensors.charging(true, false), "one targeting the body between volleys (resting, unlit) is not");
+			ReflexSensors.blazeCharge = false;
+			check(!ReflexSensors.charging(true, true), "with reflex.blazeCharge off the glow is not read (the A/B off arm)");
+		} finally {
+			ReflexSensors.blazeCharge = saved;
+		}
 	}
 
 	private static void headFacingIsHorizontal() {
