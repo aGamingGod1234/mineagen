@@ -4,10 +4,40 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { applyWindowsOwnerOnlyDacl } from './private-artifact-permissions.mjs';
+import { getSwitch } from './switches.mjs';
 
 const AGENTS_TEMPLATE = 'AGENTS.md';
 const SKILL_TEMPLATE = path.join('.codex', 'skills', 'minecraft-control', 'SKILL.md');
 const CONTROL_REFERENCE_TEMPLATE = path.join('.codex', 'skills', 'minecraft-control', 'references', 'control-reference.md');
+// The in-game instructions as portal.door and prep.rulesOff change them. The file keeps the default text; the
+// workspace copy swaps these sentences, so an arm's saved workspace AGENTS.md shows what that arm read.
+const KIT_RULE = 'Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots, equip a shield in the off hand, and stock 16–32 cooked food or at least 128 prepared food points.';
+const DOOR_FOOD = 'cross with the food you carry: cook raw meat you hold if a furnace is at hand, and with no food at all take one meal from animals already in view. Never leave a lit portal to hunt.';
+const DOOR_RULE = `Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots and equip a shield in the off hand, then ${DOOR_FOOD}`;
+const DOOR_ONLY_RULE = `At a lit portal, ${DOOR_FOOD}`;
+const KIT_IRON = ' Casting tools and armour take 35 iron with the shield.';
+const KIT_FOLLOW = ' Follow kit preparation returned by the portal walk.';
+const HUNGER_RULE = 'At hunger or health <=14/20, eat or get food before moving on.';
+const HUNGER_NEAR = 'At hunger or health <=14/20, eat carried food or get nearby food, then resume.';
+
+export function agentInstructions(text, environment = process.env) {
+	const door = getSwitch('portal.door', environment).value;
+	const rulesOff = getSwitch('prep.rulesOff', environment).value;
+	if (!door && !rulesOff) return text;
+	const swap = (from, to) => {
+		if (!text.includes(from)) throw new Error(`AGENTS.md no longer holds the sentence portal.door or prep.rulesOff replaces: ${from.slice(0, 60)}`);
+		text = text.replace(from, to);
+	};
+	swap(HUNGER_RULE, HUNGER_NEAR);
+	if (!rulesOff) swap(KIT_RULE, DOOR_RULE);
+	else {
+		swap(KIT_RULE + ' ', door ? `${DOOR_ONLY_RULE} ` : '');
+		swap(KIT_IRON, '');
+		swap(KIT_FOLLOW, '');
+	}
+	return text;
+}
+
 const permissionsConfig = (workspaceRoot) => `default_permissions = "minecraft"
 
 [permissions.minecraft.filesystem]
@@ -123,7 +153,7 @@ export class MinecraftAgentWorkspace {
 			this.#authSecured = true;
 		}
 		await this.#replaceContent(permissionsConfig(workspaceRoot), path.join(this.codexHome, 'config.toml'), 0o600);
-		const instructions = await this.#readTemplate(AGENTS_TEMPLATE);
+		const instructions = agentInstructions(await this.#readTemplate(AGENTS_TEMPLATE));
 		const skillInstructions = await this.#readTemplate(SKILL_TEMPLATE);
 		await this.#replace(AGENTS_TEMPLATE, path.join(workspaceRoot, AGENTS_TEMPLATE), instructions);
 		await this.#replace(SKILL_TEMPLATE, path.join(skillRoot, 'SKILL.md'), skillInstructions);

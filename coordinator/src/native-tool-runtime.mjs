@@ -46,7 +46,7 @@ import { resolveObtainItem } from './obtain-plan.mjs';
 import { IRON_KIT_ITEMS, KIT_CRAFT_TIMEOUT_MS, keepKit, missingNetherEquipment, netherKitEnabled } from './kit-habit.mjs';
 import { nightFor, restsFirst } from './night-cover.mjs';
 import { runInventoryRepair } from './inventory-repair.mjs';
-import { NETHER_FOOD_POINTS, netherFoodNeed, PORTAL_ENTRY_NEXT, portalEntryPrep } from './skill-fits.mjs';
+import { doorOn, NETHER_FOOD_POINTS, netherFoodNeed, PORTAL_ENTRY_NEXT, portalEntryPrep } from './skill-fits.mjs';
 import { NativeProgramExecutor } from './native-program-executor.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
 import { parseArenaScript } from './arena-script/parser.mjs';
@@ -1165,7 +1165,11 @@ export class NativeToolRuntime {
 		if (life?.scope !== scope) this.#netherKitAttempts.set(record.agentId, life = { scope, failures: new Map() });
 		const missing = missingNetherEquipment(sample.inventory);
 		const iron = sample.inventory.items.filter(item => /^minecraft:(raw_iron|iron_ingot)$/.test(item.itemId)).reduce((sum, item) => sum + item.count, 0);
-		const food = netherFoodNeed(sample);
+		// portal.door: the food at the frame is the route's (stock.portalGate turns one walk for it), never this check's,
+		// and each errand here counts as it starts: the first one that does not succeed lets the crossing through.
+		const door = doorOn();
+		const attempts = door ? 1 : NETHER_KIT_ATTEMPTS;
+		const food = door ? null : netherFoodNeed(sample);
 		const equip = missing.find(piece => piece.carried);
 		const ironWork = missing.find(piece => !piece.carried);
 		const deficit = (key, progress) => {
@@ -1178,7 +1182,7 @@ export class NativeToolRuntime {
 		const foodProgress = food?.points ?? Infinity;
 		const ironTries = deficit('iron', ironProgress);
 		const foodTries = deficit('food', foodProgress);
-		if (!equip && (!ironWork || ironTries >= NETHER_KIT_ATTEMPTS) && (!food || foodTries >= NETHER_KIT_ATTEMPTS)) {
+		if (!equip && (!ironWork || ironTries >= attempts) && (!food || foodTries >= attempts)) {
 			if (missing.length > 0 || food) this.#trace('native_nether_kit_shortage_release', { agentId: record.agentId,
 				goalRevision: record.goalRevision, missing: missing.map(piece => piece.slot), food: food?.portions ?? null });
 			return food ? KIT_RELEASED_SHORT : KIT_READY;
@@ -1209,7 +1213,7 @@ export class NativeToolRuntime {
 				} });
 			}
 		} else {
-			const gettingIron = ironWork && ironTries < NETHER_KIT_ATTEMPTS;
+			const gettingIron = ironWork && ironTries < attempts;
 			const { item, count } = gettingIron ? { item: ironWork.itemId, count: 1 } : netherFoodNeed(sample, foodTries);
 			target = `obtain ${count} ${item.replace(/^minecraft:/, '')}`;
 			const obtain = normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item, count }, why: 'Nether kit before crossing' });
@@ -1217,7 +1221,12 @@ export class NativeToolRuntime {
 			const key = gettingIron ? 'iron' : 'food';
 			const progress = gettingIron ? ironProgress : foodProgress;
 			const tries = gettingIron ? ironTries : foodTries;
+			if (door) life.failures.set(key, { progress, count: tries + 1 });
 			onResult = result => {
+				if (door) {
+					if (result?.state === 'SUCCEEDED') life.failures.delete(key);
+					return;
+				}
 				if (['NO_SOURCE', 'OBTAIN_TIMEOUT'].includes(result?.reasonCode))
 					life.failures.set(key, { progress, count: tries + 1 });
 			};
@@ -1258,7 +1267,8 @@ export class NativeToolRuntime {
 		if (!move) return null;
 		const life = `${record.agentId}|${stock.worldId}|${stock.deaths}`;
 		const turns = this.#portalStockTurns.get(life) ?? 0;
-		if (turns >= PORTAL_STOCK_TURNS) return null;
+		// portal.door: one turned walk per life, then the crossing.
+		if (turns >= (doorOn() ? 1 : PORTAL_STOCK_TURNS)) return null;
 		let obtain;
 		try { obtain = normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item: stock.item, count: stock.count }, why: 'surface stock before the portal' }); } catch { return null; }
 		// A hunt and a cook take about 3 minutes for a herd at hand; the cap keeps a slow one from holding the portal.

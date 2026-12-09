@@ -12,14 +12,15 @@ const milestone = (at) => ({ firstObservedAt: at === null ? null : T0 + at * MIN
 const SHA = 'e62adcea2c08e42973c9e1a928358ab19b043ccc';
 
 /** A long-run folder as the farm saves it: stage-score, long-run, the runner's log beside it, and a decision log. */
-async function longRun(root, name, { seed, iron = null, bucket = null, flint = null, nether = null, afterDeathIron = null, deaths = 0, usd = 1.5, log = [], windowMin = 40, endMin = null, samples = null, model = 'gpt-6.1-sol', effort = 'low', stop = undefined }) {
+async function longRun(root, name, { seed, iron = null, bucket = null, flint = null, nether = null, afterDeathIron = null, deaths = 0, usd = 1.5, log = [], windowMin = 40, endMin = null, samples = null, model = 'gpt-6.1-sol', effort = 'low', stop = undefined, portalWorld = undefined }) {
 	const dir = path.join(root, name);
 	await mkdir(path.join(dir, 'raw'), { recursive: true });
 	const lives = { firstLife: { milestones: { iron_pickaxe: milestone(iron), bucket: milestone(bucket), flint_and_steel: milestone(flint), nether: milestone(nether) } },
 		afterDeath: { milestones: { iron_pickaxe: milestone(afterDeathIron) } } };
 	// endMin: the scorer's observed end (last sample and the stop it recorded); older scores leave both out.
 	const window = { startedAt: T0, windowMs: windowMin * MIN, ...(endMin === null ? {} : { observedThrough: T0 + endMin * MIN, plannedEndAt: T0 + windowMin * MIN }) };
-	await writeFile(path.join(dir, 'stage-score.json'), JSON.stringify({ window, ...(endMin === null ? {} : { ending: { kind: 'stopped', at: T0 + endMin * MIN } }), identity: { seed }, observedDeaths: deaths, ...lives }));
+	await writeFile(path.join(dir, 'stage-score.json'), JSON.stringify({ window, ...(endMin === null ? {} : { ending: { kind: 'stopped', at: T0 + endMin * MIN } }), identity: { seed }, observedDeaths: deaths, ...lives,
+		...(portalWorld === undefined ? {} : { game: { milestones: { portal_lit: portalWorld === null ? null : { at: T0 + portalWorld * MIN, minute: portalWorld } } } }) }));
 	await writeFile(path.join(dir, 'long-run.json'), JSON.stringify({ seed, windowMs: windowMin * MIN, profile: { provider: 'codex', model, reasoningEffort: effort }, spend: { usd }, ...(stop ? { stop } : {}) }));
 	if (samples) await writeFile(path.join(dir, 'raw', 'quality-samples.jsonl'), samples.map((row) => JSON.stringify(row)).join('\n') + '\n');
 	await writeFile(`${dir}.log`, `Running q-1: /home/user/micro/roots/${SHA}/runtime/headless-runs/x\n`);
@@ -48,13 +49,20 @@ test('a long run gives commit, seed, each milestone in minutes, deaths, cost and
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('contract text naming PORTAL_LIT is not a lit portal; a Nether entry bounds it', async () => {
+test('contract text naming PORTAL_LIT is not a lit portal; a lit portal block or a Nether entry dates it', async () => {
 	const root = await mkdtemp(path.join(os.tmpdir(), 'gate-report-'));
 	try {
 		const none = await longRun(root, 'a', { seed: '1', log: [{ type: 'tool_result', time: T0 + MIN, result: 'It ends PORTAL_LIT, PILLAR_BUILT or SHELTER_BUILT' }] });
 		assert.equal(readRun(none)[0].milestones.portalLit, null);
 		const nether = await longRun(root, 'b', { seed: '1', nether: 33, log: [{ type: 'decision', time: T0 + MIN }] });
 		assert.equal(readRun(nether)[0].milestones.portalLit, 33);
+		// A portal lit with flint on a cast frame leaves no PORTAL_LIT; the stage score's lit portal block dates it.
+		const world = await longRun(root, 'c', { seed: '1', nether: 33, portalWorld: 28, log: [{ type: 'decision', time: T0 + MIN }] });
+		assert.equal(readRun(world)[0].milestones.portalLit, 28);
+		const both = await longRun(root, 'd', { seed: '1', portalWorld: 24, log: [{ type: 'action_result', time: T0 + 30 * MIN, result: { reasonCode: 'PORTAL_LIT' } }] });
+		assert.equal(readRun(both)[0].milestones.portalLit, 24, 'the earlier of the receipt and the world fact');
+		const unlit = await longRun(root, 'e', { seed: '1', portalWorld: null, log: [{ type: 'action_result', time: T0 + 30 * MIN, result: { reasonCode: 'PORTAL_LIT' } }] });
+		assert.equal(readRun(unlit)[0].milestones.portalLit, 30, 'a score that saw no lit block keeps the receipt');
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 

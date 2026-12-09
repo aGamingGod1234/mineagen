@@ -178,7 +178,11 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 		const e = row.envelope ?? row, p = e.payload ?? {}, at = timestamp(row) ?? timestamp(e);
 		if (e.type === 'goal_control' && p.operation === 'start' && finite(at) && !protocolStarted && (!agentId || e.agentId === agentId)) { agentId ??= e.agentId; startedAt = at; protocolStarted = true; }
 		if (agentId && e.agentId && e.agentId !== agentId) return;
-		if (finite(at) && (!finite(startedAt) || at >= startedAt) && (!finite(startedAt) || !finite(windowMs) || at <= startedAt + windowMs) && (!operatorStop || at <= operatorStop.at)) actions.accept(row);
+		if (finite(at) && (!finite(startedAt) || at >= startedAt) && (!finite(startedAt) || !finite(windowMs) || at <= startedAt + windowMs) && (!operatorStop || at <= operatorStop.at)) {
+			actions.accept(row);
+			// Only after the goal start. A portal already lit in the save point is in view at once and dates to minute 0.
+			if (e.type === 'observation' && finite(startedAt)) facts.observation(at, p);
+		}
 		if (e.type === 'action_command') facts.command(at, p);
 		if (e.type === 'goal_control' && p.operation === 'dead') acceptDeath({ at: p.death?.diedAtEpochMs ?? at, cause: p.death?.cause ?? null, message: p.death?.cause ?? null,
 			damageType: p.death?.damageType ?? null, attacker: p.death?.attacker ?? null, directAttacker: p.death?.directAttacker ?? null, source: 'protocol' });
