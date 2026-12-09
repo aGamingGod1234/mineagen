@@ -20,7 +20,7 @@ test('checkpoint batch copies every game home, writes each env switch on its own
 			const listing = execFileSync('tar', ['-tzf', path.join(root, 'out/games', g.id, 'game.tgz')], { encoding: 'utf8' });
 			assert.match(listing, /raw\/coordinator\.jsonl/); assert.doesNotMatch(listing, /auth\.json|\.codex-home|level\.dat/);
 		}
-		assert.equal(readFileSync(path.join(root, 'bx_aaaaaaaa/ck/arms/other/env'), 'utf8'), 'A_SWITCH=on\nB_SWITCH=2\n');
+		assert.match(readFileSync(path.join(root, 'bx_aaaaaaaa/ck/arms/other/env'), 'utf8'), /^A_SWITCH=on\nB_SWITCH=2\nARENA_BUILD_COMMIT=[0-9a-f]{40}\n$/, 'each switch on its own line, then the arm\'s commit');
 		// Games play on a copy of the machine's template with Lithium added; the machine's own template is left as it was.
 		for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) {
 			const copy = readFileSync(path.join(root, id, 'ck/server-template'), 'utf8').trim();

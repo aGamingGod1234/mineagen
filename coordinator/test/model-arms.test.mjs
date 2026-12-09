@@ -10,13 +10,13 @@ const script = (relative) => fileURLToPath(new URL(`../../${relative}`, import.m
 // The env override would change the default these tests pin.
 const env = { ...process.env, ARENA_CODEX_MODEL: '', ARENA_CLAUDE_MODEL: '' };
 
-test('analyze-reflex reads the turns of the model it is given, and keeps gpt-6.1-sol as its default', async () => {
+test('analyze-reflex reads the turns of the model it is given, and defaults to the project model gpt-6.2-sol', async () => {
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'reflex-model-'));
 	try {
 		const run = path.join(dir, 'run');
 		await mkdir(run);
 		const wake = { kind: 'observation', at: 2, text: `wake\n${JSON.stringify({ now: { guard: 'none installed' } })}` };
-		const turn = { model: 'gpt-6.2-sol', timestamp: 1, outcome: 'completed', capture: { calls: [{ index: 0, inputs: [wake], toolCalls: [{ at: 3, name: 'runProgram', arguments: { source: 'x' } }] }] } };
+		const turn = { model: 'gpt-6.1-sol', timestamp: 1, outcome: 'completed', capture: { calls: [{ index: 0, inputs: [wake], toolCalls: [{ at: 3, name: 'runProgram', arguments: { source: 'x' } }] }] } };
 		await writeFile(path.join(run, 'provider-turns.private.jsonl'), `${JSON.stringify(turn)}\n`);
 		await writeFile(path.join(run, 'coordinator-private.jsonl'), '');
 		const summary = async (...extra) => {
@@ -24,57 +24,60 @@ test('analyze-reflex reads the turns of the model it is given, and keeps gpt-6.1
 			execFileSync(process.execPath, [script('scripts/quality/analyze-reflex.mjs'), run, out, ...extra], { stdio: 'pipe', env });
 			return JSON.parse(await readFile(path.join(out, 'summary.json'), 'utf8'));
 		};
-		const sol62 = await summary('--model', 'gpt-6.2-sol');
-		assert.equal(sol62.model, 'gpt-6.2-sol');
-		assert.deepEqual(sol62.wakeGuards, { total: 1, absent: 1 });
-		assert.equal(sol62.authorship.sourceCalls, 1);
+		const sol61 = await summary('--model', 'gpt-6.1-sol');
+		assert.equal(sol61.model, 'gpt-6.1-sol');
+		assert.deepEqual(sol61.wakeGuards, { total: 1, absent: 1 });
+		assert.equal(sol61.authorship.sourceCalls, 1);
 		const fallback = await summary();
-		assert.equal(fallback.model, 'gpt-6.1-sol');
-		assert.deepEqual(fallback.wakeGuards, { total: 0, absent: 0 }, 'the default still reads only gpt-6.1-sol turns');
+		assert.equal(fallback.model, 'gpt-6.2-sol');
+		assert.deepEqual(fallback.wakeGuards, { total: 0, absent: 0 }, 'the default reads only gpt-6.2-sol turns');
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('portal-kit lane scoring takes --model and still defaults to gpt-6.1-sol', async () => {
+test('portal-kit lane scoring takes --model and defaults to the project model gpt-6.2-sol', async () => {
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'kit-model-'));
 	try {
 		const cases = path.join(dir, 'cases.json'), runFile = path.join(dir, 'run.json');
 		await writeFile(cases, JSON.stringify({ cases: [{ id: 'gate5-test-ask', state: { observation: { inventory: { items: [] } } }, source: { recordedCall: { arguments: { target: { count: 1 } } } } }] }));
 		const row = (sample) => ({ caseId: 'gate5-test-ask', sample, error: null, calls: [{ name: 'do_step', args: { verb: 'obtain', target: { item: 'bucket', count: 2 } } }] });
-		await writeFile(runFile, JSON.stringify({ config: { provider: 'codex', model: 'gpt-6.2-sol', effort: 'low', sampleCounts: { 'gate5-test-ask': 3 }, sampleOffset: 0 }, results: [row(0), row(1), row(2)] }));
+		await writeFile(runFile, JSON.stringify({ config: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'low', sampleCounts: { 'gate5-test-ask': 3 }, sampleOffset: 0 }, results: [row(0), row(1), row(2)] }));
 		const score = (...extra) => execFileSync(process.execPath, [script('scripts/decision-eval/score-portal-kit.mjs'), '--cases', cases, ...extra, runFile], { stdio: 'pipe', env }).toString();
-		assert.match(score('--model', 'gpt-6.2-sol'), /3\/3/);
-		assert.throws(() => score(), /requires Codex gpt-6\.1-sol low/);
+		assert.match(score('--model', 'gpt-6.1-sol'), /3\/3/);
+		assert.throws(() => score(), /requires Codex gpt-6\.2-sol low/);
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test('the default model comes from one module, and one setting moves a whole session to another arm', async () => {
 	const { defaultModel, DEFAULT_MODELS } = await import('../src/default-models.mjs');
-	assert.deepEqual(DEFAULT_MODELS, { codex: 'gpt-6.1-sol', claude: 'claude-opus-5-5' });
-	assert.equal(defaultModel('codex', {}), 'gpt-6.1-sol');
-	assert.equal(defaultModel('codex', { ARENA_CODEX_MODEL: 'gpt-6.2-sol' }), 'gpt-6.2-sol');
-	assert.equal(defaultModel('claude', { ARENA_CODEX_MODEL: 'gpt-6.2-sol' }), 'claude-opus-5-5');
+	assert.deepEqual(DEFAULT_MODELS, { codex: 'gpt-6.2-sol', claude: 'claude-opus-5-5' });
+	assert.equal(defaultModel('codex', {}), 'gpt-6.2-sol');
+	assert.equal(defaultModel('codex', { ARENA_CODEX_MODEL: 'gpt-6.1-sol' }), 'gpt-6.1-sol');
+	assert.equal(defaultModel('claude', { ARENA_CODEX_MODEL: 'gpt-6.1-sol' }), 'claude-opus-5-5');
 	assert.throws(() => defaultModel('codex', { ARENA_CODEX_MODEL: 'gpt 6.2; rm' }), /must be a model id/);
 	assert.throws(() => defaultModel('other', {}), /No default model/);
 });
 
 test('the provider-free fixture catalog lists the session model beside the pinned default', async () => {
 	const { fixtureCatalogCodexModels } = await import('../src/default-models.mjs');
-	assert.deepEqual(fixtureCatalogCodexModels({}), ['gpt-6.1-sol']);
-	assert.deepEqual(fixtureCatalogCodexModels({ ARENA_CODEX_MODEL: 'gpt-6.1-sol' }), ['gpt-6.1-sol']);
+	// Pinned fixtures summon gpt-6.1-sol by name, so it stays listed beside the project default and the session model.
+	assert.deepEqual(fixtureCatalogCodexModels({}), ['gpt-6.1-sol', 'gpt-6.2-sol']);
 	assert.deepEqual(fixtureCatalogCodexModels({ ARENA_CODEX_MODEL: 'gpt-6.2-sol' }), ['gpt-6.1-sol', 'gpt-6.2-sol']);
+	assert.deepEqual(fixtureCatalogCodexModels({ ARENA_CODEX_MODEL: 'gpt-6-luna' }), ['gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6-luna']);
 	const replay = await readFile(new URL('../../scripts/quality/watch-replay.mjs', import.meta.url), 'utf8');
 	assert.match(replay, /models: fixtureCatalogCodexModels\(\)\.map/, 'incident replay catalog follows the session model');
 });
 
 test('a session that plays another model keeps the project default judges', async () => {
-	const { defaultModel, defaultJudgeModel, DEFAULT_MODELS } = await import('../src/default-models.mjs');
+	const { defaultModel, defaultJudgeModel, DEFAULT_JUDGE_MODELS: DEFAULT_MODELS } = await import('../src/default-models.mjs');
 	const { crossFamilyJudge } = await import('../src/decision-eval/judge.mjs');
 	const { judgeTimeline } = await import('../src/benchmark/generality-judge.mjs');
 	const saved = { codex: process.env.ARENA_CODEX_MODEL, claude: process.env.ARENA_CLAUDE_MODEL };
-	process.env.ARENA_CODEX_MODEL = 'gpt-6.2-sol';
+	process.env.ARENA_CODEX_MODEL = 'gpt-6-luna';
 	process.env.ARENA_CLAUDE_MODEL = 'claude-sonnet-5-5';
 	try {
-		assert.equal(defaultModel('codex'), 'gpt-6.2-sol', 'play follows the session');
+		assert.equal(defaultModel('codex'), 'gpt-6-luna', 'play follows the session');
+		// Judges stay where every earlier judge score was taken, apart from the play default.
+		assert.deepEqual(DEFAULT_MODELS, { codex: 'gpt-6.1-sol', claude: 'claude-opus-5-5' });
 		assert.equal(defaultJudgeModel('codex'), DEFAULT_MODELS.codex);
 		assert.equal(crossFamilyJudge('claude').model, DEFAULT_MODELS.codex);
 		assert.equal(crossFamilyJudge('codex').model, DEFAULT_MODELS.claude);
@@ -148,10 +151,15 @@ test('run-long takes --spend-cap-mode log for Codex only and records the cap mod
 		const options = parseLongArgs([...base, '--out', path.join(dir, 'out'), '--ledger', path.join(dir, 'ledger.json'), '--provider', 'codex', '--model', 'gpt-6.2-sol', '--codex-observer-cap', 'yes', '--spend-cap-mode', 'log']);
 		let seen;
 		const crossed = { at: 1, atMs: 300_000, capUsd: 3.6, spentUsd: 3.2, perCallUsd: 0.5 };
+		// checkpoint-batch.mjs names the unpacked arm's commit in ARENA_BUILD_COMMIT; the game record carries it.
+		const savedCommit = process.env.ARENA_BUILD_COMMIT;
+		process.env.ARENA_BUILD_COMMIT = '3DAA9ED55ABC';
 		const report = await runLong(options, { execute: async (o) => { seen = o; return { jar: null, runs: [{ termination: 'PASSED', measurementStatus: 'MEASURED', observerErrors: [], metrics: { modelCalls: 1, costEstimateUsd: 3.9 }, unmeteredProviderCalls: 0, spendCap: { mode: 'log', capUsd: 3.6, crossed } }] }; } });
 		assert.equal(seen.definitions[0].spendCapMode, 'log');
 		assert.equal(seen.definitions[0].spendCapUsd, 3.6);
+		if (savedCommit === undefined) delete process.env.ARENA_BUILD_COMMIT; else process.env.ARENA_BUILD_COMMIT = savedCommit;
 		assert.equal(seen.model, 'gpt-6.2-sol');
+		assert.equal(report.build.commit, '3daa9ed55abc', 'the named commit is the record\'s commit');
 		assert.deepEqual(report.spendCap, { mode: 'log', stopAtUsd: 3.6, crossed });
 		assert.deepEqual(report.stop, { kind: 'other', reason: report.timeline.stopReason });
 		assert.deepEqual(stopOf({ operatorStop: { reason: 'OPERATOR_STALL_45MIN' }, timeline: { stopReason: 'ENDED_EARLY:INTERRUPTED_SIGTERM' } }), { kind: 'stall', reason: 'OPERATOR_STALL_45MIN' });

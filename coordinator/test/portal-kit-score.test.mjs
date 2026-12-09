@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { DEFAULT_MODELS } from '../src/default-models.mjs';
 const scorer=fileURLToPath(new URL('../../scripts/decision-eval/score-portal-kit.mjs',import.meta.url));
 
 test('kit lane scoring refuses duplicate, missing and under-repeated evidence or a different model profile',()=>{
@@ -13,7 +14,7 @@ test('kit lane scoring refuses duplicate, missing and under-repeated evidence or
   const cases=path.join(dir,'cases.json'),runFile=path.join(dir,'run.json');
   writeFileSync(cases,JSON.stringify({cases:[{id:'gate5-test-ask',state:{observation:{inventory:{items:[]}}},source:{recordedCall:{arguments:{target:{count:1}}}}}]}));
   const row=sample=>({caseId:'gate5-test-ask',sample,error:null,calls:[{name:'do_step',args:{verb:'obtain',target:{item:'bucket',count:2}}}]});
-  const config={provider:'codex',model:'gpt-6.1-sol',effort:'low',sampleCounts:{'gate5-test-ask':3},sampleOffset:0};
+  const config={provider:'codex',model:DEFAULT_MODELS.codex,effort:'low',sampleCounts:{'gate5-test-ask':3},sampleOffset:0};
   // The session override (ARENA_CODEX_MODEL) would change the default model this test pins.
   const env={...process.env,ARENA_CODEX_MODEL:'',ARENA_CLAUDE_MODEL:''};
   const invoke=run=>{writeFileSync(runFile,JSON.stringify(run));return ()=>execFileSync(process.execPath,[scorer,'--cases',cases,runFile],{stdio:'pipe',env});};
