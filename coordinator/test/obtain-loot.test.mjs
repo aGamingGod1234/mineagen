@@ -43,6 +43,14 @@ test('cost decides, not the place: seen ore or a far village still mines, a near
 	assert.deepEqual(kinds(planObtain({ ids: ['iron_ingot'], count: 3 }, { held, loot: lootSources(wreck) })), ['loot:iron_ingot']);
 });
 
+test('a pillager outpost is never a loot source: its chest sits behind a fight the planner does not price', () => {
+	assert.deepEqual(structureTables('pillager outpost'), []);
+	const o = { player: { ...at }, world: { dimension: 'minecraft:overworld' }, sighted: { structures: [{ structure: 'pillager outpost', size: 10, x: 311, y: 78, z: -239 }] }, blocks: [{ blockId: 'minecraft:chest', x: 312, y: 90, z: -238 }] };
+	assert.deepEqual(lootSources(o), []);
+	assert.deepEqual(lootSources({ ...o, sighted: { structures: [] }, blocks: [] }, { structures: [{ structure: 'pillager outpost', x: 311, y: 78, z: -239, dimension: 'minecraft:overworld' }] }), []);
+	assert.deepEqual(kinds(planObtain({ ids: ['oak_log'], count: 4 }, { held: new Map(), loot: lootSources(o) })).filter((kind) => kind.startsWith('loot')), []);
+});
+
 test('opened chests and searched structures stop being sources; a chest outside any structure is not loot', () => {
 	const o = { ...village(), blocks: [{ blockId: 'minecraft:chest', x: 300, y: 78, z: -230 }] };
 	assert.deepEqual(lootSources(o, { opened: new Set(['minecraft:overworld|300,78,-230']), searched: new Set(['minecraft:overworld|311,78,-239']) }), []);
