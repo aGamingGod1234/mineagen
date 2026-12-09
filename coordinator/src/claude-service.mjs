@@ -24,6 +24,7 @@ import { preparePrivateArtifact } from './private-artifact-permissions.mjs';
 import { recordProviderTurn } from './provider-turn-recorder.mjs';
 import { estimateTokenCostUsd } from './call-cost.mjs';
 import { MAX_PROGRAM_TIMEOUT_MS } from './arena-script/limits.mjs';
+import { DEFAULT_NATIVE_TURN_BUDGET_MS } from './agent-planner.mjs';
 import { MAX_DURATION_MS } from './constants.mjs';
 import { MAX_FIND_TIMEOUT_MS } from './find-search.mjs';
 import { OBTAIN_MAX_TIMEOUT_MS } from './obtain-runner.mjs';
@@ -48,11 +49,12 @@ const DEFAULT_STDOUT_LINE_LIMIT_BYTES = 4 * 1_024 * 1_024;
 const DEFAULT_STDERR_LIMIT_BYTES = 64 * 1_024;
 const MAX_PUBLIC_AGENT_MESSAGE_CHARS = 1_280;
 // Claude Code cuts any MCP call that runs past MCP_TOOL_TIMEOUT and tells the model it failed while the body is still
-// working. The coordinator's own deadlines (each call's timeoutMs, the native turn budget) must end every call first,
-// so the CLI's limit sits a margin above the longest call any game tool may declare (obtain's 30-minute ceiling).
+// working. The coordinator's own deadlines must end every call first: the native turn budget (the scheduler's
+// maxLeaseDurationMs) ends any turn, a sequence or an extended obtain included, and no call may declare longer than
+// obtain's 30-minute ceiling. The CLI's limit sits a margin above the longer of the two.
 const MCP_TOOL_TIMEOUT_MARGIN_MS = 60_000;
-export const CLAUDE_MCP_TOOL_TIMEOUT_MS = Math.max(OBTAIN_MAX_TIMEOUT_MS, MAX_DURATION_MS, MAX_PROGRAM_TIMEOUT_MS, MAX_FIND_TIMEOUT_MS)
-	+ MCP_TOOL_TIMEOUT_MARGIN_MS;
+export const CLAUDE_MCP_TOOL_TIMEOUT_MS = Math.max(DEFAULT_NATIVE_TURN_BUDGET_MS, OBTAIN_MAX_TIMEOUT_MS, MAX_DURATION_MS, MAX_PROGRAM_TIMEOUT_MS,
+	MAX_FIND_TIMEOUT_MS) + MCP_TOOL_TIMEOUT_MARGIN_MS;
 // Every model call re-reads the whole conversation. Near this threshold, warm a fresh session and hand the
 // active turn over at its next tool boundary; the same prompt and tools preserve prefix reuse.
 // A replacement must earn its write cost through paid context reads. The original size threshold

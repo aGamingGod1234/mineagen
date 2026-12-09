@@ -20,7 +20,7 @@ const DEFAULT_INVALID_DECISION_RETRIES = 1;
 const MAX_RETRY_ERROR_LENGTH = 512;
 const MAX_VERBOSE_MESSAGE_LENGTH = 256;
 const DEFAULT_PLANNING_LEASE_TIMEOUT_MS = 125_000;
-const DEFAULT_NATIVE_TURN_BUDGET_MS = 900_000;
+export const DEFAULT_NATIVE_TURN_BUDGET_MS = 900_000;
 const TOOL_SETTLEMENT_GRACE_MS = 5_000;
 // ServerFightUntilController: fight_until runs timeoutMs (default 180 s); fight_target/use_ranged in count mode run at
 // least that default; both at most 600 s. collect (default on in both) walks to drops for up to 15 s.
