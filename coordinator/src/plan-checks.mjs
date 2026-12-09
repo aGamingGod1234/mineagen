@@ -157,6 +157,14 @@ function restoreSpawn(v) {
  return null;
 }
 
+// A look that sees none of a lit frame's inside (edge-on, from behind, from above) reads it as unlit with its hidden obsidian
+// missing. That is "not seen", not "gone out": the remembered lit row stays until a look sees the inside or a gap.
+function unseenFromHere(f) {
+ const inside = Array.isArray(f.interior) && f.interior.every(Number.isSafeInteger) ? f.interior[0] * f.interior[1] : null;
+ return inside !== null && inside > 0 && f.unseenInterior === inside && !(f.blocked?.length)
+  && (Array.isArray(f.missing) ? f.missing : []).every(c => c?.[3] === 'unseen');
+}
+
 /** Spawners, still lava pools and portal frames in view, and the End crystal tally: facts the stage checks read. */
 function rememberStageFacts(known, o, dimension) {
  let changed = false;
@@ -180,6 +188,7 @@ function rememberStageFacts(known, o, dimension) {
   if (![f?.x, f?.y, f?.z, f?.obsidian, f?.needed].every(Number.isSafeInteger) || !['x', 'z'].includes(f.axis)) continue;
   const row = { dimension, x: f.x, y: f.y, z: f.z, axis: f.axis, obsidian: f.obsidian, needed: f.needed, lit: f.lit === true };
   const index = known.frames.findIndex(v => v.dimension === dimension && v.x === f.x && v.y === f.y && v.z === f.z && v.axis === f.axis);
+  if (index >= 0 && known.frames[index].lit && !row.lit && unseenFromHere(f)) continue;
   if (index >= 0 && JSON.stringify(known.frames[index]) === JSON.stringify(row)) continue;
   if (index >= 0) known.frames.splice(index, 1);
   known.frames.push(row); known.frames.splice(0, Math.max(0, known.frames.length - MAX_REMEMBERED)); changed = true;
