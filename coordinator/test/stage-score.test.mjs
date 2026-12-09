@@ -372,6 +372,8 @@ test('game facts stay unknown without their evidence: no End entry, no decision 
 		const { game } = await scoreStageRun(dir);
 		assert.equal(game.end, null);
 		assert.equal('lava_seen' in game.milestones, false, 'no decision log: lava seen is not measured, so its key stays out');
+		assert.equal('portal_lit' in game.milestones, false, 'no decision log and no observations: portal lit is not measured either');
+		assert.equal(game.portalLit, null);
 		assert.equal(game.modelUse, null);
 		assert.equal(game.rangedCommands, null, 'no protocol: ranged commands unknown');
 		const [death] = game.deaths;
@@ -380,6 +382,39 @@ test('game facts stay unknown without their evidence: no End entry, no decision 
 		assert.equal(death.fall.actionAtTop, null);
 		assert.equal(death.respawn, null);
 		assert.equal(death.armour, null);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('portal lit is the earlier of the PORTAL_LIT receipt and the first lit portal block the body saw in the Overworld', async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'stage-portal-'));
+	try {
+		const t0 = 1_000_000, min = (m) => t0 + m * 60_000;
+		const over = 'minecraft:overworld', nether = 'minecraft:the_nether';
+		const look = (m, dimension, blockIds) => ({ observedAtMs: min(m), envelope: { type: 'observation', agentId: 'a', payload: { dimension, blocks: blockIds.map((blockId, i) => ({ blockId, x: i, y: 64, z: 0 })) } } });
+		const protocol = (rows) => writeFile(path.join(dir, 'quality-protocol.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+		const start = { observedAtMs: t0, envelope: { type: 'goal_control', agentId: 'a', payload: { operation: 'start', updatedAtEpochMs: t0 } } };
+		await writeFile(path.join(dir, 'quality-samples.jsonl'), JSON.stringify({ at: min(1), health: 20, deathCounter: 0, dimension: over, position: { x: 0, y: 64, z: 0 }, inventoryNbt: '[]' }) + '\n');
+		// Flint on a cast frame: no PORTAL_LIT receipt, but the lit block is in view at minute 6. Portal blocks seen in the
+		// Nether, by another agent, or before the goal start do not count.
+		await protocol([look(-1, over, ['minecraft:nether_portal']), start, look(2, over, ['minecraft:obsidian']), look(4, nether, ['minecraft:nether_portal']),
+			{ ...look(5, over, ['minecraft:nether_portal']), envelope: { ...look(5, over, ['minecraft:nether_portal']).envelope, agentId: 'b' } },
+			look(6, over, ['minecraft:obsidian', 'minecraft:nether_portal']), look(7, over, ['minecraft:nether_portal'])]);
+		let { game } = await scoreStageRun(dir);
+		assert.equal(game.milestones.portal_lit?.minute, 6, 'no decision log: the world fact alone measures it');
+		assert.deepEqual({ receipt: game.portalLit.receipt, world: game.portalLit.world?.minute }, { receipt: undefined, world: 6 });
+		// A later receipt does not move it; an earlier one does.
+		await writeFile(path.join(dir, 'decision-1--a-0.jsonl'), JSON.stringify({ time: min(6.5), type: 'action_result', result: { reasonCode: 'PORTAL_LIT' } }) + '\n');
+		({ game } = await scoreStageRun(dir));
+		assert.equal(game.milestones.portal_lit.minute, 6);
+		assert.deepEqual({ receipt: game.portalLit.receipt?.minute, world: game.portalLit.world?.minute }, { receipt: 6.5, world: 6 });
+		await writeFile(path.join(dir, 'decision-1--a-0.jsonl'), JSON.stringify({ time: min(5.5), type: 'action_result', result: { reasonCode: 'PORTAL_LIT' } }) + '\n');
+		assert.equal((await scoreStageRun(dir)).game.milestones.portal_lit.minute, 5.5);
+		// Observations read, none lit, no decision log: measured as not reached.
+		await rm(path.join(dir, 'decision-1--a-0.jsonl'));
+		await protocol([start, look(2, over, ['minecraft:obsidian'])]);
+		({ game } = await scoreStageRun(dir));
+		assert.equal(game.milestones.portal_lit, null, 'read and never seen: not reached');
+		assert.equal(game.portalLit.world, null);
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
