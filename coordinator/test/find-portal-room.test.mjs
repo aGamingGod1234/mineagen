@@ -179,12 +179,12 @@ test('swept, a shut iron door in reach is broken and stepped through once', asyn
 		assert.equal(r.find.portal.doorsOpened, 1);
 	});
 });
-test('swept, the stronghold is covered in rings out from the entry, its own level first', async () => {
+test('swept, the next spot is the one farthest from ground stood on within a leg', async () => {
 	await withEnv('MINEAGEN_PORTAL_SWEEP', 'on', async () => {
 		const b = body();
-		b.frontier = () => ({ candidates: [{ x: 6, y: 22, z: 0 }, { x: 10, y: 32, z: 0 }, { x: 40, y: 32, z: 0 }] });
+		b.frontier = () => ({ candidates: [{ x: 3, y: 32, z: 0 }, { x: 10, y: 32, z: 0 }, { x: 40, y: 32, z: 0 }] });
 		await searchFor(target, b, { timeoutMs: 1_500 });
-		assert.equal(b.calls[0].args.x, 10.5, 'the near hall on the entry level before the stair down and the far hall');
+		assert.equal(b.calls[0].args.x, 10.5);
 	});
 });
 test('swept, a near spot the seen-spot walk cannot route to is walked by the pathfinder', async () => {
