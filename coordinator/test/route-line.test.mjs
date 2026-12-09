@@ -15,6 +15,8 @@ import { join } from 'node:path';
 process.env.MINEAGEN_FOOD_FLOOR = 'off';
 process.env.MINEAGEN_NETHER_KIT = 'off';
 process.env.MINEAGEN_BLAZE_SURVIVAL = 'false';
+// And the route.castFirst off arm (the kit rows before the frame); cast-first-route.test.mjs has the on arm.
+process.env.MINEAGEN_ROUTE_CAST_FIRST = 'off';
 
 // The route to beat the game as data: one wake line suggesting the usual next step from the player's state.
 

@@ -1168,16 +1168,11 @@ export class NativeToolRuntime {
 		const food = netherFoodNeed(sample);
 		const equip = missing.find(piece => piece.carried);
 		const ironWork = missing.find(piece => !piece.carried);
-		const deficit = (key, progress) => {
-			const previous = life.failures.get(key);
-			if (previous && progress <= previous.progress) return previous.count;
-			life.failures.delete(key);
-			return 0;
-		};
-		const ironProgress = iron - missing.reduce((n, piece) => n + (piece.carried ? 0 : piece.iron), 0);
-		const foodProgress = food?.points ?? Infinity;
-		const ironTries = deficit('iron', ironProgress);
-		const foodTries = deficit('food', foodProgress);
+		// #346: every turned obtain is a try, whatever ended it. Counting only NO_SOURCE and OBTAIN_TIMEOUT, and starting
+		// over whenever iron was picked up, turned one bot's walks 9 times in 33 minutes for leggings it never finished:
+		// night, danger and ore in reach interrupted each obtain, and the ore it mined reset the count.
+		const ironTries = life.failures.get('iron') ?? 0;
+		const foodTries = life.failures.get('food') ?? 0;
 		if (!equip && (!ironWork || ironTries >= NETHER_KIT_ATTEMPTS) && (!food || foodTries >= NETHER_KIT_ATTEMPTS)) {
 			if (missing.length > 0 || food) this.#trace('native_nether_kit_shortage_release', { agentId: record.agentId,
 				goalRevision: record.goalRevision, missing: missing.map(piece => piece.slot), food: food?.portions ?? null });
@@ -1215,12 +1210,10 @@ export class NativeToolRuntime {
 			const obtain = normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item, count }, why: 'Nether kit before crossing' });
 			next = { ...obtain, arguments: { ...obtain.arguments, timeoutMs: NETHER_KIT_OBTAIN_MS } };
 			const key = gettingIron ? 'iron' : 'food';
-			const progress = gettingIron ? ironProgress : foodProgress;
 			const tries = gettingIron ? ironTries : foodTries;
-			onResult = result => {
-				if (['NO_SOURCE', 'OBTAIN_TIMEOUT'].includes(result?.reasonCode))
-					life.failures.set(key, { progress, count: tries + 1 });
-			};
+			life.failures.set(key, tries + 1);
+			// A finished obtain clears the count: the next missing piece gets its own two tries.
+			onResult = result => { if (result?.state === 'SUCCEEDED') life.failures.delete(key); };
 		}
 		const note = `Nether kit first: ${target}. Retry the portal walk after the kit is ready.`;
 		this.#trace('native_nether_kit_turned', { agentId: record.agentId, goalRevision: record.goalRevision, actionType: crossing.actionType, target });
@@ -3962,7 +3955,7 @@ export class NativeToolRuntime {
 		const rawMessage = payload.message === undefined ? undefined : String(payload.message).slice(0, 2_048);
 		let message = state === 'SUCCEEDED' && reasonCode === 'PORTAL_LIT' && active.actionType === 'build'
 			&& active.arguments?.structure === 'nether_portal' && active.dimension === 'minecraft:overworld'
-			? `Next stage: ${PORTAL_ENTRY_NEXT}; ${portalEntryPrep()}.${rawMessage ? ` ${rawMessage}` : ''}`.slice(0, 2_048) : rawMessage;
+			? `Next stage: ${PORTAL_ENTRY_NEXT}; ${portalEntryPrep(observation?.world ? observation : this.#observations.get(record.agentId)?.observation)}.${rawMessage ? ` ${rawMessage}` : ''}`.slice(0, 2_048) : rawMessage;
 		const currentBody = this.#observations.get(record.agentId)?.observation;
 		const partialFrame = /; frame at (-?\d+),(-?\d+),(-?\d+) axis ([xz]): [1-9]\/10 cells seen cast\b/.exec(rawMessage ?? '');
 		if (state === 'FAILED' && ['NO_STAND_SPOT', 'FRAME_CELL_UNSEEN', 'FRAME_CELL_BLOCKED', 'NO_LAVA_IN_REACH'].includes(reasonCode)

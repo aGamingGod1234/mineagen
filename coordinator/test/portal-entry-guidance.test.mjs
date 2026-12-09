@@ -13,9 +13,11 @@ const sample = (health = 20, foodLevel = 20) => ({ ready: true, observedAtEpochM
 	inventory: { items: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }, { itemId: 'minecraft:shield', count: 1, slot: 'offhand' },
 		{ itemId: 'minecraft:bucket', count: 2 }, { itemId: 'minecraft:flint_and_steel', count: 1 }, { itemId: 'minecraft:white_wool', count: 2 }] },
 });
+// The samples stand down a mine (y -55): route.castFirst crosses with the food carried there, no climb back for more.
 const assertEntry = (message) => {
 	assert.match(message, /enter the Nether through the lit portal now/);
-	assert.match(message, /offhand shield, full iron or better, and 16 cooked food or 128 food points before crossing/);
+	assert.match(message, /offhand shield and full iron; down a mine, cross with the food carried, no climb back for more/);
+	assert.doesNotMatch(message, /16 cooked food/);
 };
 
 for (const [health, hunger] of [[20, 20], [15, 20], [5, 20], [20, 6], [5, 6]]) test(`lit portal route names entry with recovery exception at health${health}/hunger${hunger}`, () => {
@@ -25,6 +27,17 @@ for (const [health, hunger] of [[20, 20], [15, 20], [5, 20], [20, 6], [5, 6]]) t
 	assertEntry(message);
 	assert.doesNotMatch(message, /top up|food 0\/10|blocks 0\/64|obtain cooked_beef/);
 	assert.ok(Buffer.byteLength(message) <= ROUTE_BYTES);
+});
+
+test('a lit portal on the surface still names the whole kit, food included; off names it down a mine too', () => {
+	const known = emptyKnown();
+	known.frames.push({ dimension: 'minecraft:overworld', x: 229, y: 70, z: 7, obsidian: 10, lit: true });
+	const surface = sample();
+	Object.assign(surface.player, { y: 70, skyOpen: true });
+	// The surface food floor's own stock step is food-floor-route.test.mjs; with it off the entry line shows.
+	assert.match(routeLine({ observation: surface, known, evaluate: evaluatePlanCheck, environment: { MINEAGEN_FOOD_FLOOR: 'off' } }), /offhand shield, full iron or better, and 16 cooked food or 128 food points before crossing/);
+	assert.match(routeLine({ observation: sample(), known, evaluate: evaluatePlanCheck, environment: { MINEAGEN_ROUTE_CAST_FIRST: 'off' } }),
+		/offhand shield, full iron or better, and 16 cooked food or 128 food points before crossing/);
 });
 
 test('a lit portal names entry even when casting supplies are no longer held', () => {

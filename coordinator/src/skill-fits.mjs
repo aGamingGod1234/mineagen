@@ -131,8 +131,19 @@ const woodFloor = f => WOOD_FLOOR + (f.count(/^minecraft:(coal|charcoal)$/) >= 3
 export const foodFloorOn = (environment = process.env) => getSwitch('stock.foodFloor', environment).value;
 const ENTRY_FOOD = 'food stocks are optional unless health or hunger is low';
 const ENTRY_KIT = 'offhand shield, full iron or better, and 16 cooked food or 128 food points before crossing';
-// Also the PORTAL_LIT result's hint, which cannot see the inventory, so it names the bed step's condition.
-export const portalEntryPrep = () => `place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach; ${netherKitEnabled() ? ENTRY_KIT : ENTRY_FOOD}`;
+// route.castFirst: once the casting kit is held (buckets or a carried frame, and flint_and_steel), the frame comes before
+// the trip's wood, an iron re-trip, a lost shield and the armour, and before a search for food (a herd in view is still
+// taken first). In the 6 Dec effort round 11 of 14 games that made flint_and_steel never reached the Nether: 5 kept those
+// rows at the head for 78-141 minutes after it, and 3 that lit a portal down a mine climbed back for food and never
+// returned. The walk into the lit portal still checks the shield and armour there, where the iron is; down a mine it
+// cooks raw meat carried and sends no hunt, so a body with no food goes in with none.
+export const castFirstOn = (environment = process.env) => getSwitch('route.castFirst', environment).value;
+const CAST_FIRST_SKIPS = new Set(['food_stock', 'furnace', 'trip_wood', 'iron_trip', 'iron_pickaxe', 'shield', 'armour']);
+// Down a mine the food stock lets go (no climb back for it): the body crosses with what it carries, raw meat cooked.
+const ENTRY_KIT_BELOW = 'offhand shield and full iron; down a mine, cross with the food carried, no climb back for more';
+// Also the PORTAL_LIT result's hint, which cannot see the inventory, so it names the bed step's condition. o: the sample
+// when the portal lit, for where the body stands.
+export const portalEntryPrep = (o = null) => `place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach; ${netherKitEnabled() ? (o && castFirstOn() && belowGround(o) ? ENTRY_KIT_BELOW : ENTRY_KIT) : ENTRY_FOOD}`;
 // A respawn set this close to the portal already brings a Nether death back to it.
 const BED_NEAR = 24;
 // Height counts: a surface bed above an underground portal is still a long way back from a Nether death.
@@ -202,14 +213,23 @@ export const NETHER_FOOD_POINTS = 128;
 const portalFloor = (f, back) => back && f.netherKit ? NETHER_FOOD_POINTS : FOOD_FLOOR_PORTAL;
 const portalFoodHeld = (f, back) => back && f.netherKit ? f.kitFoodHeld : f.foodPoints >= FOOD_FLOOR_PORTAL;
 
-export function netherFoodNeed(o, tried = 0) {
+export function netherFoodNeed(o, tried = 0, environment = process.env) {
 	const items = o.inventory.items.filter(item => item.count > 0);
 	const cooked = items.filter(item => FOOD.test(item.itemId));
 	const portions = cooked.reduce((sum, item) => sum + item.count, 0);
 	const points = foodPoints(cooked);
 	if (portions >= NETHER_FOOD_COUNT || points >= NETHER_FOOD_POINTS) return null;
-	const seen = meatInView(o);
 	const count = id => items.filter(item => item.itemId === `minecraft:${id}`).reduce((sum, item) => sum + item.count, 0);
+	// route.castFirst: down a mine only raw meat carried is cooked (no hunt): the obtain climbed to the surface, and 3 of 3
+	// portals lit down a mine in the 6 Dec round were left for a food hunt and never reached again.
+	if (castFirstOn(environment) && belowGround(o)) {
+		const meat = cookableMeat(re => items.filter(item => re.test(item.itemId ?? '')).reduce((sum, item) => sum + item.count, 0));
+		if (meat === null) return null;
+		const item = `cooked_${meat}`;
+		const short = Math.min(NETHER_FOOD_COUNT - portions, Math.ceil((NETHER_FOOD_POINTS - points) / FOOD_POINTS[item]), count(meat));
+		return { item, count: count(item) + short, portions, points };
+	}
+	const seen = meatInView(o);
 	const options = [...MEATS].sort((a, b) => count(b) - count(a) || (seen[b] ?? 0) - (seen[a] ?? 0)
 		|| count(`cooked_${b}`) - count(`cooked_${a}`));
 	const item = `cooked_${options[tried % options.length]}`;
@@ -511,7 +531,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 	const kit = kitLeft(count);
 	const netherKit = netherKitEnabled(environment);
 	const netherEquipment = netherKit && dimension === 'minecraft:overworld' ? missingNetherEquipment(o.inventory) : [];
-	Object.assign(facts, { kitIron: kit.iron, kitParts: kit.parts, kitOther: kit.other, netherKit, netherEquipment, ironLevel: netherKit && needsIronLevel(o), kitFoodHeld: netherKit && Array.isArray(o.inventory?.items) && netherFoodNeed(o) === null });
+	Object.assign(facts, { kitIron: kit.iron, kitParts: kit.parts, kitOther: kit.other, netherKit, netherEquipment, ironLevel: netherKit && needsIronLevel(o), kitFoodHeld: netherKit && Array.isArray(o.inventory?.items) && netherFoodNeed(o, 0, environment) === null });
 	const armourForTrip = netherEquipment.filter(piece => piece.slot !== 'offhand' && !piece.carried)
 		.map(piece => ({ id: piece.itemId.slice(10), count: 1 }));
 	// Planned only when the route reaches the step: a whole-kit obtain plan per wake is not free.
@@ -541,11 +561,8 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 	// Underground the stock lets go (no climb back for food), but raw meat already carried is cooked before the portal:
 	// a furnace held or 8 stone to make one, and fuel, cost a minute; a steak is worth 3 times a raw cut.
 	const cookHeldRaw = () => {
-		const meat = MEATS.find(m => count(new RegExp('^minecraft:' + m + '$')) > 0);
-		if (meat === undefined || !FOOD_POINTS['cooked_' + meat]) return null;
-		const furnace = count(/^minecraft:furnace$/) > 0 || count(/^minecraft:(cobblestone|cobbled_deepslate|blackstone)$/) >= 8;
-		const fuel = count(/^minecraft:(coal|charcoal|coal_block|[a-z_]+_(log|planks|stem|wood|hyphae))$/) > 0;
-		if (!furnace || !fuel) return null;
+		const meat = cookableMeat(count);
+		if (meat === null) return null;
 		const raw = count(new RegExp('^minecraft:' + meat + '$')), cooked = count(new RegExp('^minecraft:cooked_' + meat + '$'));
 		return line(`obtain cooked_${meat} count ${cooked + raw} using a furnace before entering the portal`,
 			`${raw} raw ${meat} held: cook it here, no hunt (food ${facts.foodPoints} points)`);
@@ -685,10 +702,13 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		const bed = portalBed(o, known, { lit: true, frame: litFrame(o, known) });
 		if (bed.step) return line(...bed.step);
 		const back = diedSincePortal === true;
-		const held = facts.floorOn && portalFoodHeld(facts, back) ? `food ${facts.foodPoints}/${portalFloor(facts, back)} points held` : netherKit ? ENTRY_KIT : ENTRY_FOOD;
+		const held = facts.floorOn && portalFoodHeld(facts, back) ? `food ${facts.foodPoints}/${portalFloor(facts, back)} points held`
+			: netherKit ? (castFirstOn(environment) && facts.below ? ENTRY_KIT_BELOW : ENTRY_KIT) : ENTRY_FOOD;
 		return portalStock(back) ?? line(PORTAL_ENTRY_NEXT, `${bed.skip}; ${held}`);
 	}
-	const stage = (instincts === true ? INSTINCT_ROUTE : ROUTE).find(row => !done(row));
+	const castReady = castFirstOn(environment) && done(ROUTE.find(row => row.id === 'iron_kit'));
+	const skipped = row => castReady && CAST_FIRST_SKIPS.has(row.id) && (row.id !== 'food_stock' || facts.nearbyMeat === null);
+	const stage = (instincts === true ? INSTINCT_ROUTE : ROUTE).find(row => !done(row) && !skipped(row));
 	if (stage !== undefined) {
 		// Checked before lighting too: the sheep or wool in view now may be gone once the portal is lit.
 		const bed = stage.id === 'portal' ? portalBed(o, known, { lit: false }) : null;
@@ -700,6 +720,16 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		return line(`${next}${restock}`, why);
 	}
 	return null;
+}
+
+// The first raw meat carried that can be cooked where the body stands, from count(regex) over held items: a furnace held
+// or 8 stone to make one, and fuel, cost a minute; a steak is worth 3 times a raw cut. null when none can be.
+function cookableMeat(count) {
+	const meat = MEATS.find(m => count(new RegExp('^minecraft:' + m + '$')) > 0);
+	if (meat === undefined || !FOOD_POINTS['cooked_' + meat]) return null;
+	const furnace = count(/^minecraft:furnace$/) > 0 || count(/^minecraft:(cobblestone|cobbled_deepslate|blackstone)$/) >= 8;
+	const fuel = count(/^minecraft:(coal|charcoal|coal_block|[a-z_]+_(log|planks|stem|wood|hyphae))$/) > 0;
+	return furnace && fuel ? meat : null;
 }
 
 // Down a mine: under the sky and below this height. Cave and tunnel floors are under it; a spawn on dry land is not.
