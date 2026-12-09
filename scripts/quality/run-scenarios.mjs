@@ -266,6 +266,9 @@ export class Observer {
 		}
 		try { await this.samplePlayer(); }
 		catch (error) {
+			// Another client of the run held the shared RCON lock past this sample's 2 s budget (the runner's teardown
+			// commands do). Skip the sample; watchSampler still turns a real gap (over SAMPLER_GAP_MS) into an error.
+			if (error.code === 'RCON_LOCK_TIMEOUT') { this.lockSkippedSamples = (this.lockSkippedSamples ?? 0) + 1; return; }
 			await this.protocol.poll();
 			const latestLifecycle = this.protocol.rows.map(r => r.envelope ?? r).findLast(e => e.type === 'goal_control' && (!this.agentId || e.agentId === this.agentId) && ['dead', 'start', 'respawn'].includes(e.payload?.operation));
 			if (latestLifecycle) this.playerInactive = latestLifecycle.payload.operation === 'dead';

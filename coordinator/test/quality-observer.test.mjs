@@ -197,6 +197,20 @@ test('re-extraction updates goal completion, price provenance and terminal sampl
 	assert.equal(observer.endedAt, 200); assert.equal(observer.terminalObserverErrors.length, 1);
 	assert.equal(observer.errors.length, 0); assert.equal(observer.samples.length, 0);
 });
+test('a sample that loses the shared RCON lock is skipped, not a coverage failure, and a long gap still is', async () => {
+	const observer = new Observer('.', { protocolAudit: '', providerTurns: '' }, {}, {});
+	observer.agent = 'player'; observer.startedAt = 100;
+	observer.trace = observer.provider = { poll: async () => [] };
+	observer.protocol = { rows: [], poll: async () => [] };
+	observer.rcon = { state: 'authenticated', command: async () => { throw Object.assign(new Error('Timed out waiting for the run RCON command lock'), { code: 'RCON_LOCK_TIMEOUT' }); } };
+	await observer.poll();
+	assert.deepEqual(observer.errors, []);
+	assert.equal(observer.lockSkippedSamples, 1);
+	assert.equal(observer.samples.length, 0);
+	observer.lastSampleAt = 1000;
+	observer.watchSampler(1000 + SAMPLER_GAP_MS + 1);
+	assert.match(observer.errors[0], /^Sampler stalled/);
+});
 test('nonterminal RCON closure remains a coverage failure', async () => {
 	const observer = new Observer('.', { protocolAudit: '', providerTurns: '' }, {}, {});
 	observer.agent = 'player'; observer.startedAt = 100;
