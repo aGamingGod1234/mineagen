@@ -73,6 +73,9 @@ test('RCON settings come from the environment, else from server.properties of a 
 	const fromEnv = await findServerRcon({ environment: { MINEAGEN_RCON_PORT: '30001', MINEAGEN_RCON_PASSWORD: 'pw' }, pid: 0 });
 	assert.deepEqual(fromEnv, { host: '127.0.0.1', port: 30001, password: 'pw', source: 'environment' });
 
+	const headless = await findServerRcon({ environment: { ARENA_HEADLESS_RCON_PORT: '30002', ARENA_AGENT_BRIDGE_SECRET: 'run-secret' }, pid: 0 });
+	assert.deepEqual(headless, { host: '127.0.0.1', port: 30002, password: 'run-secret', source: 'headless run' });
+
 	// Coordinator (pid 10) <- wrapper (pid 9, no properties) <- server (pid 8, run folder).
 	const files = { '/run/server.properties': 'enable-rcon=true\nrcon.port=29001\nrcon.password=secret\n' };
 	const found = await findServerRcon({

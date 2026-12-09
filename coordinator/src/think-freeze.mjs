@@ -5,8 +5,10 @@
 // ones, and no death landed in such a window. Only idle waits freeze: vanilla freeze keeps players ticking, so a freeze
 // during a running step would let the body work on among frozen mobs.
 // Commands go over the server's RCON. The port and password come from MINEAGEN_RCON_PORT and MINEAGEN_RCON_PASSWORD
-// (or MINEAGEN_RCON_PASSWORD_FILE), else from server.properties in the working folder of the server process that
-// launched this coordinator (Linux /proc; the headless runs write rcon settings there).
+// (or MINEAGEN_RCON_PASSWORD_FILE); else, in a headless run (scripts/run-headless-provider-matrix.mjs starts the
+// coordinator beside the server, not under it), ARENA_HEADLESS_RCON_PORT with the run's one secret, which that runner
+// writes as both rcon.password and the bridge secret; else server.properties in the working folder of the server
+// process that launched this coordinator (Linux /proc).
 import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { HeadlessRconClient } from './headless-rcon.mjs';
@@ -24,6 +26,10 @@ export async function findServerRcon({ environment = process.env, pid = process.
 	if (Number.isInteger(port) && port > 0) {
 		const password = environment.MINEAGEN_RCON_PASSWORD ?? (environment.MINEAGEN_RCON_PASSWORD_FILE ? (await readText(environment.MINEAGEN_RCON_PASSWORD_FILE)).trim() : null);
 		if (typeof password === 'string' && password !== '') return { host: environment.MINEAGEN_RCON_HOST || '127.0.0.1', port, password, source: 'environment' };
+	}
+	const headlessPort = Number(environment.ARENA_HEADLESS_RCON_PORT);
+	if (Number.isInteger(headlessPort) && headlessPort > 0 && typeof environment.ARENA_AGENT_BRIDGE_SECRET === 'string' && environment.ARENA_AGENT_BRIDGE_SECRET !== '') {
+		return { host: '127.0.0.1', port: headlessPort, password: environment.ARENA_AGENT_BRIDGE_SECRET, source: 'headless run' };
 	}
 	// The server may launch the coordinator through a wrapper, so look a few processes up for a folder with server.properties.
 	for (let id = pid, hops = 0; Number.isInteger(id) && id > 1 && hops < 4; hops++) {
