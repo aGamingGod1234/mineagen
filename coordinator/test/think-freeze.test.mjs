@@ -80,7 +80,7 @@ test('RCON settings come from the environment, else from server.properties of a 
 	assert.equal(locked.commandLock, path.join('runs', 'r1', 'rcon-command.lock'));
 
 	// Coordinator (pid 10) <- wrapper (pid 9, no properties) <- server (pid 8, run folder).
-	const files = { '/run/server.properties': 'enable-rcon=true\nrcon.port=29001\nrcon.password=secret\n' };
+	const files = { [path.join('/run', 'server.properties')]: 'enable-rcon=true\nrcon.port=29001\nrcon.password=secret\n' };
 	const found = await findServerRcon({
 		environment: {}, pid: 9,
 		cwdOf: async (id) => (id === 8 ? '/run' : '/elsewhere'),
