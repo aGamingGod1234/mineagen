@@ -22,6 +22,7 @@ import { netherTravel, sampleObservation } from './nether-travel-metrics.mjs';
 import { stopKind } from '../../coordinator/src/benchmark/long-run.mjs';
 import { countCauses, formatCauses, mergeDeaths, readDeathEvidence, sumCauses } from './lib/death-causes.mjs';
 import { quantile } from './lib/game-facts.mjs';
+import { countersSummary, poolCounters } from './lib/game-counters.mjs';
 
 export const SCHEMA = 'arena-gate-report/v1';
 // Funnel order. null in a run = not reached in its window; a missing key = this kind of run does not measure it.
@@ -137,6 +138,8 @@ function readLongRun(dir) {
 		deaths: stage.observedDeaths ?? 0, deathCauses: stage.deathCauses ?? rawDeathCauses(raw, stage.identity?.agentId, t0, end, stage.observedDeaths ?? 0),
 		costUsd: Math.round((longRun?.spend?.usd ?? 0) * 1000) / 1000,
 		...latencyOf(stage),
+		// Per-game counters (stage-score game.counters); scores made before them leave the key out.
+		...(stage.game && 'counters' in stage.game ? { counters: countersSummary(stage.game.counters) } : {}),
 		decisionLog: decisionFiles(raw).length > 0,
 		...samplesOf(raw, t0, end).nether,
 		...damageOf(raw, stage.identity?.agentId ?? null, t0, end),
@@ -545,7 +548,7 @@ export function buildGate({ gate, title, cohorts, allowModelMismatch = false }) 
 			provider: one(runs.map((run) => run.provider)), modelId: one(runs.map((run) => run.modelId)), effort: one(runs.map((run) => run.effort)),
 			stops: Object.fromEntries([...new Set(runs.map((run) => run.stopKind ?? 'unrecorded'))].sort().map((kind) => [kind, runs.filter((run) => (run.stopKind ?? 'unrecorded') === kind).length])),
 			windowMin: one(runs.map((run) => run.windowMin)), ranAt: runs.map((run) => run.ranAt).filter(Boolean).sort()[0] ?? null, seeds: [...new Set(runs.map((run) => run.seed))], runs,
-			funnel: funnel(runs), deaths: runs.reduce((sum, run) => sum + run.deaths, 0), deathCauses: sumCauses(runs.map((run) => run.deathCauses)), nether: netherTotals(runs), modelLatency: poolLatency(runs),
+			funnel: funnel(runs), deaths: runs.reduce((sum, run) => sum + run.deaths, 0), deathCauses: sumCauses(runs.map((run) => run.deathCauses)), nether: netherTotals(runs), modelLatency: poolLatency(runs), counters: poolCounters(runs.map((run) => run.counters)),
 			// Games whose danger capture is corrupt or unreadable stay out of the sums: unknown, not unhurt.
 			damage: mergeDamage(runs.map((run) => run.damage)), damageUnmeasuredGames: runs.filter((run) => run.damageUnmeasured).length,
 			costUsd: Math.round(runs.reduce((sum, run) => sum + run.costUsd, 0) * 100) / 100, repeats: repeatsOf(runs) };
@@ -605,6 +608,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 		const n = cohort.nether;
 		const l = cohort.modelLatency;
 		if (l) console.error(`  Model calls: per-game p90 median ${l.gameP90MedianMs} ms (max ${l.gameP90MaxMs}); pooled p90 per 10 min ${l.byClock10Min.map((b) => `${new Set(l.byClock10Min.map((x) => x.from.slice(0, 10))).size > 1 ? b.from.slice(5, 16).replace('T', ' ') : b.from.slice(11, 16)}Z ${b.p90Ms}`).join(', ')}`);
+		const k = cohort.counters;
+		if (k) console.error(`  Per hour (${k.games} games): replaced or refused ${k.replacedOrRefused.perHour ?? '-'}, unasked ${k.unaskedMin.perHour ?? '-'} min, idle ${k.idleMin.perHour ?? '-'} min, repeats ${k.repeats.perHour ?? '-'}, surface building ${k.surfaceBuildMin.perHour ?? '-'} min, portal departures ${k.portalDepartures.perHour ?? '-'}, kit rebuilt ${k.kitDeathsRebuilt.perHour ?? '-'}, drops left ${k.dropsLeft.perHour ?? '-'}`);
 		const d = cohort.damage;
 		if (cohort.damageUnmeasuredGames) console.error(`  Hits unknown in ${cohort.damageUnmeasuredGames} games (danger capture corrupt or unreadable)`);
 		if (d) {

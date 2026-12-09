@@ -13,7 +13,8 @@ import { terminalCounter, EDIT_LOOP_HELP } from './lib/fixture-run.mjs';
 import { LONG_RUN_MILESTONES } from '../../coordinator/src/benchmark/long-run.mjs';
 import { classifyDeath, countCauses, deathEvidence } from './lib/death-causes.mjs';
 import { gameFacts } from './lib/game-facts.mjs';
-import { logMilestones } from './gate-report.mjs';
+import { gameCounters } from './lib/game-counters.mjs';
+import { logMilestones, decisionFiles } from './gate-report.mjs';
 
 const DEATH_EVIDENCE = ['message', 'damageType', 'attacker', 'directAttacker'];
 // How long before the sample that first shows a death its lethal hit may be: samples come every few seconds.
@@ -173,7 +174,7 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 	const protocolName = raw && existsSync(path.join(raw, 'quality-protocol.jsonl')) ? 'quality-protocol.jsonl' : 'protocol.jsonl';
 	let protocolStarted = false;
 	const actions = terminalCounter();
-	const facts = gameFacts();
+	const facts = gameFacts(), counters = gameCounters();
 	const protocol = await streamFiles(raw, protocolName, row => {
 		const e = row.envelope ?? row, p = e.payload ?? {}, at = timestamp(row) ?? timestamp(e);
 		if (e.type === 'goal_control' && p.operation === 'start' && finite(at) && !protocolStarted && (!agentId || e.agentId === agentId)) { agentId ??= e.agentId; startedAt = at; protocolStarted = true; }
@@ -181,7 +182,7 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 		if (finite(at) && (!finite(startedAt) || at >= startedAt) && (!finite(startedAt) || !finite(windowMs) || at <= startedAt + windowMs) && (!operatorStop || at <= operatorStop.at)) {
 			actions.accept(row);
 			// Only after the goal start. A portal already lit in the save point is in view at once and dates to minute 0.
-			if (e.type === 'observation' && finite(startedAt)) facts.observation(at, p);
+			if (e.type === 'observation' && finite(startedAt)) { facts.observation(at, p); counters.observation(at, p); }
 		}
 		if (e.type === 'action_command') facts.command(at, p);
 		if (e.type === 'goal_control' && p.operation === 'dead') acceptDeath({ at: p.death?.diedAtEpochMs ?? at, cause: p.death?.cause ?? null, message: p.death?.cause ?? null,
@@ -212,7 +213,7 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 	for (const d of outcome?.metrics?.deathEvents ?? report?.timeline?.deaths ?? []) acceptDeath({ ...d, message: typeof d.cause === 'string' && !/^unknown\b/i.test(d.cause) ? d.cause : null, source: 'run-record' });
 	// The Watcher's lethal hit names the damage type and attacker of a death already counted.
 	for (const dir of watchDirs) for (const n of (await readdir(dir).catch(() => [])).filter(n => n.endsWith('-danger.jsonl') && (!agentId || n.startsWith(agentId))))
-		await readJsonl(path.join(dir, n), row => { const d = deathEvidence(row); if (d && !deathRow(d, false)) pendingHits.push(d); });
+		await readJsonl(path.join(dir, n), row => { counters.danger(row); const d = deathEvidence(row); if (d && !deathRow(d, false)) pendingHits.push(d); });
 	const supplied = setupResources(definition?.setup);
 	const first = newStage('first_life', supplied), recovery = newStage('after_death', zero());
 	let previous = null, lastAt = null, sampleDeaths = 0;
@@ -232,7 +233,7 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 			recovery._last = { ...sample, inventoryNbt: '[]' };
 		}
 		pushStage(after ? recovery : first, sample, { death: dead && recovery.samples > 0, initial: !previous });
-		facts.sample(sample);
+		facts.sample(sample); counters.sample(sample);
 		if (dead) (after ? recovery : first).deaths++;
 		previous = sample; lastAt = sample.at;
 	};
@@ -350,7 +351,12 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 	const deathRecords = deathRows.map(row => ({ ...row, cause: classifyDeath(row).cause }));
 	const inWindow = at => finite(at) && (!finite(startedAt) || at >= startedAt) && (!finite(startedAt) || !finite(windowMs) || at <= startedAt + windowMs) && (!operatorStop || at <= operatorStop.at);
 	// lava seen and portal lit come from the decision log, the same reading gate-report gives them.
-	const game = facts.finish({ startedAt, deaths: deathRecords, observedDeaths: Math.max(sampleDeaths, deathTimes.length), protocolRecords: protocol.rows, inWindow, logMilestones: raw && existsSync(raw) && (await readdir(raw)).some(n => n.startsWith('decision-') && !n.includes('goal-spec') && (!agentId || n.includes(`--${agentId}-`))) ? logMilestones(raw, { agentId, inWindow }) : null });
+	const playLogs = raw && existsSync(raw) ? decisionFiles(raw).filter(file => !agentId || path.basename(file).includes(`--${agentId}-`)) : [];
+	const game = facts.finish({ startedAt, deaths: deathRecords, observedDeaths: Math.max(sampleDeaths, deathTimes.length), protocolRecords: protocol.rows, inWindow, logMilestones: playLogs.length ? logMilestones(raw, { agentId, inWindow }) : null });
+	// Per-game counters (refused and replaced calls, unasked body minutes, the oddness card) read the play agent's decision log.
+	for (const file of playLogs) await readJsonl(file, row => counters.decisionRow(row));
+	const windowEnd = [lastAt, finite(startedAt) && finite(windowMs) ? startedAt + windowMs : null, operatorStop?.at].filter(finite);
+	game.counters = counters.finish({ startedAt, endAt: windowEnd.length ? Math.min(...windowEnd) : null, inWindow, deaths: game.deaths });
 	if (actionCounts.conflicts || actionCounts.missingActionIds) integrity.push({ file: protocolName, error: 'Terminal receipts have conflicting or missing action identities' });
 	// The same model health rule the checkpoint batch applies (lib/model-health.mjs), so a single run's record carries it too.
 	const profile = report?.profile ?? outcome?.profile ?? null;
