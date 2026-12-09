@@ -829,6 +829,11 @@ export class NativeToolRuntime {
 		return this.#blockingToolRuns.get(record.agentId)?.recovering ?? null;
 	}
 
+	/** True while the body runs anything this coordinator started for the agent: an action, a program or a blocking step. */
+	bodyBusy(agentId) {
+		return this.#actions.has(agentId) || this.#programRuns.has(agentId) || this.#blockingToolRuns.has(agentId);
+	}
+
 	/** The body action this coordinator started, with the arguments it was authored with, or null. */
 	runningAction(record) {
 		const active = this.#actions.get(record.agentId);

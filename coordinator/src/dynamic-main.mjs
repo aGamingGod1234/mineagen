@@ -77,6 +77,7 @@ const COUNT_SKILL_HELD = new Set(['damage', 'threat', 'projectile', 'fire']);
 import { DEFAULT_REFLEXES, ReflexBook, dimensionReflexes, instinctsEnabled } from './reflexes.mjs';
 import { describeSwitches, resolveSwitches } from './switches.mjs';
 import { kitHabitEnabled } from './kit-habit.mjs';
+import { createServerThinkFreeze, thinkFreezeEnabled } from './think-freeze.mjs';
 // Namespace import: situationStrategyTopic is optional, so the changed line works with or without it.
 import * as strategyReference from './minecraft-strategy-reference.mjs';
 import { BodyPace } from './body-pace.mjs';
@@ -172,6 +173,10 @@ export class DynamicCoordinator extends EventEmitter {
 	#contextEntries = new Map();
 	// Per agent: the running action as first observed (handle, health), so a wake can say what changed while it ran.
 	#runningActions = new Map();
+	// clock.thinkFreeze (think-freeze.mjs): null unless the switch is on and the server's RCON was found.
+	#thinkFreezeFactory = null;
+	#thinkFreeze = null;
+	#toolsInFlight = 0;
 	// Per agent: the body's current lava or fire-block contact (a sequence number, when it began) and whether a mid-call
 	// turn was already reissued for it.
 	#hazardContacts = new Map();
@@ -248,8 +253,10 @@ export class DynamicCoordinator extends EventEmitter {
 	#lastCatalog = null;
 	#lastRosterTraceAt = 0;
 
-	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, codexControlProtocol = 'native_tools', memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, benchmarkRecorder = null, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined }) {
+	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, codexControlProtocol = 'native_tools', memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, benchmarkRecorder = null, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null }) {
 		super();
+		if (thinkFreezeFactory !== null && typeof thinkFreezeFactory !== 'function') throw new TypeError('thinkFreezeFactory must be a function or null');
+		this.#thinkFreezeFactory = thinkFreezeFactory;
 		this.#memoryDirectory = memoryDirectory;
 		this.#decisionLog = decisionLog;
 		if (providerCliHealth !== null && typeof providerCliHealth.check !== 'function') throw new TypeError('providerCliHealth.check must be a function');
@@ -589,6 +596,7 @@ export class DynamicCoordinator extends EventEmitter {
 				this.#run(() => this.#publishStatus(connectionEpoch), connectionEpoch);
 			}, 1_000);
 			this.#started = true;
+			await this.#startThinkFreeze();
 		} catch (error) {
 			if (this.#statusHandle !== null) this.#clearStatusInterval(this.#statusHandle);
 			this.#statusHandle = null;
@@ -610,6 +618,10 @@ export class DynamicCoordinator extends EventEmitter {
 	async #stopOnce() {
 		if (this.#closed) return;
 		this.#stopping = true;
+		// The world must never stay frozen after the coordinator that froze it is gone.
+		const thinkFreeze = this.#thinkFreeze;
+		this.#thinkFreeze = null;
+		await thinkFreeze?.stop().catch((error) => this.#emitRuntimeError(error));
 		const receipts = [...this.#receiptReconciliations.values()];
 		for (const receipt of receipts) { clearTimeout(receipt.retry); receipt.resolve(); }
 		this.#inspections.cancel();
@@ -2736,7 +2748,43 @@ export class DynamicCoordinator extends EventEmitter {
 	 * Every model tool call. A call that ends without reaching Minecraft (refused, stale, gated) is traced as
 	 * native_tool_rejected with its kind and reason code only, so an idle body is explainable from the trace.
 	 */
+	async #startThinkFreeze() {
+		if (this.#thinkFreezeFactory === null || this.#thinkFreeze !== null) return;
+		try {
+			const freeze = await this.#thinkFreezeFactory({ wanted: () => this.#modelThinksWhileBodyWaits(), trace: (event, fields) => this.#writeTrace(event, fields) });
+			if (freeze === null || this.#stopping) { await freeze?.stop(); return; }
+			this.#thinkFreeze = freeze;
+			await freeze.start();
+		} catch (error) {
+			this.#writeTrace('think_freeze_error', { reason: 'start', error: String(error?.message ?? error).slice(0, 200) });
+		}
+	}
+
+	/** clock.thinkFreeze's condition: a model turn is thinking (no tool of it running) and no body has work running. */
+	#modelThinksWhileBodyWaits() {
+		if (this.#toolsInFlight > 0 || this.#providerWork.size === 0) return false;
+		let thinking = false;
+		for (const [agentId, work] of this.#providerWork) {
+			if (this.#nativeRuntime.bodyBusy?.(agentId) !== false) return false;
+			if (work.expired !== true && work.toolSupervision.size === 0) thinking = true;
+		}
+		return thinking;
+	}
+
 	async #executeNativeTool(work, toolRequest) {
+		if (this.#thinkFreeze === null) return this.#executeNativeToolTraced(work, toolRequest);
+		this.#toolsInFlight += 1;
+		try {
+			// The body acts only in a running world.
+			await this.#thinkFreeze.release('tool');
+			return await this.#executeNativeToolTraced(work, toolRequest);
+		} finally {
+			this.#toolsInFlight -= 1;
+			void this.#thinkFreeze?.update();
+		}
+	}
+
+	async #executeNativeToolTraced(work, toolRequest) {
 		const traceRejection = (reasonCode) => this.#writeTrace('native_tool_rejected', {
 			agentId: work.agentId, goalRevision: work.goalRevision, traceId: work.traceId,
 			callId: typeof toolRequest?.callId === 'string' ? toolRequest.callId.slice(0, 128) : null,
@@ -4904,6 +4952,7 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		...(dependencies.reflexDefaults === undefined ? {} : { reflexDefaults: dependencies.reflexDefaults }),
 		reflexInstincts: instinctsEnabled(coordinatorEnvironment),
 		kitHabit: kitHabitEnabled(coordinatorEnvironment),
+		thinkFreezeFactory: thinkFreezeEnabled(coordinatorEnvironment) ? (options) => createServerThinkFreeze({ ...options, environment: coordinatorEnvironment }) : null,
 		clearWakeHoldTimeout: dependencies.clearWakeHoldTimeout,
 		taskRequestTimeoutMs: dependencies.taskRequestTimeoutMs,
 		maxPendingAgentOperations: dependencies.maxPendingAgentOperations,
