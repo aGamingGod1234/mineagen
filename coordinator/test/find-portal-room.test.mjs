@@ -179,6 +179,19 @@ test('swept, a shut iron door in reach is broken and stepped through once', asyn
 		assert.equal(r.find.portal.doorsOpened, 1);
 	});
 });
+test('swept, a seen frame stays a destination after hundreds of later spots, and the pathfinder walks to it', async () => {
+	await withEnv('MINEAGEN_PORTAL_SWEEP', 'on', async () => {
+		const b = body();
+		b.o.blocks.push({ blockId: 'minecraft:end_portal_frame', x: 10, y: 31, z: 0 });
+		let round = 0;
+		b.frontier = () => ({ candidates: Array.from({ length: 300 }, (_, i) => ({ x: -20 - (i % 20), y: 32, z: 20 + Math.floor(i / 20) + 20 * round })) });
+		b.after = () => { round++; b.o.blocks = b.o.blocks.filter(r => r.blockId !== 'minecraft:end_portal_frame'); };
+		b.stop = type => type === 'travel_to' ? { state: 'FAILED', reasonCode: 'TRAVEL_TIMEOUT' } : null;
+		await searchFor(target, b, { timeoutMs: 20_000 });
+		assert.ok(b.eyeSearchState.portal.pending.some(p => p.frame), 'the frame is still a destination');
+		assert.ok(b.calls.some(c => c.type === 'navigate_to' && c.args.x === 10), 'the pathfinder walks to the frame');
+	});
+});
 test('swept, a door is opened only once no open passage on this floor is left', async () => {
 	await withEnv('MINEAGEN_PORTAL_SWEEP', 'on', async () => {
 		const b = body();

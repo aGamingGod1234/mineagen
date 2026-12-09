@@ -102,9 +102,13 @@ export async function findPortalRoom(body, { observation, deadline, within: aske
 			if (!p.frame && (solid.has(key(p)) || solid.has(key({ ...p, y: p.y + 1 })))) continue;
 			if (!s.pending.some(q => key(q) === key(p))) s.pending.push(p);
 		}
-		s.pending = s.pending.filter(p => p.frame || (!visited(p) && !failedNear(p))).slice(-256);
+		const kept = s.pending.filter(p => p.frame || (!visited(p) && !failedNear(p)));
+		// Swept, a seen frame stays a destination however many spots are seen after it (live g6c, 10 Dec: frames seen from the
+		// cave under the room fell off the 256-spot list, and the body stood 3 blocks from the doorway with no reason to go in).
+		const frames = sweep ? kept.filter(p => p.frame).slice(-64) : [];
+		s.pending = sweep ? [...frames, ...kept.filter(p => !p.frame).slice(-(256 - frames.length))] : kept.slice(-256);
 	};
-	const act = async args => {
+	const act = async (args, toFrame = false) => {
 		if (left() < 1000) return { end: finish('FIND_BUDGET', 'timeoutMs exhausted') };
 		if (safety()) return { end: finish('FIND_DANGER', safety()) };
 		const before = { ...o.player };
@@ -113,7 +117,9 @@ export async function findPortalRoom(body, { observation, deadline, within: aske
 		o = await body.observe();
 		// The seen-spot walk finds no route from a stair or slab half a block up (live g4a start, 10 Dec: every walk after
 		// the first door handed back NO_ROUTE from y34.5). Swept, a near spot is walked to by the pathfinder instead.
-		if (sweep && ['NO_ROUTE', 'STALLED_IN_PLACE'].includes(result?.reasonCode) && distance(before, o.player) < 0.5 && distance(args, o.player) <= PATH_NEAR
+		// A seen frame the seen-spot walk did not reach is walked by the pathfinder from wherever the body stopped.
+		const stuck = ['NO_ROUTE', 'STALLED_IN_PLACE'].includes(result?.reasonCode) && distance(before, o.player) < 0.5;
+		if (sweep && (stuck || toFrame && result?.state !== 'SUCCEEDED') && distance(args, o.player) <= PATH_NEAR
 			&& left() >= 1000 && !safety() && !result?.interruptedBy) {
 			const walked = await body.act('navigate_to', { x: args.x, y: args.y, z: args.z, tolerance: Math.max(1, args.tolerance ?? 1), sprint: false,
 				timeoutMs: Math.floor(Math.min(left(), 15_000)) }, { watch: nearFrame });
@@ -194,7 +200,7 @@ export async function findPortalRoom(body, { observation, deadline, within: aske
 		if (!next) return finish('FIND_BLOCKED', 'No unvisited observed passage; inspect the doorway or stair here, then resume');
 		const dest = next;
 		const { end, result, before } = await act({ x: dest.x, y: dest.y, z: dest.z, build: false, tolerance: dest.frame ? 3 : 1,
-			boundaryX: s.origin.x, boundaryZ: s.origin.z, boundaryRadius: within });
+			boundaryX: s.origin.x, boundaryZ: s.origin.z, boundaryRadius: within }, !!dest.frame);
 		if (end) return end;
 		// Arrival within tolerance can stop short of a stair-top spot; the spot itself counts as stood on.
 		if (sweep && result?.state === 'SUCCEEDED' && !dest.frame) s.visited.push({ x: dest.x, y: dest.y, z: dest.z });
