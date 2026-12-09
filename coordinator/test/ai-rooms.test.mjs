@@ -9,7 +9,7 @@ import { armRows } from '../../scripts/quality/lib/room-batch-core.mjs';
 import { normalizeStandIn } from '../../scripts/quality/ai-room-standin.mjs';
 import { parseCommands } from '../../scripts/quality/lib/room-batch-core.mjs';
 import { roomVerdict } from '../../scripts/quality/lib/fixture-run.mjs';
-import { aiRoomRow, aiRoomLadderArgs, copyArtifacts, keepArtifacts, prepareCodex, signInChanged } from '../../scripts/quality/run-ai-room.mjs';
+import { aiRoomRow, aiRoomLadderArgs, copyArtifacts, keepArtifacts, prepareClaude, prepareCodex, signInChanged } from '../../scripts/quality/run-ai-room.mjs';
 import { compareArms, formatComparison, readBatchArms, roomArmRows } from '../../scripts/quality/ai-room-report.mjs';
 import { parseLadderArgs } from '../../scripts/quality/run-ladder.mjs';
 
@@ -88,6 +88,36 @@ test('an AI room plays through the ladder runner with Codex on the slot ports', 
 	assert.deepEqual([options.provider, options.model, options.effort, options.serviceTier, options.portBase, options.runs, options.earlyStop], ['codex', 'gpt-6.2-sol', 'low', 'default', 28100, 1, true]);
 	assert.deepEqual(options.scenarios, ['AI-A']);
 	assert.equal(options.out, path.resolve('/o/ladder'));
+});
+
+test('a Claude AI room plays through the ladder runner with Claude Opus 5.5 by default', () => {
+	const env = { SLOT_PORT_BASE: '28100', JAVA_HOME: '/jdk', ARENA_HEADLESS_SERVER_TEMPLATE: '/t' };
+	const options = parseLadderArgs(aiRoomLadderArgs({ rooms: '/r.json', id: 'AI-A', out: '/o', jar: '/j.jar', provider: 'claude', env }));
+	assert.deepEqual([options.provider, options.model, options.effort, options.serviceTier], ['claude', 'claude-opus-5-5', 'low', 'default']);
+	assert.throws(() => aiRoomLadderArgs({ rooms: '/r.json', id: 'AI-A', out: '/o', jar: '/j.jar', provider: 'gemini', env }), /codex or claude/);
+	const text = aiRoomCommands({ scenarios: [room('ai-a')], roomsPath: '/r', script: false, authFile: '/x/claude.env', provider: 'claude' });
+	assert.match(text, /^@ai-a-r1:ai CLAUDE_AUTH_FILE=\/x\/claude\.env node scripts\/quality\/run-ai-room\.mjs \/r \S+ \$OUT \$JAR --provider claude --descriptive$/m);
+	assert.throws(() => aiRoomCommands({ scenarios: [room('ai-a')], roomsPath: '/r', authFile: null, provider: 'claude' }), /Claude sign-in/);
+});
+
+test('the Claude sign-in line reaches the room environment and nothing inherited goes with it', async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'ai-room-claude-'));
+	try {
+		const file = path.join(dir, 'claude.env');
+		await writeFile(file, 'CLAUDE_CODE_OAUTH_TOKEN=tok-123\n');
+		const env = { CLAUDE_AUTH_FILE: file, ANTHROPIC_API_KEY: 'old', ANTHROPIC_BASE_URL: 'https://elsewhere.invalid', PATH: '/usr/bin' }, calls = [];
+		const exec = (cmd, args) => { calls.push([cmd, ...args].join(' ')); if (cmd === 'claude') return '2.1.337 (Claude Code)\n'; throw new Error('unexpected'); };
+		const claude = await prepareClaude(env, { exec, userHome: '/home/x' });
+		assert.equal(claude.cli, '2.1.337 (Claude Code)');
+		assert.deepEqual(calls, ['claude --version']);
+		assert.deepEqual([env.CLAUDE_CODE_OAUTH_TOKEN, env.ANTHROPIC_API_KEY, env.ANTHROPIC_BASE_URL], ['tok-123', undefined, undefined]);
+		assert.match(env.PATH, /^\/home\/x\/\.local\/bin:/);
+		await writeFile(file, 'token with spaces\n');
+		await assert.rejects(prepareClaude({ CLAUDE_AUTH_FILE: file, PATH: '' }, { exec }), /one line/);
+		let installed = false;
+		const bare = (cmd, args) => { if (cmd === 'npm') { installed = true; assert.match(args.join(' '), /@anthropic-ai\/claude-code@2\.1\.337/); return ''; } if (installed) return '2.1.337 (Claude Code)'; throw new Error('not found'); };
+		assert.equal((await prepareClaude({ PATH: '' }, { exec: bare })).cli, '2.1.337 (Claude Code)');
+	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test('the sign-in goes into a private Codex home for the run and is gone after it', async () => {

@@ -3,6 +3,8 @@
 // (the room's aiRoom.standIn: the practice room where a script plays the model's part). Both arms run the same jar.
 // The Codex sign-in travels as CODEX_AUTH_FILE, an absolute path, so room-batch copies the file to each machine as a
 // batch input and points the line at the copy; run-ai-room.mjs moves it into a private CODEX_HOME for that run only.
+// With provider claude, the sign-in (one CLAUDE_CODE_OAUTH_TOKEN=... or ANTHROPIC_API_KEY=... line) travels the same way as
+// CLAUDE_AUTH_FILE and the AI line plays run-ai-room.mjs --provider claude.
 // With several sign-ins (several accounts), the AI lines take them in turn, room by room, so the model calls of a
 // batch spread evenly across the accounts.
 // The script arm runs its stand-in through ai-room-standin.mjs, which leaves the fixture alone and adds the finishRun rows
@@ -41,9 +43,11 @@ export function selectAiRooms(scenarios, select) {
  * The batch's room lines. roomsPath is how the machine finds the rooms file: a repository path, or an absolute local
  * path (copied there as an input). Each room plays its own durationBudgetMs as its time cap.
  */
-export function aiRoomCommands({ scenarios, roomsPath, repeats = 1, script = true, authFile = null, authFiles = authFile ? [authFile] : [], model = null }) {
+export function aiRoomCommands({ scenarios, roomsPath, repeats = 1, script = true, authFile = null, authFiles = authFile ? [authFile] : [], model = null, provider = 'codex' }) {
 	if (!Number.isInteger(repeats) || repeats < 1 || repeats > 20) throw new Error('--repeats wants 1 to 20');
-	if (!authFiles.length) throw new Error('--player model needs the Codex sign-in file: --codex-auth FILE[,FILE] or ROOM_BATCH_CODEX_AUTH');
+	if (!['codex', 'claude'].includes(provider)) throw new Error('--provider takes codex or claude');
+	if (!authFiles.length) throw new Error(provider === 'claude' ? '--player model --provider claude needs the Claude sign-in file: --claude-auth FILE or ROOM_BATCH_CLAUDE_AUTH'
+		: '--player model needs the Codex sign-in file: --codex-auth FILE[,FILE] or ROOM_BATCH_CODEX_AUTH');
 	let turn = 0;
 	const lines = [`# AI rooms from ${roomsPath}: ${scenarios.length} rooms x ${repeats} repeats, arms ${script ? `${AI_ARM} (model) and ${SCRIPT_ARM} (script stand-in)` : `${AI_ARM} (model)`}, 20 ticks per second`];
 	for (const room of scenarios) {
@@ -52,8 +56,8 @@ export function aiRoomCommands({ scenarios, roomsPath, repeats = 1, script = tru
 		if (script && /FIXTURE_TICK_RATE=/.test(room.aiRoom.standIn)) throw new Error(`AI room ${room.name}: the stand-in must play at 20 ticks per second too`);
 		for (let r = 1; r <= repeats; r++) {
 			const name = `${room.name}-r${r}`;
-			const ai = ['node', 'scripts/quality/run-ai-room.mjs', roomsPath, room.id, '$OUT', '$JAR', ...(model ? ['--model', model] : []), '--descriptive'].map(quoteWord);
-			lines.push(`@${name}:${AI_ARM} ${envWord('CODEX_AUTH_FILE', authFiles[turn++ % authFiles.length])} ${ai.join(' ')}`);
+			const ai = ['node', 'scripts/quality/run-ai-room.mjs', roomsPath, room.id, '$OUT', '$JAR', ...(provider === 'claude' ? ['--provider', 'claude'] : []), ...(model ? ['--model', model] : []), '--descriptive'].map(quoteWord);
+			lines.push(`@${name}:${AI_ARM} ${envWord(provider === 'claude' ? 'CLAUDE_AUTH_FILE' : 'CODEX_AUTH_FILE', authFiles[turn++ % authFiles.length])} ${ai.join(' ')}`);
 			if (script) lines.push(`@${name}:${SCRIPT_ARM} ${standInCommand(room.aiRoom.standIn)}`);
 		}
 	}
