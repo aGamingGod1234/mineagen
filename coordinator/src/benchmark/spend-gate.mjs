@@ -105,17 +105,20 @@ function boundedContent(value, nested = false) {
 		return false;
 	});
 }
+const effortConfig = value => value === undefined || (keysOnly(value, ['effort']) && ['low', 'medium', 'high', 'max'].includes(value.effort));
 function boundedTextRequest(request) {
 	if (!keysOnly(request, ['model', 'max_tokens', 'messages', 'system', 'stream', 'tools', 'tool_choice', 'thinking', 'output_config', 'temperature', 'top_p', 'top_k', 'stop_sequences', 'metadata', 'service_tier', 'cache_control', 'context_management'])) return false;
 	if (!STRICT_PRICES[request.model] || ![undefined, 'auto', 'standard_only'].includes(request.service_tier) || !cacheControl(request.cache_control)) return false;
 	// Claude Code's keep-all edit preserves existing text; server compaction remains forbidden.
 	if (request.context_management !== undefined && !(keysOnly(request.context_management, ['edits']) && Array.isArray(request.context_management.edits) && request.context_management.edits.every(edit => keysOnly(edit, ['type', 'keep']) && edit.type === 'clear_thinking_20251015' && edit.keep === 'all'))) return false;
 	if (request.system !== undefined && !boundedContent(request.system, true)) return false;
-	if (!Array.isArray(request.messages) || !request.messages.every(message => keysOnly(message, ['role', 'content']) && ['user', 'assistant'].includes(message.role) && boundedContent(message.content))) return false;
+	// Claude Code 2.1.3xx sends its environment note as a text-only system message carrying the run's effort.
+	if (!Array.isArray(request.messages) || !request.messages.every(message => keysOnly(message, ['role', 'content', 'output_config']) && effortConfig(message.output_config)
+		&& (['user', 'assistant'].includes(message.role) ? boundedContent(message.content) : message.role === 'system' && boundedContent(message.content, true)))) return false;
 	if (request.tools !== undefined && (!Array.isArray(request.tools) || !request.tools.every(tool => keysOnly(tool, ['type', 'name', 'description', 'input_schema', 'cache_control', 'defer_loading', 'strict']) && [undefined, 'custom'].includes(tool.type) && typeof tool.name === 'string' && object(tool.input_schema) && cacheControl(tool.cache_control)))) return false;
 	if (request.tool_choice !== undefined && !(keysOnly(request.tool_choice, ['type', 'disable_parallel_tool_use']) && ['auto', 'none'].includes(request.tool_choice.type))) return false;
-	if (request.thinking !== undefined && !(keysOnly(request.thinking, ['type', 'budget_tokens', 'display']) && ['enabled', 'disabled', 'adaptive'].includes(request.thinking.type) && [undefined, 'summarized'].includes(request.thinking.display))) return false;
-	if (request.output_config !== undefined && !(keysOnly(request.output_config, ['effort']) && ['low', 'medium', 'high', 'max'].includes(request.output_config.effort))) return false;
+	if (request.thinking !== undefined && !(keysOnly(request.thinking, ['type', 'budget_tokens', 'display']) && ['enabled', 'disabled', 'adaptive'].includes(request.thinking.type) && [undefined, 'summarized', 'omitted'].includes(request.thinking.display))) return false;
+	if (!effortConfig(request.output_config)) return false;
 	return true;
 }
 
