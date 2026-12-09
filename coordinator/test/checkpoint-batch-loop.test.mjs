@@ -177,6 +177,24 @@ test('checkpoint batch launches each arm with its own model and effort', posixOn
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('checkpoint batch judges each game\'s model health from its copied journals: a slow model\'s games score unknown and count apart', posixOnly, () => {
+	const root = setup();
+	writeFileSync(path.join(root, 'SLOW_MODEL'), '');
+	try {
+		run(root);
+		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
+		assert.ok(state.games.every(g => g.state === 'done' && !g.score.known && g.score.invalidModel && g.score.health.answers.count === 5), 'every game judged invalid');
+		assert.match(readFileSync(path.join(root, 'out/batch.log'), 'utf8'), /finished nether-r1-main: .*; model invalid: slow model: median answer 10\.0 s \(over 6 s\)/);
+		assert.match(readFileSync(path.join(root, 'out/summary.txt'), 'utf8'), /0\/2 games scored, 2 invalid \(slow or failing model\)/);
+	} finally { rmSync(root, { recursive: true, force: true }); }
+	const healthyRoot = setup();
+	try {
+		run(healthyRoot);
+		const healthy = JSON.parse(readFileSync(path.join(healthyRoot, 'out/state.json'), 'utf8'));
+		assert.ok(healthy.games.every(g => g.score.known && g.score.health.verdict === 'valid'), 'a healthy model\'s games score as before, with the block');
+	} finally { rmSync(healthyRoot, { recursive: true, force: true }); }
+});
+
 test('checkpoint batch stops a game that stalls at the start and plays it again on the next sign-in', posixOnly, () => {
 	const root = setup({ plan: { startStall: { minutes: 1, actions: 5 } } });
 	mkdirSync(path.join(root, 'signin2')); writeFileSync(path.join(root, 'signin2/auth.json'), '{"tokens":"second"}');

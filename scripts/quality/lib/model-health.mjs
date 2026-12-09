@@ -1,0 +1,122 @@
+// Model health of one game, and whether the game measured the bot or a slow or failing model sign-in (rule v1, frozen
+// before it scored any game; scripts/quality/README.md#model-health-rule says how it was fit).
+// A game played while the model answered slowly or kept failing its turns plays a different game: the bot stands still
+// while it waits, and skills run on without the model. Such a game is invalid, never a pass or a miss.
+// Inputs are two journals every run writes: native_model_call rows (quality-usage.jsonl, which does not rotate away,
+// unlike coordinator.jsonl) and one row per model turn (quality-provider-usage.jsonl).
+import path from 'node:path';
+import { readJsonl, rotatedJsonlFiles } from '../../../coordinator/src/benchmark/jsonl-stream.mjs';
+
+export const HEALTH_RULE = 'model-health-v1';
+export const WINDOW_MS = 10 * 60_000;
+// Codex answers (input to first tool request): healthy games had whole-game medians of 2.4 to 3.6 s and no 10-minute
+// window above 5 s, games on a slow sign-in 8.6 to 12.9 s (6 Dec batch, 24 games, low and medium effort).
+export const SLOW_ANSWER_MS = 6000;
+const MIN_ANSWERS = 5, MIN_WINDOW_ANSWERS = 3;
+// Failed turns: healthy games had none; slow ones 17 or more, at least 21% of their turns. STALE_PLAN is a plan replaced
+// by a newer one, not a failure: healthy games have up to 11.
+export const FAILED_TURN_CODES = ['PLANNING_TIMEOUT', 'PROVIDER_CIRCUIT_OPEN'];
+const MIN_FAILED = 3, FAILED_SHARE = 0.1;
+// Policy, not fit: no measured game turned slow partway through.
+const SLOW_WINDOW_SHARE = 0.25;
+// The latency cut was fit on Codex at these efforts only. Claude times request to end of call, another scale.
+const FITTED = { codex: ['low', 'medium'] };
+
+const finite = Number.isFinite;
+const quantile = (sorted, q) => sorted.length ? sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1))] : null;
+const minute = ms => Math.round(ms / 6000) / 10;
+
+/**
+ * answers: { at, ms } (at = when the model answered); turns: { at, code } (code = error code or null).
+ * Returns the health block: answer median and p90, failed turns, 10-minute windows from the goal start, and a verdict
+ * (valid, invalid with reasons, or unknown when there is nothing to judge).
+ */
+export function modelHealth({ answers = [], turns = [], startedAt, endedAt = null, provider = 'codex', effort = null }) {
+	const ms = answers.map(a => a.ms).sort((a, b) => a - b);
+	const failed = turns.filter(t => FAILED_TURN_CODES.includes(t.code));
+	const codes = {};
+	for (const t of turns) if (t.code) codes[t.code] = (codes[t.code] ?? 0) + 1;
+	const latencyFitted = (FITTED[provider] ?? []).includes(effort ?? 'low');
+	const windows = [];
+	if (finite(startedAt)) {
+		const last = Math.max(endedAt ?? startedAt, ...answers.map(a => a.at), ...turns.map(t => t.at));
+		for (let from = startedAt; from <= last; from += WINDOW_MS) {
+			const inside = x => x.at >= from && x.at < from + WINDOW_MS;
+			const w = answers.filter(inside).map(a => a.ms).sort((a, b) => a - b), t = turns.filter(inside);
+			const fails = t.filter(x => FAILED_TURN_CODES.includes(x.code)).length, p50 = quantile(w, 0.5);
+			const active = w.length > 0 || t.length > 0;
+			const slow = fails > 0 || latencyFitted && w.length >= MIN_WINDOW_ANSWERS && p50 > SLOW_ANSWER_MS;
+			windows.push({ fromMinute: minute(from - startedAt), answers: w.length, p50Ms: p50, turns: t.length, failedTurns: fails, active, slow });
+		}
+	}
+	const active = windows.filter(w => w.active), slowWindows = windows.filter(w => w.slow);
+	const p50 = quantile(ms, 0.5);
+	const reasons = [];
+	if (latencyFitted && ms.length >= MIN_ANSWERS && p50 > SLOW_ANSWER_MS) reasons.push(`slow model: median answer ${(p50 / 1000).toFixed(1)} s (over ${SLOW_ANSWER_MS / 1000} s)`);
+	if (failed.length >= MIN_FAILED && failed.length >= FAILED_SHARE * turns.length) reasons.push(`failed turns: ${failed.length} of ${turns.length} timed out or hit an open circuit`);
+	if (active.length && slowWindows.length >= SLOW_WINDOW_SHARE * active.length) reasons.push(`slow stretch: ${slowWindows.length} of ${active.length} ten-minute windows slow`);
+	const verdict = !ms.length && !turns.length ? 'unknown' : reasons.length ? 'invalid' : 'valid';
+	return { rule: HEALTH_RULE, verdict, reasons: verdict === 'unknown' ? ['no model answers or turns recorded'] : reasons,
+		answers: { count: ms.length, p50Ms: p50, p90Ms: quantile(ms, 0.9), maxMs: ms.at(-1) ?? null },
+		turns: { count: turns.length, failed: failed.length, codes },
+		latencyRuleApplies: latencyFitted,
+		slowWindows: slowWindows.length, activeWindows: active.length,
+		// The game's slow stretches after its first 12 minutes, which the batch's start-stall stop never looks at.
+		slowAfterMinute12: slowWindows.filter(w => w.fromMinute >= 12).map(w => w.fromMinute),
+		windows };
+}
+
+/**
+ * Reads a run's journals from its raw folder and judges it. agentId is the play agent (the goal-spec agent is left out
+ * either way); startedAt and endedAt bound the game window. Rows filtered as stage-score's game.modelLatency: the play
+ * agent, goalRevision 1 or later, inside the window, interrupted calls left out.
+ */
+export async function readModelHealth(raw, { agentId = null, startedAt, endedAt = null, provider = 'codex', effort = null } = {}) {
+	const answers = [], turns = [];
+	const inWindow = at => finite(at) && (!finite(startedAt) || at >= startedAt) && (!finite(endedAt) || at <= endedAt);
+	for (const file of await rotatedJsonlFiles(path.join(raw, 'quality-usage.jsonl')).catch(() => [])) await readJsonl(file, row => {
+		if (row.event !== 'native_model_call' || !finite(row.totalMs) || row.interrupted || row.goalRevision === 0) return;
+		if (agentId ? row.agentId !== agentId : String(row.agentId ?? '').startsWith('goal-spec-')) return;
+		if (!inWindow(row.at)) return;
+		// Placed by when the model answered: its usage row can be written later, after a tool ran.
+		answers.push({ at: finite(row.endedAt) ? row.endedAt : row.at, ms: row.totalMs });
+	});
+	for (const file of await rotatedJsonlFiles(path.join(raw, 'quality-provider-usage.jsonl')).catch(() => [])) await readJsonl(file, row => {
+		if (agentId ? row.agentId !== agentId : String(row.agentId ?? '').startsWith('goal-spec-')) return;
+		const at = row.observedAtMs ?? row.timestamp;
+		if (inWindow(at)) turns.push({ at, code: row.error?.code ?? null });
+	});
+	return modelHealth({ answers, turns, startedAt, endedAt, provider, effort });
+}
+
+/** One line for logs and summaries. */
+export const healthText = h => !h ? 'model health unknown' : h.verdict === 'valid'
+	? `model ok (median answer ${h.answers.p50Ms == null ? '?' : (h.answers.p50Ms / 1000).toFixed(1)} s, ${h.turns.failed} failed turns${h.slowAfterMinute12.length ? `, slow after minute 12 at ${h.slowAfterMinute12.join(', ')}` : ''})`
+	: `model ${h.verdict}: ${h.reasons.join('; ')}`;
+
+const JOURNALS = ['quality-usage.jsonl', 'quality-provider-usage.jsonl'];
+/**
+ * Health of a copied game folder (checkpoint-batch OUT/games/ID): report/long-run.json names the play agent, the window
+ * and the profile; the two journals come from raw/ when unpacked, else from game.tgz (raw/ is left unpacked beside it).
+ * Null when the folder has no report or no journals: unknown, never valid.
+ */
+export async function gameFolderHealth(dir, { provider = null, effort = null } = {}) {
+	const { readFile, readdir } = await import('node:fs/promises');
+	const { existsSync } = await import('node:fs');
+	const { execFileSync } = await import('node:child_process');
+	const report = JSON.parse(await readFile(path.join(dir, 'report', 'long-run.json'), 'utf8').catch(() => 'null'));
+	const score = report?.stageScore ?? JSON.parse(await readFile(path.join(dir, 'report', 'stage-score.json'), 'utf8').catch(() => 'null'));
+	const startedAt = score?.window?.startedAt ?? report?.timeline?.startedAt ?? null;
+	if (!finite(startedAt)) return null;
+	const raw = path.join(dir, 'raw');
+	if (!JOURNALS.every(name => existsSync(path.join(raw, name))) && existsSync(path.join(dir, 'game.tgz'))) {
+		// tar runs inside the game folder with relative names: GNU tar reads a Windows drive letter ("D:") as a remote host.
+		const members = execFileSync('tar', ['-tzf', 'game.tgz'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28 }).split(/\r?\n/)
+			.filter(m => JOURNALS.some(name => { const file = m.replace(/^\.\//, ''); return file === `raw/${name}` || file.startsWith(`raw/${name}.`) && /^\d+$/.test(file.slice(`raw/${name}.`.length)); }));
+		if (members.length) execFileSync('tar', ['-xzf', 'game.tgz', ...members], { cwd: dir, stdio: 'ignore' });
+	}
+	if (!existsSync(raw) || !(await readdir(raw)).some(n => JOURNALS.some(j => n.startsWith(j)))) return null;
+	const profile = score?.identity?.profile ?? report?.profile ?? {};
+	return readModelHealth(raw, { agentId: score?.identity?.agentId ?? null, startedAt, endedAt: score?.window?.observedThrough ?? report?.timeline?.endedAt ?? (finite(report?.timeline?.playedMs) ? startedAt + report.timeline.playedMs : null),
+		provider: provider ?? profile.provider ?? 'codex', effort: effort ?? profile.reasoningEffort ?? null });
+}
