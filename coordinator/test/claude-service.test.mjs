@@ -6,6 +6,10 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { CLAUDE_REASONING_EFFORTS, ClaudeProviderService, buildClaudeLaunch } from '../src/claude-service.mjs';
+import { MAX_PROGRAM_TIMEOUT_MS } from '../src/arena-script/limits.mjs';
+import { MAX_DURATION_MS } from '../src/constants.mjs';
+import { MAX_FIND_TIMEOUT_MS } from '../src/find-search.mjs';
+import { OBTAIN_DEFAULT_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS } from '../src/obtain-runner.mjs';
 import { ClaudeToolServer } from '../src/claude-tool-server.mjs';
 import { NATIVE_AGENT_INSTRUCTIONS, offeredMinecraftTools } from '../src/native-minecraft-tools.mjs';
 import { coordinatorWithProviderAgent, emitLavaObservation, returnLavaResult } from './fixtures/hazard-provider-fixture.mjs';
@@ -522,6 +526,17 @@ test('buildClaudeLaunch keeps the bridge secret out of the child and disables au
 	assert.equal(launch.options.env.ANTHROPIC_BASE_URL, 'https://example.invalid');
 	assert.equal(launch.options.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
 	assert.equal(launch.options.windowsHide, true);
+});
+
+test('Claude Code never cuts a game call before the call\'s own timeout ends it', () => {
+	const launch = buildClaudeLaunch(profile(), { executable: 'claude', environment: { PATH: 'p' } }, {
+		cwd: 'C:\\workspace', systemPromptFile: 'C:\\prompt.md', mcpConfigFile: null, streaming: false,
+	});
+	const toolTimeoutMs = Number(launch.options.env.MCP_TOOL_TIMEOUT);
+	// obtain's default (15 min) and ceiling (30 min), the 10-minute action and program ceilings, and find's ceiling.
+	for (const [name, ceilingMs] of Object.entries({ OBTAIN_DEFAULT_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS, MAX_DURATION_MS, MAX_PROGRAM_TIMEOUT_MS, MAX_FIND_TIMEOUT_MS })) {
+		assert.ok(toolTimeoutMs >= ceilingMs + 30_000, `MCP_TOOL_TIMEOUT ${toolTimeoutMs} ms must clear ${name} ${ceilingMs} ms with a margin`);
+	}
 });
 
 test('buildClaudeLaunch requests Claude fast mode only for the priority tier when the config opts in', () => {

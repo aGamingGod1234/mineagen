@@ -23,6 +23,10 @@ import { createSessionMetadata, profileFingerprint } from './provider-session.mj
 import { preparePrivateArtifact } from './private-artifact-permissions.mjs';
 import { recordProviderTurn } from './provider-turn-recorder.mjs';
 import { estimateTokenCostUsd } from './call-cost.mjs';
+import { MAX_PROGRAM_TIMEOUT_MS } from './arena-script/limits.mjs';
+import { MAX_DURATION_MS } from './constants.mjs';
+import { MAX_FIND_TIMEOUT_MS } from './find-search.mjs';
+import { OBTAIN_MAX_TIMEOUT_MS } from './obtain-runner.mjs';
 import { reportVisibleOutput } from './verbose-output.mjs';
 import { parseClaudeRateLimitEvent } from './provider-discovery.mjs';
 import { createSilenceDeadline as createSharedSilenceDeadline, nativeToken, resolveSteerInput, validateControlProtocol, withDeadline } from './provider-common.mjs';
@@ -43,8 +47,12 @@ const DEFAULT_MAX_DECISION_BYTES = 256 * 1_024;
 const DEFAULT_STDOUT_LINE_LIMIT_BYTES = 4 * 1_024 * 1_024;
 const DEFAULT_STDERR_LIMIT_BYTES = 64 * 1_024;
 const MAX_PUBLIC_AGENT_MESSAGE_CHARS = 1_280;
-// Claude Code would otherwise apply its own MCP timeout to long-running tools such as runProgram.
-const MCP_TOOL_TIMEOUT_MS = '600000';
+// Claude Code cuts any MCP call that runs past MCP_TOOL_TIMEOUT and tells the model it failed while the body is still
+// working. The coordinator's own deadlines (each call's timeoutMs, the native turn budget) must end every call first,
+// so the CLI's limit sits a margin above the longest call any game tool may declare (obtain's 30-minute ceiling).
+const MCP_TOOL_TIMEOUT_MARGIN_MS = 60_000;
+export const CLAUDE_MCP_TOOL_TIMEOUT_MS = Math.max(OBTAIN_MAX_TIMEOUT_MS, MAX_DURATION_MS, MAX_PROGRAM_TIMEOUT_MS, MAX_FIND_TIMEOUT_MS)
+	+ MCP_TOOL_TIMEOUT_MARGIN_MS;
 // Every model call re-reads the whole conversation. Near this threshold, warm a fresh session and hand the
 // active turn over at its next tool boundary; the same prompt and tools preserve prefix reuse.
 // A replacement must earn its write cost through paid context reads. The original size threshold
@@ -1946,7 +1954,7 @@ export function buildClaudeLaunch(profile, config, { cwd, systemPromptFile, mcpC
 				CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
 				CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
 				DISABLE_AUTOUPDATER: '1',
-				MCP_TOOL_TIMEOUT: MCP_TOOL_TIMEOUT_MS,
+				MCP_TOOL_TIMEOUT: String(CLAUDE_MCP_TOOL_TIMEOUT_MS),
 			},
 			stdio: ['pipe', 'pipe', 'pipe'],
 			windowsHide: true,
