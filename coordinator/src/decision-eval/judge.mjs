@@ -263,8 +263,11 @@ async function appendCache(file, rows) {
 // ---------- judge factory used by grade.gradeSamples ----------
 
 // Returns judge(caseDef, samples) -> [{ verdict: judge_good|judge_bad|neutral, rationale, judge }] plus a ledger of spend.
+// `task` swaps the rubric question for another blind question over the same projection (choices.mjs classifies answers
+// into a menu): { key(caseDef), prompt({ caseDef, situation, answers }), schema(caseDef), parse(text, ids, caseDef) }; the judge then
+// returns the task's cached rows as they are.
 export function createJudge({ playerProvider, overrides = {}, invoke = invokeJudgeCli, cacheFile = null, timeoutMs = 180_000, concurrency = 6,
-	maxSpendUsd = Infinity, seed = 7 } = {}) {
+	maxSpendUsd = Infinity, seed = 7, task = null } = {}) {
 	const config = crossFamilyJudge(playerProvider, overrides);
 	const ledger = { config, calls: 0, cacheHits: 0, answersJudged: 0, costUsd: 0, unknownCostCalls: 0, unknownCostReservedUsd: 0, failures: 0, wallMs: 0, durationsMs: [] };
 	let cachePromise = null;
@@ -283,7 +286,7 @@ export function createJudge({ playerProvider, overrides = {}, invoke = invokeJud
 		const cache = await cachePromise;
 		const { context, labels } = entityLabels(caseDef);
 		const situation = projectSituation(caseDef, { context, labels });
-		const rubric = caseDef.expect.judge.rubric;
+		const rubric = task ? task.key(caseDef) : caseDef.expect.judge.rubric;
 		const answers = samples.map(sample => projectAnswer(sample, labels, caseDef));
 		const keys = samples.map(sample => judgeCacheKey(config, caseDef, rubric, sample));
 		const results = keys.map(key => cache.get(key) ?? null);
@@ -295,7 +298,8 @@ export function createJudge({ playerProvider, overrides = {}, invoke = invokeJud
 			const rng = mulberry32(seed ^ parseInt(keys[unique[0]].slice(0, 8), 16));
 			const order = unique.map(i => [rng(), i]).sort((a, b) => a[0] - b[0]).map(([, i]) => i);
 			const ids = order.map((_, n) => `A${n + 1}`);
-			const prompt = buildJudgePrompt({ rubric, situation, answers: order.map((i, n) => ({ id: ids[n], ...answers[i] })) });
+			const ordered = order.map((i, n) => ({ id: ids[n], ...answers[i] }));
+			const prompt = task ? task.prompt({ caseDef, situation, answers: ordered }) : buildJudgePrompt({ rubric, situation, answers: ordered });
 			// The cap is checked after the slot is acquired, counting calls still in flight, so queued calls cannot all
 			// pass the check before any of them has billed.
 			await acquire();
@@ -310,10 +314,10 @@ export function createJudge({ playerProvider, overrides = {}, invoke = invokeJud
 					inFlight++;
 					try {
 						ledger.calls++;
-						meta = await invoke({ ...config, timeoutMs, prompt, schema: JUDGE_OUTPUT_SCHEMA });
+						meta = await invoke({ ...config, timeoutMs, prompt, schema: task ? task.schema(caseDef) : JUDGE_OUTPUT_SCHEMA });
 						settled = true;
 						addCost(ledger, meta, config, reservation);
-						parsed = parseJudgeVerdicts(meta.text, ids);
+						parsed = task ? task.parse(meta.text, ids, caseDef) : parseJudgeVerdicts(meta.text, ids);
 					} catch (error) {
 						lastError = error;
 						if (!settled) addCost(ledger, error, config, reservation);
@@ -337,6 +341,7 @@ export function createJudge({ playerProvider, overrides = {}, invoke = invokeJud
 			await appendCache(cacheFile, fresh);
 			todo.forEach(i => { results[i] = cache.get(keys[i]); });
 		}
+		if (task) return results;
 		return results.map(row => ({ verdict: row.verdict === 'good' ? 'judge_good' : row.verdict === 'bad' ? 'judge_bad' : 'neutral', rationale: row.rationale, judge: row.judge }));
 	};
 	judge.ledger = ledger;

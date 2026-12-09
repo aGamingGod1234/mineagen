@@ -99,7 +99,13 @@
  *     "good": [ <predicate>, ... ],            // a sample is good when ANY good predicate holds
  *     "bad": [ <predicate>, ... ],             // ... and bad when ANY bad predicate holds (bad wins)
  *     "judge": { "rubric": "..." } | null,     // open-ended cases only, when predicates cannot decide
- *     "threshold": 0.67                        // minimum good-rate for the candidate build, 0..1
+ *     "threshold": 0.67,                       // minimum good-rate for the candidate build, 0..1
+ *     "choices": {                             // optional: the moment's menu of sensible and wrong responses, graded by
+ *       "skill": "fighting",                   // scripts/decision-eval/choices.mjs, never by the predicates or judge above.
+ *       "selection": "trigger" | "failure",   // trigger: picked by situation whatever the model did; failure: picked
+ *                                              // because the recorded model went wrong (never pooled with trigger)
+ *       "options": [ { "id": "retreat_cover", "says": "back off or wall off", "ok": true }, ... ]
+ *     }                                        // several options may be ok: a different acceptable style is not wrong
  *   }
  * }
  *
@@ -305,6 +311,29 @@ function validateItemSpec(value, path) {
 	if ('in' in value && !Array.isArray(value.in)) fail(`${path}.in`, 'must be an array');
 }
 
+export const CHOICE_SKILLS = Object.freeze(['getting_around', 'fighting', 'gathering', 'building', 'choosing', 'planning']);
+export const CHOICE_SELECTIONS = Object.freeze(['trigger', 'failure']);
+// Labels the choice classifier may return besides an option id; option ids may not take them.
+export const CHOICE_RESERVED_IDS = Object.freeze(['read_only', 'unlisted']);
+
+function validateChoices(value, path) {
+	if (!isObject(value)) fail(path, 'must be { skill, selection, options }');
+	for (const key of Object.keys(value)) if (!['skill', 'selection', 'options'].includes(key)) fail(path, `unknown key '${key}'`);
+	if (!CHOICE_SKILLS.includes(value.skill)) fail(`${path}.skill`, `must be one of ${CHOICE_SKILLS.join(', ')}`);
+	if (!CHOICE_SELECTIONS.includes(value.selection)) fail(`${path}.selection`, `must be one of ${CHOICE_SELECTIONS.join(', ')}`);
+	if (!Array.isArray(value.options) || value.options.length < 2 || value.options.length > 8) fail(`${path}.options`, 'must list 2 to 8 options');
+	const ids = new Set();
+	value.options.forEach((option, index) => {
+		const optionPath = `${path}.options[${index}]`;
+		if (!isObject(option) || typeof option.id !== 'string' || !ID.test(option.id) || CHOICE_RESERVED_IDS.includes(option.id)) fail(`${optionPath}.id`, 'must be a lowercase identifier other than read_only and unlisted');
+		if (ids.has(option.id)) fail(`${optionPath}.id`, `repeats ${option.id}`);
+		ids.add(option.id);
+		if (typeof option.says !== 'string' || option.says.trim().length === 0) fail(`${optionPath}.says`, 'must be a nonblank description');
+		if (typeof option.ok !== 'boolean') fail(`${optionPath}.ok`, 'must be a boolean');
+	});
+	if (!value.options.some((option) => option.ok)) fail(`${path}.options`, 'needs at least one acceptable (ok) option');
+}
+
 function validateSteps(steps, path) {
 	if (!Array.isArray(steps)) fail(path, 'must be an array');
 	steps.forEach((step, index) => {
@@ -366,7 +395,8 @@ export function validateCase(value, path = 'case') {
 	if (expect.judge !== undefined && expect.judge !== null && (!isObject(expect.judge) || typeof expect.judge.rubric !== 'string' || expect.judge.rubric.trim().length === 0)) {
 		fail(`${path}.expect.judge`, 'must be null or { rubric }');
 	}
-	if ((expect.good?.length ?? 0) === 0 && (expect.bad?.length ?? 0) === 0 && !expect.judge) fail(`${path}.expect`, 'needs good or bad predicates, or a judge rubric');
+	if (expect.choices !== undefined) validateChoices(expect.choices, `${path}.expect.choices`);
+	if ((expect.good?.length ?? 0) === 0 && (expect.bad?.length ?? 0) === 0 && !expect.judge && !expect.choices) fail(`${path}.expect`, 'needs good or bad predicates, a judge rubric, or choices');
 	// The gate reads expect.threshold only; a second top-level value would silently disagree with it.
 	if ('threshold' in value) fail(`${path}.threshold`, 'is not read; set the gate in expect.threshold');
 	if (expect.threshold !== undefined && !(Number.isFinite(expect.threshold) && expect.threshold >= 0 && expect.threshold <= 1)) fail(`${path}.expect.threshold`, 'must be within 0..1');
