@@ -131,8 +131,15 @@ const woodFloor = f => WOOD_FLOOR + (f.count(/^minecraft:(coal|charcoal)$/) >= 3
 export const foodFloorOn = (environment = process.env) => getSwitch('stock.foodFloor', environment).value;
 const ENTRY_FOOD = 'food stocks are optional unless health or hunger is low';
 const ENTRY_KIT = 'offhand shield, full iron or better, and 16 cooked food or 128 food points before crossing';
+// portal.door: at a lit portal the bot crosses with the food it carries. On 6 Dec 14 of 14 first frames were left within
+// 18 minutes for the food floors, 5 of 6 bots already in full iron with a shield; the iron and shield stay required.
+export const doorOn = (environment = process.env) => getSwitch('portal.door', environment).value;
+const ENTRY_DOOR = 'offhand shield, full iron or better; cross with the food carried, no quota, no hunt';
+const ENTRY_DOOR_FOOD = 'cross with the food carried, no quota, no hunt';
+const entryText = (environment = process.env) => doorOn(environment) ? (netherKitEnabled(environment) ? ENTRY_DOOR : ENTRY_DOOR_FOOD)
+	: netherKitEnabled(environment) ? ENTRY_KIT : ENTRY_FOOD;
 // Also the PORTAL_LIT result's hint, which cannot see the inventory, so it names the bed step's condition.
-export const portalEntryPrep = () => `place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach; ${netherKitEnabled() ? ENTRY_KIT : ENTRY_FOOD}`;
+export const portalEntryPrep = () => `place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach; ${entryText()}`;
 // A respawn set this close to the portal already brings a Nether death back to it.
 const BED_NEAR = 24;
 // Height counts: a surface bed above an underground portal is still a long way back from a Nether death.
@@ -503,7 +510,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 	const facts = { count, foodNeeded: foodAdviceNeeded(o), foodHandedBack: foodHandedBack === true, food: count(EDIBLE), cookedMeat: count(COOKED_MEAT), rawMeat: count(RAW_FOOD), nearbyMeat: nearbyMeat(o), blocks: count(MOULD), wood: count(/^minecraft:([a-z_]+_(log|planks|stem))$/), iron: count(/^minecraft:(iron_ingot|raw_iron)$/),
 		buckets: count(/^minecraft:(bucket|water_bucket|lava_bucket)$/), pools: (known.lavaPools ?? []).filter(p => p?.dimension === dimension).length,
 		below: belowGround(o), woodHandedBack: woodHandedBack === true, logs: count(/^minecraft:[a-z_]+_log$/), ingots: count(/^minecraft:iron_ingot$/),
-		floorOn: foodFloorOn(environment), foodPoints: foodPoints(items), meatInView: meatInView(o),
+		floorOn: foodFloorOn(environment), door: doorOn(environment), foodPoints: foodPoints(items), meatInView: meatInView(o),
 		woodLogs: count(/^minecraft:[a-z_]+_(log|stem)$/) + count(/^minecraft:[a-z_]+_planks$/) / 4 };
 	const worn = new Set(items.filter(i => ['head', 'chest', 'legs', 'feet'].includes(i.slot)).map(i => i.slot));
 	const carriedId = re => items.find(i => !['head', 'chest', 'legs', 'feet'].includes(i.slot) && re.test(i.itemId ?? ''))?.itemId?.replace(/^minecraft:/, '') ?? null;
@@ -520,7 +527,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 	const kitFacts = Object.create(facts, { rekit: { value: true } });
 	const rekit = () => {
 		if (diedSincePortal !== true) return null;
-		const row = (instincts === true ? INSTINCT_ROUTE : ROUTE).filter(r => REKIT.has(r.id) || facts.floorOn && r.id === 'food_stock')
+		const row = (instincts === true ? INSTINCT_ROUTE : ROUTE).filter(r => REKIT.has(r.id) || facts.floorOn && !facts.door && r.id === 'food_stock')
 			.find(r => !(r.held?.(kitFacts) === true || r.rekit !== false && ok(r.rekit ?? r.done)));
 		if (row === undefined) return null;
 		const [next, why] = row.next(kitFacts);
@@ -549,6 +556,19 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		const raw = count(new RegExp('^minecraft:' + meat + '$')), cooked = count(new RegExp('^minecraft:cooked_' + meat + '$'));
 		return line(`obtain cooked_${meat} count ${cooked + raw} using a furnace before entering the portal`,
 			`${raw} raw ${meat} held: cook it here, no hunt (food ${facts.foodPoints} points)`);
+	};
+	// portal.door at a lit portal: no floor and no wood errand. Raw meat carried is cooked when a furnace is at hand; with no
+	// food at all, one try at the meat animals already in view (the portal gate caps it at 6 minutes), then the crossing.
+	// A failed cook or hunt (foodHandedBack) lets go at once.
+	const doorStock = () => {
+		if (facts.foodHandedBack) return null;
+		if (food > 0) return cookHeldRaw();
+		const seen = Object.entries(facts.meatInView).sort((a, b) => b[1] - a[1])[0];
+		if (seen === undefined) return null;
+		const [meat, n] = seen;
+		const animal = Object.keys(ANIMAL_MEAT).find(kind => ANIMAL_MEAT[kind] === meat);
+		return line(`obtain cooked_${meat} count ${n} using a furnace, taking only the ${animal} in view, before entering the portal`,
+			'no food held: one try at the animals in view, then cross');
 	};
 	// Instincts arm: food first in every dimension (C27), before more resource travel.
 	let foodNote = '';
@@ -655,11 +675,11 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		}
 		const portal = overworldPortal(o, memory);
 		if ((rodsMissing > 0 || pearlsMissing > 0) && portal) {
-			const stock = portalStock(true);
+			const stock = facts.door ? doorStock() : portalStock(true);
 			if (stock !== null) return stock;
 			const survival = foodAdviceNeeded(o) ? `low health/hunger, food ${food} held: recover first; ` : '';
-			const entry = netherKit ? ENTRY_KIT : 'active portal needs no iron pick or ignition; use held tools';
-			return line(`return via known Overworld portal at ${portal.x},${portal.y},${portal.z} to the Nether`, `${survival}${!netherKit && survival === '' ? 'food stocking optional while healthy; ' : ''}${entry}`);
+			const entry = facts.door ? entryText(environment) : netherKit ? ENTRY_KIT : 'active portal needs no iron pick or ignition; use held tools';
+			return line(`return via known Overworld portal at ${portal.x},${portal.y},${portal.z} to the Nether`, `${survival}${!netherKit && !facts.door && survival === '' ? 'food stocking optional while healthy; ' : ''}${entry}`);
 		}
 		// Without a retained portal, keep the existing preparation route; no coordinates are inferred from history.
 		const rebuild = ROUTE.slice(0, ROUTE.findIndex(row => row.id === 'iron_pickaxe') + 1).find(row => !['food_stock', 'trip_wood', 'iron_trip'].includes(row.id) && !done(row));
@@ -684,6 +704,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		// The bed comes first: it is only offered from what is in reach now, and may be gone after a hunt.
 		const bed = portalBed(o, known, { lit: true, frame: litFrame(o, known) });
 		if (bed.step) return line(...bed.step);
+		if (facts.door) return doorStock() ?? line(PORTAL_ENTRY_NEXT, `${bed.skip}; ${entryText(environment)}`);
 		const back = diedSincePortal === true;
 		const held = facts.floorOn && portalFoodHeld(facts, back) ? `food ${facts.foodPoints}/${portalFloor(facts, back)} points held` : netherKit ? ENTRY_KIT : ENTRY_FOOD;
 		return portalStock(back) ?? line(PORTAL_ENTRY_NEXT, `${bed.skip}; ${held}`);
