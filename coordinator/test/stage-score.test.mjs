@@ -409,8 +409,14 @@ test('portal lit is the earlier of the PORTAL_LIT receipt and the first lit port
 		assert.deepEqual({ receipt: game.portalLit.receipt?.minute, world: game.portalLit.world?.minute }, { receipt: 6.5, world: 6 });
 		await writeFile(path.join(dir, 'decision-1--a-0.jsonl'), JSON.stringify({ time: min(5.5), type: 'action_result', result: { reasonCode: 'PORTAL_LIT' } }) + '\n');
 		assert.equal((await scoreStageRun(dir)).game.milestones.portal_lit.minute, 5.5);
-		// Observations read, none lit, no decision log: measured as not reached.
+		// The report's start is earlier than the goal start: a sighting before the goal start does not hide the later one.
 		await rm(path.join(dir, 'decision-1--a-0.jsonl'));
+		await writeFile(path.join(dir, 'long-run.json'), JSON.stringify({ timeline: { startedAt: min(-3) } }));
+		await protocol([look(-2, over, ['minecraft:nether_portal']), start, look(6, over, ['minecraft:nether_portal'])]);
+		({ game } = await scoreStageRun(dir));
+		assert.equal(game.milestones.portal_lit?.minute, 6, 'the first sighting inside the final window');
+		await rm(path.join(dir, 'long-run.json'));
+		// Observations read, none lit, no decision log: measured as not reached.
 		await protocol([start, look(2, over, ['minecraft:obsidian'])]);
 		({ game } = await scoreStageRun(dir));
 		assert.equal(game.milestones.portal_lit, null, 'read and never seen: not reached');

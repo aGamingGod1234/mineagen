@@ -160,8 +160,11 @@ export function gameFacts() {
 	const samples = [], trails = [], commands = [], progress = [], calls = [];
 	let sawAdvancements = false;
 	const firstSeen = {}, peak = Object.fromEntries(Object.keys(PEAK_ITEMS).map((k) => [k, null]));
-	// First in-window observation with a lit portal block near the body in the Overworld, and whether any was read.
-	let portalSeenAt = null, observations = 0;
+	// Times a lit portal block was in view in the Overworld, at most one per 10 s, and whether any observation was read.
+	// Several are kept because the scorer's start can move later mid-stream (the protocol's goal start replaces the
+	// report's), so the first sighting kept may fall outside the final window.
+	const portalSightings = [];
+	let observations = 0;
 	return {
 		/** A quality sample after the scorer's own filters (window, agent, inventory cleared at death). */
 		sample(s) {
@@ -191,9 +194,10 @@ export function gameFacts() {
 		observation(at, payload) {
 			if (!finite(at)) return;
 			observations++;
-			if (portalSeenAt !== null && portalSeenAt <= at) return;
+			const last = portalSightings.at(-1);
+			if (last !== undefined && at < last + 10_000) return;
 			if ((payload?.dimension ?? payload?.world?.dimension) !== 'minecraft:overworld' || !Array.isArray(payload?.blocks)) return;
-			if (payload.blocks.some((b) => b?.blockId === 'minecraft:nether_portal')) portalSeenAt = at;
+			if (payload.blocks.some((b) => b?.blockId === 'minecraft:nether_portal')) portalSightings.push(at);
 		},
 		/** An action_command envelope payload at its time. */
 		command(at, payload) { if (finite(at) && typeof payload?.actionType === 'string') commands.push({ at, actionType: payload.actionType, actionId: payload.actionId ?? null }); },
@@ -229,7 +233,7 @@ export function gameFacts() {
 			// No decision log: lava seen is not measured, so its key stays out (never "not reached"). Portal lit is the earlier of
 			// the build skill's PORTAL_LIT receipt and the first lit portal block observed; measured when either source was read.
 			if (logMilestones) milestones.lava_seen = at(logMilestones.lavaSeen);
-			const receiptLit = logMilestones?.portalLit ?? null, worldLit = portalSeenAt !== null && inWindow(portalSeenAt) ? portalSeenAt : null;
+			const receiptLit = logMilestones?.portalLit ?? null, worldLit = portalSightings.filter(inWindow).sort((a, b) => a - b)[0] ?? null;
 			if (logMilestones || observations) milestones.portal_lit = at([receiptLit, worldLit].filter(finite).sort((a, b) => a - b)[0] ?? null);
 			const portalLit = logMilestones || observations ? { receipt: logMilestones ? at(receiptLit) : undefined, world: observations ? at(worldLit) : undefined,
 				basis: 'receipt: PORTAL_LIT reason code in the decision log (build skill only); world: first Overworld observation holding a minecraft:nether_portal block' } : null;
