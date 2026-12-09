@@ -122,6 +122,17 @@ export function moveWithPartners(games, game, account) {
 }
 
 /**
+ * Pairs (one save point and repeat) where some arms' games were judged invalid for model health and others were not: the
+ * valid arms' results have no partner on equal terms. One row per pair, with each arm's verdict.
+ */
+export function healthSplits(games) {
+	const pairs = new Map();
+	for (const g of games) if (g.score) { const key = `${g.savepoint}#${g.repeat}`; (pairs.get(key) ?? pairs.set(key, []).get(key)).push(g); }
+	return [...pairs.values()].map(list => ({ savepoint: list[0].savepoint, repeat: list[0].repeat, verdicts: Object.fromEntries(list.map(g => [g.arm, g.score.invalidModel ? 'invalid' : g.score.health ? g.score.health.verdict : g.score.known ? 'not judged' : 'unknown'])) }))
+		.filter(p => new Set(Object.values(p.verdicts)).size > 1 && Object.values(p.verdicts).includes('invalid'));
+}
+
+/**
  * Pairs whose arms played on different sign-ins (after a move, a replay, or a plan from before pairing): one entry per
  * save point and repeat, with the sign-in (1-based) each started arm played on. Games that never started are left out.
  */
@@ -168,7 +179,7 @@ const LOST_EVIDENCE = /malformed records|Live observer capture unavailable|^[\w.
  * Scores one game from its long-run.json. A target counts only when it was first seen more than `inheritedMs` after
  * the goal started: anything held at the first sample came with the save point. A missing report is unknown, never 0.
  */
-export function scoreGame(report, targets, { inheritedMs = 30_000, track = null } = {}) {
+export function scoreGame(report, targets, { inheritedMs = 30_000, track = null, health } = {}) {
 	const timeline = report?.timeline ?? report;
 	const unknown = why => ({ known: false, why, targets: Object.fromEntries(targets.map(t => [t, null])), deaths: null, stopReason: timeline?.stopReason ?? null });
 	// A game that failed before any gameplay was observed still writes a report, with a fallback timeline of unreached
@@ -186,6 +197,10 @@ export function scoreGame(report, targets, { inheritedMs = 30_000, track = null 
 	const early = Boolean(report?.operatorStop?.reason) || (typeof timeline.stopReason === 'string' && timeline.stopReason.startsWith('ENDED_EARLY:'));
 	if (early && [null, 'other'].includes(stopKind(reason))) return { ...unknown('ended early'), endedEarly: true, stopReason: reason };
 	if ((report?.observerErrors ?? []).some(e => LOST_EVIDENCE.test(String(e)))) return unknown('journals lost or damaged');
+	// Model health (lib/model-health.mjs), when the caller judged it: a game played on a slow or failing model measured
+	// the sign-in, not the bot, and a game with no model journals cannot show it did not. Either is unknown, counted apart.
+	if (health === null) return { ...unknown('model health unknown'), health: null };
+	if (health && health.verdict !== 'valid') return { ...unknown(`model ${health.verdict}: ${health.reasons.join('; ')}`), invalidModel: health.verdict === 'invalid', health };
 	const byId = new Map(timeline.milestones.map(m => [m.id, m]));
 	const answered = typeof reason === 'string' && reason.startsWith('QUESTION_ANSWERED');
 	const result = {};
@@ -210,7 +225,8 @@ export function scoreGame(report, targets, { inheritedMs = 30_000, track = null 
 	return { known: true, targets: result, inherited, deaths, deathCauses: (timeline.deaths ?? []).map(d => d.cause), playedMinutes: Number.isFinite(timeline.playedMs) ? Math.round(timeline.playedMs / 600) / 100 : null,
 		stopReason: reason, furthest: timeline.furthestMilestone ?? null, calls: timeline.totals?.calls ?? null,
 		// What the model's thinking cost: tokens for the game and the median time from a wake to the model's decision.
-		tokens: tokens ? { input: (tokens.input ?? 0) + (tokens.cacheRead ?? 0), output: tokens.output ?? 0 } : null, decisionP50Ms: Number.isFinite(decisionMs) ? Math.round(decisionMs) : null };
+		tokens: tokens ? { input: (tokens.input ?? 0) + (tokens.cacheRead ?? 0), output: tokens.output ?? 0 } : null, decisionP50Ms: Number.isFinite(decisionMs) ? Math.round(decisionMs) : null,
+		...(health ? { health } : {}) };
 }
 
 const DIMENSION_OF = { nether: 'minecraft:the_nether', end: 'minecraft:the_end' };
@@ -236,7 +252,8 @@ export function summarize(games, plan) {
 			const mine = games.filter(g => g.savepoint === name && g.arm === arm);
 			const known = mine.filter(g => g.score?.known);
 			const row = { savepoint: name, arm, provider: plan.arms[arm]?.provider ?? plan.provider ?? 'codex', games: mine.length, known: known.length, lost: mine.filter(g => g.state === 'lost').length, endedEarly: mine.filter(g => g.score?.endedEarly).length,
-				stalledStarts: mine.reduce((n, g) => n + (g.stalledStarts ?? 0), 0), targets: {} };
+				stalledStarts: mine.reduce((n, g) => n + (g.stalledStarts ?? 0), 0), invalidModel: mine.filter(g => g.score?.invalidModel).length,
+				healthUnknown: mine.filter(g => g.score && !g.score.known && /^model (health )?unknown/.test(g.score.why ?? '')).length, targets: {} };
 			for (const target of point.targets) {
 				const minutes = known.map(g => g.score.targets[target]).filter(v => typeof v === 'number').sort((a, b) => a - b);
 				row.targets[target] = { reached: minutes.length, of: known.filter(g => g.score.targets[target] !== null).length, minutes };
@@ -258,7 +275,7 @@ export function summaryText(rows) {
 	for (const r of rows) {
 		const targets = Object.entries(r.targets).map(([t, v]) => `${t} ${v.reached}/${v.of}${v.minutes.length ? ` (min ${v.minutes.join(', ')})` : ''}`).join('; ');
 		const cost = [r.outputTokensPerGame == null ? null : `${Math.round(r.outputTokensPerGame)} output tokens a game`, r.decisionP50Ms == null ? null : `decision ${(r.decisionP50Ms / 1000).toFixed(1)} s (median of game medians)`].filter(Boolean);
-		lines.push(`${r.savepoint} / ${r.arm}: ${r.known}/${r.games} games scored${r.lost ? `, ${r.lost} lost` : ''}${r.endedEarly ? `, ${r.endedEarly} ended early` : ''}${r.stalledStarts ? `, ${r.stalledStarts} stalled starts played again` : ''}; ${targets}; deaths ${r.deaths ?? 'unknown'}${r.deathsPerGame === null ? '' : ` (${r.deathsPerGame} per game)`}${cost.length ? `; ${cost.join(', ')}` : ''}`);
+		lines.push(`${r.savepoint} / ${r.arm}: ${r.known}/${r.games} games scored${r.lost ? `, ${r.lost} lost` : ''}${r.endedEarly ? `, ${r.endedEarly} ended early` : ''}${r.stalledStarts ? `, ${r.stalledStarts} stalled starts played again` : ''}${r.invalidModel ? `, ${r.invalidModel} invalid (slow or failing model)` : ''}${r.healthUnknown ? `, ${r.healthUnknown} with model health unknown` : ''}; ${targets}; deaths ${r.deaths ?? 'unknown'}${r.deathsPerGame === null ? '' : ` (${r.deathsPerGame} per game)`}${cost.length ? `; ${cost.join(', ')}` : ''}`);
 	}
 	return lines.join('\n');
 }

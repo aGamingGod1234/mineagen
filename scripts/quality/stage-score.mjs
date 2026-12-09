@@ -6,6 +6,7 @@ import { readdir, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { readJsonl, rotatedJsonlFiles } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
+import { readModelHealth } from './lib/model-health.mjs';
 import { readArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
 import { itemCount } from '../../coordinator/src/benchmark/quality-metrics.mjs';
 import { terminalCounter, EDIT_LOOP_HELP } from './lib/fixture-run.mjs';
@@ -347,6 +348,9 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 	// lava seen and portal lit come from the decision log, the same reading gate-report gives them.
 	const game = facts.finish({ startedAt, deaths: deathRecords, observedDeaths: Math.max(sampleDeaths, deathTimes.length), protocolRecords: protocol.rows, inWindow, logMilestones: raw && existsSync(raw) && (await readdir(raw)).some(n => n.startsWith('decision-') && !n.includes('goal-spec') && (!agentId || n.includes(`--${agentId}-`))) ? logMilestones(raw, { agentId, inWindow }) : null });
 	if (actionCounts.conflicts || actionCounts.missingActionIds) integrity.push({ file: protocolName, error: 'Terminal receipts have conflicting or missing action identities' });
+	// The same model health rule the checkpoint batch applies (lib/model-health.mjs), so a single run's record carries it too.
+	const profile = report?.profile ?? outcome?.profile ?? null;
+	const health = raw && finite(startedAt) ? await readModelHealth(raw, { agentId, startedAt, endedAt: lastAt, provider: profile?.provider ?? 'codex', effort: profile?.reasoningEffort ?? null }).catch(() => null) : null;
 	const executionStarted = protocolStarted || first.samples + recovery.samples > 0;
 	const cancelledBeforeStart = !executionStarted && (startRecord?.status === 'cancelled_before_start' || operatorStop?.beforeStart === true);
 	return { schemaVersion: 1, measurementStatus: integrity.length ? 'INVALID' : executionStarted ? 'OBSERVED' : 'UNOBSERVED', integrity,
@@ -363,6 +367,7 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 		deathRecords, game,
 		// The coordinator inputs the runner recorded (lean model input on or off), or null for runs before it recorded them.
 		coordinatorInputs: context?.coordinatorInputs ?? outcome?.coordinatorInputs ?? null,
+		health,
 		timing: { decisionSegments: latencies.length, decisionP50Ms: p50(latencies), usageRecords: usageLatencies.length, usageRecordP50Ms: p50(usageLatencies), basis: 'completed provider decision segments; usage notification timing shown separately, never substituted' },
 		coverage: { protocolRecords: protocol.rows, samples: first.samples + recovery.samples, watcherFiles: watchFiles.length, diagnostics: [...new Set(diagnostics)] } };
 }

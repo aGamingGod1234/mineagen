@@ -68,7 +68,8 @@ import { fileURLToPath } from 'node:url';
 import { boat, createMachine, destroyMachine, download, extendMachine, installCodex, machineState, quote, remote, removeCodexSignIn, upload, waitHydrated } from './lib/boat-pool.mjs';
 import { readArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
-import { canStart, codexHomes, expandPlan, loseGame, moveWithPartners, nextGame, pairSplits, restartStalled, routeGame, scoreGame, summarize, summaryText } from './lib/checkpoint-batch-core.mjs';
+import { canStart, codexHomes, expandPlan, healthSplits, loseGame, moveWithPartners, nextGame, pairSplits, restartStalled, routeGame, scoreGame, summarize, summaryText } from './lib/checkpoint-batch-core.mjs';
+import { gameFolderHealth, healthText } from './lib/model-health.mjs';
 import { probeSettings, probeSignIn, readingText } from './lib/signin-health.mjs';
 
 const USAGE = 'Usage: checkpoint-batch.mjs --plan PLAN.json --out FRESH_DIR [--dry-run] [--no-signin-probe] | --score OUT_DIR';
@@ -472,14 +473,16 @@ if [ -n "$raw" ] && [ -d "$raw" ]; then rm -rf raw; mkdir raw
 	catch (error) { throw local(new Error(`could not read the copy of ${game.id}: ${error.message.split('\n')[0]}`)); }
 	const wanted = ['./done', './run.log', './ledger.json', './report/'].filter(m => members.has(m));
 	if (wanted.length < 4) await log(`${game.id}: copy is missing some of done, run.log, ledger.json, report`);
-	try { if (wanted.length) execFileSync('tar', ['-xzf', path.join(dest, 'game.tgz'), '-C', dest, ...wanted.map(m => m.replace(/\/$/, ''))], { stdio: 'ignore' }); }
+	// The two small model journals the health rule reads (lib/model-health.mjs) unpack in the same pass.
+	const journals = [...members].filter(m => /^\.\/raw\/quality-(provider-)?usage\.jsonl(\.\d+)?$/.test(m));
+	try { if (wanted.length) execFileSync('tar', ['-xzf', path.join(dest, 'game.tgz'), '-C', dest, ...wanted.map(m => m.replace(/\/$/, '')), ...journals], { stdio: 'ignore' }); }
 	catch (error) { throw local(new Error(`could not unpack the copy of ${game.id}: ${error.message.split('\n')[0]}`)); }
 	execFileSync('find', [dest, '-name', 'auth.json', '-delete']);
 	} catch (error) { throw error.local ? error : local(error); }
 	game.done = (await readFile(path.join(dest, 'done'), 'utf8').catch(() => 'missing')).trim();
 	game.score = await scoreFrom(out, game, plan);
 	game.state = 'done'; game.endedAt = new Date().toISOString();
-	await log(`finished ${game.id}: ${game.done}; ${JSON.stringify(game.score.targets)} deaths ${game.score.deaths ?? 'unknown'}`);
+	await log(`finished ${game.id}: ${game.done}; ${JSON.stringify(game.score.targets)} deaths ${game.score.deaths ?? 'unknown'}; ${game.score.stalledStart ? 'stalled start' : healthText(game.score.health)}`);
 	// The batch's own stop record wins when an older arm's report did not keep the reason.
 	if (!game.score.stalledStart && game.stoppedEarly?.startsWith('STALLED_START')) game.score = { known: false, why: 'stalled start', stalledStart: true, targets: Object.fromEntries(plan.savepoints[game.savepoint].targets.map(t => [t, null])), deaths: null, stopReason: game.stoppedEarly };
 	if (game.score.stalledStart) {
@@ -538,9 +541,11 @@ async function scoreFrom(dir, game, p) {
 	const file = path.join(dir, 'games', game.id, 'report', 'long-run.json');
 	// Large report fields live in report-artifacts/ beside it; the reader restores them and checks their hashes.
 	const report = await readArtifactReport(file).catch(() => null);
+	// Judged here from the copied journals, not by the arm, so every arm (an older main too) gets the same rule.
+	const health = await gameFolderHealth(path.join(dir, 'games', game.id), { provider: game.provider ?? 'codex', effort: game.effort ?? null }).catch(() => null);
 	// A fresh world inherits nothing, so a target earned in its first 30 s counts.
-	if (p.savepoints[game.savepoint].fresh) return scoreGame(report, p.savepoints[game.savepoint].targets, { inheritedMs: -1 });
-	return scoreGame(report, p.savepoints[game.savepoint].targets, { track: await dimensionTrack(path.join(dir, 'games', game.id, 'report')) });
+	if (p.savepoints[game.savepoint].fresh) return scoreGame(report, p.savepoints[game.savepoint].targets, { inheritedMs: -1, health });
+	return scoreGame(report, p.savepoints[game.savepoint].targets, { track: await dimensionTrack(path.join(dir, 'games', game.id, 'report')), health });
 }
 
 // The sampled dimension track (report/arena-watch/*-progress.jsonl, one sample about every 5 s), for re-entry scores; null
@@ -561,9 +566,12 @@ async function writeSummary(dir, s) {
 	const rows = summarize(s.games, s.plan);
 	// A pair whose arms played on different sign-ins compares two accounts as well as two builds: listed apart.
 	const splits = pairSplits(s.games);
-	await writeFile(path.join(dir, 'summary.json'), JSON.stringify({ rows, pairSplits: splits, games: s.games.map(g => ({ id: g.id, state: g.state, salt: g.salt, signIn: g.account + 1, provider: g.provider ?? 'codex', model: g.model, effort: g.effort, commit: g.commit ?? s.arms?.[g.arm]?.commit ?? null, machine: g.machine, attempts: g.attempts, stalledStarts: g.stalledStarts, movedFrom: g.movedFrom, done: g.done, score: g.score })) }, null, 2));
+	// A pair where one arm's model was too slow or failing and the other's was not has no fair comparison: listed apart.
+	const unequal = healthSplits(s.games);
+	await writeFile(path.join(dir, 'summary.json'), JSON.stringify({ rows, pairSplits: splits, healthSplits: unequal, games: s.games.map(g => ({ id: g.id, state: g.state, salt: g.salt, signIn: g.account + 1, provider: g.provider ?? 'codex', model: g.model, effort: g.effort, commit: g.commit ?? s.arms?.[g.arm]?.commit ?? null, machine: g.machine, attempts: g.attempts, stalledStarts: g.stalledStarts, movedFrom: g.movedFrom, done: g.done, score: g.score })) }, null, 2));
 	const splitText = splits.length ? `\npairs split across sign-ins (${splits.length}): ${splits.map(p => `${p.savepoint} r${p.repeat} (${Object.entries(p.signIns).map(([arm, i]) => `${arm} ${i}`).join(', ')})`).join('; ')}` : '';
-	await writeFile(path.join(dir, 'summary.txt'), `${summaryText(rows)}${splitText}\n`);
+	const unequalText = unequal.length ? `\npairs with one arm on an invalid model (${unequal.length}): ${unequal.map(p => `${p.savepoint} r${p.repeat} (${Object.entries(p.verdicts).map(([arm, v]) => `${arm} ${v}`).join(', ')})`).join('; ')}` : '';
+	await writeFile(path.join(dir, 'summary.txt'), `${summaryText(rows)}${splitText}${unequalText}\n`);
 }
 
 const machines = state.machines;
