@@ -49,6 +49,26 @@ test('model health: each leg alone, the few-answers stalled start, and nothing t
 	assert.equal(none.verdict, 'unknown');
 });
 
+test('model health v2: a usage-capped sign-in (refused turns, then a silent model) is invalid; v1 keeps its meaning', () => {
+	// 10 Dec: the model answered until minute 20 of a 90-min game, one turn was refused (RATE_LIMITED), then nothing.
+	const capped = { answers: answers(40, 2600, 0, 20), turns: [...turns(25, null, 0, 20), { at: T0 + 20.5 * MIN, code: 'RATE_LIMITED' }], startedAt: T0, endedAt: T0 + 90 * MIN, effort: 'low' };
+	const v2 = modelHealth(capped);
+	assert.equal(v2.rule, 'model-health-v2');
+	assert.equal(v2.verdict, 'invalid');
+	assert.equal(v2.turns.failed, 1, 'a refused turn counts as failed');
+	assert.equal(v2.longestSilenceMinutes, 69.5);
+	assert.ok(v2.reasons.includes('model silent: no model turn or answer for 69.5 min from minute 20.5'));
+	const v1 = modelHealth({ ...capped, rule: 'model-health-v1' });
+	assert.deepEqual({ rule: v1.rule, verdict: v1.verdict, failed: v1.turns.failed }, { rule: 'model-health-v1', verdict: 'valid', failed: 0 }, 'v1 misses it, as frozen');
+	// usage_limit_reached in lower case is a failed turn too; three of them in twenty turns invalidate a game on their own.
+	const refused = modelHealth({ answers: answers(60, 2500, 0, 60), turns: [...turns(17, null, 0, 60), ...turns(3, 'usage_limit_reached', 30, 33)], startedAt: T0, endedAt: T0 + 60 * MIN });
+	assert.match(refused.reasons[0], /^failed turns: 3 of 20/);
+	// A healthy game's long action (14 min with no model turn, the longest in eight 355-min games) stays valid.
+	const longAction = modelHealth({ answers: [...answers(100, 2500, 0, 100), ...answers(100, 2500, 114, 355)], turns: [...turns(60, null, 0, 100), ...turns(60, null, 114, 355)], startedAt: T0, endedAt: T0 + 355 * MIN });
+	assert.equal(longAction.verdict, 'valid');
+	assert.throws(() => modelHealth({ ...capped, rule: 'model-health-v9' }), /unknown model health rule/);
+});
+
 test('model health: the latency cut applies to Codex at low and medium effort only; failed turns apply to every provider', () => {
 	const slowAnswers = answers(60, 20_000);
 	assert.equal(modelHealth({ answers: slowAnswers, turns: turns(30), startedAt: T0, provider: 'claude', effort: 'low' }).verdict, 'valid');

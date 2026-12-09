@@ -1,5 +1,5 @@
-// Model health of one game, and whether the game measured the bot or a slow or failing model sign-in (rule v1, frozen
-// before it scored any game; scripts/quality/README.md#model-health-rule says how it was fit).
+// Model health of one game, and whether the game measured the bot or a slow or failing model sign-in (rule v1 frozen
+// before it scored any game, v2 added for usage caps; scripts/quality/README.md#model-health-rule says how each was fit).
 // A game played while the model answered slowly or kept failing its turns plays a different game: the bot stands still
 // while it waits, and skills run on without the model. Such a game is invalid, never a pass or a miss.
 // Inputs are two journals every run writes: native_model_call rows (quality-usage.jsonl, which does not rotate away,
@@ -7,7 +7,8 @@
 import path from 'node:path';
 import { readJsonl, rotatedJsonlFiles } from '../../../coordinator/src/benchmark/jsonl-stream.mjs';
 
-export const HEALTH_RULE = 'model-health-v1';
+// The rule a caller gets unless it names one. Each version keeps its meaning; an older one is still judged on request.
+export const HEALTH_RULE = 'model-health-v2';
 export const WINDOW_MS = 10 * 60_000;
 // Codex answers (input to first tool request): healthy games had whole-game medians of 2.4 to 3.6 s and no 10-minute
 // window above 5 s, games on a slow sign-in 8.6 to 12.9 s (6 Dec batch, 24 games, low and medium effort).
@@ -16,6 +17,13 @@ const MIN_ANSWERS = 5, MIN_WINDOW_ANSWERS = 3;
 // Failed turns: healthy games had none; slow ones 17 or more, at least 21% of their turns. STALE_PLAN is a plan replaced
 // by a newer one, not a failure: healthy games have up to 11.
 export const FAILED_TURN_CODES = ['PLANNING_TIMEOUT', 'PROVIDER_CIRCUIT_OPEN'];
+// v2: a sign-in that hit its usage cap refuses turns (RATE_LIMITED, usage_limit_reached) and the model then goes quiet,
+// which v1 read as long actions running. On 10 Dec six 90-min games lost their model at minute 18 to 30 this way and v1
+// called them valid; healthy games of the same round never went 30 min without a model turn or answer.
+export const RULES = {
+	'model-health-v1': { failedCodes: FAILED_TURN_CODES, silentMs: null },
+	'model-health-v2': { failedCodes: [...FAILED_TURN_CODES, 'RATE_LIMITED', 'USAGE_LIMIT_REACHED'], silentMs: 30 * 60_000 },
+};
 const MIN_FAILED = 3, FAILED_SHARE = 0.1;
 // Policy, not fit: no measured game turned slow partway through.
 const SLOW_WINDOW_SHARE = 0.25;
@@ -31,9 +39,13 @@ const minute = ms => Math.round(ms / 6000) / 10;
  * Returns the health block: answer median and p90, failed turns, 10-minute windows from the goal start, and a verdict
  * (valid, invalid with reasons, or unknown when there is nothing to judge).
  */
-export function modelHealth({ answers = [], turns = [], startedAt, endedAt = null, provider = 'codex', effort = null }) {
+export function modelHealth({ answers = [], turns = [], startedAt, endedAt = null, provider = 'codex', effort = null, rule = HEALTH_RULE }) {
+	const settings = RULES[rule];
+	if (!settings) throw new Error(`unknown model health rule ${rule} (known: ${Object.keys(RULES).join(', ')})`);
+	// v1 matches its codes exactly, as frozen; v2 also takes a code in lower case (usage_limit_reached).
+	const isFailed = code => code != null && (rule === 'model-health-v1' ? settings.failedCodes.includes(code) : settings.failedCodes.includes(String(code).toUpperCase()));
 	const ms = answers.map(a => a.ms).sort((a, b) => a - b);
-	const failed = turns.filter(t => FAILED_TURN_CODES.includes(t.code));
+	const failed = turns.filter(t => isFailed(t.code));
 	const codes = {};
 	for (const t of turns) if (t.code) codes[t.code] = (codes[t.code] ?? 0) + 1;
 	const latencyFitted = (FITTED[provider] ?? []).includes(effort ?? 'low');
@@ -43,7 +55,7 @@ export function modelHealth({ answers = [], turns = [], startedAt, endedAt = nul
 		for (let from = startedAt; from <= last; from += WINDOW_MS) {
 			const inside = x => x.at >= from && x.at < from + WINDOW_MS;
 			const w = answers.filter(inside).map(a => a.ms).sort((a, b) => a - b), t = turns.filter(inside);
-			const fails = t.filter(x => FAILED_TURN_CODES.includes(x.code)).length, p50 = quantile(w, 0.5);
+			const fails = t.filter(x => isFailed(x.code)).length, p50 = quantile(w, 0.5);
 			const active = w.length > 0 || t.length > 0;
 			const slow = fails > 0 || latencyFitted && w.length >= MIN_WINDOW_ANSWERS && p50 > SLOW_ANSWER_MS;
 			windows.push({ fromMinute: minute(from - startedAt), answers: w.length, p50Ms: p50, turns: t.length, failedTurns: fails, active, slow });
@@ -55,12 +67,21 @@ export function modelHealth({ answers = [], turns = [], startedAt, endedAt = nul
 	if (latencyFitted && ms.length >= MIN_ANSWERS && p50 > SLOW_ANSWER_MS) reasons.push(`slow model: median answer ${(p50 / 1000).toFixed(1)} s (over ${SLOW_ANSWER_MS / 1000} s)`);
 	if (failed.length >= MIN_FAILED && failed.length >= FAILED_SHARE * turns.length) reasons.push(`failed turns: ${failed.length} of ${turns.length} timed out or hit an open circuit`);
 	if (active.length && slowWindows.length >= SLOW_WINDOW_SHARE * active.length) reasons.push(`slow stretch: ${slowWindows.length} of ${active.length} ten-minute windows slow`);
+	// Longest stretch of the game window with no model turn and no answer, the window's start and end included.
+	let silence = null;
+	if (finite(startedAt) && (ms.length || turns.length)) {
+		const times = [...answers.map(a => a.at), ...turns.map(t => t.at)].filter(finite).sort((a, b) => a - b);
+		const marks = [startedAt, ...times, Math.max(endedAt ?? startedAt, times.at(-1) ?? startedAt)];
+		for (let i = 1; i < marks.length; i++) if (!silence || marks[i] - marks[i - 1] > silence.ms) silence = { ms: marks[i] - marks[i - 1], fromMinute: minute(marks[i - 1] - startedAt) };
+	}
+	if (settings.silentMs && silence && silence.ms >= settings.silentMs) reasons.push(`model silent: no model turn or answer for ${minute(silence.ms)} min from minute ${silence.fromMinute}`);
 	const verdict = !ms.length && !turns.length ? 'unknown' : reasons.length ? 'invalid' : 'valid';
-	return { rule: HEALTH_RULE, verdict, reasons: verdict === 'unknown' ? ['no model answers or turns recorded'] : reasons,
+	return { rule, verdict, reasons: verdict === 'unknown' ? ['no model answers or turns recorded'] : reasons,
 		answers: { count: ms.length, p50Ms: p50, p90Ms: quantile(ms, 0.9), maxMs: ms.at(-1) ?? null },
 		turns: { count: turns.length, failed: failed.length, codes },
 		latencyRuleApplies: latencyFitted,
 		slowWindows: slowWindows.length, activeWindows: active.length,
+		longestSilenceMinutes: silence ? minute(silence.ms) : null,
 		// The game's slow stretches after its first 12 minutes, which the batch's start-stall stop never looks at.
 		slowAfterMinute12: slowWindows.filter(w => w.fromMinute >= 12).map(w => w.fromMinute),
 		windows };
@@ -71,7 +92,7 @@ export function modelHealth({ answers = [], turns = [], startedAt, endedAt = nul
  * either way); startedAt and endedAt bound the game window. Rows filtered as stage-score's game.modelLatency: the play
  * agent, goalRevision 1 or later, inside the window, interrupted calls left out.
  */
-export async function readModelHealth(raw, { agentId = null, startedAt, endedAt = null, provider = 'codex', effort = null } = {}) {
+export async function readModelHealth(raw, { agentId = null, startedAt, endedAt = null, provider = 'codex', effort = null, rule = HEALTH_RULE } = {}) {
 	const answers = [], turns = [];
 	const inWindow = at => finite(at) && (!finite(startedAt) || at >= startedAt) && (!finite(endedAt) || at <= endedAt);
 	for (const file of await rotatedJsonlFiles(path.join(raw, 'quality-usage.jsonl')).catch(() => [])) await readJsonl(file, row => {
@@ -86,7 +107,7 @@ export async function readModelHealth(raw, { agentId = null, startedAt, endedAt 
 		const at = row.observedAtMs ?? row.timestamp;
 		if (inWindow(at)) turns.push({ at, code: row.error?.code ?? null });
 	});
-	return modelHealth({ answers, turns, startedAt, endedAt, provider, effort });
+	return modelHealth({ answers, turns, startedAt, endedAt, provider, effort, rule });
 }
 
 /** One line for logs and summaries. */
@@ -100,7 +121,7 @@ const JOURNALS = ['quality-usage.jsonl', 'quality-provider-usage.jsonl'];
  * and the profile; the two journals come from raw/ when unpacked, else from game.tgz (raw/ is left unpacked beside it).
  * Null when the folder has no report or no journals: unknown, never valid.
  */
-export async function gameFolderHealth(dir, { provider = null, effort = null } = {}) {
+export async function gameFolderHealth(dir, { provider = null, effort = null, rule = HEALTH_RULE } = {}) {
 	const { readFile, readdir } = await import('node:fs/promises');
 	const { existsSync } = await import('node:fs');
 	const { execFileSync } = await import('node:child_process');
@@ -118,5 +139,5 @@ export async function gameFolderHealth(dir, { provider = null, effort = null } =
 	if (!existsSync(raw) || !(await readdir(raw)).some(n => JOURNALS.some(j => n.startsWith(j)))) return null;
 	const profile = score?.identity?.profile ?? report?.profile ?? {};
 	return readModelHealth(raw, { agentId: score?.identity?.agentId ?? null, startedAt, endedAt: score?.window?.observedThrough ?? report?.timeline?.endedAt ?? (finite(report?.timeline?.playedMs) ? startedAt + report.timeline.playedMs : null),
-		provider: provider ?? profile.provider ?? 'codex', effort: effort ?? profile.reasoningEffort ?? null });
+		provider: provider ?? profile.provider ?? 'codex', effort: effort ?? profile.reasoningEffort ?? null, rule });
 }

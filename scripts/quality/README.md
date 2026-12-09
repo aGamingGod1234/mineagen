@@ -232,7 +232,7 @@ node scripts/quality/checkpoint-batch.mjs --score FRESH_DIR
 
 ### Model health rule
 
-Frozen as `model-health-v1` on 9 Dec 2026, before it scored any game; change it only as a new version, never to fit a round. `lib/model-health.mjs` holds it, and `node scripts/quality/model-health.mjs GAME_DIR...` judges copied games, old ones included.
+Frozen as `model-health-v1` on 9 Dec 2026, before it scored any game; change it only as a new version, never to fit a round. `lib/model-health.mjs` holds every version, and `node scripts/quality/model-health.mjs GAME_DIR...` judges copied games, old ones included, by the current version (`model-health-v2`); `--rule model-health-v1` judges by v1.
 
 A game played while the model answers slowly or keeps failing its turns measures the sign-in, not the bot: the bot waits, and its skills run on without the model. The batch's start-stall stop only looks at the first 12 minutes; this rule reads the whole game.
 
@@ -241,6 +241,7 @@ A game played while the model answers slowly or keeps failing its turns measures
 - **Verdict.** Invalid when the whole-game median answer is above 6 s (at least 5 answers), or 3 or more turns failed and they are at least 10% of the turns, or at least a quarter of the windows with model activity were slow. Unknown when there are no answers and no turns. Valid otherwise. The block also lists the slow windows after minute 12.
 - **Fit.** The 24 games of the 6 Dec full-game batch, half on a slow sign-in: healthy games had whole-game medians of 2.4 to 3.6 s, no 10-minute window above 5 s and no failed turns; slow ones 8.6 to 12.9 s and 17 or more failed turns (at least 21% of turns). The quarter-of-windows share is policy: no measured game turned slow partway through.
 - **Test.** 28 portal A/B games from 7 Dec, sorted by hand before the rule was written: 11 of 11 slow or stalled games judged invalid, 0 of 17 healthy ones.
+- **v2 (10 Dec 2026).** Everything in v1, plus two legs for a sign-in that hits its usage cap: a turn refused with `RATE_LIMITED` or `usage_limit_reached` counts as a failed turn, and a game whose model gives no answer and no turn for 30 minutes or more while the game runs is invalid (`model silent`). Reason: on 10 Dec six 90-minute games lost their model at minute 18 to 30 to a usage cap and played the rest without it; v1 called them valid, because a refused turn was not a failure code and a window with no turns reads as a long action. Fit: those six were silent for 60 to 72 minutes; the 30 healthy games of the same round were never silent for more than 11.3 minutes, and eight healthy 355-minute games from 25 Nov for more than 14.8. The six are the only games v2 flags among the 36, and it flags none of the eight long ones.
 - **Scope.** The 6 s cut was fit on Codex (gpt-6.2-sol) at low and medium effort. For Claude, whose call time runs to the end of the call, or another effort, the latency numbers are recorded but not judged; failed turns still are.
 
 ## Writing a new live fixture
