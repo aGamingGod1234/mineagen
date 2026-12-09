@@ -179,6 +179,22 @@ test('swept, a shut iron door in reach is broken and stepped through once', asyn
 		assert.equal(r.find.portal.doorsOpened, 1);
 	});
 });
+test('swept, a door is opened only once no open passage on this floor is left', async () => {
+	await withEnv('MINEAGEN_PORTAL_SWEEP', 'on', async () => {
+		const b = body();
+		let corridor = [{ x: 12, y: 32, z: 0 }];
+		b.frontier = () => ({ candidates: corridor });
+		b.o.blocks.push({ blockId: 'minecraft:iron_door', x: 3, y: 32, z: 0, state: { open: false } }, { blockId: 'minecraft:iron_door', x: 3, y: 33, z: 0, state: { open: false } });
+		b.after = (type, args) => {
+			if (type === 'travel_to') { Object.assign(b.o.player, { x: args.x, y: args.y, z: args.z }); corridor = []; }
+			if (type === 'break_block') b.o.blocks = b.o.blocks.filter(r => r.blockId !== 'minecraft:iron_door');
+		};
+		await searchFor(target, b, { timeoutMs: 60_000 });
+		const walk = b.calls.findIndex(c => c.type === 'travel_to' && c.args.x === 12.5);
+		const broke = b.calls.findIndex(c => c.type === 'break_block');
+		assert.ok(walk >= 0 && broke > walk, 'the corridor is walked before the door is broken');
+	});
+});
 test('swept, the next spot is the one farthest from ground stood on within a leg', async () => {
 	await withEnv('MINEAGEN_PORTAL_SWEEP', 'on', async () => {
 		const b = body();

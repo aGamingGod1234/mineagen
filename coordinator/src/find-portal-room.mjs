@@ -17,6 +17,7 @@ const LEG_MAX = 12;
 const IRON_DOOR = 'minecraft:iron_door';
 const HAND_DOOR = /^minecraft:(?!iron_)[a-z_]+_door$/;
 const DOOR_REACH = 4;
+const SAME_FLOOR = 1.5;
 // Spots this close to an opened door that a walk failed to reach before were shut behind it; they are tried again.
 const BEHIND_DOOR = 12;
 // Spots this near that the seen-spot walk cannot reach are walked to by the pathfinder (navigate_to).
@@ -140,8 +141,12 @@ export async function findPortalRoom(body, { observation, deadline, within: aske
 		if (safety()) return finish('FIND_DANGER', safety());
 		if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
 		collect();
+		// A door is opened once no open passage on this floor is left to walk: a row of cell doors along a hall never wins
+		// over the corridor out of it (live g6a and g6b, 10 Dec: 23-25 cell doors opened nearest first, the corridor to the
+		// room 12 blocks off never walked).
 		const door = shutDoors().sort((a, b) => distance(a, o.player) - distance(b, o.player))[0];
-		if (door && !s.pending.some(p => p.frame)) {
+		const openHere = s.pending.some(p => p.frame || (inside(p) && distance(p, o.player) > 2 && Math.abs(p.y - o.player.y) <= SAME_FLOOR));
+		if (door && !openHere) {
 			const centre = { x: door.x + 0.5, y: door.y, z: door.z + 0.5 };
 			if (distance(centre, o.player) > DOOR_REACH) {
 				const { end } = await act({ ...centre, build: false, tolerance: 2.5, boundaryX: s.origin.x, boundaryZ: s.origin.z, boundaryRadius: within });

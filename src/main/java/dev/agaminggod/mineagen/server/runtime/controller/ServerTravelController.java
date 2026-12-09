@@ -181,6 +181,7 @@ public final class ServerTravelController implements ServerController {
 	private boolean legFinal;
 	private int legTicks;
 	private int failedLegs, legs, looks, bridged, pillared, tunnelled, ticks, dugDown;
+	private int stepUpMoves;
 	private double legAllowedBacktrack = BACKTRACK;
 	private String lastLegFailure, buildRefusal, buildRefusalCode;
 	private float lookYaw, lookPitch;
@@ -246,6 +247,18 @@ public final class ServerTravelController implements ServerController {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.walkAround");
 	}
 	static final double WALK_AROUND_MIN_LEFT = 8.0D;
+	/**
+	 * Off unless -Dmineagen.travel.stepUp=true or MINEAGEN_TRAVEL_STEP_UP=on. A walk that may not build still climbs the
+	 * last few blocks up to a target close by, as a player puts down a block or two to get out of a hole: practice room
+	 * g6c (10 Dec) stood in the cave 4 blocks under the portal room's doorway and handed back NO_ROUTE on every try.
+	 */
+	static boolean stepUpEnabled() {
+		return dev.agaminggod.mineagen.server.Switches.get("travel.stepUp");
+	}
+	/** How far a no-build walk climbs, how close the target must be, and how many build moves it may spend per trip. */
+	static final int STEP_UP_MAX_CLIMB = 3;
+	static final double STEP_UP_REACH = 4.0D;
+	static final int STEP_UP_MAX_MOVES = 4;
 	/**
 	 * On unless -Dmineagen.travel.shallowShore=false or MINEAGEN_TRAVEL_SHALLOW_SHORE=false: a swimmer over a shallow
 	 * bank stops treading water and stands on the bed (swimTick). Off keeps the old held jump.
@@ -1134,11 +1147,22 @@ public final class ServerTravelController implements ServerController {
 				return leg(player, nowEpochMs);
 			}
 		}
+		if (!build && stepUpAllowed(player)) {
+			stepUpMoves++;
+			return startBuild(player, world, nowEpochMs);
+		}
 		if (!build) return fail(player, "NO_ROUTE", "No seen standing spot ahead gets closer, and build is false" + lastFailureText());
 		if (descent != null && digs < MAX_DIGS && (digsDown(player.getY(), targetY, heightTolerance()) || !surfacedHere(player) && digsUp(player.getY(), targetY, heightTolerance())))
 			return startDig(player, nowEpochMs);
 		if (buildRefusal != null) return fail(player, buildRefusalCode, "No seen way on toward the target, and building cannot continue: " + buildRefusal + lastFailureText());
 		return startBuild(player, world, nowEpochMs);
+	}
+
+	/** A no-build walk with the target close by and only a short climb above the feet: it builds its way up. */
+	private boolean stepUpAllowed(ServerPlayer player) {
+		if (!stepUpEnabled() || stepUpMoves >= STEP_UP_MAX_MOVES || buildRefusal != null || onMagma(player) || !Double.isFinite(targetY)) return false;
+		int climb = (int) Math.floor(targetY) - feet(player).y();
+		return climb >= 1 && climb <= STEP_UP_MAX_CLIMB && Math.hypot(targetX - player.getX(), targetZ - player.getZ()) <= STEP_UP_REACH;
 	}
 
 	/** Toward a target below or above: a stairs dig_to toward its x/z to its y, then walking legs again from there. */

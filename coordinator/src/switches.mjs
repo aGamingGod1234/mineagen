@@ -156,7 +156,7 @@ export const SWITCHES = Object.freeze([
 		temporary: { retireBy: '2027-01-10', retireTest: 'a4-end eye room and the 12 v 12 twelve-eye save-point A/B: kept only if eyes at stronghold arrival beat main' } }),
 	// coordinator/src/find-portal-room.mjs sweep(): per call.
 	entry({ name: 'find.portalSweep', env: 'MINEAGEN_PORTAL_SWEEP', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
-		reason: 'The portal-room search walks only to floor at or below the feet (higher spots wait until climbed near), drops surface cells, opens wooden doors and breaks iron ones, goes to the least-visited ground first and keeps at least a 96-block circle; an ore sighting no longer ends it: 8 twelve-eye games on 10 Dec, 4 of 7 at the stronghold never saw the room in 75-93 min, with 89 handbacks walking to wall tops and 40 ended by ore.',
+		reason: 'The portal-room search walks only to floor at or below the feet (higher spots wait until climbed near), drops surface cells, opens wooden doors and breaks iron ones once no open passage is left, goes to the least-visited ground first and keeps at least a 96-block circle; an ore sighting no longer ends it: 8 twelve-eye games on 10 Dec, 4 of 7 at the stronghold never saw the room in 75-93 min, with 89 handbacks walking to wall tops and 40 ended by ore.',
 		readers: ['coordinator/src/find-portal-room.mjs sweep (per call)', 'coordinator/src/dynamic-main.mjs portal find ore stop (per sample)'],
 		temporary: { retireBy: '2027-01-10', retireTest: 'a4-end portal room and the 12 v 12 twelve-eye save-point A/B: kept only if minutes to the portal room beat main' } }),
 	// coordinator/src/skill-fits.mjs routeLine and coordinator/src/live-task-view.mjs openOrder: per call.
@@ -285,6 +285,12 @@ export const SWITCHES = Object.freeze([
 		propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
 		reason: 'Practice rooms 21 Nov (Nether courses): pickaxe uses per 100 blocks gained 69.8 on against 60.2 off (50 runs each), and 148.6 against 141.8 (34 each) (#68).',
 		readers: ['ServerTravelController.java walkAroundEnabled (per call)'] }),
+	// ServerTravelController.java stepUpEnabled(): per call; property or env.
+	entry({ name: 'travel.stepUp', env: 'MINEAGEN_TRAVEL_STEP_UP', property: 'mineagen.travel.stepUp', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'A walk that may not build still climbs up to 3 blocks, with at most 4 build moves, to a target within 4 blocks, as a player puts down a block to get out of a hole: practice room g6c on 10 Dec stood in the cave 4 blocks under the portal room doorway and handed back no route on every try.',
+		readers: ['ServerTravelController.java stepUpEnabled (per call)'],
+		temporary: { retireBy: '2027-01-10', retireTest: 'a4-end portal room and the 12 v 12 twelve-eye save-point A/B: kept only if the portal room is reached more often than main' } }),
 	// ServerTravelController.java shallowShoreEnabled(): per call; property or env.
 	entry({ name: 'travel.shallowShore', env: 'MINEAGEN_TRAVEL_SHALLOW_SHORE', property: 'mineagen.travel.shallowShore', side: 'server', default: true,
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
