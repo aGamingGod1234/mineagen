@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import {
 	SIDES, STATUSES, SWITCHES, SwitchValueError, describeSwitches, flag, getSwitch, integer, list, listHas, number, oneOf,
-	resolveSwitches, switchEntry,
+	checkTemporary, overdueTemporarySwitches, resolveSwitches, sgtDate, switchEntry,
 } from '../src/switches.mjs';
 import { caveFirst, lavaStairs } from '../src/find-search.mjs';
 import { nightMoveStop } from '../src/night-cover.mjs';
@@ -37,6 +37,29 @@ test('every entry has a side, status, parser, reason and reader, and names are u
 	// A status of default-on means the default is on, and the reverse.
 	for (const item of SWITCHES.filter((entry) => entry.status === 'default-on')) assert.equal(item.default, true, item.name);
 	for (const item of SWITCHES.filter((entry) => entry.status === 'default-off')) assert.equal(item.default, false, item.name);
+});
+
+// Plan v2 rule for rules: a new rule ships labelled temporary, with a retire test and a date, checked here. Main goes red
+// the day after a retire date until the rule is retired, made permanent, or given a later date with its reason.
+test('no temporary switch is past its retire date', () => {
+	const overdue = overdueTemporarySwitches();
+	assert.deepEqual(overdue.map((item) => `${item.name}: retire by ${item.temporary.retireBy} (SGT) after ${item.temporary.retireTest}`), [],
+		'run each retire test, then remove the switch and its readers, make it permanent (drop temporary, put the result in reason), or move retireBy with the reason in retireTest');
+});
+
+test('a temporary label needs a real retire date and a named retire test', () => {
+	const ok = { retireBy: '2026-12-24', retireTest: 'decision test on the T set: 80%+ acceptable, then 12 games no worse in deaths' };
+	assert.deepEqual(checkTemporary('a', ok), ok);
+	assert.equal(checkTemporary('a', undefined), null);
+	assert.throws(() => checkTemporary('a', { ...ok, retireBy: '2026-02-30' }), /real date/);
+	assert.throws(() => checkTemporary('a', { ...ok, retireBy: '24 Dec' }), /real date/);
+	assert.throws(() => checkTemporary('a', { ...ok, retireTest: 'later' }), /retireTest/);
+	assert.throws(() => checkTemporary('a', { ...ok, owner: 'b2' }), /only retireBy and retireTest/);
+	for (const item of SWITCHES) if (item.temporary !== null) assert.deepEqual(checkTemporary(item.name, item.temporary), item.temporary, item.name);
+	// Retire dates are SGT dates: 4pm UTC is already the next day in Singapore.
+	assert.equal(sgtDate(Date.UTC(2026, 11, 23, 16)), '2026-12-24');
+	const rows = [{ name: 'old', temporary: { retireBy: '2026-12-23' } }, { name: 'due', temporary: { retireBy: '2026-12-24' } }, { name: 'kept', temporary: null }];
+	assert.deepEqual(overdueTemporarySwitches('2026-12-24', rows).map((item) => item.name), ['old']);
 });
 
 test('flag parsers copy exact, trimmed and any-case comparisons', () => {

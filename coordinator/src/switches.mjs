@@ -16,6 +16,32 @@ export const STATUSES = Object.freeze(['default-on', 'default-off', 'experimenta
 export class SwitchValueError extends TypeError {}
 
 /**
+ * A temporary rule: a new behaviour that must earn its place by a date. `retireBy` is the date (YYYY-MM-DD, SGT) by
+ * which `retireTest` has run; `retireTest` names that test and the result that keeps the rule. Once the date has passed,
+ * coordinator/test/switches.test.mjs fails until the entry is removed, made permanent (drop `temporary`, write the
+ * result into `reason`), or given a later date with the reason added to `retireTest`. Orthogonal to `status`, so a
+ * temporary rule can ship default-off, default-on or experimental.
+ */
+export function checkTemporary(name, temporary) {
+	if (temporary === undefined || temporary === null) return null;
+	const { retireBy, retireTest, ...rest } = temporary;
+	if (Object.keys(rest).length > 0) throw new TypeError(`${name}: temporary takes only retireBy and retireTest`);
+	const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(retireBy ?? '');
+	const parsed = day ? new Date(Date.UTC(+day[1], +day[2] - 1, +day[3])) : null;
+	if (!parsed || parsed.toISOString().slice(0, 10) !== retireBy) throw new TypeError(`${name}: temporary.retireBy must be a real date YYYY-MM-DD`);
+	if (typeof retireTest !== 'string' || retireTest.trim().length < 20) throw new TypeError(`${name}: temporary.retireTest must name the test and the result that keeps the rule`);
+	return Object.freeze({ retireBy, retireTest });
+}
+
+/** Today's date in SGT (UTC+8), as YYYY-MM-DD: retire dates are SGT dates. */
+export const sgtDate = (epochMs = Date.now()) => new Date(epochMs + 8 * 3_600_000).toISOString().slice(0, 10);
+
+/** The temporary switches whose retire date has passed on `today` (YYYY-MM-DD, default today in SGT). */
+export function overdueTemporarySwitches(today = sgtDate(), switches = SWITCHES) {
+	return switches.filter((item) => item.temporary !== null && item.temporary.retireBy < today);
+}
+
+/**
  * A two-way switch: the raw text matching `token` means `means` (on or off), anything else the opposite. `trim` and
  * `anyCase` copy whether the reader trims and ignores case. Unset is the opposite of `means`.
  */
@@ -84,13 +110,14 @@ const OFF_WORD = flag({ token: 'off', means: 'off', trim: true, anyCase: true })
 const OFF_EXACT = flag({ token: 'off', means: 'off' });
 
 function entry(fields) {
-	const { name, env = null, property = null, side, parser, propertyParser = null, status, reason, readers } = fields;
+	const { name, env = null, property = null, side, parser, propertyParser = null, status, reason, readers, temporary } = fields;
 	if (!SIDES.includes(side)) throw new TypeError(`${name}: side ${side}`);
 	if (!STATUSES.includes(status)) throw new TypeError(`${name}: status ${status}`);
 	if (!env && !property) throw new TypeError(`${name}: needs an env var or a property`);
 	if (env && property && !propertyParser) throw new TypeError(`${name}: two sources need a property parser`);
 	if (property && !env && propertyParser) throw new TypeError(`${name}: a property-only switch uses parser`);
-	return Object.freeze({ name, env, property, side, default: fields.default, parser, propertyParser, status, reason, readers: Object.freeze([...readers]) });
+	return Object.freeze({ name, env, property, side, default: fields.default, parser, propertyParser, status, reason, readers: Object.freeze([...readers]),
+		temporary: checkTemporary(name, temporary) });
 }
 
 /**
