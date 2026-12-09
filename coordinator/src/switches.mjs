@@ -283,7 +283,7 @@ export const SWITCHES = Object.freeze([
 	// ServerTravelController.java stepUpEnabled(): per call; property or env.
 	entry({ name: 'travel.stepUp', env: 'MINEAGEN_TRAVEL_STEP_UP', property: 'mineagen.travel.stepUp', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'A walk that may not build still climbs up to 3 blocks, with at most 4 build moves, to a target within 4 blocks, as a player puts down a block to get out of a hole: practice room g6c on 10 Dec stood in the cave 4 blocks under the portal room doorway and handed back no route on every try.',
+		reason: 'A walk that may not build still climbs up to 3 blocks, with at most 4 build moves, to a target within 4 blocks or to a seen floor beside it 2-3 blocks higher and nearer the target, and such a climb only pillars and steps, never tunnels, as a player puts down a block or two to get out of a hole: practice room g6c on 10 Dec stood in the cave under the stronghold corridor\'s broken floor and handed back no route on every try (portal room seen 0 of 6 on main, 9 of 10 with this and find.portalSweep).',
 		readers: ['ServerTravelController.java stepUpEnabled (per call)'],
 		temporary: { retireBy: '2027-01-10', retireTest: 'a4-end portal room and the 12 v 12 twelve-eye save-point A/B: kept only if the portal room is reached more often than main' } }),
 	// ServerTravelController.java shallowShoreEnabled(): per call; property or env.
