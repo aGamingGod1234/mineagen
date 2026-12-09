@@ -55,6 +55,7 @@ import { compileProgramPrecondition, evaluateProgramPrecondition } from './progr
 import { MAX_STANDING_SOURCE_BYTES, StandingOrderBook, standingOrderCause, guardEpisodeFacts } from './standing-orders.mjs';
 import { ReflexBook } from './reflexes.mjs';
 import { searchFor } from './find-search.mjs';
+import { portalTarget, portalSweep } from './find-portal-room.mjs';
 import { ORE_LEAD_STEPS, ORE_LEAD_STOP_CODE, STEP_ACTIONS, oreLeadRows, sameVein, stepOreLead } from './wake-filter.mjs';
 import { MINE_REACH, harvestable, oreNeeded } from './need-sources.mjs';
 import { CONTEXT_TRIGGERS, SURVIVAL_TRIGGERS } from './arena-script/program-engine.mjs';
@@ -819,6 +820,12 @@ export class NativeToolRuntime {
 	 */
 	searching(record) {
 		return this.#blockingToolRuns.get(record.agentId)?.searching === true;
+	}
+
+	/** True while a swept portal-room find (find.portalSweep) walks the stronghold: an ore sighting does not stop it. */
+	portalSweeping(record) {
+		const run = this.#blockingToolRuns.get(record.agentId);
+		return run?.searching === true && run.portalFind === true && portalSweep();
 	}
 
 	/**
@@ -3470,8 +3477,9 @@ export class NativeToolRuntime {
 	async #executeFind(request, record, tool, executionEpoch, blockingRun) {
 		const { timeoutMs, within, ...target } = tool.arguments;
 		blockingRun.searching = true;
+		blockingRun.portalFind = portalTarget(target);
 		try { return await searchFor(target, this.#searchBody(request, record, executionEpoch, blockingRun, 'find'), { timeoutMs, within }); }
-		finally { blockingRun.searching = false; }
+		finally { blockingRun.searching = false; blockingRun.portalFind = false; }
 	}
 
 	/** The body a search drives: fresh samples, a look around, single body actions with a sighting watch, and memory. */

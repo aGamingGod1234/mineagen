@@ -1,5 +1,5 @@
 // Provider-free find check: node scripts/quality/test-find-live.mjs SPOTS.json OUT_DIR [JAR]
-// SPOTS.json: [{ name, seed, inventory?, calls: [{ name, arguments }], repeat?, repeatOn?, expectCode?, budgetMs?, monsters?, time? }], one fresh
+// SPOTS.json: [{ name, seed, inventory?, checkpointSetup?, countItem?, calls: [{ name, arguments }], repeat?, repeatOn?, expectCode?, budgetMs?, monsters?, time? }], one fresh
 // server per spot. The body starts at the world's generated spawn (a fresh vanilla start) with the given kit and the
 // twelve default reflexes (the coordinator's ReflexBook). The real NativeToolRuntime runs each call against the server: the coordinator code a model
 // call reaches, fed by the wire adapter's live-shaped samples. No model call is made. repeat: while the last call ended
@@ -106,12 +106,14 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		s.record = { ...(e.payload.record ?? e.payload), agentId: e.agentId };
 		await s.bridge.send('agent_ready', s.record.agentId, { goalRevision: s.record.goalRevision, reconciled: false });
 		const started = s.inbox.wait('goal_control', g => g.payload.operation === 'start', 120_000);
-		await s.command(`mineagen start ${AGENT} Survive for 1200 seconds.`);
+		// The goal outlasts the spot's budget, so a long room is not cut short by the goal ending.
+		await s.command(`mineagen start ${AGENT} Survive for ${Math.max(1200, Math.ceil((spot.budgetMs ?? 900_000) / 1000) + 300)} seconds.`);
 		s.record.goalRevision = (await started).payload.goalRevision;
 		await s.bridge.send('agent_ready', s.record.agentId, { goalRevision: s.record.goalRevision, reconciled: false });
 		const command = async text => ({ text: await s.command(text) });
 		// position: [x, y, z] starts the body there (on the surface) instead of at the world spawn: a playtest's own start.
-		const setup = { dimension: 'minecraft:overworld', ...(Array.isArray(spot.position) ? { position: spot.position, surface: true } : { startAt: 'world_spawn' }),
+		// checkpointSetup: a save point's own setup (position below ground, kit, armour, time), as a checkpoint game starts it.
+		const setup = spot.checkpointSetup ?? { dimension: 'minecraft:overworld', ...(Array.isArray(spot.position) ? { position: spot.position, surface: true } : { startAt: 'world_spawn' }),
 			inventory: spot.inventory ?? [{ item: 'minecraft:bread', count: 8 }], mobs: [], commands: [], freezeUntilGoalStart: true };
 		const receipt = await applyQualitySetup(setup, command, AGENT);
 		await activateQualitySetup(receipt, command, { stage: 'goal-start' });
@@ -277,6 +279,10 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 				}
 				const entry = callEntry(call, result, { attempt, atS: Math.round((callStarted - t0) / 1000), seconds: Math.round((now() - callStarted) / 1000) });
 				row.calls.push(entry);
+				// countItem (e.g. "minecraft:ender_eye"): how many the body holds after each call, read from a fresh sample.
+				if (spot.countItem) entry.held = (adaptObservation(await s.observe()).inventory?.items ?? []).filter(item => item.itemId === spot.countItem).reduce((n, item) => n + item.count, 0);
+				// An eye search's throws so far (outcome per throw: shattered, dropped, unseen), to tell broken eyes from lost ones.
+				if (spot.countItem && Array.isArray(result?.find?.eyes?.throws)) entry.throws = result.find.eyes.throws.map(t => ({ outcome: t.outcome ?? null, recovery: t.recovery ?? null }));
 				// wait: a background step (do_step dig_to) finishes its body actions before the next call.
 				if (call.wait === true && ['RUNNING', 'PREPARING'].includes(result?.state)
 					&& (await awaitActionReceipts(row, { deadline: t0 + budgetMs, now, wait: ms => s.clock.sleep(ms), stopped: async () => (await deaths()) > deathsBefore })).length) {

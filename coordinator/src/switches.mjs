@@ -149,6 +149,16 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'find.eyeLongLegs', env: 'MINEAGEN_EYE_LONG_LEGS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The eye search walks up to 300 blocks between throws while the eye keeps its bearing or the throw\'s crossing puts the stronghold far ahead, counts its search circle from the last throw, and walks on instead of throwing over the sea: a 27 Nov twelve-eyes game threw 8 eyes 60 blocks apart on one bearing over an ocean, lost 7 and never reached a stronghold about 1,000 blocks off; off is the A/B off arm.',
 		readers: ['coordinator/src/find-eyes.mjs longLegs (per call)'] }),
+	// coordinator/src/find-eyes.mjs keepEyes(): per call.
+	entry({ name: 'find.eyeKeep', env: 'MINEAGEN_EYE_KEEP', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+		reason: 'The eye search picks up every eye it can see lying near (its own or one thrown by hand), tries the pickup route when a walk to a seen drop stalls, re-centres its circle when a call starts outside it, and throws on after a lost eye instead of handing back at the reserve: 8 twelve-eye games on 10 Dec lost 26 of 46 thrown eyes, the search recovered 1 of its own, and after the reserve refused at 11 eyes the model threw 24 by hand and picked up few.',
+		readers: ['coordinator/src/find-eyes.mjs keepEyes (per call)'],
+		temporary: { retireBy: '2027-01-10', retireTest: 'a4-end eye room and the 12 v 12 twelve-eye save-point A/B: kept only if eyes at stronghold arrival beat main' } }),
+	// coordinator/src/find-portal-room.mjs sweep(): per call.
+	entry({ name: 'find.portalSweep', env: 'MINEAGEN_PORTAL_SWEEP', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+		reason: 'The portal-room search walks only to floor at or below the feet (higher spots wait until climbed near), drops surface cells, opens wooden doors and breaks iron ones, goes to the least-visited ground first and keeps at least a 96-block circle; an ore sighting no longer ends it: 8 twelve-eye games on 10 Dec, 4 of 7 at the stronghold never saw the room in 75-93 min, with 89 handbacks walking to wall tops and 40 ended by ore.',
+		readers: ['coordinator/src/find-portal-room.mjs sweep (per call)', 'coordinator/src/dynamic-main.mjs portal find ore stop (per sample)'],
+		temporary: { retireBy: '2027-01-10', retireTest: 'a4-end portal room and the 12 v 12 twelve-eye save-point A/B: kept only if minutes to the portal room beat main' } }),
 	// coordinator/src/skill-fits.mjs routeLine and coordinator/src/live-task-view.mjs openOrder: per call.
 	entry({ name: 'route.eyesHold', env: 'MINEAGEN_EYES_HOLD', side: 'coordinator', default: true,
 		parser: Object.freeze({ id: 'off-if:0|off', kind: 'boolean', unset: true, parse: (raw) => !['0', 'off'].includes(String(raw)) }), status: 'default-on',

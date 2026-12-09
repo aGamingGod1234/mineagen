@@ -1205,7 +1205,8 @@ export class DynamicCoordinator extends EventEmitter {
 					}
 					// The same lead ends a blocking walk's call with the ore line, the walk running on (ore-lead rooms round 1: 4 of
 					// 10 walked past with moveTo this way).
-					if (blockingWalk && !failureSteerOwed && stepFolds('travel_to', attention, observation)) {
+					// A swept portal-room find walks on past ore (10 Dec: 40 ore stops, all in the three games that never found the room).
+					if (blockingWalk && !failureSteerOwed && this.#nativeRuntime.portalSweeping?.(record) !== true && stepFolds('travel_to', attention, observation)) {
 						const lead = this.#nativeRuntime.stepOreLead?.(record, observation, () => this.#taskViews.neededResources?.(record) ?? []) ?? null;
 						if (lead !== null) {
 							// The line rides only this call's result: taken out first, so a stop that does not happen (no run left,

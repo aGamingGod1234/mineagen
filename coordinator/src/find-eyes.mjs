@@ -3,6 +3,12 @@ import { getSwitch } from './switches.mjs';
 
 const EYE = 'minecraft:ender_eye';
 export const longLegs = (environment = process.env) => getSwitch('find.eyeLongLegs', environment).value;
+export const keepEyes = (environment = process.env) => getSwitch('find.eyeKeep', environment).value;
+// An eye lying on the ground this near (horizontally) is picked up before the search walks on or throws again: a player
+// takes back every eye that did not break, whoever threw it (8 twelve-eye games on 10 Dec: 26 of 46 thrown eyes lost).
+export const LOOSE_EYE_BLOCKS = 24;
+// Throws with no heading seen (lost from view at the hand) climbed out of and thrown again before the search hands back.
+const HEADLESS_RETHROWS = 2;
 export const STRONGHOLD_BLOCKS = ['stone_bricks', 'mossy_stone_bricks', 'cracked_stone_bricks', 'iron_bars', 'end_portal_frame'].map(id => `minecraft:${id}`);
 export const eyesHeld = o => (o.inventory?.items ?? []).filter(r => r.itemId === EYE).reduce((n, r) => n + r.count, 0);
 export const eyeTarget = target => /^(minecraft:)?stronghold$/.test(target.structure ?? '');
@@ -106,6 +112,9 @@ export async function followEyes(target, body, { observation: initial, deadline,
 	state.phase ??= 'throw';
 	const left = () => deadline - body.now();
 	const long = longLegs();
+	const keep = keepEyes();
+	state.eyeGaveUp ??= [];
+	state.eyesTaken ??= 0;
 	let blocked = 0, steppedFor = 0;
 	const refresh = async () => {
 		o = await body.observe();
@@ -126,12 +135,14 @@ export async function followEyes(target, body, { observation: initial, deadline,
 	const arrival = () => seen(o) ?? seen({ blocks: survey?.blocks });
 	// One eye may break on the way: a body holding exactly 12 could otherwise never throw (staged twelve-eyes start), and a
 	// portal has a filled frame more often than not (each frame 1 in 10). Below 11 minus filled frames takes the flag.
-	const reserve = () => Math.max(0, 11 - Math.min(11, state.filled.length));
+	// With keepEyes the search throws on below it: every throw it makes is walked to and picked up, where a refusal sent
+	// the model to throw by hand and leave the eye (10 Dec: 24 hand throws after the reserve refused, few picked up).
+	const reserve = () => keep ? 0 : Math.max(0, 11 - Math.min(11, state.filled.length));
 	const finish = (reasonCode, stop, found = null) => {
 		const left = state.throws.filter(t => t.recovery === 'not_found').map(t => t.droppedAt ?? t.estimatedDrop).filter(point);
 		const facts = { throwsMade: state.throws.length, eyesLeft: eyesHeld(o), throws: structuredClone(state.throws), lastHeading: state.throws.at(-1)?.yaw ?? null,
 			...(left.length ? { eyesLeftBehind: left.map(at => ({ x: Math.floor(at.x), y: Math.floor(at.y), z: Math.floor(at.z) })) } : {}),
-			estimatedStronghold: state.estimate ?? null, travelled: Math.round(state.walked), stoppedBy: stop, reserve: reserve(), allowEyeReserveUse: target.allowEyeReserveUse === true, phase: state.phase };
+			estimatedStronghold: state.estimate ?? null, travelled: Math.round(state.walked), ...(keep ? { eyesPickedUp: state.eyesTaken } : {}), stoppedBy: stop, reserve: reserve(), allowEyeReserveUse: target.allowEyeReserveUse === true, phase: state.phase };
 		const bearings = state.throws.map((t, i) => `#${i + 1} at ${['x', 'y', 'z'].map(k => Math.round(t.from[k])).join(',')}: ${t.yaw ?? '?'} degrees, ${t.eyesAfter ?? '?'} eyes after throw`).join('; ');
 		return { state: reasonCode === 'FIND_SEEN' ? 'SUCCEEDED' : 'FAILED', reasonCode,
 			message: `${stop}; throws ${facts.throwsMade}, eyes left ${facts.eyesLeft}; ${bearings || 'no headings yet'}; estimated stronghold ${state.estimate ? `${state.estimate.x},${state.estimate.z}${state.estimateTrusted && !state.estimateRejected ? ' (two throws cross)' : ''}` : 'unknown'}; ${left.length ? `eye left at ${left.map(at => ['x', 'y', 'z'].map(k => Math.floor(at[k])).join(',')).join('; ')}; ` : ''}travelled ${facts.travelled} blocks. Reserve ${reserve()} (11 minus known filled frames; the portal takes 12 minus its filled frames); throwing below reserve requires allowEyeReserveUse:true.`,
@@ -215,7 +226,34 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		}
 		state.phase = flight.droppedAt || t.estimatedDrop ? 'recover' : 'leg';
 	};
+	// An eye on the ground near the body, not one this search gave up on: the nearest first.
+	const looseEye = () => (o.items ?? []).filter(r => r.itemId === EYE && point(r) && typeof r.stableId === 'string' && !state.eyeGaveUp.includes(r.stableId)
+		&& Math.hypot(r.x - o.player.x, r.z - o.player.z) <= LOOSE_EYE_BLOCKS && Math.abs(r.y - o.player.y) <= 12)
+		.sort((a, b) => Math.hypot(a.x - o.player.x, a.z - o.player.z) - Math.hypot(b.x - o.player.x, b.z - o.player.z))[0] ?? null;
+	// Walk to a loose eye and take it, as a player does before going on: true when one was tried, a finish when the search ends.
+	const takeLooseEye = async () => {
+		const eye = looseEye();
+		if (!eye) return false;
+		const before = eyesHeld(o);
+		if (Math.hypot(eye.x - o.player.x, eye.z - o.player.z) > 2) {
+			const end = await act('travel_to', bounded({ x: eye.x, y: eye.y, z: eye.z, tolerance: 2, build: true }));
+			if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
+		}
+		// The pickup plans its own way onto a ledge or into a dip, where the walk above stopped short.
+		if (eyesHeld(o) <= before && (o.items ?? []).some(r => r.stableId === eye.stableId)) {
+			const end = await act('pick_up_item', { targetSelector: eye.stableId });
+			if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
+		}
+		if (eyesHeld(o) > before) {
+			state.eyesTaken += eyesHeld(o) - before;
+			body.progress?.({ label: `Picked up a dropped eye: ${eyesHeld(o)} eyes held` });
+		} else state.eyeGaveUp.push(eye.stableId);
+		return true;
+	};
 	await refresh();
+	// A call that starts outside the circle (the model walked on by hand since the last find) centres it here: the old
+	// circle stopped the walk to a seen drop 12 blocks off with SEARCH_BOUNDARY (10 Dec, a twelve-eye game).
+	if (keep && Math.hypot(o.player.x - state.origin.x, o.player.z - state.origin.z) > radius() - 16) state.origin = { ...o.player };
 	if (!safety() && left() >= 2000 && body.look) {
 		const look = await body.look({ pitch: 0, survey: { include: ['blocks', 'poi'] } });
 		survey = look?.survey ?? null;
@@ -225,6 +263,11 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		const unsafe = safety();
 		if (unsafe) return finish('FIND_DANGER', unsafe);
 		if (arrival()) return finish('FIND_SEEN', `Stronghold blocks seen at ${arrival().x},${arrival().y},${arrival().z}`, arrival());
+		if (keep && (state.phase === 'leg' || state.phase === 'throw')) {
+			const took = await takeLooseEye();
+			if (took && typeof took === 'object') return took;
+			if (took) continue;
+		}
 		const last = state.throws.at(-1);
 		if (state.phase === 'flight') {
 			const event = flights(o).find(e => !state.beforeFlights.includes(e.flightId ?? e.sequence));
@@ -419,6 +462,15 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				}
 				state.phase = 'dig'; continue;
 			}
+			// An eye lost from view at the hand (thrown from a ravine floor) gave no heading, and every later find handed back the
+			// same line (eye room on main, 10 Dec: 40 minutes of it). A player climbs out and throws again.
+			if (!sea && !Number.isFinite(last.yaw) && keep && (state.headless ?? 0) < HEADLESS_RETHROWS) {
+				state.headless = (state.headless ?? 0) + 1;
+				state.climb = true;
+				state.destination = null;
+				state.phase = 'throw';
+				continue;
+			}
 			if (!sea && !Number.isFinite(last.yaw)) return finish('FIND_BLOCKED', 'Eye heading not observed');
 			const d = direction(sea ? state.seaYaw : last.yaw);
 			if (!state.destination) state.lastLeg = distance;
@@ -473,6 +525,14 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			if (end && !(['ACTION_TIMED_OUT', 'DIG_LIMIT_REACHED'].includes(end.find?.eyes?.stoppedBy) && o.player.y < before - 1)) return end;
 			state.digWest = !state.digWest;
 			if (o.player.y >= before - 1) return finish('FIND_BLOCKED', 'Staircase made no downward progress');
+			continue;
+		}
+		if (state.climb) {
+			// Thrown again from higher ground: 16 blocks up the stairs, or until the walls are gone.
+			state.climb = false;
+			const before = o.player.y;
+			const end = await act('dig_to', bounded({ pattern: 'stairs_up', y: Math.floor(before) + 16, maxBlocks: 64, throughCaves: 'small', discard }));
+			if (end) return end;
 			continue;
 		}
 		if (o.player.skyOpen !== true) {
