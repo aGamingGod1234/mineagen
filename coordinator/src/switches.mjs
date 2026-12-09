@@ -223,7 +223,8 @@ export const SWITCHES = Object.freeze([
 	// coordinator/src/think-freeze.mjs thinkFreezeEnabled(environment): once at coordinator start.
 	entry({ name: 'clock.thinkFreeze', env: 'MINEAGEN_THINK_FREEZE', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'Measurement arm: freezes the world (/tick freeze over RCON) while the model thinks and the body stands idle, to see how much play the model\'s thinking costs. In 31 audited games the body waited on the model for 12.5% of play (180 min) and 17.6% (55 min).',
-		readers: ['coordinator/src/think-freeze.mjs thinkFreezeEnabled (once at start)'] }),
+		readers: ['coordinator/src/think-freeze.mjs thinkFreezeEnabled (once at start)'],
+		temporary: { retireBy: '2026-12-23', retireTest: 'Checkpoint batch from a lit-portal save point with MINEAGEN_THINK_FREEZE=on, 4 games of 30 min: kept only if body-idle game time is 2% or less, no freeze lasts over 180 s and no game ends frozen; then a freeze-versus-main paired batch shows whether the model\'s thinking time changes Nether progress.' } }),
 	// coordinator/src/native-minecraft-tools.mjs programToolsOffered(environment): per call.
 	entry({ name: 'tools.program', env: 'MINEAGEN_PROGRAM_TOOLS', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
 		reason: 'Rounds 4-6 called runProgram 21 times in 7,653 calls and the 22 Nov checkpoint round made 27 program-tool calls in 25,038, so the six program tools leave the tool list unless on (#145).',
