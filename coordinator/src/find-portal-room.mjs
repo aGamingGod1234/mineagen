@@ -11,8 +11,6 @@ const SWEEP_MIN_RADIUS = 96;
 // Strongholds stack corridors over 3-4 levels: footing this far above or below the feet is still a passage (live g4a, 10 Dec:
 // a band of 8 dropped every passage at the room's level once the walk went down a stair, 45 blocks short of the room).
 const SWEEP_BAND = 14;
-// The farthest-from-ground-stood-on order (draft #323) walks legs no longer than this; longer ones go last.
-const LEG_MAX = 12;
 // Iron doors open only by a button or a pickaxe; walking treats a shut one as a wall.
 const IRON_DOOR = 'minecraft:iron_door';
 const HAND_DOOR = /^minecraft:(?!iron_)[a-z_]+_door$/;
@@ -23,6 +21,8 @@ const BEHIND_DOOR = 12;
 const PATH_NEAR = 16;
 // Masonry at or above the feet this near is a wall; farther it may be another level's floor.
 const UPPER_FLOOR_NEAR = 6;
+// Each block of height from the entry's level counts as this many blocks of distance in the ring order.
+const RING_LEVEL = 2;
 // Spots a walk failed to reach stay failed for the whole stronghold, and so does footing this close to one: they are the
 // tops of walls and ceilings the masonry rows offer as floor. One call tries this many before it hands back.
 const FAILED_NEAR = 1.5;
@@ -179,11 +179,14 @@ export async function findPortalRoom(body, { observation, deadline, within: aske
 			}
 			continue;
 		}
-		const novelty = p => Math.min(Infinity, ...s.visited.map(v => distance(v, p)));
 		// Swept, the next spot is the one farthest from ground already stood on, within a leg; a spot more than a step
 		// above the feet is a wall or ceiling top far more often than a landing, so it goes last with the long legs.
-		const cost = p => !sweep ? distance(p, o.player)
-			: distance(p, o.player) > LEG_MAX || p.y > o.player.y + 1.5 ? 100 + distance(p, o.player) : -novelty(p);
+		// Swept, the stronghold is covered outward from where the search began, its own level first, as rings: the room lies
+		// within a few wings of the entry (g4: 50 blocks, one iron door at the entry's level), and the farthest-new-ground
+		// order walked 1,669 blocks of the deeper wings without coming within 45 blocks of it (local g4a, 10 Dec).
+		const ring = p => Math.hypot(p.x - s.origin.x, p.z - s.origin.z) + RING_LEVEL * Math.abs(p.y - s.origin.y) + 0.5 * distance(p, o.player)
+			+ (p.y > o.player.y + 1.5 && Math.hypot(p.x - o.player.x, p.z - o.player.z) <= UPPER_FLOOR_NEAR ? 100 : 0);
+		const cost = p => !sweep ? distance(p, o.player) : ring(p);
 		const next = s.pending.filter(p => inside(p) && distance(p, o.player) > 2)
 			.sort((a, b) => Number(!!b.frame) - Number(!!a.frame) || cost(a) - cost(b))[0];
 		if (!next) return finish('FIND_BLOCKED', 'No unvisited observed passage; inspect the doorway or stair here, then resume');
