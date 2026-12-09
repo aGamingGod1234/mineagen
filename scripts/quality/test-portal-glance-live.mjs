@@ -42,8 +42,8 @@ const facing = (x, y, z) => {
 	return [x, y, z, Math.round(Math.atan2(-dx, dz) * 180 / Math.PI), Math.round(-Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI)];
 };
 const SPOTS = {
-	east: [[5.5, 155], [6.5, 156], [7.5, 157], [5.5, 157], [8.5, 158]].map(([x, y]) => facing(x, y, 20.5)),
-	west: [[-1.5, 155], [-2.5, 156], [-3.5, 157], [-1.5, 157], [-4.5, 158]].map(([x, y]) => facing(x, y, 20.5)),
+	east: [[5.5, 155], [5.5, 156], [6.5, 155], [6.5, 156], [7.5, 157], [5.5, 157], [4.5, 156], [8.5, 158]].map(([x, y]) => facing(x, y, 20.5)),
+	west: [[-1.5, 155], [-1.5, 156], [-2.5, 155], [-2.5, 156], [-3.5, 157], [-1.5, 157], [-0.5, 156], [-4.5, 158]].map(([x, y]) => facing(x, y, 20.5)),
 };
 const rows = [];
 let s = null;
@@ -84,16 +84,21 @@ async function runCase(name) {
 		const front = await observeInto(known, 6, (frames) => frames.some((f) => ourFrame(f) && f.lit));
 		row.front = front.seen.at(-1);
 		if (!front.hit) { row.notExercised = 'the front look never reported the portal lit'; return; }
+		// The memory keys a frame by its corner and axis. A look that fits the seen obsidian to another corner (a wider
+		// frame one block over) makes a second row and never touches the lit one, so only a same-corner unlit row exercises
+		// the merge; the 6 Dec flips were all same-corner.
+		const lit = front.seen.at(-1).find((f) => ourFrame(f) && f.lit);
+		const same = (f) => f.x === lit.x && f.y === lit.y && f.z === lit.z && f.axis === lit.axis;
 		if (name === 'out') await s.command(`${ow} fill 1 151 ${FRAME.z} 2 153 ${FRAME.z} minecraft:air`);
 		row.tried = [];
 		let glance = null;
 		for (const spot of name === 'out' ? [FRONT] : SPOTS[name]) {
 			await look(spot);
-			glance = await observeInto(known, 3, (frames) => frames.some((f) => ourFrame(f) && !f.lit));
+			glance = await observeInto(known, 3, (frames) => frames.some((f) => same(f) && !f.lit));
 			row.tried.push({ spot, seen: glance.seen });
 			if (glance.hit) { row.spot = spot; break; }
 		}
-		if (!glance?.hit) { row.notExercised = `no ${name} look reported the frame unlit`; return; }
+		if (!glance?.hit) { row.notExercised = `no ${name} look reported the same frame unlit`; return; }
 		const o = glance.o;
 		row.frameLit = evaluatePlanCheck('frame:lit', o, known).ok;
 		row.known = known.frames;
