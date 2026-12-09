@@ -4,9 +4,12 @@
 // A lit 2x3 portal stands on a stone deck at y150. Each case starts a fresh memory, looks at the portal from the front
 // (the memory records it lit), then from one glance side, and reads the plan check frame:lit and the route line from the
 // real observations, through this checkout's coordinator code (observation-adapter, plan-checks, skill-fits):
-//   east, west  in the frame's plane, raised on a one-block pillar and looking down at it, so the top row and the near
-//               column show while the inside stays hidden (a level look along the plane sees one column only, and the
-//               mod reports no frame from one side); spots are tried nearest first until one reports the frame unlit
+//   west        in the frame's plane on its low-x side, raised on a one-block pillar and looking down at it, so the top
+//               row and the near column show while the inside stays hidden (a level look along the plane sees one column
+//               only, and the mod reports no frame from one side); spots are tried nearest first until one reports the
+//               frame unlit at the same corner. The mod fits that partial view to a 3x3 frame sharing the lit frame's
+//               corner, so the unlit row lands on the lit one as in the 6 Dec games. From the high-x side the wider fit
+//               grows toward the viewer and moves the corner, so that side never touches the lit row and is not a case.
 //   out         control: the portal is put out (inside set to air) and looked at from the front; frame:lit must turn
 //               false, so a fix cannot pass by never forgetting
 // A glance case passes when frame:lit still holds; it is not exercised (INVALID) when the front look never recorded the
@@ -42,7 +45,6 @@ const facing = (x, y, z) => {
 	return [x, y, z, Math.round(Math.atan2(-dx, dz) * 180 / Math.PI), Math.round(-Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI)];
 };
 const SPOTS = {
-	east: [[5.5, 155], [5.5, 156], [6.5, 155], [6.5, 156], [7.5, 157], [5.5, 157], [4.5, 156], [8.5, 158]].map(([x, y]) => facing(x, y, 20.5)),
 	west: [[-1.5, 155], [-1.5, 156], [-2.5, 155], [-2.5, 156], [-3.5, 157], [-1.5, 157], [-0.5, 156], [-4.5, 158]].map(([x, y]) => facing(x, y, 20.5)),
 };
 const rows = [];
@@ -134,12 +136,12 @@ try {
 	await s.command(`effect give ${AGENT} minecraft:resistance 1200 4 true`);
 	await s.command(`${ow} fill -8 149 12 12 149 30 minecraft:stone`); await s.command(`${ow} fill -8 150 12 12 160 30 minecraft:air`);
 	await s.idleSleep(2000);
-	for (const name of ['east', 'west', 'out']) await runCase(name);
+	for (const name of ['west', 'out']) await runCase(name);
 } catch (error) {
 	rows.push({ name: 'setup', startedAt: Date.now(), finishedAt: Date.now(), error: String(error?.stack ?? error) });
 } finally {
 	await s?.stop().catch(() => {});
 }
-const report = await finishRun(rows, { file: path.join(out, 'result.json'), planned: 3, hits: false });
+const report = await finishRun(rows, { file: path.join(out, 'result.json'), planned: 2, hits: false });
 console.log(report.line ?? '');
 process.exit(report.exitCode);
