@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ThinkFreeze, findServerRcon, parseRcon, thinkFreezeEnabled } from '../src/think-freeze.mjs';
+import path from 'node:path';
+import { ThinkFreeze, createServerThinkFreeze, findServerRcon, parseRcon, thinkFreezeEnabled } from '../src/think-freeze.mjs';
 
 function harness({ maxFreezeMs = 180_000 } = {}) {
 	const sent = [];
@@ -75,6 +76,8 @@ test('RCON settings come from the environment, else from server.properties of a 
 
 	const headless = await findServerRcon({ environment: { ARENA_HEADLESS_RCON_PORT: '30002', ARENA_AGENT_BRIDGE_SECRET: 'run-secret' }, pid: 0 });
 	assert.deepEqual(headless, { host: '127.0.0.1', port: 30002, password: 'run-secret', source: 'headless run' });
+	const locked = await findServerRcon({ environment: { ARENA_HEADLESS_RCON_PORT: '30002', ARENA_AGENT_BRIDGE_SECRET: 'run-secret', ARENA_HEADLESS_TRACE_PATH: path.join('runs', 'r1', 'coordinator.jsonl') }, pid: 0 });
+	assert.equal(locked.commandLock, path.join('runs', 'r1', 'rcon-command.lock'));
 
 	// Coordinator (pid 10) <- wrapper (pid 9, no properties) <- server (pid 8, run folder).
 	const files = { '/run/server.properties': 'enable-rcon=true\nrcon.port=29001\nrcon.password=secret\n' };
@@ -93,4 +96,33 @@ test('clock.thinkFreeze is off unless set on', () => {
 	assert.equal(thinkFreezeEnabled({}), false);
 	assert.equal(thinkFreezeEnabled({ MINEAGEN_THINK_FREEZE: 'on' }), true);
 	assert.equal(thinkFreezeEnabled({ MINEAGEN_THINK_FREEZE: 'off' }), false);
+});
+
+test('the server freeze logs in before sending, logs in again after a dropped socket, and takes the run lock', async () => {
+	const made = [];
+	class FakeClient {
+		constructor(options) { this.options = options; this.state = 'new'; this.sent = []; made.push(this); }
+		async connect() { this.state = 'authenticated'; return this; }
+		async command(text) { if (this.state !== 'authenticated') throw new Error('RCON client is not authenticated'); this.sent.push(text); return ''; }
+		async close() { this.state = 'closed'; }
+	}
+	let want = true;
+	const freeze = await createServerThinkFreeze({
+		wanted: () => want, trace: () => {}, environment: {},
+		find: async () => ({ host: '127.0.0.1', port: 1, password: 'pw', source: 'test', commandLock: 'run/rcon-command.lock' }),
+		Client: FakeClient, setIntervalFn: () => 0, clearIntervalFn: () => {},
+	});
+	await freeze.start();
+	await freeze.update();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(made.length, 1);
+	assert.equal(made[0].options.commandLock, 'run/rcon-command.lock');
+	assert.deepEqual(made[0].sent, ['tick unfreeze', 'tick freeze']);
+	made[0].state = 'closed';
+	want = false;
+	await freeze.update();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(made.length, 2);
+	assert.deepEqual(made[1].sent, ['tick unfreeze']);
+	await freeze.stop();
 });

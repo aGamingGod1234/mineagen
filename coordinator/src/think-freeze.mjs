@@ -29,7 +29,10 @@ export async function findServerRcon({ environment = process.env, pid = process.
 	}
 	const headlessPort = Number(environment.ARENA_HEADLESS_RCON_PORT);
 	if (Number.isInteger(headlessPort) && headlessPort > 0 && typeof environment.ARENA_AGENT_BRIDGE_SECRET === 'string' && environment.ARENA_AGENT_BRIDGE_SECRET !== '') {
-		return { host: '127.0.0.1', port: headlessPort, password: environment.ARENA_AGENT_BRIDGE_SECRET, source: 'headless run' };
+		// The run's own RCON clients take this lock around each command (the server shares one response buffer across
+		// RCON clients), so a freeze sent without it could swap replies with the runner's sample reads.
+		const trace = environment.ARENA_HEADLESS_TRACE_PATH;
+		return { host: '127.0.0.1', port: headlessPort, password: environment.ARENA_AGENT_BRIDGE_SECRET, source: 'headless run', ...(trace ? { commandLock: path.join(path.dirname(trace), 'rcon-command.lock') } : {}) };
 	}
 	// The server may launch the coordinator through a wrapper, so look a few processes up for a folder with server.properties.
 	for (let id = pid, hops = 0; Number.isInteger(id) && id > 1 && hops < 4; hops++) {
@@ -145,10 +148,15 @@ export class ThinkFreeze {
 export async function createServerThinkFreeze({ wanted, trace = () => {}, environment = process.env, find = findServerRcon, Client = HeadlessRconClient, ...options }) {
 	const rcon = await find({ environment });
 	if (rcon === null) { trace('think_freeze_unavailable', { reason: 'no RCON settings found' }); return null; }
-	const client = new Client({ host: rcon.host, port: rcon.port, password: rcon.password, commandTimeoutMs: 5_000 });
-	const freeze = new ThinkFreeze({ send: (command) => client.command(command), wanted, trace, ...options });
+	// Log in before the first command, and again after the server drops the socket: a closed client stays closed.
+	let client = null;
+	const connected = async () => {
+		if (client === null || client.state === 'closed') client = new Client({ host: rcon.host, port: rcon.port, password: rcon.password, commandTimeoutMs: 5_000, ...(rcon.commandLock ? { commandLock: rcon.commandLock } : {}) });
+		return client.connect();
+	};
+	const freeze = new ThinkFreeze({ send: async (command) => (await connected()).command(command), wanted, trace, ...options });
 	trace('think_freeze_ready', { source: rcon.source, port: rcon.port });
 	const stop = freeze.stop.bind(freeze);
-	freeze.stop = async () => { try { await stop(); } finally { await client.close().catch(() => {}); } };
+	freeze.stop = async () => { try { await stop(); } finally { await client?.close().catch(() => {}); } };
 	return freeze;
 }
