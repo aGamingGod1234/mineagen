@@ -116,8 +116,10 @@ function readLongRun(dir) {
 	// Folders scored before stage-score tracked a milestone leave its key out: not measured, rather than not reached.
 	const ms = Object.fromEntries(Object.entries(STAGE_KEYS).filter(([, name]) => lives.some((life) => name in life.milestones)).map(([key, name]) => [key, at(name)]));
 	ms.lavaSeen = log.lavaSeen;
-	// Entering the Nether needs a lit portal, so a Nether entry with no PORTAL_LIT result bounds it from above.
-	ms.portalLit = log.portalLit ?? ms.nether ?? null;
+	// The stage score's portal lit also counts portals lit without the build skill (a lit portal block observed); scores
+	// made before it read the world keep the decision log's PORTAL_LIT. Entering the Nether needs a lit portal, so a
+	// Nether entry with neither bounds it from above.
+	ms.portalLit = [log.portalLit, stage.game?.milestones?.portal_lit?.at].filter(Number.isFinite).sort((a, b) => a - b)[0] ?? ms.nether ?? null;
 	const profile = longRun?.profile ?? stage.identity?.profile;
 	// A run that stopped short of its budget ends where the scorer last observed it or recorded its end, not at the plan.
 	// Older scores name neither: the planned end stands, and the minutes played stay unknown.

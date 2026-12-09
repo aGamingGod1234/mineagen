@@ -160,6 +160,11 @@ export function gameFacts() {
 	const samples = [], trails = [], commands = [], progress = [], calls = [];
 	let sawAdvancements = false;
 	const firstSeen = {}, peak = Object.fromEntries(Object.keys(PEAK_ITEMS).map((k) => [k, null]));
+	// Times a lit portal block was in view in the Overworld, at most one per 10 s, and whether any observation was read.
+	// Several are kept because the scorer's start can move later mid-stream (the protocol's goal start replaces the
+	// report's), so the first sighting kept may fall outside the final window.
+	const portalSightings = [];
+	let observations = 0;
 	return {
 		/** A quality sample after the scorer's own filters (window, agent, inventory cleared at death). */
 		sample(s) {
@@ -179,6 +184,20 @@ export function gameFacts() {
 			const at = row?.diedAtEpochMs ?? row?.at;
 			if (!finite(at) || trails.some((t) => Math.abs(t.at - at) < 1500)) return;
 			trails.push({ at, dimension: row.dimension ?? null, position: row.position ?? null, armor: finite(row.armor) ? row.armor : null, action: row.action?.type ?? null, reflex: row.reflex ?? null, trail: Array.isArray(row.trail) ? row.trail : [] });
+		},
+		/**
+		 * An in-window observation payload at its time. A lit portal is a world fact: an Overworld observation whose nearby
+		 * blocks hold minecraft:nether_portal. Lit portals in the Overworld come only from lighting a frame (ruined portals
+		 * are never lit), so this catches every way of lighting one (the build skill, flint on a cast frame, a fire charge),
+		 * where the decision log's PORTAL_LIT reason code comes only from the build skill.
+		 */
+		observation(at, payload) {
+			if (!finite(at)) return;
+			observations++;
+			const last = portalSightings.at(-1);
+			if (last !== undefined && at < last + 10_000) return;
+			if ((payload?.dimension ?? payload?.world?.dimension) !== 'minecraft:overworld' || !Array.isArray(payload?.blocks)) return;
+			if (payload.blocks.some((b) => b?.blockId === 'minecraft:nether_portal')) portalSightings.push(at);
 		},
 		/** An action_command envelope payload at its time. */
 		command(at, payload) { if (finite(at) && typeof payload?.actionType === 'string') commands.push({ at, actionType: payload.actionType, actionId: payload.actionId ?? null }); },
@@ -211,8 +230,13 @@ export function gameFacts() {
 			const commandsSeen = protocolRecords == null ? commands.length > 0 : protocolRecords > 0;
 			const at = (ms) => finite(ms) ? { at: ms, minute: finite(startedAt) ? minutes(ms - startedAt) : null } : null;
 			const milestones = Object.fromEntries(LONG_RUN_MILESTONES.map((m) => [m.id, at(firstSeen[m.id] ?? null)]));
-			// No decision log: lava seen and portal lit are not measured, so their keys stay out (never "not reached").
-			if (logMilestones) Object.assign(milestones, { lava_seen: at(logMilestones.lavaSeen), portal_lit: at(logMilestones.portalLit) });
+			// No decision log: lava seen is not measured, so its key stays out (never "not reached"). Portal lit is the earlier of
+			// the build skill's PORTAL_LIT receipt and the first lit portal block observed; measured when either source was read.
+			if (logMilestones) milestones.lava_seen = at(logMilestones.lavaSeen);
+			const receiptLit = logMilestones?.portalLit ?? null, worldLit = portalSightings.filter(inWindow).sort((a, b) => a - b)[0] ?? null;
+			if (logMilestones || observations) milestones.portal_lit = at([receiptLit, worldLit].filter(finite).sort((a, b) => a - b)[0] ?? null);
+			const portalLit = logMilestones || observations ? { receipt: logMilestones ? at(receiptLit) : undefined, world: observations ? at(worldLit) : undefined,
+				basis: 'receipt: PORTAL_LIT reason code in the decision log (build skill only); world: first Overworld observation holding a minecraft:nether_portal block' } : null;
 			const sorted = [...deaths].sort((a, b) => a.at - b.at).map((d, i, all) => ({ ...d, prevAt: all[i - 1]?.at ?? null, nextAt: all[i + 1]?.at ?? null }));
 			const described = describeDeaths(sorted, { trails, samples, startedAt });
 			const windowCommands = commands.filter((c) => inWindow(c.at));
@@ -255,7 +279,8 @@ export function gameFacts() {
 				rangedCommands: commandsSeen ? ranged.length : null,
 				modelUse,
 				modelLatency: modelLatency(windowCalls, { startedAt }),
-				basis: { fall: `fall height = highest point in the last ~10 s before death minus the death height; a fall is ${FALL_BLOCKS}+ blocks`, milestones: 'first sample holding the item, in the dimension, or with the advancement; lava seen and portal lit from the decision log (gate-report logMilestones)' },
+				portalLit,
+				basis: { fall: `fall height = highest point in the last ~10 s before death minus the death height; a fall is ${FALL_BLOCKS}+ blocks`, milestones: 'first sample holding the item, in the dimension, or with the advancement; lava seen from the decision log (gate-report logMilestones); portal lit from the earlier of the PORTAL_LIT receipt and the first lit portal block observed in the Overworld' },
 			};
 		},
 	};
