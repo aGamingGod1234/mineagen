@@ -8,7 +8,9 @@ export const portalSweep = (environment = process.env) => getSwitch('find.portal
 // shut one stronghold's room off. A player walks the floor, opens doors, heads for the hall it has not stood in yet and
 // keeps going until the room shows.
 const SWEEP_MIN_RADIUS = 96;
-const SWEEP_BAND = 8;
+// Strongholds stack corridors over 3-4 levels: footing this far above or below the feet is still a passage (live g4a, 10 Dec:
+// a band of 8 dropped every passage at the room's level once the walk went down a stair, 45 blocks short of the room).
+const SWEEP_BAND = 14;
 // The farthest-from-ground-stood-on order (draft #323) walks legs no longer than this; longer ones go last.
 const LEG_MAX = 12;
 // Iron doors open only by a button or a pickaxe; walking treats a shut one as a wall.
@@ -19,6 +21,8 @@ const DOOR_REACH = 4;
 const BEHIND_DOOR = 12;
 // Spots this near that the seen-spot walk cannot reach are walked to by the pathfinder (navigate_to).
 const PATH_NEAR = 16;
+// Masonry at or above the feet this near is a wall; farther it may be another level's floor.
+const UPPER_FLOOR_NEAR = 6;
 // Spots a walk failed to reach stay failed for the whole stronghold, and so does footing this close to one: they are the
 // tops of walls and ceilings the masonry rows offer as floor. One call tries this many before it hands back.
 const FAILED_NEAR = 1.5;
@@ -86,8 +90,10 @@ export async function findPortalRoom(body, { observation, deadline, within: aske
 		const feet = Math.floor(o.player.y);
 		const candidates = [...(body.frontier?.(o)?.candidates ?? []).filter(p => !p.blocked && (!sweep || (p.footing !== 'seen_surface' && onFloor(p))))
 				.map(p => ({ ...p, x: p.x + 0.5, z: p.z + 0.5 })),
-			// Swept, masonry offers its top only below the feet: a brick at feet height is a wall, and its top a wall top.
-			...blocks.filter(r => MASONRY.test(r.blockId) && r.y <= (sweep ? feet - 1 : o.player.y) && r.y >= o.player.y - 8)
+			// Swept, masonry near the feet offers its top only below them: a brick at feet height is a wall, and its top a wall top.
+			// Farther off it may be the floor of a hall on another level, tried after the level ones (cost below).
+			...blocks.filter(r => MASONRY.test(r.blockId) && (!sweep ? r.y <= o.player.y && r.y >= o.player.y - 8
+				: r.y >= feet - SWEEP_BAND && (r.y <= feet - 1 || (r.y <= feet + SWEEP_BAND && Math.hypot(r.x + 0.5 - o.player.x, r.z + 0.5 - o.player.z) > UPPER_FLOOR_NEAR))))
 				.map(r => ({ x: r.x + 0.5, y: r.y + 1, z: r.z + 0.5 })),
 			...blocks.filter(r => r.blockId === FRAME).map(r => ({ ...r, frame: true }))];
 		for (const p of candidates) {
@@ -95,7 +101,7 @@ export async function findPortalRoom(body, { observation, deadline, within: aske
 			if (!p.frame && (solid.has(key(p)) || solid.has(key({ ...p, y: p.y + 1 })))) continue;
 			if (!s.pending.some(q => key(q) === key(p))) s.pending.push(p);
 		}
-		s.pending = s.pending.filter(p => p.frame || (!visited(p) && !failedNear(p) && (!sweep || onFloor(p)))).slice(-256);
+		s.pending = s.pending.filter(p => p.frame || (!visited(p) && !failedNear(p))).slice(-256);
 	};
 	const act = async args => {
 		if (left() < 1000) return { end: finish('FIND_BUDGET', 'timeoutMs exhausted') };

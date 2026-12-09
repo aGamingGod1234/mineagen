@@ -201,3 +201,18 @@ test('swept, a near spot the seen-spot walk cannot route to is walked by the pat
 		});
 	}
 });
+test('swept, passages on another level stay destinations after the walk changes level', async () => {
+	await withEnv('MINEAGEN_PORTAL_SWEEP', 'on', async () => {
+		const b = body();
+		// A stair down 10 blocks, and a hall floor 10 above seen far off: both are kept.
+		b.frontier = () => ({ candidates: [{ x: 6, y: 22, z: 0 }] });
+		b.o.blocks.push(brick(30, 41, 0));
+		await searchFor(target, b, { timeoutMs: 3_000 });
+		assert.equal(b.calls[0].args.y, 22);
+		assert.ok(b.eyeSearchState.portal.pending.some(p => p.y === 42), 'the upper hall floor is still pending from 10 blocks below');
+		// The upper floor near the feet (a wall top) is not offered.
+		const near = body(); near.o.blocks.push(brick(3, 33, 0));
+		await searchFor(target, near, { timeoutMs: 3_000 });
+		assert.equal(near.calls.length, 0);
+	});
+});
