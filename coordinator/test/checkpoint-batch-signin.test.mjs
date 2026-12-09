@@ -205,13 +205,15 @@ test('checkpoint batch probes each sign-in before it starts and moves games off 
 		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
 		assert.match(log, /sign-in probe: sign-in 1 slow \(first token [\d.]+ s, 2\/4 failed: server_is_overloaded\)/);
 		assert.match(log, /sign-in probe: sign-in 2 healthy \(first token [\d.]+ s, 0\/4 failed\)/);
-		assert.equal(log.match(/: nether-r\d-\w+ moves to sign-in 2/g)?.length, 2, 'the two games planned on sign-in 1 move');
+		assert.equal(log.match(/: nether-r1-\w+ and its partner nether-r1-\w+ move to sign-in 2/g)?.length, 1, 'the pair planned on sign-in 1 moves together');
 		const launches = readFileSync(path.join(root, 'launches.log'), 'utf8').trim().split('\n');
 		assert.equal(launches.length, 4);
 		assert.ok(launches.every(line => line.includes('"fast"')), 'every game played on the healthy sign-in');
+		assert.ok(launches.every(line => /ARENA_BUILD_COMMIT=[0-9a-f]{40}$/.test(line)), 'each arm\'s env names its commit for run-long.mjs');
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.signIns.map(s => [s.signIn, s.health, s.failures]), [[1, 'slow', 2], [2, 'healthy', 0]]);
 		assert.ok(state.games.every(g => g.state === 'done' && g.account === 1));
+		assert.ok(state.games.every(g => /^[0-9a-f]{40}$/.test(g.commit) && g.commit === state.arms[g.arm].commit), 'every game record names the commit its arm played');
 		assert.doesNotMatch(readFileSync(path.join(root, 'out/state.json'), 'utf8'), /overloaded"|"fast"|test-account/, 'no token or account in the state');
 		assert.deepEqual(await stub.hits(), { overloaded: 4, fast: 4 }, 'one probe of 4 requests per sign-in, cached for the batch');
 		assert.equal(leftSignIns(root), '0');

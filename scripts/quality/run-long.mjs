@@ -105,7 +105,10 @@ export async function runLong(options, { execute = runScenarios } = {}) {
 	requireTokenPrice({ provider: options.provider, model: options.model });
 	await mkdir(options.out, { recursive: true });
 	if (existsSync(path.join(options.out, 'long-run.json'))) throw new Error('Use a fresh output directory');
-	let build = { jar: options.jar ?? undefined, coordinatorRoot: options.coordinatorRoot ?? undefined, commit: null };
+	// A --jar/--coordinator-root run plays an unpacked tree with no git history, so the caller names its commit:
+	// checkpoint-batch.mjs writes ARENA_BUILD_COMMIT into each arm's env. Without it every game record says commit null.
+	const namedCommit = /^[0-9a-f]{7,64}$/i.test(process.env.ARENA_BUILD_COMMIT ?? '') ? process.env.ARENA_BUILD_COMMIT.toLowerCase() : null;
+	let build = { jar: options.jar ?? undefined, coordinatorRoot: options.coordinatorRoot ?? undefined, commit: namedCommit };
 	if (options.arms) {
 		build = JSON.parse(await readFile(options.arms, 'utf8'))[options.arm];
 		await validateArmBuild(build, options.arm, options.provider, { requireCapture: false });
