@@ -18,7 +18,7 @@
 import { mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boot } from './watch-replay.mjs';
+import { boot, unshownTickRate } from './watch-replay.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { adaptObservation } from '../../coordinator/src/observation-adapter.mjs';
@@ -115,7 +115,7 @@ async function runCase(name) {
 	}
 }
 try {
-	s = await boot(out, { jar: path.resolve(jarArg ?? path.join(root, MOD_JAR)), template, port, world: null, seed: '20261024' });
+	s = await boot(out, { jar: path.resolve(jarArg ?? path.join(root, MOD_JAR)), template, port, world: null, seed: '20261024', tickRate: unshownTickRate('it stands still and reads observations; no A/B has shown it at 60 TPS') });
 	await s.command(`${ow} forceload add -48 -48 48 48`);
 	await s.command(`${ow} fill -2 149 -2 2 149 2 minecraft:stone`); await s.command(`${ow} fill -2 150 -2 2 152 2 minecraft:air`);
 	let e = null;
