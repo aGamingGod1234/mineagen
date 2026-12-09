@@ -20,7 +20,7 @@ test('checkpoint batch copies every game home, writes each env switch on its own
 			const listing = execFileSync('tar', ['-tzf', path.join(root, 'out/games', g.id, 'game.tgz')], { encoding: 'utf8' });
 			assert.match(listing, /raw\/coordinator\.jsonl/); assert.doesNotMatch(listing, /auth\.json|\.codex-home|level\.dat/);
 		}
-		assert.equal(readFileSync(path.join(root, 'bx_aaaaaaaa/ck/arms/other/env'), 'utf8'), 'A_SWITCH=on\nB_SWITCH=2\n');
+		assert.match(readFileSync(path.join(root, 'bx_aaaaaaaa/ck/arms/other/env'), 'utf8'), /^A_SWITCH=on\nB_SWITCH=2\nARENA_BUILD_COMMIT=[0-9a-f]{40}\n$/, 'each switch on its own line, then the arm\'s commit');
 		// Games play on a copy of the machine's template with Lithium added; the machine's own template is left as it was.
 		for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) {
 			const copy = readFileSync(path.join(root, id, 'ck/server-template'), 'utf8').trim();
@@ -175,6 +175,24 @@ test('checkpoint batch launches each arm with its own model and effort', posixOn
 		const summary = JSON.parse(readFileSync(path.join(root, 'out/summary.json'), 'utf8'));
 		assert.deepEqual(summary.games.map(g => `${g.id} ${g.effort}`).sort(), ['nether-r1-main low', 'nether-r1-other medium', 'nether-r2-main low', 'nether-r2-other medium']);
 	} finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('checkpoint batch judges each game\'s model health from its copied journals: a slow model\'s games score unknown and count apart', posixOnly, () => {
+	const root = setup();
+	writeFileSync(path.join(root, 'SLOW_MODEL'), '');
+	try {
+		run(root);
+		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
+		assert.ok(state.games.every(g => g.state === 'done' && !g.score.known && g.score.invalidModel && g.score.health.answers.count === 5), 'every game judged invalid');
+		assert.match(readFileSync(path.join(root, 'out/batch.log'), 'utf8'), /finished nether-r1-main: .*; model invalid: slow model: median answer 10\.0 s \(over 6 s\)/);
+		assert.match(readFileSync(path.join(root, 'out/summary.txt'), 'utf8'), /0\/2 games scored, 2 invalid \(slow or failing model\)/);
+	} finally { rmSync(root, { recursive: true, force: true }); }
+	const healthyRoot = setup();
+	try {
+		run(healthyRoot);
+		const healthy = JSON.parse(readFileSync(path.join(healthyRoot, 'out/state.json'), 'utf8'));
+		assert.ok(healthy.games.every(g => g.score.known && g.score.health.verdict === 'valid'), 'a healthy model\'s games score as before, with the block');
+	} finally { rmSync(healthyRoot, { recursive: true, force: true }); }
 });
 
 test('checkpoint batch stops a game that stalls at the start and plays it again on the next sign-in', posixOnly, () => {

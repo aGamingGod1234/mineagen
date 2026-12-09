@@ -4,6 +4,7 @@ import { stopKind } from '../../../coordinator/src/benchmark/long-run.mjs';
 import { parseStopWhen } from './stop-when.mjs';
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
+const PROVIDERS = ['codex', 'claude'];
 
 /** The Codex homes of a plan: `codexHomes` (a list) or the single `codexHome`. */
 export const codexHomes = plan => Array.isArray(plan.codexHomes) ? plan.codexHomes : typeof plan.codexHome === 'string' ? [plan.codexHome] : [];
@@ -22,6 +23,7 @@ export function expandPlan(plan, { salt = () => randomInt(-2147483648, 214748364
 	need(!Number.isNaN(Date.parse(plan.deadline ?? '')), 'deadline must be an ISO time with its offset');
 	const homes = codexHomes(plan);
 	need(homes.length >= 1 && homes.every(h => typeof h === 'string' && h.length > 0), 'codexHome (or codexHomes, a list) names the folder holding each Codex sign-in (auth.json)');
+	need(plan.provider === undefined || PROVIDERS.includes(plan.provider), `provider must be ${PROVIDERS.join(' or ')}`);
 	const arms = Object.entries(plan.arms ?? {});
 	need(arms.length >= 1, 'arms needs at least one arm');
 	for (const [name, arm] of arms) {
@@ -29,6 +31,8 @@ export function expandPlan(plan, { salt = () => randomInt(-2147483648, 214748364
 		need(typeof arm.root === 'string' && typeof arm.ref === 'string' && typeof arm.jar === 'string', `arm ${name} needs root, ref and jar`);
 		for (const key of Object.keys(arm.env ?? {})) need(/^[A-Z][A-Z0-9_]*$/.test(key), `arm ${name}: env name ${key} is not a plain variable name`);
 		// An arm's own model and reasoning effort replace the plan's, so one batch can cross efforts on shared salts.
+		// An arm's provider (codex, the default, or claude) lets one batch play two model families on the same worlds.
+		need(arm.provider === undefined || PROVIDERS.includes(arm.provider), `arm ${name}: provider must be ${PROVIDERS.join(' or ')}`);
 		for (const key of ['model', 'effort']) need(arm[key] === undefined || (typeof arm[key] === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(arm[key])), `arm ${name}: ${key} must be a plain name such as low or gpt-6.2-sol`);
 	}
 	if (plan.startStall !== undefined) try { parseStopWhen({ startStall: plan.startStall }); } catch (error) { errors.push(error.message); }
@@ -49,9 +53,10 @@ export function expandPlan(plan, { salt = () => randomInt(-2147483648, 214748364
 	const armNames = arms.map(([name]) => name);
 	const games = [];
 	const maxRepeats = Math.max(...points.map(([, p]) => p.repeats));
-	// Repeat r of save point p uses sign-in (r - 1 + arm index + p) mod N for each arm, so every arm splits each save point's
-	// repeats evenly over the sign-ins (exactly, for an even repeat count; odd ones alternate their extra game by save point)
-	// and the arms of one repeat alternate between them: no account's limits or speed can favour an arm.
+	// Every arm of repeat r of save point p plays on sign-in (r - 1 + p) mod N: the arms of a repeat share the world (the
+	// salt) and the sign-in, so a slow or failing account hurts both games of the pair alike instead of one arm, and the
+	// repeats still rotate over the sign-ins. Before 9 Dec each arm took the next sign-in: with one slow account of two,
+	// every pair of the 7 Dec round compared a slow game with a healthy one.
 	const accounts = homes.length;
 	for (let repeat = 1; repeat <= maxRepeats; repeat++) {
 		for (const [name, point] of points) {
@@ -64,7 +69,7 @@ export function expandPlan(plan, { salt = () => randomInt(-2147483648, 214748364
 			// A save point's own stopWhen replaces the plan's; neither leaves the game to play its whole window, as before.
 			// The plan's startStall joins either: a game whose model barely acts in its first minutes is stopped and played again.
 			const stopWhen = (point.stopWhen ?? plan.stopWhen) || plan.startStall ? { ...(point.stopWhen ?? plan.stopWhen), ...(plan.startStall ? { startStall: plan.startStall } : {}) } : null;
-			for (const arm of order) games.push({ id: `${name}-r${repeat}-${arm}`, savepoint: name, repeat, arm, salt: shared, model: plan.arms[arm].model ?? plan.model ?? 'gpt-6.2-sol', effort: plan.arms[arm].effort ?? plan.effort ?? 'low', account: (repeat - 1 + armNames.indexOf(arm) + points.findIndex(([n]) => n === name)) % accounts, attempts: 0, state: 'queued', ...(stopWhen ? { stopWhen: parseStopWhen(stopWhen) } : {}) });
+			for (const arm of order) games.push({ id: `${name}-r${repeat}-${arm}`, savepoint: name, repeat, arm, salt: shared, provider: plan.arms[arm].provider ?? plan.provider ?? 'codex', model: plan.arms[arm].model ?? plan.model ?? 'gpt-6.2-sol', effort: plan.arms[arm].effort ?? plan.effort ?? 'low', account: (repeat - 1 + points.findIndex(([n]) => n === name)) % accounts, attempts: 0, state: 'queued', ...(stopWhen ? { stopWhen: parseStopWhen(stopWhen) } : {}) });
 		}
 	}
 	return games;
@@ -101,6 +106,47 @@ export function routeGame(game, games, health, { maxPerSignIn = 13 } = {}) {
 	return options[0] ?? null;
 }
 
+/** The other arms' games of a game's repeat: same save point, same repeat. */
+export const partnersOf = (games, game) => games.filter(g => g !== game && g.savepoint === game.savepoint && g.repeat === game.repeat);
+
+/**
+ * Puts a game on a sign-in and takes its partners that have not started yet along, so a pair moved off a slow sign-in
+ * (routeGame) or a stalled start played again (restartStalled) stays on one sign-in. A partner already running or done
+ * stays where it played; pairSplits then reports the pair. Returns the ids of the partners moved.
+ */
+export function moveWithPartners(games, game, account) {
+	game.account = account;
+	const moved = partnersOf(games, game).filter(g => g.state === 'queued' && g.account !== account);
+	for (const g of moved) { g.movedFrom = [...(g.movedFrom ?? []), g.account + 1]; g.account = account; }
+	return moved.map(g => g.id);
+}
+
+/**
+ * Pairs (one save point and repeat) where some arms' games were judged invalid for model health and others were not: the
+ * valid arms' results have no partner on equal terms. One row per pair, with each arm's verdict.
+ */
+export function healthSplits(games) {
+	const pairs = new Map();
+	for (const g of games) if (g.score) { const key = `${g.savepoint}#${g.repeat}`; (pairs.get(key) ?? pairs.set(key, []).get(key)).push(g); }
+	return [...pairs.values()].map(list => ({ savepoint: list[0].savepoint, repeat: list[0].repeat, verdicts: Object.fromEntries(list.map(g => [g.arm, g.score.invalidModel ? 'invalid' : g.score.health ? g.score.health.verdict : g.score.known ? 'not judged' : 'unknown'])) }))
+		.filter(p => new Set(Object.values(p.verdicts)).size > 1 && Object.values(p.verdicts).includes('invalid'));
+}
+
+/**
+ * Pairs whose arms played on different sign-ins (after a move, a replay, or a plan from before pairing): one entry per
+ * save point and repeat, with the sign-in (1-based) each started arm played on. Games that never started are left out.
+ */
+export function pairSplits(games) {
+	const pairs = new Map();
+	for (const g of games) {
+		if (g.state === 'queued' || !Number.isInteger(g.account)) continue;
+		const key = `${g.savepoint}#${g.repeat}`;
+		if (!pairs.has(key)) pairs.set(key, { savepoint: g.savepoint, repeat: g.repeat, signIns: {} });
+		pairs.get(key).signIns[g.arm] = g.account + 1;
+	}
+	return [...pairs.values()].filter(p => new Set(Object.values(p.signIns)).size > 1);
+}
+
 /** A game lost with its machine goes back to the front of the queue once; a second loss marks it lost. */
 export function loseGame(games, id, reason) {
 	const game = games.find(g => g.id === id);
@@ -112,14 +158,14 @@ export function loseGame(games, id, reason) {
 
 /**
  * A game stopped because its model barely acted in its first minutes (stopWhen startStall: a sign-in out of allowance,
- * failing turns) measured nothing. It goes back to the front of the queue on the next sign-in, up to `retries` times, and
- * is then left unknown. Returns true when it was queued again.
+ * failing turns) measured nothing. It goes back to the front of the queue on the next sign-in, with its partners that
+ * have not started yet, up to `retries` times, and is then left unknown. Returns true when it was queued again.
  */
 export function restartStalled(games, id, { retries = 2, accounts = 1 } = {}) {
 	const game = games.find(g => g.id === id);
 	game.stalledStarts = (game.stalledStarts ?? 0) + 1;
 	if (game.stalledStarts > retries) return false;
-	game.account = (game.account + 1) % Math.max(1, accounts);
+	moveWithPartners(games, game, (game.account + 1) % Math.max(1, accounts));
 	for (const key of ['stoppedEarly', 'score', 'done', 'machine', 'startedAt', 'endedAt']) delete game[key];
 	game.state = 'queued'; games.splice(games.indexOf(game), 1); games.unshift(game);
 	return true;
@@ -133,7 +179,7 @@ const LOST_EVIDENCE = /malformed records|Live observer capture unavailable|^[\w.
  * Scores one game from its long-run.json. A target counts only when it was first seen more than `inheritedMs` after
  * the goal started: anything held at the first sample came with the save point. A missing report is unknown, never 0.
  */
-export function scoreGame(report, targets, { inheritedMs = 30_000, track = null } = {}) {
+export function scoreGame(report, targets, { inheritedMs = 30_000, track = null, health } = {}) {
 	const timeline = report?.timeline ?? report;
 	const unknown = why => ({ known: false, why, targets: Object.fromEntries(targets.map(t => [t, null])), deaths: null, stopReason: timeline?.stopReason ?? null });
 	// A game that failed before any gameplay was observed still writes a report, with a fallback timeline of unreached
@@ -151,6 +197,10 @@ export function scoreGame(report, targets, { inheritedMs = 30_000, track = null 
 	const early = Boolean(report?.operatorStop?.reason) || (typeof timeline.stopReason === 'string' && timeline.stopReason.startsWith('ENDED_EARLY:'));
 	if (early && [null, 'other'].includes(stopKind(reason))) return { ...unknown('ended early'), endedEarly: true, stopReason: reason };
 	if ((report?.observerErrors ?? []).some(e => LOST_EVIDENCE.test(String(e)))) return unknown('journals lost or damaged');
+	// Model health (lib/model-health.mjs), when the caller judged it: a game played on a slow or failing model measured
+	// the sign-in, not the bot, and a game with no model journals cannot show it did not. Either is unknown, counted apart.
+	if (health === null) return { ...unknown('model health unknown'), health: null };
+	if (health && health.verdict !== 'valid') return { ...unknown(`model ${health.verdict}: ${health.reasons.join('; ')}`), invalidModel: health.verdict === 'invalid', health };
 	const byId = new Map(timeline.milestones.map(m => [m.id, m]));
 	const answered = typeof reason === 'string' && reason.startsWith('QUESTION_ANSWERED');
 	const result = {};
@@ -175,7 +225,8 @@ export function scoreGame(report, targets, { inheritedMs = 30_000, track = null 
 	return { known: true, targets: result, inherited, deaths, deathCauses: (timeline.deaths ?? []).map(d => d.cause), playedMinutes: Number.isFinite(timeline.playedMs) ? Math.round(timeline.playedMs / 600) / 100 : null,
 		stopReason: reason, furthest: timeline.furthestMilestone ?? null, calls: timeline.totals?.calls ?? null,
 		// What the model's thinking cost: tokens for the game and the median time from a wake to the model's decision.
-		tokens: tokens ? { input: (tokens.input ?? 0) + (tokens.cacheRead ?? 0), output: tokens.output ?? 0 } : null, decisionP50Ms: Number.isFinite(decisionMs) ? Math.round(decisionMs) : null };
+		tokens: tokens ? { input: (tokens.input ?? 0) + (tokens.cacheRead ?? 0), output: tokens.output ?? 0 } : null, decisionP50Ms: Number.isFinite(decisionMs) ? Math.round(decisionMs) : null,
+		...(health ? { health } : {}) };
 }
 
 const DIMENSION_OF = { nether: 'minecraft:the_nether', end: 'minecraft:the_end' };
@@ -200,8 +251,9 @@ export function summarize(games, plan) {
 		for (const arm of point.arms ?? Object.keys(plan.arms)) {
 			const mine = games.filter(g => g.savepoint === name && g.arm === arm);
 			const known = mine.filter(g => g.score?.known);
-			const row = { savepoint: name, arm, games: mine.length, known: known.length, lost: mine.filter(g => g.state === 'lost').length, endedEarly: mine.filter(g => g.score?.endedEarly).length,
-				stalledStarts: mine.reduce((n, g) => n + (g.stalledStarts ?? 0), 0), targets: {} };
+			const row = { savepoint: name, arm, provider: plan.arms[arm]?.provider ?? plan.provider ?? 'codex', games: mine.length, known: known.length, lost: mine.filter(g => g.state === 'lost').length, endedEarly: mine.filter(g => g.score?.endedEarly).length,
+				stalledStarts: mine.reduce((n, g) => n + (g.stalledStarts ?? 0), 0), invalidModel: mine.filter(g => g.score?.invalidModel).length,
+				healthUnknown: mine.filter(g => g.score && !g.score.known && /^model (health )?unknown/.test(g.score.why ?? '')).length, targets: {} };
 			for (const target of point.targets) {
 				const minutes = known.map(g => g.score.targets[target]).filter(v => typeof v === 'number').sort((a, b) => a - b);
 				row.targets[target] = { reached: minutes.length, of: known.filter(g => g.score.targets[target] !== null).length, minutes };
@@ -223,7 +275,7 @@ export function summaryText(rows) {
 	for (const r of rows) {
 		const targets = Object.entries(r.targets).map(([t, v]) => `${t} ${v.reached}/${v.of}${v.minutes.length ? ` (min ${v.minutes.join(', ')})` : ''}`).join('; ');
 		const cost = [r.outputTokensPerGame == null ? null : `${Math.round(r.outputTokensPerGame)} output tokens a game`, r.decisionP50Ms == null ? null : `decision ${(r.decisionP50Ms / 1000).toFixed(1)} s (median of game medians)`].filter(Boolean);
-		lines.push(`${r.savepoint} / ${r.arm}: ${r.known}/${r.games} games scored${r.lost ? `, ${r.lost} lost` : ''}${r.endedEarly ? `, ${r.endedEarly} ended early` : ''}${r.stalledStarts ? `, ${r.stalledStarts} stalled starts played again` : ''}; ${targets}; deaths ${r.deaths ?? 'unknown'}${r.deathsPerGame === null ? '' : ` (${r.deathsPerGame} per game)`}${cost.length ? `; ${cost.join(', ')}` : ''}`);
+		lines.push(`${r.savepoint} / ${r.arm}: ${r.known}/${r.games} games scored${r.lost ? `, ${r.lost} lost` : ''}${r.endedEarly ? `, ${r.endedEarly} ended early` : ''}${r.stalledStarts ? `, ${r.stalledStarts} stalled starts played again` : ''}${r.invalidModel ? `, ${r.invalidModel} invalid (slow or failing model)` : ''}${r.healthUnknown ? `, ${r.healthUnknown} with model health unknown` : ''}; ${targets}; deaths ${r.deaths ?? 'unknown'}${r.deathsPerGame === null ? '' : ` (${r.deathsPerGame} per game)`}${cost.length ? `; ${cost.join(', ')}` : ''}`);
 	}
 	return lines.join('\n');
 }

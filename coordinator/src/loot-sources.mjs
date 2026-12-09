@@ -27,15 +27,15 @@ export function houseYield(job, item, { houses = config().houses, yields = lootY
 }
 
 // Which chest tables a sighted structure's chests roll from. Structures whose chests sit behind a fight the planner does
-// not price (bastions, fortresses, ancient and end cities, trial chambers, mansions) are left out on purpose, and so is
-// the mineshaft: its loot rides in chest minecarts, an entity the loot step does not open.
+// not price (pillager outposts, bastions, fortresses, ancient and end cities, trial chambers, mansions) are left out on
+// purpose: in a 6 Dec game the planner kept sending the bot to an outpost's tower chest for logs, and pillagers killed it 7
+// times in that game. So is the mineshaft: its loot rides in chest minecarts, an entity the loot step does not open.
 const STRUCTURE_TABLES = [
 	[/^village/, (name) => name.startsWith('chests/village/')],
 	[/^shipwreck/, (name) => /^chests\/shipwreck_/.test(name)],
 	[/^ruined.portal/, (name) => name === 'chests/ruined_portal'],
 	[/^desert.(temple|pyramid)/, (name) => name === 'chests/desert_pyramid'],
 	[/^jungle.(temple|pyramid)/, (name) => name === 'chests/jungle_temple'],
-	[/^pillager.outpost/, (name) => name === 'chests/pillager_outpost'],
 	[/^igloo/, (name) => name === 'chests/igloo_chest'],
 	[/^buried.treasure/, (name) => name === 'chests/buried_treasure'],
 	[/^(ocean|underwater).ruin/, (name) => /^chests\/underwater_ruin_/.test(name)],

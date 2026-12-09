@@ -7,10 +7,10 @@
 //     "codexHomes": ["/folder/holding/auth.json", "/another/sign-in"] (or one "codexHome"), "snapshot": "mineagen-rooms-263", "type": "default",
 //     "vms": ["bx_..."], "create": 4, "spares": 2, "name": "ckpt-night",
 //     "arms": { "main": { "root": "/checkout", "ref": "COMMIT", "jar": "/main.jar", "env": {} }, "int": { ..., "effort": "medium", "model": "..." } },
-//       (an arm's effort and model replace the plan's for that arm only; every arm of a repeat still shares its salt)
+//       (an arm's effort, model and provider, codex or claude, replace the plan's for that arm only; every arm of a repeat
+//       still shares its salt and its sign-in, and the arm listed first alternates by repeat)
 //     "meter": { "command": "prints the percent of the Codex allowance left", "floorPercent": 10 },
-//     "provider": "codex" (default) or "claude", plan-wide or per arm (an arm's provider replaces the plan's, so Claude and
-//       GPT can play the same salts side by side; a Claude arm names its own model, such as claude-opus-5-5),
+//     "provider": "codex" (default) or "claude", plan-wide or per arm (a Claude arm names its own model, such as claude-opus-5-5),
 //     "claudeSignIn": "/file/holding/CLAUDE_CODE_OAUTH_TOKEN=... or ANTHROPIC_API_KEY=..." (one line; needed by Claude games),
 //     "maxCostUsd": 100 (each game's run-long cap; Claude play goes through run-long's local gateway, which stops the game there),
 //     "copyConcurrency": 8 (games copied home at once), "drain": "delete" (delete every machine, listed ones too, once it has no further game),
@@ -71,7 +71,8 @@ import { fileURLToPath } from 'node:url';
 import { boat, createMachine, destroyMachine, download, extendMachine, installClaude, installCodex, machineState, quote, remote, removeCodexSignIn, upload, waitHydrated } from './lib/boat-pool.mjs';
 import { readArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
-import { canStart, codexHomes, expandPlan, loseGame, nextGame, restartStalled, routeGame, scoreGame, summarize, summaryText } from './lib/checkpoint-batch-core.mjs';
+import { canStart, codexHomes, expandPlan, healthSplits, loseGame, moveWithPartners, nextGame, pairSplits, restartStalled, routeGame, scoreGame, summarize, summaryText } from './lib/checkpoint-batch-core.mjs';
+import { gameFolderHealth, healthText } from './lib/model-health.mjs';
 import { probeSettings, probeSignIn, readingText } from './lib/signin-health.mjs';
 
 const USAGE = 'Usage: checkpoint-batch.mjs --plan PLAN.json --out FRESH_DIR [--dry-run] [--no-signin-probe] | --score OUT_DIR';
@@ -149,7 +150,9 @@ const recordingKit = plan.recording ? (() => {
 const keepsWorlds = plan.keepWorld === true || Boolean(recordingKit);
 if (/^rbpool/.test(plan.name ?? '')) throw new Error('plan.name must not start with rbpool: the warm-pool guard deletes unleased rbpool machines');
 if (args.includes('--dry-run')) {
-	for (const g of games) console.log(`${g.id} salt ${g.salt} ${g.provider === 'claude' ? 'Claude sign-in' : `sign-in ${g.account + 1}`} ${g.model} ${g.effort}`);
+	// The arm's commit as the games will record it (ARENA_BUILD_COMMIT), so a dry run shows what each game will say it played.
+	const commits = Object.fromEntries(Object.entries(plan.arms).map(([name, arm]) => [name, execFileSync('git', ['-C', arm.root, 'rev-parse', arm.ref], { encoding: 'utf8' }).trim()]));
+	for (const g of games) console.log(`${g.id} salt ${g.salt} ${g.provider === 'claude' ? 'Claude sign-in' : `sign-in ${g.account + 1}`} ${g.provider} ${g.model} ${g.effort} commit ${commits[g.arm].slice(0, 12)}`);
 	console.log(`${games.length} games, ${plan.minutes} min each, last start ${new Date(Date.parse(plan.deadline) - (plan.minutes + 10) * 60_000).toISOString()}`);
 	process.exit(0);
 }
@@ -262,8 +265,9 @@ async function pickGame(list) {
 		}
 		holding.delete(game.id);
 		if (account !== game.account) {
-			await log(`${readingText(game.account, readings[game.account])}: ${game.id} moves to sign-in ${account + 1}`);
-			game.movedFrom = [...(game.movedFrom ?? []), game.account + 1]; game.account = account;
+			game.movedFrom = [...(game.movedFrom ?? []), game.account + 1];
+			const from = game.account, partners = moveWithPartners(games, game, account);
+			await log(`${readingText(from, readings[from])}: ${game.id}${partners.length ? ` and its partner${partners.length > 1 ? 's' : ''} ${partners.join(', ')}` : ''} move${partners.length ? '' : 's'} to sign-in ${account + 1}`);
 		}
 		return game;
 	}
@@ -351,7 +355,8 @@ async function prepare(vm) {
 	for (const [name, pkg] of Object.entries(pkgs)) {
 		await upload(vm.id, pkg.tar, `ck/arms/${name}.tar.gz`, live);
 		await upload(vm.id, plan.arms[name].jar, `ck/arms/${name}.jar`, live);
-		const env = Object.entries(plan.arms[name].env ?? {}).map(([k, v]) => `${k}=${v}`).join('\n');
+		// ARENA_BUILD_COMMIT: the unpacked arm has no git history, so run-long.mjs records this as the game's commit.
+		const env = Object.entries({ ...plan.arms[name].env, ARENA_BUILD_COMMIT: pkg.commit }).map(([k, v]) => `${k}=${v}`).join('\n');
 		await remote(vm.id, `set -e; cd ~/ck/arms; rm -rf ${name}; mkdir -p ${name}; tar -xzf ${name}.tar.gz -C ${name}; mv ${name}.jar ${name}/mod.jar; rm ${name}.tar.gz; printf '%s\\n' ${quote(env)} > ${name}/env`, live);
 	}
 	if (lithium) {
@@ -471,6 +476,7 @@ async function launch(vm, game) {
 async function startGame(vm, game, signIn) {
 	vm.launchFailingSince = null;
 	game.state = 'running'; game.attempts++; game.machine = vm.id; game.startedAt = new Date().toISOString(); vm.game = game.id;
+	game.commit = pkgs[game.arm].commit;
 	game.timingOut = false; game.localCopyFailures = 0;
 	await remote(vm.id, `rm -rf ~/ck/games/${game.id}; mkdir -p ~/ck/games/${game.id}\nsetsid nohup ~/ck/game.sh ${game.id} ${game.arm} "$HOME/ck/sp/${game.savepoint}.json" ${plan.minutes} ${game.salt} ${quote(game.model)} ${quote(game.effort)} ${quote(game.provider)} > /dev/null 2>&1 < /dev/null &\necho started`, live);
 	await log(`started ${game.id} on ${vm.id} (salt ${game.salt}, ${signIn}, ${game.model} at ${game.effort} effort, attempt ${game.attempts})`);
@@ -515,14 +521,16 @@ if [ -n "$raw" ] && [ -d "$raw" ]; then rm -rf raw; mkdir raw
 	catch (error) { throw local(new Error(`could not read the copy of ${game.id}: ${error.message.split('\n')[0]}`)); }
 	const wanted = ['./done', './run.log', './ledger.json', './report/'].filter(m => members.has(m));
 	if (wanted.length < 4) await log(`${game.id}: copy is missing some of done, run.log, ledger.json, report`);
-	try { if (wanted.length) execFileSync('tar', ['-xzf', path.join(dest, 'game.tgz'), '-C', dest, ...wanted.map(m => m.replace(/\/$/, ''))], { stdio: 'ignore' }); }
+	// The two small model journals the health rule reads (lib/model-health.mjs) unpack in the same pass.
+	const journals = [...members].filter(m => /^\.\/raw\/quality-(provider-)?usage\.jsonl(\.\d+)?$/.test(m));
+	try { if (wanted.length) execFileSync('tar', ['-xzf', path.join(dest, 'game.tgz'), '-C', dest, ...wanted.map(m => m.replace(/\/$/, '')), ...journals], { stdio: 'ignore' }); }
 	catch (error) { throw local(new Error(`could not unpack the copy of ${game.id}: ${error.message.split('\n')[0]}`)); }
 	execFileSync('find', [dest, '-name', 'auth.json', '-delete']);
 	} catch (error) { throw error.local ? error : local(error); }
 	game.done = (await readFile(path.join(dest, 'done'), 'utf8').catch(() => 'missing')).trim();
 	game.score = await scoreFrom(out, game, plan);
 	game.state = 'done'; game.endedAt = new Date().toISOString();
-	await log(`finished ${game.id}: ${game.done}; ${JSON.stringify(game.score.targets)} deaths ${game.score.deaths ?? 'unknown'}`);
+	await log(`finished ${game.id}: ${game.done}; ${JSON.stringify(game.score.targets)} deaths ${game.score.deaths ?? 'unknown'}; ${game.score.stalledStart ? 'stalled start' : healthText(game.score.health)}`);
 	// The batch's own stop record wins when an older arm's report did not keep the reason.
 	if (!game.score.stalledStart && game.stoppedEarly?.startsWith('STALLED_START')) game.score = { known: false, why: 'stalled start', stalledStart: true, targets: Object.fromEntries(plan.savepoints[game.savepoint].targets.map(t => [t, null])), deaths: null, stopReason: game.stoppedEarly };
 	if (game.score.stalledStart) {
@@ -581,9 +589,11 @@ async function scoreFrom(dir, game, p) {
 	const file = path.join(dir, 'games', game.id, 'report', 'long-run.json');
 	// Large report fields live in report-artifacts/ beside it; the reader restores them and checks their hashes.
 	const report = await readArtifactReport(file).catch(() => null);
+	// Judged here from the copied journals, not by the arm, so every arm (an older main too) gets the same rule.
+	const health = await gameFolderHealth(path.join(dir, 'games', game.id), { provider: game.provider ?? 'codex', effort: game.effort ?? null }).catch(() => null);
 	// A fresh world inherits nothing, so a target earned in its first 30 s counts.
-	if (p.savepoints[game.savepoint].fresh) return scoreGame(report, p.savepoints[game.savepoint].targets, { inheritedMs: -1 });
-	return scoreGame(report, p.savepoints[game.savepoint].targets, { track: await dimensionTrack(path.join(dir, 'games', game.id, 'report')) });
+	if (p.savepoints[game.savepoint].fresh) return scoreGame(report, p.savepoints[game.savepoint].targets, { inheritedMs: -1, health });
+	return scoreGame(report, p.savepoints[game.savepoint].targets, { track: await dimensionTrack(path.join(dir, 'games', game.id, 'report')), health });
 }
 
 // The sampled dimension track (report/arena-watch/*-progress.jsonl, one sample about every 5 s), for re-entry scores; null
@@ -602,8 +612,14 @@ async function dimensionTrack(reportDir) {
 
 async function writeSummary(dir, s) {
 	const rows = summarize(s.games, s.plan);
-	await writeFile(path.join(dir, 'summary.json'), JSON.stringify({ rows, games: s.games.map(g => ({ id: g.id, state: g.state, salt: g.salt, signIn: g.account + 1, model: g.model, effort: g.effort, machine: g.machine, attempts: g.attempts, stalledStarts: g.stalledStarts, movedFrom: g.movedFrom, done: g.done, score: g.score })) }, null, 2));
-	await writeFile(path.join(dir, 'summary.txt'), `${summaryText(rows)}\n`);
+	// A pair whose arms played on different sign-ins compares two accounts as well as two builds: listed apart.
+	const splits = pairSplits(s.games);
+	// A pair where one arm's model was too slow or failing and the other's was not has no fair comparison: listed apart.
+	const unequal = healthSplits(s.games);
+	await writeFile(path.join(dir, 'summary.json'), JSON.stringify({ rows, pairSplits: splits, healthSplits: unequal, games: s.games.map(g => ({ id: g.id, state: g.state, salt: g.salt, signIn: g.account + 1, provider: g.provider ?? 'codex', model: g.model, effort: g.effort, commit: g.commit ?? s.arms?.[g.arm]?.commit ?? null, machine: g.machine, attempts: g.attempts, stalledStarts: g.stalledStarts, movedFrom: g.movedFrom, done: g.done, score: g.score })) }, null, 2));
+	const splitText = splits.length ? `\npairs split across sign-ins (${splits.length}): ${splits.map(p => `${p.savepoint} r${p.repeat} (${Object.entries(p.signIns).map(([arm, i]) => `${arm} ${i}`).join(', ')})`).join('; ')}` : '';
+	const unequalText = unequal.length ? `\npairs with one arm on an invalid model (${unequal.length}): ${unequal.map(p => `${p.savepoint} r${p.repeat} (${Object.entries(p.verdicts).map(([arm, v]) => `${arm} ${v}`).join(', ')})`).join('; ')}` : '';
+	await writeFile(path.join(dir, 'summary.txt'), `${summaryText(rows)}${splitText}${unequalText}\n`);
 }
 
 const machines = state.machines;

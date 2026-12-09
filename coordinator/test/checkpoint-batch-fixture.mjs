@@ -63,7 +63,7 @@ esac
 // game.sh ID ARM SP MINUTES SALT MODEL EFFORT; the run folder sits under ~/ck like a real one. A REFRESH file in the fake root makes the game's own sign-in copy change.
 export const FAKE_GAME = `#!/bin/bash
 id=$1; dir=$HOME/ck/games/$id; raw=$HOME/ck/arms/runs/$id; mkdir -p "$raw/.codex-home" "$raw/server" "$dir/report"; echo world > "$raw/server/level.dat"
-echo "$1 $2 model=$6 effort=$7 auth=$(head -c 40 "$HOME/.codex/auth.json" 2>/dev/null) provider=\${8:-} claude=$(head -c 40 "$HOME/ck/claude-home/auth.json" 2>/dev/null)" >> "$FAKE_BOAT_ROOT/launches.log"
+echo "$1 $2 model=$6 effort=$7 auth=$(head -c 40 "$HOME/.codex/auth.json" 2>/dev/null) provider=\${8:-} claude=$(head -c 40 "$HOME/ck/claude-home/auth.json" 2>/dev/null) $(grep -s '^ARENA_BUILD_COMMIT=' "$HOME/ck/arms/$2/env")" >> "$FAKE_BOAT_ROOT/launches.log"
 # A RECORD file gives the game a replay and a world the way a recording server leaves them, and names the run folder at once.
 [ -f "$FAKE_BOAT_ROOT/RECORD" ] && { mkdir -p "$raw/server/recordings/players/agent" "$raw/server/headless-w"; echo replay > "$raw/server/recordings/players/agent/r.zip"; echo world > "$raw/server/headless-w/level.dat"; echo secret > "$raw/server/server.properties"; echo "Running q: $raw" > "$dir/run.log"; }
 # A NODONE file makes each game's first launch end without a done file, as when the launch ssh dropped first.
@@ -83,6 +83,9 @@ if [ -f "$FAKE_BOAT_ROOT/FAILOVER" ] && [ -f "$HOME/ck/failover-codex-home/auth.
 # A SOURCE_REFRESH file makes the first game that sees it refresh the sign-in at its source (Codex on the batch's computer).
 [ -f "$FAKE_BOAT_ROOT/SOURCE_REFRESH" ] && rm "$FAKE_BOAT_ROOT/SOURCE_REFRESH" 2>/dev/null && echo refreshed >> "$FAKE_BOAT_ROOT/signin/auth.json"
 echo '{"event":"native_token_usage"}' > "$raw/coordinator.jsonl"
+# Model journals for the health rule: five 2.5 s answers after the reports' goal start; a SLOW_MODEL file makes them 10 s.
+ms=2500; [ -f "$FAKE_BOAT_ROOT/SLOW_MODEL" ] && ms=10000
+for n in 1 2 3 4 5; do printf '%s\\n' "{\\"event\\":\\"native_model_call\\",\\"agentId\\":\\"a\\",\\"goalRevision\\":1,\\"totalMs\\":$ms,\\"at\\":$((1795290758148 + 1000 * n))}" >> "$raw/quality-usage.jsonl"; done
 echo "Running q: $raw" > "$dir/run.log"; echo '{}' > "$dir/ledger.json"
 # A STALL file makes each game's first launch start its goal 2 minutes ago and finish no action, then play on as a process
 # named like run-long until the batch stops it, writing its report with the operator stop it found. A TIMEOUTS file does

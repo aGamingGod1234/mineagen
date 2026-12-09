@@ -159,6 +159,16 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'stock.descentGate', env: 'MINEAGEN_DESCENT_STOCK_GATE', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A call that leaves the Overworld surface for the mine (dig or walk below y 48, an obtain of kit iron, obsidian or lava, a find for lava or ore) while the route still asks for the food minimum before going down runs that obtain instead (twice per life at most, with a stone pickaxe held); 6 of 7 fresh games of 27 Nov went down with 1-8 food and built the portal underground, where stock.portalGate is off; off leaves the minimum as route advice.',
 		readers: ['coordinator/src/native-tool-runtime.mjs #descentStockGate (per call)'] }),
+	// coordinator/src/skill-fits.mjs doorOn(environment): per call (routeLine, the PORTAL_LIT hint).
+	// coordinator/src/native-tool-runtime.mjs #netherKitGate, #portalStockGate: per call.
+	// coordinator/src/minecraft-agent-workspace.mjs and goal-spec-translator.mjs: per workspace and per goal.
+	entry({ name: 'portal.door', env: 'MINEAGEN_PORTAL_DOOR', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'At a lit Overworld portal the bot crosses with the food it carries: it cooks raw meat it holds when a furnace is at hand, takes one capped try at meat animals in view only when it carries no food, and keeps the full iron and shield check, which lets go after one failed errand. 14 of 14 first frames on 6 Dec were left within 18 minutes for the food floors.',
+		readers: ['coordinator/src/skill-fits.mjs doorOn (per call)', 'coordinator/src/native-tool-runtime.mjs #prepareNetherKit, #portalStockGate (per call)', 'coordinator/src/minecraft-agent-workspace.mjs #prepare (per workspace)', 'coordinator/src/goal-spec-translator.mjs (per goal)'] }),
+	// Read inside resolveOne for each PREP_RULES member, and by coordinator/src/minecraft-agent-workspace.mjs #prepare.
+	entry({ name: 'prep.rulesOff', env: 'MINEAGEN_PREP_RULES_OFF', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'Turns the Nether preparation rules off as one group (stock.foodFloor, stock.portalGate, stock.descentGate, kit.netherEntry, kit.ironTripArmour) and drops the kit sentence from the in-game instructions, for an A/B of the rules together.',
+		readers: ['coordinator/src/switches.mjs resolveOne (per call)', 'coordinator/src/minecraft-agent-workspace.mjs #prepare (per workspace)'] }),
 	// coordinator/src/kit-habit.mjs kitHabitEnabled(environment): per call.
 	entry({ name: 'kit.habit', env: 'MINEAGEN_KIT_HABIT', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Keeps a shield, iron armour and food in reach after each obtain; off is the A/B off arm (#32).',
@@ -341,6 +351,9 @@ export const SWITCHES = Object.freeze([
 		readers: ['ReflexScheduler.java rearmTicks (per disable)'] }),
 ]);
 
+/** The Nether preparation rules prep.rulesOff turns off together. */
+export const PREP_RULES = Object.freeze(['stock.foodFloor', 'stock.portalGate', 'stock.descentGate', 'kit.netherEntry', 'kit.ironTripArmour']);
+
 const BY_NAME = new Map(SWITCHES.map((item) => [item.name, item]));
 if (BY_NAME.size !== SWITCHES.length) throw new Error('switch names must be unique');
 
@@ -356,6 +369,8 @@ function parseOrRefuse(item, parser, raw, label) {
  * Java property this process cannot read (the coordinator never sees the server's -D flags; pass `properties` to say).
  */
 function resolveOne(item, env, properties) {
+	// prep.rulesOff set: each member reads off, whatever its own variable says (the value came from the environment).
+	if (PREP_RULES.includes(item.name) && resolveOne(BY_NAME.get('prep.rulesOff'), env, properties).value === true) return { value: false, source: 'env' };
 	const raw = item.env ? env?.[item.env] : undefined;
 	const fromEnv = raw == null ? null : parseOrRefuse(item, item.parser, raw, item.env);
 	if (!item.property) return fromEnv === null ? { value: item.default, source: 'default' } : { value: fromEnv, source: 'env' };
