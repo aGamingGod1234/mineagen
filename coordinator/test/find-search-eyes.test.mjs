@@ -164,6 +164,38 @@ test('a leg out of blocks at water swims the rest, and a flooded tunnel backed o
 	const dry = await searchFor(target, flood);
 	assert.equal(dry.reasonCode, 'FIND_BUDGET', dry.message);
 });
+test('find.swimDrop: out of blocks on a bridge 5 above the lake, the hops aim down to the water and swim on (eye room g6)', async () => {
+	const run = async (environment) => {
+		const saved = process.env.MINEAGEN_FIND_SWIM_DROP;
+		if (environment === undefined) delete process.env.MINEAGEN_FIND_SWIM_DROP; else process.env.MINEAGEN_FIND_SWIM_DROP = environment;
+		try {
+			const b = fake({ event: flight({ outcome: 'shattered' }) });
+			const original = b.act;
+			// The body stands at y 70 on its own bridge; the lake surface is at y 65, from x -1 to x -30.
+			b.act = async (...args) => {
+				if (args[0] === 'travel_to' && Math.abs(args[1].x) > 50 && b.o.player.x > -30) { b.calls.push({ type: args[0], args: args[1] }); return { state: 'FAILED', reasonCode: 'OUT_OF_BLOCKS' }; }
+				if (args[0] === 'move_to') {
+					b.calls.push({ type: args[0], args: args[1] });
+					if (b.o.player.inWater !== true && args[1].y > 66) return { state: 'FAILED', reasonCode: 'NO_STANDABLE_PATH' };
+					b.o.player.x = args[1].x; b.o.player.y = 65; b.o.player.inWater = b.o.player.x > -30;
+					return { state: 'SUCCEEDED', reasonCode: 'DESTINATION_REACHED' };
+				}
+				return original(...args);
+			};
+			return { r: await searchFor(target, b), b };
+		} finally {
+			if (saved === undefined) delete process.env.MINEAGEN_FIND_SWIM_DROP; else process.env.MINEAGEN_FIND_SWIM_DROP = saved;
+		}
+	};
+	const off = await run(undefined);
+	assert.equal(off.r.reasonCode, 'FIND_BLOCKED', 'off: hops 1-2 below the feet are air, the find stops at the gap');
+	assert.deepEqual(off.b.calls.filter(c => c.type === 'move_to').map(c => c.args.y), [69, 68]);
+	const on = await run('on');
+	assert.equal(on.r.reasonCode, 'FIND_BUDGET', on.r.message);
+	const hops = on.b.calls.filter(c => c.type === 'move_to');
+	assert.deepEqual(hops.slice(0, 5).map(c => c.args.y), [69, 68, 67, 66, 65], 'the first hop aims lower until it plans');
+	assert.ok(hops.filter(c => c.args.x < -1).length >= 3, 'then swims on across');
+});
 test('swim hops stay inside the search circle', async () => {
 	const b = fake({ event: flight({ outcome: 'shattered' }) });
 	b.o.player.x = -25; b.o.player.inWater = true;
