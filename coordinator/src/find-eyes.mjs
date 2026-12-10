@@ -5,6 +5,8 @@ const EYE = 'minecraft:ender_eye';
 export const longLegs = (environment = process.env) => getSwitch('find.eyeLongLegs', environment).value;
 export const unseenHeading = (environment = process.env) => getSwitch('find.unseenHeading', environment).value;
 export const swimDrop = (environment = process.env) => getSwitch('find.swimDrop', environment).value;
+// Headless throws this close together count as one spot: one rethrow there, then no more.
+const HEADLESS_SPOT_BLOCKS = 4;
 export const STRONGHOLD_BLOCKS = ['stone_bricks', 'mossy_stone_bricks', 'cracked_stone_bricks', 'iron_bars', 'end_portal_frame'].map(id => `minecraft:${id}`);
 export const eyesHeld = o => (o.inventory?.items ?? []).filter(r => r.itemId === EYE).reduce((n, r) => n + r.count, 0);
 export const eyeTarget = target => /^(minecraft:)?stronghold$/.test(target.structure ?? '');
@@ -423,9 +425,21 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			}
 			// A flight that came back with no heading (thrown from water: the eye was lost from view 0.4 blocks out) left every
 			// later find refusing here, 347-583 times in 7 eye-room runs. Walk on along the last heading an eye did show, as the
-			// sea walk does; with none, throw again. Bounded by the throw cap and the eye reserve.
+			// sea walk does. With none, get out of the water first (a throw from the same water spot came back headless 4 times
+			// in 4 in the water room) and throw once more; a second headless throw within a few blocks ends throwing there.
 			const shown = !sea && !Number.isFinite(last.yaw) && unseenHeading() ? state.throws.findLast(t => Number.isFinite(t.yaw)) : null;
-			if (!sea && !Number.isFinite(last.yaw) && unseenHeading() && !shown) { state.phase = 'throw'; continue; }
+			if (!sea && !Number.isFinite(last.yaw) && unseenHeading() && !shown) {
+				const wet = () => o.player.inWater === true || o.player.underWater === true;
+				if (wet() && !state.leftWater) {
+					state.leftWater = true;
+					const end = await act('escape', { timeoutMs: Math.floor(Math.min(60_000, left())) });
+					if (end) return end;
+				}
+				const here = state.throws.filter(t => !Number.isFinite(t.yaw) && point(t.from) && Math.hypot(t.from.x - o.player.x, t.from.z - o.player.z) <= HEADLESS_SPOT_BLOCKS).length;
+				if (wet() || here >= 2) return finish('FIND_BLOCKED', 'Eye heading not observed twice here; walk to open dry ground before the next find');
+				state.phase = 'throw';
+				continue;
+			}
 			if (!sea && !shown && !Number.isFinite(last.yaw)) return finish('FIND_BLOCKED', 'Eye heading not observed');
 			const d = direction(sea ? state.seaYaw : shown ? shown.yaw : last.yaw);
 			if (!state.destination) state.lastLeg = distance;
