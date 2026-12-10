@@ -58,24 +58,40 @@ public final class SightBlockersVerification {
 				// Long piston heads: the rod reaches a quarter block out of the cell, so a sample on it lies in the next cell.
 				pistonHead(Direction.NORTH), pistonHead(Direction.UP), pistonHead(Direction.EAST), pistonHead(Direction.DOWN)
 		};
-		SplittableRandom random = new SplittableRandom(0x5EE5L);
+		SplittableRandom rootRandom = new SplittableRandom(0x5EE5L);
+		SplittableRandom[] sceneRandoms = new SplittableRandom[400];
+		for (int scene = 0; scene < sceneRandoms.length; scene++) sceneRandoms[scene] = rootRandom.split();
 		CollisionContext context = CollisionContext.empty();
-		int seen = 0;
-		int hidden = 0;
-		int bodiesSeen = 0;
-		int bodiesHidden = 0;
-		for (int scene = 0; scene < 400; scene++) {
-			states.clear();
+		BlockState air = Blocks.AIR.defaultBlockState();
+		int[][] counts = java.util.stream.IntStream.range(0, sceneRandoms.length).parallel().mapToObj(scene -> {
+			SplittableRandom random = sceneRandoms[scene];
+			BlockState[] grid = new BlockState[11 * 11 * 11];
+			java.util.Arrays.fill(grid, air);
 			// Denser scenes hide more cells, which is where blockers are used.
 			double fill = 0.2D + random.nextDouble() * 0.6D;
 			for (int x = -5; x <= 5; x++) {
+				int xOff = (x + 5) * 121;
 				for (int y = 60; y <= 70; y++) {
+					int xyOff = xOff + (y - 60) * 11;
 					for (int z = -5; z <= 5; z++) {
 						if (random.nextDouble() > fill) continue;
-						states.put(new BlockPos(x, y, z), palette[random.nextInt(palette.length)]);
+						grid[xyOff + (z + 5)] = palette[random.nextInt(palette.length)];
 					}
 				}
 			}
+			BlockGetter sceneWorld = new BlockGetter() {
+				@Override public BlockEntity getBlockEntity(BlockPos position) { return null; }
+				@Override public BlockState getBlockState(BlockPos position) {
+					int x = position.getX(), y = position.getY(), z = position.getZ();
+					if (x < -5 || x > 5 || y < 60 || y > 70 || z < -5 || z > 5) return air;
+					return grid[(x + 5) * 121 + (y - 60) * 11 + (z + 5)];
+				}
+				@Override public FluidState getFluidState(BlockPos position) { return getBlockState(position).getFluidState(); }
+				@Override public int getHeight() { return 384; }
+				@Override public int getMinY() { return -64; }
+			};
+			int localAssertions = 0, localSeen = 0, localHidden = 0, localBodiesSeen = 0, localBodiesHidden = 0;
+			BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 			for (int look = 0; look < 50; look++) {
 				int kind = random.nextInt(4);
 				double ex = coordinate(random, kind, -4, 4);
@@ -98,42 +114,60 @@ public final class SightBlockersVerification {
 					AABB box = new AABB(bx, by, bz, bx + width, by + height, bz + width);
 					boolean expected = EntityHitboxSight.point(eye, box, point -> {
 						Vec3 hit = EntityHitboxSight.intersection(eye, point, box);
-						return hit != null && world.clip(new ClipContext(eye, hit, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, context)).getType() == HitResult.Type.MISS;
+						return hit != null && sceneWorld.clip(new ClipContext(eye, hit, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, context)).getType() == HitResult.Type.MISS;
 					}) != null;
 					ObservationVisibility.Blockers blockers = new ObservationVisibility.Blockers();
 					boolean actual = EntityHitboxSight.point(eye, box, point -> {
 						Vec3 hit = EntityHitboxSight.intersection(eye, point, box);
-						return hit != null && ObservationVisibility.clearOfBlocks(world, context, eye, hit, blockers);
+						return hit != null && ObservationVisibility.clearOfBlocks(sceneWorld, context, eye, hit, blockers);
 					}) != null;
 					check(actual == expected, "entity sight with blockers matches the full trace for " + box + " from " + eye);
-					assertions++;
-					if (expected) bodiesSeen++;
-					else bodiesHidden++;
+					localAssertions++;
+					if (expected) localBodiesSeen++;
+					else localBodiesHidden++;
 				}
-				BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 				for (int cell = 0; cell < 20; cell++) {
 					cursor.set(random.nextInt(-5, 6), random.nextInt(60, 71), random.nextInt(-5, 6));
-					boolean expected = referenceSeesCell(world, context, eye, view, cursor.immutable());
-					boolean actual = ObservationVisibility.seesCell(world, context, eye, view, cursor);
+					boolean expected = referenceSeesCell(sceneWorld, context, eye, view, cursor.immutable());
+					boolean actual = ObservationVisibility.seesCell(sceneWorld, context, eye, view, cursor);
 					check(actual == expected, "cell sight with blockers matches the full trace at " + cursor + " from " + eye + " looking " + view);
-					assertions++;
-					if (expected) seen++;
-					else hidden++;
+					localAssertions++;
+					if (expected) localSeen++;
+					else localHidden++;
 				}
 			}
+			return new int[]{localAssertions, localSeen, localHidden, localBodiesSeen, localBodiesHidden};
+		}).toArray(int[][]::new);
+		int seen = 0, hidden = 0, bodiesSeen = 0, bodiesHidden = 0;
+		for (int[] row : counts) {
+			assertions += row[0];
+			seen += row[1];
+			hidden += row[2];
+			bodiesSeen += row[3];
+			bodiesHidden += row[4];
 		}
 		check(seen > 1000 && hidden > 1000, "the random scenes cover both seen and hidden cells: " + seen + " seen, " + hidden + " hidden");
 		check(bodiesSeen > 1000 && bodiesHidden > 1000, "the random scenes cover both seen and hidden bodies: " + bodiesSeen + " seen, " + bodiesHidden + " hidden");
 		assertions++;
 		assertions++;
 		// A ray millions of blocks long, where the trace's grid stepping drifts past a block corner: traced in full.
-		states.clear();
-		states.put(new BlockPos(26047999, 64, 13024000), Blocks.STONE.defaultBlockState());
+		BlockState stone = Blocks.STONE.defaultBlockState();
+		BlockGetter farWorld = new BlockGetter() {
+			@Override public BlockEntity getBlockEntity(BlockPos position) { return null; }
+			@Override public BlockState getBlockState(BlockPos position) {
+				return position.getX() == 26047999 && position.getY() == 64 && position.getZ() == 13024000 ? stone : air;
+			}
+			@Override public FluidState getFluidState(BlockPos position) { return air.getFluidState(); }
+			@Override public int getHeight() { return 384; }
+			@Override public int getMinY() { return -64; }
+		};
 		Vec3 farEye = new Vec3(-29600000.0D, 64.5D, -14799995.149D);
 		Vec3 farView = new Vec3(2, 0, 1).normalize();
 		BlockPos farCell = new BlockPos(29600000, 64, 14800000);
-		check(ObservationVisibility.seesCell(world, context, farEye, farView, farCell) == referenceSeesCell(world, context, farEye, farView, farCell),
-				"a very long ray is traced in full, as before");
+		java.util.concurrent.CompletableFuture<Boolean> farRef = java.util.concurrent.CompletableFuture.supplyAsync(
+				() -> referenceSeesCell(farWorld, context, farEye, farView, farCell));
+		boolean farActual = ObservationVisibility.seesCell(farWorld, context, farEye, farView, farCell);
+		check(farActual == farRef.join(), "a very long ray is traced in full, as before");
 		assertions++;
 		// A body pressed into a wall beside an eye 0.00015 from it: the nearest ray is shorter than vanilla's minimum
 		// shape-test length and misses, so the body is seen, though a longer ray found the stone first.

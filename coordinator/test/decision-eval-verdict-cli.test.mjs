@@ -44,6 +44,19 @@ function run(args) {
 	return new Promise((resolve) => execFile(process.execPath, [compareCli, ...args], { timeout: 60_000 }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
 }
 
+async function mapLimit(items, limit, fn) {
+	const results = new Array(items.length);
+	let next = 0;
+	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+		while (next < items.length) {
+			const i = next++;
+			results[i] = await fn(items[i], i);
+		}
+	});
+	await Promise.all(workers);
+	return results;
+}
+
 async function withFiles(fn) {
 	const root = await mkdtemp(path.join(tmpdir(), 'decision-eval-verdict-'));
 	const write = async (name, value) => { const file = path.join(root, name); await writeFile(file, JSON.stringify(value)); return file; };
@@ -282,6 +295,7 @@ test('random mixes of declared, undeclared and empty inputs never PASS or FAIL u
 		const pick = (list) => list[Math.floor(rnd() * list.length)];
 		const TRIALS = 60;
 		const seen = { 0: 0, 1: 0, 2: 0, 3: 0 };
+		const specs = [];
 		for (let trial = 0; trial < TRIALS; trial += 1) {
 			const arms = {};
 			const useManifest = rnd() < 0.25;
@@ -310,6 +324,10 @@ test('random mixes of declared, undeclared and empty inputs never PASS or FAIL u
 				}
 				arms[arm] = files;
 			}
+			const baselineNull = rnd() < 0.3;
+			specs.push({ trial, arms, useManifest, baselineNull });
+		}
+		await mapLimit(specs, 6, async ({ trial, arms, useManifest, baselineNull }) => {
 			// The oracle, written from the rule rather than from compare's code.
 			let refused = false;
 			let known = true;
@@ -348,7 +366,7 @@ test('random mixes of declared, undeclared and empty inputs never PASS or FAIL u
 				const required = Object.entries(declaredBy).flatMap(([arm, set]) => [...set].map((k) => ({ arm, caseId: k.split('|')[0], sample: Number(k.split('|')[1]) })));
 				extra.push('--screen-manifest', await write(`t${trial}-manifest.json`, { required }));
 			}
-			const baseline = rnd() < 0.3 ? null : paths.baseline;
+			const baseline = baselineNull ? null : paths.baseline;
 			if (baseline === null) {
 				// Candidate-only: the oracle covers only the candidate arm, and a manifest naming the absent baseline is refused.
 				const result = checkArm(arms.candidate);
@@ -360,7 +378,7 @@ test('random mixes of declared, undeclared and empty inputs never PASS or FAIL u
 				'--out', out, '--judge', 'off', '--spot-check', '0', ...extra]);
 			seen[result.code] = (seen[result.code] ?? 0) + 1;
 			const label = `trial ${trial}: ${JSON.stringify({ useManifest, baseline: baseline !== null, arms: Object.fromEntries(Object.entries(arms).map(([a, fs]) => [a, fs.map((f) => `${f.kind}:${f.caseIds.join('+')}:${f.offset}+${f.n}:${f.rows.length}`)])) })}`;
-			if (refused) { assert.equal(result.code, 2, `${label} must be refused\n${result.stdout}`); continue; }
+			if (refused) { assert.equal(result.code, 2, `${label} must be refused\n${result.stdout}`); return; }
 			assert.notEqual(result.code, 2, `${label} was refused: ${result.stderr}`);
 			if (!known) {
 				assert.equal(result.code, 3, `${label} has an unknown plan and must be INCONCLUSIVE`);
@@ -369,7 +387,7 @@ test('random mixes of declared, undeclared and empty inputs never PASS or FAIL u
 					const c = r.cases.find((x) => x.id === 'a0')?.[arm];
 					if (declaredBy[arm].size) assert.equal(c.n + c.errors + c.ungraded, declaredBy[arm].size, `${label}: ${arm} keeps its declared denominator`);
 				}
-				continue;
+				return;
 			}
 			if (result.code === 0 || result.code === 1) {
 				const r = JSON.parse(await readFile(path.join(out, 'report.json'), 'utf8'));
@@ -381,7 +399,7 @@ test('random mixes of declared, undeclared and empty inputs never PASS or FAIL u
 				if (result.code === 0) assert.ok(r.coverage.incompleteFraction <= 0.1, `${label}: PASS needs coverage`);
 				else assert.ok(r.cases[0].candidate.n >= Math.ceil(plannedPerArm('candidate') / 2), `${label}: FAIL needs the case's minimum evidence`);
 			}
-		}
+		});
 		assert.ok(seen[2] > 0 && seen[3] > 0 && seen[0] + seen[1] > 0, `the generator reaches refusals, INCONCLUSIVE and decisions: ${JSON.stringify(seen)}`);
 	});
 });
@@ -489,6 +507,7 @@ test('random confirmation inputs never decide unless every row is declared, in t
 		const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
 		const pick = (list) => list[Math.floor(rnd() * list.length)];
 		const seen = {};
+		const specs = [];
 		for (let trial = 0; trial < 30; trial += 1) {
 			const useManifest = rnd() < 0.25;
 			const arms = {};
@@ -513,6 +532,9 @@ test('random confirmation inputs never decide unless every row is declared, in t
 				}
 				arms[arm] = files;
 			}
+			specs.push({ trial, useManifest, arms });
+		}
+		await mapLimit(specs, 6, async ({ trial, useManifest, arms }) => {
 			// Oracle from the rule. Screen identities are samples 0-2 of every case in both arms.
 			const isScreen = (k) => Number(k.split('|')[1]) <= 2;
 			const inCorpus = (k) => !k.startsWith('not-in-corpus|');
@@ -549,17 +571,17 @@ test('random confirmation inputs never decide unless every row is declared, in t
 				...paths.baseline.flatMap((f) => ['--confirm-baseline', f]), '--out', out, '--judge', 'off', '--spot-check', '0', ...extra]);
 			seen[result.code] = (seen[result.code] ?? 0) + 1;
 			const label = `trial ${trial}: ${JSON.stringify({ useManifest, arms: Object.fromEntries(Object.entries(arms).map(([a, fs]) => [a, fs.map((f) => `${f.kind}:${f.caseIds.length}:${f.offset}+${f.n}:${f.rows.length}`)])) })}`;
-			if (refused) { assert.equal(result.code, 2, `${label} must be refused\n${result.stdout}`); continue; }
+			if (refused) { assert.equal(result.code, 2, `${label} must be refused\n${result.stdout}`); return; }
 			assert.notEqual(result.code, 2, `${label} was refused: ${result.stderr}`);
 			const r = JSON.parse(await readFile(path.join(out, 'report.json'), 'utf8'));
-			if (!known) { assert.equal(result.code, 3, `${label}: unknown confirmation plan must be INCONCLUSIVE`); assert.equal(r.confirm.verdict, 'INCONCLUSIVE'); continue; }
+			if (!known) { assert.equal(result.code, 3, `${label}: unknown confirmation plan must be INCONCLUSIVE`); assert.equal(r.confirm.verdict, 'INCONCLUSIVE'); return; }
 			// The screen is INCONCLUSIVE, so the final verdict is the confirmation's; its f3 unit wants the declared samples.
 			// A flagged case the confirmation does not declare in either arm still needs --confirm-samples (3) per arm.
 			const declaredCount = (c) => [...declaredBy.candidate, ...declaredBy.baseline].filter((k) => k.startsWith(`${c}|`)).length;
 			const wanted = f3.reduce((sum, c) => sum + (declaredCount(c) || 6), 0);
 			assert.equal(r.confirm.units[0].coverage.wanted, wanted, `${label}: the confirmation denominator is its declared plan`);
 			if (result.code !== 3) assert.ok(r.confirm.units[0].complete, `${label}: a decision needs a complete unit`);
-		}
+		});
 		assert.ok(seen[2] > 0 && seen[3] > 0 && (seen[0] ?? 0) + (seen[1] ?? 0) > 0, `the generator reaches refusals, INCONCLUSIVE and decisions: ${JSON.stringify(seen)}`);
 	});
 });

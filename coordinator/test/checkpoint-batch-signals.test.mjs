@@ -13,7 +13,7 @@ test('checkpoint batch ends its running games and cleans up at once on SIGTERM',
 	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'HANG'), '');
 	try {
 		const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200' }, stdio: ['ignore', 'pipe', 'pipe'] });
+			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50' }, stdio: ['ignore', 'pipe', 'pipe'] });
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		let out = '';
 		await new Promise((resolve, reject) => {
@@ -39,7 +39,7 @@ test('checkpoint batch copies the replay and world of a running game before it d
 	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'HANG'), '');
 	try {
 		const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200' }, stdio: ['ignore', 'pipe', 'pipe'] });
+			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50' }, stdio: ['ignore', 'pipe', 'pipe'] });
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		let out = '';
 		await new Promise((resolve, reject) => {
@@ -62,7 +62,7 @@ test('checkpoint batch keeps a machine whose running game\'s replays could not b
 	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'HANG'), '');
 	try {
 		const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200' }, stdio: ['ignore', 'pipe', 'pipe'] });
+			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50' }, stdio: ['ignore', 'pipe', 'pipe'] });
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		let out = '';
 		await new Promise((resolve, reject) => {
@@ -84,7 +84,7 @@ test('checkpoint batch cancels a long upload on SIGTERM and cleans up at once', 
 	writeFileSync(path.join(root, 'BLOCKSCP'), '');
 	try {
 		const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200' }, stdio: ['ignore', 'pipe', 'pipe'] });
+			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50' }, stdio: ['ignore', 'pipe', 'pipe'] });
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		// Wait until both machines are stuck uploading their arm package.
 		for (let i = 0; i < 300 && (existsSync(path.join(root, 'blocked.log')) ? readFileSync(path.join(root, 'blocked.log'), 'utf8').trim().split('\n').length : 0) < 2; i++) await new Promise(r => setTimeout(r, 100));
@@ -105,7 +105,7 @@ test('checkpoint batch copies the replay and world again at the end when SIGTERM
 	writeFileSync(path.join(root, 'RECORD'), ''); writeFileSync(path.join(root, 'bx_bbbbbbbb/BROKEN'), ''); writeFileSync(path.join(root, 'bx_aaaaaaaa/HANG'), '');
 	writeFileSync(path.join(root, 'STALLSALVAGE'), '');
 	const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200', CHECKPOINT_SIGNAL_BUDGET_MS: '20000' }, stdio: ['ignore', 'pipe', 'pipe'] });
+		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50', CHECKPOINT_SIGNAL_BUDGET_MS: '20000' }, stdio: ['ignore', 'pipe', 'pipe'] });
 	try {
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		const stalled = path.join(root, 'salvage-stalled');
@@ -131,7 +131,7 @@ test('checkpoint batch copies what a finished game already packed when SIGTERM c
 	writeFileSync(path.join(root, 'RECORD'), ''); writeFileSync(path.join(root, 'bx_bbbbbbbb/HANG'), ''); writeFileSync(path.join(root, 'STALLFETCH'), '');
 	// bx_aaaaaaaa's game finishes and its normal copy hangs; bx_bbbbbbbb's game runs on.
 	const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200', CHECKPOINT_SIGNAL_BUDGET_MS: '20000' }, stdio: ['ignore', 'pipe', 'pipe'] });
+		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50', CHECKPOINT_SIGNAL_BUDGET_MS: '20000' }, stdio: ['ignore', 'pipe', 'pipe'] });
 	try {
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		const stalled = path.join(root, 'fetch-stalled');

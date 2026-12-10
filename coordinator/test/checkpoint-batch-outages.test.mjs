@@ -13,13 +13,13 @@ test('checkpoint batch drops no machine while boat itself is unreachable for a w
 	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'SLOW'), '');
 	try {
 		const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200', CHECKPOINT_LOST_AFTER_MS: '1000' }, stdio: ['ignore', 'pipe', 'pipe'] });
+			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50', CHECKPOINT_LOST_AFTER_MS: '500' }, stdio: ['ignore', 'pipe', 'pipe'] });
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		let out = '', outage = false;
 		child.stdout.on('data', chunk => {
 			out += chunk;
-			// Boat goes away right after the first game is home (one machine idle, one mid-game) for 3 s: past LOST_AFTER_MS, inside the outage grace.
-			if (!outage && /finished nether/.test(out)) { outage = true; writeFileSync(path.join(root, 'OUTAGE'), ''); setTimeout(() => rmSync(path.join(root, 'OUTAGE'), { force: true }), 3_000); }
+			// Boat goes away right after the first game is home (one machine idle, one mid-game) for 1.5 s: past LOST_AFTER_MS, inside the outage grace.
+			if (!outage && /finished nether/.test(out)) { outage = true; writeFileSync(path.join(root, 'OUTAGE'), ''); setTimeout(() => rmSync(path.join(root, 'OUTAGE'), { force: true }), 1_500); }
 		});
 		assert.equal(await exited, 0);
 		assert.ok(outage, 'the outage happened');
@@ -35,14 +35,14 @@ test('checkpoint batch drops no machine when boat comes back in the middle of a 
 	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'SLOW'), '');
 	try {
 		const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200', CHECKPOINT_LOST_AFTER_MS: '1000' }, stdio: ['ignore', 'pipe', 'pipe'] });
+			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50', CHECKPOINT_LOST_AFTER_MS: '500' }, stdio: ['ignore', 'pipe', 'pipe'] });
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		let out = '', outage = false;
 		child.stdout.on('data', chunk => {
 			out += chunk;
-			// Boat goes away for at least 3 s (past LOST_AFTER_MS) and comes back exactly between a refused sign-in upload and
+			// Boat goes away for at least 1.5 s (past LOST_AFTER_MS) and comes back exactly between a refused sign-in upload and
 			// the batch asking boat about that machine: the launch's failure and the pass's failure both end in one answer.
-			if (!outage && /finished nether/.test(out)) { outage = true; writeFileSync(path.join(root, 'OUTAGE'), ''); setTimeout(() => writeFileSync(path.join(root, 'OUTAGE_ENDS_AT_UPLOAD'), ''), 3_000); }
+			if (!outage && /finished nether/.test(out)) { outage = true; writeFileSync(path.join(root, 'OUTAGE'), ''); setTimeout(() => writeFileSync(path.join(root, 'OUTAGE_ENDS_AT_UPLOAD'), ''), 1_500); }
 		});
 		assert.equal(await exited, 0);
 		assert.ok(outage && !existsSync(path.join(root, 'OUTAGE_ENDS_AT_UPLOAD')), 'the outage ended at a sign-in upload');
@@ -57,14 +57,14 @@ test('checkpoint batch drops no machine during an outage longer than the drop wa
 	const root = setup();
 	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'SLOW'), '');
 	try {
-		// LOST_AFTER_MS 200 makes the drop wait during an outage 1.2 s; boat stays away for 4 s.
+		// LOST_AFTER_MS 200 makes the drop wait during an outage 1.2 s; boat stays away for 2.2 s.
 		const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200', CHECKPOINT_LOST_AFTER_MS: '200' }, stdio: ['ignore', 'pipe', 'pipe'] });
+			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50', CHECKPOINT_LOST_AFTER_MS: '200' }, stdio: ['ignore', 'pipe', 'pipe'] });
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		let out = '', outage = false;
 		child.stdout.on('data', chunk => {
 			out += chunk;
-			if (!outage && /finished nether/.test(out)) { outage = true; writeFileSync(path.join(root, 'OUTAGE'), ''); setTimeout(() => rmSync(path.join(root, 'OUTAGE'), { force: true }), 4_000); }
+			if (!outage && /finished nether/.test(out)) { outage = true; writeFileSync(path.join(root, 'OUTAGE'), ''); setTimeout(() => rmSync(path.join(root, 'OUTAGE'), { force: true }), 2_200); }
 		});
 		assert.equal(await exited, 0);
 		assert.ok(outage, 'the outage happened');

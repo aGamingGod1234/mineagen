@@ -12,7 +12,7 @@ test('checkpoint batch keeps the first cleanup pass inside the signal\'s budget 
 	const root = setup();
 	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'HANG'), '');
 	const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200', CHECKPOINT_SIGNAL_BUDGET_MS: '12000' }, stdio: ['ignore', 'pipe', 'pipe'] });
+		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50', CHECKPOINT_SIGNAL_BUDGET_MS: '6000' }, stdio: ['ignore', 'pipe', 'pipe'] });
 	try {
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		let out = '';
@@ -43,7 +43,7 @@ test('checkpoint batch cuts a stalled retirement on SIGTERM and still deletes th
 	const root = setup();
 	writeFileSync(path.join(root, 'STALL_AT_SIGNOFF'), '');
 	const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200', CHECKPOINT_SIGNAL_BUDGET_MS: '12000' }, stdio: ['ignore', 'pipe', 'pipe'] });
+		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50', CHECKPOINT_SIGNAL_BUDGET_MS: '6000' }, stdio: ['ignore', 'pipe', 'pipe'] });
 	try {
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		// Every game ends quickly, so a machine with no further game is retired, and its sign-in removal stalls.
@@ -69,7 +69,7 @@ test('checkpoint batch cuts a stalled drop of a lost machine on SIGTERM and stil
 	writeFileSync(path.join(root, 'bx_bbbbbbbb/BROKEN'), ''); writeFileSync(path.join(root, 'bx_aaaaaaaa/HANG'), '');
 	writeFileSync(path.join(root, 'STALL_AT_SIGNOFF'), '');
 	const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200', CHECKPOINT_SIGNAL_BUDGET_MS: '12000' }, stdio: ['ignore', 'pipe', 'pipe'] });
+		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50', CHECKPOINT_SIGNAL_BUDGET_MS: '6000' }, stdio: ['ignore', 'pipe', 'pipe'] });
 	try {
 		let code = null;
 		const exited = new Promise(resolve => child.on('exit', c => { code = c; resolve(); }));
