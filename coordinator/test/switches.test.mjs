@@ -231,6 +231,7 @@ const READS = [
 	['travel.retraceFightThrough', 'src/main/java/dev/agaminggod/mineagen/protocol/ProtocolCodec.java', 'Switches.get("travel.retraceFightThrough")'],
 	['travel.retraceFightThrough', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("travel.retraceFightThrough")'],
 	['travel.cutBamboo', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.cutBamboo")'],
+	['find.swimDrop', 'coordinator/src/find-eyes.mjs', "getSwitch('find.swimDrop', environment)"],
 ];
 
 test('every reader reads its switch through the registry, and no switch variable is parsed anywhere else', () => {

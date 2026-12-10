@@ -149,6 +149,11 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'find.eyeLongLegs', env: 'MINEAGEN_EYE_LONG_LEGS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The eye search walks up to 300 blocks between throws while the eye keeps its bearing or the throw\'s crossing puts the stronghold far ahead, counts its search circle from the last throw, and walks on instead of throwing over the sea: a 27 Nov twelve-eyes game threw 8 eyes 60 blocks apart on one bearing over an ocean, lost 7 and never reached a stronghold about 1,000 blocks off; off is the A/B off arm.',
 		readers: ['coordinator/src/find-eyes.mjs longLegs (per call)'] }),
+	// coordinator/src/find-eyes.mjs swimDrop(): per call.
+	entry({ name: 'find.swimDrop', env: 'MINEAGEN_FIND_SWIM_DROP', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'The eye search\'s swim hops from a bank aim up to 8 blocks below the feet, not 2, so a body stopped on its own bridge high over a lake with no blocks drops into the water and swims on. In eye room g6 main stalled at that gap in 6 of 10 runs (about 650 refusals in 15 min).',
+		readers: ['coordinator/src/find-eyes.mjs swimDrop (per call)'],
+		temporary: { retireBy: '2027-01-15', retireTest: 'Eye room g6, 10 runs a arm: runs that stall at a lake gap main 6/10 v branch 0/10, room passes no worse, and two water rooms no worse; then default on.' } }),
 	// coordinator/src/skill-fits.mjs routeLine and coordinator/src/live-task-view.mjs openOrder: per call.
 	entry({ name: 'route.eyesHold', env: 'MINEAGEN_EYES_HOLD', side: 'coordinator', default: true,
 		parser: Object.freeze({ id: 'off-if:0|off', kind: 'boolean', unset: true, parse: (raw) => !['0', 'off'].includes(String(raw)) }), status: 'default-on',
