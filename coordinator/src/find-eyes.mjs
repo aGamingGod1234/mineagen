@@ -3,6 +3,7 @@ import { getSwitch } from './switches.mjs';
 
 const EYE = 'minecraft:ender_eye';
 export const longLegs = (environment = process.env) => getSwitch('find.eyeLongLegs', environment).value;
+export const swimDrop = (environment = process.env) => getSwitch('find.swimDrop', environment).value;
 export const STRONGHOLD_BLOCKS = ['stone_bricks', 'mossy_stone_bricks', 'cracked_stone_bricks', 'iron_bars', 'end_portal_frame'].map(id => `minecraft:${id}`);
 export const eyesHeld = o => (o.inventory?.items ?? []).filter(r => r.itemId === EYE).reduce((n, r) => n + r.count, 0);
 export const eyeTarget = target => /^(minecraft:)?stronghold$/.test(target.structure ?? '');
@@ -438,7 +439,11 @@ export async function followEyes(target, body, { observation: initial, deadline,
 					if (step < 3) break;
 					// From the bank the water surface is a block or two below the feet; afloat it is where the body is.
 					let swam = null;
-					for (const dy of o.player.inWater === true ? [0, -1] : [-1, -2]) {
+					// find.swimDrop: from a bridge or high bank the water is further down (eye room g6: the body stood on its own
+					// bridge 4-5 blocks above the lake with no blocks left; hops aimed 1-2 below the feet were air, every re-ask
+					// stopped there, about 650 times in 15 min). Deeper aims reach it: the walk drops up to 12 blocks into deep water.
+					const aims = o.player.inWater === true ? [0, -1] : swimDrop() ? [-1, -2, -3, -4, -5, -6, -7, -8] : [-1, -2];
+					for (const dy of aims) {
 						swam = await act('move_to', { x: from.x + d.x * step, y: Math.floor(o.player.y) + dy, z: from.z + d.z * step, tolerance: 2, sprint: false }, { breathStop: true });
 						if (!(swam?.find?.eyes?.stoppedBy === 'NO_STANDABLE_PATH')) break;
 					}
