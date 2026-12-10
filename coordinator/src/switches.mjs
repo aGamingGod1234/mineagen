@@ -386,6 +386,13 @@ export const SWITCHES = Object.freeze([
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'A coordinator default reflex rests 60 s after the loop limits switch it off instead of staying off for the game; the End edge step-away was lost in 14 of 24 End games.',
 		readers: ['ReflexScheduler.java rearmTicks (per disable)'] }),
+	// coordinator/src/schema.mjs validateAction travel_to, ProtocolCodec.java travel_to and ServerActionExecutor.java
+	// retrace: per call; property or env.
+	entry({ name: 'travel.retraceFightThrough', env: 'MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH', property: 'mineagen.travel.retraceFightThrough', side: 'both', default: false,
+		parser: ON_WORD, propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'The walking legs of a retrace take fightThrough as a plain trip does (and fight beatable mobs when it is unset and instincts are on); off keeps the schema and codec refusal and legs that stop for any hostile. Retrace room with a zombie on the trail, 10 runs a side (10 Dec): arrived 10/10 on against 0/10 off, deaths 0 v 0, mean damage 0.24 HP.',
+		readers: ['coordinator/src/schema.mjs validateAction (per call; env only)', 'ProtocolCodec.java validate travel_to (per call; property or env)', 'ServerActionExecutor.java retrace (per call; property or env)'],
+		temporary: { retireBy: '2026-12-31', retireTest: 'The B2 game test: a paired fresh-game batch, on against off, shows no drop in progress or rise in deaths (Nether and mob packs included) before the switch turns on.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

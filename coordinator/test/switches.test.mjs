@@ -227,6 +227,9 @@ const READS = [
 	['respawn.restFirst', 'coordinator/src/night-cover.mjs', "getSwitch('respawn.restFirst', environment)"],
 	['clock.thinkFreeze', 'coordinator/src/think-freeze.mjs', "getSwitch('clock.thinkFreeze', environment)"],
 	['perception.spawnerPlatform', 'src/main/java/dev/agaminggod/mineagen/server/perception/FarSight.java', 'Switches.get("perception.spawnerPlatform")'],
+	['travel.retraceFightThrough', 'coordinator/src/schema.mjs', "getSwitch('travel.retraceFightThrough')"],
+	['travel.retraceFightThrough', 'src/main/java/dev/agaminggod/mineagen/protocol/ProtocolCodec.java', 'Switches.get("travel.retraceFightThrough")'],
+	['travel.retraceFightThrough', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("travel.retraceFightThrough")'],
 ];
 
 test('every reader reads its switch through the registry, and no switch variable is parsed anywhere else', () => {
@@ -408,9 +411,11 @@ public class SwitchesParity {
 				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_REFLEX_HOLD_RUN")).trim()),
 				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_EAT_THROUGH")).trim()),
 				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_THROW_ROOM")).trim()),
-				"true".equalsIgnoreCase(p.getOrDefault("mineagen.watch", "false").trim()), strikeRearm, defaultRearm };
+				"true".equalsIgnoreCase(p.getOrDefault("mineagen.watch", "false").trim()), strikeRearm, defaultRearm,
+				// travel.retraceFightThrough is new (no old reader): what its parsers mean, property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.travel.retraceFightThrough")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH")).trim()) };
 		String[] names = { "instincts", "travel.walkAround", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm" };
+				"fight.forestHunt", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "travel.retraceFightThrough" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

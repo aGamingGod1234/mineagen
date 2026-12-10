@@ -45,10 +45,11 @@ public final class ServerRetraceController implements ServerController {
  public ServerRetraceController resumeWith(String arguments) { resumeArguments=arguments; return this; }
  /** The trip's fight rules, passed to every walking leg as plain travel_to takes them (b2 step 2d): fightThrough:true fights
   *  a hostile on the trail and goes on, fightThrough:false keeps every stop, unset under the instincts arm fights a lone
-  *  beatable mob. Before, retrace legs always stopped for a hostile and the schema refused fightThrough with retrace. */
- private boolean fightThrough,fightsBeatable,fightThroughOff;
- public ServerRetraceController fights(boolean through,boolean beatable,boolean off) { fightThrough=through;fightsBeatable=beatable;fightThroughOff=off; return this; }
- private ServerTravelController walk(ServerTravelController travel) { return travel.fightThrough(fightThrough).fightsBeatable(fightsBeatable).fightThroughOff(fightThroughOff); }
+  *  beatable mob. Behind the travel.retraceFightThrough switch (default off): off leaves every walking leg with no fight
+  *  settings, so it stops for any hostile, and the schema refuses fightThrough with retrace, as before. */
+ private boolean fightThrough,fightsBeatable,fightThroughOff,fightsOn;
+ public ServerRetraceController fights(boolean enabled,boolean through,boolean beatable,boolean off) { fightsOn=enabled;fightThrough=through;fightsBeatable=beatable;fightThroughOff=off; return this; }
+ private ServerTravelController walk(ServerTravelController travel) { return fightsOn ? travel.fightThrough(fightThrough).fightsBeatable(fightsBeatable).fightThroughOff(fightThroughOff) : travel; }
 
  public ServerRetraceController(String dimension,double x,double y,double z,double tolerance,long timeoutMs,boolean build,String stop,Float health,BiPredicate<ServerPlayer,BlockPos> modify,java.util.function.IntFunction<ServerController> shaft,long startedAt) {
   this.dimension=dimension;this.x=x;this.y=y;this.z=z;this.tolerance=tolerance;this.timeoutMs=timeoutMs;this.build=build;this.stop=stop;this.health=health;this.modify=modify;this.shaft=shaft;this.startedAt=startedAt;

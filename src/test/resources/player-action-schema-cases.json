@@ -112,6 +112,8 @@
   {"name":"shelter opening must be horizontal","valid":false,"action":{"type":"build_shelter","x":83,"y":73,"z":91,"opening":"up","itemId":"minecraft:cobblestone","timeoutMs":120000}},
   {"name":"shelter location needs integer block coordinates","valid":false,"action":{"type":"build_shelter","x":83.5,"y":73,"z":91,"opening":"east","itemId":"minecraft:cobblestone","timeoutMs":120000}},
   {"name":"shelter roof is a boolean","valid":false,"action":{"type":"build_shelter","x":83,"y":73,"z":91,"opening":"east","itemId":"minecraft:cobblestone","timeoutMs":120000,"roof":"yes"}},
+  {"name":"travel_to refuses fightThrough with retrace while travel.retraceFightThrough is off (the default)","valid":false,"action":{"type":"travel_to","x":4,"y":70,"z":0,"retrace":true,"fightThrough":true}},
+  {"name":"travel_to keeps fightThrough:false with retrace","valid":true,"action":{"type":"travel_to","x":4,"y":70,"z":0,"retrace":true,"fightThrough":false}},
   {"name":"travel_to keeps complete search boundary","valid":true,"action":{"type":"travel_to","x":4,"y":70,"z":0,"retrace":true,"boundaryX":0.5,"boundaryZ":0.5,"boundaryRadius":16}},
   {"name":"travel_to rejects invalid search boundary boundaryZ","valid":false,"action":{"type":"travel_to","x":4,"y":70,"z":0,"retrace":true,"boundaryX":0.5,"boundaryRadius":16}},
   {"name":"travel_to rejects invalid search boundary boundaryRadius","valid":false,"action":{"type":"travel_to","x":4,"y":70,"z":0,"retrace":true,"boundaryX":0.5,"boundaryZ":0.5,"boundaryRadius":0}},

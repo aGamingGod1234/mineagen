@@ -216,9 +216,20 @@ test('fight_target and use_ranged count mode: untilItem with untilCount, roof on
 	assert.equal(validateAction({ type: 'fight_until', mob: 'minecraft:enderman', untilItem: 'minecraft:ender_pearl', untilCount: 2, roof: true }).roof, true);
 });
 
-test('travel_to takes fightThrough with retrace:true, and still checks its type', () => {
+test('travel_to refuses fightThrough:true with retrace:true unless travel.retraceFightThrough is on', () => {
 	const base = { type: 'travel_to', x: 0.5, y: 80, z: 36.5, retrace: true };
-	assert.doesNotThrow(() => validateAction({ ...base, fightThrough: true }));
-	assert.doesNotThrow(() => validateAction({ ...base, fightThrough: false }));
-	assert.throws(() => validateAction({ ...base, fightThrough: 'yes' }), /fightThrough/);
+	const withSwitch = (value, run) => {
+		const before = process.env.MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH;
+		if (value === undefined) delete process.env.MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH; else process.env.MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH = value;
+		try { run(); } finally { if (before === undefined) delete process.env.MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH; else process.env.MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH = before; }
+	};
+	for (const off of [undefined, 'off']) withSwitch(off, () => {
+		assert.throws(() => validateAction({ ...base, fightThrough: true }), /fightThrough does not apply to retrace:true/);
+		assert.doesNotThrow(() => validateAction({ ...base, fightThrough: false }));
+		assert.doesNotThrow(() => validateAction({ ...base, retrace: false, fightThrough: true }));
+	});
+	withSwitch('on', () => {
+		assert.doesNotThrow(() => validateAction({ ...base, fightThrough: true }));
+		assert.throws(() => validateAction({ ...base, fightThrough: 'yes' }), /fightThrough/);
+	});
 });

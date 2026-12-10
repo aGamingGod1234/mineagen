@@ -660,6 +660,11 @@ public final class ProtocolCodec {
 		if (present(command, "stopWhenSeen")) requireIdentifier(command, "stopWhenSeen");
 		if (present(command, "minHealth")) requireFiniteRange(command, "minHealth", 0.0D, 20.0D);
 		if (present(command, "fightThrough")) requireBoolean(command, "fightThrough");
+		// travel.retraceFightThrough (default off) lets the walking legs of a retrace fight through.
+		if (present(command, "fightThrough") && command.get("fightThrough").getAsBoolean() && present(command, "retrace") && command.get("retrace").getAsBoolean()
+				&& !dev.agaminggod.mineagen.server.Switches.get("travel.retraceFightThrough")) {
+			throw invalidField("fightThrough does not apply to retrace:true");
+		}
 		if (present(command, FIELD_TIMEOUT_MS)) requireDuration(command, FIELD_TIMEOUT_MS);
 	}
 

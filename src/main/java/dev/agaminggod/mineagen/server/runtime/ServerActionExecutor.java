@@ -909,7 +909,8 @@ public final class ServerActionExecutor {
         JsonObject shaft=new JsonObject();shaft.addProperty("pattern","shaft");shaft.addProperty("y",toY);shaft.addProperty("maxShaftY",toY);for (String option : java.util.List.of("throughCaves", "discard", "sealFluids", "stopWhenSeen")) if (arguments.has(option)) shaft.add(option, arguments.get(option).deepCopy());shaft.addProperty("timeoutMs",arguments.has("timeoutMs")?integer(arguments,"timeoutMs"):300_000L);
         return digController(shaft);
        },GameClock.nowMs()).resumeWith(arguments.toString())
-       .fights(arguments.has("fightThrough") && bool(arguments,"fightThrough"),
+       // Off (the default): retrace legs keep no fight settings and stop for any hostile, as before.
+       .fights(dev.agaminggod.mineagen.server.Switches.get("travel.retraceFightThrough"),arguments.has("fightThrough") && bool(arguments,"fightThrough"),
         !arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled(),
         arguments.has("fightThrough") && !bool(arguments,"fightThrough")));
     }

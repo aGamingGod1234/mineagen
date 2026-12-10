@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { MultiplexedServerBridge } from '../../coordinator/src/protocol-v2.mjs';
 import { HeadlessRconClient } from '../../coordinator/src/headless-rcon.mjs';
 import { normalizeReflexEntries } from '../../coordinator/src/reflexes.mjs';
+import { getSwitch } from '../../coordinator/src/switches.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { installTickRate, fixtureTickRate } from './watch-replay.mjs';
 import { damageCounter, recordDamageEvidence, deathCounter, recordDeathEvidence } from './lib/damage-counter.mjs';
@@ -159,7 +160,8 @@ try {
 	// retraceFight: the walk back along the remembered route meets a zombie on the trail. The course is walked out and
 	// back first, so the route memory holds it; then retrace:true with fightThrough:true goes on past the zombie (fighting
 	// it when it closes in) and arrives. Pass = the trip arrives with no death; killing the zombie is not required, as a
-	// player who slips past it has done the job. RETRACE_FIGHT_THROUGH=0 retraces without it: the leg stops HOSTILE_NEAR.
+	// player who slips past it has done the job. Needs MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH=on (the room passes it to the
+	// server); with the switch off, or RETRACE_FIGHT_THROUGH=0, it retraces without fightThrough and the leg stops HOSTILE_NEAR.
 	if (only.length === 0 || only.includes('retraceFight')) {
 		await rate.normalRate();
 		await command('time set noon'); await resetCourse();
@@ -169,7 +171,7 @@ try {
 		const back = await (await startAction('travel_to', { x: 0.5, y: 80, z: 0.5, tolerance: 1, build: false, timeoutMs: 60000, fightThrough: false })).result;
 		await zombie();
 		const before = await zombies();
-		const ask = process.env.RETRACE_FIGHT_THROUGH !== '0';
+		const ask = process.env.RETRACE_FIGHT_THROUGH !== '0' && getSwitch('travel.retraceFightThrough').value;
 		const endPlay = await startPlay();
 		const trip = await startAction('travel_to', { x: 0.5, y: 80, z: 36.5, tolerance: 2, build: false, retrace: true, timeoutMs: 60000, ...(ask ? { fightThrough: true } : {}) });
 		const result = await trip.result;
