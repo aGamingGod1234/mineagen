@@ -37,21 +37,24 @@ test('refused and replaced calls stay on separate lines, and unasked kit minutes
 	call(c, { id: 'w1', m: 16, result: { state: 'FAILED', reasonCode: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' }, success: false });
 	// A kit habit outside any gate: 3 minutes of call, 60 s of it the asked item.
 	call(c, { id: 'k1', m: 20, endM: 23, result: { state: 'SUCCEEDED', reasonCode: 'OBTAINED', held: 1, asked: 1, kit: ['crafted iron_chestplate'], seconds: 60 } });
+	// kit.tripOverrule: an obtain that skipped the iron trip is one overrule.
+	call(c, { id: 'k2', m: 24, endM: 24.5, result: { state: 'SUCCEEDED', reasonCode: 'OBTAINED', held: 1, asked: 1, kit: ['iron trip skipped (ironTrip:false)'], seconds: 30 } });
 	// A call outside the window and a result with no call never count.
 	call(c, { id: 'late', m: 70, result: { stockedFirst: 'Nether kit first' } });
 	c.decisionRow({ type: 'tool_result', time: min(30), callId: 'orphan', result: { stockedFirst: 'Nether kit first' } });
 	const out = finish(c);
 	assert.deepEqual(out.log, { fromMinute: 1, toMinute: 30, minutes: 29 });
 	const r = out.refused;
-	assert.equal(r.modelCalls, 8);
+	assert.equal(r.modelCalls, 9);
 	assert.deepEqual({ ...r.stockGates, minutes: undefined }, { replaced: 2, refused: 1, byGate: { descent: 1, netherKit: 1, portalStock: 0, other: 1 }, minutes: undefined });
 	assert.equal(r.stockGates.minutes, 7.1);
 	assert.equal(r.restFirst.calls, 1);
 	assert.deepEqual(r.nightStops, { obtainCalls: 1, obtainMinutes: 2, findCalls: 1, findMinutes: 0.5 });
-	assert.deepEqual(r.wordingRefusals, { calls: 1, share: 0.125 });
+	assert.deepEqual(r.wordingRefusals, { calls: 1, share: 0.111 });
 	assert.equal(r.perHour.replacedOrRefused, round(4 * 60 / 29));
 	const u = out.unasked;
-	assert.deepEqual(u.kitHabit, { calls: 2, minutes: 4 }, 'gate call: 6 min less 240 s; habit call: 3 min less 60 s');
+	assert.deepEqual(u.kitHabit, { calls: 3, minutes: 4 }, 'gate call: 6 min less 240 s; habit call: 3 min less 60 s; the skip call took only its own 30 s');
+	assert.deepEqual(u.overrules, { ironTripSkipped: 1 });
 	assert.deepEqual(u.kitInsideGates, { calls: 1, minutes: 2 });
 	assert.equal(u.totalMinutes, 9.1, '7.1 gate minutes plus the 2 kit minutes outside a gate');
 });

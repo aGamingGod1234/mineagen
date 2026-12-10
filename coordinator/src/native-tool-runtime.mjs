@@ -43,7 +43,7 @@ import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
 // Slots per menu page obtain's loot step asks for: one chest row.
 const MENU_PAGE = 9;
 import { resolveObtainItem } from './obtain-plan.mjs';
-import { IRON_KIT_ITEMS, KIT_CRAFT_TIMEOUT_MS, keepKit, missingNetherEquipment, netherKitEnabled } from './kit-habit.mjs';
+import { IRON_KIT_ITEMS, KIT_CRAFT_TIMEOUT_MS, keepKit, missingNetherEquipment, netherKitEnabled, tripOverruleEnabled } from './kit-habit.mjs';
 import { nightFor, restsFirst } from './night-cover.mjs';
 import { runInventoryRepair } from './inventory-repair.mjs';
 import { doorOn, NETHER_FOOD_POINTS, netherFoodNeed, PORTAL_ENTRY_NEXT, portalEntryPrep } from './skill-fits.mjs';
@@ -3289,6 +3289,7 @@ export class NativeToolRuntime {
 		// The kit's own wall time: its crafts and iron trip ran after obtain's reported seconds (6 Dec and 7 Dec games:
 		// 160 min of trips across 31 games that no result reported).
 		const kitStartedAt = this.#stepNow();
+		let skipped = false;
 		try {
 			// Furnace loads an earlier obtain left are the next obtain's to collect, not a kit craft's walk; loads a kit
 			// craft's smelt leaves (danger stopped it) join the agent's ledger after, so the next obtain collects them.
@@ -3297,7 +3298,11 @@ export class NativeToolRuntime {
 			const lastTopUp = this.#ironTopUps.get(record.agentId);
 			const item = String(tool.arguments?.item ?? '');
 			const fullTrip = netherKitEnabled() && /^(?:minecraft:)?iron_(?:chestplate|leggings|boots|helmet)$/.test(item);
-			const topUp = (IRON_KIT_ITEMS.test(item) || fullTrip) && (lastTopUp === undefined || this.#stepNow() - lastTopUp >= IRON_TOPUP_SPACING_MS);
+			const eligible = (IRON_KIT_ITEMS.test(item) || fullTrip) && (lastTopUp === undefined || this.#stepNow() - lastTopUp >= IRON_TOPUP_SPACING_MS);
+			// kit.tripOverrule: the model's ironTrip:false skips the trip this once (the habit's crafts and equips still run).
+			skipped = eligible && tool.arguments?.ironTrip === false && tripOverruleEnabled();
+			if (skipped) this.#trace('native_iron_trip_skipped', { agentId: record.agentId, goalRevision: record.goalRevision, after: item });
+			const topUp = eligible && !skipped;
 			if (topUp && netherKitEnabled()) {
 				try { request.extendLease?.((tool.arguments?.timeoutMs ?? 0) + FULL_IRON_TRIP_MS); } catch { /* the lease is the planner's */ }
 			}
@@ -3314,6 +3319,7 @@ export class NativeToolRuntime {
 		}
 		const halt = stop.result ?? null;
 		const cut = interrupted() || ['INTERRUPTED', 'RUNNING', 'PREPARING'].includes(halt?.state);
+		if (skipped) kit.push('iron trip skipped (ironTrip:false)');
 		if (kit.length === 0 && !cut) return result;
 		this.#trace('native_obtain_step', { agentId: record.agentId, goalRevision: record.goalRevision, step: steps, text: `kit: ${kit.join(', ')}` });
 		const kitSeconds = Math.max(0, Math.round((this.#stepNow() - kitStartedAt) / 1000));

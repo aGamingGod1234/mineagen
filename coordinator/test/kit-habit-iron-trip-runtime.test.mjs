@@ -49,8 +49,8 @@ async function session({ onSearch = null } = {}) {
 			queueMicrotask(() => runtime.onActionResult(record, { actionId: p.actionId, goalRevision: 1, state, reasonCode: state === 'SUCCEEDED' ? 'ACTION_COMPLETED' : 'NO_PATH', executionStarted: true }));
 		} } });
 	runtime.updateObservation(record, structuredClone(observation), { eventSequence: sequence });
-	const obtain = async (item) => runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: 't', callId: `c-${item}`,
-		tool: normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item, timeoutMs: 60000 }, why: 'iron trip armour acceptance' }) }, record);
+	const obtain = async (item, extra = {}) => runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: 't', callId: `c-${item}`,
+		tool: normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item, timeoutMs: 60000, ...extra }, why: 'iron trip armour acceptance' }) }, record);
 	return { obtain, traces, dispose: () => runtime.dispose(record.agentId, 'test_complete') };
 }
 
@@ -88,4 +88,31 @@ test('needed ore in reach that stops the iron trip hands its own line back, not 
 		assert.doesNotMatch(result.message, /for danger/);
 		assert.ok(Number.isSafeInteger(result.kitSeconds) && result.kitSeconds >= 0, JSON.stringify(result));
 	} finally { await dispose(); }
+});
+
+test('kit.tripOverrule: ironTrip:false skips the trip that was due and says so; the next iron kit obtain may still run one', { timeout: 60_000 }, async () => {
+	process.env.MINEAGEN_KIT_TRIP_OVERRULE = 'on';
+	const { obtain, traces, dispose } = await session();
+	try {
+		const skipped = await obtain('bucket', { ironTrip: false });
+		assert.equal(skipped.state, 'SUCCEEDED', JSON.stringify(skipped));
+		assert.equal(traces.filter(row => row.event === 'native_iron_topup').length, 0);
+		assert.equal(traces.filter(row => row.event === 'native_iron_trip_skipped').length, 1);
+		assert.ok(skipped.kit.includes('iron trip skipped (ironTrip:false)'), JSON.stringify(skipped.kit));
+		assert.doesNotMatch(skipped.message, /iron_chestplate's iron/);
+		// A skip does not start the spacing clock: the next iron kit obtain runs the trip.
+		const next = await obtain('flint_and_steel');
+		assert.equal(next.state, 'SUCCEEDED', JSON.stringify(next));
+		assert.equal(traces.filter(row => row.event === 'native_iron_topup').length, 1);
+	} finally { delete process.env.MINEAGEN_KIT_TRIP_OVERRULE; await dispose(); }
+});
+
+test('kit.tripOverrule off: obtain refuses an ironTrip key, so the off arm keeps its schema', () => {
+	assert.throws(() => normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item: 'bucket', ironTrip: false }, why: 'off arm' }));
+	process.env.MINEAGEN_KIT_TRIP_OVERRULE = 'on';
+	try {
+		assert.equal(normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item: 'bucket', ironTrip: false }, why: 'on' }).arguments.ironTrip, false);
+		assert.equal('ironTrip' in normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item: 'bucket', ironTrip: true }, why: 'on' }).arguments, false);
+		assert.throws(() => normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item: 'bucket', ironTrip: 'no' }, why: 'on' }));
+	} finally { delete process.env.MINEAGEN_KIT_TRIP_OVERRULE; }
 });

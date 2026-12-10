@@ -208,6 +208,11 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'kit.ironTripArmour', env: 'MINEAGEN_IRON_TRIP_ARMOUR', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'After an iron kit obtain down a mine with no chestplate, the kit habit mines the chestplate\'s 8 iron with the kit\'s own (2.5 min cap, at most one top-up per 5 min) and counts raw iron for armour; in 10 fresh games of 27 Nov, 7 never wore iron and the route\'s chestplate advice was taken 0 of 93 times. off is the A/B off arm.',
 		readers: ['coordinator/src/kit-habit.mjs ironTripArmourEnabled (per call)'] }),
+	// coordinator/src/kit-habit.mjs tripOverruleEnabled(environment) and native-minecraft-tools.mjs normalizeObtain: per call.
+	entry({ name: 'kit.tripOverrule', env: 'MINEAGEN_KIT_TRIP_OVERRULE', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'The iron trip the kit habit runs after an iron kit obtain is named with its price on the route line, and the model can skip it with ironTrip:false on that obtain. In 31 games of 6 and 7 Dec the trip ran after 86 calls (160 min no result reported); 49 of them mined no iron.',
+		readers: ['coordinator/src/kit-habit.mjs tripOverruleEnabled (per call)', 'coordinator/src/native-minecraft-tools.mjs normalizeObtain (per call)'],
+		temporary: { retireBy: '2026-12-31', retireTest: 'Decision test on iron-kit obtain wakes down a mine (b2 line C1): the branch skips the trip in at most 10% of answers and abandons the iron work no more often than main plus 6 points; then a paired game batch counts skips and trip minutes per game.' } }),
 	// coordinator/src/reflexes.mjs materializeDefault: per call.
 	entry({ name: 'reflex.unarmouredFloor', env: 'MINEAGEN_UNARMOURED_FLOOR', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A fight with under 6 armour keeps the steady retreat (7) and cover (6) floors instead of the fight 4; in 8 fresh games on main 069e471, 40 of 42 deaths had no armour on. off is the A/B off arm.',
