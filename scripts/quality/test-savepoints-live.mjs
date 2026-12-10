@@ -13,6 +13,7 @@ import {damageCounter,recordDamageEvidence} from './lib/damage-counter.mjs';
 import {applyQualitySetup,activateQualitySetup} from '../../coordinator/src/benchmark/quality-scenarios.mjs';
 import {parseInventory,parseEquipment} from '../../coordinator/src/benchmark/checkpoint.mjs';
 import {Observer} from './run-scenarios.mjs';
+import {readJsonlText} from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 const [file,out,jar=process.env.ARENA_JAR ?? MOD_JAR,mode]=process.argv.slice(2);
 if(!file||!out||!process.env.SLOT_PORT_BASE)throw new Error('CHECKPOINT OUT [JAR], under slot.sh live');
@@ -56,7 +57,7 @@ try{
   const observer=new Observer(out,{protocolAudit:'',providerTurns:''},{id:'LONG'},{});
   observer.agent=AGENT;observer.rcon={command};
   await observer.samplePlayer(true);
-  r.firstSample=JSON.parse((await readFile(path.join(out,'quality-samples.jsonl'),'utf8')).trim());
+  r.firstSample=JSON.parse((await readJsonlText(path.join(out,'quality-samples.jsonl'))).trim());
   r.kit.exact=Object.entries(actual).every(([id,n])=>expected[id]===n)&&Object.entries(expected).every(([id,n])=>actual[id]===n);
   const at=cp.setup.position;
   r.position={expected:at,actual:r.setup.pos,pass:r.setup.pos&&Math.hypot(...at.map((n,i)=>n-r.setup.pos[i]))<1};

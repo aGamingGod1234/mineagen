@@ -22,6 +22,7 @@
 import { closeSync, existsSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 
 const name = id => String(id).includes(':') ? String(id) : `minecraft:${id}`;
 
@@ -150,7 +151,27 @@ export function verdict(state, spec, now = Date.now()) {
 
 /** Reads whole lines appended since `offset` (at most `limit` bytes), returning the parsed rows and the new offset. */
 export function readFrom(file, offset, limit = 256 * 1024 * 1024) {
-	if (!existsSync(file)) return { rows: [], offset };
+	if (!existsSync(file)) {
+		const gz = file.endsWith('.gz') ? file : `${file}.gz`;
+		if (!existsSync(gz)) return { rows: [], offset };
+		const buf = gunzipSync(readFileSync(gz));
+		if (buf.length < offset) offset = 0;
+		const length = Math.min(buf.length - offset, limit);
+		if (length <= 0) return { rows: [], offset };
+		const slice = buf.subarray(offset, offset + length);
+		const end = slice.lastIndexOf(10);
+		if (end < 0) return { rows: [], offset };
+		const rows = [];
+		let pos = 0;
+		while (pos < end) {
+			const nl = slice.indexOf(10, pos);
+			const lineEnd = nl < 0 || nl > end ? end : nl;
+			if (lineEnd > pos) { try { rows.push(JSON.parse(slice.toString('utf8', pos, lineEnd))); } catch { /* a damaged line is skipped */ } }
+			if (nl < 0 || nl >= end) break;
+			pos = nl + 1;
+		}
+		return { rows, offset: offset + end + 1 };
+	}
 	const size = statSync(file).size;
 	if (size < offset) offset = 0;
 	const length = Math.min(size - offset, limit);

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Read only the gameplay protocol or the per-second samples, never provider workspaces. Teleports and sampling gaps
 // are reported, not movement. scripts/quality/gate-report.mjs imports netherTravel for its per-game Nether numbers.
-import { createReadStream } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
+import { openJsonlStream } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 
 export const NETHER = 'minecraft:the_nether';
 const OVERWORLD = 'minecraft:overworld';
@@ -134,14 +134,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 	if ((windowStart !== null && !Number.isFinite(windowStart)) || (windowEnd !== null && (!Number.isFinite(windowEnd) || windowStart === null || windowEnd < windowStart))) throw new Error('Invalid playing-window timestamps');
 	if (!file || !output) throw new Error('Usage: nether-travel-metrics.mjs quality-protocol.jsonl|quality-samples.jsonl out.json [playing-start-ms playing-end-ms]');
 	const travel = netherTravel({ windowStart, windowEnd });
-	for await (const line of createInterface({ input: createReadStream(file), crlfDelay: Infinity })) {
-		let row; try { row = JSON.parse(line); } catch { continue; }
-		if (!row.envelope && !row.type && Number.isFinite(row.at)) { travel.observation(sampleObservation(row)); continue; }
-		const e = row.envelope ?? row, p = e.payload ?? {};
-		if (e.type === 'observation') travel.observation(p.observation ?? p);
-		else if (e.type === 'action_command') travel.command(p);
-		else if (e.type === 'action_result') travel.result(p);
-	}
+	const stream = openJsonlStream(file);
+	const rl = createInterface({ input: stream.input, crlfDelay: Infinity });
+	try {
+		for await (const line of rl) {
+			let row; try { row = JSON.parse(line); } catch { continue; }
+			if (!row.envelope && !row.type && Number.isFinite(row.at)) { travel.observation(sampleObservation(row)); continue; }
+			const e = row.envelope ?? row, p = e.payload ?? {};
+			if (e.type === 'observation') travel.observation(p.observation ?? p);
+			else if (e.type === 'action_command') travel.command(p);
+			else if (e.type === 'action_result') travel.result(p);
+		}
+	} finally { rl.close(); stream.close(); }
 	const report = { protocol: file, ...travel.report() };
 	await writeFile(output, JSON.stringify(report, null, 2));
 	console.log(JSON.stringify({ netherMinutes: report.netherMinutes, blocksPerNetherMinute: report.blocksPerNetherMinute, firstFortressMinutes: report.firstFortress?.netherMinutes ?? null, deaths: report.deaths,

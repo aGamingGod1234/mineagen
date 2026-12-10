@@ -4,6 +4,7 @@ import { requireRunBudgetPolicy, isStrictBudget, requireStrictGoal, STRICT_BUDGE
 import { fileURLToPath } from 'node:url';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
+import { readJsonlText } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { terminateChildProcess, spawnOwnedProcess } from '../../coordinator/src/child-process-lifecycle.mjs';
 import { loadGeneralityFixtures, extractGeneralityMarkers, summarizeGenerality, buildGeneralityJudgeTimeline } from '../../coordinator/src/benchmark/generality-suite.mjs';
 import { parseJsonlDiagnostics } from '../../coordinator/src/benchmark/quality-metrics.mjs';
@@ -57,7 +58,7 @@ async function worker(jobFile) {
  * The explicit observer mode shares estimated allowances across play, preparation and judging.
  * Codex estimates are not enforced provider bounds and may overrun R.
  */
-export async function gatedSuiteRun(job,{execute=runScenarios,judge=judgeTimeline,invokeJudge=invokeJudgeCli,gatewayFactory=startAnthropicGateway,readText=file=>readFile(file,'utf8')}={}) {
+export async function gatedSuiteRun(job,{execute=runScenarios,judge=judgeTimeline,invokeJudge=invokeJudgeCli,gatewayFactory=startAnthropicGateway,readText=file=>file.endsWith('.jsonl')||file.endsWith('.jsonl.gz')?readJsonlText(file):readFile(file,'utf8')}={}) {
 	const strict = isStrictBudget(job);
 	requireRunBudgetPolicy({ ...job.options, codexObserverCap: job.codexObserverCap });
 	if (strict) requireStrictGoal(job.scenario.goal);

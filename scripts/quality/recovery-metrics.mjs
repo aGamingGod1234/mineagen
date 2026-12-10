@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Operator-only measurement. Reads recorded observations and death lifecycle events; never feeds the player.
-import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { writeFile } from 'node:fs/promises';
+import { openJsonlStream } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 const args=process.argv.slice(2), out=args.shift();
 if(!out||!args.length)throw Error('Usage: recovery-metrics.mjs OUT.json quality-protocol.jsonl [...]');
 const gear=/_(pickaxe|sword|helmet|chestplate|leggings|boots)$|^minecraft:shield$/;
@@ -11,7 +11,10 @@ const results=[];
 for(const file of args) {
  let previous=null,lastLivingInventory=[],episode=null,totalMs=0,postDeathMs=0,emptyMs=0,noPickMs=0,deepMs=0,maxGapMs=0;
  const deaths=[],commands=new Map(),seenDeaths=new Set();
- for await(const line of createInterface({input:createReadStream(file),crlfDelay:Infinity})) {
+ const stream=openJsonlStream(file);
+ const rl=createInterface({input:stream.input,crlfDelay:Infinity});
+ try {
+ for await(const line of rl) {
   let row;try{row=JSON.parse(line);}catch{continue;}
   const e=row.envelope??row,p=e.payload??{},at=p.observedAtEpochMs??row.observedAtMs;
   if(e.type==='action_command' && typeof p.actionId==='string') commands.set(p.actionId,p);
@@ -48,6 +51,7 @@ for(const file of args) {
   }
   previous={at,observation:p};lastLivingInventory=items;
  }
+ } finally { rl.close(); stream.close(); }
  if(episode&&episode.pickMinutes===null)episode.censoredAtEnd=true;
  results.push({file,observedMinutes:totalMs/60000,postDeathMinutes:postDeathMs/60000,noPickMiningMinutes:noPickMs/60000,emptyHandMiningMinutes:emptyMs/60000,deepOverworldNoPickMiningMinutes:deepMs/60000,maxObservationGapSeconds:maxGapMs/1000,deaths});
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import { hydrateArtifactReport, writeArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
+import { readJsonlText } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile, mkdir, realpath } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +12,7 @@ import { TOKEN_PRICES_PER_MILLION } from '../../coordinator/src/call-cost.mjs';
 async function reextractRun(run) {
 	if (!run.artifacts || !run.metrics) return run;
 	const d = run.artifacts;
-	const load = async name => { try { return await readFile(path.join(d, name), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return ''; throw e; } };
+	const load = async name => { try { return name.endsWith('.jsonl') || name.endsWith('.jsonl.gz') ? await readJsonlText(path.join(d, name)) : await readFile(path.join(d, name), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return ''; throw e; } };
 	const manifest = JSON.parse(await load('manifest.json'));
 	const sample = JSON.parse(await load('quality-samples.json'));
 	for (const s of sample.samples) if (s.entityNbt || s.equipmentNbt) {

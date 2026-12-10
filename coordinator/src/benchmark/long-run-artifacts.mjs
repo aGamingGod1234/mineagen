@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { readJsonl, rotatedJsonlFiles } from './jsonl-stream.mjs';
+import { readJsonl, resolveJsonlPath, rotatedJsonlFiles } from './jsonl-stream.mjs';
 import { decodeModelFacts } from '../model-fact-encoding.mjs';
 import { readArtifactReport } from './report-artifacts.mjs';
 import { estimateTokenCostUsd } from '../call-cost.mjs';
@@ -55,9 +55,10 @@ export function longMetrics({ traceRows, protocolRows, profile, providerRows = [
 export async function readLongArtifacts(directory, { profile, windowMs, termination = null, stopRequest = null, authoritativeDragon = null } = {}) {
 	const errors = [], protocolRows = [], traceRows = [], samples = [], providerRows = [];
 	const optional = async (file, consume) => {
-		if (!existsSync(file)) return false;
-		try { const result = await readJsonl(file, consume); if (result.droppedLines) errors.push(`${path.basename(file)}: ${result.droppedLines} malformed records`); }
-		catch (error) { errors.push(`${path.basename(file)}: ${error.message}`); }
+		const resolved = resolveJsonlPath(file);
+		if (!resolved) return false;
+		try { const result = await readJsonl(resolved, consume); if (result.droppedLines) errors.push(`${path.basename(resolved)}: ${result.droppedLines} malformed records`); }
+		catch (error) { errors.push(`${path.basename(resolved)}: ${error.message}`); }
 		return true;
 	};
 	const runner = await readArtifactReport(path.join(directory, 'report.json')).catch(() => null);
@@ -88,9 +89,9 @@ export async function readLongArtifacts(directory, { profile, windowMs, terminat
 		if (!observation || decoded.observationView?.mode === 'changes') return;
 		keepProtocol({ source: 'provider input snapshot', envelope: { type: 'observation', payload: observation } });
 	};
-	const providerFile = path.join(directory, liveCapture && existsSync(path.join(directory, 'quality-provider-usage.jsonl')) ? 'quality-provider-usage.jsonl' : 'provider-turns.private.jsonl');
+	const providerFile = path.join(directory, liveCapture && resolveJsonlPath(path.join(directory, 'quality-provider-usage.jsonl')) ? 'quality-provider-usage.jsonl' : 'provider-turns.private.jsonl');
 	for (const file of await rotatedJsonlFiles(providerFile)) await optional(file, readProvider);
-	const usageFile = path.join(directory, existsSync(path.join(directory, 'quality-usage.jsonl')) ? 'quality-usage.jsonl' : 'coordinator.jsonl');
+	const usageFile = path.join(directory, resolveJsonlPath(path.join(directory, 'quality-usage.jsonl')) ? 'quality-usage.jsonl' : 'coordinator.jsonl');
 	for (const file of await rotatedJsonlFiles(usageFile)) await optional(file, row => { const compact = longTraceRow(row); if (compact) traceRows.push(compact); });
 	if (!await optional(path.join(directory, 'quality-samples.jsonl'), row => { const { entityNbt, ...sample } = row; samples.push(sample); })) {
 		try { samples.push(...JSON.parse(await readFile(path.join(directory, 'quality-samples.json'), 'utf8')).samples); }

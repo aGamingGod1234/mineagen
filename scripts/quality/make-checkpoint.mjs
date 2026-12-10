@@ -7,10 +7,10 @@
 // --route true: the save point also carries its walked way home, the route memory of the body's footsteps in the
 // milestone's dimension since its portal and that portal (checkpoint.mjs withRoute). --route none builds the other side of
 // a way-home pair: no walk, but the same start on the saved floor, so the two sides differ only by the route.
-import { createReadStream, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import readline from 'node:readline';
+import { readJsonl, resolveJsonlPath } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { buildCheckpoint, NAMED_MILESTONES, withBedSpawn, withRoute, withSavedFloorStart } from '../../coordinator/src/benchmark/checkpoint.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, i, all) => (i % 2 ? pairs : [...pairs, [value.replace(/^--/, ''), all[i + 1]]]), []));
@@ -28,10 +28,10 @@ if (!args.run || !args.at || !args.out) {
 }
 let dir = path.resolve(args.run);
 const report = path.join(dir, 'run', 'LONG-r1.json');
-if (!existsSync(path.join(dir, 'quality-samples.jsonl')) && existsSync(report)) dir = JSON.parse(await readFile(report, 'utf8')).artifacts;
+if (!resolveJsonlPath(path.join(dir, 'quality-samples.jsonl')) && existsSync(report)) dir = JSON.parse(await readFile(report, 'utf8')).artifacts;
 const manifest = JSON.parse(await readFile(path.join(dir, 'manifest.json'), 'utf8'));
 const samples = [];
-for await (const line of readline.createInterface({ input: createReadStream(path.join(dir, 'quality-samples.jsonl')) })) if (line.trim()) samples.push(JSON.parse(line));
+await readJsonl(path.join(dir, 'quality-samples.jsonl'), row => { samples.push(row); });
 const checkpoint = buildCheckpoint(samples, { milestone: args.at, seed: manifest.world.seed, source: dir });
 if (bed) withBedSpawn(checkpoint, bed, { item: args['bed-item'] === 'true' });
 if (args.route !== undefined && !['true', 'none'].includes(args.route)) { console.error('--route takes true or none'); process.exit(2); }

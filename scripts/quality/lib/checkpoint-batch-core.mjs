@@ -173,7 +173,7 @@ export function restartStalled(games, id, { retries = 2, accounts = 1 } = {}) {
 
 // observerErrors that mean the game's journals were lost or damaged (long-run-artifacts.mjs): deaths come only from the
 // protocol journal, and first-seen times from a fallback can be late enough to pass an inherited item as earned.
-const LOST_EVIDENCE = /malformed records|Live observer capture unavailable|^[\w.-]+\.jsonl?: /;
+const LOST_EVIDENCE = /malformed records|Live observer capture unavailable|^[\w.-]+\.jsonl?(?:\.gz)?: /;
 
 /**
  * Scores one game from its long-run.json. A target counts only when it was first seen more than `inheritedMs` after

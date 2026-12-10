@@ -18,12 +18,12 @@
 //      contexts rotate later.
 // Reads only. Tokens: --tokens counts with tiktoken o200k_base through uv (a tokenizer proxy, not billing);
 // otherwise bytes x the ratio measured on this run's untruncated captured inputs (or 0.33).
-import { createReadStream, existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { openJsonlStream, resolveJsonlPath } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 
 const POST_ACTION_TOOLS = new Set(['moveTo', 'mine', 'act', 'sequence']);
 const DEFAULT_TOKENS_PER_BYTE = 0.33;
@@ -46,10 +46,14 @@ function parseArgs(argv) {
 }
 
 async function* jsonl(file, filter) {
-	for await (const line of readline.createInterface({ input: createReadStream(file), crlfDelay: Infinity })) {
-		if (!line || filter && !filter(line)) continue;
-		try { yield JSON.parse(line); } catch { /* half-written line */ }
-	}
+	const stream = openJsonlStream(file);
+	const rl = readline.createInterface({ input: stream.input, crlfDelay: Infinity });
+	try {
+		for await (const line of rl) {
+			if (!line || filter && !filter(line)) continue;
+			try { yield JSON.parse(line); } catch { /* half-written line */ }
+		}
+	} finally { rl.close(); stream.close(); }
 }
 
 function recordedBytes(text) {
@@ -83,7 +87,7 @@ async function readTurns(dir) {
 }
 
 async function observationsAt(dir, times) {
-	const file = ['quality-protocol.jsonl', 'protocol.jsonl'].map(name => path.join(dir, name)).find(existsSync);
+	const file = ['quality-protocol.jsonl', 'protocol.jsonl'].map(name => resolveJsonlPath(path.join(dir, name))).find(Boolean);
 	if (file === undefined) return new Map();
 	const wanted = [...new Set(times)].sort((a, b) => a - b);
 	const found = new Map();

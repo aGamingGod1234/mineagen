@@ -3,6 +3,7 @@
 // advancements, deaths) plus the server log. Nothing here is ever sent to the model.
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { readJsonlText } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { epoch, itemCount, parseJsonl, resolveGoalWindow } from '../../coordinator/src/benchmark/quality-metrics.mjs';
 
 const mc = id => id.includes(':') ? id : `minecraft:${id}`;
@@ -316,7 +317,8 @@ export async function evaluateArtifacts(directory, { successCheck, durationBudge
 	const samplesText = await readIf(path.join(directory, 'quality-samples.json'));
 	if (samplesText === null) return { pass: false, status: 'NO_SAMPLES', check: successCheck, timeToPassMs: null, source: null };
 	const samples = JSON.parse(samplesText).samples ?? [];
-	const protocol = parseJsonl((await readIf(path.join(directory, 'quality-protocol.jsonl'))) ?? '');
+	const protocolText = await readJsonlText(path.join(directory, 'quality-protocol.jsonl')).catch(e => e.code === 'ENOENT' ? '' : Promise.reject(e));
+	const protocol = parseJsonl(protocolText);
 	const runner = JSON.parse(await readIf(path.join(directory, 'report.json')) ?? '{}');
 	const agentName = runner.generatedName ?? null;
 	const goalStartAt = resolveGoalWindow(protocol).startedAt ?? runner.budget?.goalStartedAt ?? null;

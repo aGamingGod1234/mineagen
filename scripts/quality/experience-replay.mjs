@@ -10,11 +10,12 @@
 // Recordings that keep only trimmed observations (world, inventory, blocks) get health from raw/quality-samples.jsonl;
 // they carry no entities, so lessons that need a mob in view are recorded but never match a sampled situation.
 import path from 'node:path';
-import { createReadStream, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { openJsonlStream, resolveJsonlPath } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { adaptObservation } from '../../coordinator/src/observation-adapter.mjs';
 import { RuntimeMemoryContext } from '../../coordinator/src/runtime-memory-context.mjs';
 import { TaskMemoryStore } from '../../coordinator/src/task-memory-store.mjs';
@@ -32,12 +33,16 @@ if (new Set(positionals.map((game) => path.resolve(game))).size !== positionals.
 if (existsSync(directory) && (await readdir(directory)).length > 0) { console.error('--experience-dir must be empty or missing'); process.exit(2); }
 
 async function healthSamples(gameDirectory) {
-	const file = path.join(gameDirectory, 'raw/quality-samples.jsonl');
+	const file = resolveJsonlPath(path.join(gameDirectory, 'raw/quality-samples.jsonl'));
 	const rows = [];
-	if (!existsSync(file)) return rows;
-	for await (const line of createInterface({ input: createReadStream(file), crlfDelay: Infinity })) {
-		try { const row = JSON.parse(line); if (Number.isFinite(row.at) && Number.isFinite(row.health)) rows.push({ at: row.at, health: row.health }); } catch { /* skip */ }
-	}
+	if (!file) return rows;
+	const stream = openJsonlStream(file);
+	const rl = createInterface({ input: stream.input, crlfDelay: Infinity });
+	try {
+		for await (const line of rl) {
+			try { const row = JSON.parse(line); if (Number.isFinite(row.at) && Number.isFinite(row.health)) rows.push({ at: row.at, health: row.health }); } catch { /* skip */ }
+		}
+	} finally { rl.close(); stream.close(); }
 	return rows;
 }
 /** The full observation when the recording has one; otherwise the trimmed row with the nearest earlier health sample. */
@@ -81,7 +86,9 @@ for (const [index, gameDirectory] of positionals.entries()) {
 	const agents = new Map();
 	const health = { rows: await healthSamples(gameDirectory), index: 0 };
 	const stats = { trimmedObservations: 0, game: index + 1, seedKnown: seed !== null, observations: 0, dispatches: 0, progress: 0, results: 0, deaths: 0, rejected: 0, sampled: 0, sampledWithCarried: 0, sampledWithAny: 0, carriedBytes: [], shownRules: {} };
-	const lines = createInterface({ input: createReadStream(path.join(gameDirectory, 'raw/quality-protocol.jsonl')), crlfDelay: Infinity });
+	const protocolStream = openJsonlStream(path.join(gameDirectory, 'raw/quality-protocol.jsonl'));
+	const lines = createInterface({ input: protocolStream.input, crlfDelay: Infinity });
+	try {
 	for await (const line of lines) {
 		let row; try { row = JSON.parse(line); } catch { continue; }
 		const envelope = row.envelope ?? {};
@@ -117,6 +124,7 @@ for (const [index, gameDirectory] of positionals.entries()) {
 			}
 		} catch { stats.rejected += 1; }
 	}
+	} finally { lines.close(); protocolStream.close(); }
 	await memory.flush();
 	const recorded = events.filter((event) => event.event === 'experience_lesson_recorded');
 	const reviewed = events.filter((event) => event.event === 'experience_death_reviewed');

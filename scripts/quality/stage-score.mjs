@@ -5,7 +5,7 @@ import { existsSync, createReadStream } from 'node:fs';
 import { readdir, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { readJsonl, rotatedJsonlFiles } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
+import { readJsonl, resolveJsonlPath, rotatedJsonlFiles } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { readModelHealth } from './lib/model-health.mjs';
 import { readArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
 import { itemCount } from '../../coordinator/src/benchmark/quality-metrics.mjs';
@@ -47,7 +47,7 @@ export function classifyEnding({ operatorStop, stopRequest, termination, failure
 	return { kind: 'unknown', reason, at: lastAt, censored: true };
 }
 async function findRaw(directory, depth = 0) {
-	if (existsSync(path.join(directory, 'quality-samples.jsonl')) || existsSync(path.join(directory, 'quality-samples.json'))) return directory;
+	if (resolveJsonlPath(path.join(directory, 'quality-samples.jsonl')) || existsSync(path.join(directory, 'quality-samples.json'))) return directory;
 	if (depth >= 4) return null;
 	for (const e of await readdir(directory, { withFileTypes: true }).catch(() => [])) {
 		if (e.isDirectory() && (['run', 'run-artifacts'].includes(e.name) || /^(run-|q-)/.test(e.name))) {
@@ -171,7 +171,7 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 	// later (see below).
 	const pendingHits = [];
 	const acceptDeath = d => { if (operatorStop && d.at > operatorStop.at || finite(startedAt) && finite(windowMs) && d.at > startedAt + windowMs) return; if (finite(d.at) && (!finite(startedAt) || d.at >= startedAt)) { if (!deathTimes.some(at => Math.abs(at - d.at) < 1500)) deathTimes.push(d.at); deathRow(d, true); if (!firstDeath || d.at < firstDeath.at) firstDeath = d; } };
-	const protocolName = raw && existsSync(path.join(raw, 'quality-protocol.jsonl')) ? 'quality-protocol.jsonl' : 'protocol.jsonl';
+	const protocolName = raw && resolveJsonlPath(path.join(raw, 'quality-protocol.jsonl')) ? 'quality-protocol.jsonl' : 'protocol.jsonl';
 	let protocolStarted = false;
 	const actions = terminalCounter();
 	const facts = gameFacts(), counters = gameCounters();
@@ -190,18 +190,19 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 		if (e.type === 'goal_control' && ['stop', 'complete'].includes(p.operation) && finite(at) && (!finite(startedAt) || at >= startedAt) && (!finite(windowMs) || !finite(startedAt) || at <= startedAt + windowMs + 5000)) { endedAt = at; completed ||= p.operation === 'complete'; }
 	}, diagnostics);
 	if (!protocol.rows) diagnostics.push('Protocol absent: command arguments, exact perception, rule expiry and controller ownership may be unobservable.');
-	const traceName = raw && existsSync(path.join(raw, 'coordinator.jsonl')) ? 'coordinator.jsonl' : 'quality-usage.jsonl';
+	const traceName = raw && resolveJsonlPath(path.join(raw, 'coordinator.jsonl')) ? 'coordinator.jsonl' : 'quality-usage.jsonl';
 	await streamFiles(raw, traceName, row => { if (row.goalRevision >= 1 && row.agentId) agentId ??= row.agentId; }, diagnostics);
 	const watchDirs = raw ? [path.join(raw, 'arena-watch'), path.join(raw, 'server', 'arena-watch')] : [];
 	const watchFiles = [];
+	const endsJsonl = (name, suffix) => name.endsWith(suffix) || name.endsWith(`${suffix}.gz`);
 	for (const dir of watchDirs) {
-		const files = (await readdir(dir).catch(() => [])).filter(n => n.endsWith('-episodes.jsonl') && (!agentId || n.startsWith(agentId))).map(n => path.join(dir, n));
+		const files = (await readdir(dir).catch(() => [])).filter(n => endsJsonl(n, '-episodes.jsonl') && (!agentId || n.startsWith(agentId))).map(n => path.join(dir, n));
 		if (files.length) { watchFiles.push(...files); break; }
 	}
 	const fatalEpisodes = [];
 	// One copy of the progress journal: the retained one, else the server's live original (like the episode files).
 	for (const dir of watchDirs) {
-		const files = (await readdir(dir).catch(() => [])).filter(n => n.endsWith('-progress.jsonl') && (!agentId || n.startsWith(agentId)));
+		const files = (await readdir(dir).catch(() => [])).filter(n => endsJsonl(n, '-progress.jsonl') && (!agentId || n.startsWith(agentId)));
 		for (const n of files) await readJsonl(path.join(dir, n), row => facts.progress(row));
 		if (files.length) break;
 	}
@@ -212,7 +213,7 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 	// A run record writes 'unknown' for a death it saw only as a counter step (long-run.mjs): that is no evidence.
 	for (const d of outcome?.metrics?.deathEvents ?? report?.timeline?.deaths ?? []) acceptDeath({ ...d, message: typeof d.cause === 'string' && !/^unknown\b/i.test(d.cause) ? d.cause : null, source: 'run-record' });
 	// The Watcher's lethal hit names the damage type and attacker of a death already counted.
-	for (const dir of watchDirs) for (const n of (await readdir(dir).catch(() => [])).filter(n => n.endsWith('-danger.jsonl') && (!agentId || n.startsWith(agentId))))
+	for (const dir of watchDirs) for (const n of (await readdir(dir).catch(() => [])).filter(n => endsJsonl(n, '-danger.jsonl') && (!agentId || n.startsWith(agentId))))
 		await readJsonl(path.join(dir, n), row => { counters.danger(row); const d = deathEvidence(row); if (d && !deathRow(d, false)) pendingHits.push(d); });
 	const supplied = setupResources(definition?.setup);
 	const first = newStage('first_life', supplied), recovery = newStage('after_death', zero());

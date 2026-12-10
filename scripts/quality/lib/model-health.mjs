@@ -5,7 +5,7 @@
 // Inputs are two journals every run writes: native_model_call rows (quality-usage.jsonl, which does not rotate away,
 // unlike coordinator.jsonl) and one row per model turn (quality-provider-usage.jsonl).
 import path from 'node:path';
-import { readJsonl, rotatedJsonlFiles } from '../../../coordinator/src/benchmark/jsonl-stream.mjs';
+import { readJsonl, resolveJsonlPath, rotatedJsonlFiles } from '../../../coordinator/src/benchmark/jsonl-stream.mjs';
 
 // The rule a caller gets unless it names one. Each version keeps its meaning; an older one is still judged on request.
 export const HEALTH_RULE = 'model-health-v2';
@@ -130,13 +130,13 @@ export async function gameFolderHealth(dir, { provider = null, effort = null, ru
 	const startedAt = score?.window?.startedAt ?? report?.timeline?.startedAt ?? null;
 	if (!finite(startedAt)) return null;
 	const raw = path.join(dir, 'raw');
-	if (!JOURNALS.every(name => existsSync(path.join(raw, name))) && existsSync(path.join(dir, 'game.tgz'))) {
+	if (!JOURNALS.every(name => resolveJsonlPath(path.join(raw, name))) && existsSync(path.join(dir, 'game.tgz'))) {
 		// tar runs inside the game folder with relative names: GNU tar reads a Windows drive letter ("D:") as a remote host.
 		const members = execFileSync('tar', ['-tzf', 'game.tgz'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28 }).split(/\r?\n/)
-			.filter(m => JOURNALS.some(name => { const file = m.replace(/^\.\//, ''); return file === `raw/${name}` || file.startsWith(`raw/${name}.`) && /^\d+$/.test(file.slice(`raw/${name}.`.length)); }));
+			.filter(m => JOURNALS.some(name => { const file = m.replace(/^\.\//, '').replace(/\.gz$/, ''); return file === `raw/${name}` || file.startsWith(`raw/${name}.`) && /^\d+$/.test(file.slice(`raw/${name}.`.length)); }));
 		if (members.length) execFileSync('tar', ['-xzf', 'game.tgz', ...members], { cwd: dir, stdio: 'ignore' });
 	}
-	if (!existsSync(raw) || !(await readdir(raw)).some(n => JOURNALS.some(j => n.startsWith(j)))) return null;
+	if (!existsSync(raw) || !(await readdir(raw)).some(n => JOURNALS.some(j => n.replace(/\.gz$/, '').startsWith(j)))) return null;
 	const profile = score?.identity?.profile ?? report?.profile ?? {};
 	return readModelHealth(raw, { agentId: score?.identity?.agentId ?? null, startedAt, endedAt: score?.window?.observedThrough ?? report?.timeline?.endedAt ?? (finite(report?.timeline?.playedMs) ? startedAt + report.timeline.playedMs : null),
 		provider: provider ?? profile.provider ?? 'codex', effort: effort ?? profile.reasoningEffort ?? null, rule });

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Where a game got stuck: node scripts/quality/stall-report.mjs ARTIFACT_DIR [--stall-minutes 10]
 // Prints each milestone's first time, each death, and every stretch with no new milestone, with depth, dimension and item changes.
-import { createReadStream, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import readline from 'node:readline';
+import { readJsonl, resolveJsonlPath } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { LONG_RUN_MILESTONES } from '../../coordinator/src/benchmark/long-run.mjs';
 import { parseInventory, parseEquipment } from '../../coordinator/src/benchmark/checkpoint.mjs';
 
@@ -49,8 +49,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	if (!arg) { console.error('Usage: stall-report.mjs ARTIFACT_DIR [--stall-minutes 10]'); process.exit(2); }
 	let dir = path.resolve(arg);
 	const report = path.join(dir, 'run', 'LONG-r1.json');
-	if (!existsSync(path.join(dir, 'quality-samples.jsonl')) && existsSync(report)) dir = JSON.parse(await readFile(report, 'utf8')).artifacts;
+	if (!resolveJsonlPath(path.join(dir, 'quality-samples.jsonl')) && existsSync(report)) dir = JSON.parse(await readFile(report, 'utf8')).artifacts;
 	const samples = [];
-	for await (const line of readline.createInterface({ input: createReadStream(path.join(dir, 'quality-samples.jsonl')) })) if (line.trim()) samples.push(JSON.parse(line));
+	await readJsonl(path.join(dir, 'quality-samples.jsonl'), row => { samples.push(row); });
 	console.log(formatStallReport(stallReport(samples, { stallMinutes: flag === '--stall-minutes' ? Number(value) : 10 })));
 }

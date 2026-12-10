@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { writeJsonl } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
+import { compressRunJournals, writeJsonl } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { longProtocolRow, longTraceRow, longMetrics } from '../../coordinator/src/benchmark/long-run-artifacts.mjs';
 import { requestCaptureShutdown } from '../../coordinator/src/capture-shutdown.mjs';
 import { spawn, execFile } from 'node:child_process';
@@ -501,6 +501,8 @@ export class Observer {
 		// Protocol and samples are journaled during play, before any report extraction can fail.
 		if (!this.longRun) await writeFile(path.join(this.directory, 'quality-samples.json'), JSON.stringify({ samples: this.samples, targets: this.targets }, null, 2));
 		await writeArtifactReport(path.join(this.directory, 'quality-run.json'), run);
+		// Compress finished run journals after all tails are closed and the run report is written.
+		await compressRunJournals(this.directory);
 		return run;
 	}
 }

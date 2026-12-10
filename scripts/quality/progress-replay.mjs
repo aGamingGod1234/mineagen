@@ -13,6 +13,7 @@ import readline from 'node:readline';
 import { LiveTaskViews } from '../../coordinator/src/live-task-view.mjs';
 import { adaptObservation } from '../../coordinator/src/observation-adapter.mjs';
 import { rememberEndCrystals, noteCombatDispatch, settleCombatResult } from '../../coordinator/src/dragon-fight-facts.mjs';
+import { forEachJsonlLineSync, openJsonlStream } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 
 function parseArgs(argv) {
 	const args = { plan: 'recorded', json: null, fromMin: 0, noProgressMin: null, repeatCount: null, quiet: false, dirs: [] };
@@ -31,10 +32,9 @@ function parseArgs(argv) {
 function readTurns(dir) {
 	const file = path.join(dir, 'provider-turns.private.jsonl');
 	const events = [];
-	if (!fs.existsSync(file)) return events;
-	for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-		if (!line) continue;
-		let row; try { row = JSON.parse(line); } catch { continue; }
+	forEachJsonlLineSync(file, line => {
+		if (!line) return;
+		let row; try { row = JSON.parse(line); } catch { return; }
 		for (const call of row.capture?.calls ?? []) for (const tool of call.toolCalls ?? []) {
 			if (tool.name !== 'taskPlan') continue;
 			let args; try { args = JSON.parse(tool.arguments); } catch { continue; }
@@ -42,7 +42,7 @@ function readTurns(dir) {
 			if (args.operation === 'intent' && args.intent) events.push({ at, kind: 'intent', intent: args.intent });
 			if (args.operation === 'replace' && args.plan) events.push({ at, kind: 'replace', plan: args.plan });
 		}
-	}
+	});
 	return events.sort((a, b) => a.at - b.at);
 }
 
@@ -66,7 +66,9 @@ export async function replay(dir, { plan = 'recorded', fromMin = 0, noProgressMi
 	const commands = new Map(), worldState = {};
 	const wakes = [];
 	let start = null, last = null, planned = false, observations = 0, results = 0, skipped = 0;
-	const input = readline.createInterface({ input: fs.createReadStream(path.join(dir, 'quality-protocol.jsonl')), crlfDelay: Infinity });
+	const stream = openJsonlStream(path.join(dir, 'quality-protocol.jsonl'));
+	const input = readline.createInterface({ input: stream.input, crlfDelay: Infinity });
+	try {
 	for await (const line of input) {
 		if (!line.includes('"observation"') && !line.includes('"action_command"') && !line.includes('"action_result"')) continue;
 		let row; try { row = JSON.parse(line); } catch { continue; }
@@ -118,6 +120,7 @@ export async function replay(dir, { plan = 'recorded', fromMin = 0, noProgressMi
 			wakes.push({ at: clock, minute: Math.round((clock - start) / 6_000) / 10, kind, line: kind === 'no_progress' ? header.progress : header.repeats, y: Math.floor(observation.player?.y ?? NaN), dimension: observation.world?.dimension });
 		}
 	}
+	} finally { input.close(); stream.close(); }
 	if (start !== null && planned) gaps.push({ from: gaps.at(-1)?.to ?? start, to: last, step: null, open: true });
 	const minute = at => Math.round((at - start) / 6_000) / 10;
 	return { dir, startAt: start, endAt: last, gainsAt: gaps.filter(g => !g.open).map(g => ({ at: g.to, step: g.step })), minutes: start === null ? 0 : minute(last), observations, skipped, results, wakes,

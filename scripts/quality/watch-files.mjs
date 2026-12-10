@@ -2,9 +2,10 @@
 // schema field, see scripts/quality/README.md) written by the mod into the
 // Minecraft server run directory. The runner copies them into the run's artifact directory during and after play,
 // because finished runs lose their server directory to pruning.
-import { cp, readdir, readFile, stat } from 'node:fs/promises';
+import { cp, readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { readJsonlText } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 
 export const WATCH_DIR = 'arena-watch';
 
@@ -12,7 +13,7 @@ export const WATCH_DIR = 'arena-watch';
 export async function collectWatchFiles(runDir, dest = runDir, serverDir = path.join(runDir, 'server')) {
 	const source = path.join(serverDir, WATCH_DIR);
 	let names;
-	try { names = (await readdir(source)).filter(name => name.endsWith('.jsonl')); } catch (error) { if (error.code === 'ENOENT') return 0; throw error; }
+	try { names = (await readdir(source)).filter(name => name.endsWith('.jsonl') || name.endsWith('.jsonl.gz')); } catch (error) { if (error.code === 'ENOENT') return 0; throw error; }
 	const target = path.join(dest, WATCH_DIR);
 	for (const name of names) await cp(path.join(source, name), path.join(target, name), { force: true });
 	return names.length;
@@ -58,13 +59,14 @@ export async function readWatchDir(watchDir) {
 	const episodes = [], forecasts = [], danger = [];
 	let dropped = 0, dangerFiles = 0, dangerDropped = 0;
 	for (const name of (await readdir(watchDir).catch(() => [])).sort()) {
-		if (!name.endsWith('.jsonl')) continue;
-		const parsed = parseWatchLines(await readFile(path.join(watchDir, name), 'utf8'));
+		const plain = name.replace(/\.gz$/, '');
+		if (!plain.endsWith('.jsonl')) continue;
+		const parsed = parseWatchLines(await readJsonlText(path.join(watchDir, name)));
 		dropped += parsed.dropped;
-		if (name.endsWith('-danger.jsonl')) { dangerFiles++; dangerDropped += parsed.dropped; danger.push(...parsed.rows); continue; }
+		if (plain.endsWith('-danger.jsonl')) { dangerFiles++; dangerDropped += parsed.dropped; danger.push(...parsed.rows); continue; }
 		for (const row of parsed.rows) {
-			if (row.type === 'episode' || name.endsWith('-episodes.jsonl') && row.type === undefined) episodes.push(row);
-			else if (row.type === 'forecast' || name.endsWith('-forecasts.jsonl') && row.type === undefined) forecasts.push(row);
+			if (row.type === 'episode' || plain.endsWith('-episodes.jsonl') && row.type === undefined) episodes.push(row);
+			else if (row.type === 'forecast' || plain.endsWith('-forecasts.jsonl') && row.type === undefined) forecasts.push(row);
 		}
 	}
 	let run = path.dirname(watchDir);

@@ -2,7 +2,7 @@
 // Evidence, best first: the server's damage type and attacker ids (the mod's goal_control dead receipt, the coordinator's
 // agent_death trace row, or the Watcher's lethal danger row), then the vanilla death message. "unknown" means no evidence
 // at all, such as a death seen only as a death counter step with no receipt near it.
-import { closeSync, openSync, readSync } from 'node:fs';
+import { forEachJsonlLineSync } from '../../../coordinator/src/benchmark/jsonl-stream.mjs';
 
 /** Cause keys in report order, with the words the goal-progress table uses. */
 export const DEATH_CAUSES = Object.freeze({
@@ -138,18 +138,7 @@ export function deathEvidence(row) {
 export function readDeathEvidence(files, { agentId = null, from = -Infinity, to = Infinity } = {}) {
 	const rows = [];
 	for (const file of files) {
-		let fd;
-		try { fd = openSync(file, 'r'); } catch { continue; }
-		try {
-			const buffer = Buffer.alloc(1 << 20);
-			let rest = '';
-			for (let n; (n = readSync(fd, buffer, 0, buffer.length, null)) > 0;) {
-				const lines = (rest + buffer.toString('utf8', 0, n)).split('\n');
-				rest = lines.pop();
-				for (const line of lines) take(line);
-			}
-			take(rest);
-		} finally { closeSync(fd); }
+		try { forEachJsonlLineSync(file, take); } catch { continue; }
 	}
 	function take(line) {
 		if (!line || !(line.includes('"dead"') || line.includes('"agent_death"') || line.includes('"lethal":true'))) return;

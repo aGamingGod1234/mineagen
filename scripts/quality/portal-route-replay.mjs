@@ -4,14 +4,14 @@
 // from raw/quality-samples.jsonl at that moment; lava pools as many as the shown line counted), and what the model called
 // next. No model call is made. Prints a summary per game, and one row per wake with --rows.
 // The gameplay stake imports loadPortalCorpus and replayPortalRoute to judge one corpus with the base and head trees.
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { readJsonlText } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { decisionFiles } from './gate-report.mjs';
 
 const PORTAL_STEP = /^usual next step: (obtain water_bucket|find block minecraft:lava|build nether_portal|obtain bucket count|obtain flint_and_steel|enter the Nether)/;
 const FOOD = /cooked_beef on the way|top up before the Nether: .*food/;
-const lines = async (file) => (await readFile(file, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+const lines = async (file) => (await readJsonlText(file)).split('\n').filter(Boolean).map((line) => JSON.parse(line));
 const items = (nbt) => [...String(nbt).matchAll(/\{(?:components: \{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}, )?count: (\d+), Slot: (-?\d+)b, id: "([^"]+)"/g)].map((m) => ({ itemId: m[3], count: Number(m[1]), slot: Number(m[2]) }));
 
 /**

@@ -2,8 +2,9 @@
 // server runs with -Dmineagen.watch=true; see the "Danger rows" section of scripts/quality/README.md), folded per room
 // row by attacker. finishRun attaches the fold as row.hits; a room without danger files gets no hits (unknown).
 import { existsSync } from 'node:fs';
-import { readFile, readdir, copyFile, mkdir } from 'node:fs/promises';
+import { readdir, copyFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { readJsonlText } from '../../../coordinator/src/benchmark/jsonl-stream.mjs';
 
 // Schema 2 (DangerLog) added fields to damage rows and changed none this fold reads.
 const SCHEMAS = new Set([1, 2]);
@@ -40,13 +41,14 @@ export async function readDangerRows(root) {
 		const parent = path.dirname(dir), server = path.basename(parent) === 'server' && existsSync(path.join(path.dirname(parent), 'arena-watch')) ? path.dirname(parent) : parent;
 		const bodies = servers.get(server) ?? new Set();
 		servers.set(server, bodies);
-		for (const name of (await readdir(dir).catch(() => [])).filter(name => name.endsWith('-danger.jsonl')).sort()) {
+		for (const name of (await readdir(dir).catch(() => [])).filter(name => name.endsWith('-danger.jsonl') || name.endsWith('-danger.jsonl.gz')).sort()) {
+			const plain = name.replace(/\.gz$/, '');
 			files++;
 			// The Watcher makes <agentId>-danger.jsonl, empty, when it starts watching a body: a file is a watched body.
-			bodies.add(name.slice(0, -'-danger.jsonl'.length));
-			watched.add(name.slice(0, -'-danger.jsonl'.length));
+			bodies.add(plain.slice(0, -'-danger.jsonl'.length));
+			watched.add(plain.slice(0, -'-danger.jsonl'.length));
 			// A file that is there but cannot be read is unknown evidence, never an empty file that reads as no hits.
-			const text = await readFile(path.join(dir, name), 'utf8').catch(() => null);
+			const text = await readJsonlText(path.join(dir, name)).catch(() => null);
 			if (text === null) { unreadable++; continue; }
 			for (const line of text.split('\n')) {
 				if (!line.trim()) continue;
@@ -143,7 +145,7 @@ export async function attachHits(rows, root) {
 
 /** Copies the server's danger files up beside it (dir/arena-watch), so a fixture that deletes its world keeps them. */
 export async function keepDangerFiles(from, to) {
-	const names = (await readdir(from).catch(() => [])).filter(name => name.endsWith('-danger.jsonl'));
+	const names = (await readdir(from).catch(() => [])).filter(name => name.endsWith('-danger.jsonl') || name.endsWith('-danger.jsonl.gz'));
 	if (!names.length) return 0;
 	await mkdir(to, { recursive: true });
 	for (const name of names) await copyFile(path.join(from, name), path.join(to, name));
