@@ -43,6 +43,13 @@ public final class ServerRetraceController implements ServerController {
  /** How far around an unreachable waypoint remembered footsteps count as the same blocked stretch. */
  static final double BLOCKED_RADIUS=1.5D;
  public ServerRetraceController resumeWith(String arguments) { resumeArguments=arguments; return this; }
+ /** The trip's fight rules, passed to every walking leg as plain travel_to takes them (b2 step 2d): fightThrough:true fights
+  *  a hostile on the trail and goes on, fightThrough:false keeps every stop, unset under the instincts arm fights a lone
+  *  beatable mob. Behind the travel.retraceFightThrough switch (default off): off leaves every walking leg with no fight
+  *  settings, so it stops for any hostile, and the schema refuses fightThrough with retrace, as before. */
+ private boolean fightThrough,fightsBeatable,fightThroughOff,fightsOn;
+ public ServerRetraceController fights(boolean enabled,boolean through,boolean beatable,boolean off) { fightsOn=enabled;fightThrough=through;fightsBeatable=beatable;fightThroughOff=off; return this; }
+ private ServerTravelController walk(ServerTravelController travel) { return fightsOn ? travel.fightThrough(fightThrough).fightsBeatable(fightsBeatable).fightThroughOff(fightThroughOff) : travel; }
 
  public ServerRetraceController(String dimension,double x,double y,double z,double tolerance,long timeoutMs,boolean build,String stop,Float health,BiPredicate<ServerPlayer,BlockPos> modify,java.util.function.IntFunction<ServerController> shaft,long startedAt) {
   this.dimension=dimension;this.x=x;this.y=y;this.z=z;this.tolerance=tolerance;this.timeoutMs=timeoutMs;this.build=build;this.stop=stop;this.health=health;this.modify=modify;this.shaft=shaft;this.startedAt=startedAt;
@@ -115,7 +122,7 @@ public final class ServerRetraceController implements ServerController {
     } else if(navigate && horizontal>0.4 && Math.abs(p.getY()-target.y())<=2 && !ServerLookController.turnToward(p,new net.minecraft.world.phys.Vec3(target.x()+0.5,target.y()+1.0,target.z()+0.5))) return TickResult.running(progress());
     boolean down=target.y()<p.getY()-0.6 && horizontal<0.8;
     if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_LEG {}..{}/{} from {} to {} by {}",index,legEnd,path.points().size(),RouteMemory.point(p),target,navigate?"navigation":down && build?"shaft down":"travel");
-    leg=navigate ? new ServerNavigationController(new net.minecraft.world.phys.Vec3(target.x()+0.5,target.y(),target.z()+0.5),verticalNext?0.2:0.3,false,nowEpochMs,timeoutMs-(nowEpochMs-startedAt)) : down && build ? shaft.apply(target.y()) : new ServerTravelController(target.x()+0.5,target.y(),target.z()+0.5,1,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs).routeLeg();
+    leg=navigate ? new ServerNavigationController(new net.minecraft.world.phys.Vec3(target.x()+0.5,target.y(),target.z()+0.5),verticalNext?0.2:0.3,false,nowEpochMs,timeoutMs-(nowEpochMs-startedAt)) : down && build ? shaft.apply(target.y()) : walk(new ServerTravelController(target.x()+0.5,target.y(),target.z()+0.5,1,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs).routeLeg());
    }
    TickResult result=leg.tick(p,nowEpochMs);
    // From the old floor the inside of a fill is unseen; walking up onto it shows the footstep is gone.
@@ -157,7 +164,7 @@ public final class ServerRetraceController implements ServerController {
   }
   // A death can be between sampled footsteps. Finish the short last leg with normal travel's arrival band.
   if(Math.hypot(p.getX()-x,p.getZ()-z)>tolerance || Math.abs(p.getY()-y)>Math.max(3,tolerance)) {
-   if(leg==null) leg=new ServerTravelController(x,y,z,tolerance,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs);
+   if(leg==null) leg=walk(new ServerTravelController(x,y,z,tolerance,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs));
    TickResult result=leg.tick(p,nowEpochMs);
    if(result.state()==State.RUNNING) return TickResult.running(progress());
    leg.cancel(p);leg=null;
@@ -220,7 +227,7 @@ public final class ServerRetraceController implements ServerController {
    if(why==null) {
     shortcut=at;shortcuts=java.util.List.of();
     if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_SHORTCUT from {} pillar to {}",feet,at);
-    leg=new ServerTravelController(at.x()+0.5,at.y(),at.z()+0.5,1,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs).routeLeg();
+    leg=walk(new ServerTravelController(at.x()+0.5,at.y(),at.z()+0.5,1,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs).routeLeg());
     return null;
    }
    if(why.startsWith("unseen")) unseen=true;

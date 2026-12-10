@@ -17,6 +17,7 @@ import {
 	MIN_DURATION_MS,
 	MIN_MOVEMENT_TOLERANCE,
 } from './constants.mjs';
+import { getSwitch } from './switches.mjs';
 
 const ACTION_TYPES = new Set(Object.keys(ACTION_FIELDS));
 const FACES = new Set(BLOCK_FACES);
@@ -114,7 +115,11 @@ export function validateAction(value) {
    if (action.retrace === true) { if (!position) throw invalid('INVALID_FIELD', 'retrace needs x,y,z, not a heading'); requireFiniteRange(action.y, 'action.y', -2_048, 2_048); }
 			if (action.stopWhenSeen !== undefined) requireText(action.stopWhenSeen, 'action.stopWhenSeen', MAX_IDENTIFIER_LENGTH);
 			if (action.minHealth !== undefined) requireFiniteRange(action.minHealth, 'action.minHealth', 0, 20);
-			if (action.fightThrough !== undefined) { requireBoolean(action.fightThrough, 'action.fightThrough'); if (action.fightThrough && action.retrace === true) throw invalid('INVALID_FIELD', 'fightThrough does not apply to retrace:true'); }
+			if (action.fightThrough !== undefined) {
+				requireBoolean(action.fightThrough, 'action.fightThrough');
+				// travel.retraceFightThrough (default off) lets the walking legs of a retrace fight through.
+				if (action.fightThrough && action.retrace === true && !getSwitch('travel.retraceFightThrough').value) throw invalid('INVALID_FIELD', 'fightThrough does not apply to retrace:true');
+			}
 			if (action.timeoutMs !== undefined) requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		}
