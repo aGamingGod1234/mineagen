@@ -154,6 +154,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'An eye whose flight came back with no heading (thrown from water, lost from view at once) no longer ends every later find at "Eye heading not observed": the walk goes on along the last heading an eye did show, or the eye is thrown again when none did. Eye rooms g4, g5 and g6 of 10-11 Dec: 7 runs repeated that refusal 347-583 times until the room ended.',
 		readers: ['coordinator/src/find-eyes.mjs unseenHeading (per call)'],
 		temporary: { retireBy: '2027-01-15', retireTest: 'Decision test plus eye rooms g5 and g6: no run repeats "Eye heading not observed" on the branch, eyes spent and room passes no worse than main; then default on.' } }),
+	// coordinator/src/find-eyes.mjs swimDrop(): per call.
+	entry({ name: 'find.swimDrop', env: 'MINEAGEN_FIND_SWIM_DROP', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'The eye search\'s swim hops from a bank aim up to 8 blocks below the feet, not 2, so a body stopped on its own bridge high over a lake with no blocks drops into the water and swims on. In eye room g6 main stalled at that gap in 6 of 10 runs (about 650 refusals in 15 min).',
+		readers: ['coordinator/src/find-eyes.mjs swimDrop (per call)'],
+		temporary: { retireBy: '2027-01-15', retireTest: 'Eye room g6, 10 runs a arm: runs that stall at a lake gap main 6/10 v branch 0/10, room passes no worse, and two water rooms no worse; then default on.' } }),
 	// coordinator/src/skill-fits.mjs routeLine and coordinator/src/live-task-view.mjs openOrder: per call.
 	entry({ name: 'route.eyesHold', env: 'MINEAGEN_EYES_HOLD', side: 'coordinator', default: true,
 		parser: Object.freeze({ id: 'off-if:0|off', kind: 'boolean', unset: true, parse: (raw) => !['0', 'off'].includes(String(raw)) }), status: 'default-on',
