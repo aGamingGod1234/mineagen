@@ -151,7 +151,7 @@ export const SWITCHES = Object.freeze([
 		readers: ['coordinator/src/find-eyes.mjs longLegs (per call)'] }),
 	// coordinator/src/find-eyes.mjs unseenHeading(): per call.
 	entry({ name: 'find.unseenHeading', env: 'MINEAGEN_FIND_UNSEEN_HEADING', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
-		reason: 'An eye whose flight came back with no heading (thrown from water, lost from view at once) no longer ends every later find at "Eye heading not observed": the walk goes on along the last heading an eye did show; when none did, the body leaves the water and throws once more, and a second headless throw at that spot ends throwing there. Eye rooms g4, g5 and g6 of 10-11 Dec: 7 runs repeated that refusal 347-583 times until the room ended.',
+		reason: 'An eye whose flight came back with no heading (thrown from water, lost from view at once) no longer ends every later find at "Eye heading not observed": the walk goes on along the last heading an eye did show; when none did, the body leaves the water, walks 8 blocks off the spot that hid the eye and throws once more, and a second headless throw ends throwing. Eye rooms g4, g5 and g6 of 10-11 Dec: 7 runs repeated that refusal 347-583 times until the room ended.',
 		readers: ['coordinator/src/find-eyes.mjs unseenHeading (per call)'],
 		temporary: { retireBy: '2027-01-15', retireTest: 'Decision test plus eye rooms g5 and g6: no run repeats "Eye heading not observed" on the branch, eyes spent and room passes no worse than main; then default on.' } }),
 	// coordinator/src/find-eyes.mjs swimDrop(): per call.

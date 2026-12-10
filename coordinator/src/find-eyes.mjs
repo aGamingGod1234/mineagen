@@ -5,8 +5,8 @@ const EYE = 'minecraft:ender_eye';
 export const longLegs = (environment = process.env) => getSwitch('find.eyeLongLegs', environment).value;
 export const unseenHeading = (environment = process.env) => getSwitch('find.unseenHeading', environment).value;
 export const swimDrop = (environment = process.env) => getSwitch('find.swimDrop', environment).value;
-// Headless throws this close together count as one spot: one rethrow there, then no more.
-const HEADLESS_SPOT_BLOCKS = 4;
+// After a throw whose heading was not seen and with none seen before, the next throw is made at least this far away.
+const HEADLESS_SPOT_BLOCKS = 4, HEADLESS_STEP_BLOCKS = 8;
 export const STRONGHOLD_BLOCKS = ['stone_bricks', 'mossy_stone_bricks', 'cracked_stone_bricks', 'iron_bars', 'end_portal_frame'].map(id => `minecraft:${id}`);
 export const eyesHeld = o => (o.inventory?.items ?? []).filter(r => r.itemId === EYE).reduce((n, r) => n + r.count, 0);
 export const eyeTarget = target => /^(minecraft:)?stronghold$/.test(target.structure ?? '');
@@ -429,14 +429,26 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			// in 4 in the water room) and throw once more; a second headless throw within a few blocks ends throwing there.
 			const shown = !sea && !Number.isFinite(last.yaw) && unseenHeading() ? state.throws.findLast(t => Number.isFinite(t.yaw)) : null;
 			if (!sea && !Number.isFinite(last.yaw) && unseenHeading() && !shown) {
+				// One more eye at most, and never from the spot that just hid one: water room rerun, the body stood in a
+				// walled nook by the water (ground blocked half a block off on 3 sides), dry, and both throws there came back
+				// headless. Out of the water first, then walk 8 blocks to the first side that lets it, then throw.
 				const wet = () => o.player.inWater === true || o.player.underWater === true;
+				const hidden = state.throws.filter(t => !Number.isFinite(t.yaw)).length;
+				if (hidden >= 2) return finish('FIND_BLOCKED', 'Eye heading not observed twice; walk to open dry ground before the next find');
 				if (wet() && !state.leftWater) {
 					state.leftWater = true;
 					const end = await act('escape', { timeoutMs: Math.floor(Math.min(60_000, left())) });
 					if (end) return end;
 				}
-				const here = state.throws.filter(t => !Number.isFinite(t.yaw) && point(t.from) && Math.hypot(t.from.x - o.player.x, t.from.z - o.player.z) <= HEADLESS_SPOT_BLOCKS).length;
-				if (wet() || here >= 2) return finish('FIND_BLOCKED', 'Eye heading not observed twice here; walk to open dry ground before the next find');
+				const moved = () => Math.hypot(last.from.x - o.player.x, last.from.z - o.player.z) > HEADLESS_SPOT_BLOCKS;
+				for (const turn of state.walkedOff ? [] : [0, 90, 180, 270]) {
+					state.walkedOff = true;
+					if (moved() || wet()) break;
+					const d = direction(turn);
+					const end = await act('travel_to', bounded({ x: o.player.x + d.x * HEADLESS_STEP_BLOCKS, z: o.player.z + d.z * HEADLESS_STEP_BLOCKS, tolerance: 2, build: false }));
+					if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
+				}
+				if (!moved() || wet()) return finish('FIND_BLOCKED', 'Eye heading not observed; no open dry ground in reach to throw from');
 				state.phase = 'throw';
 				continue;
 			}
