@@ -7,6 +7,8 @@
 // observation at or after each pin (trigger "pinned", the pin in `detail`). Use it for moments chosen elsewhere,
 // such as a decision-log line; give one trace dir with it. --sightings N also keeps up to N earlier observations of the
 // same life that first sighted a cave, vein or lava, so remembered places reach the replayed wake.
+// --death-context keeps, with each moment after a death, the last live sample before it and the recorded dead/respawn
+// controls, so the replayed wake shows the lost items, the death spot and the drop clock.
 //
 // Each trace dir (searched recursively) is a folder holding quality-protocol.jsonl (preferred) or protocol.jsonl,
 // optionally provider-turns.private.jsonl and player-memory/plans/*.json. Trace paths in the output are relative
@@ -18,7 +20,7 @@ import { pathToFileURL } from 'node:url';
 import { MomentCapture, summarizeMoments } from '../../coordinator/src/decision-eval/capture.mjs';
 
 function parseArgs(argv) {
-	const args = { root: process.cwd(), out: null, cooldownMs: undefined, at: null, sightings: 0, dirs: [] };
+	const args = { root: process.cwd(), out: null, cooldownMs: undefined, at: null, sightings: 0, deathContext: false, dirs: [] };
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === '--root') args.root = argv[++i];
@@ -26,6 +28,7 @@ function parseArgs(argv) {
 		else if (arg === '--cooldown-ms') args.cooldownMs = Number(argv[++i]);
 		else if (arg === '--at') args.at = argv[++i];
 		else if (arg === '--sightings') args.sightings = Number(argv[++i]);
+		else if (arg === '--death-context') args.deathContext = true;
 		else if (arg === '--help' || arg === '-h') args.help = true;
 		else args.dirs.push(arg);
 	}
@@ -65,12 +68,12 @@ export function readRecordedPlan(dir) {
 	return { steps: plans[0].plan.steps.map((step) => ({ ...step, status: step.check || ['inventory', 'world'].includes(step.kind) ? 'pending' : step.status })) };
 }
 
-export async function captureTrace({ dir, protocol }, { root, cooldownMs, pinned = [], sightings = 0 } = {}) {
+export async function captureTrace({ dir, protocol }, { root, cooldownMs, pinned = [], sightings = 0, deathContext = false } = {}) {
 	const relative = path.relative(root, dir).split(path.sep).join('/') || '.';
 	const base = path.basename(protocol);
 	const trace = ['quality-protocol.jsonl', 'protocol.jsonl'].includes(base) ? relative : `${relative}/${base}`;
 	const turns = readJsonl(path.join(dir, 'provider-turns.private.jsonl'));
-	const capture = new MomentCapture({ trace, turns, options: { ...(cooldownMs ? { cooldownMs } : {}), ...(sightings > 0 ? { sightingObservations: sightings } : {}) }, pinned });
+	const capture = new MomentCapture({ trace, turns, options: { ...(cooldownMs ? { cooldownMs } : {}), ...(sightings > 0 ? { sightingObservations: sightings } : {}), ...(deathContext ? { deathContext } : {}) }, pinned });
 	const lines = readline.createInterface({ input: fs.createReadStream(protocol), crlfDelay: Infinity });
 	let line = 0;
 	for await (const text of lines) {
@@ -101,7 +104,7 @@ async function main() {
 	const report = [];
 	for (const start of args.dirs) {
 		for (const trace of findTraceDirs(path.resolve(start))) {
-			const { trace: name, moments, stats } = await captureTrace(trace, { root, cooldownMs: args.cooldownMs, pinned, sightings: args.sightings });
+			const { trace: name, moments, stats } = await captureTrace(trace, { root, cooldownMs: args.cooldownMs, pinned, sightings: args.sightings, deathContext: args.deathContext });
 			for (const moment of moments) out.write(`${JSON.stringify(moment)}\n`);
 			report.push({ trace: name, ...summarizeMoments(moments), stats });
 			process.stderr.write(`${name}: ${moments.length} moments (${stats.observations} observations, ${stats.failures} failures, ${stats.deaths} deaths)\n`);

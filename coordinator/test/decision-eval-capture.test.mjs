@@ -197,6 +197,30 @@ test('death clears the life and the first live observation after it is a respawn
 	assert.equal(capture.stats.deaths, 1);
 });
 
+test('deathContext keeps the last live sample and the dead and respawn controls with moments after a death', () => {
+	const capture = new MomentCapture({ trace: 't', options: { deathContext: true } });
+	capture.ingest(start('beat the game'));
+	const pick = { itemId: 'minecraft:iron_pickaxe', count: 1, slot: 0 };
+	capture.ingest(row('observation', observation(1000, { player: { health: 4 }, inventory: { items: [pick] } })));
+	const death = { cause: 'blown up by Creeper', dimensionId: 'minecraft:overworld', x: 10, y: 60, z: 10, diedAtEpochMs: 1500 };
+	capture.ingest(row('goal_control', { operation: 'dead', goalRevision: 1, updatedAtEpochMs: 1500, death }));
+	capture.ingest(row('observation', observation(2000, { player: { health: 0 }, ready: false })));
+	capture.ingest(row('goal_control', { operation: 'respawn', goalRevision: 1, updatedAtEpochMs: 2500, resumeGoal: true }));
+	capture.ingest(row('observation', observation(3000)));
+	const respawn = capture.moments.find((m) => m.trigger === 'respawn');
+	assert.ok(respawn);
+	assert.equal(respawn.state.previousObservations[0].observedAtEpochMs, 1000, 'the last live sample before the death comes first');
+	assert.deepEqual(respawn.state.previousObservations[0].inventory.items, [pick]);
+	assert.deepEqual(respawn.state.lifecycle.map((c) => [c.beforeObservation, c.payload.operation]), [[1, 'dead'], [1, 'respawn']]);
+	assert.deepEqual(respawn.state.lifecycle[0].payload.death, death);
+	// Off by default: the life starts clean, as before.
+	const plain = new MomentCapture({ trace: 't' });
+	for (const r of [start('beat the game'), row('observation', observation(1000)), row('goal_control', { operation: 'dead', goalRevision: 1, death }), row('observation', observation(3000))]) plain.ingest(r);
+	const moment = plain.moments.find((m) => m.trigger === 'respawn');
+	assert.equal(moment.state.lifecycle, undefined);
+	assert.equal(moment.state.previousObservations.length, 0);
+});
+
 test('provider turns supply goal, task memory and plan step changes by time', () => {
 	const turn = (timestamp, data) => ({ timestamp, agentId: AGENT, executionSettings: { controlProtocol: 'native_tools' }, input: `Update. ${JSON.stringify({ format: 'minecraft-facts-v1', data })}` });
 	const capture = new MomentCapture({ trace: 't', turns: [

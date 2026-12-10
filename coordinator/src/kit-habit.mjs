@@ -107,6 +107,11 @@ export function ironTripArmourEnabled(environment = process.env) {
 	return getSwitch('kit.ironTripArmour', environment).value;
 }
 
+/** MINEAGEN_KIT_TRIP_OVERRULE=on names the iron trip and its price, and lets an obtain skip it (ironTrip:false); off otherwise. */
+export function tripOverruleEnabled(environment = process.env) {
+	return getSwitch('kit.tripOverrule', environment).value;
+}
+
 /**
  * Whether a kit craft runs from what is held alone: the whole obtain plan for it (a table to make, planks from logs)
  * needs nothing gathered. It plans as obtain does, with the next pickaxe's sticks kept back (keepPickaxeMakings) and,
