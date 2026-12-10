@@ -4105,8 +4105,9 @@ public final class ServerActionExecutor {
 							"ATTACK_APPLIED", "Vanilla attack applied to the requested target; damage or death is not confirmed", now);
 					return result(ServerActionState.SUCCEEDED, "ACTION_COMPLETED", "Action completed", now);
 				}
-			} else if (mode == Mode.WAIT && elapsed >= timeoutMs) {
-				return result(ServerActionState.SUCCEEDED, "ACTION_COMPLETED", "Action completed", now);
+			} else if (mode == Mode.WAIT) {
+				if (elapsed >= timeoutMs) return result(ServerActionState.SUCCEEDED, "ACTION_COMPLETED", "Action completed", now);
+				dev.agaminggod.mineagen.server.perception.EyeFlightObservation.followWithHead(player);
 			}
 			if (mode == Mode.CONTROLLER) {
 				physicalAttempted = true;

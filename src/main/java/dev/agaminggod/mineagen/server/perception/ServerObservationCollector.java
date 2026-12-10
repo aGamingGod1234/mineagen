@@ -261,7 +261,13 @@ public final class ServerObservationCollector {
 			BlockPos head = BlockPos.containing(agent.getEyePosition());
 			int coverTop = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, head.getX(), head.getZ());
 			BlockPos.MutableBlockPos cursor = head.mutable();
-			player.addProperty("skyOpen", skyOpen(head.getY(), coverTop, y -> level.getBlockState(cursor.setY(y))));
+			boolean open = skyOpen(head.getY(), coverTop, y -> level.getBlockState(cursor.setY(y)));
+			player.addProperty("skyOpen", open);
+			// Open sky by that measure may still be under a canopy: a thrown eye is lost in it and comes to rest on its top.
+			if (open && EyeFlightObservation.watchEnabled()) {
+				int leafTop = level.getHeight(Heightmap.Types.MOTION_BLOCKING, head.getX(), head.getZ());
+				if (leafTop > Math.max(coverTop, head.getY())) player.addProperty("leavesOverhead", leafTop - head.getY());
+			}
 		}
 		long hazardStarted = PerceptionTiming.start();
 		hazardFacts.addPlayerFacts(agentId, agent, visibility, player);

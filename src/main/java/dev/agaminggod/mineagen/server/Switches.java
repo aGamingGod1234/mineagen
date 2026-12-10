@@ -63,6 +63,8 @@ public final class Switches {
 
 	/** Server and both-side switches; the reason, numbers and readers for each are in coordinator/src/switches.mjs. */
 	public static final List<Switch> ALL = List.of(
+		// EyeFlightObservation.java watchEnabled(): per tick; ServerObservationCollector.java leavesOverhead: per observation.
+		new Switch("find.eyeWatch", "MINEAGEN_EYE_WATCH", "mineagen.find.eyeWatch", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
 		// Instincts.java enabled(): per call; property or env.
 		new Switch("instincts", "MINEAGEN_INSTINCTS", "mineagen.instincts", "both", true, LIST_HAS_INSTINCTS, JAVA_GET_BOOLEAN, "default-on"),
 		// ServerTravelController.java walkAroundEnabled(): per call; property or env.

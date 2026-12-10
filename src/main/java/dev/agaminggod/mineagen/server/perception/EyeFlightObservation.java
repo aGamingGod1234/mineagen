@@ -41,6 +41,7 @@ public final class EyeFlightObservation {
 					publish(eye, flight);
 				}
 				if (flight.drop != null && !flight.drop.isRemoved() && visible(flight.player, flight.drop)) {
+					flight.lastVisibleAt = now;
 					flight.facts.dropped(flight.drop.position(), true, flight.drop.onGround());
 					publish(eye, flight);
 				}
@@ -72,12 +73,50 @@ public final class EyeFlightObservation {
 	public static void ticked(EyeOfEnder eye) {
 		Flight flight = FLIGHTS.get(eye);
 		if (flight == null) return;
-		flight.facts.seen(eye.position(), visible(flight.player, eye));
+		boolean eyeSeen = visible(flight.player, eye);
+		flight.facts.seen(eye.position(), eyeSeen);
+		if (eyeSeen) flight.lastVisibleAt = eye.level().getGameTime();
 		if (flight.drop != null) flight.facts.dropped(flight.drop.position(), visible(flight.player, flight.drop), flight.drop.onGround());
 		if (eye.isRemoved()) {
 			flight.ended = true;
 			publish(eye, flight);
 		}
+	}
+
+	/**
+	 * Off unless -Dmineagen.find.eyeWatch=true or MINEAGEN_EYE_WATCH=on. While the thrower waits, its head follows its own
+	 * eye and then the item the eye drops, as a player's eyes follow the throw: eye rooms on 10 Dec looked once at a fixed
+	 * point 10 blocks ahead and lost sight of most flights within 2 blocks, so the drop's resting place was never seen.
+	 */
+	public static boolean watchEnabled() {
+		return dev.agaminggod.mineagen.server.Switches.get("find.eyeWatch");
+	}
+
+	/** How long after the last sight the head still follows: a player tracks an eye that dips behind a leaf, not one long gone. */
+	static final int WATCH_MEMORY_TICKS = 20;
+
+	/**
+	 * Where the thrower's head turns while it waits on its newest eye: the eye in flight, then the item it dropped, while
+	 * either was in view within {@link #WATCH_MEMORY_TICKS}; null when nothing it threw is still being watched.
+	 */
+	public static Vec3 watchPoint(ServerPlayer player) {
+		Flight newest = null;
+		EyeOfEnder newestEye = null;
+		for (var entry : FLIGHTS.entrySet()) {
+			if (entry.getValue().player != player) continue;
+			newest = entry.getValue();
+			newestEye = entry.getKey();
+		}
+		if (newest == null || player.level().getGameTime() - newest.lastVisibleAt > WATCH_MEMORY_TICKS) return null;
+		if (!newestEye.isRemoved()) return newestEye.position();
+		return newest.drop != null && !newest.drop.isRemoved() ? newest.drop.position() : null;
+	}
+
+	/** One eased head step toward {@link #watchPoint} when the switch is on; the wait action calls it every tick. */
+	public static void followWithHead(ServerPlayer player) {
+		if (!watchEnabled()) return;
+		Vec3 point = watchPoint(player);
+		if (point != null) dev.agaminggod.mineagen.server.runtime.controller.ServerLookController.turnToward(player, point);
 	}
 
 	private static boolean visible(ServerPlayer player, Entity entity) {
@@ -260,11 +299,14 @@ public final class EyeFlightObservation {
 		private boolean ended;
 		private net.minecraft.world.entity.item.ItemEntity drop;
 		private JsonObject published;
+		/** Game time the eye or its drop was last in view; the throw itself counts, as the eye leaves the hand in sight. */
+		private long lastVisibleAt;
 
 		private Flight(ServerPlayer player, Vec3 origin) {
 			this.player = player;
 			this.facts = new ObservedFlight(origin);
 			this.thrownAt = player.level().getGameTime();
+			this.lastVisibleAt = thrownAt;
 		}
 	}
 }

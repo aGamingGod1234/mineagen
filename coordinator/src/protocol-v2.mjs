@@ -206,7 +206,7 @@ const FACTUAL_TOP_LEVEL_PATHS = new Set([
 ]);
 const TRUSTED_ENVELOPES = new WeakSet();
 const TRUSTED_PAYLOAD_TYPES = new WeakMap();
-const PLAYER_DETAIL_FIELDS = ['clouds', 'harm', 'absorption', 'recentDamage', 'fallDamage', 'footing', 'stand', 'pose', 'underWater', 'airSecondsLeft', 'waterMotion', 'waterAbove', 'breathable', 'operatorControlled', 'swimming', 'gliding', 'sprinting', 'crouching', 'onClimbable', 'inLava', 'horizontalCollision', 'verticalCollision', 'passenger', 'vehicle', 'skyOpen', 'teleportTick', 'hazard', 'fireTicks', 'exits', 'hurtBy', 'lavaSeen', 'lavaFlow', 'dropAhead', 'groundAhead', 'brink', 'edges'];
+const PLAYER_DETAIL_FIELDS = ['clouds', 'harm', 'absorption', 'recentDamage', 'fallDamage', 'footing', 'stand', 'pose', 'underWater', 'airSecondsLeft', 'waterMotion', 'waterAbove', 'breathable', 'operatorControlled', 'swimming', 'gliding', 'sprinting', 'crouching', 'onClimbable', 'inLava', 'horizontalCollision', 'verticalCollision', 'passenger', 'vehicle', 'skyOpen', 'leavesOverhead', 'teleportTick', 'hazard', 'fireTicks', 'exits', 'hurtBy', 'lavaSeen', 'lavaFlow', 'dropAhead', 'groundAhead', 'brink', 'edges'];
 const STACK_DETAIL_FIELDS = ['displayName', 'fingerprint', 'maxStackSize', 'tooltip', 'tooltipTruncated'];
 const MENU_STACK_DETAIL_FIELDS = ['damage', 'maxDamage', ...STACK_DETAIL_FIELDS];
 const ENTITY_DETAIL_FIELDS = ['velocity', 'yaw', 'pitch', 'pose', 'bounds', 'equipment', 'usingItem', 'onFire', 'pickable', 'parentId', 'partName',
