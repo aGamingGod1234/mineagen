@@ -311,9 +311,36 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			if (watch && !current && point(raised) && !last.climbedTo && raised.y - o.player.y >= 2
 				&& Math.hypot(raised.x - o.player.x, raised.z - o.player.z) <= DROP_SEARCH_BLOCKS) {
 				last.climbedTo = true;
-				const end = await act('travel_to', bounded({ x: raised.x, y: raised.y, z: raised.z, tolerance: 2, build: true }));
+				// A walk cannot climb 7 blocks of leaves: stand under it, knock out what is above the head, pillar a block at a time
+				// and break the block it rests on, so it falls to the body (eye rooms: travel_to up to it handed back NO_ROUTE).
+				const picked = () => Number.isFinite(last.eyesAfter) && eyesHeld(o) > last.eyesAfter;
+				const cell = { x: Math.floor(raised.x), z: Math.floor(raised.z) }, support = Math.floor(raised.y - 0.05);
+				let end = await act('travel_to', bounded({ x: cell.x + 0.5, z: cell.z + 0.5, tolerance: 1, build: false }));
 				if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
-				if (Number.isFinite(last.eyesAfter) && eyesHeld(o) > last.eyesAfter) continue;
+				if (!picked()) {
+					end = await act('move_to', { x: cell.x + 0.5, y: o.player.y, z: cell.z + 0.5, tolerance: 0.4, sprint: false });
+					if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
+				}
+				const under = () => Math.floor(o.player.x) === cell.x && Math.floor(o.player.z) === cell.z;
+				for (let steps = 0; steps < 16 && under() && !picked(); steps++) {
+					const feet = Math.floor(o.player.y + 0.01);
+					if (support < feet + 2) break;
+					for (let y = feet + 2; y <= Math.min(support, feet + 5) && !picked(); y++) {
+						end = await act('break_block', { x: cell.x, y, z: cell.z });
+						if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
+					}
+					if (picked()) break;
+					if (support <= feet + 5) {
+						end = await act('wait', { durationMs: 1500 });
+						if (end) return end;
+						break;
+					}
+					end = await act('build', { structure: 'pillar', size: 1 });
+					if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
+					if (Math.floor(o.player.y + 0.01) <= feet) break;
+				}
+				last.towered = !picked() && under() ? 'missed' : picked() ? 'picked' : 'not_under';
+				if (picked()) continue;
 				current = visibleDrop();
 			}
 			// Out of view (it fell behind a rise or into grass): walk once to where it dropped and look, when that is near.
