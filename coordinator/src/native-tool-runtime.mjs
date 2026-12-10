@@ -3286,6 +3286,9 @@ export class NativeToolRuntime {
 		let kit;
 		const stop = {};
 		const kitLoads = [];
+		// The kit's own wall time: its crafts and iron trip ran after obtain's reported seconds (6 Dec and 7 Dec games:
+		// 160 min of trips across 31 games that no result reported).
+		const kitStartedAt = this.#stepNow();
 		try {
 			// Furnace loads an earlier obtain left are the next obtain's to collect, not a kit craft's walk; loads a kit
 			// craft's smelt leaves (danger stopped it) join the agent's ledger after, so the next obtain collects them.
@@ -3313,19 +3316,24 @@ export class NativeToolRuntime {
 		const cut = interrupted() || ['INTERRUPTED', 'RUNNING', 'PREPARING'].includes(halt?.state);
 		if (kit.length === 0 && !cut) return result;
 		this.#trace('native_obtain_step', { agentId: record.agentId, goalRevision: record.goalRevision, step: steps, text: `kit: ${kit.join(', ')}` });
-		const message = `${result.message ?? 'obtained'}; kit: ${kit.join(', ')}`;
-		if (!cut) return { ...result, kit, message };
+		const kitSeconds = Math.max(0, Math.round((this.#stepNow() - kitStartedAt) / 1000));
+		const message = `${result.message ?? 'obtained'}; kit (${kitSeconds} s more): ${kit.join(', ')}`;
+		if (!cut) return { ...result, kit, kitSeconds, message };
+		// A fork that stopped the kit (needed ore in reach of the iron trip, a stall) is not danger: its own line names what
+		// to do (6 Dec and 7 Dec games: the ore line reached the model after 3 of 20 such stops).
+		const fork = blockingRun.forkStop?.reasonCode ? blockingRun.forkStop : null;
+		const why = fork === null ? 'for danger' : `(${fork.message ?? fork.reasonCode})`;
 		const running = halt?.state === 'INTERRUPTED' ? halt.running ?? null
 			: typeof halt?.actionId === 'string' ? { actionId: halt.actionId, ...(halt.recoveryHint ? { recoveryHint: halt.recoveryHint } : {}) } : null;
 		// After a failed obtain, the failure stays the result (its code is what sends the model to another source); the
 		// danger that cut the kit and any action still running ride along.
-		if (result.state !== 'SUCCEEDED') return { ...result, ...(running === null ? {} : { running }), kit,
-			message: `${message}; kit upkeep stopped for danger after the obtain failed; decide, then carry on` };
+		if (result.state !== 'SUCCEEDED') return { ...result, ...(running === null ? {} : { running }), kit, kitSeconds,
+			message: `${message}; kit upkeep stopped ${why} after the obtain failed; decide, then carry on` };
 		// Danger during kit upkeep is handed back as obtain's own interruption: the item is held, the action still running
 		// (an equip, a kit craft's leg) is the model's to replace or cancel.
 		return { ...result, ...halted(), ...(halt?.state === 'INTERRUPTED' && halt.reasonCode ? { reasonCode: halt.reasonCode } : {}),
-			...(running === null ? {} : { running }), kit,
-			message: `${message}; stopped for danger after the item was obtained; decide, then carry on` };
+			...(running === null ? {} : { running }), kit, kitSeconds,
+			message: `${message}; stopped ${why} after the item was obtained; decide, then carry on` };
 	}
 
 	/**

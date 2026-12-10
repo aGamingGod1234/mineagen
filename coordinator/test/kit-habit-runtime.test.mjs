@@ -75,7 +75,7 @@ test('after obtain succeeds, the body crafts the missing shield from held iron a
 	const { result, commands, items } = await obtainBucket({ kitHabit: true });
 	assert.equal(result.state, 'SUCCEEDED', JSON.stringify(result));
 	assert.deepEqual(result.kit, ['crafted shield', 'wore shield (offhand)']);
-	assert.match(result.message, /kit: crafted shield, wore shield \(offhand\)/);
+	assert.match(result.message, /kit \(\d+ s more\): crafted shield, wore shield \(offhand\)/);
 	assert.ok(items.some(item => item.itemId === 'minecraft:shield' && item.slot === 'offhand'));
 	const crafts = commands.filter(c => c.actionType === 'craft_table').map(c => c.arguments.recipeId);
 	assert.deepEqual(crafts, ['minecraft:bucket', 'minecraft:shield']);
@@ -151,7 +151,7 @@ test('danger during a kit equip hands back obtain interrupted, with the equip st
 	assert.equal(result.running?.actionId, actionId);
 	assert.match(result.running.recoveryHint, /replaceAction/);
 	assert.deepEqual(result.kit, ['equip shield stopped (RUNNING)']);
-	assert.match(result.message, /^Obtained bucket.*; kit: equip shield stopped \(RUNNING\); stopped for danger after the item was obtained/);
+	assert.match(result.message, /^Obtained bucket.*; kit \(\d+ s more\): equip shield stopped \(RUNNING\); stopped for danger after the item was obtained/);
 });
 
 // COMBAT-2: the kit is kept after a failed obtain that still changed what is held, not after one that changed nothing.
