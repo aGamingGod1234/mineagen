@@ -38,7 +38,7 @@ test('checkpoint batch drops machines whose game launches keep failing while ssh
 	const root = setup();
 	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'NOAUTH'), '');
 	try {
-		run(root, { CHECKPOINT_LOST_AFTER_MS: '400' });
+		run(root, { CHECKPOINT_LOST_AFTER_MS: '600' });
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['not started', 'not started', 'not started', 'not started']);
 		assert.ok(state.machines.every(m => m.lost && m.deleted));

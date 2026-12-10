@@ -29,7 +29,7 @@ case $cmd in
       echo "$id" >> "$F/stalled.log"; sleep 300.5; exit 1; fi
     # An OUTAGE_AT_SIGNOFF file starts a brief boat outage at the first sign-in removal (an outage as the batch ends).
     if [ -f "$F/OUTAGE_AT_SIGNOFF" ] && printf '%s' "$*" | sed -n 's/.*echo \\([A-Za-z0-9+\/=]*\\) | base64 -d.*/\\1/p' | base64 -d 2>/dev/null | grep -q 'rm -f ~/.codex/auth.json'; then
-      rm -f "$F/OUTAGE_AT_SIGNOFF"; touch "$F/OUTAGE"; (sleep 0.8; rm -f "$F/OUTAGE") > /dev/null 2>&1 < /dev/null & echo "connection refused" >&2; exit 1; fi
+      rm -f "$F/OUTAGE_AT_SIGNOFF"; touch "$F/OUTAGE"; (sleep 1.2; rm -f "$F/OUTAGE") > /dev/null 2>&1 < /dev/null & echo "connection refused" >&2; exit 1; fi
     # The fake machines share this host's process table, and test files run side by side: the batch's game.sh lookups
     # (pgrep -f 'ck/game.sh ...') are narrowed to this machine's home, so they see only its games, as on a real machine.
     c=$*; b=$(printf '%s' "$c" | sed -n 's/.*echo \\([A-Za-z0-9+\/=]*\\) | base64 -d.*/\\1/p')
@@ -72,10 +72,10 @@ echo "$1 $2 model=$6 effort=$7 auth=$(head -c 40 "$HOME/.codex/auth.json" 2>/dev
 # A BROKEN file in a machine's home makes every launch there end without a done file (a full disk, a wiped ~/ck).
 [ -f "$HOME/BROKEN" ] && exit 0
 # A SLOW file keeps each game on that machine running across a few passes; a HANG file keeps it running for minutes.
-[ -f "$HOME/SLOW" ] && sleep 0.25
+[ -f "$HOME/SLOW" ] && sleep 0.4
 # The batch sees the machine gone within a pass; the game on it lives on briefly. On the fake's one host,
 # pgrep in the batch's check sees that game.sh too, so a longer sleep only holds back the replay's check.
-[ -f "$HOME/VANISH_ON_START" ] && { touch "$HOME/VANISH"; sleep 0.6; }
+[ -f "$HOME/VANISH_ON_START" ] && { touch "$HOME/VANISH"; sleep 1; }
 [ -f "$HOME/HANG" ] && sleep 300
 cp "$HOME/.codex/auth.json" "$raw/.codex-home/auth.json"; [ -f "$FAKE_BOAT_ROOT/REFRESH" ] && echo refreshed >> "$raw/.codex-home/auth.json"
 # A FAILOVER file makes each game's coordinator move to the batch's other sign-in, as when its own account runs dry.
