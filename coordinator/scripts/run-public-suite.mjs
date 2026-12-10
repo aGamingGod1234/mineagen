@@ -32,6 +32,33 @@ export const HEAVY_TEST_WEIGHTS = Object.freeze({
 	'test/local-speech-provider.test.mjs': 8,
 });
 
+// On Windows, bash-based fake-boat suites skip in 0 ms while filesystem-heavy suites dominate.
+export const WINDOWS_HEAVY_TEST_WEIGHTS = Object.freeze({
+	'test/claude-service.test.mjs': 75,
+	'test/notebook-action-journal.test.mjs': 63,
+	'test/headless-matrix.test.mjs': 55,
+	'test/decision-eval-verdict-cli.test.mjs': 34,
+	'test/decision-log.test.mjs': 30,
+	'test/public-conversation-recovery.test.mjs': 28,
+	'test/codex-app-server.test.mjs': 23,
+	'test/pending-inbox-backlog.test.mjs': 22,
+	'test/pending-conversation-inbox.test.mjs': 19,
+	'test/voice-edge-cases.test.mjs': 16,
+	'test/room-batch.test.mjs': 15,
+	'test/provider-process-cleanup.test.mjs': 15,
+	'test/agent-workspace.test.mjs': 14,
+	'test/notebook-capacity.test.mjs': 14,
+	'test/g04-finding-regressions.test.mjs': 14,
+	'test/program-operation-parity.test.mjs': 13,
+	'test/portal-stock-gate.test.mjs': 13,
+	'test/dynamic-planning-lifecycle.test.mjs': 12,
+	'test/minecraft-auth-cancellation.test.mjs': 10,
+});
+
+export function defaultShardWeights(platform = process.platform) {
+	return platform === 'win32' ? WINDOWS_HEAVY_TEST_WEIGHTS : HEAVY_TEST_WEIGHTS;
+}
+
 export function parseShardFlag(argv) {
 	let shard = null;
 	const rest = [];
@@ -51,7 +78,7 @@ export function parseShardFlag(argv) {
 	return { shard, rest };
 }
 
-export function partitionShard(files, index, total, weights = HEAVY_TEST_WEIGHTS) {
+export function partitionShard(files, index, total, weights = defaultShardWeights()) {
 	if (total === 1) return [...files];
 	const buckets = Array.from({ length: total }, () => ({ load: 0, files: [] }));
 	const ranked = [...files].sort((a, b) => (weights[b] ?? 1) - (weights[a] ?? 1) || a.localeCompare(b));

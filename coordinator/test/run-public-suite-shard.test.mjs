@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HEAVY_TEST_WEIGHTS, parseShardFlag, partitionShard } from '../scripts/run-public-suite.mjs';
+import { HEAVY_TEST_WEIGHTS, WINDOWS_HEAVY_TEST_WEIGHTS, defaultShardWeights, parseShardFlag, partitionShard } from '../scripts/run-public-suite.mjs';
 
 test('parseShardFlag parses both = and space forms and strips --test-shard from remaining args', () => {
 	assert.deepEqual(parseShardFlag(['--test-timeout=120000', '--test-shard=2/3', 'test/a.test.mjs']), {
@@ -29,4 +29,12 @@ test('partitionShard assigns every file to exactly one shard and balances heavy 
 			assert.ok(Math.abs(load(shards[0]) - load(shards[1])) <= 2, `2-shard loads stay balanced: ${load(shards[0])} vs ${load(shards[1])}`);
 		}
 	}
+	assert.equal(defaultShardWeights('win32'), WINDOWS_HEAVY_TEST_WEIGHTS);
+	assert.equal(defaultShardWeights('linux'), HEAVY_TEST_WEIGHTS);
+	const winFiles = [...Object.keys(WINDOWS_HEAVY_TEST_WEIGHTS), ...Array.from({ length: 20 }, (_, i) => `test/wlight-${String(i).padStart(2, '0')}.test.mjs`)].sort();
+	const winS1 = partitionShard(winFiles, 1, 2, WINDOWS_HEAVY_TEST_WEIGHTS);
+	const winS2 = partitionShard(winFiles, 2, 2, WINDOWS_HEAVY_TEST_WEIGHTS);
+	assert.deepEqual([...winS1, ...winS2].sort(), winFiles);
+	const winLoad = (list) => list.reduce((sum, f) => sum + (WINDOWS_HEAVY_TEST_WEIGHTS[f] ?? 1), 0);
+	assert.ok(Math.abs(winLoad(winS1) - winLoad(winS2)) <= 3, `Windows 2-shard loads stay balanced: ${winLoad(winS1)} vs ${winLoad(winS2)}`);
 });
