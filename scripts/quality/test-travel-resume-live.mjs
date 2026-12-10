@@ -156,6 +156,30 @@ try {
 		results.zombieFight.pass = result.state === 'SUCCEEDED' && result.reasonCode === 'ARRIVED' && /fought through zombie/.test(result.message ?? '') && after === 0;
 	}
 
+	// retraceFight (b2 step 2d): the walk back along the remembered route meets a zombie on the trail. The course is walked
+	// out and back first, so the route memory holds it; then retrace:true with fightThrough:true fights the zombie on the
+	// walking leg and arrives. Main refuses fightThrough with retrace (the model then retraces without it), so its arm runs
+	// with RETRACE_FIGHT_THROUGH=0: the retrace legs stop for the zombie with HOSTILE_NEAR.
+	if (only.length === 0 || only.includes('retraceFight')) {
+		await rate.normalRate();
+		await command('time set noon'); await resetCourse();
+		await command(`item replace entity ${agent} hotbar.0 with minecraft:iron_sword`);
+		o = await setReflexes([]);
+		const out = await (await travel({ fightThrough: false })).result;
+		const back = await (await startAction('travel_to', { x: 0.5, y: 80, z: 0.5, tolerance: 1, build: false, timeoutMs: 60000, fightThrough: false })).result;
+		await zombie();
+		const before = await zombies();
+		const ask = process.env.RETRACE_FIGHT_THROUGH !== '0';
+		const endPlay = await startPlay();
+		const trip = await startAction('travel_to', { x: 0.5, y: 80, z: 36.5, tolerance: 2, build: false, retrace: true, timeoutMs: 60000, ...(ask ? { fightThrough: true } : {}) });
+		const result = await trip.result;
+		o = await observe();
+		const play = await endPlay();
+		const after = await zombies();
+		results.retraceFight = { laid: [out.reasonCode, back.reasonCode], fightThrough: ask, state: result.state, reasonCode: result.reasonCode, message: result.message?.slice(0, 600), z: o.position?.z, health: health(o), zombiesBefore: before, zombiesAfter: after, play };
+		results.retraceFight.pass = out.state === 'SUCCEEDED' && back.state === 'SUCCEEDED' && result.state === 'SUCCEEDED' && result.reasonCode === 'ARRIVED' && after === 0;
+	}
+
 	// reflexResume: a hit mid-trip fires a model-armed rule (select bread); the trip is paused under it, then resumes.
 	if (only.length === 0 || only.includes('reflexResume')) {
 		await rate.normalRate();

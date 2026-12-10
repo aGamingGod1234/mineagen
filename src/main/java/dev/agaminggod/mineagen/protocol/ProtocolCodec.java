@@ -660,9 +660,6 @@ public final class ProtocolCodec {
 		if (present(command, "stopWhenSeen")) requireIdentifier(command, "stopWhenSeen");
 		if (present(command, "minHealth")) requireFiniteRange(command, "minHealth", 0.0D, 20.0D);
 		if (present(command, "fightThrough")) requireBoolean(command, "fightThrough");
-		if (present(command, "fightThrough") && command.get("fightThrough").getAsBoolean() && present(command, "retrace") && command.get("retrace").getAsBoolean()) {
-			throw invalidField("fightThrough does not apply to retrace:true");
-		}
 		if (present(command, FIELD_TIMEOUT_MS)) requireDuration(command, FIELD_TIMEOUT_MS);
 	}
 

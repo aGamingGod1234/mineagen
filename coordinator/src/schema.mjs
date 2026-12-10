@@ -114,7 +114,7 @@ export function validateAction(value) {
    if (action.retrace === true) { if (!position) throw invalid('INVALID_FIELD', 'retrace needs x,y,z, not a heading'); requireFiniteRange(action.y, 'action.y', -2_048, 2_048); }
 			if (action.stopWhenSeen !== undefined) requireText(action.stopWhenSeen, 'action.stopWhenSeen', MAX_IDENTIFIER_LENGTH);
 			if (action.minHealth !== undefined) requireFiniteRange(action.minHealth, 'action.minHealth', 0, 20);
-			if (action.fightThrough !== undefined) { requireBoolean(action.fightThrough, 'action.fightThrough'); if (action.fightThrough && action.retrace === true) throw invalid('INVALID_FIELD', 'fightThrough does not apply to retrace:true'); }
+			if (action.fightThrough !== undefined) requireBoolean(action.fightThrough, 'action.fightThrough');
 			if (action.timeoutMs !== undefined) requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		}
