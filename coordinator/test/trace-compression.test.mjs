@@ -39,6 +39,7 @@ import { captureTrace, findTraceDirs } from '../../scripts/decision-eval/capture
 import { verifyProvenance } from '../../scripts/decision-eval/verify-provenance.mjs';
 import { observationSha256, rawObservation } from '../src/decision-eval/capture.mjs';
 import { scoreGame } from '../../scripts/quality/lib/checkpoint-batch-core.mjs';
+import { evidenceIntegrity, verifySmokeReport } from '../../scripts/quality/strict-smoke.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const jsonl = rows => rows.map(r => JSON.stringify(r)).join('\n') + '\n';
@@ -112,6 +113,20 @@ test('Observer.finish compresses new run journals to .jsonl.gz while keeping qua
 		assert.equal(existsSync(path.join(dir, name)), false, `${name} should be replaced by .gz`);
 		assert.equal(existsSync(path.join(dir, `${name}.gz`)), true, `${name}.gz should exist`);
 	}
+
+	// strict-smoke evidenceIntegrity and offline verifySmokeReport must validate compressed .jsonl.gz files.
+	const integrity = await evidenceIntegrity(observer, { scanErrors: [], sourceChangedDuringRun: false, runs: [{ measurementStatus: 'MEASURED' }] });
+	assert.equal(integrity.files.length, 3);
+	assert.equal(integrity.files.every(f => f.ok && f.path.endsWith('.jsonl.gz')), true, JSON.stringify(integrity));
+	const reportFile = path.join(dir, 'strict-smoke.json');
+	const auditFile = path.join(dir, 'provider-audit.json');
+	await writeFile(auditFile, JSON.stringify({ schemaVersion: 1, source: 'provider', generatedAt: T0 + 10_000, complete: true, scope: { runId: 'r', startedAt: T0, endedAt: T0 + 5000 }, calls: [] }));
+	await writeFile(reportFile, JSON.stringify({ evidence: { scope: { runId: 'r', startedAt: T0, endedAt: T0 + 5000 }, calls: [], outbound: [], gameplay: [], auxiliary: [], gate: { chargeUsd: 0, committedUsd: 0, pendingUsd: 0, overruns: [] }, sentinel: {}, errors: [], integrity } }));
+	const okVerify = await verifySmokeReport(reportFile, auditFile);
+	assert.equal(okVerify.evidence.errors.length, 0, JSON.stringify(okVerify.evidence.errors));
+	await writeFile(integrity.files[0].path, '{changed evidence}\n');
+	const badVerify = await verifySmokeReport(reportFile, auditFile);
+	assert.equal(badVerify.evidence.errors.some(e => e.startsWith('Evidence changed after capture:')), true);
 });
 
 test('scorers, checkpoint tools, replay tools, model-health, stop-when, and decision-eval read .jsonl.gz with no flag', async t => {
