@@ -5,8 +5,11 @@ import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
+import { promisify } from 'node:util';
+import { gunzip } from 'node:zlib';
 import { runLong, parseLongArgs } from './run-long.mjs';
 import { runScenarios } from './run-scenarios.mjs';
+import { isGzipPath, resolveJsonlPath } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { startAnthropicGateway } from '../../coordinator/src/benchmark/spend-gate.mjs';
 import { SpendLedger } from '../../coordinator/src/benchmark/spend-ledger.mjs';
 import { providerCallTokens } from '../../coordinator/src/benchmark/quality-metrics.mjs';
@@ -17,6 +20,7 @@ const same = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - 
 const sum = values => values.reduce((a, b) => a + b, 0);
 const exited = child => child && (child.exitCode !== null || child.signalCode !== null);
 const hash = body => createHash('sha256').update(body).digest('hex');
+const gunzipAsync = promisify(gunzip);
 // Reconcile actual provider categories independently of admission's conservative ceiling.
 // https://platform.claude.com/docs/en/about-claude/pricing
 export function providerUsageCost(usage) {
@@ -107,19 +111,22 @@ export function evaluateSmoke(e) {
  } catch { return { status: 'INCOMPLETE', checks: { evidenceShape: null }, failures: [], missing: ['evidenceShape'] }; }
 }
 
-async function evidenceIntegrity(observer, result) {
+export async function evidenceIntegrity(observer, result) {
  const run = result?.runs?.[0];
  const integrity = { errors: [...(observer?.errors ?? []), ...(run?.observerErrors ?? []), ...(run?.terminalObserverErrors ?? []).map(error => error.message)], scanErrors: result?.scanErrors ?? ['Missing runner result'], sourceChanged: result?.sourceChangedDuringRun ?? null, measurementStatus: run?.measurementStatus ?? null, files: [] };
  if (!observer) return integrity;
  for (const tail of [observer.trace, observer.protocol, observer.provider]) {
-  const file = { path: tail.file, name: path.basename(tail.file), ok: false };
+  const resolved = resolveJsonlPath(tail.file) ?? tail.file;
+  const file = { path: resolved, name: path.basename(resolved), ok: false };
   try {
-   const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(tail.file));
+   const rawBytes = await readFile(resolved);
+   const decoded = isGzipPath(resolved) ? await gunzipAsync(rawBytes) : rawBytes;
+   const text = new TextDecoder('utf-8', { fatal: true }).decode(decoded);
    const lines = text.split(/\r?\n/).filter(line => line.trim());
    const rows = lines.map(line => JSON.parse(line));
    const normalized = row => { const { observedAtMs, ...rest } = row; return JSON.stringify(rest); };
    file.ok = (!text || text.endsWith('\n')) && !tail.droppedLines && !tail.truncations && rows.length === tail.rows.length && rows.every((row, index) => normalized(row) === normalized(tail.rows[index]));
-   file.sha256 = hash(text); file.rows = rows.length;
+   file.sha256 = hash(rawBytes); file.rows = rows.length;
   } catch (error) { file.error = error.message; }
   integrity.files.push(file);
  }

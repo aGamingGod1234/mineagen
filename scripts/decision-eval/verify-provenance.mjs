@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
+import { openJsonlStream, resolveJsonlPath } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { canonicalJson, observationSha256, rawObservation } from '../../coordinator/src/decision-eval/capture.mjs';
 import { validateCaseFile } from '../../coordinator/src/decision-eval/schema.mjs';
 
@@ -31,20 +32,22 @@ export function loadCases(target) {
 }
 
 function traceFile(root, trace, protocolFile) {
-	return trace.endsWith('.jsonl') ? path.join(root, trace) : path.join(root, trace, protocolFile ?? 'quality-protocol.jsonl');
+	return trace.endsWith('.jsonl') || trace.endsWith('.jsonl.gz') ? path.join(root, trace) : path.join(root, trace, protocolFile ?? 'quality-protocol.jsonl');
 }
 
 async function readLines(file, wanted) {
 	const found = new Map();
 	const max = Math.max(...wanted);
-	const lines = readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+	const stream = openJsonlStream(file);
+	const lines = readline.createInterface({ input: stream.input, crlfDelay: Infinity });
 	let line = 0;
-	for await (const text of lines) {
-		line++;
-		if (wanted.has(line)) found.set(line, text);
-		if (line >= max) break;
-	}
-	lines.close();
+	try {
+		for await (const text of lines) {
+			line++;
+			if (wanted.has(line)) found.set(line, text);
+			if (line >= max) break;
+		}
+	} finally { lines.close(); stream.close(); }
 	return found;
 }
 
@@ -74,8 +77,9 @@ export async function verifyProvenance(cases, root) {
 	}
 	const texts = new Map();
 	for (const [file, lines] of needs) {
-		if (!fs.existsSync(file)) { texts.set(file, null); continue; }
-		texts.set(file, await readLines(file, lines));
+		const resolved = resolveJsonlPath(file);
+		if (!resolved) { texts.set(file, null); continue; }
+		texts.set(file, await readLines(resolved, lines));
 	}
 	const failures = [];
 	const envelopeAt = (file, line) => {

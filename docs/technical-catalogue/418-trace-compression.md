@@ -1,0 +1,5 @@
+# #418 Compress finished run JSONL journals to gzip with transparent repo readers
+
+- **Problem:** Each full Minecraft run wrote 1.5 to 2.2 GB of uncompressed JSONL traces (over 1 GB in `quality-protocol.jsonl` and hundreds of MB in `quality-samples.jsonl`), filling local disks and slowing remote archive staging, while live stall watchers still needed byte-offset tailing during play and dozens of repo scripts read raw `.jsonl` directly.
+- **Solution:** Kept journals uncompressed during active play so live tailers never change, atomically gzip-compressed finished run journals on run close via Node's built-in `zlib`, and added transparent `.jsonl`/`.jsonl.gz` streaming and buffer-based synchronous line scanning across every scorer, replay, watcher, and checkpoint tool with no CLI flags.
+- **Result:** Measured on a full game, unpacked size dropped from 1.554 GB to 0.210 GB (-86.5%, 7.41x; `quality-samples.jsonl` shrank 72.7x from 146.1 MiB to 2.0 MiB) in 16.2 s at run close with identical `readLongArtifacts` and `scoreStageRun` outputs.

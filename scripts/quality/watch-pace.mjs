@@ -13,11 +13,12 @@
 // from native_tool_dispatch_started to native_tool_action_completed. Rows are split by dimension (the watcher's progress
 // lines) and by milestone segment (the long run's milestone report), and End rows add crystal and dragon pace.
 // Reads only.
-import { createReadStream, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { openJsonlStream, resolveJsonlPath } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { findArtifactDirs, readProgress } from './watch-time.mjs';
 
 export const BUCKET_MS = 250;
@@ -25,11 +26,16 @@ export const CLASSES = ['act+think', 'act', 'wait', 'think', 'think:program', 'i
 const WAIT_TYPES = new Set(['wait']);
 
 async function* rows(file, filter) {
-	if (!existsSync(file)) return;
-	for await (const line of readline.createInterface({ input: createReadStream(file), crlfDelay: Infinity })) {
-		if (!line || filter && !filter(line)) continue;
-		try { yield JSON.parse(line); } catch { /* half-written line */ }
-	}
+	const resolved = resolveJsonlPath(file);
+	if (!resolved) return;
+	const stream = openJsonlStream(resolved);
+	const rl = readline.createInterface({ input: stream.input, crlfDelay: Infinity });
+	try {
+		for await (const line of rl) {
+			if (!line || filter && !filter(line)) continue;
+			try { yield JSON.parse(line); } catch { /* half-written line */ }
+		}
+	} finally { rl.close(); stream.close(); }
 }
 
 export async function readSpans(dir) {

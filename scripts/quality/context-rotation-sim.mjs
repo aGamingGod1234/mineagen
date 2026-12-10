@@ -9,10 +9,10 @@
 // cache misses inside a session are kept. "recorded" replays the shipped policy until d40 (rotate at a completed turn
 // once past 64k, three turns after the last rotation); the simulation reproduces recorded cost within about 1%.
 // Reads only. Prices are the coordinator's proxy prices (call-cost.mjs), not plan charges.
-import { createReadStream } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import readline from 'node:readline';
 import path from 'node:path';
+import { openJsonlStream } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 
 const PRICES = { sol: { input: 2, cached: 0.1, output: 10 }, luna: { input: 0.1, cached: 0.01, output: 0.5 } };
 const THRESHOLD = 64_000, GROWTH_SHARE = 0.25, FRESH_SESSION = 27_000, CARRY_OVER = 4_000, SHARED_PREFIX = 19_000;
@@ -38,11 +38,14 @@ function parseArgs(argv) {
 
 async function readCalls(dir) {
 	const rows = [];
-	const input = createReadStream(path.join(dir, 'coordinator.jsonl'));
-	for await (const line of readline.createInterface({ input, crlfDelay: Infinity })) {
-		if (!line.includes('"native_provider_turn_started"') && !line.includes('"native_model_call"')) continue;
-		try { rows.push(JSON.parse(line)); } catch { /* half-written line */ }
-	}
+	const stream = openJsonlStream(path.join(dir, 'coordinator.jsonl'));
+	const rl = readline.createInterface({ input: stream.input, crlfDelay: Infinity });
+	try {
+		for await (const line of rl) {
+			if (!line.includes('"native_provider_turn_started"') && !line.includes('"native_model_call"')) continue;
+			try { rows.push(JSON.parse(line)); } catch { /* half-written line */ }
+		}
+	} finally { rl.close(); stream.close(); }
 	rows.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
 	const calls = [];
 	let turn = 0, session = 0, previous = null;

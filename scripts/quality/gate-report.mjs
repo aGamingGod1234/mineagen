@@ -17,6 +17,7 @@
 import { readFileSync, readdirSync, existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { forEachJsonlLineSync, resolveJsonlPath } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { itemCount } from '../../coordinator/src/benchmark/quality-metrics.mjs';
 import { netherTravel, sampleObservation } from './nether-travel-metrics.mjs';
 import { stopKind } from '../../coordinator/src/benchmark/long-run.mjs';
@@ -62,8 +63,9 @@ const stopFields = (reason) => ({ stopReason: typeof reason === 'string' && reas
 
 export function decisionFiles(raw) {
 	if (!existsSync(raw)) return [];
-	return readdirSync(raw).filter((name) => name.startsWith('decision-') && !name.includes('goal-spec'))
-		.sort((a, b) => (b.endsWith('.1') - a.endsWith('.1')) || a.localeCompare(b)).map((name) => path.join(raw, name));
+	const plain = (name) => name.replace(/\.gz$/, '');
+	return readdirSync(raw).filter((name) => name.startsWith('decision-') && !name.includes('goal-spec') && !name.includes('.tmp-'))
+		.sort((a, b) => (plain(b).endsWith('.1') - plain(a).endsWith('.1')) || plain(a).localeCompare(plain(b))).map((name) => path.join(raw, name));
 }
 
 /**
@@ -75,13 +77,13 @@ export function logMilestones(raw, { agentId = null, inWindow = () => true } = {
 	const earliest = (current, time) => Number.isFinite(time) && inWindow(time) && (current === null || time < current) ? time : current;
 	const parse = (line) => { try { return JSON.parse(line); } catch { return null; } };
 	for (const file of decisionFiles(raw).filter((file) => !agentId || path.basename(file).includes(`--${agentId}-`))) {
-		for (const line of readFileSync(file, 'utf8').split('\n')) {
-			if (!line) continue;
+		forEachJsonlLineSync(file, (line) => {
+			if (!line) return;
 			if (LAVA.test(line)) lavaSeen = earliest(lavaSeen, parse(line)?.time);
 			if (line.includes('PORTAL_LIT')) {
 				// Contract text in every prompt names PORTAL_LIT; only a result's own reason code counts.
 				const record = parse(line);
-				if (!record) continue;
+				if (!record) return;
 				let code = record.type === 'action_result' ? record.result?.reasonCode : null;
 				if (record.type === 'tool_result') {
 					const text = typeof record.result === 'string' ? record.result : JSON.stringify(record.result);
@@ -89,7 +91,7 @@ export function logMilestones(raw, { agentId = null, inWindow = () => true } = {
 				}
 				if (code === 'PORTAL_LIT') portalLit = earliest(portalLit, record.time);
 			}
-		}
+		});
 	}
 	return { lavaSeen, portalLit };
 }
@@ -199,19 +201,19 @@ const BUCKET = /:(water_|lava_)?bucket$/;
  * (empty, malformed, or all outside it) is unknown evidence, never zero Nether minutes: no nether key, and a reason.
  */
 function samplesOf(raw, start, end) {
-	const file = path.join(raw, 'quality-samples.jsonl');
-	if (!existsSync(file)) return { bucketAt: null };
+	const file = resolveJsonlPath(path.join(raw, 'quality-samples.jsonl'));
+	if (!file) return { bucketAt: null };
 	const travel = netherTravel({ windowStart: start, windowEnd: end });
 	let bucketAt = null, usable = 0, malformed = 0;
-	for (const line of readFileSync(file, 'utf8').split('\n')) {
-		if (!line) continue;
-		let row; try { row = JSON.parse(line); } catch { malformed++; continue; }
-		if (!Number.isFinite(row?.at) || row.at < start || row.at > end) continue;
+	forEachJsonlLineSync(file, (line) => {
+		if (!line) return;
+		let row; try { row = JSON.parse(line); } catch { malformed++; return; }
+		if (!Number.isFinite(row?.at) || row.at < start || row.at > end) return;
 		if (bucketAt === null && itemCount(`${row.inventoryNbt ?? ''}${row.equipmentNbt ?? ''}`, BUCKET) > 0) bucketAt = row.at;
 		travel.observation(sampleObservation(row));
 		// A row with no dimension cannot show the game stayed out of the Nether.
 		if (typeof row.dimension === 'string') usable++;
-	}
+	});
 	if (usable === 0) return { bucketAt, nether: { netherUnmeasured: `quality-samples.jsonl has no usable sample in the playing window${malformed ? ` (${malformed} malformed line(s))` : ''}` } };
 	return { bucketAt, nether: { nether: netherSummary(travel.report(), start) } };
 }
@@ -282,13 +284,24 @@ const DEATH_FILES = ['quality-protocol.jsonl', 'protocol.jsonl', 'coordinator.js
  */
 const listed = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 const dangerFiles = (raw, agentId) => [path.join(raw, 'arena-watch'), path.join(raw, 'server', 'arena-watch')].flatMap((dir) => listed(dir)
-	.filter((name) => name.endsWith('-danger.jsonl') && (!agentId || name.startsWith(agentId))).map((name) => path.join(dir, name)));
+	.filter((name) => (name.endsWith('-danger.jsonl') || name.endsWith('-danger.jsonl.gz')) && (!agentId || name.startsWith(agentId))).map((name) => path.join(dir, name)));
 
 function deathFiles(raw, agentId) {
 	const watch = dangerFiles(raw, agentId);
-	// Each journal with its rotated generations (protocol.jsonl.1, ...), as stage-score and long-run-artifacts read them.
-	const rotated = (name) => listed(raw).filter((entry) => entry === name || entry.startsWith(name + '.') && /^\d+$/.test(entry.slice(name.length + 1)))
-		.sort((a, b) => Number(b.slice(name.length + 1) || 0) - Number(a.slice(name.length + 1) || 0)).map((entry) => path.join(raw, entry));
+	// Each journal with its rotated generations (protocol.jsonl.1, ...), plain or gzipped, as stage-score and long-run-artifacts read them.
+	const rotated = (name) => {
+		const byGen = new Map();
+		for (const entry of listed(raw)) {
+			const gz = entry.endsWith('.gz'), plain = gz ? entry.slice(0, -3) : entry;
+			let gen = null;
+			if (plain === name) gen = 0;
+			else if (plain.startsWith(name + '.') && /^\d+$/.test(plain.slice(name.length + 1))) gen = Number(plain.slice(name.length + 1));
+			if (gen === null) continue;
+			const existing = byGen.get(gen);
+			if (!existing || (existing.gz && !gz)) byGen.set(gen, { entry, gz });
+		}
+		return [...byGen.entries()].sort((a, b) => b[0] - a[0]).map(([, item]) => path.join(raw, item.entry));
+	};
 	return [...DEATH_FILES.flatMap(rotated), ...watch];
 }
 

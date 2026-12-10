@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { readFile, mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { readArtifactReport, writeArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
+import { readJsonlText } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { parseJsonlDiagnostics } from '../../coordinator/src/benchmark/quality-metrics.mjs';
 import { extractGeneralityMarkers, summarizeGenerality } from '../../coordinator/src/benchmark/generality-suite.mjs';
 export async function reextractSuite(input, out) {
@@ -13,7 +14,7 @@ export async function reextractSuite(input, out) {
   const artifacts=path.isAbsolute(run.artifacts)?run.artifacts:path.resolve(path.dirname(input),run.artifacts);
   run.artifacts=artifacts;
   const samples=JSON.parse(await readFile(path.join(artifacts,'quality-samples.json'),'utf8')).samples;
-  const protocolRows=parseJsonlDiagnostics(await readFile(path.join(artifacts,'quality-protocol.jsonl'),'utf8')).rows;
+  const protocolRows=parseJsonlDiagnostics(await readJsonlText(path.join(artifacts,'quality-protocol.jsonl'))).rows;
   run.markers=extractGeneralityMarkers({scenario:{...run.definition,fixtureActivatedAt:run.setup?.activatedAt,setup:run.setup?.definition??run.definition.setup},metrics:run.metrics,samples,protocolRows});
  }
  report.summary=summarizeGenerality(report.runs);report.reextraction={at:new Date().toISOString(),sourceReport:path.resolve(input),extractorSha256:createHash('sha256').update(await readFile(new URL('../../coordinator/src/benchmark/generality-suite.mjs',import.meta.url))).digest('hex')};

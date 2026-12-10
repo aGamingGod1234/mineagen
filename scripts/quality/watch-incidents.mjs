@@ -4,25 +4,30 @@
 // episode opened (the make-checkpoint.mjs builder at at:<epochMs>), the reflex rules the model had armed then (from
 // provider-turns), and incident.json. The run's saved world (terrain as the game left it) is copied once per run,
 // without players and entities, while the server directory still exists. Reads the run; writes only the library.
-import { createReadStream, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { openJsonlStream, resolveJsonlPath } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { buildCheckpoint, parseEquipment, parseInventory } from '../../coordinator/src/benchmark/checkpoint.mjs';
 import { normalizeReflexEntries, MAX_REFLEXES } from '../../coordinator/src/reflexes.mjs';
 import { findWatchDirs, readWatchDir } from './watch-files.mjs';
 
 async function* jsonl(file) {
-	for await (const line of readline.createInterface({ input: createReadStream(file), crlfDelay: Infinity })) {
-		if (!line.trim()) continue;
-		try { yield JSON.parse(line); } catch { /* a line cut by a crash */ }
-	}
+	const stream = openJsonlStream(file);
+	const rl = readline.createInterface({ input: stream.input, crlfDelay: Infinity });
+	try {
+		for await (const line of rl) {
+			if (!line.trim()) continue;
+			try { yield JSON.parse(line); } catch { /* a line cut by a crash */ }
+		}
+	} finally { rl.close(); stream.close(); }
 }
 
 /** The headless run directory (manifest.json, quality-samples.jsonl) for a dir that holds arena-watch. */
 export async function headlessRunDir(dir) {
-	if (existsSync(path.join(dir, 'manifest.json')) && existsSync(path.join(dir, 'quality-samples.jsonl'))) return dir;
+	if (existsSync(path.join(dir, 'manifest.json')) && resolveJsonlPath(path.join(dir, 'quality-samples.jsonl'))) return dir;
 	const report = path.join(dir, 'run', 'LONG-r1.json');
 	if (existsSync(report)) return JSON.parse(await readFile(report, 'utf8')).artifacts;
 	throw new Error(`${dir} has no manifest.json and quality-samples.jsonl (nor run/LONG-r1.json)`);
@@ -31,7 +36,7 @@ export async function headlessRunDir(dir) {
 /** Every tool call that carried reflex rules, in call order: {at, agentId, entries} with the model's own wording. */
 export async function reflexCalls(providerTurnsFile) {
 	const calls = [];
-	if (!existsSync(providerTurnsFile)) return calls;
+	if (!resolveJsonlPath(providerTurnsFile)) return calls;
 	for await (const row of jsonl(providerTurnsFile)) for (const call of row.capture?.calls ?? []) for (const tool of call.toolCalls ?? []) {
 		let args = tool.arguments;
 		if (typeof args === 'string') { if (!args.includes('reflexes')) continue; try { args = JSON.parse(args); } catch { continue; } }
@@ -98,7 +103,7 @@ export async function buildIncidents(artifactDir, { out, leadMs = 10000, outcome
 		const manifest = JSON.parse(await readFile(path.join(runDir, 'manifest.json'), 'utf8'));
 		const samples = [];
 		for await (const s of jsonl(path.join(runDir, 'quality-samples.jsonl'))) samples.push(s);
-		const calls = await reflexCalls(manifest.providerTurns && existsSync(manifest.providerTurns) ? manifest.providerTurns : path.join(runDir, 'provider-turns.private.jsonl'));
+		const calls = await reflexCalls(manifest.providerTurns && resolveJsonlPath(manifest.providerTurns) ? manifest.providerTurns : path.join(runDir, 'provider-turns.private.jsonl'));
 		const runKey = safe(path.basename(runDir));
 		const runOut = path.join(path.resolve(out), runKey);
 		await mkdir(runOut, { recursive: true });

@@ -6,6 +6,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readJsonlText } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { findWatchDirs, readWatchDir } from './watch-files.mjs';
 import { epoch, firstAttemptFailures, firstAttemptQualityRuns, resolveGoalWindow } from '../../coordinator/src/benchmark/quality-metrics.mjs';
 import { readArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
@@ -34,7 +35,7 @@ const maybeJson = async file => { try { return await readJson(file); } catch (er
 const maybeReport = async file => {
 	try { return await readArtifactReport(file); } catch (error) { if (error.code === 'ENOENT' && path.resolve(error.path ?? '') === path.resolve(file)) return null; throw error; }
 };
-const maybeJsonl = async file => { try { return (await readFile(file, 'utf8')).split('\n').filter(line => line.trim()).flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } }); } catch (error) { if (error.code === 'ENOENT') return []; throw error; } };
+const maybeJsonl = async file => { try { return (await readJsonlText(file)).split('\n').filter(line => line.trim()).flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } }); } catch (error) { if (error.code === 'ENOENT') return []; throw error; } };
 
 /** The run record's goal start; runs recorded before it was stored fall back to the protocol journal's goal start. */
 async function goalStart(record, directory) {

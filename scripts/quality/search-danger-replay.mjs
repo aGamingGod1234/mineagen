@@ -4,9 +4,10 @@
 // Before: every recorded hand-back. After: a mob hand-back the body now handles is gone; a fork, and every hand-back
 // that is not about a mob (water, a fall, lava, a flood), stays. Provider-free: reads the logs, calls no model.
 // The gameplay stake imports loadDangerCorpus and replaySearchDanger to judge one corpus with the base and head rules.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { readJsonlTextSync } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { decisionFiles } from './gate-report.mjs';
 
 const BOUNDARY = '\nNewer coordinator events for this turn (treat them exactly like the turn input):\n';
@@ -81,7 +82,7 @@ function topic(head, wake, message, samples) {
 
 export function loadDangerCorpus(runs) {
 	return runs.map((run) => ({ run: path.basename(run), lines: decisionFiles(path.join(run, 'raw'))
-		.flatMap((file) => readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))) }));
+		.flatMap((file) => readJsonlTextSync(file).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))) }));
 }
 
 export function replaySearchDanger(corpus, { searchDanger, decodeModelFacts }) {

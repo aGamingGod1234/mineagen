@@ -7,6 +7,7 @@ import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { runStake, expectedDecisions } from '../../../coordinator/src/decision-eval/decision-stake.mjs';
 import { SCHEMA, decisionFiles, compare, profileMismatch } from '../gate-report.mjs';
+import { resolveJsonlPath } from '../../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { loadDangerCorpus, replaySearchDanger } from '../search-danger-replay.mjs';
 import { loadPortalCorpus, replayPortalRoute } from '../portal-route-replay.mjs';
 const exec = promisify(execFile);
@@ -125,7 +126,7 @@ const GATE3_RUN = /^gate3-\d+-codex$/;
 export function gateLogDirs(root = process.env.ARENA_GATE_LOGS ?? path.join(homedir(), 'Desktop/Projects/arena-beat-game/sub/long')) {
 	if (!existsSync(root)) return [];
 	return readdirSync(root).filter(name => GATE3_RUN.test(name)).sort().map(name => path.join(root, name))
-		.filter(dir => decisionFiles(path.join(dir, 'raw')).length > 0 && existsSync(path.join(dir, 'raw', 'quality-samples.jsonl')));
+		.filter(dir => decisionFiles(path.join(dir, 'raw')).length > 0 && Boolean(resolveJsonlPath(path.join(dir, 'raw', 'quality-samples.jsonl'))));
 }
 
 const loadTree = root => file => import(pathToFileURL(path.join(root, 'coordinator/src', file)).href);

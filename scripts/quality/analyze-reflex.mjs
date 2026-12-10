@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Stream raw traces, retaining only threat/guard/timing evidence. Does not run a player or a provider.
-import { createReadStream } from 'node:fs';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
+import { openJsonlStream, rotatedJsonlFiles } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { defaultModel } from '../../coordinator/src/default-models.mjs';
 import { StandingOrderBook } from '../../coordinator/src/standing-orders.mjs';
 import { normalizeMinecraftToolCall } from '../../coordinator/src/native-minecraft-tools.mjs';
@@ -16,10 +16,16 @@ const model = options.model ?? defaultModel('codex');
 await mkdir(out, { recursive: true });
 async function* rows(file) {
   let line = 0;
-  for await (const text of createInterface({ input: createReadStream(path.join(directory, file)), crlfDelay: Infinity })) {
-    line++; if (!text.trim()) continue;
-    try { yield { row: JSON.parse(text), ref: `${file}:${line}` }; } catch { throw new Error(`Invalid JSON at ${file}:${line}`); }
-  }
+  const full = path.isAbsolute(file) ? file : path.join(directory, file);
+  const label = path.basename(file);
+  const stream = openJsonlStream(full);
+  const rl = createInterface({ input: stream.input, crlfDelay: Infinity });
+  try {
+    for await (const text of rl) {
+      line++; if (!text.trim()) continue;
+      try { yield { row: JSON.parse(text), ref: `${label}:${line}` }; } catch { throw new Error(`Invalid JSON at ${label}:${line}`); }
+    }
+  } finally { rl.close(); stream.close(); }
 }
 const tools = [], calls = [], wakes = [];
 for await (const { row: r, ref } of rows('provider-turns.private.jsonl')) {
@@ -57,9 +63,7 @@ let now = 0, editIndex = 0, revision = null;
 const firstWake = events.find(e => e.event === 'native_event_ready' && e.trigger === 'start')?.at ?? -Infinity;
 const book = new StandingOrderBook({ now: () => now });
 const observations = [], deaths = [], firstThreat = new Map(), firstEntity = new Map(), counts = { alive: 0, guarded: 0, threatSamples: 0, guardedThreatSamples: 0, trueThreatSamples: 0, errorThreatSamples: 0 };
-const files = (await readdir(directory)).filter(f => /^protocol.jsonl(?:\.\d+)?$/.test(f)).sort((a, b) => Number(b.split('.').at(-1)) - Number(a.split('.').at(-1)) || 0);
-// Rotation suffixes decrease towards the current file.
-files.sort((a,b)=>(Number(b.match(/\.(\d+)$/)?.[1])||0)-(Number(a.match(/\.(\d+)$/)?.[1])||0));
+const files = await rotatedJsonlFiles(path.join(directory, 'protocol.jsonl'));
 for (const file of files) for await (const { row: r, ref } of rows(file)) {
   const e = r.envelope ?? r, p = e.payload ?? {};
   if (e.type === 'goal_control' && p.operation === 'dead') deaths.push({ at: p.death?.diedAtEpochMs ?? p.updatedAtEpochMs, cause: p.death?.cause, revision: p.goalRevision, ref });

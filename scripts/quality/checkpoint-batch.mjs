@@ -522,7 +522,7 @@ if [ -n "$raw" ] && [ -d "$raw" ]; then rm -rf raw; mkdir raw
 	const wanted = ['./done', './run.log', './ledger.json', './report/'].filter(m => members.has(m));
 	if (wanted.length < 4) await log(`${game.id}: copy is missing some of done, run.log, ledger.json, report`);
 	// The two small model journals the health rule reads (lib/model-health.mjs) unpack in the same pass.
-	const journals = [...members].filter(m => /^\.\/raw\/quality-(provider-)?usage\.jsonl(\.\d+)?$/.test(m));
+	const journals = [...members].filter(m => /^\.\/raw\/quality-(provider-)?usage\.jsonl(\.\d+)?(\.gz)?$/.test(m));
 	try { if (wanted.length) execFileSync('tar', ['-xzf', path.join(dest, 'game.tgz'), '-C', dest, ...wanted.map(m => m.replace(/\/$/, '')), ...journals], { stdio: 'ignore' }); }
 	catch (error) { throw local(new Error(`could not unpack the copy of ${game.id}: ${error.message.split('\n')[0]}`)); }
 	execFileSync('find', [dest, '-name', 'auth.json', '-delete']);
@@ -600,10 +600,11 @@ async function scoreFrom(dir, game, p) {
 // when the game has none.
 async function dimensionTrack(reportDir) {
 	const files = await readdir(path.join(reportDir, 'arena-watch')).catch(() => []);
-	const file = files.find(name => name.endsWith('-progress.jsonl'));
+	const file = files.find(name => name.endsWith('-progress.jsonl') || name.endsWith('-progress.jsonl.gz'));
 	if (!file) return null;
+	const { readJsonlText } = await import('../../coordinator/src/benchmark/jsonl-stream.mjs');
 	const track = [];
-	for (const line of (await readFile(path.join(reportDir, 'arena-watch', file), 'utf8')).split('\n')) {
+	for (const line of (await readJsonlText(path.join(reportDir, 'arena-watch', file))).split('\n')) {
 		if (!line) continue;
 		try { const row = JSON.parse(line); if (Number.isFinite(row.atMs) && typeof row.dim === 'string') track.push({ atMs: row.atMs, dim: row.dim }); } catch { /* a damaged line is skipped */ }
 	}

@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
+import { openJsonlStream, readJsonlTextSync, resolveJsonlPath } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { MomentCapture, summarizeMoments } from '../../coordinator/src/decision-eval/capture.mjs';
 
 function parseArgs(argv) {
@@ -42,10 +43,19 @@ export function findTraceDirs(start) {
 		try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
 		const names = new Set(entries.filter((e) => e.isFile()).map((e) => e.name));
 		// quality-protocol.jsonl is the complete audit; protocol.jsonl is a subset of the same run. Other
-		// *protocol.jsonl files (live smoke captures) are separate traces.
-		const protocol = names.has('quality-protocol.jsonl') ? 'quality-protocol.jsonl' : (names.has('protocol.jsonl') ? 'protocol.jsonl' : null);
+		// *protocol.jsonl files (live smoke captures) are separate traces. Both plain and .gz forms are supported.
+		const pick = (base) => names.has(base) ? base : (names.has(`${base}.gz`) ? `${base}.gz` : null);
+		const protocol = pick('quality-protocol.jsonl') ?? pick('protocol.jsonl');
 		if (protocol) found.push({ dir, protocol: path.join(dir, protocol) });
-		else for (const name of [...names].filter((n) => n.endsWith('protocol.jsonl')).sort()) found.push({ dir, protocol: path.join(dir, name) });
+		else {
+			const seen = new Set();
+			for (const name of [...names].filter((n) => n.endsWith('protocol.jsonl') || n.endsWith('protocol.jsonl.gz')).sort()) {
+				const plain = name.replace(/\.gz$/, '');
+				if (seen.has(plain)) continue;
+				seen.add(plain);
+				found.push({ dir, protocol: path.join(dir, names.has(plain) ? plain : name) });
+			}
+		}
 		if (depth > 6) return;
 		for (const entry of entries) if (entry.isDirectory() && !['node_modules', 'server', 'logs', '.git'].includes(entry.name)) walk(path.join(dir, entry.name), depth + 1);
 	};
@@ -54,8 +64,9 @@ export function findTraceDirs(start) {
 }
 
 function readJsonl(file) {
-	if (!fs.existsSync(file)) return [];
-	return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+	const resolved = resolveJsonlPath(file);
+	if (!resolved) return [];
+	return readJsonlTextSync(resolved).split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
 }
 
 export function readRecordedPlan(dir) {
@@ -70,22 +81,25 @@ export function readRecordedPlan(dir) {
 
 export async function captureTrace({ dir, protocol }, { root, cooldownMs, pinned = [], sightings = 0, deathContext = false } = {}) {
 	const relative = path.relative(root, dir).split(path.sep).join('/') || '.';
-	const base = path.basename(protocol);
+	const base = path.basename(protocol).replace(/\.gz$/, '');
 	const trace = ['quality-protocol.jsonl', 'protocol.jsonl'].includes(base) ? relative : `${relative}/${base}`;
 	const turns = readJsonl(path.join(dir, 'provider-turns.private.jsonl'));
 	const capture = new MomentCapture({ trace, turns, options: { ...(cooldownMs ? { cooldownMs } : {}), ...(sightings > 0 ? { sightingObservations: sightings } : {}), ...(deathContext ? { deathContext } : {}) }, pinned });
-	const lines = readline.createInterface({ input: fs.createReadStream(protocol), crlfDelay: Infinity });
+	const stream = openJsonlStream(protocol);
+	const lines = readline.createInterface({ input: stream.input, crlfDelay: Infinity });
 	let line = 0;
-	for await (const text of lines) {
-		line++;
-		if (!/"type":"(observation|action_command|action_result|goal_control|goal_spec_request)"/.test(text)) continue;
-		let row;
-		try { row = JSON.parse(text); } catch { continue; }
-		capture.ingest(row, line);
-	}
+	try {
+		for await (const text of lines) {
+			line++;
+			if (!/"type":"(observation|action_command|action_result|goal_control|goal_spec_request)"/.test(text)) continue;
+			let row;
+			try { row = JSON.parse(text); } catch { continue; }
+			capture.ingest(row, line);
+		}
+	} finally { lines.close(); stream.close(); }
 	const plan = readRecordedPlan(dir);
 	for (const moment of capture.moments) {
-		moment.source.protocolFile = path.basename(protocol);
+		moment.source.protocolFile = base;
 		if (plan) { moment.state.agent.taskPlan = plan; moment.source.taskPlan = 'last recorded plan definitions; checked steps pending (renderer re-evaluates checks)'; }
 	}
 	return { trace, moments: capture.moments, stats: capture.stats };

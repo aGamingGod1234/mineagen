@@ -10,11 +10,12 @@
 // and one cause label from TIME_RULES with its evidence. Runs without progress lines are read in degraded mode: labels
 // that need the truth are skipped, and an episode no other rule explains is UNKNOWN_TRUTH.
 // Writes watch-time.json and watch-time.md (default: the single artifact dir, else the current directory). Reads only.
-import { createReadStream, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { openJsonlStream, readJsonlText, resolveJsonlPath } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { parsePlanCheck, planProgress } from '../../coordinator/src/plan-checks.mjs';
 import { replay } from './progress-replay.mjs';
 import { findWatchDirs, parseWatchLines } from './watch-files.mjs';
@@ -106,7 +107,7 @@ export function truthOf(line, kind) {
 
 /** Artifact dirs (holding quality-protocol.jsonl) under the given paths; a long-run output dir names its artifacts. */
 export async function findArtifactDirs(dir, depth = 5) {
-	if (existsSync(path.join(dir, 'quality-protocol.jsonl'))) return [dir];
+	if (resolveJsonlPath(path.join(dir, 'quality-protocol.jsonl'))) return [dir];
 	const report = path.join(dir, 'run', 'LONG-r1.json');
 	if (existsSync(report)) { try { const art = JSON.parse(await readFile(report, 'utf8')).artifacts; if (art && existsSync(art)) return [art]; } catch { /* unreadable report */ } }
 	if (depth <= 0) return [];
@@ -119,19 +120,24 @@ export async function findArtifactDirs(dir, depth = 5) {
 }
 
 async function* lines(file, filter = null) {
-	if (!existsSync(file)) return;
-	for await (const line of readline.createInterface({ input: createReadStream(file), crlfDelay: Infinity })) {
-		if (!line || filter && !filter(line)) continue;
-		try { yield JSON.parse(line); } catch { /* a half-written last line */ }
-	}
+	const resolved = resolveJsonlPath(file);
+	if (!resolved) return;
+	const stream = openJsonlStream(resolved);
+	const rl = readline.createInterface({ input: stream.input, crlfDelay: Infinity });
+	try {
+		for await (const line of rl) {
+			if (!line || filter && !filter(line)) continue;
+			try { yield JSON.parse(line); } catch { /* a half-written last line */ }
+		}
+	} finally { rl.close(); stream.close(); }
 }
 
 export async function readProgress(dir) {
 	const out = [];
 	for (const watchDir of await findWatchDirs(dir, 1)) {
 		for (const name of (await readdir(watchDir).catch(() => [])).sort()) {
-			if (!name.endsWith('-progress.jsonl')) continue;
-			out.push(...parseWatchLines(await readFile(path.join(watchDir, name), 'utf8')).rows.filter(r => r.type === 'progress'));
+			if (!name.endsWith('-progress.jsonl') && !name.endsWith('-progress.jsonl.gz')) continue;
+			out.push(...parseWatchLines(await readJsonlText(path.join(watchDir, name))).rows.filter(r => r.type === 'progress'));
 		}
 	}
 	return out.sort((a, b) => a.atMs - b.atMs);
