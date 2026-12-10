@@ -37,6 +37,8 @@ import { classifyBodyFailure, composeTwoCallView } from './two-call-llm-wrap.mjs
 import { DugStairs, PlacedWorkstations } from './resource-facts.mjs';
 import { howto, howtoHoldings } from './howto.mjs';
 import { getSwitch } from './switches.mjs';
+import { eyePickupEnabled, usesItem, flightKeys, pickUpThrownEye, eyePickupLine, EYE_PICKUP_MS } from './eye-pickup.mjs';
+import { eyesHeld } from './find-eyes.mjs';
 import { bucketHotbarMove } from './end-readiness.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolAdjustments, toolResultContent, UNSEARCHABLE_BLOCKS, withAdjustments } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
@@ -1051,8 +1053,10 @@ export class NativeToolRuntime {
 			const kitReady = netherKit === KIT_READY;
 			const turned = request.tool.after === undefined ? (kitReady || netherKit === KIT_RELEASED_SHORT ? null : netherKit) ?? this.#portalStockGate(record, request, { kitReady }) ?? this.#descentStockGate(record, request) : null;
 			if (turned !== null) request = turned.request;
+			const eyeThrow = turned === null ? this.#eyeThrowBefore(request, record) : null;
 			let result = turned?.result ?? await this.#executeTool(request, record, lifecycleGeneration);
 			turned?.onResult?.(result);
+			if (eyeThrow !== null) result = await this.#eyePickupAfter(request, record, result, eyeThrow);
 			if (turned !== null && result !== null && typeof result === 'object' && !Array.isArray(result)) result = { ...result, stockedFirst: turned.note };
 			if (idleSince !== undefined && result !== null && typeof result === 'object' && !Array.isArray(result)) result = { ...result, stoodStillMs: Math.max(0, arrivedAt - idleSince) };
 			// Not shown to the model, and set last so no copy drops it: the food hand-back reads the obtain that ran, not the walk.
@@ -1075,6 +1079,36 @@ export class NativeToolRuntime {
 			}
 			throw error;
 		}
+	}
+
+	/** eyes.pickup: what an eye throw by the model's own act or sequence starts from (eyes held, flight receipts seen). */
+	#eyeThrowBefore(request, record) {
+		if (!usesItem(request.tool) || !eyePickupEnabled()) return null;
+		const latest = this.#observations.get(record.agentId);
+		const o = latest?.goalRevision === record.goalRevision ? latest.observation : null;
+		const eyesBefore = o ? eyesHeld(o) : 0;
+		return eyesBefore > 0 ? { eyesBefore, flightsBefore: flightKeys(o) } : null;
+	}
+
+	/**
+	 * eyes.pickup: after the model's own eye throw (find recovers its own), watch the eye and pick it up where it drops,
+	 * inside a blocking run so danger stops it, capped at EYE_PICKUP_MS. The result gains eyePickup and a message line.
+	 */
+	async #eyePickupAfter(request, record, result, { eyesBefore, flightsBefore }) {
+		if (result === null || typeof result !== 'object' || Array.isArray(result) || result.state !== 'SUCCEEDED') return result;
+		if (this.#actions.has(record.agentId) || this.#programRuns.has(record.agentId) || this.#blockingToolRuns.has(record.agentId)) return result;
+		const epoch = this.#executionEpoch(record.agentId);
+		let summary;
+		try {
+			try { request.extendLease?.(EYE_PICKUP_MS + 5_000); } catch { /* the lease is the planner's */ }
+			summary = await this.#withBlockingToolRun(record, (run) => pickUpThrownEye(this.#searchBody(request, record, epoch, run, 'eyePickup'), { eyesBefore, flightsBefore }));
+		} catch (error) {
+			if (this.#executionEpoch(record.agentId) !== epoch) throw error;
+			summary = { outcome: 'stopped', stoppedBy: error?.code ?? 'error', seconds: null, eyesHeld: null };
+		}
+		if (summary === null) return result;
+		this.#trace('native_eye_pickup', { agentId: record.agentId, goalRevision: record.goalRevision, ...summary });
+		return { ...result, eyePickup: summary, message: `${result.message ?? 'used'}; ${eyePickupLine(summary)}` };
 	}
 
 	/**

@@ -234,6 +234,7 @@ const READS = [
 	['travel.cutBamboo', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.cutBamboo")'],
 	['find.swimDrop', 'coordinator/src/find-eyes.mjs', "getSwitch('find.swimDrop', environment)"],
 	['kit.shieldPlanks', 'coordinator/src/obtain-plan.mjs', "getSwitch('kit.shieldPlanks', environment)"],
+	['eyes.pickup', 'coordinator/src/eye-pickup.mjs', "getSwitch('eyes.pickup', environment)"],
 ];
 
 test('every reader reads its switch through the registry, and no switch variable is parsed anywhere else', () => {

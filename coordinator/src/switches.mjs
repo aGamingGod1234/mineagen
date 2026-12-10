@@ -154,6 +154,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'The eye search\'s swim hops from a bank aim up to 8 blocks below the feet, not 2, so a body stopped on its own bridge high over a lake with no blocks drops into the water and swims on. In eye room g6 main stalled at that gap in 6 of 10 runs (about 650 refusals in 15 min).',
 		readers: ['coordinator/src/find-eyes.mjs swimDrop (per call)'],
 		temporary: { retireBy: '2027-01-15', retireTest: 'Eye room g6, 10 runs a arm: runs that stall at a lake gap main 6/10 v branch 0/10, room passes no worse, and two water rooms no worse; then default on.' } }),
+	// coordinator/src/eye-pickup.mjs eyePickupEnabled(): per call.
+	entry({ name: 'eyes.pickup', env: 'MINEAGEN_EYES_PICKUP', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'After the model throws an eye itself (an act or sequence use_item, not find\'s throws, which find recovers), the body watches the flight and walks to a dropped eye within 24 blocks to pick it up, with no bridging, a 45 s cap and a stop for danger. 8 twelve-eyes games: 36 of 45 throws were the model\'s own and about 22 dropped eyes were left lying.',
+		readers: ['coordinator/src/eye-pickup.mjs eyePickupEnabled (per call)'],
+		temporary: { retireBy: '2027-01-15', retireTest: 'Eye pickup rooms, 10 valid runs a arm: dropped eyes picked up main 0-2/10 v branch 9+/10, deaths and falls no worse; then default on.' } }),
 	// coordinator/src/skill-fits.mjs routeLine and coordinator/src/live-task-view.mjs openOrder: per call.
 	entry({ name: 'route.eyesHold', env: 'MINEAGEN_EYES_HOLD', side: 'coordinator', default: true,
 		parser: Object.freeze({ id: 'off-if:0|off', kind: 'boolean', unset: true, parse: (raw) => !['0', 'off'].includes(String(raw)) }), status: 'default-on',
