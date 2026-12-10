@@ -90,7 +90,7 @@ public final class ServerTravelController implements ServerController {
 	private static final int SIGHT_YAWS = 13, SIGHT_PITCHES = 7;
 	private static final float SIGHT_YAW_SPAN = 120.0F, SIGHT_PITCH_SPAN = 60.0F;
 
-	private enum Phase { PLAN, LOOK, LEG, BUILD, WATCH, FIGHT, DIG, SWIM }
+	private enum Phase { PLAN, LOOK, LEG, BUILD, WATCH, FIGHT, DIG, SWIM, CUT }
 
 	/** A dig_to staircase toward a target below: the executor's own dig controller (every dig_to stop applies). */
 	public interface Descent {
@@ -181,6 +181,9 @@ public final class ServerTravelController implements ServerController {
 	private boolean legFinal;
 	private int legTicks;
 	private int failedLegs, legs, looks, bridged, pillared, tunnelled, ticks, dugDown;
+	/** travel.cutBamboo: the stalks on the path still to break, ticks spent on the first, and stalks tried this trip. */
+	private final java.util.ArrayDeque<BlockPos> bambooPath = new java.util.ArrayDeque<>();
+	private int cutTicks, bambooTried;
 	private double legAllowedBacktrack = BACKTRACK;
 	private String lastLegFailure, buildRefusal, buildRefusalCode;
 	private float lookYaw, lookPitch;
@@ -246,6 +249,14 @@ public final class ServerTravelController implements ServerController {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.walkAround");
 	}
 	static final double WALK_AROUND_MIN_LEFT = 8.0D;
+	/**
+	 * Off unless -Dmineagen.travel.cutBamboo=true or MINEAGEN_TRAVEL_CUT_BAMBOO=on. A walk whose feet have not moved for
+	 * the stall window, with bamboo stalks in the way, breaks those stalks one swing at a time and walks on, as a player
+	 * does: eye room e2-g4 (10 Dec) stood still at a bamboo grove and handed back STALLED_IN_PLACE with 0 legs.
+	 */
+	static boolean cutBambooEnabled() {
+		return dev.agaminggod.mineagen.server.Switches.get("travel.cutBamboo");
+	}
 	/**
 	 * On unless -Dmineagen.travel.shallowShore=false or MINEAGEN_TRAVEL_SHALLOW_SHORE=false: a swimmer over a shallow
 	 * bank stops treading water and stands on the bed (swimTick). Off keeps the old held jump.
@@ -440,6 +451,22 @@ public final class ServerTravelController implements ServerController {
 		if (stop != null) return stop;
 		if (nowEpochMs - bestAt >= STALL_MS) return fail(player, buildRefusal == null ? "NO_ROUTE" : buildRefusalCode, "No closer to the target for " + STALL_MS / 1000 + " s"
 				+ (buildRefusal == null ? "" : "; building cannot continue: " + buildRefusal) + lastFailureText());
+		if (still == TravelStallWatch.Verdict.STALLED && cutBambooEnabled() && bambooTried < MAX_BAMBOO_CUTS) {
+			List<BlockPos> stalks = bambooInWay(player);
+			if (!stalks.isEmpty()) {
+				if (DEBUG) LOGGER.info("TRAVEL_CUT_BAMBOO at={} phase={} stalks={}", cell(feet(player)), phase, stalks.stream().map(ServerTravelController::cell).toList());
+				if (leg != null) leg.cancel(player);
+				leg = null;
+				releaseInput();
+				checkpointSearch = null;
+				bambooPath.clear();
+				bambooPath.addAll(stalks);
+				cutTicks = 0;
+				phase = Phase.CUT;
+				stallWatch.reset();
+				return TickResult.running(progress(player));
+			}
+		}
 		if (still == TravelStallWatch.Verdict.STALLED) {
 			if (TravelStallWatch.buildFirst(build, buildRefusal != null, failedLegs >= FAILED_LEGS_BEFORE_BUILD,
 					phase == Phase.PLAN || phase == Phase.LEG || phase == Phase.LOOK, stallBuildAt == null ? Double.POSITIVE_INFINITY : stallBuildAt.distanceTo(position))) {
@@ -468,6 +495,7 @@ public final class ServerTravelController implements ServerController {
 			case FIGHT -> fightTick(player, nowEpochMs);
 			case DIG -> digTick(player, nowEpochMs);
 			case SWIM -> swimTick(player, nowEpochMs);
+			case CUT -> cutTick(player, nowEpochMs);
 		};
 	}
 
@@ -1972,6 +2000,81 @@ public final class ServerTravelController implements ServerController {
 		if (aimed) work++;
 		apply(player, new AgentInputStates.MotorTarget(look[0], look[1], false, false, false), true, aimed, false, nowEpochMs);
 		return null;
+	}
+
+	/** travel.cutBamboo (after a stall: feet moved under a block in the window): stalks broken per trip, ticks per stalk, reach ahead. */
+	static final int MAX_BAMBOO_CUTS = 24;
+	static final int CUT_TICKS_PER_STALK = 60;
+	static final double BAMBOO_REACH = 3.0D;
+
+	/**
+	 * Bamboo stalks the body would walk into next: the feet and head rows along the bearing to the leg's or the trip's
+	 * target, up to {@link #BAMBOO_REACH} blocks ahead and a body's width either side, one cell per stalk: its lowest
+	 * piece in reach, so the whole stalk drops and no stub is left for the planner to read as a partial block. Only cells
+	 * the body may change and can reach.
+	 */
+	private List<BlockPos> bambooInWay(ServerPlayer player) {
+		Vec3 at = player.position();
+		double toX = leg != null && legTarget != null ? legTarget.x() + 0.5D : targetX, toZ = leg != null && legTarget != null ? legTarget.z() + 0.5D : targetZ;
+		double dx = toX - at.x, dz = toZ - at.z, length = Math.hypot(dx, dz);
+		if (length < 1.0E-3D) return List.of();
+		double ux = dx / length, uz = dz / length;
+		int feetY = feet(player).y();
+		java.util.LinkedHashMap<Long, BlockPos> stalks = new java.util.LinkedHashMap<>();
+		for (double ahead = 0.4D; ahead <= BAMBOO_REACH + 1.0E-6D; ahead += 0.3D) {
+			for (double side : new double[] {0.0D, -0.35D, 0.35D}) {
+				int x = Mth.floor(at.x + ux * ahead - uz * side), z = Mth.floor(at.z + uz * ahead + ux * side);
+				for (int row = 0; row <= 1; row++) {
+					BlockPos cell = new BlockPos(x, feetY + row, z);
+					if (!player.level().getBlockState(cell).is(Blocks.BAMBOO)) continue;
+					while (player.level().getBlockState(cell.below()).is(Blocks.BAMBOO) && cell.getY() > feetY - 3
+							&& player.getEyePosition().distanceTo(Vec3.atCenterOf(cell.below())) <= 4.5D) cell = cell.below();
+					long column = BlockPos.asLong(x, 0, z);
+					if (!stalks.containsKey(column) && mayModify.test(player, cell)
+							&& player.getEyePosition().distanceTo(Vec3.atCenterOf(cell)) <= 4.5D) stalks.put(column, cell);
+					break;
+				}
+			}
+		}
+		return new java.util.ArrayList<>(stalks.values());
+	}
+
+	/**
+	 * Breaks the stalks on the path one at a time with the best carried tool, aiming at the stalk itself: a stalk stands
+	 * off the middle of its block, and the tunnel's aim at the block's middle passed beside it with no swing (eye room
+	 * e2-g4, 10 Dec). Then plans again from here.
+	 */
+	private TickResult cutTick(ServerPlayer player, long nowEpochMs) {
+		while (!bambooPath.isEmpty() && (!player.level().getBlockState(bambooPath.peekFirst()).is(Blocks.BAMBOO) || cutTicks > CUT_TICKS_PER_STALK)) {
+			bambooPath.removeFirst();
+			bambooTried++;
+			cutTicks = 0;
+		}
+		if (bambooPath.isEmpty() || bambooTried >= MAX_BAMBOO_CUTS) {
+			bambooPath.clear();
+			releaseInput();
+			looks = 0;
+			stallWatch.reset();
+			phase = Phase.PLAN;
+			return TickResult.running(progress(player));
+		}
+		BlockPos target = bambooPath.peekFirst();
+		BlockState state = player.level().getBlockState(target);
+		int slot = TravelBuilder.toolSlot(player, state);
+		if (player.getInventory().getSelectedSlot() != slot) {
+			select(player, slot, nowEpochMs);
+			return TickResult.running(progress(player));
+		}
+		cutTicks++;
+		AABB stalk = state.getShape(player.level(), target).bounds().move(target);
+		Vec3 eye = player.getEyePosition();
+		float[] look = TravelBuilder.lookAt(eye, new Vec3(stalk.getCenter().x, Mth.clamp(eye.y, stalk.minY + 0.05D, stalk.maxY - 0.05D), stalk.getCenter().z));
+		BlockHitResult hit = TravelBuilder.crosshair(player);
+		boolean aimed = hit != null && hit.getBlockPos().getX() == target.getX() && hit.getBlockPos().getZ() == target.getZ()
+				&& hit.getBlockPos().getY() <= target.getY() + 4 && player.level().getBlockState(hit.getBlockPos()).is(Blocks.BAMBOO);
+		if (aimed) work++;
+		apply(player, new AgentInputStates.MotorTarget(look[0], look[1], false, false, false), true, aimed, false, nowEpochMs);
+		return TickResult.running(progress(player));
 	}
 
 	private static final int SHAFT_SETTLE_TICKS = 40;

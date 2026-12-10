@@ -393,6 +393,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'The walking legs of a retrace take fightThrough as a plain trip does (and fight beatable mobs when it is unset and instincts are on); off keeps the schema and codec refusal and legs that stop for any hostile. Retrace room with a zombie on the trail, 10 runs a side (10 Dec): arrived 10/10 on against 0/10 off, deaths 0 v 0, mean damage 0.24 HP.',
 		readers: ['coordinator/src/schema.mjs validateAction (per call; env only)', 'ProtocolCodec.java validate travel_to (per call; property or env)', 'ServerActionExecutor.java retrace (per call; property or env)'],
 		temporary: { retireBy: '2026-12-31', retireTest: 'The B2 game test: a paired fresh-game batch, on against off, shows no drop in progress or rise in deaths (Nether and mob packs included) before the switch turns on.' } }),
+	// ServerTravelController.java cutBambooEnabled(): per call; property or env.
+	entry({ name: 'travel.cutBamboo', env: 'MINEAGEN_TRAVEL_CUT_BAMBOO', property: 'mineagen.travel.cutBamboo', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'A walk that has stalled (feet moved under a block in 10 s, nothing placed or mined) with bamboo stalks on its path breaks those stalks at their base one at a time, aiming at the stalk itself, then plans again, as a player cuts through a bamboo jungle; nothing else about the walk changes. A stalk stands off the middle of its block, and the tunnel step aimed at the block middle and never swung. Bamboo crossing room (10 Dec, 10 runs each): main stood still in 9 of 10, on crossed 10 of 10, deaths 0 v 0.',
+		readers: ['ServerTravelController.java cutBambooEnabled (per call)'],
+		temporary: { retireBy: '2027-01-10', retireTest: 'A save-point check with this on against off shows no drop in progress or rise in deaths; then default on and remove the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
