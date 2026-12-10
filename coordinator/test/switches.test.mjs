@@ -165,6 +165,7 @@ const READS = [
 	['find.dryFlood', 'coordinator/src/find-search.mjs', "getSwitch('find.dryFlood', environment)"],
 	['find.portalSkipFailed', 'coordinator/src/find-portal-room.mjs', "getSwitch('find.portalSkipFailed', environment)"],
 	['find.eyeLongLegs', 'coordinator/src/find-eyes.mjs', "getSwitch('find.eyeLongLegs', environment)"],
+	['find.portalSweep', 'coordinator/src/find-portal-room.mjs', "getSwitch('find.portalSweep', environment)"],
 	['route.eyesHold', 'coordinator/src/skill-fits.mjs', "getSwitch('route.eyesHold')"],
 	['route.eyesHold', 'coordinator/src/live-task-view.mjs', "getSwitch('route.eyesHold')"],
 	['obtain.costs', 'coordinator/src/obtain-runner.mjs', "const OBTAIN_COSTS = getSwitch('obtain.costs').value;"],
@@ -191,6 +192,7 @@ const READS = [
 	['route.pearlPlan', 'coordinator/src/need-sources.mjs', "getSwitch('route.pearlPlan', environment)"],
 	['instincts', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/Instincts.java', 'Switches.get("instincts")'],
 	['travel.walkAround', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.walkAround")'],
+	['travel.stepUp', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.stepUp")'],
 	['travel.shallowShore', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.shallowShore")'],
 	['travel.skipBuried', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerRetraceController.java', 'Switches.get("travel.skipBuried")'],
 	['travel.gazeGuard', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'static final boolean GAZE_GUARD = dev.agaminggod.mineagen.server.Switches.get("travel.gazeGuard");'],
@@ -226,6 +228,8 @@ const READS = [
 	['respawn.restFirst', 'coordinator/src/night-cover.mjs', "getSwitch('respawn.restFirst', environment)"],
 	['clock.thinkFreeze', 'coordinator/src/think-freeze.mjs', "getSwitch('clock.thinkFreeze', environment)"],
 	['perception.spawnerPlatform', 'src/main/java/dev/agaminggod/mineagen/server/perception/FarSight.java', 'Switches.get("perception.spawnerPlatform")'],
+	['find.eyeWatch', 'coordinator/src/find-eyes.mjs', "getSwitch('find.eyeWatch', environment)"],
+	['find.eyeWatch', 'src/main/java/dev/agaminggod/mineagen/server/perception/EyeFlightObservation.java', 'Switches.get("find.eyeWatch")'],
 ];
 
 test('every reader reads its switch through the registry, and no switch variable is parsed anywhere else', () => {
@@ -246,6 +250,10 @@ test('every reader reads its switch through the registry, and no switch variable
 	// What the server parsers mean, through the registry.
 	const cases = {
 		'travel.walkAround': { env: 'MINEAGEN_TRAVEL_WALK_AROUND', property: 'mineagen.travel.walkAround', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
+		'find.eyeWatch': { env: 'MINEAGEN_EYE_WATCH', property: 'mineagen.find.eyeWatch', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
+		'travel.stepUp': { env: 'MINEAGEN_TRAVEL_STEP_UP', property: 'mineagen.travel.stepUp', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
 		'travel.shallowShore': { env: 'MINEAGEN_TRAVEL_SHALLOW_SHORE', property: 'mineagen.travel.shallowShore', table: [[undefined, true], [' FALSE ', false], ['off', true]],
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
@@ -374,6 +382,10 @@ public class SwitchesParity {
 				|| (listed == null && p.get("mineagen.instincts") == null);
 		boolean walkAround = "true".equalsIgnoreCase(p.get("mineagen.travel.walkAround"))
 				|| "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_WALK_AROUND")).trim());
+		boolean eyeWatch = "true".equalsIgnoreCase(p.get("mineagen.find.eyeWatch"))
+				|| "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_EYE_WATCH")).trim());
+		boolean stepUp = "true".equalsIgnoreCase(p.get("mineagen.travel.stepUp"))
+				|| "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_STEP_UP")).trim());
 		String shoreEnv = env.get("MINEAGEN_TRAVEL_SHALLOW_SHORE"), shoreProperty = p.get("mineagen.travel.shallowShore");
 		Boolean shoreFromEnv = shoreEnv == null ? null : !"false".equalsIgnoreCase(shoreEnv.trim());
 		Boolean shoreFromProperty = shoreProperty == null ? null : !"false".equals(shoreProperty);
@@ -386,7 +398,7 @@ public class SwitchesParity {
 		Boolean defaultFromEnv = defaultEnv == null ? null : !"false".equalsIgnoreCase(defaultEnv.trim());
 		Boolean defaultFromProperty = defaultProperty == null ? null : !"false".equals(defaultProperty);
 		boolean defaultRearm = Boolean.TRUE.equals(defaultFromEnv) || Boolean.TRUE.equals(defaultFromProperty) || defaultFromEnv == null && defaultFromProperty == null;
-		boolean[] values = { instincts, walkAround, shallowShore, !"false".equals(p.get("mineagen.travel.skipBuried")),
+		boolean[] values = { eyeWatch, instincts, walkAround, stepUp, shallowShore, !"false".equals(p.get("mineagen.travel.skipBuried")),
 				!"false".equals(p.get("mineagen.travel.gazeGuard")),
 				!"false".equals(p.get("mineagen.travel.endermanFight")),
 				!"false".equals(p.get("mineagen.fight.chargeGuard")),
@@ -408,7 +420,7 @@ public class SwitchesParity {
 				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_EAT_THROUGH")).trim()),
 				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_THROW_ROOM")).trim()),
 				"true".equalsIgnoreCase(p.getOrDefault("mineagen.watch", "false").trim()), strikeRearm, defaultRearm };
-		String[] names = { "instincts", "travel.walkAround", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
+		String[] names = { "find.eyeWatch", "instincts", "travel.walkAround", "travel.stepUp", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
 				"fight.forestHunt", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");

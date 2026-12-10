@@ -132,3 +132,116 @@ test('a search hands back after a few dead spots in one call', async () => {
 		assert.equal(r.find.portal.failed, 4);
 	});
 });
+// find.portalSweep (10 Dec, 8 twelve-eye games): walks to wall tops, surface footing far overhead, a circle that ended short
+// of the room and shut iron doors kept 3 of 8 strongholds' rooms unfound.
+test('swept, surface footing, far-above spots and wall tops at the feet are not destinations', async () => {
+	await withEnv('MINEAGEN_PORTAL_SWEEP', 'on', async () => {
+		const b = body();
+		b.frontier = () => ({ candidates: [{ x: 5, y: 32, z: 0, footing: 'seen_surface' }, { x: 6, y: 60, z: 0 }] });
+		b.o.blocks.push(brick(4, 32));
+		const r = await searchFor(target, b, { timeoutMs: 30_000 });
+		assert.equal(r.reasonCode, 'FIND_BLOCKED');
+		assert.equal(b.calls.length, 0);
+	});
+	await withEnv('MINEAGEN_PORTAL_SWEEP', undefined, async () => {
+		const b = body();
+		b.o.blocks.push(brick(4, 32));
+		await searchFor(target, b, { timeoutMs: 5_000 });
+		assert.equal(b.calls[0]?.args.y, 33, 'off arm: the wall top beside the feet is walked to');
+	});
+});
+test('swept, the circle is at least 96 blocks whatever within the model passed', async () => {
+	await withEnv('MINEAGEN_PORTAL_SWEEP', 'on', async () => {
+		const b = body();
+		b.frontier = () => ({ candidates: [{ x: 60, y: 32, z: 0 }] });
+		await searchFor(target, b, { within: 32, timeoutMs: 5_000 });
+		assert.equal(b.calls[0]?.args.x, 60.5);
+		assert.equal(b.calls[0]?.args.boundaryRadius, 96);
+	});
+	await withEnv('MINEAGEN_PORTAL_SWEEP', undefined, async () => {
+		const b = body();
+		b.frontier = () => ({ candidates: [{ x: 60, y: 32, z: 0 }] });
+		await searchFor(target, b, { within: 32, timeoutMs: 5_000 });
+		assert.equal(b.calls.length, 0);
+	});
+});
+test('swept, a shut iron door in reach is broken and stepped through once', async () => {
+	await withEnv('MINEAGEN_PORTAL_SWEEP', 'on', async () => {
+		const b = body();
+		const door = [{ blockId: 'minecraft:iron_door', x: 3, y: 32, z: 0, state: { open: false } }, { blockId: 'minecraft:iron_door', x: 3, y: 33, z: 0, state: { open: false } }];
+		b.o.blocks.push(...door);
+		b.after = type => { if (type === 'break_block') b.o.blocks = b.o.blocks.filter(r => r.blockId !== 'minecraft:iron_door'); };
+		const r = await searchFor(target, b, { timeoutMs: 60_000 });
+		const broke = b.calls.filter(c => c.type === 'break_block');
+		assert.equal(broke.length, 1);
+		assert.deepEqual([broke[0].args.x, broke[0].args.y, broke[0].args.z], [3, 32, 0]);
+		assert.ok(b.calls.some(c => c.type === 'navigate_to'));
+		assert.equal(r.find.portal.doorsOpened, 1);
+	});
+});
+test('swept, a seen frame stays a destination after hundreds of later spots, and the pathfinder walks to it', async () => {
+	await withEnv('MINEAGEN_PORTAL_SWEEP', 'on', async () => {
+		const b = body();
+		b.o.blocks.push({ blockId: 'minecraft:end_portal_frame', x: 10, y: 31, z: 0 });
+		let round = 0;
+		b.frontier = () => ({ candidates: Array.from({ length: 300 }, (_, i) => ({ x: -20 - (i % 20), y: 32, z: 20 + Math.floor(i / 20) + 20 * round })) });
+		b.after = () => { round++; b.o.blocks = b.o.blocks.filter(r => r.blockId !== 'minecraft:end_portal_frame'); };
+		b.stop = type => type === 'travel_to' ? { state: 'FAILED', reasonCode: 'TRAVEL_TIMEOUT' } : null;
+		await searchFor(target, b, { timeoutMs: 20_000 });
+		assert.ok(b.eyeSearchState.portal.pending.some(p => p.frame), 'the frame is still a destination');
+		assert.ok(b.calls.some(c => c.type === 'navigate_to' && c.args.x === 10), 'the pathfinder walks to the frame');
+	});
+});
+test('swept, a door is opened only once no open passage on this floor is left', async () => {
+	await withEnv('MINEAGEN_PORTAL_SWEEP', 'on', async () => {
+		const b = body();
+		let corridor = [{ x: 12, y: 32, z: 0 }];
+		b.frontier = () => ({ candidates: corridor });
+		b.o.blocks.push({ blockId: 'minecraft:iron_door', x: 3, y: 32, z: 0, state: { open: false } }, { blockId: 'minecraft:iron_door', x: 3, y: 33, z: 0, state: { open: false } });
+		b.after = (type, args) => {
+			if (type === 'travel_to') { Object.assign(b.o.player, { x: args.x, y: args.y, z: args.z }); corridor = []; }
+			if (type === 'break_block') b.o.blocks = b.o.blocks.filter(r => r.blockId !== 'minecraft:iron_door');
+		};
+		await searchFor(target, b, { timeoutMs: 60_000 });
+		const walk = b.calls.findIndex(c => c.type === 'travel_to' && c.args.x === 12.5);
+		const broke = b.calls.findIndex(c => c.type === 'break_block');
+		assert.ok(walk >= 0 && broke > walk, 'the corridor is walked before the door is broken');
+	});
+});
+test('swept, the next spot is the one farthest from ground stood on within a leg', async () => {
+	await withEnv('MINEAGEN_PORTAL_SWEEP', 'on', async () => {
+		const b = body();
+		b.frontier = () => ({ candidates: [{ x: 3, y: 32, z: 0 }, { x: 10, y: 32, z: 0 }, { x: 40, y: 32, z: 0 }] });
+		await searchFor(target, b, { timeoutMs: 1_500 });
+		assert.equal(b.calls[0].args.x, 10.5);
+	});
+});
+test('swept, a near spot the seen-spot walk cannot route to is walked by the pathfinder', async () => {
+	for (const value of ['on', undefined]) {
+		await withEnv('MINEAGEN_PORTAL_SWEEP', value, async () => {
+			const b = body();
+			b.frontier = () => ({ candidates: [{ x: 6, y: 32, z: 0 }] });
+			b.stop = type => type === 'travel_to' ? { state: 'FAILED', reasonCode: 'NO_ROUTE' } : null;
+			b.after = (type, args) => { if (type === 'navigate_to') Object.assign(b.o.player, { x: args.x, y: args.y, z: args.z }); };
+			await searchFor(target, b, { timeoutMs: 20_000 });
+			const paths = b.calls.filter(c => c.type === 'navigate_to');
+			if (value === 'on') { assert.equal(paths.length, 1); assert.equal(b.eyeSearchState.portal.failed.length, 0); }
+			else assert.equal(paths.length, 0);
+		});
+	}
+});
+test('swept, passages on another level stay destinations after the walk changes level', async () => {
+	await withEnv('MINEAGEN_PORTAL_SWEEP', 'on', async () => {
+		const b = body();
+		// A stair down 10 blocks, and a hall floor 10 above seen far off: both are kept.
+		b.frontier = () => ({ candidates: [{ x: 6, y: 22, z: 0 }] });
+		b.o.blocks.push(brick(30, 41, 0));
+		await searchFor(target, b, { timeoutMs: 3_000 });
+		assert.equal(b.calls[0].args.y, 22);
+		assert.ok(b.eyeSearchState.portal.pending.some(p => p.y === 42), 'the upper hall floor is still pending from 10 blocks below');
+		// The upper floor near the feet (a wall top) is not offered.
+		const near = body(); near.o.blocks.push(brick(3, 33, 0));
+		await searchFor(target, near, { timeoutMs: 3_000 });
+		assert.equal(near.calls.length, 0);
+	});
+});

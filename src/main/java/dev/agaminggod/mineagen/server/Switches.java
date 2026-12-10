@@ -63,10 +63,14 @@ public final class Switches {
 
 	/** Server and both-side switches; the reason, numbers and readers for each are in coordinator/src/switches.mjs. */
 	public static final List<Switch> ALL = List.of(
+		// EyeFlightObservation.java watchEnabled(): per tick; ServerObservationCollector.java leavesOverhead: per observation.
+		new Switch("find.eyeWatch", "MINEAGEN_EYE_WATCH", "mineagen.find.eyeWatch", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
 		// Instincts.java enabled(): per call; property or env.
 		new Switch("instincts", "MINEAGEN_INSTINCTS", "mineagen.instincts", "both", true, LIST_HAS_INSTINCTS, JAVA_GET_BOOLEAN, "default-on"),
 		// ServerTravelController.java walkAroundEnabled(): per call; property or env.
 		new Switch("travel.walkAround", "MINEAGEN_TRAVEL_WALK_AROUND", "mineagen.travel.walkAround", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
+		// ServerTravelController.java stepUpEnabled(): per call; property or env.
+		new Switch("travel.stepUp", "MINEAGEN_TRAVEL_STEP_UP", "mineagen.travel.stepUp", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
 		// ServerTravelController.java shallowShoreEnabled(): per call; property or env.
 		new Switch("travel.shallowShore", "MINEAGEN_TRAVEL_SHALLOW_SHORE", "mineagen.travel.shallowShore", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
 		// ServerRetraceController.java skipBuriedEnabled(): per call; property only.

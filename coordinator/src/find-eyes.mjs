@@ -3,6 +3,8 @@ import { getSwitch } from './switches.mjs';
 
 const EYE = 'minecraft:ender_eye';
 export const longLegs = (environment = process.env) => getSwitch('find.eyeLongLegs', environment).value;
+// Throw from under open sky with nothing overhead, let the head follow the eye during the wait, and climb to a drop seen above.
+export const eyeWatch = (environment = process.env) => getSwitch('find.eyeWatch', environment).value;
 export const STRONGHOLD_BLOCKS = ['stone_bricks', 'mossy_stone_bricks', 'cracked_stone_bricks', 'iron_bars', 'end_portal_frame'].map(id => `minecraft:${id}`);
 export const eyesHeld = o => (o.inventory?.items ?? []).filter(r => r.itemId === EYE).reduce((n, r) => n + r.count, 0);
 export const eyeTarget = target => /^(minecraft:)?stronghold$/.test(target.structure ?? '');
@@ -106,6 +108,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 	state.phase ??= 'throw';
 	const left = () => deadline - body.now();
 	const long = longLegs();
+	const watch = eyeWatch();
 	let blocked = 0, steppedFor = 0;
 	const refresh = async () => {
 		o = await body.observe();
@@ -229,6 +232,8 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		if (state.phase === 'flight') {
 			const event = flights(o).find(e => !state.beforeFlights.includes(e.flightId ?? e.sequence));
 			if (event) { ingest(event); continue; }
+			// Watching: the server turns the head with the eye and its drop through the wait below, as a player's eyes follow it.
+			if (watch) state.scanTurns = 4;
 			// Flight receipts are published at the end. Turn through visible space during the flight,
 			// then keep the seen eye in view so its final height and drop are observable.
 			if ((state.scanTurns ?? 0) < 4) {
@@ -270,7 +275,8 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				return finish('FIND_BLOCKED', 'Eye flight not observed; heading unknown');
 			}
 			state.waited = true;
-			const end = await act('wait', { durationMs: Math.min(5000, left()) });
+			// The eye flies 4 s, then its item falls a second or so onto what is below: a watched wait sees it come to rest.
+			const end = await act('wait', { durationMs: Math.min(watch ? 6000 : 5000, left()) });
 			if (end) return end;
 			continue;
 		}
@@ -297,6 +303,44 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				const end = await act('look_at', { x: dropAt.x, y: dropAt.y - 1, z: dropAt.z });
 				if (end) return end;
 				dropAt = last.droppedAt ?? last.estimatedDrop;
+				current = visibleDrop();
+			}
+			// Seen to come to rest well above the feet (on a canopy or a ledge, out of sight from below): walk and tower up to it,
+			// as a player climbs to an eye on the leaves (eye rooms: g6's first eye lay on leaves 8-9 blocks up on 8 of 8 tries).
+			const raised = last.droppedAt;
+			if (watch && !current && point(raised) && !last.climbedTo && raised.y - o.player.y >= 2
+				&& Math.hypot(raised.x - o.player.x, raised.z - o.player.z) <= DROP_SEARCH_BLOCKS) {
+				last.climbedTo = true;
+				// A walk cannot climb 7 blocks of leaves: stand under it, knock out what is above the head, pillar a block at a time
+				// and break the block it rests on, so it falls to the body (eye rooms: travel_to up to it handed back NO_ROUTE).
+				const picked = () => Number.isFinite(last.eyesAfter) && eyesHeld(o) > last.eyesAfter;
+				const cell = { x: Math.floor(raised.x), z: Math.floor(raised.z) }, support = Math.floor(raised.y - 0.05);
+				let end = await act('travel_to', bounded({ x: cell.x + 0.5, z: cell.z + 0.5, tolerance: 1, build: false }));
+				if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
+				if (!picked()) {
+					end = await act('move_to', { x: cell.x + 0.5, y: o.player.y, z: cell.z + 0.5, tolerance: 0.4, sprint: false });
+					if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
+				}
+				const under = () => Math.floor(o.player.x) === cell.x && Math.floor(o.player.z) === cell.z;
+				for (let steps = 0; steps < 16 && under() && !picked(); steps++) {
+					const feet = Math.floor(o.player.y + 0.01);
+					if (support < feet + 2) break;
+					for (let y = feet + 2; y <= Math.min(support, feet + 5) && !picked(); y++) {
+						end = await act('break_block', { x: cell.x, y, z: cell.z });
+						if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
+					}
+					if (picked()) break;
+					if (support <= feet + 5) {
+						end = await act('wait', { durationMs: 1500 });
+						if (end) return end;
+						break;
+					}
+					end = await act('build', { structure: 'pillar', size: 1 });
+					if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
+					if (Math.floor(o.player.y + 0.01) <= feet) break;
+				}
+				last.towered = !picked() && under() ? 'missed' : picked() ? 'picked' : 'not_under';
+				if (picked()) continue;
 				current = visibleDrop();
 			}
 			// Out of view (it fell behind a rise or into grass): walk once to where it dropped and look, when that is near.
@@ -502,6 +546,18 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			continue;
 		}
 		if (state.throws.length >= (target.throwCap ?? 8)) return finish('FIND_BUDGET', 'Throw cap reached');
+		// Open sky that is under leaves still hides the eye at once and catches its drop on the canopy: step out to a spot with
+		// nothing overhead first, once per throw, 6 then 12 blocks each way (eye rooms: g6 threw from under a canopy every try).
+		if (watch && o.player.leavesOverhead > 0 && !state.clearTried) {
+			state.clearTried = true;
+			const at = { x: o.player.x, z: o.player.z };
+			for (const [dx, dz] of [[6, 0], [0, 6], [-6, 0], [0, -6], [12, 0], [0, 12], [-12, 0], [0, -12]]) {
+				const end = await act('travel_to', bounded({ x: at.x + dx, z: at.z + dz, tolerance: 1.5, build: false }));
+				if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
+				if (o.player.skyOpen === true && !(o.player.leavesOverhead > 0)) break;
+			}
+			continue;
+		}
 		// Over the sea a thrown eye drops into the water and is lost (a twelve-eyes game lost 4 of 8 so): walk on along the
 		// last heading and throw from land, up to SEA_SKIPS times in a row. Not once opposed throws bracket the area: walking on
 		// would leave the bracket, and the stronghold may lie under the water there.
@@ -549,6 +605,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		state.throws.push({ from: { x: o.player.x, y: o.player.y, z: o.player.z }, eyesBefore: eyesHeld(o) });
 		state.phase = 'flight';
 		state.waited = false;
+		state.clearTried = false;
 		const thrown = await act('use_item', { expectedItemId: EYE, mode: 'once', hand: 'main', durationMs: Math.min(250, left()) });
 		state.throws.at(-1).eyesAfter = eyesHeld(o);
 		// The use failed or was cut short and no eye left the hand: no throw happened.

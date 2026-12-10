@@ -181,6 +181,8 @@ public final class ServerTravelController implements ServerController {
 	private boolean legFinal;
 	private int legTicks;
 	private int failedLegs, legs, looks, bridged, pillared, tunnelled, ticks, dugDown;
+	private int stepUpMoves;
+	private boolean stepUpBuild;
 	private double legAllowedBacktrack = BACKTRACK;
 	private String lastLegFailure, buildRefusal, buildRefusalCode;
 	private float lookYaw, lookPitch;
@@ -246,6 +248,21 @@ public final class ServerTravelController implements ServerController {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.walkAround");
 	}
 	static final double WALK_AROUND_MIN_LEFT = 8.0D;
+	/**
+	 * Off unless -Dmineagen.travel.stepUp=true or MINEAGEN_TRAVEL_STEP_UP=on. A walk that may not build still climbs the
+	 * last few blocks up to a target close by, as a player puts down a block or two to get out of a hole: practice room
+	 * g6c (10 Dec) stood in the cave 4 blocks under the portal room's doorway and handed back NO_ROUTE on every try.
+	 * It also pillars up to a seen floor beside the feet two or three blocks higher and nearer the target, wherever the
+	 * target is: round-5 misses on g6c stood under the stronghold corridor's broken floor, walking toward a frame 12
+	 * blocks off, and never climbed. Such a climb only pillars and steps; it never tunnels.
+	 */
+	static boolean stepUpEnabled() {
+		return dev.agaminggod.mineagen.server.Switches.get("travel.stepUp");
+	}
+	/** How far a no-build walk climbs, how close the target must be, and how many build moves it may spend per trip. */
+	static final int STEP_UP_MAX_CLIMB = 3;
+	static final double STEP_UP_REACH = 4.0D;
+	static final int STEP_UP_MAX_MOVES = 4;
 	/**
 	 * On unless -Dmineagen.travel.shallowShore=false or MINEAGEN_TRAVEL_SHALLOW_SHORE=false: a swimmer over a shallow
 	 * bank stops treading water and stands on the bed (swimTick). Off keeps the old held jump.
@@ -1134,11 +1151,56 @@ public final class ServerTravelController implements ServerController {
 				return leg(player, nowEpochMs);
 			}
 		}
+		if (!build && stepUpAllowed(player)) {
+			stepUpMoves++;
+			stepUpBuild = true;
+			return startBuild(player, world, nowEpochMs);
+		}
+		TravelBuilder.Plan ledge = build ? null : stepUpLedge(player, world);
+		if (ledge != null) {
+			stepUpMoves++;
+			if (DEBUG) LOGGER.info("TRAVEL_STEP_UP at={} pillar={} {}", cell(feet(player)), ledge.count(), ledge.direction());
+			return beginMove(player, ledge, false, nowEpochMs);
+		}
 		if (!build) return fail(player, "NO_ROUTE", "No seen standing spot ahead gets closer, and build is false" + lastFailureText());
 		if (descent != null && digs < MAX_DIGS && (digsDown(player.getY(), targetY, heightTolerance()) || !surfacedHere(player) && digsUp(player.getY(), targetY, heightTolerance())))
 			return startDig(player, nowEpochMs);
 		if (buildRefusal != null) return fail(player, buildRefusalCode, "No seen way on toward the target, and building cannot continue: " + buildRefusal + lastFailureText());
 		return startBuild(player, world, nowEpochMs);
+	}
+
+	/** A no-build walk with the target close by and only a short climb above the feet: it builds its way up. */
+	private boolean stepUpAllowed(ServerPlayer player) {
+		if (!stepUpEnabled() || stepUpMoves >= STEP_UP_MAX_MOVES || buildRefusal != null || onMagma(player) || !Double.isFinite(targetY)) return false;
+		int climb = (int) Math.floor(targetY) - feet(player).y();
+		return climb >= 1 && climb <= STEP_UP_MAX_CLIMB && Math.hypot(targetX - player.getX(), targetZ - player.getZ()) <= STEP_UP_REACH;
+	}
+
+	/**
+	 * A seen standing cell beside the feet two or three blocks up, with open headroom over the feet, at least a block
+	 * nearer the target: pillar to one below it, so the ledge is a plain step up.
+	 */
+	private TravelBuilder.Plan stepUpLedge(ServerPlayer player, MinecraftNavigationWorld world) {
+		if (!stepUpEnabled() || stepUpMoves >= STEP_UP_MAX_MOVES || buildRefusal != null || onMagma(player) || !Double.isFinite(targetY)
+				|| TravelBuilder.blockSlot(player) < 0) return null;
+		GridPosition feet = feet(player);
+		double here = toTarget(feet);
+		TravelBuilder.Plan best = null;
+		double bestLeft = here - 1.0D;
+		for (int rise = 2; rise <= STEP_UP_MAX_CLIMB && world.isBodyClear(feet.above(rise)) && world.isBodyClear(feet.above(rise + 1)); rise++) {
+			for (Direction direction : Direction.Plane.HORIZONTAL) {
+				GridPosition ledge = feet.offset(direction.getStepX(), rise, direction.getStepZ());
+				if (!world.isStandable(ledge) || toTarget(ledge) >= bestLeft) continue;
+				bestLeft = toTarget(ledge);
+				best = new TravelBuilder.Plan(TravelBuilder.Kind.PILLAR, direction, rise - 1, null, null);
+			}
+		}
+		return best;
+	}
+
+	private double toTarget(GridPosition at) {
+		double dx = at.x() + 0.5D - targetX, dy = at.y() - targetY, dz = at.z() + 0.5D - targetZ;
+		return Math.sqrt(dx * dx + dy * dy + dz * dz);
 	}
 
 	/** Toward a target below or above: a stairs dig_to toward its x/z to its y, then walking legs again from there. */
@@ -1315,6 +1377,8 @@ public final class ServerTravelController implements ServerController {
 		int climb = Double.isFinite(targetY) ? (int) Math.floor(targetY) - feet.y() : 0;
 		TravelBuilder.Plan best = null, firstRefusal = null;
 		TunnelRefusal toolRefusal = null;
+		boolean climbOnly = stepUpBuild;
+		stepUpBuild = false;
 		boolean shaft = routeLeg && climb>0 && Math.hypot(targetX-player.getX(),targetZ-player.getZ())<0.8D;
   if(shaft) {
    if(!glanced) {
@@ -1345,6 +1409,8 @@ public final class ServerTravelController implements ServerController {
 					if (why.toolProblem()) toolRefusal = why;
 				}
 			}
+			if (climbOnly && plan.possible() && plan.kind() != TravelBuilder.Kind.STEP && plan.kind() != TravelBuilder.Kind.PILLAR)
+				plan = TravelBuilder.Plan.refuse(direction, "climb-only", "a walk that may not build only pillars and steps up, and " + plan.kind() + " leads on");
 			if (plan.possible()) { best = plan; break; }
 			if (!plan.possible() && firstRefusal == null) firstRefusal = plan;
 		}
@@ -1370,6 +1436,11 @@ public final class ServerTravelController implements ServerController {
 			return TickResult.running(progress(player));
 		}
 		if (DEBUG) LOGGER.info("TRAVEL_BUILD at={} plan={} {} count={}", cell(feet), best.kind(), best.direction(), best.count());
+		return beginMove(player, best, shaft, nowEpochMs);
+	}
+
+	private TickResult beginMove(ServerPlayer player, TravelBuilder.Plan best, boolean shaft, long nowEpochMs) {
+		GridPosition feet = feet(player);
 		move = best;
 		buildDirection = best.direction();
 		moveFeet = feet;
@@ -1459,11 +1530,15 @@ public final class ServerTravelController implements ServerController {
 		move = null;
 		// A run goes on only while its next cell is nearer the target: past the target's line it replans (playtest 22 Nov:
 		// a run west toward iron 3 blocks away stepped and tunnelled on to 8 blocks past it before turning back).
-		if (!routeLeg && buildRun < BUILD_RUN && buildDirection != null && left(player.position().add(buildDirection.getStepX(), 0.0D, buildDirection.getStepZ())) < left(player.position())) {
+		// A no-build climb's pillar always takes its step up onto the ledge beside it, even one off the line to the target.
+		boolean climbStep = !build && lastKind == TravelBuilder.Kind.PILLAR;
+		if (!routeLeg && buildRun < BUILD_RUN && buildDirection != null && (climbStep || left(player.position().add(buildDirection.getStepX(), 0.0D, buildDirection.getStepZ())) < left(player.position()))) {
 			MinecraftNavigationWorld world = new MinecraftNavigationWorld(player.level(), player);
 			TravelBuilder.Plan next = TravelBuilder.decide(world, states(world), feet(player), buildDirection, TravelBuilder.blockSlot(player) >= 0,
 					Double.isFinite(targetY) ? (int) Math.floor(targetY) - feet(player).y() : 0);
 			if (next.possible() && next.kind() == TravelBuilder.Kind.TUNNEL && tunnelRefusal(player, world, feet(player), buildDirection) != null) next = null;
+			// A walk that may not build only climbs on: its pillar is followed by the step up, never by a bridge or tunnel.
+			if (!build && next != null && next.possible() && next.kind() != TravelBuilder.Kind.STEP) next = null;
 			if (DEBUG) LOGGER.info("TRAVEL_BUILD_NEXT at={} plan={} {}", cell(feet(player)), next == null ? "-" : next.kind(), next == null ? "" : next.possible() ? next.direction() : next.refusal());
 			if (next != null && !next.possible() && "unseen".equals(next.refusalCode()) && !glanced) {
 				// Bridging faces backwards: look ahead along the line before judging the next cell.
