@@ -6,7 +6,7 @@ const EYE = 'minecraft:ender_eye';
 const inv = n => ({ items: n > 0 ? [{ itemId: EYE, count: n }] : [] });
 
 // A body on flat ground: the thrown eye flies 12 blocks along +z and drops at 0,64,12 (or shatters, or flies unseen).
-function fakeBody({ outcome = 'dropped', droppedAt = { x: 0, y: 64, z: 12 }, hostile = false, eyes = 4, seenDrop = true, frame = false } = {}) {
+function fakeBody({ outcome = 'dropped', droppedAt = { x: 0, y: 64, z: 12 }, hostile = false, eyes = 4, seenDrop = true, frame = false, walkFails = false } = {}) {
 	let t = 0, held = eyes - 1, at = { x: 0, y: 64, z: 0 }, lying = outcome === 'dropped' && !frame;
 	const acts = [];
 	const flight = { type: 'eye_of_ender_flight', flightId: 7, from: { x: 0, y: 65.5, z: 0 }, yaw: 0, outcome, ...(outcome === 'dropped' ? { droppedAt } : {}) };
@@ -23,6 +23,7 @@ function fakeBody({ outcome = 'dropped', droppedAt = { x: 0, y: 64, z: 12 }, hos
 		act: async (type, args) => {
 			acts.push(type);
 			t += type === 'wait' ? args.durationMs : type === 'travel_to' ? 3000 : 500;
+			if (type === 'travel_to' && walkFails) return { state: 'FAILED', reasonCode: 'NO_ROUTE' };
 			if (type === 'travel_to') at = { x: args.x, y: 64, z: args.z - 1 };
 			if (type === 'travel_to' && lying && Math.hypot(droppedAt.x - args.x, droppedAt.z - args.z) < 1 && !seenDrop) { lying = false; held += 1; }
 			if (type === 'pick_up_item' && lying) { lying = false; held += 1; }
@@ -88,4 +89,14 @@ test('an eye that dropped past 24 blocks is left', async () => {
 
 test('flight receipts seen before the throw are not taken for its flight', () => {
 	assert.deepEqual(flightKeys({ perception: { events: [{ type: 'eye_of_ender_flight', flightId: 3, from: { x: 0, y: 0, z: 0 } }] } }), [3]);
+});
+
+test('a walk to the eye that falls short (seen still falling, high up) still tries the pickup, by ground position only', async () => {
+	const body = fakeBody({ walkFails: true, droppedAt: { x: 0, y: 73, z: 12 } });
+	const calls = [];
+	const act = body.act;
+	body.act = async (type, args) => { calls.push([type, args]); return act(type, args); };
+	const out = await pickUpThrownEye(body, { eyesBefore: 4, flightsBefore: [] });
+	assert.equal(out.outcome, 'picked_up');
+	assert.equal(calls.find(([type]) => type === 'travel_to')[1].y, undefined);
 });

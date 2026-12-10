@@ -95,16 +95,31 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		item = visible();
 		if (!item) return done('not_found');
 	}
+	// By its ground position only: an eye just dropped is often still falling (eye rooms: seen 9 blocks up, and a walk to that
+	// height was refused as NO_ROUTE in 10 of 11 eyes left). A walk that falls short still tries the pickup, which plans its
+	// own way onto a dip or a shore.
+	const tracked = () => (o.items ?? []).find(r => r.stableId === item.stableId && point(r)) ?? null;
+	let walked = null;
 	if (Math.hypot(item.x - o.player.x, item.z - o.player.z) > 2) {
-		const walk = await act('travel_to', { x: item.x, y: item.y, z: item.z, tolerance: 2, build: false });
+		const walk = await act('travel_to', { x: item.x, z: item.z, tolerance: 2, build: false });
 		if (regained()) return done('picked_up');
 		if (walk.stop) return done('stopped', { stoppedBy: walk.stop });
-		if (walk.result?.state !== 'SUCCEEDED' && Math.hypot(item.x - o.player.x, item.z - o.player.z) > 4) return done('not_reached', { reasonCode: walk.result?.reasonCode ?? null });
+		walked = walk.result;
+		item = tracked() ?? item;
 	}
-	const take = await act('pick_up_item', { targetSelector: item.stableId });
-	if (regained()) return done('picked_up');
-	if (take.stop) return done('stopped', { stoppedBy: take.stop });
-	return done(NO_WAY_CODES.has(take.result?.reasonCode) ? 'not_reached' : 'not_picked_up', { reasonCode: take.result?.reasonCode ?? null });
+	let take = null;
+	// Twice at most: an eye floating on water drifts while the body comes up to it.
+	for (let tries = 0; tries < 2 && !regained(); tries++) {
+		take = await act('pick_up_item', { targetSelector: item.stableId });
+		if (regained()) return done('picked_up');
+		if (take.stop) return done('stopped', { stoppedBy: take.stop });
+		if (NO_WAY_CODES.has(take.result?.reasonCode)) break;
+		const now = tracked();
+		if (!now) break;
+		item = now;
+	}
+	const reasonCode = take?.result?.reasonCode ?? walked?.reasonCode ?? null;
+	return done(NO_WAY_CODES.has(reasonCode) ? 'not_reached' : 'not_picked_up', { reasonCode });
 }
 
 /** One line for the call's message: what became of the thrown eye. */
