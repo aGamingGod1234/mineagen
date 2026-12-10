@@ -20,7 +20,7 @@ test('partitionShard assigns every file to exactly one shard and balances heavy 
 		...Array.from({ length: 40 }, (_, i) => `test/light-${String(i).padStart(2, '0')}.test.mjs`),
 	].sort();
 	for (const total of [1, 2, 3, 4]) {
-		const shards = Array.from({ length: total }, (_, idx) => partitionShard(files, idx + 1, total));
+		const shards = Array.from({ length: total }, (_, idx) => partitionShard(files, idx + 1, total, HEAVY_TEST_WEIGHTS));
 		const seen = shards.flat();
 		assert.equal(seen.length, files.length, `total=${total}: no missing or duplicated files`);
 		assert.deepEqual([...seen].sort(), files, `total=${total}: union matches input files exactly`);
