@@ -21,6 +21,8 @@
 // respawns it there first (a respawn into the pack that killed it); `playMs` keeps watching until that much game time
 // has passed even after obtain ends, and with `survive: true` the run passes when the body is alive at the end. With
 // OBTAIN_HANDBACK=answer the stand-in answers a NIGHT hand-back with do_step rest, as the night wake tells the model.
+// PLAN `kitHabit: true` runs the kit habit after each obtain (shield, armour, food in reach), as in a game; its steps
+// land in row.log and the result message.
 // --descriptive reports without an acceptance exit code.
 // FIXTURE_TICK_RATE runs the obtains faster: the seed's setup runs at 20 TPS, and the server runs at the raised rate
 // while any lane's body is in an obtain run (lanes share one server, so a lane's run setup can overlap another lane's
@@ -177,6 +179,8 @@ async function joinAgent(s, lane, nextSpot) {
 		inspectObservation: async (rec, query) => ({ state: 'SUCCEEDED', reasonCode: 'INSPECTED', ...await inspections.request(rec, query) }),
 		// At a raised rate the runtime times obtain and its steps in game time (it feeds the clock its samples).
 		...(s.clock.rate === 20 ? {} : { clock: gameClockFromObservations({ tickRate: s.clock.rate }) }),
+		// PLAN kitHabit: true runs the kit habit after each obtain, as production does (kit rooms); off otherwise.
+		kitHabit: plan.kitHabit === true,
 	});
 	s.bridge.on('observation', ev => {
 		if (ev.agentId !== record.agentId || !ev.payload.ready) return;
