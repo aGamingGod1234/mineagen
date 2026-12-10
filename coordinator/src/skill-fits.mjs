@@ -3,7 +3,7 @@ import { getSwitch } from './switches.mjs';
 import { endKit } from './end-readiness.mjs';
 import { foodAdviceNeeded, portalBedSource } from './survival-advice.mjs';
 import { heldCounts, keepPickaxeMakings, planObtain } from './obtain-plan.mjs';
-import { missingNetherEquipment, needsIronLevel, netherKitEnabled } from './kit-habit.mjs';
+import { IRON_KIT_ITEMS, ironTripArmourEnabled, kitHabitEnabled, missingNetherEquipment, needsIronLevel, netherKitEnabled, tripOverruleEnabled } from './kit-habit.mjs';
 
 // One wake fact: a goal skill (fight_until, barter_until, build nether_portal by casting, cast_obsidian) whose preconditions hold right now, with the
 // call's fields and the facts that make it fit. It names a call the model may make; nothing runs from it.
@@ -523,6 +523,17 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		.map(piece => ({ id: piece.itemId.slice(10), count: 1 }));
 	// Planned only when the route reaches the step: a whole-kit obtain plan per wake is not free.
 	Object.defineProperty(facts, 'tripLogs', { get: () => tripLogs(o, { items: [...kit.items, ...armourForTrip] }) });
+	// kit.tripOverrule: an iron kit obtain down a mine is followed by the kit habit's iron trip (kit-habit.mjs nextKitStep,
+	// topUp), which no line named. The note names it, its price and the skip; it goes after the route's byte cap so a clip
+	// never drops the skip. Price from the 31 games of 6 and 7 Dec: 86 trips, 160 min, 49 of them mined no iron.
+	const tripNote = next => {
+		if (!tripOverruleEnabled(environment) || !kitHabitEnabled(environment) || !ironTripArmourEnabled(environment)) return '';
+		const item = /^obtain ([a-z_]+)/.exec(next)?.[1];
+		if (item === undefined || !(IRON_KIT_ITEMS.test(item) || netherKit && /^iron_(chestplate|leggings|boots|helmet)$/.test(item))) return '';
+		if (!facts.below || o.player?.skyOpen !== false || !count(/^minecraft:(stone|iron|diamond|netherite)_pickaxe$/)) return '';
+		if (netherKit ? missingNetherEquipment(o.inventory).every(piece => piece.slot === 'offhand' || piece.carried) : count(/_chestplate$/) > 0) return '';
+		return ` After that obtain the kit habit mines armour iron here: about 2 min on average, up to ${netherKit ? 5 : 2.5} min of mining (6-7 Dec games: 37 of 86 such trips found iron, 49 found none). To skip it, add ironTrip:false to that obtain.`;
+	};
 	// The re-kit after a death past the portal stage: the kit rows in route order, each ended by its rekit condition.
 	const kitFacts = Object.create(facts, { rekit: { value: true } });
 	const rekit = () => {
@@ -533,7 +544,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		const [next, why] = row.next(kitFacts);
 		// The food check the portal return makes: when hungry or hurt, food on the way (eaten where it is down a mine).
 		const restock = row.id !== 'food' && foodNote === '' && (facts.below ? food === 0 : food < 10) && foodAdviceNeeded(o) ? `; low hunger/health, food ${food} held: obtain cooked_beef on the way` : '';
-		return line(`${next}${restock}`, `${why}; re-kit after a death`);
+		return line(`${next}${restock}`, `${why}; re-kit after a death`) + tripNote(next);
 	};
 	// stock.foodFloor at the Overworld portal: food to the floor and the trip's wood, from the surface, before going
 	// through. Released as the descent's stock is: down a mine, or by a hand-back while nothing is in view to take.
@@ -718,7 +729,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		// Down a mine, food carried is eaten there (the eat reflex) rather than hunted: the hunt is a climb back up, so it is
 		// named only once the food is gone.
 		const restock = !['food', 'food_stock', 'wood', 'stone'].includes(stage.id) && foodNote === '' && (facts.below ? food === 0 : food < 10) && foodAdviceNeeded(o) ? `; low hunger/health, food ${food} held: obtain cooked_beef on the way` : '';
-		return line(`${next}${restock}`, why);
+		return line(`${next}${restock}`, why) + tripNote(next);
 	}
 	return null;
 }

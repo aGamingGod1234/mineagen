@@ -972,11 +972,15 @@ function normalizeStep(args) {
 function normalizeObtain(target) {
 	const { itemId, ...rest } = target;
 	const args = itemId !== undefined && rest.item === undefined ? { ...rest, item: itemId } : target;
-	requireExactKeys(args, ['item', 'count', 'timeoutMs']);
+	// kit.tripOverrule: ironTrip:false skips the kit habit's iron trip after this obtain; the key exists only with the switch on.
+	const overrule = getSwitch('kit.tripOverrule').value;
+	requireExactKeys(args, overrule ? ['item', 'count', 'timeoutMs', 'ironTrip'] : ['item', 'count', 'timeoutMs']);
 	const item = boundedText(args.item, 'item', MAX_IDENTIFIER_LENGTH).trim();
 	if (!/^#?[a-z0-9_.:\/ -]+$/i.test(item)) invalid('item must be an item id, tag or name');
+	if (args.ironTrip !== undefined && typeof args.ironTrip !== 'boolean') invalid('ironTrip must be boolean');
 	return { kind: 'obtain', arguments: { item, count: optionalInteger(args.count, 1, 'count', 1, 64),
-		timeoutMs: optionalInteger(args.timeoutMs, OBTAIN_DEFAULT_TIMEOUT_MS, 'timeoutMs', 60_000, OBTAIN_MAX_TIMEOUT_MS) } };
+		timeoutMs: optionalInteger(args.timeoutMs, OBTAIN_DEFAULT_TIMEOUT_MS, 'timeoutMs', 60_000, OBTAIN_MAX_TIMEOUT_MS),
+		...(overrule && args.ironTrip === false ? { ironTrip: false } : {}) } };
 }
 
 /**

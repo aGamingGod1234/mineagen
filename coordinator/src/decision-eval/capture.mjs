@@ -40,6 +40,9 @@ export const DEFAULT_CAPTURE_OPTIONS = Object.freeze({
 	previousObservations: 2,     // earlier observations of the same life kept with each moment
 	sightingObservations: 0,     // also keep up to this many earlier observations of the life that first sighted a cave,
 	                             // vein or lava row, so the replay rebuilds the remembered places the model was shown
+	deathContext: false,         // moments after a death also keep the last live sample before it and the recorded
+	                             // dead/respawn controls (state.lifecycle), so the replay rebuilds the lost items, the
+	                             // death spot and the drop clock the model was shown
 	recentResults: 5,
 	hostileRadius: 12,
 	creeperRadius: 10,
@@ -305,7 +308,9 @@ export class MomentCapture {
 		const observationRaw = rawObservation(observation);
 		const recent = agent.history.slice(-this.#options.previousObservations - 1, -1);
 		const sightings = (agent.sightings ?? []).filter((entry) => !recent.includes(entry) && entry !== observation).slice(-this.#options.sightingObservations);
-		const previousObservations = [...sightings, ...recent].map(rawObservation);
+		// The death's live sample goes first and its controls arrive right after it (render.mjs lifecycle).
+		const death = agent.death?.before ? agent.death : null;
+		const previousObservations = [...(death ? [death.before] : []), ...sightings, ...recent].map(rawObservation);
 		this.moments.push({
 			id: `${this.#trace.replace(/[^a-z0-9]+/gi, '-').toLowerCase().slice(-48)}-${event.trigger}-${at}`.replace(/^-+/, ''),
 			trigger: event.trigger,
@@ -323,6 +328,7 @@ export class MomentCapture {
 					recentResults: agent.results.slice(-this.#options.recentResults),
 				},
 				wakeReason: event.trigger,
+				...(death ? { lifecycle: death.controls.map((control) => ({ beforeObservation: 1, payload: structuredClone(control) })) } : {}),
 			},
 		});
 	}
@@ -371,7 +377,14 @@ export class MomentCapture {
 		if (envelope.type === 'goal_control' && payload.operation === 'dead') {
 			const agent = this.#agent(agentId);
 			this.stats.deaths++;
+			const before = [...agent.history].reverse().find(alive) ?? null;
+			agent.death = this.#options.deathContext ? { before, controls: [payload] } : null;
 			agent.dead = true; agent.respawnPending = true; agent.history = []; agent.sightings = []; agent.sightingKeys = new Set(); agent.pendingFailure = null; agent.stall = null; agent.pendingMilestones?.clear();
+			return;
+		}
+		if (envelope.type === 'goal_control' && payload.operation === 'respawn') {
+			const agent = this.#agent(agentId);
+			if (agent.death) agent.death.controls.push(payload);
 			return;
 		}
 		if (envelope.type !== 'observation' || !isObject(payload.player)) return;

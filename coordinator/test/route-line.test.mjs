@@ -509,3 +509,23 @@ for (const evidence of ['visited', 'known advancement', 'current advancement']) 
  assert.match(next, /obtain iron_pickaxe/);
  assert.doesNotMatch(next, /chestplate|cooked meat|64 before portal/);
 });
+
+test('kit.tripOverrule: an iron kit obtain down a mine names the iron trip after it, its price and the skip; off, the line is unchanged', () => {
+	const on = { ...process.env, MINEAGEN_KIT_TRIP_OVERRULE: 'on' };
+	const at = (items, { deep = true, environment = process.env } = {}) => {
+		const o = sample(items);
+		if (deep) { o.position.y = 20; o.player.skyOpen = false; }
+		return routeLine({ observation: o, known: emptyKnown(), evaluate: evaluatePlanCheck, environment });
+	};
+	const trip = [['stone_pickaxe', 1], ['furnace', 1], ...COOKED];
+	const off = at(trip);
+	assert.match(off, /^usual next step: obtain iron_ingot count 11 in one trip/);
+	const priced = at(trip, { environment: on });
+	assert.ok(priced.startsWith(off), 'the route itself is unchanged; the note follows it');
+	assert.equal(priced.slice(off.length), ' After that obtain the kit habit mines armour iron here: about 2 min on average, up to 2.5 min of mining (6-7 Dec games: 37 of 86 such trips found iron, 49 found none). To skip it, add ironTrip:false to that obtain.');
+	// No trip follows on the surface, with a chestplate held, or for an obtain that is not iron kit.
+	const pick = [['stone_pickaxe', 1], ['furnace', 1], ['iron_ingot', 11], ...COOKED];
+	assert.equal(at(pick, { deep: false, environment: on }), at(pick, { deep: false }));
+	assert.equal(at([...trip, ['iron_chestplate', 1]], { environment: on }), at([...trip, ['iron_chestplate', 1]]));
+	assert.equal(at([], { environment: on }), at([]));
+});

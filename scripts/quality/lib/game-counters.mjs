@@ -93,7 +93,8 @@ function readResult(row) {
 	const note = typeof top.stockedFirst === 'string' ? top.stockedFirst : typeof d.stockedFirst === 'string' ? d.stockedFirst : null;
 	const obtain = Array.isArray(d.steps) || ('held' in d && 'asked' in d);
 	return { time: row.time, success: row.success, state: d.state ?? top.state ?? null, reasonCode: d.reasonCode ?? top.reasonCode ?? null, actionId: d.actionId ?? top.actionId ?? null,
-		note, obtain, kit: obtain && Array.isArray(d.kit) && d.kit.length > 0, seconds: finite(d.seconds) ? d.seconds : null,
+		note, obtain, kit: obtain && Array.isArray(d.kit) && d.kit.length > 0,
+		tripSkipped: obtain && Array.isArray(d.kit) && d.kit.some((step) => typeof step === 'string' && step.startsWith('iron trip skipped')), seconds: finite(d.seconds) ? d.seconds : null,
 		find: (d.find && typeof d.find === 'object') || String(d.reasonCode ?? '').startsWith('FIND_'), restFirst: text.includes('so rest ran first') };
 }
 
@@ -177,7 +178,7 @@ export function gameCounters() {
 				const gate = { replaced: 0, refused: 0, byGate: { descent: 0, netherKit: 0, portalStock: 0, other: 0 }, minutes: 0 };
 				const night = { obtainCalls: 0, obtainMinutes: 0, findCalls: 0, findMinutes: 0 };
 				const kit = { calls: 0, minutes: 0 }, kitInGates = { calls: 0, minutes: 0 };
-				let restFirst = 0, wording = 0;
+				let restFirst = 0, wording = 0, tripSkipped = 0;
 				for (const [callId, call] of windowCalls) {
 					const r = results.get(callId);
 					if (!r) continue;
@@ -188,6 +189,7 @@ export function gameCounters() {
 						gate.minutes += dur;
 					}
 					if (r.restFirst) restFirst++;
+					if (r.tripSkipped) tripSkipped++;
 					if (r.reasonCode === 'INVALID_MINECRAFT_TOOL_ARGUMENTS') wording++;
 					if (r.obtain && r.reasonCode === 'NIGHT') { night.obtainCalls++; night.obtainMinutes += dur; }
 					if (r.find && r.reasonCode === 'FIND_NIGHT') { night.findCalls++; night.findMinutes += dur; }
@@ -203,7 +205,9 @@ export function gameCounters() {
 					perHour: { replacedOrRefused: rate(gate.replaced + gate.refused + restFirst, logMin), nightStops: rate(night.obtainCalls + night.findCalls, logMin), wordingRefusals: rate(wording, logMin) },
 					basis: 'model calls (decision toolCalls, one per callId) whose tool result has stockedFirst (stock gates; NETHER_KIT_REQUIRED is a refusal), says "so rest ran first", ends an obtain with NIGHT or a find with FIND_NIGHT (cut short, not replaced), or is INVALID_MINECRAFT_TOOL_ARGUMENTS (wording)' };
 				const total = round1(gate.minutes + kit.minutes - kitInGates.minutes);
+				// kit.tripOverrule: habits the model overruled, per game (an obtain with ironTrip:false whose trip was due).
 				unasked = { kitHabit: kit, gateErrands: { calls: gate.replaced + gate.refused, minutes: gate.minutes }, kitInsideGates: kitInGates, totalMinutes: total,
+					overrules: { ironTripSkipped: tripSkipped },
 					perHour: { minutes: rate(total, logMin) },
 					basis: 'kit habit: obtain results with a kit list, call time minus the result\'s own seconds; gate errands: the whole time of stock-gate calls; total counts kit time inside a gate call once' };
 				// Idle: the body stood still before each model call, one value per call.
