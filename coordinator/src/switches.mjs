@@ -168,6 +168,11 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'obtain.costs', env: 'MINEAGEN_OBTAIN_COSTS', side: 'coordinator', default: true, parser: OFF_EXACT, status: 'default-on',
 		reason: 'Off plans as before chest looting, the seen-source cost model and the one-trip kit iron, for A/B rooms (#115).',
 		readers: ['coordinator/src/obtain-runner.mjs OBTAIN_COSTS (module load, process.env only)'] }),
+	// coordinator/src/obtain-runner.mjs cleanup: per call.
+	entry({ name: 'obtain.cleanupGoOn', env: 'MINEAGEN_OBTAIN_CLEANUP_GO_ON', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'A broken station whose drop is not seen coming to hand no longer ends the whole station cleanup: the other placed stations are still picked up, and the drop is looked for once more after them. In a kit room of 11 Dec the furnace dropped out of sight and the crafting table was left standing.',
+		readers: ['coordinator/src/obtain-runner.mjs cleanup (per call)'],
+		temporary: { retireBy: '2027-01-15', retireTest: 'Decision test plus kit rooms: no obtain leaves a placed station standing after a drop it could not confirm, and stations left no worse than main; then default on.' } }),
 	// coordinator/src/obtain-runner.mjs FILL_LEGS: read once at module load.
 	entry({ name: 'obtain.fillLegs', env: 'MINEAGEN_OBTAIN_FILL_LEGS', side: 'coordinator', default: true, parser: OFF_EXACT, status: 'default-on',
 		reason: 'A walk to water goes in 10 s legs and fills at the first source in reach; off is the one 90 s walk to the sighting, for A/B rooms.',
