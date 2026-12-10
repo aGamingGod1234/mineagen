@@ -156,10 +156,10 @@ try {
 		results.zombieFight.pass = result.state === 'SUCCEEDED' && result.reasonCode === 'ARRIVED' && /fought through zombie/.test(result.message ?? '') && after === 0;
 	}
 
-	// retraceFight (b2 step 2d): the walk back along the remembered route meets a zombie on the trail. The course is walked
-	// out and back first, so the route memory holds it; then retrace:true with fightThrough:true fights the zombie on the
-	// walking leg and arrives. Main refuses fightThrough with retrace (the model then retraces without it), so its arm runs
-	// with RETRACE_FIGHT_THROUGH=0: the retrace legs stop for the zombie with HOSTILE_NEAR.
+	// retraceFight: the walk back along the remembered route meets a zombie on the trail. The course is walked out and
+	// back first, so the route memory holds it; then retrace:true with fightThrough:true goes on past the zombie (fighting
+	// it when it closes in) and arrives. Pass = the trip arrives with no death; killing the zombie is not required, as a
+	// player who slips past it has done the job. RETRACE_FIGHT_THROUGH=0 retraces without it: the leg stops HOSTILE_NEAR.
 	if (only.length === 0 || only.includes('retraceFight')) {
 		await rate.normalRate();
 		await command('time set noon'); await resetCourse();
@@ -177,7 +177,7 @@ try {
 		const play = await endPlay();
 		const after = await zombies();
 		results.retraceFight = { laid: [out.reasonCode, back.reasonCode], fightThrough: ask, state: result.state, reasonCode: result.reasonCode, message: result.message?.slice(0, 600), z: o.position?.z, health: health(o), zombiesBefore: before, zombiesAfter: after, play };
-		results.retraceFight.pass = out.state === 'SUCCEEDED' && back.state === 'SUCCEEDED' && result.state === 'SUCCEEDED' && result.reasonCode === 'ARRIVED' && after === 0;
+		results.retraceFight.pass = out.state === 'SUCCEEDED' && back.state === 'SUCCEEDED' && result.state === 'SUCCEEDED' && result.reasonCode === 'ARRIVED' && play.deaths === 0;
 	}
 
 	// reflexResume: a hit mid-trip fires a model-armed rule (select bread); the trip is paused under it, then resumes.

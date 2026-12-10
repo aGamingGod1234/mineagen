@@ -215,3 +215,10 @@ test('fight_target and use_ranged count mode: untilItem with untilCount, roof on
 	assert.throws(() => validateAction({ ...bow, untilItem: 'minecraft:blaze_rod', untilCount: 3, roof: true }), /roof/);
 	assert.equal(validateAction({ type: 'fight_until', mob: 'minecraft:enderman', untilItem: 'minecraft:ender_pearl', untilCount: 2, roof: true }).roof, true);
 });
+
+test('travel_to takes fightThrough with retrace:true, and still checks its type', () => {
+	const base = { type: 'travel_to', x: 0.5, y: 80, z: 36.5, retrace: true };
+	assert.doesNotThrow(() => validateAction({ ...base, fightThrough: true }));
+	assert.doesNotThrow(() => validateAction({ ...base, fightThrough: false }));
+	assert.throws(() => validateAction({ ...base, fightThrough: 'yes' }), /fightThrough/);
+});
