@@ -11,7 +11,7 @@ test.after(() => clearInterval(keepAlive));
 // kit.ironTripArmour through the production obtain path: after an iron kit obtain down a mine, the kit habit runs a
 // nested obtain for the chestplate's raw iron, at most once per IRON_TOPUP_SPACING_MS per agent. This replay has no ore,
 // so the top-up's search gives out; what is checked is who opens a top-up, how often, and what the model is told.
-async function session() {
+async function session({ onSearch = null } = {}) {
 	const record = { agentId: 'trip-agent', goalRevision: 1, provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', serviceTier: 'default' };
 	let sequence = 1;
 	const traces = [];
@@ -44,6 +44,7 @@ async function session() {
 				observation.inventory.items.push({ itemId: a.recipeId, slot: 5, count: 1 });
 			}
 			// The search finds nothing: every leg ends at once with no ore seen.
+			if (onSearch && traces.some(row => row.event === 'native_iron_topup') && !['craft_table', 'craft_inventory', 'place_block', 'break_block', 'equip_item', 'select_tool'].includes(p.actionType)) { const hook = onSearch; onSearch = null; hook(runtime, record); }
 			const state = ['craft_table', 'craft_inventory', 'place_block', 'break_block', 'equip_item', 'select_tool'].includes(p.actionType) ? 'SUCCEEDED' : 'FAILED';
 			queueMicrotask(() => runtime.onActionResult(record, { actionId: p.actionId, goalRevision: 1, state, reasonCode: state === 'SUCCEEDED' ? 'ACTION_COMPLETED' : 'NO_PATH', executionStarted: true }));
 		} } });
@@ -59,7 +60,7 @@ test('an iron kit obtain down a mine opens one top-up; the next iron kit obtain 
 		const first = await obtain('bucket');
 		assert.equal(first.state, 'SUCCEEDED', JSON.stringify(first));
 		assert.equal(traces.filter(row => row.event === 'native_iron_topup').length, 1);
-		assert.match(first.message, /kit: mining the iron_chestplate's iron stopped \(/);
+		assert.match(first.message, /kit \(\d+ s more\): mining the iron_chestplate's iron stopped \(/);
 		const second = await obtain('flint_and_steel');
 		assert.equal(second.state, 'SUCCEEDED', JSON.stringify(second));
 		assert.equal(traces.filter(row => row.event === 'native_iron_topup').length, 1, 'spaced out: no second top-up within 5 minutes');
@@ -75,4 +76,16 @@ test('with MINEAGEN_IRON_TRIP_ARMOUR=off the iron kit obtain hands back with no 
 		assert.equal(traces.filter(row => row.event === 'native_iron_topup').length, 0);
 		assert.doesNotMatch(result.message, /iron_chestplate/);
 	} finally { delete process.env.MINEAGEN_IRON_TRIP_ARMOUR; await dispose(); }
+});
+
+test('needed ore in reach that stops the iron trip hands its own line back, not danger, with the kit time', { timeout: 60_000 }, async () => {
+	const line = 'Needed ore on your way: iron_ore @3,18,0, 3 blocks E; mine it, then carry on';
+	const { obtain, dispose } = await session({ onSearch: (runtime, record) => runtime.interruptBlockingTool(record.agentId, { forkStop: { reasonCode: 'NEEDED_ORE_IN_REACH', message: line } }) });
+	try {
+		const result = await obtain('bucket');
+		assert.equal(result.reasonCode, 'NEEDED_ORE_IN_REACH', JSON.stringify(result));
+		assert.ok(result.message.includes(line), result.message);
+		assert.doesNotMatch(result.message, /for danger/);
+		assert.ok(Number.isSafeInteger(result.kitSeconds) && result.kitSeconds >= 0, JSON.stringify(result));
+	} finally { await dispose(); }
 });
