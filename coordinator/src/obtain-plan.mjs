@@ -5,6 +5,7 @@
 // held adds its own cost, a block in view is cheaper than one to search for.
 import { howtoIndex, resolveHowtoTopic } from './howto.mjs';
 import { chestYield, lootYields } from './loot-sources.mjs';
+import { getSwitch } from './switches.mjs';
 
 // Stations the body can use: crafting in the inventory grid or at a table, smelting in a furnace. Blast furnaces,
 // smokers and campfires smelt the same things slower or need more, stonecutters and smithing are out of scope.
@@ -135,22 +136,36 @@ export function heldCounts(observation) {
 	return counts;
 }
 
-export function keepPickaxeMakings(held, ids = [], index = howtoIndex()) {
+export function keepPickaxeMakings(held, ids = [], index = howtoIndex(), environment = process.env) {
 	const pickaxe = (id) => /_pickaxe$/.test(short(id));
 	if (ids.length > 0 && ids.every(pickaxe)) return held;
 	if (![...held].some(([id, n]) => pickaxe(id) && n > 0)) return held;
+	// kit.shieldPlanks: a shield keeps back one pickaxe's sticks, and none while a spare pickaxe that mines iron is held.
+	// Eight sticks' worth kept 1 of 2 logs in game 4 of 6 Dec (kit-gap-17): 5 planks against the shield's 7, 14 raw
+	// iron and three sound stone pickaxes held, and the kit habit never made the shield.
+	const shield = ids.length > 0 && ids.every((id) => short(id) === 'shield') && getSwitch('kit.shieldPlanks', environment).value;
+	if (shield && [...held].reduce((sum, [id, n]) => sum + (/^(stone|copper|iron|golden|diamond|netherite)_pickaxe$/.test(id) ? n : 0), 0) >= 2) return held;
+	const spare = shield ? 2 : SPARE_STICKS;
 	const kept = new Map();
-	let sticks = Math.min(held.get('stick') ?? 0, SPARE_STICKS);
+	let sticks = Math.min(held.get('stick') ?? 0, spare);
 	if (sticks > 0) kept.set('stick', sticks);
 	const most = (ids) => ids.filter((id) => (held.get(id) ?? 0) > 0).sort((a, b) => held.get(b) - held.get(a))[0];
 	const planks = most(index.tags['#planks'] ?? []);
-	if (sticks < SPARE_STICKS && planks && held.get(planks) >= 2) { kept.set(planks, 2); sticks += 4; }
-	const log = sticks < SPARE_STICKS ? most(index.tags['#logs'] ?? []) : undefined;
+	if (sticks < spare && planks && held.get(planks) >= 2) { kept.set(planks, 2); sticks += 4; }
+	const log = sticks < spare ? most(index.tags['#logs'] ?? []) : undefined;
 	if (log) { kept.set(log, 1); sticks += 8; }
 	if (sticks < 2) return held;
 	const left = new Map(held);
 	for (const [id, n] of kept) left.set(id, left.get(id) - n);
+	// The shield's one pickaxe needs 2 of the kept log's 4 planks: the other 2 stay free as planks.
+	const freed = shield && log ? planksOf(log, index) : null;
+	if (freed) left.set(freed, (left.get(freed) ?? 0) + 2);
 	return left;
+}
+
+function planksOf(log, index) {
+	const planks = short(log).replace(/^stripped_/, '').replace(/_(log|wood|stem|hyphae)$/, '_planks');
+	return planks !== short(log) && (index.tags['#planks'] ?? []).includes(planks) ? planks : null;
 }
 
 /**

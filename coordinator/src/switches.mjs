@@ -200,6 +200,11 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'kit.habit', env: 'MINEAGEN_KIT_HABIT', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Keeps a shield, iron armour and food in reach after each obtain; off is the A/B off arm (#32).',
 		readers: ['coordinator/src/kit-habit.mjs kitHabitEnabled (per call)'] }),
+	// coordinator/src/obtain-plan.mjs keepPickaxeMakings: per call.
+	entry({ name: 'kit.shieldPlanks', env: 'MINEAGEN_KIT_SHIELD_PLANKS', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'A shield keeps back one pickaxe\'s sticks instead of eight, and none while two pickaxes that mine iron are held, so the kit habit makes the shield from held wood. In game 4 of 6 Dec (kit-gap-17) the eight-stick reserve left 5 planks against the shield\'s 7 and no shield was made.',
+		readers: ['coordinator/src/obtain-plan.mjs keepPickaxeMakings (per call)'],
+		temporary: { retireBy: '2027-01-15', retireTest: 'Kit room (scripts/quality/shield-planks-rooms.json): shield made from held wood on the branch in 9+/10 where main makes it in 2/10 or fewer, and the iron pickaxe still made; then default on.' } }),
 	// coordinator/src/kit-habit.mjs rekitEnabled(environment): per call. coordinator/src/reflexes.mjs materializeDefault: per call.
 	entry({ name: 'kit.rekit', env: 'MINEAGEN_REKIT', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Armour from carried iron before a second bucket, armour put on when hurt, and eating with a mob 4+ blocks off when hurt (cautious stance). 40 of 42 deaths in 8 fresh games on main 069e471 had no armour, one with 13 iron carried; off is the A/B off arm.',

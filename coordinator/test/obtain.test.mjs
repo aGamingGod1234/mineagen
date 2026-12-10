@@ -1786,6 +1786,21 @@ test('script-first r2 seed 8: gravel gather could not take goes out of find\'s g
 	}
 });
 
+test('kit.shieldPlanks: a shield keeps one pickaxe\'s sticks, none with a spare iron-mining pickaxe (kit-gap-17)', () => {
+	const on = { MINEAGEN_KIT_SHIELD_PLANKS: 'on' };
+	// Game 4 of 6 Dec: three sound stone pickaxes, 2 sticks, 1 plank and 2 oak logs held; eight sticks' worth left 5 planks.
+	const gap = new Map([['stone_pickaxe', 3], ['wooden_pickaxe', 1], ['stick', 2], ['dark_oak_planks', 1], ['oak_log', 2], ['raw_iron', 14]]);
+	assert.equal(keepPickaxeMakings(gap, ['shield'], index, on), gap, 'a spare pickaxe that mines iron: nothing held back');
+	assert.deepEqual([keepPickaxeMakings(gap, ['shield'], index, {}).get('oak_log')], [1], 'off: one log kept as before');
+	const lone = new Map([['stone_pickaxe', 1], ['oak_log', 2], ['iron_ingot', 1], ['crafting_table', 1]]);
+	const left = keepPickaxeMakings(lone, ['shield'], index, on);
+	assert.deepEqual([left.get('oak_log'), left.get('oak_planks')], [1, 2], 'one pickaxe\'s 2 planks kept of the log\'s 4');
+	assert.equal(planObtain({ ids: ['shield'], count: 1 }, { held: left, dimension: 'minecraft:overworld' }).needs.length, 0, 'the shield from held wood');
+	const sticks = new Map([['stone_pickaxe', 1], ['stick', 5], ['oak_planks', 6]]);
+	assert.deepEqual([keepPickaxeMakings(sticks, ['shield'], index, on).get('stick'), keepPickaxeMakings(sticks, ['shield'], index, on).get('oak_planks')], [3, 6], 'two sticks kept, every plank free');
+	assert.deepEqual([keepPickaxeMakings(sticks, ['bucket'], index, on).get('oak_planks')], [4], 'other items keep the full reserve');
+});
+
 test('r5 seed 7, batch 4: the sticks for four more pickaxes are kept back while a sound pickaxe is held, and spent on a pickaxe', () => {
 	const held = new Map([['stone_pickaxe', 1], ['stick', 2], ['oak_planks', 5], ['oak_log', 3], ['cobblestone', 40]]);
 	const left = keepPickaxeMakings(held, ['bucket'], index);
