@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { pathToFileURL } from 'node:url';
 import { LiveTaskViews } from '../../coordinator/src/live-task-view.mjs';
 import { adaptObservation } from '../../coordinator/src/observation-adapter.mjs';
 import { rememberEndCrystals, noteCombatDispatch, settleCombatResult } from '../../coordinator/src/dragon-fight-facts.mjs';
@@ -128,7 +129,7 @@ export async function replay(dir, { plan = 'recorded', fromMin = 0, noProgressMi
 		repeatRuns: [...runs.values()].map(r => ({ key: r.key, count: r.count, start: minute(r.first), minutes: Math.round((r.last - r.first) / 6_000) / 10 })) };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
 	const args = parseArgs(process.argv.slice(2));
 	const all = [];
 	for (const dir of args.dirs) {

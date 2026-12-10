@@ -4,6 +4,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { readJsonl, resolveJsonlPath } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { LONG_RUN_MILESTONES } from '../../coordinator/src/benchmark/long-run.mjs';
 import { parseInventory, parseEquipment } from '../../coordinator/src/benchmark/checkpoint.mjs';
@@ -44,7 +45,7 @@ export function formatStallReport(r) {
 		'No-progress stretches:', ...(r.stalls.length ? r.stalls.map(s => `  ${f(s.from)}-${f(s.to)} (${f(s.minutes)} min) before "${s.next}": ${s.dims.join('/')} y${s.yMin}..${s.yMax}, walked ${s.walked}, deaths ${s.deaths}; items ${s.change.map(([id, d]) => `${id} ${d > 0 ? '+' : ''}${d}`).join(', ') || 'unchanged'}`) : ['  none'])].join('\n');
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
 	const [arg, flag, value] = process.argv.slice(2);
 	if (!arg) { console.error('Usage: stall-report.mjs ARTIFACT_DIR [--stall-minutes 10]'); process.exit(2); }
 	let dir = path.resolve(arg);

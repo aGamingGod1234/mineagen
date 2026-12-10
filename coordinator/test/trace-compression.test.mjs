@@ -224,7 +224,7 @@ test('scorers, checkpoint tools, replay tools, model-health, stop-when, and deci
 	const tgzGame = path.join(dir, 'tgz-game');
 	mkdirSync(path.join(tgzGame, 'report'), { recursive: true });
 	await writeFile(path.join(tgzGame, 'report', 'long-run.json'), JSON.stringify({ timeline: { startedAt: T0, endedAt: T0 + 60_000 }, profile: { provider: 'codex', reasoningEffort: 'low' }, stageScore: gzStage }));
-	execFileSync('tar', ['-czf', path.join(tgzGame, 'game.tgz'), '-C', dir, './raw/quality-usage.jsonl.gz', './raw/quality-provider-usage.jsonl.gz']);
+	execFileSync('tar', ['-czf', 'tgz-game/game.tgz', './raw/quality-usage.jsonl.gz', './raw/quality-provider-usage.jsonl.gz'], { cwd: dir });
 	const tgzHealth = await gameFolderHealth(tgzGame, { provider: 'codex', effort: 'low' });
 	assert.equal(tgzHealth.verdict, 'valid');
 	assert.equal(tgzHealth.answers.count, 5);
