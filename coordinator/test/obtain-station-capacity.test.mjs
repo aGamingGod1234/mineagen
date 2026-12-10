@@ -149,3 +149,43 @@ for (const change of ['spare used', 'different table acquired']) test(`resumed s
 		assert.match(result.message, /workstation recovery incomplete/);
 	} else assert.equal(items.filter((row) => row.itemId === 'minecraft:crafting_table').reduce((sum, row) => sum + row.count, 0), 1);
 });
+
+// Kit room 11 Dec: the furnace broke 2 blocks up and its drop was never seen; cleanup stopped there with the table standing.
+for (const goOn of [false, true]) test(`obtain.cleanupGoOn ${goOn ? 'on' : 'off'}: a furnace drop out of sight ${goOn ? 'still lets the table be picked up' : 'ends cleanup with the table standing'}`, async () => {
+	const furnace = { kind: 'furnace', x: 0, y: 65, z: 1, dimension: 'minecraft:overworld' };
+	const table = { kind: 'crafting_table', x: 1, y: 64, z: 0, dimension: 'minecraft:overworld' };
+	const placed = [furnace, table], calls = [];
+	const items = [{ itemId: 'minecraft:iron_pickaxe', slot: 0, count: 1 }];
+	const broken = new Set();
+	const body = checkedObtainBody({
+		observe: async () => ({ player: { x: 0.5, y: 64, z: 0.5, health: 20, skyOpen: true },
+			world: { dimension: 'minecraft:overworld' }, inventory: { selectedSlot: 0, items: structuredClone(items) },
+			blocks: placed.filter((s) => !broken.has(s.kind)).map((s) => ({ ...s, blockId: `minecraft:${s.kind}` })),
+			items: broken.has('crafting_table') && !items.some((row) => row.itemId === 'minecraft:crafting_table')
+				? [{ stableId: '00000000-0000-4000-8000-0000000057a7', itemId: 'minecraft:crafting_table', x: 1.5, y: 64, z: 0.5 }] : [] }),
+		stopped: () => false, interrupted: () => false, note: () => {},
+		act: async (type, args) => {
+			calls.push({ type, args });
+			if (type === 'break_block') broken.add(args.expectedBlockId.replace('minecraft:', ''));
+			if (type === 'pick_up_item') items.push({ itemId: 'minecraft:crafting_table', slot: 1, count: 1 });
+			return { state: 'SUCCEEDED', reasonCode: 'ACTION_COMPLETED' };
+		},
+	});
+	const old = process.env.MINEAGEN_OBTAIN_CLEANUP_GO_ON;
+	if (goOn) process.env.MINEAGEN_OBTAIN_CLEANUP_GO_ON = 'on'; else delete process.env.MINEAGEN_OBTAIN_CLEANUP_GO_ON;
+	try {
+		const result = await runObtain({ item: 'iron_pickaxe' }, body, { placed, now: () => 0 });
+		assert.equal(result.reasonCode, 'OBTAINED');
+		assert.equal(calls.filter((c) => c.type === 'break_block' && c.args.expectedBlockId === 'minecraft:furnace').length, 1, 'never re-breaks the furnace cell');
+		if (goOn) {
+			assert.deepEqual(placed.map((s) => s.kind), ['furnace']);
+			assert.equal(placed[0].drop, true);
+			assert.ok(items.some((row) => row.itemId === 'minecraft:crafting_table'));
+			assert.match(result.message, /workstation recovery incomplete: furnace drop at 0,65,1/);
+			assert.doesNotMatch(result.message, /crafting_table placed/);
+		} else {
+			assert.deepEqual(placed.map((s) => s.kind), ['furnace', 'crafting_table']);
+			assert.match(result.message, /crafting_table placed at 1,64,0/);
+		}
+	} finally { if (old === undefined) delete process.env.MINEAGEN_OBTAIN_CLEANUP_GO_ON; else process.env.MINEAGEN_OBTAIN_CLEANUP_GO_ON = old; }
+});
