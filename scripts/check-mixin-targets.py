@@ -14,8 +14,9 @@ import argparse
 import json
 import os
 import re
-import subprocess
+import struct
 import sys
+import zipfile
 from functools import lru_cache
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -51,46 +52,110 @@ def source_for(fqcn, target):
     return None
 
 
+_CP_FIXED_SIZES = {3: 4, 4: 4, 8: 2, 9: 4, 10: 4, 11: 4, 12: 4, 15: 3, 16: 2, 17: 4, 18: 4, 19: 2, 20: 2}
+
+
+def _parse_class_members(data):
+    """Parse supertypes, methods and fields directly from a JVM .class binary (JVMS §4.1)."""
+    magic, _, _, cp_count = struct.unpack_from('>IHHH', data, 0)
+    if magic != 0xCAFEBABE:
+        return [], {}, {}
+    pos = 10
+    utf8 = {}
+    classes = {}
+    index = 1
+    while index < cp_count:
+        tag = data[pos]
+        pos += 1
+        if tag == 1:  # CONSTANT_Utf8
+            length = struct.unpack_from('>H', data, pos)[0]
+            pos += 2
+            utf8[index] = data[pos:pos + length].decode('utf-8', 'replace')
+            pos += length
+        elif tag == 7:  # CONSTANT_Class
+            classes[index] = struct.unpack_from('>H', data, pos)[0]
+            pos += 2
+        elif tag in (5, 6):  # CONSTANT_Long / CONSTANT_Double occupy two slots
+            pos += 8
+            index += 2
+            continue
+        else:
+            size = _CP_FIXED_SIZES.get(tag)
+            if size is None:
+                raise ValueError(f'unsupported constant pool tag {tag}')
+            pos += size
+        index += 1
+
+    _, _, super_idx, iface_count = struct.unpack_from('>HHHH', data, pos)
+    pos += 8
+    supers = []
+    if super_idx and super_idx in classes and classes[super_idx] in utf8:
+        supers.append(utf8[classes[super_idx]].replace('/', '.'))
+    for _ in range(iface_count):
+        iface_idx = struct.unpack_from('>H', data, pos)[0]
+        pos += 2
+        if iface_idx in classes and classes[iface_idx] in utf8:
+            supers.append(utf8[classes[iface_idx]].replace('/', '.'))
+
+    def read_members():
+        count = struct.unpack_from('>H', data, pos)[0]
+        offset = pos + 2
+        table = {}
+        for _ in range(count):
+            _, name_idx, desc_idx, attr_count = struct.unpack_from('>HHHH', data, offset)
+            offset += 8
+            name = utf8.get(name_idx)
+            desc = utf8.get(desc_idx)
+            if name is not None and desc is not None:
+                table.setdefault(name, []).append(desc)
+            for _ in range(attr_count):
+                _, attr_len = struct.unpack_from('>HI', data, offset)
+                offset += 6 + attr_len
+        return table, offset
+
+    fields, pos = read_members()
+    methods, pos = read_members()
+    return supers, methods, fields
+
+
 class Jar:
-    def __init__(self, jars, javap):
+    def __init__(self, jars, javap=None):
         self.jar, self.javap = os.pathsep.join(jars), javap
-        self.classes = set()
-        for jar in jars:
-            listing = subprocess.run(['unzip', '-Z1', jar], capture_output=True, text=True, check=True).stdout.split()
-            self.classes |= {name[:-6].replace('/', '.') for name in listing if name.endswith('.class')}
+        self._zips = [zipfile.ZipFile(jar, 'r') for jar in jars]
+        self._entries = {}
+        for zf in self._zips:
+            for name in zf.namelist():
+                if name.endswith('.class'):
+                    fqcn = name[:-6].replace('/', '.')
+                    self._entries.setdefault(fqcn, (zf, name))
+        self.classes = set(self._entries)
+
+    def close(self):
+        for zf in self._zips:
+            try:
+                zf.close()
+            except Exception:
+                pass
+        self._zips.clear()
+
+    def __del__(self):
+        self.close()
 
     @lru_cache(maxsize=None)
     def members(self, fqcn):
         """(methods, fields), each {name: [descriptors]}, declared or inherited from jar supertypes."""
-        out = subprocess.run([self.javap, '-p', '-s', '-cp', self.jar, fqcn], capture_output=True, text=True).stdout
-        methods, fields, supers = {}, {}, []
-        header = next((line for line in out.splitlines() if re.search(r'\b(class|interface|enum|record)\b', line)), '')
-        for clause in re.findall(r'(?:extends|implements) ([^{]+)', header):
-            supers += [re.sub(r'<.*', '', part.strip()) for part in clause.split(',')]
-        lines = out.splitlines()
-        for index, line in enumerate(lines):
-            if 'descriptor:' not in line or index == 0:
-                continue
-            descriptor = line.split('descriptor:')[1].strip()
-            decl = lines[index - 1]
-            match = re.search(r'([\w$<>]+)\(', decl)
-            if match and descriptor.startswith('('):
-                name = match.group(1)
-                if name == fqcn.split('.')[-1] or name == fqcn.split('.')[-1].split('$')[-1]:
-                    name = '<init>'
-                methods.setdefault(name, []).append(descriptor)
-            elif not descriptor.startswith('('):
-                field = re.search(r'([\w$]+);\s*$', decl)
-                if field:
-                    fields.setdefault(field.group(1), []).append(descriptor)
+        entry = self._entries.get(fqcn)
+        if entry is None:
+            return {}, {}
+        zf, name = entry
+        supers, methods, fields = _parse_class_members(zf.read(name))
         for parent in supers:
-            parent = parent.split()[0]
             if parent in self.classes:
                 parent_methods, parent_fields = self.members(parent)
-                for name, descriptors in parent_methods.items():
-                    methods.setdefault(name, []).extend(descriptors)
-                for name, descriptors in parent_fields.items():
-                    fields.setdefault(name, []).extend(descriptors)
+                for mname, descriptors in parent_methods.items():
+                    methods.setdefault(mname, []).extend(descriptors)
+                for fname, descriptors in parent_fields.items():
+                    fields.setdefault(fname, []).extend(descriptors)
         return methods, fields
 
 
@@ -305,7 +370,11 @@ def main():
     parser.add_argument('jars', nargs='+', help='the deobfuscated Minecraft jar, then Carpet and other mixin target jars')
     parser.add_argument('--javap', default=os.path.join(os.environ.get('JAVA_HOME', ''), 'bin', 'javap') if os.environ.get('JAVA_HOME') else 'javap')
     args = parser.parse_args()
-    checked, problems = check(Jar(args.jars, args.javap), args.target)
+    jar = Jar(args.jars, args.javap)
+    try:
+        checked, problems = check(jar, args.target)
+    finally:
+        jar.close()
     for problem in problems:
         print(problem)
     print(f'{checked} mixin targets checked for {args.target}: {len(problems)} unresolved')

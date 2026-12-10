@@ -604,7 +604,7 @@ test('a machine that cannot start its room is deleted at once and the room plays
 			async destroy(vm) { events.push(`delete ${vm.id}`); },
 		};
 		const rooms = parseCommands(`@a ${LINE}`, ['new', 'old']);
-		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 1, out, pollMs: 1, log: () => {} });
+		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 1, out, pollMs: 1, retryMs: 1, log: () => {} });
 		assert.deepEqual(events, ['create vm1', 'delete vm1', 'create vm2', 'start vm2', 'delete vm2']);
 		assert.equal(result.outcomes[0].attempts, 2);
 		assert.equal(result.merged.new.summary.status, 'PASS');
@@ -887,7 +887,7 @@ test('a delete that fails is tried again when the batch ends, and a failed liven
 			async destroy(vm) { deletes.push(vm.id); if (deletes.length === 1) throw new Error('boat busy'); },
 		};
 		const rooms = parseCommands(`@a ${LINE}`, ['new', 'old']);
-		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 1, out, pollMs: 1, log: () => {} });
+		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 1, out, pollMs: 1, retryMs: 1, log: () => {} });
 		assert.equal(result.outcomes[0].lost, false, 'one failed poll and one failed lookup do not lose the room');
 		assert.deepEqual(deletes, ['vm1', 'vm1']);
 		assert.equal(result.machines[0].destroyed, true);

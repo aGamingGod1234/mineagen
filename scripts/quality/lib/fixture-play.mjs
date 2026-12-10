@@ -1,9 +1,10 @@
-import { readFile, writeFile, mkdir, cp, readdir, unlink, open } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomBytes, createHash } from 'node:crypto';
 import { HeadlessRconClient } from '../../../coordinator/src/headless-rcon.mjs';
 import { installTickRate, fixtureTickRate } from '../watch-replay.mjs';
+import { stageServer } from '../fixture-servers.mjs';
 import { damageCounter, deathCounter, recordDamageEvidence, recordDeathEvidence } from './damage-counter.mjs';
 
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -25,9 +26,7 @@ export async function stageFlatServer({ out, template, jar, port, properties, jv
 	if ((await readdir(out)).length) throw new Error('Use a fresh output directory');
 	await writeFile(join(out, 'manifest.json'), JSON.stringify({ kind: 'provider-free live mechanics', aiPerformanceMeasured: false, fixtureSetupUsesOperatorCommands: true,
 		jarSha256: createHash('sha256').update(await readFile(jar)).digest('hex'), node: process.version, ...manifestExtra }, null, 2));
-	await cp(template, server, { recursive: true });
-	for (const name of await readdir(join(server, 'mods'))) if (name.startsWith('mineagen-')) await unlink(join(server, 'mods', name));
-	await cp(jar, join(server, 'mods/mineagen-0.2.0.jar'));
+	await stageServer(template, server, jar);
 	const secret = randomBytes(32).toString('hex');
 	await writeFile(join(out, 'secret.txt'), secret, { mode: 0o600 });
 	await writeFile(join(server, 'server.properties'), typeof properties === 'function' ? properties(port, secret) : properties);
@@ -38,10 +37,11 @@ export async function stageFlatServer({ out, template, jar, port, properties, jv
 }
 
 export async function connectRcon(port, secret, attempts = 150) {
+	const deadline = Date.now() + attempts * 1000;
 	let rcon;
-	for (let i = 0; i < attempts; i++) {
+	for (let i = 0; ; i++) {
 		try { rcon = new HeadlessRconClient({ host: '127.0.0.1', port, password: secret, connectTimeoutMs: 500, commandTimeoutMs: 5000 }); await rcon.connect(); return rcon; }
-		catch (e) { await rcon?.close(); if (i === attempts - 1) throw e; await sleep(1000); }
+		catch (e) { await rcon?.close(); if (Date.now() >= deadline) throw e; await sleep(200); }
 	}
 }
 

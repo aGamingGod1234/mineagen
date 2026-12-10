@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { HEAVY_TEST_WEIGHTS, parseShardFlag, partitionShard } from '../scripts/run-public-suite.mjs';
+
+test('parseShardFlag parses both = and space forms and strips --test-shard from remaining args', () => {
+	assert.deepEqual(parseShardFlag(['--test-timeout=120000', '--test-shard=2/3', 'test/a.test.mjs']), {
+		shard: { index: 2, total: 3 },
+		rest: ['--test-timeout=120000', 'test/a.test.mjs'],
+	});
+	assert.deepEqual(parseShardFlag(['--test-shard', '1/2']), { shard: { index: 1, total: 2 }, rest: [] });
+	assert.deepEqual(parseShardFlag(['--test-timeout=60000']), { shard: null, rest: ['--test-timeout=60000'] });
+	assert.throws(() => parseShardFlag(['--test-shard=0/2']), /Invalid --test-shard/);
+	assert.throws(() => parseShardFlag(['--test-shard=3/2']), /Invalid --test-shard/);
+	assert.throws(() => parseShardFlag(['--test-shard=bad']), /Invalid --test-shard/);
+});
+
+test('partitionShard assigns every file to exactly one shard and balances heavy files', () => {
+	const files = [
+		...Object.keys(HEAVY_TEST_WEIGHTS),
+		...Array.from({ length: 40 }, (_, i) => `test/light-${String(i).padStart(2, '0')}.test.mjs`),
+	].sort();
+	for (const total of [1, 2, 3, 4]) {
+		const shards = Array.from({ length: total }, (_, idx) => partitionShard(files, idx + 1, total));
+		const seen = shards.flat();
+		assert.equal(seen.length, files.length, `total=${total}: no missing or duplicated files`);
+		assert.deepEqual([...seen].sort(), files, `total=${total}: union matches input files exactly`);
+		if (total === 2) {
+			const load = (list) => list.reduce((sum, f) => sum + (HEAVY_TEST_WEIGHTS[f] ?? 1), 0);
+			assert.ok(Math.abs(load(shards[0]) - load(shards[1])) <= 2, `2-shard loads stay balanced: ${load(shards[0])} vs ${load(shards[1])}`);
+		}
+	}
+});

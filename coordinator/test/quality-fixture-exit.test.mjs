@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 const quality = fileURLToPath(new URL('../../scripts/quality/', import.meta.url));
 
@@ -60,14 +63,20 @@ test('a fixture moved onto finishRun exits 2 when it cannot run, and 0 for --hel
 	assert.ok(moved.length >= 6);
 	// No slot, template or Java: nothing can be measured, which is invalid evidence, never a pass.
 	const env = { ...process.env, JAVA_HOME: '', ARENA_HEADLESS_SERVER_TEMPLATE: '', SLOT_PORT_BASE: '' };
-	for (const name of moved) {
-		const script = path.join(quality, name);
-		const help = spawnSync(process.execPath, [script, '--help'], { env, encoding: 'utf8', timeout: 30_000 });
-		assert.equal(help.status, 0, `${name} --help: ${help.stderr}`);
-		assert.match(help.stdout, /exit 1 = unmet acceptance, exit 2 = invalid evidence/);
-		const bare = spawnSync(process.execPath, [script, 'plan.json', 'out'], { env, encoding: 'utf8', timeout: 30_000 });
-		assert.equal(bare.status, 2, `${name} without a slot exited ${bare.status}: ${bare.stderr}`);
-	}
+	const runNode = (args) => execFileAsync(process.execPath, args, { env, encoding: 'utf8', timeout: 30_000 })
+		.then(({ stdout, stderr }) => ({ status: 0, stdout, stderr }), err => ({ status: err.code ?? 1, stdout: err.stdout ?? '', stderr: err.stderr ?? '' }));
+	const queue = [...moved];
+	const workers = Array.from({ length: Math.min(6, queue.length) }, async () => {
+		while (queue.length) {
+			const name = queue.shift();
+			const script = path.join(quality, name);
+			const [help, bare] = await Promise.all([runNode([script, '--help']), runNode([script, 'plan.json', 'out'])]);
+			assert.equal(help.status, 0, `${name} --help: ${help.stderr}`);
+			assert.match(help.stdout, /exit 1 = unmet acceptance, exit 2 = invalid evidence/);
+			assert.equal(bare.status, 2, `${name} without a slot exited ${bare.status}: ${bare.stderr}`);
+		}
+	});
+	await Promise.all(workers);
 });
 
 test('reflex fail spots: a failed spot exits 1, a named failure on an empty-inventory control passes, an errored spot exits 2', async () => {
