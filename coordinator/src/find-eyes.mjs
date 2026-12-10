@@ -3,6 +3,7 @@ import { getSwitch } from './switches.mjs';
 
 const EYE = 'minecraft:ender_eye';
 export const longLegs = (environment = process.env) => getSwitch('find.eyeLongLegs', environment).value;
+export const unseenHeading = (environment = process.env) => getSwitch('find.unseenHeading', environment).value;
 export const STRONGHOLD_BLOCKS = ['stone_bricks', 'mossy_stone_bricks', 'cracked_stone_bricks', 'iron_bars', 'end_portal_frame'].map(id => `minecraft:${id}`);
 export const eyesHeld = o => (o.inventory?.items ?? []).filter(r => r.itemId === EYE).reduce((n, r) => n + r.count, 0);
 export const eyeTarget = target => /^(minecraft:)?stronghold$/.test(target.structure ?? '');
@@ -419,8 +420,13 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				}
 				state.phase = 'dig'; continue;
 			}
-			if (!sea && !Number.isFinite(last.yaw)) return finish('FIND_BLOCKED', 'Eye heading not observed');
-			const d = direction(sea ? state.seaYaw : last.yaw);
+			// A flight that came back with no heading (thrown from water: the eye was lost from view 0.4 blocks out) left every
+			// later find refusing here, 347-583 times in 7 eye-room runs. Walk on along the last heading an eye did show, as the
+			// sea walk does; with none, throw again. Bounded by the throw cap and the eye reserve.
+			const shown = !sea && !Number.isFinite(last.yaw) && unseenHeading() ? state.throws.findLast(t => Number.isFinite(t.yaw)) : null;
+			if (!sea && !Number.isFinite(last.yaw) && unseenHeading() && !shown) { state.phase = 'throw'; continue; }
+			if (!sea && !shown && !Number.isFinite(last.yaw)) return finish('FIND_BLOCKED', 'Eye heading not observed');
+			const d = direction(sea ? state.seaYaw : shown ? shown.yaw : last.yaw);
 			if (!state.destination) state.lastLeg = distance;
 			state.destination ??= { x: last.from.x + d.x * distance, z: last.from.z + d.z * distance };
 			let end = await act('travel_to', bounded({ ...state.destination, build: true, tolerance: 3 }), { soft: true });

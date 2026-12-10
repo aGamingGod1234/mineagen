@@ -341,3 +341,35 @@ test('once opposed throws bracket the area, the next eye is thrown from the brac
 		assert.deepEqual(walks, [-60], 'to the bracket middle, then throw: sea legs would leave the bracket');
 	});
 });
+test('find.unseenHeading: a flight back with no heading walks on along the last shown heading, or throws again; off refuses on every find', async () => {
+	// Thrown from water (eye rooms g4-g6): the receipt's eye was lost from view 0.4 blocks out and carries no yaw.
+	const headless = b => ({ yaw: undefined, outcome: 'unseen', lostFromView: true, vertical: undefined, flewBlocks: undefined, to: { x: b.o.player.x + 0.4, y: 70, z: b.o.player.z } });
+	let n = 0;
+	const secondHeadless = b => (++n % 2 === 0 ? headless(b) : {});
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', undefined, async () => {
+		n = 0;
+		const b = bearingBody(secondHeadless);
+		const first = await searchFor({ structure: 'stronghold', throwCap: 3 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.equal(first.reasonCode, 'FIND_BLOCKED'); assert.match(first.message, /Eye heading not observed/);
+		const calls = b.calls.length;
+		const again = await searchFor({ structure: 'stronghold', throwCap: 3 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.match(again.message, /Eye heading not observed/, 'the next find refuses on the same throw');
+		assert.equal(b.calls.slice(calls).some(c => ['use_item', 'travel_to'].includes(c.type)), false);
+	});
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
+		n = 0;
+		const b = bearingBody(secondHeadless); recordThrowSpots(b);
+		const r = await searchFor({ structure: 'stronghold', throwCap: 3 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.doesNotMatch(r.message, /Eye heading not observed/);
+		const spots = b.calls.filter(c => c.type === 'use_item').map(c => c.at);
+		assert.equal(spots.length, 3, 'walks on after the headless throw and throws the third eye');
+		assert.ok(spots[2].x < spots[1].x - 30 && Math.abs(spots[2].z - spots[1].z) < 1, 'along the first throw\'s heading (yaw 90, toward -x)');
+	});
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
+		const b = bearingBody(headless);
+		const r = await searchFor({ structure: 'stronghold', throwCap: 2 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.equal(b.calls.filter(c => c.type === 'use_item').length, 2, 'no heading shown yet: throws again');
+		assert.equal(b.calls.some(c => c.type === 'travel_to'), false);
+		assert.equal(r.reasonCode, 'FIND_BUDGET'); assert.match(r.message, /Throw cap reached/);
+	});
+});

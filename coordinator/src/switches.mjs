@@ -149,6 +149,11 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'find.eyeLongLegs', env: 'MINEAGEN_EYE_LONG_LEGS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The eye search walks up to 300 blocks between throws while the eye keeps its bearing or the throw\'s crossing puts the stronghold far ahead, counts its search circle from the last throw, and walks on instead of throwing over the sea: a 27 Nov twelve-eyes game threw 8 eyes 60 blocks apart on one bearing over an ocean, lost 7 and never reached a stronghold about 1,000 blocks off; off is the A/B off arm.',
 		readers: ['coordinator/src/find-eyes.mjs longLegs (per call)'] }),
+	// coordinator/src/find-eyes.mjs unseenHeading(): per call.
+	entry({ name: 'find.unseenHeading', env: 'MINEAGEN_FIND_UNSEEN_HEADING', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'An eye whose flight came back with no heading (thrown from water, lost from view at once) no longer ends every later find at "Eye heading not observed": the walk goes on along the last heading an eye did show, or the eye is thrown again when none did. Eye rooms g4, g5 and g6 of 10-11 Dec: 7 runs repeated that refusal 347-583 times until the room ended.',
+		readers: ['coordinator/src/find-eyes.mjs unseenHeading (per call)'],
+		temporary: { retireBy: '2027-01-15', retireTest: 'Decision test plus eye rooms g5 and g6: no run repeats "Eye heading not observed" on the branch, eyes spent and room passes no worse than main; then default on.' } }),
 	// coordinator/src/skill-fits.mjs routeLine and coordinator/src/live-task-view.mjs openOrder: per call.
 	entry({ name: 'route.eyesHold', env: 'MINEAGEN_EYES_HOLD', side: 'coordinator', default: true,
 		parser: Object.freeze({ id: 'off-if:0|off', kind: 'boolean', unset: true, parse: (raw) => !['0', 'off'].includes(String(raw)) }), status: 'default-on',
