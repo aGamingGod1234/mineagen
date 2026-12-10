@@ -99,4 +99,5 @@ test('a walk to the eye that falls short (seen still falling, high up) still tri
 	const out = await pickUpThrownEye(body, { eyesBefore: 4, flightsBefore: [] });
 	assert.equal(out.outcome, 'picked_up');
 	assert.equal(calls.find(([type]) => type === 'travel_to')[1].y, undefined);
+	assert.ok(calls.some(([type]) => type === 'navigate_to'), 'a refused travel tries the short safe walk once');
 });

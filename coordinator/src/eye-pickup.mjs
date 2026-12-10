@@ -50,7 +50,7 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		const stop = unsafe(o);
 		if (stop) return { stop };
 		if (left() < 1000) return { stop: 'TIME_CAP' };
-		const timed = ['travel_to', 'pick_up_item'].includes(type);
+		const timed = ['travel_to', 'navigate_to', 'pick_up_item'].includes(type);
 		const result = await body.act(type, timed ? { ...args, timeoutMs: Math.floor(left()) } : args);
 		o = await body.observe();
 		if (result?.interruptedBy) return { stop: `interrupted (${result.interruptedBy})`, result };
@@ -106,6 +106,14 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		if (walk.stop) return done('stopped', { stoppedBy: walk.stop });
 		walked = walk.result;
 		item = tracked() ?? item;
+		// travel gave up at a step (eye rooms: blocked at a 1-high rise before a dip in 5 of 11 runs, 0 blocks covered, while
+		// the same walk arrived in the rest): the short safe-terrain walk the model's moveTo uses, once.
+		if (walked?.state !== 'SUCCEEDED' && Math.hypot(item.x - o.player.x, item.z - o.player.z) > 2) {
+			const step = await act('navigate_to', { x: item.x, y: item.y, z: item.z, tolerance: 1.5, sprint: false });
+			if (regained()) return done('picked_up');
+			if (step.stop) return done('stopped', { stoppedBy: step.stop });
+			item = tracked() ?? item;
+		}
 	}
 	let take = null;
 	// Twice at most: an eye floating on water drifts while the body comes up to it.
