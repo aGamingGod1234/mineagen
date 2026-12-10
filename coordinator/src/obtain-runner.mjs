@@ -868,6 +868,9 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					if (fresh.continuity?.rememberedSections?.includes('inventory') || !Array.isArray(fresh.inventory?.items)
 						|| (heldCounts(fresh).get(station.kind) ?? 0) <= heldBefore) {
 						step(`leave the ${station.kind} drop at ${station.x},${station.y},${station.z}: not confirmed in inventory`);
+						// A drop out of sight (a furnace broken 2 blocks up fell where no sample showed it) is no reason to leave
+						// the other stations standing: pick them up, then look for this drop once more on the second pass.
+						if (getSwitch('obtain.cleanupGoOn', process.env).value) continue;
 						return;
 					}
 				}
