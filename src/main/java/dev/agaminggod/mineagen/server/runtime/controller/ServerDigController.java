@@ -325,6 +325,14 @@ public final class ServerDigController implements ServerController {
 	private final Map<String, Integer> oreCounts = new LinkedHashMap<>();
 	private final Set<BlockPos> minedOreCells = new HashSet<>();
 	private final List<String> notes = new ArrayList<>();
+	/** search.heardLava: the heard lava this leg turns toward, the closest it has come, checks since, and sources given up. */
+	private BlockPos heardSteer;
+	private int heardBest;
+	private int heardStale;
+	private int heardSteers;
+	private final List<BlockPos> heardDropped = new ArrayList<>();
+	/** This step's shape when it turns toward heard lava (its walk steps down or not by it), else null. */
+	private Pattern heardStep;
 	private String lastTool;
 	private boolean started;
 
@@ -436,6 +444,7 @@ public final class ServerDigController implements ServerController {
 	 */
 	private TickResult sight(ServerPlayer player, long nowEpochMs) {
 		if (player.tickCount % 20 != 0) return null;
+		if ("minecraft:lava".equals(stopWhenSeen) && heardLavaEnabled()) steerTowardHeard(player);
 		if (lavaFirst == null || "minecraft:lava".equals(stopWhenSeen)) {
 			BlockPos lava = ServerTravelController.sees(player, "minecraft:lava");
 			if (lava != null) noteLava(player, lava, nowEpochMs - startedAt);
@@ -450,6 +459,77 @@ public final class ServerDigController implements ServerController {
 			if (seen != null) return seen(player, seen);
 		}
 		return null;
+	}
+
+	/**
+	 * Off unless -Dmineagen.search.heardLava=true or MINEAGEN_SEARCH_HEARD_LAVA=on. A player looking for lava who hears it
+	 * pop digs toward the sound. In 6 of 12 fresh games of 6 Dec the pool the bot later used was heard first, 1.5 to 28 min
+	 * before it was found, while the dig went on another way.
+	 */
+	static boolean heardLavaEnabled() {
+		return dev.agaminggod.mineagen.server.Switches.get("search.heardLava");
+	}
+	/** How far a heard lava source may be to turn toward it, how close counts as there, and checks (one a second) without closing in. */
+	static final double HEARD_STEER_RADIUS = 24.0D;
+	static final int HEARD_STEER_THERE = 2;
+	static final int HEARD_STEER_STALE = 20;
+	static final int HEARD_STEER_MAX = 4;
+
+	/**
+	 * Picks or drops the heard lava this leg turns toward. Only lava at or below the feet (lava over the head pours into the
+	 * cut), at least 3 blocks off, and not near a source already given up: one reached with no lava seen, or one the dig
+	 * stopped closing on (decoys were heard for 27-51 min in recorded games).
+	 */
+	private void steerTowardHeard(ServerPlayer player) {
+		BlockPos at = player.blockPosition();
+		if (heardSteer != null) {
+			int left = horizontal(heardSteer, at);
+			if (left <= HEARD_STEER_THERE) dropHeard("reached");
+			else if (left < heardBest) {
+				heardBest = left;
+				heardStale = 0;
+			} else if (++heardStale > HEARD_STEER_STALE) dropHeard("came no closer");
+		}
+		if (heardSteer != null || heardSteers >= HEARD_STEER_MAX) return;
+		BlockPos cell = pickHeard(dev.agaminggod.mineagen.server.perception.HearingPerception.lavaHeardPoints(player, at, HEARD_STEER_RADIUS), at, heardDropped);
+		if (cell == null) return;
+		heardSteer = cell;
+		heardBest = horizontal(cell, at);
+		heardStale = 0;
+		heardSteers++;
+		if (notes.size() < 8) notes.add("turned toward lava heard at " + cell(cell) + ", " + heardBest + " blocks off");
+	}
+
+	/** The nearest heard lava worth turning toward: at or below the feet, 3+ blocks off, not near a source given up. */
+	static BlockPos pickHeard(List<net.minecraft.world.phys.Vec3> nearestFirst, BlockPos at, List<BlockPos> dropped) {
+		for (net.minecraft.world.phys.Vec3 point : nearestFirst) {
+			BlockPos cell = BlockPos.containing(point);
+			if (cell.getY() > at.getY() || horizontal(cell, at) < 3) continue;
+			if (dropped.stream().anyMatch(gone -> gone.distManhattan(cell) <= 6)) continue;
+			return cell;
+		}
+		return null;
+	}
+
+	private void dropHeard(String why) {
+		if (notes.size() < 8) notes.add("left the lava heard at " + cell(heardSteer) + " (" + why + ")");
+		heardDropped.add(heardSteer);
+		heardSteer = null;
+	}
+
+	private static int horizontal(BlockPos a, BlockPos b) {
+		return Math.max(Math.abs(a.getX() - b.getX()), Math.abs(a.getZ() - b.getZ()));
+	}
+
+	/** The step shape while turning toward heard lava: level lava is tunnelled to, lava 2+ below is reached by stairs. */
+	private Pattern heardShape(BlockPos at) {
+		if (heardSteer == null || twoColumn) return null;
+		return heardShape(heardSteer, at, active);
+	}
+
+	static Pattern heardShape(BlockPos heard, BlockPos at, Pattern active) {
+		if (active == Pattern.SHAFT || active == Pattern.STAIRS_UP) return null;
+		return heard.getY() - at.getY() <= -2 ? Pattern.STAIRS_DOWN : Pattern.TUNNEL;
 	}
 
 	private TickResult seen(ServerPlayer player, BlockPos at) {
@@ -570,6 +650,12 @@ public final class ServerDigController implements ServerController {
 		if ((targetX != null || targetZ != null) && detourSteps <= 0 && turnsAtColumn(active)) heading = stairHeading(toward, heading, lastStepHeading);
 		else if (toward != null && detourSteps <= 0) heading = toward;
 		if (twoColumn && lastStepHeading != null && detourSteps <= 0 && !crossNext) heading = lastStepHeading.getOpposite();
+		Pattern heardShape = detourSteps <= 0 ? heardShape(feet) : null;
+		heardStep = crossNext ? null : heardShape;
+		if (heardShape != null) {
+			Direction toHeard = towardTarget(heardSteer.getX(), heardSteer.getZ(), feet);
+			heading = heardShape == Pattern.STAIRS_DOWN ? stairHeading(toHeard, heading, lastStepHeading) : toHeard != null ? toHeard : heading;
+		}
 		if (plannedFall > 0.0F && steps > dropStep + 1) plannedFall = 0.0F;
 		sealsThisStep = 0;
 		if (active == Pattern.SHAFT && feet.getY() <= maxShaftY) {
@@ -582,7 +668,7 @@ public final class ServerDigController implements ServerController {
 			TickResult shaft = planShaft(player);
 			if (shaft != null) return shaft;
 		}
-		Pattern shape = crossNext ? Pattern.TUNNEL : active;
+		Pattern shape = crossNext ? Pattern.TUNNEL : heardShape != null ? heardShape : active;
 		cells = stepCells(shape, feet, heading);
 		BlockState atFeet = player.level().getBlockState(feet);
 		if (shape == Pattern.SHAFT && !open(player.level(), feet, atFeet) && atFeet.getFluidState().isEmpty()) cells = List.of(feet, feet.below());
@@ -1509,7 +1595,7 @@ public final class ServerDigController implements ServerController {
 		if (++phaseTicks > MOVE_TICKS) return stop(player, "DIG_STUCK", "Could not step into " + cell(next) + " from " + cell(player.blockPosition()));
 		float yaw = (float) Math.toDegrees(Math.atan2(-(center.x - body.x), center.z - body.z));
 		if (Math.hypot(center.x - body.x, center.z - body.z) < 0.2D) yaw = heading.toYRot();
-		boolean down = active.down();
+		boolean down = (heardStep != null ? heardStep : active).down();
 		float pitch = down ? 35.0F : active == Pattern.STAIRS_UP ? -10.0F : 15.0F;
 		// Down a step the body lets go of forward before the edge and coasts over it slowly (a nudge if it stops short), so
 		// it never carries speed past the landing; in the landing column it crouches, which vanilla keeps from any edge.

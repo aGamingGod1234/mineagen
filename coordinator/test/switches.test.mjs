@@ -232,6 +232,7 @@ const READS = [
 	['travel.retraceFightThrough', 'src/main/java/dev/agaminggod/mineagen/protocol/ProtocolCodec.java', 'Switches.get("travel.retraceFightThrough")'],
 	['travel.retraceFightThrough', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("travel.retraceFightThrough")'],
 	['travel.cutBamboo', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.cutBamboo")'],
+	['search.heardLava', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerDigController.java', 'Switches.get("search.heardLava")'],
 	['find.swimDrop', 'coordinator/src/find-eyes.mjs', "getSwitch('find.swimDrop', environment)"],
 	['kit.shieldPlanks', 'coordinator/src/obtain-plan.mjs', "getSwitch('kit.shieldPlanks', environment)"],
 ];
@@ -256,6 +257,8 @@ test('every reader reads its switch through the registry, and no switch variable
 		'travel.walkAround': { env: 'MINEAGEN_TRAVEL_WALK_AROUND', property: 'mineagen.travel.walkAround', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
 		'travel.cutBamboo': { env: 'MINEAGEN_TRAVEL_CUT_BAMBOO', property: 'mineagen.travel.cutBamboo', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
+		'search.heardLava': { env: 'MINEAGEN_SEARCH_HEARD_LAVA', property: 'mineagen.search.heardLava', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
 		'travel.shallowShore': { env: 'MINEAGEN_TRAVEL_SHALLOW_SHORE', property: 'mineagen.travel.shallowShore', table: [[undefined, true], [' FALSE ', false], ['off', true]],
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
@@ -421,9 +424,11 @@ public class SwitchesParity {
 				// travel.retraceFightThrough is new (no old reader): what its parsers mean, property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.travel.retraceFightThrough")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH")).trim()),
 				// travel.cutBamboo is new (no old reader): property true or env on.
-				"true".equalsIgnoreCase(p.get("mineagen.travel.cutBamboo")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_CUT_BAMBOO")).trim()) };
+				"true".equalsIgnoreCase(p.get("mineagen.travel.cutBamboo")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_CUT_BAMBOO")).trim()),
+				// search.heardLava is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.search.heardLava")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_SEARCH_HEARD_LAVA")).trim()) };
 		String[] names = { "instincts", "travel.walkAround", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "travel.retraceFightThrough", "travel.cutBamboo" };
+				"fight.forestHunt", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "travel.retraceFightThrough", "travel.cutBamboo", "search.heardLava" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

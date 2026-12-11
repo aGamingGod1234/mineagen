@@ -116,7 +116,9 @@ public final class Switches {
 		// ProtocolCodec.java travel_to and ServerActionExecutor.java retrace: per call; property or env.
 		new Switch("travel.retraceFightThrough", "MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH", "mineagen.travel.retraceFightThrough", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
 		// ServerTravelController.java cutBambooEnabled(): per call; property or env.
-		new Switch("travel.cutBamboo", "MINEAGEN_TRAVEL_CUT_BAMBOO", "mineagen.travel.cutBamboo", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off")
+		new Switch("travel.cutBamboo", "MINEAGEN_TRAVEL_CUT_BAMBOO", "mineagen.travel.cutBamboo", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
+		// ServerDigController.java heardLavaEnabled(): per call; property or env.
+		new Switch("search.heardLava", "MINEAGEN_SEARCH_HEARD_LAVA", "mineagen.search.heardLava", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
 	);
 
 	private static final Map<String, Switch> BY_NAME = byName();

@@ -414,6 +414,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A walk that has stalled (feet moved under a block in 10 s, nothing placed or mined) with bamboo stalks on its path breaks those stalks at their base one at a time, aiming at the stalk itself, then plans again, as a player cuts through a bamboo jungle; nothing else about the walk changes. A stalk stands off the middle of its block, and the tunnel step aimed at the block middle and never swung. Bamboo crossing room (10 Dec, 10 runs each): main stood still in 9 of 10, on crossed 10 of 10, deaths 0 v 0.',
 		readers: ['ServerTravelController.java cutBambooEnabled (per call)'],
 		temporary: { retireBy: '2027-01-10', retireTest: 'A save-point check with this on against off shows no drop in progress or rise in deaths; then default on and remove the switch.' } }),
+	// ServerDigController.java heardLavaEnabled(): per call.
+	entry({ name: 'search.heardLava', env: 'MINEAGEN_SEARCH_HEARD_LAVA', property: 'mineagen.search.heardLava', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig_to that stops on seeing lava turns toward lava it has heard within 24 blocks, level with or below the feet: level, it tunnels; lower, it takes stairs down. It drops a heard source once it stands within 2 blocks of it or stops closing on it. In 6 of 12 fresh games of 6 Dec the pool the bot later used was heard first, 1.5 to 28 min before it was found, while the dig went another way. Heard-lava rooms (11 Dec, 10 runs each, five recorded spots): lava reached 0 of 50 off v 30 of 50 on (three spots 0/10 v 10/10), deaths 0 v 0, lava contact 0 v 0.',
+		readers: ['ServerDigController.java heardLavaEnabled (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Heard-lava rooms (five recorded spots where the bot heard its later pool and dug away): lava reached on 9+/10 where main reaches it 2/10 or fewer, with no more deaths or lava burns and no drop in lava-gate-3/7/8; then default on.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
