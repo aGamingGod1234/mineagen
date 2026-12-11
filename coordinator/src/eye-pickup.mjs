@@ -11,6 +11,10 @@ const EYE = 'minecraft:ender_eye';
 export const EYE_PICKUP_MS = 45_000;
 // An eye's flight lasts about 4 s (80 ticks); its receipt comes at the end.
 const FLIGHT_WATCH_MS = 6_000;
+// The step onto the eye's cell is a short walk only: farther off, travel_to and the pickup's own route do the walking.
+const STEP_ON_BLOCKS = 4;
+// A step of at most 4 blocks takes about a second; past this it is stuck.
+const STEP_ON_MS = 10_000;
 const point = p => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k]));
 const flights = o => (o?.perception?.events ?? []).filter(e => e?.type === 'eye_of_ender_flight' && point(e.from));
 export const flightKeys = o => flights(o).map(e => e.flightId ?? e.sequence);
@@ -57,7 +61,8 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		if (stop) return { stop };
 		if (left() < 1000) return { stop: 'TIME_CAP' };
 		const timed = ['travel_to', 'pick_up_item'].includes(type);
-		const result = await body.act(type, timed ? { ...args, timeoutMs: Math.floor(left()) } : args);
+		const timeoutMs = type === 'navigate_to' ? Math.floor(Math.min(left(), STEP_ON_MS)) : timed ? Math.floor(left()) : undefined;
+		const result = await body.act(type, timeoutMs === undefined ? args : { ...args, timeoutMs });
 		o = await body.observe();
 		if (result?.interruptedBy) return { stop: `interrupted (${result.interruptedBy})`, result };
 		const after = unsafe(o);
@@ -126,6 +131,35 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		walked = walk.result;
 		item = tracked() ?? item;
 	}
+	// Close by and still more than a block off: step onto the eye's cell once, as a player walks over an item to take it
+	// (eye rooms: the pickups that left the eye ended 1.4-1.8 blocks off it, the ones that took it within 1.2).
+	// Only onto where the eye lies now: one last seen still falling drifts 1.5-2.5 blocks before it lands, and a step to that
+	// old spot walked past it and left it behind the body (eye rooms: 3 of 3 such steps lost the eye). Look down at it once to
+	// see where it lies.
+	let steppedOn = false, lookedDown = false;
+	const lying = () => { const now = tracked(); return now && Math.abs(now.y - o.player.y) <= 2 ? now : null; };
+	const stepOn = async () => {
+		if (steppedOn) return null;
+		let at = lying();
+		if (!at && !lookedDown) {
+			lookedDown = true;
+			const look = await act('look_at', { x: item.x, y: Math.min(item.y, o.player.y) - 1, z: item.z });
+			if (look.stop) return look;
+			at = lying();
+		}
+		if (!at) return null;
+		item = at;
+		const off = Math.hypot(at.x - o.player.x, at.z - o.player.z);
+		if (off <= 1 || off > STEP_ON_BLOCKS) return null;
+		steppedOn = true;
+		// navigate_to, not move_to: it takes a timeout, so the step stays inside the pickup's time cap.
+		const step = await act('navigate_to', { x: at.x, y: at.y, z: at.z, tolerance: 0.5, sprint: false });
+		item = tracked() ?? item;
+		return step;
+	};
+	const stepped = await stepOn();
+	if (regained()) return done('picked_up');
+	if (stepped?.stop) return done('stopped', { stoppedBy: stepped.stop });
 	let take = null;
 	// Twice at most: an eye floating on water drifts while the body comes up to it.
 	for (let tries = 0; tries < 2 && !regained(); tries++) {
@@ -136,6 +170,9 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		const now = tracked();
 		if (!now) break;
 		item = now;
+		const again = await stepOn();
+		if (regained()) return done('picked_up');
+		if (again?.stop) return done('stopped', { stoppedBy: again.stop });
 	}
 	const reasonCode = take?.result?.reasonCode ?? walked?.reasonCode ?? null;
 	return done(NO_WAY_CODES.has(reasonCode) ? 'not_reached' : 'not_picked_up', { reasonCode });
