@@ -132,3 +132,17 @@ test('a search hands back after a few dead spots in one call', async () => {
 		assert.equal(r.find.portal.failed, 4);
 	});
 });
+
+test('heard lava for the portal-room search: nearest source at or below the feet, from direction and height word, not one given up', async () => {
+	const { heardLavaPoint } = await import('../src/find-portal-room.mjs');
+	const player = { x: 1536.5, y: 36, z: 688.5, yaw: 0, heard: [
+		{ sound: 'block.lava.pop', direction: 'left', elevation: 'above', distance: 6 },
+		{ sound: 'block.lava.pop', direction: 'front', elevation: 'below', distance: 14 },
+		{ sound: 'block.lava.ambient', direction: 'back', elevation: 'level', distance: 20 },
+		{ sound: 'entity.zombie.ambient', direction: 'right', elevation: 'level', distance: 3 }] };
+	const room = heardLavaPoint(player);
+	assert.ok(Math.abs(room.x - 1536.5) < 1e-9 && room.y === 32 && Math.abs(room.z - 702.5) < 1e-9, 'front is +z at yaw 0, below is 4 down');
+	const next = heardLavaPoint(player, [room]);
+	assert.ok(Math.abs(next.z - 668.5) < 1e-9 && next.y === 36, 'a given-up source leaves the next one');
+	assert.equal(heardLavaPoint({ ...player, heard: [] }), null);
+});

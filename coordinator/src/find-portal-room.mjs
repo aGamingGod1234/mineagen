@@ -2,6 +2,26 @@
 import { getSwitch } from './switches.mjs';
 
 export const skipFailed = (environment = process.env) => getSwitch('find.portalSkipFailed', environment).value;
+export const heardLavaSteer = (environment = process.env) => getSwitch('find.heardLava', environment).value;
+const SOUND_YAW = Object.freeze({ front: 0, front_right: 45, right: 90, back_right: 135, back: 180, back_left: -135, left: -90, front_left: -45 });
+// A heard source this close (horizontally) to where the body stood is given up: reached with no frame in view.
+const HEARD_THERE = 4;
+/**
+ * Where the nearest lava the body hears lies, from its direction, height word and distance (the room's pool, or a decoy
+ * cave pool): { x, y, z } or null. Lava above the feet is skipped; the room's pool lies at or below a passage floor.
+ */
+export function heardLavaPoint(player, dropped = []) {
+	if (![player?.x, player?.y, player?.z, player?.yaw].every(Number.isFinite)) return null;
+	const rows = (Array.isArray(player.heard) ? player.heard : []).filter(row => String(row?.sound ?? '').includes('lava')
+		&& SOUND_YAW[row.direction] !== undefined && Number.isFinite(row.distance) && row.elevation !== 'above')
+		.sort((a, b) => a.distance - b.distance);
+	for (const row of rows) {
+		const yaw = (player.yaw + SOUND_YAW[row.direction]) * Math.PI / 180;
+		const p = { x: player.x - Math.sin(yaw) * row.distance, y: player.y + (row.elevation === 'below' ? -4 : 0), z: player.z + Math.cos(yaw) * row.distance };
+		if (!dropped.some(d => Math.hypot(d.x - p.x, d.z - p.z) < 8)) return p;
+	}
+	return null;
+}
 // Spots a walk failed to reach stay failed for the whole stronghold, and so does footing this close to one: they are the
 // tops of walls and ceilings the masonry rows offer as floor. One call tries this many before it hands back.
 const FAILED_NEAR = 1.5;
@@ -23,7 +43,9 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 	const s = eyes.portal ??= { origin: { x: o.player.x, y: o.player.y, z: o.player.z }, visited: [], pending: [], walked: 0 };
 	// A twelve-eyes game handed back the same few unreachable spots 3-5 times each for 87 min, 40 blocks short of the room.
 	const skip = skipFailed();
+	const steer = heardLavaSteer();
 	s.failed ??= [];
+	s.heardDropped ??= [];
 	let failsHere = 0;
 	const failedNear = p => skip && !p.frame && s.failed.some(f => distance(f, p) < FAILED_NEAR);
 	const left = () => deadline - body.now();
@@ -83,13 +105,45 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 		if (safety()) return finish('FIND_DANGER', safety());
 		if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
 		collect();
+		// find.heardLava: the room's pool pops; spots nearest the lava heard go first, and with none left the walk heads
+		// for the sound itself. A source reached with no frame in view is given up (decoy pools were heard 27-51 min).
+		let heard = steer ? heardLavaPoint(o.player, s.heardDropped) : null;
+		if (heard && Math.hypot(heard.x - o.player.x, heard.z - o.player.z) <= HEARD_THERE) {
+			s.heardDropped.push(heard);
+			heard = heardLavaPoint(o.player, s.heardDropped);
+		}
+		const from = heard ? p => Math.hypot(p.x - heard.x, p.z - heard.z) + Math.abs(p.y - heard.y) : p => distance(p, o.player);
 		const next = s.pending.filter(p => inside(p) && distance(p, o.player) > 2)
-			.sort((a, b) => Number(!!b.frame) - Number(!!a.frame) || distance(a, o.player) - distance(b, o.player))[0];
+			.sort((a, b) => Number(!!b.frame) - Number(!!a.frame) || from(a) - from(b))[0]
+			?? (heard ? { x: heard.x, y: heard.y, z: heard.z, heard: true } : null);
 		if (!next) return finish('FIND_BLOCKED', 'No unvisited observed passage; inspect the doorway or stair here, then resume');
 		const dest = next;
-		const { end, result, before } = await act({ x: dest.x, y: dest.y, z: dest.z, build: false, tolerance: dest.frame ? 3 : 1,
+		const { end, result, before } = await act({ x: dest.x, y: dest.y, z: dest.z, build: false, tolerance: dest.frame ? 3 : dest.heard ? HEARD_THERE : 1,
 			boundaryX: s.origin.x, boundaryZ: s.origin.z, boundaryRadius: within });
 		if (end) return end;
+		// A walk toward the sound itself is tried once from each spot: reached or not, that estimate is given up.
+		if (dest.heard) s.heardDropped.push({ x: dest.x, y: dest.y, z: dest.z });
+		// The room lies below a drop the walk will not take unseen (its stairs, or a corridor floor 3-6 blocks over it): as a
+		// player who hears the pool below, the body digs stairs down toward the sound until the frame comes into view.
+		if (dest.heard && result?.state !== 'SUCCEEDED' && distance(before, o.player) < 0.5 && left() > 5000 && Math.floor(dest.y) < Math.floor(o.player.y)) {
+			const from = { ...o.player };
+			const dig = await body.act('dig_to', { pattern: 'stairs_down', x: Math.floor(dest.x), y: Math.floor(dest.y) - 3, z: Math.floor(dest.z),
+				maxBlocks: 32, stopWhenSeen: FRAME, timeoutMs: Math.floor(Math.min(left(), 30_000)) }, { watch: nearFrame });
+			o = await body.observe();
+			s.walked += distance(from, o.player);
+			if (dig?.interruptedBy || dangerCodes.has(dig?.reasonCode) || safety()) return finish('FIND_DANGER', safety() ?? dig?.reasonCode ?? dig.interruptedBy);
+			if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
+			// Stairs stop at the depth alone; the last blocks to the sound are a flat tunnel at that depth.
+			if (dig?.reasonCode === 'DIG_GOAL_REACHED' && Math.hypot(dest.x - o.player.x, dest.z - o.player.z) > 2 && left() > 5000) {
+				const tunnel = await body.act('dig_to', { pattern: 'tunnel', x: Math.floor(dest.x), z: Math.floor(dest.z), maxBlocks: 16, stopWhenSeen: FRAME,
+					timeoutMs: Math.floor(Math.min(left(), 20_000)) }, { watch: nearFrame });
+				o = await body.observe();
+				s.walked += distance(from, o.player);
+				if (tunnel?.interruptedBy || safety()) return finish('FIND_DANGER', safety() ?? tunnel.interruptedBy);
+				if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
+			}
+			if (distance(from, o.player) >= 0.5) continue;
+		}
 		if (result?.state !== 'SUCCEEDED' && !['NO_ROUTE', 'TRAVEL_TIMEOUT', 'TRAVEL_STALLED', 'STALLED_IN_PLACE'].includes(result?.reasonCode)) return finish('FIND_BLOCKED', result?.reasonCode ?? 'Walking stopped');
 		// A spot the walk did not reach is not offered again in this stronghold, whether or not the body moved on the way.
 		if (skip && result?.state !== 'SUCCEEDED' && !dest.frame) {
