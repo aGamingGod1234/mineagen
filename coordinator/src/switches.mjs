@@ -149,11 +149,21 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'find.eyeLongLegs', env: 'MINEAGEN_EYE_LONG_LEGS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The eye search walks up to 300 blocks between throws while the eye keeps its bearing or the throw\'s crossing puts the stronghold far ahead, counts its search circle from the last throw, and walks on instead of throwing over the sea: a 27 Nov twelve-eyes game threw 8 eyes 60 blocks apart on one bearing over an ocean, lost 7 and never reached a stronghold about 1,000 blocks off; off is the A/B off arm.',
 		readers: ['coordinator/src/find-eyes.mjs longLegs (per call)'] }),
+	// coordinator/src/find-eyes.mjs unseenHeading(): per call.
+	entry({ name: 'find.unseenHeading', env: 'MINEAGEN_FIND_UNSEEN_HEADING', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'An eye whose flight came back with no heading (thrown from water, lost from view at once) no longer ends every later find at "Eye heading not observed": the walk goes on along the last heading an eye did show; when none did, the body leaves the water, walks 8 blocks off the spot that hid the eye and throws once more, and a second headless throw ends throwing. Eye rooms g4, g5 and g6 of 10-11 Dec: 7 runs repeated that refusal 347-583 times until the room ended.',
+		readers: ['coordinator/src/find-eyes.mjs unseenHeading (per call)'],
+		temporary: { retireBy: '2027-01-15', retireTest: 'Decision test plus eye rooms g5 and g6: no run repeats "Eye heading not observed" on the branch, eyes spent and room passes no worse than main; then default on.' } }),
 	// coordinator/src/find-eyes.mjs swimDrop(): per call.
 	entry({ name: 'find.swimDrop', env: 'MINEAGEN_FIND_SWIM_DROP', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'The eye search\'s swim hops from a bank aim up to 8 blocks below the feet, not 2, so a body stopped on its own bridge high over a lake with no blocks drops into the water and swims on. In eye room g6 main stalled at that gap in 6 of 10 runs (about 650 refusals in 15 min).',
 		readers: ['coordinator/src/find-eyes.mjs swimDrop (per call)'],
 		temporary: { retireBy: '2027-01-15', retireTest: 'Eye room g6, 10 runs a arm: runs that stall at a lake gap main 6/10 v branch 0/10, room passes no worse, and two water rooms no worse; then default on.' } }),
+	// coordinator/src/eye-pickup.mjs eyePickupEnabled(): per call.
+	entry({ name: 'eyes.pickup', env: 'MINEAGEN_EYES_PICKUP', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'After the model throws an eye itself (an act or sequence use_item, not find\'s throws, which find recovers), the body watches the flight and walks to a dropped eye within 24 blocks to pick it up, with no bridging, a 45 s cap and a stop for danger. 8 twelve-eyes games: 36 of 45 throws were the model\'s own and about 22 dropped eyes were left lying.',
+		readers: ['coordinator/src/eye-pickup.mjs eyePickupEnabled (per call)'],
+		temporary: { retireBy: '2027-01-15', retireTest: 'Eye pickup rooms, 10 valid runs a arm: dropped eyes picked up main 0-2/10 v branch 9+/10, deaths and falls no worse; then default on.' } }),
 	// coordinator/src/skill-fits.mjs routeLine and coordinator/src/live-task-view.mjs openOrder: per call.
 	entry({ name: 'route.eyesHold', env: 'MINEAGEN_EYES_HOLD', side: 'coordinator', default: true,
 		parser: Object.freeze({ id: 'off-if:0|off', kind: 'boolean', unset: true, parse: (raw) => !['0', 'off'].includes(String(raw)) }), status: 'default-on',
@@ -351,6 +361,36 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'fight.forestHunt', property: 'mineagen.fight.forestHunt', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
 		reason: 'Forest-walking pearl hunt: ended 22 of 40 forest hunts with a pearl against 13, but died in 9 against 4 (#78).',
 		readers: ['WarpedForestHunt.java enabled (class load)'] }),
+	// ServerFightUntilController.java SHELTER_STARE: static, class load (tests reassign it).
+	entry({ name: 'fight.shelterStare', property: 'mineagen.fight.shelterStare', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'A roofed enderman hunt provokes calm endermen up to 64 blocks off, one at a time, from just outside its shelter and kills them at the doorway, instead of waiting 30 s for one to wander within 24 blocks. On the five warped-forest save points main built the shelter and handed back NO_TARGET_SEEN with 0 kills in 5 (9 Dec smoke).',
+		readers: ['ServerFightUntilController.java SHELTER_STARE (class load)'],
+		temporary: { retireBy: '2026-12-23', retireTest: 'paired warped-forest save-point batch (8 starts, on against off, 65 min): more games holding 12 pearls on than off at Fisher p < 0.05, with deaths on no more than off + 2' } }),
+	// ServerFightUntilController.java HUNT_HOP: static, class load (tests reassign it).
+	entry({ name: 'fight.huntHop', property: 'mineagen.fight.huntHop', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'A roof-asked enderman hunt with no enderman seen for 30 s hops up to 6 times to ground it already walked or saw standable, toward the last enderman seen or heard, and hunts from there, instead of handing back NO_TARGET_SEEN. On the warped-forest save points 55% of hunting time was standing with no enderman seen or heard (10 Dec cause look).',
+		readers: ['ServerFightUntilController.java HUNT_HOP (class load)'],
+		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms (5 save points x 10 salts, on against off, 10 game min): an enderman killed within 10 min in 9+ of 10 on where off fails 8+ of 10, deaths on no more than off + 1' } }),
+	// ServerFightUntilController.java HUNT_HOP_WIDE: static, class load (tests reassign it).
+	entry({ name: 'fight.huntHopWide', property: 'mineagen.fight.huntHopWide', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'With fight.huntHop: hops that moved under 2 blocks do not count against the 6-hop cap (12 tries in all), and with no new ground left the spots already hunted from are fair again. In the first hop rooms 91 of 157 hop calls ended with no known ground to hop to.',
+		readers: ['ServerFightUntilController.java HUNT_HOP_WIDE (class load)'],
+		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms (5 save points x 10 salts, 10 game min): more rooms with an enderman killed than fight.huntHop alone, deaths no more than off + 1 per room' } }),
+	// ServerFightUntilController.java HUNT_HOP_SOUND: static, class load (tests reassign it).
+	entry({ name: 'fight.huntHopSound', property: 'mineagen.fight.huntHopSound', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'With fight.huntHop: sound hops read enderman sounds by their sound id (minecraft:entity.enderman.*, not hurt or death, not within 6 blocks). Mob sounds mostly arrive with no entity attached, so the first hop rooms made 0 sound hops of 405.',
+		readers: ['ServerFightUntilController.java HUNT_HOP_SOUND (class load)'],
+		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms: sound hops made and arrived, kills no lower than fight.huntHop alone' } }),
+	// ServerFightUntilController.java HOP_SHELTER_RETURN: static, class load (tests reassign it).
+	entry({ name: 'fight.hopShelterReturn', property: 'mineagen.fight.hopShelterReturn', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'With fight.huntHop: a hop cut short by an enderman goes back into the standing shelter it left (within 16 blocks) or builds one where it stands, and a shelter that fails to build hops on instead of the open-ground fight. In the first hop rooms 3 of 5 enderman deaths fought on open ground after a roof failed or a hop was cut short.',
+		readers: ['ServerFightUntilController.java HOP_SHELTER_RETURN (class load)'],
+		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms: deaths with it no more than without it, kills no lower' } }),
+	// ServerFightUntilController.java HOP_FIRM_SITE: static, class load (tests reassign it).
+	entry({ name: 'fight.hopFirmSite', property: 'mineagen.fight.hopFirmSite', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'With fight.huntHop: a hop-hunt with no firm shelter site near (walls on seen ground, doorway and the cell past it walkable) hops to new ground before building instead of walling itself in where it stands. In the fifth hop rooms 85 of 92 hops that never left their cell started inside a half-built shelter whose walls covered the way in and whose doorway faced a drop.',
+		readers: ['ServerFightUntilController.java HOP_FIRM_SITE (class load)'],
+		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms: more rooms with an enderman killed than without it, deaths no more than without it + 1 per room' } }),
 	// ServerFightUntilController.java fullIds(): per fight call.
 	entry({ name: 'fight.fullIds', property: 'mineagen.fight.fullIds', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'fight_until keeps the mob and item ids it was given in full ("ender_pearl" -> "minecraft:ender_pearl"), so forest mode and drop pickup match bare ids from the model.',

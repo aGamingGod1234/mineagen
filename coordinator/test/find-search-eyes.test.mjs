@@ -373,3 +373,83 @@ test('once opposed throws bracket the area, the next eye is thrown from the brac
 		assert.deepEqual(walks, [-60], 'to the bracket middle, then throw: sea legs would leave the bracket');
 	});
 });
+test('find.unseenHeading: a flight back with no heading walks on along the last shown heading, or throws again; off refuses on every find', async () => {
+	// Thrown from water (eye rooms g4-g6): the receipt's eye was lost from view 0.4 blocks out and carries no yaw.
+	const headless = b => ({ yaw: undefined, outcome: 'unseen', lostFromView: true, vertical: undefined, flewBlocks: undefined, to: { x: b.o.player.x + 0.4, y: 70, z: b.o.player.z } });
+	let n = 0;
+	const secondHeadless = b => (++n % 2 === 0 ? headless(b) : {});
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', undefined, async () => {
+		n = 0;
+		const b = bearingBody(secondHeadless);
+		const first = await searchFor({ structure: 'stronghold', throwCap: 3 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.equal(first.reasonCode, 'FIND_BLOCKED'); assert.match(first.message, /Eye heading not observed/);
+		const calls = b.calls.length;
+		const again = await searchFor({ structure: 'stronghold', throwCap: 3 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.match(again.message, /Eye heading not observed/, 'the next find refuses on the same throw');
+		assert.equal(b.calls.slice(calls).some(c => ['use_item', 'travel_to'].includes(c.type)), false);
+	});
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
+		n = 0;
+		const b = bearingBody(secondHeadless); recordThrowSpots(b);
+		const r = await searchFor({ structure: 'stronghold', throwCap: 3 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.doesNotMatch(r.message, /Eye heading not observed/);
+		const spots = b.calls.filter(c => c.type === 'use_item').map(c => c.at);
+		assert.equal(spots.length, 3, 'walks on after the headless throw and throws the third eye');
+		assert.ok(spots[2].x < spots[1].x - 30 && Math.abs(spots[2].z - spots[1].z) < 1, 'along the first throw\'s heading (yaw 90, toward -x)');
+	});
+	// No heading shown yet, afloat: leave the water first, throw once more, and stop throwing at that spot after a second
+	// headless throw (water room: 4 throws from one water spot all came back headless, 4 eyes spent against main's 1).
+	for (const afloat of [true, false]) await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
+		const b = bearingBody(headless);
+		b.o.player.inWater = afloat;
+		const inner = b.act;
+		b.act = async (type, args, options) => {
+			if (type === 'escape') { b.calls.push({ type, args }); b.o.player.inWater = false; b.o.player.x += 2; return { state: 'SUCCEEDED', reasonCode: 'ESCAPED' }; }
+			return inner(type, args, options);
+		};
+		const r = await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
+		const kinds = b.calls.filter(c => ['use_item', 'escape', 'travel_to'].includes(c.type)).map(c => c.type);
+		assert.deepEqual(kinds, afloat ? ['use_item', 'escape', 'travel_to', 'use_item'] : ['use_item', 'travel_to', 'use_item'], 'out of the water, a walk off the spot, then one more throw');
+		assert.equal(r.reasonCode, 'FIND_BLOCKED'); assert.match(r.message, /Eye heading not observed twice/);
+		const calls = b.calls.length;
+		const again = await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.match(again.message, /twice/);
+		assert.equal(b.calls.slice(calls).some(c => ['use_item', 'escape', 'travel_to'].includes(c.type)), false, 'no more eyes after two headless throws');
+	});
+	// Walled in on every side (the nook of the water room): one throw, four short walks tried once, no second eye.
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
+		const b = bearingBody(headless);
+		const inner = b.act;
+		b.act = async (type, args, options) => type === 'travel_to' ? (b.calls.push({ type, args }), { state: 'FAILED', reasonCode: 'NO_ROUTE' }) : inner(type, args, options);
+		const r = await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.equal(b.calls.filter(c => c.type === 'use_item').length, 1);
+		assert.match(r.message, /no open dry ground/);
+		const walks = b.calls.filter(c => c.type === 'travel_to').length;
+		assert.ok(walks >= 1 && walks <= 4);
+		await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.equal(b.calls.filter(c => c.type === 'travel_to').length, walks, 'the walks are tried once');
+		assert.equal(b.calls.filter(c => c.type === 'use_item').length, 1);
+	});
+	// Three sides blocked, the fourth open (PR review): a blocked side is not the end of the walk-off, the next side is tried.
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
+		const b = bearingBody(headless);
+		const inner = b.act;
+		let walks = 0;
+		b.act = async (type, args, options) => type === 'travel_to' && ++walks <= 3 ? (b.calls.push({ type, args }), { state: 'FAILED', reasonCode: 'NO_ROUTE' }) : inner(type, args, options);
+		await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.ok(walks >= 4, 'all four sides tried');
+		assert.equal(b.calls.filter(c => c.type === 'use_item').length, 2, 'the open fourth side gets the second throw');
+	});
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
+		const b = bearingBody(headless);
+		b.o.player.inWater = true;
+		const inner = b.act;
+		b.act = async (type, args, options) => type === 'escape' ? (b.calls.push({ type, args }), { state: 'FAILED', reasonCode: 'ESCAPE_NO_SHORE' }) : inner(type, args, options);
+		const r = await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.equal(b.calls.filter(c => c.type === 'use_item').length, 1, 'no shore: no second throw from the water');
+		assert.equal(r.reasonCode, 'FIND_BLOCKED');
+		const again = await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.equal(b.calls.filter(c => c.type === 'use_item').length, 1);
+		assert.match(again.message, /no open dry ground/);
+	});
+});

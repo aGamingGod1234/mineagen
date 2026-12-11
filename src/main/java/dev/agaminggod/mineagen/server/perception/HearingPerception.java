@@ -145,6 +145,27 @@ public final class HearingPerception {
 				player.level().getGameTime());
 	}
 
+	/**
+	 * Where this agent last heard a sound made by an entity of the given type (e.g. "minecraft:enderman"), within the
+	 * hearing window, or null. Reads what was heard without advancing the ambient emulation.
+	 */
+	public static net.minecraft.world.phys.Vec3 lastHeardFrom(ServerPlayer player, String entityType) {
+		double[] point = listener(player).lastHeardFrom(entityType, null, 0.0D, player.level().getGameTime());
+		return point == null ? null : new net.minecraft.world.phys.Vec3(point[0], point[1], point[2]);
+	}
+
+	/**
+	 * As above, also matching the sound's own id: a mob's sounds mostly reach the player as positioned sounds with no
+	 * entity attached (no source type), so "minecraft:enderman" also matches "minecraft:entity.enderman.*". Hurt and death
+	 * sounds (a fight's own) and sounds within minDistance of the player are left out.
+	 */
+	public static net.minecraft.world.phys.Vec3 lastHeardFrom(ServerPlayer player, String entityType, double minDistance) {
+		int colon = entityType.indexOf(':');
+		String prefix = entityType.substring(0, colon + 1) + "entity." + entityType.substring(colon + 1) + ".";
+		double[] point = listener(player).lastHeardFrom(entityType, prefix, minDistance, player.level().getGameTime(), player.getX(), player.getY(), player.getZ());
+		return point == null ? null : new net.minecraft.world.phys.Vec3(point[0], point[1], point[2]);
+	}
+
 	private static Listener update(ServerPlayer player) {
 		ServerLevel level = player.level();
 		long tick = level.getGameTime();
@@ -548,6 +569,20 @@ public final class HearingPerception {
 			}
 			points.sort(Comparator.comparingDouble(p -> p.distanceToSqr(x, y, z)));
 			return points;
+		}
+
+		double[] lastHeardFrom(String entityType, String soundPrefix, double minDistance, long tick, double... listener) {
+			double[] best = null;
+			long bestTick = Long.MIN_VALUE;
+			for (Heard value : heard.values()) {
+				boolean matches = entityType.equals(value.source) || soundPrefix != null && value.sound.startsWith(soundPrefix)
+						&& !value.sound.endsWith(".hurt") && !value.sound.endsWith(".death");
+				if (!matches || tick - value.tick > retention(value.sound) || value.tick < bestTick) continue;
+				if (listener.length == 3 && near(value.x, value.y, value.z, listener[0], listener[1], listener[2], minDistance)) continue;
+				bestTick = value.tick;
+				best = new double[] { value.x, value.y, value.z };
+			}
+			return best;
 		}
 
 		private static boolean near(double ax, double ay, double az, double bx, double by, double bz, double radius) {

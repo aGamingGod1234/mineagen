@@ -93,6 +93,18 @@ public final class Switches {
 		new Switch("fight.blazeSurvival", "MINEAGEN_BLAZE_SURVIVAL", "mineagen.fight.blazeSurvival", "both", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
 		// WarpedForestHunt.java enabled: class load (tests reassign it).
 		new Switch("fight.forestHunt", null, "mineagen.fight.forestHunt", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
+		// ServerFightUntilController.java SHELTER_STARE: class load (tests reassign it).
+		new Switch("fight.shelterStare", null, "mineagen.fight.shelterStare", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
+		// ServerFightUntilController.java HUNT_HOP: class load (tests reassign it).
+		new Switch("fight.huntHop", null, "mineagen.fight.huntHop", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
+		// ServerFightUntilController.java HUNT_HOP_WIDE: class load (tests reassign it).
+		new Switch("fight.huntHopWide", null, "mineagen.fight.huntHopWide", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
+		// ServerFightUntilController.java HUNT_HOP_SOUND: class load (tests reassign it).
+		new Switch("fight.huntHopSound", null, "mineagen.fight.huntHopSound", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
+		// ServerFightUntilController.java HOP_SHELTER_RETURN: class load (tests reassign it).
+		new Switch("fight.hopShelterReturn", null, "mineagen.fight.hopShelterReturn", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
+		// ServerFightUntilController.java HOP_FIRM_SITE: class load (tests reassign it).
+		new Switch("fight.hopFirmSite", null, "mineagen.fight.hopFirmSite", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
 		// ServerFightUntilController.java fullIds(): per fight call.
 		new Switch("fight.fullIds", null, "mineagen.fight.fullIds", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
 		// UnreachableTargets.java fromProperty(): per fight call.
