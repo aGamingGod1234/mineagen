@@ -151,7 +151,10 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 			boundaryX: s.origin.x, boundaryZ: s.origin.z, boundaryRadius: within });
 		if (end) return end;
 		// A walk toward the sound itself is tried once from each spot: reached or not, that estimate is given up.
-		if (dest.heard) s.heardDropped.push({ x: dest.x, y: dest.y, z: dest.z });
+		const dropped = dest.heard ? { x: dest.x, y: dest.y, z: dest.z } : null;
+		if (dropped) s.heardDropped.push(dropped);
+		// A dig toward the sound that stops for danger has not used the sound up: a resumed search heads for it again.
+		const danger = why => { s.heardDropped = s.heardDropped.filter(d => d !== dropped); return finish('FIND_DANGER', why); };
 		// The walk got next to the sound but a wall stands between (the g4 room's north wall, 2 blocks from where the walk
 		// stopped): as a player who hears the pool right behind the stone, the body tunnels on through toward it, past it by
 		// a few blocks, until the frame shows. Lava the tunnel opens is plugged by the dig's own guard.
@@ -168,7 +171,7 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 				o = await body.observe();
 			}
 			s.walked += distance(from, o.player);
-			if (stop || safety()) return finish('FIND_DANGER', safety() ?? stop);
+			if (stop || safety()) return danger(safety() ?? stop);
 			if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
 			if (distance(from, o.player) >= 0.5) continue;
 		}
@@ -189,7 +192,7 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 				o = await body.observe();
 			}
 			s.walked += distance(from, o.player);
-			if (stop || safety()) return finish('FIND_DANGER', safety() ?? stop);
+			if (stop || safety()) return danger(safety() ?? stop);
 			if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
 			// Stairs stop where the lava sounds level with the head (or at the depth alone); the last blocks to the sound are a
 			// flat tunnel at that depth.
@@ -204,7 +207,7 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 					o = await body.observe();
 				}
 				s.walked += distance(across, o.player);
-				if (stop || safety()) return finish('FIND_DANGER', safety() ?? stop);
+				if (stop || safety()) return danger(safety() ?? stop);
 				if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
 			}
 			if (distance(from, o.player) >= 0.5) continue;

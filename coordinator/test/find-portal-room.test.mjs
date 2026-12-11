@@ -173,6 +173,11 @@ test('heard-lava digs keep to the search circle and a safety stop from the step 
 		const dug = b.calls.filter(c => c.type === 'dig_to');
 		assert.equal(dug.length, 2, 'no tunnel after the step down stopped at lava');
 		for (const c of dug) assert.equal(c.args.boundaryRadius, 40);
+		// The sound is not used up by a danger stop: the resumed search heads for it again.
+		const before = b.calls.length;
+		Object.assign(b.o.player, { y: 36, z: 0 });
+		await searchFor(target, b, { within: 40 });
+		assert.ok(b.calls.slice(before).some(c => c.type === 'travel_to' && c.args.z > 10), 'resume walks toward the heard lava');
 	} finally {
 		if (was === undefined) delete process.env.MINEAGEN_FIND_HEARD_LAVA; else process.env.MINEAGEN_FIND_HEARD_LAVA = was;
 	}
