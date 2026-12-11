@@ -19,7 +19,7 @@ import {normalizeReflexEntries,DEFAULT_REFLEXES} from '../../coordinator/src/ref
 import {finishRun,EDIT_LOOP_HELP,FIXTURE_OUTCOME_HELP} from './lib/fixture-run.mjs';
 // The room's verdict goes through finishRun into room.json and room-summary.json (one row); result.json stays the
 // detailed report. PASS: at least PEARL_BAR (6) pearls held inside the window, no death, no error.
-const USAGE='Usage: [STANDIN=roof|until|count] [PEARL_BAR=6] [DEFAULTS=1] test-warped-pearl-live.mjs CHECKPOINT OUT JAR [salt=1] [gameTicks=24000] [--strict|--descriptive] under slot.sh live';
+const USAGE='Usage: [STANDIN=roof|until|count|model] [PEARL_BAR=6] [DEFAULTS=1] test-warped-pearl-live.mjs CHECKPOINT OUT JAR [salt=1] [gameTicks=24000] [--strict|--descriptive] under slot.sh live';
 const cli=process.argv.slice(2);
 if(cli.includes('--help')){console.log(USAGE+'\n'+EDIT_LOOP_HELP+'\n'+FIXTURE_OUTCOME_HELP);process.exit(0);}
 const strict=!cli.includes('--descriptive');
@@ -177,16 +177,18 @@ try{
  // The window is play: raised to the fixture rate until it ends (see finally).
  readDamage=await damageCounter(text=>s.command(text),'Probe');damage0=await readDamage();
  await s.fastRate();wall0=Date.now();timer=await s.gameTimer();
- if(DEFAULTS&&['until','roof','count'].includes(STANDIN)){
+ if(DEFAULTS&&['until','roof','count','model'].includes(STANDIN)){
   // All of them, as the coordinator arms them (more than the 12 a model may set, so not through setRules).
   s.revision+=1;await s.bridge.send('reflex_update',s.record.agentId,{revision:s.revision,rules:DEFAULT_REFLEXES.map(rule=>({...structuredClone(rule),coordinatorDefault:true})),yield:false});
   let armed=false;for(let i=0;i<40&&!armed;i++){armed=(await s.observe()).reflexes?.revision===s.revision;if(!armed)await sleep(100);}
   if(!armed)throw Error(`default reflexes (revision ${s.revision}) never echoed`);
  }
  result.defaultReflexes=DEFAULTS;
+ // Every stand-in holds the best carried sword (WEAPON names it).
+ const weapon=process.env.WEAPON??['minecraft:diamond_sword','minecraft:iron_sword','minecraft:stone_sword','minecraft:wooden_sword'].find(id=>facts.inventory.items.some(i=>i.itemId===id))??'minecraft:iron_sword';
  if(STANDIN==='until'){
   startTicks=await gameTicks();started=now();active=true;result.startedAt=new Date(Date.now()).toISOString();result.startGameTicks=startTicks;result.untilCalls=[];
-  await select('minecraft:iron_sword');
+  await select(weapon);
   while(!dead&&(await gameTicks())-startTicks<ticks){
    await observe();if(dead)break;
    if(facts.player.foodLevel<18&&await select('minecraft:cooked_beef')){await act('use_item',{durationMs:1800,expectedItemId:'minecraft:cooked_beef'});await select('minecraft:iron_sword');}
@@ -201,7 +203,7 @@ try{
  if(STANDIN==='roof'){
   startTicks=await gameTicks();started=now();active=true;result.startedAt=new Date(Date.now()).toISOString();result.startGameTicks=startTicks;result.untilCalls=[];
   const food=()=>facts.inventory.items.find(i=>['minecraft:cooked_beef','minecraft:bread'].includes(i.itemId))?.itemId;
-  await select('minecraft:iron_sword');
+  await select(weapon);
   while(!dead&&(await gameTicks())-startTicks<ticks){
    await observe();if(dead)break;
    if((facts.player.foodLevel<18||facts.player.health<12)&&food()&&await select(food())){await act('use_item',{durationMs:1800,expectedItemId:food()});await select('minecraft:iron_sword');}
@@ -227,10 +229,10 @@ try{
   // CALL_TIMEOUT_MS / FLEE_AT (d41-big-pearls): the live model's short calls (15-30 s) and fleeAtHealth 10-12.
   startTicks=await gameTicks();started=now();active=true;result.startedAt=new Date(Date.now()).toISOString();result.startGameTicks=startTicks;result.untilCalls=[];
   const think=Number(process.env.THINK_MS??5000),food=()=>facts.inventory.items.find(i=>['minecraft:cooked_beef','minecraft:bread'].includes(i.itemId))?.itemId;
-  await select('minecraft:iron_sword');
+  await select(weapon);
   while(!dead&&(await gameTicks())-startTicks<ticks){
    await s.clock.sleep(think);await observe();if(dead)break;
-   if((facts.player.foodLevel<18||facts.player.health<12)&&food()&&await select(food())){await act('use_item',{durationMs:1800,expectedItemId:food()});await select('minecraft:iron_sword');if(dead)break;}
+   if((facts.player.foodLevel<18||facts.player.health<12)&&food()&&await select(food())){await act('use_item',{durationMs:1800,expectedItemId:food()});await select(weapon);if(dead)break;}
    const held=facts.inventory.items.filter(i=>i.itemId==='minecraft:ender_pearl').reduce((n,i)=>n+i.count,0);
    const leftMs=Math.max(1000,Math.min(600000,(ticks-((await gameTicks())-startTicks))*50));
    const e=facts.entities.filter(x=>x.type==='minecraft:enderman'&&x.visible!==false&&x.perceivedBy!=='sound'&&x.distance<=24).sort((a,b)=>a.distance-b.distance)[0];
@@ -242,8 +244,39 @@ try{
    if(['NO_TARGET_SEEN','AREA_CLEARED'].includes(r.reasonCode))await scan();
   }
  }
- if(STANDIN!=='until'&&STANDIN!=='roof'&&STANDIN!=='count'){await setRules([gaze]);startTicks=await gameTicks();started=now();active=true;result.startedAt=new Date(Date.now()).toISOString();result.startGameTicks=startTicks;await canopy();}
- while(STANDIN!=='until'&&STANDIN!=='roof'&&STANDIN!=='count'&&!dead&&(await gameTicks())-startTicks<ticks){
+ if(STANDIN==='model'){
+  // The model's call shape (27 Nov armoured games; 9 Dec warped save points, unarmoured, stone sword): one untimed
+  // fight_until (enderman -> ender_pearl, roof:true, collect, fleeAtHealth 12, the best carried sword; WEAPON names it) per turn, a model turn (THINK_MS game ms, default 5000) before each call, eating under 14 health or
+  // 18 food, and after a quiet hand-back a walk to new ground (travel_to WALK_ON blocks, default 24, on a salted heading)
+  // before calling again. It gives up the forest after GIVE_UP hand-backs in a row without a new pearl (default 4; the
+  // live model left after 2 to 8) or at UNTIL_COUNT pearls (default 12).
+  startTicks=await gameTicks();started=now();active=true;result.startedAt=new Date(Date.now()).toISOString();result.startGameTicks=startTicks;result.untilCalls=[];
+  const think=Number(process.env.THINK_MS??5000),giveUp=Number(process.env.GIVE_UP??4),target=Number(process.env.UNTIL_COUNT??12),walkOn=Number(process.env.WALK_ON??24);
+  const food=()=>facts.inventory.items.find(i=>['minecraft:cooked_beef','minecraft:bread'].includes(i.itemId))?.itemId;
+  const pearlsHeld=()=>facts.inventory.items.filter(i=>i.itemId==='minecraft:ender_pearl').reduce((n,i)=>n+i.count,0);
+  let empty=0,heading=(repeat*137)%360-180;
+  await select(weapon);
+  while(!dead&&(await gameTicks())-startTicks<ticks){
+   await s.clock.sleep(think);await observe();if(dead)break;
+   if((facts.player.foodLevel<18||facts.player.health<14)&&food()&&await select(food())){await act('use_item',{durationMs:1800,expectedItemId:food()});await select(weapon);if(dead)break;}
+   const held=pearlsHeld();if(held>=target){result.stoppedBecause='TARGET_HELD';break;}
+   const leftMs=Math.max(1000,Math.min(600000,(ticks-((await gameTicks())-startTicks))*50));
+   let args={mob:'minecraft:enderman',untilItem:'minecraft:ender_pearl',untilCount:target,weapon,roof:true,collect:true,fleeAtHealth:12};
+   const normalized=validateAction({type:'fight_until',...args});args={...args,timeoutMs:Math.min(normalized.timeoutMs??180000,leftMs)};
+   const r=await act('fight_until',args);
+   const after=pearlsHeld();
+   result.untilCalls.push({atSeconds:(now()-started)/1000,type:'fight_until',pearlsBefore:held,pearlsAfter:after,health:facts.player.health,state:r.state,reason:r.reasonCode,message:String(r.message??'').slice(0,1800)});await save();
+   if(r.reasonCode==='AGENT_DEAD'||dead)break;
+   empty=after>held?0:empty+1;
+   if(empty>=giveUp){result.stoppedBecause='GAVE_UP';break;}
+   if(['NO_TARGET_SEEN','AREA_CLEARED','FOREST_SEARCHED_OUT'].includes(r.reasonCode)){
+    heading=((heading+180+97)%360)-180;await act('travel_to',{yaw:heading,distance:walkOn,tolerance:2,timeoutMs:30000});
+   }
+  }
+  result.giveUps=result.stoppedBecause==='GAVE_UP'?1:0;
+ }
+ if(STANDIN!=='until'&&STANDIN!=='roof'&&STANDIN!=='count'&&STANDIN!=='model'){await setRules([gaze]);startTicks=await gameTicks();started=now();active=true;result.startedAt=new Date(Date.now()).toISOString();result.startGameTicks=startTicks;await canopy();}
+ while(STANDIN!=='until'&&STANDIN!=='roof'&&STANDIN!=='count'&&STANDIN!=='model'&&!dead&&(await gameTicks())-startTicks<ticks){
   await observe();if(dead)break;
   const pearl=facts.items.find(i=>i.itemId==='minecraft:ender_pearl'&&i.distance<8);
   if(pearl){const exit=result.openHunt?null:await openExit(pearl);await act('pick_up_item',{targetSelector:pearl.stableId});if(exit)await closeExit(exit);else await go(center);continue;}

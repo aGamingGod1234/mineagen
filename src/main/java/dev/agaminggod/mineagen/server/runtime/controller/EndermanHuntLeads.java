@@ -91,6 +91,19 @@ final class EndermanHuntLeads {
 		return best;
 	}
 
+	/** The most recent live sighting, inside the area or out, of an enderman not left or skipped; null when none. */
+	Lead latest(long nowMs, Predicate<UUID> skip) {
+		Lead best = null;
+		long bestMs = Long.MIN_VALUE;
+		for (Map.Entry<UUID, Sighting> entry : sightings.entrySet()) {
+			Sighting s = entry.getValue();
+			if (nowMs - s.seenMs() > lifetimeMs || left.contains(entry.getKey()) || skip.test(entry.getKey()) || s.seenMs() < bestMs) continue;
+			bestMs = s.seenMs();
+			best = new Lead(entry.getKey(), s.at());
+		}
+		return best;
+	}
+
 	boolean left(UUID id) {
 		return left.contains(id);
 	}
