@@ -6,6 +6,7 @@ const PORTAL_STOCK_TURNS = 2;
 const PORTAL_STOCK_MS = 360_000;
 const NETHER_KIT_ATTEMPTS = 2;
 const NETHER_KIT_OBTAIN_MS = 360_000;
+const EYE_PICKUP_AFTER = new Set(['SUCCEEDED', 'FAILED', 'TIMED_OUT', 'INTERRUPTED']);
 // #prepareNetherKit's answer for a portal walk whose kit check passed (or let a shortage go after its tries): the walk goes
 // on, and stock.portalGate does not turn it again for food (#336: the kit passed at 128 points, then the stock gate sent
 // the bot out for 256).
@@ -1095,8 +1096,10 @@ export class NativeToolRuntime {
 	 * inside a blocking run so danger stops it, capped at EYE_PICKUP_MS. The result gains eyePickup and a message line.
 	 */
 	async #eyePickupAfter(request, record, result, { eyesBefore, flightsBefore }) {
-		if (result === null || typeof result !== 'object' || Array.isArray(result) || result.state !== 'SUCCEEDED') return result;
-		if (this.#actions.has(record.agentId) || this.#programRuns.has(record.agentId) || this.#blockingToolRuns.has(record.agentId)) return result;
+		// A sequence can throw and then fail or time out on a later step: the eye is gone all the same. pickUpThrownEye
+		// itself proves the throw (fewer eyes held and a flight seen), so only a cancelled call or a busy body skips it.
+		if (result === null || typeof result !== 'object' || Array.isArray(result) || !EYE_PICKUP_AFTER.has(result.state)) return result;
+		if (this.#actions.has(record.agentId) || this.#programRuns.has(record.agentId) || this.#blockingToolRuns.has(record.agentId) || this.#reflexes.firing(record.agentId)) return result;
 		const epoch = this.#executionEpoch(record.agentId);
 		let summary;
 		try {
