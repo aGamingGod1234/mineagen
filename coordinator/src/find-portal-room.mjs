@@ -6,6 +6,9 @@ export const heardLavaSteer = (environment = process.env) => getSwitch('find.hea
 const SOUND_YAW = Object.freeze({ front: 0, front_right: 45, right: 90, back_right: 135, back: 180, back_left: -135, left: -90, front_left: -45 });
 // A heard source this close (horizontally) to where the body stood is given up: reached with no frame in view.
 const HEARD_THERE = 4;
+// A tunnel toward a sound heard behind a wall aims this many blocks past the estimate: the estimate is coarse (eighth of a
+// turn, rounded distance) and the pool sits at the near edge of the room.
+const PAST_SOUND = 4;
 /**
  * Where the nearest lava the body hears lies, from its direction, height word and distance (the room's pool, or a decoy
  * cave pool): { x, y, z } or null. Lava above the feet is skipped; the room's pool lies at or below a passage floor.
@@ -123,6 +126,21 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 		if (end) return end;
 		// A walk toward the sound itself is tried once from each spot: reached or not, that estimate is given up.
 		if (dest.heard) s.heardDropped.push({ x: dest.x, y: dest.y, z: dest.z });
+		// The walk got next to the sound but a wall stands between (the g4 room's north wall, 2 blocks from where the walk
+		// stopped): as a player who hears the pool right behind the stone, the body tunnels on through toward it, past it by
+		// a few blocks, until the frame shows. Lava the tunnel opens is plugged by the dig's own guard.
+		const near = Math.hypot(dest.x - o.player.x, dest.z - o.player.z);
+		if (dest.heard && near <= HEARD_THERE + 1 && left() > 5000 && !arrival()) {
+			const from = { ...o.player };
+			const ux = (dest.x - o.player.x) / Math.max(near, 0.5), uz = (dest.z - o.player.z) / Math.max(near, 0.5);
+			const tunnel = await body.act('dig_to', { pattern: 'tunnel', x: Math.floor(dest.x + ux * PAST_SOUND), z: Math.floor(dest.z + uz * PAST_SOUND),
+				maxBlocks: 10, stopWhenSeen: FRAME, timeoutMs: Math.floor(Math.min(left(), 20_000)) }, { watch: nearFrame });
+			o = await body.observe();
+			s.walked += distance(from, o.player);
+			if (tunnel?.interruptedBy || safety()) return finish('FIND_DANGER', safety() ?? tunnel.interruptedBy);
+			if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
+			if (distance(from, o.player) >= 0.5) continue;
+		}
 		// The room lies below a drop the walk will not take unseen (its stairs, or a corridor floor 3-6 blocks over it): as a
 		// player who hears the pool below, the body digs stairs down toward the sound until the frame comes into view.
 		if (dest.heard && result?.state !== 'SUCCEEDED' && distance(before, o.player) < 0.5 && left() > 5000 && Math.floor(dest.y) < Math.floor(o.player.y)) {
