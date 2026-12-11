@@ -485,7 +485,7 @@ public final class ServerDigController implements ServerController {
 
 	/**
 	 * dig.heardLavaOpen: whether {@code cell} may be opened although lava is heard near it. Only on a level tunnel step that is
-	 * not a lava search, with a block to plug with, no lava seen beside the cell, and the heard lava neither above the cell (it
+	 * not a lava search, with a block to plug with, no lava seen beside the cell, and the heard lava neither over the head (it
 	 * would pour onto the body) nor below the feet (the floor could give onto it).
 	 */
 	private boolean opensPastHeard(ServerPlayer player, BlockPos cell) {
@@ -496,7 +496,10 @@ public final class ServerDigController implements ServerController {
 		java.util.List<Vec3> heard = dev.agaminggod.mineagen.server.perception.HearingPerception.lavaHeardPoints(player, cell,
 				dev.agaminggod.mineagen.server.runtime.ServerActionExecutor.LAVA_HEARD_REACH);
 		if (heard.isEmpty()) return false;
-		for (Vec3 point : heard) if (point.y > cell.getY() + 1.25D || point.y < feet.getY()) return false;
+		// A pop sounds at the top of its lava block: lava level with the feet or the head of the 2-tall cut pops at most 2 over
+		// the feet (the g4 portal room's channel sits at head height when the cut comes in a block low); lava over the head pops
+		// higher and would pour in.
+		for (Vec3 point : heard) if (point.y > feet.getY() + 2.25D || point.y < feet.getY()) return false;
 		return true;
 	}
 	/** How far a heard lava source may be to turn toward it, how close counts as there, and checks (one a second) without closing in. */
