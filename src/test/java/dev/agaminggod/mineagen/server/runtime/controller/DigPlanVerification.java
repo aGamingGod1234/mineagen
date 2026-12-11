@@ -98,6 +98,9 @@ public final class DigPlanVerification {
 		check(new BlockPos(0, 3, 12).equals(ServerDigController.pickHeard(heard, ear, java.util.List.of(new BlockPos(-8, 10, 4)))),
 				"heard lava: a source given up is not taken again");
 		check(ServerDigController.pickHeard(java.util.List.of(), ear, java.util.List.of()) == null, "heard lava: nothing heard, no turn");
+		check(ServerDigController.heardLeft(new BlockPos(1, 0, 1), ear) == 10,
+				"heard lava ten below the stairs is not reached when the stairs stand over it");
+		check(ServerDigController.heardLeft(new BlockPos(2, 9, 0), ear) == 2, "heard lava one below the feet, two across, is reached");
 		check(ServerDigController.heardShape(new BlockPos(0, 9, 8), ear, ServerDigController.Pattern.STAIRS_DOWN) == ServerDigController.Pattern.TUNNEL,
 				"heard lava one below the feet (its surface at the feet) is tunnelled to, even on stairs down");
 		check(ServerDigController.heardShape(new BlockPos(0, 6, 8), ear, ServerDigController.Pattern.TUNNEL) == ServerDigController.Pattern.STAIRS_DOWN,

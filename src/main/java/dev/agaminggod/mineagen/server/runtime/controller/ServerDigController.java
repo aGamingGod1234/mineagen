@@ -483,7 +483,7 @@ public final class ServerDigController implements ServerController {
 	private void steerTowardHeard(ServerPlayer player) {
 		BlockPos at = player.blockPosition();
 		if (heardSteer != null) {
-			int left = horizontal(heardSteer, at);
+			int left = heardLeft(heardSteer, at);
 			if (left <= HEARD_STEER_THERE) dropHeard("reached");
 			else if (left < heardBest) {
 				heardBest = left;
@@ -494,7 +494,7 @@ public final class ServerDigController implements ServerController {
 		BlockPos cell = pickHeard(dev.agaminggod.mineagen.server.perception.HearingPerception.lavaHeardPoints(player, at, HEARD_STEER_RADIUS), at, heardDropped);
 		if (cell == null) return;
 		heardSteer = cell;
-		heardBest = horizontal(cell, at);
+		heardBest = heardLeft(cell, at);
 		heardStale = 0;
 		heardSteers++;
 		if (notes.size() < 8) notes.add("turned toward lava heard at " + cell(cell) + ", " + heardBest + " blocks off");
@@ -515,6 +515,14 @@ public final class ServerDigController implements ServerController {
 		if (notes.size() < 8) notes.add("left the lava heard at " + cell(heardSteer) + " (" + why + ")");
 		heardDropped.add(heardSteer);
 		heardSteer = null;
+	}
+
+	/**
+	 * Blocks still to go to heard lava: across, plus the height above its surface (the lava cell's top is one above it). A pool
+	 * ten blocks under the stairs is not reached when the stairs stand over it.
+	 */
+	static int heardLeft(BlockPos heard, BlockPos at) {
+		return horizontal(heard, at) + Math.max(0, at.getY() - heard.getY() - 1);
 	}
 
 	private static int horizontal(BlockPos a, BlockPos b) {
