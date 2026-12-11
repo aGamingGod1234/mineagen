@@ -139,3 +139,22 @@ test('a body already within a block of the eye does not step, and the pickup tak
 	assert.equal(out.outcome, 'picked_up');
 	assert.ok(!body.acts.includes('move_to'));
 });
+
+test('an eye last seen still falling is not stepped to: the step goes to where it lies once a look down finds it', async () => {
+	// Seen 10 blocks up at z 12 and gone from view after the walk; it lies on the ground at x 1.7, z 13.5.
+	const body = fakeBody({ stopShort: 1.6, reach: 1, droppedAt: { x: 0, y: 74, z: 12 } });
+	const observe = body.observe;
+	let lookedDown = false;
+	body.observe = async () => {
+		const o = await observe();
+		if (o.items.length) o.items = body.acts.includes('travel_to') ? (lookedDown ? [{ ...o.items[0], x: 1.7, y: 64, z: 13.5 }] : []) : o.items;
+		return o;
+	};
+	const calls = [];
+	const act = body.act;
+	body.act = async (type, args) => { calls.push([type, args]); if (type === 'look_at' && args.y < 64) lookedDown = true; return act(type, args); };
+	await pickUpThrownEye(body, { eyesBefore: 4, flightsBefore: [] });
+	const step = calls.find(([type]) => type === 'move_to');
+	assert.ok(step, 'stepped once the eye was seen lying');
+	assert.deepEqual([step[1].x, step[1].z], [1.7, 13.5]);
+});

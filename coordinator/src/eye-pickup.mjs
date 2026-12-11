@@ -128,12 +128,26 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 	}
 	// Close by and still more than a block off: step onto the eye's cell once, as a player walks over an item to take it
 	// (eye rooms: the pickups that left the eye ended 1.4-1.8 blocks off it, the ones that took it within 1.2).
-	let steppedOn = false;
+	// Only onto where the eye lies now: one last seen still falling drifts 1.5-2.5 blocks before it lands, and a step to that
+	// old spot walked past it and left it behind the body (eye rooms: 3 of 3 such steps lost the eye). Look down at it once to
+	// see where it lies.
+	let steppedOn = false, lookedDown = false;
+	const lying = () => { const now = tracked(); return now && Math.abs(now.y - o.player.y) <= 2 ? now : null; };
 	const stepOn = async () => {
-		const off = Math.hypot(item.x - o.player.x, item.z - o.player.z);
-		if (steppedOn || off <= 1 || off > STEP_ON_BLOCKS) return null;
+		if (steppedOn) return null;
+		let at = lying();
+		if (!at && !lookedDown) {
+			lookedDown = true;
+			const look = await act('look_at', { x: item.x, y: Math.min(item.y, o.player.y) - 1, z: item.z });
+			if (look.stop) return look;
+			at = lying();
+		}
+		if (!at) return null;
+		item = at;
+		const off = Math.hypot(at.x - o.player.x, at.z - o.player.z);
+		if (off <= 1 || off > STEP_ON_BLOCKS) return null;
 		steppedOn = true;
-		const step = await act('move_to', { x: item.x, y: Math.abs(item.y - o.player.y) <= 2 ? item.y : o.player.y, z: item.z, tolerance: 0.5, sprint: false });
+		const step = await act('move_to', { x: at.x, y: at.y, z: at.z, tolerance: 0.5, sprint: false });
 		item = tracked() ?? item;
 		return step;
 	};
