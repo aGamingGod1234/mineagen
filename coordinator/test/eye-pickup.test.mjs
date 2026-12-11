@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickUpThrownEye, usesItem, flightKeys, eyePickupEnabled, eyePickupLine } from '../src/eye-pickup.mjs';
+import { usesItem, flightKeys, eyePickupEnabled, eyePickupLine } from '../src/eye-pickup.mjs';
+import { pickUpThrownEye } from './helpers/checked-body.mjs';
 
 const EYE = 'minecraft:ender_eye';
 const inv = n => ({ items: n > 0 ? [{ itemId: EYE, count: n }] : [] });
@@ -17,7 +18,7 @@ function fakeBody({ outcome = 'dropped', droppedAt = { x: 0, y: 64, z: 12 }, hos
 			player: { ...at, health: 20 }, inventory: inv(held),
 			entities: [...(t < 3000 && !frame ? [{ type: 'minecraft:eye_of_ender', x: 0, y: 66, z: 1 + t / 300 }] : []), ...(hostile ? [{ type: 'minecraft:zombie', hostile: true, x: 3, y: 64, z: 0, distance: 3 }] : [])],
 			threats: hostile ? { entries: [{ type: 'minecraft:zombie', distance: 3 }] } : undefined,
-			items: lying && seenDrop ? [{ itemId: EYE, stableId: 'eye-1', ...droppedAt }] : [],
+			items: lying && seenDrop ? [{ itemId: EYE, stableId: '6f1cd12f-2aa0-4a2b-b03b-d586a57a973f', ...droppedAt }] : [],
 			perception: { events: t >= 4000 && !frame ? [flight] : [] },
 		}),
 		act: async (type, args) => {
