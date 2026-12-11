@@ -184,6 +184,8 @@ try{
   if(!armed)throw Error(`default reflexes (revision ${s.revision}) never echoed`);
  }
  result.defaultReflexes=DEFAULTS;
+ // Every stand-in holds the best carried sword (WEAPON names it).
+ const weapon=process.env.WEAPON??['minecraft:diamond_sword','minecraft:iron_sword','minecraft:stone_sword','minecraft:wooden_sword'].find(id=>facts.inventory.items.some(i=>i.itemId===id))??'minecraft:iron_sword';
  if(STANDIN==='until'){
   startTicks=await gameTicks();started=now();active=true;result.startedAt=new Date(Date.now()).toISOString();result.startGameTicks=startTicks;result.untilCalls=[];
   await select(weapon);
@@ -201,7 +203,6 @@ try{
  if(STANDIN==='roof'){
   startTicks=await gameTicks();started=now();active=true;result.startedAt=new Date(Date.now()).toISOString();result.startGameTicks=startTicks;result.untilCalls=[];
   const food=()=>facts.inventory.items.find(i=>['minecraft:cooked_beef','minecraft:bread'].includes(i.itemId))?.itemId;
-  const weapon=process.env.WEAPON??['minecraft:diamond_sword','minecraft:iron_sword','minecraft:stone_sword','minecraft:wooden_sword'].find(id=>facts.inventory.items.some(i=>i.itemId===id))??'minecraft:iron_sword';
   await select(weapon);
   while(!dead&&(await gameTicks())-startTicks<ticks){
    await observe();if(dead)break;
@@ -252,7 +253,6 @@ try{
   startTicks=await gameTicks();started=now();active=true;result.startedAt=new Date(Date.now()).toISOString();result.startGameTicks=startTicks;result.untilCalls=[];
   const think=Number(process.env.THINK_MS??5000),giveUp=Number(process.env.GIVE_UP??4),target=Number(process.env.UNTIL_COUNT??12),walkOn=Number(process.env.WALK_ON??24);
   const food=()=>facts.inventory.items.find(i=>['minecraft:cooked_beef','minecraft:bread'].includes(i.itemId))?.itemId;
-  const weapon=process.env.WEAPON??['minecraft:diamond_sword','minecraft:iron_sword','minecraft:stone_sword','minecraft:wooden_sword'].find(id=>facts.inventory.items.some(i=>i.itemId===id))??'minecraft:iron_sword';
   const pearlsHeld=()=>facts.inventory.items.filter(i=>i.itemId==='minecraft:ender_pearl').reduce((n,i)=>n+i.count,0);
   let empty=0,heading=(repeat*137)%360-180;
   await select(weapon);
