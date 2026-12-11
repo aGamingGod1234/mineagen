@@ -7,7 +7,7 @@ const EYE = 'minecraft:ender_eye';
 const inv = n => ({ items: n > 0 ? [{ itemId: EYE, count: n }] : [] });
 
 // A body on flat ground: the thrown eye flies 12 blocks along +z and drops at 0,64,12 (or shatters, or flies unseen).
-function fakeBody({ outcome = 'dropped', droppedAt = { x: 0, y: 64, z: 12 }, hostile = false, eyes = 4, seenDrop = true, frame = false, walkFails = false, unseen = false } = {}) {
+function fakeBody({ outcome = 'dropped', droppedAt = { x: 0, y: 64, z: 12 }, hostile = false, eyes = 4, seenDrop = true, frame = false, walkFails = false, unseen = false, stopShort = 1, reach = Infinity } = {}) {
 	let t = 0, held = eyes - 1, at = { x: 0, y: 64, z: 0 }, lying = outcome === 'dropped' && !frame;
 	const acts = [];
 	let turned = false;
@@ -28,9 +28,10 @@ function fakeBody({ outcome = 'dropped', droppedAt = { x: 0, y: 64, z: 12 }, hos
 			if (type === 'look_at' && args.z > 6) turned = true;
 			t += type === 'wait' ? args.durationMs : type === 'travel_to' ? 3000 : 500;
 			if (type === 'travel_to' && walkFails) return { state: 'FAILED', reasonCode: 'NO_ROUTE' };
-			if (type === 'travel_to') at = { x: args.x, y: 64, z: args.z - 1 };
+			if (type === 'travel_to') at = { x: args.x, y: 64, z: args.z - stopShort };
+			if (type === 'move_to') at = { x: args.x, y: 64, z: args.z };
 			if (type === 'travel_to' && lying && Math.hypot(droppedAt.x - args.x, droppedAt.z - args.z) < 1 && !seenDrop) { lying = false; held += 1; }
-			if (type === 'pick_up_item' && lying) { lying = false; held += 1; }
+			if (type === 'pick_up_item' && lying && Math.hypot(droppedAt.x - at.x, droppedAt.z - at.z) <= reach) { lying = false; held += 1; }
 			return { state: 'SUCCEEDED' };
 		},
 	};
@@ -117,4 +118,24 @@ test('a walk to the eye that falls short (seen still falling, high up) still tri
 	const out = await pickUpThrownEye(body, { eyesBefore: 4, flightsBefore: [] });
 	assert.equal(out.outcome, 'picked_up');
 	assert.equal(calls.find(([type]) => type === 'travel_to')[1].y, undefined);
+});
+
+test('a walk that stops 1.6 blocks off the eye steps onto its cell before the pickup, which only reaches 1 block', async () => {
+	const body = fakeBody({ stopShort: 1.6, reach: 1 });
+	const calls = [];
+	const act = body.act;
+	body.act = async (type, args) => { calls.push([type, args]); return act(type, args); };
+	const out = await pickUpThrownEye(body, { eyesBefore: 4, flightsBefore: [] });
+	assert.equal(out.outcome, 'picked_up');
+	const step = calls.find(([type]) => type === 'move_to');
+	assert.ok(step, 'stepped onto the eye');
+	assert.deepEqual([step[1].x, step[1].z, step[1].tolerance, step[1].sprint], [0, 12, 0.5, false]);
+	assert.equal(calls.filter(([type]) => type === 'move_to').length, 1);
+});
+
+test('a body already within a block of the eye does not step, and the pickup takes it', async () => {
+	const body = fakeBody({ stopShort: 0.8, reach: 1 });
+	const out = await pickUpThrownEye(body, { eyesBefore: 4, flightsBefore: [] });
+	assert.equal(out.outcome, 'picked_up');
+	assert.ok(!body.acts.includes('move_to'));
 });

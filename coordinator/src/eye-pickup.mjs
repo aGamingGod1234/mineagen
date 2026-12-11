@@ -11,6 +11,8 @@ const EYE = 'minecraft:ender_eye';
 export const EYE_PICKUP_MS = 45_000;
 // An eye's flight lasts about 4 s (80 ticks); its receipt comes at the end.
 const FLIGHT_WATCH_MS = 6_000;
+// The step onto the eye's cell is a short walk only: farther off, travel_to and the pickup's own route do the walking.
+const STEP_ON_BLOCKS = 4;
 const point = p => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k]));
 const flights = o => (o?.perception?.events ?? []).filter(e => e?.type === 'eye_of_ender_flight' && point(e.from));
 export const flightKeys = o => flights(o).map(e => e.flightId ?? e.sequence);
@@ -124,6 +126,20 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		walked = walk.result;
 		item = tracked() ?? item;
 	}
+	// Close by and still more than a block off: step onto the eye's cell once, as a player walks over an item to take it
+	// (eye rooms: the pickups that left the eye ended 1.4-1.8 blocks off it, the ones that took it within 1.2).
+	let steppedOn = false;
+	const stepOn = async () => {
+		const off = Math.hypot(item.x - o.player.x, item.z - o.player.z);
+		if (steppedOn || off <= 1 || off > STEP_ON_BLOCKS) return null;
+		steppedOn = true;
+		const step = await act('move_to', { x: item.x, y: Math.abs(item.y - o.player.y) <= 2 ? item.y : o.player.y, z: item.z, tolerance: 0.5, sprint: false });
+		item = tracked() ?? item;
+		return step;
+	};
+	const stepped = await stepOn();
+	if (regained()) return done('picked_up');
+	if (stepped?.stop) return done('stopped', { stoppedBy: stepped.stop });
 	let take = null;
 	// Twice at most: an eye floating on water drifts while the body comes up to it.
 	for (let tries = 0; tries < 2 && !regained(); tries++) {
@@ -134,6 +150,9 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		const now = tracked();
 		if (!now) break;
 		item = now;
+		const again = await stepOn();
+		if (regained()) return done('picked_up');
+		if (again?.stop) return done('stopped', { stoppedBy: again.stop });
 	}
 	const reasonCode = take?.result?.reasonCode ?? walked?.reasonCode ?? null;
 	return done(NO_WAY_CODES.has(reasonCode) ? 'not_reached' : 'not_picked_up', { reasonCode });
