@@ -13,6 +13,8 @@ export const EYE_PICKUP_MS = 45_000;
 const FLIGHT_WATCH_MS = 6_000;
 // The step onto the eye's cell is a short walk only: farther off, travel_to and the pickup's own route do the walking.
 const STEP_ON_BLOCKS = 4;
+// A step of at most 4 blocks takes about a second; past this it is stuck.
+const STEP_ON_MS = 10_000;
 const point = p => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k]));
 const flights = o => (o?.perception?.events ?? []).filter(e => e?.type === 'eye_of_ender_flight' && point(e.from));
 export const flightKeys = o => flights(o).map(e => e.flightId ?? e.sequence);
@@ -59,7 +61,8 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		if (stop) return { stop };
 		if (left() < 1000) return { stop: 'TIME_CAP' };
 		const timed = ['travel_to', 'pick_up_item'].includes(type);
-		const result = await body.act(type, timed ? { ...args, timeoutMs: Math.floor(left()) } : args);
+		const timeoutMs = type === 'navigate_to' ? Math.floor(Math.min(left(), STEP_ON_MS)) : timed ? Math.floor(left()) : undefined;
+		const result = await body.act(type, timeoutMs === undefined ? args : { ...args, timeoutMs });
 		o = await body.observe();
 		if (result?.interruptedBy) return { stop: `interrupted (${result.interruptedBy})`, result };
 		const after = unsafe(o);
@@ -149,7 +152,8 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		const off = Math.hypot(at.x - o.player.x, at.z - o.player.z);
 		if (off <= 1 || off > STEP_ON_BLOCKS) return null;
 		steppedOn = true;
-		const step = await act('move_to', { x: at.x, y: at.y, z: at.z, tolerance: 0.5, sprint: false });
+		// navigate_to, not move_to: it takes a timeout, so the step stays inside the pickup's time cap.
+		const step = await act('navigate_to', { x: at.x, y: at.y, z: at.z, tolerance: 0.5, sprint: false });
 		item = tracked() ?? item;
 		return step;
 	};

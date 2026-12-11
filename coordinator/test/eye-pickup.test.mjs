@@ -29,7 +29,7 @@ function fakeBody({ outcome = 'dropped', droppedAt = { x: 0, y: 64, z: 12 }, hos
 			t += type === 'wait' ? args.durationMs : type === 'travel_to' ? 3000 : 500;
 			if (type === 'travel_to' && walkFails) return { state: 'FAILED', reasonCode: 'NO_ROUTE' };
 			if (type === 'travel_to') at = { x: args.x, y: 64, z: args.z - stopShort };
-			if (type === 'move_to') at = { x: args.x, y: 64, z: args.z };
+			if (type === 'navigate_to') at = { x: args.x, y: 64, z: args.z };
 			if (type === 'travel_to' && lying && Math.hypot(droppedAt.x - args.x, droppedAt.z - args.z) < 1 && !seenDrop) { lying = false; held += 1; }
 			if (type === 'pick_up_item' && lying && Math.hypot(droppedAt.x - at.x, droppedAt.z - at.z) <= reach) { lying = false; held += 1; }
 			return { state: 'SUCCEEDED' };
@@ -127,17 +127,18 @@ test('a walk that stops 1.6 blocks off the eye steps onto its cell before the pi
 	body.act = async (type, args) => { calls.push([type, args]); return act(type, args); };
 	const out = await pickUpThrownEye(body, { eyesBefore: 4, flightsBefore: [] });
 	assert.equal(out.outcome, 'picked_up');
-	const step = calls.find(([type]) => type === 'move_to');
+	const step = calls.find(([type]) => type === 'navigate_to');
 	assert.ok(step, 'stepped onto the eye');
 	assert.deepEqual([step[1].x, step[1].z, step[1].tolerance, step[1].sprint], [0, 12, 0.5, false]);
-	assert.equal(calls.filter(([type]) => type === 'move_to').length, 1);
+	assert.ok(step[1].timeoutMs > 0 && step[1].timeoutMs <= 10_000, 'the step is bounded by the time left');
+	assert.equal(calls.filter(([type]) => type === 'navigate_to').length, 1);
 });
 
 test('a body already within a block of the eye does not step, and the pickup takes it', async () => {
 	const body = fakeBody({ stopShort: 0.8, reach: 1 });
 	const out = await pickUpThrownEye(body, { eyesBefore: 4, flightsBefore: [] });
 	assert.equal(out.outcome, 'picked_up');
-	assert.ok(!body.acts.includes('move_to'));
+	assert.ok(!body.acts.includes('navigate_to'));
 });
 
 test('an eye last seen still falling is not stepped to: the step goes to where it lies once a look down finds it', async () => {
@@ -154,7 +155,7 @@ test('an eye last seen still falling is not stepped to: the step goes to where i
 	const act = body.act;
 	body.act = async (type, args) => { calls.push([type, args]); if (type === 'look_at' && args.y < 64) lookedDown = true; return act(type, args); };
 	await pickUpThrownEye(body, { eyesBefore: 4, flightsBefore: [] });
-	const step = calls.find(([type]) => type === 'move_to');
+	const step = calls.find(([type]) => type === 'navigate_to');
 	assert.ok(step, 'stepped once the eye was seen lying');
 	assert.deepEqual([step[1].x, step[1].z], [1.7, 13.5]);
 });
