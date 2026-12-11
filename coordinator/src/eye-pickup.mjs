@@ -48,7 +48,9 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 	// A use that put an eye in a portal frame also takes one from the hand. One eye fewer with no frame in sight is a throw
 	// even when its flight was never seen: a sequence that throws and then walks off turns the body away before the eye is
 	// watched (eye rooms: 0 of 5 picked up after a throw-then-walk sequence, the eye 20 blocks behind).
-	const frameNear = () => [...(o.blocks ?? []), ...(o.sighted?.blocks ?? [])].some(r => r?.blockId === 'minecraft:end_portal_frame' && point(r)
+	// Frames come in blocks, landmarks or the body's block memory (as find-eyes reads them); any of them near is a frame fill.
+	const frameNear = () => [...(o.blocks ?? []), ...(o.sighted?.blocks ?? []), ...(o.landmarks ?? []), ...(body.known?.(o, /^minecraft:end_portal_frame$/)?.blocks ?? [])]
+		.some(r => r?.blockId === 'minecraft:end_portal_frame' && point(r)
 		&& Math.hypot(r.x + 0.5 - o.player.x, r.z + 0.5 - o.player.z) <= 6);
 	if (!(eyesHeld(o) < eyesBefore) || (!newFlight() && !eyeEntity() && frameNear())) return null;
 	const done = (outcome, extra = {}) => ({ outcome, seconds: seconds(), eyesHeld: eyesHeld(o), ...extra });

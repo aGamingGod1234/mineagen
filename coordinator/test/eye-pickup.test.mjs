@@ -157,4 +157,13 @@ test('an eye last seen still falling is not stepped to: the step goes to where i
 	const step = calls.find(([type]) => type === 'move_to');
 	assert.ok(step, 'stepped once the eye was seen lying');
 	assert.deepEqual([step[1].x, step[1].z], [1.7, 13.5]);
+test('a frame fill is known by a frame in landmarks or block memory too, not only in blocks', async () => {
+	for (const where of ['landmarks', 'known']) {
+		const body = fakeBody({ outcome: 'shattered', unseen: true });
+		const frame = { blockId: 'minecraft:end_portal_frame', x: 1, y: 64, z: 1 };
+		if (where === 'known') body.known = (o, pattern) => ({ blocks: pattern.test(frame.blockId) ? [frame] : [] });
+		else { const observe = body.observe; body.observe = async () => ({ ...(await observe()), landmarks: [frame] }); }
+		assert.equal(await pickUpThrownEye(body, { eyesBefore: 4, flightsBefore: [] }), null, where);
+		assert.deepEqual(body.acts, [], where);
+	}
 });
