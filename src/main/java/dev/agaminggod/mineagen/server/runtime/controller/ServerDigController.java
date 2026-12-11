@@ -492,9 +492,12 @@ public final class ServerDigController implements ServerController {
 		if (!plugsAndGoesOn() || !sealFluids || stepShape() != Pattern.TUNNEL || feet == null || player.isInLava() || filler(player) == null) return false;
 		if (sealsThisStep >= MAX_SEALS_PER_STEP || seals >= MAX_SEALS) return false;
 		if (seenFluidBeside(player, cell, true) != null) return false;
-		Vec3 heard = dev.agaminggod.mineagen.server.perception.HearingPerception.lavaHeardPoint(player, cell,
+		// Every source heard within reach, not only the nearest: one heard above or below still refuses.
+		java.util.List<Vec3> heard = dev.agaminggod.mineagen.server.perception.HearingPerception.lavaHeardPoints(player, cell,
 				dev.agaminggod.mineagen.server.runtime.ServerActionExecutor.LAVA_HEARD_REACH);
-		return heard != null && heard.y <= cell.getY() + 1.25D && heard.y >= feet.getY();
+		if (heard.isEmpty()) return false;
+		for (Vec3 point : heard) if (point.y > cell.getY() + 1.25D || point.y < feet.getY()) return false;
+		return true;
 	}
 	/** How far a heard lava source may be to turn toward it, how close counts as there, and checks (one a second) without closing in. */
 	static final double HEARD_STEER_RADIUS = 24.0D;
