@@ -765,7 +765,9 @@ public final class ServerFightUntilController implements ServerController {
 				note("hop to " + cell(hopGoal.at()) + " cut short: an enderman in view");
 				moveArea(player.position(), elapsed);
 				huntedFrom.add(player.position());
-				if (HOP_SHELTER_RETURN && !hopNoBlocks) shelterForFight(player, true);
+				// A shelter to build here comes before any engagement: an engagement made now would be a pursuing one that
+				// outlives the build and chases the enderman out of the cell.
+				if (HOP_SHELTER_RETURN && !hopNoBlocks && shelterForFight(player, true) && !roofed) return TickResult.running(progress(player));
 			} else return tickHopWalk(player, elapsed, nowEpochMs);
 		}
 		if (target != null && hunt != null) {
