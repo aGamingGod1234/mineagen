@@ -43,8 +43,14 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 	const seconds = () => Math.round((body.now() - started) / 100) / 10;
 	const newFlight = () => flights(o).find(e => !flightsBefore.includes(e.flightId ?? e.sequence)) ?? null;
 	const eyeEntity = () => (o.entities ?? []).find(r => r.type === 'minecraft:eye_of_ender' && point(r)) ?? null;
-	// A use that put an eye in a portal frame also takes one from the hand: only a flying eye or its receipt is a throw.
-	if (!(eyesHeld(o) < eyesBefore) || (!newFlight() && !eyeEntity())) return null;
+	// A use that put an eye in a portal frame also takes one from the hand. One eye fewer with no frame in sight is a throw
+	// even when its flight was never seen: a sequence that throws and then walks off turns the body away before the eye is
+	// watched (eye rooms: 0 of 5 picked up after a throw-then-walk sequence, the eye 20 blocks behind).
+	// Frames come in blocks, landmarks or the body's block memory (as find-eyes reads them); any of them near is a frame fill.
+	const frameNear = () => [...(o.blocks ?? []), ...(o.sighted?.blocks ?? []), ...(o.landmarks ?? []), ...(body.known?.(o, /^minecraft:end_portal_frame$/)?.blocks ?? [])]
+		.some(r => r?.blockId === 'minecraft:end_portal_frame' && point(r)
+		&& Math.hypot(r.x + 0.5 - o.player.x, r.z + 0.5 - o.player.z) <= 6);
+	if (!(eyesHeld(o) < eyesBefore) || (!newFlight() && !eyeEntity() && frameNear())) return null;
 	const done = (outcome, extra = {}) => ({ outcome, seconds: seconds(), eyesHeld: eyesHeld(o), ...extra });
 	const act = async (type, args) => {
 		const stop = unsafe(o);
@@ -69,7 +75,20 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		if (step.stop) return done('stopped', { stoppedBy: step.stop });
 		flight = newFlight();
 	}
-	if (!flight) return done('flight_not_seen');
+	// No flight seen at all: look round, as a player turns to find where the eye fell, and take an eye item in view.
+	if (!flight) {
+		const lying = () => (o.items ?? []).filter(r => r.itemId === EYE && point(r) && r.stableId && Math.hypot(r.x - o.player.x, r.z - o.player.z) <= DROP_SEARCH_BLOCKS)
+			.sort((a, b) => Math.hypot(a.x - o.player.x, a.z - o.player.z) - Math.hypot(b.x - o.player.x, b.z - o.player.z))[0] ?? null;
+		let seen = lying();
+		for (let turn = 0; !seen && turn < 4; turn++) {
+			const r = turn * Math.PI / 2;
+			const step = await act('look_at', { x: o.player.x - Math.sin(r) * EYE_FLIGHT_BLOCKS, y: o.player.y, z: o.player.z + Math.cos(r) * EYE_FLIGHT_BLOCKS });
+			if (step.stop) return done('stopped', { stoppedBy: step.stop });
+			seen = lying();
+		}
+		if (!seen) return done('flight_not_seen');
+		flight = { outcome: 'dropped', droppedAt: { x: seen.x, y: seen.y, z: seen.z } };
+	}
 	if (flight.outcome === 'shattered') return done('shattered');
 	let dropAt = point(flight.droppedAt) ? flight.droppedAt : null;
 	if (!dropAt && flight.outcome === 'unseen' && Number.isFinite(flight.yaw)) {
