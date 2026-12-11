@@ -15,6 +15,9 @@ const TUNNEL_MS = 60_000;
  * Where the nearest lava the body hears lies, from its direction, height word and distance (the room's pool, or a decoy
  * cave pool): { x, y, z } or null. Lava above the feet is skipped; the room's pool lies at or below a passage floor.
  */
+/** Lava heard level with the head within 16 blocks: a player digging down toward a pool stops there and tunnels across. */
+export const soundsLevel = sample => (Array.isArray(sample?.player?.heard) ? sample.player.heard : [])
+	.some(row => String(row?.sound ?? '').includes('lava') && row.elevation === 'level' && Number.isFinite(row.distance) && row.distance <= 16);
 export function heardLavaPoint(player, dropped = []) {
 	if (![player?.x, player?.y, player?.z, player?.yaw].every(Number.isFinite)) return null;
 	const rows = (Array.isArray(player.heard) ? player.heard : []).filter(row => String(row?.sound ?? '').includes('lava')
@@ -148,13 +151,15 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 		if (dest.heard && result?.state !== 'SUCCEEDED' && distance(before, o.player) < 0.5 && left() > 5000 && Math.floor(dest.y) < Math.floor(o.player.y)) {
 			const from = { ...o.player };
 			const dig = await body.act('dig_to', { pattern: 'stairs_down', x: Math.floor(dest.x), y: Math.floor(dest.y) - 3, z: Math.floor(dest.z),
-				maxBlocks: 32, stopWhenSeen: FRAME, timeoutMs: Math.floor(Math.min(left(), 30_000)) }, { watch: nearFrame });
+				maxBlocks: 32, stopWhenSeen: FRAME, timeoutMs: Math.floor(Math.min(left(), 30_000)) },
+				{ watch: sample => nearFrame(sample) ?? (soundsLevel(sample) ? { lavaLevel: true } : null) });
 			o = await body.observe();
 			s.walked += distance(from, o.player);
 			if (dig?.interruptedBy || dangerCodes.has(dig?.reasonCode) || safety()) return finish('FIND_DANGER', safety() ?? dig?.reasonCode ?? dig.interruptedBy);
 			if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
-			// Stairs stop at the depth alone; the last blocks to the sound are a flat tunnel at that depth.
-			if (dig?.reasonCode === 'DIG_GOAL_REACHED' && Math.hypot(dest.x - o.player.x, dest.z - o.player.z) > 2 && left() > 5000) {
+			// Stairs stop where the lava sounds level with the head (or at the depth alone); the last blocks to the sound are a
+			// flat tunnel at that depth.
+			if ((dig?.reasonCode === 'DIG_GOAL_REACHED' || dig?.seen?.lavaLevel) && Math.hypot(dest.x - o.player.x, dest.z - o.player.z) > 2 && left() > 5000) {
 				const tunnel = await body.act('dig_to', { pattern: 'tunnel', x: Math.floor(dest.x), z: Math.floor(dest.z), maxBlocks: 16, stopWhenSeen: FRAME,
 					timeoutMs: Math.floor(Math.min(left(), TUNNEL_MS)) }, { watch: nearFrame });
 				o = await body.observe();
