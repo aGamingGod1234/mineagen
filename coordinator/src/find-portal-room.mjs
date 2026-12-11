@@ -25,6 +25,11 @@ async function tunnelToFrame(body, frame, left, nearFrame, timeoutMs) {
 	return body.act('dig_to', { pattern: 'tunnel', x: Math.floor(frame.x), z: Math.floor(frame.z), maxBlocks: 8,
 		timeoutMs: Math.floor(Math.min(left(), timeoutMs)) }, { watch: nearFrame });
 }
+/** The cell a dig's TARGET_SEEN message names ("... end_portal_frame seen at x,y,z, ..."), or null. */
+export const frameSeenAt = message => {
+	const m = String(message ?? '').match(/end_portal_frame seen at (-?\d+),(-?\d+),(-?\d+)/);
+	return m ? { x: Number(m[1]), y: Number(m[2]), z: Number(m[3]) } : null;
+};
 /** Lava heard level with the head within 16 blocks: a player digging down toward a pool stops there and tunnels across. */
 export const soundsLevel = sample => (Array.isArray(sample?.player?.heard) ? sample.player.heard : [])
 	.some(row => String(row?.sound ?? '').includes('lava') && row.elevation === 'level' && Number.isFinite(row.distance) && row.distance <= 16);
@@ -72,6 +77,9 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 		: o.player.onFire ? 'ON_FIRE' : o.player.underWater && (o.player.air < 60 || o.player.airSecondsLeft < 3) ? 'AIR_RESERVE_REACHED' : dangerNow(o);
 	const nearFrame = sample => freshRows(sample).find(r => r.blockId === FRAME && distance(r, sample.player) <= 4) ?? null;
 	const arrival = () => nearFrame(o) ?? rows().find(r => r.blockId === FRAME && distance(r, o.player) <= 4);
+	// The frame a tunnel stopped on: the nearest frame row, else the cell the dig names (its own look sees past the rows).
+	const seenFrame = tunnel => rows().filter(r => r.blockId === FRAME).sort((a, b) => distance(a, o.player) - distance(b, o.player))[0]
+		?? frameSeenAt(tunnel?.message);
 	const finish = (reasonCode, stoppedBy, seen = null, approach = null) => ({ state: reasonCode === 'FIND_SEEN' ? 'SUCCEEDED' : 'FAILED', reasonCode,
 		message: `${stoppedBy}; portal search walked ${Math.round(s.walked)} blocks, ${s.pending.length} observed destinations left. Resume with find block end_portal_frame after handling the stop; no more eye throws.`,
 		find: { target: 'end_portal_frame', covered: { walked: Math.round(s.walked) },
@@ -152,7 +160,7 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 				maxBlocks: 10, stopWhenSeen: FRAME, timeoutMs: Math.floor(Math.min(left(), TUNNEL_MS)) }, { watch: nearFrame });
 			o = await body.observe();
 			if (tunnel?.reasonCode === 'TARGET_SEEN' && !arrival() && !safety()) {
-				await tunnelToFrame(body, rows().filter(r => r.blockId === FRAME).sort((a, b) => distance(a, o.player) - distance(b, o.player))[0], left, nearFrame, TUNNEL_MS);
+				await tunnelToFrame(body, seenFrame(tunnel), left, nearFrame, TUNNEL_MS);
 				o = await body.observe();
 			}
 			s.walked += distance(from, o.player);
@@ -185,7 +193,7 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 					timeoutMs: Math.floor(Math.min(left(), TUNNEL_MS)) }, { watch: nearFrame });
 				o = await body.observe();
 				if (tunnel?.reasonCode === 'TARGET_SEEN' && !arrival() && !safety()) {
-					await tunnelToFrame(body, rows().filter(r => r.blockId === FRAME).sort((a, b) => distance(a, o.player) - distance(b, o.player))[0], left, nearFrame, TUNNEL_MS);
+					await tunnelToFrame(body, seenFrame(tunnel), left, nearFrame, TUNNEL_MS);
 					o = await body.observe();
 				}
 				s.walked += distance(from, o.player);

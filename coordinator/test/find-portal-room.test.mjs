@@ -146,3 +146,11 @@ test('heard lava for the portal-room search: nearest source at or below the feet
 	assert.ok(Math.abs(next.z - 668.5) < 1e-9 && next.y === 36, 'a given-up source leaves the next one');
 	assert.equal(heardLavaPoint({ ...player, heard: [] }), null);
 });
+
+test('a dig that stopped on seeing the frame names the cell to tunnel toward when the rows lack it', async () => {
+	const { frameSeenAt } = await import('../src/find-portal-room.mjs');
+	assert.deepEqual(frameSeenAt('minecraft:end_portal_frame seen at 1535,32,707, 8.8 blocks away (dy+2). At 1532,30,699, tunnel heading south'),
+		{ x: 1535, y: 32, z: 707 });
+	assert.equal(frameSeenAt('Reached y30. At 1532,30,690'), null);
+	assert.equal(frameSeenAt(undefined), null);
+});
