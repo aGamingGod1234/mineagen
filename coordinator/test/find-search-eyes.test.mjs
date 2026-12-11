@@ -430,6 +430,16 @@ test('find.unseenHeading: a flight back with no heading walks on along the last 
 		assert.equal(b.calls.filter(c => c.type === 'travel_to').length, walks, 'the walks are tried once');
 		assert.equal(b.calls.filter(c => c.type === 'use_item').length, 1);
 	});
+	// Three sides blocked, the fourth open (PR review): a blocked side is not the end of the walk-off, the next side is tried.
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
+		const b = bearingBody(headless);
+		const inner = b.act;
+		let walks = 0;
+		b.act = async (type, args, options) => type === 'travel_to' && ++walks <= 3 ? (b.calls.push({ type, args }), { state: 'FAILED', reasonCode: 'NO_ROUTE' }) : inner(type, args, options);
+		await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.ok(walks >= 4, 'all four sides tried');
+		assert.equal(b.calls.filter(c => c.type === 'use_item').length, 2, 'the open fourth side gets the second throw');
+	});
 	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
 		const b = bearingBody(headless);
 		b.o.player.inWater = true;
