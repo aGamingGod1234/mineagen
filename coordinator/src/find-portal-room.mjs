@@ -20,9 +20,9 @@ const TUNNEL_MS = 60_000;
  * (the walk will not cross it unbuilt): the body tunnels on toward the frame it sees, plugging what it opens, until it stands
  * near it. Returns the tunnel's result or null when no frame is in the rows.
  */
-async function tunnelToFrame(body, frame, left, nearFrame, timeoutMs) {
+async function tunnelToFrame(body, frame, left, nearFrame, timeoutMs, bound) {
 	if (!frame || left() <= 5000) return null;
-	return body.act('dig_to', { pattern: 'tunnel', x: Math.floor(frame.x), z: Math.floor(frame.z), maxBlocks: 8,
+	return body.act('dig_to', { pattern: 'tunnel', x: Math.floor(frame.x), z: Math.floor(frame.z), maxBlocks: 8, ...bound,
 		timeoutMs: Math.floor(Math.min(left(), timeoutMs)) }, { watch: nearFrame });
 }
 /** The cell a dig's TARGET_SEEN message names ("... end_portal_frame seen at x,y,z, ..."), or null. */
@@ -87,6 +87,9 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 				...(skip ? { failed: s.failed.length } : {}), stoppedBy, ...(approach ? { approach } : {}) },
 			...(seen ? { seen: { ...seen, id: FRAME, via: 'portal room sight' } } : {}) } });
 	const inside = p => Math.hypot(p.x - s.origin.x, p.z - s.origin.z) <= within;
+	// Every heard-lava dig keeps to the walk's search circle and ends the search on any safety stop it reports.
+	const bound = { boundaryX: s.origin.x, boundaryZ: s.origin.z, boundaryRadius: within };
+	const digStop = r => r?.interruptedBy || (dangerCodes.has(r?.reasonCode) ? r.reasonCode : null);
 	const visited = p => s.visited.some(v => distance(v, p) < 3);
 	const collect = () => {
 		const known = body.known?.(o, /^minecraft:(?:end_portal_frame|(?:mossy_|cracked_)?stone_bricks|stone_brick_stairs|stone_brick_slab)$/)?.blocks ?? [];
@@ -157,14 +160,15 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 			const from = { ...o.player };
 			const ux = (dest.x - o.player.x) / Math.max(near, 0.5), uz = (dest.z - o.player.z) / Math.max(near, 0.5);
 			const tunnel = await body.act('dig_to', { pattern: 'tunnel', x: Math.floor(dest.x + ux * PAST_SOUND), z: Math.floor(dest.z + uz * PAST_SOUND),
-				maxBlocks: 10, stopWhenSeen: FRAME, timeoutMs: Math.floor(Math.min(left(), TUNNEL_MS)) }, { watch: nearFrame });
+				maxBlocks: 10, stopWhenSeen: FRAME, ...bound, timeoutMs: Math.floor(Math.min(left(), TUNNEL_MS)) }, { watch: nearFrame });
 			o = await body.observe();
-			if (tunnel?.reasonCode === 'TARGET_SEEN' && !arrival() && !safety()) {
-				await tunnelToFrame(body, seenFrame(tunnel), left, nearFrame, TUNNEL_MS);
+			let stop = digStop(tunnel);
+			if (!stop && tunnel?.reasonCode === 'TARGET_SEEN' && !arrival() && !safety()) {
+				stop = digStop(await tunnelToFrame(body, seenFrame(tunnel), left, nearFrame, TUNNEL_MS, bound));
 				o = await body.observe();
 			}
 			s.walked += distance(from, o.player);
-			if (tunnel?.interruptedBy || safety()) return finish('FIND_DANGER', safety() ?? tunnel.interruptedBy);
+			if (stop || safety()) return finish('FIND_DANGER', safety() ?? stop);
 			if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
 			if (distance(from, o.player) >= 0.5) continue;
 		}
@@ -173,31 +177,34 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 		if (dest.heard && result?.state !== 'SUCCEEDED' && distance(before, o.player) < 0.5 && left() > 5000 && Math.floor(dest.y) < Math.floor(o.player.y)) {
 			const from = { ...o.player };
 			const dig = await body.act('dig_to', { pattern: 'stairs_down', x: Math.floor(dest.x), y: Math.floor(dest.y) - 3, z: Math.floor(dest.z),
-				maxBlocks: 32, stopWhenSeen: FRAME, timeoutMs: Math.floor(Math.min(left(), 30_000)) },
+				maxBlocks: 32, stopWhenSeen: FRAME, ...bound, timeoutMs: Math.floor(Math.min(left(), 30_000)) },
 				{ watch: sample => nearFrame(sample) ?? (soundsLevel(sample) ? { lavaLevel: true } : null) });
 			o = await body.observe();
+			let stop = digStop(dig);
 			// Lava first sounds level when its top is at the feet (the pool lies one block lower): one more step down brings the
 			// cut level with the pool, where the dig opens and plugs it, instead of a block over it.
-			if (dig?.seen?.lavaLevel && left() > 5000) {
-				await body.act('dig_to', { pattern: 'stairs_down', x: Math.floor(dest.x), y: Math.floor(o.player.y) - 1, z: Math.floor(dest.z),
-					maxBlocks: 4, stopWhenSeen: FRAME, timeoutMs: Math.floor(Math.min(left(), 10_000)) }, { watch: nearFrame });
+			if (!stop && dig?.seen?.lavaLevel && left() > 5000 && !safety()) {
+				stop = digStop(await body.act('dig_to', { pattern: 'stairs_down', x: Math.floor(dest.x), y: Math.floor(o.player.y) - 1, z: Math.floor(dest.z),
+					maxBlocks: 4, stopWhenSeen: FRAME, ...bound, timeoutMs: Math.floor(Math.min(left(), 10_000)) }, { watch: nearFrame }));
 				o = await body.observe();
 			}
 			s.walked += distance(from, o.player);
-			if (dig?.interruptedBy || dangerCodes.has(dig?.reasonCode) || safety()) return finish('FIND_DANGER', safety() ?? dig?.reasonCode ?? dig.interruptedBy);
+			if (stop || safety()) return finish('FIND_DANGER', safety() ?? stop);
 			if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
 			// Stairs stop where the lava sounds level with the head (or at the depth alone); the last blocks to the sound are a
 			// flat tunnel at that depth.
 			if ((dig?.reasonCode === 'DIG_GOAL_REACHED' || dig?.seen?.lavaLevel) && Math.hypot(dest.x - o.player.x, dest.z - o.player.z) > 2 && left() > 5000) {
+				const across = { ...o.player };
 				const tunnel = await body.act('dig_to', { pattern: 'tunnel', x: Math.floor(dest.x), z: Math.floor(dest.z), maxBlocks: 16, stopWhenSeen: FRAME,
-					timeoutMs: Math.floor(Math.min(left(), TUNNEL_MS)) }, { watch: nearFrame });
+					...bound, timeoutMs: Math.floor(Math.min(left(), TUNNEL_MS)) }, { watch: nearFrame });
 				o = await body.observe();
-				if (tunnel?.reasonCode === 'TARGET_SEEN' && !arrival() && !safety()) {
-					await tunnelToFrame(body, seenFrame(tunnel), left, nearFrame, TUNNEL_MS);
+				stop = digStop(tunnel);
+				if (!stop && tunnel?.reasonCode === 'TARGET_SEEN' && !arrival() && !safety()) {
+					stop = digStop(await tunnelToFrame(body, seenFrame(tunnel), left, nearFrame, TUNNEL_MS, bound));
 					o = await body.observe();
 				}
-				s.walked += distance(from, o.player);
-				if (tunnel?.interruptedBy || safety()) return finish('FIND_DANGER', safety() ?? tunnel.interruptedBy);
+				s.walked += distance(across, o.player);
+				if (stop || safety()) return finish('FIND_DANGER', safety() ?? stop);
 				if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
 			}
 			if (distance(from, o.player) >= 0.5) continue;

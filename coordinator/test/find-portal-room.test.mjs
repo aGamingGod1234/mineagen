@@ -154,3 +154,26 @@ test('a dig that stopped on seeing the frame names the cell to tunnel toward whe
 	assert.equal(frameSeenAt('Reached y30. At 1532,30,690'), null);
 	assert.equal(frameSeenAt(undefined), null);
 });
+
+test('heard-lava digs keep to the search circle and a safety stop from the step after the stairs ends the search', async () => {
+	const was = process.env.MINEAGEN_FIND_HEARD_LAVA;
+	process.env.MINEAGEN_FIND_HEARD_LAVA = 'on';
+	try {
+		const b = body({ y: 36 });
+		Object.assign(b.o.player, { yaw: 0, heard: [{ sound: 'block.lava.pop', direction: 'front', elevation: 'below', distance: 14 }] });
+		let digs = 0;
+		b.stop = (type, args) => {
+			if (type === 'travel_to') return { state: 'FAILED', reasonCode: 'NO_ROUTE' };
+			if (type !== 'dig_to') return null;
+			if (++digs === 1) { Object.assign(b.o.player, { y: 33, z: 7 }); return { state: 'FAILED', reasonCode: 'DIG_STOPPED', seen: { lavaLevel: true } }; }
+			return { state: 'FAILED', reasonCode: 'LAVA_AHEAD' };
+		};
+		const r = await searchFor(target, b, { within: 40 });
+		assert.equal(r.reasonCode, 'FIND_DANGER');
+		const dug = b.calls.filter(c => c.type === 'dig_to');
+		assert.equal(dug.length, 2, 'no tunnel after the step down stopped at lava');
+		for (const c of dug) assert.equal(c.args.boundaryRadius, 40);
+	} finally {
+		if (was === undefined) delete process.env.MINEAGEN_FIND_HEARD_LAVA; else process.env.MINEAGEN_FIND_HEARD_LAVA = was;
+	}
+});
