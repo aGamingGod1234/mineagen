@@ -118,3 +118,14 @@ test('a walk to the eye that falls short (seen still falling, high up) still tri
 	assert.equal(out.outcome, 'picked_up');
 	assert.equal(calls.find(([type]) => type === 'travel_to')[1].y, undefined);
 });
+
+test('a frame fill is known by a frame in landmarks or block memory too, not only in blocks', async () => {
+	for (const where of ['landmarks', 'known']) {
+		const body = fakeBody({ outcome: 'shattered', unseen: true });
+		const frame = { blockId: 'minecraft:end_portal_frame', x: 1, y: 64, z: 1 };
+		if (where === 'known') body.known = (o, pattern) => ({ blocks: pattern.test(frame.blockId) ? [frame] : [] });
+		else { const observe = body.observe; body.observe = async () => ({ ...(await observe()), landmarks: [frame] }); }
+		assert.equal(await pickUpThrownEye(body, { eyesBefore: 4, flightsBefore: [] }), null, where);
+		assert.deepEqual(body.acts, [], where);
+	}
+});
