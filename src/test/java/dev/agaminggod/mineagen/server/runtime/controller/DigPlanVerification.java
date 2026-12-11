@@ -89,6 +89,24 @@ public final class DigPlanVerification {
 				&& TravelCheckpoints.left(0.5D, 60.0D, 0.5D, 10.5D, Double.NaN, 0.5D, 3.0D) == 10.0D,
 				"travel_to counts the height past its arrival band toward a target y as distance left (a cave floor below)");
 		assertions++;
+		// search.heardLava: the nearest heard lava at or below the feet and 3+ blocks off; a source given up stays given up.
+		BlockPos ear = new BlockPos(0, 10, 0);
+		java.util.List<net.minecraft.world.phys.Vec3> heard = java.util.List.of(new net.minecraft.world.phys.Vec3(1.5, 9.5, 1.5),
+				new net.minecraft.world.phys.Vec3(6.5, 14.5, 0.5), new net.minecraft.world.phys.Vec3(-8.5, 10.5, 2.5), new net.minecraft.world.phys.Vec3(0.5, 3.5, 12.5));
+		check(new BlockPos(-9, 10, 2).equals(ServerDigController.pickHeard(heard, ear, java.util.List.of())),
+				"heard lava: too close and above the feet are passed over for the nearest level source");
+		check(new BlockPos(0, 3, 12).equals(ServerDigController.pickHeard(heard, ear, java.util.List.of(new BlockPos(-8, 10, 4)))),
+				"heard lava: a source given up is not taken again");
+		check(ServerDigController.pickHeard(java.util.List.of(), ear, java.util.List.of()) == null, "heard lava: nothing heard, no turn");
+		check(ServerDigController.heardLeft(new BlockPos(1, 0, 1), ear) == 10,
+				"heard lava ten below the stairs is not reached when the stairs stand over it");
+		check(ServerDigController.heardLeft(new BlockPos(2, 9, 0), ear) == 2, "heard lava one below the feet, two across, is reached");
+		check(ServerDigController.heardShape(new BlockPos(0, 9, 8), ear, ServerDigController.Pattern.STAIRS_DOWN) == ServerDigController.Pattern.TUNNEL,
+				"heard lava one below the feet (its surface at the feet) is tunnelled to, even on stairs down");
+		check(ServerDigController.heardShape(new BlockPos(0, 6, 8), ear, ServerDigController.Pattern.TUNNEL) == ServerDigController.Pattern.STAIRS_DOWN,
+				"heard lava 2+ below is reached by stairs, even from a tunnel");
+		check(ServerDigController.heardShape(new BlockPos(0, 6, 8), ear, ServerDigController.Pattern.SHAFT) == null,
+				"a shaft keeps its own way down");
 		check(ServerDigController.towardTarget(20, -1, feet) == Direction.EAST, "the larger remaining axis is dug first");
 		assertions++;
 		check(ServerDigController.towardTarget(11, -30, feet) == Direction.NORTH, "north is -z");

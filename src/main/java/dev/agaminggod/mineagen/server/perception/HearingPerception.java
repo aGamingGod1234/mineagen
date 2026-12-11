@@ -139,6 +139,12 @@ public final class HearingPerception {
 		return point == null ? null : new net.minecraft.world.phys.Vec3(point[0], point[1], point[2]);
 	}
 
+	/** Every lava point this agent heard within {@code radius} of the block, nearest first. */
+	public static java.util.List<net.minecraft.world.phys.Vec3> lavaHeardPoints(ServerPlayer player, BlockPos target, double radius) {
+		return update(player).lavaHeardPoints(target.getX() + 0.5D, target.getY() + 0.5D, target.getZ() + 0.5D, radius,
+				player.level().getGameTime());
+	}
+
 	/**
 	 * Where this agent last heard a sound made by an entity of the given type (e.g. "minecraft:enderman"), within the
 	 * hearing window, or null. Reads what was heard without advancing the ambient emulation.
@@ -553,6 +559,16 @@ public final class HearingPerception {
 				}
 			}
 			return best;
+		}
+
+		java.util.List<net.minecraft.world.phys.Vec3> lavaHeardPoints(double x, double y, double z, double radius, long tick) {
+			ArrayList<net.minecraft.world.phys.Vec3> points = new ArrayList<>();
+			for (Heard value : heard.values()) {
+				if (isLava(value.sound) && tick - value.tick <= LAVA_MEMORY_TICKS && near(value.x, value.y, value.z, x, y, z, radius))
+					points.add(new net.minecraft.world.phys.Vec3(value.x, value.y, value.z));
+			}
+			points.sort(Comparator.comparingDouble(p -> p.distanceToSqr(x, y, z)));
+			return points;
 		}
 
 		double[] lastHeardFrom(String entityType, String soundPrefix, double minDistance, long tick, double... listener) {
