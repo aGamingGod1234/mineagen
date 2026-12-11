@@ -205,6 +205,12 @@ const READS = [
 	['fight.spawnerHoldOpen', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/SpawnerHold.java', 'public static final boolean OPEN_FIGHT = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHoldOpen");'],
 	['fight.spawnerKillBox', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/SpawnerHold.java', 'public static final boolean KILL_BOX = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerKillBox");'],
 	['fight.forestHunt', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/WarpedForestHunt.java', 'static boolean enabled = dev.agaminggod.mineagen.server.Switches.get("fight.forestHunt");'],
+	['fight.shelterStare', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'static boolean SHELTER_STARE = dev.agaminggod.mineagen.server.Switches.get("fight.shelterStare");'],
+	['fight.huntHop', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'static boolean HUNT_HOP = dev.agaminggod.mineagen.server.Switches.get("fight.huntHop");'],
+	['fight.huntHopWide', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'static boolean HUNT_HOP_WIDE = dev.agaminggod.mineagen.server.Switches.get("fight.huntHopWide");'],
+	['fight.huntHopSound', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'static boolean HUNT_HOP_SOUND = dev.agaminggod.mineagen.server.Switches.get("fight.huntHopSound");'],
+	['fight.hopShelterReturn', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'static boolean HOP_SHELTER_RETURN = dev.agaminggod.mineagen.server.Switches.get("fight.hopShelterReturn");'],
+	['fight.hopFirmSite', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'static boolean HOP_FIRM_SITE = dev.agaminggod.mineagen.server.Switches.get("fight.hopFirmSite");'],
 	['fight.fullIds', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'Switches.get("fight.fullIds")'],
 	['fight.skipUnreachable', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/UnreachableTargets.java', 'Switches.get("fight.skipUnreachable")'],
 	['killPosition', 'src/main/java/dev/agaminggod/mineagen/server/perception/KillSighting.java', 'Switches.get("killPosition")'],
@@ -274,6 +280,12 @@ test('every reader reads its switch through the registry, and no switch variable
 		'fight.spawnerHoldOpen': { property: 'mineagen.fight.spawnerHoldOpen', properties: [[undefined, true], ['false', false], ['0', true]] },
 		'fight.spawnerKillBox': { property: 'mineagen.fight.spawnerKillBox', properties: [[undefined, true], ['false', false], ['0', true]] },
 		'fight.forestHunt': { property: 'mineagen.fight.forestHunt', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
+		'fight.shelterStare': { property: 'mineagen.fight.shelterStare', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
+		'fight.huntHop': { property: 'mineagen.fight.huntHop', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
+		'fight.huntHopWide': { property: 'mineagen.fight.huntHopWide', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
+		'fight.huntHopSound': { property: 'mineagen.fight.huntHopSound', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
+		'fight.hopShelterReturn': { property: 'mineagen.fight.hopShelterReturn', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
+		'fight.hopFirmSite': { property: 'mineagen.fight.hopFirmSite', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
 		'fight.fullIds': { property: 'mineagen.fight.fullIds', properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'fight.skipUnreachable': { property: 'mineagen.fight.skipUnreachable', properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'killPosition': { property: 'mineagen.killPosition', properties: [[undefined, true], ['false', false], [' FALSE ', false], ['no', true]] },
@@ -409,6 +421,12 @@ public class SwitchesParity {
 				!"false".equals(p.get("mineagen.fight.spawnerHoldOpen")),
 				!"false".equals(p.get("mineagen.fight.spawnerKillBox")),
 				"true".equalsIgnoreCase(p.get("mineagen.fight.forestHunt")),
+				"true".equalsIgnoreCase(p.get("mineagen.fight.shelterStare")),
+				"true".equalsIgnoreCase(p.get("mineagen.fight.huntHop")),
+				"true".equalsIgnoreCase(p.get("mineagen.fight.huntHopWide")),
+				"true".equalsIgnoreCase(p.get("mineagen.fight.huntHopSound")),
+				"true".equalsIgnoreCase(p.get("mineagen.fight.hopShelterReturn")),
+				"true".equalsIgnoreCase(p.get("mineagen.fight.hopFirmSite")),
 				!"false".equals(p.get("mineagen.fight.fullIds")),
 				!"false".equals(p.get("mineagen.fight.skipUnreachable")),
 				!"false".equalsIgnoreCase(p.getOrDefault("mineagen.killPosition", "true").trim()),
@@ -424,7 +442,7 @@ public class SwitchesParity {
 				// travel.cutBamboo is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.travel.cutBamboo")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_CUT_BAMBOO")).trim()) };
 		String[] names = { "instincts", "travel.walkAround", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "travel.retraceFightThrough", "travel.cutBamboo" };
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "travel.retraceFightThrough", "travel.cutBamboo" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

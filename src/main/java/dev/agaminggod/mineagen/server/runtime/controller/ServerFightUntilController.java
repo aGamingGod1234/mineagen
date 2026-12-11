@@ -282,6 +282,74 @@ public final class ServerFightUntilController implements ServerController {
 	/** Fixture A/B switch (-Dmineagen.fight.recover=false); on by default. */
 	static final boolean RECOVER = dev.agaminggod.mineagen.server.Switches.get("fight.recover");
 	static final boolean BLAZE_SURVIVAL = dev.agaminggod.mineagen.server.Switches.get("fight.blazeSurvival");
+	/**
+	 * fight.shelterStare (default off): a roofed enderman hunt with no enderman in its area provokes a calm one the body
+	 * sees up to STARE_RANGE off, one at a time, from the open cell outside the doorway, then waits in the cell for it to
+	 * come to the doorway, where a 2.9-tall enderman can neither see nor reach the body. With none in view it looks
+	 * around from that open cell. Main waited in the cell for one to wander within the area and handed back
+	 * NO_TARGET_SEEN after 30 s: 0 kills on all five warped-forest save points (9 Dec smoke), with endermen seen 51 blocks off.
+	 */
+	static boolean SHELTER_STARE = dev.agaminggod.mineagen.server.Switches.get("fight.shelterStare");
+	/** Calm endermen stared at from the shelter, and the times the body stepped out to look for one. */
+	private int shelterStares;
+	private int shelterLooks;
+	private UUID shelterStared;
+	private boolean shelterLooking;
+	/**
+	 * fight.huntHop (default off): a roof-asked enderman hunt outside forest mode that would hand back NO_TARGET_SEEN
+	 * hops instead, up to HuntHop.MAX_HOPS times, to known ground toward the last enderman seen, the last one heard, or
+	 * walked ground not hunted from yet, and hunts from there (a new shelter when blocks allow). On the warped save points
+	 * 55% of hunting time was standing with no enderman seen or heard (10 Dec cause look).
+	 */
+	static boolean HUNT_HOP = dev.agaminggod.mineagen.server.Switches.get("fight.huntHop");
+	/**
+	 * fight.huntHopWide (default off, with fight.huntHop): a hop that moved under 2 blocks does not count against the 6-hop
+	 * cap (12 tries in all), and with no new ground left the spots already hunted from are fair again (endermen wander
+	 * back). Round 1 (10 Dec): 91 of 157 hop calls ended "no known ground to hop to", 41 at the cap.
+	 */
+	static boolean HUNT_HOP_WIDE = dev.agaminggod.mineagen.server.Switches.get("fight.huntHopWide");
+	/**
+	 * fight.huntHopSound (default off, with fight.huntHop): sound hops read enderman sounds by their sound id; mob sounds
+	 * mostly come with no entity attached, so round 1 made 0 sound hops of 405.
+	 */
+	static boolean HUNT_HOP_SOUND = dev.agaminggod.mineagen.server.Switches.get("fight.huntHopSound");
+	/**
+	 * fight.hopShelterReturn (default off, with fight.huntHop): a hop-hunt never fights on open ground with a standing
+	 * shelter near. A hop cut short by an enderman goes back into the shelter it left (within 16 blocks), else builds one
+	 * where it stands; a shelter that fails to build hops on instead of the open-ground fight while hops are left. Round 1:
+	 * 3 of 5 enderman deaths on the hop arm fought on open ground after a roof failed or a hop was cut short.
+	 */
+	static boolean HOP_SHELTER_RETURN = dev.agaminggod.mineagen.server.Switches.get("fight.hopShelterReturn");
+	/**
+	 * fight.hopFirmSite (default off, with fight.huntHop): a hop-hunt builds its shelter only where the whole of it fits on
+	 * firm, seen ground (chooseSite); with no such site within 2 blocks it hops to new ground first. Building at the start
+	 * cell anyway walled the way in: in the fifth hop rooms (11 Dec) 85 of 92 hops that never left their cell started
+	 * inside a half-built shelter at a bridge or tunnel end whose only opening faced a drop.
+	 */
+	static boolean HOP_FIRM_SITE = dev.agaminggod.mineagen.server.Switches.get("fight.hopFirmSite");
+	private int hopNoSite;
+	private final java.util.Map<String, Integer> hopFailReasons = new java.util.TreeMap<>();
+	private int hopsStill;
+	private int hopReturns;
+	private int hopShelterHere;
+	private int hopOnRoofFail;
+	private boolean hopRetriedOld;
+	/** roof:true as the model asked it (the roof fields change as shelters fall back or move). */
+	private boolean roofAsked;
+	private ServerNavigationController hopWalk;
+	private HuntHop.Goal hopGoal;
+	private Vec3 hopFrom;
+	private long lastHopTick;
+	private int hopsTried;
+	private int hopsArrived;
+	private int hopsCut;
+	private final int[] hopKinds = new int[HuntHop.Kind.values().length];
+	private final List<Vec3> huntedFrom = new ArrayList<>();
+	private final List<Vec3> hopFailed = new ArrayList<>();
+	private Vec3 heardAt;
+	private long heardMs;
+	/** A shelter after a hop found too few blocks: later hops hunt on open ground. */
+	private boolean hopNoBlocks;
 	private BlazeWithdrawal withdrawal;
 	static final float RECOVER_MARGIN = 8.0F;
 	static final float RECOVER_DONE = 18.0F;
@@ -448,6 +516,7 @@ public final class ServerFightUntilController implements ServerController {
 		if (roof && mob != McEntityTypes.ENDERMAN)
 			throw new AgentDomainException("INVALID_FIELD", "roof: only against endermen (a 2-high space keeps out a 3-tall enderman; " + mobId + " fits)");
 		if (roof && roofing == null) throw new AgentDomainException("INVALID_FIELD", "roof: no construction available here");
+		roofAsked = roof;
 		if (WarpedForestHunt.applies(mob == McEntityTypes.ENDERMAN, "minecraft:ender_pearl".equals(untilItemId), choices.mayMove(), choices.sneak(),
 				WarpedForestHunt.biomeAt(player))) {
 			// Open ground first; a requested roof waits for the first calm enderman (its spot named the shelter site, as in K11).
@@ -541,7 +610,8 @@ public final class ServerFightUntilController implements ServerController {
 		long gameTick = player.level().getGameTime();
 		if (gameTick % 5L == 0L) {
 			rememberSeenDrops(player);
-			if (roams() || forest != null) rememberSightings(player, elapsed);
+			if (roams() || forest != null || hopApplies()) rememberSightings(player, elapsed);
+			if (hopApplies()) rememberHeard(player, elapsed);
 		}
 		boolean fireContact = !immune && HazardExits.contact(player) == HazardExits.Contact.FIRE;
 		InteractionHand shieldHand = !immune && !roofed && choices.guardShield(player.getOffhandItem().getItem() instanceof ShieldItem) ? InteractionHand.OFF_HAND : null;
@@ -680,6 +750,24 @@ public final class ServerFightUntilController implements ServerController {
 			}
 			if (target == null && outside) target = stareTarget(player);
 		}
+		if (SHELTER_STARE && target == null && roofed && forest == null && mob == McEntityTypes.ENDERMAN) {
+			TickResult sheltered = tickShelterStare(player, elapsed, nowEpochMs);
+			if (sheltered != null) return sheltered;
+			target = shelterStareTarget(player);
+			if (target != null) shelterLooking = false;
+			if (target != null && !target.getUUID().equals(shelterStared)) { shelterStared = target.getUUID(); shelterStares++; }
+		}
+		if (hopWalk != null) {
+			if (target != null || endermanComing(player)) {
+				hopWalk.cancel(player);
+				hopWalk = null;
+				hopsCut++;
+				note("hop to " + cell(hopGoal.at()) + " cut short: an enderman in view");
+				moveArea(player.position(), elapsed);
+				huntedFrom.add(player.position());
+				if (HOP_SHELTER_RETURN && !hopNoBlocks) shelterForFight(player, true);
+			} else return tickHopWalk(player, elapsed, nowEpochMs);
+		}
 		if (target != null && hunt != null) {
 			hunt.cancel(player);
 			hunt = null;
@@ -762,8 +850,8 @@ public final class ServerFightUntilController implements ServerController {
 			if (moving != null) return moving;
 		}
 		if (forest == null && elapsed - lastTargetMs >= NO_TARGET_MS) {
-			return stop(player, TickResult.failed("NO_TARGET_SEEN", String.format(Locale.ROOT,
-					"No %s seen within %.0f blocks of %s for %.0f s%s", mobId, radius, cell(center), NO_TARGET_MS / 1000.0D, seenOutside(player, elapsed)), progress(player)));
+			if (hopApplies() && startHop(player, elapsed, nowEpochMs)) return TickResult.running(progress(player));
+			return noTargetSeen(player, elapsed);
 		}
 		if (roofed) {
 			TickResult walking = walkTo(player, Vec3.atBottomCenterOf(roofCenter), nowEpochMs);
@@ -816,11 +904,26 @@ public final class ServerFightUntilController implements ServerController {
 				if (roofCenter == null) {
 					roofCenter = spot != null ? BlockPos.containing(spot) : player.blockPosition();
 					roofOpening = openingToward(player);
-					if (spot == null) chooseSite(player);
+					boolean firm = spot != null || chooseSite(player);
+					if (!firm && HOP_FIRM_SITE && hopApplies() && !hopNoBlocks && !endermanComing(player)
+							&& startHop(player, elapsed, now)) {
+						hopNoSite++;
+						note("no firm shelter site here; hopping to new ground before building");
+						return TickResult.running(progress(player));
+					}
 					roofItem = roofing.blockItem(player);
 				}
 				int needed = ForestRoof.blocksNeeded(cellsToPlace(player), forest != null, PERCH_HEIGHT);
 				int carried = roofItem == null ? 0 : count(player, BuiltInRegistries.ITEM.getValue(Identifier.parse(roofItem)));
+				if ((roofItem == null || carried < needed) && hopsArrived > 0 && hopApplies()) {
+					note(String.format(Locale.ROOT, "no shelter after the hop: %d blocks needed, carries %s; hunting on open ground", needed, roofItem == null ? "none" : carried + " " + roofItem));
+					hopNoBlocks = true;
+					roof = false;
+					resetRoof();
+					collectWhenClear = !collect && choices.mayMove();
+					lastTargetMs = elapsed;
+					return TickResult.running(progress(player));
+				}
 				if ((roofItem == null || carried < needed) && WarpedForestHunt.dropsRoof(forest != null, "ROOF_BLOCKS_MISSING")) {
 					note(String.format(Locale.ROOT, "roof dropped: %d blocks needed, carries %s; hunting on open ground", needed, roofItem == null ? "none" : carried + " " + roofItem));
 					roofWanted = false;
@@ -884,6 +987,28 @@ public final class ServerFightUntilController implements ServerController {
 
 	/** Leaves the roof for the rest of the call and goes on as the hunt roof unset runs; the receipt names why. */
 	private TickResult fallBackToOpenGround(ServerPlayer player, String why, long now) {
+		if (HOP_SHELTER_RETURN && hopApplies() && !hopNoBlocks) {
+			if (building != null) { building.cancel(player); building = null; }
+			if (step != null) { step.cancel(player); step = null; }
+			spot = null;
+			long elapsed = elapsedTime.advance(now);
+			// The shelter it went back into is the one failing (its walks): not again.
+			if (roofCenter != null && roofCenter.equals(shelterCenter)) shelterCenter = null;
+			// No open-ground fight in a hop-hunt: back into the standing shelter it left, else hop on while hops are left.
+			if (shelterForFight(player, false)) {
+				note("shelter here failed (" + why + "); back into the one left standing");
+				return TickResult.running(progress(player));
+			}
+			if (!endermanComing(player)) {
+				roof = false;
+				resetRoof();
+				if (startHop(player, elapsed, now)) {
+					hopOnRoofFail++;
+					note("shelter failed (" + why + "); hopping on instead of fighting on open ground");
+					return TickResult.running(progress(player));
+				}
+			}
+		}
 		if (building != null) { building.cancel(player); building = null; }
 		if (step != null) { step.cancel(player); step = null; }
 		roof = false;
@@ -982,6 +1107,160 @@ public final class ServerFightUntilController implements ServerController {
 		return TickResult.running(progress(player));
 	}
 
+	private TickResult noTargetSeen(ServerPlayer player, long elapsed) {
+		return stop(player, TickResult.failed("NO_TARGET_SEEN", String.format(Locale.ROOT,
+				"No %s seen within %.0f blocks of %s for %.0f s%s", mobId, radius, cell(center), NO_TARGET_MS / 1000.0D, seenOutside(player, elapsed)), progress(player)));
+	}
+
+	/** fight.huntHop applies: a roof-asked enderman hunt outside forest mode, free to move and not sneaking. */
+	private boolean hopApplies() {
+		return HUNT_HOP && roofAsked && forest == null && mob == McEntityTypes.ENDERMAN && choices.mayMove() && !choices.sneak();
+	}
+
+	/** fight.huntHopSound: an enderman sound nearer than this is the fight's own, not a lead. */
+	static final double HEARD_NEAR = 6.0D;
+
+	/** The latest enderman sound the body heard, kept HuntHop.HEARD_MS. */
+	private void rememberHeard(ServerPlayer player, long elapsed) {
+		Vec3 at = HUNT_HOP_SOUND ? dev.agaminggod.mineagen.server.perception.HearingPerception.lastHeardFrom(player, "minecraft:enderman", HEARD_NEAR)
+				: dev.agaminggod.mineagen.server.perception.HearingPerception.lastHeardFrom(player, "minecraft:enderman");
+		if (at != null) { heardAt = at; heardMs = elapsed; }
+	}
+
+	/** An enderman angry at the body within STARE_RANGE: a hop under way stops for it. */
+	private boolean endermanComing(ServerPlayer player) {
+		return !player.level().getEntitiesOfClass(McCompat.ENDERMAN, player.getBoundingBox().inflate(STARE_RANGE),
+				e -> e.isAlive() && !e.isDeadOrDying() && attacking(player, e) && player.distanceTo(e) <= STARE_RANGE).isEmpty();
+	}
+
+	/**
+	 * fight.hopShelterReturn: the hunt goes back under the standing shelter it left when it is within ForestRoof.REUSE_RANGE
+	 * (16 blocks). Else, with buildHere, a new shelter is built where the body stands. False when neither.
+	 */
+	private boolean shelterForFight(ServerPlayer player, boolean buildHere) {
+		if (shelterCenter != null && shelterOpening != null && ForestRoof.reuse(shelterStands(player), Math.sqrt(player.blockPosition().distSqr(shelterCenter)))) {
+			if (step != null) { step.cancel(player); step = null; }
+			roof = true;
+			resetRoof();
+			roofCenter = shelterCenter;
+			roofOpening = shelterOpening;
+			roofItem = shelterItem;
+			roofed = true;
+			lintelPlaced = true;
+			roofFellBack = null;
+			center = Vec3.atBottomCenterOf(roofCenter);
+			spot = null;
+			hopReturns++;
+			note("back into the shelter at " + roofCenter.toShortString());
+			return true;
+		}
+		if (!buildHere) return false;
+		roof = true;
+		resetRoof();
+		roofFellBack = null;
+		collectWhenClear = false;
+		hopShelterHere++;
+		note("shelter here before the fight");
+		return true;
+	}
+
+	/**
+	 * fight.huntHop: the next hop toward known ground, leaving the shelter (its blocks stay). False at the cap or with no
+	 * goal: the usual NO_TARGET_SEEN hand-back.
+	 */
+	private boolean startHop(ServerPlayer player, long elapsed, long now) {
+		if (hopsTried - hopsStill >= HuntHop.MAX_HOPS || HUNT_HOP_WIDE && hopsTried >= HuntHop.MAX_TRIES) return false;
+		Vec3 here = player.position();
+		if (huntedFrom.isEmpty()) huntedFrom.add(center != null ? center : here);
+		EndermanHuntLeads.Lead lead = leads == null ? null : leads.latest(elapsed, id -> false);
+		Vec3 heard = heardAt != null && elapsed - heardMs <= HuntHop.HEARD_MS ? heardAt : null;
+		List<Vec3> floors = HuntHop.floors(player), walkedCells = HuntHop.walked(player);
+		double baseY = huntedFrom.get(0).y;
+		HuntHop.Goal goal = HuntHop.pick(here, lead == null ? null : lead.at(), heard, floors, walkedCells, huntedFrom, hopFailed, baseY);
+		if (goal == null && HUNT_HOP_WIDE) {
+			// Old ground is fair again (only the spot it stands on is not), at the same height as the first spot.
+			goal = HuntHop.pick(here, null, null, floors, walkedCells, List.of(here), hopFailed, baseY);
+			if (goal != null && !hopRetriedOld) { hopRetriedOld = true; note("no new ground left; hunting old ground again"); }
+		}
+		if (goal == null) {
+			note("no known ground to hop to" + (HUNT_HOP_WIDE ? " (" + HuntHop.emptyPool(here, floors, walkedCells, List.of(here), hopFailed, baseY) + ")" : ""));
+			return false;
+		}
+		if (goal.kind() == HuntHop.Kind.SIGHTING && lead != null) leads.forget(lead.id());
+		if (goal.kind() == HuntHop.Kind.SOUND) heardAt = null;
+		if (roof || roofed) {
+			if (building != null) { building.cancel(player); building = null; }
+			if (HOP_SHELTER_RETURN && roofed && lintelPlaced && roofCenter != null) {
+				// The shelter it leaves stays up: a hop cut short by an enderman comes back into it.
+				shelterCenter = roofCenter;
+				shelterOpening = roofOpening;
+				shelterItem = roofItem;
+			}
+			roof = false;
+			resetRoof();
+		}
+		if (look != null) { look.cancel(player); look = null; }
+		if (walk != null) { walk.cancel(player); walk = null; }
+		if (step != null) { step.cancel(player); step = null; }
+		if (hunt != null) { hunt.cancel(player); hunt = null; }
+		shelterLooking = false;
+		hopsTried++;
+		hopGoal = goal;
+		hopFrom = here;
+		hopWalk = hopWalk(player, goal.at(), now);
+		lastHopTick = Long.MIN_VALUE;
+		lastTargetMs = elapsed;
+		note(String.format(Locale.ROOT, "hop %d to %s (%s, %.0f blocks)", hopsTried, cell(goal.at()), goal.kind().name().toLowerCase(Locale.ROOT), HuntHop.flat(here, goal.at())));
+		return true;
+	}
+
+	/** A hop walk to the goal. */
+	private static ServerNavigationController hopWalk(ServerPlayer player, Vec3 goal, long now) {
+		return new ServerNavigationController(goal, HuntHop.ARRIVE, false, now, HuntHop.WALK_MS, true);
+	}
+
+	/** One tick of a hop walk: arrival moves the hunt there (a new shelter when asked); a failed hop tries the next goal. */
+	private TickResult tickHopWalk(ServerPlayer player, long elapsed, long now) {
+		long gameTick = player.level().getGameTime();
+		if (lastHopTick != Long.MIN_VALUE && EndermanHuntLeads.walkLeftUnticked(lastHopTick, gameTick)) {
+			// Something else held the body and the walk's input lease may have lapsed: plan the same walk afresh.
+			hopWalk.cancel(player);
+			hopWalk = hopWalk(player, hopGoal.at(), now);
+		}
+		lastHopTick = gameTick;
+		TickResult result = hopWalk.tick(player, now);
+		if (result.state() == State.RUNNING) {
+			lastTargetMs = elapsed;
+			return TickResult.running(progress(player));
+		}
+		hopWalk.cancel(player);
+		hopWalk = null;
+		Vec3 here = player.position();
+		if (result.state() == State.SUCCEEDED || HuntHop.flat(here, hopGoal.at()) <= HuntHop.ARRIVE) {
+			hopsArrived++;
+			hopKinds[hopGoal.kind().ordinal()]++;
+			moveArea(here, elapsed);
+			huntedFrom.add(here);
+			if (!hopNoBlocks) {
+				resetRoof();
+				roof = true;
+				roofFellBack = null;
+				collectWhenClear = false;
+			}
+			note("hop arrived at " + cell(here) + (roof ? "; shelter here" : "; open ground"));
+			return TickResult.running(progress(player));
+		}
+		hopFailed.add(hopGoal.at());
+		hopFailReasons.merge(result.reasonCode(), 1, Integer::sum);
+		if (HUNT_HOP_WIDE && HuntHop.flat(hopFrom, here) < HuntHop.STILL_MOVED) hopsStill++;
+		note("hop to " + cell(hopGoal.at()) + " did not arrive (" + result.reasonCode() + ", " + String.format(Locale.ROOT, "%.0f", HuntHop.flat(hopFrom, here)) + " blocks moved"
+				+ ")");
+		// Hunting from wherever it stopped: the next goal at once, else the usual hand-back.
+		moveArea(here, elapsed);
+		if (startHop(player, elapsed, now)) return TickResult.running(progress(player));
+		return noTargetSeen(player, elapsed);
+	}
+
 	/** Forest mode: the hunt's area moves to where the body now stands in the forest (arrival or a walk cut short by a contact). */
 	private void moveArea(Vec3 at, long elapsed) {
 		center = at;
@@ -1052,7 +1331,7 @@ public final class ServerFightUntilController implements ServerController {
 	 * solid ground below it (or is already solid). Closest first; the window toward the enderman breaks ties. When none
 	 * qualifies the start cell and the window toward the enderman stay (build_shelter then adds supports or names why).
 	 */
-	private void chooseSite(ServerPlayer player) {
+	private boolean chooseSite(ServerPlayer player) {
 		var seen = dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player);
 		java.util.function.Predicate<BlockPos> solid = at -> {
 			var state = seen.known(at.getX(), at.getY(), at.getZ());
@@ -1088,9 +1367,13 @@ public final class ServerFightUntilController implements ServerController {
 				if (score < best) { best = score; bestCenter = center; bestOpening = opening; }
 			}
 		}
-		if (bestCenter == null) { note("no firm shelter site within 2 blocks; building at the start cell"); return; }
+		if (bestCenter == null) {
+			note(HOP_FIRM_SITE && hopApplies() ? "no firm shelter site within 2 blocks" : "no firm shelter site within 2 blocks; building at the start cell");
+			return false;
+		}
 		roofCenter = bestCenter;
 		roofOpening = bestOpening;
+		return true;
 	}
 
 	/** Shelter cells the body has not seen solid yet (each takes one carried block). */
@@ -1546,6 +1829,60 @@ public final class ServerFightUntilController implements ServerController {
 			if (!mayEngage(player, enderman) || !ObservationVisibility.canSeeEntity(player, enderman) || !eyesClear(player, enderman)) continue;
 			// Not one standing in a warped forest: from its edge, staring 64 blocks in provokes the forest's endermen at once.
 			if (WarpedForestHunt.BIOME.equals(WarpedForestHunt.probe.biome(player, enderman.blockPosition()))) continue;
+			best = enderman;
+			bestDistance = distance;
+		}
+		return best;
+	}
+
+	/**
+	 * fight.shelterStare, with nothing of the type in the area: an angry enderman still on its way in is waited for from
+	 * the cell's middle, looking at its legs; with none coming and no calm one in view, the body looks around from the
+	 * open cell outside the doorway (under open sky it sees past the shelter's walls). Null when a calm one may be stared
+	 * at, or when the quiet spell is up (the usual NO_TARGET_SEEN hand-back).
+	 */
+	private TickResult tickShelterStare(ServerPlayer player, long elapsed, long now) {
+		LivingEntity coming = null;
+		double nearest = Double.MAX_VALUE;
+		for (Monster enderman : player.level().getEntitiesOfClass(McCompat.ENDERMAN, player.getBoundingBox().inflate(STARE_RANGE),
+				e -> e.isAlive() && !e.isDeadOrDying() && attacking(player, e))) {
+			double distance = player.distanceTo(enderman);
+			if (distance <= STARE_RANGE && distance < nearest) { nearest = distance; coming = enderman; }
+		}
+		if (coming != null) {
+			shelterLooking = false;
+			if (look != null) { look.cancel(player); look = null; }
+			lastTargetMs = elapsed;
+			TickResult walking = walkTo(player, Vec3.atBottomCenterOf(roofCenter), now);
+			if (walking != null) return walking;
+			ServerLookController.turnToward(player, legs(coming));
+			return TickResult.running(progress(player));
+		}
+		if (shelterStareTarget(player) != null) return null;
+		if (elapsed - lastTargetMs >= NO_TARGET_MS) return null;
+		TickResult walking = walkTo(player, Vec3.atBottomCenterOf(outside()), now);
+		if (walking != null) return walking;
+		if (!shelterLooking) { shelterLooking = true; shelterLooks++; }
+		lookAround(player, now);
+		return TickResult.running(progress(player));
+	}
+
+	/**
+	 * fight.shelterStare: the nearest calm enderman the body sees within STARE_RANGE, with health to spare and none angry at
+	 * the body. Endermen inside a warped forest count too: the shelter takes them one at a time. The stare itself is made
+	 * from the open cell outside the doorway, and one it does not provoke is passed over (EXCLUDE_MS).
+	 */
+	private LivingEntity shelterStareTarget(ServerPlayer player) {
+		if (player.getHealth() < STARE_MIN_HEALTH) return null;
+		if (!player.level().getEntitiesOfClass(McCompat.ENDERMAN, player.getBoundingBox().inflate(STARE_RANGE),
+				e -> e.isAlive() && !e.isDeadOrDying() && attacking(player, e)).isEmpty()) return null;
+		LivingEntity best = null;
+		double bestDistance = Double.MAX_VALUE;
+		for (Monster enderman : player.level().getEntitiesOfClass(McCompat.ENDERMAN, player.getBoundingBox().inflate(STARE_RANGE),
+				e -> e.isAlive() && !e.isDeadOrDying() && !attacking(player, e))) {
+			double distance = player.distanceTo(enderman);
+			if (distance > STARE_RANGE || distance >= bestDistance || staredOut.contains(enderman.getUUID()) || excluded.containsKey(enderman.getUUID())) continue;
+			if (!mayEngage(player, enderman) || !ObservationVisibility.canSeeEntity(player, enderman)) continue;
 			best = enderman;
 			bestDistance = distance;
 		}
@@ -2442,12 +2779,21 @@ public final class ServerFightUntilController implements ServerController {
 		if (mob == McEntityTypes.ENDERMAN && !roofed && stares + holds + attackerSoftEnds > 0)
 			text.append(String.format(Locale.ROOT, "; endermen: stared at %d calm (%d provoked), waited %d time%s for an angry one to come, kept on %d that left reach still hunting you",
 					stares, staresProvoked, holds, holds == 1 ? "" : "s", attackerSoftEnds));
+		if (shelterStares + shelterLooks > 0) text.append(String.format(Locale.ROOT, "; from the shelter: stared at %d from afar, stepped out to look around %d time%s",
+				shelterStares, shelterLooks, shelterLooks == 1 ? "" : "s"));
 		if (farStares + drawOvers > 0) text.append(String.format(Locale.ROOT, "; from afar: stared at %d beyond reach, backed off %d time%s for an angry one to come across",
 				farStares, drawOvers, drawOvers == 1 ? "" : "s"));
 		if (leads != null && leads.tried() > 0) text.append(String.format(Locale.ROOT,
 				"; hunt: walked toward %d enderm%s you saw in the area (%d walks reached the spot, %d found an enderman on the way, %d had no route)",
 				leads.tried(), leads.tried() == 1 ? "an" : "en", leads.reached(), huntFinds, leads.noRoute()));
 		if (forest != null) text.append("; ").append(forest.summary()).append("; shelters built: ").append(roofBuilds);
+		if (hopsTried > 0) text.append(String.format(Locale.ROOT, "; hops: %d tried, %d arrived (sighting %d, sound %d, walked %d, seen floor %d), %d cut short by an enderman",
+				hopsTried, hopsArrived, hopKinds[HuntHop.Kind.SIGHTING.ordinal()], hopKinds[HuntHop.Kind.SOUND.ordinal()], hopKinds[HuntHop.Kind.WALKED.ordinal()], hopKinds[HuntHop.Kind.SEEN.ordinal()], hopsCut));
+		if (hopsStill > 0) text.append(String.format(Locale.ROOT, "; %d hops moved under 2 blocks (not counted)", hopsStill));
+		if (!hopFailReasons.isEmpty()) text.append("; hops not arrived: ").append(hopFailReasons.toString().replaceAll("[{}]", "").replace('=', ' '));
+		if (hopNoSite > 0) text.append(String.format(Locale.ROOT, "; %d hop%s first where no shelter fitted", hopNoSite, hopNoSite == 1 ? "" : "s"));
+		if (hopReturns + hopShelterHere + hopOnRoofFail > 0) text.append(String.format(Locale.ROOT,
+				"; shelter for the fight: %d back into the one left, %d built where a hop stopped, %d hops on after a failed shelter", hopReturns, hopShelterHere, hopOnRoofFail));
 		if (!endings.isEmpty()) text.append("; endings: ").append(endings);
 		int from = Math.max(0, log.size() - 4);
 		if (!log.isEmpty()) text.append("; last: ").append(String.join(" | ", log.subList(from, log.size())));
@@ -2475,6 +2821,8 @@ public final class ServerFightUntilController implements ServerController {
 		clearWalk = null;
 		if (hunt != null) hunt.cancel(player);
 		hunt = null;
+		if (hopWalk != null) hopWalk.cancel(player);
+		hopWalk = null;
 		if (forest != null) forest.cancel(player);
 		ledge = null;
 		building = null;
