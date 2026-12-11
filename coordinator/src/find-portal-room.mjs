@@ -9,6 +9,8 @@ const HEARD_THERE = 4;
 // A tunnel toward a sound heard behind a wall aims this many blocks past the estimate: the estimate is coarse (eighth of a
 // turn, rounded distance) and the pool sits at the near edge of the room.
 const PAST_SOUND = 4;
+// A tunnel into a room behind lava plugs each source it opens (3 in the g4 room): 20 s ran out at the wall.
+const TUNNEL_MS = 60_000;
 /**
  * Where the nearest lava the body hears lies, from its direction, height word and distance (the room's pool, or a decoy
  * cave pool): { x, y, z } or null. Lava above the feet is skipped; the room's pool lies at or below a passage floor.
@@ -134,7 +136,7 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 			const from = { ...o.player };
 			const ux = (dest.x - o.player.x) / Math.max(near, 0.5), uz = (dest.z - o.player.z) / Math.max(near, 0.5);
 			const tunnel = await body.act('dig_to', { pattern: 'tunnel', x: Math.floor(dest.x + ux * PAST_SOUND), z: Math.floor(dest.z + uz * PAST_SOUND),
-				maxBlocks: 10, stopWhenSeen: FRAME, timeoutMs: Math.floor(Math.min(left(), 20_000)) }, { watch: nearFrame });
+				maxBlocks: 10, stopWhenSeen: FRAME, timeoutMs: Math.floor(Math.min(left(), TUNNEL_MS)) }, { watch: nearFrame });
 			o = await body.observe();
 			s.walked += distance(from, o.player);
 			if (tunnel?.interruptedBy || safety()) return finish('FIND_DANGER', safety() ?? tunnel.interruptedBy);
@@ -154,7 +156,7 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 			// Stairs stop at the depth alone; the last blocks to the sound are a flat tunnel at that depth.
 			if (dig?.reasonCode === 'DIG_GOAL_REACHED' && Math.hypot(dest.x - o.player.x, dest.z - o.player.z) > 2 && left() > 5000) {
 				const tunnel = await body.act('dig_to', { pattern: 'tunnel', x: Math.floor(dest.x), z: Math.floor(dest.z), maxBlocks: 16, stopWhenSeen: FRAME,
-					timeoutMs: Math.floor(Math.min(left(), 20_000)) }, { watch: nearFrame });
+					timeoutMs: Math.floor(Math.min(left(), TUNNEL_MS)) }, { watch: nearFrame });
 				o = await body.observe();
 				s.walked += distance(from, o.player);
 				if (tunnel?.interruptedBy || safety()) return finish('FIND_DANGER', safety() ?? tunnel.interruptedBy);
