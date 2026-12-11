@@ -132,3 +132,96 @@ test('a search hands back after a few dead spots in one call', async () => {
 		assert.equal(r.find.portal.failed, 4);
 	});
 });
+
+test('heard lava for the portal-room search: nearest source at or below the feet, from direction and height word, not one given up', async () => {
+	const { heardLavaPoint } = await import('../src/find-portal-room.mjs');
+	const player = { x: 1536.5, y: 36, z: 688.5, yaw: 0, heard: [
+		{ sound: 'block.lava.pop', direction: 'left', elevation: 'above', distance: 6 },
+		{ sound: 'block.lava.pop', direction: 'front', elevation: 'below', distance: 14 },
+		{ sound: 'block.lava.ambient', direction: 'back', elevation: 'level', distance: 20 },
+		{ sound: 'entity.zombie.ambient', direction: 'right', elevation: 'level', distance: 3 }] };
+	const room = heardLavaPoint(player);
+	assert.ok(Math.abs(room.x - 1536.5) < 1e-9 && room.y === 32 && Math.abs(room.z - 702.5) < 1e-9, 'front is +z at yaw 0, below is 4 down');
+	const next = heardLavaPoint(player, [room]);
+	assert.ok(Math.abs(next.z - 668.5) < 1e-9 && next.y === 36, 'a given-up source leaves the next one');
+	assert.equal(heardLavaPoint({ ...player, heard: [] }), null);
+});
+
+test('a dig that stopped on seeing the frame names the cell to tunnel toward when the rows lack it', async () => {
+	const { frameSeenAt } = await import('../src/find-portal-room.mjs');
+	assert.deepEqual(frameSeenAt('minecraft:end_portal_frame seen at 1535,32,707, 8.8 blocks away (dy+2). At 1532,30,699, tunnel heading south'),
+		{ x: 1535, y: 32, z: 707 });
+	assert.equal(frameSeenAt('Reached y30. At 1532,30,690'), null);
+	assert.equal(frameSeenAt(undefined), null);
+});
+
+test('heard-lava digs keep to the search circle and a safety stop from the step after the stairs ends the search', async () => {
+	const was = process.env.MINEAGEN_FIND_HEARD_LAVA;
+	process.env.MINEAGEN_FIND_HEARD_LAVA = 'on';
+	try {
+		const b = body({ y: 36 });
+		Object.assign(b.o.player, { yaw: 0, heard: [{ sound: 'block.lava.pop', direction: 'front', elevation: 'below', distance: 14 }] });
+		let digs = 0;
+		b.stop = (type, args) => {
+			if (type === 'travel_to') return { state: 'FAILED', reasonCode: 'NO_ROUTE' };
+			if (type !== 'dig_to') return null;
+			if (++digs === 1) { Object.assign(b.o.player, { y: 33, z: 7 }); return { state: 'FAILED', reasonCode: 'DIG_STOPPED', seen: { lavaLevel: true } }; }
+			return { state: 'FAILED', reasonCode: 'LAVA_AHEAD' };
+		};
+		const r = await searchFor(target, b, { within: 40 });
+		assert.equal(r.reasonCode, 'FIND_DANGER');
+		const dug = b.calls.filter(c => c.type === 'dig_to');
+		assert.equal(dug.length, 2, 'no tunnel after the step down stopped at lava');
+		for (const c of dug) assert.equal(c.args.boundaryRadius, 40);
+		// The sound is not used up by a danger stop: the resumed search heads for it again.
+		const before = b.calls.length;
+		Object.assign(b.o.player, { y: 36, z: 0 });
+		await searchFor(target, b, { within: 40 });
+		assert.ok(b.calls.slice(before).some(c => c.type === 'travel_to' && c.args.z > 10), 'resume walks toward the heard lava');
+	} finally {
+		if (was === undefined) delete process.env.MINEAGEN_FIND_HEARD_LAVA; else process.env.MINEAGEN_FIND_HEARD_LAVA = was;
+	}
+});
+
+test('stairs toward heard lava that stop on seeing the frame out of reach tunnel on to it', async () => {
+	const was = process.env.MINEAGEN_FIND_HEARD_LAVA;
+	process.env.MINEAGEN_FIND_HEARD_LAVA = 'on';
+	try {
+		const b = body({ y: 36 });
+		Object.assign(b.o.player, { yaw: 0, heard: [{ sound: 'block.lava.pop', direction: 'front', elevation: 'below', distance: 14 }] });
+		let digs = 0;
+		b.stop = (type, args) => {
+			if (type === 'travel_to') return { state: 'FAILED', reasonCode: 'NO_ROUTE' };
+			if (type !== 'dig_to') return null;
+			if (++digs === 1) {
+				Object.assign(b.o.player, { y: 33, z: 4 });
+				return { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:end_portal_frame seen at 0,32,12, 8 blocks away' };
+			}
+			return { state: 'FAILED', reasonCode: 'LAVA_AHEAD' };
+		};
+		await searchFor(target, b, { within: 40 });
+		const dug = b.calls.filter(c => c.type === 'dig_to');
+		assert.ok(dug.length >= 2, 'a second dig follows the sighting');
+		assert.deepEqual([dug[1].args.pattern, dug[1].args.x, dug[1].args.z], ['tunnel', 0, 12]);
+	} finally {
+		if (was === undefined) delete process.env.MINEAGEN_FIND_HEARD_LAVA; else process.env.MINEAGEN_FIND_HEARD_LAVA = was;
+	}
+});
+
+test('a walk toward heard lava that gets partway before a drop digs stairs from where it stopped', async () => {
+	const was = process.env.MINEAGEN_FIND_HEARD_LAVA;
+	process.env.MINEAGEN_FIND_HEARD_LAVA = 'on';
+	try {
+		const b = body({ y: 36 });
+		Object.assign(b.o.player, { yaw: 0, heard: [{ sound: 'block.lava.pop', direction: 'front', elevation: 'below', distance: 14 }] });
+		b.stop = type => {
+			if (type === 'travel_to') { b.o.player.z = 4; return { state: 'FAILED', reasonCode: 'NO_ROUTE' }; }
+			return type === 'dig_to' ? { state: 'FAILED', reasonCode: 'LAVA_AHEAD' } : null;
+		};
+		const r = await searchFor(target, b, { within: 40 });
+		assert.equal(r.reasonCode, 'FIND_DANGER');
+		assert.equal(b.calls.find(c => c.type === 'dig_to')?.args.pattern, 'stairs_down');
+	} finally {
+		if (was === undefined) delete process.env.MINEAGEN_FIND_HEARD_LAVA; else process.env.MINEAGEN_FIND_HEARD_LAVA = was;
+	}
+});

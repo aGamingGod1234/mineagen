@@ -145,6 +145,11 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'find.portalSkipFailed', env: 'MINEAGEN_PORTAL_SKIP_FAILED', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The portal-room search remembers a passage spot it could not walk to and tries the next one instead of handing back the same spot: a 27 Nov twelve-eyes game spent 87 min inside a stronghold, handed back the same unreachable spots 3-5 times each and never came within 40 blocks of the portal room; off is the A/B off arm.',
 		readers: ['coordinator/src/find-portal-room.mjs skipFailed (per call)'] }),
+	// coordinator/src/find-portal-room.mjs heardLavaSteer(): per call.
+	entry({ name: 'find.heardLava', env: 'MINEAGEN_FIND_HEARD_LAVA', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'The stronghold portal-room search walks first to the seen passage spots nearest lava it hears (the room has a lava pool under its stairs), with none left walks toward the sound, and where the sound lies below a drop the walk refuses digs stairs then a short tunnel toward it until the frame shows; a source reached with no frame in view is given up. In the g4 stronghold room main stood still and handed back (FIND_BLOCKED) in 10 of 10 runs 15 blocks from the room it could hear.',
+		readers: ['coordinator/src/find-portal-room.mjs heardLavaSteer (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Stronghold portal-search rooms: room reached on 9+/10 where main reaches it 2/10 or fewer, with no more deaths or lava burns; then default on.' } }),
 	// coordinator/src/find-eyes.mjs longLegs(): per call.
 	entry({ name: 'find.eyeLongLegs', env: 'MINEAGEN_EYE_LONG_LEGS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The eye search walks up to 300 blocks between throws while the eye keeps its bearing or the throw\'s crossing puts the stronghold far ahead, counts its search circle from the last throw, and walks on instead of throwing over the sea: a 27 Nov twelve-eyes game threw 8 eyes 60 blocks apart on one bearing over an ocean, lost 7 and never reached a stronghold about 1,000 blocks off; off is the A/B off arm.',
