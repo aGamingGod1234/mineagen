@@ -207,3 +207,21 @@ test('stairs toward heard lava that stop on seeing the frame out of reach tunnel
 		if (was === undefined) delete process.env.MINEAGEN_FIND_HEARD_LAVA; else process.env.MINEAGEN_FIND_HEARD_LAVA = was;
 	}
 });
+
+test('a walk toward heard lava that gets partway before a drop digs stairs from where it stopped', async () => {
+	const was = process.env.MINEAGEN_FIND_HEARD_LAVA;
+	process.env.MINEAGEN_FIND_HEARD_LAVA = 'on';
+	try {
+		const b = body({ y: 36 });
+		Object.assign(b.o.player, { yaw: 0, heard: [{ sound: 'block.lava.pop', direction: 'front', elevation: 'below', distance: 14 }] });
+		b.stop = type => {
+			if (type === 'travel_to') { b.o.player.z = 4; return { state: 'FAILED', reasonCode: 'NO_ROUTE' }; }
+			return type === 'dig_to' ? { state: 'FAILED', reasonCode: 'LAVA_AHEAD' } : null;
+		};
+		const r = await searchFor(target, b, { within: 40 });
+		assert.equal(r.reasonCode, 'FIND_DANGER');
+		assert.equal(b.calls.find(c => c.type === 'dig_to')?.args.pattern, 'stairs_down');
+	} finally {
+		if (was === undefined) delete process.env.MINEAGEN_FIND_HEARD_LAVA; else process.env.MINEAGEN_FIND_HEARD_LAVA = was;
+	}
+});

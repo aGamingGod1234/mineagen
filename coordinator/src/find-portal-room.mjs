@@ -176,8 +176,9 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 			if (distance(from, o.player) >= 0.5) continue;
 		}
 		// The room lies below a drop the walk will not take unseen (its stairs, or a corridor floor 3-6 blocks over it): as a
-		// player who hears the pool below, the body digs stairs down toward the sound until the frame comes into view.
-		if (dest.heard && result?.state !== 'SUCCEEDED' && distance(before, o.player) < 0.5 && left() > 5000 && Math.floor(dest.y) < Math.floor(o.player.y)) {
+		// player who hears the pool below, the body digs stairs down toward the sound until the frame comes into view, from
+		// wherever the walk stopped short of it.
+		if (dest.heard && result?.state !== 'SUCCEEDED' && left() > 5000 && Math.floor(dest.y) < Math.floor(o.player.y)) {
 			const from = { ...o.player };
 			const dig = await body.act('dig_to', { pattern: 'stairs_down', x: Math.floor(dest.x), y: Math.floor(dest.y) - 3, z: Math.floor(dest.z),
 				maxBlocks: 32, stopWhenSeen: FRAME, ...bound, timeoutMs: Math.floor(Math.min(left(), 30_000)) },
