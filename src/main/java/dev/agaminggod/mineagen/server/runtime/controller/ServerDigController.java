@@ -535,6 +535,11 @@ public final class ServerDigController implements ServerController {
 		return heardShape(heardSteer, at, active);
 	}
 
+	/** The shape this step is dug in: the heard-lava turn's when it changed it, else the leg's own. */
+	private Pattern stepShape() {
+		return heardStep != null ? heardStep : active;
+	}
+
 	static Pattern heardShape(BlockPos heard, BlockPos at, Pattern active) {
 		if (active == Pattern.SHAFT || active == Pattern.STAIRS_UP) return null;
 		return heard.getY() - at.getY() <= -2 ? Pattern.STAIRS_DOWN : Pattern.TUNNEL;
@@ -1342,7 +1347,8 @@ public final class ServerDigController implements ServerController {
 	 */
 	private TickResult blocked(ServerPlayer player, String why, BlockPos landing, BlockState landed) {
 		int maxDrop = !throughCaves ? -1 : smallCaves ? SMALL_MAX_DROP : MAX_DROP;
-		boolean down = active.down();
+		Pattern shape = stepShape();
+		boolean down = shape.down();
 		if (down) {
 			if (!feet.equals(triedAt)) {
 				triedAt = feet;
@@ -1379,7 +1385,7 @@ public final class ServerDigController implements ServerController {
 		}
 		// A level tunnel toward a goal that meets a cave floor: a player bridges over it on placed blocks rather than
 		// turning back (seed 6006: runs that found no iron stopped here again and again beside the same ore).
-		if (!down && active == Pattern.TUNNEL && throughCaves && crossSteps < MAX_CROSS && filler(player) != null && !poolUnder(player, next.below())
+		if (!down && shape == Pattern.TUNNEL && throughCaves && crossSteps < MAX_CROSS && filler(player) != null && !poolUnder(player, next.below())
 				&& !goalOverOpen(player)) {
 			// An edge past a floor that holds (seen open beyond it): step onto that lip first; the crossing starts at the gap.
 			BlockPos lip = next.below();
@@ -1603,7 +1609,7 @@ public final class ServerDigController implements ServerController {
 		if (++phaseTicks > MOVE_TICKS) return stop(player, "DIG_STUCK", "Could not step into " + cell(next) + " from " + cell(player.blockPosition()));
 		float yaw = (float) Math.toDegrees(Math.atan2(-(center.x - body.x), center.z - body.z));
 		if (Math.hypot(center.x - body.x, center.z - body.z) < 0.2D) yaw = heading.toYRot();
-		boolean down = (heardStep != null ? heardStep : active).down();
+		boolean down = stepShape().down();
 		float pitch = down ? 35.0F : active == Pattern.STAIRS_UP ? -10.0F : 15.0F;
 		// Down a step the body lets go of forward before the edge and coasts over it slowly (a nudge if it stops short), so
 		// it never carries speed past the landing; in the landing column it crouches, which vanilla keeps from any edge.
