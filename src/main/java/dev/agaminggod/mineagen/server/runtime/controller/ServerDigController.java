@@ -663,9 +663,10 @@ public final class ServerDigController implements ServerController {
 		if ((targetX != null || targetZ != null) && detourSteps <= 0 && turnsAtColumn(active)) heading = stairHeading(toward, heading, lastStepHeading);
 		else if (toward != null && detourSteps <= 0) heading = toward;
 		if (twoColumn && lastStepHeading != null && detourSteps <= 0 && !crossNext) heading = lastStepHeading.getOpposite();
-		Pattern heardShape = detourSteps <= 0 ? heardShape(feet) : null;
+		// A detour along a cave keeps the stairs' shape (and their turn-or-drop at the next opening); only the aim waits.
+		Pattern heardShape = heardShape(feet);
 		heardStep = crossNext ? null : heardShape;
-		if (heardShape != null) {
+		if (heardShape != null && detourSteps <= 0) {
 			Direction toHeard = towardTarget(heardSteer.getX(), heardSteer.getZ(), feet);
 			heading = heardShape == Pattern.STAIRS_DOWN ? stairHeading(toHeard, heading, lastStepHeading) : toHeard != null ? toHeard : heading;
 		}
