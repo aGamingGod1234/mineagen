@@ -186,9 +186,17 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 			let stop = digStop(dig);
 			// Lava first sounds level when its top is at the feet (the pool lies one block lower): one more step down brings the
 			// cut level with the pool, where the dig opens and plugs it, instead of a block over it.
+			let sighted = dig?.reasonCode === 'TARGET_SEEN' ? dig : null;
 			if (!stop && dig?.seen?.lavaLevel && left() > 5000 && !safety()) {
-				stop = digStop(await body.act('dig_to', { pattern: 'stairs_down', x: Math.floor(dest.x), y: Math.floor(o.player.y) - 1, z: Math.floor(dest.z),
-					maxBlocks: 4, stopWhenSeen: FRAME, ...bound, timeoutMs: Math.floor(Math.min(left(), 10_000)) }, { watch: nearFrame }));
+				const step = await body.act('dig_to', { pattern: 'stairs_down', x: Math.floor(dest.x), y: Math.floor(o.player.y) - 1, z: Math.floor(dest.z),
+					maxBlocks: 4, stopWhenSeen: FRAME, ...bound, timeoutMs: Math.floor(Math.min(left(), 10_000)) }, { watch: nearFrame });
+				o = await body.observe();
+				stop = digStop(step);
+				if (step?.reasonCode === 'TARGET_SEEN') sighted = step;
+			}
+			// The stairs stopped on seeing the frame out of reach: tunnel on to it, as the flat tunnels do.
+			if (!stop && sighted && !arrival() && !safety()) {
+				stop = digStop(await tunnelToFrame(body, seenFrame(sighted), left, nearFrame, TUNNEL_MS, bound));
 				o = await body.observe();
 			}
 			s.walked += distance(from, o.player);

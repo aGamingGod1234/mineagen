@@ -182,3 +182,28 @@ test('heard-lava digs keep to the search circle and a safety stop from the step 
 		if (was === undefined) delete process.env.MINEAGEN_FIND_HEARD_LAVA; else process.env.MINEAGEN_FIND_HEARD_LAVA = was;
 	}
 });
+
+test('stairs toward heard lava that stop on seeing the frame out of reach tunnel on to it', async () => {
+	const was = process.env.MINEAGEN_FIND_HEARD_LAVA;
+	process.env.MINEAGEN_FIND_HEARD_LAVA = 'on';
+	try {
+		const b = body({ y: 36 });
+		Object.assign(b.o.player, { yaw: 0, heard: [{ sound: 'block.lava.pop', direction: 'front', elevation: 'below', distance: 14 }] });
+		let digs = 0;
+		b.stop = (type, args) => {
+			if (type === 'travel_to') return { state: 'FAILED', reasonCode: 'NO_ROUTE' };
+			if (type !== 'dig_to') return null;
+			if (++digs === 1) {
+				Object.assign(b.o.player, { y: 33, z: 4 });
+				return { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:end_portal_frame seen at 0,32,12, 8 blocks away' };
+			}
+			return { state: 'FAILED', reasonCode: 'LAVA_AHEAD' };
+		};
+		await searchFor(target, b, { within: 40 });
+		const dug = b.calls.filter(c => c.type === 'dig_to');
+		assert.ok(dug.length >= 2, 'a second dig follows the sighting');
+		assert.deepEqual([dug[1].args.pattern, dug[1].args.x, dug[1].args.z], ['tunnel', 0, 12]);
+	} finally {
+		if (was === undefined) delete process.env.MINEAGEN_FIND_HEARD_LAVA; else process.env.MINEAGEN_FIND_HEARD_LAVA = was;
+	}
+});
