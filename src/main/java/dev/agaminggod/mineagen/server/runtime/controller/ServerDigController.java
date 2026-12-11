@@ -469,6 +469,36 @@ public final class ServerDigController implements ServerController {
 	static boolean heardLavaEnabled() {
 		return dev.agaminggod.mineagen.server.Switches.get("search.heardLava");
 	}
+
+	/**
+	 * Off unless -Dmineagen.dig.heardLavaOpen=true or MINEAGEN_DIG_HEARD_LAVA_OPEN=on. A player tunnelling past lava they only
+	 * hear (a stronghold portal room's pool behind its wall) opens the block with a block in hand and plugs what shows.
+	 */
+	static boolean heardLavaOpenEnabled() {
+		return dev.agaminggod.mineagen.server.Switches.get("dig.heardLavaOpen");
+	}
+
+	/** A lava search's leg ends where lava shows; any other dig plugs it and goes on (dig.heardLavaOpen). */
+	private boolean plugsAndGoesOn() {
+		return heardLavaOpenEnabled() && !"minecraft:lava".equals(stopWhenSeen) && !"minecraft:obsidian".equals(stopWhenSeen);
+	}
+
+	/**
+	 * dig.heardLavaOpen: whether {@code cell} may be opened although lava is heard near it. Only on a level tunnel step that is
+	 * not a lava search, with a block to plug with, no lava seen beside the cell, and the heard lava neither above the cell (it
+	 * would pour onto the body) nor below the feet (the floor could give onto it).
+	 */
+	private boolean opensPastHeard(ServerPlayer player, BlockPos cell) {
+		if (!plugsAndGoesOn() || !sealFluids || stepShape() != Pattern.TUNNEL || feet == null || player.isInLava() || filler(player) == null) return false;
+		if (sealsThisStep >= MAX_SEALS_PER_STEP || seals >= MAX_SEALS) return false;
+		if (seenFluidBeside(player, cell, true) != null) return false;
+		// Every source heard within reach, not only the nearest: one heard above or below still refuses.
+		java.util.List<Vec3> heard = dev.agaminggod.mineagen.server.perception.HearingPerception.lavaHeardPoints(player, cell,
+				dev.agaminggod.mineagen.server.runtime.ServerActionExecutor.LAVA_HEARD_REACH);
+		if (heard.isEmpty()) return false;
+		for (Vec3 point : heard) if (point.y > cell.getY() + 1.25D || point.y < feet.getY()) return false;
+		return true;
+	}
 	/** How far a heard lava source may be to turn toward it, how close counts as there, and checks (one a second) without closing in. */
 	static final double HEARD_STEER_RADIUS = 24.0D;
 	static final int HEARD_STEER_THERE = 2;
@@ -996,6 +1026,10 @@ public final class ServerDigController implements ServerController {
 			if (lava != null && sealFluids) {
 				BlockPos visible = seenFluidBeside(player, cell, true);
 				if (visible != null) return fluidStop(player, cell, visible, true);
+			}
+			if (lava != null && lava.startsWith("heard") && opensPastHeard(player, cell)) {
+				if (notes.size() < 8) notes.add("opened " + blockId(state) + " at " + cell(cell) + " with lava " + lava + ", block in hand to plug it");
+				lava = null;
 			}
 			if (lava != null) return stop(player, "LAVA_AHEAD", "Lava is " + lava + "; not breaking " + blockId(state) + " at " + cell(cell));
 			BlockPos water = seenFluidBeside(player, cell, false);
@@ -2108,6 +2142,23 @@ public final class ServerDigController implements ServerController {
 		String block = filler(player);
 		Direction face = block == null ? null : seenOrAnySupportFace(player, fluid);
 		if (face == null) return null;
+		if (plugsAndGoesOn()) {
+			// Lava on three or more sides of the plug is a lake, not a pocket in the way: the leg ends there.
+			int hot = 0;
+			for (Direction side : Direction.values()) {
+				BlockPos beside = fluid.relative(side);
+				if (cut.contains(beside) || cells.contains(beside)) continue;
+				BlockState near = seen.known(beside.getX(), beside.getY(), beside.getZ());
+				if (near != null && near.getFluidState().is(FluidTags.LAVA)) hot++;
+			}
+			if (hot < 3) {
+				sealing = true;
+				sealingCode = "LAVA_AHEAD";
+				if (notes.size() < 8) notes.add("plugged lava at " + cell(fluid) + " and dug on");
+				return startPlace(player, fluid, face, block, null, what);
+			}
+			what += "; lava on " + hot + " sides of it (a lake)";
+		}
 		return startPlace(player, fluid, face, block, "LAVA_AHEAD", what);
 	}
 
