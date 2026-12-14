@@ -353,8 +353,8 @@ flowchart LR
 
 | Workflow | What it runs |
 |---|---|
-| `.github/workflows/coordinator.yml` | The gate, then (unless only docs changed) the offline stake, the contract tests and `npm test` in two shards beside `./gradlew verifyCore`. The required `Coordinator (Linux)` job passes only when all of them pass |
-| `.github/workflows/reliability.yml` | For each of 26.1, 26.2 and 26.3: `./gradlew -Pmc=<target> check build verifyMixinTargets` and a live server boot. Windows jobs run only when the `WINDOWS_CI` repository variable is `on` |
+| `.github/workflows/coordinator.yml` | Every pull request runs the privacy gate. Drafts have a separate check name so a draft result cannot satisfy the required `Coordinator (Linux)` check. Code changes run the two test shards, contracts and script tests. Drafts run `verifyCore`. Ready changes and main build and boot all three Minecraft targets with core and mixin checks. The gameplay report remains advisory. |
+| `.github/workflows/reliability.yml` | Windows tests, including Java core and both installers, run on ready code changes and main when `WINDOWS_CI` is `on`. Changes to the packaged distribution guide count as code. |
 | `.github/workflows/release.yml` | On a version tag: builds the mod JARs for every target, checksums them, and adds the Windows package |
 
 ## Tests

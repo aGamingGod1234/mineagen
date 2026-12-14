@@ -40,6 +40,10 @@ traces/
 evidence/
 # Local reviews, private provider captures, and generated verification artifacts.
 /output/
+/docs/gates/
+/docs/verification/
+/docs/gameplay-friction/*
+!/docs/gameplay-friction/README.md
 coordinator/.runtime/
 *.pid
 *.port
