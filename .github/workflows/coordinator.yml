@@ -1,32 +1,27 @@
 name: Coordinator
 
-# Coordinator (Linux) is the check main requires, so it runs on every pull request with no path filter: a workflow
-# skipped by a path filter leaves a required check waiting forever. A pull request that changes only the paths
-# reliability.yml ignores passes after the Detect code changes step without running tests. The mod build and Windows
-# jobs stay in reliability.yml behind its path filter, so a docs-only pull request starts neither.
-#
-# The work runs as parallel jobs: the privacy gate first, then the coordinator suite in two shards beside the Java core
-# check. The last job carries the required name and fails if any of them failed, so the required check covers all of it.
+# Coordinator (Linux) is required. Always start it on a pull request, even when only prose changed.
+# Drafts run the coordinator tests and Java core. Ready changes and main build all three Minecraft targets.
+# Each build runs verifyCore, so only drafts need a separate Java core job.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
-    paths-ignore: ['docs/**', 'evals/**', 'ops/**', 'README.md']
+    paths: ['**', '!docs/**', '!evals/**', '!ops/**', '!README.md', 'docs/distribution/**']
 
 permissions:
   contents: read
 
-# A newer push to the same pull request cancels the older run; main pushes always finish.
+# A late draft event must never cancel a ready build. New pushes replace older runs in the same state.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}-${{ github.event.pull_request.draft }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Runs on drafts too.
   gate:
     name: Privacy gate (Linux)
-    # GitHub's runner is free for a public repository; see reliability.yml's java-targets to move back to Boat.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # pull-request-text.mjs reads the pull request and its commits.
@@ -58,7 +53,7 @@ jobs:
           texts=$(mktemp -d)
           node scripts/pull-request-text.mjs "$texts"
           node scripts/check-public-tree.mjs --text "$texts"/*
-      # Keep the pattern in step with reliability.yml's paths-ignore. A push, a failed diff or an empty diff runs every
+      # Keep the pattern in step with the push and Windows path filters. A push, a failed diff or an empty diff runs every
       # step. --no-renames lists a file moved into docs/ under its old path too, so moving code out counts as code.
       - name: Detect code changes
         id: changes
@@ -67,7 +62,12 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && files=$(git diff --name-only --no-renames HEAD^1 HEAD) && [ -n "$files" ]; then
             status=0
             grep -qvE '^((docs|evals|ops)/|README\.md$)' <<<"$files" || status=$?
-            if [ "$status" -eq 1 ]; then code=false; fi
+            # The distribution guide ships in the Windows ZIP.
+            if [ "$status" -eq 1 ]; then
+              status=0
+              grep -q '^docs/distribution/' <<<"$files" || status=$?
+              if [ "$status" -eq 1 ]; then code=false; fi
+            fi
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "Code changed: $code"
@@ -92,6 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           # The gameplay stake reads the merge commit's base parent.
           fetch-depth: 2
       - uses: actions/setup-node@v4
@@ -116,11 +117,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/quality/stake-ci.mjs --post-status
-      # The gate's own tests: its rules, the commit and push hooks, and the pull request text it reads.
-      # These two run on shard 2, which has less of the suite than shard 1.
-      - name: Test the publication gate
+      - name: Test publication, test selection and the CI job graph
         if: matrix.shard == 2
-        run: node --test scripts/tests/public-export.test.mjs
+        run: node --test scripts/tests/*.test.mjs
       - name: Check model-facing contracts
         if: matrix.shard == 2
         working-directory: coordinator
@@ -139,10 +138,11 @@ jobs:
           node scripts/prepare-owned-job.mjs
           node scripts/run-public-suite.mjs --test-timeout=120000 --test-shard=${{ matrix.shard }}/2
 
+  # Drafts only. A ready pull request or a push to main runs java-targets below, whose check task already runs verifyCore.
   java-core:
     name: Java core (Linux)
     needs: gate
-    if: needs.gate.outputs.code == 'true'
+    if: needs.gate.outputs.code == 'true' && github.event_name == 'pull_request' && github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -151,17 +151,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      # The repository allows only GitHub's own actions, so the Gradle cache uses actions/cache directly: every job
-      # restores its own entry, and only a passing push to main saves one, once per change to the build files.
+      # The repository allows only GitHub's own actions, so the Gradle cache uses actions/cache directly. This job never
+      # runs on main, so it restores the default-target entry that the 26.3 job below saves on each passing main push.
       - name: Restore the Gradle cache
-        id: gradle-cache
         uses: actions/cache/restore@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-core-${{ hashFiles('**/*.gradle', 'gradle.properties', 'gradle/mc/*.properties', 'gradle/wrapper/gradle-wrapper.properties', '**/gradle.lockfile', 'gradle/locks/**') }}
-          restore-keys: gradle-${{ runner.os }}-core-
+          key: gradle-${{ runner.os }}-mc26.3-${{ hashFiles('**/*.gradle', 'gradle.properties', 'gradle/mc/*.properties', 'gradle/wrapper/gradle-wrapper.properties', '**/gradle.lockfile', 'gradle/locks/**') }}
+          restore-keys: gradle-${{ runner.os }}-mc26.3-
       # verifyCore stages the coordinator with its node_modules and starts it.
       - uses: actions/setup-node@v4
         with:
@@ -179,6 +178,60 @@ jobs:
         run: ./scripts/fetch-libs.sh
       - name: Test Java POSIX coordinator ownership
         run: ./gradlew verifyCore --no-daemon --console=plain
+
+  # The full builds run in parallel. The default target also runs the independent Python suites.
+  java-targets:
+    name: Mod on Minecraft ${{ matrix.mc }}
+    needs: gate
+    if: needs.gate.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    # The leg takes 4-6 minutes; a hung build or server boot stops at 30 instead of the 6 hour default.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mc: ['26.1', '26.2', '26.3']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      # The repository allows only GitHub's own actions, so the Gradle cache uses actions/cache directly: every job
+      # restores its own entry (one per Minecraft target here), and only a passing push to main saves one, once per change to the build files.
+      - name: Restore the Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-mc${{ matrix.mc }}-${{ hashFiles('**/*.gradle', 'gradle.properties', 'gradle/mc/*.properties', 'gradle/wrapper/gradle-wrapper.properties', '**/gradle.lockfile', 'gradle/locks/**') }}
+          restore-keys: gradle-${{ runner.os }}-mc${{ matrix.mc }}-
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: coordinator/package-lock.json
+      - name: Install locked coordinator dependencies
+        working-directory: coordinator
+        run: npm ci --ignore-scripts --omit=dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Fetch third-party mod JARs for ${{ matrix.mc }}
+        run: ./scripts/fetch-libs.sh ${{ matrix.mc }}
+      - name: Check, build and check mixin targets for ${{ matrix.mc }}
+        run: ./gradlew -Pmc=${{ matrix.mc }} check build verifyMixinTargets --no-daemon --console=plain
+      - name: Test reviewed server harness and compatibility regressions
+        if: matrix.mc == '26.3'
+        run: |
+          python3 -B -m unittest discover -s scripts/tests -p 'test_*.py'
+          python3 -B -W ignore::ResourceWarning -m unittest discover -s scripts -p 'test_mixin_*.py'
+          python3 scripts/test-door-close.py
+          python3 -B -m unittest discover -s src/test/python -p 'test_*.py'
+      - name: Boot a live ${{ matrix.mc }} server with the mod set
+        run: python3 scripts/live-server.py --target ${{ matrix.mc }}
       - name: Save the Gradle cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -187,12 +240,27 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+      - name: Upload the ${{ matrix.mc }} mod JAR
+        # Only main keeps a JAR. Artifact storage can run out, and that must not fail a tested build.
+        if: github.event_name == 'push'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: mineagen-mc${{ matrix.mc }}
+          path: |
+            build/libs/mineagen-*.jar
+            !build/libs/*-sources.jar
+            voice-addon/build/libs/*.jar
+            !voice-addon/build/libs/*-sources.jar
+          if-no-files-found: error
+          # Artifacts count against the account's 2 GB Actions storage; a modpack zip is ~47 MB per run.
+          retention-days: 3
 
-  # The check main requires. It passes when the gate passed and both test jobs passed, or, for a docs-only change, when
-  # both were skipped.
+  # The check main requires. It fails unless every job ended exactly as this event expects: success where it had to
+  # run, skipped where it had to skip. A failed, cancelled or missing result, or a skip where a run was due, fails it.
   coordinator-linux:
     name: Coordinator (Linux)
-    needs: [gate, node-tests, java-core]
+    needs: [gate, node-tests, java-core, java-targets]
     # always(): a cancelled run must report failure here, because GitHub counts a skipped required check as passing.
     if: always()
     runs-on: ubuntu-latest
@@ -202,15 +270,23 @@ jobs:
         env:
           GATE: ${{ needs.gate.result }}
           CODE: ${{ needs.gate.outputs.code }}
+          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
           NODE_TESTS: ${{ needs.node-tests.result }}
           JAVA_CORE: ${{ needs.java-core.result }}
+          JAVA_TARGETS: ${{ needs.java-targets.result }}
         run: |
-          echo "Privacy gate: $GATE (code changed: $CODE), coordinator tests: $NODE_TESTS, Java core: $JAVA_CORE"
-          [ "$GATE" = success ] || exit 1
-          # Code changes need both test jobs to pass; a docs-only change skips both. Any other combination fails.
-          case "$CODE" in
-            true) expected=success ;;
-            false) expected=skipped ;;
-            *) echo "The gate reported no code-change result"; exit 1 ;;
+          echo "Privacy gate: $GATE (code changed: $CODE, draft: $DRAFT), coordinator tests: $NODE_TESTS, Java core: $JAVA_CORE, mod builds: $JAVA_TARGETS"
+          [ "$GATE" = success ] || { echo "The privacy gate did not pass"; exit 1; }
+          # A docs-only change skips every test job. A code change runs the coordinator tests, plus the Java core check
+          # on a draft or the full mod builds otherwise. Any other combination fails.
+          case "$CODE/$DRAFT" in
+            true/true) node=success core=success mod=skipped ;;
+            true/false) node=success core=skipped mod=success ;;
+            false/true|false/false) node=skipped core=skipped mod=skipped ;;
+            *) echo "The gate reported no code-change result or the draft state is unknown"; exit 1 ;;
           esac
-          [ "$NODE_TESTS" = "$expected" ] && [ "$JAVA_CORE" = "$expected" ]
+          status=0
+          [ "$NODE_TESTS" = "$node" ] || { echo "Coordinator tests: expected $node, got ${NODE_TESTS:-nothing}"; status=1; }
+          [ "$JAVA_CORE" = "$core" ] || { echo "Java core: expected $core, got ${JAVA_CORE:-nothing}"; status=1; }
+          [ "$JAVA_TARGETS" = "$mod" ] || { echo "Mod builds: expected $mod, got ${JAVA_TARGETS:-nothing}"; status=1; }
+          exit "$status"

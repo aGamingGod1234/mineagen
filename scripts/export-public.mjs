@@ -57,11 +57,13 @@ const publicCoordinator = (await readFile(coordinatorPath, 'utf8'))
 if (privateRunnerLines !== (alreadyPublic ? 0 : 1) || /self-hosted|COORDINATOR_RUNS_ON/.test(publicCoordinator)) throw Error('Review the public workflow projection: the coordinator job must name only a GitHub-hosted or fork-aware runner');
 await writeFile(coordinatorPath, publicCoordinator);
 // The mod builds run on Boat in the private repository; the public copy sends a fork's pull request to GitHub's runner.
-const reliabilityPath = path.join(output, '.github/workflows/reliability.yml');
 let rentedRunners = 0;
-const publicReliability = (await readFile(reliabilityPath, 'utf8')).replace(/^    runs-on: boat\n/gm, () => { rentedRunners++; return forkAwareRunner; });
-if (rentedRunners !== (alreadyPublic ? 0 : 1)) throw Error('Review the public workflow projection: expected one rented-runner job in reliability.yml');
-await writeFile(reliabilityPath, publicReliability);
+for (const name of workflows) {
+ const file = path.join(output, name);
+ const workflow = (await readFile(file, 'utf8')).replace(/^    runs-on: boat\n/gm, () => { rentedRunners++; return forkAwareRunner; });
+ await writeFile(file, workflow);
+}
+if (rentedRunners !== (alreadyPublic ? 0 : 1)) throw Error('Review the public workflow projection: expected one rented-runner job across both workflows');
 // Text between the private markers names files and routines that stay private; the public copy drops it.
 const open = '<!-- ' + 'private -->', close = '<!-- /' + 'private -->';
 const marked = { 'AGENTS.md': 5, 'docs/gameplay-friction/README.md': 1, 'scripts/decision-eval/README.md': 2, 'scripts/quality/README.md': 1 };

@@ -11,6 +11,27 @@ public final class VoiceAddonVerificationMain {
 	}
 
 	public static void main(String[] arguments) throws Exception {
+		Throwable failure = null;
+		try {
+			verifyAll();
+		} catch (Throwable verificationFailure) {
+			failure = verificationFailure;
+			throw verificationFailure;
+		} finally {
+			// The Node worker check bootstraps Minecraft, whose IO pool keeps an idle non-daemon worker alive for 60 s.
+			// An isolated run can wait a minute after the last assertion. Other build tasks can overlap the wait.
+			// A real server shuts these executors down when it stops; do the same here, as VerificationMain does.
+			try {
+				net.minecraft.util.Util.shutdownExecutors();
+			} catch (Throwable shutdownFailure) {
+				// A shutdown problem never hides the verification result: it rides along on the real failure.
+				if (failure != null) failure.addSuppressed(shutdownFailure);
+				else throw shutdownFailure;
+			}
+		}
+	}
+
+	private static void verifyAll() throws Exception {
 		int assertions = 0;
 		assertions += verifyFabricMetadataLoadsOnIntegratedAndDedicatedServers();
 		assertions += LegacyVoiceProviderClasspathVerification.verify();
