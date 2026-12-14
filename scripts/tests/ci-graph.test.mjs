@@ -195,20 +195,62 @@ test('a late draft event cannot cancel the ready build and packaged documentatio
  assert.equal(reliabilityText.split(filter).length, 3);
 });
 
+test('a failed build, verification or test step cannot be marked optional', () => {
+ // The stake reports its own status. Saving an already verified artifact may fail if storage is full.
+ const advisory = new Map([
+  ['node-tests', ['Gameplay stake headlines and sticky PR comment', 'run: node scripts/quality/stake-ci.mjs --post-status']],
+  ['java-targets', ['Upload the ${{ matrix.mc }} mod JAR', 'uses: actions/upload-artifact@']],
+  ['java-and-package', ['Upload verified standalone distribution', 'uses: actions/upload-artifact@']],
+ ]);
+ for (const workflow of [coordinator, reliability]) for (const [id, body] of Object.entries(workflow)) {
+  assert.doesNotMatch(body, /^    continue-on-error\s*:/m, id);
+  for (const s of steps(body)) {
+   if (!/^      (?:- |  )continue-on-error\s*:/m.test(s)) continue;
+   const allowed = advisory.get(id);
+   assert.ok(allowed && s === step(body, allowed[0]) && s.includes(allowed[1]), id + ' step must fail the job:\n' + s);
+  }
+ }
+});
+
+test('both coordinator shards run their suite and each platform checks contracts', () => {
+ for (const [job, shard, flags] of [[coordinator['node-tests'], 2, '--test-timeout=120000 '], [reliability['coordinator-windows'], 1, '']]) {
+  assert.match(job, /^        shard: \[1, 2\]$/m);
+  assert.match(job, /^      fail-fast: false$/m);
+  const suite = step(job, 'Test coordinator (shard ${{ matrix.shard }}/2)');
+  assert.doesNotMatch(suite, /^        if:/m);
+  assert.ok(suite.includes('node scripts/run-public-suite.mjs ' + flags + '--test-shard=${{ matrix.shard }}/2'));
+  const contracts = step(job, 'Check model-facing contracts');
+  assert.equal(contracts.match(/^        if: (.+)$/m)?.[1], 'matrix.shard == ' + shard);
+  assert.match(contracts, /^        run: npm run test:contracts$/m);
+ }
+ const scripts = step(coordinator['node-tests'], 'Test publication, test selection and the CI job graph');
+ assert.match(scripts, /^        if: matrix.shard == 2$/m);
+ assert.match(scripts, /^        run: node --test scripts\/tests\/\*\.test\.mjs$/m);
+});
+
 test('the full build runs core verification, mixin checks, the Python suites and a live boot', async () => {
- const own = steps(coordinator['java-targets']).filter(s => s.includes("if: matrix.mc == '26.3'"));
- assert.equal(own.length, 1, 'the script tests run only in the 26.3 build');
- assert.match(own[0], /name: Test reviewed server harness and compatibility regressions\n/);
- assert.match(own[0], /python3 scripts\/test-door-close\.py/);
+ const harness = step(coordinator['java-targets'], 'Test reviewed server harness');
+ assert.match(harness, /^        if: matrix.mc == '26.3'$/m);
+ assert.ok(harness.includes("unittest discover -s scripts/tests -p 'test_*.py'"));
+ const checks = step(coordinator['java-targets'], 'Test mixin checker and door closing');
+ assert.match(checks, /^        if: matrix.mc == '26.2'$/m);
+ assert.ok(checks.includes("unittest discover -s scripts -p 'test_mixin_*.py'"));
+ assert.match(checks, /python3 scripts\/test-door-close\.py/);
  const boot = step(coordinator['java-targets'], 'Boot a live ${{ matrix.mc }} server with the mod set');
  assert.match(boot, /^        run: python3 scripts\/live-server\.py --target \$\{\{ matrix\.mc \}\}$/m);
  const build = step(coordinator['java-targets'], 'Check, build and check mixin targets for ${{ matrix.mc }}');
- for (const stepText of [build, boot]) assert.doesNotMatch(stepText, /^        (if|continue-on-error):/m);
- assert.doesNotMatch(coordinator['java-targets'], /^    continue-on-error:/m);
- for (const suite of ['scripts/tests', 'scripts', 'src/test/python']) assert.ok(own[0].includes('unittest discover -s ' + suite + ' '));
+ for (const stepText of [build, boot]) assert.doesNotMatch(stepText, /^        if:/m);
+ assert.ok(build.includes("verifyMixinTargets ${{ matrix.mc != '26.3' && 'verifyPovPorts' || '' }}"));
  const gradle = await readFile(path.join(root, 'build.gradle'), 'utf8');
  assert.match(gradle, /tasks\.named\('check'\) \{[^}]*dependsOn tasks\.named\('verifyCore'\)/);
- assert.match(coordinator['node-tests'], /node --test scripts\/tests\/\*\.test\.mjs/);
+ assert.ok(gradle.includes("tasks.register('verifyPovPorts', Exec)"));
+ assert.ok(gradle.includes("workingDir 'src/test/python'"));
+ assert.ok(gradle.includes("'unittest', 'discover', '-v', '-p', 'test_*.py'"));
+ assert.ok(gradle.includes("environment 'POV_MAP_MINECRAFT_JAR', clients.first().absolutePath"));
+ assert.ok(gradle.includes("environment(target == '26.1' ? 'POV_LIGHT_261_JAR' : 'POV_LIGHT_262_JAR', clients.first().absolutePath)"));
+ for (const method of ['test_available_vanilla_callers_derive_light_from_operator', 'test_exact_target_map_visibility_invocations']) {
+  assert.ok(gradle.includes('.' + method + "'"));
+ }
  // The core check is in the 26.3 build's Gradle check task; the draft-only job runs it on its own.
  assert.match(step(coordinator['java-targets'], 'Check, build and check mixin targets for ${{ matrix.mc }}'), /gradlew -Pmc=\$\{\{ matrix\.mc \}\} check build verifyMixinTargets/);
  assert.match(step(coordinator['java-core'], 'Test Java POSIX coordinator ownership'), /gradlew verifyCore /);

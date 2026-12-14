@@ -18,6 +18,8 @@ The coordinator uses the selected provider's control path for every summonable N
 
 In every new clone or worktree, run `node scripts/doctor.mjs` first. It prints one line per setup check (Node, Java 25, `libs/*.jar`, `coordinator/node_modules`, hooks, the server template, `ARENA_PRIVATE_INPUTS`) with the command that fixes each failure; `--fix` copies the JARs and `node_modules` from the main worktree and turns on the hooks. [AGENTS.md](AGENTS.md#set-up-a-checkout) has the details.
 
+The Java core checks (`./gradlew verifyCore` and `check`) need npm for the coordinator startup fixture. If the locked dependencies are missing or stale, Gradle runs `npm ci --ignore-scripts --omit=dev` in `coordinator/`. This replaces `node_modules` and needs a populated npm cache or network access.
+
 Saved run records and decision-eval recordings live in a private archive. Set `ARENA_PRIVATE_INPUTS` to its root to run the complete coordinator suite; paths within it match the repository layout. Without it, `npm test` names and omits only tests with unavailable private inputs. The runner reports counts for discovered and selected files and unavailable private tests. On GitHub, compare the eligible file fingerprints in the two shard summaries. CI fails if a full suite or shard selects zero files. The test runner reports individual skips separately. See [private recording setup](scripts/decision-eval/README.md#private-recordings).
 
 ```powershell
@@ -59,7 +61,7 @@ One source tree builds a separate mod JAR for each 26.x drop. The default is 26.
 ./gradlew -Pmc=26.2 check build verifyMixinTargets
 ```
 
-`gradle/mc/<target>.properties` overrides `gradle.properties` for every project. Minecraft API differences go through per-target shims under `src/compat/<target>/` (`McCompat`, `McClientCompat`, `McBlocks`, `McEntityTypes`, and the test bases), along with the mixins that only one drop needs. The 26.1 and 26.2 targets keep their dependency lockfiles under `gradle/locks/<target>/`; the default 26.3 target uses the `gradle.lockfile` in each project. `verifyMixinTargets` (Python 3) checks every mixin's target class, method, `@At`, `@Accessor` and `@Invoker` against that drop's real classes. `verifyPovMixins` then applies them under Fabric. CI runs the full check for all three targets and uploads each target's mod JARs. The Windows release defaults to 26.3; source runtime preparation accepts `-Target` and guards against mixing prepared targets.
+`gradle/mc/<target>.properties` overrides `gradle.properties` for every project. Minecraft API differences go through per-target shims under `src/compat/<target>/` (`McCompat`, `McClientCompat`, `McBlocks`, `McEntityTypes`, and the test bases), along with the mixins that only one drop needs. The 26.1 and 26.2 targets keep their dependency lockfiles under `gradle/locks/<target>/`; the default 26.3 target uses the `gradle.lockfile` in each project. `verifyMixinTargets` (Python 3) checks every mixin's target class, method, `@At`, `@Accessor` and `@Invoker` against that drop's real classes. `verifyPovMixins` then applies them under Fabric. CI runs the full check for all three targets. On 26.1 and 26.2 it also runs `verifyPovPorts` against the resolved client for hand lighting and map visibility. Only pushes to `main` upload the mod JARs. The Windows release defaults to 26.3; source runtime preparation accepts `-Target` and guards against mixing prepared targets.
 
 ## Prepare the source-checkout runtime
 

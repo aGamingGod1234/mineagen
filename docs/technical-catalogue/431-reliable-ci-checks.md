@@ -8,7 +8,7 @@
 
 **Result.** With the same eight preceding checks and artificial CPU contention, six of six runs failed before the change and all six passed after it. The revised test caught all three deliberately broken versions of the guard. These were local test runs. Gameplay was unchanged.
 
-## Finding a minute after the last test
+## Closing idle workers after the last test
 
 **Problem.** The voice add-on finished its assertions and left a Minecraft worker waiting for more work. Gradle still had to wait for the process to exit.
 

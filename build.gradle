@@ -577,6 +577,32 @@ def strategyGuide = layout.projectDirectory.file('coordinator/config/minecraft-a
 	}
 }
 
+// The two older clients render hands and maps through methods that changed in 26.3. Use the client from
+// this build, so a stale jar from another checkout or cache entry cannot stand in for the target.
+if (project.mc_compat in ['26.1', '26.2']) {
+	tasks.register('verifyPovPorts', Exec) {
+		group = 'verification'
+		description = 'Checks point-of-view lighting and map visibility against the resolved client.'
+		def target = project.mc_compat
+		def classpath = sourceSets.test.runtimeClasspath
+		workingDir 'src/test/python'
+		doFirst {
+			def clients = classpath.files.findAll { it.name.startsWith('minecraft-clientOnly-') && it.name.endsWith('.jar') }
+			if (clients.size() != 1) throw new GradleException("Expected one Minecraft client jar for $target, found ${clients.size()}.")
+			environment 'POV_MAP_MINECRAFT_JAR', clients.first().absolutePath
+			environment(target == '26.1' ? 'POV_LIGHT_261_JAR' : 'POV_LIGHT_262_JAR', clients.first().absolutePath)
+		}
+		// Discovery includes the source fixtures for both ports. Only the bytecode depends on this runner's jar.
+		if (target == '26.1') {
+			commandLine 'python3', '-B', '-m', 'unittest', 'discover', '-v', '-p', 'test_*.py'
+		} else {
+			commandLine 'python3', '-B', '-m', 'unittest', '-v',
+					'test_pov_agent_lighting.PovAgentLightingRegression.test_available_vanilla_callers_derive_light_from_operator',
+					'test_pov_map_visibility.PovMapVisibilityRegression.test_exact_target_map_visibility_invocations'
+		}
+	}
+}
+
 // Static check of every mixin's targets (classes, injected methods, @At, @Accessor, @Invoker) against this target's
 // Minecraft, Carpet and Brigadier jars; catches a target that moved between 26.x drops without starting the game.
 // Needs python3, so CI runs it on Linux rather than through check.
