@@ -18,7 +18,7 @@ test('shared runner omits only unavailable private selections and fails an undec
   await writeFile(path.join(dir, 'test/missing.test.mjs'), "throw Error('module needs private recording');");
   // The title is deliberately generated: source text validation must not reject valid runtime names.
   await writeFile(path.join(dir, 'test/mixed.test.mjs'), "import test from 'node:test'; for (const n of [1]) test(`private sample ${n}`, () => { throw Error('private recording missing'); }); test('independent', () => {});");
-  const env = { ...process.env }; delete env.NODE_TEST_CONTEXT; delete env.ARENA_PRIVATE_INPUTS;
+  const env = { ...process.env }; delete env.NODE_TEST_CONTEXT; delete env.ARENA_PRIVATE_INPUTS; delete env.GITHUB_STEP_SUMMARY; // keep these runs out of a CI step summary
   const run = () => spawnSync(process.execPath, [path.join(dir, 'scripts/run-public-suite.mjs')], { encoding: 'utf8', env });
   const passed = run();
   assert.equal(passed.status, 0, passed.stdout + passed.stderr);
