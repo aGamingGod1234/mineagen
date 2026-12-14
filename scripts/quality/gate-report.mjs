@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Gate report: turns saved gate run folders into one JSON per gate, so every PR can show the product funnel without
-// running a game. Each run gives its commit, seed, the minutes to each milestone, deaths by cause, cost, and model or scripted.
+// Summarise saved games without starting one. Reports contain private run and cost data.
+// Set ARENA_PRIVATE_INPUTS to the archive outside the checkout and create its docs/gates folder first.
 //
-//   node scripts/quality/gate-report.mjs --gate 3 --title "..." --out docs/gates/gate-3.json \
+//   node scripts/quality/gate-report.mjs --gate 3 --title "..." --out "$ARENA_PRIVATE_INPUTS/docs/gates/gate-3.json" \
 //     --cohort gate3 "#178 merged into main" DIR... [--cohort NAME LABEL DIR...] [--allow-model-mismatch]
 //
 // A DIR is a long-run folder (sub/long/<tag>-codex: stage-score.json, long-run.json, raw/decision-*.jsonl), a

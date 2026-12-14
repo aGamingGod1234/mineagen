@@ -723,7 +723,8 @@ public final class CoordinatorProcessSupervisorVerification {
 			AgentServerRuntime.reconcilePreparedBridge(slot, 1L, secret, factory);
 			MultiplexedServerBridge recovered = slot.bridge();
 			assertEquals(2, constructions.get(), "released port creates exactly one recovery bridge");
-			assertTrue(recovered != null, "BridgeSlot automatically binds after the retry deadline");
+			assertTrue(recovered != null, "BridgeSlot automatically binds after the retry deadline, got "
+					+ slot.retry().failureCode());
 			assertEquals(null, slot.retry().failureCode(), "successful bind clears the BridgeSlot failure");
 			assertEquals(0L, slot.retry().nextRetryEpochMs(), "successful bind clears the BridgeSlot deadline");
 

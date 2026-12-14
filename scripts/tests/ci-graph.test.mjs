@@ -53,7 +53,7 @@ function env(text) {
 function evaluate(expression, context) {
  const source = expression.replace(/^\$\{\{\s*|\s*\}\}$/g, '');
  const tokens = source.match(/'[^']*'|[A-Za-z_][\w.-]*|==|!=|&&|\|\||[!()]/g);
- assert.equal(tokens.join(''), source.replace(/\s+/g, ''), 'only the supported expression subset: ' + source);
+ assert.equal(tokens.join('').replace(/\s+/g, ''), source.replace(/\s+/g, ''), 'only the supported expression subset: ' + source);
  const js = tokens.map(t => {
   if (t.startsWith("'")) return JSON.stringify(t.slice(1, -1));
   if (t === '==') return '===';
@@ -65,7 +65,7 @@ function evaluate(expression, context) {
   }
   return t;
  }).join(' ');
- return Boolean(new Function('always', 'return (' + js + ');')(() => true));
+ return new Function('always', 'return (' + js + ');')(() => true);
 }
 
 const coordinatorText = await read('coordinator.yml');
@@ -88,7 +88,7 @@ function runAggregate(cases) {
 }
 
 test('Coordinator (Linux) waits for every other coordinator job and always reports', () => {
- assert.equal(key(aggregate, 'name'), 'Coordinator (Linux)');
+ assert.match(key(aggregate, 'name'), /^\$\{\{.+\}\}$/);
  assert.equal(key(aggregate, 'if'), 'always()');
  const needs = key(aggregate, 'needs').replace(/[[\]\s]/g, '').split(',').sort();
  assert.deepEqual(needs, Object.keys(coordinator).filter(id => id !== 'coordinator-linux').sort());
@@ -135,6 +135,15 @@ const runs = [
  { label: 'draft docs-only pull request', github: pr(true), code: 'false', coordinator: ['gate'] },
  { label: 'push to main', github: push, code: 'true', coordinator: ['gate', 'node-tests', 'java-targets'] },
 ];
+
+test('a draft, even a late re-run on the ready head, never publishes the required name', () => {
+ const name = key(aggregate, 'name');
+ for (const github of [pr(true), pr(true, true), pr(false), pr(false, true), push]) {
+  const draft = github.event.pull_request?.draft === true;
+  assert.equal(evaluate(name, { github }), draft ? 'Coordinator (Linux, draft)' : 'Coordinator (Linux)');
+ }
+ assert.match(coordinatorText, /types: \[[^\]]*ready_for_review/);
+});
 
 for (const run of runs) for (const windows of ['on', 'off']) {
  test(`${run.label}, Windows CI ${windows}: the expected jobs run and the required check passes only when all of them pass`, () => {
@@ -191,13 +200,43 @@ test('the full build runs core verification, mixin checks, the Python suites and
  assert.equal(own.length, 1, 'the script tests run only in the 26.3 build');
  assert.match(own[0], /name: Test reviewed server harness and compatibility regressions\n/);
  assert.match(own[0], /python3 scripts\/test-door-close\.py/);
- assert.match(step(coordinator['java-targets'], 'Boot a live ${{ matrix.mc }} server with the mod set'), /python3 scripts\/live-server\.py --target/);
+ const boot = step(coordinator['java-targets'], 'Boot a live ${{ matrix.mc }} server with the mod set');
+ assert.match(boot, /^        run: python3 scripts\/live-server\.py --target \$\{\{ matrix\.mc \}\}$/m);
+ const build = step(coordinator['java-targets'], 'Check, build and check mixin targets for ${{ matrix.mc }}');
+ for (const stepText of [build, boot]) assert.doesNotMatch(stepText, /^        (if|continue-on-error):/m);
+ assert.doesNotMatch(coordinator['java-targets'], /^    continue-on-error:/m);
+ for (const suite of ['scripts/tests', 'scripts', 'src/test/python']) assert.ok(own[0].includes('unittest discover -s ' + suite + ' '));
  const gradle = await readFile(path.join(root, 'build.gradle'), 'utf8');
  assert.match(gradle, /tasks\.named\('check'\) \{[^}]*dependsOn tasks\.named\('verifyCore'\)/);
  assert.match(coordinator['node-tests'], /node --test scripts\/tests\/\*\.test\.mjs/);
  // The core check is in the 26.3 build's Gradle check task; the draft-only job runs it on its own.
  assert.match(step(coordinator['java-targets'], 'Check, build and check mixin targets for ${{ matrix.mc }}'), /gradlew -Pmc=\$\{\{ matrix\.mc \}\} check build verifyMixinTargets/);
  assert.match(step(coordinator['java-core'], 'Test Java POSIX coordinator ownership'), /gradlew verifyCore /);
+});
+
+test('Windows runs its core checks before merge and preserves both install paths and the real boot', () => {
+ const build = reliability['java-and-package'];
+ const run = runBlock(step(build, 'Check Windows Java and build the standalone package'));
+ assert.match(run, /^\$tasks = @\('clean', 'verifyCore', 'assemble', 'packageWindowsDistribution'\)$/m);
+ assert.ok(run.includes("if ($env:GITHUB_EVENT_NAME -eq 'push') { $tasks = @('clean', 'check', 'build', 'packageWindowsDistribution') }"));
+ assert.ok(run.includes('if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'));
+ const packageCheck = runBlock(step(build, 'Verify package contents and both Windows installers'));
+ const required = ['test-install-normal-profile-update.ps1', 'Expand-Archive', 'Get-FileHash', 'verify-coordinator-packaging.ps1',
+  'verify-startup-packaging.ps1', 'verify-windows-distribution.ps1', 'finally {', '$updater.WaitForExit()', '$status = $updater.ExitCode',
+  'if ($status -ne 0) { throw', 'test-install-distribution.ps1'];
+ let last = -1;
+ for (const token of required) {
+  const pos = packageCheck.indexOf(token, last + 1);
+  assert.ok(pos > last, 'missing or misplaced ' + token);
+  last = pos;
+ }
+ assert.match(step(build, 'Boot exact staged Fabric mod set'), /verify-distribution-fabric-boot\.ps1/);
+ for (const script of ['test-minecraft-server-loopback-policy', 'test-runtime-target-isolation', 'verify-distribution-runtime']) {
+  const check = steps(reliability['coordinator-windows']).filter(s => s.includes(script + '.ps1'));
+  assert.equal(check.length, 1);
+  assert.match(check[0], /^        if: matrix.shard == [12]$/m);
+  assert.doesNotMatch(check[0], /continue-on-error:/);
+ }
 });
 
 test('only a passing push to main saves a Gradle cache, and the draft core check restores the 26.3 entry', () => {

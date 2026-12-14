@@ -1,6 +1,6 @@
 name: Coordinator
 
-# Coordinator (Linux) is required. Always start it on a pull request, even when only prose changed.
+# Ready pull requests must run Coordinator (Linux), even when only prose changed. Drafts use a distinct check name.
 # Drafts run the coordinator tests and Java core. Ready changes and main build all three Minecraft targets.
 # Each build runs verifyCore, so only drafts need a separate Java core job.
 on:
@@ -33,6 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           # The merge commit and its base parent, so the next step can list what the pull request changes.
           fetch-depth: 2
       # The public repository scans every pull request for private details before anything else, docs-only ones
@@ -147,6 +148,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -185,7 +188,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
-    # The leg takes 4-6 minutes; a hung build or server boot stops at 30 instead of the 6 hour default.
+    # Bound a hung build or server boot.
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -193,6 +196,8 @@ jobs:
         mc: ['26.1', '26.2', '26.3']
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -259,7 +264,8 @@ jobs:
   # The check main requires. It fails unless every job ended exactly as this event expects: success where it had to
   # run, skipped where it had to skip. A failed, cancelled or missing result, or a skip where a run was due, fails it.
   coordinator-linux:
-    name: Coordinator (Linux)
+    # A draft and the ready run can have the same head commit. A cheap draft result must never satisfy the ready check.
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'Coordinator (Linux, draft)' || 'Coordinator (Linux)' }}
     needs: [gate, node-tests, java-core, java-targets]
     # always(): a cancelled run must report failure here, because GitHub counts a skipped required check as passing.
     if: always()

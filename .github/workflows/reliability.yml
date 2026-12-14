@@ -35,6 +35,8 @@ jobs:
         shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -46,6 +48,17 @@ jobs:
       - name: Install locked coordinator dependencies
         working-directory: coordinator
         run: npm ci --ignore-scripts --omit=dev
+      # These checks create isolated fixtures. They need the checkout but no Gradle output.
+      - name: Test server binding and Minecraft version isolation
+        if: matrix.shard == 1
+        shell: powershell
+        run: |
+          .\scripts\test-minecraft-server-loopback-policy.ps1
+          .\scripts\test-runtime-target-isolation.ps1
+      - name: Test Windows runtime installation and rollback
+        if: matrix.shard == 2
+        shell: powershell
+        run: .\scripts\verify-distribution-runtime.ps1
       - name: Check model-facing contracts
         if: matrix.shard == 1
         working-directory: coordinator
@@ -72,6 +85,8 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -124,34 +139,51 @@ jobs:
       - name: Fetch third-party mod JARs
         shell: bash
         run: ./scripts/fetch-libs.sh
-      - name: Verify Java, Fabric, and embedded coordinator
+      - name: Check Windows Java and build the standalone package
         shell: powershell
         run: |
-          .\scripts\test-minecraft-server-loopback-policy.ps1
-          .\scripts\test-runtime-target-isolation.ps1
-          # Gradle build includes check. Windows currently repeats the Linux checks on pushes to main.
-          $tasks = @('clean', 'assemble', 'packageWindowsDistribution')
+          # PRs exercise the Windows-specific core checks before merge. On main, check already includes verifyCore.
+          $tasks = @('clean', 'verifyCore', 'assemble', 'packageWindowsDistribution')
           if ($env:GITHUB_EVENT_NAME -eq 'push') { $tasks = @('clean', 'check', 'build', 'packageWindowsDistribution') }
           .\gradlew.bat @tasks --no-daemon --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify package contents and both Windows installers
+        shell: powershell
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
           $builtMod = ".\build\libs\mineagen-$env:MOD_VERSION.jar"
           $archive = ".\build\distributions\$env:DISTRIBUTION_NAME.zip"
           .\scripts\verify-coordinator-packaging.ps1 -JarPath $builtMod
-          .\scripts\verify-distribution-runtime.ps1
-          .\scripts\test-install-normal-profile-update.ps1 -ProjectRoot .
-          $unpacked = Join-Path $env:RUNNER_TEMP 'mineagen-standalone'
-          Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
-          $packagedMod = Join-Path $unpacked "mods\mineagen-$env:MOD_VERSION.jar"
-          if ((Get-FileHash -LiteralPath $packagedMod).Hash -ne (Get-FileHash -LiteralPath $builtMod).Hash) {
-            throw 'The standalone archive does not contain the built Mineagen mod.'
+          # The updater uses a temporary profile while we inspect the ZIP. Join it even if inspection fails.
+          # Keep Java, the packaged installer (javaw) and the Fabric boot outside this interval.
+          $start = [Diagnostics.ProcessStartInfo]::new()
+          $start.FileName = (Get-Process -Id $PID).Path
+          $start.Arguments = '-NoProfile -NonInteractive -File ./scripts/test-install-normal-profile-update.ps1 -ProjectRoot .'
+          $start.UseShellExecute = $false
+          $start.WorkingDirectory = (Get-Location).ProviderPath
+          $updater = [Diagnostics.Process]::Start($start)
+          try {
+            $unpacked = Join-Path $env:RUNNER_TEMP 'mineagen-standalone'
+            Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
+            $packagedMod = Join-Path $unpacked "mods\mineagen-$env:MOD_VERSION.jar"
+            if ((Get-FileHash -LiteralPath $packagedMod).Hash -ne (Get-FileHash -LiteralPath $builtMod).Hash) {
+              throw 'The standalone archive does not contain the built Mineagen mod.'
+            }
+            .\scripts\verify-coordinator-packaging.ps1 -JarPath $packagedMod
+            .\scripts\verify-startup-packaging.ps1 -PackageRoot $unpacked
+            .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod
+          } finally {
+            $updater.WaitForExit()
+            $status = $updater.ExitCode
+            $updater.Dispose()
+            Write-Host "Normal-profile updater test exited with $status"
           }
-          .\scripts\verify-coordinator-packaging.ps1 -JarPath $packagedMod
-          .\scripts\verify-startup-packaging.ps1 -PackageRoot $unpacked
-          .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod
+          if ($status -ne 0) { throw "Normal-profile updater test failed with exit code $status." }
           .\scripts\test-install-distribution.ps1 -PackageRoot $unpacked -JavaPath (Join-Path $env:JAVA_HOME 'bin\javaw.exe')
       - name: Boot exact staged Fabric mod set
         shell: powershell
         run: |
+          $ProgressPreference = 'SilentlyContinue'
           .\scripts\prepare-headless-server-template.ps1 -ProjectRoot . -SkipBuild -AcceptMinecraftEula
           .\scripts\verify-distribution-fabric-boot.ps1 `
             -PackageRoot (Join-Path $env:RUNNER_TEMP 'mineagen-standalone') `

@@ -353,8 +353,8 @@ flowchart LR
 
 | Workflow | What it runs |
 |---|---|
-| `.github/workflows/coordinator.yml` | The required `Coordinator (Linux)` check covers publication safety on every pull request. Code changes run the two test shards, contracts and script tests. Drafts run `verifyCore`. Ready changes and main build and boot all three Minecraft targets with core and mixin checks. The gameplay report remains advisory. |
-| `.github/workflows/reliability.yml` | Windows tests and packaging run on ready code changes and main when `WINDOWS_CI` is `on`. Changes to the packaged distribution guide count as code. |
+| `.github/workflows/coordinator.yml` | Every pull request runs the privacy gate. Drafts have a separate check name so a draft result cannot satisfy the required `Coordinator (Linux)` check. Code changes run the two test shards, contracts and script tests. Drafts run `verifyCore`. Ready changes and main build and boot all three Minecraft targets with core and mixin checks. The gameplay report remains advisory. |
+| `.github/workflows/reliability.yml` | Windows tests, including Java core and both installers, run on ready code changes and main when `WINDOWS_CI` is `on`. Changes to the packaged distribution guide count as code. |
 | `.github/workflows/release.yml` | On a version tag: builds the mod JARs for every target, checksums them, and adds the Windows package |
 
 ## Tests
