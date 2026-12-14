@@ -164,7 +164,7 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-mc26.3-${{ hashFiles('**/*.gradle', 'gradle.properties', 'gradle/mc/*.properties', 'gradle/wrapper/gradle-wrapper.properties', '**/gradle.lockfile', 'gradle/locks/**') }}
           restore-keys: gradle-${{ runner.os }}-mc26.3-
-      # verifyCore stages the coordinator with its node_modules and starts it.
+      # Gradle installs the locked dependencies before verifyCore stages and starts the coordinator.
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -173,9 +173,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Install locked coordinator dependencies
-        working-directory: coordinator
-        run: npm ci --ignore-scripts --omit=dev
       # Idempotent: a tree that already carries the default-target JARs in libs/ only re-verifies their checksums.
       - name: Fetch third-party mod JARs
         run: ./scripts/fetch-libs.sh
@@ -218,9 +215,6 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: coordinator/package-lock.json
-      - name: Install locked coordinator dependencies
-        working-directory: coordinator
-        run: npm ci --ignore-scripts --omit=dev
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'

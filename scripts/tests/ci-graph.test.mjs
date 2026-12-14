@@ -214,6 +214,19 @@ test('the full build runs core verification, mixin checks, the Python suites and
  assert.match(step(coordinator['java-core'], 'Test Java POSIX coordinator ownership'), /gradlew verifyCore /);
 });
 
+test('core verification installs its startup fixture dependencies even without an earlier assemble', async () => {
+ const gradle = await readFile(path.join(root, 'build.gradle'), 'utf8');
+ assert.match(gradle, /tasks\.register\('verifyCore', JavaExec\) \{[^}]*dependsOn [^\n]*tasks\.named\('installCoordinatorProductionDependencies'\)/);
+ assert.match(gradle, /tasks\.register\('installCoordinatorProductionDependencies', Exec\) \{[^}]*commandLine npmExecutable, 'ci', '--ignore-scripts', '--omit=dev'/);
+ for (const job of [coordinator['java-core'], coordinator['java-targets'], reliability['java-and-package']]) {
+  assert.match(job, /uses: actions\/setup-node@/);
+  assert.doesNotMatch(job, /run: npm ci /, 'Gradle already installs the locked dependencies');
+ }
+ for (const job of [coordinator['node-tests'], reliability['coordinator-windows']]) {
+  assert.match(job, /working-directory: coordinator\n        run: npm ci --ignore-scripts --omit=dev/);
+ }
+});
+
 test('Windows runs its core checks before merge and preserves both install paths and the real boot', () => {
  const build = reliability['java-and-package'];
  const run = runBlock(step(build, 'Check Windows Java and build the standalone package'));

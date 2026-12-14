@@ -428,8 +428,9 @@ tasks.register('verifyShippingCore', JavaExec) {
 
 tasks.register('verifyCore', JavaExec) {
 	group = 'verification'
-	description = 'Runs the required dependency-free core verification main.'
-	dependsOn tasks.named('testClasses')
+	description = 'Runs core verification, including the coordinator startup smoke test.'
+	// The startup fixture stages node_modules/acorn even when verifyCore runs before assemble.
+	dependsOn tasks.named('testClasses'), tasks.named('installCoordinatorProductionDependencies')
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass.set(coreVerificationMainClass)
 	jvmArgs '--enable-native-access=ALL-UNNAMED'
