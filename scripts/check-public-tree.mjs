@@ -75,6 +75,10 @@ function scanLines(rel, text, { workflow = false, exempt = true } = {}) {
 }
 function scanFile(rel, data) {
  files++;
+ // These directories belong to the private archive. Even an innocuous-looking report can contain run data.
+ if (/^docs\/(?:gates|verification|gameplay-friction)\//i.test(rel) && rel !== 'docs/gameplay-friction/README.md') {
+  finding(rel, 1, 'private gameplay evidence belongs outside the checkout', null, false, false);
+ }
  for (const reason of [data.length > 2_000_000 ? 'file exceeds 2 MB' : '', /^libs\/.*\.jar$/i.test(rel) ? 'library binary' : ''].filter(Boolean)) finding(rel, 1, reason, null);
  // Latin-1 also exposes ASCII identifiers in binary assets.
  scanLines(rel, data.toString(data.includes(0) ? 'latin1' : 'utf8'), { workflow: /^\.github\/workflows\//.test(rel) });

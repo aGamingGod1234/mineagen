@@ -144,6 +144,32 @@ async function scratchRepo() {
  git('config', 'core.hooksPath', '.no-hooks');
  return { dir, git };
 }
+test('private gameplay evidence fails the hook and CI even when the contents look public', async () => {
+ const { dir, git } = await scratchRepo();
+ try {
+  await writeFile(path.join(dir, '.gitignore'), await readFile(path.join(root, '.gitignore')));
+  const fixture = async rel => {
+   await mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+   await writeFile(path.join(dir, rel), 'example\n');
+  };
+  const guide = 'docs/gameplay-friction/README.md';
+  await fixture(guide);
+  git('add', guide);
+  assert.equal(run(['--staged'], { cwd: dir }).status, 0);
+  const evidence = ['docs/gates/gate-1.json', 'docs/verification/sample/summary.json', 'docs/gameplay-friction/entry.md'];
+  for (const file of evidence) {
+   await fixture(file);
+   assert.equal(git('check-ignore', file).trim(), file);
+   git('add', '--force', file);
+  }
+  for (const args of [['--staged'], ['--tracked'], [dir]]) {
+   const result = run(args, { cwd: dir });
+   assert.equal(result.status, 1, result.stdout + result.stderr);
+   for (const file of evidence) assert.ok(result.stdout.includes(file + ':1: FAIL private gameplay evidence'), result.stdout);
+   assert.ok(!result.stdout.includes(guide), result.stdout);
+  }
+ } finally { await rm(dir, { recursive: true, force: true }); }
+});
 test('staged mode scans the staged content of staged files, not the working tree', async () => {
  const { dir, git } = await scratchRepo();
  const staged = () => run(['--staged'], { cwd: dir });
