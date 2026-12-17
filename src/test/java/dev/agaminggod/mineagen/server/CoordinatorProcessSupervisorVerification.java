@@ -681,6 +681,14 @@ public final class CoordinatorProcessSupervisorVerification {
 	}
 
 	private static void verifyOccupiedBridgePortRecoversAndAuthenticates() {
+		// Concurrent verification threads also open loopback sockets; if another socket claims the released
+		// ephemeral port between conflict.close() and the recovery bind, retry with a fresh ephemeral port.
+		for (int attempt = 1; attempt <= 5; attempt++) {
+			if (tryOccupiedBridgePortRecoversAndAuthenticates(attempt < 5)) return;
+		}
+	}
+
+	private static boolean tryOccupiedBridgePortRecoversAndAuthenticates(boolean allowPortRaceRetry) {
 		Fixture fixture = Fixture.ready();
 		AgentServerRuntime.BridgeSlot slot = null;
 		ServerSocket conflict = null;
@@ -723,7 +731,11 @@ public final class CoordinatorProcessSupervisorVerification {
 			AgentServerRuntime.reconcilePreparedBridge(slot, 1L, secret, factory);
 			MultiplexedServerBridge recovered = slot.bridge();
 			assertEquals(2, constructions.get(), "released port creates exactly one recovery bridge");
-			assertTrue(recovered != null, "BridgeSlot automatically binds after the retry deadline");
+			if (recovered == null && allowPortRaceRetry && "BRIDGE_BIND_FAILED".equals(slot.retry().failureCode())) {
+				return false;
+			}
+			assertTrue(recovered != null, "BridgeSlot automatically binds after the retry deadline, got "
+					+ slot.retry().failureCode());
 			assertEquals(null, slot.retry().failureCode(), "successful bind clears the BridgeSlot failure");
 			assertEquals(0L, slot.retry().nextRetryEpochMs(), "successful bind clears the BridgeSlot deadline");
 
@@ -757,6 +769,7 @@ public final class CoordinatorProcessSupervisorVerification {
 			try (ServerSocket rebound = bindLoopbackEventually(port)) {
 				assertEquals(port, rebound.getLocalPort(), "closing recovered BridgeSlot releases its listener once");
 			}
+			return true;
 		} catch (Exception exception) {
 			throw new AssertionError("occupied BridgeSlot recovery failed", exception);
 		} finally {

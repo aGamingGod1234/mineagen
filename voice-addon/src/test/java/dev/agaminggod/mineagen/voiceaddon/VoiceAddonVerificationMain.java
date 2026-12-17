@@ -11,6 +11,25 @@ public final class VoiceAddonVerificationMain {
 	}
 
 	public static void main(String[] arguments) throws Exception {
+		Throwable failure = null;
+		try {
+			verifyAll();
+		} catch (Throwable verificationFailure) {
+			failure = verificationFailure;
+			throw verificationFailure;
+		} finally {
+			// Minecraft's IO pool keeps an idle non-daemon worker alive for 60 s after bootstrapping.
+			// Shut it down explicitly (matching VerificationMain) so verifyVoiceAddon exits immediately.
+			try {
+				net.minecraft.util.Util.shutdownExecutors();
+			} catch (Throwable shutdownFailure) {
+				if (failure != null) failure.addSuppressed(shutdownFailure);
+				else throw shutdownFailure;
+			}
+		}
+	}
+
+	private static void verifyAll() throws Exception {
 		int assertions = 0;
 		assertions += verifyFabricMetadataLoadsOnIntegratedAndDedicatedServers();
 		assertions += LegacyVoiceProviderClasspathVerification.verify();

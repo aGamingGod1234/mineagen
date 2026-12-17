@@ -1,29 +1,59 @@
 name: Reliability
 
+# Advisory Windows checks (enabled only when repository variable WINDOWS_CI is "on").
+# Linux Minecraft builds live in coordinator.yml so they gate Coordinator (Linux) directly.
 on:
   pull_request:
-    # Drafts skip every job here; marking one ready runs the mod build and Windows jobs. Coordinator (Linux) is in coordinator.yml.
     types: [opened, synchronize, reopened, ready_for_review]
-    # Changes only to docs, eval records or ops notes test nothing.
-    # coordinator.yml's Detect code changes step uses the same paths; keep them in step.
-    paths-ignore: ['docs/**', 'evals/**', 'ops/**', 'README.md']
+    paths: ['**', '!docs/**', '!evals/**', '!ops/**', '!README.md', 'docs/distribution/**']
   push:
     branches: [main]
-    paths-ignore: ['docs/**', 'evals/**', 'ops/**', 'README.md']
+    paths: ['**', '!docs/**', '!evals/**', '!ops/**', '!README.md', 'docs/distribution/**']
 
 permissions:
   contents: read
 
-# Concurrency is per job, not per workflow: a draft run must not cancel the mod build jobs of a ready run.
+# Concurrency is per job, not per workflow: a draft run must not cancel a ready run.
 # A newer push to the same pull request cancels the older run of the same job; main pushes always finish.
 
 jobs:
-  # Off unless the repository variable WINDOWS_CI is "on".
+  # Runs on Linux first (~8 s) so Windows runners only boot when Windows-relevant files changed.
+  detect:
+    name: Detect Windows checks (Linux)
+    if: vars.WINDOWS_CI == 'on' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: ${{ github.workflow }}-detect-${{ github.event.pull_request.number || github.sha }}-${{ github.event.pull_request.draft }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    outputs:
+      win_coord: ${{ steps.changes.outputs.win_coord }}
+      win_pkg: ${{ steps.changes.outputs.win_pkg }}
+      win_all_targets: ${{ steps.changes.outputs.win_all_targets }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Classify changed layers
+        id: changes
+        env:
+          PUSH_BEFORE: ${{ github.event.before || '' }}
+        run: |
+          node scripts/ci-changes.mjs \
+            --event "$GITHUB_EVENT_NAME" \
+            --draft false \
+            --base "$PUSH_BEFORE" \
+            --github-output "$GITHUB_OUTPUT"
+
   coordinator-windows:
     name: Coordinator (Windows, shard ${{ matrix.shard }}/2)
-    if: vars.WINDOWS_CI == 'on' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: detect
+    if: needs.detect.outputs.win_coord == 'true'
     runs-on: windows-latest
-    # A hung test must not hold the runner for the 6 hour default; a shard takes about 4 minutes.
     timeout-minutes: 30
     concurrency:
       group: ${{ github.workflow }}-coordinator-windows-${{ matrix.shard }}-${{ github.event.pull_request.number || github.sha }}-${{ github.event.pull_request.draft }}
@@ -31,240 +61,219 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The suite takes about 7 minutes on one Windows runner; two shards split its test files between them.
         shard: [1, 2]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: coordinator/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
       - name: Install locked coordinator dependencies
         working-directory: coordinator
-        run: npm ci --ignore-scripts --omit=dev
-      - name: Check model-facing contracts
-        if: matrix.shard == 1
-        working-directory: coordinator
-        run: npm run test:contracts
-      # npm test's pretest step, which compiles the Windows job helper before any test waits on it. Its own step, so a
-      # failure stops the job; PowerShell reports only a script's last exit code.
+        run: npm ci --ignore-scripts --omit=dev --no-audit --no-fund --prefer-offline
+      # Compiles the Windows job helper before any test waits on it. Its own step so a failure stops the job.
       - name: Prepare the owned job helper
         working-directory: coordinator
         run: node scripts/prepare-owned-job.mjs
       - name: Test coordinator (shard ${{ matrix.shard }}/2)
         working-directory: coordinator
-        # node directly: PowerShell can drop the -- that npm needs to pass the shard flag through.
-        run: node scripts/run-public-suite.mjs --test-shard=${{ matrix.shard }}/2
-
-  java-targets:
-    name: Mod on Minecraft ${{ matrix.mc }}
-    # Drafts skip it. No path filter: the JAR embeds the coordinator and the 26.3 leg runs the script tests.
-    # GitHub's runner is free for a public repository. To move this job back to Boat, the rented VM runner, use the
-    # fork-aware expression that scripts/check-public-tree.mjs allows, so a fork's pull request stays on GitHub's runner.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    # Each leg takes 3-5 minutes; a hung build or server boot stops at 30 instead of the 6 hour default.
-    timeout-minutes: 30
-    # The draft state is part of the group, so a draft run's skipped leg cannot cancel a ready run's leg.
-    concurrency:
-      group: ${{ github.workflow }}-mod-${{ matrix.mc }}-${{ github.event.pull_request.number || github.sha }}-${{ github.event.pull_request.draft }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        mc: ['26.1', '26.2', '26.3']
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
-      # The repository allows only GitHub's own actions, so the Gradle cache uses actions/cache directly: every job
-      # restores its own entry (one per Minecraft target here), and only a passing push to main saves one, once per change to the build files.
-      - name: Restore the Gradle cache
-        id: gradle-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-mc${{ matrix.mc }}-${{ hashFiles('**/*.gradle', 'gradle.properties', 'gradle/mc/*.properties', 'gradle/wrapper/gradle-wrapper.properties', '**/gradle.lockfile', 'gradle/locks/**') }}
-          restore-keys: gradle-${{ runner.os }}-mc${{ matrix.mc }}-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: coordinator/package-lock.json
-      - name: Install locked coordinator dependencies
-        working-directory: coordinator
-        run: npm ci --ignore-scripts --omit=dev
-      - name: Fetch third-party mod JARs for ${{ matrix.mc }}
-        run: ./scripts/fetch-libs.sh ${{ matrix.mc }}
-      - name: Check, build and check mixin targets for ${{ matrix.mc }}
-        run: ./gradlew -Pmc=${{ matrix.mc }} check build verifyMixinTargets --no-daemon --console=plain
-      - name: Test reviewed server harness and compatibility regressions
-        if: matrix.mc == '26.3'
-        run: |
-          python3 -B -m unittest discover -s scripts/tests -p 'test_*.py'
-          python3 -B -W ignore::ResourceWarning -m unittest discover -s scripts -p 'test_mixin_*.py'
-          python3 scripts/test-door-close.py
-          python3 -B -m unittest discover -s src/test/python -p 'test_*.py'
-      - name: Boot a live ${{ matrix.mc }} server with the mod set
-        run: python3 scripts/live-server.py --target ${{ matrix.mc }}
-      - name: Save the Gradle cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
-      - name: Upload the ${{ matrix.mc }} mod JAR
-        # Only main keeps a JAR. Artifact storage can run out, and that must not fail a tested build.
-        if: github.event_name == 'push'
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: mineagen-mc${{ matrix.mc }}
-          path: |
-            build/libs/mineagen-*.jar
-            !build/libs/*-sources.jar
-            voice-addon/build/libs/*.jar
-            !voice-addon/build/libs/*-sources.jar
-          if-no-files-found: error
-          # Artifacts count against the account's 2 GB Actions storage; a modpack zip is ~47 MB per run.
-          retention-days: 3
+        # Model-facing contract tests run in coordinator.yml on Linux and are OS-independent.
+        run: node scripts/run-public-suite.mjs --test-timeout=120000 --test-shard=${{ matrix.shard }}/2
 
   java-and-package:
     name: Java and package (Windows)
-    # Off with Coordinator (Windows); see WINDOWS_CI above.
-    if: vars.WINDOWS_CI == 'on' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: detect
+    if: needs.detect.outputs.win_pkg == 'true'
     runs-on: windows-latest
-    # The job takes 7-10 minutes; a hung boot or package step stops at 45 instead of the 6 hour default.
     timeout-minutes: 45
     concurrency:
       group: ${{ github.workflow }}-java-windows-${{ github.event.pull_request.number || github.sha }}-${{ github.event.pull_request.draft }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
-      # The repository allows only GitHub's own actions, so the Gradle cache uses actions/cache directly: every job
-      # restores its own entry, and only a passing push to main saves one, once per change to the build files.
-      - name: Restore the Gradle cache
-        id: gradle-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-windows-package-${{ hashFiles('**/*.gradle', 'gradle.properties', 'gradle/mc/*.properties', 'gradle/wrapper/gradle-wrapper.properties', '**/gradle.lockfile', 'gradle/locks/**') }}
-          restore-keys: gradle-${{ runner.os }}-windows-package-
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: coordinator/package-lock.json
-      - uses: actions/setup-python@v5
+      - name: Compute Gradle cache keys
+        id: cache-key
+        shell: pwsh
+        run: |
+          $hash263 = (node scripts/gradle-cache-key.mjs 26.3).Trim()
+          $hashAll = (node scripts/gradle-cache-key.mjs all).Trim()
+          $all = ('${{ github.event_name }}' -eq 'push') -and ('${{ needs.detect.outputs.win_all_targets }}' -eq 'true')
+          "hash263=$hash263" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "hashAll=$hashAll" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "scope=$($all ? 'all' : 'mc26.3')" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "hash=$($all ? $hashAll : $hash263)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      # PRs restore only the smaller 26.3 cache (~550 MB); main pushes that package 26.1/26.2 restore the combined cache.
+      - name: Restore the Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@v5
         with:
-          python-version: '3.13'
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ steps.cache-key.outputs.scope }}-${{ steps.cache-key.outputs.hash }}
+          restore-keys: |
+            gradle-${{ runner.os }}-${{ steps.cache-key.outputs.scope }}-
+            gradle-${{ runner.os }}-mc26.3-
       - name: Read release version
         shell: powershell
         run: |
           $properties = ConvertFrom-StringData (Get-Content -LiteralPath .\gradle.properties -Raw)
           "MOD_VERSION=$($properties.mod_version)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "DISTRIBUTION_NAME=mineagen-modpack-$($properties.mod_version)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      # install-node-runtime.ps1 checks the pinned hash and version of a restored node.exe and downloads it only if
-      # they differ. Like the Gradle cache, only a push to main saves it; the save comes right after the install, so a
-      # later packaging failure can still save it, which is safe because every restore re-checks the hash and version.
       - name: Restore the pinned Node runtime
         id: node-runtime-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: runtime/toolchains/node
           key: node-runtime-${{ runner.os }}-${{ hashFiles('scripts/install-node-runtime.ps1') }}
       - name: Assemble pinned standalone Node runtime
         shell: powershell
         run: |
+          $ProgressPreference = 'SilentlyContinue'
           .\scripts\install-node-runtime.ps1 -ProjectRoot .
           .\scripts\verify-startup-packaging.ps1 -PackageRoot .
       - name: Save the pinned Node runtime
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.node-runtime-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: runtime/toolchains/node
           key: ${{ steps.node-runtime-cache.outputs.cache-primary-key }}
       - name: Fetch third-party mod JARs
         shell: bash
         run: ./scripts/fetch-libs.sh
-      - name: Verify Java, Fabric, and embedded coordinator
+      - name: Build and package default Windows distribution
         shell: powershell
+        env:
+          WIN_ALL_TARGETS: ${{ needs.detect.outputs.win_all_targets }}
+          GRADLE_CACHE_HIT: ${{ steps.gradle-cache.outputs.cache-hit }}
         run: |
           .\scripts\test-minecraft-server-loopback-policy.ps1
           .\scripts\test-runtime-target-isolation.ps1
-          # Gradle's build includes check. The Linux 26.3 job runs check on every pull request; Windows repeats it only for pushes to main.
-          $tasks = @('clean', 'assemble', 'packageWindowsDistribution')
-          if ($env:GITHUB_EVENT_NAME -eq 'push') { $tasks = @('clean', 'check', 'build', 'packageWindowsDistribution') }
-          .\gradlew.bat @tasks --no-daemon --console=plain
+          # Gradle's build includes check. Linux runs check on PRs; Windows runs check on pushes to main.
+          $tasks = @('assemble', 'packageWindowsDistribution')
+          if ($env:GITHUB_EVENT_NAME -eq 'push') { $tasks = @('build', 'packageWindowsDistribution') }
+          # Reuse the Gradle daemon when 26.1 and 26.2 will also be packaged in this job with a warm cache.
+          $daemonArgs = @('--no-daemon')
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:WIN_ALL_TARGETS -eq 'true' -and $env:GRADLE_CACHE_HIT -eq 'true') {
+            $daemonArgs = @()
+          }
+          .\gradlew.bat @tasks @daemonArgs --console=plain -x sourcesJar
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Seed the smaller 26.3-only cache before 26.1/26.2 pollute ~/.gradle/caches (unless we already restored "all").
+      - name: Prune transient Gradle locks before 26.3 cache save
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true' && !startsWith(steps.gradle-cache.outputs.cache-matched-key, 'gradle-Windows-all-') && steps.gradle-cache.outputs.cache-matched-key != format('gradle-{0}-mc26.3-{1}', runner.os, steps.cache-key.outputs.hash263)
+        shell: bash
+        run: |
+          rm -rf ~/.gradle/caches/journal-1
+          find ~/.gradle/caches \( -name '*.lock' -o -name 'gc.properties' \) -delete
+      - name: Save the 26.3 Gradle cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true' && !startsWith(steps.gradle-cache.outputs.cache-matched-key, 'gradle-Windows-all-') && steps.gradle-cache.outputs.cache-matched-key != format('gradle-{0}-mc26.3-{1}', runner.os, steps.cache-key.outputs.hash263)
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-mc26.3-${{ steps.cache-key.outputs.hash263 }}
+      - name: Verify package contents and Windows installers
+        shell: powershell
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
           $builtMod = ".\build\libs\mineagen-$env:MOD_VERSION.jar"
           $archive = ".\build\distributions\$env:DISTRIBUTION_NAME.zip"
           .\scripts\verify-coordinator-packaging.ps1 -JarPath $builtMod
           .\scripts\verify-distribution-runtime.ps1
-          .\scripts\test-install-normal-profile-update.ps1 -ProjectRoot .
-          $unpacked = Join-Path $env:RUNNER_TEMP 'mineagen-standalone'
-          Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
-          $packagedMod = Join-Path $unpacked "mods\mineagen-$env:MOD_VERSION.jar"
-          if ((Get-FileHash -LiteralPath $packagedMod).Hash -ne (Get-FileHash -LiteralPath $builtMod).Hash) {
-            throw 'The standalone archive does not contain the built Mineagen mod.'
+          # Run the slow normal-profile updater test (uses an isolated temp directory) alongside ZIP inspection.
+          $start = [Diagnostics.ProcessStartInfo]::new()
+          $start.FileName = (Get-Process -Id $PID).Path
+          $start.Arguments = '-NoProfile -NonInteractive -File ./scripts/test-install-normal-profile-update.ps1 -ProjectRoot .'
+          $start.UseShellExecute = $false
+          $start.WorkingDirectory = (Get-Location).ProviderPath
+          $updater = [Diagnostics.Process]::Start($start)
+          try {
+            $unpacked = Join-Path $env:RUNNER_TEMP 'mineagen-standalone'
+            Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
+            $packagedMod = Join-Path $unpacked "mods\mineagen-$env:MOD_VERSION.jar"
+            if ((Get-FileHash -LiteralPath $packagedMod).Hash -ne (Get-FileHash -LiteralPath $builtMod).Hash) {
+              throw 'The standalone archive does not contain the built Mineagen mod.'
+            }
+            # SHA-256 equality guarantees identical contents to $builtMod, already checked above.
+            .\scripts\verify-startup-packaging.ps1 -PackageRoot $unpacked
+            .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod
+          } finally {
+            $updater.WaitForExit()
+            $status = $updater.ExitCode
+            $updater.Dispose()
+            Write-Host "Normal-profile updater test exited with $status"
           }
-          .\scripts\verify-coordinator-packaging.ps1 -JarPath $packagedMod
-          .\scripts\verify-startup-packaging.ps1 -PackageRoot $unpacked
-          .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod
+          if ($status -ne 0) { throw "Normal-profile updater test failed with exit code $status." }
           .\scripts\test-install-distribution.ps1 -PackageRoot $unpacked -JavaPath (Join-Path $env:JAVA_HOME 'bin\javaw.exe')
       - name: Boot exact staged Fabric mod set
         shell: powershell
         run: |
+          $ProgressPreference = 'SilentlyContinue'
           .\scripts\prepare-headless-server-template.ps1 -ProjectRoot . -SkipBuild -AcceptMinecraftEula
           .\scripts\verify-distribution-fabric-boot.ps1 `
             -PackageRoot (Join-Path $env:RUNNER_TEMP 'mineagen-standalone') `
             -ServerTemplate .\runtime\server-template `
             -JavaPath (Join-Path $env:JAVA_HOME 'bin\java.exe')
       - name: Package and verify the 26.1 and 26.2 Windows ZIPs
-        # Pull requests package the default 26.3 target above; every push to main also packages 26.1 and 26.2.
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && needs.detect.outputs.win_all_targets == 'true'
         shell: powershell
         run: |
-          foreach ($target in @('26.1', '26.2')) {
-            & bash ./scripts/fetch-libs.sh $target
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            .\gradlew.bat "-Pmc=$target" packageWindowsDistribution --no-daemon --console=plain
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $version = "$env:MOD_VERSION+mc$target"
-            .\scripts\verify-windows-distribution.ps1 -ArchivePath ".\build\distributions\mineagen-modpack-$version.zip" -BuiltJarPath ".\build\libs\mineagen-$version.jar"
+          try {
+            foreach ($target in @('26.1', '26.2')) {
+              & bash ./scripts/fetch-libs.sh $target
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              .\gradlew.bat "-Pmc=$target" packageWindowsDistribution --console=plain -x sourcesJar
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $version = "$env:MOD_VERSION+mc$target"
+              .\scripts\verify-windows-distribution.ps1 -ArchivePath ".\build\distributions\mineagen-modpack-$version.zip" -BuiltJarPath ".\build\libs\mineagen-$version.jar"
+            }
+          } finally {
+            .\gradlew.bat --stop
           }
-      - name: Save the Gradle cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+      - name: Stop Gradle daemon on failure
+        if: failure() && github.event_name == 'push' && needs.detect.outputs.win_all_targets == 'true'
+        shell: powershell
+        run: .\gradlew.bat --stop
+      - name: Prune transient Gradle locks before combined cache save
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-key.outputs.scope == 'all' && steps.gradle-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          rm -rf ~/.gradle/caches/journal-1
+          find ~/.gradle/caches \( -name '*.lock' -o -name 'gc.properties' \) -delete
+      - name: Save the combined Gradle cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-key.outputs.scope == 'all' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+          key: gradle-${{ runner.os }}-all-${{ steps.cache-key.outputs.hashAll }}
       - name: Upload verified standalone distribution
         # Only main keeps a ZIP. Artifact storage can run out, and that must not fail a tested build.
         if: github.event_name == 'push'
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ env.DISTRIBUTION_NAME }}
           path: build/distributions/${{ env.DISTRIBUTION_NAME }}.zip
           if-no-files-found: error
-          # Artifacts count against the account's 2 GB Actions storage; a modpack zip is ~47 MB per run.
           retention-days: 3
