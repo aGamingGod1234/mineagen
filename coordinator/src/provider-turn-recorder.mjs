@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { appendFile as defaultAppendFile } from 'node:fs/promises';
 
 import { BestEffortDiagnosticQueue } from './best-effort-diagnostic-queue.mjs';
-import { sanitizeDiagnosticText, truncateDiagnosticUtf8 } from './diagnostic-sanitizer.mjs';
+import { sanitizeDiagnosticTextScanned, truncateDiagnosticUtf8 } from './diagnostic-sanitizer.mjs';
+import { redactRememberedCredentials, rememberEnvironmentCredentials } from './provider-key-redaction.mjs';
 import { preparePrivateArtifact } from './private-artifact-permissions.mjs';
 import { RotatingJsonlSink } from './rotating-jsonl-sink.mjs';
 import { normalizeToolResponseSummary } from './tool-response-summary.mjs';
@@ -52,7 +53,10 @@ export class ProviderTurnRecorder {
 	record(fields = {}) {
 		if (this.#closed) return Promise.resolve();
 		try {
+			rememberEnvironmentCredentials();
 			const row = normalizeRecord(fields, this.#runId, this.#scenarioId, this.#now());
+			// Rescan once after normalizeRecord converts caller values (whose toString could mutate process.env).
+			rememberEnvironmentCredentials();
 			const privateRow = privateRecord(row);
 			const publicRow = this.#publicSink === null ? null : publicRecord(row);
 			const encoded = `${JSON.stringify(privateRow)}\n`;
@@ -255,7 +259,7 @@ function boundedMeta(value) {
 }
 
 function redactAndBound(value, bytes) {
-	return sanitizeDiagnosticText(value, { maxBytes: bytes });
+	return sanitizeDiagnosticTextScanned(value, { maxBytes: bytes });
 }
 
 function truncateUtf8(value, bytes) {
@@ -266,6 +270,9 @@ function truncateUtf8(value, bytes) {
 // marker when cut; a row over the size bound shrinks every string before any call is dropped.
 const CAPTURE_FIELD_BYTES = 32_768;
 const CAPTURE_SHRINK_STEPS = [16_384, 8_192, 4_096, 2_048, 1_024, 512, 256];
+const CAPTURE_LINE_OPTIONS = Object.freeze({ maxBytes: Number.MAX_SAFE_INTEGER, redactPaths: false });
+const CAPTURE_CREDENTIAL_OR_PROMPT_HINT = /(?:authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|secret|password|token|credential|oauth|launcher[_-]?account|account[_-]?data|bearer|prompt)/i;
+const CAPTURE_NEEDS_LINE_CLEAN = /(?:^|\n)[\s\u0000-\u001f\u007f]|[\s\u0000-\u001f\u007f](?:\n|$)|[\u0000-\u0009\u000b-\u001f\u007f]/;
 
 function normalizeCapture(capture) {
 	const list = (value) => (Array.isArray(value) ? value.slice(0, 1_000) : []);
@@ -290,44 +297,82 @@ function normalizeCapture(capture) {
 	};
 }
 
-function captureText(value, bytes) {
-	const text = String(value ?? '').split('\n').map((line) => sanitizeDiagnosticText(line, { maxBytes: Number.MAX_SAFE_INTEGER, redactPaths: false })).join('\n');
+function truncateCaptureText(text, bytes) {
+	if (text.length * 3 <= bytes) return text;
 	const total = Buffer.byteLength(text, 'utf8');
 	if (total <= bytes) return text;
 	return `${truncateUtf8(text, bytes)}...[truncated ${total - bytes} bytes]`;
 }
 
-function mapCapture(capture, bytes) {
-	const text = (value) => captureText(value, bytes);
-	const input = (entry) => ({ ...entry, text: text(entry.text) });
+function captureText(value, bytes) {
+	const raw = String(value ?? '');
+	let text;
+	if (raw.indexOf('\n') === -1) {
+		text = sanitizeDiagnosticTextScanned(raw, CAPTURE_LINE_OPTIONS);
+	} else if (!CAPTURE_CREDENTIAL_OR_PROMPT_HINT.test(raw) && !CAPTURE_NEEDS_LINE_CLEAN.test(raw)) {
+		// Whole-string fast path: no credential/prompt keywords, no control chars besides '\n', and no untrimmed line ends.
+		const redacted = redactRememberedCredentials(raw);
+		text = redacted === raw ? raw : redacted;
+	} else {
+		const lines = raw.split('\n');
+		for (let i = 0; i < lines.length; i += 1) {
+			lines[i] = sanitizeDiagnosticTextScanned(lines[i], CAPTURE_LINE_OPTIONS);
+		}
+		text = lines.join('\n');
+	}
+	return truncateCaptureText(text, bytes);
+}
+
+function mapCapture(capture, transform) {
+	const input = (entry) => ({ ...entry, text: transform(entry.text) });
 	return {
 		...capture,
 		calls: capture.calls.map((call) => ({
-			...call, inputs: call.inputs.map(input), output: text(call.output),
-			...(call.reasoning === undefined ? {} : { reasoning: text(call.reasoning) }),
-			toolCalls: call.toolCalls.map((tool) => ({ ...tool, arguments: text(tool.arguments) })),
+			...call, inputs: call.inputs.map(input), output: transform(call.output),
+			...(call.reasoning === undefined ? {} : { reasoning: transform(call.reasoning) }),
+			toolCalls: call.toolCalls.map((tool) => ({ ...tool, arguments: transform(tool.arguments) })),
 		})),
 		trailingInputs: capture.trailingInputs.map(input),
-		finalItems: capture.finalItems.map((item) => ({ ...item, content: text(item.content) })),
-		...(capture.reasoning === undefined ? {} : { reasoning: text(capture.reasoning) }),
+		finalItems: capture.finalItems.map((item) => ({ ...item, content: transform(item.content) })),
+		...(capture.reasoning === undefined ? {} : { reasoning: transform(capture.reasoning) }),
 	};
 }
 
-function redactCapture(capture) { return mapCapture(capture, CAPTURE_FIELD_BYTES); }
+function redactCapture(capture) { return mapCapture(capture, (value) => captureText(value, CAPTURE_FIELD_BYTES)); }
 
 function boundCapture(row) {
 	const fits = (candidate) => Buffer.byteLength(JSON.stringify(candidate), 'utf8') <= MAX_ROW_BYTES;
+	// row.capture is already redacted by redactCapture; shrinking only re-bounds string lengths.
 	for (const bytes of CAPTURE_SHRINK_STEPS) {
-		const candidate = { ...row, capture: mapCapture(row.capture, bytes) };
+		const candidate = { ...row, capture: mapCapture(row.capture, (value) => truncateCaptureText(value, bytes)) };
 		if (fits(candidate)) return candidate;
 	}
 	// Still too large: keep the first and last calls and say how many in between were dropped.
-	let capture = mapCapture(row.capture, CAPTURE_SHRINK_STEPS.at(-1));
-	while (capture.calls.length > 2) {
-		const middle = Math.floor(capture.calls.length / 2);
-		const calls = capture.calls.slice(0, middle).concat(capture.calls.slice(middle + 1));
-		capture = { ...capture, calls, omittedCalls: capture.omittedCalls + 1, truncated: true };
-		if (fits({ ...row, capture })) break;
+	const minBytes = CAPTURE_SHRINK_STEPS.at(-1);
+	let capture = mapCapture(row.capture, (value) => truncateCaptureText(value, minBytes));
+	if (capture.calls.length > 2) {
+		const calls = capture.calls.slice();
+		const callSizes = calls.map((call) => Buffer.byteLength(JSON.stringify(call), 'utf8') + 1);
+		let totalBytes = Buffer.byteLength(JSON.stringify({ ...row, capture: { ...capture, calls, omittedCalls: capture.omittedCalls + 1, truncated: true } }), 'utf8');
+		let omitted = capture.omittedCalls;
+		while (calls.length > 2) {
+			const middle = Math.floor(calls.length / 2);
+			totalBytes -= callSizes[middle];
+			calls.splice(middle, 1);
+			callSizes.splice(middle, 1);
+			omitted += 1;
+			if (totalBytes <= MAX_ROW_BYTES) {
+				const candidate = { ...capture, calls: calls.slice(), omittedCalls: omitted, truncated: true };
+				if (fits({ ...row, capture: candidate })) {
+					capture = candidate;
+					break;
+				}
+				totalBytes = Buffer.byteLength(JSON.stringify({ ...row, capture: candidate }), 'utf8');
+			}
+		}
+		if (calls.length <= 2) {
+			capture = { ...capture, calls, omittedCalls: omitted, truncated: true };
+		}
 	}
 	return { ...row, capture };
 }

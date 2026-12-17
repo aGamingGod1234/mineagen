@@ -613,7 +613,7 @@ public final class FarSight {
 		if (state.isAir()) return 0;
 		int kinds = 0;
 		if (state.is(Blocks.LAVA)) kinds |= LAVA;
-		String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+		String id = RegistryIds.blockId(state.getBlock());
 		if (SightedFeatures.oreFamily(id) != null) kinds |= ORE;
 		if (NOTABLE_BLOCKS.contains(state.getBlock())) kinds |= NOTABLE;
 		if (PoiTypes.hasPoi(state)) kinds |= POI;

@@ -1,6 +1,7 @@
 import { types as nodeTypes } from 'node:util';
 
 import { MAX_BLOCKS, MAX_EFFECTS, MAX_ENTITIES, MAX_INVENTORY_SUMMARIES, MAX_LANDMARKS, MAX_OBSERVATION_TAGS, MAX_TAG_COUNT_ENTRIES } from './constants.mjs';
+import { isTrustedFrozenData } from './diagnostic-sanitizer.mjs';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const COORDINATE_FIELDS = ['x', 'y', 'z'];
@@ -462,30 +463,65 @@ function extensionValue(value, label, depth = 0, budget = { bytes: 0 }) {
 	if (value === null || typeof value === 'boolean') return value;
 	if (typeof value === 'number') return finiteNumber(value, label);
 	if (typeof value === 'string') {
-		budget.bytes += Buffer.byteLength(value, 'utf8');
+		budget.bytes += value.length * 3 <= 32_768 - budget.bytes ? Buffer.byteLength(value, 'utf8') : Buffer.byteLength(value, 'utf8');
 		if (value.length > 8_192 || budget.bytes > 32_768) throw new TypeError(`${label} exceeds text bound`);
 		return value;
 	}
-	if (Array.isArray(value)) return boundedDataArray(value, label, 256)
-		.map((entry, index) => extensionValue(entry, `${label}[${index}]`, depth + 1, budget));
+	if (Array.isArray(value)) {
+		const arr = boundedDataArray(value, label, 256);
+		const out = new Array(arr.length);
+		for (let index = 0; index < arr.length; index += 1) {
+			out[index] = extensionValue(arr[index], `${label}[${index}]`, depth + 1, budget);
+		}
+		return out;
+	}
 	const record = ownDataRecord(value, label);
 	const keys = Object.keys(record);
 	if (keys.length > 128) throw new TypeError(`${label} exceeds field bound`);
-	return Object.fromEntries(keys.map((key) => [key, extensionValue(record[key], `${label}.${key}`, depth + 1, budget)]));
+	const out = {};
+	for (let i = 0; i < keys.length; i += 1) {
+		const key = keys[i];
+		out[key] = extensionValue(record[key], `${label}.${key}`, depth + 1, budget);
+	}
+	return out;
+}
+
+function assertUniqueStrings(values, label) {
+	const len = values.length;
+	if (len <= 1) return;
+	if (len <= 8) {
+		for (let i = 0; i < len - 1; i += 1) {
+			const item = values[i];
+			for (let j = i + 1; j < len; j += 1) {
+				if (values[j] === item) throw new TypeError(`${label} must be unique`);
+			}
+		}
+		return;
+	}
+	if (new Set(values).size !== len) throw new TypeError(`${label} must be unique`);
 }
 
 function tags(value, label) {
-	const values = boundedDataArray(value, label, MAX_OBSERVATION_TAGS).map((tag, index) => {
+	const source = boundedDataArray(value, label, MAX_OBSERVATION_TAGS);
+	const len = source.length;
+	const values = new Array(len);
+	for (let index = 0; index < len; index += 1) {
+		const tag = source[index];
 		if (typeof tag !== 'string' || !tag.startsWith('#') || tag.length < 2 || tag.length > 256) throw new TypeError(`${label}[${index}] must be a tag identifier`);
-		return tag;
-	});
-	if (new Set(values).size !== values.length) throw new TypeError(`${label} must be unique`);
+		values[index] = tag;
+	}
+	assertUniqueStrings(values, label);
 	return values;
 }
 
 function identifierList(value, label, maximum) {
-	const values = boundedDataArray(value, label, maximum).map((entry, index) => identifier(entry, `${label}[${index}]`));
-	if (new Set(values).size !== values.length) throw new TypeError(`${label} must be unique`);
+	const source = boundedDataArray(value, label, maximum);
+	const len = source.length;
+	const values = new Array(len);
+	for (let index = 0; index < len; index += 1) {
+		values[index] = identifier(source[index], `${label}[${index}]`);
+	}
+	assertUniqueStrings(values, label);
 	return values;
 }
 
@@ -569,7 +605,7 @@ function optionalIdentifier(value, label) {
 }
 
 function boundedText(value, label, maximumCodePoints, allowEmpty = false) {
-	if (typeof value !== 'string' || (!allowEmpty && value.length === 0) || [...value].length > maximumCodePoints) {
+	if (typeof value !== 'string' || (!allowEmpty && value.length === 0) || (value.length > maximumCodePoints && [...value].length > maximumCodePoints)) {
 		throw new TypeError(`${label} must be bounded text`);
 	}
 	return value;
@@ -613,6 +649,10 @@ function nonNegativeInteger(value, label) {
 }
 
 function boundedDataArray(value, label, maximum) {
+	if (Array.isArray(value) && isTrustedFrozenData(value)) {
+		if (value.length > maximum) throw new TypeError(`${label} exceeds bound of ${maximum}`);
+		return value;
+	}
 	// A plain array with exactly its indices and `length` as own keys needs one descriptor check per element.
 	// Anything else takes the exhaustive path below, which also names the failure.
 	if (Array.isArray(value) && !nodeTypes.isProxy(value) && Object.getPrototypeOf(value) === Array.prototype) {
@@ -650,7 +690,10 @@ function exhaustiveBoundedDataArray(value, label, maximum) {
 }
 
 function ownDataRecord(value, label) {
-	if (value === null || typeof value !== 'object' || Array.isArray(value) || nodeTypes.isProxy(value)) throw new TypeError(`${label} must be a plain data record`);
+	if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`${label} must be a plain data record`);
+	// Deep-frozen records minted by protocol-v2 validation have only own enumerable data keys and no Proxies.
+	if (isTrustedFrozenData(value)) return value;
+	if (nodeTypes.isProxy(value)) throw new TypeError(`${label} must be a plain data record`);
 	const prototype = Object.getPrototypeOf(value);
 	if (prototype !== null && prototype !== Object.prototype) throw new TypeError(`${label} must be a plain data record`);
 	const record = Object.create(null);

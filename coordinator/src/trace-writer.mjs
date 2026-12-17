@@ -5,7 +5,8 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
 import { BestEffortDiagnosticQueue } from './best-effort-diagnostic-queue.mjs';
-import { DIAGNOSTIC_REDACTED, isOperationalTokenMetric, isSensitiveDiagnosticKey, sanitizeDiagnosticText, truncateDiagnosticUtf8 } from './diagnostic-sanitizer.mjs';
+import { DIAGNOSTIC_REDACTED, isOperationalTokenMetric, isSensitiveDiagnosticKey, sanitizeDiagnosticTextScanned, truncateDiagnosticUtf8 } from './diagnostic-sanitizer.mjs';
+import { rememberEnvironmentCredentials } from './provider-key-redaction.mjs';
 import { preparePrivateArtifact } from './private-artifact-permissions.mjs';
 import { RotatingJsonlSink } from './rotating-jsonl-sink.mjs';
 
@@ -170,19 +171,22 @@ function ownData(value) {
 	const result = Object.create(null);
 	let keys;
 	try { keys = Reflect.ownKeys(value); } catch { return Object.assign(result, { event: UNSAFE }); }
-	for (const key of keys) {
+	let count = 0;
+	for (let i = 0; i < keys.length; i += 1) {
+		const key = keys[i];
 		if (typeof key !== 'string') continue;
 		let descriptor;
 		try { descriptor = Object.getOwnPropertyDescriptor(value, key); } catch { continue; }
 		if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value')) continue;
 		result[key] = descriptor.value;
-		if (Object.keys(result).length >= MAX_TRACE_ENTRIES) break;
+		count += 1;
+		if (count >= MAX_TRACE_ENTRIES) break;
 	}
 	return result;
 }
 
 function publicTraceRow(row, stamped) {
-	const source = ownData(row).source;
+	const source = row.source;
 	const sourceHash = typeof source === 'string' ? `sha256:${hashSource(source)}` : null;
 	const result = stampSanitizedRow(sanitizeValue(row, context(false, true)), stamped);
 	if (result && typeof result === 'object' && !Array.isArray(result)) {
@@ -193,7 +197,7 @@ function publicTraceRow(row, stamped) {
 }
 
 function privateTraceRow(row, stamped) {
-	const source = ownData(row).source;
+	const source = row.source;
 	const sourceHash = typeof source === 'string' ? `sha256:${hashSource(source)}` : null;
 	const result = stampSanitizedRow(sanitizeValue(row, context(true, true)), stamped);
 	if (result && typeof result === 'object' && !Array.isArray(result) && sourceHash !== null) result.sourceHash = sourceHash;
@@ -205,47 +209,60 @@ function context(allowSource, redactPaths) {
 }
 
 function sanitizeValue(value, state, depth = 0, key = null) {
+	rememberEnvironmentCredentials();
 	const root = { value: undefined };
-	const work = [{ value, assign: (result) => { root.value = result; }, depth, key }];
+	const work = [{ value, target: root, prop: 'value', depth, key, define: false }];
 	while (work.length > 0) {
 		const task = work.pop();
 		const input = task.value;
-		if (typeof input === 'string') {
-			task.assign(sanitizeString(input, state, task.key === 'source' && state.allowSource));
-			continue;
+		const type = typeof input;
+		let resolved;
+		let hasResolved = false;
+		if (type === 'string') {
+			resolved = sanitizeString(input, state, task.key === 'source' && state.allowSource);
+			hasResolved = true;
+		} else if (input === null || type !== 'object') {
+			resolved = (type === 'bigint' || type === 'function' || type === 'symbol') ? UNSAFE : input;
+			hasResolved = true;
+		} else if (task.depth > MAX_TRACE_DEPTH || state.nodes++ >= MAX_TRACE_NODES) {
+			resolved = BOUNDED;
+			hasResolved = true;
+		} else if (nodeTypes.isProxy(input)) {
+			resolved = UNSAFE;
+			hasResolved = true;
+		} else if (state.seen.has(input)) {
+			resolved = '[CIRCULAR]';
+			hasResolved = true;
 		}
-		if (input === null || typeof input !== 'object') {
-			task.assign(['bigint', 'function', 'symbol'].includes(typeof input) ? UNSAFE : input);
-			continue;
-		}
-		if (task.depth > MAX_TRACE_DEPTH || state.nodes++ >= MAX_TRACE_NODES) {
-			task.assign(BOUNDED);
-			continue;
-		}
-		if (nodeTypes.isProxy(input)) {
-			task.assign(UNSAFE);
-			continue;
-		}
-		if (state.seen.has(input)) {
-			task.assign('[CIRCULAR]');
+		if (hasResolved) {
+			if (task.define) Object.defineProperty(task.target, task.prop, { enumerable: true, configurable: true, writable: true, value: resolved });
+			else task.target[task.prop] = resolved;
 			continue;
 		}
 		state.seen.add(input);
 		let keys;
-		try { keys = Reflect.ownKeys(input); } catch { task.assign(UNSAFE); continue; }
-		const output = Array.isArray(input) ? [] : Object.create(null);
-		task.assign(output);
+		try { keys = Reflect.ownKeys(input); } catch {
+			if (task.define) Object.defineProperty(task.target, task.prop, { enumerable: true, configurable: true, writable: true, value: UNSAFE });
+			else task.target[task.prop] = UNSAFE;
+			continue;
+		}
+		const isArr = Array.isArray(input);
+		const output = isArr ? [] : Object.create(null);
+		if (task.define) Object.defineProperty(task.target, task.prop, { enumerable: true, configurable: true, writable: true, value: output });
+		else task.target[task.prop] = output;
 		const children = [];
 		let entries = 0;
-		for (const property of keys) {
-			if (typeof property !== 'string' || entries >= MAX_TRACE_ENTRIES) continue;
+		for (let i = 0; i < keys.length; i += 1) {
+			const property = keys[i];
+			if (typeof property !== 'string') continue;
+			if (entries >= MAX_TRACE_ENTRIES) break;
 			let descriptor;
 			try { descriptor = Object.getOwnPropertyDescriptor(input, property); } catch { continue; }
 			if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value')) continue;
 			entries += 1;
 			if (isSensitiveDiagnosticKey(property) && !isOperationalTokenMetric(property, descriptor.value)) output[property] = REDACTED;
 			else if (property === 'source' && !state.allowSource) continue;
-			else children.push({ value: descriptor.value, assign: (result) => { Object.defineProperty(output, property, { enumerable: true, configurable: true, writable: true, value: result }); }, depth: task.depth + 1, key: property });
+			else children.push({ value: descriptor.value, target: output, prop: property, depth: task.depth + 1, key: property, define: isArr });
 		}
 		for (let index = children.length - 1; index >= 0; index -= 1) {
 			work.push(children[index]);
@@ -257,7 +274,7 @@ function sanitizeValue(value, state, depth = 0, key = null) {
 function boundSerializedRow(row) {
 	let encoded;
 	try { encoded = JSON.stringify(row); } catch { encoded = null; }
-	if (encoded !== null && Buffer.byteLength(encoded, 'utf8') <= MAX_TRACE_ROW_BYTES) return encoded;
+	if (encoded !== null && (encoded.length * 3 <= MAX_TRACE_ROW_BYTES || Buffer.byteLength(encoded, 'utf8') <= MAX_TRACE_ROW_BYTES)) return encoded;
 	const bounded = Object.create(null);
 	Object.defineProperty(bounded, 'truncated', { enumerable: true, configurable: true, writable: true, value: BOUNDED });
 	for (const key of Object.keys(row)) {
@@ -275,11 +292,12 @@ function sanitizeString(value, state, allowLongSource) {
 	const remaining = Math.max(0, MAX_TRACE_BYTES - state.bytes);
 	const boundedLimit = Math.min(limit, remaining);
 	if (boundedLimit <= 3) return '';
-	const redacted = sanitizeDiagnosticText(value, { maxBytes: boundedLimit, redactPaths: state.redactPaths });
-	const candidate = Buffer.byteLength(redacted, 'utf8') < Buffer.byteLength(value, 'utf8')
+	const redacted = sanitizeDiagnosticTextScanned(value, { maxBytes: boundedLimit, redactPaths: state.redactPaths });
+	const redactedBytes = Buffer.byteLength(redacted, 'utf8');
+	const candidate = redactedBytes < Buffer.byteLength(value, 'utf8')
 		? truncateDiagnosticUtf8(`${redacted}...`, boundedLimit) : redacted;
 	const result = truncateUtf8(candidate, remaining);
-	state.bytes += Buffer.byteLength(result, 'utf8');
+	state.bytes += result === redacted ? redactedBytes : Buffer.byteLength(result, 'utf8');
 	return result;
 }
 

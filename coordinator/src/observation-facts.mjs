@@ -26,9 +26,85 @@ const NON_KNOCKBACK_DAMAGE = new Set(['in_fire', 'campfire', 'on_fire', 'lava', 
 const MAX_NATIVE_RESOURCE_MEMORY = 512;
 const MAX_NATIVE_BROKEN_BLOCKS = 32;
 
+function canonicalJson(value) {
+	if (value === null) return 'null';
+	const type = typeof value;
+	if (type === 'string') return JSON.stringify(value);
+	if (type === 'number') return Number.isFinite(value) ? String(value) : 'null';
+	if (type === 'boolean') return value ? 'true' : 'false';
+	if (type !== 'object') return 'null';
+	if (typeof value.toJSON === 'function') return canonicalJson(value.toJSON());
+	if (Array.isArray(value)) {
+		const len = value.length;
+		if (len === 0) return '[]';
+		let out = '[';
+		for (let i = 0; i < len; i += 1) {
+			if (i > 0) out += ',';
+			const item = value[i];
+			const it = typeof item;
+			out += (item === undefined || it === 'function' || it === 'symbol') ? 'null' : canonicalJson(item);
+		}
+		return `${out}]`;
+	}
+	const keys = Object.keys(value);
+	const keyLen = keys.length;
+	if (keyLen === 0) return '{}';
+	if (keyLen > 1) {
+		if (keyLen <= 16) {
+			for (let i = 1; i < keyLen; i += 1) {
+				const k = keys[i];
+				let j = i - 1;
+				while (j >= 0 && keys[j] > k) {
+					keys[j + 1] = keys[j];
+					j -= 1;
+				}
+				keys[j + 1] = k;
+			}
+		} else {
+			keys.sort();
+		}
+	}
+	let out = '{';
+	let wrote = false;
+	for (let i = 0; i < keyLen; i += 1) {
+		const key = keys[i];
+		const child = value[key];
+		const ct = typeof child;
+		if (child === undefined || ct === 'function' || ct === 'symbol') continue;
+		if (wrote) out += ',';
+		wrote = true;
+		out += `${JSON.stringify(key)}:${canonicalJson(child)}`;
+	}
+	return `${out}}`;
+}
+
 export function factualProgressSignature(observation) {
-	const projection = factualProgressProjection(observation);
-	return createHash('sha256').update(JSON.stringify(sortFactualValue(projection))).digest('hex');
+	const player = observation?.player ?? {};
+	const position = observation?.position ?? player.position ?? player;
+	let out = `{"advancements":${canonicalJson(observation?.advancements ?? null)},"alive":${canonicalJson(player.dead === true ? false : player.alive ?? null)},"blocks":[`;
+	const blocks = observation?.blocks;
+	if (Array.isArray(blocks)) {
+		for (let i = 0; i < blocks.length; i += 1) {
+			if (i > 0) out += ',';
+			const block = blocks[i];
+			out += `{"blockId":${canonicalJson(block?.blockId ?? block?.id ?? null)},"state":${canonicalJson(block?.state ?? block?.properties ?? null)},"x":${canonicalJson(block?.x ?? null)},"y":${canonicalJson(block?.y ?? null)},"z":${canonicalJson(block?.z ?? null)}}`;
+		}
+	}
+	const health = finiteOrNull(player.health);
+	out += `],"health":${health === null ? 'null' : String(health)},"inventory":[`;
+	const items = observation?.inventory?.items;
+	if (Array.isArray(items)) {
+		for (let i = 0; i < items.length; i += 1) {
+			if (i > 0) out += ',';
+			const item = items[i];
+			out += `{"count":${canonicalJson(item?.count ?? null)},"itemId":${canonicalJson(item?.itemId ?? item?.id ?? null)}}`;
+		}
+	}
+	const px = finiteOrNull(position?.x);
+	const py = finiteOrNull(position?.y);
+	const pz = finiteOrNull(position?.z);
+	out += `],"killEvidence":${canonicalJson(observation?.killEvidence ?? null)},"position":[${px === null ? 'null' : String(px)},${py === null ? 'null' : String(py)},${pz === null ? 'null' : String(pz)}]}`;
+	return createHash('sha256').update(out).digest('hex');
 }
 
 export function factualProgressDetails(observation) {
@@ -46,39 +122,6 @@ export function factualProgressDetails(observation) {
 			reasonCode: observation.lastResult.reasonCode,
 		} : null,
 	};
-}
-
-function factualProgressProjection(observation) {
-	const player = observation?.player ?? {};
-	const position = observation?.position ?? player.position ?? player;
-	return {
-		position: [finiteOrNull(position?.x), finiteOrNull(position?.y), finiteOrNull(position?.z)],
-		alive: player.dead === true ? false : player.alive ?? null,
-		health: finiteOrNull(player.health),
-		inventory: (observation?.inventory?.items ?? []).map((item) => ({ itemId: item?.itemId ?? item?.id ?? null, count: item?.count ?? null })),
-		blocks: (observation?.blocks ?? []).map((block) => ({ x: block?.x ?? null, y: block?.y ?? null, z: block?.z ?? null, blockId: block?.blockId ?? block?.id ?? null, state: block?.state ?? block?.properties ?? null })),
-		advancements: observation?.advancements ?? null,
-		killEvidence: observation?.killEvidence ?? null,
-	};
-}
-
-// Same value with every object's keys in sorted order, so equal facts serialize identically.
-function sortFactualValue(value) {
-	if (Array.isArray(value)) {
-		const sorted = new Array(value.length);
-		for (let index = 0; index < value.length; index += 1) sorted[index] = sortFactualValue(value[index]);
-		return sorted;
-	}
-	if (value !== null && typeof value === 'object') {
-		const keys = Object.keys(value).sort();
-		const sorted = {};
-		for (const key of keys) {
-			if (key === '__proto__') Object.defineProperty(sorted, key, { value: sortFactualValue(value[key]), enumerable: true, writable: true, configurable: true });
-			else sorted[key] = sortFactualValue(value[key]);
-		}
-		return sorted;
-	}
-	return value;
 }
 
 export function finiteOrNull(value) {
@@ -638,7 +681,7 @@ export function asArray(value) {
 }
 
 export function nativeObservationSignature(observation) {
-	return createHash('sha256').update(JSON.stringify(sortFactualValue(nativeActionableObservationProjection(observation)))).digest('hex');
+	return createHash('sha256').update(canonicalJson(nativeActionableObservationProjection(observation))).digest('hex');
 }
 
 // Beyond this range an entity's arrival or departure is a change, its wandering is not. Threats that target or

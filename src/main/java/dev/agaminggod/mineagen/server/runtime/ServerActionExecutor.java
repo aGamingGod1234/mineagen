@@ -2683,7 +2683,7 @@ public final class ServerActionExecutor {
 		// Support alone is not a placeable face when the resulting shape intersects this player's body.
 		// Predict with the same aimed click as placement; partial blocks must not be rejected as whole cubes.
 		BlockState predicted = placementPredictionAtAim(player, blockItem, item, hit,
-				new DesiredBlockState(BuiltInRegistries.BLOCK.getKey(blockItem.getBlock()).toString(), java.util.Map.of()));
+				new DesiredBlockState(dev.agaminggod.mineagen.server.perception.RegistryIds.blockId(blockItem.getBlock()), java.util.Map.of()));
 		return predicted != null && placementBodyObstruction(player.level(), position, predicted, player.getBoundingBox()).isEmpty();
 	}
 

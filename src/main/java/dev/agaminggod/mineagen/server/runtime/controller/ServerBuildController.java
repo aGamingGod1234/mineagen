@@ -13,6 +13,7 @@ import dev.agaminggod.mineagen.server.runtime.input.AgentInputStates;
 import dev.agaminggod.mineagen.server.runtime.input.InputLease;
 import dev.agaminggod.mineagen.server.runtime.input.InputOwner;
 import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -2502,24 +2503,44 @@ public final class ServerBuildController implements ServerController {
 	private BlockPos poolSpot(ServerPlayer player, List<BlockPos> sources) {
 		ServerLevel level = (ServerLevel) player.level();
 		triedSpots.add(player.blockPosition().immutable());
-		Vec3 frame = Vec3.atCenterOf(portal.at(1, 1));
+		BlockPos framePos = portal.at(1, 1);
+		Vec3 frame = Vec3.atCenterOf(framePos);
 		List<BlockPos> surface = new ArrayList<>();
 		for (BlockPos source : sources) if (surface(player, source)) surface.add(source);
 		surface.sort(Comparator.comparingDouble(at -> Vec3.atCenterOf(at).distanceToSqr(frame)));
 		BlockPos best = null;
 		double bestCost = Double.MAX_VALUE;
+		double reach = player.blockInteractionRange() - 0.3D;
+		if (reach < 0.0D) return null;
+		double reachSqr = reach * reach;
+		double eyeHeight = player.getEyeHeight();
+		Vec3 playerPos = player.position();
+		LongOpenHashSet checkedSpots = new LongOpenHashSet(256);
 		// Scoops take the shore's sources first (the hole fills with flowing lava): the reachable ones move along the shore.
 		for (BlockPos source : surface.subList(0, Math.min(96, surface.size()))) {
-			Vec3 top = Vec3.atCenterOf(source).add(0.0D, 0.4D, 0.0D);
+			double topX = source.getX() + 0.5D;
+			double topY = source.getY() + 0.9D;
+			double topZ = source.getZ() + 0.5D;
 			for (BlockPos at : BlockPos.betweenClosed(source.offset(-4, -1, -4), source.offset(4, 3, 4))) {
+				double dx = (at.getX() + 0.5D) - topX;
+				double dy = (at.getY() + eyeHeight) - topY;
+				double dz = (at.getZ() + 0.5D) - topZ;
+				if (dx * dx + dy * dy + dz * dz > reachSqr) continue;
+				// Cost depends only on the spot, not which source reached it; each reachable spot needs one evaluation.
+				if (!checkedSpots.add(at.asLong())) continue;
+				double pdx = (at.getX() + 0.5D) - playerPos.x;
+				double pdy = at.getY() - playerPos.y;
+				double pdz = (at.getZ() + 0.5D) - playerPos.z;
+				double cost = Math.sqrt(pdx * pdx + pdy * pdy + pdz * pdz) + 0.5D * Math.sqrt(at.distSqr(framePos));
+				if (cost >= bestCost) continue;
 				if (triedSpots.contains(at) || blocked(at) || blocked(at.above()) || !standable(player, level, at) && !stoodOn(player, at)) continue;
-				Vec3 eye = Vec3.atBottomCenterOf(at).add(0.0D, player.getEyeHeight(), 0.0D);
-				if (eye.distanceTo(top) > player.blockInteractionRange() - 0.3D) continue;
-				double cost = Vec3.atBottomCenterOf(at).distanceTo(player.position()) + 0.5D * Math.sqrt(at.distSqr(portal.at(1, 1)));
 				// Flowing lava from earlier scoops beside the spot: travel refuses routes into its way, so prefer drier shore.
 				for (BlockPos near : BlockPos.betweenClosed(at.offset(-2, -1, -2), at.offset(2, 0, 2))) {
 					BlockState state = known(player, near);
-					if (TravelBuilder.lava(state) && !state.getFluidState().isSource()) cost += 3.0D;
+					if (TravelBuilder.lava(state) && !state.getFluidState().isSource()) {
+						cost += 3.0D;
+						if (cost >= bestCost) break;
+					}
 				}
 				if (cost < bestCost) { bestCost = cost; best = at.immutable(); }
 			}

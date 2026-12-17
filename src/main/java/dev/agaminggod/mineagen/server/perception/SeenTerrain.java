@@ -685,6 +685,40 @@ public final class SeenTerrain {
 		return new Source<>() {
 			// Built on the first sight ray: most ticks answer every read from memory.
 			private ObservationVisibility.Frame sight;
+			private long sightMutations = -1L;
+			private double sightEyeX = Double.NaN, sightEyeY, sightEyeZ, sightY;
+			private float sightYaw, sightPitch;
+			private boolean sightDescending;
+			private net.minecraft.world.item.Item sightHeldItem;
+
+			private long mutationsNow() {
+				return level instanceof dev.agaminggod.mineagen.world.WorldMutationRevisionAccess access
+						? access.mineagen$totalMutations() : -1L;
+			}
+
+			private ObservationVisibility.Frame captureSight(long mutations) {
+				Vec3 eye = player.getEyePosition();
+				sightMutations = mutations;
+				sightEyeX = eye.x;
+				sightEyeY = eye.y;
+				sightEyeZ = eye.z;
+				sightY = player.getY();
+				sightYaw = player.getYRot();
+				sightPitch = player.getXRot();
+				sightDescending = player.isDescending();
+				sightHeldItem = player.getMainHandItem().getItem();
+				return ObservationVisibility.frame(level, player);
+			}
+
+			private boolean sightCurrent(long mutations) {
+				if (sight == null || mutations < 0L || mutations != sightMutations) return false;
+				Vec3 eye = player.getEyePosition();
+				return eye.x == sightEyeX && eye.y == sightEyeY && eye.z == sightEyeZ
+						&& player.getY() == sightY
+						&& player.getYRot() == sightYaw && player.getXRot() == sightPitch
+						&& player.isDescending() == sightDescending
+						&& player.getMainHandItem().getItem() == sightHeldItem;
+			}
 
 			@Override
 			public BlockState live(int x, int y, int z) {
@@ -694,13 +728,14 @@ public final class SeenTerrain {
 
 			@Override
 			public boolean sees(int x, int y, int z) {
-				if (sight == null) sight = ObservationVisibility.frame(level, player);
+				if (sight == null) sight = captureSight(mutationsNow());
 				return sight.seesCell(cursor.set(x, y, z));
 			}
 
 			@Override
 			public boolean seesNow(int x, int y, int z) {
-				sight = ObservationVisibility.frame(level, player);
+				long mutations = mutationsNow();
+				if (!sightCurrent(mutations)) sight = captureSight(mutations);
 				return sight.seesCell(cursor.set(x, y, z));
 			}
 

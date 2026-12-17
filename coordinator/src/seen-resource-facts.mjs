@@ -91,20 +91,53 @@ export function blockContradictionEvidence(observation) {
 
 export function observedBlocks(observation) {
 	const result = new Map();
-	for (const [section, list] of [['landmarks', observation?.landmarks], ['nearbyContainers', observation?.nearbyContainers], ['blocks', observation?.nearby?.blocks], ['blocks', observation?.blocks]]) {
-		if (observation?.continuity?.rememberedSections?.includes(section)) continue;
-		for (const block of Array.isArray(list) ? list : []) {
+	const remembered = observation?.continuity?.rememberedSections;
+	const rememberedHas = Array.isArray(remembered) && remembered.length > 0 ? remembered : null;
+	const sections = [
+		['landmarks', observation?.landmarks],
+		['nearbyContainers', observation?.nearbyContainers],
+		['blocks', observation?.nearby?.blocks],
+		['blocks', observation?.blocks],
+	];
+	for (let s = 0; s < sections.length; s += 1) {
+		const section = sections[s][0];
+		const list = sections[s][1];
+		if (!Array.isArray(list) || list.length === 0) continue;
+		if (rememberedHas !== null && rememberedHas.includes(section)) continue;
+		for (let i = 0; i < list.length; i += 1) {
+			const block = list[i];
 			const position = block?.position ?? block;
-			if (!position || ![position.x, position.y, position.z].every(Number.isFinite) || typeof block.blockId !== 'string' || block.blockId.length > 256 || block.visible === false || block.stale === true || block.perceivedBy === 'sound') continue;
+			if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)
+				|| typeof block.blockId !== 'string' || block.blockId.length > 256 || block.visible === false || block.stale === true || block.perceivedBy === 'sound') continue;
 			const key = `${position.x},${position.y},${position.z}`;
 			const previous = result.get(key);
 			const blockState = observedBlockState(block) ?? (previous?.blockId === block.blockId ? previous.blockState : undefined);
-			const fullCube = Array.isArray(block.bounds) && block.boundsTruncated === false
-				? block.bounds.some(box => box?.minX === 0 && box.minY === 0 && box.minZ === 0 && box.maxX === 1 && box.maxY === 1 && box.maxZ === 1)
-				: previous?.blockId === block.blockId ? previous.fullCube : undefined;
-			result.set(key, { x: position.x, y: position.y, z: position.z, blockId: block.blockId, ...(Array.isArray(block.tags) ? { tags: block.tags.filter(tag => typeof tag === 'string').slice(0, 32) } : {}), ...(fullCube !== undefined ? { fullCube } : {}), ...(blockState ? { blockState } : {}),
-				// A row may report when it was itself observed; evidence consumers compare that clock, not the sample's.
-				...(Number.isFinite(block.lastSeenTick) ? { lastSeenTick: block.lastSeenTick } : {}), ...(Number.isFinite(block.observedAtEpochMs) ? { observedAtEpochMs: block.observedAtEpochMs } : {}) });
+			let fullCube;
+			if (Array.isArray(block.bounds) && block.boundsTruncated === false) {
+				fullCube = false;
+				const bounds = block.bounds;
+				for (let b = 0; b < bounds.length; b += 1) {
+					const box = bounds[b];
+					if (box?.minX === 0 && box.minY === 0 && box.minZ === 0 && box.maxX === 1 && box.maxY === 1 && box.maxZ === 1) { fullCube = true; break; }
+				}
+			} else if (previous?.blockId === block.blockId) {
+				fullCube = previous.fullCube;
+			}
+			const entry = { x: position.x, y: position.y, z: position.z, blockId: block.blockId };
+			if (Array.isArray(block.tags)) {
+				const rawTags = block.tags;
+				const filtered = [];
+				for (let t = 0; t < rawTags.length && filtered.length < 32; t += 1) {
+					if (typeof rawTags[t] === 'string') filtered.push(rawTags[t]);
+				}
+				entry.tags = filtered;
+			}
+			if (fullCube !== undefined) entry.fullCube = fullCube;
+			if (blockState) entry.blockState = blockState;
+			// A row may report when it was itself observed; evidence consumers compare that clock, not the sample's.
+			if (Number.isFinite(block.lastSeenTick)) entry.lastSeenTick = block.lastSeenTick;
+			if (Number.isFinite(block.observedAtEpochMs)) entry.observedAtEpochMs = block.observedAtEpochMs;
+			result.set(key, entry);
 		}
 	}
 	return [...result.values()];
@@ -112,8 +145,28 @@ export function observedBlocks(observation) {
 
 function observedBlockState(block) {
 	// The wire carries a property map; sort it so serialization order cannot clear failures.
-	if (block.state && typeof block.state === 'object' && !Array.isArray(block.state) && Object.values(block.state).every((value) => typeof value === 'string')) {
-		return JSON.stringify(Object.fromEntries(Object.entries(block.state).sort(([left], [right]) => left.localeCompare(right)))).slice(0, 1024);
+	const state = block.state;
+	if (state && typeof state === 'object' && !Array.isArray(state)) {
+		const keys = Object.keys(state);
+		const len = keys.length;
+		if (len === 0) return '{}';
+		let allStrings = true;
+		let alreadySorted = true;
+		for (let i = 0; i < len; i += 1) {
+			if (typeof state[keys[i]] !== 'string') { allStrings = false; break; }
+			if (i > 0 && keys[i - 1].localeCompare(keys[i]) > 0) alreadySorted = false;
+		}
+		if (allStrings) {
+			if (alreadySorted) return JSON.stringify(state).slice(0, 1024);
+			keys.sort((left, right) => left.localeCompare(right));
+			const sorted = {};
+			for (let i = 0; i < len; i += 1) {
+				const k = keys[i];
+				if (k === '__proto__') Object.defineProperty(sorted, k, { value: state[k], enumerable: true, writable: true, configurable: true });
+				else sorted[k] = state[k];
+			}
+			return JSON.stringify(sorted).slice(0, 1024);
+		}
 	}
 	return typeof block.blockState === 'string' ? block.blockState.slice(0, 1024) : undefined;
 }

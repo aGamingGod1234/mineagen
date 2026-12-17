@@ -112,7 +112,9 @@ export class FactLedger {
 			}
 			inventoryFact.items = [...totals].map(([itemId, count]) => ({ itemId, count }));
 			// Trim complete rows, never JSON text; counts aggregate repeated stacks.
-			while ([...JSON.stringify({ inventory: inventoryFact })].length > MAXIMUM_FACT_CODE_POINTS && inventoryFact.items.length > 0) {
+			while (inventoryFact.items.length > 0) {
+				const serialized = JSON.stringify({ inventory: inventoryFact });
+				if (serialized.length <= MAXIMUM_FACT_CODE_POINTS || [...serialized].length <= MAXIMUM_FACT_CODE_POINTS) break;
 				inventoryFact.items.pop();
 				inventoryFact.omittedItems = (inventoryFact.omittedItems ?? 0) + 1;
 			}
@@ -275,22 +277,25 @@ function ordered(entries) {
 }
 
 function cloneEntryWithKey(entry) {
-	return structuredClone(entry);
+	return { ...entry };
 }
 
 function boundedText(value, field, maximumCodePoints) {
 	if (typeof value !== 'string') throw new TypeError(`${field} must be a string`);
 	const normalized = value.trim();
 	if (normalized.length === 0) throw new TypeError(`${field} must be nonblank`);
-	return [...normalized].slice(0, maximumCodePoints).join('');
+	return normalized.length <= maximumCodePoints ? normalized : [...normalized].slice(0, maximumCodePoints).join('');
 }
 
 function boundedStructuredText(value) {
+	let encoded = JSON.stringify(value);
+	if (encoded.length <= MAXIMUM_FACT_CODE_POINTS || [...encoded].length <= MAXIMUM_FACT_CODE_POINTS) return encoded;
 	const result = { ...value };
 	const omittedFields = [];
 	// Keep included fields intact even for unusually long identifiers/escaped text.
 	for (const key of Object.keys(result).reverse()) {
-		if ([...JSON.stringify(result)].length <= MAXIMUM_FACT_CODE_POINTS) break;
+		encoded = JSON.stringify(result);
+		if (encoded.length <= MAXIMUM_FACT_CODE_POINTS || [...encoded].length <= MAXIMUM_FACT_CODE_POINTS) return encoded;
 		delete result[key];
 		omittedFields.push(key);
 		result.omittedFields = omittedFields;
@@ -307,16 +312,21 @@ function safeTick(value, fallback) {
 }
 
 function safeText(value, fallback, maximumCodePoints) {
-	if (typeof value !== 'string' || value.trim().length === 0) return fallback;
-	return [...value.trim()].slice(0, maximumCodePoints).join('');
+	if (typeof value !== 'string') return fallback;
+	const trimmed = value.trim();
+	if (trimmed.length === 0) return fallback;
+	return trimmed.length <= maximumCodePoints ? trimmed : [...trimmed].slice(0, maximumCodePoints).join('');
 }
 
 function compactObject(value, fields) {
 	const result = {};
-	for (const field of fields) {
+	for (let i = 0; i < fields.length; i += 1) {
+		const field = fields[i];
 		const candidate = value[field];
-		if (typeof candidate === 'string' && candidate.trim().length > 0) result[field] = [...candidate.trim()].slice(0, 128).join('');
-		else if (typeof candidate === 'boolean' || Number.isFinite(candidate)) result[field] = candidate;
+		if (typeof candidate === 'string') {
+			const trimmed = candidate.trim();
+			if (trimmed.length > 0) result[field] = trimmed.length <= 128 ? trimmed : [...trimmed].slice(0, 128).join('');
+		} else if (typeof candidate === 'boolean' || Number.isFinite(candidate)) result[field] = candidate;
 	}
 	return result;
 }

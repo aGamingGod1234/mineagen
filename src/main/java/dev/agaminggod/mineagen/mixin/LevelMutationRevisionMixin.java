@@ -22,4 +22,9 @@ abstract class LevelMutationRevisionMixin implements WorldMutationRevisionAccess
 	public long mineagen$worldMutationRevision(BlockPos center, int radius) {
 		return mineagen$worldMutationRevisions.revision(center.getX(), center.getZ(), radius);
 	}
+
+	@Override
+	public long mineagen$totalMutations() {
+		return mineagen$worldMutationRevisions.totalMutations();
+	}
 }

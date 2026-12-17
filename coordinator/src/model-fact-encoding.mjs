@@ -22,7 +22,35 @@ const MAX_DEFAULT_CHANGES_CHAIN = 8;
 const MARKERS = new Set(['$ref', '$rows', '$object']);
 const bytes = value => Buffer.byteLength(JSON.stringify(value), 'utf8');
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-const marked = value => record(value) && Object.keys(value).length === 1 && MARKERS.has(Object.keys(value)[0]);
+const marked = value => {
+	if (!record(value)) return false;
+	let only = null;
+	for (const key in value) {
+		if (!Object.hasOwn(value, key)) continue;
+		if (only !== null) return false;
+		only = key;
+	}
+	return only !== null && MARKERS.has(only);
+};
+const isRefObject = value => {
+	if (!record(value)) return false;
+	let only = null;
+	for (const key in value) {
+		if (!Object.hasOwn(value, key)) continue;
+		if (only !== null) return false;
+		only = key;
+	}
+	return only === '$ref';
+};
+function sameFactCell(left, right) {
+	if (Object.is(left, right)) return true;
+	if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false;
+	return isDeepStrictEqual(left, right);
+}
+function setOwn(target, key, value) {
+	if (key === '__proto__') Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+	else target[key] = value;
+}
 const REFERENCE_FIELDS = ['reference', 'topics', 'actions', 'controlConditions', 'inspectionSections', 'limits', 'programReference', 'controlReference', 'strategyReference', 'engine', 'detail', 'completeReference', 'title', 'coverage'];
 const observationIdentity = observation => typeof observation?.world?.worldId === 'string' && typeof observation?.world?.dimension === 'string'
  ? JSON.stringify([observation.world.worldId, observation.world.dimension, observation.player?.dead === true, observation.continuity?.phase ?? null]) : null;
@@ -70,88 +98,239 @@ export function encodeModelFacts(value) {
  const serializedObjects = new WeakMap();
  const serialized = current => {
   if (current === null || typeof current !== 'object') return JSON.stringify(current);
-  if (!serializedObjects.has(current)) serializedObjects.set(current, JSON.stringify(current));
-  return serializedObjects.get(current);
- };
- const count = current => {
-  if (typeof current === 'string' && current.length >= 32 || current !== null && typeof current === 'object') {
-   const key = serialized(current);
-   if (typeof current === 'string' || Buffer.byteLength(key, 'utf8') >= 80) counts.set(key, (counts.get(key) ?? 0) + 1);
+  let cached = serializedObjects.get(current);
+  if (cached === undefined) {
+   cached = JSON.stringify(current);
+   serializedObjects.set(current, cached);
   }
-  if (Array.isArray(current)) for (const child of current) count(child);
-  else if (record(current)) for (const child of Object.values(current)) count(child);
+  return cached;
  };
- count(value);
- const shared = new Set([...counts].filter(([key, times]) => times >= 2 && (times - 1) * Buffer.byteLength(key) - times * 12 > 40).map(([key]) => key));
+ // Single bottom-up pass computes exact JSON strings for every subtree once instead of re-stringifying leaves at every depth.
+ const countBottomUp = (current, isRoot) => {
+  if (current === null) return 'null';
+  const t = typeof current;
+  if (t === 'string') {
+   const key = JSON.stringify(current);
+   if (current.length >= 32) counts.set(key, (counts.get(key) ?? 0) + 1);
+   return key;
+  }
+  if (t === 'number') return Number.isFinite(current) ? String(current) : 'null';
+  if (t === 'boolean') return current ? 'true' : 'false';
+  if (t !== 'object') return undefined;
+  if (typeof current.toJSON === 'function') return JSON.stringify(current);
+  let key;
+  if (Array.isArray(current)) {
+   const len = current.length;
+   if (len === 0) {
+    key = '[]';
+   } else {
+    let out = '[';
+    for (let i = 0; i < len; i += 1) {
+     if (i > 0) out += ',';
+     const child = countBottomUp(current[i], false);
+     out += child === undefined ? 'null' : child;
+    }
+    key = `${out}]`;
+   }
+  } else {
+   let out = '{';
+   let wrote = false;
+   for (const prop in current) {
+    if (!Object.hasOwn(current, prop)) continue;
+    const rawChild = current[prop];
+    const ct = typeof rawChild;
+    if (rawChild === undefined || ct === 'function' || ct === 'symbol') continue;
+    const child = countBottomUp(rawChild, false);
+    if (child === undefined) continue;
+    if (wrote) out += ',';
+    wrote = true;
+    out += `${JSON.stringify(prop)}:${child}`;
+   }
+   key = `${out}}`;
+  }
+  if (!isRoot && (key.length >= 80 || (key.length >= 27 && Buffer.byteLength(key, 'utf8') >= 80))) {
+   serializedObjects.set(current, key);
+   counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return key;
+ };
+ countBottomUp(value, true);
+ const shared = new Set();
+ for (const [key, times] of counts) {
+  if (times >= 2 && (times - 1) * Buffer.byteLength(key, 'utf8') - times * 12 > 40) shared.add(key);
+ }
+ const hasShared = shared.size > 0;
  const values = [], indexes = new Map();
  const pack = (current, skip = null) => {
-  const key = serialized(current);
-  if (key !== skip && shared.has(key)) {
-   if (!indexes.has(key)) {
-    const index = values.length;
-    indexes.set(key, index); values.push(null);
-    values[index] = pack(current, key);
+  if (hasShared && ((current !== null && typeof current === 'object') || (typeof current === 'string' && current.length >= 32))) {
+   const key = serialized(current);
+   if (key !== skip && shared.has(key)) {
+    let index = indexes.get(key);
+    if (index === undefined) {
+     index = values.length;
+     indexes.set(key, index); values.push(null);
+     values[index] = pack(current, key);
+    }
+    return { $ref: index };
    }
-   return { $ref: indexes.get(key) };
   }
   if (Array.isArray(current)) {
-   const rows = current.map(child => pack(child));
-   if (current.length >= 2 && current.every(record)) {
+   const len = current.length;
+   const rows = new Array(len);
+   let allRecords = len >= 2;
+   for (let i = 0; i < len; i += 1) {
+    const child = current[i];
+    if (allRecords && !record(child)) allRecords = false;
+    rows[i] = pack(child);
+   }
+   if (allRecords) {
     // Mixed rows (a slab with state among plain stone) share one table: a column missing from some
     // rows is listed in optional, where null means absent, unless a present value is itself null.
-    const columns = [...new Set(current.flatMap(row => Object.keys(row)))];
-    const optional = columns.filter(column => !current.every(row => Object.hasOwn(row, column)));
-    const representable = optional.every(column => current.every(row => !Object.hasOwn(row, column) || row[column] !== null));
-    if (representable && columns.length <= 64) {
-     // Reuse packed children, including dictionary-backed/literal rows. Packing
-     // those children again doubles recursive work at every nested row level.
-     const cells = rows.map((row, index) => {
-      const packed = marked(row) && Object.hasOwn(row, '$ref') ? values[row.$ref] : row;
-      const fields = marked(packed) && Object.hasOwn(packed, '$object') ? Object.fromEntries(packed.$object) : packed;
-      return columns.map(column => Object.hasOwn(current[index], column) ? fields[column] : null);
-     });
-     let table = { $rows: { columns, rows: cells, ...(optional.length === 0 ? {} : { optional }) } };
-     // Constant columns are explicit facts, including null/false/zero. A default never means unknown.
-     // Keep reserved column names in cells: a one-key defaults record must not become a fact marker.
-     const constant = columns.filter(column => !MARKERS.has(column) && !optional.includes(column) && current.every(row => isDeepStrictEqual(row[column], current[0][column])));
-     if (constant.length > 0) {
-      const defaults = Object.fromEntries(constant.map(column => [column, cells[0][columns.indexOf(column)]]));
-      const varying = columns.filter(column => !constant.includes(column));
-      const candidate = { $rows: { columns: varying, defaults, rows: cells.map(row => columns.flatMap((column, index) => constant.includes(column) ? [] : [row[index]])),
-       ...(optional.length === 0 ? {} : { optional }) } };
-      if (bytes(candidate) < bytes(table)) table = candidate;
+    const columnSet = new Set();
+    for (let i = 0; i < len; i += 1) {
+     const row = current[i];
+     for (const col in row) if (Object.hasOwn(row, col)) columnSet.add(col);
+    }
+    if (columnSet.size <= 64) {
+     const columns = [...columnSet];
+     const colCount = columns.length;
+     const optional = [];
+     let representable = true;
+     for (let c = 0; c < colCount; c += 1) {
+      const column = columns[c];
+      let missing = false;
+      let hasNull = false;
+      for (let i = 0; i < len; i += 1) {
+       const row = current[i];
+       if (!Object.hasOwn(row, column)) missing = true;
+       else if (row[column] === null) hasNull = true;
+      }
+      if (missing) {
+       if (hasNull) { representable = false; break; }
+       optional.push(column);
+      }
      }
-     if (bytes(table) < bytes(rows)) return table;
+     if (representable) {
+      const optionalSet = optional.length === 0 ? null : new Set(optional);
+      // Reuse packed children, including dictionary-backed/literal rows. Packing
+      // those children again doubles recursive work at every nested row level.
+      const cells = new Array(len);
+      for (let index = 0; index < len; index += 1) {
+       const row = rows[index];
+       const packed = isRefObject(row) ? values[row.$ref] : row;
+       const fields = marked(packed) && Object.hasOwn(packed, '$object') ? Object.fromEntries(packed.$object) : packed;
+       const src = current[index];
+       const outRow = new Array(colCount);
+       for (let c = 0; c < colCount; c += 1) {
+        const column = columns[c];
+        outRow[c] = Object.hasOwn(src, column) ? fields[column] : null;
+       }
+       cells[index] = outRow;
+      }
+      let table = { $rows: { columns, rows: cells, ...(optional.length === 0 ? {} : { optional }) } };
+      let tableBytes = -1;
+      // Constant columns are explicit facts, including null/false/zero. A default never means unknown.
+      // Keep reserved column names in cells: a one-key defaults record must not become a fact marker.
+      const constantIdx = [];
+      const varying = [];
+      const varyingIdx = [];
+      const firstRow = current[0];
+      for (let c = 0; c < colCount; c += 1) {
+       const column = columns[c];
+       let isConstant = !MARKERS.has(column) && (optionalSet === null || !optionalSet.has(column));
+       if (isConstant) {
+        const expected = firstRow[column];
+        for (let i = 1; i < len; i += 1) {
+         if (!sameFactCell(current[i][column], expected)) { isConstant = false; break; }
+        }
+       }
+       if (isConstant) constantIdx.push(c);
+       else { varying.push(column); varyingIdx.push(c); }
+      }
+      if (constantIdx.length > 0) {
+       const defaults = {};
+       for (let k = 0; k < constantIdx.length; k += 1) {
+        const c = constantIdx[k];
+        setOwn(defaults, columns[c], cells[0][c]);
+       }
+       const vCount = varyingIdx.length;
+       const projectedRows = new Array(len);
+       for (let i = 0; i < len; i += 1) {
+        const srcRow = cells[i];
+        const dstRow = new Array(vCount);
+        for (let v = 0; v < vCount; v += 1) dstRow[v] = srcRow[varyingIdx[v]];
+        projectedRows[i] = dstRow;
+       }
+       const candidate = { $rows: { columns: varying, defaults, rows: projectedRows,
+        ...(optional.length === 0 ? {} : { optional }) } };
+       tableBytes = bytes(table);
+       const candidateBytes = bytes(candidate);
+       if (candidateBytes < tableBytes) { table = candidate; tableBytes = candidateBytes; }
+      }
+      if (tableBytes < 0) tableBytes = bytes(table);
+      if (tableBytes < bytes(rows)) return table;
+     }
     }
    }
    return rows;
   }
   if (record(current)) {
-   const entries = Object.entries(current).map(([key, child]) => [key, pack(child)]);
-   return marked(current) ? { $object: entries } : Object.fromEntries(entries);
+   if (marked(current)) {
+    const entries = Object.entries(current);
+    for (let i = 0; i < entries.length; i += 1) entries[i][1] = pack(entries[i][1]);
+    return { $object: entries };
+   }
+   const out = {};
+   for (const key in current) {
+    if (Object.hasOwn(current, key)) setOwn(out, key, pack(current[key]));
+   }
+   return out;
   }
   return current;
  };
  const data = pack(value);
+ if (values.length === 0) {
+  const encoded = { format: MODEL_FACT_FORMAT, values, data };
+  return wrappedAlready || bytes(encoded) + 128 < originalBytes ? encoded : value;
+ }
  // Packing rows may bypass a whole-record reference. Retain only definitions
  // reachable from the final data, rather than sending unused dictionary entries.
  const used = new Set();
  const visit = current => {
-  if (record(current) && Object.keys(current).length === 1 && Object.hasOwn(current, '$ref')) {
+  if (isRefObject(current)) {
    const index = current.$ref;
    if (!used.has(index)) { used.add(index); visit(values[index]); }
-  } else if (Array.isArray(current)) for (const child of current) visit(child);
-  else if (record(current)) for (const child of Object.values(current)) visit(child);
+  } else if (Array.isArray(current)) {
+   for (let i = 0; i < current.length; i += 1) visit(current[i]);
+  } else if (record(current)) {
+   for (const key in current) if (Object.hasOwn(current, key)) visit(current[key]);
+  }
  };
  visit(data);
- const order = [...used].sort((a, b) => a - b), remap = new Map(order.map((old, index) => [old, index]));
- const rewrite = current => {
-  if (record(current) && Object.keys(current).length === 1 && Object.hasOwn(current, '$ref')) return { $ref: remap.get(current.$ref) };
-  if (Array.isArray(current)) return current.map(rewrite);
-  if (record(current)) return Object.fromEntries(Object.entries(current).map(([key, child]) => [key, rewrite(child)]));
-  return current;
- };
- const encoded = { format: MODEL_FACT_FORMAT, values: order.map(index => rewrite(values[index])), data: rewrite(data) };
+ const order = [...used].sort((a, b) => a - b);
+ let identityOrder = order.length === values.length;
+ if (identityOrder) {
+  for (let i = 0; i < order.length; i += 1) {
+   if (order[i] !== i) { identityOrder = false; break; }
+  }
+ }
+ let encoded;
+ if (identityOrder) {
+  encoded = { format: MODEL_FACT_FORMAT, values, data };
+ } else {
+  const remap = new Map(order.map((old, index) => [old, index]));
+  const rewrite = current => {
+   if (isRefObject(current)) return { $ref: remap.get(current.$ref) };
+   if (Array.isArray(current)) return current.map(rewrite);
+   if (record(current)) {
+    const out = {};
+    for (const key in current) if (Object.hasOwn(current, key)) setOwn(out, key, rewrite(current[key]));
+    return out;
+   }
+   return current;
+  };
+  encoded = { format: MODEL_FACT_FORMAT, values: order.map(index => rewrite(values[index])), data: rewrite(data) };
+ }
  return wrappedAlready || bytes(encoded) + 128 < originalBytes ? encoded : value;
 }
 

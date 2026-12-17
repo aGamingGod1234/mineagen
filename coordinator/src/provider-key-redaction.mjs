@@ -1,16 +1,30 @@
 // Retain old values too: late output from a retiring CLI must remain redacted. Each secret maps to its JSON-escaped
 // form when that differs, because structured diagnostics sometimes embed an already escaped string.
+const CREDENTIAL_ENV_NAME = /(?:API_KEY|TOKEN|SECRET|PASSWORD)$/i;
 const credentials = new Map();
+let credentialPairs = [];
+let minCredentialLength = Infinity;
+let combinedCredentialRegex = null;
+
+function escapeRegExp(value) {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export function rememberCredential(value) {
 	if (typeof value !== 'string' || value.length < 8 || credentials.has(value)) return;
 	const escaped = JSON.stringify(value).slice(1, -1);
-	credentials.set(value, escaped === value ? null : escaped);
+	const escapedForm = escaped === value ? null : escaped;
+	credentials.set(value, escapedForm);
+	credentialPairs.push([value, escapedForm]);
+	if (value.length < minCredentialLength) minCredentialLength = value.length;
+	if (escapedForm !== null && escapedForm.length < minCredentialLength) minCredentialLength = escapedForm.length;
+	combinedCredentialRegex = null;
 }
 
 /** Remembers every credential-named environment variable. Enumerating process.env is the expensive part of redaction. */
 export function rememberEnvironmentCredentials() {
-	for (const [name, value] of Object.entries(process.env)) {
-		if (/(?:API_KEY|TOKEN|SECRET|PASSWORD)$/i.test(name)) rememberCredential(value);
+	for (const name of Object.keys(process.env)) {
+		if (CREDENTIAL_ENV_NAME.test(name)) rememberCredential(process.env[name]);
 	}
 }
 
@@ -25,7 +39,22 @@ export function redactCredentialText(value) {
  */
 export function redactRememberedCredentials(value) {
 	let text = String(value ?? '');
-	for (const [secret, escaped] of credentials) {
+	const count = credentialPairs.length;
+	if (count === 0 || text.length < minCredentialLength) return text;
+	if (count > 3) {
+		if (combinedCredentialRegex === null) {
+			const parts = [];
+			for (let i = 0; i < count; i += 1) {
+				const [secret, escaped] = credentialPairs[i];
+				parts.push(escapeRegExp(secret));
+				if (escaped !== null) parts.push(escapeRegExp(escaped));
+			}
+			combinedCredentialRegex = new RegExp(parts.join('|'));
+		}
+		if (!combinedCredentialRegex.test(text)) return text;
+	}
+	for (let i = 0; i < count; i += 1) {
+		const [secret, escaped] = credentialPairs[i];
 		if (text.includes(secret)) text = text.split(secret).join('[REDACTED]');
 		if (escaped !== null && text.includes(escaped)) text = text.split(escaped).join('[REDACTED]');
 	}
