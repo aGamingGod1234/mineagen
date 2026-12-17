@@ -34,7 +34,8 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 public final class CoordinatorStartupSmokeVerification {
-	private static final long STARTUP_TIMEOUT_MS = 15_000L;
+	// Windows CI runs verifyCore concurrently with other tasks while scanning freshly copied binaries.
+	private static final long STARTUP_TIMEOUT_MS = 45_000L;
 
 	private CoordinatorStartupSmokeVerification() {
 	}
@@ -139,7 +140,7 @@ public final class CoordinatorStartupSmokeVerification {
 						? Files.readString(errorLog, StandardCharsets.UTF_8)
 						: "<missing coordinator error log>";
 				throw new AssertionError("staged coordinator did not reach the catalog-ready boundary: "
-						+ supervisor.failureCode() + "\n" + errorDetail);
+						+ supervisor.failureCode() + "\n" + errorDetail + "\n" + coordinatorLogTails(packageRoot));
 			}
 		} catch (Exception | Error failure) {
 			primaryFailure = failure;

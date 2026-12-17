@@ -15,6 +15,7 @@
 .gitattributes
 .github/pull_request_template.md
 .github/workflows/coordinator.yml
+.github/workflows/pr-metadata-gate.yml
 .github/workflows/release.yml
 .github/workflows/reliability.yml
 .gitignore
@@ -833,6 +834,7 @@ docs/technical-catalogue/30-drawn-bow-shield.md
 docs/technical-catalogue/34-main-ci-green.md
 docs/technical-catalogue/35-lava-step-guard.md
 docs/technical-catalogue/36-end-breath-escape.md
+docs/technical-catalogue/432-ci-release-optimization.md
 docs/technical-catalogue/436-agent-voice-delivery.md
 docs/technical-catalogue/437-pov-reliability.md
 docs/technical-catalogue/439-voice-measured-cutoff.md
@@ -861,6 +863,7 @@ scripts/GenerateAgentWaypointIcons.java
 scripts/audit-retained-features.ps1
 scripts/check-mixin-targets.py
 scripts/check-public-tree.mjs
+scripts/ci-changes.mjs
 scripts/decision-eval/README.md
 scripts/decision-eval/capture.mjs
 scripts/decision-eval/ci-check.mjs
@@ -880,6 +883,7 @@ scripts/export-public.allowlist
 scripts/export-public.mjs
 scripts/fetch-libs.sh
 scripts/generate-agent-skins.mjs
+scripts/gradle-cache-key.mjs
 scripts/hooks/commit-msg
 scripts/hooks/pre-commit
 scripts/install-distribution.ps1
@@ -1067,6 +1071,7 @@ scripts/test-runtime-target-isolation.ps1
 scripts/test-start-pack-coordinator.ps1
 scripts/test_mixin_constant_targets.py
 scripts/test_mixin_field_descriptors.py
+scripts/tests/ci-changes.test.mjs
 scripts/tests/private-inputs.test.mjs
 scripts/tests/public-export.test.mjs
 scripts/tests/public-test-scope.test.mjs

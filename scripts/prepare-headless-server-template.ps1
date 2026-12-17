@@ -17,6 +17,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# Avoid Windows PowerShell 5.1 redrawing the progress bar on every download chunk.
+$ProgressPreference = 'SilentlyContinue'
 . (Join-Path $PSScriptRoot 'offline-server-policy.ps1')
 . (Join-Path $PSScriptRoot 'project-metadata.ps1')
 

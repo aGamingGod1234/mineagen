@@ -131,12 +131,13 @@ class Rcon:
 
 
 class LiveServer:
-    def __init__(self, target=None, run_dir=None, extra_properties=None, jvm_args=None):
+    def __init__(self, target=None, run_dir=None, extra_properties=None, jvm_args=None, skip_build=False):
         self.props = properties(target)
         self.target = target or self.props['mc_compat']
         self.run_dir = run_dir or os.path.join(ROOT, 'build', 'live-server', self.target)
         self.extra_properties = extra_properties or {}
         self.jvm_args = jvm_args or []
+        self.skip_build = skip_build
         self.password = secrets.token_hex(16)
         self.rcon_port = free_port()
         self.process = None
@@ -175,7 +176,8 @@ class LiveServer:
             shutil.rmtree(self.run_dir)
         mods = os.path.join(self.run_dir, 'mods')
         os.makedirs(mods)
-        subprocess.run(self._gradle(':voice-addon:jar'), cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+        if not self.skip_build:
+            subprocess.run(self._gradle(':voice-addon:jar'), cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
         version = self.props['mod_version'] + ('' if self.target == properties(None)['mc_compat'] else f'+mc{self.target}')
         for jar in [os.path.join(ROOT, 'libs', f"fabric-carpet-{self.props['carpet_version']}.jar"),
                     os.path.join(ROOT, 'libs', f"voicechat-fabric-{self.props['voicechat_version']}.jar"),
@@ -312,11 +314,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--target', help='26.1, 26.2 or 26.3 (default: gradle.properties)')
     parser.add_argument('--hold', action='store_true', help='keep the server up for a coordinator-side client until stdin closes')
+    parser.add_argument('--skip-build', action='store_true', help='reuse the already-built voice-addon JAR instead of invoking Gradle')
     args = parser.parse_args()
     if args.hold:
         hold(args.target)
         return
-    server = LiveServer(args.target)
+    server = LiveServer(args.target, skip_build=args.skip_build)
     started = time.time()
     checks = []
     try:

@@ -55,23 +55,23 @@ public final class VeinPickupLavaGapVerification {
 
 	/** Without the guard the only way to the drop is over the lava, so the walk plans the gap jump: the reported bug. */
 	private static void verifyMoatJumpedWithoutGuard() {
-		PathPlan plan = new LocalPathfinder().findPath(moat(false), START, DROP);
-		check(plan.outcome() == PathOutcome.FOUND, "with no guard a route to the drop is found");
+		PathPlan plan = plan(moat(false));
+		check(plan.outcome() == PathOutcome.FOUND, "with no guard a route to the drop is found: " + plan.outcome());
 		check(jumpsGap(plan), "with no guard the walk jumps the one-wide lava moat (reproduces the moat bug)");
 	}
 
 	/** With the guard and no dry way, the lava gap edge is never generated, so no route is found and the drop is left. */
 	private static void verifyMoatRefusedWithGuard() {
-		PathPlan plan = new LocalPathfinder().findPath(moat(false).refusesLavaGapJumps(), START, DROP);
-		check(plan.outcome() != PathOutcome.FOUND, "the guard refuses the lava-gap jump: no route, so the drop is forfeited");
+		PathPlan plan = plan(moat(false).refusesLavaGapJumps());
+		check(plan.outcome() == PathOutcome.NO_PATH, "the guard refuses the lava-gap jump: no route, so the drop is forfeited: " + plan.outcome());
 		check(plan.nodes().isEmpty(), "a refused plan carries no route");
 	}
 
 	/** With the guard and a dry walkway round the moat, a route is still found and it crosses no lava. */
 	private static void verifyDryDetourTakenWithGuard() {
 		MinecraftNavigationWorld world = moat(true).refusesLavaGapJumps();
-		PathPlan plan = new LocalPathfinder().findPath(world, START, DROP);
-		check(plan.outcome() == PathOutcome.FOUND, "with a dry detour the drop is still reachable under the guard");
+		PathPlan plan = plan(world);
+		check(plan.outcome() == PathOutcome.FOUND, "with a dry detour the drop is still reachable under the guard: " + plan.outcome());
 		check(!jumpsGap(plan), "the found route takes the dry detour, never the lava gap");
 		boolean usesDetour = plan.nodes().stream().anyMatch(node -> node.position().z() == 1);
 		check(usesDetour, "the route walks round the moat on the dry z+1 bank");
@@ -83,8 +83,8 @@ public final class VeinPickupLavaGapVerification {
 
 	/** A dry one-wide gap (a deep trench, no lava) is still jumped under the guard: only lava is refused, not every gap. */
 	private static void verifyDryGapStillJumpedWithGuard() {
-		PathPlan plan = new LocalPathfinder().findPath(dryTrench().refusesLavaGapJumps(), START, DROP);
-		check(plan.outcome() == PathOutcome.FOUND, "a dry trench is still crossable under the guard");
+		PathPlan plan = plan(dryTrench().refusesLavaGapJumps());
+		check(plan.outcome() == PathOutcome.FOUND, "a dry trench is still crossable under the guard: " + plan.outcome());
 		check(jumpsGap(plan), "the guard leaves a dry one-wide gap jump alone");
 	}
 
@@ -96,12 +96,12 @@ public final class VeinPickupLavaGapVerification {
 	 * only the rim, {@code from.y()-1}), and the one that would fail open if the guard only refused lava it had seen.
 	 */
 	private static void verifyUnseenFallLavaRefusedWithGuard() {
-		PathPlan unguarded = new LocalPathfinder().findPath(deepGapHidingLava(), START, DROP);
-		check(unguarded.outcome() == PathOutcome.FOUND, "with no guard a route over the unmapped-fall gap is found");
+		PathPlan unguarded = plan(deepGapHidingLava());
+		check(unguarded.outcome() == PathOutcome.FOUND, "with no guard a route over the unmapped-fall gap is found: " + unguarded.outcome());
 		check(jumpsGap(unguarded), "with no guard the walk jumps a gap whose fall hides lava it has not seen");
 
-		PathPlan guarded = new LocalPathfinder().findPath(deepGapHidingLava().refusesLavaGapJumps(), START, DROP);
-		check(guarded.outcome() != PathOutcome.FOUND, "the guard refuses a gap whose fall it cannot prove lava-free: no route");
+		PathPlan guarded = plan(deepGapHidingLava().refusesLavaGapJumps());
+		check(guarded.outcome() == PathOutcome.NO_PATH, "the guard refuses a gap whose fall it cannot prove lava-free: no route: " + guarded.outcome());
 		check(guarded.nodes().isEmpty(), "a refused unmapped-fall plan carries no route");
 	}
 
@@ -111,13 +111,19 @@ public final class VeinPickupLavaGapVerification {
 	 * is the case a guard that looked only a few blocks under the rim would miss.
 	 */
 	private static void verifyDeepSeenLavaRefusedWithGuard() {
-		PathPlan unguarded = new LocalPathfinder().findPath(deepLavaPit(), START, DROP);
-		check(unguarded.outcome() == PathOutcome.FOUND, "with no guard a route over the deep-lava pit is found");
+		PathPlan unguarded = plan(deepLavaPit());
+		check(unguarded.outcome() == PathOutcome.FOUND, "with no guard a route over the deep-lava pit is found: " + unguarded.outcome());
 		check(jumpsGap(unguarded), "with no guard the walk jumps a gap whose fall lands in lava six blocks down");
 
-		PathPlan guarded = new LocalPathfinder().findPath(deepLavaPit().refusesLavaGapJumps(), START, DROP);
-		check(guarded.outcome() != PathOutcome.FOUND, "the guard reads the whole fall and refuses the deep-lava gap: no route");
+		PathPlan guarded = plan(deepLavaPit().refusesLavaGapJumps());
+		check(guarded.outcome() == PathOutcome.NO_PATH, "the guard reads the whole fall and refuses the deep-lava gap: no route: " + guarded.outcome());
 		check(guarded.nodes().isEmpty(), "a refused deep-lava plan carries no route");
+	}
+
+	/** Keep the node cap while avoiding wall-clock scheduling timeouts (which also masked guarded refusals). */
+	private static PathPlan plan(MinecraftNavigationWorld world) {
+		return new LocalPathfinder().findPath(world, START, DROP, LocalPathfinder.MAX_EXPANDED_NODES,
+				LocalPathfinder.MAX_PLANNING_TIME_NANOS, () -> 0L);
 	}
 
 	private static boolean jumpsGap(PathPlan plan) {

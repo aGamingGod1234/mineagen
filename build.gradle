@@ -216,7 +216,7 @@ tasks.register('installCoordinatorProductionDependencies', Exec) {
 	workingDir coordinatorDirectory
 	def isWindows = isWindowsHost
 	def npmExecutable = isWindows ? 'npm.cmd' : 'npm'
-	commandLine npmExecutable, 'ci', '--ignore-scripts', '--omit=dev'
+	commandLine npmExecutable, 'ci', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--prefer-offline'
 	ignoreExitValue = true
 	inputs.files(coordinatorPackageJson, coordinatorPackageLock)
 			.withPathSensitivity(PathSensitivity.RELATIVE)
@@ -428,8 +428,9 @@ tasks.register('verifyShippingCore', JavaExec) {
 
 tasks.register('verifyCore', JavaExec) {
 	group = 'verification'
-	description = 'Runs the required dependency-free core verification main.'
-	dependsOn tasks.named('testClasses')
+	description = 'Runs core verification, including the coordinator startup smoke test.'
+	// The startup fixture stages node_modules/acorn even when verifyCore runs before assemble.
+	dependsOn tasks.named('testClasses'), tasks.named('installCoordinatorProductionDependencies')
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass.set(coreVerificationMainClass)
 	jvmArgs '--enable-native-access=ALL-UNNAMED'
@@ -572,6 +573,31 @@ def strategyGuide = layout.projectDirectory.file('coordinator/config/minecraft-a
 			def jars = classpath.files.findAll { it.name.startsWith('minecraft-common-') && it.name.endsWith('.jar') }
 			if (jars.size() != 1) throw new GradleException('Strategy knowledge requires exactly one resolved Minecraft common jar.')
 			setArgs([jars.first().absolutePath, strategyGuide.asFile.absolutePath] + (taskName == 'exportStrategyKnowledge' ? ['--write'] : []))
+		}
+	}
+}
+
+// The two older clients render hands and maps through methods that changed in 26.3. Run their bytecode
+// checks against the exact resolved client jar so they are never silently skipped in CI.
+if (project.mc_compat in ['26.1', '26.2']) {
+	tasks.register('verifyPovPorts', Exec) {
+		group = 'verification'
+		description = 'Checks point-of-view lighting and map visibility against the resolved client jar.'
+		def target = project.mc_compat
+		def classpath = sourceSets.test.runtimeClasspath
+		workingDir 'src/test/python'
+		doFirst {
+			def clients = classpath.files.findAll { it.name.startsWith('minecraft-clientOnly-') && it.name.endsWith('.jar') }
+			if (clients.size() != 1) throw new GradleException("Expected one Minecraft client jar for $target, found ${clients.size()}.")
+			environment 'POV_MAP_MINECRAFT_JAR', clients.first().absolutePath
+			environment(target == '26.1' ? 'POV_LIGHT_261_JAR' : 'POV_LIGHT_262_JAR', clients.first().absolutePath)
+		}
+		if (target == '26.1') {
+			commandLine 'python3', '-B', '-m', 'unittest', 'discover', '-v', '-p', 'test_*.py'
+		} else {
+			commandLine 'python3', '-B', '-m', 'unittest', '-v',
+					'test_pov_agent_lighting.PovAgentLightingRegression.test_available_vanilla_callers_derive_light_from_operator',
+					'test_pov_map_visibility.PovMapVisibilityRegression.test_exact_target_map_visibility_invocations'
 		}
 	}
 }
