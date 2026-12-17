@@ -120,6 +120,15 @@ const PACKAGING_SENSITIVE_COORD = new Set([
 	'coordinator/src/posix-process-wrapper.mjs',
 ]);
 
+// Non-Java repo files directly read by verifyCore (GoalCandidateExtractionVerification, WatchVerification).
+const JAVA_VERIFICATION_EXTERNAL_FILES = new Set([
+	'coordinator/test/fixtures/reflex-danger-rows.jsonl',
+	'scripts/quality/ladder.json',
+	'scripts/quality/test-progress-live.mjs',
+	'scripts/run-headless-provider-matrix.mjs',
+	'scripts/run-headless-provider-matrix.ps1',
+]);
+
 const WIN_COORD_SENSITIVE_PATTERNS = [
 	/^coordinator\/package(?:-lock)?\.json$/,
 	/^coordinator\/scripts\//,
@@ -229,19 +238,23 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 			packaging = true;
 			continue;
 		}
+		if (JAVA_VERIFICATION_EXTERNAL_FILES.has(file)) {
+			javaCore = true;
+			java263 = true;
+			nodeTests = true;
+			coordFiles = true;
+			if (file.endsWith('.ps1')) {
+				packaging = true;
+				coordWinSensitive = true;
+			}
+			continue;
+		}
 		if (file.startsWith('scripts/') && file.endsWith('.ps1')) {
 			packaging = true;
 			// Several coordinator tests parse and invoke PowerShell scripts on Linux and Windows.
 			nodeTests = true;
 			coordFiles = true;
 			coordWinSensitive = true;
-			continue;
-		}
-		if (file === 'coordinator/test/fixtures/reflex-danger-rows.jsonl') {
-			javaCore = true;
-			java263 = true;
-			nodeTests = true;
-			coordFiles = true;
 			continue;
 		}
 		if (file === 'coordinator/fixtures/voice-worker-cross-runtime-fixture.mjs') {
@@ -264,6 +277,11 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 				// which imports coordinator/src/voice/*.mjs directly.
 				java263 = true;
 				packaging = true;
+			}
+			if (file === 'coordinator/src/owned-windows-job.ps1') {
+				// scripts/tests/test_live_server_process_tree_cleanup.py inspects this wrapper on 26.3.
+				java263 = true;
+				pythonScriptTests = true;
 			}
 			if (WIN_COORD_SENSITIVE_PATTERNS.some((pattern) => pattern.test(file))) {
 				coordWinSensitive = true;

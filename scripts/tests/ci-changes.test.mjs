@@ -226,10 +226,33 @@ test('Windows-sensitive coordinator or script changes trigger Windows coordinato
 	assert.equal(ps1.win_pkg, true);
 });
 
-test('Java-referenced coordinator fixtures trigger the owning Java verification', () => {
-	const danger = classifyChanges(['coordinator/test/fixtures/reflex-danger-rows.jsonl'], { event: 'pull_request', draft: false });
-	assert.equal(danger.run_java_targets, true);
-	assert.deepEqual(JSON.parse(danger.mc_matrix), ['26.3']);
+test('Java-referenced coordinator and quality fixtures trigger the owning Java verification', () => {
+	for (const file of [
+		'coordinator/test/fixtures/reflex-danger-rows.jsonl',
+		'scripts/quality/ladder.json',
+		'scripts/quality/test-progress-live.mjs',
+		'scripts/run-headless-provider-matrix.mjs',
+		'scripts/run-headless-provider-matrix.ps1',
+	]) {
+		for (const event of ['pull_request', 'push']) {
+			const res = classifyChanges([file], { event, draft: false });
+			assert.equal(res.run_java_targets, true, `${file} (${event}) must run Java verification`);
+			assert.deepEqual(JSON.parse(res.mc_matrix), ['26.3']);
+			assert.equal(res.run_node_tests, true);
+		}
+		const draft = classifyChanges([file], { event: 'pull_request', draft: true });
+		assert.equal(draft.run_java_core, true, `${file} (draft) must run java-core`);
+	}
+
+	const psMatrix = classifyChanges(['scripts/run-headless-provider-matrix.ps1'], { event: 'pull_request', draft: false });
+	assert.equal(psMatrix.win_coord, true);
+	assert.equal(psMatrix.win_pkg, true);
+
+	const ownedJobPs1 = classifyChanges(['coordinator/src/owned-windows-job.ps1'], { event: 'pull_request', draft: false });
+	assert.equal(ownedJobPs1.run_java_targets, true);
+	assert.deepEqual(JSON.parse(ownedJobPs1.mc_matrix), ['26.3']);
+	assert.equal(ownedJobPs1.run_python_script_tests, true);
+	assert.equal(ownedJobPs1.win_coord, true);
 
 	const voice = classifyChanges(['coordinator/fixtures/voice-worker-cross-runtime-fixture.mjs'], { event: 'pull_request', draft: false });
 	assert.equal(voice.run_java_targets, true);
