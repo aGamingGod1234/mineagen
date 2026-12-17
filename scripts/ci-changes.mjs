@@ -46,12 +46,13 @@ export const COORDINATOR_RUNTIME_EXCLUDES = Object.freeze([
 ]);
 
 function matchesGlob(file, pattern) {
-	const escaped = pattern
-		.replace(/[.+^${}()|[\]\\]/g, '\\$&')
-		.replace(/\*\*\//g, '(?:.+/)?')
-		.replace(/\*\*/g, '.*')
-		.replace(/\*/g, '[^/]*');
-	return new RegExp(`^${escaped}$`).test(file);
+	const regex = pattern.replace(/\*\*\/|\*\*|\*|[.+^${}()|[\]\\]/g, (token) => {
+		if (token === '**/') return '(?:.+/)?';
+		if (token === '**') return '.*';
+		if (token === '*') return '[^/]*';
+		return `\\${token}`;
+	});
+	return new RegExp(`^${regex}$`).test(file);
 }
 
 export function isDocOnly(file) {
@@ -255,7 +256,13 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 			coordFiles = true;
 			javaCore = true;
 			nodeTests = true;
-			if (PACKAGING_SENSITIVE_COORD.has(file) || file.startsWith('coordinator/src/voice/')) {
+			if (PACKAGING_SENSITIVE_COORD.has(file)) {
+				packaging = true;
+			}
+			if (file.startsWith('coordinator/src/voice/')) {
+				// :voice-addon:verifyVoiceAddon runs coordinator/fixtures/voice-worker-cross-runtime-fixture.mjs,
+				// which imports coordinator/src/voice/*.mjs directly.
+				java263 = true;
 				packaging = true;
 			}
 			if (WIN_COORD_SENSITIVE_PATTERNS.some((pattern) => pattern.test(file))) {
@@ -348,16 +355,18 @@ function commitExists(ref, cwd) {
 export function detectChangedFiles({ event, base, cwd = process.cwd() } = {}) {
 	try {
 		if (event === 'pull_request') {
-			if (commitExists('HEAD^1', cwd)) {
+			// Require both parents so we only trust GitHub's synthetic PR merge commit (base..head).
+			if (commitExists('HEAD^1', cwd) && commitExists('HEAD^2', cwd)) {
 				const diff = gitOutput(['diff', '--name-only', '--no-renames', 'HEAD^1', 'HEAD'], cwd);
 				return diff ? diff.split(/\r?\n/).filter(Boolean) : null;
 			}
 			return null;
 		}
 		if (event === 'push') {
-			const from = commitExists(base, cwd) ? base : (commitExists('HEAD^1', cwd) ? 'HEAD^1' : null);
-			if (!from) return null;
-			const diff = gitOutput(['diff', '--name-only', '--no-renames', from, 'HEAD'], cwd);
+			// Never fall back to HEAD^1 when the pre-push base SHA is missing from a shallow checkout
+			// (multi-commit push or force-push) or all-zeros (new branch): fail open instead.
+			if (!base || ZERO_SHA.test(base) || !commitExists(base, cwd)) return null;
+			const diff = gitOutput(['diff', '--name-only', '--no-renames', base, 'HEAD'], cwd);
 			return diff ? diff.split(/\r?\n/).filter(Boolean) : null;
 		}
 		return null;

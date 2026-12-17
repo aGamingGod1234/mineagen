@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
 	classifyChanges,
+	detectChangedFiles,
 	isCoordinatorRuntimeFile,
 	isDocOnly,
 	COORDINATOR_RUNTIME_INCLUDES,
@@ -60,7 +62,15 @@ test('docs-only changes skip all test jobs except docs/distribution', () => {
 
 test('pure gameplay coordinator runtime PR runs node tests and java-core only; push to main runs 26.3 and Windows', () => {
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/eye-pickup.mjs'), true);
+	assert.equal(isCoordinatorRuntimeFile('coordinator/src/nested/deep/helper.mjs'), true);
+	assert.equal(isCoordinatorRuntimeFile('coordinator/src/voice/tts-cache.mjs'), true);
+	assert.equal(isCoordinatorRuntimeFile('coordinator/config/minecraft-agent/AGENTS.md'), true);
+	assert.equal(isCoordinatorRuntimeFile('coordinator/config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md'), true);
+	assert.equal(isCoordinatorRuntimeFile('coordinator/node_modules/acorn/dist/acorn.mjs'), true);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/benchmark/jsonl-stream.mjs'), false);
+	assert.equal(isCoordinatorRuntimeFile('coordinator/src/benchmark/windows/foo.mjs'), false);
+	assert.equal(isCoordinatorRuntimeFile('coordinator/src/voice/__pycache__/x.pyc'), false);
+	assert.equal(isCoordinatorRuntimeFile('coordinator/src/deep/cache.pyc'), false);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/test/eye-pickup.test.mjs'), false);
 
 	const files = ['coordinator/src/eye-pickup.mjs', 'coordinator/test/eye-pickup.test.mjs'];
@@ -72,6 +82,24 @@ test('pure gameplay coordinator runtime PR runs node tests and java-core only; p
 	assert.equal(pr.win_coord, false);
 	assert.equal(pr.win_pkg, false);
 
+	const nestedConfigPr = classifyChanges(['coordinator/config/minecraft-agent/AGENTS.md'], { event: 'pull_request', draft: false });
+	assert.equal(nestedConfigPr.run_node_tests, true);
+	assert.equal(nestedConfigPr.run_java_core, true);
+	assert.equal(nestedConfigPr.run_java_targets, false);
+
+	const nestedVoicePr = classifyChanges(['coordinator/src/voice/tts-cache.mjs'], { event: 'pull_request', draft: false });
+	assert.equal(nestedVoicePr.run_node_tests, true);
+	assert.equal(nestedVoicePr.run_java_core, false);
+	assert.equal(nestedVoicePr.run_java_targets, true);
+	assert.deepEqual(JSON.parse(nestedVoicePr.mc_matrix), ['26.3']);
+	assert.equal(nestedVoicePr.win_coord, true);
+	assert.equal(nestedVoicePr.win_pkg, true);
+
+	const nestedVoicePush = classifyChanges(['coordinator/src/voice/tts-cache.mjs'], { event: 'push' });
+	assert.equal(nestedVoicePush.run_java_targets, true);
+	assert.equal(nestedVoicePush.win_coord, true);
+	assert.equal(nestedVoicePush.win_pkg, true);
+
 	const push = classifyChanges(files, { event: 'push' });
 	assert.equal(push.run_node_tests, true);
 	assert.equal(push.run_java_core, false);
@@ -80,6 +108,83 @@ test('pure gameplay coordinator runtime PR runs node tests and java-core only; p
 	assert.equal(push.win_coord, true);
 	assert.equal(push.win_pkg, true);
 	assert.equal(push.win_all_targets, false);
+});
+
+test('detectChangedFiles fails open when a push base or PR merge parent is missing from a shallow checkout', async () => {
+	const dir = await mkdtemp(path.join(tmpdir(), 'mineagen-ci-detect-'));
+	const origin = path.join(dir, 'origin');
+	const shallowPush = path.join(dir, 'shallow-push');
+	const shallowPr = path.join(dir, 'shallow-pr');
+	const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], {
+		cwd,
+		encoding: 'utf8',
+	}).trim();
+	try {
+		await mkdir(origin, { recursive: true });
+		git(origin, 'init', '-q', '-b', 'main');
+		git(origin, 'config', 'commit.gpgsign', 'false');
+		await writeFile(path.join(origin, 'README.md'), 'init\n');
+		git(origin, 'add', '.');
+		git(origin, 'commit', '-q', '-m', 'init');
+		const baseSha = git(origin, 'rev-parse', 'HEAD');
+
+		// Commit 1 touches Java; commit 2 touches only a coordinator test.
+		await mkdir(path.join(origin, 'src'), { recursive: true });
+		await writeFile(path.join(origin, 'src/A.java'), 'class A {}\n');
+		git(origin, 'add', '.');
+		git(origin, 'commit', '-q', '-m', 'java');
+		const midSha = git(origin, 'rev-parse', 'HEAD');
+
+		await mkdir(path.join(origin, 'coordinator/test'), { recursive: true });
+		await writeFile(path.join(origin, 'coordinator/test/a.test.mjs'), '// test\n');
+		git(origin, 'add', '.');
+		git(origin, 'commit', '-q', '-m', 'test');
+
+		// Depth-2 clone holds HEAD and midSha (HEAD^1), but not baseSha (HEAD~2).
+		git(dir, 'clone', '-q', '--depth=2', `file://${origin}`, shallowPush);
+		assert.deepEqual(
+			detectChangedFiles({ event: 'push', base: midSha, cwd: shallowPush }),
+			['coordinator/test/a.test.mjs'],
+		);
+		assert.equal(
+			detectChangedFiles({ event: 'push', base: baseSha, cwd: shallowPush }),
+			null,
+			'multi-commit push whose base is outside fetch-depth: 2 must fail open',
+		);
+		assert.equal(
+			detectChangedFiles({ event: 'push', base: '0'.repeat(40), cwd: shallowPush }),
+			null,
+			'new-branch zero base must fail open',
+		);
+		assert.equal(
+			detectChangedFiles({ event: 'push', base: '', cwd: shallowPush }),
+			null,
+			'missing push base must fail open',
+		);
+		assert.equal(
+			detectChangedFiles({ event: 'pull_request', cwd: shallowPush }),
+			null,
+			'non-merge linear checkout on pull_request must fail open',
+		);
+
+		// Simulate GitHub's synthetic PR merge commit fetched with depth 2.
+		git(origin, 'checkout', '-q', '-b', 'pr-branch', baseSha);
+		await mkdir(path.join(origin, 'coordinator/src/voice'), { recursive: true });
+		await writeFile(path.join(origin, 'coordinator/src/voice/tts.mjs'), 'export const x = 1;\n');
+		git(origin, 'add', '.');
+		git(origin, 'commit', '-q', '-m', 'pr commit 1');
+		await writeFile(path.join(origin, 'docs-note.txt'), 'note\n');
+		git(origin, 'add', '.');
+		git(origin, 'commit', '-q', '-m', 'pr commit 2');
+		git(origin, 'checkout', '-q', 'main');
+		git(origin, 'merge', '-q', '--no-ff', 'pr-branch', '-m', 'Merge PR');
+
+		git(dir, 'clone', '-q', '--depth=2', `file://${origin}`, shallowPr);
+		const prFiles = detectChangedFiles({ event: 'pull_request', cwd: shallowPr });
+		assert.deepEqual(prFiles.sort(), ['coordinator/src/voice/tts.mjs', 'docs-note.txt']);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 });
 
 test('non-runtime coordinator test or benchmark changes skip Java and Windows packaging', () => {
