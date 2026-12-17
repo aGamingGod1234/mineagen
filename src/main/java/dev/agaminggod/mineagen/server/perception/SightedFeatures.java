@@ -2,8 +2,11 @@ package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -14,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
@@ -22,6 +26,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -103,6 +108,15 @@ public final class SightedFeatures {
 			Map.entry("bastion_remnant", "bastion"), Map.entry("end_city", "end city"),
 			Map.entry("ocean_ruin_cold", "ocean ruins"), Map.entry("ocean_ruin_warm", "ocean ruins"),
 			Map.entry("nether_fossil", "nether fossil"));
+
+	private static final ConcurrentHashMap<Block, Boolean> BUILT_BLOCK_CACHE = new ConcurrentHashMap<>(256);
+	private static final ConcurrentHashMap<Block, Boolean> CANOPY_BLOCK_CACHE = new ConcurrentHashMap<>(128);
+	private static final ConcurrentHashMap<Block, Boolean> NATURAL_BLOCK_CACHE = new ConcurrentHashMap<>(256);
+
+	static void clearCaches() {
+		CANOPY_BLOCK_CACHE.clear();
+		NATURAL_BLOCK_CACHE.clear();
+	}
 
 	private SightedFeatures() {
 	}
@@ -218,45 +232,76 @@ public final class SightedFeatures {
 		List<Cell> ordered = openings.stream().sorted(Comparator.comparingDouble(distance)).toList();
 		List<Cell> probed = new ArrayList<>();
 		List<Sighting> caves = new ArrayList<>();
+		final int side = CAVE_BOX_RADIUS * 2 + 1;
+		final int plane = side * side;
+		final int volume = side * plane;
+		byte[] marks = new byte[volume];
+		int[] queue = new int[volume];
+		Cell[] wallCells = new Cell[volume];
 		for (Cell cell : ordered) {
 			if (caves.size() == MAX_CAVES || probed.size() == MAX_CAVE_PROBES) break;
-			if (caves.stream().anyMatch(cave -> chebyshev(cave.cell(), cell) <= CAVE_SEPARATION)
-					|| probed.stream().anyMatch(previous -> chebyshev(previous, cell) <= CAVE_BOX_RADIUS)) continue;
+			boolean skip = false;
+			for (int i = 0; i < caves.size(); i++) {
+				if (chebyshev(caves.get(i).cell(), cell) <= CAVE_SEPARATION) { skip = true; break; }
+			}
+			if (skip) continue;
+			for (int i = 0; i < probed.size(); i++) {
+				if (chebyshev(probed.get(i), cell) <= CAVE_BOX_RADIUS) { skip = true; break; }
+			}
+			if (skip) continue;
 			probed.add(cell);
 			if (!air.test(cell) || !roofed.test(cell) || !shaded.test(cell)) continue;
 			// The open space in front of the seen face: air connected to it inside the box. Air behind a wall is not
 			// part of what the agent looks into, so it never counts.
-			Set<Cell> space = new HashSet<>();
-			ArrayDeque<Cell> queue = new ArrayDeque<>();
-			space.add(cell);
-			queue.add(cell);
-			Set<Cell> walls = new HashSet<>();
+			Arrays.fill(marks, (byte) 0);
+			int ox = cell.x() - CAVE_BOX_RADIUS;
+			int oy = cell.y() - CAVE_BOX_RADIUS;
+			int oz = cell.z() - CAVE_BOX_RADIUS;
+			int startIdx = CAVE_BOX_RADIUS * plane + CAVE_BOX_RADIUS * side + CAVE_BOX_RADIUS;
+			marks[startIdx] = 1;
+			int head = 0, tail = 0;
+			queue[tail++] = startIdx;
+			int spaceCount = 1;
+			int wallCount = 0;
 			int roofedAir = 0;
 			int minX = cell.x(), maxX = cell.x(), minY = cell.y(), maxY = cell.y(), minZ = cell.z(), maxZ = cell.z();
-			while (!queue.isEmpty()) {
-				Cell open = queue.poll();
+			while (head < tail) {
+				int idx = queue[head++];
+				int lx = idx / plane;
+				int rem = idx - lx * plane;
+				int ly = rem / side;
+				int lz = rem - ly * side;
+				int wx = ox + lx, wy = oy + ly, wz = oz + lz;
+				Cell open = idx == startIdx ? cell : new Cell(wx, wy, wz);
 				// Open air under the sky (beside a hillside ledge) is not cave space.
 				if (roofed.test(open)) roofedAir++;
-				minX = Math.min(minX, open.x()); maxX = Math.max(maxX, open.x());
-				minY = Math.min(minY, open.y()); maxY = Math.max(maxY, open.y());
-				minZ = Math.min(minZ, open.z()); maxZ = Math.max(maxZ, open.z());
+				if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
+				if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;
+				if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
 				for (int[] step : NEIGHBOURS) {
-					Cell next = open.offset(step[0], step[1], step[2]);
-					if (chebyshev(next, cell) > CAVE_BOX_RADIUS || space.contains(next) || walls.contains(next)) continue;
+					int nlx = lx + step[0], nly = ly + step[1], nlz = lz + step[2];
+					if (nlx < 0 || nlx >= side || nly < 0 || nly >= side || nlz < 0 || nlz >= side) continue;
+					int nidx = nlx * plane + nly * side + nlz;
+					if (marks[nidx] != 0) continue;
+					Cell next = new Cell(ox + nlx, oy + nly, oz + nlz);
 					if (air.test(next)) {
-						space.add(next);
-						queue.add(next);
+						marks[nidx] = 1;
+						spaceCount++;
+						queue[tail++] = nidx;
 					} else {
-						walls.add(next);
+						marks[nidx] = 2;
+						wallCells[wallCount++] = next;
 					}
 				}
 			}
 			int naturalWalls = 0;
-			for (Cell wall : walls) if (natural.test(wall)) naturalWalls++;
-			if (!caveSpace(true, roofedAir, walls.size(), naturalWalls)) continue;
-			int box = CAVE_BOX_RADIUS * 2 + 1;
-			boolean spansBox = maxX - minX + 1 == box && maxY - minY + 1 == box && maxZ - minZ + 1 == box;
-			double fill = (double) space.size() / ((long) (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1));
+			for (int i = 0; i < wallCount; i++) {
+				if (natural.test(wallCells[i])) naturalWalls++;
+				wallCells[i] = null;
+			}
+			if (!caveSpace(true, roofedAir, wallCount, naturalWalls)) continue;
+			boolean spansBox = maxX - minX + 1 == side && maxY - minY + 1 == side && maxZ - minZ + 1 == side;
+			double fill = (double) spaceCount / ((long) (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1));
 			if (!spansBox && fill >= CAVE_MAX_REGULAR_FILL) continue;
 			caves.add(new Sighting("cave@" + cell.x() + "," + cell.y() + "," + cell.z(), null, cell, distance.applyAsDouble(cell), roofedAir));
 		}
@@ -336,22 +381,34 @@ public final class SightedFeatures {
 
 	/** Tree and huge-fungus blocks: a canopy over open ground, never a cave roof. */
 	static boolean canopy(BlockState state) {
+		Block block = state.getBlock();
+		Boolean cached = CANOPY_BLOCK_CACHE.get(block);
+		if (cached != null) return cached;
 		// By id too, so the rule holds before datapack tags are bound.
-		if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(BlockTags.WART_BLOCKS)) return true;
-		String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
-		return path.endsWith("_leaves") || path.endsWith("_log") || path.endsWith("_wood") || path.endsWith("_stem") || path.endsWith("_hyphae")
-				|| path.endsWith("mushroom_block") || path.endsWith("wart_block") || path.equals("shroomlight") || path.equals("bamboo");
+		boolean result = state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(BlockTags.WART_BLOCKS);
+		if (!result) {
+			String path = BuiltInRegistries.BLOCK.getKey(block).getPath();
+			result = path.endsWith("_leaves") || path.endsWith("_log") || path.endsWith("_wood") || path.endsWith("_stem") || path.endsWith("_hyphae")
+					|| path.endsWith("mushroom_block") || path.endsWith("wart_block") || path.equals("shroomlight") || path.equals("bamboo");
+		}
+		CANOPY_BLOCK_CACHE.putIfAbsent(block, result);
+		return result;
 	}
 
 	static boolean natural(BlockState state) {
+		if (!state.getFluidState().isEmpty()) return true;
+		Block block = state.getBlock();
+		Boolean cached = NATURAL_BLOCK_CACHE.get(block);
+		if (cached != null) return cached;
 		// Explicit common blocks too, so the rule holds before datapack tags are bound.
-		return NATURAL_BLOCKS.contains(state.getBlock()) || state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER) || state.is(BlockTags.DIRT)
+		boolean result = NATURAL_BLOCKS.contains(block) || state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER) || state.is(BlockTags.DIRT)
 				|| state.is(BlockTags.SAND) || state.is(Blocks.GRAVEL) || state.is(Blocks.CLAY) || state.is(Blocks.CALCITE)
 				|| state.is(Blocks.DRIPSTONE_BLOCK) || state.is(Blocks.POINTED_DRIPSTONE) || state.is(Blocks.SMOOTH_BASALT)
 				|| state.is(Blocks.BEDROCK) || state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(BlockTags.TERRACOTTA)
 				|| state.is(Blocks.SNOW) || state.is(Blocks.ICE)
-				|| !state.getFluidState().isEmpty()
-				|| oreFamily(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString()) != null;
+				|| oreFamily(RegistryIds.blockId(block)) != null;
+		NATURAL_BLOCK_CACHE.putIfAbsent(block, result);
+		return result;
 	}
 
 	/**
@@ -378,12 +435,18 @@ public final class SightedFeatures {
 				net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED)) return false;
 		if ("ruined portal".equals(structureLabel) && state.is(Blocks.OBSIDIAN)) return true;
 		if ("igloo".equals(structureLabel) && state.is(Blocks.SNOW_BLOCK)) return true;
-		String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
-		if (path.endsWith("_ore") || path.equals("smooth_basalt") || path.startsWith("raw_")) return false;
-		for (String fragment : BUILT_FRAGMENTS) {
-			if (path.contains(fragment)) return true;
+		Block block = state.getBlock();
+		Boolean cached = BUILT_BLOCK_CACHE.get(block);
+		if (cached != null) return cached;
+		String path = BuiltInRegistries.BLOCK.getKey(block).getPath();
+		boolean result = false;
+		if (!path.endsWith("_ore") && !path.equals("smooth_basalt") && !path.startsWith("raw_")) {
+			for (int i = 0, n = BUILT_FRAGMENTS.size(); i < n; i++) {
+				if (path.contains(BUILT_FRAGMENTS.get(i))) { result = true; break; }
+			}
 		}
-		return false;
+		BUILT_BLOCK_CACHE.putIfAbsent(block, result);
+		return result;
 	}
 
 	/**
@@ -401,25 +464,38 @@ public final class SightedFeatures {
 			List<FarSight.Row> far
 	) {
 		ToDoubleFunction<Cell> distance = cell -> Math.sqrt(eye.distanceToSqr(cell.x() + 0.5D, cell.y() + 0.5D, cell.z() + 0.5D));
-		Map<Long, Boolean> chunks = new HashMap<>();
-		Predicate<Cell> loaded = cell -> chunks.computeIfAbsent(
-				(((long) (cell.x() >> 4)) << 32) ^ ((long) (cell.z() >> 4) & 0xffffffffL),
-				key -> level.hasChunkAt(cell.position()));
-		Function<Cell, BlockState> stateAt = cell -> loaded.test(cell) ? level.getBlockState(cell.position()) : null;
+		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+		Long2ByteOpenHashMap chunks = new Long2ByteOpenHashMap(32);
+		Predicate<Cell> loaded = cell -> {
+			long key = (((long) (cell.x() >> 4)) << 32) ^ ((long) (cell.z() >> 4) & 0xffffffffL);
+			byte cached = chunks.get(key);
+			if (cached != 0) return cached == 2;
+			boolean present = level.hasChunkAt(cursor.set(cell.x(), cell.y(), cell.z()));
+			chunks.put(key, present ? (byte) 2 : (byte) 1);
+			return present;
+		};
+		Function<Cell, BlockState> stateAt = cell -> loaded.test(cell) ? level.getBlockState(cursor.set(cell.x(), cell.y(), cell.z())) : null;
 
 		List<Cell> openCells = openings.stream().map(Cell::of).distinct().toList();
-		Map<Long, Integer> surfaces = new HashMap<>();
+		Long2IntOpenHashMap surfaces = new Long2IntOpenHashMap(64);
+		surfaces.defaultReturnValue(Integer.MIN_VALUE);
 		// Height and light are read only in loaded chunks; Level.getHeight would load an unloaded one.
 		Map<Cell, Boolean> roofs = new HashMap<>();
 		Predicate<Cell> roofed = cell -> {
 			if (!loaded.test(cell)) return false;
-			int top = surfaces.computeIfAbsent((((long) cell.x()) << 32) ^ (cell.z() & 0xffffffffL),
-					key -> level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cell.x(), cell.z()));
-			return top > cell.y() + 2 && roofs.computeIfAbsent(cell, key -> terrainRoof(key.y(), Math.min(top, key.y() + CAVE_ROOF_SCAN),
-					y -> stateAt.apply(new Cell(key.x(), y, key.z()))));
+			long key = (((long) cell.x()) << 32) ^ (cell.z() & 0xffffffffL);
+			int top = surfaces.get(key);
+			if (top == Integer.MIN_VALUE) {
+				top = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cell.x(), cell.z());
+				surfaces.put(key, top);
+			}
+			if (top <= cell.y() + 2) return false;
+			int surfaceTop = top;
+			return roofs.computeIfAbsent(cell, c -> terrainRoof(c.y(), Math.min(surfaceTop, c.y() + CAVE_ROOF_SCAN),
+					y -> level.getBlockState(cursor.set(c.x(), y, c.z()))));
 		};
 		List<Sighting> caves = caves(openCells, roofed,
-				cell -> loaded.test(cell) && level.getBrightness(LightLayer.SKY, cell.position()) <= CAVE_MAX_SKY_LIGHT,
+				cell -> loaded.test(cell) && level.getBrightness(LightLayer.SKY, cursor.set(cell.x(), cell.y(), cell.z())) <= CAVE_MAX_SKY_LIGHT,
 				cell -> {
 					BlockState state = stateAt.apply(cell);
 					return state != null && state.isAir();
@@ -435,12 +511,12 @@ public final class SightedFeatures {
 		for (BlockPos hit : seenHits) {
 			Cell cell = Cell.of(hit);
 			BlockState state = stateAt.apply(cell);
-			if (state != null && oreFamily(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString()) != null) ore.add(cell);
+			if (state != null && oreFamily(RegistryIds.blockId(state.getBlock())) != null) ore.add(cell);
 		}
 		List<Sighting> veins = veins(ore.stream().distinct().toList(),
 				cell -> {
 					BlockState state = stateAt.apply(cell);
-					return state == null ? "minecraft:air" : BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+					return state == null ? "minecraft:air" : RegistryIds.blockId(state.getBlock());
 				},
 				cell -> canSee.test(cell.position()), distance);
 		return new Sample(far, caves, veins);

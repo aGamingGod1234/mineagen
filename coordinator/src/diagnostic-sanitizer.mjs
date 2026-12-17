@@ -17,46 +17,101 @@ const QUOTED_ABSOLUTE_PATH = /(["'])((?:[A-Za-z]:[\\/]|\\\\[^\\/\r\n"']+[\\/][^\
 const WINDOWS_PATH = /\b[A-Za-z]:[\\/][^\s,;)}\]"']+/g;
 const UNC_PATH = /\\\\[^\\/\s]+[\\/][^\s,;)}\]"']+/g;
 const POSIX_PATH = /(^|[\s(=\[])(\/(?!\/)[^\s,;)}\]"']+)/g;
+// Necessary-condition pre-filters avoid running full backtracking patterns on ordinary game identifiers.
+const CREDENTIAL_OR_PROMPT_HINT = /(?:authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|secret|password|token|credential|oauth|launcher[_-]?account|account[_-]?data|bearer|prompt)/i;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const SENSITIVE_KEY_REGEX = /(?:^|_)(?:authorization|api_key|access_token|refresh_token|client_secret|secret|password|token|credentials?|oauth)(?:_|$)/;
+const OPERATIONAL_TOKEN_INT_REGEX = /^(?:(?:input|output|prompt|completion|cached|reasoning|total)_tokens?(?:_count)?|tokens?_count|token_(?:bucket|budget|limit|usage|remaining))$/;
+const TOKEN_CATEGORIES = new Set(['input', 'output', 'reasoning', 'cached', 'cacheWrite']);
+const MAX_KEY_CACHE = 4_096;
+const SENSITIVE_KEY_CACHE = new Map();
+const OPERATIONAL_KIND_CACHE = new Map();
+// Deep-frozen plain data trees minted by protocol-v2 validation cannot hold Proxies, getters, or symbol keys.
+const TRUSTED_FROZEN_DATA = new WeakSet();
+
+export function markTrustedFrozenData(value) {
+	if (value !== null && typeof value === 'object') TRUSTED_FROZEN_DATA.add(value);
+	return value;
+}
+
+export function isTrustedFrozenData(value) {
+	return value !== null && typeof value === 'object' && TRUSTED_FROZEN_DATA.has(value);
+}
+
+function isAllDigits(value) {
+	const len = value.length;
+	if (len === 0) return false;
+	for (let i = 0; i < len; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code < 48 || code > 57) return false;
+	}
+	return true;
+}
 
 export function isSensitiveDiagnosticKey(value) {
 	if (typeof value !== 'string') return false;
+	if (isAllDigits(value)) return false;
+	const cached = SENSITIVE_KEY_CACHE.get(value);
+	if (cached !== undefined) return cached;
 	const normalized = normalizeDiagnosticKey(value);
-	if (operationalTokenMetricKind(value) !== null) return true;
-	return /(?:^|_)(?:authorization|api_key|access_token|refresh_token|client_secret|secret|password|token|credentials?|oauth)(?:_|$)/.test(normalized)
+	const result = operationalTokenMetricKindNormalized(normalized) !== null
+		|| SENSITIVE_KEY_REGEX.test(normalized)
 		|| normalized === 'tokens'
 		|| normalized === 'launcher_account'
 		|| normalized === 'launcheraccount'
 		|| normalized === 'account_data'
 		|| normalized === 'accountdata';
+	if (SENSITIVE_KEY_CACHE.size >= MAX_KEY_CACHE) SENSITIVE_KEY_CACHE.clear();
+	SENSITIVE_KEY_CACHE.set(value, result);
+	return result;
 }
 
 export function sanitizeDiagnosticText(value, options = {}) {
 	return sanitizeText(value, options, { rescan: true });
 }
 
+/** Same as sanitizeDiagnosticText when the caller already ran rememberEnvironmentCredentials() for this batch. */
+export function sanitizeDiagnosticTextScanned(value, options = {}) {
+	return sanitizeText(value, options, { rescan: false });
+}
+
 /** sanitizeDiagnosticText; without rescan, the caller has already remembered the environment's credentials. */
 function sanitizeText(value, { maxBytes = 2_048, redactPaths = true, preserveWhitespace = false, redactPrompts = true } = {}, { rescan = false } = {}) {
 	if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new TypeError('maxBytes must be a nonnegative safe integer');
 	let text;
-	try { text = String(value ?? ''); } catch { text = '[unavailable]'; }
+	try { text = typeof value === 'string' ? value : String(value ?? ''); } catch { text = '[unavailable]'; }
 	// Scan after the conversion: a value's own toString can still change the environment.
 	if (rescan) rememberEnvironmentCredentials();
-	text = redactRememberedCredentials(text)
-		.replace(AUTHORIZATION, (_match, prefix, scheme) => `${prefix}${scheme} ${DIAGNOSTIC_REDACTED}`)
-		.replace(BEARER, (_match, scheme) => `${scheme} ${DIAGNOSTIC_REDACTED}`)
-		.replace(QUOTED_ASSIGNMENT, redactQuotedSensitiveAssignment)
-		.replace(BARE_ASSIGNMENT, redactBareSensitiveAssignment);
-	if (redactPrompts) text = text.replace(RAW_PROMPT, DIAGNOSTIC_REDACTED);
-	if (redactPaths) {
+	text = redactRememberedCredentials(text);
+	if (text.length >= 7 && CREDENTIAL_OR_PROMPT_HINT.test(text)) {
 		text = text
-			.replace(QUOTED_FILE_URI, '[location redacted]')
-			.replace(FILE_URI, (_match, prefix) => `${prefix}[location redacted]`)
-			.replace(QUOTED_ABSOLUTE_PATH, '[location redacted]')
-			.replace(UNC_PATH, '[location redacted]')
-			.replace(WINDOWS_PATH, '[location redacted]')
-			.replace(POSIX_PATH, (_match, prefix) => `${prefix}[location redacted]`);
+			.replace(AUTHORIZATION, (_match, prefix, scheme) => `${prefix}${scheme} ${DIAGNOSTIC_REDACTED}`)
+			.replace(BEARER, (_match, scheme) => `${scheme} ${DIAGNOSTIC_REDACTED}`)
+			.replace(QUOTED_ASSIGNMENT, redactQuotedSensitiveAssignment)
+			.replace(BARE_ASSIGNMENT, redactBareSensitiveAssignment);
+		if (redactPrompts) text = text.replace(RAW_PROMPT, DIAGNOSTIC_REDACTED);
 	}
-	if (!preserveWhitespace) text = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+	if (redactPaths) {
+		const hasSlash = text.indexOf('/') !== -1;
+		const hasBackslash = text.indexOf('\\') !== -1;
+		if (hasSlash || hasBackslash) {
+			if (hasSlash && text.includes('://')) {
+				text = text
+					.replace(QUOTED_FILE_URI, '[location redacted]')
+					.replace(FILE_URI, (_match, prefix) => `${prefix}[location redacted]`);
+			}
+			if (text.indexOf('"') !== -1 || text.indexOf("'") !== -1) {
+				text = text.replace(QUOTED_ABSOLUTE_PATH, '[location redacted]');
+			}
+			if (hasBackslash) text = text.replace(UNC_PATH, '[location redacted]');
+			if (text.indexOf(':') !== -1) text = text.replace(WINDOWS_PATH, '[location redacted]');
+			if (hasSlash) text = text.replace(POSIX_PATH, (_match, prefix) => `${prefix}[location redacted]`);
+		}
+	}
+	if (!preserveWhitespace) {
+		if (CONTROL_CHARS.test(text)) text = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+		else if (text.length > 0 && (text.charCodeAt(0) <= 0x20 || text.charCodeAt(text.length - 1) <= 0x20 || text.charCodeAt(0) >= 0xa0 || text.charCodeAt(text.length - 1) >= 0xa0)) text = text.trim();
+	}
 	return truncateDiagnosticUtf8(text, maxBytes);
 }
 
@@ -68,18 +123,43 @@ export function sanitizeDiagnosticValue(value, {
 	redactPaths = true,
 	preserveWhitespace = false,
 	redactPrompts = true,
+	rescanEnv = true,
 } = {}) {
 	// The environment cannot change during this walk, so scan it once rather than once per string.
-	rememberEnvironmentCredentials();
+	if (rescanEnv) rememberEnvironmentCredentials();
+	const textOptions = { maxBytes: maxStringBytes, redactPaths, preserveWhitespace, redactPrompts };
+	const noRescan = { rescan: false };
 	const seen = new WeakSet();
 	let nodes = 0;
-	const visit = (input, depth, key = null) => {
-		if (isSensitiveDiagnosticKey(key) && !isOperationalTokenMetric(key, input)) return DIAGNOSTIC_REDACTED;
-		if (typeof input === 'string') return sanitizeText(input, { maxBytes: maxStringBytes, redactPaths, preserveWhitespace, redactPrompts });
-		if (input === null || ['boolean', 'number'].includes(typeof input)) return input;
-		if (['undefined', 'bigint', 'function', 'symbol'].includes(typeof input)) return DIAGNOSTIC_UNSAFE;
+	const visit = (input, depth, key = null, trusted = false) => {
+		if (key !== null && isSensitiveDiagnosticKey(key) && !isOperationalTokenMetric(key, input)) return DIAGNOSTIC_REDACTED;
+		const type = typeof input;
+		if (type === 'string') return sanitizeText(input, textOptions, noRescan);
+		if (input === null || type === 'boolean' || type === 'number') return input;
+		if (type !== 'object') return DIAGNOSTIC_UNSAFE;
 		if (depth > maxDepth || nodes >= maxNodes) return '[BOUNDED]';
 		nodes += 1;
+		const isTrusted = trusted || TRUSTED_FROZEN_DATA.has(input);
+		if (isTrusted) {
+			if (seen.has(input)) return '[CIRCULAR]';
+			seen.add(input);
+			if (Array.isArray(input)) {
+				const limit = input.length < maxEntries ? input.length : maxEntries;
+				const output = new Array(limit);
+				for (let i = 0; i < limit; i += 1) {
+					output[i] = visit(input[i], depth + 1, null, true);
+				}
+				return output;
+			}
+			const keys = Object.keys(input);
+			const limit = keys.length < maxEntries ? keys.length : maxEntries;
+			const output = Object.create(null);
+			for (let i = 0; i < limit; i += 1) {
+				const property = keys[i];
+				output[property] = visit(input[property], depth + 1, property, true);
+			}
+			return output;
+		}
 		if (nodeTypes.isProxy(input)) return DIAGNOSTIC_UNSAFE;
 		if (seen.has(input)) return '[CIRCULAR]';
 		seen.add(input);
@@ -87,17 +167,19 @@ export function sanitizeDiagnosticValue(value, {
 		try { keys = Reflect.ownKeys(input); } catch { return DIAGNOSTIC_UNSAFE; }
 		const output = Array.isArray(input) ? [] : Object.create(null);
 		let entries = 0;
-		for (const property of keys) {
-			if (typeof property !== 'string' || entries >= maxEntries) continue;
+		for (let i = 0; i < keys.length; i += 1) {
+			const property = keys[i];
+			if (typeof property !== 'string') continue;
+			if (entries >= maxEntries) break;
 			let descriptor;
 			try { descriptor = Object.getOwnPropertyDescriptor(input, property); } catch { continue; }
 			if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value')) continue;
 			entries += 1;
-			output[property] = visit(descriptor.value, depth + 1, property);
+			output[property] = visit(descriptor.value, depth + 1, property, false);
 		}
 		return output;
 	};
-	return visit(value, 0);
+	return visit(value, 0, null, false);
 }
 
 export function sanitizeDiagnosticErrorMessage(error, {
@@ -147,7 +229,7 @@ export function isOperationalTokenMetric(key, value) {
 	if (value === null || typeof value !== 'object' || Array.isArray(value) || nodeTypes.isProxy(value)) return false;
 	let keys;
 	try { keys = Reflect.ownKeys(value); } catch { return false; }
-	const categories = new Set(['input', 'output', 'reasoning', 'cached', 'cacheWrite']);
+	const categories = TOKEN_CATEGORIES;
 	for (const category of keys) {
 		if (typeof category !== 'string' || !categories.has(category)) return false;
 		let descriptor;
@@ -159,13 +241,21 @@ export function isOperationalTokenMetric(key, value) {
 	return true;
 }
 
-function operationalTokenMetricKind(key) {
-	if (typeof key !== 'string') return null;
-	const normalized = normalizeDiagnosticKey(key);
+function operationalTokenMetricKindNormalized(normalized) {
 	if (normalized === 'tokens') return 'object';
 	if (normalized === 'token_latency_ms') return 'latency';
-	if (/^(?:(?:input|output|prompt|completion|cached|reasoning|total)_tokens?(?:_count)?|tokens?_count|token_(?:bucket|budget|limit|usage|remaining))$/.test(normalized)) return 'integer';
+	if (OPERATIONAL_TOKEN_INT_REGEX.test(normalized)) return 'integer';
 	return null;
+}
+
+function operationalTokenMetricKind(key) {
+	if (typeof key !== 'string') return null;
+	const cached = OPERATIONAL_KIND_CACHE.get(key);
+	if (cached !== undefined) return cached;
+	const kind = operationalTokenMetricKindNormalized(normalizeDiagnosticKey(key));
+	if (OPERATIONAL_KIND_CACHE.size >= MAX_KEY_CACHE) OPERATIONAL_KIND_CACHE.clear();
+	OPERATIONAL_KIND_CACHE.set(key, kind);
+	return kind;
 }
 
 function normalizeDiagnosticKey(value) {
@@ -176,6 +266,7 @@ function normalizeDiagnosticKey(value) {
 }
 
 export function truncateDiagnosticUtf8(value, maxBytes) {
+	if (value.length * 3 <= maxBytes) return value;
 	if (Buffer.byteLength(value, 'utf8') <= maxBytes) return value;
 	return Buffer.from(value, 'utf8').subarray(0, maxBytes).toString('utf8').replace(/\uFFFD$/u, '');
 }

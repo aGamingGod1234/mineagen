@@ -127,11 +127,11 @@ public final class LocalPathfinder implements PathPlanner {
 		private final GridPosition start;
 		private final int startX, startY, startZ;
 		private final int destX, destY, destZ;
-		private final Set<GridPosition> goals;
+		private final CoordSet goalSet;
 		private final boolean singleGoal;
 		private final int goal0X, goal0Y, goal0Z;
 		private final int radius;
-		private final Set<GridPosition> previousFrontiers;
+		private final CoordSet previousFrontierSet;
 		private final boolean hasPreviousFrontiers;
 		private final int startBreathNodes;
 
@@ -191,24 +191,24 @@ public final class LocalPathfinder implements PathPlanner {
 			this.destZ = destination.z();
 			this.startBreathNodes = Math.max(0, Math.min(FULL_BREATH_SUBMERGED_NODES, startBreathNodes));
 			if (goals.isEmpty()) {
-				this.goals = Set.of();
+				this.goalSet = null;
 				this.singleGoal = false;
 				this.goal0X = this.goal0Y = this.goal0Z = 0;
 			} else if (goals.size() == 1) {
 				GridPosition only = goals.iterator().next();
-				this.goals = Set.of(only);
+				this.goalSet = null;
 				this.singleGoal = true;
 				this.goal0X = only.x();
 				this.goal0Y = only.y();
 				this.goal0Z = only.z();
 			} else {
-				this.goals = Set.copyOf(goals);
+				this.goalSet = CoordSet.of(goals);
 				this.singleGoal = false;
 				this.goal0X = this.goal0Y = this.goal0Z = 0;
 			}
 			this.radius = radius;
-			this.previousFrontiers = previousFrontiers.isEmpty() ? Set.of() : Set.copyOf(previousFrontiers);
-			this.hasPreviousFrontiers = !this.previousFrontiers.isEmpty();
+			this.previousFrontierSet = previousFrontiers.isEmpty() ? null : CoordSet.of(previousFrontiers);
+			this.hasPreviousFrontiers = this.previousFrontierSet != null;
 
 			int startIdx = allocLabel(startX, startY, startZ, 0L, 0L, (byte) -1, -1, (byte) TraversalType.START.ordinal(), null, null);
 			insertNewCell(startX, startY, startZ, startIdx);
@@ -374,7 +374,7 @@ public final class LocalPathfinder implements PathPlanner {
 
 		private boolean isGoal(int x, int y, int z) {
 			if (singleGoal) return x == goal0X && y == goal0Y && z == goal0Z;
-			return !goals.isEmpty() && goals.contains(new GridPosition(x, y, z));
+			return goalSet != null && goalSet.contains(x, y, z);
 		}
 
 		private int allocLabel(int x, int y, int z, long g, long h, byte breath, int parent, byte traversal,
@@ -718,7 +718,7 @@ public final class LocalPathfinder implements PathPlanner {
 			int distance = distanceFromStart(px, py, pz);
 			if (distance == 0 ? !allowStartFrontier
 					: (!view.allowsShortFrontiers() && distance < Math.min(8, radius))
-					|| (hasPreviousFrontiers && previousFrontiers.contains(new GridPosition(px, py, pz)))) return false;
+					|| (hasPreviousFrontiers && previousFrontierSet.contains(px, py, pz))) return false;
 			// A partial route never ends with the eyes under water; the next segment would start out of breath.
 			if (view.isSubmerged(px, py, pz)) return false;
 			// Nor beside lava: the body waits there for the next decision (d14-iron-e stopped in a pit under a lava fall).
@@ -983,6 +983,76 @@ public final class LocalPathfinder implements PathPlanner {
 				return false;
 			}
 			return true;
+		}
+	}
+
+	/** Allocation-free primitive set of 3D coordinates with AABB fast-reject for multi-goal and frontier checks. */
+	private static final class CoordSet {
+		private final int minX, maxX, minY, maxY, minZ, maxZ;
+		private final int[] xs, ys, zs;
+		private final boolean[] used;
+		private final int mask;
+
+		private CoordSet(int minX, int maxX, int minY, int maxY, int minZ, int maxZ,
+				int[] xs, int[] ys, int[] zs, boolean[] used) {
+			this.minX = minX; this.maxX = maxX;
+			this.minY = minY; this.maxY = maxY;
+			this.minZ = minZ; this.maxZ = maxZ;
+			this.xs = xs; this.ys = ys; this.zs = zs;
+			this.used = used;
+			this.mask = used == null ? 0 : used.length - 1;
+		}
+
+		static CoordSet of(Set<GridPosition> positions) {
+			int n = positions.size();
+			int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE;
+			int minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
+			int minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
+			if (n <= 4) {
+				int[] xs = new int[n], ys = new int[n], zs = new int[n];
+				int i = 0;
+				for (GridPosition p : positions) {
+					int x = p.x(), y = p.y(), z = p.z();
+					xs[i] = x; ys[i] = y; zs[i] = z;
+					i++;
+					if (x < minX) minX = x; if (x > maxX) maxX = x;
+					if (y < minY) minY = y; if (y > maxY) maxY = y;
+					if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+				}
+				return new CoordSet(minX, maxX, minY, maxY, minZ, maxZ, xs, ys, zs, null);
+			}
+			int cap = 8;
+			while (cap < n * 2) cap <<= 1;
+			int[] xs = new int[cap], ys = new int[cap], zs = new int[cap];
+			boolean[] used = new boolean[cap];
+			int mask = cap - 1;
+			for (GridPosition p : positions) {
+				int x = p.x(), y = p.y(), z = p.z();
+				if (x < minX) minX = x; if (x > maxX) maxX = x;
+				if (y < minY) minY = y; if (y > maxY) maxY = y;
+				if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+				int slot = Search.mixCoords(x, y, z) & mask;
+				while (used[slot] && !(xs[slot] == x && ys[slot] == y && zs[slot] == z)) slot = (slot + 1) & mask;
+				used[slot] = true;
+				xs[slot] = x; ys[slot] = y; zs[slot] = z;
+			}
+			return new CoordSet(minX, maxX, minY, maxY, minZ, maxZ, xs, ys, zs, used);
+		}
+
+		boolean contains(int x, int y, int z) {
+			if (x < minX || x > maxX || y < minY || y > maxY || z < minZ || z > maxZ) return false;
+			if (used == null) {
+				for (int i = 0; i < xs.length; i++) {
+					if (xs[i] == x && ys[i] == y && zs[i] == z) return true;
+				}
+				return false;
+			}
+			int slot = Search.mixCoords(x, y, z) & mask;
+			while (used[slot]) {
+				if (xs[slot] == x && ys[slot] == y && zs[slot] == z) return true;
+				slot = (slot + 1) & mask;
+			}
+			return false;
 		}
 	}
 }

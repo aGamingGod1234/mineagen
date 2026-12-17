@@ -66,6 +66,11 @@ public final class EntityHitboxSight {
 		return new FluidAwareClip(eye, hit, ClipContext.Block.VISUAL, context);
 	}
 
+	/** False only when the clip visited fluids along the full ray and met no lava. */
+	static boolean needsLavaCheck(ClipContext clip) {
+		return !(clip instanceof FluidAwareClip fluidAware) || !fluidAware.fluidChecked || fluidAware.sawLava;
+	}
+
 	/**
 	 * The visual or collision shape of a liquid block for this context, or null to ask the block. Vanilla's liquid
 	 * shape is a full block only for a context that always collides with fluid (left to the block), and otherwise
@@ -84,6 +89,8 @@ public final class EntityHitboxSight {
 	private static final class FluidAwareClip extends ClipContext {
 		private final ClipContext.Block shape;
 		private final CollisionContext context;
+		private boolean fluidChecked;
+		private boolean sawLava;
 
 		FluidAwareClip(Vec3 eye, Vec3 hit, ClipContext.Block shape, CollisionContext context) {
 			super(eye, hit, shape, ClipContext.Fluid.NONE, context);
@@ -95,6 +102,13 @@ public final class EntityHitboxSight {
 		public VoxelShape getBlockShape(BlockState state, BlockGetter world, BlockPos cell) {
 			VoxelShape fluid = fluidBlockShape(state, context);
 			return fluid != null ? fluid : shape.get(state, world, cell, context);
+		}
+
+		@Override
+		public VoxelShape getFluidShape(net.minecraft.world.level.material.FluidState fluid, BlockGetter world, BlockPos cell) {
+			fluidChecked = true;
+			if (!sawLava && net.minecraft.world.level.material.Fluids.LAVA.isSame(fluid.getType())) sawLava = true;
+			return Shapes.empty();
 		}
 	}
 }

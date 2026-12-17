@@ -74,18 +74,23 @@ public final class ObservationVisibility {
 		return isWithinNormalizedViewCone(eye, normalizedView, target.x, target.y, target.z);
 	}
 
-	static boolean isInFrontOfEye(Vec3 eye, Vec3 normalizedView, Vec3 target) {
-		double dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
+	static boolean isInFrontOfEye(Vec3 eye, Vec3 normalizedView, double tx, double ty, double tz) {
+		double dx = tx - eye.x, dy = ty - eye.y, dz = tz - eye.z;
 		double dSq = dx * dx + dy * dy + dz * dz;
 		if (dSq == 0.0D) return false;
 		double dot = dx * normalizedView.x + dy * normalizedView.y + dz * normalizedView.z;
 		return dot > 0.0D && dot * dot >= MINIMUM_VIEW_DOT_SQUARED * dSq;
 	}
 
+	static boolean isInFrontOfEye(Vec3 eye, Vec3 normalizedView, Vec3 target) {
+		return isInFrontOfEye(eye, normalizedView, target.x, target.y, target.z);
+	}
+
 	public static final class Frame {
 		private final ServerLevel level;
 		private final ServerPlayer observer;
 		private final Vec3 eye;
+		private final BlockPos eyeBlock;
 		private final Vec3 normalizedView;
 		private CollisionContext context;
 		private Long2ByteOpenHashMap visibleBlocks;
@@ -95,6 +100,7 @@ public final class ObservationVisibility {
 			this.level = Objects.requireNonNull(level, "level must not be null");
 			this.observer = Objects.requireNonNull(observer, "observer must not be null");
 			this.eye = observer.getEyePosition();
+			this.eyeBlock = BlockPos.containing(this.eye);
 			Vec3 view = observer.getViewVector(1.0F);
 			double lenSq = view.lengthSqr();
 			this.normalizedView = lenSq == 0.0D ? Vec3.ZERO : (Math.abs(lenSq - 1.0D) < 1.0E-9D ? view : view.normalize());
@@ -126,13 +132,12 @@ public final class ObservationVisibility {
 		public boolean hasLineOfSight(Entity entity) {
 			Objects.requireNonNull(entity, "entity must not be null");
 			if (entity instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon && anyPart(dragon, this::hasLineOfSight)) return true;
-			CollisionContext context = CollisionContext.of(observer);
+			CollisionContext context = context();
 			Blockers blockers = new Blockers();
 			return EntityHitboxSight.point(eye, entity.getBoundingBox(), point -> {
 				Vec3 hit = EntityHitboxSight.intersection(eye, point, entity.getBoundingBox());
-				return hit != null && hasLoadedSightPath(eye, hit, level::hasChunkAt)
-						&& clearOfBlocks(level, context, eye, hit, blockers)
-						&& !lavaBetween(level, eye, hit, null);
+				return hit != null && hasLoadedSightPath(level, eye, eyeBlock, hit.x, hit.y, hit.z)
+						&& clearOfBlocksAndLava(level, context, eye, hit, blockers);
 			}) != null;
 		}
 
@@ -175,7 +180,7 @@ public final class ObservationVisibility {
 		}
 
 		private boolean traceBlock(BlockPos position) {
-			if (!hasLoadedSightPath(eye, Vec3.atCenterOf(position), level::hasChunkAt)) return false;
+			if (!hasLoadedSightPath(level, eye, eyeBlock, position.getX() + 0.5D, position.getY() + 0.5D, position.getZ() + 0.5D)) return false;
 			return ObservationVisibility.traceBlock(level, context(), eye, position);
 		}
 
@@ -204,7 +209,7 @@ public final class ObservationVisibility {
 		}
 
 		private boolean traceCell(BlockPos cell) {
-			return hasLoadedSightPath(eye, Vec3.atCenterOf(cell), level::hasChunkAt)
+			return hasLoadedSightPath(level, eye, eyeBlock, cell.getX() + 0.5D, cell.getY() + 0.5D, cell.getZ() + 0.5D)
 					&& ObservationVisibility.seesCell(level, context(), eye, normalizedView, cell);
 		}
 	}
@@ -221,6 +226,17 @@ public final class ObservationVisibility {
 		return false;
 	}
 
+	private static boolean clearOfBlocksAndLava(BlockGetter level, CollisionContext context, Vec3 eye, Vec3 hit, Blockers blockers) {
+		if (blockers.crosses(eye, hit)) return false;
+		ClipContext clip = EntityHitboxSight.visualClip(eye, hit, context);
+		BlockHitResult result = level.clip(clip);
+		if (result.getType() != HitResult.Type.MISS) {
+			blockers.note(level, context, eye, null, result.getBlockPos());
+			return false;
+		}
+		return !EntityHitboxSight.needsLavaCheck(clip) || !lavaBetween(level, eye, hit, null);
+	}
+
 	/**
 	 * Whether the eye sees this cell, whatever it holds (open air included): in the view cone, with no block and no lava
 	 * in between. Unlike block rows there is no touch allowance: being close says nothing about the empty cells and
@@ -228,33 +244,72 @@ public final class ObservationVisibility {
 	 * samples across their shape, including lower edges. Air still needs evidence of the opening's depth.
 	 */
 	static boolean seesCell(BlockGetter level, CollisionContext context, Vec3 eye, Vec3 normalizedView, BlockPos position) {
+		double vLenSq = normalizedView.x * normalizedView.x + normalizedView.y * normalizedView.y + normalizedView.z * normalizedView.z;
+		if (vLenSq == 0.0D) return false;
+		int px = position.getX(), py = position.getY(), pz = position.getZ();
+		double cx = px + 0.5D, cy = py + 0.5D, cz = pz + 0.5D;
+		double dxCenter = cx - eye.x, dyCenter = cy - eye.y, dzCenter = cz - eye.z;
+		double dSqCenter = dxCenter * dxCenter + dyCenter * dyCenter + dzCenter * dzCenter;
+		// Any point in [px, px+1]^3 lies within sqrt(3)/2 (< 0.87) of the centre; if the whole unit cube is outside the
+		// view cone, skip all 9 interior probes and also reject air or full-cube blocks immediately.
+		boolean cubeOutsideCone = dSqCenter > 1.0D && Math.abs(vLenSq - 1.0D) < 1.0E-6D
+				&& (dxCenter * normalizedView.x + dyCenter * normalizedView.y + dzCenter * normalizedView.z)
+						< MINIMUM_VIEW_DOT * Math.sqrt(dSqCenter) - 1.1D;
+		if (cubeOutsideCone) {
+			BlockState state = level.getBlockState(position);
+			if (state.isAir()) return false;
+			var shape = state.getShape(level, position, context);
+			if (shape.isEmpty() || shape == net.minecraft.world.phys.shapes.Shapes.block()) return false;
+			BlockPos cell = position.immutable();
+			Blockers blockers = new Blockers();
+			for (AABB local : shape.toAabbs()) {
+				AABB box = local.move(cell);
+				if (seesShapeBox(level, context, eye, normalizedView, cell, box, blockers)) return true;
+			}
+			return false;
+		}
 		// Copied once: callers pass a reused mutable cursor, and the rays below compare hits against this cell.
 		BlockPos cell = position.immutable();
 		Blockers blockers = new Blockers();
-		Vec3 center = Vec3.atCenterOf(cell);
-		if (isInFrontOfEye(eye, normalizedView, center) && seesPoint(level, context, eye, cell, center, blockers)) return true;
+		if (dSqCenter > 0.0D) {
+			double dot = dxCenter * normalizedView.x + dyCenter * normalizedView.y + dzCenter * normalizedView.z;
+			if (dot > 0.0D && dot * dot >= MINIMUM_VIEW_DOT_SQUARED * dSqCenter
+					&& seesPoint(level, context, eye, cell, new Vec3(cx, cy, cz), blockers)) return true;
+		}
 		// A nearby opening can be in view at its lower interior while its centre is above the view cone. Checking
 		// only the centre and top left jump headroom unknown even beside a plainly visible one-block bank.
 		for (double dy : CELL_SAMPLE_HEIGHTS) {
+			double sy = py + dy;
 			for (double dx = 0.15D; dx < 1.0D; dx += 0.7D) {
+				double sx = px + dx;
 				for (double dz = 0.15D; dz < 1.0D; dz += 0.7D) {
-					Vec3 sample = new Vec3(cell.getX() + dx, cell.getY() + dy, cell.getZ() + dz);
-					if (isInFrontOfEye(eye, normalizedView, sample) && seesPoint(level, context, eye, cell, sample, blockers)) return true;
+					double sz = pz + dz;
+					if (isInFrontOfEye(eye, normalizedView, sx, sy, sz)
+							&& seesPoint(level, context, eye, cell, new Vec3(sx, sy, sz), blockers)) return true;
 				}
 			}
 		}
 		BlockState state = level.getBlockState(cell);
 		// A glimpse at an empty cell's near boundary does not establish the depth of that opening.
 		if (state.isAir()) return false;
-		for (AABB local : state.getShape(level, cell, context).toAabbs()) {
-			AABB box = local.move(cell);
-			Vec3 viewHit = EntityHitboxSight.intersection(eye, eye.add(normalizedView.scale(eye.distanceTo(box.getCenter()) + 2D)), box);
-			if (viewHit != null && isInFrontOfEye(eye, normalizedView, viewHit)
-					&& seesPoint(level, context, eye, cell, viewHit, blockers)) return true;
-			if (EntityHitboxSight.point(eye, box, point -> isInFrontOfEye(eye, normalizedView, point)
-					&& seesPoint(level, context, eye, cell, point, blockers)) != null) return true;
+		var shape = state.getShape(level, cell, context);
+		if (shape.isEmpty()) return false;
+		if (shape == net.minecraft.world.phys.shapes.Shapes.block()) {
+			return seesShapeBox(level, context, eye, normalizedView, cell, new AABB(px, py, pz, px + 1.0D, py + 1.0D, pz + 1.0D), blockers);
+		}
+		for (AABB local : shape.toAabbs()) {
+			if (seesShapeBox(level, context, eye, normalizedView, cell, local.move(cell), blockers)) return true;
 		}
 		return false;
+	}
+
+	private static boolean seesShapeBox(BlockGetter level, CollisionContext context, Vec3 eye, Vec3 normalizedView,
+			BlockPos cell, AABB box, Blockers blockers) {
+		Vec3 viewHit = EntityHitboxSight.intersection(eye, eye.add(normalizedView.scale(eye.distanceTo(box.getCenter()) + 2D)), box);
+		if (viewHit != null && isInFrontOfEye(eye, normalizedView, viewHit)
+				&& seesPoint(level, context, eye, cell, viewHit, blockers)) return true;
+		return EntityHitboxSight.point(eye, box, point -> isInFrontOfEye(eye, normalizedView, point)
+				&& seesPoint(level, context, eye, cell, point, blockers)) != null;
 	}
 
 	private static boolean seesPoint(BlockGetter level, CollisionContext context, Vec3 eye, BlockPos position, Vec3 target, Blockers blockers) {
@@ -262,12 +317,22 @@ public final class ObservationVisibility {
 		// Only for a point inside the target's own cell: the trace then visits the block before the target. A point on a
 		// shape reaching out of the cell (a piston rod) can meet the target first, which counts as seen.
 		if (insideCell(target, position) && blockers.crosses(eye, target)) return false;
-		BlockHitResult hit = level.clip(new CellSightClip(eye, target, context, position));
+		CellSightClip clip = new CellSightClip(eye, target, context, position);
+		BlockHitResult hit = level.clip(clip);
 		if (hit.getType() != HitResult.Type.MISS && !hit.getBlockPos().equals(position)) {
 			blockers.note(level, context, eye, position, hit.getBlockPos());
 			return false;
 		}
+		if (clip.fluidChecked && !clip.sawLava && (hit.getType() == HitResult.Type.MISS || endsInCell(eye, target, position))) {
+			return true;
+		}
 		return !lavaBetween(level, eye, target, position);
+	}
+
+	private static boolean endsInCell(Vec3 eye, Vec3 target, BlockPos position) {
+		return net.minecraft.util.Mth.floor(net.minecraft.util.Mth.lerp(-1.0E-7D, target.x, eye.x)) == position.getX()
+				&& net.minecraft.util.Mth.floor(net.minecraft.util.Mth.lerp(-1.0E-7D, target.y, eye.y)) == position.getY()
+				&& net.minecraft.util.Mth.floor(net.minecraft.util.Mth.lerp(-1.0E-7D, target.z, eye.z)) == position.getZ();
 	}
 
 	private static boolean insideCell(Vec3 point, BlockPos cell) {
@@ -294,6 +359,8 @@ public final class ObservationVisibility {
 	private static final class CellSightClip extends ClipContext {
 		private final CollisionContext context;
 		private final BlockPos position;
+		private boolean fluidChecked;
+		private boolean sawLava;
 
 		CellSightClip(Vec3 eye, Vec3 target, CollisionContext context, BlockPos position) {
 			super(eye, target, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, context);
@@ -304,6 +371,13 @@ public final class ObservationVisibility {
 		@Override
 		public net.minecraft.world.phys.shapes.VoxelShape getBlockShape(BlockState state, BlockGetter world, BlockPos cell) {
 			return cellSightShape(state, world, cell, context, position);
+		}
+
+		@Override
+		public net.minecraft.world.phys.shapes.VoxelShape getFluidShape(FluidState fluid, BlockGetter world, BlockPos cell) {
+			fluidChecked = true;
+			if (!sawLava && !cell.equals(position) && Fluids.LAVA.isSame(fluid.getType())) sawLava = true;
+			return net.minecraft.world.phys.shapes.Shapes.empty();
 		}
 	}
 
@@ -393,6 +467,20 @@ public final class ObservationVisibility {
 			if (!Fluids.LAVA.isSame(fluid.getType()) || fluid.getShape(getter, cell).clip(from, to, cell) == null) return null;
 			return Boolean.TRUE;
 		}, getter -> Boolean.FALSE);
+	}
+
+	private static boolean hasLoadedSightPath(ServerLevel level, Vec3 origin, BlockPos originBlock, double tx, double ty, double tz) {
+		int cx = originBlock.getX() >> 4;
+		int cz = originBlock.getZ() >> 4;
+		double minX = cx * 16.0D + 1.0E-3D;
+		double maxX = (cx + 1) * 16.0D - 1.0E-3D;
+		double minZ = cz * 16.0D + 1.0E-3D;
+		double maxZ = (cz + 1) * 16.0D - 1.0E-3D;
+		if (origin.x > minX && origin.x < maxX && origin.z > minZ && origin.z < maxZ
+				&& tx > minX && tx < maxX && tz > minZ && tz < maxZ) {
+			return level.hasChunkAt(originBlock);
+		}
+		return hasLoadedSightPath(origin, new Vec3(tx, ty, tz), level::hasChunkAt);
 	}
 
 	static boolean hasLoadedSightPath(Vec3 origin, Vec3 target, Predicate<BlockPos> loaded) {

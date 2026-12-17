@@ -339,7 +339,7 @@ public final class ServerObservationCollector {
 		// Placeable faces depend on the item placed; name the one they were judged for.
 		ItemStack placementBasis = placementBasis(agent);
 		JsonObject blockCoverage = coverage.getAsJsonObject("sections").getAsJsonObject("blocks");
-		blockCoverage.addProperty("placeableFacesFor", BuiltInRegistries.ITEM.getKey(placementBasis.getItem()).toString());
+		blockCoverage.addProperty("placeableFacesFor", RegistryIds.itemId(placementBasis.getItem()));
 		if (placementBasis != agent.getMainHandItem()) blockCoverage.addProperty("placeableFacesStandIn", true);
 		observation.add("coverage", coverage);
 		// The model's own reflex rules: their state and recent firings, so the coordinator can report them.
@@ -1091,6 +1091,7 @@ public final class ServerObservationCollector {
 			TAG_VALUES.clear();
 		}
 		FarSight.clearKinds();
+		SightedFeatures.clearCaches();
 	}
 
 	private record EntityRows(JsonArray rows, boolean visibilityChecksLimited) {
@@ -1360,6 +1361,7 @@ public final class ServerObservationCollector {
 		BlockPos center = agent.blockPosition();
 		JsonArray values = new JsonArray();
 		ItemStack basis = placementBasis(agent);
+		SeenTerrain.Reader<BlockState> terrain = SeenTerrain.of(agent);
 		Map<BlockObservationOrdering.Candidate, BlockObservationOrdering.Candidate> currentCandidates = new HashMap<>();
 		for (BlockObservationOrdering.Candidate candidate : BlockObservationOrdering.selectOrderedWithVisibilityBudget(
 				candidates,
@@ -1393,10 +1395,11 @@ public final class ServerObservationCollector {
 				// CastLava, the rule find and build share: a pocket too small for a portal cast is no lava to fetch.
 				if (state.getFluidState().isSource() && !CastLava.usable(agent, position)) json.addProperty("small", true);
 			}
-			ObservationDetails.block(json, agent, position, state);
+			var geometry = ObservationDetails.geometry(agent, terrain, position, state);
+			var outline = ObservationDetails.block(json, agent, position, state, geometry);
 			json.add("tags", tags(state.typeHolder()));
 			JsonArray placeableFaces = new JsonArray();
-			placeableFaces(agent, position, state, SeenTerrain.of(agent), ObservationDetails.geometry(agent, position, state), basis)
+			placeableFaces(agent, position, outline, terrain, basis)
 					.forEach(face -> placeableFaces.add(face.getSerializedName()));
 			json.add("placeableFaces", placeableFaces);
 			values.add(json);
@@ -1422,7 +1425,12 @@ public final class ServerObservationCollector {
 	static List<net.minecraft.core.Direction> placeableFaces(ServerPlayer agent, BlockPos position, BlockState state,
 			SeenTerrain.Reader<BlockState> terrain, dev.agaminggod.mineagen.server.runtime.controller.AcquiredGeometry geometry, ItemStack item) {
 		if (!agent.isWithinBlockInteractionRange(position, 0.0D)) return List.of();
-		var outline = geometry.outlineShape(state, position);
+		return placeableFaces(agent, position, geometry.outlineShape(state, position), terrain, item);
+	}
+
+	private static List<net.minecraft.core.Direction> placeableFaces(ServerPlayer agent, BlockPos position,
+			net.minecraft.world.phys.shapes.VoxelShape outline, SeenTerrain.Reader<BlockState> terrain, ItemStack item) {
+		if (!agent.isWithinBlockInteractionRange(position, 0.0D)) return List.of();
 		if (outline == null || outline.isEmpty()) return List.of();
 		return BlockPlacementAttemptPolicy.supportedFaces(face -> {
 			BlockPos destination = position.relative(face);

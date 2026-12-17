@@ -11,6 +11,7 @@ public final class WorldMutationRevisions {
 	private LruTable regions;
 	private LruTable chunks;
 	private long sequence;
+	private volatile long totalMutations;
 
 	public synchronized long revision(int centerX, int centerZ, int radius) {
 		if (radius < 0 || radius >= MAXIMUM_RADIUS) throw new IllegalArgumentException("invalid observation radius");
@@ -46,10 +47,15 @@ public final class WorldMutationRevisions {
 	}
 
 	public synchronized void recordMutation(int blockX, int blockZ) {
+		totalMutations++;
 		LruTable r = regions;
 		if (r != null) r.updateIfPresent(key(blockX >> REGION_SHIFT, blockZ >> REGION_SHIFT), this);
 		LruTable c = chunks;
 		if (c != null) c.updateIfPresent(key(blockX >> CHUNK_SHIFT, blockZ >> CHUNK_SHIFT), this);
+	}
+
+	public long totalMutations() {
+		return totalMutations;
 	}
 
 	synchronized int retainedRegions() {

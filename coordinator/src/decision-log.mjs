@@ -2,17 +2,20 @@ import { randomUUID, createHash } from 'node:crypto';
 import { open, readdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { BestEffortDiagnosticQueue } from './best-effort-diagnostic-queue.mjs';
-import { sanitizeDiagnosticText, sanitizeDiagnosticValue, truncateDiagnosticUtf8 } from './diagnostic-sanitizer.mjs';
+import { sanitizeDiagnosticText, sanitizeDiagnosticTextScanned, sanitizeDiagnosticValue, truncateDiagnosticUtf8 } from './diagnostic-sanitizer.mjs';
+import { rememberEnvironmentCredentials } from './provider-key-redaction.mjs';
 import { preparePrivateArtifact } from './private-artifact-permissions.mjs';
 import { RotatingJsonlSink } from './rotating-jsonl-sink.mjs';
 
 const MiB = 1024 * 1024;
 const MAX_ROW_BYTES = MiB;
 const MAX_TEXT_BYTES = 512 * 1024;
-const clean = value => sanitizeDiagnosticValue(value, { maxDepth: 32, maxEntries: 4096, maxNodes: 65536, maxStringBytes: Number.MAX_SAFE_INTEGER, redactPaths: false, preserveWhitespace: true, redactPrompts: false });
-const text = (value) => typeof value !== 'string' ? JSON.stringify(clean(value)) ?? '' : sanitizeDiagnosticText(value, {
- maxBytes: Number.MAX_SAFE_INTEGER, redactPaths: false, preserveWhitespace: true, redactPrompts: false,
-});
+const MAX_RAW_ACCUMULATED_BYTES = MAX_TEXT_BYTES * 2;
+const CLEAN_OPTIONS = Object.freeze({ maxDepth: 32, maxEntries: 4096, maxNodes: 65536, maxStringBytes: Number.MAX_SAFE_INTEGER, redactPaths: false, preserveWhitespace: true, redactPrompts: false });
+const TEXT_OPTIONS = Object.freeze({ maxBytes: Number.MAX_SAFE_INTEGER, redactPaths: false, preserveWhitespace: true, redactPrompts: false });
+const clean = value => sanitizeDiagnosticValue(value, CLEAN_OPTIONS);
+const text = (value) => typeof value !== 'string' ? JSON.stringify(clean(value)) ?? '' : sanitizeDiagnosticText(value, TEXT_OPTIONS);
+const textScanned = (value) => typeof value !== 'string' ? JSON.stringify(clean(value)) ?? '' : sanitizeDiagnosticTextScanned(value, TEXT_OPTIONS);
 const short = (value, maxBytes = 240) => sanitizeDiagnosticText(value, { maxBytes, redactPaths: false });
 const parsed = (value) => { try { return JSON.parse(value); } catch { return value; } };
 function actionText(name, args) {
@@ -75,24 +78,70 @@ export class DecisionLog {
  }
  latest(agentId, goalRevision, runningAction = null) {
   const view = this.#latest.get(agentId);
-  const current = view?.goalRevision === goalRevision ? { ...view } : null;
-  if (!runningAction || !current) return current;
+  if (view?.goalRevision !== goalRevision) return null;
+  let reasoning = view.reasoning;
+  if (view.reasoningTexts !== null) {
+   reasoning = this.#reasoningPreview(view.reasoningTexts);
+   view.reasoning = reasoning;
+   view.reasoningTexts = null;
+  }
+  const current = { goalRevision: view.goalRevision, reasoning, action: view.action, purpose: view.purpose };
+  if (!runningAction) return current;
   return { ...current, action: actionText(runningAction.actionType, runningAction.arguments) };
  }
- #view(record, change) {
-  const previous = this.latest(record.agentId, record.goalRevision) ?? { goalRevision: record.goalRevision, reasoning: null, action: '', purpose: '' };
-  this.#latest.set(record.agentId, { ...previous, ...change }); limitMap(this.#latest, 16);
+ #view(record, change, reasoningTexts = undefined) {
+  const existing = this.#latest.get(record.agentId);
+  const sameRev = existing?.goalRevision === record.goalRevision;
+  const next = {
+   goalRevision: record.goalRevision,
+   reasoning: sameRev ? existing.reasoning : null,
+   reasoningTexts: sameRev ? existing.reasoningTexts : null,
+   action: sameRev ? existing.action : '',
+   purpose: sameRev ? existing.purpose : '',
+  };
+  if (change.reasoning !== undefined) { next.reasoning = change.reasoning; next.reasoningTexts = null; }
+  if (reasoningTexts !== undefined) { next.reasoningTexts = reasoningTexts; }
+  if (change.action !== undefined) next.action = change.action;
+  if (change.purpose !== undefined) next.purpose = change.purpose;
+  this.#latest.set(record.agentId, next); limitMap(this.#latest, 16);
+ }
+ #resolveEntry(entry, envScanned = false) {
+  if (entry.rawChunks !== null) {
+   const combined = entry.rawChunks.length === 1 ? entry.rawChunks[0] : entry.rawChunks.join('');
+   entry.text = this.#bounded(combined, envScanned);
+   entry.rawChunks = null;
+   entry.rawBytes = 0;
+  }
+  return entry.text;
+ }
+ #reasoningPreview(texts) {
+  rememberEnvironmentCredentials();
+  const parts = [];
+  for (const entry of texts.values()) {
+   if (entry.kind === 'reasoning') parts.push(this.#resolveEntry(entry, true));
+  }
+  return sanitizeDiagnosticTextScanned(parts.join(' '), { maxBytes: 320, redactPaths: false }) || null;
  }
  begin(record, { traceId = null } = {}) {
   const turnId = `${this.#session}:${++this.#sequence}`;
   const calls = new Map(); let inputs = []; let finished = false;
   this.#view(record, { reasoning: null, action: '' });
   const save = (call, type = 'decision') => {
+   call.saved = true;
+   if (!this.#enabled || this.#closed) return;
+   rememberEnvironmentCredentials();
    const { texts, saved, ...row } = call;
-   row.reasoning = [...texts.values()].filter(e => e.kind === 'reasoning').map(e => e.text).join('\n') || null;
-   row.assistant = [...texts.values()].filter(e => e.kind === 'output').map(e => e.text).join('\n');
+   const reasoningParts = [];
+   const assistantParts = [];
+   for (const entry of texts.values()) {
+    const resolved = this.#resolveEntry(entry, true);
+    if (entry.kind === 'reasoning') reasoningParts.push(resolved);
+    else if (entry.kind === 'output') assistantParts.push(resolved);
+   }
+   row.reasoning = reasoningParts.join('\n') || null;
+   row.assistant = assistantParts.join('\n');
    row.endedAt = this.#now();
-   this.#write(record.agentId, { type, ...row }); call.saved = true;
+   this.#write(record.agentId, { type, ...row });
   };
   const observe = (event) => {
    if (finished) return;
@@ -112,17 +161,36 @@ export class DecisionLog {
    if (event.type === 'call_end') { if (!call.saved) save(call); return; }
    if (event.type === 'text') {
     const key = `${event.kind}:${event.itemId ?? 'message'}`;
-    if (!call.texts.has(key) && call.texts.size >= 64) return;
-    const previous = call.texts.get(key)?.text ?? '';
-    const value = this.#bounded(event.delta ? previous + event.text : event.text);
-    if (previous === value) return;
-    call.texts.set(key, { kind: event.kind, text: value });
-    if (event.kind === 'reasoning') this.#view(record, { reasoning: short([...call.texts.values()].filter(e => e.kind === 'reasoning').map(e => e.text).join(' '), 320) || null });
+    let entry = call.texts.get(key);
+    if (entry === undefined && call.texts.size >= 64) return;
+    if (event.delta && typeof event.text === 'string') {
+     if (event.text.length === 0) return;
+     if (entry === undefined) {
+      entry = { kind: event.kind, text: '', rawChunks: [event.text], rawBytes: event.text.length };
+      call.texts.set(key, entry);
+     } else if (entry.rawChunks !== null) {
+      if (entry.rawBytes < MAX_RAW_ACCUMULATED_BYTES) {
+       entry.rawChunks.push(event.text);
+       entry.rawBytes += event.text.length;
+      }
+     } else {
+      entry.rawChunks = entry.text.length > 0 ? [entry.text, event.text] : [event.text];
+      entry.rawBytes = entry.text.length + event.text.length;
+     }
+     if (event.kind === 'reasoning') this.#view(record, {}, call.texts);
+    } else {
+     const previous = entry === undefined ? '' : this.#resolveEntry(entry);
+     const value = this.#bounded(event.delta ? previous + event.text : event.text);
+     if (previous === value) return;
+     call.texts.set(key, { kind: event.kind, text: value, rawChunks: null, rawBytes: 0 });
+     if (event.kind === 'reasoning') this.#view(record, {}, call.texts);
+    }
    } else if (event.type === 'tool') {
     const args = clean(typeof event.arguments === 'string' ? parsed(event.arguments) : event.arguments);
     call.toolCalls.push({ callId: event.callId, name: event.name, arguments: args, at: event.at });
     this.#link(`${record.agentId}:call:${event.callId}`, { decisionId: call.decisionId, callId: event.callId });
-    this.#view(record, { action: actionText(event.name, args), purpose: short(args?.purpose ?? args?.intent?.why ?? args?.reason ?? this.latest(record.agentId, record.goalRevision)?.purpose ?? '') });
+    const prevPurpose = this.#latest.get(record.agentId)?.goalRevision === record.goalRevision ? this.#latest.get(record.agentId).purpose : '';
+    this.#view(record, { action: actionText(event.name, args), purpose: short(args?.purpose ?? args?.intent?.why ?? args?.reason ?? prevPurpose ?? '') });
    }
    // Late authoritative item text replaces a streamed fallback after a tool-result boundary.
    if (call.saved && !event.delta) save(call, 'decision_update');
@@ -136,8 +204,9 @@ export class DecisionLog {
   this.#turns.add(finish);
   return { onEvent: observe, finish };
  }
- #bounded(value) {
-  const safe = text(value);
+ #bounded(value, envScanned = false) {
+  const safe = envScanned ? textScanned(value) : text(value);
+  if (safe.length * 3 <= MAX_TEXT_BYTES) return safe;
   return Buffer.byteLength(safe) > MAX_TEXT_BYTES ? `${truncateDiagnosticUtf8(safe, MAX_TEXT_BYTES)}...[truncated]` : safe;
  }
  toolResult(record, callId, content, success) {

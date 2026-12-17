@@ -116,19 +116,33 @@ public final class ObservationDetails {
 	}
 
 	static void block(JsonObject target, ServerPlayer player, BlockPos position, BlockState state) {
-		block(target, position, state, geometry(player, position, state));
+		block(target, player, position, state, geometry(player, position, state));
+	}
+
+	static net.minecraft.world.phys.shapes.VoxelShape block(JsonObject target, ServerPlayer player, BlockPos position,
+			BlockState state, AcquiredGeometry geometry) {
+		net.minecraft.world.phys.shapes.VoxelShape outline = blockWithOutline(target, position, state, geometry);
 		JsonObject appearance = VisibleAppearance.block(player.level(), position, state);
 		if (appearance != null) target.add("appearance", appearance);
+		return outline;
 	}
 
 	static AcquiredGeometry geometry(ServerPlayer player, BlockPos position, BlockState state) {
-		var terrain = SeenTerrain.of(player);
+		return geometry(player, SeenTerrain.of(player), position, state);
+	}
+
+	static AcquiredGeometry geometry(ServerPlayer player, SeenTerrain.Reader<BlockState> terrain, BlockPos position, BlockState state) {
 		return new AcquiredGeometry(player.level(), cell -> cell.equals(position) ? state
 				: terrain.seesNow(cell.getX(), cell.getY(), cell.getZ())
 						? terrain.known(cell.getX(), cell.getY(), cell.getZ()) : null);
 	}
 
 	static void block(JsonObject target, BlockPos position, BlockState state, AcquiredGeometry geometry) {
+		blockWithOutline(target, position, state, geometry);
+	}
+
+	private static net.minecraft.world.phys.shapes.VoxelShape blockWithOutline(JsonObject target, BlockPos position,
+			BlockState state, AcquiredGeometry geometry) {
 		JsonObject properties = new JsonObject();
 		for (Property<?> property : state.getProperties()) properties.addProperty(property.getName(), propertyValue(state, property));
 		target.add("state", properties);
@@ -137,22 +151,36 @@ public final class ObservationDetails {
 			// Null survives wire compaction; an omitted outline would imply its full-cube default.
 			target.add("bounds", JsonNull.INSTANCE);
 			target.addProperty("boundsTruncated", true);
+		} else if (outline == net.minecraft.world.phys.shapes.Shapes.block()) {
+			JsonArray shape = new JsonArray(1);
+			JsonObject box = new JsonObject();
+			box.addProperty("minX", 0.0D);
+			box.addProperty("minY", 0.0D);
+			box.addProperty("minZ", 0.0D);
+			box.addProperty("maxX", 1.0D);
+			box.addProperty("maxY", 1.0D);
+			box.addProperty("maxZ", 1.0D);
+			shape.add(box);
+			target.add("bounds", shape);
+			target.addProperty("boundsTruncated", false);
 		} else {
 			var boxes = outline.toAabbs();
-			JsonArray shape = new JsonArray();
-			boxes.stream().limit(16).forEach(box -> shape.add(bounds(box)));
+			int count = Math.min(16, boxes.size());
+			JsonArray shape = new JsonArray(count);
+			for (int i = 0; i < count; i++) shape.add(bounds(boxes.get(i)));
 			target.add("bounds", shape);
 			target.addProperty("boundsTruncated", boxes.size() > 16);
 		}
 		target.addProperty("replaceable", state.canBeReplaced());
 		if (!state.getFluidState().isEmpty()) {
 			JsonObject fluid = new JsonObject();
-			fluid.addProperty("type", BuiltInRegistries.FLUID.getKey(state.getFluidState().getType()).toString());
+			fluid.addProperty("type", RegistryIds.fluidId(state.getFluidState().getType()));
 			Float height = geometry.fluidHeight(state.getFluidState(), position);
 			if (height == null) fluid.add("height", JsonNull.INSTANCE);
 			else fluid.addProperty("height", height);
 			target.add("fluid", fluid);
 		}
+		return outline;
 	}
 
 	private static <T extends Comparable<T>> String propertyValue(BlockState state, Property<T> property) {

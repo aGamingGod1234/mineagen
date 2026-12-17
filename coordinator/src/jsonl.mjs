@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { TextDecoder } from 'node:util';
 
 import { MAX_LINE_BYTES } from './constants.mjs';
@@ -201,10 +202,17 @@ export function encodeJsonLine(value, { maxBytes = MAX_LINE_BYTES } = {}) {
 function parseObject(bytes) {
 	if (bytes.length === 0) throw new JsonlError('MALFORMED_JSON', 'JSONL frame must not be blank');
 	let text;
-	try {
-		text = UTF8.decode(bytes);
-	} catch (error) {
-		throw new JsonlError('INVALID_ENCODING', 'JSONL frame must be valid UTF-8', { cause: error });
+	if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+		try {
+			text = UTF8.decode(bytes);
+		} catch (error) {
+			throw new JsonlError('INVALID_ENCODING', 'JSONL frame must be valid UTF-8', { cause: error });
+		}
+	} else {
+		if (!isUtf8(bytes)) {
+			throw new JsonlError('INVALID_ENCODING', 'JSONL frame must be valid UTF-8');
+		}
+		text = bytes.toString('utf8');
 	}
 	let value;
 	try {
@@ -223,72 +231,174 @@ function isPlainObject(value) {
 	return prototype === Object.prototype || prototype === null;
 }
 
+// Reusable flat key stack avoids allocating a Set for the small objects that dominate protocol frames.
+const SMALL_OBJECT_KEY_LIMIT = 12;
+const KEY_STACK = [];
+let scanText = '';
+let scanLength = 0;
+let scanIndex = 0;
+let keyStackTop = 0;
+let nextBackslash = -1;
+
+function skipWhitespace() {
+	while (scanIndex < scanLength) {
+		const code = scanText.charCodeAt(scanIndex);
+		if (code === 0x20 || (code >= 0x09 && code <= 0x0d) || (code >= 0xa0 && isWhitespace(code))) {
+			scanIndex += 1;
+		} else {
+			return;
+		}
+	}
+}
+
+function findStringEnd() {
+	if (scanText.charCodeAt(scanIndex) !== QUOTE) throw new SyntaxError('Expected JSON string');
+	let pos = scanIndex + 1;
+	if (nextBackslash === -1) {
+		const quote = scanText.indexOf('"', pos);
+		if (quote === -1) throw new SyntaxError('Unterminated JSON string');
+		return quote;
+	}
+	while (pos < scanLength) {
+		const quote = scanText.indexOf('"', pos);
+		if (quote === -1) throw new SyntaxError('Unterminated JSON string');
+		if (nextBackslash === -1 || quote < nextBackslash || scanText.charCodeAt(quote - 1) !== BACKSLASH) return quote;
+		let backslashes = 1;
+		let cursor = quote - 2;
+		while (cursor >= scanIndex + 1 && scanText.charCodeAt(cursor) === BACKSLASH) {
+			backslashes += 1;
+			cursor -= 1;
+		}
+		if ((backslashes & 1) === 0) return quote;
+		pos = quote + 1;
+	}
+	throw new SyntaxError('Unterminated JSON string');
+}
+
+function readKeyString() {
+	const start = scanIndex;
+	const quote = findStringEnd();
+	scanIndex = quote + 1;
+	if (nextBackslash !== -1) {
+		if (nextBackslash < start + 1) nextBackslash = scanText.indexOf('\\', start + 1);
+		if (nextBackslash !== -1 && nextBackslash < quote) {
+			nextBackslash = scanText.indexOf('\\', quote + 1);
+			return JSON.parse(scanText.slice(start, quote + 1));
+		}
+	}
+	return scanText.slice(start + 1, quote);
+}
+
+function skipString() {
+	const quote = findStringEnd();
+	scanIndex = quote + 1;
+	if (nextBackslash !== -1 && nextBackslash < scanIndex) {
+		nextBackslash = scanText.indexOf('\\', scanIndex);
+	}
+}
+
+function skipLiteral() {
+	while (scanIndex < scanLength) {
+		const code = scanText.charCodeAt(scanIndex);
+		if (code === COMMA || code === CLOSE_BRACKET || code === CLOSE_BRACE || code === 0x20 || (code >= 0x09 && code <= 0x0d) || (code >= 0xa0 && isWhitespace(code))) break;
+		scanIndex += 1;
+	}
+}
+
+function scanValue() {
+	let code = scanText.charCodeAt(scanIndex);
+	if (code === 0x20 || (code >= 0x09 && code <= 0x0d) || code >= 0xa0) {
+		skipWhitespace();
+		code = scanText.charCodeAt(scanIndex);
+	}
+	if (code === OPEN_BRACE) {
+		scanIndex += 1;
+		code = scanText.charCodeAt(scanIndex);
+		if (code === 0x20 || (code >= 0x09 && code <= 0x0d) || code >= 0xa0) {
+			skipWhitespace();
+			code = scanText.charCodeAt(scanIndex);
+		}
+		if (code === CLOSE_BRACE) { scanIndex += 1; return; }
+		const base = keyStackTop;
+		let namesSet = null;
+		let count = 0;
+		try {
+			while (true) {
+				code = scanText.charCodeAt(scanIndex);
+				if (code === 0x20 || (code >= 0x09 && code <= 0x0d) || code >= 0xa0) skipWhitespace();
+				const name = readKeyString();
+				if (namesSet !== null) {
+					if (namesSet.has(name)) throw new SyntaxError(`Duplicate JSON object key '${name}'`);
+					namesSet.add(name);
+				} else {
+					for (let k = base; k < keyStackTop; k += 1) {
+						if (KEY_STACK[k] === name) throw new SyntaxError(`Duplicate JSON object key '${name}'`);
+					}
+					if (count < SMALL_OBJECT_KEY_LIMIT) {
+						KEY_STACK[keyStackTop++] = name;
+						count += 1;
+					} else {
+						namesSet = new Set();
+						for (let k = base; k < keyStackTop; k += 1) namesSet.add(KEY_STACK[k]);
+						namesSet.add(name);
+						keyStackTop = base;
+					}
+				}
+				code = scanText.charCodeAt(scanIndex);
+				if (code === 0x20 || (code >= 0x09 && code <= 0x0d) || code >= 0xa0) skipWhitespace();
+				if (scanText.charCodeAt(scanIndex++) !== COLON) throw new SyntaxError('Expected colon');
+				scanValue();
+				code = scanText.charCodeAt(scanIndex);
+				if (code === 0x20 || (code >= 0x09 && code <= 0x0d) || code >= 0xa0) {
+					skipWhitespace();
+					code = scanText.charCodeAt(scanIndex);
+				}
+				if (code === CLOSE_BRACE) { scanIndex += 1; return; }
+				if (scanText.charCodeAt(scanIndex++) !== COMMA) throw new SyntaxError('Expected comma');
+			}
+		} finally {
+			keyStackTop = base;
+		}
+	}
+	if (code === OPEN_BRACKET) {
+		scanIndex += 1;
+		code = scanText.charCodeAt(scanIndex);
+		if (code === 0x20 || (code >= 0x09 && code <= 0x0d) || code >= 0xa0) {
+			skipWhitespace();
+			code = scanText.charCodeAt(scanIndex);
+		}
+		if (code === CLOSE_BRACKET) { scanIndex += 1; return; }
+		while (true) {
+			scanValue();
+			code = scanText.charCodeAt(scanIndex);
+			if (code === 0x20 || (code >= 0x09 && code <= 0x0d) || code >= 0xa0) {
+				skipWhitespace();
+				code = scanText.charCodeAt(scanIndex);
+			}
+			if (code === CLOSE_BRACKET) { scanIndex += 1; return; }
+			if (scanText.charCodeAt(scanIndex++) !== COMMA) throw new SyntaxError('Expected comma');
+		}
+	}
+	if (code === QUOTE) { skipString(); return; }
+	skipLiteral();
+}
+
 // JSON.parse deliberately accepts duplicate names by retaining the last one. The
 // bridge treats those as ambiguous identities, so scan the already-valid JSON
 // grammar before materialising the object.
 function assertNoDuplicateKeys(text) {
-	const length = text.length;
-	let index = 0;
-	const whitespace = () => { while (isWhitespace(text.charCodeAt(index))) index += 1; };
-	const string = () => {
-		const start = index;
-		if (text.charCodeAt(index++) !== QUOTE) throw new SyntaxError('Expected JSON string');
-		let literalName = true;
-		while (index < length) {
-			const code = text.charCodeAt(index++);
-			if (code === BACKSLASH) { literalName = false; index += 1; continue; }
-			if (code < 0x20) literalName = false;
-			if (code === QUOTE) {
-				const raw = text.slice(start + 1, index - 1);
-				// An unescaped, control-free name already equals its decoded form, so the
-				// escape-decoding parse is only needed for the rest.
-				return literalName ? raw : JSON.parse(text.slice(start, index));
-			}
-		}
-		throw new SyntaxError('Unterminated JSON string');
-	};
-	const literal = () => {
-		while (index < length) {
-			const code = text.charCodeAt(index);
-			if (code === COMMA || code === CLOSE_BRACKET || code === CLOSE_BRACE || isWhitespace(code)) break;
-			index += 1;
-		}
-	};
-	const value = () => {
-		whitespace();
-		if (text.charCodeAt(index) === OPEN_BRACE) {
-			index += 1;
-			const names = new Set();
-			whitespace();
-			if (text.charCodeAt(index) === CLOSE_BRACE) { index += 1; return; }
-			while (true) {
-				whitespace();
-				const name = string();
-				if (names.has(name)) throw new SyntaxError(`Duplicate JSON object key '${name}'`);
-				names.add(name);
-				whitespace();
-				if (text.charCodeAt(index++) !== COLON) throw new SyntaxError('Expected colon');
-				value();
-				whitespace();
-				if (text.charCodeAt(index) === CLOSE_BRACE) { index += 1; return; }
-				if (text.charCodeAt(index++) !== COMMA) throw new SyntaxError('Expected comma');
-			}
-		}
-		if (text.charCodeAt(index) === OPEN_BRACKET) {
-			index += 1;
-			whitespace();
-			if (text.charCodeAt(index) === CLOSE_BRACKET) { index += 1; return; }
-			while (true) {
-				value();
-				whitespace();
-				if (text.charCodeAt(index) === CLOSE_BRACKET) { index += 1; return; }
-				if (text.charCodeAt(index++) !== COMMA) throw new SyntaxError('Expected comma');
-			}
-		}
-		if (text.charCodeAt(index) === QUOTE) { string(); return; }
-		literal();
-	};
-	value();
-	whitespace();
-	if (index !== text.length) throw new SyntaxError('Unexpected trailing JSON content');
+	scanText = text;
+	scanLength = text.length;
+	scanIndex = 0;
+	keyStackTop = 0;
+	nextBackslash = text.indexOf('\\');
+	try {
+		scanValue();
+		skipWhitespace();
+		if (scanIndex !== scanLength) throw new SyntaxError('Unexpected trailing JSON content');
+	} finally {
+		scanText = '';
+		keyStackTop = 0;
+		nextBackslash = -1;
+	}
 }

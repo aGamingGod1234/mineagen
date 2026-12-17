@@ -1,7 +1,9 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
+import { types as nodeTypes } from 'node:util';
 
+import { markTrustedFrozenData } from './diagnostic-sanitizer.mjs';
 import { MAX_REFLEX_RULES } from './reflexes.mjs';
 
 import {
@@ -222,9 +224,45 @@ const SURVIVAL_FACT_PATH = new RegExp(`^survival\\.(?:${SURVIVAL_SIGNAL_VALUES.j
 const MAX_THREAT_ENTRIES = 8;
 const BLOCK_DETAIL_FIELDS = ['state', 'bounds', 'boundsTruncated', 'replaceable', 'fluid', 'appearance'];
 const MENU_DETAIL_FIELDS = ['containerId', 'stateId', 'slotCount', 'offset', 'hasMore', 'details'];
+const BLOCK_FACE_BITS = new Map(BLOCK_FACES.map((face, index) => [face, 1 << index]));
+const ENVELOPE_EXPECTED_KEYS = ['protocolVersion', 'serverInstanceId', 'agentId', 'type', 'messageId', 'payload'];
+const ENVELOPE_EXPECTED_SET = new Set(ENVELOPE_EXPECTED_KEYS);
+const OBSERVATION_ALLOWED = ['goalRevision', 'observedAtEpochMs', 'ready', 'status', 'eventSequence', 'attention', 'changedFacts', 'position', 'velocity', 'view', 'player', 'inventory', 'entities', 'blocks', 'landmarks', 'nearbyContainers', 'furnaces', 'routeMemory', 'world', 'currentAction', 'lastResult', 'interaction', 'coverage', 'perception', 'threats', 'survival', 'incomingProjectiles', 'heard', 'sighted', 'blockTags', 'deathScreen', 'sampleOnly', 'reflexes'];
+const OBSERVATION_BASE_REQUIRED = ['goalRevision', 'observedAtEpochMs', 'ready', 'status'];
+const OBSERVATION_LIVE_FORBIDDEN_WHEN_UNREADY = OBSERVATION_ALLOWED.slice(7).filter((field) => field !== 'deathScreen' && field !== 'sampleOnly');
+const OBSERVATION_READY_REQUIRED = OBSERVATION_ALLOWED.slice(4).filter((field) => !['interaction', 'landmarks', 'coverage', 'perception', 'threats', 'survival', 'incomingProjectiles', 'heard', 'sighted', 'blockTags', 'deathScreen', 'sampleOnly', 'furnaces', 'routeMemory', 'reflexes'].includes(field));
+const PLAYER_BASE_FIELDS = ['health', 'maxHealth', 'armor', 'foodLevel', 'saturation', 'gameMode', 'onGround', 'inWater', 'onFire', 'air', 'maxAir', 'suffocating', 'fallDistance', 'lastAttacker', 'effects'];
+const PLAYER_ALLOWED = [...PLAYER_BASE_FIELDS, ...PLAYER_DETAIL_FIELDS];
+const PLAYER_REQUIRED = PLAYER_BASE_FIELDS.filter((field) => field !== 'lastAttacker');
+const INVENTORY_ALLOWED = ['items', 'selectedItem', 'selectedSlot', 'tagCounts', 'food'];
+const INVENTORY_REQUIRED = ['items', 'selectedItem'];
+const INVENTORY_ITEM_ALLOWED = ['itemId', 'count', 'damage', 'maxDamage', 'slot', 'hotbar', 'tags', ...STACK_DETAIL_FIELDS];
+const INVENTORY_ITEM_REQUIRED = ['itemId', 'count', 'damage', 'maxDamage', 'slot'];
+const ENTITY_ALLOWED = ['uuid', 'type', 'name', 'distance', 'position', 'isPlayer', 'itemId', 'count', 'tags', ...ENTITY_DETAIL_FIELDS];
+const ENTITY_REQUIRED = ['uuid', 'type', 'name', 'distance', 'position'];
+const BLOCK_ALLOWED = ['x', 'y', 'z', 'blockId', 'placeableFaces', 'tags', 'small', ...BLOCK_DETAIL_FIELDS];
+const BLOCK_REQUIRED = ['x', 'y', 'z', 'blockId', 'placeableFaces'];
+const LANDMARK_ALLOWED = ['x', 'y', 'z', 'blockId', 'distance', 'bearing', 'elevation', 'tags'];
+const LANDMARK_REQUIRED = ['x', 'y', 'z', 'blockId', 'distance', 'bearing', 'elevation'];
+const WORLD_ALLOWED = ['dimension', 'biome', 'worldId', 'gameTime', 'dayTime', 'raining', 'thundering', 'difficulty', 'naturalRegeneration', 'reducedDebugInfo', 'sleep', 'simulationDistance'];
+const WORLD_REQUIRED = ['dimension', 'gameTime', 'dayTime', 'raining', 'thundering'];
+const VECTOR_KEYS = ['x', 'y', 'z'];
+const VIEW_KEYS = ['yaw', 'pitch'];
+const CURRENT_ACTION_ALLOWED = ['active', 'actionId', 'actionType'];
+const CURRENT_ACTION_REQUIRED = ['active'];
+const LAST_RESULT_ALLOWED = ['present', 'actionId', 'actionType', 'state', 'reasonCode', 'message'];
+const LAST_RESULT_REQUIRED = ['present'];
+const EXACT_KEY_SETS = new WeakMap();
+const FORBIDDEN_FACT_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
 function optionalObservedDetails(value, fields) {
-	return Object.fromEntries(fields.filter((field) => value[field] !== undefined).map((field) => [field, observedDetails(value[field], field)]));
+	const result = {};
+	for (let i = 0; i < fields.length; i += 1) {
+		const field = fields[i];
+		const child = value[field];
+		if (child !== undefined) result[field] = observedDetails(child, field);
+	}
+	return result;
 }
 
 function optionalMenuStackDetails(value, field) {
@@ -276,9 +314,14 @@ export function validateProtocolV2Envelope(value, { direction } = {}) {
 function validateEnvelopeHeader(value, direction) {
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_ENVELOPE', 'Protocol v2 envelope must be an object');
 	const keys = Object.keys(value);
-	const expectedKeys = ['protocolVersion', 'serverInstanceId', 'agentId', 'type', 'messageId', 'payload'];
-	for (const key of expectedKeys) if (!Object.hasOwn(value, key)) throw new ProtocolV2Error('MISSING_FIELD', `Protocol v2 envelope field '${key}' is required`);
-	for (const key of keys) if (!expectedKeys.includes(key)) throw new ProtocolV2Error('INVALID_FIELD', `Unknown protocol v2 envelope field '${key}'`);
+	for (let i = 0; i < ENVELOPE_EXPECTED_KEYS.length; i += 1) {
+		const key = ENVELOPE_EXPECTED_KEYS[i];
+		if (!Object.hasOwn(value, key)) throw new ProtocolV2Error('MISSING_FIELD', `Protocol v2 envelope field '${key}' is required`);
+	}
+	for (let i = 0; i < keys.length; i += 1) {
+		const key = keys[i];
+		if (!ENVELOPE_EXPECTED_SET.has(key)) throw new ProtocolV2Error('INVALID_FIELD', `Unknown protocol v2 envelope field '${key}'`);
+	}
 	if (value.protocolVersion !== MULTIPLEXED_PROTOCOL_VERSION) throw new ProtocolV2Error('UNSUPPORTED_VERSION', `Expected protocol version ${MULTIPLEXED_PROTOCOL_VERSION}`);
 	const serverInstanceId = requireIdentifier(value.serverInstanceId, 'serverInstanceId');
 	const agentId = requireIdentifier(value.agentId, 'agentId');
@@ -2232,19 +2275,26 @@ function observedDetails(value, field, depth = 0) {
 	if (value === null || typeof value === 'boolean') return value;
 	if (typeof value === 'number') return finiteNumber(value, field);
 	if (typeof value === 'string') return boundedText(value, field, 8192, 0);
-	if (Array.isArray(value)) return boundedArray(value, field, 256).map((entry) => observedDetails(entry, field, depth + 1));
-	if (!isPlainObject(value) || Object.keys(value).length > 256) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must contain bounded JSON facts`);
+	if (Array.isArray(value)) {
+		const arr = boundedArray(value, field, 256);
+		const out = new Array(arr.length);
+		for (let i = 0; i < arr.length; i += 1) out[i] = observedDetails(arr[i], field, depth + 1);
+		return out;
+	}
+	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must contain bounded JSON facts`);
+	const keys = Object.keys(value);
+	if (keys.length > 256) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must contain bounded JSON facts`);
 	const result = {};
-	for (const [key, child] of Object.entries(value)) {
-		if (['__proto__', 'prototype', 'constructor'].includes(key) || key.length > 256) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} contains an invalid fact key`);
-		result[key] = observedDetails(child, `${field}.${key}`, depth + 1);
+	for (let i = 0; i < keys.length; i += 1) {
+		const key = keys[i];
+		if (FORBIDDEN_FACT_KEYS.has(key) || key.length > 256) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} contains an invalid fact key`);
+		result[key] = observedDetails(value[key], `${field}.${key}`, depth + 1);
 	}
 	return result;
 }
 
 function normalizeObservation(value) {
-	const allowed = ['goalRevision', 'observedAtEpochMs', 'ready', 'status', 'eventSequence', 'attention', 'changedFacts', 'position', 'velocity', 'view', 'player', 'inventory', 'entities', 'blocks', 'landmarks', 'nearbyContainers', 'furnaces', 'routeMemory', 'world', 'currentAction', 'lastResult', 'interaction', 'coverage', 'perception', 'threats', 'survival', 'incomingProjectiles', 'heard', 'sighted', 'blockTags', 'deathScreen', 'sampleOnly', 'reflexes'];
-	exactKeys(value, allowed, ['goalRevision', 'observedAtEpochMs', 'ready', 'status'], 'observation');
+	exactKeys(value, OBSERVATION_ALLOWED, OBSERVATION_BASE_REQUIRED, 'observation');
 	const normalized = {
 		goalRevision: revision(value.goalRevision, 'goalRevision'),
 		observedAtEpochMs: nonnegativeInteger(value.observedAtEpochMs, 'observedAtEpochMs'),
@@ -2253,14 +2303,19 @@ function normalizeObservation(value) {
 	};
 	if (!normalized.ready) {
 		if (value.deathScreen !== undefined) normalized.deathScreen = observedDetails(value.deathScreen, 'deathScreen');
-		for (const key of allowed.slice(7).filter(field => !['deathScreen', 'sampleOnly'].includes(field))) if (Object.hasOwn(value, key)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'Unavailable observation must not contain live entity fields');
+		for (let i = 0; i < OBSERVATION_LIVE_FORBIDDEN_WHEN_UNREADY.length; i += 1) {
+			if (Object.hasOwn(value, OBSERVATION_LIVE_FORBIDDEN_WHEN_UNREADY[i])) throw new ProtocolV2Error('INVALID_PAYLOAD', 'Unavailable observation must not contain live entity fields');
+		}
 		if (Object.hasOwn(value, 'eventSequence')) normalized.eventSequence = positiveInteger(value.eventSequence, 'eventSequence');
 		if (Object.hasOwn(value, 'attention')) normalized.attention = boolean(value.attention, 'attention');
 		if (normalized.attention === false && Array.isArray(value.changedFacts) && value.changedFacts.length > 0) throw new ProtocolV2Error('INVALID_PAYLOAD', 'Non-attention observation cannot contain changedFacts');
 		if (Object.hasOwn(value, 'changedFacts')) normalized.changedFacts = changedFactPaths(value.changedFacts);
 		return normalized;
 	}
-	for (const key of allowed.slice(4).filter((field) => !['interaction', 'landmarks', 'coverage', 'perception', 'threats', 'survival', 'incomingProjectiles', 'heard', 'sighted', 'blockTags', 'deathScreen', 'sampleOnly', 'furnaces', 'routeMemory', 'reflexes'].includes(field))) if (!Object.hasOwn(value, key)) throw new ProtocolV2Error('MISSING_FIELD', `observation field '${key}' is required when ready`);
+	for (let i = 0; i < OBSERVATION_READY_REQUIRED.length; i += 1) {
+		const key = OBSERVATION_READY_REQUIRED[i];
+		if (!Object.hasOwn(value, key)) throw new ProtocolV2Error('MISSING_FIELD', `observation field '${key}' is required when ready`);
+	}
 	normalized.eventSequence = positiveInteger(value.eventSequence, 'eventSequence');
 	normalized.attention = boolean(value.attention, 'attention');
 	if (!normalized.attention && Array.isArray(value.changedFacts) && value.changedFacts.length > 0) throw new ProtocolV2Error('INVALID_PAYLOAD', 'Non-attention observation cannot contain changedFacts');
@@ -2272,7 +2327,7 @@ function normalizeObservation(value) {
 	}
 	normalized.position = vector(value.position, 'position');
 	normalized.velocity = vector(value.velocity, 'velocity');
-	normalized.view = numericObject(value.view, 'view', ['yaw', 'pitch']);
+	normalized.view = numericObject(value.view, 'view', VIEW_KEYS);
 	normalized.player = playerObservation(value.player);
 	normalized.inventory = inventoryObservation(value.inventory);
 	normalized.entities = boundedArray(value.entities, 'entities', MAX_ENTITIES).map(entityObservation);
@@ -2999,19 +3054,18 @@ function protocolAction(value) {
 
 function deepFreeze(value) {
 	if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value;
-	for (const child of Object.values(value)) deepFreeze(child);
-	return Object.freeze(value);
+	if (Array.isArray(value)) {
+		for (let i = 0; i < value.length; i += 1) deepFreeze(value[i]);
+	} else {
+		const keys = Object.keys(value);
+		for (let i = 0; i < keys.length; i += 1) deepFreeze(value[keys[i]]);
+	}
+	return markTrustedFrozenData(Object.freeze(value));
 }
 
 function playerObservation(value) {
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'player must be an object');
-	const allowed = [
-		'health', 'maxHealth', 'armor', 'foodLevel', 'saturation', 'gameMode',
-		'onGround', 'inWater', 'onFire', 'air', 'maxAir', 'suffocating',
-		'fallDistance', 'lastAttacker', 'effects',
-	];
-	const required = allowed.filter((field) => field !== 'lastAttacker');
-	exactKeys(value, [...allowed, ...PLAYER_DETAIL_FIELDS], required, 'player');
+	exactKeys(value, PLAYER_ALLOWED, PLAYER_REQUIRED, 'player');
 	const normalized = {
 		...optionalObservedDetails(value, PLAYER_DETAIL_FIELDS),
 		health: finiteNumber(value.health, 'player.health'),
@@ -3085,15 +3139,10 @@ export function expandInventoryMarker(baselines, agentId, payload) {
 
 function inventoryObservation(value) {
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'inventory must be an object');
-	exactKeys(value, ['items', 'selectedItem', 'selectedSlot', 'tagCounts', 'food'], ['items', 'selectedItem'], 'inventory');
+	exactKeys(value, INVENTORY_ALLOWED, INVENTORY_REQUIRED, 'inventory');
 	const normalizedInventory = {
 		items: boundedArray(value.items, 'inventory.items', MAX_INVENTORY_SUMMARIES).map((item, index) => {
-			exactKeys(
-				item,
-				['itemId', 'count', 'damage', 'maxDamage', 'slot', 'hotbar', 'tags', ...STACK_DETAIL_FIELDS],
-				['itemId', 'count', 'damage', 'maxDamage', 'slot'],
-				`inventory.items[${index}]`,
-			);
+			exactKeys(item, INVENTORY_ITEM_ALLOWED, INVENTORY_ITEM_REQUIRED, `inventory.items[${index}]`);
 			const slot = Number.isSafeInteger(item.slot)
 				? nonnegativeInteger(item.slot, `inventory.items[${index}].slot`)
 				: requireIdentifier(item.slot, `inventory.items[${index}].slot`);
@@ -3134,12 +3183,7 @@ function inventoryFoodObservation(value) {
 function entityObservation(value, index) {
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', `entities[${index}] must be an object`);
 	const field = `entities[${index}]`;
-	exactKeys(
-		value,
-		['uuid', 'type', 'name', 'distance', 'position', 'isPlayer', 'itemId', 'count', 'tags', ...ENTITY_DETAIL_FIELDS],
-		['uuid', 'type', 'name', 'distance', 'position'],
-		field,
-	);
+	exactKeys(value, ENTITY_ALLOWED, ENTITY_REQUIRED, field);
 	const type = requireIdentifier(value.type, `${field}.type`);
 	const normalized = {
 		...optionalObservedDetails(value, ENTITY_DETAIL_FIELDS),
@@ -3168,14 +3212,19 @@ function entityObservation(value, index) {
 function blockObservation(value, index, blockTags = null) {
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', `blocks[${index}] must be an object`);
 	const field = `blocks[${index}]`;
-	exactKeys(value, ['x', 'y', 'z', 'blockId', 'placeableFaces', 'tags', 'small', ...BLOCK_DETAIL_FIELDS], ['x', 'y', 'z', 'blockId', 'placeableFaces'], field);
-	const placeableFaces = boundedArray(value.placeableFaces, `${field}.placeableFaces`, BLOCK_FACES.length)
-		.map((face, faceIndex) => {
-			const normalized = requireIdentifier(face, `${field}.placeableFaces[${faceIndex}]`);
-			if (!BLOCK_FACES.includes(normalized)) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field}.placeableFaces contains unsupported face '${normalized}'`);
-			return normalized;
-		});
-	if (new Set(placeableFaces).size !== placeableFaces.length) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field}.placeableFaces must be unique`);
+	exactKeys(value, BLOCK_ALLOWED, BLOCK_REQUIRED, field);
+	const rawFaces = boundedArray(value.placeableFaces, `${field}.placeableFaces`, BLOCK_FACES.length);
+	const faceCount = rawFaces.length;
+	const placeableFaces = new Array(faceCount);
+	let faceMask = 0;
+	for (let faceIndex = 0; faceIndex < faceCount; faceIndex += 1) {
+		const normalized = requireIdentifier(rawFaces[faceIndex], `${field}.placeableFaces[${faceIndex}]`);
+		const bit = BLOCK_FACE_BITS.get(normalized);
+		if (bit === undefined) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field}.placeableFaces contains unsupported face '${normalized}'`);
+		if ((faceMask & bit) !== 0) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field}.placeableFaces must be unique`);
+		faceMask |= bit;
+		placeableFaces[faceIndex] = normalized;
+	}
 	const normalized = {
 		...optionalObservedDetails(value, BLOCK_DETAIL_FIELDS),
 		x: integer(value.x, `${field}.x`),
@@ -3197,7 +3246,7 @@ function blockObservation(value, index, blockTags = null) {
 function landmarkObservation(value, index, blockTags = null) {
 	const field = `landmarks[${index}]`;
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must be an object`);
-	exactKeys(value, ['x', 'y', 'z', 'blockId', 'distance', 'bearing', 'elevation', 'tags'], ['x', 'y', 'z', 'blockId', 'distance', 'bearing', 'elevation'], field);
+	exactKeys(value, LANDMARK_ALLOWED, LANDMARK_REQUIRED, field);
 	const normalized = {
 		x: integer(value.x, `${field}.x`),
 		y: integer(value.y, `${field}.y`),
@@ -3215,11 +3264,26 @@ function landmarkObservation(value, index, blockTags = null) {
 }
 
 function observationTags(value, field) {
-	const tags = boundedArray(value, field, MAX_OBSERVATION_TAGS).map((tag, index) => {
+	const raw = boundedArray(value, field, MAX_OBSERVATION_TAGS);
+	const len = raw.length;
+	const tags = new Array(len);
+	for (let index = 0; index < len; index += 1) {
+		const tag = raw[index];
 		if (typeof tag !== 'string' || !tag.startsWith('#') || tag.length < 2 || tag.length > MAX_IDENTIFIER_LENGTH) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field}[${index}] must be a tag identifier`);
-		return tag;
-	});
-	if (new Set(tags).size !== tags.length) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must be unique`);
+		tags[index] = tag;
+	}
+	if (len > 1) {
+		if (len <= 8) {
+			for (let i = 0; i < len - 1; i += 1) {
+				const tag = tags[i];
+				for (let j = i + 1; j < len; j += 1) {
+					if (tags[j] === tag) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must be unique`);
+				}
+			}
+		} else if (new Set(tags).size !== len) {
+			throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must be unique`);
+		}
+	}
 	return tags;
 }
 
@@ -3275,7 +3339,7 @@ const WORLD_DIFFICULTIES = new Set(['peaceful', 'easy', 'normal', 'hard']);
 
 function worldObservation(value) {
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'world must be an object');
-	exactKeys(value, ['dimension', 'biome', 'worldId', 'gameTime', 'dayTime', 'raining', 'thundering', 'difficulty', 'naturalRegeneration', 'reducedDebugInfo', 'sleep', 'simulationDistance'], ['dimension', 'gameTime', 'dayTime', 'raining', 'thundering'], 'world');
+	exactKeys(value, WORLD_ALLOWED, WORLD_REQUIRED, 'world');
 	if (value.difficulty !== undefined && !WORLD_DIFFICULTIES.has(value.difficulty)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'world.difficulty is invalid');
 	return { ...optionalObservedDetails(value, ['worldId', 'reducedDebugInfo']), dimension: requireIdentifier(value.dimension, 'world.dimension'),
 		...(value.biome === undefined ? {} : { biome: requireIdentifier(value.biome, 'world.biome') }), gameTime: nonnegativeInteger(value.gameTime, 'world.gameTime'), dayTime: nonnegativeInteger(value.dayTime, 'world.dayTime'), raining: boolean(value.raining, 'world.raining'), thundering: boolean(value.thundering, 'world.thundering'),
@@ -3293,7 +3357,7 @@ function sleepRules(value) {
 
 function currentActionObservation(value) {
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'currentAction must be an object');
-	exactKeys(value, ['active', 'actionId', 'actionType'], ['active'], 'currentAction');
+	exactKeys(value, CURRENT_ACTION_ALLOWED, CURRENT_ACTION_REQUIRED, 'currentAction');
 	const active = boolean(value.active, 'currentAction.active');
 	if (!active && Object.keys(value).length !== 1) throw new ProtocolV2Error('INVALID_PAYLOAD', 'Inactive currentAction cannot contain action fields');
 	return active ? { active, actionId: requireIdentifier(value.actionId, 'currentAction.actionId'), actionType: requireIdentifier(value.actionType, 'currentAction.actionType') } : { active };
@@ -3301,20 +3365,25 @@ function currentActionObservation(value) {
 
 function lastResultObservation(value) {
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'lastResult must be an object');
-	exactKeys(value, ['present', 'actionId', 'actionType', 'state', 'reasonCode', 'message'], ['present'], 'lastResult');
+	exactKeys(value, LAST_RESULT_ALLOWED, LAST_RESULT_REQUIRED, 'lastResult');
 	const present = boolean(value.present, 'lastResult.present');
 	if (!present && Object.keys(value).length !== 1) throw new ProtocolV2Error('INVALID_PAYLOAD', 'Empty lastResult cannot contain result fields');
 	return present ? { present, actionId: requireIdentifier(value.actionId, 'lastResult.actionId'), actionType: requireIdentifier(value.actionType, 'lastResult.actionType'), state: boundedText(value.state, 'lastResult.state', MAX_REASON_CODE_LENGTH), reasonCode: boundedText(value.reasonCode, 'lastResult.reasonCode', MAX_REASON_CODE_LENGTH), message: boundedText(value.message, 'lastResult.message', MAX_RESULT_MESSAGE_LENGTH, 0) } : { present };
 }
 
 function vector(value, field) {
-	return numericObject(value, field, ['x', 'y', 'z']);
+	return numericObject(value, field, VECTOR_KEYS);
 }
 
 function numericObject(value, field, keys) {
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must be an object`);
 	exactKeys(value, keys, keys, field);
-	return Object.fromEntries(keys.map((key) => [key, finiteNumber(value[key], `${field}.${key}`)]));
+	const result = {};
+	for (let i = 0; i < keys.length; i += 1) {
+		const key = keys[i];
+		result[key] = finiteNumber(value[key], `${field}.${key}`);
+	}
+	return result;
 }
 
 function schemaDriftError(code, message, discard) {
@@ -3325,11 +3394,26 @@ function schemaDriftError(code, message, discard) {
 
 function exactKeys(value, allowed, required, field) {
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must be an object`);
-	for (const key of Object.keys(value)) if (!allowed.includes(key)) {
-		observedDetails({ [key]: value[key] }, field);
-		throw schemaDriftError('INVALID_PAYLOAD_FIELD', `Unknown ${field} field '${key}'`, () => { delete value[key]; });
+	const keys = Object.keys(value);
+	let allowedSet = null;
+	if (allowed.length > 6) {
+		allowedSet = EXACT_KEY_SETS.get(allowed);
+		if (allowedSet === undefined) {
+			allowedSet = new Set(allowed);
+			EXACT_KEY_SETS.set(allowed, allowedSet);
+		}
 	}
-	for (const key of required) if (!Object.hasOwn(value, key)) throw new ProtocolV2Error('MISSING_FIELD', `${field} field '${key}' is required`);
+	for (let i = 0; i < keys.length; i += 1) {
+		const key = keys[i];
+		if (allowedSet !== null ? !allowedSet.has(key) : !allowed.includes(key)) {
+			observedDetails({ [key]: value[key] }, field);
+			throw schemaDriftError('INVALID_PAYLOAD_FIELD', `Unknown ${field} field '${key}'`, () => { delete value[key]; });
+		}
+	}
+	for (let i = 0; i < required.length; i += 1) {
+		const key = required[i];
+		if (!Object.hasOwn(value, key)) throw new ProtocolV2Error('MISSING_FIELD', `${field} field '${key}' is required`);
+	}
 }
 
 function boundedArray(value, field, maximum) {
@@ -3338,12 +3422,13 @@ function boundedArray(value, field, maximum) {
 }
 
 function isExactArray(value) {
-	if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) return false;
-	const expected = ['length', ...Array.from({ length: value.length }, (_, index) => String(index))].sort();
-	const keys = Reflect.ownKeys(value);
-	if (keys.some((key) => typeof key !== 'string') || keys.map(String).sort().join('\u0000') !== expected.join('\u0000')) return false;
-	for (let index = 0; index < value.length; index += 1) {
-		const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+	if (!Array.isArray(value) || nodeTypes.isProxy(value) || Object.getPrototypeOf(value) !== Array.prototype) return false;
+	const length = value.length;
+	// Every array has own key 'length'; verifying each 0..length-1 is an own plain data element plus ownKeys.length === length + 1
+	// proves by pigeonhole that there are no holes, symbol keys, or custom properties.
+	if (Reflect.ownKeys(value).length !== length + 1) return false;
+	for (let index = 0; index < length; index += 1) {
+		const descriptor = Object.getOwnPropertyDescriptor(value, index);
 		if (!descriptor || !Object.hasOwn(descriptor, 'value') || !descriptor.enumerable || !descriptor.writable || !descriptor.configurable) return false;
 	}
 	return true;
@@ -3367,7 +3452,7 @@ function boundedCodePointText(value, field, maximum, allowBlank = false) {
 	// A code point is at most two UTF-16 units, so a longer string cannot fit and is not spread into an array.
 	if (value.length > maximum * 2) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must contain at most ${maximum} code points`);
 	if (!allowBlank && value.trim().length === 0) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must not be blank`);
-	if ([...value].length > maximum) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must contain at most ${maximum} code points`);
+	if (value.length > maximum && [...value].length > maximum) throw new ProtocolV2Error('INVALID_PAYLOAD', `${field} must contain at most ${maximum} code points`);
 	return value;
 }
 
@@ -3493,14 +3578,16 @@ function authenticationToken(value, field) {
 }
 
 function requireText(value, field, maximum) {
-	if (typeof value !== 'string' || value.trim().length === 0 || value.length > maximum) throw new ProtocolV2Error('INVALID_FIELD', `${field} must be nonblank and at most ${maximum} characters`);
+	if (typeof value !== 'string' || value.length === 0 || value.length > maximum) throw new ProtocolV2Error('INVALID_FIELD', `${field} must be nonblank and at most ${maximum} characters`);
+	const first = value.charCodeAt(0);
+	if ((first <= 0x20 || first >= 0xa0) && value.trim().length === 0) throw new ProtocolV2Error('INVALID_FIELD', `${field} must be nonblank and at most ${maximum} characters`);
 	return value;
 }
 
 function requireTraceId(value) {
 	if (typeof value !== 'string' || value.trim().length === 0) throw new ProtocolV2Error('INVALID_FIELD', 'traceId must be nonblank');
 	if (Buffer.byteLength(value, 'utf8') > 128) throw new ProtocolV2Error('INVALID_FIELD', 'traceId must be at most 128 UTF-8 bytes');
-	if ([...value].some((character) => /[\u0000-\u001f\u007f]/u.test(character))) throw new ProtocolV2Error('INVALID_FIELD', 'traceId contains control characters');
+	if (/[\u0000-\u001f\u007f]/.test(value)) throw new ProtocolV2Error('INVALID_FIELD', 'traceId contains control characters');
 	return value;
 }
 

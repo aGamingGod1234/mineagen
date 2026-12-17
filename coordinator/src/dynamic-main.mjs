@@ -5103,7 +5103,7 @@ export function createJsonlAudit(filePath, metadata, dependencies = {}) {
 			const safeMetadata = sanitizeDiagnosticValue(metadata);
 			const row = Object.assign(Object.create(null),
 				safeMetadata !== null && typeof safeMetadata === 'object' && !Array.isArray(safeMetadata) ? safeMetadata : {},
-				{ direction: sanitizeDiagnosticValue(direction), envelope: sanitizeDiagnosticValue(envelope) });
+				{ direction: sanitizeDiagnosticValue(direction, { rescanEnv: false }), envelope: sanitizeDiagnosticValue(envelope, { rescanEnv: false }) });
 			const encoded = `${JSON.stringify(row)}\n`;
 			if (CRITICAL_AUDIT_TYPES.has(row.envelope?.type)) writeCritical(encoded);
 			else queue.submit(async () => { await requireReady(); await sink.append(encoded, { encoding: 'utf8', flag: 'a' }); });
