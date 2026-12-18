@@ -253,11 +253,16 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			// late is sent at once.
 			if (Number.isFinite(call.atMs) && call.atMs > now() - t0) await s.clock.sleep(call.atMs - (now() - t0));
 			// afterLavaMs: the call waits (up to 15 s) for the body's first lava contact, then this long, and is sent only while
-			// the body is still at or in the lava's surface (a swimming body bobs clear of its feet cell): an order arriving
-			// mid-escape, the case the lava reflex must hold until the body is out.
+			// the body still touches lava at a corner of its box (a swimming body bobs clear of its feet cell, and a pool's edge
+			// touches it from the side): an order arriving mid-escape, which the lava reflex must hold until the body is out.
 			if (Number.isFinite(call.afterLavaMs)) {
-				const atLava = async () => (await inLava())
-					|| /passed/i.test(String(await s.command(`execute at ${AGENT} if block ~ ~-0.4 ~ minecraft:lava`).catch(() => '')));
+				// Lava at the body's box corners (±0.3) at its feet, waist and just under it: contact from the side counts too.
+				const atLava = async () => {
+					for (const dy of [0, 0.5, -0.4]) for (const dx of [-0.3, 0.3]) for (const dz of [-0.3, 0.3]) {
+						if (/passed/i.test(String(await s.command(`execute at ${AGENT} if block ~${dx} ~${dy} ~${dz} minecraft:lava`).catch(() => '')))) return true;
+					}
+					return false;
+				};
 				const waitUntil = now() + 15_000;
 				while (now() < waitUntil && !(await atLava())) await s.clock.sleep(100);
 				if (call.afterLavaMs > 0) await s.clock.sleep(call.afterLavaMs);
