@@ -4299,7 +4299,7 @@ final class ReflexActions {
 		 * Ticks swimming at a cell without closing a quarter block on it before a step is made instead. Not at once for a
 		 * landing two up: a one-wide hole's swim found its way out in half a second where cutting at once took two.
 		 */
-		static final int STALL_TICKS = 20;
+		static final int STALL_TICKS = 10;
 		/** Ticks a block placement into the lava may take (aim and click) before the reflex mines a step instead. */
 		static final int PLACE_TICKS = 15;
 		/** The lava cell a held block goes into; its top is the step. Null when the step is mined into a wall. */
@@ -4309,6 +4309,8 @@ final class ReflexActions {
 		private BlockPos cutLanding;
 		private boolean cutting;
 		private boolean cutTried;
+		/** Walked on from the step it made to footing clear of the pool (once per firing). */
+		private boolean walkedOn;
 		private BlockPos cutTarget;
 		private int cutTicks;
 		private int cutLimit;
@@ -4405,8 +4407,10 @@ final class ReflexActions {
 				if (contact == null && !flowing) {
 					// Out of the hazard but still in the air (jumped out over a drop): landing is part of getting out.
 					if (!player.onGround() && !player.isInWater() && hazard != null) return Step.running("landing out of " + hazard);
-					if (hazard != null && player.isOnFire() && safeFooting(player)) return holdBurning("out of " + hazard, context, player, input);
-					return Step.done("not touching fire or lava" + plugNote() + burnRemaining(player));
+					Step walkOn = walkOn(player);
+					if (walkOn != null) return walkOn;
+					if (hazard != null && player.isOnFire() && safeFooting(player)) return holdBurning("out of " + hazard + madeNote(), context, player, input);
+					return Step.done("not touching fire or lava" + plugNote() + madeNote() + burnRemaining(player));
 				}
 				hazard = contact != null ? contact.wire : HazardExits.Contact.LAVA.wire;
 				GridPosition feet = SafeStep.feet(player);
@@ -4462,7 +4466,7 @@ final class ReflexActions {
 			}
 			if (player.isInLava()) {
 				GridPosition next = walk.next(player);
-				if (next != null && cutLanding == null && stalled(player, next) && startCut(player)) {
+				if (next != null && cutLanding == null && (placeableClimb(player, next) || stalled(player, next)) && startCut(player)) {
 					Step cut = cut(player, input);
 					if (cut != null) return cut;
 					walkToCut(player);
@@ -4491,9 +4495,9 @@ final class ReflexActions {
 				walk = null;
 				return Step.running("not clear of " + hazard + " yet; checking footing");
 			}
-			String out = "out of " + hazard + " at " + exit.x() + "," + exit.y() + "," + exit.z()
-					+ (cutLanding != null && cutLanding.getX() == exit.x() && cutLanding.getY() == exit.y() && cutLanding.getZ() == exit.z()
-							? placeTarget != null ? " on a block it put into the lava" : " on a step it cut into the wall" : "");
+			Step walkOn = walkOn(player);
+			if (walkOn != null) return walkOn;
+			String out = "out of " + hazard + " at " + exit.x() + "," + exit.y() + "," + exit.z() + madeNote();
 			if (player.isOnFire() && safeFooting(player)) return holdBurning(out, context, player, input);
 			return Step.done(out + burnRemaining(player));
 		}
@@ -4505,6 +4509,59 @@ final class ReflexActions {
 				if (player.level().getFluidState(feet.above(dy)).is(net.minecraft.tags.FluidTags.LAVA)) return feet.getY() + dy;
 			}
 			return null;
+		}
+
+		/**
+		 * A landing two or more above the lava (out of a swimming body's reach) with a block in hand and a lava cell beside
+		 * to put it in: one click makes a step one up, so the reflex does not first spend a stall's lava hits swimming.
+		 */
+		private static boolean placeableClimb(ServerPlayer player, GridPosition next) {
+			Integer top = lavaTop(player);
+			return top != null && next.y() >= top + 2 && PlaceBlock.blockSlot(player, null) >= 0 && placeSite(player) != null;
+		}
+
+		/** Lava beside the cell's feet or head, or beside or under the floor it stands on (a step back down into a pool). */
+		private static boolean lavaNear(ServerPlayer player, GridPosition cell) {
+			BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+			for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 1; dy++) {
+				if (player.level().getFluidState(at.set(cell.x() + dx, cell.y() + dy, cell.z() + dz)).is(net.minecraft.tags.FluidTags.LAVA)) return true;
+			}
+			return false;
+		}
+
+		/**
+		 * On a step it made, still beside the pool: the nearest reachable footing with no lava beside it or a step below it,
+		 * walked to before standing out the burn (an order sent from the pool would otherwise walk the body back in). Null when none.
+		 */
+		private GridPosition clearOfPool(ServerPlayer player, Map<GridPosition, GridPosition> reach, GridPosition feet) {
+			LavaSpread.Prediction flow = LavaSpread.reach(player);
+			for (GridPosition cell : reach.keySet()) {
+				if (cell.equals(feet) || !fireFree(player, cell) || lavaBelow(player, cell) || lavaAbove(player, cell) || flowReaches(flow, cell)) continue;
+				if (!lavaNear(player, cell)) return cell;
+			}
+			return null;
+		}
+
+		/** Up on the step it made, still at the pool's edge: walk on to footing clear of it before standing out the burn. */
+		private Step walkOn(ServerPlayer player) {
+			if (cutLanding == null || cutting || walkedOn || !HazardExits.Contact.LAVA.wire.equals(hazard) || !lavaNear(player, SafeStep.feet(player))) return null;
+			walkedOn = true;
+			GridPosition feet = SafeStep.feet(player);
+			Map<GridPosition, GridPosition> reach = SafeStep.reachable(player, LEAVE_FIRE_STEPS, MAX_PATH_CELLS);
+			GridPosition clear = clearOfPool(player, reach, feet);
+			if (clear == null) return null;
+			exit = clear;
+			exitOut = true;
+			List<GridPosition> path = SafeStep.pathTo(reach, clear);
+			walk = new PathWalk(path.isEmpty() ? List.of(clear) : path, 0.1D);
+			return Step.running("off the step it made, walking clear of the pool to " + clear.x() + "," + clear.y() + "," + clear.z());
+		}
+
+		/** What the reflex made to get out, for the result: the block it placed or the step it mined. */
+		private String madeNote() {
+			if (cutLanding == null || cutting) return "";
+			return placeTarget != null ? "; got out by putting a block into the lava at " + placeTarget.toShortString()
+					: "; got out by mining a step at " + cutLanding.toShortString() + " (" + cutBroken + " block(s) mined)";
 		}
 
 		/** Swimming at {@code next} has closed less than a quarter block for {@link #STALL_TICKS} ticks. */
@@ -4648,6 +4705,7 @@ final class ReflexActions {
 				if (!level.getBlockState(at).getCollisionShape(level, at).isEmpty()) cell = at;
 			}
 			if (cell == null) {
+				if (cutTarget != null) cutBroken++;
 				cutting = false;
 				return null;
 			}
