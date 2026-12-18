@@ -104,33 +104,52 @@ final class NodeVoiceWorkerIntegrationVerification {
 	}
 
 	private static int verifyReadinessCleanup() throws Exception {
-		for (String mode : new String[] { "early-exit", "invalid-line", "silent" }) {
-			Process child = new ProcessBuilder(
-					java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-					"-cp", System.getProperty("java.class.path"), ReadinessFixture.class.getName(), mode
-			).redirectErrorStream(true).start();
-			CompletableFuture<Throwable> outcome = new CompletableFuture<>();
-			Thread verifier = Thread.ofVirtual().start(() -> {
-				try {
-					verify(child, Duration.ofSeconds(1));
-					outcome.complete(null);
-				} catch (Throwable failure) {
-					outcome.complete(failure);
-				}
-			});
-			try {
-				Throwable failure = outcome.get(5, TimeUnit.SECONDS);
-				assertEquals(true, mode.equals("silent") ? failure instanceof TimeoutException
-						: failure instanceof AssertionError, mode + " preserves readiness failure");
-				assertEquals(false, child.isAlive(), mode + " terminates its owned fixture");
-			} finally {
-				// Only this directly created process is eligible for cleanup, including on regression.
-				terminate(child);
-				verifier.join(3_000L);
-				assertEquals(false, verifier.isAlive(), "readiness verifier cleanup finishes");
+		String[] modes = { "early-exit", "invalid-line", "silent" };
+		String javaBin = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString();
+		String classPath = System.getProperty("java.class.path");
+		try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+			java.util.List<Future<Integer>> tasks = new java.util.ArrayList<>(modes.length);
+			for (String mode : modes) {
+				tasks.add(pool.submit(() -> {
+					Process child = new ProcessBuilder(
+							javaBin, "-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
+							"-cp", classPath, ReadinessFixture.class.getName(), mode
+					).redirectErrorStream(true).start();
+					CompletableFuture<Throwable> outcome = new CompletableFuture<>();
+					Thread verifier = Thread.ofVirtual().start(() -> {
+						try {
+							verify(child, Duration.ofMillis(mode.equals("silent") ? 250 : 2_000));
+							outcome.complete(null);
+						} catch (Throwable failure) {
+							outcome.complete(failure);
+						}
+					});
+					try {
+						Throwable failure = outcome.get(5, TimeUnit.SECONDS);
+						assertEquals(true, mode.equals("silent") ? failure instanceof TimeoutException
+								: failure instanceof AssertionError, mode + " preserves readiness failure");
+						assertEquals(false, child.isAlive(), mode + " terminates its owned fixture");
+						return 3;
+					} finally {
+						// Only this directly created process is eligible for cleanup, including on regression.
+						terminate(child);
+						verifier.join(3_000L);
+						assertEquals(false, verifier.isAlive(), "readiness verifier cleanup finishes");
+					}
+				}));
 			}
+			int total = 0;
+			for (Future<Integer> task : tasks) {
+				try {
+					total += task.get();
+				} catch (java.util.concurrent.ExecutionException execution) {
+					if (execution.getCause() instanceof Exception e) throw e;
+					if (execution.getCause() instanceof Error e) throw e;
+					throw new RuntimeException(execution.getCause());
+				}
+			}
+			return total;
 		}
-		return 9;
 	}
 
 	public static final class ReadinessFixture {

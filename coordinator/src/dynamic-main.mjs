@@ -252,11 +252,13 @@ export class DynamicCoordinator extends EventEmitter {
 	#usageLedger;
 	#lastCatalog = null;
 	#lastRosterTraceAt = 0;
+	#dangerSteerIntervalMs;
 
-	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, codexControlProtocol = 'native_tools', memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, benchmarkRecorder = null, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null }) {
+	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, codexControlProtocol = 'native_tools', memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, benchmarkRecorder = null, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null, dangerSteerIntervalMs = undefined }) {
 		super();
 		if (thinkFreezeFactory !== null && typeof thinkFreezeFactory !== 'function') throw new TypeError('thinkFreezeFactory must be a function or null');
 		this.#thinkFreezeFactory = thinkFreezeFactory;
+		this.#dangerSteerIntervalMs = dangerSteerIntervalMs;
 		this.#memoryDirectory = memoryDirectory;
 		this.#decisionLog = decisionLog;
 		if (providerCliHealth !== null && typeof providerCliHealth.check !== 'function') throw new TypeError('providerCliHealth.check must be a function');
@@ -2164,7 +2166,7 @@ export class DynamicCoordinator extends EventEmitter {
 			steerRequest: null,
 			steerPromise: null,
 			// Repeated damage/threat steers into this turn fold into one summary (see danger-steer-coalescer.mjs).
-			dangerSteer: new DangerSteerCoalescer(),
+			dangerSteer: new DangerSteerCoalescer(this.#dangerSteerIntervalMs === undefined ? undefined : { intervalMs: this.#dangerSteerIntervalMs }),
 			dangerSteerTimer: null,
 			preparationPromise: null,
 			traceId: planningTraceId(record.agentId, record.goalRevision, request.lifecycleGeneration, 'native'),
@@ -4954,6 +4956,7 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		kitHabit: kitHabitEnabled(coordinatorEnvironment),
 		thinkFreezeFactory: thinkFreezeEnabled(coordinatorEnvironment) ? (options) => createServerThinkFreeze({ ...options, environment: coordinatorEnvironment }) : null,
 		clearWakeHoldTimeout: dependencies.clearWakeHoldTimeout,
+		...(dependencies.dangerSteerIntervalMs === undefined ? {} : { dangerSteerIntervalMs: dependencies.dangerSteerIntervalMs }),
 		taskRequestTimeoutMs: dependencies.taskRequestTimeoutMs,
 		maxPendingAgentOperations: dependencies.maxPendingAgentOperations,
 		maxPendingAgentTransactions: dependencies.maxPendingAgentTransactions,

@@ -96,6 +96,29 @@ test('one sign-in, an API key, or an ordinary failure never switches', async () 
 async function blockedTurnRun(code, failover) {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
+	let nowMs = Date.now();
+	let nextTimerId = 0;
+	const pending = new Map();
+	const goalSchedule = (callback, delay) => {
+		const id = ++nextTimerId;
+		pending.set(id, { id, callback, due: nowMs + Math.max(0, delay) });
+		return id;
+	};
+	const cancelGoalSchedule = (id) => { pending.delete(id); };
+	const advance = async (ms) => {
+		const target = nowMs + ms;
+		while (true) {
+			let earliest = null;
+			for (const entry of pending.values()) {
+				if (entry.due <= target && (earliest === null || entry.due < earliest.due || (entry.due === earliest.due && entry.id < earliest.id))) earliest = entry;
+			}
+			if (earliest === null) break;
+			pending.delete(earliest.id);
+			nowMs = earliest.due;
+			await earliest.callback();
+		}
+		nowMs = target;
+	};
 	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		if (planner.requests.length === 1) throw Object.assign(new Error('provider refused the turn'), { code });
@@ -104,7 +127,8 @@ async function blockedTurnRun(code, failover) {
 	const traces = [];
 	const codexService = new FakeProvider();
 	if (failover !== undefined) codexService.failover = failover;
-	const run = await start({ registry, planner, codexService, traceWriter: { write: (event, fields) => { traces.push({ event, ...fields }); } },
+	const run = await start({ registry, planner, codexService, epochNow: () => nowMs, goalClock: () => nowMs, goalSchedule, cancelGoalSchedule,
+		traceWriter: { write: (event, fields) => { traces.push({ event, ...fields }); } },
 		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
 	const failedAt = Date.now();
 	run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Collect wood.' } });
@@ -112,7 +136,7 @@ async function blockedTurnRun(code, failover) {
 	await eventually(() => traces.some((trace) => trace.event === 'native_turn_failed'));
 	const sentAtFailure = run.bridge.sent.length;
 	const retries = () => run.bridge.sent.slice(sentAtFailure).filter((message) => message.type === 'request_observation').length;
-	return { run, planner, registry, traces, failedAt, retries };
+	return { run, planner, registry, traces, failedAt, retries, advance };
 }
 
 test('a blocked sign-in with a second one configured restarts the same goal within seconds on the second sign-in', async () => {
@@ -128,6 +152,7 @@ test('a blocked sign-in with a second one configured restarts the same goal with
 			assert.deepEqual({ switchedFrom: trace.switchedFrom, switchedTo: trace.switchedTo, signIns: trace.signIns }, { switchedFrom: 1, switchedTo: 2, signIns: 2 });
 			assert.ok(trace.nextProbeAtEpochMs - run.failedAt < 5_000, `${code} restarts within seconds, not at the blocked account's probe`);
 			// The recovery lease asks Minecraft for a fresh observation; that request is the restart.
+			await run.advance(3_500);
 			await eventually(() => run.retries() >= 1, 4_000);
 			run.run.bridge.emit('observation', { agentId: 'agent-a', payload: factToWireObservation({ player: { x: 0, y: 64, z: 0, health: 20 } }, 1, 2, false, 1) });
 			await eventually(() => run.planner.requests.length >= 2, 4_000);
@@ -150,7 +175,7 @@ test('with every sign-in blocked the goal waits for the earliest reset and is no
 	try {
 		const trace = run.traces.find((entry) => entry.event === 'provider_blocked');
 		assert.equal(trace.nextProbeAtEpochMs, bothDownUntil);
-		await new Promise((resolve) => setTimeout(resolve, 3_500));
+		await run.advance(3_500);
 		assert.equal(run.retries(), 0);
 		assert.equal(run.planner.requests.length, 1);
 	} finally { await run.run.coordinator.stop(); }

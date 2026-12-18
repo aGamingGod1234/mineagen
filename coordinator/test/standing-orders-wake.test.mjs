@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 
 import { AgentRegistry } from '../src/agent-registry.mjs';
 import { classifyObservationTrigger } from '../src/dynamic-main.mjs';
@@ -8,7 +8,7 @@ import { FakePlanner, start, eventually, factToWireObservation, ManualTimerQueue
 const POLICY = 'program.onUnhandledAttention("continue_and_notify", { survival: "continue_and_notify" });';
 const THREAT = '00000000-0000-4000-8000-0000000000aa';
 const presented = (request) => JSON.parse(request.input.slice(request.input.indexOf('\n') + 1));
-const settle = () => new Promise((resolve) => setTimeout(resolve, 120));
+const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
 
 /**
  * The production coordinator with a planner whose first turn runs the given tools; every later turn only reads
@@ -54,6 +54,7 @@ async function coordinatorWith(firstTurnTools = [], options = {}) {
 	return { run, planner, results, emit, emitSample, commands, nextSequence: () => (sequence += 1000) };
 }
 
+describe('standing orders wake', { concurrency: 8 }, () => {
 test('a drop edge alone schedules no model turn, on the first and on repeated approaches', async () => {
 	const { run, planner, emitSample } = await coordinatorWith();
 	try {
@@ -278,4 +279,5 @@ test('model wakes report guard absence for legacy orders and coverage for instal
 			assert.equal(presented(planner.requests[1]).now?.guard, kind === 'guard' ? 'defense: installed, condition false, fired 0x' : 'none installed');
 		} finally { await run.coordinator.stop(); }
 	}
+});
 });

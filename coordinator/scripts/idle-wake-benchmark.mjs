@@ -47,9 +47,7 @@ async function scenario({ mutate }) {
 }
 
 export async function runIdleWakeBenchmark() {
-	const rows = [];
-	for (const entry of SCENARIOS) rows.push({ scenario: entry.name, noise: entry.noise, heartbeats: HEARTBEATS, extraTurns: await scenario(entry) });
-	return rows;
+	return Promise.all(SCENARIOS.map(async (entry) => ({ scenario: entry.name, noise: entry.noise, heartbeats: HEARTBEATS, extraTurns: await scenario(entry) })));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

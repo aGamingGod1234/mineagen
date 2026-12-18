@@ -5,6 +5,7 @@ import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import path from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { runGate } from '../check-public-tree.mjs';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const gate = path.join(root, 'scripts/check-public-tree.mjs');
 const forkAware = "${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'boat' || 'ubuntu-latest' }}";
@@ -22,16 +23,17 @@ test('publication gate reports file and line for private evidence and rejects ov
    'sk-' + 'proj-' + 'a'.repeat(40), 'sk-' + 'ant-' + 'b'.repeat(40), 'gh' + 'p_' + 'c'.repeat(36), 'github' + '_pat_' + 'd'.repeat(30),
    'AK' + 'IA' + 'E'.repeat(16), 'AI' + 'za' + 'f'.repeat(35), 'xox' + 'b-' + '1'.repeat(12), '-----BEGIN ' + 'OPENSSH PRIVATE KEY-----',
   ];
-  for (const value of cases) {
+  for (let i = 0; i < cases.length; i++) {
+   const value = cases[i];
    await writeFile(path.join(dir, 'probe.txt'), 'first line\n' + value);
-   const result = spawnSync(process.execPath, [gate, dir], { encoding: 'utf8' });
+   const result = i === 0 ? spawnSync(process.execPath, [gate, dir], { encoding: 'utf8' }) : await runGate([dir]);
    assert.equal(result.status, 1, value);
    assert.match(result.stdout, /probe.txt:2: (?:FAIL|REVIEW)/);
   }
   await writeFile(path.join(dir, 'probe.txt'), 'placeholder@example.invalid\n');
-  assert.match(execFileSync(process.execPath, [gate, dir], { encoding: 'utf8' }), /0 failures, 0 review/);
+  assert.match((await runGate([dir])).stdout, /0 failures, 0 review/);
   await writeFile(path.join(dir, 'probe.txt'), 'kept <!-- ' + 'private -->dropped<!-- /' + 'private -->\n');
-  assert.match(spawnSync(process.execPath, [gate, dir], { encoding: 'utf8' }).stdout, /probe.txt:1: FAIL private marker/);
+  assert.match((await runGate([dir])).stdout, /probe.txt:1: FAIL private marker/);
   await writeFile(path.join(dir, 'probe.txt'), 'plain\n');
   await mkdir(path.join(dir, '.github/workflows'), { recursive: true });
   // A public workflow job names one of three labels or, exactly, the expression that sends a fork's pull request to
@@ -46,19 +48,19 @@ test('publication gate reports file and line for private evidence and rejects ov
    ["${{ github.event.repository.private && 'boat' || 'ubuntu-latest' }}", 1],
   ]) {
    await writeFile(path.join(dir, '.github/workflows/ci.yml'), 'jobs:\n  a:\n    runs-on: ' + runner + '\n');
-   assert.equal(spawnSync(process.execPath, [gate, dir]).status, status, runner);
+   assert.equal((await runGate([dir])).status, status, runner);
   }
   for (const [workflow, status] of [['jobs: {a: {runs-on: self-hosted, steps: [{run: echo probe}]}}', 1], ['jobs: {a: {runs-on: ubuntu-latest}}', 1], ['jobs:\n  a:\n    "runs-on": ubuntu-latest', 1], ['jobs:\n  a:\n    # runs-on: self-hosted was the old runner\n    runs-on: ubuntu-latest', 0]]) {
    await writeFile(path.join(dir, '.github/workflows/ci.yml'), workflow + '\n');
-   assert.equal(spawnSync(process.execPath, [gate, dir]).status, status, workflow);
+   assert.equal((await runGate([dir])).status, status, workflow);
   }
   await rm(path.join(dir, '.github'), { recursive: true });
   await mkdir(path.join(dir, 'libs'));
   await writeFile(path.join(dir, 'libs/a.jar'), '');
-  assert.equal(spawnSync(process.execPath, [gate, dir]).status, 1);
+  assert.equal((await runGate([dir])).status, 1);
   await rm(path.join(dir, 'libs/a.jar'));
   await writeFile(path.join(dir, 'probe.txt'), Buffer.alloc(2_000_001));
-  assert.equal(spawnSync(process.execPath, [gate, dir]).status, 1);
+  assert.equal((await runGate([dir])).status, 1);
  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 test('release workflow runs only in the public repository, on a GitHub-hosted or Boat runner, and passes the publication gate', async () => {
@@ -83,7 +85,7 @@ test('release workflow runs only in the public repository, on a GitHub-hosted or
  try {
   await mkdir(path.join(dir, '.github/workflows'), { recursive: true });
   await writeFile(path.join(dir, '.github/workflows/release.yml'), workflow);
-  const result = spawnSync(process.execPath, [gate, dir], { encoding: 'utf8' });
+  const result = await runGate([dir]);
   assert.equal(result.status, 0, result.stdout);
  } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -91,22 +93,22 @@ test('release workflow runs only in the public repository, on a GitHub-hosted or
 const homePath = '/home/' + 'agaming' + 'god/notes.txt';
 const hostName = 'mini' + 'pc';
 const trailer = 'Co-Authored-By: Claude Opus 5.5 <noreply' + '@anthropic.com>';
-const run = (args, options = {}) => spawnSync(process.execPath, [gate, ...args], { encoding: 'utf8', ...options });
+const run = (args, options = {}) => runGate(args, options);
 test('tree scan skips the top-level .git folder or file of a plain checkout', async () => {
  const dir = await mkdtemp(path.join(root, '.public-gate-test-'));
  try {
   await writeFile(path.join(dir, 'clean.txt'), 'plain\n');
   await mkdir(path.join(dir, '.git'));
   await writeFile(path.join(dir, '.git/config'), homePath + '\n');
-  assert.equal(run([dir]).status, 0);
+  assert.equal((await run([dir])).status, 0);
   await rm(path.join(dir, '.git'), { recursive: true });
   // A worktree's .git is a file that holds an absolute path.
   await writeFile(path.join(dir, '.git'), 'gitdir: ' + homePath + '\n');
-  assert.equal(run([dir]).status, 0);
+  assert.equal((await run([dir])).status, 0);
   // Only the top level is Git metadata; a nested .git is scanned like any other file.
   await mkdir(path.join(dir, 'sub'));
   await writeFile(path.join(dir, 'sub/.git'), homePath + '\n');
-  assert.match(run([dir]).stdout, /sub\/\.git:1: FAIL personal path/);
+  assert.match((await run([dir])).stdout, /sub\/\.git:1: FAIL personal path/);
  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 test('text mode scans files and standard input with the gate rules and no exemptions', async () => {
@@ -114,7 +116,7 @@ test('text mode scans files and standard input with the gate rules and no exempt
  try {
   await writeFile(path.join(dir, 'pull-request-title'), 'Add a clean feature\n');
   await writeFile(path.join(dir, 'commit-abc'), 'Fix a bug\n\nSeen on ' + hostName + ' first\n');
-  const result = run(['--text', path.join(dir, 'pull-request-title'), path.join(dir, 'commit-abc')]);
+  const result = await run(['--text', path.join(dir, 'pull-request-title'), path.join(dir, 'commit-abc')]);
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stdout, /^commit-abc:3: FAIL private host$/m);
   assert.match(result.stdout, /Scanned 2 texts: 1 failures, 0 review findings/);
@@ -122,17 +124,17 @@ test('text mode scans files and standard input with the gate rules and no exempt
   for (const [text, status] of [['Tested on the Lap' + 'top', 1], ['Thanks Luc' + 'as', 1], ['Fix it\n\n' + trailer, 0],
    ['Co-authored-by: Someone <123+someone@' + 'users.noreply.github.com>', 0], ['mail me at someone@' + 'gmail.com', 1],
    ['runs-on: self-hosted is fine in prose', 0], ['', 0]]) {
-   const piped = run(['--text', '-'], { input: text });
+   const piped = await run(['--text', '-'], { input: text });
    assert.equal(piped.status, status, text + '\n' + piped.stdout);
   }
-  assert.match(run(['--text', '-'], { input: 'line one\n' + homePath }).stdout, /^message:2: FAIL personal path$/m);
+  assert.match((await run(['--text', '-'], { input: 'line one\n' + homePath })).stdout, /^message:2: FAIL personal path$/m);
   // A file named like an exempted tree file gets no exemption in text mode.
   await mkdir(path.join(dir, 'scripts'));
   const exemptLine = (await readFile(gate, 'utf8')).split('\n').find(line => line.startsWith('const hosts = '));
   await writeFile(path.join(dir, 'scripts/check-public-tree.mjs'), exemptLine + '\n');
-  assert.match(run(['--text', path.join(dir, 'scripts/check-public-tree.mjs')]).stdout, /check-public-tree\.mjs:1: REVIEW personal name/);
-  assert.equal(run(['--text', path.join(dir, 'missing')]).status, 2);
-  assert.equal(run(['--text']).status, 2);
+  assert.match((await run(['--text', path.join(dir, 'scripts/check-public-tree.mjs')])).stdout, /check-public-tree\.mjs:1: REVIEW personal name/);
+  assert.equal((await run(['--text', path.join(dir, 'missing')])).status, 2);
+  assert.equal((await run(['--text'])).status, 2);
  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 async function scratchRepo() {
@@ -152,10 +154,11 @@ test('staged mode scans the staged content of staged files, not the working tree
   git('add', 'notes.txt');
   // Nothing staged before the first commit is clean; a dirty working copy that is not staged does not count.
   await writeFile(path.join(dir, 'notes.txt'), 'clean\n' + homePath + '\n');
-  assert.equal(staged().status, 0, staged().stdout);
+  const initial = await staged();
+  assert.equal(initial.status, 0, initial.stdout);
   git('add', 'notes.txt');
   await writeFile(path.join(dir, 'notes.txt'), 'clean\n');
-  const dirty = staged();
+  const dirty = await staged();
   assert.equal(dirty.status, 1);
   assert.match(dirty.stdout, /^notes\.txt:2: FAIL personal path$/m);
   assert.match(dirty.stdout, /Scanned 1 files: 1 failures, 0 review findings/);
@@ -163,15 +166,15 @@ test('staged mode scans the staged content of staged files, not the working tree
   git('commit', '-q', '-m', 'first');
   // Deleted files are not scanned; a staged workflow gets the runner rule; a staged link fails.
   git('rm', '-q', 'notes.txt');
-  assert.equal(staged().status, 0);
+  assert.equal((await staged()).status, 0);
   await mkdir(path.join(dir, '.github/workflows'), { recursive: true });
   await writeFile(path.join(dir, '.github/workflows/ci.yml'), 'jobs:\n  a:\n    runs-on: self-hosted\n');
   git('add', '.github/workflows/ci.yml');
-  assert.match(staged().stdout, /ci\.yml:3: FAIL runner not GitHub-hosted/);
+  assert.match((await staged()).stdout, /ci\.yml:3: FAIL runner not GitHub-hosted/);
   git('rm', '-q', '--cached', '.github/workflows/ci.yml');
   const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: 'target', encoding: 'utf8' }).trim();
   git('update-index', '--add', '--cacheinfo', '120000,' + blob + ',link');
-  assert.match(staged().stdout, /^link:1: FAIL symlink$/m);
+  assert.match((await staged()).stdout, /^link:1: FAIL symlink$/m);
  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 test('hooks are executable and block a private path or host before the commit is made', async () => {
@@ -225,9 +228,9 @@ test('hooks are executable and block a private path or host before the commit is
   // Git cuts the diff of `git commit -v` below its own scissors block, so the hook does not scan it.
   const verbose = 'Add notes\n# Lines starting with # are ignored.\n' + scissors + '# Do not modify or remove the line above.\n# Everything below it will be ignored.\ndiff --git a/notes.txt b/notes.txt\n-' + homePath + '\n';
   await writeFile(path.join(dir, 'message'), verbose);
-  assert.equal(run(['--commit-msg', path.join(dir, 'message')]).status, 0);
+  assert.equal((await run(['--commit-msg', path.join(dir, 'message')])).status, 0);
   await writeFile(path.join(dir, 'message'), verbose.replace('# Lines', '# ' + hostName));
-  assert.match(run(['--commit-msg', path.join(dir, 'message')]).stdout, /^message:2: FAIL private host$/m);
+  assert.match((await run(['--commit-msg', path.join(dir, 'message')])).stdout, /^message:2: FAIL private host$/m);
  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 test('the pre-push hook stops a private branch name, tag or new commit before anything is public, and never a delete', async () => {
@@ -354,7 +357,7 @@ test('pull request text lists the title, description, branch and every commit me
   const texts = await readdir(path.join(dir, 'out'));
   assert.equal(texts.length, 205);
   assert.equal(await readFile(path.join(dir, 'out/commit-0063bbbbbbbb-identity'), 'utf8'), 'author-email: ' + personalEmail + '\ncommitter-email: noreply@github.com\n');
-  const scan = run(['--text', ...texts.map(name => path.join(dir, 'out', name))]);
+  const scan = await run(['--text', ...texts.map(name => path.join(dir, 'out', name))]);
   assert.equal(scan.status, 1);
   assert.match(scan.stdout, /^commit-0064bbbbbbbb:3: FAIL private host$/m);
   assert.match(scan.stdout, /^commit-0063bbbbbbbb-identity:1: FAIL email$/m);

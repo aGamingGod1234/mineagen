@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import { join } from 'node:path';
 import { ModelNotebook, serializedBytes } from '../src/model-notebook.mjs';
 import { NotebookActionJournal, emptyNotebook } from '../src/notebook-action-journal.mjs';
@@ -30,7 +30,7 @@ function capacityState(collection = 'receipts') {
 	return state;
 }
 async function fixture(t) {
-	const directory = await mkdtemp(join(tmpdir(), 'notebook-capacity-'));
+	const directory = await mkdtemp(join(bulkTempRoot, 'notebook-capacity-'));
 	t.after(() => rm(directory, { recursive: true, force: true }));
 	return directory;
 }

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
+import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import { DecisionLog } from '../src/decision-log.mjs';
 import { NativeCallLog } from '../src/native-call-log.mjs';
 import { resolveDynamicCliRuntime } from '../src/dynamic-main.mjs';
@@ -10,7 +10,7 @@ import { timeline } from '../scripts/read-decisions.mjs';
 
 const record = { agentId: 'agent-a', provider: 'codex', model: 'gpt-6.1-terra', reasoningEffort: 'low', serviceTier: 'default', goalRevision: 3 };
 async function fixture(t, options = {}) {
- const directory = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-'));
+ const directory = await mkdtemp(path.join(bulkTempRoot, 'aa-decision-'));
  t.after(() => rm(directory, { recursive: true, force: true }));
  // These tests read the file after close, so close must wait for every write. Its 1 s shutdown bound is shorter than the
  // first write on Windows, which sets the owner-only ACL through PowerShell before appending.
@@ -216,7 +216,7 @@ test('across several rotations each new file opens with a rotated row, and cover
 });
 
 test('restarts prune to the configured sessions, and the new session names what it pruned, rolls included', async t => {
- const directory = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-'));
+ const directory = await mkdtemp(path.join(bulkTempRoot, 'aa-decision-'));
  t.after(() => rm(directory, { recursive: true, force: true }));
  let clock = 1_000;
  const sessions = [];
@@ -270,7 +270,7 @@ test('drops with no later row still reach the coverage row, which is written tho
 });
 
 test('a result after a coordinator restart is written linked to the decision the old coordinator made, with no offline join', async t => {
- const directory = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-'));
+ const directory = await mkdtemp(path.join(bulkTempRoot, 'aa-decision-'));
  t.after(() => rm(directory, { recursive: true, force: true }));
  const before = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 1_000, sessionId: 'before' });
  call(before); before.linkAction({ agentId: record.agentId, callId: 'c1', actionId: 'a2' }); await before.close();
@@ -290,7 +290,7 @@ test('a result after a coordinator restart is written linked to the decision the
 });
 
 test('restored links never replace a link the new session made, and a later session restores from the newest one', async t => {
- const directory = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-'));
+ const directory = await mkdtemp(path.join(bulkTempRoot, 'aa-decision-'));
  t.after(() => rm(directory, { recursive: true, force: true }));
  const first = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 1_000, sessionId: 'first' });
  call(first); await first.close();
@@ -306,7 +306,7 @@ test('restored links never replace a link the new session made, and a later sess
 });
 
 test('an action that outlives two restarts, or whose link rolled two files back, still links its result', async t => {
- const directory = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-'));
+ const directory = await mkdtemp(path.join(bulkTempRoot, 'aa-decision-'));
  t.after(() => rm(directory, { recursive: true, force: true }));
  // Small files: the first session's link rolls back to .2 under later rows of the same session.
  const first = new DecisionLog({ directory, closeTimeoutMs: 30_000, now: () => 1_000, sessionId: 'first', rotation: { maxFileBytes: 4096, retainedGenerations: 2 } });
@@ -360,7 +360,7 @@ test('the environment sets the decision log budget, and long runs get a run-long
 test('a long run or checkpoint game starts its coordinator with the run-long decision log budget', async t => {
  const { parseLongArgs, runLong } = await import('../../scripts/quality/run-long.mjs');
  const { LONG_RUN_DECISION_LOG_ENV } = await import('../src/dynamic-config.mjs');
- const dir = await mkdtemp(path.join(os.tmpdir(), 'aa-decision-long-'));
+ const dir = await mkdtemp(path.join(bulkTempRoot, 'aa-decision-long-'));
  const saved = process.env.ARENA_DECISION_LOG_ROLLS;
  t.after(async () => { if (saved === undefined) delete process.env.ARENA_DECISION_LOG_ROLLS; else process.env.ARENA_DECISION_LOG_ROLLS = saved; await rm(dir, { recursive: true, force: true }); });
  const launch = async () => {

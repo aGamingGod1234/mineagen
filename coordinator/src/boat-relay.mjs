@@ -145,7 +145,7 @@ class ServerPeer extends EventEmitter {
  * stop() ends the coordinator, returns every sign-in file whose bytes changed (a provider refreshed its token there,
  * which can make the player's own copy stale) and wipes the folder.
  */
-export function coordinatorSession({ sessionRoot, coordinatorRoot, log, spawnProcess = spawn, send = () => {} }) {
+export function coordinatorSession({ sessionRoot, coordinatorRoot, log, spawnProcess = spawn, send = () => {}, mirrorIntervalMs = null, signInCheckIntervalMs = 5_000 }) {
 	let child = null, sent = new Map(), startedAt = null, mirrors = [], mirrorTimer = null, pushed = new Map();
 	// Files the PC wants copied back as they grow (the coordinator's audit and trace logs), sent as
 	// "file:<name>:<base64 bytes>" text frames to the control socket.
@@ -166,7 +166,7 @@ export function coordinatorSession({ sessionRoot, coordinatorRoot, log, spawnPro
 	};
 	let lastSignInCheck = 0;
 	const pumpMirrorsOnce = async () => {
-		if (Date.now() - lastSignInCheck >= 5_000) { lastSignInCheck = Date.now(); await pushSignIns(); }
+		if (Date.now() - lastSignInCheck >= signInCheckIntervalMs) { lastSignInCheck = Date.now(); await pushSignIns(); }
 		for (const mirror of mirrors) {
 			const handle = await open(mirror.file, 'r').catch(() => null);
 			if (!handle) continue;
@@ -214,7 +214,12 @@ export function coordinatorSession({ sessionRoot, coordinatorRoot, log, spawnPro
 		clearInterval(mirrorTimer); mirrorTimer = null;
 		if (running && running.exitCode === null) {
 			try { process.kill(-running.pid, 'SIGTERM'); } catch {}
-			const exited = await Promise.race([new Promise(done => running.once('exit', () => done(true))), new Promise(done => setTimeout(() => done(false), 8_000))]);
+			let killTimer = null;
+			const exited = await Promise.race([
+				new Promise(done => running.once('exit', () => done(true))),
+				new Promise(done => { killTimer = setTimeout(() => done(false), 8_000); }),
+			]);
+			clearTimeout(killTimer);
 			if (!exited) try { process.kill(-running.pid, 'SIGKILL'); } catch {}
 		}
 		await pump();
@@ -257,7 +262,7 @@ export function coordinatorSession({ sessionRoot, coordinatorRoot, log, spawnPro
 			startedAt = Date.now();
 			mirrors = mirror.map(entry => ({ name: String(entry.name), file: inside(expand(entry.path)), offset: 0 }));
 			for (const entry of mirrors) await mkdir(path.dirname(entry.file), { recursive: true, mode: 0o700 });
-			mirrorTimer = setInterval(() => { void pump(); }, mirrors.length ? 500 : 5_000);
+			mirrorTimer = setInterval(() => { void pump(); }, mirrorIntervalMs ?? (mirrors.length ? 500 : 5_000));
 			const started = child;
 			child.once('exit', (code, signal) => {
 				log('coordinator-exit', { code, signal, running: started === child });
@@ -315,14 +320,15 @@ function keyMatches(offered, key) {
  * URL to it) and presents the bridge on 127.0.0.1:bridgePort.
  */
 export function serveRelay({ key, bridgePort, wsPort, host = '127.0.0.1', now = Date.now, sessionRoot = DEFAULT_SESSION_ROOT,
-	coordinatorRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), watchdogMs = WATCHDOG_MS, spawnProcess = spawn, spareWaitMs = SPARE_WAIT_MS }) {
+	coordinatorRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), watchdogMs = WATCHDOG_MS, spawnProcess = spawn, spareWaitMs = SPARE_WAIT_MS,
+	mirrorIntervalMs = null, signInCheckIntervalMs = 5_000 }) {
 	if (!key || key.length < 32) throw new Error('BOAT_RELAY_KEY must hold at least 32 characters');
 	const spares = [];
 	const waiting = [];
 	const live = new Set();
 	const controls = new Set();
 	let lastControlAt = now();
-	const session = coordinatorSession({ sessionRoot, coordinatorRoot, log, spawnProcess, send: text => {
+	const session = coordinatorSession({ sessionRoot, coordinatorRoot, log, spawnProcess, mirrorIntervalMs, signInCheckIntervalMs, send: text => {
 		let delivered = false;
 		for (const peer of controls) if (!peer.closed) { peer.sendText(text); delivered = true; }
 		return delivered;
@@ -426,7 +432,7 @@ export function serveRelay({ key, bridgePort, wsPort, host = '127.0.0.1', now = 
  * "open", joins it to a fresh connection to the local bridge.
  */
 export function dialRelay({ url, key, bridgePort, bridgeHost = '127.0.0.1', WebSocketImpl = globalThis.WebSocket }) {
-	let stopped = false, backoff = 500, spareOpen = false;
+	let stopped = false, backoff = 500, spareOpen = false, retryTimer = null;
 	const sockets = new Set();
 	const openSpare = () => {
 		if (stopped || spareOpen) return;
@@ -459,13 +465,13 @@ export function dialRelay({ url, key, bridgePort, bridgeHost = '127.0.0.1', WebS
 			if (!used) {
 				spareOpen = false;
 				log('dial-closed', { code: event.code, reason: event.reason || null });
-				if (!stopped) { setTimeout(openSpare, backoff); backoff = Math.min(backoff * 2, 15_000); }
+				if (!stopped) { retryTimer = setTimeout(() => { retryTimer = null; openSpare(); }, backoff); backoff = Math.min(backoff * 2, 15_000); }
 			}
 		};
 		ws.onerror = () => {};
 	};
 	openSpare();
-	return { close() { stopped = true; for (const ws of sockets) try { ws.close(); } catch {} } };
+	return { close() { stopped = true; clearTimeout(retryTimer); retryTimer = null; for (const ws of sockets) try { ws.close(); } catch {} } };
 }
 
 function flag(args, name, fallback = undefined) {

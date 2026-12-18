@@ -287,6 +287,7 @@ export class NativeToolRuntime {
 	#sequence = 0;
 	#publicationGraceMs;
 	#sequenceStepSettleMs;
+	#cancelAckTimeoutMs;
 	// Gameplay time (searches, gather, obtain, waits, program deadlines): wall time unless a fixture passes a game clock.
 	#clock;
 	// The executor the runtime built on a game clock already pays server lag in its deadline (no wall-time lag credit).
@@ -334,6 +335,7 @@ export class NativeToolRuntime {
 		occupancy = new ExplorationOccupancy(),
 		publicationGraceMs = POST_RESULT_PUBLICATION_GRACE_MS,
 		sequenceStepSettleMs = SEQUENCE_STEP_SETTLE_MS,
+		cancelAckTimeoutMs = 10_000,
 		standingOrders = new StandingOrderBook(clock === WALL_CLOCK ? {} : { now: () => clock.now() }),
 		// The coordinator passes a book with the default survival rules; standalone runtimes (probes, tests) hold the model's rules only.
 		reflexBook = new ReflexBook({ defaults: [], ...(clock === WALL_CLOCK ? {} : { now: () => clock.now() }) }),
@@ -408,6 +410,8 @@ export class NativeToolRuntime {
 		this.#publicationGraceMs = publicationGraceMs;
 		if (!Number.isFinite(sequenceStepSettleMs) || sequenceStepSettleMs < 0) throw new TypeError('sequenceStepSettleMs must be a nonnegative number');
 		this.#sequenceStepSettleMs = sequenceStepSettleMs;
+		if (!Number.isFinite(cancelAckTimeoutMs) || cancelAckTimeoutMs <= 0) throw new TypeError('cancelAckTimeoutMs must be a positive number');
+		this.#cancelAckTimeoutMs = cancelAckTimeoutMs;
 		this.#standing = standingOrders;
 		this.#reflexes = reflexBook;
 	}
@@ -3037,7 +3041,7 @@ export class NativeToolRuntime {
 		try {
 			// Socket drain may lag the exact server receipt. Publication success alone
 			// cannot release physical authority; the deadline includes publication too.
-			const cancellation = withDeadline(Promise.race([active.result, publication.then(() => active.result)]), 10_000, 'CANCEL_ACK_TIMEOUT', 'Cancellation has no authoritative acknowledgement; the action may still be running').catch((error) => {
+			const cancellation = withDeadline(Promise.race([active.result, publication.then(() => active.result)]), this.#cancelAckTimeoutMs, 'CANCEL_ACK_TIMEOUT', 'Cancellation has no authoritative acknowledgement; the action may still be running').catch((error) => {
 				active.cancelling = false;
 				active.cancellationUncertain = error?.code === 'CANCEL_ACK_TIMEOUT';
 				throw error;

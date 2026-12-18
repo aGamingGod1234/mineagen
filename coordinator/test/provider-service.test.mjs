@@ -435,7 +435,7 @@ test('a hung provider is bounded while healthy provider reconciliation remains u
 	try {
 		const outcome = await Promise.race([
 			reconciling,
-			new Promise((resolve) => setTimeout(() => resolve('still-pending'), 2_000)),
+			new Promise((resolve) => setTimeout(() => resolve('still-pending'), 2_000).unref()),
 		]);
 		assert.notEqual(outcome, 'still-pending', 'one hung provider cannot hold reconciliation forever');
 		assert.deepEqual(outcome.valid.map(({ agentId }) => agentId), ['claude-a']);

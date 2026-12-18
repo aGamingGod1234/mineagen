@@ -97,15 +97,16 @@ try {
 		throw "Development-only coordinator entries are embedded: $($embeddedDevelopment -join ', ')"
 	}
 
-	foreach ($record in $manifestRecords) {
-		$entry = $archive.GetEntry($prefix + $record.Path)
-		if ($null -eq $entry) { throw "Manifest resource is missing: $($record.Path)" }
-		$sha = [Security.Cryptography.SHA256]::Create()
-		$stream = $entry.Open()
-		try { $actualHash = (($sha.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') }) -join '') }
-		finally { $stream.Dispose(); $sha.Dispose() }
-		if ($actualHash -cne $record.Hash) { throw "Manifest hash differs from embedded resource: $($record.Path)" }
-	}
+	$sha = [Security.Cryptography.SHA256]::Create()
+	try {
+		foreach ($record in $manifestRecords) {
+			$entry = $archive.GetEntry($prefix + $record.Path)
+			if ($null -eq $entry) { throw "Manifest resource is missing: $($record.Path)" }
+			$stream = $entry.Open()
+			try { $actualHash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+			finally { $stream.Dispose() }
+			if ($actualHash -cne $record.Hash) { throw "Manifest hash differs from embedded resource: $($record.Path)" }
+		}
 
     if (-not [string]::IsNullOrWhiteSpace($StagingPath)) {
         $resolvedStaging = (Resolve-Path -LiteralPath $StagingPath).Path
@@ -113,11 +114,13 @@ try {
         # Only the exact embedded manifest is recognized, including when it is hidden.
         $installedManifest = Join-Path $resolvedStaging '.mineagen-bundle-manifest'
         if (Test-Path -LiteralPath $installedManifest -PathType Leaf) {
-            $sha = [Security.Cryptography.SHA256]::Create()
             $stream = $manifestEntry.Open()
-            try { $embeddedManifestHash = (($sha.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') }) -join '') }
-            finally { $stream.Dispose(); $sha.Dispose() }
-            if ((Get-FileHash -LiteralPath $installedManifest -Algorithm SHA256).Hash -ne $embeddedManifestHash) {
+            try { $embeddedManifestHash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+            finally { $stream.Dispose() }
+            $instStream = [IO.File]::OpenRead($installedManifest)
+            try { $installedHash = [BitConverter]::ToString($sha.ComputeHash($instStream)).Replace('-', '').ToLowerInvariant() }
+            finally { $instStream.Dispose() }
+            if ($installedHash -cne $embeddedManifestHash) {
                 throw 'Installed coordinator manifest differs from embedded manifest.'
             }
         }
@@ -132,12 +135,20 @@ try {
         $resolvedSource = (Resolve-Path -LiteralPath $SourceCoordinatorPath).Path
         foreach ($record in $manifestRecords) {
             $relative = $record.Path
-            $sourceHash = (Get-FileHash -LiteralPath (Join-Path $resolvedSource ($relative.Replace('/', '\'))) -Algorithm SHA256).Hash
-            $stagedHash = (Get-FileHash -LiteralPath (Join-Path $resolvedStaging ($relative.Replace('/', '\'))) -Algorithm SHA256).Hash
-            if ($sourceHash -ne $record.Hash) { throw "Source coordinator hash differs from embedded resource: $relative" }
-            if ($stagedHash -ne $record.Hash) { throw "Installed coordinator hash differs from embedded resource: $relative" }
+            $srcStream = [IO.File]::OpenRead((Join-Path $resolvedSource ($relative.Replace('/', '\'))))
+            try { $sourceHash = [BitConverter]::ToString($sha.ComputeHash($srcStream)).Replace('-', '').ToLowerInvariant() }
+            finally { $srcStream.Dispose() }
+            $stgStream = [IO.File]::OpenRead((Join-Path $resolvedStaging ($relative.Replace('/', '\'))))
+            try { $stagedHash = [BitConverter]::ToString($sha.ComputeHash($stgStream)).Replace('-', '').ToLowerInvariant() }
+            finally { $stgStream.Dispose() }
+            if ($sourceHash -cne $record.Hash) { throw "Source coordinator hash differs from embedded resource: $relative" }
+            if ($stagedHash -cne $record.Hash) { throw "Installed coordinator hash differs from embedded resource: $relative" }
         }
     }
+	}
+	finally {
+		$sha.Dispose()
+	}
 
     Write-Host "Coordinator packaging verified: $($expected.Count) files; jar=$resolvedJar"
     if (-not [string]::IsNullOrWhiteSpace($StagingPath)) { Write-Host "Coordinator staging parity verified: $StagingPath" }

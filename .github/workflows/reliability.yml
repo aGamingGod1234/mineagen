@@ -208,7 +208,8 @@ jobs:
           $updater = [Diagnostics.Process]::Start($start)
           try {
             $unpacked = Join-Path $env:RUNNER_TEMP 'mineagen-standalone'
-            Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $archive).Path, $unpacked)
             $packagedMod = Join-Path $unpacked "mods\mineagen-$env:MOD_VERSION.jar"
             if ((Get-FileHash -LiteralPath $packagedMod).Hash -ne (Get-FileHash -LiteralPath $builtMod).Hash) {
               throw 'The standalone archive does not contain the built Mineagen mod.'

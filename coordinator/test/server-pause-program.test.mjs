@@ -1,18 +1,20 @@
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import { start, FakeBridge, FakePlanner, FakeProvider, AgentRegistry, eventually } from './fixtures/runtime-coordinator-fixture.mjs';
 import { ActiveGoalSupervisor } from '../src/active-goal-supervisor.mjs';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+describe('server pause program', { concurrency: 6 }, () => {
+
 // Playtest: a single-player pause cancelled the bot's running step. Through the production coordinator, a program whose
 // 300 ms deadline falls inside a 900 ms pause is still running when the game resumes, then times out on its own
 // remaining time.
 test('a running program keeps its deadline through a single-player pause and times out only after the resume', async (t) => {
-	const path = await mkdtemp(join(tmpdir(), 'server-pause-program-'));
+	const path = await mkdtemp(join(bulkTempRoot, 'server-pause-program-'));
 	t.after(() => rm(path, { recursive: true, force: true }));
 	const registry = new AgentRegistry(), bridge = new FakeBridge(), planner = new FakePlanner(registry), provider = new FakeProvider();
 	let run, request, handle;
@@ -46,7 +48,7 @@ test('a running program keeps its deadline through a single-player pause and tim
 
 test('a program sampling the world asks for no sample while the game is paused, and samples again after', async (t) => {
 	// A paused server answers no inspection; one asked for during the pause timed out after 10 s and failed the program.
-	const path = await mkdtemp(join(tmpdir(), 'server-pause-sampling-'));
+	const path = await mkdtemp(join(bulkTempRoot, 'server-pause-sampling-'));
 	t.after(() => rm(path, { recursive: true, force: true }));
 	const registry = new AgentRegistry(), bridge = new FakeBridge(), planner = new FakePlanner(registry), provider = new FakeProvider();
 	let run, request, handle, paused = false;
@@ -101,7 +103,7 @@ test('obtain, gather and find budgets run on a step clock that stands still whil
 
 test('one pause event reaches every timer that can end a live step: leases, planner, programs, step clock, inspections', async (t) => {
 	const { PlanningScheduler } = await import('../src/planning-scheduler.mjs');
-	const path = await mkdtemp(join(tmpdir(), 'server-pause-hub-'));
+	const path = await mkdtemp(join(bulkTempRoot, 'server-pause-hub-'));
 	t.after(() => rm(path, { recursive: true, force: true }));
 	const calls = [];
 	class SpyScheduler extends PlanningScheduler { serverPaused(paused) { calls.push(['planner', paused]); return super.serverPaused(paused); } }
@@ -120,7 +122,7 @@ test('one pause event reaches every timer that can end a live step: leases, plan
 });
 
 test('a program started while the game is already paused gets only the part of the pause it lived through', async (t) => {
-	const path = await mkdtemp(join(tmpdir(), 'server-pause-late-'));
+	const path = await mkdtemp(join(bulkTempRoot, 'server-pause-late-'));
 	t.after(() => rm(path, { recursive: true, force: true }));
 	const registry = new AgentRegistry(), bridge = new FakeBridge(), planner = new FakePlanner(registry), provider = new FakeProvider();
 	let run, request, handle;
@@ -218,4 +220,5 @@ test('an urgent decision answered during a pause past the deadline does not end 
 	await until(() => traces.some((row) => row.event === 'native_program_ended'));
 	assert.equal(traces.some((row) => row.event === 'work_lease_expired' && row.kind === 'program'), false, 'the work lease does not end the step');
 	assert.equal(traces.find((row) => row.event === 'native_program_ended').reasonCode, 'PROGRAM_DEADLINE', 'the program deadline does');
+});
 });

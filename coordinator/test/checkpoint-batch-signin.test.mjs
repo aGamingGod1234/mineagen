@@ -4,11 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import { routeGame } from '../../scripts/quality/lib/checkpoint-batch-core.mjs';
 import { judgeSignIn, probeSignIn, probeSettings, readAccess } from '../../scripts/quality/lib/signin-health.mjs';
 import { check, feed, feedTurns, freshState, parseStopWhen, verdict } from '../../scripts/quality/lib/stop-when.mjs';
-import { leftSignIns, posixOnly, run, setup } from './checkpoint-batch-fixture.mjs';
+import { leftSignIns, posixOnly, runAsync, setup } from './checkpoint-batch-fixture.mjs';
 
 // The sign-in probe (lib/signin-health.mjs, routeGame) and the timed-out-turn start stall (lib/stop-when.mjs). Every model
 // endpoint here is a local stub: no test sends a request to a real model.
@@ -45,6 +45,7 @@ async function startStub() {
 const authWith = (dir, token) => { mkdirSync(dir, { recursive: true }); writeFileSync(path.join(dir, 'auth.json'), JSON.stringify({ tokens: { access_token: token, account_id: 'test-account' } })); return dir; };
 const jwt = exp => `x.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.y`;
 
+describe('checkpoint batch signin', { concurrency: 5 }, () => {
 test('a sign-in is slow when 2 of 4 requests fail or its median first token is over 3 s, and unknown without an answer about it', () => {
 	const ok = ms => ({ ok: true, firstTokenMs: ms });
 	assert.equal(judgeSignIn([ok(1200), ok(1300), ok(900), ok(1100)]).health, 'healthy');
@@ -170,7 +171,7 @@ test('the machine-side check reads the usage journal beside the protocol journal
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch stops a game whose model turns time out at the start, though its actions finish, and plays it again on the next sign-in', posixOnly, () => {
+test('checkpoint batch stops a game whose model turns time out at the start, though its actions finish, and plays it again on the next sign-in', posixOnly, async () => {
 	const root = setup({ plan: { startStall: { minutes: 1, actions: 5, timeoutShare: 0.2 } } });
 	mkdirSync(path.join(root, 'signin2')); writeFileSync(path.join(root, 'signin2/auth.json'), '{"tokens":"second"}');
 	const plan = JSON.parse(readFileSync(path.join(root, 'plan.json'), 'utf8'));
@@ -178,7 +179,7 @@ test('checkpoint batch stops a game whose model turns time out at the start, tho
 	writeFileSync(path.join(root, 'plan.json'), JSON.stringify(plan));
 	writeFileSync(path.join(root, 'TIMEOUTS'), '');
 	try {
-		run(root);
+		await runAsync(root);
 		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
 		assert.equal(log.match(/stalled at the start on sign-in (\d) \(STALLED_START: 3 of 4 model turns timed out in the first 1 min \(at least 20%\)\): played again on sign-in (?!\1)\d/g)?.length, 4);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
@@ -201,7 +202,7 @@ async function batchWithSignIns(tokens, extra = {}, probe = { slowMs: 1_000 }) {
 test('checkpoint batch probes each sign-in before it starts and moves games off one whose answers fail as overloaded', posixOnly, async () => {
 	const { root, stub } = await batchWithSignIns(['overloaded', 'fast']);
 	try {
-		run(root);
+		await runAsync(root);
 		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
 		assert.match(log, /sign-in probe: sign-in 1 slow \(first token [\d.]+ s, 2\/4 failed: server_is_overloaded\)/);
 		assert.match(log, /sign-in probe: sign-in 2 healthy \(first token [\d.]+ s, 0\/4 failed\)/);
@@ -223,7 +224,7 @@ test('checkpoint batch probes each sign-in before it starts and moves games off 
 test('checkpoint batch starts no game and makes no machine when every sign-in is slow', posixOnly, async () => {
 	const { root, stub } = await batchWithSignIns(['overloaded', 'slow'], { vms: [], create: 2, drain: undefined }, { slowMs: 100 });
 	try {
-		run(root);
+		await runAsync(root);
 		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
 		assert.match(log, /NO HEALTHY SIGN-IN: every sign-in is slow, so no new game starts/);
 		assert.equal(existsSync(path.join(root, 'launches.log')), false, 'no game started');
@@ -236,9 +237,10 @@ test('checkpoint batch starts no game and makes no machine when every sign-in is
 test('checkpoint batch without the probe (--no-signin-probe) plays games on their planned sign-ins', posixOnly, async () => {
 	const { root, stub } = await batchWithSignIns(['overloaded', 'fast']);
 	try {
-		run(root, {}, ['--no-signin-probe']);
+		await runAsync(root, {}, ['--no-signin-probe']);
 		assert.deepEqual(await stub.hits(), {}, 'no request sent');
 		const launches = readFileSync(path.join(root, 'launches.log'), 'utf8').trim().split('\n');
 		assert.equal(launches.filter(line => line.includes('"overloaded"')).length, 2);
 	} finally { stub.stop(); rmSync(root, { recursive: true, force: true }); }
+});
 });

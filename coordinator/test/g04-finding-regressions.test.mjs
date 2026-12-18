@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
+import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import { mkdtemp, writeFile, readFile, readdir, unlink, rmdir } from 'node:fs/promises';
 import { resolve, join, relative, isAbsolute } from 'node:path';
 import { TaskMemoryStore } from '../src/task-memory-store.mjs';
@@ -13,7 +13,7 @@ import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { buildNativeEventInput } from '../src/dynamic-main.mjs';
 
-const temporaryRoot = tmpdir();
+const temporaryRoot = bulkTempRoot;
 const world = { worldId: 'g04-world', dimension: 'minecraft:overworld' };
 const scope = { ...world, agentId: 'agent-a', goalRevision: 1 };
 const hash = value => createHash('sha256').update(value).digest('hex');

@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 
 // Drives scripts/quality/checkpoint-batch.mjs end to end against a fake boat CLI (BOAT_BIN): each "machine" is a folder
 // used as HOME, ssh runs the command there, scp copies files, delete marks the machine gone. The fake game writes a
@@ -29,7 +30,7 @@ case $cmd in
       echo "$id" >> "$F/stalled.log"; sleep 300.5; exit 1; fi
     # An OUTAGE_AT_SIGNOFF file starts a brief boat outage at the first sign-in removal (an outage as the batch ends).
     if [ -f "$F/OUTAGE_AT_SIGNOFF" ] && printf '%s' "$*" | sed -n 's/.*echo \\([A-Za-z0-9+\/=]*\\) | base64 -d.*/\\1/p' | base64 -d 2>/dev/null | grep -q 'rm -f ~/.codex/auth.json'; then
-      rm -f "$F/OUTAGE_AT_SIGNOFF"; touch "$F/OUTAGE"; (sleep 1.2; rm -f "$F/OUTAGE") > /dev/null 2>&1 < /dev/null & echo "connection refused" >&2; exit 1; fi
+      rm -f "$F/OUTAGE_AT_SIGNOFF"; touch "$F/OUTAGE"; (sleep 0.15; rm -f "$F/OUTAGE") > /dev/null 2>&1 < /dev/null & echo "connection refused" >&2; exit 1; fi
     # The fake machines share this host's process table, and test files run side by side: the batch's game.sh lookups
     # (pgrep -f 'ck/game.sh ...') are narrowed to this machine's home, so they see only its games, as on a real machine.
     c=$*; b=$(printf '%s' "$c" | sed -n 's/.*echo \\([A-Za-z0-9+\/=]*\\) | base64 -d.*/\\1/p')
@@ -72,10 +73,10 @@ echo "$1 $2 model=$6 effort=$7 auth=$(head -c 40 "$HOME/.codex/auth.json" 2>/dev
 # A BROKEN file in a machine's home makes every launch there end without a done file (a full disk, a wiped ~/ck).
 [ -f "$HOME/BROKEN" ] && exit 0
 # A SLOW file keeps each game on that machine running across a few passes; a HANG file keeps it running for minutes.
-[ -f "$HOME/SLOW" ] && sleep 0.4
+[ -f "$HOME/SLOW" ] && sleep 0.12
 # The batch sees the machine gone within a pass; the game on it lives on briefly. On the fake's one host,
 # pgrep in the batch's check sees that game.sh too, so a longer sleep only holds back the replay's check.
-[ -f "$HOME/VANISH_ON_START" ] && { touch "$HOME/VANISH"; sleep 1; }
+[ -f "$HOME/VANISH_ON_START" ] && { touch "$HOME/VANISH"; sleep 0.2; }
 [ -f "$HOME/HANG" ] && sleep 300
 cp "$HOME/.codex/auth.json" "$raw/.codex-home/auth.json"; [ -f "$FAKE_BOAT_ROOT/REFRESH" ] && echo refreshed >> "$raw/.codex-home/auth.json"
 # A FAILOVER file makes each game's coordinator move to the batch's other sign-in, as when its own account runs dry.
@@ -117,8 +118,24 @@ echo '{"measurementStatus":"INCOMPLETE","timeline":{"startedAt":1795290758148,"p
 echo "exit 0 $(date -Is)" > "$dir/done"
 `;
 
+const armTemplateCache = new Map();
+function armTemplate(record) {
+	const key = Boolean(record);
+	if (armTemplateCache.has(key)) return armTemplateCache.get(key);
+	const arm = mkdtempSync(path.join(bulkTempRoot, 'ckpt-arm-tpl-'));
+	mkdirSync(path.join(arm, 'coordinator/node_modules'), { recursive: true });
+	writeFileSync(path.join(arm, 'README'), 'arm\n'); writeFileSync(path.join(arm, 'coordinator/node_modules/x.js'), '');
+	// A recording arm carries a launcher that records the agent; the batch checks for it.
+	if (key) { mkdirSync(path.join(arm, 'scripts')); writeFileSync(path.join(arm, 'scripts/run-headless-provider-matrix.mjs'), "export const REPLAY_STOP_COMMAND = 'replay stop players @a';\n"); }
+	execFileSync('git', ['init', '-q', arm]); execFileSync('git', ['-C', arm, 'add', 'README', ...(key ? ['scripts'] : [])]);
+	execFileSync('git', ['-C', arm, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-qm', 'arm']);
+	armTemplateCache.set(key, arm);
+	process.once('exit', () => { try { rmSync(arm, { recursive: true, force: true }); } catch {} });
+	return arm;
+}
+
 export function setup({ refresh = false, record = false, plan: overrides = {} } = {}) {
-	const root = mkdtempSync(path.join(tmpdir(), 'ckpt-loop-'));
+	const root = mkdtempSync(path.join(bulkTempRoot, 'ckpt-loop-'));
 	const bin = path.join(root, 'bin'); mkdirSync(bin);
 	writeFileSync(path.join(bin, 'boat'), FAKE_BOAT); chmodSync(path.join(bin, 'boat'), 0o755);
 	writeFileSync(path.join(bin, 'codex'), '#!/bin/bash\necho codex-cli 0.1.0\n'); chmodSync(path.join(bin, 'codex'), 0o755);
@@ -134,12 +151,8 @@ export function setup({ refresh = false, record = false, plan: overrides = {} } 
 		writeFileSync(path.join(home, '.local/bin/claude'), '#!/bin/bash\necho "2.1.0 (Claude Code)"\n'); chmodSync(path.join(home, '.local/bin/claude'), 0o755);
 	}
 	// A tiny arm checkout (the batch packs git archive REF plus coordinator/node_modules).
-	const arm = path.join(root, 'arm'); mkdirSync(path.join(arm, 'coordinator/node_modules'), { recursive: true });
-	writeFileSync(path.join(arm, 'README'), 'arm\n'); writeFileSync(path.join(arm, 'coordinator/node_modules/x.js'), '');
-	// A recording arm carries a launcher that records the agent; the batch checks for it.
-	if (record) { mkdirSync(path.join(arm, 'scripts')); writeFileSync(path.join(arm, 'scripts/run-headless-provider-matrix.mjs'), "export const REPLAY_STOP_COMMAND = 'replay stop players @a';\n"); }
-	execFileSync('git', ['init', '-q', arm]); execFileSync('git', ['-C', arm, 'add', 'README', ...(record ? ['scripts'] : [])]);
-	execFileSync('git', ['-C', arm, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-qm', 'arm']);
+	const arm = path.join(root, 'arm');
+	cpSync(armTemplate(record), arm, { recursive: true });
 	writeFileSync(path.join(root, 'mod.jar'), 'jar'); writeFileSync(path.join(root, 'sp.json'), '{}');
 	writeFileSync(path.join(root, 'lithium-fabric-0.1+mc26.3.jar'), 'lithium');
 	mkdirSync(path.join(root, 'signin')); writeFileSync(path.join(root, 'signin/auth.json'), '{"tokens":"fake"}');
@@ -154,8 +167,11 @@ export function setup({ refresh = false, record = false, plan: overrides = {} } 
 	return root;
 }
 export const run = (root, env = {}, extraArgs = []) => execFileSync('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out'), ...extraArgs], {
-	env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50', ...env },
+	env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '20', ...env },
 	encoding: 'utf8', timeout: 120_000 });
+export const runAsync = (root, env = {}, extraArgs = []) => new Promise((resolve, reject) => execFile('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out'), ...extraArgs], {
+	env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '20', ...env },
+	encoding: 'utf8', timeout: 120_000 }, (error, stdout, stderr) => error ? reject(Object.assign(error, { stdout, stderr })) : resolve(stdout)));
 // The fake boat CLI and fake games are bash scripts; the batch itself runs only from Linux or macOS hosts.
 export const posixOnly = { skip: process.platform === 'win32' ? 'the fake boat CLI is a bash script' : false };
 export const leftSignIns = root => execFileSync('bash', ['-c', `find ${root}/bx_* \\( -name auth.json -o -name .codex-home \\) | wc -l`], { encoding: 'utf8' }).trim();

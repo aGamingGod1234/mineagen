@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { main as runCompare } from '../../scripts/decision-eval/compare.mjs';
 import { buildCaseRows, gradeSamples } from '../src/decision-eval/grade.mjs';
 import { compareCases, screenVerdict } from '../src/decision-eval/stats.mjs';
 import { CREEPER, synthCase } from './fixtures/decision-eval-synth.mjs';
@@ -40,8 +41,27 @@ const native = (rows, caseIds = [...new Set(rows.map((r) => r.caseId))], samples
 	renders: Object.fromEntries(caseIds.map((caseId) => [caseId, {}])), results: rows, summary: {},
 });
 
-function run(args) {
+let cliSmokeChecked = false;
+function runSubprocess(args) {
 	return new Promise((resolve) => execFile(process.execPath, [compareCli, ...args], { timeout: 60_000 }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
+}
+async function run(args) {
+	if (!cliSmokeChecked) {
+		cliSmokeChecked = true;
+		return runSubprocess(args);
+	}
+	let stdout = '';
+	let stderr = '';
+	try {
+		const code = await runCompare(args, {
+			stdout: { write: (chunk) => { stdout += String(chunk); } },
+			stderr: { write: (chunk) => { stderr += String(chunk); } },
+		});
+		return { code, stdout, stderr };
+	} catch (error) {
+		stderr += `${error?.stack ?? error}\n`;
+		return { code: 2, stdout, stderr };
+	}
 }
 
 async function mapLimit(items, limit, fn) {

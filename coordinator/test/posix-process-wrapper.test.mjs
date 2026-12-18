@@ -206,7 +206,7 @@ test("POSIX wrapper exits with the coordinator's exit code so the supervisor can
       owner.stdin.write(Buffer.from([1]));
       const exit = await Promise.race([
         new Promise((resolve) => owner.once("exit", (code) => resolve(code))),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("wrapper did not exit")), 5_000)),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("wrapper did not exit")), 5_000).unref()),
       ]);
       assert.equal(exit, expected, `the wrapper reports ${body} as ${expected}`);
     } finally {

@@ -18,20 +18,25 @@ TARGET = "Lnet/minecraft/client/player/LocalPlayer;isInvisible()Z"
 
 class PovMapVisibilityRegression(unittest.TestCase):
     def test_both_ports_use_agent_visibility_and_preserve_vanilla_fallback(self):
-        for version in ("26.1", "26.2"):
-            with self.subTest(version=version):
-                source = (ROOT / f"src/compat/{version}/clientJava/dev/agaminggod/"
-                          "mineagen/client/compat/mixin/ItemInHandRendererPovMixin.java").read_text()
-                match = re.search(
-                    r'@WrapOperation\(method\s*=\s*\{([^}]+)\},\s*at\s*=\s*'
-                    r'@At\(value\s*=\s*"INVOKE",\s*target\s*=\s*"' + re.escape(TARGET)
-                    + r'"\)\)\s*(private boolean [\w$]+\(LocalPlayer player, '
-                    r'Operation<Boolean> original\)\s*\{.*?\n\t\})', source, re.S)
-                self.assertIsNotNone(match, f"{version}: both map visibility reads need a POV hook")
-                self.assertEqual(MAP_METHODS, set(re.findall(r'"([^"]+)"', match[1])))
-                handler = match[2]
-                name = re.search(r'boolean ([\w$]+)\(', handler)[1]
-                fixture = r'''
+        versions = ("26.1", "26.2")
+        with tempfile.TemporaryDirectory(prefix="f22-map-visibility-") as temporary:
+            temp_dir = Path(temporary)
+            sources = []
+            for version in versions:
+                with self.subTest(version=version):
+                    source = (ROOT / f"src/compat/{version}/clientJava/dev/agaminggod/"
+                              "mineagen/client/compat/mixin/ItemInHandRendererPovMixin.java").read_text()
+                    match = re.search(
+                        r'@WrapOperation\(method\s*=\s*\{([^}]+)\},\s*at\s*=\s*'
+                        r'@At\(value\s*=\s*"INVOKE",\s*target\s*=\s*"' + re.escape(TARGET)
+                        + r'"\)\)\s*(private boolean [\w$]+\(LocalPlayer player, '
+                        r'Operation<Boolean> original\)\s*\{.*?\n\t\})', source, re.S)
+                    self.assertIsNotNone(match, f"{version}: both map visibility reads need a POV hook")
+                    self.assertEqual(MAP_METHODS, set(re.findall(r'"([^"]+)"', match[1])))
+                    handler = match[2]
+                    name = re.search(r'boolean ([\w$]+)\(', handler)[1]
+                    cls = f"MapVisibilityFixture_{version.replace('.', '_')}"
+                    fixture = r'''
 public class MapVisibilityFixture {
     static class AbstractClientPlayer {
         boolean invisible;
@@ -74,22 +79,28 @@ public class MapVisibilityFixture {
                 throw new AssertionError("Wrong vanilla fallback calls");
             cases++;
         }
-        System.out.println(cases + " map visibility cases passed");
+        System.out.println("VERSION:" + cases + " map visibility cases passed");
     }
 }
-'''.replace('HANDLER', handler).replace('NAME', name)
-                with tempfile.TemporaryDirectory(prefix="f22-map-visibility-") as temporary:
-                    path = Path(temporary) / "MapVisibilityFixture.java"
+'''.replace('MapVisibilityFixture', cls).replace('HANDLER', handler).replace('NAME', name).replace('VERSION', version)
+                    path = temp_dir / f"{cls}.java"
                     path.write_text(fixture)
-                    subprocess.run(["javac", str(path)], check=True, capture_output=True, text=True)
-                    result = subprocess.run(["java", "-cp", temporary, "MapVisibilityFixture"],
-                                            check=True, capture_output=True, text=True)
-                    self.assertIn("16 map visibility cases passed", result.stdout)
+                    sources.append(str(path))
+            runner = temp_dir / "RunAll.java"
+            calls = "\n        ".join(f"MapVisibilityFixture_{v.replace('.', '_')}.main(args);" for v in versions)
+            runner.write_text(f"public class RunAll {{ public static void main(String[] args) {{\n        {calls}\n    }} }}\n")
+            sources.append(str(runner))
+            subprocess.run(["javac", "-J-XX:TieredStopAtLevel=1", "-J-Xmx128m", *sources], check=True, capture_output=True, text=True)
+            result = subprocess.run(["java", "-XX:TieredStopAtLevel=1", "-Xms16m", "-Xmx128m", "-cp", temporary, "RunAll"],
+                                    check=True, capture_output=True, text=True)
+            for version in versions:
+                with self.subTest(version=version):
+                    self.assertIn(f"{version}:16 map visibility cases passed", result.stdout)
 
     @unittest.skipUnless(os.environ.get("POV_MAP_MINECRAFT_JAR"), "exact-target jar not supplied")
     def test_exact_target_map_visibility_invocations(self):
         bytecode = subprocess.run([
-            "javap", "-c", "-p", "-classpath", os.environ["POV_MAP_MINECRAFT_JAR"],
+            "javap", "-J-XX:TieredStopAtLevel=1", "-J-Xmx128m", "-c", "-p", "-classpath", os.environ["POV_MAP_MINECRAFT_JAR"],
             "net.minecraft.client.renderer.ItemInHandRenderer"],
             check=True, capture_output=True, text=True).stdout
         for name in MAP_METHODS:

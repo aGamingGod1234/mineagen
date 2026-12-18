@@ -17,7 +17,18 @@ public final class ClientMixinVerification {
 	}
 
 	public static void main(String[] args) throws Exception {
-		ClassLoader target = new Knot(EnvType.CLIENT).init(args);
+		boolean includePov = false;
+		java.util.List<String> knotArgs = new java.util.ArrayList<>(args.length);
+		for (String arg : args) {
+			if ("--include-pov".equals(arg)) includePov = true;
+			else knotArgs.add(arg);
+		}
+		ClassLoader target = new Knot(EnvType.CLIENT).init(knotArgs.toArray(String[]::new));
+		verify(target);
+		if (includePov) dev.agaminggod.mineagen.pov.PovMixinVerification.verify(target);
+	}
+
+	public static void verify(ClassLoader target) throws Exception {
 		Class<?> playerType = target.loadClass("net.minecraft.world.entity.player.Player");
 		if (java.util.Arrays.stream(playerType.getDeclaredMethods()).noneMatch(method -> method.getName().contains("mineagen$directorLabel"))) {
 			throw new AssertionError("Fabric did not apply the agent chat-name mixin");

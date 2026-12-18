@@ -47,7 +47,7 @@ class StartupReadinessTest(unittest.TestCase):
             self.assertIs(self.server.start(timeout=900), self.server)
         self.assertEqual(3, connect.call_count)
         self.assertIs(authenticated, self.server.rcon)
-        self.assertEqual(2, self.now)
+        self.assertAlmostEqual(0.2, self.now, places=6)
 
     def test_process_exit_after_done_is_reported_during_retry(self):
         self.process.poll.side_effect = [None, 17]

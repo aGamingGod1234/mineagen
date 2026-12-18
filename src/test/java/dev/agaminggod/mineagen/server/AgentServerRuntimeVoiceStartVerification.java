@@ -24,9 +24,13 @@ public final class AgentServerRuntimeVoiceStartVerification {
 
 	public static void main(String[] arguments) throws Exception {
 		if (arguments.length == 1 && ISOLATED_FIXTURE.equals(arguments[0])) {
-			net.minecraft.SharedConstants.tryDetectVersion();
-			net.minecraft.server.Bootstrap.bootStrap();
-			System.out.println(ASSERTION_PREFIX + verifyInWorkingDirectory());
+			try {
+				net.minecraft.SharedConstants.tryDetectVersion();
+				net.minecraft.server.Bootstrap.bootStrap();
+				System.out.println(ASSERTION_PREFIX + verifyInWorkingDirectory());
+			} finally {
+				try { net.minecraft.util.Util.shutdownExecutors(); } catch (Throwable ignored) { }
+			}
 			return;
 		}
 		System.out.println("PASS: " + verify() + " runtime voice start assertions");
@@ -50,6 +54,7 @@ public final class AgentServerRuntimeVoiceStartVerification {
 					.collect(java.util.stream.Collectors.joining(java.io.File.pathSeparator));
 			java.util.List<String> command = new java.util.ArrayList<>(java.util.List.of(
 					Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+					"-XX:TieredStopAtLevel=1", "-Xms64m", "-Xmx512m",
 					"--enable-native-access=ALL-UNNAMED"));
 			String nodePath = System.getProperty("mineagen.nodePath");
 			if (nodePath != null) command.add("-Dmineagen.nodePath=" + nodePath);

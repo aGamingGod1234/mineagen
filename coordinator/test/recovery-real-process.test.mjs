@@ -73,6 +73,7 @@ test('real coordinator process reconnects to a restored loopback bridge without 
 	const port = server.address().port;
 	const child = fork(fixture, [], {
 		cwd: coordinatorRoot,
+		execArgv: [],
 		env: { ...process.env, ARENA_RECOVERY_SMOKE_PORT: String(port), ARENA_RECOVERY_SMOKE_SECRET: secret },
 		stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
 	});

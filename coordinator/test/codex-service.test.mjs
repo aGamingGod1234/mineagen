@@ -275,7 +275,7 @@ test('Codex startup owns its deadline and a later probe starts a fresh transport
 	try {
 		const first = await Promise.race([
 			service.start().then(() => 'fulfilled', (error) => error?.code),
-			new Promise((resolve) => setTimeout(() => resolve('outer-timeout'), 1_000)),
+			new Promise((resolve) => setTimeout(() => resolve('outer-timeout'), 1_000).unref()),
 		]);
 		assert.equal(first, 'PROVIDER_START_TIMEOUT');
 		const second = service.start();

@@ -258,7 +258,7 @@ test('an exact Claude cancellation runs while earlier tools are still pending, a
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			const say = child.rpc('tools/call', { name: 'say', arguments: { message: 'after cancel' }, _meta: { 'claudecode/toolUseId': 'toolu_after' } });
 			// Without the bypass the cancel waits behind observe; release it after a bound so the order is reported.
-			await Promise.race([cancelFinished, new Promise((resolve) => setTimeout(resolve, 1_000))]);
+			await Promise.race([cancelFinished, new Promise((resolve) => setTimeout(resolve, 1_000).unref())]);
 			releaseObserve();
 			await Promise.all([observe, cancel, say]);
 			child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: 'session-1' });
@@ -396,7 +396,7 @@ test('Claude returns a blocking body result early and attaches the latest lazily
 			onInterrupt: () => releaseExecution({ state: 'RUNNING', actionId: 'body-action-1', interruptedBy: 'danger' }),
 		});
 		currentFacts = 'fresh zombie and health facts';
-		assert.deepEqual(await Promise.race([steer, new Promise((resolve) => setTimeout(() => resolve('BLOCKED'), 20_000))]), { turnId: '1:1' });
+		assert.deepEqual(await Promise.race([steer, new Promise((resolve) => setTimeout(() => resolve('BLOCKED'), 20_000).unref())]), { turnId: '1:1' });
 		assert.deepEqual(await turn, { status: 'completed', toolCalls: 1 });
 		assert.equal(JSON.parse(captured.content[0].text).actionId, 'body-action-1');
 		assert.equal(JSON.parse(captured.content[0].text).state, 'RUNNING');
@@ -2068,7 +2068,13 @@ test('an interrupt while an exact cancellation is still running keeps its result
 	} finally { releaseCancel(); await close(); }
 });
 
-const withinMs = (promise, ms, label) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} did not settle within ${ms} ms`)), ms))]);
+const withinMs = (promise, ms, label) => {
+	let timer;
+	return Promise.race([
+		promise,
+		new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} did not settle within ${ms} ms`)), ms); timer.unref?.(); }),
+	]).finally(() => clearTimeout(timer));
+};
 
 for (const mode of ['warm', 'cold']) {
 	test(`a sole exact cancellation at a ${mode} session boundary does not wait on itself`, async () => {

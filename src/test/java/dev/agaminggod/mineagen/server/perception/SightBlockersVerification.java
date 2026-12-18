@@ -121,7 +121,7 @@ public final class SightBlockersVerification {
 						Vec3 hit = EntityHitboxSight.intersection(eye, point, box);
 						return hit != null && ObservationVisibility.clearOfBlocks(sceneWorld, context, eye, hit, blockers);
 					}) != null;
-					check(actual == expected, "entity sight with blockers matches the full trace for " + box + " from " + eye);
+					if (actual != expected) check(false, "entity sight with blockers matches the full trace for " + box + " from " + eye);
 					localAssertions++;
 					if (expected) localBodiesSeen++;
 					else localBodiesHidden++;
@@ -130,7 +130,7 @@ public final class SightBlockersVerification {
 					cursor.set(random.nextInt(-5, 6), random.nextInt(60, 71), random.nextInt(-5, 6));
 					boolean expected = referenceSeesCell(sceneWorld, context, eye, view, cursor.immutable());
 					boolean actual = ObservationVisibility.seesCell(sceneWorld, context, eye, view, cursor);
-					check(actual == expected, "cell sight with blockers matches the full trace at " + cursor + " from " + eye + " looking " + view);
+					if (actual != expected) check(false, "cell sight with blockers matches the full trace at " + cursor + " from " + eye + " looking " + view);
 					localAssertions++;
 					if (expected) localSeen++;
 					else localHidden++;
@@ -150,25 +150,45 @@ public final class SightBlockersVerification {
 		check(bodiesSeen > 1000 && bodiesHidden > 1000, "the random scenes cover both seen and hidden bodies: " + bodiesSeen + " seen, " + bodiesHidden + " hidden");
 		assertions++;
 		assertions++;
-		// A ray millions of blocks long, where the trace's grid stepping drifts past a block corner: traced in full.
+		// Rays longer than MAX_SKIP_DISTANCE (512 blocks) are never skipped because grid stepping can drift past a block corner.
 		BlockState stone = Blocks.STONE.defaultBlockState();
-		BlockGetter farWorld = new BlockGetter() {
+		BlockPos midStone = new BlockPos(10, 64, 0);
+		states.clear();
+		states.put(midStone, stone);
+		ObservationVisibility.Blockers rangeBlockers = new ObservationVisibility.Blockers();
+		Vec3 originEye = new Vec3(0.5D, 64.5D, 0.5D);
+		rangeBlockers.note(world, context, originEye, new BlockPos(100, 64, 0), midStone);
+		check(rangeBlockers.crosses(originEye, new Vec3(511.5D, 64.5D, 0.5D)), "a ray inside 512 blocks is skipped by a remembered blocker");
+		check(!rangeBlockers.crosses(originEye, new Vec3(513.5D, 64.5D, 0.5D)), "a ray just past 512 blocks is traced in full");
+		BlockPos driftStone = new BlockPos(26047999, 64, 13024000);
+		states.clear();
+		states.put(driftStone, stone);
+		Vec3 farEye = new Vec3(-29600000.0D, 64.5D, -14799995.149D);
+		Vec3 farEnd = new Vec3(29600000.5D, 64.5D, 14800000.5D);
+		ObservationVisibility.Blockers farBlockers = new ObservationVisibility.Blockers();
+		farBlockers.note(world, context, farEye, new BlockPos(29600000, 64, 14800000), driftStone);
+		check(!farBlockers.crosses(farEye, farEnd), "a ray millions of blocks long is never skipped by blockers");
+		java.util.concurrent.atomic.AtomicInteger longRayClips = new java.util.concurrent.atomic.AtomicInteger();
+		BlockGetter longWorld = new BlockGetter() {
 			@Override public BlockEntity getBlockEntity(BlockPos position) { return null; }
 			@Override public BlockState getBlockState(BlockPos position) {
-				return position.getX() == 26047999 && position.getY() == 64 && position.getZ() == 13024000 ? stone : air;
+				if (position.getX() == 10 && position.getY() == 64 && position.getZ() == 0) {
+					longRayClips.incrementAndGet();
+					return stone;
+				}
+				return air;
 			}
 			@Override public FluidState getFluidState(BlockPos position) { return air.getFluidState(); }
 			@Override public int getHeight() { return 384; }
 			@Override public int getMinY() { return -64; }
 		};
-		Vec3 farEye = new Vec3(-29600000.0D, 64.5D, -14799995.149D);
-		Vec3 farView = new Vec3(2, 0, 1).normalize();
-		BlockPos farCell = new BlockPos(29600000, 64, 14800000);
-		java.util.concurrent.CompletableFuture<Boolean> farRef = java.util.concurrent.CompletableFuture.supplyAsync(
-				() -> referenceSeesCell(farWorld, context, farEye, farView, farCell));
-		boolean farActual = ObservationVisibility.seesCell(farWorld, context, farEye, farView, farCell);
-		check(farActual == farRef.join(), "a very long ray is traced in full, as before");
-		assertions++;
+		Vec3 longView = new Vec3(1, 0, 0);
+		BlockPos longCell = new BlockPos(600, 64, 0);
+		boolean longExpected = referenceSeesCell(longWorld, context, originEye, longView, longCell);
+		longRayClips.set(0);
+		boolean longActual = ObservationVisibility.seesCell(longWorld, context, originEye, longView, longCell);
+		check(longActual == longExpected && longRayClips.get() > 1, "a ray past 512 blocks is traced in full on every sample ray");
+		assertions += 4;
 		// A body pressed into a wall beside an eye 0.00015 from it: the nearest ray is shorter than vanilla's minimum
 		// shape-test length and misses, so the body is seen, though a longer ray found the stone first.
 		states.clear();

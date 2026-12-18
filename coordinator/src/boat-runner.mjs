@@ -429,6 +429,7 @@ export async function runBoatCoordinator({ argv = process.argv.slice(2), env = p
 	const startedAt = Date.now();
 	let machine = null, control = null, dialer = null, keepAlive = null, ownerWatch = null, finished = null, phase = 'starting';
 	let machineSince = null, sent = [], reaperHandle = null, writes = Promise.resolve();
+	let wakeLoop = null;
 
 	const status = async (fields = {}) => {
 		if (!statusFile) return;
@@ -445,6 +446,7 @@ export async function runBoatCoordinator({ argv = process.argv.slice(2), env = p
 	// Full teardown, for exits that leave time for it (capture shutdown, the remote coordinator ending, a failure).
 	const finish = (reason, exitCode = 0) => {
 		if (finished) return finished;
+		wakeLoop?.();
 		finished = (async () => {
 			log('stopping', { reason, machine: machine?.id ?? null });
 			phase = 'stopping'; await status({ reason });
@@ -586,7 +588,7 @@ export async function runBoatCoordinator({ argv = process.argv.slice(2), env = p
 		await status({ readyMs: Date.now() - t0 });
 		// 6. Live until told to stop; a lost control socket is retried, a lost machine ends the session.
 		while (!finished) {
-			await sleep(5_000);
+			await new Promise(resolve => { const timer = setTimeout(() => { wakeLoop = null; resolve(); }, 5_000); wakeLoop = () => { clearTimeout(timer); wakeLoop = null; resolve(); }; });
 			if (finished) break;
 			await status();
 			if (!control.open) {

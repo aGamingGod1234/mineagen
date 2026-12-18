@@ -310,11 +310,11 @@ async function destroyWithRetry(id, tries = 3) {
 // The headless launcher starts the server, the coordinator and the game runner in sessions of their own, so ending a
 // game's session can leave them running (and holding the game's ports). Their command lines all hold ~/ck/arms/, and a
 // machine plays one game at a time, so whatever is left there is ended too.
-const leftovers = `pkill -TERM -f "$HOME/ck/arms/"; for i in $(seq 1 15); do pgrep -f "$HOME/ck/arms/" >/dev/null || break; sleep 1; done; pkill -KILL -f "$HOME/ck/arms/"; true`;
+const leftovers = `pkill -TERM -f "$HOME/ck/arms/"; for i in $(seq 1 150); do pgrep -f "$HOME/ck/arms/" >/dev/null || break; sleep 0.1; done; pkill -KILL -f "$HOME/ck/arms/"; true`;
 // Ends every game session on a machine (game.sh and the run it started), first politely, then by force. The pattern's
 // [c] keeps it from matching another pgrep's own command line (another check on the same machine).
 const stopGamesScript = `sids=$(for p in $(pgrep -f '[c]k/game.sh '); do ps -o sid= -p "$p"; done | tr -d ' ' | sort -u)
-for s in $sids; do pkill -TERM -s "$s"; done; for i in $(seq 1 30); do [ -z "$(pgrep -f '[c]k/game.sh ')" ] && break; sleep 2; done
+for s in $sids; do pkill -TERM -s "$s"; done; for i in $(seq 1 300); do [ -z "$(pgrep -f '[c]k/game.sh ')" ] && break; sleep 0.2; done
 for s in $sids; do pkill -KILL -s "$s"; done
 ${leftovers}`;
 
@@ -713,7 +713,7 @@ async function check(vm) {
 		// to end (up to 5 min), kill what is left, then finish the game the same way, so the report is copied home whole
 		// and no next game starts beside the old one.
 		await remote(vm.id, `d=~/ck/games/${game.id}; sid=$(cat "$d/sid" 2>/dev/null)
-if [ -n "$sid" ]; then for i in $(seq 1 60); do pgrep -s "$sid" >/dev/null || break; sleep 5; done; pkill -KILL -s "$sid"; sleep 2; fi
+if [ -n "$sid" ]; then for i in $(seq 1 1500); do pgrep -s "$sid" >/dev/null || break; sleep 0.2; done; pkill -KILL -s "$sid"; for i in $(seq 1 20); do pgrep -s "$sid" >/dev/null || break; sleep 0.1; done; fi
 ${leftovers}
 mkdir -p "$d"; echo "exit timeout $(date -Is)" > "$d/done"`, { timeoutMs: 10 * 60_000, ...live });
 		await fetch(vm, game); vm.game = null; vm.goneInRow = 0;
@@ -741,7 +741,7 @@ mkdir -p "$d"; echo "exit timeout $(date -Is)" > "$d/done"`, { timeoutMs: 10 * 6
 		// on SIGTERM, which can take minutes, so wait for the session to end (up to 5 min) before killing what is left.
 		game.timingOut = true;
 		await remote(vm.id, `sid=$(ps -o sid= -p "$(pgrep -f 'ck/game.sh ${game.id} ' | head -1)" 2>/dev/null | tr -d ' ')
-if [ -n "$sid" ]; then pkill -TERM -s "$sid"; for i in $(seq 1 60); do pgrep -s "$sid" >/dev/null || break; sleep 5; done; pkill -KILL -s "$sid"; sleep 2; fi
+if [ -n "$sid" ]; then pkill -TERM -s "$sid"; for i in $(seq 1 1500); do pgrep -s "$sid" >/dev/null || break; sleep 0.2; done; pkill -KILL -s "$sid"; for i in $(seq 1 20); do pgrep -s "$sid" >/dev/null || break; sleep 0.1; done; fi
 ${leftovers}
 mkdir -p ~/ck/games/${game.id}; echo "exit timeout $(date -Is)" > ~/ck/games/${game.id}/done`, { timeoutMs: 10 * 60_000, ...live });
 		await log(`timed out ${game.id} on ${vm.id}`);
@@ -864,7 +864,7 @@ await Promise.all(machines.filter(m => m.id !== 'none' && !m.deleted).map(async 
 		const gone = await machineState(vm.id, aborted ? { timeoutMs: Math.max(1_000, bound() - Date.now()) } : live).then(s => LIVE.has(s) ? null : s ?? 'unknown', e => NOT_FOUND.test(e.message) ? 'not found' : null);
 		if (gone) { vm.gone = gone; await log(`${vm.id} is ${gone} on boat: nothing more to clean there`); return; }
 		if (Date.now() >= bound() - (aborted ? 5_000 : 0)) return;
-		await pause(aborted ? 5_000 : Math.min(POLL_MS, 30_000));
+		await pause(aborted ? Math.min(5_000, Math.max(POLL_MS, 20)) : Math.min(POLL_MS, 30_000));
 	}
 }));
 for (const g of games.filter(g => g.state === 'running')) g.state = 'not finished';

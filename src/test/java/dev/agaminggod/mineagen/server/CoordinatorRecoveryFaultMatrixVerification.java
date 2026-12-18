@@ -129,14 +129,21 @@ public final class CoordinatorRecoveryFaultMatrixVerification {
 		@Override
 		public CoordinatorProcessSupervisor.ChildProcess launch(CoordinatorProcessSupervisor.LaunchRequest request)
 				throws IOException {
-			String java = Path.of(System.getProperty("java.home"), "bin", isWindows() ? "java.exe" : "java").toString();
-			Process process = new ProcessBuilder(
-					java,
-					"-cp",
-					System.getProperty("java.class.path"),
-					Sleeper.class.getName(),
-					request.launchId()
-			).start();
+			Process process;
+			if (!isWindows()) {
+				UUID.fromString(request.launchId());
+				process = new ProcessBuilder("/bin/sh", "-c", "sleep 300", "_", request.launchId()).start();
+			} else {
+				String java = Path.of(System.getProperty("java.home"), "bin", "java.exe").toString();
+				process = new ProcessBuilder(
+						java,
+						"-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
+						"-cp",
+						System.getProperty("java.class.path"),
+						Sleeper.class.getName(),
+						request.launchId()
+				).start();
+			}
 			processes.add(process);
 			return new CoordinatorProcessSupervisor.ChildProcess() {
 				@Override

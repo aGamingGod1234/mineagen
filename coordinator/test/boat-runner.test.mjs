@@ -5,7 +5,7 @@ import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import { coordinatorSession, dialRelay, serveRelay } from '../src/boat-relay.mjs';
 import { parseCliJson, remoteConfig, remoteEnvironment, restBackend, runBoatCoordinator, writeBackSignIns } from '../src/boat-runner.mjs';
 
@@ -23,6 +23,7 @@ async function until(check, timeoutMs = 20_000) {
 	}
 }
 
+describe('boat runner', { concurrency: 4 }, () => {
 test('the machine gets an allowlisted environment with PC paths moved to the session', () => {
 	const env = {
 		PATH: '/usr/bin', HOME: '/home/player', AWS_SECRET_ACCESS_KEY: 'x', GITHUB_TOKEN: 'y', OPENAI_API_KEY: 'sk-test', LANG: 'en_US.UTF-8',
@@ -101,6 +102,7 @@ test('a session starts the coordinator on the machine, carries the bridge, copie
 			async create({ files }) {
 				const key = files.find(file => file.path.endsWith('relay.key')).content;
 				const relay = await serveRelay({ key, bridgePort: 0, wsPort: 0, sessionRoot, coordinatorRoot: path.join(root, 'machine-code'),
+					mirrorIntervalMs: 30, signInCheckIntervalMs: 30,
 					spawnProcess: (execPath, _args, options) => { spawned = spawn(execPath, ['-e', coordinatorScript], { ...options, env: { ...options.env, TEST_BRIDGE_PORT: String(machineBridgePort) } }); return spawned; } });
 				machineBridgePort = relay.bridgePort;
 				relays.push(relay);
@@ -135,14 +137,14 @@ test('a bridge connection that timed out waiting for the PC does not swallow the
 	const pc = net.createServer(socket => socket.pipe(socket));
 	await new Promise(resolve => pc.listen(0, '127.0.0.1', resolve));
 	const key = 'k'.repeat(40);
-	const relay = await serveRelay({ key, bridgePort: 0, wsPort: 0, sessionRoot: path.join(root, 's'), spareWaitMs: 200 });
+	const relay = await serveRelay({ key, bridgePort: 0, wsPort: 0, sessionRoot: path.join(root, 's'), spareWaitMs: 80 });
 	let dialer = null;
 	try {
 		// No PC yet: the coordinator's connection is refused once its wait ends.
 		const early = net.connect(relay.bridgePort, '127.0.0.1');
 		await new Promise(resolve => early.on('close', resolve));
 		dialer = dialRelay({ url: `ws://127.0.0.1:${relay.wsPort}/bridge`, key, bridgePort: pc.address().port });
-		await wait(500);
+		await wait(160);
 		const late = net.connect(relay.bridgePort, '127.0.0.1', () => late.write('after-timeout'));
 		let echoed = '';
 		late.on('data', data => { echoed += data; });
@@ -164,13 +166,13 @@ test('mirrored logs wait out a disconnected PC and follow a rotated file', { ski
 		if (text.startsWith('file:audit:')) received += Buffer.from(text.slice('file:audit:'.length), 'base64').toString();
 		return true;
 	};
-	const session = coordinatorSession({ sessionRoot: path.join(root, 'session'), coordinatorRoot: root, log: () => {}, send,
+	const session = coordinatorSession({ sessionRoot: path.join(root, 'session'), coordinatorRoot: root, log: () => {}, send, mirrorIntervalMs: 30,
 		spawnProcess: (execPath, _args, options) => spawn(execPath, ['-e', 'setInterval(() => {}, 1000)'], options) });
 	try {
 		await session.start({ config: {}, mirror: [{ name: 'audit', path: '${SESSION}/out/audit.jsonl' }] });
 		const file = path.join(root, 'session', 'out', 'audit.jsonl');
 		await writeFile(file, 'while-offline\n');
-		await wait(1_200);
+		await wait(120);
 		assert.equal(received, '');
 		connected = true;
 		await until(() => received === 'while-offline\n', 5_000);
@@ -179,7 +181,7 @@ test('mirrored logs wait out a disconnected PC and follow a rotated file', { ski
 		await appendFile(file, 'last-before-rotation\n');
 		await rename(file, `${file}.1`);
 		await writeFile(file, 'first-after-rotation\n');
-		await wait(1_200);
+		await wait(120);
 		connected = true;
 		await until(() => received === 'while-offline\nlast-before-rotation\nfirst-after-rotation\n', 5_000);
 	} finally {
@@ -190,12 +192,12 @@ test('mirrored logs wait out a disconnected PC and follow a rotated file', { ski
 
 test('a bridge connection reset while waiting for the PC does not end the relay', async () => {
 	const root = mkdtempSync(path.join(os.tmpdir(), 'boat-reset-'));
-	const relay = await serveRelay({ key: 'k'.repeat(40), bridgePort: 0, wsPort: 0, sessionRoot: path.join(root, 's'), spareWaitMs: 500 });
+	const relay = await serveRelay({ key: 'k'.repeat(40), bridgePort: 0, wsPort: 0, sessionRoot: path.join(root, 's'), spareWaitMs: 120 });
 	try {
 		const socket = net.connect(relay.bridgePort, '127.0.0.1');
 		await new Promise(resolve => socket.on('connect', resolve));
 		socket.resetAndDestroy();
-		await wait(800);
+		await wait(200);
 		// Still serving: a new connection is accepted and refused cleanly when no PC comes.
 		const again = net.connect(relay.bridgePort, '127.0.0.1');
 		await new Promise((resolve, reject) => { again.on('close', resolve); again.on('error', reject); });
@@ -223,4 +225,5 @@ test('the REST backend names the machine again when deleting it, and a missing m
 		assert.equal(calls[0].headers['x-ascii-confirm-delete'], 'bx_1');
 		assert.equal(calls[0].headers.authorization, 'Bearer tok');
 	} finally { rmSync(root, { recursive: true, force: true }); }
+});
 });

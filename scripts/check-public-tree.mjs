@@ -23,16 +23,20 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 const exemptions = JSON.parse(await readFile(new URL('./public-tree-exemptions.json', import.meta.url), 'utf8'));
 let exempted = 0;
+let emit = line => console.log(line);
+let activeCwd = undefined;
+let activeInput = undefined;
 function finding(file, lineNumber, rule, line, review = false, exempt = true) {
  const hash = line === null ? null : createHash('sha256').update(line).digest('hex');
  const allowed = exempt && exemptions.find(e => e.file === file && e.rule === rule && (line === null ? e.sha256 === undefined : e.sha256 === hash));
  if (allowed) {
-  console.log(file + ':' + lineNumber + ': EXEMPT ' + rule + ' (' + allowed.reason + ')');
+  emit(file + ':' + lineNumber + ': EXEMPT ' + rule + ' (' + allowed.reason + ')');
   exempted++; return;
  }
- console.log(file + ':' + lineNumber + ': ' + (review ? 'REVIEW ' : 'FAIL ') + rule);
+ emit(file + ':' + lineNumber + ': ' + (review ? 'REVIEW ' : 'FAIL ') + rule);
  if (review) reviews++; else failures++;
 }
 let files = 0, failures = 0, reviews = 0;
@@ -84,19 +88,19 @@ async function walk(root, dir) {
   const file = path.join(dir, entry.name), rel = path.relative(root, file).split(path.sep).join('/');
   // Git metadata of a checkout: a folder, or a file in a worktree. It is never published.
   if (rel === '.git') continue;
-  if (entry.isSymbolicLink()) { console.log(rel + ':1: FAIL symlink'); failures++; continue; }
+  if (entry.isSymbolicLink()) { emit(rel + ':1: FAIL symlink'); failures++; continue; }
   if (entry.isDirectory()) { await walk(root, file); continue; }
   scanFile(rel, await readFile(file));
  }
 }
 // One `git cat-file --batch` call reads every staged blob, so a small commit takes one Node start and two Git calls.
 function scanStaged() {
- const git = (args, input) => execFileSync('git', ['-c', 'core.quotepath=off', ...args], { input, maxBuffer: 2 ** 30 });
+ const git = (args, input) => execFileSync('git', ['-c', 'core.quotepath=off', ...args], { cwd: activeCwd, input, maxBuffer: 2 ** 30 });
  const raw = git(['diff', '--cached', '--raw', '-z', '--no-renames', '--diff-filter=ACMRT']).toString('utf8').split('\0');
  const blobs = [];
  for (let i = 0; i + 1 < raw.length; i += 2) {
   const [, mode, , sha] = raw[i].slice(1).split(' '), rel = raw[i + 1];
-  if (mode === '120000') { files++; console.log(rel + ':1: FAIL symlink'); failures++; }
+  if (mode === '120000') { files++; emit(rel + ':1: FAIL symlink'); failures++; }
   else if (mode !== '160000') blobs.push({ rel, sha });
  }
  if (!blobs.length) return;
@@ -111,7 +115,7 @@ function scanStaged() {
 }
 // Tracked files in their working-tree form. A tracked path deleted locally is skipped; a gitlink is skipped as in --staged.
 function scanTracked() {
- const top = execFileSync('git', ['rev-parse', '--show-toplevel']).toString('utf8').trim();
+ const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: activeCwd }).toString('utf8').trim();
  const listed = execFileSync('git', ['-c', 'core.quotepath=off', 'ls-files', '-s', '-z'], { cwd: top, maxBuffer: 2 ** 30 }).toString('utf8').split('\0');
  const seen = new Set();
  for (const entry of listed) {
@@ -122,7 +126,7 @@ function scanTracked() {
   seen.add(rel);
   let info;
   try { info = lstatSync(path.join(top, rel)); } catch { continue; }
-  if (mode === '120000' || info.isSymbolicLink()) { files++; console.log(rel + ':1: FAIL symlink'); failures++; continue; }
+  if (mode === '120000' || info.isSymbolicLink()) { files++; emit(rel + ':1: FAIL symlink'); failures++; continue; }
   scanFile(rel, readFileSync(path.join(top, rel)));
  }
 }
@@ -136,14 +140,14 @@ async function scanCommitMessage(file) {
  files++;
  scanLines('message', (cut < 0 ? lines : lines.slice(0, cut)).join('\n'), { exempt: false });
 }
-const readStdin = () => new Promise((resolve, reject) => {
+const readStdin = () => activeInput !== undefined ? Promise.resolve(String(activeInput)) : new Promise((resolve, reject) => {
  const chunks = [];
  process.stdin.on('data', c => chunks.push(c)).on('end', () => resolve(Buffer.concat(chunks).toString('utf8'))).on('error', reject);
 });
 // Only the email of an identity is scanned: a display name is the account's public name.
 const identityEmail = ident => ident.match(/<([^<>]*)>/)?.[1] ?? '';
 function scanIdentity() {
- const git = name => execFileSync('git', ['var', name]).toString('utf8').trim();
+ const git = name => execFileSync('git', ['var', name], { cwd: activeCwd }).toString('utf8').trim();
  files++;
  scanLines('identity', 'author-email: ' + identityEmail(git('GIT_AUTHOR_IDENT')) + '\ncommitter-email: ' + identityEmail(git('GIT_COMMITTER_IDENT')), { exempt: false });
 }
@@ -153,8 +157,8 @@ function scanIdentity() {
 // have run this gate. A destination with no tracking refs here excludes every remote's refs instead. A delete publishes nothing, so it is never stopped: it may be removing a leaked name.
 async function scanPush(remote) {
  const zero = /^0+$/;
- const git = (args) => execFileSync('git', args, { maxBuffer: 2 ** 30 }).toString('utf8');
- const known = sha => { try { execFileSync('git', ['cat-file', '-e', sha + '^{commit}'], { stdio: 'ignore' }); return true; } catch { return false; } };
+ const git = (args) => execFileSync('git', args, { cwd: activeCwd, maxBuffer: 2 ** 30 }).toString('utf8');
+ const known = sha => { try { execFileSync('git', ['cat-file', '-e', sha + '^{commit}'], { cwd: activeCwd, stdio: 'ignore' }); return true; } catch { return false; } };
  const remotes = git(['remote']).split(/\r?\n/).filter(Boolean);
  for (const line of (await readStdin()).split(/\r?\n/).filter(Boolean)) {
   const [localRef, localSha, remoteRef, remoteSha] = line.split(' ');
@@ -198,21 +202,37 @@ async function scanTexts(sources) {
   scanLines(source === '-' ? 'message' : path.basename(source), text, { exempt: false });
  }
 }
-const [mode, ...rest] = process.argv.slice(2);
-try {
- if (mode === '--staged') scanStaged();
- else if (mode === '--tracked') scanTracked();
- else if (mode === '--text') await scanTexts(rest);
- else if (mode === '--commit-msg') await scanCommitMessage(rest[0]);
- else if (mode === '--identity') scanIdentity();
- else if (mode === '--pre-push') await scanPush(rest[0]);
- else if (mode?.startsWith('--')) throw Error('Unknown option ' + mode);
- else { const root = path.resolve(mode ?? '.'); await walk(root, root); }
-} catch (error) {
- console.error('check-public-tree: ' + error.message);
- process.exit(2);
+export async function runGate(argv, { cwd = undefined, input = undefined, stream = false } = {}) {
+ exempted = 0; files = 0; failures = 0; reviews = 0;
+ activeCwd = cwd;
+ activeInput = input;
+ const out = [];
+ const err = [];
+ emit = stream ? line => console.log(line) : line => out.push(line);
+ const [mode, ...rest] = argv;
+ try {
+  if (mode === '--staged') scanStaged();
+  else if (mode === '--tracked') scanTracked();
+  else if (mode === '--text') await scanTexts(rest);
+  else if (mode === '--commit-msg') await scanCommitMessage(rest[0]);
+  else if (mode === '--identity') scanIdentity();
+  else if (mode === '--pre-push') await scanPush(rest[0]);
+  else if (mode?.startsWith('--')) throw Error('Unknown option ' + mode);
+  else { const root = path.resolve(cwd ?? process.cwd(), mode ?? '.'); await walk(root, root); }
+ } catch (error) {
+  const message = 'check-public-tree: ' + error.message;
+  if (stream) console.error(message); else err.push(message);
+  return { status: 2, stdout: out.join('\n') + (out.length ? '\n' : ''), stderr: err.join('\n') + (err.length ? '\n' : '') };
+ } finally {
+  activeCwd = undefined;
+  activeInput = undefined;
+ }
+ const text = ['--text', '--commit-msg', '--identity', '--pre-push'].includes(mode);
+ if (!text) emit('Applied ' + exempted + ' exact exemptions.');
+ emit('Scanned ' + files + (text ? ' texts: ' : ' files: ') + failures + ' failures, ' + reviews + ' review findings.');
+ return { status: failures || reviews ? 1 : 0, stdout: out.join('\n') + (out.length ? '\n' : ''), stderr: err.join('\n') + (err.length ? '\n' : '') };
 }
-const text = ['--text', '--commit-msg', '--identity', '--pre-push'].includes(mode);
-if (!text) console.log('Applied ' + exempted + ' exact exemptions.');
-console.log('Scanned ' + files + (text ? ' texts: ' : ' files: ') + failures + ' failures, ' + reviews + ' review findings.');
-process.exitCode = failures || reviews ? 1 : 0;
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+ const result = await runGate(process.argv.slice(2), { stream: true });
+ process.exitCode = result.status;
+}

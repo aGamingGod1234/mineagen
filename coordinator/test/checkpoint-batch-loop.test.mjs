@@ -2,17 +2,18 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import { describe, test } from 'node:test';
 import { removeCodexSignIn } from '../../scripts/quality/lib/boat-pool.mjs';
-import { setup, run, posixOnly, leftSignIns } from './checkpoint-batch-fixture.mjs';
+import { setup, runAsync, posixOnly, leftSignIns } from './checkpoint-batch-fixture.mjs';
 
 // Drives scripts/quality/checkpoint-batch.mjs end to end against the fake boat CLI in checkpoint-batch-fixture.mjs. The other
 // checkpoint-batch-*.test.mjs files hold the SIGTERM, signal budget, lost machine and boat outage tests.
 
-test('checkpoint batch copies every game home, writes each env switch on its own line, and deletes drained machines', posixOnly, () => {
+describe('checkpoint batch loop', { concurrency: 6 }, () => {
+test('checkpoint batch copies every game home, writes each env switch on its own line, and deletes drained machines', posixOnly, async () => {
 	const root = setup();
 	try {
-		run(root);
+		await runAsync(root);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
 		assert.ok(state.games.every(g => g.score.known && g.score.targets.fortress === 2 && g.score.deaths === 1));
@@ -33,11 +34,11 @@ test('checkpoint batch copies every game home, writes each env switch on its own
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch records each game: the recorder goes into the template and game.tgz brings the replays and world home', posixOnly, () => {
+test('checkpoint batch records each game: the recorder goes into the template and game.tgz brings the replays and world home', posixOnly, async () => {
 	const root = setup({ record: true });
 	writeFileSync(path.join(root, 'RECORD'), '');
 	try {
-		run(root);
+		await runAsync(root);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
 		for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) {
@@ -56,21 +57,21 @@ test('checkpoint batch records each game: the recorder goes into the template an
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch refuses to record with an arm whose launcher does not record the agent', posixOnly, () => {
+test('checkpoint batch refuses to record with an arm whose launcher does not record the agent', posixOnly, async () => {
 	const root = setup();
 	try {
 		const plan = JSON.parse(readFileSync(path.join(root, 'plan.json'), 'utf8'));
 		writeFileSync(path.join(root, 'plan.json'), JSON.stringify({ ...plan, recording: path.join(root, 'kit') }));
-		assert.throws(() => run(root, {}), /does not record the agent/);
+		await assert.rejects(() => runAsync(root, {}), /does not record the agent/);
 		assert.equal(existsSync(path.join(root, 'out/state.json')), false);
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch copies the replay and world of a game that ended without a done file before it plays it again', posixOnly, () => {
+test('checkpoint batch copies the replay and world of a game that ended without a done file before it plays it again', posixOnly, async () => {
 	const root = setup({ record: true });
 	writeFileSync(path.join(root, 'RECORD'), ''); writeFileSync(path.join(root, 'NODONE'), '');
 	try {
-		run(root);
+		await runAsync(root);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
 		const salvaged = readdirSync(path.join(root, 'out/salvage'));
@@ -82,11 +83,11 @@ test('checkpoint batch copies the replay and world of a game that ended without 
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch keeps every machine whose copy of a vanished game\'s replay and world failed, instead of deleting it', posixOnly, () => {
+test('checkpoint batch keeps every machine whose copy of a vanished game\'s replay and world failed, instead of deleting it', posixOnly, async () => {
 	const root = setup({ record: true });
 	writeFileSync(path.join(root, 'RECORD'), ''); writeFileSync(path.join(root, 'NODONE'), ''); writeFileSync(path.join(root, 'NOSALVAGE'), '');
 	try {
-		run(root);
+		await runAsync(root);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
 		assert.equal(existsSync(path.join(root, 'deleted.log')), false, 'no machine holding an uncopied replay is deleted');
@@ -98,10 +99,10 @@ test('checkpoint batch keeps every machine whose copy of a vanished game\'s repl
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch logs a refresh of the game\'s own sign-in copy and plays every game', posixOnly, () => {
+test('checkpoint batch logs a refresh of the game\'s own sign-in copy and plays every game', posixOnly, async () => {
 	const root = setup({ refresh: true });
 	try {
-		run(root);
+		await runAsync(root);
 		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
 		assert.match(log, /SIGN-IN REFRESHED on bx_[a-z]+ \(the game's own copy\): Codex refreshed it there; the batch plays on/);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
@@ -110,7 +111,7 @@ test('checkpoint batch logs a refresh of the game\'s own sign-in copy and plays 
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch with two sign-ins gives each game the other one as its failover and takes both off', posixOnly, () => {
+test('checkpoint batch with two sign-ins gives each game the other one as its failover and takes both off', posixOnly, async () => {
 	const root = setup();
 	mkdirSync(path.join(root, 'signin-2')); writeFileSync(path.join(root, 'signin-2/auth.json'), '{"tokens":"second"}');
 	const plan = JSON.parse(readFileSync(path.join(root, 'plan.json'), 'utf8'));
@@ -118,7 +119,7 @@ test('checkpoint batch with two sign-ins gives each game the other one as its fa
 	writeFileSync(path.join(root, 'plan.json'), JSON.stringify(plan));
 	writeFileSync(path.join(root, 'FAILOVER'), '');
 	try {
-		run(root);
+		await runAsync(root);
 		assert.match(readFileSync(path.join(root, 'out/pkg/game.sh'), 'utf8'), /export MINEAGEN_CODEX_FAILOVER_HOMES="\$HOME\/ck\/failover-codex-home"/);
 		const failovers = readFileSync(path.join(root, 'failover.log'), 'utf8').trim().split('\n').map(line => line.split(' '));
 		assert.equal(failovers.length, 4, 'every game had the other sign-in on its machine');
@@ -131,11 +132,11 @@ test('checkpoint batch with two sign-ins gives each game the other one as its fa
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch gives later games the new sign-in when it was refreshed at its source', posixOnly, () => {
+test('checkpoint batch gives later games the new sign-in when it was refreshed at its source', posixOnly, async () => {
 	const root = setup();
 	writeFileSync(path.join(root, 'SOURCE_REFRESH'), '');
 	try {
-		run(root);
+		await runAsync(root);
 		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
 		assert.match(log, /SIGN-IN REFRESHED at its source \(sign-in 1\): later games take the new copy/);
 		// The games launched before the refresh carry the old copy: that is no refresh on their machine.
@@ -146,12 +147,12 @@ test('checkpoint batch gives later games the new sign-in when it was refreshed a
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch ends a game once its stopWhen question is answered and scores it as played', posixOnly, () => {
+test('checkpoint batch ends a game once its stopWhen question is answered and scores it as played', posixOnly, async () => {
 	const root = setup({ plan: { stopWhen: { advancement: 'nether/obtain_blaze_rod' } } });
 	writeFileSync(path.join(root, 'EARLY'), '');
 	try {
 		const started = Date.now();
-		run(root);
+		await runAsync(root);
 		// Each fake game would play on for a minute after its blaze rod; four games on two machines end well before that.
 		assert.ok(Date.now() - started < 50_000, `the games were not stopped early (${Date.now() - started} ms)`);
 		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
@@ -163,13 +164,13 @@ test('checkpoint batch ends a game once its stopWhen question is answered and sc
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch launches each arm with its own model and effort', posixOnly, () => {
+test('checkpoint batch launches each arm with its own model and effort', posixOnly, async () => {
 	const root = setup({ plan: { model: 'gpt-6.2-sol', effort: 'low' } });
 	const plan = JSON.parse(readFileSync(path.join(root, 'plan.json'), 'utf8'));
 	plan.arms.other.effort = 'medium';
 	writeFileSync(path.join(root, 'plan.json'), JSON.stringify(plan));
 	try {
-		run(root);
+		await runAsync(root);
 		const launches = readFileSync(path.join(root, 'launches.log'), 'utf8').trim().split('\n').map(line => line.split(' ').slice(0, 4).join(' ')).sort();
 		assert.deepEqual(launches, ['nether-r1-main main model=gpt-6.2-sol effort=low', 'nether-r1-other other model=gpt-6.2-sol effort=medium', 'nether-r2-main main model=gpt-6.2-sol effort=low', 'nether-r2-other other model=gpt-6.2-sol effort=medium']);
 		const summary = JSON.parse(readFileSync(path.join(root, 'out/summary.json'), 'utf8'));
@@ -177,11 +178,11 @@ test('checkpoint batch launches each arm with its own model and effort', posixOn
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch judges each game\'s model health from its copied journals: a slow model\'s games score unknown and count apart', posixOnly, () => {
+test('checkpoint batch judges each game\'s model health from its copied journals: a slow model\'s games score unknown and count apart', posixOnly, async () => {
 	const root = setup();
 	writeFileSync(path.join(root, 'SLOW_MODEL'), '');
 	try {
-		run(root);
+		await runAsync(root);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.ok(state.games.every(g => g.state === 'done' && !g.score.known && g.score.invalidModel && g.score.health.answers.count === 5), 'every game judged invalid');
 		assert.match(readFileSync(path.join(root, 'out/batch.log'), 'utf8'), /finished nether-r1-main: .*; model invalid: slow model: median answer 10\.0 s \(over 6 s\)/);
@@ -189,13 +190,13 @@ test('checkpoint batch judges each game\'s model health from its copied journals
 	} finally { rmSync(root, { recursive: true, force: true }); }
 	const healthyRoot = setup();
 	try {
-		run(healthyRoot);
+		await runAsync(healthyRoot);
 		const healthy = JSON.parse(readFileSync(path.join(healthyRoot, 'out/state.json'), 'utf8'));
 		assert.ok(healthy.games.every(g => g.score.known && g.score.health.verdict === 'valid'), 'a healthy model\'s games score as before, with the block');
 	} finally { rmSync(healthyRoot, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch stops a game that stalls at the start and plays it again on the next sign-in', posixOnly, () => {
+test('checkpoint batch stops a game that stalls at the start and plays it again on the next sign-in', posixOnly, async () => {
 	const root = setup({ plan: { startStall: { minutes: 1, actions: 5 } } });
 	mkdirSync(path.join(root, 'signin2')); writeFileSync(path.join(root, 'signin2/auth.json'), '{"tokens":"second"}');
 	const plan = JSON.parse(readFileSync(path.join(root, 'plan.json'), 'utf8'));
@@ -204,7 +205,7 @@ test('checkpoint batch stops a game that stalls at the start and plays it again 
 	writeFileSync(path.join(root, 'STALL'), '');
 	try {
 		const started = Date.now();
-		run(root);
+		await runAsync(root);
 		assert.ok(Date.now() - started < 55_000, `the stalled games were not stopped (${Date.now() - started} ms)`);
 		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
 		assert.equal(log.match(/stalled at the start on sign-in (\d) \(STALLED_START: 0 actions finished in the first 1 min \(fewer than 5\)\): played again on sign-in (?!\1)\d/g)?.length, 4);
@@ -220,7 +221,7 @@ test('checkpoint batch stops a game that stalls at the start and plays it again 
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch makes the machines asked for in ADD_MACHINES mid-run and deletes them at the end', posixOnly, () => {
+test('checkpoint batch makes the machines asked for in ADD_MACHINES mid-run and deletes them at the end', posixOnly, async () => {
 	const root = setup();
 	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'SLOW'), '');
 	try {
@@ -239,10 +240,10 @@ test('checkpoint batch makes the machines asked for in ADD_MACHINES mid-run and 
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch gives created machines a boat deadline and deletes them at the end', posixOnly, () => {
+test('checkpoint batch gives created machines a boat deadline and deletes them at the end', posixOnly, async () => {
 	const root = setup({ plan: { vms: [], create: 2, drain: undefined } });
 	try {
-		run(root);
+		await runAsync(root);
 		const news = readFileSync(path.join(root, 'new.log'), 'utf8').trim().split('\n');
 		assert.equal(news.length, 2);
 		for (const line of news) { assert.match(line, /--ttl 7200\b/); assert.doesNotMatch(line, /--no-auto-stop/); }
@@ -253,11 +254,11 @@ test('checkpoint batch gives created machines a boat deadline and deletes them a
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch puts a game back in the queue when its launch never ran, without dropping the machine', posixOnly, () => {
+test('checkpoint batch puts a game back in the queue when its launch never ran, without dropping the machine', posixOnly, async () => {
 	const root = setup();
 	writeFileSync(path.join(root, 'NODONE'), '');
 	try {
-		run(root);
+		await runAsync(root);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
 		assert.ok(state.games.every(g => g.attempts === 2));
@@ -266,21 +267,21 @@ test('checkpoint batch puts a game back in the queue when its launch never ran, 
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch refuses to play on a warm-pool machine', posixOnly, () => {
+test('checkpoint batch refuses to play on a warm-pool machine', posixOnly, async () => {
 	const root = setup();
 	writeFileSync(path.join(root, 'bx_bbbbbbbb.name'), 'rbpool-abc-default-rooms-0123abcd-ff');
 	try {
-		assert.throws(() => run(root), /warm-pool machine/);
+		await assert.rejects(() => runAsync(root), /warm-pool machine/);
 		assert.equal(existsSync(path.join(root, 'out/state.json')), false);
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch keeps a machine whose launch answer was lost while its game still ran', posixOnly, () => {
+test('checkpoint batch keeps a machine whose launch answer was lost while its game still ran', posixOnly, async () => {
 	const root = setup();
 	writeFileSync(path.join(root, 'bx_aaaaaaaa/DROPSTART'), '');
 	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'SLOW'), '');
 	try {
-		run(root, { CHECKPOINT_LOST_AFTER_MS: '300' });
+		await runAsync(root, { CHECKPOINT_LOST_AFTER_MS: '300' });
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
 		assert.ok(state.machines.every(m => !m.lost));
@@ -289,7 +290,7 @@ test('checkpoint batch keeps a machine whose launch answer was lost while its ga
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch never packs a game whose raw journals failed to copy, and keeps its world on the machine', posixOnly, () => {
+test('checkpoint batch never packs a game whose raw journals failed to copy, and keeps its world on the machine', posixOnly, async () => {
 	// Listed machines are kept to the end here, so the healthy one is still there to replay the game the broken one lost.
 	const root = setup({ plan: { drain: undefined } });
 	// A tar that fails to unpack the raw journals on bx_bbbbbbbb only, as on a full disk.
@@ -298,7 +299,7 @@ test('checkpoint batch never packs a game whose raw journals failed to copy, and
 	chmodSync(path.join(root, 'bin/tar'), 0o755);
 	writeFileSync(path.join(root, 'bx_bbbbbbbb/BADSTAGE'), '');
 	try {
-		run(root, { CHECKPOINT_LOST_AFTER_MS: '1500' });
+		await runAsync(root, { CHECKPOINT_LOST_AFTER_MS: '1500' });
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
 		assert.ok(state.games.every(g => g.machine === 'bx_aaaaaaaa'), 'every scored game was packed on the healthy machine');
@@ -312,11 +313,11 @@ test('checkpoint batch never packs a game whose raw journals failed to copy, and
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch replaces a machine it could not make with a spare', posixOnly, () => {
+test('checkpoint batch replaces a machine it could not make with a spare', posixOnly, async () => {
 	const root = setup({ plan: { vms: [], create: 1, spares: 1, drain: undefined } });
 	writeFileSync(path.join(root, 'NEWFAIL'), '');
 	try {
-		run(root);
+		await runAsync(root);
 		assert.equal(readFileSync(path.join(root, 'new.log'), 'utf8').trim().split('\n').length, 2);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
@@ -324,11 +325,11 @@ test('checkpoint batch replaces a machine it could not make with a spare', posix
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch ends the leftover processes of a launch that died before reusing its machine', posixOnly, () => {
+test('checkpoint batch ends the leftover processes of a launch that died before reusing its machine', posixOnly, async () => {
 	const root = setup();
 	writeFileSync(path.join(root, 'NODONE'), ''); writeFileSync(path.join(root, 'LEFTOVER'), '');
 	try {
-		run(root);
+		await runAsync(root);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
 		assert.equal(readdirSync(root).filter(f => f.startsWith('nodone-')).length, 4, 'every game\'s first launch died');
@@ -337,10 +338,10 @@ test('checkpoint batch ends the leftover processes of a launch that died before 
 	} finally { try { execFileSync('pkill', ['-f', `${root}/bx_`]); } catch {} rmSync(root, { recursive: true, force: true }); }
 });
 
-test('checkpoint batch treats an empty meter reading as unreadable and plays every game', posixOnly, () => {
+test('checkpoint batch treats an empty meter reading as unreadable and plays every game', posixOnly, async () => {
 	const root = setup({ plan: { meter: { command: 'true', floorPercent: 10 } } });
 	try {
-		run(root);
+		await runAsync(root);
 		assert.match(readFileSync(path.join(root, 'out/batch.log'), 'utf8'), /meter unreadable: no output/);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
@@ -374,4 +375,6 @@ test('removing a sign-in tolerates missing files and folders but rejects a remov
 		for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
 });

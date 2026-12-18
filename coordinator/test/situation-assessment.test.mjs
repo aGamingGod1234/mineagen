@@ -181,7 +181,9 @@ for (const delayedMemory of [false, true]) test(`a cancelled death input preserv
 		for (let index = 0; index < RECORDED_CONTROLS.length; index++) {
 			if (delayedMemory && index > 0) {
 				if (index === 1) await eventually(() => entered);
-				await new Promise((resolve) => setTimeout(resolve, RECORDED_CONTROLS[index].updatedAtEpochMs - RECORDED_CONTROLS[index - 1].updatedAtEpochMs));
+				// Preserve the recorded updatedAtEpochMs payload timestamps while capping the wall-clock gap so controls
+				// still arrive across separate event-loop turns without sleeping four real seconds.
+				await new Promise((resolve) => setTimeout(resolve, Math.min(RECORDED_CONTROLS[index].updatedAtEpochMs - RECORDED_CONTROLS[index - 1].updatedAtEpochMs, 30)));
 			}
 			run.bridge.emit('goal_control', { agentId: 'agent-a', payload: RECORDED_CONTROLS[index] });
 		}

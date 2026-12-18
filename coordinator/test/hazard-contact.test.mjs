@@ -170,6 +170,7 @@ async function launch(options) {
 	const planner = hazardPlanner(registry, options);
 	const traces = [];
 	const run = await start({ registry, planner, config: NATIVE_CONFIG, controlNow: options?.fixedClock === true ? () => 1000 : undefined,
+		dangerSteerIntervalMs: options?.dangerSteerIntervalMs,
 		traceWriter: { write(event, details) { traces.push({ event, ...details }); } } });
 	run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Find a fortress.', goalSpec: immutableGoalSpec('Find a fortress.') } });
 	run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: options?.initialLava
@@ -270,7 +271,7 @@ test('a call whose input already names the lava contact is steered, never cancel
 });
 
 test('stepping in and out of a pool while escaping cancels one generation, then steers', async () => {
-	const { planner, run } = await launch();
+	const { planner, run } = await launch({ dangerSteerIntervalMs: 20 });
 	try {
 		run.bridge.emit('observation', lava(2));
 		await eventually(() => planner.requests.length === 2);
@@ -330,7 +331,7 @@ test('a folded lava hit flushed at a tool boundary steers and never cancels', as
 
 for (const observedFirst of [true, false]) {
 	test(`an IN_LAVA tool result makes the turn aware, observed first: ${observedFirst}`, async () => {
-		const { planner, run } = await launch({ holdToolInFirstTurn: true });
+		const { planner, run } = await launch({ holdToolInFirstTurn: true, dangerSteerIntervalMs: 20 });
 		try {
 			await eventually(() => run.bridge.sent.some((message) => message.type === 'action_command'));
 			const command = run.bridge.sent.find((message) => message.type === 'action_command');

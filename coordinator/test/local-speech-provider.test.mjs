@@ -341,7 +341,7 @@ test('aborting replayed inference stops its current worker before replacement wo
 		const replacement = provider.synthesize({ text: 'replacement' });
 		const completed = await Promise.race([
 			replacement.then(() => true),
-			new Promise((resolve) => setTimeout(() => resolve(false), 1_000)),
+			new Promise((resolve) => setTimeout(() => resolve(false), 1_000).unref()),
 		]);
 		assert.equal(completed, true, 'replayed cancellation relinquishes the current serial worker');
 		assert.equal((await replacement).pcm.length, 4);

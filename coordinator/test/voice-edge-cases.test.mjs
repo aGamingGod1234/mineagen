@@ -243,21 +243,21 @@ for (const channel of ['tts', 'stt']) {
 }
 
 test('interactive TTS deadline falls back per line without disabling healthy speech', async () => {
-	for (const delay of [50, 10_000]) {
+	for (const delay of [10, 10_000]) {
 		let calls = 0;
-		await withWorker({ requestTimeoutMs: 120_000,
+		await withWorker({ requestTimeoutMs: 120_000, interactiveTtsTimeoutMs: 120,
 			provider: { synthesize: ({ signal, text }) => new Promise((resolve, reject) => {
 				calls++;
-				const timer = setTimeout(() => resolve(validSynthesis()), text === 'healthy followup' ? 50 : delay);
+				const timer = setTimeout(() => resolve(validSynthesis()), text === 'healthy followup' ? 10 : delay);
 				signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
 			}) },
 		}, async ({ worker, baseUrl }) => {
 			const before = Date.now();
 			const response = await fetch(`${baseUrl}/v1/tts`, { method: 'POST', headers: ttsHeaders(), body: JSON.stringify(ttsPayload()) });
-			assert.equal(response.status, delay === 50 ? 200 : 504);
-			assert.ok(Date.now() - before < 5_000, 'slow speech returns a text-fallback receipt before the fake ten-second response');
+			assert.equal(response.status, delay === 10 ? 200 : 504);
+			assert.ok(Date.now() - before < 2_000, 'slow speech returns a text-fallback receipt before the fake ten-second response');
 			assert.equal(calls, 1);
-			if (delay !== 50) {
+			if (delay !== 10) {
 				assert.equal(worker.statusSnapshots().find(status => status.component === 'voice:tts').state, 'ready');
 				const retry = await fetch(`${baseUrl}/v1/tts`, { method: 'POST', headers: ttsHeaders(), body: JSON.stringify({ ...ttsPayload(), text: 'healthy followup' }) });
 				assert.equal(retry.status, 200, 'one slow line does not suppress healthy speech from the provider');
