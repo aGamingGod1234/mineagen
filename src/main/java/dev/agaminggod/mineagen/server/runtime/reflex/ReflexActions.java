@@ -4396,7 +4396,7 @@ final class ReflexActions {
 				afterburn = null;
 				walk = null;
 			}
-			if (walk != null && hazard.equals(HazardExits.Contact.LAVA.wire) && ++sinceChoice >= EXIT_RECHECK_TICKS) {
+			if (walk != null && HazardExits.Contact.LAVA.wire.equals(hazard) && ++sinceChoice >= EXIT_RECHECK_TICKS) {
 				sinceChoice = 0;
 				// Lava keeps spreading while the body walks out: an exit it has reached, now sits under or will reach
 				// soon is no way out (d22-lava: the flow ran down into the pit chosen as the exit and the body burned there).
@@ -4500,7 +4500,7 @@ final class ReflexActions {
 			if (step.status() != ReflexScheduler.ActionStatus.DONE) return step;
 			// Reaching a cell's approach radius does not mean the whole body left its neighbouring flame.
 			if (HazardExits.inHazardBlock(player) || !player.onGround() && !player.isInWater()
-					|| hazard.equals(HazardExits.Contact.LAVA.wire) && flowReaches(LavaSpread.reach(player), exit)) {
+					|| HazardExits.Contact.LAVA.wire.equals(hazard) && flowReaches(LavaSpread.reach(player), exit)) {
 				walk = null;
 				return Step.running("not clear of " + hazard + " yet; checking footing");
 			}
@@ -4770,6 +4770,8 @@ final class ReflexActions {
 					|| kept.cutLanding().distSqr(player.blockPosition()) > 9.0D) return;
 			cutTried = true;
 			cutting = true;
+			// The exit choice that sets the hazard is skipped while the step is built: the walk onto it reads it.
+			hazard = HazardExits.Contact.LAVA.wire;
 			placeTarget = kept.placeTarget();
 			placeTicks = kept.placeTicks();
 			cutLanding = kept.cutLanding();
