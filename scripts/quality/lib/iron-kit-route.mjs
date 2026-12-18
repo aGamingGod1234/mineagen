@@ -44,7 +44,7 @@ export function routeCall(line) {
 	if (restock) return { kind: 'obtain', item: restock[1], count: null, restock: true };
 	const equip = /^equip_item ([a-z_:]+)(?: to (offhand|head|chest|legs|feet))?/.exec(text);
 	if (equip) { const item = equip[1].replace(/^minecraft:/, ''); return { kind: 'equip', item, slot: equip[2] ?? (item === 'shield' ? 'offhand' : null) }; }
-	if (/^look for nearby cows/.test(text)) return { kind: 'find_animal' };
+	if (/^look for (nearby )?cows/.test(text)) return { kind: 'find_animal' };
 	const obtain = /obtain ([#a-z_:]+)(?: count (\d+))?/.exec(text);
 	if (obtain) return { kind: 'obtain', item: obtain[1].replace(/^minecraft:/, ''), count: obtain[2] ? Number(obtain[2]) : null, then: thenEquip(text) };
 	return null;
