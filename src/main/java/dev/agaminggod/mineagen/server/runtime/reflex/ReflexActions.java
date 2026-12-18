@@ -4677,16 +4677,17 @@ final class ReflexActions {
 
 		/**
 		 * Mines the step's feet cell, then its head cell, with the hotbar's fastest tool, aiming at each and clicking only when
-		 * the view ray ends on it. Null when the step is open (done) or cannot be cut (then {@link #cutLanding} is cleared).
+		 * the view ray ends on it. Null when the step is open (done), cannot be cut (then {@link #cutLanding} is cleared), or the
+		 * body bobbed clear of the lava with it unfinished (still {@link #cutting}: it resumes when the body sinks back).
 		 */
 		private Step cut(ServerPlayer player, Consumer<AgentInputState> input) {
 			Level level = player.level();
-			if (!player.isInLava()) {
-				cutting = false;
-				return null;
-			}
+			// Out of the lava (a bob at the surface lifts the body clear for a tick) with the step unfinished: pause, and keep it
+			// for when the body sinks back. Cleared here, it was never resumed (cutTried) and the body swam back at the stalled exit.
+			boolean bobbed = !player.isInLava();
 			if (placeTarget != null) {
-				Step placing = place(player, input);
+				if (bobbed && level.getBlockState(placeTarget).canBeReplaced()) return null;
+				Step placing = bobbed ? null : place(player, input);
 				if (placing != null) return placing;
 				if (!level.getBlockState(placeTarget).canBeReplaced()) {
 					cutting = false;
@@ -4710,6 +4711,7 @@ final class ReflexActions {
 				cutting = false;
 				return null;
 			}
+			if (bobbed) return null;
 			BlockState state = level.getBlockState(cell);
 			if (!cell.equals(cutTarget)) {
 				if (cutTarget != null) cutBroken++;
