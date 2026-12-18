@@ -4315,6 +4315,14 @@ final class ReflexActions {
 		private int cutTicks;
 		private int cutLimit;
 		private int cutBroken;
+		/**
+		 * An unfinished step, kept for the next lava firing: the rule's 4 s limit ends a firing mid-cut, and the next one would
+		 * first swim at the stalled landing again, letting go of the half-mined block. Server thread only; one per body.
+		 */
+		private record CutInProgress(BlockPos placeTarget, int placeTicks, BlockPos cutLanding, BlockPos cutTarget, int cutTicks,
+				int cutLimit, int cutBroken, long gameTime) {
+		}
+		private static final Map<java.util.UUID, CutInProgress> CUTS = new java.util.HashMap<>();
 		private GridPosition stallCell;
 		private double closest;
 		private int stalled;
@@ -4372,6 +4380,7 @@ final class ReflexActions {
 				punching = false;
 				walk = null;
 			}
+			if (!cutTried) resumeCut(player);
 			if (cutting) {
 				Step cut = cut(player, input);
 				if (cut != null) return cut;
@@ -4517,7 +4526,7 @@ final class ReflexActions {
 		 */
 		private static boolean placeableClimb(ServerPlayer player, GridPosition next) {
 			Integer top = lavaTop(player);
-			return top != null && next.y() >= top + 2 && PlaceBlock.blockSlot(player, null) >= 0 && placeSite(player) != null;
+			return top != null && next.y() >= top + 2 && stepBlockSlot(player) >= 0 && placeSite(player) != null;
 		}
 
 		/** Lava beside the cell's feet or head, or beside or under the floor it stands on (a step back down into a pool). */
@@ -4583,7 +4592,7 @@ final class ReflexActions {
 			cutTried = true;
 			cutTarget = null;
 			placeTicks = 0;
-			placeTarget = PlaceBlock.blockSlot(player, null) < 0 ? null : placeSite(player);
+			placeTarget = stepBlockSlot(player) < 0 ? null : placeSite(player);
 			cutLanding = placeTarget != null ? placeTarget.above() : stepSite(player);
 			if (cutLanding == null) return false;
 			cutting = true;
@@ -4625,10 +4634,11 @@ final class ReflexActions {
 		/** One tick of putting the held block into {@link #placeTarget}: null once it is placed or cannot be. */
 		private Step place(ServerPlayer player, Consumer<AgentInputState> input) {
 			if (!player.level().getBlockState(placeTarget).canBeReplaced()) return null;
-			int slot = PlaceBlock.blockSlot(player, null);
+			int slot = stepBlockSlot(player);
 			BlockHitResult face = slot < 0 ? null : PlaceBlock.face(player, placeTarget);
 			if (face == null || ++placeTicks > PLACE_TICKS) return null;
 			input.accept(look(player, face.getLocation(), 0.0F, 0.0F, false, PlaceBlock.clicksInto(player, face, placeTarget), slot, InteractionHand.MAIN_HAND));
+			keepCut(player);
 			return Step.running("putting a block into the lava at " + placeTarget.toShortString() + " to climb out on");
 		}
 
@@ -4732,8 +4742,41 @@ final class ReflexActions {
 			AgentInputState aim = look(player, Vec3.atCenterOf(cell), 0.0F, 0.0F, false, false, slot, InteractionHand.MAIN_HAND);
 			boolean onIt = HazardExits.viewHits(player, cell);
 			input.accept(new AgentInputState(0.0F, 0.0F, false, false, false, onIt, false, aim.yaw(), aim.pitch(), slot, InteractionHand.MAIN_HAND));
+			keepCut(player);
 			return Step.running("cutting a step out of the lava at " + cutLanding.toShortString() + ": mining " + id(state) + " at "
 					+ cell.toShortString() + (cutBroken > 0 ? " (" + cutBroken + " mined)" : ""));
+		}
+
+		/** A hotbar block to put into the lava as a step: a full block (PlaceBlock.coverBlock), never a hot floor such as magma. */
+		static int stepBlockSlot(ServerPlayer player) {
+			for (int index = 0; index < 9; index++) {
+				ItemStack stack = player.getInventory().getItem(index);
+				if (PlaceBlock.coverBlock(stack) && stack.getItem() instanceof BlockItem block
+						&& !HazardExits.hotFloor(block.getBlock().defaultBlockState())) return index;
+			}
+			return -1;
+		}
+
+		/** Keeps this firing's unfinished step for the next lava firing (see {@link CutInProgress}). */
+		private void keepCut(ServerPlayer player) {
+			CUTS.put(player.getUUID(), new CutInProgress(placeTarget, placeTicks, cutLanding, cutTarget, cutTicks, cutLimit, cutBroken,
+					player.level().getGameTime()));
+		}
+
+		/** Takes up a step the last lava firing left unfinished a tick or two ago, before any swim, still in the same pool. */
+		private void resumeCut(ServerPlayer player) {
+			CutInProgress kept = CUTS.remove(player.getUUID());
+			if (kept == null || player.level().getGameTime() - kept.gameTime() > 2L || !player.isInLava()
+					|| kept.cutLanding().distSqr(player.blockPosition()) > 9.0D) return;
+			cutTried = true;
+			cutting = true;
+			placeTarget = kept.placeTarget();
+			placeTicks = kept.placeTicks();
+			cutLanding = kept.cutLanding();
+			cutTarget = kept.cutTarget();
+			cutTicks = kept.cutTicks();
+			cutLimit = kept.cutLimit();
+			cutBroken = kept.cutBroken();
 		}
 
 		/** With a cut step open, swim for it: the step is the exit (it is out of the pool, and nothing flows into it). */
