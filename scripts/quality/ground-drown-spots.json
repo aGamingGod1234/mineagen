@@ -243,13 +243,13 @@
    }
   ],
   "monsters": false,
-  "note": "Ground lane, no-harm check for the full breath: breath-2's tunnel run 11 blocks east, with a drowned summoned 10 blocks down it. A full breath must end when a hostile mob is within 6 blocks, so the fix arm takes no more hits than main. Counted: damage taken, deaths, rises a minute.",
+  "note": "Ground lane, no-harm check for the full breath: breath-2's tunnel run 11 blocks east, with a drowned summoned 10 blocks down it, summoned with data so it holds nothing (no random trident, armour or baby; version 1 left the weapon to chance and a trident decided 5 of 20 runs). A full breath must end when a hostile mob is within 6 blocks, so the fix arm takes no more hits than main. Counted: damage taken, deaths, rises a minute.",
   "setup": [
    "fill {x-4} {y-31} {z-4} {x+12} {y-26} {z+4} minecraft:stone",
    "fill {x-3} {y-30} {z-1} {x+11} {y-29} {z+0} minecraft:water",
    "setblock {x} {y-28} {z-1} minecraft:air",
    "tp Probe {x+0.5} {y-30} {z+0.5} 180 0",
-   "summon minecraft:drowned {x+10.5} {y-30} {z+0.5}"
+   "summon minecraft:drowned {x+10.5} {y-30} {z+0.5} {PersistenceRequired:1b,Tags:[\"room\"]}"
   ],
   "after": {
    "ms": 2000,
@@ -258,6 +258,54 @@
   "budgetMs": 90000,
   "holdMs": 75000,
   "calls": [],
-  "expectDamageTaken": 0
+  "expectDamageTaken": 0,
+  "probe": [
+   "data get entity @e[type=minecraft:drowned,tag=room,limit=1] equipment",
+   "data get entity @e[type=minecraft:drowned,tag=room,limit=1] IsBaby"
+  ]
+ },
+ {
+  "name": "breath-3-trident",
+  "seed": "368717694",
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:cobblestone",
+    "count": 32
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "monsters": false,
+  "note": "Ground lane, a small look reported apart from breath-3: breath-3 with the drowned given a trident in both arms (it throws from range). Counted: damage taken, deaths.",
+  "setup": [
+   "fill {x-4} {y-31} {z-4} {x+12} {y-26} {z+4} minecraft:stone",
+   "fill {x-3} {y-30} {z-1} {x+11} {y-29} {z+0} minecraft:water",
+   "setblock {x} {y-28} {z-1} minecraft:air",
+   "tp Probe {x+0.5} {y-30} {z+0.5} 180 0",
+   "summon minecraft:drowned {x+10.5} {y-30} {z+0.5} {PersistenceRequired:1b,Tags:[\"room\"]}",
+   "item replace entity @e[type=minecraft:drowned,tag=room,limit=1] weapon.mainhand with minecraft:trident"
+  ],
+  "after": {
+   "ms": 2000,
+   "commands": []
+  },
+  "budgetMs": 90000,
+  "holdMs": 75000,
+  "calls": [],
+  "expectDamageTaken": 0,
+  "probe": [
+   "data get entity @e[type=minecraft:drowned,tag=room,limit=1] equipment",
+   "data get entity @e[type=minecraft:drowned,tag=room,limit=1] IsBaby"
+  ]
  }
 ]
