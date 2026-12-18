@@ -15,7 +15,9 @@
 // exactly such a placeholder becomes that number. expectDamageTaken: a survival room, judged on no death and exactly that
 // damage (findSpotVerdict in lib/find-spot.mjs). finish: operator commands run when the calls end, their replies kept
 // (scoreboard stats, inventory); callFinish: the same after every call. A call with wait: true (a background do_step)
-// holds the next call until its body actions end. Every spot reports lavaSamples: trail samples with lava at the body's
+// holds the next call until its body actions end; atMs sends a call that long after play starts (game time), as a
+// recorded model sent it; the spot's holdMs keeps watching (reflexes on, no call) until that long after play starts.
+// Every spot reports lavaSamples: trail samples with lava at the body's
 // feet or head.
 // reachBiome (e.g. "minecraft:warped_forest"): the spot passes when the body itself stands in that biome (its own sampled
 // biome, timed in game ticks from the start: row.reachedTicks) within reachTicks (default 12000), not on FIND_SEEN; a
@@ -247,6 +249,9 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		} })();
 		const budgetMs = spot.budgetMs ?? 900_000;
 		for (const [callIndex, call] of (spot.calls ?? []).entries()) {
+			// atMs: the call is sent this long after play starts (game time), as the recorded model sent it; a call already
+			// late is sent at once.
+			if (Number.isFinite(call.atMs) && call.atMs > now() - t0) await s.clock.sleep(call.atMs - (now() - t0));
 			for (let attempt = 0; ; attempt++) {
 				// A call with its own target timeoutMs (obtain) is not asked again with less than its 60 s minimum left of the
 				// budget (normalizeObtain refuses shorter): the last answer stands.
@@ -326,6 +331,8 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			const pending = await awaitActionReceipts(row, { deadline: t0 + budgetMs, now, wait: ms => s.clock.sleep(ms), stopped: async () => (await deaths()) > deathsBefore });
 			if (pending.length) console.log(`[${spot.name}] no terminal receipt by the budget for ${pending.map(action => action.type).join(', ')}`);
 		}
+		// holdMs: the spot keeps watching (reflexes on, no call) until this long after play starts, or a death.
+		while (!row.ended && Number.isFinite(spot.holdMs) && now() - t0 < spot.holdMs && (await deaths()) === deathsBefore) await s.clock.sleep(500);
 		sampling = false; await sampler;
 		row.handBacks = row.calls.filter((entry) => entry.reasonCode === 'FIND_DANGER').length;
 		row.seconds = Math.round((now() - t0) / 1000);
