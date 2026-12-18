@@ -255,6 +255,14 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			if (now() > nextSample) nextSample = now();
 			await s.clock.sleep(nextSample - now());
 		} })();
+		// traceMs (diagnosis only): the body's probe (position, health, fire ticks, lava at feet and head, game time) this
+		// often into trace.json, beside the 500 ms trail. Needs the warm host's probe; without it no trace is kept.
+		const trace = [];
+		const tracer = Number.isFinite(spot.traceMs) && s.probe ? (async () => { while (sampling) {
+			const pr = await s.probe(AGENT).catch(() => null);
+			if (pr?.present) trace.push({ t: now() - t0, gameTime: pr.gameTime, pos: pr.pos, health: pr.health, fire: pr.fire, lavaFeet: pr.lavaFeet, lavaHead: pr.lavaHead, alive: pr.alive });
+			await s.clock.sleep(spot.traceMs);
+		} })() : null;
 		const budgetMs = spot.budgetMs ?? 900_000;
 		for (const [callIndex, call] of (spot.calls ?? []).entries()) {
 			// atMs: the call is sent this long after play starts (game time), as the recorded model sent it; a call already
@@ -361,7 +369,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		}
 		// holdMs: the spot keeps watching (reflexes on, no call) until this long after play starts, or a death.
 		while (!row.ended && Number.isFinite(spot.holdMs) && now() - t0 < spot.holdMs && (await deaths()) === deathsBefore) await s.clock.sleep(500);
-		sampling = false; await sampler;
+		sampling = false; await sampler; await tracer;
 		row.handBacks = row.calls.filter((entry) => entry.reasonCode === 'FIND_DANGER').length;
 		row.seconds = Math.round((now() - t0) / 1000);
 		row.wallSeconds = Math.round((Date.now() - wall0) / 1000);
@@ -417,6 +425,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			else row.failReason = [reached ? null : `not in ${spot.reachBiome} within ${reachTicks} ticks`, row.deaths !== 0 ? `${row.deaths} deaths` : null].filter(Boolean).join('; ');
 		}
 		await writeFile(path.join(dir, 'trail.json'), JSON.stringify(trail));
+		if (trace.length) await writeFile(path.join(dir, 'trace.json'), JSON.stringify(trace));
 		console.log(`[${spot.name}] ${findSpotLabel(row)} in ${row.foundAtS ?? row.seconds}s walked=${row.path.walked} net=${row.path.net} farthest=${row.path.farthest} descended=${row.path.descended} damageTaken=${row.damageTaken ?? "unknown"} deaths=${row.deaths} handBacks=${row.handBacks} lavaSamples=${row.lavaSamples}`);
 	} catch (error) {
 		row.error = String(error?.stack ?? error).slice(0, 1200);
