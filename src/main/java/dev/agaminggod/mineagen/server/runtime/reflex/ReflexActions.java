@@ -4495,72 +4495,6 @@ final class ReflexActions {
 			return Step.done(out + burnRemaining(player));
 		}
 
-		/** Turn the view onto the fire's outline at the feet and click it once the view ray ends on it. */
-		private Step punchOut(ServerPlayer player, BlockPos fire, Consumer<AgentInputState> input) {
-			int slot = player.getInventory().getSelectedSlot();
-			AgentInputState aim = look(player, HazardExits.fireAim(fire), 0.0F, 0.0F, false, false, slot, InteractionHand.MAIN_HAND);
-			punchTicks++;
-			boolean onIt = HazardExits.viewHits(player, fire);
-			input.accept(new AgentInputState(0.0F, 0.0F, false, false, false, onIt && !player.isUsingItem(), false, aim.yaw(), aim.pitch(), slot, InteractionHand.MAIN_HAND));
-			return Step.running("no fire-free footing in reach; putting out the fire at " + fire.toShortString());
-		}
-
-		/** Out on safe footing and still burning: stand there, running, until the fire is out (see {@link #settled}). */
-		/**
-		 * Lava seen coming, not yet touching: one block in the cell the flow enters through (the opening a dig just made)
-		 * stops it, as a player puts the block back. Backing off alone left the flow running after the body: g3 161m backed
-		 * down its stairs, the lava followed, and it burned to death. Null when there is nothing to plug, no block, no face
-		 * to place against, or the click did not land in {@link #PLUG_TICKS}; the step back runs then.
-		 */
-		private Step plug(ServerPlayer player, Consumer<AgentInputState> input) {
-			Level level = player.level();
-			if (plugCell != null && !level.getBlockState(plugCell).canBeReplaced()) {
-				plugged++;
-				plugCell = null;
-				plugTicks = 0;
-			}
-			if (plugGaveUp || plugged >= MAX_PLUGS || HazardExits.contact(player) != null) return null;
-			LavaSpread.Arrival coming = LavaSpread.of(player).box(player.getBoundingBox());
-			if (coming == null || coming.seconds() > FLOW_LEAVE_SECONDS) return null;
-			BlockPos target = coming.via();
-			if (!level.getBlockState(target).canBeReplaced() || player.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(target))) {
-				plugGaveUp = true;
-				return null;
-			}
-			int slot = PlaceBlock.blockSlot(player, null);
-			BlockHitResult face = slot < 0 ? null : PlaceBlock.face(player, target);
-			if (face == null || !target.equals(plugCell) && plugCell != null || ++plugTicks > PLUG_TICKS) {
-				plugGaveUp = true;
-				return null;
-			}
-			plugCell = target;
-			input.accept(look(player, face.getLocation(), 0.0F, 0.0F, false, PlaceBlock.clicksInto(player, face, target), slot, InteractionHand.MAIN_HAND));
-			return Step.running("plugging the lava's way in at " + target.toShortString());
-		}
-
-		private String plugNote() {
-			return plugged > 0 ? "; plugged the lava's way in with " + plugged + " block(s)" : "";
-		}
-
-		private Step holdBurning(String out, Context context, ServerPlayer player, Consumer<AgentInputState> input) {
-			afterburn = out;
-			// A player out of the flames with a water bucket douses the burn instead of standing in it: water at the feet
-			// puts the fire out at once and the source is scooped back (Place's clutch finish). Not where water evaporates.
-			if (douse == null && !doused && canDouse(player)) {
-				douse = new Place(WATER_BUCKET, "below");
-				doused = true;
-			}
-			if (douse != null) {
-				Step step = douse.tick(context, input);
-				if (step.status() == ReflexScheduler.ActionStatus.RUNNING) return Step.running(out + "; dousing the burn with water: " + step.detail());
-				douse = null;
-				if (!player.isOnFire()) return Step.done(out + "; doused with water: " + step.detail());
-			}
-			input.accept(new AgentInputState(0.0F, 0.0F, false, false, false, false, false,
-					player.getYRot(), player.getXRot(), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
-			return Step.running(out + burnRemaining(player) + "; holding this footing until the fire is out");
-		}
-
 		/** The top lava cell's height in the body's column (feet cell, one above or one below), or null. */
 		private static Integer lavaTop(ServerPlayer player) {
 			BlockPos feet = player.blockPosition();
@@ -4758,6 +4692,72 @@ final class ReflexActions {
 			exitOut = true;
 			walk = new PathWalk(List.of(exit), 0.1D);
 			stallCell = null;
+		}
+
+		/** Turn the view onto the fire's outline at the feet and click it once the view ray ends on it. */
+		private Step punchOut(ServerPlayer player, BlockPos fire, Consumer<AgentInputState> input) {
+			int slot = player.getInventory().getSelectedSlot();
+			AgentInputState aim = look(player, HazardExits.fireAim(fire), 0.0F, 0.0F, false, false, slot, InteractionHand.MAIN_HAND);
+			punchTicks++;
+			boolean onIt = HazardExits.viewHits(player, fire);
+			input.accept(new AgentInputState(0.0F, 0.0F, false, false, false, onIt && !player.isUsingItem(), false, aim.yaw(), aim.pitch(), slot, InteractionHand.MAIN_HAND));
+			return Step.running("no fire-free footing in reach; putting out the fire at " + fire.toShortString());
+		}
+
+		/** Out on safe footing and still burning: stand there, running, until the fire is out (see {@link #settled}). */
+		/**
+		 * Lava seen coming, not yet touching: one block in the cell the flow enters through (the opening a dig just made)
+		 * stops it, as a player puts the block back. Backing off alone left the flow running after the body: g3 161m backed
+		 * down its stairs, the lava followed, and it burned to death. Null when there is nothing to plug, no block, no face
+		 * to place against, or the click did not land in {@link #PLUG_TICKS}; the step back runs then.
+		 */
+		private Step plug(ServerPlayer player, Consumer<AgentInputState> input) {
+			Level level = player.level();
+			if (plugCell != null && !level.getBlockState(plugCell).canBeReplaced()) {
+				plugged++;
+				plugCell = null;
+				plugTicks = 0;
+			}
+			if (plugGaveUp || plugged >= MAX_PLUGS || HazardExits.contact(player) != null) return null;
+			LavaSpread.Arrival coming = LavaSpread.of(player).box(player.getBoundingBox());
+			if (coming == null || coming.seconds() > FLOW_LEAVE_SECONDS) return null;
+			BlockPos target = coming.via();
+			if (!level.getBlockState(target).canBeReplaced() || player.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(target))) {
+				plugGaveUp = true;
+				return null;
+			}
+			int slot = PlaceBlock.blockSlot(player, null);
+			BlockHitResult face = slot < 0 ? null : PlaceBlock.face(player, target);
+			if (face == null || !target.equals(plugCell) && plugCell != null || ++plugTicks > PLUG_TICKS) {
+				plugGaveUp = true;
+				return null;
+			}
+			plugCell = target;
+			input.accept(look(player, face.getLocation(), 0.0F, 0.0F, false, PlaceBlock.clicksInto(player, face, target), slot, InteractionHand.MAIN_HAND));
+			return Step.running("plugging the lava's way in at " + target.toShortString());
+		}
+
+		private String plugNote() {
+			return plugged > 0 ? "; plugged the lava's way in with " + plugged + " block(s)" : "";
+		}
+
+		private Step holdBurning(String out, Context context, ServerPlayer player, Consumer<AgentInputState> input) {
+			afterburn = out;
+			// A player out of the flames with a water bucket douses the burn instead of standing in it: water at the feet
+			// puts the fire out at once and the source is scooped back (Place's clutch finish). Not where water evaporates.
+			if (douse == null && !doused && canDouse(player)) {
+				douse = new Place(WATER_BUCKET, "below");
+				doused = true;
+			}
+			if (douse != null) {
+				Step step = douse.tick(context, input);
+				if (step.status() == ReflexScheduler.ActionStatus.RUNNING) return Step.running(out + "; dousing the burn with water: " + step.detail());
+				douse = null;
+				if (!player.isOnFire()) return Step.done(out + "; doused with water: " + step.detail());
+			}
+			input.accept(new AgentInputState(0.0F, 0.0F, false, false, false, false, false,
+					player.getYRot(), player.getXRot(), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
+			return Step.running(out + burnRemaining(player) + "; holding this footing until the fire is out");
 		}
 
 		/**
