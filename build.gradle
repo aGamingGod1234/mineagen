@@ -609,6 +609,8 @@ tasks.register('exportHowtoIndex', JavaExec) {
 	args howtoIndex.asFile.absolutePath
 }
 
+def howtoIndexCheckStamp = layout.buildDirectory.file('verification/howto-index.verified')
+
 tasks.register('verifyHowtoIndex', JavaExec) {
 	group = 'verification'
 	description = 'Checks the committed coordinator howto index against Minecraft 26.3 data.'
@@ -617,6 +619,16 @@ tasks.register('verifyHowtoIndex', JavaExec) {
 	mainClass.set('dev.agaminggod.mineagen.howto.HowtoIndexExporter')
 	jvmArgs '-XX:TieredStopAtLevel=1'
 	args howtoIndex.asFile.absolutePath, '--check'
+	inputs.file(howtoIndex).withPathSensitivity(PathSensitivity.RELATIVE)
+	outputs.file(howtoIndexCheckStamp)
+	doFirst {
+		howtoIndexCheckStamp.get().asFile.delete()
+	}
+	doLast {
+		def stamp = howtoIndexCheckStamp.get().asFile
+		stamp.parentFile.mkdirs()
+		stamp.setText('verified\n', 'UTF-8')
+	}
 }
 
 ['verifyStrategyKnowledge', 'exportStrategyKnowledge'].each { taskName ->

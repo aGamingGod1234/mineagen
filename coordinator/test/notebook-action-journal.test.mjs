@@ -399,7 +399,7 @@ test('agent/world isolation, session exclusion and exact note lookup survive jou
 });
 
 test('local persistence fixture reports append versus full-snapshot timings without provider or gameplay claims', async t => {
-	const directory = await fixture(t), notebook = new ModelNotebook({ directory });
+	const directory = await fixture(t, bulkTempRoot), notebook = new ModelNotebook({ directory });
 	for (let i = 0; i < 64; i++) await notebook.writeNote('a', { worldId: 'world-one', key: `note-${i}`, text: 'x'.repeat(2048) });
 	const legacy = new AtomicAgentStore({ directory, namespace: 'fixture-snapshot' });
 	const state = await new AtomicAgentStore({ directory, namespace: 'notebook' }).read('a');

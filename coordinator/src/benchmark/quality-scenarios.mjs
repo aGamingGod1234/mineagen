@@ -54,7 +54,9 @@ function refusedResponse(text, response) {
 		&& !(/\brun kill\b|^kill\b/.test(text) && /no entity was found/i.test(response));
 }
 
-export async function applyQualitySetup(value, command, agent) {
+const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+export async function applyQualitySetup(value, command, agent, { sleep = defaultSleep } = {}) {
 	const setup = normalizeQualitySetup(value);
 	const receipts = [];
 	let fixtureActor=agent, probeCreated=false;
@@ -187,7 +189,7 @@ export async function applyQualitySetup(value, command, agent) {
 			const player=text.match(/^player (\w+) spawn/);
 			if(player) for(let ready=0;ready<100;ready++){
 				if(/has the following entity data/.test(String((await command(`data get entity ${player[1]} Pos`)).text))) break;
-				await new Promise(resolve=>setTimeout(resolve,50));
+				await sleep(50);
 				if(ready===99) throw new Error('QUALITY_SETUP_HELPER_JOIN');
 			}
 		}
@@ -206,7 +208,7 @@ export async function applyQualitySetup(value, command, agent) {
 		// Advance it while the prepared player is safe, before adding threats or timed effects.
 		if(setup.generality && (setup.finalCommands??[]).some(c=>/^damage /.test(c))){
 			await run('tick step 60');
-			await new Promise(resolve=>setTimeout(resolve,3100));
+			await sleep(3100);
 		}
 		await run('clear {agent}');
 		if (setup.usedBedSpawn) {
@@ -224,7 +226,7 @@ export async function applyQualitySetup(value, command, agent) {
 			await run(`player {agent} look at ${bx + 1.5} ${by + .5} ${bz + .5}`);
 			await run('player {agent} use once');
 			if (setup.freezeUntilGoalStart) await run('tick step 2');
-			await new Promise(resolve => setTimeout(resolve, 200));
+			await sleep(200);
 			await run('player {agent} stop');
 			const response = String((await command(`data get entity ${agent} respawn`)).text);
 			if (!response.includes(`pos: [I; ${bx + 1}, ${by}, ${bz}]`) || /forced: 1b/.test(response) || !response.includes(bed.dimension)) throw new Error(`QUALITY_SETUP_BED_NOT_USED: ${response}`);
@@ -289,7 +291,7 @@ export async function applyQualitySetup(value, command, agent) {
 			await run(`execute at {agent} run summon ${mob.id} ${offset.map(n => `~${n}`).join(' ')} ${mob.nbt ?? '{}'}`);
 			if (mob.tag) {
 				// Frozen ticks can leave newly summoned entities pending insertion.
-				if (setup.freezeUntilGoalStart) { await run('tick step 1'); await new Promise(resolve => setTimeout(resolve, 70)); }
+				if (setup.freezeUntilGoalStart) { await run('tick step 1'); await sleep(70); }
 				const text = `execute at ${agent} run data get entity @e[type=${mob.id},tag=${mob.tag},limit=1,sort=nearest] Pos`;
 				const response = (await command(text)).text;
 				if (!/has the following entity data/.test(response)) throw new Error(`QUALITY_SETUP_MOB_MISSING: ${mob.tag}`);
@@ -304,14 +306,14 @@ export async function applyQualitySetup(value, command, agent) {
 		// Initialize natural boss entities while the fixture player is still safe.
 		if (setup.settleTicks) {
 			await run(`tick step ${setup.settleTicks}`);
-			await new Promise(resolve => setTimeout(resolve, setup.settleTicks * 50 + 100));
+			await sleep(setup.settleTicks * 50 + 100);
 		}
 		// Generality fixtures separate construction from activation; legacy fixtures keep their lifecycle.
 		await run('gamemode survival {agent}');
 		if(setup.generality && setup.freezeUntilGoalStart) {
 			// Publish the completed, safe survival start before goal compilation can reuse a construction observation.
 			await run('tick step 1');
-			await new Promise(resolve=>setTimeout(resolve,70));
+			await sleep(70);
 		}
 		if(!setup.generality) for(const text of setup.finalCommands??[]) await run(text);
 		if(!setup.generality && setup.freezeUntilGoalStart) {
@@ -320,7 +322,7 @@ export async function applyQualitySetup(value, command, agent) {
 			// confirm the final pose before the goal is released.
 			const posOf = async () => String((await command(`data get entity ${agent} Pos`)).text).match(/\[\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?\]/)?.slice(1).map(Number);
 			const before = await posOf();
-			for (let i = 0; i < 3; i++) { await run('tick step 1'); await new Promise(resolve => setTimeout(resolve, 100)); }
+			for (let i = 0; i < 3; i++) { await run('tick step 1'); await sleep(100); }
 			const after = await posOf();
 			if (before && after && Math.hypot(...before.map((v, i) => v - after[i])) > 1.5) throw new Error(`QUALITY_SETUP_FRESH_OBSERVATION: prepared pose moved while publishing it: ${before} -> ${after}`);
 			if (after) setup.freshObservation = { position: after, ticks: 3, at: Date.now() };

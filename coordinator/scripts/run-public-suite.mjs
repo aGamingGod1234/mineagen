@@ -11,26 +11,37 @@ import { recordingsRoot, unavailableInputs } from './private-inputs.mjs';
 // Longest-processing-time-first weights for --test-shard=K/N so heavy subprocess/fake-boat files split evenly across
 // CI shards instead of clustering by filename order. Every discovered file still belongs to exactly one shard.
 export const HEAVY_TEST_WEIGHTS = Object.freeze({
-	'test/room-batch.test.mjs': 45,
-	'test/headless-matrix.test.mjs': 40,
 	'test/checkpoint-batch-loop.test.mjs': 35,
-	'test/notebook-action-journal.test.mjs': 25,
-	'test/voice-edge-cases.test.mjs': 16,
-	'test/boat-runner.test.mjs': 16,
-	'test/decision-eval-verdict-cli.test.mjs': 15,
-	'test/program-operation-parity.test.mjs': 14,
-	'test/g04-finding-regressions.test.mjs': 13,
-	'test/dynamic-planning-lifecycle.test.mjs': 12,
-	'test/checkpoint-batch-lost-machines.test.mjs': 12,
-	'test/checkpoint-batch-outages.test.mjs': 12,
-	'test/checkpoint-batch-signin.test.mjs': 11,
+	'test/room-batch.test.mjs': 22,
+	'test/checkpoint-batch-lost-machines.test.mjs': 15,
+	'test/checkpoint-batch-signals.test.mjs': 14,
+	'test/checkpoint-batch-signin.test.mjs': 13,
+	'test/quality-fixture-exit.test.mjs': 12,
+	'test/checkpoint-batch-outages.test.mjs': 11,
 	'test/checkpoint-batch-signal-budget.test.mjs': 10,
 	'test/long-harness.test.mjs': 10,
-	'test/provider-turn-recorder.test.mjs': 10,
-	'test/native-tool-runtime.test.mjs': 10,
+	'test/program-operation-parity.test.mjs': 10,
+	'test/checkpoint-batch-claude.test.mjs': 9,
+	'test/fixture-stage-secret.test.mjs': 9,
+	'test/g04-finding-regressions.test.mjs': 8,
+	'test/notebook-capacity.test.mjs': 8,
 	'test/claude-service.test.mjs': 8,
-	'test/checkpoint-batch-signals.test.mjs': 8,
-	'test/local-speech-provider.test.mjs': 8,
+	'test/quality-long-runs.test.mjs': 8,
+	'test/decision-eval-verdict-cli.test.mjs': 8,
+	'test/decision-stake.test.mjs': 8,
+	'test/public-conversation-recovery.test.mjs': 8,
+	'test/notebook-action-journal.test.mjs': 8,
+	'test/plan-placement.test.mjs': 7,
+	'test/survival-wake-reissue.test.mjs': 7,
+	'test/dynamic-receipt-latency.test.mjs': 7,
+	'test/dynamic-planning-lifecycle.test.mjs': 7,
+	'test/voice-edge-cases.test.mjs': 7,
+	'test/provider-turn-recorder.test.mjs': 7,
+	'test/local-speech-provider.test.mjs': 7,
+	'test/standing-orders-wake.test.mjs': 6,
+	'test/server-pause-program.test.mjs': 6,
+	'test/dynamic-native-context.test.mjs': 6,
+	'test/dynamic-bridge-recovery.test.mjs': 6,
 });
 
 // On Windows, bash-based fake-boat suites skip in 0 ms while filesystem-heavy suites dominate.
@@ -96,10 +107,11 @@ export function partitionShard(files, index, total, weights = defaultShardWeight
 
 // Tests that touch process-wide state or timers run in their own Node process; the rest share batched
 // --test-isolation=none worker processes (sequential inside each bucket, parallel across OS processes).
-const ISOLATE_PATTERN = /\b(?:process\.chdir|syncBuiltinESMExports|setBoatRunner|fork)\b|\.mock\.(?:timers|module)\b|\bprocess\.env(?:\.[A-Za-z0-9_$]+|\[[^\]]+\])\s*=|\bdelete\s+process\.env\b|\bObject\.assign\(\s*process\.env\b|\bprocess\.(?:exit|stdout\.write|stderr\.write|cwd|argv)\s*=|\b(?:globalThis|global|console)(?:\.[A-Za-z0-9_$]+|\[[^\]]+\])\s*=|\bt\.mock\.method\(\s*(?:process|console|fs|os|Date|Math|globalThis|global)\b/;
+const ISOLATE_PATTERN = /\b(?:process\.chdir|syncBuiltinESMExports|setBoatRunner)\b|\bfork\s*\(|\.mock\.(?:timers|module)\b|\bprocess\.env(?:\.[A-Za-z0-9_$]+|\[[^\]]+\])\s*=(?!=)|\bdelete\s+process\.env\b|\bObject\.assign\(\s*process\.env\b|\bprocess\.(?:exit|stdout\.write|stderr\.write|cwd|argv)\s*=(?!=)|\b(?:globalThis|global|console)(?:\.[A-Za-z0-9_$]+|\[[^\]]+\])\s*=(?!=)/;
 const ISOLATED_TEST_FILES = new Set([
 	'test/trace-writer.test.mjs',
 	'test/recovery-real-process.test.mjs',
+	'test/program-runtime-manager.test.mjs',
 ]);
 
 function parseConcurrencyFlag(args) {
@@ -206,7 +218,8 @@ async function runSuite() {
 	delete env.ARENA_CODEX_MODEL;
 	delete env.ARENA_CLAUDE_MODEL;
 	if (!env.NODE_COMPILE_CACHE) {
-		const cacheDir = path.join(os.tmpdir(), 'mineagen-node-compile-cache');
+		const cacheRoot = process.platform === 'linux' && existsSync('/dev/shm') ? '/dev/shm' : os.tmpdir();
+		const cacheDir = path.join(cacheRoot, 'mineagen-node-compile-cache');
 		await mkdir(cacheDir, { recursive: true }).catch(() => {});
 		env.NODE_COMPILE_CACHE = cacheDir;
 	}

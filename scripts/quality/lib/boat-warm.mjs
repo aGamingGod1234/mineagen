@@ -81,7 +81,7 @@ export function rateLimited(error) {
 	const text = `${error?.message ?? ''} ${error?.stdout ?? ''}`;
 	if (!/rate.?limit|429|too many|start limit|limit_reached/i.test(text)) return null;
 	const window = /\b(minute|hour|day)\b/i.exec(text)?.[1]?.toLowerCase() ?? 'minute';
-	const seconds = Number(/retry.?after\w*["':\s=]*(\d+)/i.exec(text)?.[1] ?? /(\d+)\s*(?:s\b|sec)/i.exec(text)?.[1]);
+	const seconds = Number(/retry.?after\w*["':\s=]*(\d+(?:\.\d+)?)/i.exec(text)?.[1] ?? /(\d+(?:\.\d+)?)\s*(?:s\b|sec)/i.exec(text)?.[1]);
 	return { window, retryAfterSeconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null, concurrent: /limit_reached|at once/i.test(text) };
 }
 

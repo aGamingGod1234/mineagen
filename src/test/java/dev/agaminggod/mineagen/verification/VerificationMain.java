@@ -141,12 +141,6 @@ public final class VerificationMain {
 
 	private static void verifyAll() throws Exception {
 		configureExplicitNodeForVerification();
-		// Bootstrap registries once on the main thread before parallel verification tasks start.
-		net.minecraft.SharedConstants.tryDetectVersion();
-		net.minecraft.server.Bootstrap.bootStrap();
-		// The mod bundles no model catalog; verifications run against a discovered-looking one.
-		dev.agaminggod.mineagen.control.TestCatalog.install();
-		ProtocolCodec codec = new ProtocolCodec();
 		int workerCount = Math.max(4, Math.min(8, Runtime.getRuntime().availableProcessors()));
 		java.util.concurrent.ExecutorService parallelChecks = java.util.concurrent.Executors.newFixedThreadPool(workerCount, runnable -> {
 			Thread thread = new Thread(runnable, "mineagen-verify-worker");
@@ -155,10 +149,21 @@ public final class VerificationMain {
 		});
 		java.util.List<java.util.concurrent.Future<Integer>> pendingChecks = new java.util.ArrayList<>();
 		try {
+			// Isolated child-JVM / javac checks need neither this JVM's Bootstrap nor its registries,
+			// so overlap them with Bootstrap right from the start.
 			pendingChecks.add(parallelChecks.submit(AgentServerRuntimeVoiceStartVerification::verify));
+			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.runtime.reflex.LeaveFireDouseRecoveryVerification::verify));
+			// Bootstrap registries once on the main thread before post-Bootstrap parallel verification tasks start.
+			net.minecraft.SharedConstants.tryDetectVersion();
+			net.minecraft.server.Bootstrap.bootStrap();
+			// The mod bundles no model catalog; verifications run against a discovered-looking one.
+			dev.agaminggod.mineagen.control.TestCatalog.install();
+			ProtocolCodec codec = new ProtocolCodec();
 			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.perception.SightBlockersVerification::verify));
 			pendingChecks.add(parallelChecks.submit(LocalPathfinderVerification::verify));
 			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.audit.InterventionAuditVerification::verify));
+			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.runtime.controller.NavigationMotionVerification::verify));
+			pendingChecks.add(parallelChecks.submit(ProgramActionLedgerVerification::verify));
 			String strategyJar = System.getProperty("mineagen.verify.strategyKnowledgeJar");
 			String strategyGuide = System.getProperty("mineagen.verify.strategyKnowledgeGuide");
 			if (strategyJar != null && strategyGuide != null) {
@@ -167,6 +172,10 @@ public final class VerificationMain {
 					return 1;
 				}));
 			}
+			// Run BundledCoordinatorInstallerVerification first so CoordinatorProcessOwnershipVerification
+			// (which installs a static cleanup probe) starts in the parallel pool right at the beginning.
+			passedAssertions += BundledCoordinatorInstallerVerification.verify();
+			pendingChecks.add(parallelChecks.submit(CoordinatorProcessOwnershipVerification::verify));
 
 		passedAssertions += AgentChatSanitizerVerification.verify();
 		verifyProtocolConstants();
@@ -209,16 +218,11 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ModelTaskRequestHandlerVerification.verify();
 		passedAssertions += NativeAgentWhisperTargetsVerification.verify();
 		passedAssertions += AgentModelArgumentVerification.verify();
-		passedAssertions += BundledCoordinatorInstallerVerification.verify();
-		// BundledCoordinatorInstallerVerification also invokes CoordinatorProcessOwnership.reapOrphaned, so start the
-		// static-probe ownership race check only after it completes.
-		pendingChecks.add(parallelChecks.submit(CoordinatorProcessOwnershipVerification::verify));
 		passedAssertions += CoordinatorRecoveryFaultMatrixVerification.verify();
 		passedAssertions += CoordinatorLogRotationVerification.verify();
 		passedAssertions += NodeRuntimeLocatorVerification.verify();
 		passedAssertions += CoordinatorLaunchPolicyVerification.verify();
 		passedAssertions += CoordinatorExhaustedStatusSnapshotVerification.verify();
-		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.LeaveFireDouseRecoveryVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.RetreatEmergencyPriorityVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.DefaultEatRearmingVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.StrikeRearmVerification.verify();
@@ -401,7 +405,6 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.StepDownFrontierVerification.verify();
 		passedAssertions += NavigationProgressVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.RouteProgressVerification.verify();
-		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.NavigationMotionVerification.verify();
 		passedAssertions += SurvivalReflexVerification.verify();
 		passedAssertions += ItemPickupProgressVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.PickupBudgetVerification.verify();
@@ -417,7 +420,6 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.BridgeJournalGroupVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ServerTaskPhaseVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.TerminalReplayFairnessVerification.verify();
-		passedAssertions += ProgramActionLedgerVerification.verify();
 		passedAssertions += TerminalResultLedgerVerification.verify();
 		passedAssertions += CoordinatorStatusVerification.verify();
 		passedAssertions += AgentRecoverySpawnPolicyVerification.verify();

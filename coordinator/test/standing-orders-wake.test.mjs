@@ -154,8 +154,10 @@ test('a drop sample arriving after the action ended does not swallow its held wa
 });
 
 test('drop samples drive an order through changing depth, retreat and a second approach', async () => {
+	let clockMs = 1_000_000;
+	const nativeClock = { now: () => clockMs, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)), setTimeout, clearTimeout };
 	const { run, results, emitSample, commands, nextSequence } = await coordinatorWith([{ kind: 'standing_order', id: 'deep', ttlS: 300,
-		when: 'player.state().dropAhead !== null && player.state().dropAhead.drop >= 6', source: `${POLICY} await player.wait(50);`, maxActions: 2, timeoutMs: 3000 }]);
+		when: 'player.state().dropAhead !== null && player.state().dropAhead.drop >= 6', source: `${POLICY} await player.wait(50);`, maxActions: 2, timeoutMs: 3000 }], { nativeClock });
 	try {
 		assert.equal(results[0].state, 'STANDING');
 		const settleWait = () => { const command = commands().at(-1); run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: command.payload.actionId, state: 'SUCCEEDED', reasonCode: 'WAIT_DONE', actionType: 'wait', eventSequence: nextSequence() } }); };
@@ -170,7 +172,8 @@ test('drop samples drive an order through changing depth, retreat and a second a
 		await settle();
 		assert.equal(commands().length, before + 1, 'the same edge does not refire');
 		emitSample(null);
-		await new Promise((resolve) => setTimeout(resolve, 2_100));
+		await settle();
+		clockMs += 2_100;
 		emitSample({ drop: 9, at: 2 });
 		await eventually(() => commands().length === before + 2);
 	} finally { await run.coordinator.stop(); }

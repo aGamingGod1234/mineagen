@@ -51,22 +51,40 @@ export class AtomicAgentStore {
 		const keys = saved === null ? null : this.#partition?.keys(saved);
 		if (keys == null) return saved;
 		const parts = new Map();
-		for (const key of keys) parts.set(key, await this.#readRecord(this.#partitionKey(agentId, key)));
+		for (const key of keys) {
+			const partKey = this.#partitionKey(agentId, key);
+			const entry = await this.#readRecordWithHash(partKey);
+			if (entry.fingerprint !== null) this.#persistedParts.set(partKey, entry.fingerprint);
+			parts.set(key, entry.value);
+		}
 		return this.#partition.join(saved, parts);
 	}
 	async #readRecord(agentId) {
+		return (await this.#readRecordWithHash(agentId)).value;
+	}
+	async #readRecordWithHash(agentId) {
 		try {
 			const file = this.#path(agentId), bytes = await fileTurn(file, () => readFile(file));
 			if (bytes.length > MAX_FILE_BYTES) throw new Error('MEMORY_FILE_TOO_LARGE');
-			return JSON.parse(bytes.toString('utf8'));
-		} catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+			return { value: JSON.parse(bytes.toString('utf8')), fingerprint: createHash('sha256').update(bytes).digest('hex') };
+		} catch (error) { if (error.code === 'ENOENT') return { value: null, fingerprint: null }; throw error; }
 	}
-	write(agentId, value) {
+	write(agentId, value, { dirtyParts = null } = {}) {
 		if (this.#directory === null) return Promise.resolve();
 		// Capture every owner record before yielding, preserving snapshot/ACK fences.
+		// When the caller names the mutated partition keys and no prior write is in flight, skip re-serializing
+		// and re-hashing unchanged partitions that are already durably on disk.
+		const skipClean = dirtyParts !== null && !this.#writes.has(agentId);
 		const split = this.#partition?.split(value);
 		const encoded = JSON.stringify(split?.manifest ?? value);
-		const parts = split ? [...split.parts].map(([key, part]) => [this.#partitionKey(agentId, key), JSON.stringify(part)]) : [];
+		const parts = [];
+		if (split) {
+			for (const [key, part] of split.parts) {
+				const partKey = this.#partitionKey(agentId, key);
+				if (skipClean && !dirtyParts.has(key) && this.#persistedParts.has(partKey)) continue;
+				parts.push([partKey, JSON.stringify(part)]);
+			}
+		}
 		if ([encoded, ...parts.map(([, bytes]) => bytes)].some(bytes => Buffer.byteLength(bytes) > MAX_FILE_BYTES)) return Promise.reject(new Error('MEMORY_FILE_TOO_LARGE'));
 		const previous = this.#writes.get(agentId) ?? Promise.resolve();
 		const pending = previous.catch(() => {}).then(async () => {

@@ -148,7 +148,8 @@ public final class CoordinatorVoiceEndpointRefreshVerification {
 			assertEquals(512L, Files.size(manualSecret),
 					"tail-only rotation preserves the maximum accepted secret file size");
 			// Metadata is unchanged, so detection waits for the bounded content re-read.
-			Thread.sleep(AgentServerRuntime.EXPLICIT_SECRET_REHASH_INTERVAL_MS + 100L);
+			AgentServerRuntime.ageExplicitSecretCacheForVerification(
+					manualSecret, AgentServerRuntime.EXPLICIT_SECRET_REHASH_NANOS + 1L);
 			long rotatedManualRevision = AgentServerRuntime.voiceConfigurationRevision(manual);
 			assertFalse(initialManualRevision == rotatedManualRevision,
 					"same-size same-timestamp tail rotation advances the voice gate revision");
@@ -167,6 +168,7 @@ public final class CoordinatorVoiceEndpointRefreshVerification {
 			restoreProperty("mineagen.voiceSecretFile", oldVoiceSecret);
 			Files.deleteIfExists(config);
 			Files.deleteIfExists(manualSecret);
+			AgentServerRuntime.clearExplicitSecretCacheForVerification(manualSecret);
 		}
 	}
 

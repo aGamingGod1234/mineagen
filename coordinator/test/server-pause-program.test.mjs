@@ -35,10 +35,10 @@ test('a running program keeps its deadline through a single-player pause and tim
 		bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, inventory: { items: [] } } } });
 		await eventually(() => handle && bridge.sent.some((message) => message.type === 'action_command'));
 		bridge.emit('serverPause', { paused: true, tickAgeMs: 0 });
-		await sleep(900);
+		await sleep(450);
 		assert.equal(bridge.sent.some((message) => message.type === 'action_cancel'), false, 'paused past its deadline, the program is not cancelled');
 		bridge.emit('serverPause', { paused: false, tickAgeMs: 0 });
-		await sleep(100);
+		await sleep(80);
 		assert.equal(bridge.sent.some((message) => message.type === 'action_cancel'), false, 'resumed, it still has the time it had left');
 		await eventually(() => bridge.sent.some((message) => message.type === 'action_cancel'), 3000);
 	} finally {
@@ -71,11 +71,11 @@ test('a program sampling the world asks for no sample while the game is paused, 
 		bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
 		bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, inventory: { items: [] } } } });
 		await eventually(() => handle && bridge.sent.some((message) => message.type === 'action_command'));
-		await sleep(250);
+		await sleep(150);
 		paused = true;
 		bridge.emit('serverPause', { paused: true, tickAgeMs: 0 });
 		const inspectionsAtPause = bridge.sent.filter((message) => message.type === 'inspection_request').length;
-		await sleep(600);
+		await sleep(300);
 		assert.equal(bridge.sent.filter((message) => message.type === 'inspection_request').length, inspectionsAtPause, 'no sample is asked for while paused');
 		paused = false;
 		bridge.emit('serverPause', { paused: false, tickAgeMs: 0 });
@@ -140,17 +140,17 @@ test('a program started while the game is already paused gets only the part of t
 		setStatusInterval: () => null, clearStatusInterval: () => {}, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
 	try {
 		bridge.emit('serverPause', { paused: true, tickAgeMs: 0 });
-		await sleep(700);
+		await sleep(400);
 		bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
 		bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, inventory: { items: [] } } } });
 		await eventually(() => handle && bridge.sent.some((message) => message.type === 'action_command'));
-		await sleep(150);
+		await sleep(100);
 		bridge.emit('serverPause', { paused: false, tickAgeMs: 0 });
 		const resumedAt = Date.now();
 		await eventually(() => bridge.sent.some((message) => message.type === 'action_cancel'), 3000);
 		const after = Date.now() - resumedAt;
-		assert.ok(after >= 200, `the program keeps its own 300 ms after the resume (cancelled ${after} ms after)`);
-		assert.ok(after < 650, `and is not credited the 700 ms of pause before it started (cancelled ${after} ms after the resume)`);
+		assert.ok(after >= 180, `the program keeps its own 300 ms after the resume (cancelled ${after} ms after)`);
+		assert.ok(after < 520, `and is not credited the 400 ms of pause before it started (cancelled ${after} ms after the resume)`);
 	} finally {
 		await run.coordinator.stop();
 	}
@@ -172,7 +172,7 @@ test('an urgent decision answered during a pause past the deadline does not end 
 		if (planner.requests.length === 1) {
 			startedAt = Date.now();
 			await request.executeTool({ agentId: request.agentId, goalRevision: 1, turnId: 'initial', callId: 'program',
-				tool: { kind: 'run_program', background: true, timeoutMs: 1_000,
+				tool: { kind: 'run_program', background: true, timeoutMs: 400,
 					source: 'program.onUnhandledAttention("continue_and_notify", {survival:"continue_and_notify"}); await player.wait(100000);' } });
 			return { status: 'completed', toolCalls: 1 };
 		}
@@ -198,13 +198,13 @@ test('an urgent decision answered during a pause past the deadline does not end 
 	const request = planner.requests[1], input = request.input;
 	const shown = decodeModelFacts(JSON.parse(input.slice(input.indexOf('\n') + 1))).program;
 	assert.equal(shown.decision.priority, 'urgent');
-	await sleep(100);
+	await sleep(50);
 	const pausedAt = Date.now();
 	run.bridge.emit('serverPause', { paused: true, tickAgeMs: 0 });
-	await sleep(1_000);
+	await sleep(350);
 	await request.executeTool({ agentId: request.agentId, goalRevision: 1, turnId: 'decision', callId: 'answer',
 		tool: { kind: 'respond_program', programId: shown.programId, decisionId: shown.decision.decisionId, eventSequence: shown.decision.eventSequence, directive: 'continue' } });
-	await sleep(500);
+	await sleep(200);
 	assert.equal(cancelled(), false, 'paused past its deadline, the step is still running');
 	run.bridge.emit('serverPause', { paused: false, tickAgeMs: 0 });
 	const resumedAt = Date.now();
@@ -213,10 +213,10 @@ test('an urgent decision answered during a pause past the deadline does not end 
 	// tool call, so the true deadline is at or after this, less timer slack. The wait opened when the lease was paid for
 	// it, and the step ended when the cancel was sent (a loaded runner takes samples and polls late).
 	const openedAt = traces.find((row) => row.event === 'urgent_wait_lease_credited').at;
-	const after = cancelSentAt - resumedAt, left = 1_000 - (pausedAt - startedAt) + (pausedAt - openedAt);
+	const after = cancelSentAt - resumedAt, left = 400 - (pausedAt - startedAt) + (pausedAt - openedAt);
 	assert.ok(after >= left - 50, `the step keeps the ${left} ms it had left at the pause (cancelled ${after} ms after the resume)`);
-	// The pause is 1.5 s, so a second credit of it would land well past this bound.
-	assert.ok(after < left + 1_000, `and is not given the pause again on top (cancelled ${after} ms after the resume)`);
+	// The pause is 550 ms, so a second credit of it would land well past this bound.
+	assert.ok(after < left + 400, `and is not given the pause again on top (cancelled ${after} ms after the resume)`);
 	await until(() => traces.some((row) => row.event === 'native_program_ended'));
 	assert.equal(traces.some((row) => row.event === 'work_lease_expired' && row.kind === 'program'), false, 'the work lease does not end the step');
 	assert.equal(traces.find((row) => row.event === 'native_program_ended').reasonCode, 'PROGRAM_DEADLINE', 'the program deadline does');

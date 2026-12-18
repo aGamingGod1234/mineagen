@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -491,9 +491,13 @@ public class SwitchesParity {
 `;
 
 function jdkTool(name) {
+	const ext = process.platform === 'win32' ? '.exe' : '';
 	const home = process.env.JAVA_HOME;
-	const candidates = [...(home ? [join(home, 'bin', name)] : []), name];
-	return candidates.find((command) => spawnSync(command, ['-version'], { stdio: 'ignore' }).status === 0) ?? null;
+	if (home) {
+		const candidate = join(home, 'bin', `${name}${ext}`);
+		if (existsSync(candidate)) return candidate;
+	}
+	return spawnSync(name, ['-version'], { stdio: 'ignore' }).status === 0 ? name : null;
 }
 
 test('the Java Switches mirror resolves and describes the same values as the coordinator registry', (t) => {
@@ -525,9 +529,9 @@ test('the Java Switches mirror resolves and describes the same values as the coo
 	try {
 		writeFileSync(join(work, 'SwitchesParity.java'), HARNESS);
 		const switchesJava = fileURLToPath(new URL('src/main/java/dev/agaminggod/mineagen/server/Switches.java', ROOT));
-		const compiled = spawnSync(javac, ['-d', join(work, 'classes'), switchesJava, join(work, 'SwitchesParity.java')], { encoding: 'utf8' });
+		const compiled = spawnSync(javac, ['-J-XX:TieredStopAtLevel=1', '-d', join(work, 'classes'), switchesJava, join(work, 'SwitchesParity.java')], { encoding: 'utf8' });
 		assert.equal(compiled.status, 0, compiled.stderr);
-		const ran = spawnSync(java, ['-cp', join(work, 'classes'), 'SwitchesParity'], { input: `${input}\n`, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+		const ran = spawnSync(java, ['-XX:TieredStopAtLevel=1', '-Xms16m', '-Xmx64m', '-cp', join(work, 'classes'), 'SwitchesParity'], { input: `${input}\n`, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
 		assert.equal(ran.status, 0, ran.stderr);
 		const lines = ran.stdout.split(/\r?\n/).filter(Boolean);
 		assert.equal(lines.length, cases.length, 'one Java line per case');

@@ -89,11 +89,13 @@ export class RuntimeMemoryContext {
 		if (!worldId.startsWith('session:') && context.dimension !== undefined) {
 			const scope = { agentId, ...context };
 			const picked = pick(source, ['world', 'worldTick', 'observedAtEpochMs', 'position', 'player', 'ready', 'death', 'inventory', 'lastLiveInventory', 'blocks', 'landmarks', 'nearbyContainers', 'interaction', 'continuity']);
-			const snapshot = owned ? picked : structuredClone(picked);
+			const snapshot = owned ? picked : cloneSnapshot(picked);
 			const pending = Promise.resolve(this.#taskPending.get(agentId)).catch(() => {}).then(async () => {
 				await this.#tasks.observe(scope, snapshot);
 				await reviewed;
-				this.#taskContexts.set(agentId, await this.#tasks.summary(scope, await this.#summaryOptions(agentId, recoveryDeath)));
+				if (this.#taskPending.get(agentId) === pending) {
+					this.#taskContexts.set(agentId, await this.#tasks.summary(scope, await this.#summaryOptions(agentId, recoveryDeath)));
+				}
 			});
 			this.#taskPending.set(agentId, pending);
 			pending.catch(() => {}); // taskContext/flush surface failures; observation delivery stays synchronous.
@@ -307,4 +309,18 @@ function nonnegativeInteger(value, field) {
 	return value;
 }
 function pick(source, keys) { return Object.fromEntries(keys.filter((key) => source[key] !== undefined).map((key) => [key, source[key]])); }
+function cloneSnapshot(value, depth = 0) {
+	if (value === null || typeof value !== 'object') return value;
+	if (depth >= 8 || nodeTypes.isProxy(value)) return structuredClone(value);
+	if (Array.isArray(value)) {
+		const copy = new Array(value.length);
+		for (let i = 0; i < value.length; i++) copy[i] = cloneSnapshot(value[i], depth + 1);
+		return copy;
+	}
+	const proto = Object.getPrototypeOf(value);
+	if (proto !== Object.prototype && proto !== null) return structuredClone(value);
+	const copy = {};
+	for (const key of Object.keys(value)) copy[key] = cloneSnapshot(value[key], depth + 1);
+	return copy;
+}
 function codedError(code, message) { return Object.assign(new Error(message), { code }); }

@@ -167,7 +167,8 @@ public final class AgentServerRuntimeVoiceStartVerification {
 			assertEquals(2, voiceCloses.get(), "missing secret transition closes the recovered voice subsystem once");
 
 			Files.writeString(defaultVoiceSecret, "s".repeat(32), StandardCharsets.UTF_8);
-			Thread.sleep(300L);
+			AgentServerRuntime.ageExplicitSecretCacheForVerification(
+					defaultVoiceSecret, AgentServerRuntime.MISSING_SECRET_RECHECK_NANOS + 1L);
 			assertTrue(gate.reconcile(AgentServerRuntime.voiceConfigurationPrepared(supervisor),
 					AgentServerRuntime.voiceConfigurationRevision(supervisor)),
 					"recreating the missing manual secret recovers voice on a later tick");

@@ -527,8 +527,12 @@ public final class CoordinatorStartupSmokeVerification {
 		try {
 			Files.createLink(target, hostNode);
 		} catch (IOException linkUnavailable) {
-			// The fallback is temporary test state only; no runtime binary is stored in git or the release archive.
-			Files.copy(hostNode, target, StandardCopyOption.REPLACE_EXISTING);
+			try {
+				Files.createSymbolicLink(target, hostNode);
+			} catch (IOException | UnsupportedOperationException symlinkUnavailable) {
+				// The fallback is temporary test state only; no runtime binary is stored in git or the release archive.
+				Files.copy(hostNode, target, StandardCopyOption.REPLACE_EXISTING);
+			}
 		}
 	}
 

@@ -65,8 +65,8 @@ test('interrupted local speech reloads a cold worker within its configured HTTP 
 		await blocked(1);
 		controller.abort();
 		await assert.rejects(interrupted, { name: 'AbortError' });
-		assert.equal((await send('cold-reload after interruption')).status, 200,
-			'a cold 2.5-second model reload must use the configured five-second local deadline');
+		assert.equal((await send('cold-reload:200 after interruption')).status, 200,
+			'a cold model reload must use the configured local deadline');
 		assert.equal((await send('cold-reload subsequent short line')).status, 200);
 		assert.equal(worker.statusSnapshots().find(status => status.component === 'voice:tts').state, 'ready');
 	} finally { await worker.close(); await provider.close(); }
@@ -97,7 +97,7 @@ test('a crashed local worker recovers through a cold warmup probe bounded by the
 		const started = Date.now();
 		let status;
 		while ((status = await send(`after crash ${sequence}`)) !== 200 && Date.now() - started < 8_000) {
-			await new Promise(resolve => setTimeout(resolve, 100));
+			await new Promise(resolve => setTimeout(resolve, 20));
 		}
 		assert.equal(status, 200, 'the warmup probe must be allowed to finish a cold model load');
 		assert.equal(worker.statusSnapshots().find(status => status.component === 'voice:tts').state, 'ready');

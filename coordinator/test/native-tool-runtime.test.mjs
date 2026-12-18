@@ -319,7 +319,7 @@ test('replace_action can return early while its exact cancellation is still awai
 
 test('an interrupted sequence reports its active step and leaves later actions unstarted', async () => {
 	const sent = [];
-	const runtime = new NativeToolRuntime({ registry: testRegistry, bridge: { send: async (...args) => sent.push(args) } });
+	const runtime = new NativeToolRuntime({ registry: testRegistry, bridge: { send: async (...args) => sent.push(args) }, sequenceStepSettleMs: 10 });
 	const pending = runtime.execute({
 		agentId: 'agent-a', goalRevision: 3, turnId: 'turn-sequence-interrupt', callId: 'call-sequence-interrupt',
 		tool: { kind: 'sequence', actions: [
@@ -350,7 +350,7 @@ test('an interrupted sequence reports its active step and leaves later actions u
 
 test('an armed danger interrupt lets quick authored sequence steps finish and returns at the first lasting step', async () => {
 	const sent = [];
-	const runtime = new NativeToolRuntime({ registry: testRegistry, bridge: { send: async (...args) => sent.push(args) } });
+	const runtime = new NativeToolRuntime({ registry: testRegistry, bridge: { send: async (...args) => sent.push(args) }, sequenceStepSettleMs: 10 });
 	// The danger steer arrived while the model was writing [equip shield, select sword, fight]: its answer to that danger.
 	runtime.interruptBlockingTool('agent-a', { armNext: true });
 	const pending = runtime.execute(nativeCall({ kind: 'sequence', actions: [

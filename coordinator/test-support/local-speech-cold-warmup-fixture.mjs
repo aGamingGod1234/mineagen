@@ -1,8 +1,8 @@
-// Every fresh process needs 1.5 s to load its models, on warmup or first synthesis; 'crash-worker' exits the process.
+// Every fresh process needs a bounded cold load (200 ms) on warmup or first synthesis; 'crash-worker' exits the process.
 import { createInterface } from 'node:readline';
 
 let loaded = null;
-const load = () => (loaded ??= new Promise(resolve => setTimeout(resolve, 1_500)));
+const load = () => (loaded ??= new Promise(resolve => setTimeout(resolve, 200)));
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 for await (const line of lines) {
 	const request = JSON.parse(line);

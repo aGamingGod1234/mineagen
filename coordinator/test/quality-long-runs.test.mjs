@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appendFile, mkdtemp, readFile, writeFile, rename, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
@@ -22,7 +22,7 @@ const action = (id, type, at, args, state = 'SUCCEEDED', code = null, target = n
 const extract = (rows, samples = []) => extractQualityMetrics({ protocolRows: rows, samples, scenario: scenarios.at(-1), profile, startedAt: 1000, endedAt: 60000 });
 
 test('30/60-minute reports retain all calls and samples in movable, integrity-checked artifacts', async () => {
-	const dir = await mkdtemp(path.join(tmpdir(), 'quality-packaging-'));
+	const dir = await mkdtemp(path.join(bulkTempRoot, 'quality-packaging-'));
 	try {
 		for (const minutes of [30, 60]) {
 			const file = path.join(dir, `${minutes}.json`);
@@ -47,7 +47,7 @@ test('30/60-minute reports retain all calls and samples in movable, integrity-ch
 });
 
 test('summary bound also holds for many large run objects and strings', async () => {
-	const dir = await mkdtemp(path.join(tmpdir(), 'quality-packaging-'));
+	const dir = await mkdtemp(path.join(bulkTempRoot, 'quality-packaging-'));
 	try {
 		const value = { status: 'PASSED', runs: Array.from({ length: 80 }, (_, i) => ({ index: i, text: 'x'.repeat(8000), metrics: { value: i } })) };
 		const file = path.join(dir, 'results.json');
@@ -58,7 +58,7 @@ test('summary bound also holds for many large run objects and strings', async ()
 });
 
 test('overflowing summaries keep structural entry ids, statuses and scalar metrics inline', async () => {
-	const dir = await mkdtemp(path.join(tmpdir(), 'quality-packaging-'));
+	const dir = await mkdtemp(path.join(bulkTempRoot, 'quality-packaging-'));
 	try {
 		const entry = i => ({ scenarioId: `S${i}`, status: i % 3 ? 'PASSED' : 'FAILED', classification: 'TIMEOUT', metrics: { modelCalls: i, deaths: 1,
 			detail: Object.fromEntries(Array.from({ length: 300 }, (_, k) => [`k${k}`, `${i}-${k}-${'v'.repeat(30)}`])) } });
@@ -201,7 +201,7 @@ test('short strings are classified by raw UTF-8 bytes, not JSON-escaped length',
 });
 
 test('PowerShell packaging uses the same artifact writer and keeps scenario summaries bounded', { skip: process.platform !== 'win32' }, async () => {
-	const dir = await mkdtemp(path.join(tmpdir(), 'quality-powershell-packaging-'));
+	const dir = await mkdtemp(path.join(bulkTempRoot, 'quality-powershell-packaging-'));
 	try {
 		const file = path.join(dir, 'report.json'), input = path.join(dir, 'input.json');
 		const value = { status: 'PASSED', metrics: { calls: Array.from({ length: 1200 }, (_, i) => ({ index: i, text: 'x'.repeat(600) })), tokens: { input: 99 } } };
@@ -227,7 +227,7 @@ test('PowerShell reads an arm\'s server JVM flags as single strings (Windows Pow
 });
 
 test('PowerShell read and rewrite of an artifact summary keeps non-ASCII text exact', { skip: process.platform !== 'win32' }, async () => {
-	const dir = await mkdtemp(path.join(tmpdir(), 'quality-powershell-utf8-'));
+	const dir = await mkdtemp(path.join(bulkTempRoot, 'quality-powershell-utf8-'));
 	try {
 		const file = path.join(dir, 'report.json');
 		const value = { scenarioId: 'S7', status: 'PASSED', classification: 'naïve – ok', diagnostics: 'Serveur arrêté: §cplayer died §r',
@@ -287,7 +287,7 @@ test('budgets and start overrides come from scenario data, so mixed selections k
 test('S7 respawns where it starts: world spawn is set at the placed start, and fixed-start scenarios do not touch it', async () => {
 	const setupCommands = async setup => {
 		const commands = [];
-		await applyQualitySetup(setup, async command => { commands.push(command); return { text: 'player has the following entity data: ok' }; }, 'player');
+		await applyQualitySetup(setup, async command => { commands.push(command); return { text: 'player has the following entity data: ok' }; }, 'player', { sleep: async () => {} });
 		return commands;
 	};
 	const s7 = await setupCommands(scenarios.find(s => s.id === 'S7').setup);
@@ -297,7 +297,7 @@ test('S7 respawns where it starts: world spawn is set at the placed start, and f
 });
 
 async function clockFixture({ continueAfterDeath = true, emitStart = true, playWindowMs = 1800000, complete = false, rotatedAudit = false, dropRegistration = false } = {}) {
-	const directory = await mkdtemp(path.join(tmpdir(), 'quality-play-clock-'));
+	const directory = await mkdtemp(path.join(bulkTempRoot, 'quality-play-clock-'));
 	try {
 		const scenario = normalizeHeadlessScenario({ ...buildQualityScenario(scenarios.at(-1), { profile, budget: playWindowMs }), qualitySetup: undefined, continueAfterDeath,
 			world: { mode: 'natural', seed: '1' }, assert: [{ type: 'rcon', command: 'data get entity {agent} Pos', match: 'entity data' }] });

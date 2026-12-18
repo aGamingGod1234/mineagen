@@ -18,7 +18,8 @@ for await (const line of lines) {
 			continue;
 		}
 		if (request.text.startsWith('cold-reload') && !warmed) {
-			await new Promise(resolve => setTimeout(resolve, 2500));
+			const delayMs = Number(request.text.match(/^cold-reload:(\d+)/)?.[1] ?? 2500);
+			await new Promise(resolve => setTimeout(resolve, delayMs));
 			warmed = true;
 		}
 		const pcmBase64 = request.text === 'malformed'
