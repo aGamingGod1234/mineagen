@@ -252,8 +252,16 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			// atMs: the call is sent this long after play starts (game time), as the recorded model sent it; a call already
 			// late is sent at once.
 			if (Number.isFinite(call.atMs) && call.atMs > now() - t0) await s.clock.sleep(call.atMs - (now() - t0));
+			// afterLavaMs: the call waits (up to 15 s) for the body's first lava contact, then this long, so it lands while the
+			// lava reflex is still running: an order arriving mid-escape.
+			if (Number.isFinite(call.afterLavaMs)) {
+				const waitUntil = now() + 15_000;
+				while (now() < waitUntil && !(await inLava())) await s.clock.sleep(100);
+				await s.clock.sleep(call.afterLavaMs);
+			}
 			// whileInLava: the recorded call was the model's escape from a pool it was still in; a body already out is not sent it.
 			if (call.whileInLava && !(await inLava())) { row.skippedCalls = (row.skippedCalls ?? 0) + 1; continue; }
+			if (call.whileInLava) row.sentInLava = (row.sentInLava ?? 0) + 1;
 			for (let attempt = 0; ; attempt++) {
 				// A call with its own target timeoutMs (obtain) is not asked again with less than its 60 s minimum left of the
 				// budget (normalizeObtain refuses shorter): the last answer stands.
