@@ -696,7 +696,10 @@ public final class AgentServerRuntime {
 			OfflineAgentPlayers.clearIdentityCache();
 			dev.agaminggod.mineagen.server.runtime.ActionTimelines.clear();
 			dev.agaminggod.mineagen.server.perception.PlayerTeleports.clear();
+			dev.agaminggod.mineagen.server.runtime.reflex.ReflexEngine.release(server);
 			dev.agaminggod.mineagen.server.runtime.reflex.ReflexEngine.clearStaticState();
+			dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime.release(server);
+			dev.agaminggod.mineagen.server.bridge.BridgeTap.release(server);
 			dev.agaminggod.mineagen.server.pov.PovMessageRelay.clear();
 		}
 	}

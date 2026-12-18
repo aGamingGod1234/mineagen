@@ -50,6 +50,10 @@ public final class ReflexEngine {
 		FIGHT_SHIELDS.clear();
 		ReflexActions.clearStaticState();
 	}
+
+	public static synchronized void release(MinecraftServer server) {
+		ENGINES.remove(server);
+	}
 	private static final Logger LOGGER = LoggerFactory.getLogger(ReflexEngine.class);
 	/** Reflex actions that move the body away from danger (see the cornered rule in tickAgent). */
 	static final Set<String> MOVES_AWAY = Set.of("sprint_away", "take_cover", "step_back");

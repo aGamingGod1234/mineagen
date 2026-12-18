@@ -13,6 +13,7 @@
 // Opt out with ARENA_FIXTURE_HOST=0. An older mod JAR without FixtureServerHost.class automatically falls back to
 // normal cold JVM spawning with zero delay.
 import net from 'node:net';
+import { StringDecoder } from 'node:string_decoder';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, openSync, closeSync } from 'node:fs';
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -76,6 +77,7 @@ export class FixtureHostConnection {
 		this.pid = pid;
 		this.socket = null;
 		this.buffer = '';
+		this.decoder = new StringDecoder('utf8');
 		this.queue = Promise.resolve();
 		this.pending = null;
 	}
@@ -98,6 +100,7 @@ export class FixtureHostConnection {
 				clearTimeout(timer);
 				this.socket = socket;
 				this.buffer = '';
+				this.decoder = new StringDecoder('utf8');
 				socket.unref();
 				socket.on('data', chunk => this._onData(chunk));
 				socket.on('error', err => this._onClose(err));
@@ -114,7 +117,7 @@ export class FixtureHostConnection {
 	}
 
 	_onData(chunk) {
-		this.buffer += chunk.toString('utf8');
+		this.buffer += this.decoder.write(chunk);
 		let nl;
 		while ((nl = this.buffer.indexOf('\n')) >= 0) {
 			const line = this.buffer.slice(0, nl);
@@ -139,6 +142,8 @@ export class FixtureHostConnection {
 		const pending = this.pending;
 		this.pending = null;
 		this.socket = null;
+		this.buffer = '';
+		this.decoder = new StringDecoder('utf8');
 		if (pending) {
 			clearTimeout(pending.timer);
 			pending.reject(error);

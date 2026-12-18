@@ -315,3 +315,37 @@ test('acquireFixtureHost never hands an occupied in-process host to an overlappi
 		first.drop();
 	}
 });
+
+test('FixtureHostConnection decodes multibyte UTF-8 replies split across TCP chunks', async (t) => {
+	const secret = 'c'.repeat(64);
+	const expected = 'café — 日本語 ⚔';
+	const server = net.createServer((socket) => {
+		let buf = '';
+		socket.on('data', (chunk) => {
+			buf += chunk.toString('utf8');
+			let nl;
+			while ((nl = buf.indexOf('\n')) >= 0) {
+				const req = JSON.parse(buf.slice(0, nl));
+				buf = buf.slice(nl + 1);
+				assert.equal(req.secret, secret);
+				const raw = Buffer.from(JSON.stringify({ ok: true, text: expected }) + '\n', 'utf8');
+				// Split right between the two UTF-8 bytes of 'é' (0xc3, 0xa9).
+				const splitAt = raw.indexOf(0xc3) + 1;
+				assert.ok(splitAt > 0 && splitAt < raw.length);
+				socket.write(raw.subarray(0, splitAt));
+				setTimeout(() => socket.write(raw.subarray(splitAt)), 10);
+			}
+		});
+	});
+	await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+	t.after(() => {
+		server.closeAllConnections?.();
+		return new Promise((resolve) => server.close(resolve));
+	});
+	const conn = new FixtureHostConnection({ port: server.address().port, secret });
+	try {
+		assert.equal(await conn.command('data get entity Probe CustomName'), expected);
+	} finally {
+		conn.close();
+	}
+});
