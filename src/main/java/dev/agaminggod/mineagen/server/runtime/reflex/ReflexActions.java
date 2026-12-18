@@ -4560,7 +4560,8 @@ final class ReflexActions {
 		/** What the reflex made to get out, for the result: the block it placed or the step it mined. */
 		private String madeNote() {
 			if (cutLanding == null || cutting) return "";
-			return placeTarget != null ? "; got out by putting a block into the lava at " + placeTarget.toShortString()
+			if (placeTarget != null) return "; got out by putting a block into the lava at " + placeTarget.toShortString();
+			return cutBroken == 0 ? "; got out by climbing into an open step in the pool wall at " + cutLanding.toShortString()
 					: "; got out by mining a step at " + cutLanding.toShortString() + " (" + cutBroken + " block(s) mined)";
 		}
 
