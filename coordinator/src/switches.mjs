@@ -471,6 +471,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A level dig_to tunnel that is not a lava search, carrying a block to plug with, breaks a block whose only lava is heard beside it (not above it, not below the feet) instead of ending LAVA_AHEAD; the lava the opening shows is plugged as before, and the dig then goes on. Lava seen on three or more sides of the plug is a lake and still ends the leg. Lava heard above, stairs and shafts down, and lava searches are unchanged.',
 		readers: ['ServerDigController.java heardLavaOpenEnabled (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The stronghold wall room (lava channel behind the portal room wall) reached on 9+/10 where main reaches it 2/10 or fewer, with no more deaths or lava burns in it or the heard-lava rooms; then default on.' } }),
+	// ReflexActions.java LeaveFire.cutStepEnabled(): per call.
+	entry({ name: 'reflex.lavaCutStep', env: 'MINEAGEN_REFLEX_LAVA_CUT_STEP', property: 'mineagen.reflex.lavaCutStep', side: 'server', default: true,
+		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
+		reason: 'In lava with no landing it can climb to (the only one seen is two up, none is seen, or half a second of swimming closes no distance), the lava reflex makes one: it puts a held block into the lava beside it and climbs onto it, or with no block or no face to place on mines a two-high step into the wall beside it; then it walks off clear of the pool, and it keeps the body from the model until it is out. Portal-pool practice rooms from recorded deaths: 0 of 30 died with it on against 11 of 30 on main, all of the gap in one pool shape (one deep under a landing two up). false is the A/B off arm.',
+		readers: ['ReflexActions.java LeaveFire.cutStepEnabled (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The one-mob portal-pool rooms (a magma cube or ghast beside the pool): no more deaths with it on than off; then make it permanent.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
