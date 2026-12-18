@@ -7,7 +7,7 @@ import java.util.Map;
 /**
  * reflex.lavaCutStep's hold: a model order that arrives while the lava escape runs waits until the run ends, also on the
  * ticks a swimming body bobs clear of the lava (in the recorded portal-pool deaths that one-tick bob let the order take the
- * body back into the pool). With the switch off the bob still hands the order the body, as on main.
+ * body back into the pool). With the switch off (its A/B arm) the bob still hands the order the body, as on main before it.
  */
 public final class LavaCutStepHoldVerification {
 	private static final ReflexScheduler.ActionStatus RUNNING = ReflexScheduler.ActionStatus.RUNNING;
@@ -28,13 +28,13 @@ public final class LavaCutStepHoldVerification {
 		try {
 			System.clearProperty(PROPERTY);
 			if (System.getenv("MINEAGEN_REFLEX_LAVA_CUT_STEP") == null) {
-				check(!ReflexActions.LeaveFire.cutStepEnabled(), "the switch is off by default");
+				check(ReflexActions.LeaveFire.cutStepEnabled(), "the switch is on by default");
+				orderWaitsThroughABobUntilTheRunEnds();
+				orderWaitsThroughATimeoutStillInLava();
+				System.setProperty(PROPERTY, "false");
+				check(!ReflexActions.LeaveFire.cutStepEnabled(), "the switch reads off from its property");
 				bobHandsTheOrderTheBodyWithTheSwitchOff();
 			}
-			System.setProperty(PROPERTY, "on");
-			check(ReflexActions.LeaveFire.cutStepEnabled(), "the switch reads on from its property");
-			orderWaitsThroughABobUntilTheRunEnds();
-			orderWaitsThroughATimeoutStillInLava();
 		} finally {
 			if (before == null) System.clearProperty(PROPERTY);
 			else System.setProperty(PROPERTY, before);

@@ -134,7 +134,7 @@ public final class Switches {
 		// ServerDigController.java heardLavaOpenEnabled(): per call; property or env.
 		new Switch("dig.heardLavaOpen", "MINEAGEN_DIG_HEARD_LAVA_OPEN", "mineagen.dig.heardLavaOpen", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		// ReflexActions.java LeaveFire.cutStepEnabled(): per call; property or env.
-		new Switch("reflex.lavaCutStep", "MINEAGEN_REFLEX_LAVA_CUT_STEP", "mineagen.reflex.lavaCutStep", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
+		new Switch("reflex.lavaCutStep", "MINEAGEN_REFLEX_LAVA_CUT_STEP", "mineagen.reflex.lavaCutStep", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on")
 	);
 
 	private static final Map<String, Switch> BY_NAME = byName();
