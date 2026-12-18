@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { boot, unshownTickRate } from './watch-replay.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { damageCounter, recordDamageEvidence, deathCounter, recordDeathEvidence } from './lib/damage-counter.mjs';
+import { getSwitch } from '../../coordinator/src/switches.mjs';
 const out = resolve(process.argv[2]);
 const jar = resolve(process.argv[3] ?? MOD_JAR);
 assert.ok(process.env.SLOT_PORT_BASE && process.env.ARENA_HEADLESS_SERVER_TEMPLATE && process.env.JAVA_HOME);
@@ -36,6 +37,10 @@ try {
  // Harm evidence for the lava and water rooms: vanilla's cumulative damage and death counters.
  const readDamage = await damageCounter(text => s.command(text), A);
  const deaths = () => deathCounter(text => s.command(text), A, { objective: 'deaths', unsetIsZero: true });
+ // dig.heardLavaOpen (on by default): a level tunnel that meets lava plugs it and digs on; false is the A/B off arm,
+ // where every dig plugs and stops LAVA_AHEAD. Stairs and shafts stop either way (lava-drop).
+ const digsOn = getSwitch('dig.heardLavaOpen', process.env).value;
+ const levelLava = digsOn ? 'DIG_GOAL_REACHED' : 'LAVA_AHEAD';
  const cases = [
   { name: 'cave-default-small', cave: 'small', args: {}, expect: 'DIG_GOAL_REACHED' },
   { name: 'cave-false', cave: 'small', args: { throughCaves: false }, expect: 'DIG_GOAL_REACHED' },
@@ -52,9 +57,9 @@ try {
   { name: 'water-seal-no-caves', fluid: 'water', args: { throughCaves: false, sealFluids: true }, expect: 'DIG_GOAL_REACHED' },
   { name: 'lava-drop', lavaDrop: true, drop: 5, args: { sealFluids: true }, expect: ['LAVA_AHEAD', 'CAVE_OPENING'] },
   { name: 'deep-drop-default', drop: 5, args: {}, expect: 'CAVE_OPENING' },
-  { name: 'lava-hidden-seal', hidden: true, args: { sealFluids: true }, expect: 'LAVA_AHEAD' },
-  { name: 'lava-default', fluid: 'lava', args: {}, expect: 'LAVA_AHEAD' },
-  { name: 'lava-seal', fluid: 'lava', args: { sealFluids: true }, expect: 'LAVA_AHEAD' },
+  { name: 'lava-hidden-seal', hidden: true, args: { sealFluids: true }, expect: levelLava },
+  { name: 'lava-default', fluid: 'lava', args: {}, expect: levelLava },
+  { name: 'lava-seal', fluid: 'lava', args: { sealFluids: true }, expect: levelLava },
   { name: 'lava-purpose', fluid: 'lava', args: { sealFluids: true, stopWhenSeen: 'minecraft:lava' }, expect: ['LAVA_AHEAD', 'TARGET_SEEN'] },
   // A cast-size pool (10 sources, air above) seen across an open cave before any sound: left for casting, not plugged.
   { name: 'lava-pool-seen', pool: true, pitch: 30, args: { sealFluids: true, stopWhenSeen: 'minecraft:lava' }, expect: ['LAVA_AHEAD', 'TARGET_SEEN'] },
@@ -117,10 +122,13 @@ try {
   if (c.name === 'full-default') row.pass &&= /candidate junk stacks: cobblestone\*64 slot 1/.test(result.message) && /discard:/.test(result.message);
   // Sealing is on by default and carries on only past water; a lava plug hands the turn back with the cast offer.
   if (c.fluid === 'water' && c.args.sealFluids !== false) row.pass &&= /sealed fluids with/.test(result.message);
-  if (c.name === 'lava-seal') row.pass &&= /plugged it with cobblestone at 2,60,/.test(result.message) && /cast_obsidian/.test(result.message);
+  if (c.name === 'lava-seal' && !digsOn) row.pass &&= /plugged it with cobblestone at 2,60,/.test(result.message) && /cast_obsidian/.test(result.message);
+  // dig.heardLavaOpen on: the lava is plugged and the tunnel goes on to its goal, unhurt.
+  if ((c.name === 'lava-seal' || c.name === 'lava-default') && digsOn) row.pass &&= /plugged lava at 2,60,\d+ and dug on/.test(result.message) && row.damageTaken === 0 && row.deaths === 0;
+  if (c.name === 'lava-hidden-seal' && digsOn) row.pass &&= /opened minecraft:stone at [-\d,]+ with lava heard/.test(result.message) && row.damageTaken === 0 && row.deaths === 0;
   // A cave beside the tunnel is noted and passed, whatever throughCaves says; only a drop under the cut stops it.
   if (c.name === 'cave-false' || c.name === 'cave-large-default') row.pass &&= /dug past caves at 2,6/.test(result.message);
-  if (c.name === 'lava-default') row.pass &&= /water bucket held/.test(result.message) && /cast_obsidian \{x:2,y:60,z:/.test(result.message);
+  if (c.name === 'lava-default' && !digsOn) row.pass &&= /water bucket held/.test(result.message) && /cast_obsidian \{x:2,y:60,z:/.test(result.message);
   if (c.lavaDrop) row.pass &&= !/sealed fluids with/.test(result.message);
   // One covered lava source is too small to cast a portal from, so it is plugged like a spill.
   if (c.name === 'lava-purpose') row.pass &&= /a pocket too small for a portal cast/.test(result.message) && /plugged it with cobblestone/.test(result.message);

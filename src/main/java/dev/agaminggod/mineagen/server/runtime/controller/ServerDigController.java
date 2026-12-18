@@ -462,7 +462,7 @@ public final class ServerDigController implements ServerController {
 	}
 
 	/**
-	 * Off unless -Dmineagen.search.heardLava=true or MINEAGEN_SEARCH_HEARD_LAVA=on. A player looking for lava who hears it
+	 * On unless -Dmineagen.search.heardLava=false or MINEAGEN_SEARCH_HEARD_LAVA=false. A player looking for lava who hears it
 	 * pop digs toward the sound. In 6 of 12 fresh games of 6 Dec the pool the bot later used was heard first, 1.5 to 28 min
 	 * before it was found, while the dig went on another way.
 	 */
@@ -471,7 +471,7 @@ public final class ServerDigController implements ServerController {
 	}
 
 	/**
-	 * Off unless -Dmineagen.dig.heardLavaOpen=true or MINEAGEN_DIG_HEARD_LAVA_OPEN=on. A player tunnelling past lava they only
+	 * On unless -Dmineagen.dig.heardLavaOpen=false or MINEAGEN_DIG_HEARD_LAVA_OPEN=false. A player tunnelling past lava they only
 	 * hear (a stronghold portal room's pool behind its wall) opens the block with a block in hand and plugs what shows.
 	 */
 	static boolean heardLavaOpenEnabled() {
