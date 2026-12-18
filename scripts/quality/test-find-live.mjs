@@ -201,13 +201,14 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		const reflexSample = (await s.observe()).reflexes;
 		row.reflexes = reflexSample?.rules?.length ?? 0;
 		console.log(`[${spot.name}] reflexes armed: ${row.reflexes} (${(reflexSample?.rules ?? []).map(rule => rule.id).join(',')}); sends ${JSON.stringify(row.reflexSends ?? [])}`);
-		// Before play start (see row.preplay below): the vanilla damage counter and the body's position before setup and at
-		// placement, the moment the room puts the body where play starts (after the `after` commands, or at the end of the
-		// setup commands when there are none, or now when there is no setup).
+		// Before play start (see row.preplay below). Placement is the moment the room puts the body where play starts: the
+		// `after` commands, or the setup commands themselves when there are none. The damage baseline for placement is read
+		// just before the placing commands, so a hit from the hazard itself never counts as standing damage; the position at
+		// placement is read just after them. Without `after` commands there is no stand phase.
 		const readDamage = await damageCounter(text => s.command(text), AGENT);
 		const damageAtSetup = await readDamage();
+		const placing = spot.after?.commands?.length > 0;
 		let damageAtPlace = damageAtSetup, posAtPlace = await pos();
-		const placed = async () => { damageAtPlace = await readDamage(); posAtPlace = await pos(); };
 		if (Array.isArray(spot.setup)) {
 			const at = posAtPlace.map(Math.floor), base = { x: at[0], y: at[1], z: at[2] };
 			for (const text of spot.setup) {
@@ -220,10 +221,11 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			row.probe = [];
 			const probe = async () => { for (const text of spot.probe ?? []) row.probe.push(String(await s.command(atBody(text, base))).slice(0, 200)); };
 			if (spot.probeAt === 'stand') await probe();
-			if (!spot.after?.commands?.length) await placed();
+			if (!placing) posAtPlace = await pos();
 			await s.idleSleep(spot.after?.ms ?? 1500);
+			if (placing) damageAtPlace = await readDamage();
 			for (const text of spot.after?.commands ?? []) await s.command(atBody(text, base));
-			if (spot.after?.commands?.length) await placed();
+			if (placing) posAtPlace = await pos();
 			if (spot.probeAt !== 'stand') await probe();
 			if (row.probe.length) console.log(`[${spot.name}] probe ${row.probe.join(' | ')}`);
 		}
@@ -246,7 +248,9 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		const posAtStart = await pos();
 		row.preplay = { standDamage: damageTakenBetween(damageAtSetup, damageAtPlace), placedDamage: damageTakenBetween(damageAtPlace, damageBefore),
 			placedMoved: posAtPlace && posAtStart ? Math.round(Math.hypot(...posAtStart.map((v, i) => v - posAtPlace[i])) * 100) / 100 : null };
-		if (row.preplay.standDamage || row.preplay.placedDamage || row.preplay.placedMoved > 0.5) console.log(`[${spot.name}] BEFORE PLAY START: ${JSON.stringify(row.preplay)}`);
+		// An unreadable or decreasing counter before play start is unknown evidence, never a clean start.
+		if (row.preplay.standDamage === null || row.preplay.placedDamage === null) (row.integrity ??= []).push({ file: 'damage_taken', error: 'Missing or decreasing vanilla damage counter before play start' });
+		if (row.preplay.standDamage !== 0 || row.preplay.placedDamage !== 0 || !(Number.isFinite(row.preplay.placedMoved) && row.preplay.placedMoved <= 0.5)) console.log(`[${spot.name}] BEFORE PLAY START: ${JSON.stringify(row.preplay)}`);
 		await s.fastRate();
 		// Play is timed on the fixture clock: game time, so every deadline and wait below covers the same game time at any
 		// tick rate (plain wall time at 20 TPS).

@@ -377,14 +377,14 @@ export function formatSummary({ batch, merged, arms, wallSeconds, vms, rooms }) 
 /**
  * A room that hurt or moved the body before play start, as the harness reported it (test-find-live's preplay): damage in the
  * stand phase (setup to placement) and in the placed phase (placement to play start), and distance moved after placement.
- * Empty when nothing happened, so clean rooms read as before.
+ * An unreadable value shows as ?. Empty when nothing happened, so clean rooms read as before.
  */
 export function preplayNote(preplay) {
 	if (!preplay || typeof preplay !== 'object') return '';
 	const parts = [];
-	if (preplay.standDamage > 0) parts.push(`stand dmg=${preplay.standDamage}`);
-	if (preplay.placedDamage > 0) parts.push(`placed dmg=${preplay.placedDamage}`);
-	if (preplay.placedMoved > 0.5) parts.push(`moved=${preplay.placedMoved}`);
+	if (preplay.standDamage !== 0) parts.push(`stand dmg=${preplay.standDamage ?? '?'}`);
+	if (preplay.placedDamage !== 0) parts.push(`placed dmg=${preplay.placedDamage ?? '?'}`);
+	if (!(Number.isFinite(preplay.placedMoved) && preplay.placedMoved <= 0.5)) parts.push(`moved=${preplay.placedMoved ?? '?'}`);
 	return parts.length ? ` BEFORE-START(${parts.join(' ')})` : '';
 }
 
