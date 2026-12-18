@@ -446,6 +446,10 @@ export const SWITCHES = Object.freeze([
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'A coordinator default reflex rests 60 s after the loop limits switch it off instead of staying off for the game; the End edge step-away was lost in 14 of 24 End games.',
 		readers: ['ReflexScheduler.java rearmTicks (per disable)'] }),
+	// coordinator/src/native-tool-runtime.mjs #considerReflexes: per sample.
+	entry({ name: 'reflex.respawnRearm', env: 'MINEAGEN_REFLEX_RESPAWN_REARM', side: 'coordinator', default: false, parser: ON_EXACT, status: 'default-off',
+		reason: 'The book never saw a dead sample (not ready), so an AI switch-off of a default reflex outlived the death: 2 of 7 recorded drownings had the air reflex off in a later life.',
+		readers: ['coordinator/src/native-tool-runtime.mjs #considerReflexes (per sample)'] }),
 	// coordinator/src/schema.mjs validateAction travel_to, ProtocolCodec.java travel_to and ServerActionExecutor.java
 	// retrace: per call; property or env.
 	entry({ name: 'travel.retraceFightThrough', env: 'MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH', property: 'mineagen.travel.retraceFightThrough', side: 'both', default: false,

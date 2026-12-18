@@ -649,7 +649,12 @@ export class NativeToolRuntime {
 	/** Read the mod's reflex report on a stored sample: re-send a set it lacks, and wake the model when a report asks to. */
 	#considerReflexes(record, observation) {
 		const { agentId } = record;
-		if (observation?.ready === false) return;
+		if (observation?.ready === false) {
+			// A dead body's sample is never ready, so observeContext never sees it: without this the respawn that follows is
+			// not a respawn to the book, and an AI's switch-off of a default (the air reflex) outlives the death.
+			if (getSwitch('reflex.respawnRearm').value && (observation.status === 'PLAYER_DEAD' || observation.death != null || observation.player?.dead === true)) this.#reflexes.noteDeath?.(agentId);
+			return;
+		}
 		// Rules scoped to a context (lasts) end with it, and the default rules arm at spawn, respawn and a dimension change;
 		// the new set goes to the mod at once.
 		const stanceBefore = this.#reflexes.stance(agentId);

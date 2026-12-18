@@ -799,5 +799,11 @@ export class ReflexBook {
 		return definitions.length > 0 ? `${line}; rules: ${JSON.stringify(definitions)}` : line;
 	}
 
+	/** A dead body's sample (not ready, so it skips observeContext): the next live sample is a respawn. */
+	noteDeath(agentId) {
+		const agent = this.#agents.get(agentId);
+		if (agent !== undefined) agent.dead = true;
+	}
+
 	clear(agentId) { this.#agents.delete(agentId); this.#samples.delete(agentId); this.#pours.delete(agentId); this.#stocked.delete(agentId); }
 }
