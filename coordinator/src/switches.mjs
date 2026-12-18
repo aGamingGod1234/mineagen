@@ -343,6 +343,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'reflex.plugInflow', property: 'mineagen.reflex.plugInflow', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Before stepping back from lava seen coming, the lava reflex puts one block in the cell it flows in through; 1 of 7 lava deaths in 8 fresh games backed off a dug-into flow that then followed it.',
 		readers: ['ReflexActions.java LeaveFire.PLUG_INFLOW (class load)'] }),
+	// ReflexActions.java LeaveFire.CUT_STEP: static (tests reassign it), class load.
+	entry({ name: 'reflex.lavaCutStep', property: 'mineagen.reflex.lavaCutStep', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
+		reason: 'In lava with no landing it can climb to, the lava reflex mines a step into the wall beside the body and climbs out on it; portal-pool practice rooms from recorded deaths died 18 of 30 on main with the reflex swimming at a landing two above the lava or finding none.',
+		readers: ['ReflexActions.java LeaveFire.CUT_STEP (class load)'] }),
 	// FarSight.java SPAWNER_PLATFORM: static final, class load.
 	entry({ name: 'perception.spawnerPlatform', property: 'mineagen.perception.spawnerPlatform', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Far sight names a fortress\'s raised spawner platform (structure "nether fortress spawner platform") when a clear line reaches one of its generated blocks within 64 blocks, and the spawner search walks to it. In 26 fortress-entry games 13 never saw the spawner (closest 9.5-34 m) and the rest saw it only at 3-7 m: the platform floor hides it from the bridges below. false drops the rows.',
