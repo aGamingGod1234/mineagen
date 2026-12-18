@@ -4286,13 +4286,22 @@ final class ReflexActions {
 		private boolean plugGaveUp;
 		/**
 		 * reflex.lavaCutStep: in lava with no landing it can climb to (none seen, or one two above the lava, which a body in
-		 * lava cannot jump to, or swimming at it closes no distance), mine a step into the wall beside the body and climb out
-		 * on it, as a player with a pickaxe does. Recorded portal-pool deaths: the reflex swam 4 s at a landing two above a
-		 * one-deep pool, or found no seen footing at all, and the body burned in the pool.
+		 * lava cannot jump to, or swimming at it closes no distance), make one, as a player does: put a held block into the
+		 * lava beside the body and climb onto it, or with no block or no face to place it on, mine a step into the wall beside
+		 * the body. Recorded portal-pool deaths: the reflex swam 4 s at a landing two above a one-deep pool, or found no seen
+		 * footing at all, and the body burned in the pool. The same switch keeps a model command waiting until the lava run
+		 * ends (ReflexScheduler), not the first tick a bob at the surface lifts the body clear.
 		 */
-		static boolean CUT_STEP = dev.agaminggod.mineagen.server.Switches.get("reflex.lavaCutStep");
+		static boolean cutStepEnabled() {
+			return dev.agaminggod.mineagen.server.Switches.get("reflex.lavaCutStep");
+		}
 		/** Ticks swimming at a cell without closing a quarter block on it before a step is cut instead. */
 		static final int STALL_TICKS = 20;
+		/** Ticks a block placement into the lava may take (aim and click) before the reflex mines a step instead. */
+		static final int PLACE_TICKS = 15;
+		/** The lava cell a held block goes into; its top is the step. Null when the step is mined into a wall. */
+		private BlockPos placeTarget;
+		private int placeTicks;
 		/** The step's feet cell: solid floor at the lava's level, feet and head cells mined open. */
 		private BlockPos cutLanding;
 		private boolean cutting;
@@ -4480,7 +4489,8 @@ final class ReflexActions {
 				return Step.running("not clear of " + hazard + " yet; checking footing");
 			}
 			String out = "out of " + hazard + " at " + exit.x() + "," + exit.y() + "," + exit.z()
-					+ (cutLanding != null && cutLanding.getX() == exit.x() && cutLanding.getY() == exit.y() && cutLanding.getZ() == exit.z() ? " on a step it cut" : "");
+					+ (cutLanding != null && cutLanding.getX() == exit.x() && cutLanding.getY() == exit.y() && cutLanding.getZ() == exit.z()
+							? placeTarget != null ? " on a block it put into the lava" : " on a step it cut into the wall" : "");
 			if (player.isOnFire() && safeFooting(player)) return holdBurning(out, context, player, input);
 			return Step.done(out + burnRemaining(player));
 		}
@@ -4580,13 +4590,57 @@ final class ReflexActions {
 
 		/** Picks the step to cut, once per firing; false when the switch is off or no wall beside the body can take one. */
 		private boolean startCut(ServerPlayer player) {
-			if (!CUT_STEP || cutTried) return false;
+			if (cutTried || !cutStepEnabled()) return false;
 			cutTried = true;
-			cutLanding = stepSite(player);
+			cutTarget = null;
+			placeTicks = 0;
+			placeTarget = PlaceBlock.blockSlot(player, null) < 0 ? null : placeSite(player);
+			cutLanding = placeTarget != null ? placeTarget.above() : stepSite(player);
 			if (cutLanding == null) return false;
 			cutting = true;
-			cutTarget = null;
 			return true;
+		}
+
+		/**
+		 * A lava cell beside the body's cell, at the lava's top, that a held block can go into (a sturdy face beside it in
+		 * reach, clear of the body) with open, dry feet and head cells above it: its top is a step one up. The nearest.
+		 */
+		static BlockPos placeSite(ServerPlayer player) {
+			Integer top = lavaTop(player);
+			if (top == null) return null;
+			Level level = player.level();
+			BlockPos body = player.blockPosition();
+			BlockPos best = null;
+			double bestDistance = Double.MAX_VALUE;
+			for (Direction side : Direction.Plane.HORIZONTAL) {
+				BlockPos target = new BlockPos(body.getX() + side.getStepX(), top, body.getZ() + side.getStepZ());
+				BlockState state = level.getBlockState(target);
+				if (!state.getFluidState().is(net.minecraft.tags.FluidTags.LAVA) || !state.canBeReplaced()) continue;
+				if (player.getBoundingBox().intersects(new AABB(target))) continue;
+				boolean open = true;
+				for (int up = 1; up <= 2; up++) {
+					BlockPos cell = target.above(up);
+					BlockState above = level.getBlockState(cell);
+					if (!above.getCollisionShape(level, cell).isEmpty() || !above.getFluidState().isEmpty() || above.is(net.minecraft.tags.BlockTags.FIRE)) open = false;
+				}
+				if (!open || PlaceBlock.face(player, target) == null) continue;
+				double distance = Math.hypot(target.getX() + 0.5D - player.getX(), target.getZ() + 0.5D - player.getZ());
+				if (distance < bestDistance) {
+					best = target;
+					bestDistance = distance;
+				}
+			}
+			return best;
+		}
+
+		/** One tick of putting the held block into {@link #placeTarget}: null once it is placed or cannot be. */
+		private Step place(ServerPlayer player, Consumer<AgentInputState> input) {
+			if (!player.level().getBlockState(placeTarget).canBeReplaced()) return null;
+			int slot = PlaceBlock.blockSlot(player, null);
+			BlockHitResult face = slot < 0 ? null : PlaceBlock.face(player, placeTarget);
+			if (face == null || ++placeTicks > PLACE_TICKS) return null;
+			input.accept(look(player, face.getLocation(), 0.0F, 0.0F, false, PlaceBlock.clicksInto(player, face, placeTarget), slot, InteractionHand.MAIN_HAND));
+			return Step.running("putting a block into the lava at " + placeTarget.toShortString() + " to climb out on");
 		}
 
 		/**
@@ -4638,12 +4692,31 @@ final class ReflexActions {
 		 */
 		private Step cut(ServerPlayer player, Consumer<AgentInputState> input) {
 			Level level = player.level();
+			if (!player.isInLava()) {
+				cutting = false;
+				return null;
+			}
+			if (placeTarget != null) {
+				Step placing = place(player, input);
+				if (placing != null) return placing;
+				if (!level.getBlockState(placeTarget).canBeReplaced()) {
+					cutting = false;
+					return null;
+				}
+				// No face or the click did not land: mine a step into the wall instead.
+				placeTarget = null;
+				cutLanding = stepSite(player);
+				if (cutLanding == null) {
+					cutting = false;
+					return null;
+				}
+			}
 			BlockPos cell = null;
 			for (int up = 0; up <= 1 && cell == null; up++) {
 				BlockPos at = cutLanding.above(up);
 				if (!level.getBlockState(at).getCollisionShape(level, at).isEmpty()) cell = at;
 			}
-			if (cell == null || !player.isInLava()) {
+			if (cell == null) {
 				cutting = false;
 				return null;
 			}

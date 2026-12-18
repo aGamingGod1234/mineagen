@@ -83,8 +83,6 @@ public final class Switches {
 		new Switch("dig.floorLavaGuard", null, "mineagen.dig.floorLavaGuard", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
 		// ReflexActions.java LeaveFire.PLUG_INFLOW: class load (tests reassign it).
 		new Switch("reflex.plugInflow", null, "mineagen.reflex.plugInflow", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		// ReflexActions.java LeaveFire.CUT_STEP: class load (tests reassign it).
-		new Switch("reflex.lavaCutStep", null, "mineagen.reflex.lavaCutStep", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
 		// FarSight.java SPAWNER_PLATFORM: class load.
 		new Switch("perception.spawnerPlatform", null, "mineagen.perception.spawnerPlatform", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
 		// SpawnerHold.java ENABLED: class load.
@@ -134,7 +132,9 @@ public final class Switches {
 		// ServerDigController.java heardLavaEnabled(): per call; property or env.
 		new Switch("search.heardLava", "MINEAGEN_SEARCH_HEARD_LAVA", "mineagen.search.heardLava", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		// ServerDigController.java heardLavaOpenEnabled(): per call; property or env.
-		new Switch("dig.heardLavaOpen", "MINEAGEN_DIG_HEARD_LAVA_OPEN", "mineagen.dig.heardLavaOpen", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
+		new Switch("dig.heardLavaOpen", "MINEAGEN_DIG_HEARD_LAVA_OPEN", "mineagen.dig.heardLavaOpen", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		// ReflexActions.java LeaveFire.cutStepEnabled(): per call; property or env.
+		new Switch("reflex.lavaCutStep", "MINEAGEN_REFLEX_LAVA_CUT_STEP", "mineagen.reflex.lavaCutStep", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
 	);
 
 	private static final Map<String, Switch> BY_NAME = byName();

@@ -343,10 +343,6 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'reflex.plugInflow', property: 'mineagen.reflex.plugInflow', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Before stepping back from lava seen coming, the lava reflex puts one block in the cell it flows in through; 1 of 7 lava deaths in 8 fresh games backed off a dug-into flow that then followed it.',
 		readers: ['ReflexActions.java LeaveFire.PLUG_INFLOW (class load)'] }),
-	// ReflexActions.java LeaveFire.CUT_STEP: static (tests reassign it), class load.
-	entry({ name: 'reflex.lavaCutStep', property: 'mineagen.reflex.lavaCutStep', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
-		reason: 'In lava with no landing it can climb to, the lava reflex mines a step into the wall beside the body and climbs out on it; portal-pool practice rooms from recorded deaths died 18 of 30 on main with the reflex swimming at a landing two above the lava or finding none.',
-		readers: ['ReflexActions.java LeaveFire.CUT_STEP (class load)'] }),
 	// FarSight.java SPAWNER_PLATFORM: static final, class load.
 	entry({ name: 'perception.spawnerPlatform', property: 'mineagen.perception.spawnerPlatform', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Far sight names a fortress\'s raised spawner platform (structure "nether fortress spawner platform") when a clear line reaches one of its generated blocks within 64 blocks, and the spawner search walks to it. In 26 fortress-entry games 13 never saw the spawner (closest 9.5-34 m) and the rest saw it only at 3-7 m: the platform floor hides it from the bridges below. false drops the rows.',
@@ -475,6 +471,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A level dig_to tunnel that is not a lava search, carrying a block to plug with, breaks a block whose only lava is heard beside it (not above it, not below the feet) instead of ending LAVA_AHEAD; the lava the opening shows is plugged as before, and the dig then goes on. Lava seen on three or more sides of the plug is a lake and still ends the leg. Lava heard above, stairs and shafts down, and lava searches are unchanged.',
 		readers: ['ServerDigController.java heardLavaOpenEnabled (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The stronghold wall room (lava channel behind the portal room wall) reached on 9+/10 where main reaches it 2/10 or fewer, with no more deaths or lava burns in it or the heard-lava rooms; then default on.' } }),
+	// ReflexActions.java LeaveFire.cutStepEnabled(): per call.
+	entry({ name: 'reflex.lavaCutStep', env: 'MINEAGEN_REFLEX_LAVA_CUT_STEP', property: 'mineagen.reflex.lavaCutStep', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'In lava with no landing it can climb to (none seen, one two above the lava, or a second of swimming that closes no distance), the lava reflex makes one: it puts a held block into the lava beside it and climbs onto it, or with no block or no face to place on mines a two-high step into the wall beside it; and it keeps the body from the model until it is out. Portal-pool practice rooms from recorded deaths died 18 of 30 on main.',
+		readers: ['ReflexActions.java LeaveFire.cutStepEnabled (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Portal-pool rooms: 0 deaths in 30 where main dies 6 or more, and no more deaths in the one-mob pool rooms; then default on.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
