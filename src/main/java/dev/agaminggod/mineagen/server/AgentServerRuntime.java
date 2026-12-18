@@ -73,6 +73,10 @@ public final class AgentServerRuntime {
 	private AgentServerRuntime() {
 	}
 
+	public static boolean hasBridge(MinecraftServer server) {
+		return bridge(server) != null;
+	}
+
 	public static void confirmCurrentGoal(MinecraftServer server, AgentId agentId) {
 		GoalVerificationRuntime runtime = GOAL_VERIFIERS.get(server);
 		if (runtime == null) {
@@ -689,6 +693,11 @@ public final class AgentServerRuntime {
 			if (supervisor != null) supervisor.close();
 			GoalVerificationDedupe.release(server);
 			AgentChatReporter.release(server);
+			OfflineAgentPlayers.clearIdentityCache();
+			dev.agaminggod.mineagen.server.runtime.ActionTimelines.clear();
+			dev.agaminggod.mineagen.server.perception.PlayerTeleports.clear();
+			dev.agaminggod.mineagen.server.runtime.reflex.ReflexEngine.clearStaticState();
+			dev.agaminggod.mineagen.server.pov.PovMessageRelay.clear();
 		}
 	}
 

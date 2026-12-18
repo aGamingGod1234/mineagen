@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { readFile, writeFile, mkdir, readdir, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -5,9 +6,27 @@ import { randomBytes, createHash } from 'node:crypto';
 import { HeadlessRconClient } from '../../../coordinator/src/headless-rcon.mjs';
 import { installTickRate, fixtureTickRate } from '../watch-replay.mjs';
 import { stageServer } from '../fixture-servers.mjs';
+import { acquireFixtureHost } from '../fixture-host.mjs';
 import { damageCounter, deathCounter, recordDamageEvidence, recordDeathEvidence } from './damage-counter.mjs';
 
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Wait for a fixture server child (or warm host shim) to exit without leaving a dangling ref'd timeout timer. */
+export function waitChildExit(child, ms = 10000) {
+	if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+	return new Promise((done) => {
+		let settled = false;
+		const finish = () => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			done();
+		};
+		const timer = setTimeout(finish, ms);
+		timer.unref?.();
+		child.once('exit', finish);
+	});
+}
 
 export class Inbox {
 	events = []; waiters = [];
@@ -20,16 +39,65 @@ export class Inbox {
 	}
 }
 
-export async function stageFlatServer({ out, template, jar, port, properties, jvmArgs = [], manifestExtra = {} }) {
+export async function stageFlatServer({ out, template, jar, port, properties, jvmArgs = [], manifestExtra = {}, writeManifest = true, checkEmpty = true }) {
 	const server = join(out, 'server');
 	await mkdir(out, { recursive: true });
-	if ((await readdir(out)).length) throw new Error('Use a fresh output directory');
-	await writeFile(join(out, 'manifest.json'), JSON.stringify({ kind: 'provider-free live mechanics', aiPerformanceMeasured: false, fixtureSetupUsesOperatorCommands: true,
-		jarSha256: createHash('sha256').update(await readFile(jar)).digest('hex'), node: process.version, ...manifestExtra }, null, 2));
-	await stageServer(template, server, jar);
+	if (checkEmpty && (await readdir(out)).length) throw new Error('Use a fresh output directory');
+	if (writeManifest) {
+		await writeFile(join(out, 'manifest.json'), JSON.stringify({ kind: 'provider-free live mechanics', aiPerformanceMeasured: false, fixtureSetupUsesOperatorCommands: true,
+			jarSha256: createHash('sha256').update(await readFile(jar)).digest('hex'), node: process.version, ...manifestExtra }, null, 2));
+	}
 	const secret = randomBytes(32).toString('hex');
 	await writeFile(join(out, 'secret.txt'), secret, { mode: 0o600 });
-	await writeFile(join(server, 'server.properties'), typeof properties === 'function' ? properties(port, secret) : properties);
+	const propsText = typeof properties === 'function' ? properties(port, secret) : properties;
+	const host = await acquireFixtureHost({ template, jar, jvmArgs }).catch(() => null);
+	if (host) {
+		await mkdir(server, { recursive: true });
+		await writeFile(join(server, 'eula.txt'), 'eula=true\n');
+		await writeFile(join(server, 'server.properties'), propsText);
+		const watch = jvmArgs.some(a => a === '-Dmineagen.watch=true');
+		await host.conn.startServer({
+			serverDir: server,
+			logFile: join(out, 'server.log'),
+			bridgePort: port,
+			bridgeSecretFile: join(out, 'secret.txt'),
+			watch,
+			discardOnStop: process.env.ARENA_FIXTURE_KEEP !== '1',
+			ownerPid: process.pid,
+			readyTimeoutMs: 60_000,
+		}, 90_000);
+		await writeFile(join(out, 'server.pid'), String(host.pid));
+		const child = new EventEmitter();
+		child.pid = host.pid;
+		child.exitCode = null;
+		child.signalCode = null;
+		let waiting = false;
+		const finishExit = (code = 0) => {
+			if (child.exitCode !== null) return;
+			child.exitCode = code;
+			child.emit('exit', code, null);
+		};
+		const origOnce = child.once.bind(child);
+		child.once = (event, listener) => {
+			if (event === 'exit') {
+				if (child.exitCode !== null) { queueMicrotask(() => listener(child.exitCode, null)); return child; }
+				if (!waiting) {
+					waiting = true;
+					host.conn.waitStop(15_000).then(r => { if (r?.stopped) finishExit(0); }).catch(() => finishExit(1));
+				}
+			}
+			return origOnce(event, listener);
+		};
+		child.kill = () => {
+			if (child.exitCode !== null) return true;
+			host.conn.stopServer({ discard: true }).then(() => finishExit(0), () => finishExit(1));
+			return true;
+		};
+		const log = { close: async () => { if (child.exitCode === null) await host.conn.stopServer({ discard: true }).catch(() => {}); finishExit(0); } };
+		return { server, secret, log, child, host };
+	}
+	await stageServer(template, server, jar);
+	await writeFile(join(server, 'server.properties'), propsText);
 	const log = await open(join(out, 'server.log'), 'a');
 	const child = spawn(`${process.env.JAVA_HOME}/bin/java`, [`-Dmineagen.bridgePort=${port}`, '-Dmineagen.coordinatorAutoStart=false', `-Dmineagen.bridgeSecretFile=${join(out, 'secret.txt')}`, ...jvmArgs, '-Xms512M', '-Xmx2G', '-jar', 'fabric-server-launch.jar', 'nogui'], { cwd: server, stdio: ['ignore', log.fd, log.fd] });
 	await writeFile(join(out, 'server.pid'), String(child.pid));
@@ -41,7 +109,7 @@ export async function connectRcon(port, secret, attempts = 150) {
 	let rcon;
 	for (let i = 0; ; i++) {
 		try { rcon = new HeadlessRconClient({ host: '127.0.0.1', port, password: secret, connectTimeoutMs: 500, commandTimeoutMs: 5000 }); await rcon.connect(); return rcon; }
-		catch (e) { await rcon?.close(); if (Date.now() >= deadline) throw e; await sleep(200); }
+		catch (e) { await rcon?.close(); if (Date.now() >= deadline) throw e; await sleep(50); }
 	}
 }
 

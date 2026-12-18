@@ -8,7 +8,7 @@ import { normalizeReflexEntries } from '../../coordinator/src/reflexes.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { installTickRate, fixtureTickRate } from './watch-replay.mjs';
 import { damageCounter, recordDamageEvidence, deathCounter, recordDeathEvidence } from './lib/damage-counter.mjs';
-import { Inbox, connectRcon, stageFlatServer } from './lib/fixture-play.mjs';
+import { Inbox, connectRcon, stageFlatServer, waitChildExit } from './lib/fixture-play.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const jarPath = resolve(process.env.ARENA_JAR ?? join(root, MOD_JAR));
@@ -182,5 +182,5 @@ try {
 	await writeFile(join(out, 'end-survive.json'), JSON.stringify(results, null, 2)).catch(() => {});
 	if (rcon) await command('stop').catch(() => {});
 	bridge?.stop(); await rcon?.close();
-	await Promise.race([new Promise(r => child.once('exit', r)), sleep(10000)]); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
+	await waitChildExit(child, 10000); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
 }

@@ -197,6 +197,13 @@ public final class Watcher {
 				watcher = WATCHERS.remove(server);
 			}
 			if (watcher != null) watcher.stop();
+			DELIVERED.clear();
+			FIRST_SEEN.clear();
+			LAST_ATTENTION.clear();
+			LAST_MODEL.clear();
+			LAST_PROGRAM.clear();
+			ACCEPTED.clear();
+			ProgressWatch.clearStaticState();
 		});
 		BridgeTap.listen(new BridgeTap.Listener() {
 			@Override

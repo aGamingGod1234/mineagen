@@ -19,7 +19,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { MultiplexedServerBridge } from '../../coordinator/src/protocol-v2.mjs';
 import { HeadlessRconClient } from '../../coordinator/src/headless-rcon.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
-import { Inbox, handRolledTickRate } from './lib/fixture-play.mjs';
+import { Inbox, handRolledTickRate, stageFlatServer, waitChildExit } from './lib/fixture-play.mjs';
 import { unshownTickRate } from './watch-replay.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -27,19 +27,9 @@ const out = resolve(process.argv[2] ?? 'runtime/respawn-recovery-live');
 const awaySeconds = Number(process.argv[3] ?? 60);
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE;
 if (!template || !process.env.SLOT_PORT_BASE || !process.env.JAVA_HOME) throw new Error('Set ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME and launch under slot.sh live');
-const port = Number(process.env.SLOT_PORT_BASE), server = join(out, 'server');
-await mkdir(out, { recursive: true });
-if ((await readdir(out)).length) throw new Error('Use a fresh output directory');
+const port = Number(process.env.SLOT_PORT_BASE);
 const jar = resolve(process.env.RESPAWN_RECOVERY_JAR ?? join(root, MOD_JAR));
-await writeFile(join(out, 'manifest.json'), JSON.stringify({ kind: 'provider-free live mechanics', aiPerformanceMeasured: false, fixtureSetupUsesOperatorCommands: true, jarSha256: createHash('sha256').update(await readFile(jar)).digest('hex'), node: process.version }, null, 2));
-await cp(template, server, { recursive: true });
-for (const name of await readdir(join(server, 'mods'))) if (name.startsWith('mineagen-')) await unlink(join(server, 'mods', name));
-await cp(jar, join(server, 'mods/mineagen-0.2.0.jar'));
-const secret = randomBytes(32).toString('hex');
-await writeFile(join(out, 'secret.txt'), secret, { mode: 0o600 });
-await writeFile(join(server, 'server.properties'), `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port + 2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port + 1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261024\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:plains"}\nspawn-protection=0\nview-distance=6\nsimulation-distance=6\npause-when-empty-seconds=-1\nmax-players=4\ndifficulty=peaceful\n`);
-const log = await open(join(out, 'server.log'), 'a');
-const child = spawn(`${process.env.JAVA_HOME}/bin/java`, [`-Dmineagen.bridgePort=${port}`, '-Dmineagen.coordinatorAutoStart=false', `-Dmineagen.bridgeSecretFile=${join(out, 'secret.txt')}`, '-Xms512M', '-Xmx2G', '-jar', 'fabric-server-launch.jar', 'nogui'], { cwd: server, stdio: ['ignore', log.fd, log.fd] });
+const { server, secret, log, child } = await stageFlatServer({ out, template, jar, port, properties: (port, secret) => `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port + 2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port + 1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261024\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:plains"}\nspawn-protection=0\nview-distance=6\nsimulation-distance=6\npause-when-empty-seconds=-1\nmax-players=4\ndifficulty=peaceful\n` });
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const AGENT = 'Recover';
 const result = { awaySeconds, steps: {}, lifecycle: [] };
@@ -205,6 +195,6 @@ try {
 	console.log(JSON.stringify(result));
 	if (rcon) await command('stop').catch(() => {});
 	bridge?.stop(); await rcon?.close().catch(() => {});
-	await Promise.race([new Promise((done) => child.once('exit', done)), sleep(15000)]); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
+	await waitChildExit(child, 15000); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
 }
 process.exit(result.ok ? 0 : 1);

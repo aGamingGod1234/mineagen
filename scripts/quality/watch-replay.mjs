@@ -27,6 +27,7 @@ import { HeadlessRconClient } from '../../coordinator/src/headless-rcon.mjs';
 import { normalizeReflexEntries } from '../../coordinator/src/reflexes.mjs';
 import { fixtureCatalogCodexModels } from '../../coordinator/src/default-models.mjs';
 import { stageServer, worldProperties, lookupWorld, snapshotWorld, worldCacheEnabled } from './fixture-servers.mjs';
+import { acquireFixtureHost } from './fixture-host.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { deathCounter } from './lib/damage-counter.mjs';
 import { keepDangerFiles } from './lib/danger-rows.mjs';
@@ -94,8 +95,25 @@ async function replayExit(child, ms) {
 	});
 }
 
-/** Resolve only after the owned child has exited; callers may delete its world afterward. */
-export async function stopReplayServer(s, { gracefulMs = 15000, killMs = 5000 } = {}) {
+/** Resolve only after the owned child (or warm host server) has exited; callers may delete its world afterward. */
+export async function stopReplayServer(s, { gracefulMs = 15000, killMs = 5000, discard = false } = {}) {
+	if (s.host) {
+		s.bridge?.stop();
+		await s.rcon?.close().catch(() => {});
+		if (!s.hostStopped) {
+			const shouldDiscard = discard || gracefulMs === 0;
+			try {
+				await s.host.conn.stopServer({ discard: shouldDiscard }, Math.max(gracefulMs, killMs, 15000));
+				s.hostStopped = true;
+			} catch (error) {
+				if (s.host.pid) { try { process.kill(s.host.pid, 'SIGKILL'); } catch {} }
+				s.host.conn.close();
+				throw new Error(`Replay server exit unconfirmed; preserve its world (${error?.message ?? error})`);
+			}
+		}
+		if (s.watchFrom) await keepDangerFiles(s.watchFrom, s.watchTo).catch(() => {});
+		return;
+	}
 	if (!exited(s.child) && gracefulMs > 0 && s.command) {
 		const stopped = replayExit(s.child, gracefulMs);
 		void s.command('stop').catch(() => {});
@@ -131,8 +149,9 @@ export async function abortReplayBoot(s) { await stopReplayServer(s, { gracefulM
  * measures what a machine sustains.
  */
 export function fixtureTickRate(value = process.env.FIXTURE_TICK_RATE) {
+	if (String(value ?? '').trim().toLowerCase() === 'sprint') return 'sprint';
 	const rate = Number(value ?? 20);
-	if (!Number.isFinite(rate) || rate < 1 || rate > 1000) throw new Error(`FIXTURE_TICK_RATE must be 1..1000, got ${value}`);
+	if (!Number.isFinite(rate) || rate < 1 || rate > 2000) throw new Error(`FIXTURE_TICK_RATE must be 1..2000 or "sprint", got ${value}`);
 	return rate;
 }
 
@@ -169,9 +188,25 @@ export function bootTickRate(tickRate, env = process.env, warn = console.warn) {
  * before the next read).
  */
 export function installTickRate(s, tickRate, { wait = sleep } = {}) {
+	const isSprint = tickRate === 'sprint';
+	const nominal = isSprint ? 400 : tickRate;
 	s.tickRate = tickRate;
 	s.rate = 20;
-	s.setRate = async rate => { if (rate !== s.rate) { await s.command(`tick rate ${rate}`); s.rate = rate; } };
+	s.setRate = async rate => {
+		if (rate === s.rate) return;
+		if (rate === 'sprint') {
+			await s.command('tick sprint 1000000t');
+			s.rate = 'sprint';
+			return;
+		}
+		if (s.rate === 'sprint') {
+			await s.command('tick sprint stop');
+			s.rate = 20;
+			if (rate === 20) return;
+		}
+		await s.command(`tick rate ${rate}`);
+		s.rate = rate;
+	};
 	s.applyTickRate = () => s.setRate(tickRate);
 	s.fastRate = () => s.setRate(tickRate);
 	s.normalRate = () => s.setRate(20);
@@ -181,11 +216,11 @@ export function installTickRate(s, tickRate, { wait = sleep } = {}) {
 	s.gameSleep = async ms => {
 		if (tickRate === 20) return wait(ms);
 		const ticks = Math.ceil(ms / 50), cap = Date.now() + 2 * ms + 2000, start = await s.gameTicks();
-		if (start === null) return wait(ms * 20 / tickRate);
+		if (start === null) return wait(ms * 20 / nominal);
 		for (;;) {
 			const now = await s.gameTicks();
 			if (now === null || now - start >= ticks || Date.now() >= cap) return;
-			await wait(Math.max(10, Math.min(250, (ticks - (now - start)) * 1000 / tickRate)));
+			await wait(Math.max(2, Math.min(250, (ticks - (now - start)) * 1000 / nominal)));
 		}
 	};
 	// A wait in which the harness sends and reads nothing (spawn protection running out, a body settling): it passes at the
@@ -193,6 +228,25 @@ export function installTickRate(s, tickRate, { wait = sleep } = {}) {
 	// time at 80. Harness steps between reads still run at the rate the fixture chose.
 	s.idleSleep = async ms => {
 		const was = s.rate;
+		if (isSprint && was === 20) {
+			const ticks = Math.ceil(ms / 50);
+			if (ticks <= 0) return;
+			const start = await s.gameTicks();
+			await s.command(`tick sprint ${ticks}t`);
+			if (start === null) { await wait(Math.max(10, Math.ceil(ms * 20 / nominal))); return; }
+			const cap = Date.now() + 2 * ms + 2000;
+			let completed = false;
+			try {
+				for (;;) {
+					const now = await s.gameTicks();
+					if (now === null || now - start >= ticks) { completed = true; return; }
+					if (Date.now() >= cap) return;
+					await wait(Math.max(2, Math.min(250, (ticks - (now - start)) * 1000 / nominal)));
+				}
+			} finally {
+				if (!completed) await s.command('tick sprint stop').catch(() => {});
+			}
+		}
 		await s.fastRate();
 		try { await s.gameSleep(ms); } finally { await s.setRate(was); }
 	};
@@ -206,13 +260,13 @@ export function installTickRate(s, tickRate, { wait = sleep } = {}) {
 			if (start === null) return Date.now() - wall;
 			const now = await s.gameTicks();
 			if (worldTicks && (now === null || now < start)) throw new Error('World clock unavailable or decreased during fixture timer');
-			return now === null ? (Date.now() - wall) * tickRate / 20 : (now - start) * 50;
+			return now === null ? (Date.now() - wall) * nominal / 20 : (now - start) * 50;
 		}, wallMs: () => Date.now() - wall, rates: async () => {
 			const now = await s.gameTicks(), wallS = (Date.now() - wall) / 1000;
 			return { askedTps: asked, reachedTps: ticks0 === null || now === null || wallS <= 0 ? null : +((now - ticks0) / wallS).toFixed(1), gameTicks: ticks0 === null || now === null ? null : now - ticks0, wallS: +wallS.toFixed(1) };
 		} };
 	};
-	s.clock = fixtureClock(tickRate, () => s.rate, wait, () => s.gameTicks());
+	s.clock = fixtureClock(tickRate, () => s.rate === 'sprint' ? 400 : s.rate, wait, () => s.gameTicks());
 	// What the server actually held (tick query: target rate, mean and percentile ms per tick), for the run's manifest.
 	s.tickReport = async () => String(await s.command('tick query').catch(error => `tick query failed: ${error.message}`)).replace(/\s+/g, ' ').trim();
 	return s;
@@ -226,9 +280,9 @@ export function installTickRate(s, tickRate, { wait = sleep } = {}) {
  * for, so a server that cannot hold the rate, or a frozen world, slows the clock instead of letting it run ahead. It
  * never goes backwards. sleep ends on a reported tick, so it is never short.
  */
-export function fixtureClock(tickRate, currentRate = () => tickRate, wait = sleep, sync = null) {
+export function fixtureClock(tickRate, currentRate = () => tickRate === 'sprint' ? 400 : tickRate, wait = sleep, sync = null) {
 	if (tickRate === 20) return { rate: 20, now: Date.now, sleep: ms => wait(ms), observe: () => {} };
-	let epoch0 = null, game0 = null, anchorGame = null, anchorWall = 0, last = 0;
+	let epoch0 = null, game0 = null, anchorGame = null, anchorWall = 0, last = 0, lastSync = 0;
 	const anchored = () => game0 === null ? Date.now() : epoch0 + (anchorGame - game0);
 	const clock = {
 		rate: tickRate,
@@ -249,10 +303,16 @@ export function fixtureClock(tickRate, currentRate = () => tickRate, wait = slee
 			const until = clock.now() + ms;
 			for (;;) {
 				if (anchored() >= until) return;
-				// A quiet body sends no samples: read the world's tick when the last anchor is older than 100 ms.
-				if (sync && Date.now() - anchorWall > 100) await sync().catch(() => null);
+				const nowWall = Date.now();
+				const rate = Math.max(20, currentRate());
+				const syncInterval = Math.min(100, Math.max(5, 2000 / rate));
+				// A quiet body sends no samples: sync when the anchor ages past syncInterval or extrapolation reaches due.
+				if (sync && nowWall - lastSync >= 5 && (nowWall - anchorWall > syncInterval || clock.now() >= until)) {
+					lastSync = nowWall;
+					await sync().catch(() => null);
+				}
 				if (anchored() >= until) return;
-				await wait(Math.max(5, Math.min(250, (until - clock.now()) * 20 / Math.max(20, currentRate()))));
+				await wait(Math.max(2, Math.min(250, (until - clock.now()) * 20 / rate)));
 			}
 		},
 	};
@@ -308,10 +368,17 @@ export function liveRecord(s, extra = {}) {
  * (default on) moves s.record.goalRevision with any newer revision the server sends and answers agent_ready, as the
  * coordinator does; a caller that runs the production coordinator on the bridge (run-incident.mjs) turns it off.
  */
-export async function boot(dir, { jar, template, port, world, seed, goalTicks = 24000, spawnMonsters = false, readyTimeoutMs = 30000, bridgeReadyMs = readyTimeoutMs, extraProperties = '', worldCache = false, onBridge = null, onSpawn = null, handleGoalSpec = true, followRevision = true, tickRate }) {
+export async function boot(dir, { jar, template, port, world, seed, goalTicks = 24000, spawnMonsters = false, readyTimeoutMs = 30000, bridgeReadyMs = readyTimeoutMs, extraProperties = '', worldCache = false, onBridge = null, onSpawn = null, handleGoalSpec = true, followRevision = true, tickRate, noHost = false }) {
 	tickRate = bootTickRate(tickRate);
 	const server = path.join(dir, 'server');
-	await stageServer(template, server, jar);
+	const extraJvm = (process.env.REPLAY_JAVA_OPTS ?? '').split(' ').filter(Boolean);
+	const host = noHost ? null : await acquireFixtureHost({ template, jar, jvmArgs: extraJvm }).catch(() => null);
+	if (host) {
+		await mkdir(server, { recursive: true });
+		await writeFile(path.join(server, 'eula.txt'), 'eula=true\n');
+	} else {
+		await stageServer(template, server, jar);
+	}
 	let cacheEntry = null;
 	if (!world && worldCache && worldCacheEnabled()) {
 		cacheEntry = await lookupWorld({ template, jar, properties: worldProperties({ world, seed, spawnMonsters, extraProperties }) });
@@ -322,19 +389,58 @@ export async function boot(dir, { jar, template, port, world, seed, goalTicks = 
 	const secret = randomBytes(32).toString('hex');
 	await writeFile(path.join(dir, 'secret.txt'), secret, { mode: 0o600 });
 	await writeFile(path.join(server, 'server.properties'), `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port + 2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port + 1}\nrcon.password=${secret}\n${worldProperties({ world, seed, spawnMonsters, extraProperties })}`);
-	const log = await open(path.join(dir, 'server.log'), 'a');
-	const java = path.join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
-	const child = spawn(java, [`-Dmineagen.bridgePort=${port}`, '-Dmineagen.coordinatorAutoStart=false', `-Dmineagen.bridgeSecretFile=${path.join(dir, 'secret.txt')}`, ...watchArgs(), '-Xms512M', '-Xmx2G', ...(process.env.REPLAY_JAVA_OPTS ?? '').split(' ').filter(Boolean), '-jar', 'fabric-server-launch.jar', 'nogui'], { cwd: server, stdio: ['ignore', log.fd, log.fd], windowsHide: true });
-	const s = { child, log, record: null, observation: null, ordinal: 0, revision: 0, watchFrom: path.join(server, 'arena-watch'), watchTo: path.join(dir, 'arena-watch') };
-	s.stop = () => s.stopping ??= stopReplayServer(s);
-	liveServer = child;
+	let s;
+	if (host) {
+		s = { host, hostStopped: false, child: null, log: null, record: null, observation: null, ordinal: 0, revision: 0, watchFrom: path.join(server, 'arena-watch'), watchTo: path.join(dir, 'arena-watch') };
+		s.stop = opts => s.stopping ??= stopReplayServer(s, opts);
+	} else {
+		const log = await open(path.join(dir, 'server.log'), 'a');
+		const java = path.join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
+		const child = spawn(java, [`-Dmineagen.bridgePort=${port}`, '-Dmineagen.coordinatorAutoStart=false', `-Dmineagen.bridgeSecretFile=${path.join(dir, 'secret.txt')}`, ...watchArgs(), '-Xms512M', '-Xmx2G', ...extraJvm, '-jar', 'fabric-server-launch.jar', 'nogui'], { cwd: server, stdio: ['ignore', log.fd, log.fd], windowsHide: true });
+		s = { child, log, record: null, observation: null, ordinal: 0, revision: 0, watchFrom: path.join(server, 'arena-watch'), watchTo: path.join(dir, 'arena-watch') };
+		s.stop = opts => s.stopping ??= stopReplayServer(s, opts);
+		liveServer = child;
+	}
 	let spawnError = null;
-	child.on('error', error => { spawnError = error; });
+	s.child?.on('error', error => { spawnError = error; });
 	try {
 		// Synchronous ownership handoff: startup can be interrupted before any readiness promise settles.
 		onSpawn?.(s);
-		for (let i = 0; i < 180; i++) { if (spawnError) throw spawnError; try { s.rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, connectTimeoutMs: 500, commandTimeoutMs: 30000 }); await s.rcon.connect(); break; } catch (e) { await s.rcon?.close(); if (i === 179 || child.exitCode !== null) throw e; await sleep(1000); } }
-		s.command = async text => { if (s.rcon.state === 'closed') { s.rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, commandTimeoutMs: 30000 }); await s.rcon.connect(); } return (await s.rcon.command(text)).text; };
+		if (host) {
+			s.hostBoot = await host.conn.startServer({
+				serverDir: server,
+				logFile: path.join(dir, 'server.log'),
+				bridgePort: port,
+				bridgeSecretFile: path.join(dir, 'secret.txt'),
+				watch: watchArgs().length > 0,
+				ownerPid: process.pid,
+				readyTimeoutMs: Math.max(60_000, readyTimeoutMs),
+			}, Math.max(90_000, readyTimeoutMs + 30_000));
+			s.command = text => host.conn.command(text);
+			s.commands = list => host.conn.commands(list);
+			s.probe = async agent => {
+				const res = await host.conn.probe(agent);
+				if (Number.isSafeInteger(res?.gameTime)) s.clock?.observe(res.gameTime);
+				return res;
+			};
+		} else {
+			const deadline = Date.now() + 180_000;
+			for (;;) {
+				if (spawnError) throw spawnError;
+				try {
+					s.rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, connectTimeoutMs: 500, commandTimeoutMs: 30000 });
+					await s.rcon.connect();
+					break;
+				} catch (e) {
+					await s.rcon?.close();
+					if (Date.now() >= deadline || s.child.exitCode !== null) throw e;
+					await sleep(50);
+				}
+			}
+			s.command = async text => { if (s.rcon.state === 'closed') { s.rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, commandTimeoutMs: 30000 }); await s.rcon.connect(); } return (await s.rcon.command(text)).text; };
+			s.commands = async list => { const out = []; for (const cmd of list) out.push(await s.command(cmd)); return out; };
+			s.probe = null;
+		}
 		s.worldCache = cacheEntry ? (cacheEntry.hit ? 'hit' : 'miss') : 'off';
 		// First boot of these settings: keep the world as generated, before any fixture command touches it.
 		if (cacheEntry && !cacheEntry.hit) await snapshotWorld(cacheEntry, path.join(server, 'world'), s.command).catch(error => console.log(`[world cache] not saved: ${error.message}`));
@@ -351,8 +457,8 @@ export async function boot(dir, { jar, template, port, world, seed, goalTicks = 
 		if (onBridge) await onBridge(s, { port, secret });
 		s.bridge.start(); s.ready = await ready;
 		await s.bridge.send('catalog_snapshot', 'server', { refreshedAtEpochMs: Date.now(), models: fixtureCatalogCodexModels().map(model => ({ provider: 'codex', model, id: model, displayName: 'Provider-free incident replay', reasoningEfforts: ['low'], serviceTiers: ['default'] })) });
-		await s.command('gamerule minecraft:send_command_feedback false');
-		await s.command('scoreboard objectives add deaths deathCount');
+		if (host) await host.conn.waitCatalog(5_000).catch(() => {});
+		await s.commands(['gamerule minecraft:send_command_feedback false', 'scoreboard objectives add deaths deathCount']);
 		// The fixture tick rate (test only); see installTickRate. The server stays at 20 here: setup runs at 20 and the
 		// fixture raises the rate with s.fastRate() only while the body acts.
 		installTickRate(s, tickRate);
@@ -375,7 +481,7 @@ export async function boot(dir, { jar, template, port, world, seed, goalTicks = 
 			// As the coordinator's ReflexBook: a context lifetime (lasts) is the coordinator's; the mod gets the longest ttl instead.
 			const sent = normalizeReflexEntries(rules).map(({ lasts, ...rule }) => (lasts !== undefined && rule.ttlMs === undefined ? { ...rule, ttlMs: 3_600_000 } : rule));
 			await s.bridge.send('reflex_update', s.record.agentId, { revision: s.revision, rules: sent, yield: false });
-			for (let i = 0; i < 40; i++) { const o = await s.observe(); if (o.reflexes?.revision === s.revision) return o; await sleep(100); }
+			for (let i = 0; i < 160; i++) { const o = await s.observe(); if (o.reflexes?.revision === s.revision) return o; await sleep(25); }
 			throw new Error(`reflex revision ${s.revision} never echoed`);
 		};
 

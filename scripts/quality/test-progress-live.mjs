@@ -20,7 +20,7 @@ import { MultiplexedServerBridge } from '../../coordinator/src/protocol-v2.mjs';
 import { HeadlessRconClient } from '../../coordinator/src/headless-rcon.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { installTickRate, unshownTickRate } from './watch-replay.mjs';
-import { Inbox } from './lib/fixture-play.mjs';
+import { Inbox, waitChildExit } from './lib/fixture-play.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const jarPath = resolve(process.env.ARENA_JAR ?? join(root, MOD_JAR));
@@ -93,7 +93,7 @@ async function boot(dir, world) {
 	s.stop = async () => {
 		await s.command('stop').catch(() => {});
 		s.bridge?.stop(); await s.rcon?.close();
-		await Promise.race([new Promise(r => child.once('exit', r)), sleep(15000)]); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
+		await waitChildExit(child, 15000); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
 	};
 	return s;
 }

@@ -29,4 +29,8 @@ public final class ActionTimelines {
 	public static synchronized Timeline recall(AgentId agentId, String actionId) {
 		return RECENT.get(agentId + "/" + actionId);
 	}
+
+	public static synchronized void clear() {
+		RECENT.clear();
+	}
 }
