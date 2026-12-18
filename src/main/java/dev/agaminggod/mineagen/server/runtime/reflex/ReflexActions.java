@@ -4285,8 +4285,8 @@ final class ReflexActions {
 		private int plugged;
 		private boolean plugGaveUp;
 		/**
-		 * reflex.lavaCutStep: in lava with no landing it can climb to (none seen, or one two above the lava, which a body in
-		 * lava cannot jump to, or swimming at it closes no distance), make one, as a player does: put a held block into the
+		 * reflex.lavaCutStep: in lava with no landing it can climb to (none seen, or a second of swimming at one closes no
+		 * distance: a landing two above the lava is out of a swimming body's reach), make one, as a player does: put a held block into the
 		 * lava beside the body and climb onto it, or with no block or no face to place it on, mine a step into the wall beside
 		 * the body. Recorded portal-pool deaths: the reflex swam 4 s at a landing two above a one-deep pool, or found no seen
 		 * footing at all, and the body burned in the pool. The same switch keeps a model command waiting until the lava run
@@ -4295,7 +4295,10 @@ final class ReflexActions {
 		static boolean cutStepEnabled() {
 			return dev.agaminggod.mineagen.server.Switches.get("reflex.lavaCutStep");
 		}
-		/** Ticks swimming at a cell without closing a quarter block on it before a step is cut instead. */
+		/**
+		 * Ticks swimming at a cell without closing a quarter block on it before a step is made instead. Not at once for a
+		 * landing two up: a one-wide hole's swim found its way out in half a second where cutting at once took two.
+		 */
 		static final int STALL_TICKS = 20;
 		/** Ticks a block placement into the lava may take (aim and click) before the reflex mines a step instead. */
 		static final int PLACE_TICKS = 15;
@@ -4459,7 +4462,7 @@ final class ReflexActions {
 			}
 			if (player.isInLava()) {
 				GridPosition next = walk.next(player);
-				if (next != null && cutLanding == null && (unclimbable(player, next) || stalled(player, next)) && startCut(player)) {
+				if (next != null && cutLanding == null && stalled(player, next) && startCut(player)) {
 					Step cut = cut(player, input);
 					if (cut != null) return cut;
 					walkToCut(player);
@@ -4502,12 +4505,6 @@ final class ReflexActions {
 				if (player.level().getFluidState(feet.above(dy)).is(net.minecraft.tags.FluidTags.LAVA)) return feet.getY() + dy;
 			}
 			return null;
-		}
-
-		/** A landing two or more above the lava the body is in: swimming cannot lift a body that high (jump only bobs it). */
-		private static boolean unclimbable(ServerPlayer player, GridPosition next) {
-			Integer top = lavaTop(player);
-			return top != null && next.y() >= top + 2;
 		}
 
 		/** Swimming at {@code next} has closed less than a quarter block for {@link #STALL_TICKS} ticks. */

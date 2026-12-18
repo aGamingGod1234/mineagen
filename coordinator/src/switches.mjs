@@ -474,7 +474,7 @@ export const SWITCHES = Object.freeze([
 	// ReflexActions.java LeaveFire.cutStepEnabled(): per call.
 	entry({ name: 'reflex.lavaCutStep', env: 'MINEAGEN_REFLEX_LAVA_CUT_STEP', property: 'mineagen.reflex.lavaCutStep', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'In lava with no landing it can climb to (none seen, one two above the lava, or a second of swimming that closes no distance), the lava reflex makes one: it puts a held block into the lava beside it and climbs onto it, or with no block or no face to place on mines a two-high step into the wall beside it; and it keeps the body from the model until it is out. Portal-pool practice rooms from recorded deaths died 18 of 30 on main.',
+		reason: 'In lava with no landing it can climb to (none seen, or a second of swimming at one that closes no distance), the lava reflex makes one: it puts a held block into the lava beside it and climbs onto it, or with no block or no face to place on mines a two-high step into the wall beside it; and it keeps the body from the model until it is out. Portal-pool practice rooms from recorded deaths died 18 of 30 on main.',
 		readers: ['ReflexActions.java LeaveFire.cutStepEnabled (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Portal-pool rooms: 0 deaths in 30 where main dies 6 or more, and no more deaths in the one-mob pool rooms; then default on.' } }),
 ]);
