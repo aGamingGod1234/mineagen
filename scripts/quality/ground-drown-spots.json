@@ -59,5 +59,128 @@
    }
   ],
   "expectDamageTaken": 0
+ },
+ {
+  "name": "breath-1",
+  "seed": "368717694",
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:cobblestone",
+    "count": 32
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "monsters": false,
+  "note": "Ground lane, drowning with the air reflex switched off by the AI (6 Dec game 5, life 2): a flooded tunnel two tall under a stone ceiling, no dry footing, and one breath-only air cell one up and one north of the body. With the air reflex on, the body rises into that cell and breathes again (the recorded reflex did so every 3.5 s for 2 minutes). At 30 s the stand-in sends the AI's recorded calls at their recorded spacing: switch the air reflex off, select the pickaxe 8 s later, then a 1 s jump looking straight up 17.6 s after the switch-off. Counted: deaths. Valid: at least one air reflex firing before the switch-off.",
+  "setup": [
+   "fill {x-4} {y-31} {z-4} {x+4} {y-26} {z+4} minecraft:stone",
+   "fill {x-3} {y-30} {z-1} {x+3} {y-29} {z+0} minecraft:water",
+   "setblock {x} {y-28} {z-1} minecraft:air",
+   "tp Probe {x+0.5} {y-30} {z+0.5} 180 0"
+  ],
+  "after": {
+   "ms": 2000,
+   "commands": []
+  },
+  "budgetMs": 100000,
+  "holdMs": 80000,
+  "calls": [
+   {
+    "name": "reflexes",
+    "atMs": 30000,
+    "arguments": {
+     "reflexes": [
+      {
+       "id": "default-air",
+       "remove": true
+      }
+     ]
+    }
+   },
+   {
+    "name": "act",
+    "atMs": 38000,
+    "arguments": {
+     "actionType": "select_item",
+     "arguments": {
+      "itemId": "minecraft:iron_pickaxe"
+     }
+    }
+   },
+   {
+    "name": "act",
+    "atMs": 47600,
+    "arguments": {
+     "actionType": "control",
+     "arguments": {
+      "forward": 0,
+      "strafe": -1,
+      "jump": true,
+      "sneak": false,
+      "sprint": true,
+      "attack": false,
+      "use": false,
+      "yaw": -45,
+      "pitch": -90,
+      "selectedSlot": 1,
+      "hand": "main",
+      "ticks": 20,
+      "instantLook": true
+     }
+    }
+   }
+  ],
+  "expectDamageTaken": 0
+ },
+ {
+  "name": "column-1",
+  "seed": "368717694",
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:cobblestone",
+    "count": 32
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "monsters": false,
+  "note": "Ground lane, the air reflex rising blind under a ceiling (8 Dec game 9 and the 17 Dec solo game, run 5): two water columns side by side, five deep. The west column is open to air at the top; the east column, where the body sinks, is capped two blocks lower by stone (in game 9 a block the AI placed itself). A straight rise from the body stops under the cap; air is one block west and up. No AI call: the air reflex alone. Counted: deaths, and which way out each firing took.",
+  "setup": [
+   "fill {x-3} {y-31} {z-3} {x+3} {y-22} {z+3} minecraft:stone",
+   "fill {x-1} {y-30} {z+0} {x+0} {y-26} {z+0} minecraft:water",
+   "setblock {x+0} {y-26} {z+0} minecraft:stone",
+   "setblock {x+0} {y-27} {z+0} minecraft:stone",
+   "fill {x-1} {y-25} {z+0} {x-1} {y-23} {z+0} minecraft:air",
+   "tp Probe {x+0.5} {y-30} {z+0.5} 90 0"
+  ],
+  "after": {
+   "ms": 2000,
+   "commands": []
+  },
+  "budgetMs": 60000,
+  "holdMs": 50000,
+  "calls": [],
+  "expectDamageTaken": 0
  }
 ]
