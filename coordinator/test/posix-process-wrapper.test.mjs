@@ -204,10 +204,11 @@ test("POSIX wrapper exits with the coordinator's exit code so the supervisor can
       });
       await waitFor(() => descriptorReady(claim), "wrapper ownership descriptor");
       owner.stdin.write(Buffer.from([1]));
+      let exitTimer;
       const exit = await Promise.race([
         new Promise((resolve) => owner.once("exit", (code) => resolve(code))),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("wrapper did not exit")), 5_000).unref()),
-      ]);
+        new Promise((_, reject) => { exitTimer = setTimeout(() => reject(new Error("wrapper did not exit")), 5_000); }),
+      ]).finally(() => clearTimeout(exitTimer));
       assert.equal(exit, expected, `the wrapper reports ${body} as ${expected}`);
     } finally {
       if (owner && owner.exitCode === null) owner.kill("SIGKILL");

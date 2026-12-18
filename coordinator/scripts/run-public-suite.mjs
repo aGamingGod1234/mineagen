@@ -125,6 +125,13 @@ function parseConcurrencyFlag(args) {
 	return { concurrency, rest };
 }
 
+function resolveIsolationNoneFlag(version = process.versions.node) {
+	const [major, minor] = version.split('.').map(Number);
+	if (major >= 24) return '--test-isolation=none';
+	if (major === 23 || (major === 22 && minor >= 8)) return '--experimental-test-isolation=none';
+	return null;
+}
+
 function hasFlag(args, name) {
 	return args.some(arg => arg === name || arg.startsWith(`${name}=`));
 }
@@ -203,10 +210,13 @@ async function runSuite() {
 		await mkdir(cacheDir, { recursive: true }).catch(() => {});
 		env.NODE_COMPILE_CACHE = cacheDir;
 	}
+	const isolationNoneFlag = resolveIsolationNoneFlag();
 	const direct = selected.length <= 2
 		|| files.length > 0
+		|| isolationNoneFlag === null
 		|| env.ARENA_TEST_ISOLATION === 'process'
 		|| hasFlag(extraArgs, '--test-isolation')
+		|| hasFlag(extraArgs, '--experimental-test-isolation')
 		|| hasFlag(extraArgs, '--test-reporter')
 		|| hasFlag(extraArgs, '--watch');
 	const commonArgs = ['--test', '--test-reporter=tap'];
@@ -263,7 +273,7 @@ async function runSuite() {
 			if (idx >= jobs.length) return;
 			const job = jobs[idx];
 			const jobStart = performance.now();
-			const args = [...commonArgs, '--test-isolation=none', ...extraArgs, ...job.files];
+			const args = [...commonArgs, isolationNoneFlag, ...extraArgs, ...job.files];
 			const result = await runWorker(args, { cwd: root, env });
 			const { counts, sawTests, durationMs: tapMs } = parseTapSummary(result.stdout);
 			if (env.ARENA_TEST_PROFILE) timings.push({ label: job.label, ms: performance.now() - jobStart, tapMs });

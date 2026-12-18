@@ -258,7 +258,8 @@ test('an exact Claude cancellation runs while earlier tools are still pending, a
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			const say = child.rpc('tools/call', { name: 'say', arguments: { message: 'after cancel' }, _meta: { 'claudecode/toolUseId': 'toolu_after' } });
 			// Without the bypass the cancel waits behind observe; release it after a bound so the order is reported.
-			await Promise.race([cancelFinished, new Promise((resolve) => setTimeout(resolve, 1_000).unref())]);
+			let cancelTimer;
+			await Promise.race([cancelFinished, new Promise((resolve) => { cancelTimer = setTimeout(resolve, 1_000); })]).finally(() => clearTimeout(cancelTimer));
 			releaseObserve();
 			await Promise.all([observe, cancel, say]);
 			child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: 'session-1' });
@@ -396,7 +397,8 @@ test('Claude returns a blocking body result early and attaches the latest lazily
 			onInterrupt: () => releaseExecution({ state: 'RUNNING', actionId: 'body-action-1', interruptedBy: 'danger' }),
 		});
 		currentFacts = 'fresh zombie and health facts';
-		assert.deepEqual(await Promise.race([steer, new Promise((resolve) => setTimeout(() => resolve('BLOCKED'), 20_000).unref())]), { turnId: '1:1' });
+		let steerTimer;
+		assert.deepEqual(await Promise.race([steer, new Promise((resolve) => { steerTimer = setTimeout(() => resolve('BLOCKED'), 20_000); })]).finally(() => clearTimeout(steerTimer)), { turnId: '1:1' });
 		assert.deepEqual(await turn, { status: 'completed', toolCalls: 1 });
 		assert.equal(JSON.parse(captured.content[0].text).actionId, 'body-action-1');
 		assert.equal(JSON.parse(captured.content[0].text).state, 'RUNNING');

@@ -157,9 +157,7 @@ public final class VerificationMain {
 		try {
 			pendingChecks.add(parallelChecks.submit(AgentServerRuntimeVoiceStartVerification::verify));
 			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.perception.SightBlockersVerification::verify));
-			pendingChecks.add(parallelChecks.submit(MultiplexedServerBridgeVerification::verify));
 			pendingChecks.add(parallelChecks.submit(LocalPathfinderVerification::verify));
-			pendingChecks.add(parallelChecks.submit(GoalCompilerVerification::verify));
 			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.audit.InterventionAuditVerification::verify));
 			String strategyJar = System.getProperty("mineagen.verify.strategyKnowledgeJar");
 			String strategyGuide = System.getProperty("mineagen.verify.strategyKnowledgeGuide");
@@ -203,6 +201,7 @@ public final class VerificationMain {
 		passedAssertions += QueuedGoalRevalidationVerification.verify();
 		passedAssertions += AgentSavedDataGoalDraftVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.PendingDragonKillVerification.verify();
+		passedAssertions += GoalCompilerVerification.verify();
 		dev.agaminggod.mineagen.server.voice.VoiceProfileVerification.main(new String[0]);
 		passedAssertions += GoalInventoryCapacityVerification.verify();
 		passedAssertions += AgentConversationRouterVerification.verify();
@@ -423,6 +422,7 @@ public final class VerificationMain {
 		passedAssertions += CoordinatorStatusVerification.verify();
 		passedAssertions += AgentRecoverySpawnPolicyVerification.verify();
 		passedAssertions += AgentRespawnSpawnPolicyVerification.verify();
+		passedAssertions += MultiplexedServerBridgeVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.BridgeIntegrationFindingsVerification.verify();
 		passedAssertions += AgentVerboseVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.AgentNoticeVerification.verify();

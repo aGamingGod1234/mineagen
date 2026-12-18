@@ -1329,7 +1329,8 @@ test('a machine goes back to the warm pool killed and wiped, and the next batch 
 		await mkdir(path.join(fake.home(vm.id), '.cache/mineagen/fixtures/servers/s1'), { recursive: true });
 		const room = spawn('sleep', ['300'], { cwd: path.join(batchDir, 'out/r1'), stdio: 'ignore', detached: true });
 		assert.equal(await first.release(vm), true);
-		await Promise.race([exited(room), new Promise((_, reject) => setTimeout(() => reject(new Error('the room process outlived the release')), 5000).unref())]);
+		let exitTimer;
+		await Promise.race([exited(room), new Promise((_, reject) => { exitTimer = setTimeout(() => reject(new Error('the room process outlived the release')), 5000); })]).finally(() => clearTimeout(exitTimer));
 		assert.equal(existsSync(batchDir), false, 'the batch folder is wiped');
 		assert.equal(existsSync(path.join(fake.home(vm.id), '.cache/mineagen/fixtures/worlds')), false, 'fixture worlds go, as on a fresh machine');
 		assert.ok(existsSync(path.join(fake.home(vm.id), '.cache/mineagen/fixtures/servers/s1')), 'prepared servers stay');
@@ -1959,7 +1960,8 @@ test('second review: a lost lease stops the batch touching the machine, named ma
 		assert.equal(service.exitCode ?? service.signalCode, null, 'the named machine kept its own process on the image Java');
 		const again = await warm(fake).create();
 		assert.equal(again.id, vm.id);
-		await Promise.race([exited(service), new Promise((_, reject) => setTimeout(() => reject(new Error('a pool machine kept a process on the image Java')), 5000).unref())]);
+		let serviceTimer;
+		await Promise.race([exited(service), new Promise((_, reject) => { serviceTimer = setTimeout(() => reject(new Error('a pool machine kept a process on the image Java')), 5000); })]).finally(() => clearTimeout(serviceTimer));
 
 		// Five minutes from auto-stop is still worth leasing: the lease pushes the deadline back instead of paying a start.
 		const box = path.join(fake.dir, 'sandboxes', `${again.id}.json`);

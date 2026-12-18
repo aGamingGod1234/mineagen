@@ -433,10 +433,11 @@ test('a hung provider is bounded while healthy provider reconciliation remains u
 		profile('claude', { agentId: 'claude-a' }),
 	]);
 	try {
+		let timer;
 		const outcome = await Promise.race([
 			reconciling,
-			new Promise((resolve) => setTimeout(() => resolve('still-pending'), 2_000).unref()),
-		]);
+			new Promise((resolve) => { timer = setTimeout(() => resolve('still-pending'), 2_000); }),
+		]).finally(() => clearTimeout(timer));
 		assert.notEqual(outcome, 'still-pending', 'one hung provider cannot hold reconciliation forever');
 		assert.deepEqual(outcome.valid.map(({ agentId }) => agentId), ['claude-a']);
 		assert.deepEqual(outcome.invalid.map((entry) => entry.profile.agentId), ['codex-a']);
