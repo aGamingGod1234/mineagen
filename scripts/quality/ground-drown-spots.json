@@ -205,11 +205,11 @@
    }
   ],
   "monsters": false,
-  "note": "Ground lane, the air reflex as a pump (6 Dec game 5 life 2 before the switch-off): breath-1's tunnel with the air reflex left on and no AI call. Main rises into the breath cell and sinks again every few seconds (recorded: every 3.5 s, 635 rises in that game). Counted from the danger log: air reflex rises a minute and the longest gap between one rise ending and the next starting (the body's free time to work), main against reflex.airFullBreath. Deaths are not expected in either arm.",
+  "note": "Ground lane, the air reflex as a pump (6 Dec game 5 life 2 before the switch-off): the body stood in its own flooded column and each rise lifted it only until its head hit the ceiling, where the eyes just cleared the water; the rise ended there and the body sank, gaining under 2 bubbles a rise, every 3.5 s (635 rises in that game). Version 2 builds that shape: a two-tall flooded tunnel with no air cell; over the body's column the ceiling is a top slab, so the head stops half a block higher and the eyes clear the top water only in the last third of the rise (about 0.3 blocks). Version 1 (an air cell one up and one north) let main swim into the cell and fill fully, 5 rises a minute, under the floor of 8. No AI call. Counted from the danger log: air reflex rises a minute and the longest gap between one rise ending and the next starting, main against reflex.airFullBreath. Main must rise 8 or more a minute for the room to count. Deaths are not expected in either arm.",
   "setup": [
    "fill {x-4} {y-31} {z-4} {x+4} {y-26} {z+4} minecraft:stone",
    "fill {x-3} {y-30} {z-1} {x+3} {y-29} {z+0} minecraft:water",
-   "setblock {x} {y-28} {z-1} minecraft:air",
+   "setblock {x} {y-28} {z} minecraft:stone_slab[type=top]",
    "tp Probe {x+0.5} {y-30} {z+0.5} 180 0"
   ],
   "after": {
@@ -219,7 +219,11 @@
   "budgetMs": 90000,
   "holdMs": 75000,
   "calls": [],
-  "expectDamageTaken": 0
+  "expectDamageTaken": 0,
+  "probe": [
+   "execute if block {x} {y-28} {z} minecraft:stone_slab[type=top]",
+   "execute if block {x} {y-29} {z} minecraft:water"
+  ]
  },
  {
   "name": "breath-3",
