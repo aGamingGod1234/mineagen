@@ -47,12 +47,12 @@ const withSwitch = async (value, body) => {
 	try { return await body(); } finally { if (before === undefined) delete process.env.MINEAGEN_REFLEX_RESPAWN_REARM; else process.env.MINEAGEN_REFLEX_RESPAWN_REARM = before; }
 };
 
-test('reflex.respawnRearm on: the AI\'s switch-off of a default reflex ends at the respawn that follows a death sample', async () => {
-	const after = await withSwitch('on', lifeAfterSwitchOff);
+test('reflex.respawnRearm on (the default): the AI\'s switch-off of a default reflex ends at the respawn that follows a death sample', async () => {
+	const after = await withSwitch(undefined, lifeAfterSwitchOff);
 	assert.deepEqual(after, { armed: true, sent: true }, 'the respawn arms the air reflex again and the mod is sent the set with it');
 });
 
 test('reflex.respawnRearm off (the old behaviour): the switch-off outlives the death', async () => {
-	const after = await withSwitch(undefined, lifeAfterSwitchOff);
+	const after = await withSwitch('off', lifeAfterSwitchOff);
 	assert.deepEqual(after, { armed: false, sent: false });
 });

@@ -447,8 +447,8 @@ export const SWITCHES = Object.freeze([
 		reason: 'A coordinator default reflex rests 60 s after the loop limits switch it off instead of staying off for the game; the End edge step-away was lost in 14 of 24 End games.',
 		readers: ['ReflexScheduler.java rearmTicks (per disable)'] }),
 	// coordinator/src/native-tool-runtime.mjs #considerReflexes: per sample.
-	entry({ name: 'reflex.respawnRearm', env: 'MINEAGEN_REFLEX_RESPAWN_REARM', side: 'coordinator', default: false, parser: ON_EXACT, status: 'default-off',
-		reason: 'The book never saw a dead sample (not ready), so an AI switch-off of a default reflex outlived the death: 2 of 7 recorded drownings had the air reflex off in a later life.',
+	entry({ name: 'reflex.respawnRearm', env: 'MINEAGEN_REFLEX_RESPAWN_REARM', side: 'coordinator', default: true, parser: OFF_EXACT, status: 'default-on',
+		reason: 'The book never saw a dead sample (not ready), so an AI switch-off of a default reflex outlived the death: 2 of 7 recorded drownings had the air reflex off in a later life. On by default: it restores the re-arm the book already does after a death.',
 		readers: ['coordinator/src/native-tool-runtime.mjs #considerReflexes (per sample)'] }),
 	// coordinator/src/reflexes.mjs ReflexBook #syncLastBreath: per rule change and per sample.
 	entry({ name: 'reflex.airLastBreath', env: 'MINEAGEN_REFLEX_AIR_LAST_BREATH', side: 'coordinator', default: false, parser: ON_EXACT, status: 'default-off',
