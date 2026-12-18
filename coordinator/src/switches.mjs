@@ -468,7 +468,7 @@ export const SWITCHES = Object.freeze([
 	// ServerDigController.java heardLavaOpenEnabled(): per call.
 	entry({ name: 'dig.heardLavaOpen', env: 'MINEAGEN_DIG_HEARD_LAVA_OPEN', property: 'mineagen.dig.heardLavaOpen', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'A level dig_to tunnel that is not a lava search, carrying a block to plug with, breaks a block whose only lava is heard beside it (not above it, not below the feet) instead of ending LAVA_AHEAD; the lava the opening shows is plugged as before, and the dig then goes on. Lava seen on three or more sides of the plug is a lake and still ends the leg. Lava heard above, stairs and shafts down, and lava searches are unchanged.',
+		reason: 'A level dig_to tunnel that is not a lava search, carrying a block to plug with, breaks a block whose only lava is heard beside it (not above it, not below the feet) instead of ending LAVA_AHEAD; the lava the opening shows is plugged as before, and the dig then goes on; a level tunnel that plugs lava it sees goes on the same way. Lava seen on three or more sides of the plug is a lake and still ends the leg. Lava heard above, stairs and shafts down (they plug and stop) and lava searches are unchanged; until 18 Dec stairs and shafts also dug on after a plug, wider than this text said.',
 		readers: ['ServerDigController.java heardLavaOpenEnabled (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The stronghold wall room (lava channel behind the portal room wall) reached on 9+/10 where main reaches it 2/10 or fewer, with no more deaths or lava burns in it or the heard-lava rooms; then default on.' } }),
 ]);
