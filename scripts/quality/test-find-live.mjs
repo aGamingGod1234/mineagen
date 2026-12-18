@@ -46,6 +46,7 @@ import { liveRecord, fixtureTickRate } from './watch-replay.mjs';
 import { gameClockFromObservations } from '../../coordinator/src/game-clock.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { damageCounter, damageEvidence, deathCounter, deathEvidence } from './lib/damage-counter.mjs';
+import { damageTakenBetween } from '../../coordinator/src/benchmark/quality-metrics.mjs';
 import { isFindCall, shouldRepeat, findSpotVerdict, findSpotLabel, callEntry, awaitActionReceipts } from './lib/find-spot.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 
@@ -197,14 +198,23 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		const reflexSample = (await s.observe()).reflexes;
 		row.reflexes = reflexSample?.rules?.length ?? 0;
 		console.log(`[${spot.name}] reflexes armed: ${row.reflexes} (${(reflexSample?.rules ?? []).map(rule => rule.id).join(',')}); sends ${JSON.stringify(row.reflexSends ?? [])}`);
+		// Before play start (see row.preplay below): the vanilla damage counter and the body's position before setup and at
+		// placement, the moment the room puts the body where play starts (after the `after` commands, or at the end of the
+		// setup commands when there are none, or now when there is no setup).
+		const readDamage = await damageCounter(text => s.command(text), AGENT);
+		const damageAtSetup = await readDamage();
+		let damageAtPlace = damageAtSetup, posAtPlace = await pos();
+		const placed = async () => { damageAtPlace = await readDamage(); posAtPlace = await pos(); };
 		if (Array.isArray(spot.setup)) {
-			const at = (await pos()).map(Math.floor), base = { x: at[0], y: at[1], z: at[2] };
+			const at = posAtPlace.map(Math.floor), base = { x: at[0], y: at[1], z: at[2] };
 			for (const text of spot.setup) {
 				const reply = String(await s.command(atBody(text, base))).slice(0, 160);
 				if (process.env.FIND_SETUP_LOG === "1" || /error|unknown|incorrect|expected|not loaded|no entity/i.test(reply)) console.log(`[${spot.name}] setup: ${atBody(text, base)} -> ${reply}`);
 			}
+			if (!spot.after?.commands?.length) await placed();
 			await s.idleSleep(spot.after?.ms ?? 1500);
 			for (const text of spot.after?.commands ?? []) await s.command(atBody(text, base));
+			if (spot.after?.commands?.length) await placed();
 			row.fixtureAt = base;
 			row.probe = [];
 			for (const text of spot.probe ?? []) row.probe.push(String(await s.command(atBody(text, base))).slice(0, 200));
@@ -222,8 +232,14 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			console.log(`[${spot.name}] SKIPPED: ${row.skipped}`);
 			continue;
 		}
-		const readDamage = await damageCounter(text => s.command(text), AGENT);
 		const damageBefore = await readDamage();
+		// preplay: what the room did to the body before play start, so a room that hurts or moves the body before the clock
+		// starts shows itself. standDamage is setup to placement, placedDamage and placedMoved placement to play start.
+		// damageFromPlacement counts from placement; damageTaken stays from play start (both kept while rooms change over).
+		const posAtStart = await pos();
+		row.preplay = { standDamage: damageTakenBetween(damageAtSetup, damageAtPlace), placedDamage: damageTakenBetween(damageAtPlace, damageBefore),
+			placedMoved: posAtPlace && posAtStart ? Math.round(Math.hypot(...posAtStart.map((v, i) => v - posAtPlace[i])) * 100) / 100 : null };
+		if (row.preplay.standDamage || row.preplay.placedDamage || row.preplay.placedMoved > 0.5) console.log(`[${spot.name}] BEFORE PLAY START: ${JSON.stringify(row.preplay)}`);
 		await s.fastRate();
 		// Play is timed on the fixture clock: game time, so every deadline and wait below covers the same game time at any
 		// tick rate (plain wall time at 20 TPS).
@@ -393,6 +409,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		if (Array.isArray(spot.finish)) { row.finish = []; for (const text of spot.finish) row.finish.push({ command: text, reply: String(await s.command(text)).slice(0, 4000) }); }
 		const healthAfter = await health();
 		Object.assign(row, damageEvidence(damageBefore, await readDamage(), healthBefore, healthAfter));
+		row.damageFromPlacement = Number.isFinite(row.damageTaken) && Number.isFinite(row.preplay.placedDamage) ? Math.round((row.damageTaken + row.preplay.placedDamage) * 10) / 10 : null;
 		row.healthLost = Number.isFinite(healthBefore) && Number.isFinite(healthAfter) ? Math.max(0, healthBefore - healthAfter) : null;
 		const deathResult = deathEvidence(deathsBefore, await deaths());
 		row.deaths = deathResult.deaths;

@@ -2285,3 +2285,17 @@ test('an exit-code room (no rows file) is judged by its exit code and own JSON, 
 		assert.deepEqual([armTotals(unlaunched.new).invalid, armTotals(unlaunched.new).notStarted, armTotals(unlaunched.new).deaths, armTotals(unlaunched.new).damage], [1, 1, null, null]);
 	} finally { await rm(out, { recursive: true, force: true }); }
 });
+
+test('the summary flags a room that hurt or moved the body before play start, and leaves clean rooms as they were', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-preplay-'));
+	try {
+		const rooms = parseCommands(`@clean ${LINE}\n@dipped ${LINE}`, ['new']);
+		await writeRoom(out, 'clean', 'new', [row('spot-a', { preplay: { standDamage: 0, placedDamage: 0, placedMoved: 0.1 } })]);
+		await writeRoom(out, 'dipped', 'new', [row('spot-b', { preplay: { standDamage: 4.5, placedDamage: 0, placedMoved: 2.3 } })]);
+		const outcomes = ['clean', 'dipped'].map(room => ({ room, lost: false, worker: 'vm1', attempts: 1, arms: { new: { exit: 0, seconds: 5 } } }));
+		const merged = await mergeArms({ out, rooms, arms: ['new'], outcomes });
+		const text = formatSummary({ batch: { name: 'b', code: 'abcdef12' }, merged, arms: ['new'], wallSeconds: 1, vms: 1, rooms });
+		assert.match(text, /^clean: pass d=0 dmg=0 \d/m);
+		assert.match(text, /^dipped: pass d=0 dmg=0 BEFORE-START\(stand dmg=4\.5 moved=2\.3\) /m);
+	} finally { await rm(out, { recursive: true, force: true }); }
+});

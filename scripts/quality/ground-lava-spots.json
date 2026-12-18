@@ -608,7 +608,7 @@
 			}
 		],
 		"monsters": false,
-		"note": "Ground lane, Nether lava pool by the portal (save point lit-portal-r2a terrain). The body stands 3 s at its recorded spot before the pool (so it has seen the pool and its rim), then is put in the recorded pool cell in full iron with the default reflexes; the stand-in sends the AI's recorded calls at their recorded times after first contact. Counted: deaths. fell 3-4 blocks into a pool while escaping a ghast (a2 game 3, died 7.4 s after contact); retrace travel at +3.0 s, sprint-jump keys at +6.5 s Its recorded calls are escape keys sent from inside the pool, so each is sent only while the body is still in lava (whileInLava).",
+		"note": "Ground lane, Nether lava pool by the portal (save point lit-portal-r2a terrain). The body stands 3 s on the dry rim beside the pool, on solid ground at its edge (so it has seen the pool and its rim; the recorded spot, over the pool, dropped the body into the lava before play start in 48 of 50 earlier runs), then is put in the recorded pool cell in full iron with the default reflexes; the stand-in sends the AI's recorded calls at their recorded times after first contact. Counted: deaths. fell 3-4 blocks into a pool while escaping a ghast (a2 game 3, died 7.4 s after contact); retrace travel at +3.0 s, sprint-jump keys at +6.5 s Its recorded calls are escape keys sent from inside the pool, so each is sent only while the body is still in lava (whileInLava).",
 		"setup": [
 			"execute in minecraft:the_nether run forceload add -35 -104 12 -56",
 			"item replace entity Probe armor.head with minecraft:iron_helmet",
@@ -616,7 +616,7 @@
 			"item replace entity Probe armor.legs with minecraft:iron_leggings",
 			"item replace entity Probe armor.feet with minecraft:iron_boots",
 			"item replace entity Probe weapon.offhand with minecraft:shield",
-			"execute in minecraft:the_nether run tp Probe -11.32 74 -79.3 178 30"
+			"execute in minecraft:the_nether run tp Probe -11.5 70 -78.5 150 35"
 		],
 		"after": {
 			"ms": 3000,
@@ -910,7 +910,7 @@
 			}
 		],
 		"monsters": false,
-		"note": "Ground lane, diagnosis: pool-3 as it stands, with the body probed every tick (traceMs) and held 20 s, to see what takes it back into the pool after its first exit and how the burn after a far-rim exit plays out. Ground lane, Nether lava pool by the portal (save point lit-portal-r2a terrain). The body stands 3 s at its recorded spot before the pool (so it has seen the pool and its rim), then is put in the recorded pool cell in full iron with the default reflexes; the stand-in sends the AI's recorded calls at their recorded times after first contact. Counted: deaths. fell 3-4 blocks into a pool while escaping a ghast (a2 game 3, died 7.4 s after contact); retrace travel at +3.0 s, sprint-jump keys at +6.5 s Its recorded calls are escape keys sent from inside the pool, so each is sent only while the body is still in lava (whileInLava).",
+		"note": "Ground lane, diagnosis: pool-3 as it stands, with the body probed every tick (traceMs) and held 20 s, to see what takes it back into the pool after its first exit and how the burn after a far-rim exit plays out. Ground lane, Nether lava pool by the portal (save point lit-portal-r2a terrain). The body stands 3 s on the dry rim beside the pool, on solid ground at its edge (so it has seen the pool and its rim; the recorded spot, over the pool, dropped the body into the lava before play start in 48 of 50 earlier runs), then is put in the recorded pool cell in full iron with the default reflexes; the stand-in sends the AI's recorded calls at their recorded times after first contact. Counted: deaths. fell 3-4 blocks into a pool while escaping a ghast (a2 game 3, died 7.4 s after contact); retrace travel at +3.0 s, sprint-jump keys at +6.5 s Its recorded calls are escape keys sent from inside the pool, so each is sent only while the body is still in lava (whileInLava).",
 		"setup": [
 			"execute in minecraft:the_nether run forceload add -35 -104 12 -56",
 			"item replace entity Probe armor.head with minecraft:iron_helmet",
@@ -918,7 +918,7 @@
 			"item replace entity Probe armor.legs with minecraft:iron_leggings",
 			"item replace entity Probe armor.feet with minecraft:iron_boots",
 			"item replace entity Probe weapon.offhand with minecraft:shield",
-			"execute in minecraft:the_nether run tp Probe -11.32 74 -79.3 178 30"
+			"execute in minecraft:the_nether run tp Probe -11.5 70 -78.5 150 35"
 		],
 		"after": {
 			"ms": 3000,
@@ -1483,7 +1483,7 @@
 			}
 		],
 		"monsters": false,
-		"note": "Same spot as pool-3 with no blocks to place, so the lava reflex's mined-step path is the only made way out; checks that path and that the recorded call waits while the body is in lava. Ground lane, Nether lava pool by the portal (save point lit-portal-r2a terrain). The body stands 3 s at its recorded spot before the pool (so it has seen the pool and its rim), then is put in the recorded pool cell in full iron with the default reflexes; the stand-in sends the AI's recorded calls at their recorded times after first contact. Counted: deaths. fell 3-4 blocks into a pool while escaping a ghast (a2 game 3, died 7.4 s after contact); retrace travel at +3.0 s, sprint-jump keys at +6.5 s Its recorded calls are escape keys sent from inside the pool, so each is sent only while the body is still in lava (whileInLava).",
+		"note": "Same spot as pool-3 with no blocks to place, so the lava reflex's mined-step path is the only made way out; checks that path and that the recorded call waits while the body is in lava. Ground lane, Nether lava pool by the portal (save point lit-portal-r2a terrain). The body stands 3 s on the dry rim beside the pool, on solid ground at its edge (so it has seen the pool and its rim; the recorded spot, over the pool, dropped the body into the lava before play start in 48 of 50 earlier runs), then is put in the recorded pool cell in full iron with the default reflexes; the stand-in sends the AI's recorded calls at their recorded times after first contact. Counted: deaths. fell 3-4 blocks into a pool while escaping a ghast (a2 game 3, died 7.4 s after contact); retrace travel at +3.0 s, sprint-jump keys at +6.5 s Its recorded calls are escape keys sent from inside the pool, so each is sent only while the body is still in lava (whileInLava).",
 		"setup": [
 			"execute in minecraft:the_nether run forceload add -35 -104 12 -56",
 			"item replace entity Probe armor.head with minecraft:iron_helmet",
@@ -1491,7 +1491,7 @@
 			"item replace entity Probe armor.legs with minecraft:iron_leggings",
 			"item replace entity Probe armor.feet with minecraft:iron_boots",
 			"item replace entity Probe weapon.offhand with minecraft:shield",
-			"execute in minecraft:the_nether run tp Probe -11.32 74 -79.3 178 30"
+			"execute in minecraft:the_nether run tp Probe -11.5 70 -78.5 150 35"
 		],
 		"after": {
 			"ms": 3000,
@@ -2062,7 +2062,7 @@
 			}
 		],
 		"monsters": false,
-		"note": "Same spot as pool-3-dig with the recorded escape order sent 0 s after the body first touches lava, only while it is still at the lava's surface, while the reflex is still getting it out: checks the order waits until the body is out. Same spot as pool-3 with no blocks to place, so the lava reflex's mined-step path is the only made way out; checks that path and that the recorded call waits while the body is in lava. Ground lane, Nether lava pool by the portal (save point lit-portal-r2a terrain). The body stands 3 s at its recorded spot before the pool (so it has seen the pool and its rim), then is put in the recorded pool cell in full iron with the default reflexes; the stand-in sends the AI's recorded calls at their recorded times after first contact. Counted: deaths. fell 3-4 blocks into a pool while escaping a ghast (a2 game 3, died 7.4 s after contact); retrace travel at +3.0 s, sprint-jump keys at +6.5 s Its recorded calls are escape keys sent from inside the pool, so each is sent only while the body is still in lava (whileInLava).",
+		"note": "Same spot as pool-3-dig with the recorded escape order sent 0 s after the body first touches lava, only while it is still at the lava's surface, while the reflex is still getting it out: checks the order waits until the body is out. Same spot as pool-3 with no blocks to place, so the lava reflex's mined-step path is the only made way out; checks that path and that the recorded call waits while the body is in lava. Ground lane, Nether lava pool by the portal (save point lit-portal-r2a terrain). The body stands 3 s on the dry rim beside the pool, on solid ground at its edge (so it has seen the pool and its rim; the recorded spot, over the pool, dropped the body into the lava before play start in 48 of 50 earlier runs), then is put in the recorded pool cell in full iron with the default reflexes; the stand-in sends the AI's recorded calls at their recorded times after first contact. Counted: deaths. fell 3-4 blocks into a pool while escaping a ghast (a2 game 3, died 7.4 s after contact); retrace travel at +3.0 s, sprint-jump keys at +6.5 s Its recorded calls are escape keys sent from inside the pool, so each is sent only while the body is still in lava (whileInLava).",
 		"setup": [
 			"execute in minecraft:the_nether run forceload add -35 -104 12 -56",
 			"item replace entity Probe armor.head with minecraft:iron_helmet",
@@ -2070,7 +2070,7 @@
 			"item replace entity Probe armor.legs with minecraft:iron_leggings",
 			"item replace entity Probe armor.feet with minecraft:iron_boots",
 			"item replace entity Probe weapon.offhand with minecraft:shield",
-			"execute in minecraft:the_nether run tp Probe -11.32 74 -79.3 178 30"
+			"execute in minecraft:the_nether run tp Probe -11.5 70 -78.5 150 35"
 		],
 		"after": {
 			"ms": 3000,
