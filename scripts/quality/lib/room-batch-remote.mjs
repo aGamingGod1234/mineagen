@@ -125,11 +125,14 @@ async function serverLogs(dir) {
 let minAvailableMb = await memAvailableMb();
 const sampler = setInterval(async () => { const now = await memAvailableMb(); if (now !== null) minAvailableMb = Math.min(minAvailableMb ?? now, now); }, 5000);
 const startedAt = Date.now();
+const hostDir = path.join(path.dirname(path.dirname(job.outDir)), '.fixture-hosts');
 const runs = job.lines.map((line, slot) => new Promise(resolve => {
 	const out = path.join(job.outDir, line.arm);
 	const values = { OUT: out, JAR: line.jar };
+	const slotId = String((portBase - 28000) / 100 + slot);
 	const env = { ...process.env, ...job.env, JAVA_HOME: job.javaHome, ARENA_HEADLESS_SERVER_TEMPLATE: job.template, ARENA_FIXTURE_AHEAD: '0',
-		SLOT: String((portBase - 28000) / 100 + slot), SLOT_PORT_BASE: String(portBase + slot * 100) };
+		ARENA_FIXTURE_HOST_DIR: hostDir, ARENA_FIXTURE_HOST_SLOT: slotId,
+		SLOT: slotId, SLOT_PORT_BASE: String(portBase + slot * 100) };
 	// Windows spells it Path; a second PATH key would leave which one the child sees to chance.
 	const pathKey = Object.keys(env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH';
 	env[pathKey] = `${path.join(job.javaHome, 'bin')}${path.delimiter}${env[pathKey] ?? ''}`;

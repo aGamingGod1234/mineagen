@@ -19,7 +19,7 @@ import { damageCounter, recordDamageEvidence } from './lib/damage-counter.mjs';
 import { combatFacts } from '../../coordinator/src/combat-facts.mjs';
 import { ReflexBook } from '../../coordinator/src/reflexes.mjs';
 import { finishRun, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
-import { Inbox } from './lib/fixture-play.mjs';
+import { Inbox, stageFlatServer, waitChildExit } from './lib/fixture-play.mjs';
 
 if(process.argv.includes('--help')){console.log('Usage: test-end-refill-live.mjs OUT_DIR (jar from lib/with-jar.mjs)\n'+FIXTURE_OUTCOME_HELP);process.exit(0);}
 
@@ -27,22 +27,8 @@ const root=fileURLToPath(new URL('../..',import.meta.url));
 const out=resolve(process.argv[2] ?? 'runtime/end-refill-live');
 const template=process.env.ARENA_HEADLESS_SERVER_TEMPLATE;
 if(!template || !process.env.SLOT_PORT_BASE || !process.env.JAVA_HOME){console.error('Set JAVA_HOME and ARENA_HEADLESS_SERVER_TEMPLATE and launch under slot.sh live');process.exit(2);}
-const port=Number(process.env.SLOT_PORT_BASE), server=join(out,'server');
-await mkdir(out,{recursive:true});
-if((await readdir(out)).length)throw new Error('Use a fresh output directory');
-await writeFile(join(out,'manifest.json'),JSON.stringify({kind:'provider-free live mechanics',aiPerformanceMeasured:false,fixtureSetupUsesOperatorCommands:true,jarSha256:createHash('sha256').update(await readFile(join(root,MOD_JAR))).digest('hex'),node:process.version},null,2));
-await cp(template,server,{recursive:true});
-for(const name of await readdir(join(server,'mods'))) if(name.startsWith('mineagen-')) {
-  const {unlink}=await import('node:fs/promises'); await unlink(join(server,'mods',name));
-}
-await cp(join(root,MOD_JAR),join(server,'mods/mineagen-0.2.0.jar'));
-const secret=randomBytes(32).toString('hex');
-await writeFile(join(out,'secret.txt'),secret,{mode:0o600});
-await writeFile(join(server,'server.properties'),`online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port+2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port+1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261017\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:plains"}\nspawn-protection=0\nview-distance=5\nsimulation-distance=5\npause-when-empty-seconds=-1\nmax-players=4\n`);
-const {open}=await import('node:fs/promises');
-const log=await open(join(out,'server.log'),'a');
-const child=spawn(`${process.env.JAVA_HOME}/bin/java`,[`-Dmineagen.bridgePort=${port}`,'-Dmineagen.coordinatorAutoStart=false',`-Dmineagen.bridgeSecretFile=${join(out,'secret.txt')}`,'-Xms512M','-Xmx2G','-jar','fabric-server-launch.jar','nogui'],{cwd:server,stdio:['ignore',log.fd,log.fd]});
-await writeFile(join(out,'server.pid'),String(child.pid));
+const port=Number(process.env.SLOT_PORT_BASE);
+const { server, secret, log, child } = await stageFlatServer({ out, template, jar: resolve(root, MOD_JAR), port, properties: (port, secret) => `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port+2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port+1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261017\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:plains"}\nspawn-protection=0\nview-distance=5\nsimulation-distance=5\npause-when-empty-seconds=-1\nmax-players=4\n` });
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let rcon,bridge,record,observation,rate,play=null;
 const agent='Refill';
@@ -158,7 +144,7 @@ try {
   if(play&&!play.done)await endPlay().then(tick=>writeFile(join(out,'tick.json'),JSON.stringify(tick,null,2))).catch(()=>{});
   if(rcon)await command('stop').catch(()=>{});
   bridge?.stop();await rcon?.close();
-  await Promise.race([new Promise(r=>child.once('exit',r)),sleep(10000)]);if(child.exitCode===null)child.kill('SIGTERM');await log.close();
+  await waitChildExit(child, 10000);if(child.exitCode===null)child.kill('SIGTERM');await log.close();
 }
 const summary=await finishRun([row],{file:join(out,'result.json')});
 console.log(summary.line);

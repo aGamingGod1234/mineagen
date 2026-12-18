@@ -795,7 +795,7 @@ final class DurableActionJournal implements AutoCloseable {
 			try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
 				writeFully(channel, ByteBuffer.wrap(LOG_HEADER));
 				frames.write(channel);
-				channel.force(true);
+				forceIfDurable(channel);
 			}
 			Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 		} catch (IOException exception) {
@@ -838,7 +838,7 @@ final class DurableActionJournal implements AutoCloseable {
 			appendStarted = true;
 			writeFully(persistentChannel, ByteBuffer.wrap(frame));
 			forceHook.beforeForce();
-			persistentChannel.force(true);
+			forceIfDurable(persistentChannel);
 			forceHook.afterForce();
 			persistedBytes += frame.length;
 			committedPrefix.update(frame);
@@ -879,7 +879,7 @@ final class DurableActionJournal implements AutoCloseable {
 			}
 		}
 		channel.truncate(persistedBytes);
-		channel.force(true);
+		forceIfDurable(channel);
 		failedAppendFrame = null;
 	}
 
@@ -1032,12 +1032,17 @@ final class DurableActionJournal implements AutoCloseable {
 		while (buffer.hasRemaining()) channel.write(buffer);
 	}
 
+	private static void forceIfDurable(FileChannel channel) throws IOException {
+		// In the test-only warm fixture host, worlds are ephemeral and discarded after each room, so skip fsync stalls on the server thread.
+		if (!dev.agaminggod.mineagen.server.fixture.FixtureHostState.isActive()) channel.force(true);
+	}
+
 	private static void truncateTail(Path path, long validBytes) {
 		try {
 			if (Files.size(path) == validBytes) return;
 			try (FileChannel channel = FileChannel.open(path, StandardOpenOption.WRITE)) {
 				channel.truncate(validBytes);
-				channel.force(true);
+				forceIfDurable(channel);
 			}
 		} catch (IOException exception) {
 			throw new AgentDomainException("ACTION_JOURNAL_IO", "Could not repair incomplete journal tail: " + exception.getMessage());

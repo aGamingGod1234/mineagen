@@ -4639,6 +4639,12 @@ final class ReflexActions {
 		return BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
 	}
 
+	static void clearStaticState() {
+		Dodge.ANSWERED.clear();
+		Dodge.SEEN.clear();
+		WallIn.SHELTERS.clear();
+	}
+
 	private static String type(Entity entity) {
 		return BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
 	}

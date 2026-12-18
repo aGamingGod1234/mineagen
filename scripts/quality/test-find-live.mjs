@@ -90,7 +90,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		row.startedAt = Date.now();
 		if (!s) throw bootError;
 		await s.normalRate();
-		await s.command('save-all flush');
+		if (s.worldCache === 'off') await s.command('save-all flush');
 		await s.idleSleep(1500);
 		const spawn = parseSavedWorldSpawn(await readFile(path.join(dir, 'server/world/level.dat')));
 		row.spawn = spawn;
@@ -98,7 +98,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		for (let attempt = 0; attempt < 3 && !e; attempt++) {
 			const registered = s.inbox.wait('agent_registered', () => true, 45000).catch(() => null);
 			await s.command(`forceload add ${spawn.x} ${spawn.z}`);
-			for (let wait = 0; wait < 60 && !/time is/i.test(await s.command(`execute if loaded ${spawn.x} 0 ${spawn.z} run time query gametime`)); wait++) await sleep(1000);
+			for (let wait = 0; wait < 2400 && !/time is/i.test(await s.command(`execute if loaded ${spawn.x} 0 ${spawn.z} run time query gametime`)); wait++) await sleep(25);
 			await s.command(`execute positioned ${spawn.x} 0 ${spawn.z} positioned over motion_blocking_no_leaves run mineagen summon gpt-6.1-sol low ${AGENT}`);
 			e = await registered;
 		}
@@ -191,7 +191,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		});
 		await s.observe();
 		// The runtime resends its reflex rules when the mod reports they are missing.
-		for (let wait = 0; wait < 20 && !((await s.observe()).reflexes?.rules?.length >= 12); wait++) await sleep(500);
+		for (let wait = 0; wait < 400 && !((await s.observe()).reflexes?.rules?.length >= 12); wait++) await sleep(25);
 		const reflexSample = (await s.observe()).reflexes;
 		row.reflexes = reflexSample?.rules?.length ?? 0;
 		console.log(`[${spot.name}] reflexes armed: ${row.reflexes} (${(reflexSample?.rules ?? []).map(rule => rule.id).join(',')}); sends ${JSON.stringify(row.reflexSends ?? [])}`);
@@ -239,8 +239,16 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		// Samples start every 500 ms of game time from t0, whatever their reads cost (as test-build-live.mjs).
 		let nextSample = t0;
 		sampler = (async () => { while (sampling) {
-			const p = await pos().catch(() => null); if (p) trail.push([...p, now() - t0]);
-			if (await inLava()) row.lavaSamples += 1;
+			if (s.probe) {
+				const pr = await s.probe(AGENT).catch(() => null);
+				if (pr?.present) {
+					if (Array.isArray(pr.pos) && pr.pos.length === 3) trail.push([...pr.pos, now() - t0]);
+					if (pr.lavaFeet || pr.lavaHead) row.lavaSamples += 1;
+				}
+			} else {
+				const p = await pos().catch(() => null); if (p) trail.push([...p, now() - t0]);
+				if (await inLava()) row.lavaSamples += 1;
+			}
 			nextSample += 500;
 			if (now() > nextSample) nextSample = now();
 			await s.clock.sleep(nextSample - now());
@@ -361,7 +369,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		Object.assign(row, findSpotVerdict(spot, row));
 		if (spot.killMob) {
 			// A kill room is judged on the kill and no death; a pearl drop is vanilla's coin flip, reported, not judged.
-			await sleep(1500);
+			await s.idleSleep(1500);
 			row.pearlsHeld = (adaptObservation(await s.observe()).inventory?.items ?? []).filter(item => item.itemId === 'minecraft:ender_pearl').reduce((n, item) => n + item.count, 0);
 			const killed = (row.kills?.[spot.killMob] ?? 0) >= 1;
 			row.pass = killed && row.deaths === 0;

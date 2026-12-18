@@ -16,7 +16,7 @@ const jar = resolve(process.argv[3] ?? MOD_JAR);
 assert.ok(process.env.SLOT_PORT_BASE && process.env.ARENA_HEADLESS_SERVER_TEMPLATE && process.env.JAVA_HOME);
 await mkdir(out, { recursive: false });
 const rows = [];
-const s = await boot(out, { jar, template: process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port: Number(process.env.SLOT_PORT_BASE), world: null, seed: '20261018', tickRate: unshownTickRate('it already fails at 20 TPS, so an A/B cannot show the same game at 60') });
+const s = await boot(out, { jar, template: process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port: Number(process.env.SLOT_PORT_BASE), world: null, seed: '20261018', worldCache: true, tickRate: unshownTickRate('it already fails at 20 TPS, so an A/B cannot show the same game at 60') });
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const A = 'Probe';
 try {
@@ -62,33 +62,37 @@ try {
  for (const [i, c] of cases.entries()) {
   await s.normalRate();
   const z = i * 20;
-  await s.command(`gamemode creative ${A}`);
-  await s.command(`forceload add -4 ${z - 4} 14 ${z + 10}`);
-  await s.command(`tp ${A} 0.5 70 ${z + 0.5}`);
-  await s.command(`fill -3 56 ${z - 3} 12 68 ${z + 9} minecraft:stone`);
-  await s.command(`fill 0 60 ${z} 0 61 ${z} minecraft:air`);
-  if (c.cave) await s.command(`fill 2 60 ${z + 1} ${c.cave === 'large' ? 7 : 3} ${c.cave === 'large' ? 64 : 61} ${z + (c.cave === 'large' ? 6 : 2)} minecraft:air`);
-  if (c.drop) await s.command(`fill 2 ${60 - c.drop} ${z - 1} 6 61 ${z + 1} minecraft:air`);
-  if (c.lavaDrop) await s.command(`fill 2 54 ${z - 1} 6 54 ${z + 1} minecraft:lava`);
-  if (c.hidden) await s.command(`setblock 2 60 ${z + 2} minecraft:lava`);
-  if (c.fluid) await s.command(`setblock 2 60 ${z + 1} minecraft:${c.fluid}`);
+  const setupCmds = [
+   `gamemode creative ${A}`,
+   `forceload add -4 ${z - 4} 14 ${z + 10}`,
+   `tp ${A} 0.5 70 ${z + 0.5}`,
+   `fill -3 56 ${z - 3} 12 68 ${z + 9} minecraft:stone`,
+   `fill 0 60 ${z} 0 61 ${z} minecraft:air`,
+  ];
+  if (c.cave) setupCmds.push(`fill 2 60 ${z + 1} ${c.cave === 'large' ? 7 : 3} ${c.cave === 'large' ? 64 : 61} ${z + (c.cave === 'large' ? 6 : 2)} minecraft:air`);
+  if (c.drop) setupCmds.push(`fill 2 ${60 - c.drop} ${z - 1} 6 61 ${z + 1} minecraft:air`);
+  if (c.lavaDrop) setupCmds.push(`fill 2 54 ${z - 1} 6 54 ${z + 1} minecraft:lava`);
+  if (c.hidden) setupCmds.push(`setblock 2 60 ${z + 2} minecraft:lava`);
+  if (c.fluid) setupCmds.push(`setblock 2 60 ${z + 1} minecraft:${c.fluid}`);
   if (c.pool) {
    // A cave opening off the body's own cell, its floor a 5x2 lava basin walled by stone, so it cannot flow.
-   await s.command(`fill 0 60 ${z + 1} 6 62 ${z + 4} minecraft:air`);
-   await s.command(`fill 2 59 ${z + 2} 6 59 ${z + 3} minecraft:lava`);
+   setupCmds.push(`fill 0 60 ${z + 1} 6 62 ${z + 4} minecraft:air`);
+   setupCmds.push(`fill 2 59 ${z + 2} 6 59 ${z + 3} minecraft:lava`);
   }
-  await s.command(`clear ${A}`);
-  await s.command(`item replace entity ${A} hotbar.0 with minecraft:iron_pickaxe`);
-  await s.command(`item replace entity ${A} hotbar.1 with minecraft:cobblestone ${c.full ? 64 : 32}`);
+  setupCmds.push(`clear ${A}`);
+  setupCmds.push(`item replace entity ${A} hotbar.0 with minecraft:iron_pickaxe`);
+  setupCmds.push(`item replace entity ${A} hotbar.1 with minecraft:cobblestone ${c.full ? 64 : 32}`);
   if (c.fluid === 'lava') {
-   await s.command(`item replace entity ${A} weapon.offhand with minecraft:water_bucket`);
-   await s.command(`item replace entity ${A} hotbar.2 with minecraft:bucket`);
+   setupCmds.push(`item replace entity ${A} weapon.offhand with minecraft:water_bucket`);
+   setupCmds.push(`item replace entity ${A} hotbar.2 with minecraft:bucket`);
   }
-  if (c.full) for (let slot = 2; slot < 36; slot++) await s.command(`item replace entity ${A} container.${slot} with minecraft:diamond 64`);
-  await s.command(`tp ${A} 0.5 60 ${z + 0.5} -90 ${c.pitch ?? 0}`);
-  await s.command(`gamemode survival ${A}`);
-  await s.command(`effect give ${A} minecraft:saturation 2 10 true`);
-  await sleep(1200);
+  if (c.full) for (let slot = 2; slot < 36; slot++) setupCmds.push(`item replace entity ${A} container.${slot} with minecraft:diamond 64`);
+  setupCmds.push(`tp ${A} 0.5 60 ${z + 0.5} -90 ${c.pitch ?? 0}`);
+  setupCmds.push(`gamemode survival ${A}`);
+  setupCmds.push(`effect give ${A} minecraft:saturation 2 10 true`);
+  await s.commands(setupCmds);
+  for (let wait = 0; wait < 240 && !/time is/i.test(await s.command(`execute if loaded 6 60 ${z} run time query gametime`)); wait++) await sleep(25);
+  await s.idleSleep(400);
   if (c.hidden) await s.command(`playsound minecraft:block.lava.ambient master ${A} 2 60 ${z + 2} 1 1`);
   await s.observe();
   const args = { pattern: 'tunnel', x: 6, z, heading: 'east', timeoutMs: 30000, ...c.args };
@@ -128,7 +132,7 @@ try {
  await writeFile(join(out, 'manifest.json'), JSON.stringify({ modelCalls: 0, fixtureSetupUsesOperatorCommands: true, jarSha256: createHash('sha256').update(await readFile(jar)).digest('hex'), passed: rows.filter(x => x.pass).length, total: rows.length, tickRate: s.tickRate, held: await s.tickReport() }, null, 2));
  assert.ok(rows.every(x => x.pass), 'fixture failures; see results.json');
 } finally {
- await s.stop();
+ await s.stop({ discard: true });
  await rm(join(out, 'server/world'), { recursive: true, force: true });
  await rm(join(out, 'server/world_nether'), { recursive: true, force: true });
  await rm(join(out, 'server/world_the_end'), { recursive: true, force: true });

@@ -24,7 +24,7 @@ import { MOD_JAR } from './mod-jar.mjs';
 import { installTickRate, unshownTickRate } from './watch-replay.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { damageCounter, recordDamageEvidence, deathCounter, recordDeathEvidence } from './lib/damage-counter.mjs';
-import { Inbox, connectRcon } from './lib/fixture-play.mjs';
+import { Inbox, connectRcon, stageFlatServer, waitChildExit } from './lib/fixture-play.mjs';
 
 const USAGE = 'Usage: slot.sh live node scripts/quality/test-end-knockoff-live.mjs OUT (ARENA_JAR names the jar; KNOCKOFF_RULES=main leaves out default-end-fall)';
 if (process.argv.includes('--help')) { console.log(USAGE + '\n' + EDIT_LOOP_HELP + '\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
@@ -33,19 +33,8 @@ const jarPath = resolve(process.env.ARENA_JAR ?? join(root, MOD_JAR));
 const out = resolve(process.argv[2] ?? 'runtime/end-knockoff-live');
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE;
 if (!template || !process.env.SLOT_PORT_BASE || !process.env.JAVA_HOME) { console.error(USAGE); process.exit(2); }
-const port = Number(process.env.SLOT_PORT_BASE), server = join(out, 'server');
-await mkdir(out, { recursive: true });
-if ((await readdir(out)).length) { console.error('Use a fresh output directory'); process.exit(2); }
-await writeFile(join(out, 'manifest.json'), JSON.stringify({ kind: 'provider-free live mechanics', aiPerformanceMeasured: false, fixtureSetupUsesOperatorCommands: true, jarSha256: createHash('sha256').update(await readFile(jarPath)).digest('hex'), node: process.version }, null, 2));
-await cp(template, server, { recursive: true });
-for (const name of await readdir(join(server, 'mods'))) if (name.startsWith('mineagen-')) await unlink(join(server, 'mods', name));
-await cp(jarPath, join(server, 'mods/mineagen-0.2.0.jar'));
-const secret = randomBytes(32).toString('hex');
-await writeFile(join(out, 'secret.txt'), secret, { mode: 0o600 });
-await writeFile(join(server, 'server.properties'), `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port + 2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port + 1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261017\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:plains"}\nspawn-protection=0\nview-distance=6\nsimulation-distance=6\npause-when-empty-seconds=-1\nmax-players=4\ndifficulty=normal\n`);
-const log = await open(join(out, 'server.log'), 'a');
-const child = spawn(`${process.env.JAVA_HOME}/bin/java`, [`-Dmineagen.bridgePort=${port}`, '-Dmineagen.coordinatorAutoStart=false', `-Dmineagen.bridgeSecretFile=${join(out, 'secret.txt')}`, '-Xms512M', '-Xmx2G', '-jar', 'fabric-server-launch.jar', 'nogui'], { cwd: server, stdio: ['ignore', log.fd, log.fd] });
-await writeFile(join(out, 'server.pid'), String(child.pid));
+const port = Number(process.env.SLOT_PORT_BASE);
+const { server, secret, log, child } = await stageFlatServer({ out, template, jar: jarPath, port, properties: (port, secret) => `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port + 2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port + 1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261017\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:plains"}\nspawn-protection=0\nview-distance=6\nsimulation-distance=6\npause-when-empty-seconds=-1\nmax-players=4\ndifficulty=normal\n` });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let rcon, bridge, record, observation, inbox, revision = 0, rate;
 const agent = 'Climber';
@@ -276,7 +265,7 @@ try {
 	await writeFile(join(out, 'end-knockoff.json'), JSON.stringify(results, null, 2)).catch(() => {});
 	if (rcon) await command('stop').catch(() => {});
 	bridge?.stop(); await rcon?.close();
-	await Promise.race([new Promise(r => child.once('exit', r)), sleep(10000)]); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
+	await waitChildExit(child, 10000); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
 }
 // One row for the room: an error or an unexercised throw is invalid evidence (exit 2), a missed catch a fail (exit 1).
 const { falls, rules, ...room } = results;

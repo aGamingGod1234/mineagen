@@ -197,4 +197,31 @@ public final class McCompat {
 	public static BlockPos signEditorPosition(ClientboundOpenSignEditorPacket packet) {
 		return packet.pos();
 	}
+
+	public static net.minecraft.core.HolderLookup.Provider datapackWorldRegistries(net.minecraft.server.WorldLoader.DataLoadContext context) {
+		return context.datapackWorldRegistries();
+	}
+
+	public static net.minecraft.server.dedicated.DedicatedServer launchDedicatedServer(
+			java.nio.file.Path serverDir,
+			net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess storage,
+			net.minecraft.server.packs.repository.PackRepository packs,
+			net.minecraft.server.WorldStem stem,
+			net.minecraft.server.dedicated.DedicatedServerSettings settings
+	) {
+		net.minecraft.server.Services services = net.minecraft.server.Services.create(
+				com.mojang.authlib.services.MinecraftServicesDiscoveryService.create(java.net.Proxy.NO_PROXY),
+				serverDir.toFile()
+		);
+		net.minecraft.server.notifications.NotificationManager notifications = new net.minecraft.server.notifications.NotificationManager();
+		net.minecraft.server.jsonrpc.ManagementServer management = net.minecraft.server.jsonrpc.JsonRpc.create(settings, notifications);
+		return net.minecraft.server.MinecraftServer.spin(thread -> {
+			net.minecraft.server.dedicated.DedicatedServer server = new net.minecraft.server.dedicated.DedicatedServer(
+					thread, storage, packs, stem, java.util.Optional.empty(), settings,
+					net.minecraft.util.datafix.DataFixers.getDataFixer(), services, management, notifications
+			);
+			notifications.setServer(server);
+			return server;
+		});
+	}
 }
