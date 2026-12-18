@@ -242,6 +242,7 @@ const READS = [
 	['search.heardLava', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerDigController.java', 'Switches.get("search.heardLava")'],
 	['dig.heardLavaOpen', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerDigController.java', 'Switches.get("dig.heardLavaOpen")'],
 	['reflex.lavaCutStep', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'Switches.get("reflex.lavaCutStep")'],
+	['reflex.airFullBreath', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'Switches.get("reflex.airFullBreath")'],
 	['reflex.respawnRearm', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('reflex.respawnRearm')"],
 	['reflex.airLastBreath', 'coordinator/src/reflexes.mjs', "getSwitch('reflex.airLastBreath')"],
 	['find.swimDrop', 'coordinator/src/find-eyes.mjs', "getSwitch('find.swimDrop', environment)"],
@@ -274,6 +275,8 @@ test('every reader reads its switch through the registry, and no switch variable
 		'search.heardLava': { env: 'MINEAGEN_SEARCH_HEARD_LAVA', property: 'mineagen.search.heardLava', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
 		'dig.heardLavaOpen': { env: 'MINEAGEN_DIG_HEARD_LAVA_OPEN', property: 'mineagen.dig.heardLavaOpen', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
+		'reflex.airFullBreath': { env: 'MINEAGEN_REFLEX_AIR_FULL_BREATH', property: 'mineagen.reflex.airFullBreath', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
 		'reflex.lavaCutStep': { env: 'MINEAGEN_REFLEX_LAVA_CUT_STEP', property: 'mineagen.reflex.lavaCutStep', table: [[undefined, true], [' FALSE ', false], ['off', true]],
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
@@ -462,10 +465,12 @@ public class SwitchesParity {
 				"true".equalsIgnoreCase(p.get("mineagen.search.heardLava")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_SEARCH_HEARD_LAVA")).trim()),
 				// dig.heardLavaOpen is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.dig.heardLavaOpen")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_HEARD_LAVA_OPEN")).trim()),
+				// reflex.airFullBreath is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.reflex.airFullBreath")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_REFLEX_AIR_FULL_BREATH")).trim()),
 				// reflex.lavaCutStep is new (no old reader): on unless env or property says false.
 				cutStep };
 		String[] names = { "instincts", "travel.walkAround", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "travel.retraceFightThrough", "travel.cutBamboo", "search.heardLava", "dig.heardLavaOpen", "reflex.lavaCutStep" };
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "travel.retraceFightThrough", "travel.cutBamboo", "search.heardLava", "dig.heardLavaOpen", "reflex.airFullBreath", "reflex.lavaCutStep" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

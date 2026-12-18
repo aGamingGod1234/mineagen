@@ -2349,16 +2349,31 @@ final class ReflexActions {
 		private int ticks;
 		private int peekTicks;
 		private boolean backing;
+		/** reflex.airFullBreath: ticks spent breathing at the air after surfacing (-1 before), and the health then. */
+		private int breathTicks = -1;
+		private float breathHealth;
+		private int firingTicks;
 		private final SwimAirProgress progress = new SwimAirProgress();
 
 		@Override
 		public Step tick(Context context, Consumer<AgentInputState> input) {
 			ServerPlayer player = context.player();
+			firingTicks++;
 			boolean inWater = player.isInWater() || player.isUnderWater();
 			if (inWater) wasInWater = true;
 			if (!wasInWater) return Step.failed("not in water");
 			surfacedTicks = player.isUnderWater() ? 0 : surfacedTicks + 1;
-			if (surfacedTicks >= 10 || !inWater) return Step.done("surfaced");
+			if (!inWater) return Step.done("surfaced");
+			if (breathTicks >= 0 || surfacedTicks >= 10) {
+				if (!fullBreathEnabled()) return Step.done("surfaced");
+				if (breathTicks < 0) { breathTicks = 0; breathHealth = player.getHealth(); }
+				breathTicks++;
+				String end = fullBreathEnd(player.getAirSupply(), player.getMaxAirSupply(), player.getHealth(), breathHealth,
+						player.isInLava() || player.isOnFire(), hostileWithin(player, FULL_BREATH_MOB_BLOCKS), breathTicks, firingTicks);
+				if (end != null) return Step.done(end);
+				input.accept(holdAtAir(player));
+				return Step.running("breathing at the air until the lungs are full");
+			}
 			ticks++;
 			var surface = airRoute(player);
 			// No seen air: swim back the way the eyes came from their last breath, as a player does, before ducking out or
@@ -2400,6 +2415,55 @@ final class ReflexActions {
 			input.accept(swimToAir(player, surface));
 			return Step.running(String.format(Locale.ROOT, "swimming to air at %d,%d,%d, %.1f blocks", surface.x(), surface.openY(), surface.z(), left));
 		}
+	}
+
+	/**
+	 * reflex.airFullBreath (off by default): the swim-up stays at the air until the lungs are full, as a player takes a
+	 * full breath before going back down to work. Without it the rise ends half a second after the eyes clear the water:
+	 * in the recorded games the air after a rise was under half in most of 937 rises and full in none, the body sank
+	 * again and the next rise came 3.5 s later (635 rises in one game), so the model switched the air reflex off.
+	 */
+	static boolean fullBreathEnabled() {
+		return dev.agaminggod.mineagen.server.Switches.get("reflex.airFullBreath");
+	}
+
+	/** A hostile mob this close ends the breath at once: a full breath never costs a hit the body would have moved for. */
+	static final double FULL_BREATH_MOB_BLOCKS = 6.0D;
+	/** At most this long at the air (vanilla refills 4 air a tick, so 0 to 300 in 75 ticks): a cell that does not fill the lungs is left. */
+	static final int FULL_BREATH_MAX_TICKS = 60;
+	/**
+	 * The breath ends a little before the trigger's own 4 s limit (ReflexSpec.DEFAULT_TRIGGER_MAX_MS), so a long breath
+	 * ends as surfaced, never as a timeout that wakes the model. The rise starts at 3 bubbles (90 air), so the lungs are
+	 * full about 53 ticks after the eyes clear the water.
+	 */
+	static final int FULL_BREATH_FIRING_TICKS = (int) (ReflexSpec.DEFAULT_TRIGGER_MAX_MS / 50L) - 4;
+
+	/**
+	 * Whether the full breath ends this tick, and how (null: keep breathing). What cuts it short: the lungs full; any
+	 * damage since the breath began; lava or fire; a hostile mob within FULL_BREATH_MOB_BLOCKS; or FULL_BREATH_MAX_TICKS
+	 * at the air (the head bobbing under in a breath-only cell, a current); or the firing near its 4 s limit. Every end
+	 * is "surfaced", as the rise was.
+	 */
+	static String fullBreathEnd(int air, int maxAir, float health, float startHealth, boolean burning, boolean mobNear, int breathTicks, int firingTicks) {
+		if (air >= maxAir) return "surfaced; took a full breath";
+		if (health < startHealth) return "surfaced; breath cut short: took damage";
+		if (burning) return "surfaced; breath cut short: lava or fire";
+		if (mobNear) return "surfaced; breath cut short: a hostile mob within " + (int) FULL_BREATH_MOB_BLOCKS + " blocks";
+		if (breathTicks > FULL_BREATH_MAX_TICKS) return "surfaced; breath cut short: the air did not fill the lungs";
+		if (firingTicks >= FULL_BREATH_FIRING_TICKS) return "surfaced; breath cut short: the reflex's 4 s were up";
+		return null;
+	}
+
+	/** Any hostile mob within {@code blocks}, seen or not: the breath is cut for a mob closing behind as well. */
+	static boolean hostileWithin(ServerPlayer player, double blocks) {
+		return !player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(blocks),
+				mob -> mob.isAlive() && player.distanceTo(mob) <= blocks && ThreatPerception.isHostileTo(mob, player)).isEmpty();
+	}
+
+	/** Breathing at the air: hold jump in place (it keeps the head up in a breath cell and at open water), view unchanged. */
+	static AgentInputState holdAtAir(ServerPlayer player) {
+		return new AgentInputState(0.0F, 0.0F, true, false, false, false, false, player.getYRot(), player.getXRot(),
+				player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND);
 	}
 
 	/** What the swim-up does this tick: along the seen route to air, out from under a capped head, or a blind rise. */

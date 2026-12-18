@@ -19,6 +19,19 @@ public final class SwimUnderLedgeVerification {
 		checks += check(ReflexActions.swimUpStep(false, true, WaterAirFacts.PEEK_TICKS - 1) == ReflexActions.SwimUpStep.DUCK_OUT, "the duck-out runs its full budget");
 		checks += check(ReflexActions.swimUpStep(false, true, WaterAirFacts.PEEK_TICKS) == ReflexActions.SwimUpStep.BLIND, "past the budget the swim rises blind again");
 		checks += check(ReflexActions.swimUpStep(false, false, 0) == ReflexActions.SwimUpStep.BLIND, "open overhead or nothing open beside: rise blind");
+		// reflex.airFullBreath: at the air, the swim-up stays until the lungs are full unless something cuts it short.
+		checks += check(ReflexActions.fullBreathEnd(140, 300, 20.0F, 20.0F, false, false, 10, 20) == null, "half a breath, nothing near: keep breathing");
+		checks += check("surfaced; took a full breath".equals(ReflexActions.fullBreathEnd(300, 300, 20.0F, 20.0F, false, false, 40, 20)), "full lungs end it");
+		checks += check(String.valueOf(ReflexActions.fullBreathEnd(140, 300, 18.0F, 20.0F, false, false, 10, 20)).contains("took damage"), "any hit since the breath began ends it");
+		checks += check(String.valueOf(ReflexActions.fullBreathEnd(140, 300, 20.0F, 20.0F, true, false, 10, 20)).contains("lava or fire"), "lava or fire ends it");
+		checks += check(String.valueOf(ReflexActions.fullBreathEnd(140, 300, 20.0F, 20.0F, false, true, 10, 20)).contains("hostile mob"), "a hostile mob close ends it");
+		checks += check(ReflexActions.fullBreathEnd(140, 300, 20.0F, 20.0F, false, false, ReflexActions.FULL_BREATH_MAX_TICKS, 20) == null
+				&& String.valueOf(ReflexActions.fullBreathEnd(140, 300, 20.0F, 20.0F, false, false, ReflexActions.FULL_BREATH_MAX_TICKS + 1, 20)).contains("did not fill"),
+				"a cell that does not fill the lungs is left after FULL_BREATH_MAX_TICKS");
+		checks += check(String.valueOf(ReflexActions.fullBreathEnd(140, 300, 20.0F, 20.0F, false, false, 10, 20)).equals("null")
+				&& ReflexActions.fullBreathEnd(300, 300, 20.0F, 20.0F, false, false, 1, 20).startsWith("surfaced"), "every end still reads surfaced, as the rise's did");
+		checks += check(String.valueOf(ReflexActions.fullBreathEnd(200, 300, 20.0F, 20.0F, false, false, 30, ReflexActions.FULL_BREATH_FIRING_TICKS)).contains("4 s were up")
+				&& ReflexActions.FULL_BREATH_FIRING_TICKS < 80, "the breath ends before the trigger's 4 s limit, as surfaced, never a timeout");
 		checks += check(EscapeMoves.madeWay(0.0D, 0.9D), "ducking out across a block is progress for escape's 2 s guard");
 		checks += check(EscapeMoves.madeWay(0.6D, 0.0D), "rising half a block is progress");
 		checks += check(!EscapeMoves.madeWay(0.2D, 0.2D), "pressed against the ceiling, barely moving: no progress, the move hands back");

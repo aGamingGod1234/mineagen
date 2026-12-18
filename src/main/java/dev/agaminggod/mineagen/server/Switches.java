@@ -133,6 +133,8 @@ public final class Switches {
 		new Switch("search.heardLava", "MINEAGEN_SEARCH_HEARD_LAVA", "mineagen.search.heardLava", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		// ServerDigController.java heardLavaOpenEnabled(): per call; property or env.
 		new Switch("dig.heardLavaOpen", "MINEAGEN_DIG_HEARD_LAVA_OPEN", "mineagen.dig.heardLavaOpen", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		// ReflexActions.java fullBreathEnabled(): per tick of a swim-up at the air; property or env.
+		new Switch("reflex.airFullBreath", "MINEAGEN_REFLEX_AIR_FULL_BREATH", "mineagen.reflex.airFullBreath", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
 		// ReflexActions.java LeaveFire.cutStepEnabled(): per call; property or env.
 		new Switch("reflex.lavaCutStep", "MINEAGEN_REFLEX_LAVA_CUT_STEP", "mineagen.reflex.lavaCutStep", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on")
 	);

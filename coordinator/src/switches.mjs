@@ -479,6 +479,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'A level dig_to tunnel that is not a lava search, carrying a block to plug with, breaks a block whose only lava is heard beside it (not above it, not below the feet) instead of ending LAVA_AHEAD; the lava the opening shows is plugged as before, and the dig then goes on. Lava seen on three or more sides of the plug is a lake and still ends the leg. Lava heard above, stairs and shafts down, and lava searches are unchanged.',
 		readers: ['ServerDigController.java heardLavaOpenEnabled (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The stronghold wall room (lava channel behind the portal room wall) reached on 9+/10 where main reaches it 2/10 or fewer, with no more deaths or lava burns in it or the heard-lava rooms; then default on.' } }),
+	// ReflexActions.java fullBreathEnabled(): per tick of a swim-up at the air; property or env.
+	entry({ name: 'reflex.airFullBreath', env: 'MINEAGEN_REFLEX_AIR_FULL_BREATH', property: 'mineagen.reflex.airFullBreath', side: 'server', default: false,
+		parser: ON_WORD, propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'The air reflex ended its rise half a second after the eyes cleared the water: air after a rise was under half and full in 0 of 937 recorded rises, the body sank and rose again every 3.5 s (635 rises in one game), and the model switched the reflex off. On, the rise stays at the air until the lungs are full, cut short by damage, lava or fire, a hostile mob within 6 blocks, or 3 s at the air.',
+		readers: ['ReflexActions.java fullBreathEnabled (per tick at the air)'] }),
 	// ReflexActions.java LeaveFire.cutStepEnabled(): per call.
 	entry({ name: 'reflex.lavaCutStep', env: 'MINEAGEN_REFLEX_LAVA_CUT_STEP', property: 'mineagen.reflex.lavaCutStep', side: 'server', default: true,
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',

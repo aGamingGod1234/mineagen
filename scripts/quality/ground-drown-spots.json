@@ -182,5 +182,82 @@
   "holdMs": 50000,
   "calls": [],
   "expectDamageTaken": 0
+ },
+ {
+  "name": "breath-2",
+  "seed": "368717694",
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:cobblestone",
+    "count": 32
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "monsters": false,
+  "note": "Ground lane, the air reflex as a pump (6 Dec game 5 life 2 before the switch-off): breath-1's tunnel with the air reflex left on and no AI call. Main rises into the breath cell and sinks again every few seconds (recorded: every 3.5 s, 635 rises in that game). Counted from the danger log: air reflex rises a minute and the longest gap between one rise ending and the next starting (the body's free time to work), main against reflex.airFullBreath. Deaths are not expected in either arm.",
+  "setup": [
+   "fill {x-4} {y-31} {z-4} {x+4} {y-26} {z+4} minecraft:stone",
+   "fill {x-3} {y-30} {z-1} {x+3} {y-29} {z+0} minecraft:water",
+   "setblock {x} {y-28} {z-1} minecraft:air",
+   "tp Probe {x+0.5} {y-30} {z+0.5} 180 0"
+  ],
+  "after": {
+   "ms": 2000,
+   "commands": []
+  },
+  "budgetMs": 90000,
+  "holdMs": 75000,
+  "calls": [],
+  "expectDamageTaken": 0
+ },
+ {
+  "name": "breath-3",
+  "seed": "368717694",
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:cobblestone",
+    "count": 32
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "monsters": false,
+  "note": "Ground lane, no-harm check for the full breath: breath-2's tunnel run 11 blocks east, with a drowned summoned 10 blocks down it. A full breath must end when a hostile mob is within 6 blocks, so the fix arm takes no more hits than main. Counted: damage taken, deaths, rises a minute.",
+  "setup": [
+   "fill {x-4} {y-31} {z-4} {x+12} {y-26} {z+4} minecraft:stone",
+   "fill {x-3} {y-30} {z-1} {x+11} {y-29} {z+0} minecraft:water",
+   "setblock {x} {y-28} {z-1} minecraft:air",
+   "tp Probe {x+0.5} {y-30} {z+0.5} 180 0",
+   "summon minecraft:drowned {x+10.5} {y-30} {z+0.5}"
+  ],
+  "after": {
+   "ms": 2000,
+   "commands": []
+  },
+  "budgetMs": 90000,
+  "holdMs": 75000,
+  "calls": [],
+  "expectDamageTaken": 0
  }
 ]
