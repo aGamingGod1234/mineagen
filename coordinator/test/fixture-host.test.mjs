@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,11 +8,12 @@ import test from 'node:test';
 
 import {
 	FixtureHostConnection,
+	acquireFixtureHost,
 	fixtureHostEnabled,
 	hostFingerprint,
 	jarSupportsFixtureHost,
 } from '../../scripts/quality/fixture-host.mjs';
-import { fixtureClock, fixtureTickRate, installTickRate } from '../../scripts/quality/watch-replay.mjs';
+import { fixtureClock, fixtureTickRate, installTickRate, stopReplayServer } from '../../scripts/quality/watch-replay.mjs';
 import { waitChildExit } from '../../scripts/quality/lib/fixture-play.mjs';
 import { planBenchmark } from '../../scripts/quality/lib/benchmark-score.mjs';
 import { gameClockFromObservations } from '../src/game-clock.mjs';
@@ -205,4 +206,112 @@ test('gameClockFromObservations supports sprint rate with tight timer polling', 
 	setTimeout(() => clock.observe({ world: { gameTime: 105 } }), 10);
 	const elapsed = await fired;
 	assert.ok(elapsed < 120, `sprint game clock timer fired promptly (${elapsed} ms)`);
+});
+
+test('hostFingerprint invalidates when server template contents change in place', async (t) => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'fixture-host-tpl-'));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const tpl = path.join(dir, 'template');
+	const mods = path.join(tpl, 'mods');
+	const jar = path.join(dir, 'mineagen.jar');
+	await mkdir(mods, { recursive: true });
+	await writeFile(path.join(tpl, 'server.jar'), 'vanilla-server-v1');
+	await writeFile(path.join(mods, 'fabric-api.jar'), 'fapi-v1');
+	await writeFile(jar, 'mineagen-jar-v1');
+
+	const before = await hostFingerprint({ template: tpl, jar, env: {} });
+	// Adding a mod (e.g. Lithium) in place to the same template path must change the key.
+	await writeFile(path.join(mods, 'lithium.jar'), 'lithium-v1');
+	const afterAdd = await hostFingerprint({ template: tpl, jar, env: {} });
+	assert.notEqual(before, afterAdd);
+
+	// Modifying an existing template mod in place must also change the key.
+	await writeFile(path.join(mods, 'lithium.jar'), 'lithium-v2-updated');
+	const afterEdit = await hostFingerprint({ template: tpl, jar, env: {} });
+	assert.notEqual(afterAdd, afterEdit);
+
+	// Adding world/ or mineagen-*.jar inside the template is ignored (staged separately).
+	await mkdir(path.join(tpl, 'world'), { recursive: true });
+	await writeFile(path.join(tpl, 'world', 'level.dat'), 'ignored');
+	await writeFile(path.join(mods, 'mineagen-old.jar'), 'ignored');
+	const afterIgnored = await hostFingerprint({ template: tpl, jar, env: {} });
+	assert.equal(afterEdit, afterIgnored);
+});
+
+test('stopReplayServer updates warm-host child exit state and releases the host lease', async () => {
+	const child = new EventEmitter();
+	child.exitCode = null;
+	child.signalCode = null;
+	let exitEvents = 0;
+	child.once('exit', () => { exitEvents++; });
+	let stopped = 0, released = 0;
+	const s = {
+		child,
+		hostStopped: false,
+		host: {
+			conn: { stopServer: async () => { stopped++; return { ok: true }; } },
+			release: () => { released++; },
+		},
+	};
+	await stopReplayServer(s);
+	assert.equal(stopped, 1);
+	assert.equal(released, 1);
+	assert.equal(s.hostStopped, true);
+	assert.equal(s.child.exitCode, 0);
+	assert.equal(s.child.signalCode, null);
+	assert.equal(exitEvents, 1);
+});
+
+test('acquireFixtureHost never hands an occupied in-process host to an overlapping caller', async (t) => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'fixture-host-busy-'));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const tpl = path.join(dir, 'template');
+	await mkdir(path.join(tpl, 'mods'), { recursive: true });
+	await writeFile(path.join(tpl, 'fabric-server-launch.jar'), 'launch');
+	await writeFile(path.join(tpl, 'server.jar'), 'server');
+	const jar = path.join(dir, 'mod.jar');
+	await writeFile(jar, Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.from('dev/agaminggod/mineagen/server/fixture/FixtureServerHost.class')]));
+
+	const secret = 'b'.repeat(64);
+	const server = net.createServer((socket) => {
+		let buf = '';
+		socket.on('data', (chunk) => {
+			buf += chunk.toString('utf8');
+			let nl;
+			while ((nl = buf.indexOf('\n')) >= 0) {
+				const req = JSON.parse(buf.slice(0, nl));
+				buf = buf.slice(nl + 1);
+				if (req.secret !== secret) { socket.write(JSON.stringify({ ok: false, error: 'bad' }) + '\n'); continue; }
+				socket.write(JSON.stringify({ ok: true, pid: process.pid, active: false, runs: 1 }) + '\n');
+			}
+		});
+	});
+	await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+	t.after(() => {
+		server.closeAllConnections?.();
+		return new Promise((resolve) => server.close(resolve));
+	});
+
+	const sharedDir = path.join(dir, 'shared');
+	await mkdir(sharedDir, { recursive: true });
+	const env = { ARENA_FIXTURE_HOST: '1', ARENA_FIXTURE_HOST_DIR: sharedDir, ARENA_FIXTURE_HOST_SLOT: 'busy-test', JAVA_HOME: path.join(dir, 'missing-jdk') };
+	const key = await hostFingerprint({ template: tpl, jar, env, slot: 'busy-test' });
+	await writeFile(path.join(sharedDir, `host-${key}.json`), JSON.stringify({ port: server.address().port, secret, pid: process.pid, key }));
+
+	const first = await acquireFixtureHost({ template: tpl, jar, env });
+	assert.ok(first, 'attached to idle shared host');
+	assert.equal(first.reused, true);
+	try {
+		// While `first` holds the lease, an overlapping acquire must NOT return `first`'s occupied host.
+		const overlap = await acquireFixtureHost({ template: tpl, jar, env }).catch(() => null);
+		assert.equal(overlap, null, 'overlapping caller did not steal the busy host');
+		// Once released, the next caller reuses the idle host cleanly.
+		first.release();
+		const second = await acquireFixtureHost({ template: tpl, jar, env });
+		assert.ok(second, 'reused host after release');
+		assert.equal(second.pid, first.pid);
+		second.drop();
+	} finally {
+		first.drop();
+	}
 });

@@ -113,6 +113,20 @@ async function fileFingerprint(file) {
 	return fingerprints.get(memo);
 }
 
+/** Content fingerprint of a server template (server jars, mods, configs; excludes world/ and mineagen-*.jar). */
+export async function templateFingerprint(template) {
+	const resolved = path.resolve(template);
+	const files = (await walk(resolved)).filter(rel => !rel.split(path.sep).includes('world') && !rel.startsWith(`mods${path.sep}mineagen-`)).sort();
+	const ids = [];
+	for (const rel of files) {
+		const full = path.join(resolved, rel);
+		const info = await stat(full);
+		const hash = await fileFingerprint(full);
+		ids.push(`${rel}:${info.size}:${hash.slice(0, 16)}`);
+	}
+	return createHash('sha256').update(`${resolved}\n${ids.join('\n')}`).digest('hex').slice(0, 24);
+}
+
 /** The cache key: the Minecraft server, its mods, the arena jar and the generating properties (seed included). */
 export async function worldCacheKey({ template, jar, properties }) {
 	const mods = (await readdir(path.join(template, 'mods'))).filter(name => !name.startsWith('mineagen-')).sort();

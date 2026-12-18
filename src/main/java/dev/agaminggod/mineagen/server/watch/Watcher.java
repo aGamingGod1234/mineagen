@@ -164,9 +164,17 @@ public final class Watcher {
 	}
 
 	public static synchronized void register() {
-		if (registered || !enabled()) return;
+		if (registered) return;
+		// In the warm fixture host, individual runs toggle mineagen.watch dynamically after mod init, so install
+		// the listeners once up front and gate every tick/tap callback on enabled().
+		boolean fixtureHost = dev.agaminggod.mineagen.server.fixture.FixtureHostState.isActive()
+				|| System.getProperty("mineagen.fixtureHostPort") != null;
+		if (!enabled() && !fixtureHost) return;
 		registered = true;
-		ServerTickEvents.END_SERVER_TICK.register(server -> of(server).tick());
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (!enabled()) return;
+			of(server).tick();
+		});
 		// Health and absorption before each hit, for the danger rows; it never vetoes damage.
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
 			if (entity instanceof ServerPlayer player) {
@@ -208,6 +216,7 @@ public final class Watcher {
 		BridgeTap.listen(new BridgeTap.Listener() {
 			@Override
 			public void observationDelivered(AgentId agentId, JsonObject delivery) {
+				if (!enabled()) return;
 				long epochMs = System.currentTimeMillis();
 				delivered(agentId, delivery, epochMs);
 				ProgressWatch.delivered(agentId, delivery, epochMs);
@@ -215,17 +224,20 @@ public final class Watcher {
 
 			@Override
 			public void actionResult(AgentId agentId, String actionType, String state, String reasonCode) {
+				if (!enabled()) return;
 				ProgressWatch.result(agentId, actionType, state, reasonCode);
 			}
 
 			@Override
 			public void actionAccepted(AgentId agentId, String actionId, String actionType, String programId, String sourceStepId, String issuer) {
+				if (!enabled()) return;
 				ConcurrentLinkedQueue<DangerLog.Command> queue = ACCEPTED.computeIfAbsent(agentId, ignored -> new ConcurrentLinkedQueue<>());
 				if (queue.size() < MAX_ACCEPTED) queue.add(new DangerLog.Command(actionId, actionType, programId, sourceStepId, issuer));
 			}
 
 			@Override
 			public void modelMessage(AgentId agentId, String type, String programId, long programVersion) {
+				if (!enabled()) return;
 				String program = programId == null ? type + "#" + programVersion : programId + "#" + programVersion;
 				if (!program.equals(LAST_PROGRAM.put(agentId, program))) LAST_MODEL.put(agentId, System.currentTimeMillis());
 			}

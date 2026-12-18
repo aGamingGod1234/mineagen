@@ -18,12 +18,13 @@ import { existsSync, openSync, closeSync } from 'node:fs';
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { fixtureCacheRoot, stageServer } from './fixture-servers.mjs';
+import { fixtureCacheRoot, stageServer, templateFingerprint } from './fixture-servers.mjs';
 
 const HOST_CLASS_MARKER = Buffer.from('dev/agaminggod/mineagen/server/fixture/FixtureServerHost.class', 'utf8');
 const jarSupportCache = new Map();
-const processHosts = new Map();
+const processHosts = new Map(); // key -> Set<entry>
 let exitHookInstalled = false;
+let spawnSeq = 0;
 
 export function fixtureHostEnabled(env = process.env) {
 	return !/^(0|false|off|no)$/i.test(String(env.ARENA_FIXTURE_HOST ?? '1').trim());
@@ -53,9 +54,11 @@ function switchFingerprint(env = process.env) {
 export async function hostFingerprint({ template, jar, jvmArgs = [], slot = '', env = process.env }) {
 	const jInfo = await stat(jar);
 	const jHash = createHash('sha256').update(await readFile(jar)).digest('hex').slice(0, 16);
+	const resolvedTemplate = path.resolve(template);
+	const templateId = await templateFingerprint(resolvedTemplate).catch(() => resolvedTemplate);
 	const filteredJvm = jvmArgs.filter(a => !a.startsWith('-Dmineagen.bridgePort=') && !a.startsWith('-Dmineagen.bridgeSecretFile=') && !a.startsWith('-Dmineagen.watch='));
 	return createHash('sha256')
-		.update(JSON.stringify({ template: path.resolve(template), jar: jHash, jarSize: jInfo.size, jvm: filteredJvm, switches: switchFingerprint(env), slot }))
+		.update(JSON.stringify({ template: resolvedTemplate, templateId, jar: jHash, jarSize: jInfo.size, jvm: filteredJvm, switches: switchFingerprint(env), slot }))
 		.digest('hex')
 		.slice(0, 20);
 }
@@ -182,19 +185,57 @@ function installExitCleanup() {
 	if (exitHookInstalled) return;
 	exitHookInstalled = true;
 	process.once('exit', () => {
-		for (const entry of processHosts.values()) {
-			if (entry.local && entry.pid && isPidAlive(entry.pid)) {
-				try { process.kill(entry.pid, 'SIGKILL'); } catch {}
+		for (const pool of processHosts.values()) {
+			for (const entry of pool) {
+				if (entry.local && entry.pid && isPidAlive(entry.pid)) {
+					try { process.kill(entry.pid, 'SIGKILL'); } catch {}
+				}
 			}
 		}
 	});
 }
 
-async function tryAttachDescriptor(descriptorPath) {
+function poolFor(key) {
+	let pool = processHosts.get(key);
+	if (!pool) {
+		pool = new Set();
+		processHosts.set(key, pool);
+	}
+	return pool;
+}
+
+function leaseHandle(pool, entry, reused) {
+	let released = false;
+	return {
+		...entry,
+		reused,
+		release() {
+			if (released) return;
+			released = true;
+			entry.busy = false;
+		},
+		drop() {
+			released = true;
+			entry.busy = false;
+			pool.delete(entry);
+			entry.conn.close();
+		},
+	};
+}
+
+async function descriptorInfo(descriptorPath) {
 	if (!existsSync(descriptorPath)) return null;
 	try {
 		const info = JSON.parse(await readFile(descriptorPath, 'utf8'));
-		if (!info?.port || !info?.secret || !isPidAlive(info.pid)) return null;
+		if (info?.port && info?.secret && isPidAlive(info.pid)) return info;
+	} catch {}
+	return null;
+}
+
+async function tryAttachDescriptor(descriptorPath, busyPids = null) {
+	const info = await descriptorInfo(descriptorPath);
+	if (!info || busyPids?.has(info.pid)) return null;
+	try {
 		const conn = new FixtureHostConnection({ port: info.port, secret: info.secret, pid: info.pid });
 		for (let attempt = 0; attempt < 8; attempt++) {
 			const pong = await conn.ping(1500);
@@ -208,7 +249,9 @@ async function tryAttachDescriptor(descriptorPath) {
 }
 
 /**
- * Acquires (or launches once) a warm JVM host for (template, jar, jvmArgs).
+ * Acquires (or launches once) an idle warm JVM host for (template, jar, jvmArgs).
+ * Concurrent callers (such as ARENA_FIXTURE_AHEAD>=1) never share an occupied host; each caller gets its own
+ * idle host lease and calls host.release() once its server stops.
  * Returns null if disabled, unsupported by the JAR, or if launch fails (caller falls back to cold JVM).
  */
 export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = process.env, idleMs = 180_000 } = {}) {
@@ -217,36 +260,58 @@ export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = pr
 	const sharedDir = env.ARENA_FIXTURE_HOST_DIR ? path.resolve(env.ARENA_FIXTURE_HOST_DIR) : null;
 	const slot = env.ARENA_FIXTURE_HOST_SLOT ?? '';
 	const key = await hostFingerprint({ template, jar, jvmArgs, slot, env });
+	const pool = poolFor(key);
 
-	// 1. Check in-process handle first.
-	const existing = processHosts.get(key);
-	if (existing && isPidAlive(existing.pid)) {
+	// 1. Check idle in-process handles first, reserving synchronously before awaiting ping.
+	const busyPids = new Set();
+	for (const existing of [...pool]) {
+		if (!isPidAlive(existing.pid)) {
+			existing.conn.close();
+			pool.delete(existing);
+			continue;
+		}
+		if (existing.busy) {
+			busyPids.add(existing.pid);
+			continue;
+		}
+		existing.busy = true;
 		try {
 			const pong = await existing.conn.ping(1500);
-			if (pong?.ok) return { ...existing, reused: true };
+			if (pong?.ok && !pong.active) return leaseHandle(pool, existing, true);
+			existing.busy = false;
+			if (!pong?.ok) {
+				existing.conn.close();
+				pool.delete(existing);
+			} else {
+				busyPids.add(existing.pid);
+			}
 		} catch {
+			existing.busy = false;
 			existing.conn.close();
-			processHosts.delete(key);
+			pool.delete(existing);
 		}
 	}
 
 	// 2. Check cross-process descriptor (used across consecutive rooms in room-batch-remote.mjs).
 	const baseDir = sharedDir ?? path.join(fixtureCacheRoot(), 'hosts');
 	const descriptorPath = path.join(baseDir, `host-${key}.json`);
+	let primaryAlive = false;
 	if (sharedDir) {
-		const attached = await tryAttachDescriptor(descriptorPath);
+		const liveDesc = await descriptorInfo(descriptorPath);
+		primaryAlive = Boolean(liveDesc);
+		const attached = await tryAttachDescriptor(descriptorPath, busyPids);
 		if (attached) {
-			const entry = { key, ...attached, local: false };
-			processHosts.set(key, entry);
-			return entry;
+			const entry = { key, ...attached, local: false, busy: true };
+			pool.add(entry);
+			return leaseHandle(pool, entry, true);
 		}
 	}
 
-	// 3. Spawn a new warm JVM host once for this key.
+	// 3. Spawn a new warm JVM host for this key (overflow hosts beside an active shared primary stay local).
 	await mkdir(baseDir, { recursive: true });
 	const stageDir = path.join(baseDir, `stage-${key}`);
 	if (!existsSync(path.join(stageDir, 'fabric-server-launch.jar'))) {
-		const tempStage = `${stageDir}.tmp-${process.pid}-${Date.now()}`;
+		const tempStage = `${stageDir}.tmp-${process.pid}-${++spawnSeq}`;
 		try {
 			await stageServer(template, tempStage, jar);
 			await rename(tempStage, stageDir).catch(() => {});
@@ -254,10 +319,12 @@ export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = pr
 			await rm(tempStage, { recursive: true, force: true }).catch(() => {});
 		}
 	}
+	const seq = ++spawnSeq;
+	const overflow = Boolean(sharedDir && primaryAlive);
 	const secret = randomBytes(32).toString('hex');
-	const secretFile = path.join(baseDir, `secret-${key}-${process.pid}.txt`);
-	const readyFile = path.join(baseDir, `ready-${key}-${process.pid}.json`);
-	const logPath = path.join(baseDir, `host-${key}${sharedDir ? '' : `-${process.pid}`}.log`);
+	const secretFile = path.join(baseDir, `secret-${key}-${process.pid}-${seq}.txt`);
+	const readyFile = path.join(baseDir, `ready-${key}-${process.pid}-${seq}.json`);
+	const logPath = path.join(baseDir, `host-${key}${sharedDir && !overflow ? '' : `-${process.pid}-${seq}`}.log`);
 	await writeFile(secretFile, secret, { mode: 0o600 });
 	await rm(readyFile, { force: true }).catch(() => {});
 
@@ -267,7 +334,7 @@ export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = pr
 		'-Dmineagen.fixtureHostPort=0',
 		`-Dmineagen.fixtureHostSecretFile=${secretFile}`,
 		`-Dmineagen.fixtureHostReadyFile=${readyFile}`,
-		`-Dmineagen.fixtureHostIdleMs=${sharedDir ? idleMs : 300_000}`,
+		`-Dmineagen.fixtureHostIdleMs=${sharedDir && !overflow ? idleMs : 300_000}`,
 		'-Dmineagen.coordinatorAutoStart=false',
 		'-Xms512M',
 		'-Xmx2G',
@@ -280,7 +347,7 @@ export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = pr
 		child = spawn(java, args, {
 			cwd: stageDir,
 			env,
-			detached: Boolean(sharedDir),
+			detached: Boolean(sharedDir && !overflow),
 			stdio: ['ignore', logFd, logFd],
 			windowsHide: true,
 		});
@@ -290,6 +357,7 @@ export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = pr
 	child.unref();
 	let exited = false;
 	child.once('exit', () => { exited = true; });
+	child.once('error', () => { exited = true; });
 	installExitCleanup();
 
 	// Wait for readyFile (poll every 50 ms, up to 60 s).
@@ -311,24 +379,27 @@ export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = pr
 		try { child.kill('SIGKILL'); } catch {}
 		return null;
 	}
-	if (sharedDir) {
-		const tmpDesc = `${descriptorPath}.tmp-${process.pid}`;
+	if (sharedDir && !overflow) {
+		const tmpDesc = `${descriptorPath}.tmp-${process.pid}-${seq}`;
 		await writeFile(tmpDesc, JSON.stringify({ port: ready.port, secret, pid: child.pid, key, createdAt: Date.now() }) + '\n', { mode: 0o600 });
 		await rename(tmpDesc, descriptorPath).catch(() => {});
 	}
 	const conn = new FixtureHostConnection({ port: ready.port, secret, pid: child.pid });
-	const entry = { key, conn, pid: child.pid, reused: false, local: !sharedDir, descriptorPath: sharedDir ? descriptorPath : null };
-	processHosts.set(key, entry);
-	return entry;
+	const entry = { key, conn, pid: child.pid, reused: false, local: !sharedDir || overflow, busy: true, descriptorPath: sharedDir && !overflow ? descriptorPath : null };
+	pool.add(entry);
+	return leaseHandle(pool, entry, false);
 }
 
 export async function shutdownLocalFixtureHosts() {
-	for (const [key, entry] of [...processHosts]) {
-		if (!entry.local) { entry.conn.close(); processHosts.delete(key); continue; }
-		await entry.conn.shutdown(2000).catch(() => {});
-		entry.conn.close();
-		if (entry.pid && isPidAlive(entry.pid)) { try { process.kill(entry.pid, 'SIGKILL'); } catch {} }
-		processHosts.delete(key);
+	for (const [key, pool] of [...processHosts]) {
+		for (const entry of [...pool]) {
+			if (!entry.local) { entry.conn.close(); pool.delete(entry); continue; }
+			await entry.conn.shutdown(2000).catch(() => {});
+			entry.conn.close();
+			if (entry.pid && isPidAlive(entry.pid)) { try { process.kill(entry.pid, 'SIGKILL'); } catch {} }
+			pool.delete(entry);
+		}
+		if (pool.size === 0) processHosts.delete(key);
 	}
 }
 

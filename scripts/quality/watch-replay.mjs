@@ -15,6 +15,7 @@
 // {onLip: true}: cancel the recorded body action then, as a superseding turn does).
 // Launch under slot.sh live (SLOT_PORT_BASE) with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME set; REPLAY_TRACK_ALL=1 (or REPLAY_FULL_TRACK=1) keeps every
 // track sample with the firing detail, inLava, onGround and lavaFlow.
+import { EventEmitter } from 'node:events';
 import { readFile, writeFile, mkdir, mkdtemp, cp, readdir, open, rm } from 'node:fs/promises';
 import { existsSync, createReadStream } from 'node:fs';
 import path from 'node:path';
@@ -105,11 +106,18 @@ export async function stopReplayServer(s, { gracefulMs = 15000, killMs = 5000, d
 			try {
 				await s.host.conn.stopServer({ discard: shouldDiscard }, Math.max(gracefulMs, killMs, 15000));
 				s.hostStopped = true;
+				if (s.child && s.child.exitCode === null && s.child.signalCode === null) {
+					s.child.exitCode = 0;
+					s.child.emit('exit', 0, null);
+				}
+				s.host.release?.();
 			} catch (error) {
 				if (s.host.pid) { try { process.kill(s.host.pid, 'SIGKILL'); } catch {} }
-				s.host.conn.close();
+				s.host.drop?.();
 				throw new Error(`Replay server exit unconfirmed; preserve its world (${error?.message ?? error})`);
 			}
+		} else {
+			s.host.release?.();
 		}
 		if (s.watchFrom) await keepDangerFiles(s.watchFrom, s.watchTo).catch(() => {});
 		return;
@@ -391,7 +399,29 @@ export async function boot(dir, { jar, template, port, world, seed, goalTicks = 
 	await writeFile(path.join(server, 'server.properties'), `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port + 2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port + 1}\nrcon.password=${secret}\n${worldProperties({ world, seed, spawnMonsters, extraProperties })}`);
 	let s;
 	if (host) {
-		s = { host, hostStopped: false, child: null, log: null, record: null, observation: null, ordinal: 0, revision: 0, watchFrom: path.join(server, 'arena-watch'), watchTo: path.join(dir, 'arena-watch') };
+		// Provide a ChildProcess-compatible lifecycle shim so callers like run-incident.mjs and warmBoots() can
+		// inspect s.child.exitCode / s.child.signalCode and listen for 'exit' uniformly on warm-host and cold boots.
+		const child = new EventEmitter();
+		child.pid = host.pid;
+		child.exitCode = null;
+		child.signalCode = null;
+		child.killed = false;
+		child.kill = () => {
+			child.killed = true;
+			if (child.exitCode !== null || child.signalCode !== null) return true;
+			host.conn.stopServer({ discard: true }, 10_000).then(() => {
+				if (child.exitCode === null && child.signalCode === null) {
+					child.exitCode = 0;
+					child.emit('exit', 0, null);
+				}
+				host.release?.();
+			}, () => {
+				if (host.pid) { try { process.kill(host.pid, 'SIGKILL'); } catch {} }
+				host.drop?.();
+			});
+			return true;
+		};
+		s = { host, hostStopped: false, child, log: null, record: null, observation: null, ordinal: 0, revision: 0, watchFrom: path.join(server, 'arena-watch'), watchTo: path.join(dir, 'arena-watch') };
 		s.stop = opts => s.stopping ??= stopReplayServer(s, opts);
 	} else {
 		const log = await open(path.join(dir, 'server.log'), 'a');

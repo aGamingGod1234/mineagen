@@ -56,16 +56,21 @@ export async function stageFlatServer({ out, template, jar, port, properties, jv
 		await writeFile(join(server, 'eula.txt'), 'eula=true\n');
 		await writeFile(join(server, 'server.properties'), propsText);
 		const watch = jvmArgs.some(a => a === '-Dmineagen.watch=true');
-		await host.conn.startServer({
-			serverDir: server,
-			logFile: join(out, 'server.log'),
-			bridgePort: port,
-			bridgeSecretFile: join(out, 'secret.txt'),
-			watch,
-			discardOnStop: process.env.ARENA_FIXTURE_KEEP !== '1',
-			ownerPid: process.pid,
-			readyTimeoutMs: 60_000,
-		}, 90_000);
+		try {
+			await host.conn.startServer({
+				serverDir: server,
+				logFile: join(out, 'server.log'),
+				bridgePort: port,
+				bridgeSecretFile: join(out, 'secret.txt'),
+				watch,
+				discardOnStop: process.env.ARENA_FIXTURE_KEEP !== '1',
+				ownerPid: process.pid,
+				readyTimeoutMs: 60_000,
+			}, 90_000);
+		} catch (error) {
+			host.release?.();
+			throw error;
+		}
 		await writeFile(join(out, 'server.pid'), String(host.pid));
 		const child = new EventEmitter();
 		child.pid = host.pid;
@@ -75,6 +80,7 @@ export async function stageFlatServer({ out, template, jar, port, properties, jv
 		const finishExit = (code = 0) => {
 			if (child.exitCode !== null) return;
 			child.exitCode = code;
+			host.release?.();
 			child.emit('exit', code, null);
 		};
 		const origOnce = child.once.bind(child);
