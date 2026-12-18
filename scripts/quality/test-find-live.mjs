@@ -19,6 +19,9 @@
 // recorded model sent it; the spot's holdMs keeps watching (reflexes on, no call) until that long after play starts.
 // Every spot reports lavaSamples: trail samples with lava at the body's
 // feet or head.
+// Every spot reports preplay: damage between setup and placement (the moment the body is put where play starts), damage
+// and distance moved between placement and play start, and damageFromPlacement beside damageTaken (from play start).
+// probe: commands whose replies are kept as terrain truth, run after placement, or before it with probeAt "stand".
 // reachBiome (e.g. "minecraft:warped_forest"): the spot passes when the body itself stands in that biome (its own sampled
 // biome, timed in game ticks from the start: row.reachedTicks) within reachTicks (default 12000), not on FIND_SEEN; a
 // FIND_SEEN from afar is followed by travel_to the seen cell and the call again, as a model does with a far sighting.
@@ -46,6 +49,7 @@ import { liveRecord, fixtureTickRate } from './watch-replay.mjs';
 import { gameClockFromObservations } from '../../coordinator/src/game-clock.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { damageCounter, damageEvidence, deathCounter, deathEvidence } from './lib/damage-counter.mjs';
+import { damageTakenBetween } from '../../coordinator/src/benchmark/quality-metrics.mjs';
 import { isFindCall, shouldRepeat, findSpotVerdict, findSpotLabel, callEntry, awaitActionReceipts } from './lib/find-spot.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 
@@ -197,17 +201,32 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		const reflexSample = (await s.observe()).reflexes;
 		row.reflexes = reflexSample?.rules?.length ?? 0;
 		console.log(`[${spot.name}] reflexes armed: ${row.reflexes} (${(reflexSample?.rules ?? []).map(rule => rule.id).join(',')}); sends ${JSON.stringify(row.reflexSends ?? [])}`);
+		// Before play start (see row.preplay below). Placement is the moment the room puts the body where play starts: the
+		// `after` commands, or the setup commands themselves when there are none. The damage baseline for placement is read
+		// just before the placing commands, so a hit from the hazard itself never counts as standing damage; the position at
+		// placement is read just after them. Without `after` commands there is no stand phase.
+		const readDamage = await damageCounter(text => s.command(text), AGENT);
+		const damageAtSetup = await readDamage();
+		const placing = spot.after?.commands?.length > 0;
+		let damageAtPlace = damageAtSetup, posAtPlace = await pos();
 		if (Array.isArray(spot.setup)) {
-			const at = (await pos()).map(Math.floor), base = { x: at[0], y: at[1], z: at[2] };
+			const at = posAtPlace.map(Math.floor), base = { x: at[0], y: at[1], z: at[2] };
 			for (const text of spot.setup) {
 				const reply = String(await s.command(atBody(text, base))).slice(0, 160);
 				if (process.env.FIND_SETUP_LOG === "1" || /error|unknown|incorrect|expected|not loaded|no entity/i.test(reply)) console.log(`[${spot.name}] setup: ${atBody(text, base)} -> ${reply}`);
 			}
-			await s.idleSleep(spot.after?.ms ?? 1500);
-			for (const text of spot.after?.commands ?? []) await s.command(atBody(text, base));
+			// probeAt "stand": the terrain probes run before placement, so play starts right at placement (a long probe list
+			// after a hazard placement lets the body's escape start before the clock). Default: after placement, as before.
 			row.fixtureAt = base;
 			row.probe = [];
-			for (const text of spot.probe ?? []) row.probe.push(String(await s.command(atBody(text, base))).slice(0, 200));
+			const probe = async () => { for (const text of spot.probe ?? []) row.probe.push(String(await s.command(atBody(text, base))).slice(0, 200)); };
+			if (spot.probeAt === 'stand') await probe();
+			if (!placing) posAtPlace = await pos();
+			await s.idleSleep(spot.after?.ms ?? 1500);
+			if (placing) damageAtPlace = await readDamage();
+			for (const text of spot.after?.commands ?? []) await s.command(atBody(text, base));
+			if (placing) posAtPlace = await pos();
+			if (spot.probeAt !== 'stand') await probe();
 			if (row.probe.length) console.log(`[${spot.name}] probe ${row.probe.join(' | ')}`);
 		}
 		row.start = await pos();
@@ -222,8 +241,16 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			console.log(`[${spot.name}] SKIPPED: ${row.skipped}`);
 			continue;
 		}
-		const readDamage = await damageCounter(text => s.command(text), AGENT);
 		const damageBefore = await readDamage();
+		// preplay: what the room did to the body before play start, so a room that hurts or moves the body before the clock
+		// starts shows itself. standDamage is setup to placement, placedDamage and placedMoved placement to play start.
+		// damageFromPlacement counts from placement; damageTaken stays from play start (both kept while rooms change over).
+		const posAtStart = await pos();
+		row.preplay = { standDamage: damageTakenBetween(damageAtSetup, damageAtPlace), placedDamage: damageTakenBetween(damageAtPlace, damageBefore),
+			placedMoved: posAtPlace && posAtStart ? Math.round(Math.hypot(...posAtStart.map((v, i) => v - posAtPlace[i])) * 100) / 100 : null };
+		// An unreadable or decreasing counter before play start is unknown evidence, never a clean start.
+		if (row.preplay.standDamage === null || row.preplay.placedDamage === null) (row.integrity ??= []).push({ file: 'damage_taken', error: 'Missing or decreasing vanilla damage counter before play start' });
+		if (row.preplay.standDamage !== 0 || row.preplay.placedDamage !== 0 || !(Number.isFinite(row.preplay.placedMoved) && row.preplay.placedMoved <= 0.5)) console.log(`[${spot.name}] BEFORE PLAY START: ${JSON.stringify(row.preplay)}`);
 		await s.fastRate();
 		// Play is timed on the fixture clock: game time, so every deadline and wait below covers the same game time at any
 		// tick rate (plain wall time at 20 TPS).
@@ -255,6 +282,14 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			if (now() > nextSample) nextSample = now();
 			await s.clock.sleep(nextSample - now());
 		} })();
+		// traceMs (diagnosis only): the body's probe (position, health, fire ticks, lava at feet and head, game time) this
+		// often into trace.json, beside the 500 ms trail. Needs the warm host's probe; without it no trace is kept.
+		const trace = [];
+		const tracer = Number.isFinite(spot.traceMs) && s.probe ? (async () => { while (sampling) {
+			const pr = await s.probe(AGENT).catch(() => null);
+			if (pr?.present) trace.push({ t: now() - t0, gameTime: pr.gameTime, pos: pr.pos, health: pr.health, fire: pr.fire, lavaFeet: pr.lavaFeet, lavaHead: pr.lavaHead, alive: pr.alive });
+			await s.clock.sleep(spot.traceMs);
+		} })() : null;
 		const budgetMs = spot.budgetMs ?? 900_000;
 		for (const [callIndex, call] of (spot.calls ?? []).entries()) {
 			// atMs: the call is sent this long after play starts (game time), as the recorded model sent it; a call already
@@ -361,7 +396,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		}
 		// holdMs: the spot keeps watching (reflexes on, no call) until this long after play starts, or a death.
 		while (!row.ended && Number.isFinite(spot.holdMs) && now() - t0 < spot.holdMs && (await deaths()) === deathsBefore) await s.clock.sleep(500);
-		sampling = false; await sampler;
+		sampling = false; await sampler; await tracer;
 		row.handBacks = row.calls.filter((entry) => entry.reasonCode === 'FIND_DANGER').length;
 		row.seconds = Math.round((now() - t0) / 1000);
 		row.wallSeconds = Math.round((Date.now() - wall0) / 1000);
@@ -385,6 +420,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		if (Array.isArray(spot.finish)) { row.finish = []; for (const text of spot.finish) row.finish.push({ command: text, reply: String(await s.command(text)).slice(0, 4000) }); }
 		const healthAfter = await health();
 		Object.assign(row, damageEvidence(damageBefore, await readDamage(), healthBefore, healthAfter));
+		row.damageFromPlacement = Number.isFinite(row.damageTaken) && Number.isFinite(row.preplay.placedDamage) ? Math.round((row.damageTaken + row.preplay.placedDamage) * 10) / 10 : null;
 		row.healthLost = Number.isFinite(healthBefore) && Number.isFinite(healthAfter) ? Math.max(0, healthBefore - healthAfter) : null;
 		const deathResult = deathEvidence(deathsBefore, await deaths());
 		row.deaths = deathResult.deaths;
@@ -417,6 +453,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			else row.failReason = [reached ? null : `not in ${spot.reachBiome} within ${reachTicks} ticks`, row.deaths !== 0 ? `${row.deaths} deaths` : null].filter(Boolean).join('; ');
 		}
 		await writeFile(path.join(dir, 'trail.json'), JSON.stringify(trail));
+		if (trace.length) await writeFile(path.join(dir, 'trace.json'), JSON.stringify(trace));
 		console.log(`[${spot.name}] ${findSpotLabel(row)} in ${row.foundAtS ?? row.seconds}s walked=${row.path.walked} net=${row.path.net} farthest=${row.path.farthest} descended=${row.path.descended} damageTaken=${row.damageTaken ?? "unknown"} deaths=${row.deaths} handBacks=${row.handBacks} lavaSamples=${row.lavaSamples}`);
 	} catch (error) {
 		row.error = String(error?.stack ?? error).slice(0, 1200);
