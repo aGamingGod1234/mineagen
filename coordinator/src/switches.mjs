@@ -450,6 +450,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'reflex.respawnRearm', env: 'MINEAGEN_REFLEX_RESPAWN_REARM', side: 'coordinator', default: true, parser: OFF_EXACT, status: 'default-on',
 		reason: 'The book never saw a dead sample (not ready), so an AI switch-off of a default reflex outlived the death: 2 of 7 recorded drownings had the air reflex off in a later life. On by default: it restores the re-arm the book already does after a death.',
 		readers: ['coordinator/src/native-tool-runtime.mjs #considerReflexes (per sample)'] }),
+	// coordinator/src/reflexes.mjs ReflexBook #syncLastBreath: per rule change and per sample.
+	entry({ name: 'reflex.airLastBreath', env: 'MINEAGEN_REFLEX_AIR_LAST_BREATH', side: 'coordinator', default: false, parser: ON_EXACT, status: 'default-off',
+		reason: 'The model could only keep the air reflex or switch it off, and off meant no rise at all: 4 of 7 recorded drownings had it switched off. On, a switch-off quiets only the early rise; a last-breath rise at 1 bubble stays.',
+		readers: ['coordinator/src/reflexes.mjs ReflexBook #lastBreathOn (per rule change and per sample)'] }),
 	// coordinator/src/schema.mjs validateAction travel_to, ProtocolCodec.java travel_to and ServerActionExecutor.java
 	// retrace: per call; property or env.
 	entry({ name: 'travel.retraceFightThrough', env: 'MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH', property: 'mineagen.travel.retraceFightThrough', side: 'both', default: false,
