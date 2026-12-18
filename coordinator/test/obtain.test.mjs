@@ -1791,7 +1791,8 @@ test('kit.shieldPlanks: a shield keeps one pickaxe\'s sticks, none with a spare 
 	// Game 4 of 6 Dec: three sound stone pickaxes, 2 sticks, 1 plank and 2 oak logs held; eight sticks' worth left 5 planks.
 	const gap = new Map([['stone_pickaxe', 3], ['wooden_pickaxe', 1], ['stick', 2], ['dark_oak_planks', 1], ['oak_log', 2], ['raw_iron', 14]]);
 	assert.equal(keepPickaxeMakings(gap, ['shield'], index, on), gap, 'a spare pickaxe that mines iron: nothing held back');
-	assert.deepEqual([keepPickaxeMakings(gap, ['shield'], index, {}).get('oak_log')], [1], 'off: one log kept as before');
+	assert.deepEqual([keepPickaxeMakings(gap, ['shield'], index, { MINEAGEN_KIT_SHIELD_PLANKS: 'off' }).get('oak_log')], [1], 'off: one log kept as before');
+	assert.equal(keepPickaxeMakings(gap, ['shield'], index, {}), gap, 'on by default');
 	const lone = new Map([['stone_pickaxe', 1], ['oak_log', 2], ['iron_ingot', 1], ['crafting_table', 1]]);
 	const left = keepPickaxeMakings(lone, ['shield'], index, on);
 	assert.deepEqual([left.get('oak_log'), left.get('oak_planks')], [1, 2], 'one pickaxe\'s 2 planks kept of the log\'s 4');
@@ -1805,7 +1806,8 @@ test('r5 seed 7, batch 4: the sticks for four more pickaxes are kept back while 
 	const held = new Map([['stone_pickaxe', 1], ['stick', 2], ['oak_planks', 5], ['oak_log', 3], ['cobblestone', 40]]);
 	const left = keepPickaxeMakings(held, ['bucket'], index);
 	assert.deepEqual([left.get('stick'), left.get('oak_planks'), left.get('oak_log'), left.get('cobblestone')], [0, 3, 2, 40], 'sticks, then planks, then a log: four pickaxes\' worth');
-	assert.deepEqual([...keepPickaxeMakings(new Map([['stone_pickaxe', 1], ['birch_log', 2]]), ['shield'], index)], [['stone_pickaxe', 1], ['birch_log', 1]]);
+	assert.deepEqual([...keepPickaxeMakings(new Map([['stone_pickaxe', 1], ['birch_log', 2]]), ['shield'], index, { MINEAGEN_KIT_SHIELD_PLANKS: 'off' })], [['stone_pickaxe', 1], ['birch_log', 1]]);
+	assert.deepEqual([...keepPickaxeMakings(new Map([['stone_pickaxe', 1], ['birch_log', 2]]), ['shield'], index, {})], [['stone_pickaxe', 1], ['birch_log', 1], ['birch_planks', 2]], 'a shield by default: one pickaxe\'s planks of the log');
 	assert.equal(keepPickaxeMakings(held, ['stone_pickaxe'], index), held, 'making a pickaxe is what they are kept for');
 	const none = new Map([['stick', 2], ['oak_planks', 2]]);
 	assert.equal(keepPickaxeMakings(none, ['bucket'], index), none, 'no pickaxe left: nothing held back');

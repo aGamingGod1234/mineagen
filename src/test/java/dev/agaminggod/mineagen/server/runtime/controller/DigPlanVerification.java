@@ -107,6 +107,17 @@ public final class DigPlanVerification {
 				"heard lava 2+ below is reached by stairs, even from a tunnel");
 		check(ServerDigController.heardShape(new BlockPos(0, 6, 8), ear, ServerDigController.Pattern.SHAFT) == null,
 				"a shaft keeps its own way down");
+		check(ServerDigController.digsOnAfterPlug(true, null, ServerDigController.Pattern.TUNNEL),
+				"dig.heardLavaOpen on: a level tunnel plugs the lava it meets and digs on");
+		check(!ServerDigController.digsOnAfterPlug(true, null, ServerDigController.Pattern.STAIRS_DOWN)
+				&& !ServerDigController.digsOnAfterPlug(true, null, ServerDigController.Pattern.STEEP_DOWN),
+				"dig.heardLavaOpen on: stairs down plug the lava they meet and stop");
+		check(!ServerDigController.digsOnAfterPlug(true, null, ServerDigController.Pattern.SHAFT),
+				"dig.heardLavaOpen on: a shaft plugs the lava it meets and stops");
+		check(!ServerDigController.digsOnAfterPlug(true, "minecraft:lava", ServerDigController.Pattern.TUNNEL),
+				"a lava search's tunnel still ends where lava shows");
+		check(!ServerDigController.digsOnAfterPlug(false, null, ServerDigController.Pattern.TUNNEL),
+				"dig.heardLavaOpen off: every dig plugs and stops");
 		check(ServerDigController.towardTarget(20, -1, feet) == Direction.EAST, "the larger remaining axis is dug first");
 		assertions++;
 		check(ServerDigController.towardTarget(11, -30, feet) == Direction.NORTH, "north is -z");
