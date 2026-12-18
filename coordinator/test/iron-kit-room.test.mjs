@@ -70,3 +70,8 @@ test('portal-ready is the kit held with the route on its portal row', () => {
 	assert.equal(portalReady(kit, 'usual next step: obtain iron_chestplate, then equip_item it to chest (iron 0 held, kit made)'), false);
 	assert.equal(portalReady({ inventory: { items: kit.inventory.items.slice(1) } }, portal), false);
 });
+
+test('both wordings of the route food line send the stand-in to look for an animal', () => {
+	assert.deepEqual(routeCall('usual next step: look for cows/pigs/sheep/chickens nearby, then obtain cooked meat with a furnace before going down (food 0)'), { kind: 'find_animal' });
+	assert.deepEqual(routeCall('usual next step: look for nearby cows/pigs/sheep/chickens, then obtain cooked meat with a furnace before digging below Y40'), { kind: 'find_animal' });
+});

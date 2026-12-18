@@ -151,7 +151,9 @@ public final class ReflexScheduler {
 			if (floor) for (ReflexSpec.Condition condition : rule.when()) {
 				if (condition.negated()) continue;
 				release |= CORNERED_RELEASE.contains(condition.type());
-				keeps |= RUN_KEEPS_COMMAND.contains(condition.type());
+				keeps |= RUN_KEEPS_COMMAND.contains(condition.type())
+						// reflex.lavaCutStep: a bob at the lava's surface lifts the body clear for a tick; the command waits for the run's end.
+						|| "in_lava".equals(condition.type()) && ReflexActions.LeaveFire.cutStepEnabled();
 			}
 			this.releasesCornered = release;
 			this.keepsCommandToRunEnd = keeps;

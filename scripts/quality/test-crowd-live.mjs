@@ -27,7 +27,7 @@ const AGENT = 'Crowd';
 const SEED = '3315172112810107624';
 const number = text => Number((/(-?\d+(?:\.\d+)?)[fdb]?\s*$/.exec(String(text).trim()) ?? [])[1]);
 
-const s = await boot(out, { jar, template, port, world: null, seed: SEED, tickRate: fixtureTickRate() });
+const s = await boot(out, { jar, template, port, world: null, seed: SEED, worldCache: true, tickRate: fixtureTickRate() });
 process.on('unhandledRejection', (error) => { if (/TIMEOUT observation/.test(String(error?.message))) return; console.error(error); process.exitCode = 1; });
 const rawObserve = s.observe;
 s.observe = async () => {
@@ -60,6 +60,8 @@ const uuid = (run, n) => [`00000005-0000-0000-0000-${String(run).padStart(4, '0'
 
 async function register() {
 	let e = null, reply = null;
+	await s.command('forceload add -270 23');
+	for (let wait = 0; wait < 2400 && !/time is/i.test(await s.command('execute if loaded -270 0 23 run time query gametime')); wait++) await sleep(25);
 	for (let attempt = 0; attempt < 3 && !e; attempt++) {
 		const registered = s.inbox.wait('agent_registered', () => true, 30000).catch(() => null);
 		reply = await s.command(`execute positioned -270.5 80 23.5 run mineagen summon gpt-6.1-sol low ${AGENT}`);
@@ -85,17 +87,18 @@ async function armDefaults() {
 }
 
 async function kit() {
-	await s.command(`clear ${AGENT}`);
-	for (const [slot, item] of [[0, 'stone_pickaxe'], [1, 'stone_axe'], [2, 'cobblestone 32']]) {
-		await s.command(`item replace entity ${AGENT} container.${slot} with minecraft:${item}`);
-	}
-	await s.command(`item replace entity ${AGENT} weapon.offhand with minecraft:air`);
-	await s.command(`effect clear ${AGENT}`);
-	// The fall in the End before the teleport lands as damage after it, and nothing regenerates: heal until full.
-	for (let attempt = 0; attempt < 8; attempt++) {
+	await s.commands([
+		`clear ${AGENT}`,
+		`item replace entity ${AGENT} container.0 with minecraft:stone_pickaxe`,
+		`item replace entity ${AGENT} container.1 with minecraft:stone_axe`,
+		`item replace entity ${AGENT} container.2 with minecraft:cobblestone 32`,
+		`item replace entity ${AGENT} weapon.offhand with minecraft:air`,
+		`effect clear ${AGENT}`,
+	]);
+	// Heal until full if any setup damage occurred (no natural regeneration here).
+	for (let attempt = 0; attempt < 8 && (await health()) < 20; attempt++) {
 		await s.command(`effect give ${AGENT} minecraft:instant_health 1 5 true`);
 		await s.idleSleep(700);
-		if ((await health()) >= 20) break;
 	}
 }
 
@@ -232,15 +235,21 @@ try {
 			}
 			if (!((await health().catch(() => 0)) > 0)) throw new Error(`the body did not respawn: ${JSON.stringify(respawned)?.slice(0, 300)}`);
 			await s.idleSleep(3500); // vanilla spawn protection ends before the run
-			// Out of the fixture before it is rebuilt, through the End, so the body arrives knowing no terrain.
-			await s.command(`execute in minecraft:the_end run tp ${AGENT} 0.5 120 0.5`); await sleep(800);
+			// Out of the fixture before it is rebuilt, through the End on a solid perch so it arrives knowing no terrain without falling.
+			await s.commands([
+				'execute in minecraft:the_end run forceload add 0 0',
+				'execute in minecraft:the_end run setblock 0 119 0 minecraft:bedrock',
+				'execute in minecraft:the_end run fill 0 120 0 0 121 0 minecraft:air',
+				`execute in minecraft:the_end run tp ${AGENT} 0.5 120 0.5`,
+			]);
+			await s.idleSleep(800);
 			await c.build();
 			const [ax, ay, az, yaw] = c.at;
 			await s.command(`execute in minecraft:overworld run tp ${AGENT} ${ax} ${ay} ${az} ${yaw} 10`);
 			await kit();
 			for (const [slot, item] of c.armour ?? []) await s.command(`item replace entity ${AGENT} ${slot} with minecraft:${item}`);
 			const food = c.hungry ? await starve() : null;
-			for (const until = Date.now() + 10000; Date.now() < until;) { const o = await look(); if ((o?.reflexes?.rules ?? []).filter(r => String(r.id).startsWith('default-')).length === 12) break; await sleep(250); }
+			for (const until = Date.now() + 10000; Date.now() < until;) { const o = await look(); if ((o?.reflexes?.rules ?? []).filter(r => String(r.id).startsWith('default-')).length >= 12) break; await sleep(25); }
 			await s.idleSleep(1500);
 			// The run starts at the summon: an archer shoots at once, before the fixture has seen it in an observation.
 			const deathsBefore = await deaths();
@@ -274,7 +283,8 @@ try {
 			const events = new Map();
 			while (now() - t0 < WATCH_S * 1000) {
 				await s.clock.sleep(500);
-				const h = await health().catch(() => null);
+				const pr = s.probe ? await s.probe(AGENT).catch(() => null) : null;
+				const h = pr ? (pr.present ? pr.health : 0) : await health().catch(() => null);
 				if ((await deaths()) > deathsBefore || h === 0) { died = true; break; }
 				if (h !== null) { last = h; minHealth = Math.min(minHealth, h); }
 				const o = await look();
@@ -323,5 +333,5 @@ try {
 	console.error(error);
 	await writeFile(path.join(out, 'error.txt'), String(error?.stack ?? error));
 } finally {
-	await s.stop().catch(() => {});
+	await s.stop({ discard: process.env.ARENA_FIXTURE_KEEP !== '1' }).catch(() => {});
 }

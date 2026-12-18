@@ -1,0 +1,474 @@
+[
+ {
+  "name": "pocket-1",
+  "seed": "368717694",
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:cobblestone",
+    "count": 32
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "monsters": false,
+  "note": "Ground lane, drowning under a ceiling (a2 game 18, main 8 Dec): a sealed flooded pocket (3x3 across, 7 tall, stone ceiling) drains into a dry 1x2 tunnel, as the bot's own observations recorded it. The body breathes on the tunnel floor, then swims east and up into the pocket (the recorded escape took it there); the only air is back down in the tunnel. Reflexes only after that unless a call says otherwise. Counted: deaths. Version 1: no AI call after the entry.",
+  "setup": [
+   "fill {x-8} {y-32} {z-3} {x+6} {y-20} {z+4} minecraft:stone",
+   "fill {x-6} {y-30} {z+0} {x+0} {y-29} {z+0} minecraft:air",
+   "fill {x+1} {y-30} {z-1} {x+3} {y-24} {z+1} minecraft:water",
+   "tp Probe {x-3.5} {y-30} {z+0.5} -90 0"
+  ],
+  "after": {
+   "ms": 4000,
+   "commands": []
+  },
+  "budgetMs": 60000,
+  "holdMs": 45000,
+  "calls": [
+   {
+    "name": "act",
+    "atMs": 0,
+    "arguments": {
+     "actionType": "control",
+     "arguments": {
+      "forward": 1,
+      "strafe": 0,
+      "jump": true,
+      "sneak": false,
+      "sprint": false,
+      "attack": false,
+      "use": false,
+      "yaw": -90,
+      "pitch": -40,
+      "hand": "main",
+      "ticks": 60,
+      "instantLook": true,
+      "selectedSlot": 0
+     }
+    }
+   }
+  ],
+  "expectDamageTaken": 0
+ },
+ {
+  "name": "breath-1",
+  "seed": "368717694",
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:cobblestone",
+    "count": 32
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "monsters": false,
+  "note": "Ground lane, drowning with the air reflex switched off by the AI (6 Dec game 5, life 2): a flooded tunnel two tall under a stone ceiling, no dry footing, and one breath-only air cell one up and one north of the body. With the air reflex on, the body rises into that cell and breathes again (the recorded reflex did so every 3.5 s for 2 minutes). At 30 s the stand-in sends the AI's recorded calls at their recorded spacing: switch the air reflex off, select the pickaxe 8 s later, then a 1 s jump looking straight up 17.6 s after the switch-off. Counted: deaths. Valid: at least one air reflex firing before the switch-off.",
+  "setup": [
+   "fill {x-4} {y-31} {z-4} {x+4} {y-26} {z+4} minecraft:stone",
+   "fill {x-3} {y-30} {z-1} {x+3} {y-29} {z+0} minecraft:water",
+   "setblock {x} {y-28} {z-1} minecraft:air",
+   "tp Probe {x+0.5} {y-30} {z+0.5} 180 0"
+  ],
+  "after": {
+   "ms": 2000,
+   "commands": []
+  },
+  "budgetMs": 100000,
+  "holdMs": 80000,
+  "calls": [
+   {
+    "name": "reflexes",
+    "atMs": 30000,
+    "arguments": {
+     "reflexes": [
+      {
+       "id": "default-air",
+       "remove": true
+      }
+     ]
+    }
+   },
+   {
+    "name": "act",
+    "atMs": 38000,
+    "arguments": {
+     "actionType": "select_item",
+     "arguments": {
+      "itemId": "minecraft:iron_pickaxe"
+     }
+    }
+   },
+   {
+    "name": "act",
+    "atMs": 47600,
+    "arguments": {
+     "actionType": "control",
+     "arguments": {
+      "forward": 0,
+      "strafe": -1,
+      "jump": true,
+      "sneak": false,
+      "sprint": true,
+      "attack": false,
+      "use": false,
+      "yaw": -45,
+      "pitch": -90,
+      "selectedSlot": 1,
+      "hand": "main",
+      "ticks": 20,
+      "instantLook": true
+     }
+    }
+   }
+  ],
+  "expectDamageTaken": 0
+ },
+ {
+  "name": "column-1",
+  "seed": "368717694",
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:cobblestone",
+    "count": 32
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "monsters": false,
+  "note": "Ground lane, the air reflex rising blind under a ceiling (8 Dec game 9 and the 17 Dec solo game, run 5): two water columns side by side, five deep. The west column is open to air at the top; the east column, where the body sinks, is capped two blocks lower by stone (in game 9 a block the AI placed itself). A straight rise from the body stops under the cap; air is one block west and up. No AI call: the air reflex alone. Counted: deaths, and which way out each firing took.",
+  "setup": [
+   "fill {x-3} {y-31} {z-3} {x+3} {y-22} {z+3} minecraft:stone",
+   "fill {x-1} {y-30} {z+0} {x+0} {y-26} {z+0} minecraft:water",
+   "setblock {x+0} {y-26} {z+0} minecraft:stone",
+   "setblock {x+0} {y-27} {z+0} minecraft:stone",
+   "fill {x-1} {y-25} {z+0} {x-1} {y-23} {z+0} minecraft:air",
+   "tp Probe {x+0.5} {y-30} {z+0.5} 90 0"
+  ],
+  "after": {
+   "ms": 2000,
+   "commands": []
+  },
+  "budgetMs": 60000,
+  "holdMs": 50000,
+  "calls": [],
+  "expectDamageTaken": 0
+ },
+ {
+  "name": "lastbreath-fight",
+  "seed": "368717694",
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:cobblestone",
+    "count": 32
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "monsters": false,
+  "note": "Ground lane, no-harm room for the last breath (reflex.airLastBreath): breath-1's tunnel run 11 blocks east, with a drowned summoned 10 blocks down it holding nothing (summoned with data, so no random weapon, armour or baby). At 2 s the stand-in switches the air reflex off; the AI's own plan then rises into the breath cell (one up, one north) at 11.5 s, 20.5 s and 29.5 s, each a 2 s swim up facing north. Main is expected to live on that plan with a few hits from the drowned. Harm would be the last-breath rise breaking off the fight or the AI's own rise. Counted: deaths, damage.",
+  "setup": [
+   "fill {x-4} {y-31} {z-4} {x+12} {y-26} {z+4} minecraft:stone",
+   "fill {x-3} {y-30} {z-1} {x+11} {y-29} {z+0} minecraft:water",
+   "setblock {x} {y-28} {z-1} minecraft:air",
+   "tp Probe {x+0.5} {y-30} {z+0.5} 180 0",
+   "summon minecraft:drowned {x+10.5} {y-30} {z+0.5} {PersistenceRequired:1b,Tags:[\"room\"]}"
+  ],
+  "after": {
+   "ms": 2000,
+   "commands": []
+  },
+  "budgetMs": 50000,
+  "holdMs": 35000,
+  "calls": [
+   {
+    "name": "reflexes",
+    "atMs": 2000,
+    "arguments": {
+     "reflexes": [
+      {
+       "id": "default-air",
+       "remove": true
+      }
+     ]
+    }
+   },
+   {
+    "name": "act",
+    "atMs": 11500,
+    "arguments": {
+     "actionType": "control",
+     "arguments": {
+      "forward": 1,
+      "strafe": 0,
+      "jump": true,
+      "sneak": false,
+      "sprint": false,
+      "attack": false,
+      "use": false,
+      "yaw": 180,
+      "pitch": -60,
+      "hand": "main",
+      "ticks": 40,
+      "instantLook": true,
+      "selectedSlot": 0
+     }
+    }
+   },
+   {
+    "name": "act",
+    "atMs": 20500,
+    "arguments": {
+     "actionType": "control",
+     "arguments": {
+      "forward": 1,
+      "strafe": 0,
+      "jump": true,
+      "sneak": false,
+      "sprint": false,
+      "attack": false,
+      "use": false,
+      "yaw": 180,
+      "pitch": -60,
+      "hand": "main",
+      "ticks": 40,
+      "instantLook": true,
+      "selectedSlot": 0
+     }
+    }
+   },
+   {
+    "name": "act",
+    "atMs": 29500,
+    "arguments": {
+     "actionType": "control",
+     "arguments": {
+      "forward": 1,
+      "strafe": 0,
+      "jump": true,
+      "sneak": false,
+      "sprint": false,
+      "attack": false,
+      "use": false,
+      "yaw": 180,
+      "pitch": -60,
+      "hand": "main",
+      "ticks": 40,
+      "instantLook": true,
+      "selectedSlot": 0
+     }
+    }
+   }
+  ],
+  "expectDamageTaken": 0
+ },
+ {
+  "name": "lastbreath-column",
+  "seed": "368717694",
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:cobblestone",
+    "count": 32
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "monsters": false,
+  "note": "Ground lane, no-harm room for the last breath: column-1 (the east column, where the body sinks, is capped; air is one block west and up) with the air reflex switched off at 0 s. The AI's own plan swims west and up at 11.5 s (3 s, facing west, looking up), close to the last bubble, so the last-breath rise and the AI's escape overlap. Main is expected to live on that plan. Harm would be the last-breath rise pulling the body straight up under the cap instead of the AI's way out. Counted: deaths, damage.",
+  "setup": [
+   "fill {x-3} {y-31} {z-3} {x+3} {y-22} {z+3} minecraft:stone",
+   "fill {x-1} {y-30} {z+0} {x+0} {y-26} {z+0} minecraft:water",
+   "setblock {x+0} {y-26} {z+0} minecraft:stone",
+   "setblock {x+0} {y-27} {z+0} minecraft:stone",
+   "fill {x-1} {y-25} {z+0} {x-1} {y-23} {z+0} minecraft:air",
+   "tp Probe {x+0.5} {y-30} {z+0.5} 90 0"
+  ],
+  "after": {
+   "ms": 2000,
+   "commands": []
+  },
+  "budgetMs": 45000,
+  "holdMs": 30000,
+  "calls": [
+   {
+    "name": "reflexes",
+    "atMs": 0,
+    "arguments": {
+     "reflexes": [
+      {
+       "id": "default-air",
+       "remove": true
+      }
+     ]
+    }
+   },
+   {
+    "name": "act",
+    "atMs": 11500,
+    "arguments": {
+     "actionType": "control",
+     "arguments": {
+      "forward": 1,
+      "strafe": 0,
+      "jump": true,
+      "sneak": false,
+      "sprint": false,
+      "attack": false,
+      "use": false,
+      "yaw": 90,
+      "pitch": -50,
+      "hand": "main",
+      "ticks": 60,
+      "instantLook": true,
+      "selectedSlot": 0
+     }
+    }
+   }
+  ],
+  "expectDamageTaken": 0
+ },
+ {
+  "name": "lastbreath-pocket",
+  "seed": "368717694",
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:cobblestone",
+    "count": 32
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "monsters": false,
+  "note": "Ground lane, no-harm room for the last breath: pocket-1 (the recorded escape takes the body up into a sealed flooded pocket; air is back down in the dry tunnel) with the air reflex switched off at 0 s. The AI's own plan swims back down and west into the tunnel at 11 s (3 s, facing west, looking down, sneaking). Main is expected to live on that plan. Harm would be the last-breath rise pulling the body up into the sealed pocket instead. Counted: deaths, damage.",
+  "setup": [
+   "fill {x-8} {y-32} {z-3} {x+6} {y-20} {z+4} minecraft:stone",
+   "fill {x-6} {y-30} {z+0} {x+0} {y-29} {z+0} minecraft:air",
+   "fill {x+1} {y-30} {z-1} {x+3} {y-24} {z+1} minecraft:water",
+   "tp Probe {x-3.5} {y-30} {z+0.5} -90 0"
+  ],
+  "after": {
+   "ms": 4000,
+   "commands": []
+  },
+  "budgetMs": 45000,
+  "holdMs": 30000,
+  "calls": [
+   {
+    "name": "reflexes",
+    "atMs": 0,
+    "arguments": {
+     "reflexes": [
+      {
+       "id": "default-air",
+       "remove": true
+      }
+     ]
+    }
+   },
+   {
+    "name": "act",
+    "atMs": 0,
+    "arguments": {
+     "actionType": "control",
+     "arguments": {
+      "forward": 1,
+      "strafe": 0,
+      "jump": true,
+      "sneak": false,
+      "sprint": false,
+      "attack": false,
+      "use": false,
+      "yaw": -90,
+      "pitch": -40,
+      "hand": "main",
+      "ticks": 60,
+      "instantLook": true,
+      "selectedSlot": 0
+     }
+    }
+   },
+   {
+    "name": "act",
+    "atMs": 11000,
+    "arguments": {
+     "actionType": "control",
+     "arguments": {
+      "forward": 1,
+      "strafe": 0,
+      "jump": false,
+      "sneak": true,
+      "sprint": false,
+      "attack": false,
+      "use": false,
+      "yaw": 90,
+      "pitch": 60,
+      "hand": "main",
+      "ticks": 60,
+      "instantLook": true,
+      "selectedSlot": 0
+     }
+    }
+   }
+  ],
+  "expectDamageTaken": 0
+ }
+]

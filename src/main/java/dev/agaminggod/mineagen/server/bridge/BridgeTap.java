@@ -44,6 +44,10 @@ public final class BridgeTap {
 		return server == null ? null : EXECUTORS.get(server);
 	}
 
+	public static synchronized void release(net.minecraft.server.MinecraftServer server) {
+		if (server != null) EXECUTORS.remove(server);
+	}
+
 	static void delivered(AgentId agentId, JsonObject delivery) {
 		Listener current = listener;
 		if (current == null) return;

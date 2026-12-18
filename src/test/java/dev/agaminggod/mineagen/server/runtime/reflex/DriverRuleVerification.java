@@ -25,6 +25,19 @@ public final class DriverRuleVerification {
 
 	public static int verify() {
 		assertions = 0;
+		// These cases pin the lava floor's hand-off with reflex.lavaCutStep off (its A/B off arm): a waiting command takes the
+		// body the first tick out. With the switch on (the default) the command waits for the run's end: LavaCutStepHoldVerification.
+		String cutStep = System.getProperty("mineagen.reflex.lavaCutStep");
+		System.setProperty("mineagen.reflex.lavaCutStep", "false");
+		try {
+			return verifyWithLavaHandOffAtFirstTickOut();
+		} finally {
+			if (cutStep == null) System.clearProperty("mineagen.reflex.lavaCutStep");
+			else System.setProperty("mineagen.reflex.lavaCutStep", cutStep);
+		}
+	}
+
+	private static int verifyWithLavaHandOffAtFirstTickOut() {
 		defendStandsAsideOnlyForFightAndFlight();
 		defendCoversWorkAndExitsForFightOrFlee();
 		engineExitsForARunningFiring();

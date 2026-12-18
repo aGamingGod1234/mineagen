@@ -9,6 +9,7 @@
 // fixture; no model or agent body is involved. Launch under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE and
 // JAVA_HOME. BARTER_TRIALS="10x40,30x15,60x10" overrides the trial plan.
 import { writeFile, mkdir, cp, readdir, unlink, open } from 'node:fs/promises';
+import { waitChildExit } from './lib/fixture-play.mjs';
 import { resolve, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -117,7 +118,7 @@ try {
 } finally {
 	if (rcon) await command('stop').catch(() => {});
 	await rcon?.close();
-	await Promise.race([new Promise(done => child.once('exit', done)), sleep(15000)]); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
+	await waitChildExit(child, 15000); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
 }
 await writeFile(join(out, 'result.json'), JSON.stringify(result, null, 2));
 console.log(JSON.stringify({ ok: result.ok, summary: result.summary, controls: result.controls, error: result.error }, null, 2));

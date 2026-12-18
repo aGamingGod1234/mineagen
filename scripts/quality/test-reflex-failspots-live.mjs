@@ -16,7 +16,7 @@ import { reflexHold } from './lib/room-evidence.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { installTickRate, fixtureTickRate } from './watch-replay.mjs';
 import { deathCounter } from './lib/damage-counter.mjs';
-import { Inbox } from './lib/fixture-play.mjs';
+import { Inbox, waitChildExit } from './lib/fixture-play.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const jarPath = resolve(process.env.ARENA_JAR ?? join(root, MOD_JAR));
@@ -96,7 +96,7 @@ async function boot(dir) {
 	s.stop = async () => {
 		await s.command('stop').catch(() => {});
 		s.bridge?.stop(); await s.rcon?.close();
-		await Promise.race([new Promise(r => child.once('exit', r)), sleep(15000)]); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
+		await waitChildExit(child, 15000); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
 	};
 	return s;
 }

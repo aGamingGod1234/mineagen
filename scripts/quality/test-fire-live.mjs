@@ -6,7 +6,7 @@ import { MultiplexedServerBridge } from '../../coordinator/src/protocol-v2.mjs';
 import { HeadlessRconClient } from '../../coordinator/src/headless-rcon.mjs';
 import { normalizeReflexEntries } from '../../coordinator/src/reflexes.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
-import { Inbox, connectRcon, handRolledTickRate, stageFlatServer } from './lib/fixture-play.mjs';
+import { Inbox, connectRcon, handRolledTickRate, stageFlatServer, waitChildExit } from './lib/fixture-play.mjs';
 import { fixtureSummary, roomVerdict } from './lib/fixture-run.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -232,5 +232,5 @@ try {
 } finally {
 	if (rcon) await command('stop').catch(() => {});
 	bridge?.stop(); await rcon?.close();
-	await Promise.race([new Promise((done) => child.once('exit', done)), sleep(10000)]); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
+	await waitChildExit(child, 10000); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
 }

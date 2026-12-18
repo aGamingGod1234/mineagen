@@ -92,6 +92,14 @@ export function dimensionReflexes(environment = process.env) {
 	if (getSwitch('end.fallCatch', environment).value) return DIMENSION_REFLEXES;
 	return Object.freeze({ ...DIMENSION_REFLEXES, 'minecraft:the_end': Object.freeze(DIMENSION_REFLEXES['minecraft:the_end'].filter((rule) => rule.id !== 'default-end-fall')) });
 }
+/**
+ * The last breath (reflex.airLastBreath): when the model switches the air reflex off (or replaces it with its own rule),
+ * this one stays in its place and rises only at the last bubble. A player holds their breath to finish a job and still
+ * comes up before drowning. Recorded: 4 of 7 drownings had the air reflex switched off by the model, two of them under a
+ * ceiling with a breath cell one block away that the reflex had used every 3.5 s for minutes before. The model cannot
+ * remove it; it leaves as soon as the default air reflex is back.
+ */
+export const AIR_LAST_BREATH = Object.freeze({ id: 'default-air-last', kind: 'trigger', priority: 8, when: [{ type: 'air_below', bubbles: 1 }], do: { type: 'swim_up' }, ttlMs: 3_600_000 });
 const MOST_DIMENSION_REFLEXES = Math.max(0, ...Object.values(DIMENSION_REFLEXES).map((rules) => rules.length));
 export const DEFAULT_REFLEX_IDS = Object.freeze(new Set([...DEFAULT_REFLEXES, ...Object.values(DIMENSION_REFLEXES).flat()].map((rule) => rule.id)));
 // The mod runs at most this many rules (ReflexSpec.MAX_RULES): the cap of every rule-set bound on the wire (C24). The
@@ -487,6 +495,8 @@ export class ReflexBook {
 		const defaults = new Set(agent.defaults), declined = new Set(agent.declined);
 		for (const entry of entries) {
 			if (entry.remove === true) {
+				// The last breath stays whatever the model sets (reflex.airLastBreath).
+				if (entry.id === AIR_LAST_BREATH.id && this.#lastBreathOn()) continue;
 				// "*" removes the model's own rules; a default rule is switched off by its id.
 				if (entry.id === '*') { for (const id of [...next.keys()]) if (!defaults.has(id)) next.delete(id); }
 				else {
@@ -498,6 +508,7 @@ export class ReflexBook {
 				defaults.delete(entry.id);
 			}
 		}
+		if (entries.length > 0) this.#syncLastBreath(next, defaults, declined);
 		const own = [...next.keys()].filter((id) => !defaults.has(id));
 		if (own.length > MAX_REFLEXES) throw codedError('REFLEX_LIMIT', `At most ${MAX_REFLEXES} reflexes of your own besides the default rules; remove some by id first (installed: ${[...agent.rules.keys()].join(', ')})`);
 		const changed = entries.length > 0;
@@ -569,12 +580,28 @@ export class ReflexBook {
 		const gone = Object.values(this.#dimensionDefaults).flat().filter((rule) => !here.includes(rule) && agent.defaults.has(rule.id));
 		for (const rule of gone) { agent.rules.delete(rule.id); agent.defaults.delete(rule.id); }
 		const missing = [...this.#defaults, ...here].filter((rule) => !agent.rules.has(rule.id) && !agent.declined.has(rule.id));
-		if (missing.length === 0 && !restanced && gone.length === 0) return false;
 		for (const rule of missing) {
 			agent.rules.set(rule.id, this.#instincts ? materializeDefault(rule, agent.stance, observation?.player?.armor) : structuredClone(rule));
 			agent.defaults.add(rule.id);
 		}
+		const lastBreath = this.#syncLastBreath(agent.rules, agent.defaults, agent.declined);
+		if (missing.length === 0 && !restanced && gone.length === 0 && !lastBreath) return false;
 		agent.revision += 1;
+		return true;
+	}
+
+	#lastBreathOn() { return this.#defaults.some((rule) => rule.id === 'default-air') && getSwitch('reflex.airLastBreath').value; }
+
+	/**
+	 * Holds the last breath exactly while the model has the default air reflex switched off or replaced by its own rule
+	 * (never before the defaults are armed), so the rule count never grows past the defaults. Returns whether the set changed.
+	 */
+	#syncLastBreath(rules, defaults, declined) {
+		const want = this.#lastBreathOn() && !defaults.has('default-air') && (declined.has('default-air') || rules.has('default-air'));
+		const have = rules.has(AIR_LAST_BREATH.id) && defaults.has(AIR_LAST_BREATH.id);
+		if (want === have) return false;
+		if (want) { rules.set(AIR_LAST_BREATH.id, structuredClone(AIR_LAST_BREATH)); defaults.add(AIR_LAST_BREATH.id); }
+		else { rules.delete(AIR_LAST_BREATH.id); defaults.delete(AIR_LAST_BREATH.id); }
 		return true;
 	}
 
@@ -797,6 +824,12 @@ export class ReflexBook {
 			if (Buffer.byteLength(candidate, 'utf8') <= MAX_REFLEX_REPORT_BYTES) definitions.push(definition);
 		}
 		return definitions.length > 0 ? `${line}; rules: ${JSON.stringify(definitions)}` : line;
+	}
+
+	/** A dead body's sample (not ready, so it skips observeContext): the next live sample is a respawn. */
+	noteDeath(agentId) {
+		const agent = this.#agents.get(agentId);
+		if (agent !== undefined) agent.dead = true;
 	}
 
 	clear(agentId) { this.#agents.delete(agentId); this.#samples.delete(agentId); this.#pours.delete(agentId); this.#stocked.delete(agentId); }

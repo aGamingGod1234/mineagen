@@ -45,7 +45,10 @@
     "ServerLevelParticlesPovMixin",
     "AbstractContainerMenuAccessor",
     "ServerGamePacketListenerImplAccessor",
-    "ServerCommonPacketListenerImplAccessor"
+    "ServerCommonPacketListenerImplAccessor",
+    "FixtureHostMainMixin",
+    "FixtureHostDedicatedServerMixin",
+    "FixtureHostMinecraftServerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -66,10 +66,13 @@ export function completeClock(clock) {
  * game time, as their now() side does.
  */
 export function gameClockFromObservations({ tickRate = 20, maxExtrapolateMs = 1_000, maxPollMs = 250, wallNow = () => Date.now() } = {}) {
-	if (!(Number.isFinite(tickRate) && tickRate > 0)) throw new TypeError('tickRate must be a positive number');
+	const isSprint = tickRate === 'sprint';
+	const numericRate = isSprint ? 400 : tickRate;
+	if (!(Number.isFinite(numericRate) && numericRate > 0)) throw new TypeError('tickRate must be a positive number or "sprint"');
 	if (!(Number.isFinite(maxExtrapolateMs) && maxExtrapolateMs >= 0)) throw new TypeError('maxExtrapolateMs must be a nonnegative number');
 	if (!(Number.isFinite(maxPollMs) && maxPollMs >= 1)) throw new TypeError('maxPollMs must be at least 1');
-	const speed = tickRate / 20;
+	const speed = numericRate / 20;
+	const effectiveMaxPollMs = Math.min(maxPollMs, Math.max(5, Math.floor(250 / Math.max(1, speed))));
 	const scopeOf = (observation) => `${observation?.world?.worldId ?? ''}:${observation?.world?.dimension ?? ''}`;
 	// value: the game-paced ms at the anchor sample; wall: when that sample was taken (never later than now on this side).
 	let anchor = null, last = -Infinity;
@@ -110,9 +113,9 @@ export function gameClockFromObservations({ tickRate = 20, maxExtrapolateMs = 1_
 			if (handle.cancelled) return;
 			const gameLeft = due - now(), wallLeft = wallDue - wallNow();
 			if (gameLeft <= 0 || (wallLeft <= 0 && starved())) { handle.timer = null; callback(...args); return; }
-			schedule(Math.max(1, Math.min(gameLeft / speed, wallLeft > 0 ? wallLeft : maxPollMs, maxPollMs)));
+			schedule(Math.max(1, Math.min(gameLeft / speed, wallLeft > 0 ? wallLeft : effectiveMaxPollMs, effectiveMaxPollMs)));
 		};
-		schedule(Math.max(0, Math.min(length / speed, maxPollMs)));
+		schedule(Math.max(0, Math.min(length / speed, effectiveMaxPollMs)));
 		return handle;
 	};
 	const clearGameTimeout = (handle) => {
