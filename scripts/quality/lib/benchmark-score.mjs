@@ -30,7 +30,7 @@ export function planBenchmark(rooms, { repeats = 10, slots = 5 } = {}) {
 	for (let copy = 1; copy <= copies; copy++) for (const room of sorted) {
 		const name = `${room.room}.c${copy}`;
 		instances.push({ name, room: room.room, copy });
-		const rate = Number(room.tickRate ?? 20) > 20 ? `FIXTURE_TICK_RATE=${room.tickRate} ` : '';
+		const rate = room.tickRate === 'sprint' || Number(room.tickRate ?? 20) > 20 ? `FIXTURE_TICK_RATE=${room.tickRate} ` : '';
 		lines.push(`@${name} ${rate}${room.line}`);
 	}
 	return { repeats, slots, copies, arms, instances, commands: lines.join('\n') + '\n' };

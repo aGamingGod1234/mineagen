@@ -54,6 +54,12 @@ public final class PovMessageRelay {
 		TARGETS.computeIfPresent(agentPlayerUuid, (ignored, target) -> target.operatorId().equals(operatorId) ? null : target);
 	}
 
+	public static void clear() {
+		TARGETS.clear();
+		synchronized (PENDING) { PENDING.clear(); }
+		synchronized (RECEIVED) { RECEIVED.clear(); }
+	}
+
 	/**
 	 * True when {@code operatorId} drives one of these agent bodies, so text addressed to that body reaches the
 	 * operator through this relay and a separate copy for the operator (a DM spy line) would show it twice.

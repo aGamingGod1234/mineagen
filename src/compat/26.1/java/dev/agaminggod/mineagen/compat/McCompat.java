@@ -183,4 +183,25 @@ public final class McCompat {
 	public static BlockPos signEditorPosition(ClientboundOpenSignEditorPacket packet) {
 		return packet.getPos();
 	}
+
+	public static net.minecraft.core.HolderLookup.Provider datapackWorldRegistries(net.minecraft.server.WorldLoader.DataLoadContext context) {
+		return context.datapackWorldgen();
+	}
+
+	public static net.minecraft.server.dedicated.DedicatedServer launchDedicatedServer(
+			java.nio.file.Path serverDir,
+			net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess storage,
+			net.minecraft.server.packs.repository.PackRepository packs,
+			net.minecraft.server.WorldStem stem,
+			net.minecraft.server.dedicated.DedicatedServerSettings settings
+	) {
+		net.minecraft.server.Services services = net.minecraft.server.Services.create(
+				new com.mojang.authlib.yggdrasil.YggdrasilAuthenticationService(java.net.Proxy.NO_PROXY),
+				serverDir.toFile()
+		);
+		return net.minecraft.server.MinecraftServer.spin(thread -> new net.minecraft.server.dedicated.DedicatedServer(
+				thread, storage, packs, stem, java.util.Optional.empty(), settings,
+				net.minecraft.util.datafix.DataFixers.getDataFixer(), services
+		));
+	}
 }

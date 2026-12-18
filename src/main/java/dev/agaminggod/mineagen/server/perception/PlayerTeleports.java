@@ -46,4 +46,8 @@ public final class PlayerTeleports {
 	static Long recent(Teleport teleport, long now) {
 		return teleport != null && now - teleport.tick() <= REPORT_TICKS && now >= teleport.tick() ? teleport.mark() : null;
 	}
+
+	public static void clear() {
+		synchronized (LATEST) { LATEST.clear(); }
+	}
 }

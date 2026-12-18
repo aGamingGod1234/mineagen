@@ -24,7 +24,7 @@ import { MOD_JAR } from './mod-jar.mjs';
 import { installTickRate, fixtureTickRate } from './watch-replay.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { statCounter, shieldShareVerdict } from './lib/damage-counter.mjs';
-import { Inbox, connectRcon } from './lib/fixture-play.mjs';
+import { Inbox, connectRcon, stageFlatServer, waitChildExit } from './lib/fixture-play.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const USAGE = 'Usage: test-drawn-bow-live.mjs [OUT_DIR] [--strict|--descriptive] under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME (DISTANCES, REPEATS, CASE_SECONDS, DRAWN_MIN_SHARE, RULE_ARMS, SHOOTER, ARENA_JAR)';
@@ -36,20 +36,8 @@ const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE;
 if (!template || !process.env.SLOT_PORT_BASE || !process.env.JAVA_HOME) { console.error(USAGE); process.exit(2); }
 const jar = resolve(process.env.ARENA_JAR ?? join(root, MOD_JAR));
 if (!existsSync(jar)) { console.error(`no jar at ${jar}`); process.exit(2); }
-const port = Number(process.env.SLOT_PORT_BASE), server = join(out, 'server');
-await mkdir(out, { recursive: true });
-if ((await readdir(out)).length) { console.error('Use a fresh output directory'); process.exit(2); }
-await writeFile(join(out, 'manifest.json'), JSON.stringify({ kind: 'provider-free live mechanics', aiPerformanceMeasured: false, fixtureSetupUsesOperatorCommands: true,
-	jarSha256: createHash('sha256').update(await readFile(jar)).digest('hex'), node: process.version }, null, 2));
-await cp(template, server, { recursive: true });
-for (const name of await readdir(join(server, 'mods'))) if (name.startsWith('mineagen-')) await unlink(join(server, 'mods', name));
-await cp(jar, join(server, 'mods/mineagen-0.2.0.jar'));
-const secret = randomBytes(32).toString('hex');
-await writeFile(join(out, 'secret.txt'), secret, { mode: 0o600 });
-await writeFile(join(server, 'server.properties'), `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port + 2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port + 1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261018\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:plains"}\nspawn-protection=0\nview-distance=5\nsimulation-distance=5\npause-when-empty-seconds=-1\nmax-players=4\nspawn-monsters=false\n`);
-const log = await open(join(out, 'server.log'), 'a');
-const child = spawn(`${process.env.JAVA_HOME}/bin/java`, [`-Dmineagen.bridgePort=${port}`, '-Dmineagen.coordinatorAutoStart=false', `-Dmineagen.bridgeSecretFile=${join(out, 'secret.txt')}`, '-Xms512M', '-Xmx2G', '-jar', 'fabric-server-launch.jar', 'nogui'], { cwd: server, stdio: ['ignore', log.fd, log.fd] });
-await writeFile(join(out, 'server.pid'), String(child.pid));
+const port = Number(process.env.SLOT_PORT_BASE);
+const { server, secret, log, child } = await stageFlatServer({ out, template, jar, port, properties: (port, secret) => `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port + 2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port + 1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261018\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:plains"}\nspawn-protection=0\nview-distance=5\nsimulation-distance=5\npause-when-empty-seconds=-1\nmax-players=4\nspawn-monsters=false\n` });
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 
@@ -202,7 +190,7 @@ try {
 	if (rate) await writeFile(join(out, 'tick.json'), JSON.stringify({ tickRate: rate.tickRate, held: await rate.tickReport() }, null, 2)).catch(() => {});
 	if (rcon) await command('stop').catch(() => {});
 	bridge?.stop(); await rcon?.close();
-	await Promise.race([new Promise((done) => child.once('exit', done)), sleep(10000)]); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
+	await waitChildExit(child, 10000); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
 }
 acceptance.finishedAt = Date.now();
 const report = await finishRun([acceptance], { file: join(out, 'acceptance.json'), planned: 1, strict });

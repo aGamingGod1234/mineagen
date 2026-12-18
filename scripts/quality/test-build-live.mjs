@@ -99,7 +99,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		for (let attempt = 0; attempt < 3 && !e; attempt++) {
 			const registered = s.inbox.wait('agent_registered', () => true, 45000).catch(() => null);
 			await s.command(`forceload add ${spawn.x} ${spawn.z}`);
-			for (let wait = 0; wait < 600 && !/time is/i.test(await s.command(`execute if loaded ${spawn.x} 0 ${spawn.z} run time query gametime`)); wait++) await sleep(100);
+			for (let wait = 0; wait < 2400 && !/time is/i.test(await s.command(`execute if loaded ${spawn.x} 0 ${spawn.z} run time query gametime`)); wait++) await sleep(25);
 			await s.command(`execute positioned ${spawn.x} 0 ${spawn.z} positioned over motion_blocking_no_leaves run mineagen summon gpt-6.1-sol low ${AGENT}`);
 			e = await registered;
 		}
@@ -161,13 +161,13 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		});
 		await s.observe();
 		// The runtime resends its reflex rules when the mod reports they are missing.
-		for (let wait = 0; wait < 100 && !((await s.observe()).reflexes?.rules?.length >= 12); wait++) await sleep(100);
+		for (let wait = 0; wait < 400 && !((await s.observe()).reflexes?.rules?.length >= 12); wait++) await sleep(25);
 		const reflexSample = (await s.observe()).reflexes;
 		row.reflexes = reflexSample?.rules?.length ?? 0;
 		if (spot.startAt?.y !== undefined) {
 			const { x, y, z } = spot.startAt;
 			await s.command(`forceload add ${x} ${z}`);
-			for (let wait = 0; wait < 600 && !/time is/i.test(await s.command(`execute if loaded ${x} 0 ${z} run time query gametime`)); wait++) await sleep(100);
+			for (let wait = 0; wait < 2400 && !/time is/i.test(await s.command(`execute if loaded ${x} 0 ${z} run time query gametime`)); wait++) await sleep(25);
 			row.teleport = String(await s.command(`tp ${AGENT} ${x + 0.5} ${y} ${z + 0.5}`)).slice(0, 160);
 			await s.idleSleep(3000);
 		} else if (spot.startAt) {
@@ -178,7 +178,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 				const x = k === 0 || !spot.pool ? spot.startAt.x : Math.round(spot.pool.x + r * Math.cos(a0 + k * Math.PI / 4));
 				const z = k === 0 || !spot.pool ? spot.startAt.z : Math.round(spot.pool.z + r * Math.sin(a0 + k * Math.PI / 4));
 				await s.command(`forceload add ${x} ${z}`);
-				for (let wait = 0; wait < 600 && !/time is/i.test(await s.command(`execute if loaded ${x} 0 ${z} run time query gametime`)); wait++) await sleep(100);
+				for (let wait = 0; wait < 2400 && !/time is/i.test(await s.command(`execute if loaded ${x} 0 ${z} run time query gametime`)); wait++) await sleep(25);
 				row.teleport = String(await s.command(`execute as ${AGENT} positioned ${x} 0 ${z} positioned over motion_blocking_no_leaves run tp @s ~ ~ ~`)).slice(0, 160);
 				await s.idleSleep(1500);
 				const wet = !/passed/i.test(String(await s.command(`execute as ${AGENT} at @s unless block ~ ~ ~ water unless block ~ ~-1 ~ water unless block ~ ~-1 ~ lava unless block ~ ~-1 ~ ice`)));
@@ -220,13 +220,26 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		// bigger fall (cast-obi-2's worst fall: 2.8-2.9 blocks at 20 TPS, up to 3.0 at 60).
 		let nextSample = t0;
 		sampler = (async () => { while (sampling) {
-			const p = await pos().catch(() => null); if (p) trail.push([...p, now() - t0]);
-			const air = number(await s.command(`data get entity ${AGENT} Air`).catch(() => ''));
-			if (Number.isFinite(air) && row.waterFrom !== undefined) { row.minAir = Math.min(row.minAir, air); row.airSamples++; }
-			const fire = number(await s.command(`data get entity ${AGENT} Fire`).catch(() => '')); if (fire > 0) row.fireTicks++;
-			for (const dy of ['~', '~1']) {
-				if (/passed/i.test(String(await s.command(`execute as ${AGENT} at @s if block ~ ${dy} ~ minecraft:lava`).catch(() => '')))) row.lavaContact++;
-				if (/passed/i.test(String(await s.command(`execute as ${AGENT} at @s if block ~ ${dy} ~ #minecraft:fire`).catch(() => '')))) row.fireContact++;
+			if (s.probe) {
+				const pr = await s.probe(AGENT).catch(() => null);
+				if (pr?.present) {
+					if (Array.isArray(pr.pos) && pr.pos.length === 3) trail.push([...pr.pos, now() - t0]);
+					if (Number.isFinite(pr.air) && row.waterFrom !== undefined) { row.minAir = Math.min(row.minAir, pr.air); row.airSamples++; }
+					if (pr.fire > 0) row.fireTicks++;
+					if (pr.lavaFeet) row.lavaContact++;
+					if (pr.lavaHead) row.lavaContact++;
+					if (pr.fireFeet) row.fireContact++;
+					if (pr.fireHead) row.fireContact++;
+				}
+			} else {
+				const p = await pos().catch(() => null); if (p) trail.push([...p, now() - t0]);
+				const air = number(await s.command(`data get entity ${AGENT} Air`).catch(() => ''));
+				if (Number.isFinite(air) && row.waterFrom !== undefined) { row.minAir = Math.min(row.minAir, air); row.airSamples++; }
+				const fire = number(await s.command(`data get entity ${AGENT} Fire`).catch(() => '')); if (fire > 0) row.fireTicks++;
+				for (const dy of ['~', '~1']) {
+					if (/passed/i.test(String(await s.command(`execute as ${AGENT} at @s if block ~ ${dy} ~ minecraft:lava`).catch(() => '')))) row.lavaContact++;
+					if (/passed/i.test(String(await s.command(`execute as ${AGENT} at @s if block ~ ${dy} ~ #minecraft:fire`).catch(() => '')))) row.fireContact++;
+				}
 			}
 			nextSample += 500;
 			if (now() > nextSample) nextSample = now();

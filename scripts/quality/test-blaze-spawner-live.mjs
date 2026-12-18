@@ -27,7 +27,7 @@ import { MOD_JAR } from './mod-jar.mjs';
 import { deathCounter, deathEvidence, damageCounter, recordDamageEvidence } from './lib/damage-counter.mjs';
 import { installTickRate, unshownTickRate } from './watch-replay.mjs';
 import { refusedBeforeRunning } from './lib/room-evidence.mjs';
-import { Inbox } from './lib/fixture-play.mjs';
+import { Inbox, stageFlatServer, waitChildExit } from './lib/fixture-play.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const jarPath = resolve(process.env.ARENA_JAR ?? join(root, MOD_JAR));
@@ -97,15 +97,7 @@ async function sha256(file) { const hash = createHash('sha256'); for await (cons
 const jarSha = await sha256(jarPath);
 const harnessSha = await sha256(fileURLToPath(import.meta.url));
 await writeFile(join(out, 'manifest.json'), JSON.stringify({ kind: 'provider-free live mechanics', aiPerformanceMeasured: false, fixtureSetupUsesOperatorCommands: true, jarSha256: jarSha, harnessSha256: harnessSha, shelter: SHELTER, roof: ROOF, ranged: RANGED, kitExtra: { bow: 1, arrows: 64, snowballs: 16 }, primaryScore: 'rods held in last observation inside window; zero on death', opening: OPENING, shieldStance: SHIELD_STANCE, incomingProjectileGuard: SHIELD_STANCE, terrainReset: 'original 3x3 shell and spawner restored by clone before each trial', freshBodyPerTrial: true, previousProjectilesCleared: true, gapBeforeEveryBodyCall: true, startMode: START_MODE, naturalMobSpawning: false, seed: '20261009', spawner: SPAWNER, variants: VARIANTS, repeats: REPEATS, runS: RUN_S, pursue: PURSUE }, null, 2));
-await cp(template, server, { recursive: true });
-for (const name of await readdir(join(server, 'mods'))) if (name.startsWith('mineagen-')) await unlink(join(server, 'mods', name));
-await cp(jarPath, join(server, 'mods/mineagen-0.2.0.jar'));
-const secret = randomBytes(32).toString('hex');
-await writeFile(join(out, 'secret.txt'), secret, { mode: 0o600 });
-await writeFile(join(server, 'server.properties'), `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port + 2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port + 1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261009\nspawn-protection=0\nview-distance=6\nsimulation-distance=6\npause-when-empty-seconds=-1\nmax-players=4\ndifficulty=normal\n`);
-const log = await open(join(out, 'server.log'), 'a');
-const child = spawn(join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java'), [`-Dmineagen.bridgePort=${port}`, '-Dmineagen.coordinatorAutoStart=false', `-Dmineagen.bridgeSecretFile=${join(out, 'secret.txt')}`, '-Xms512M', '-Xmx2G', '-jar', 'fabric-server-launch.jar', 'nogui'], { cwd: server, stdio: ['ignore', log.fd, log.fd], windowsHide: true });
-await writeFile(join(out, 'server.pid'), String(child.pid));
+const { secret, log, child } = await stageFlatServer({ out, template, jar: jarPath, port, writeManifest: false, checkEmpty: false, properties: (port, secret) => `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port + 2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port + 1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261009\nspawn-protection=0\nview-distance=6\nsimulation-distance=6\npause-when-empty-seconds=-1\nmax-players=4\ndifficulty=normal\n` });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // FIXTURE_TICK_RATE: each trial is set up at 20 (fresh body, terrain restored, kit, shield primed). Once the start
 // state is checked the server runs at the fixture rate until the RUN_S window ends. The window, the call gap, CANCEL_S
@@ -135,7 +127,7 @@ setInterval(async () => {
 		await traceRow({ items: true, at: now(), s: Math.round((now() - (runDeadline - RUN_S*1000))/100)/10, rods, blazeRods });
 	} catch {}
 	rodProbeBusy = false;
-}, 3000 * 20 / FIXTURE_RATE).unref?.();
+}, FIXTURE_RATE === 'sprint' ? 150 : 3000 * 20 / FIXTURE_RATE).unref?.();
 let book = null;
 const bookRules = () => book.payload(record.agentId).rules.filter(rule => !DEFAULTS_EXCLUDE.includes(rule.id));
 async function armShield() {
@@ -619,5 +611,5 @@ try {
 	await writeFile(join(out, 'blaze-spawner.json'), JSON.stringify(results, null, 2)).catch(() => {});
 	if (rcon) await command('stop').catch(() => {});
 	bridge?.stop(); await rcon?.close();
-	await Promise.race([new Promise(r => child.once('exit', r)), sleep(15000)]); if (child.exitCode === null) child.kill('SIGTERM'); await log.close(); await trace.close();
+	await waitChildExit(child, 15000); if (child.exitCode === null) child.kill('SIGTERM'); await log.close(); await trace.close();
 }

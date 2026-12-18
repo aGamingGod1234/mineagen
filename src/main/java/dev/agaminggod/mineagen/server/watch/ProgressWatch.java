@@ -107,6 +107,12 @@ final class ProgressWatch {
 	/** Terminal action results since the last line: actionType to "STATE" or "STATE:reasonCode" to count. */
 	private static final Map<AgentId, Map<String, Map<String, Integer>>> RESULTS = new ConcurrentHashMap<>();
 
+	static void clearStaticState() {
+		DELIVERED.clear();
+		DIMENSION.clear();
+		RESULTS.clear();
+	}
+
 	/** Per dimension and kind: structure starts seen in loaded chunks, by start chunk. */
 	private final Map<String, Map<String, Map<Long, BoundingBox>>> structures = new HashMap<>();
 	private List<ChunkPos> strongholdRings;

@@ -52,7 +52,7 @@ const NAME = `Sw${process.pid % 100000}`;
 const rows = [];
 let s;
 try {
-	s = await boot(path.join(out, 'server'), { jar: path.resolve(jarArg), template, port, world: null, seed: seedArg ?? '1', spawnMonsters: false, goalTicks: 2_000_000, tickRate: fixtureTickRate() });
+	s = await boot(path.join(out, 'server'), { jar: path.resolve(jarArg), template, port, world: null, seed: seedArg ?? '1', spawnMonsters: false, goalTicks: 2_000_000, worldCache: true, tickRate: fixtureTickRate() });
 	await s.normalRate();
 	await s.command('difficulty peaceful');
 	await s.command('gamerule minecraft:advance_time false').catch(() => {});
@@ -97,7 +97,7 @@ try {
 			const [from, to] = fixture.slice(3).split('>');
 			const [sx, sy, sz] = from.split(',').map(Number), [tx, tz] = to.split(',').map(Number);
 			await s.command(`forceload add ${Math.floor(sx) - 32} ${Math.floor(sz) - 32} ${Math.floor(sx) + 32} ${Math.floor(sz) + 32}`);
-			for (let i = 0; i < 60 && !/time is/i.test(await s.command(`execute if loaded ${Math.floor(sx)} 0 ${Math.floor(sz)} run time query gametime`)); i++) await sleep(1000);
+			for (let i = 0; i < 2400 && !/time is/i.test(await s.command(`execute if loaded ${Math.floor(sx)} 0 ${Math.floor(sz)} run time query gametime`)); i++) await sleep(25);
 			await s.command(`tp ${NAME} ${sx} ${sy} ${sz} 90 0`);
 			await s.command(`effect give ${NAME} minecraft:instant_health 1 10 true`);
 			const harm = await harmBefore();
@@ -106,7 +106,7 @@ try {
 			if (!Number.isFinite(before)) throw new Error(`${fixture} ${run}: health unreadable before the call`);
 			const endPlay = await startPlay(harm), t0 = now();
 			let minHealth = before, sampling = true;
-			const sampler = (async () => { while (sampling) { const h = await health().catch(() => NaN); if (Number.isFinite(h)) minHealth = Math.min(minHealth, h); await s.clock.sleep(500); } })();
+			const sampler = (async () => { while (sampling) { const h = s.probe ? (await s.probe(NAME).catch(() => null))?.health : await health().catch(() => NaN); if (Number.isFinite(h)) minHealth = Math.min(minHealth, h); await s.clock.sleep(500); } })();
 			const result = await s.act('travel_to', { x: tx, z: tz, tolerance: 3, timeoutMs: 90_000 }, 100_000).catch(error => ({ state: 'ERROR', reasonCode: error.message }));
 			sampling = false; await sampler;
 			const seconds = Math.round((now() - t0) / 1000);
@@ -123,7 +123,7 @@ try {
 		}
 		const X = 200 + 80 * n++, Z = 200;
 		await s.command(`forceload add ${X - 24} ${Z - 24} ${X + 24} ${Z + 24}`);
-		for (let i = 0; i < 60 && !/time is/i.test(await s.command(`execute if loaded ${X} 0 ${Z} run time query gametime`)); i++) await sleep(1000);
+		for (let i = 0; i < 2400 && !/time is/i.test(await s.command(`execute if loaded ${X} 0 ${Z} run time query gametime`)); i++) await sleep(25);
 		// A flat stone pad round the fixture, so the land around it is the same in every trial.
 		await s.command(`execute positioned ${X} 0 ${Z} positioned over motion_blocking_no_leaves run tp ${NAME} ~0.5 ~ ~0.5`);
 		await s.idleSleep(1500);
@@ -182,7 +182,13 @@ try {
 		const endPlay = await startPlay(harm), t0 = now();
 		let minHealth = before, minAir = airBefore, maxX = -Infinity, sampling = true;
 		const sampler = (async () => { while (sampling) {
-			const h = await health().catch(() => NaN), a = await airLeft().catch(() => NaN), p = await pos().catch(() => null);
+			let h = NaN, a = NaN, p = null;
+			if (s.probe) {
+				const pr = await s.probe(NAME).catch(() => null);
+				if (pr?.present) { h = pr.health; a = pr.air; p = pr.pos; }
+			} else {
+				h = await health().catch(() => NaN); a = await airLeft().catch(() => NaN); p = await pos().catch(() => null);
+			}
 			if (Number.isFinite(h)) minHealth = Math.min(minHealth, h);
 			if (Number.isFinite(a)) minAir = Math.min(minAir, a);
 			if (p && p[1] < start[1] + 4) maxX = Math.max(maxX, p[0] - start[0]);
@@ -215,7 +221,7 @@ try {
 	rows.push({ fixture: 'harness', error: String(error?.stack ?? error).slice(0, 1200) });
 	console.log(`[water] ERROR ${String(error?.message ?? error).split('\n')[0]}`);
 } finally {
-	try { await s?.stop(); } catch (error) { rows.push({ fixture: 'cleanup', error: String(error?.message ?? error) }); }
+	try { await s?.stop({ discard: process.env.ARENA_FIXTURE_KEEP !== '1' }); } catch (error) { rows.push({ fixture: 'cleanup', error: String(error?.message ?? error) }); }
 }
 const report = await finishRun(rows, { file: path.join(out, 'result.json'), planned: fixtures.length * runs, strict });
 console.log(JSON.stringify(report));

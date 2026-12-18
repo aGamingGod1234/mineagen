@@ -91,7 +91,7 @@ for await (const { item: [, raw, checkpoint], server: s, error: bootError } of w
 		const id = `dig-${++s.ordinal}`;
 		const payload = { actionId: id, traceId: id, goalRevision: s.record.goalRevision, actionType, arguments: args,
 			provenance: { provider: s.record.provider, model: s.record.model, reasoningEffort: s.record.reasoningEffort, serviceTier: s.record.serviceTier, traceId: id, programId: 'dig-live', programVersion: 1, sourceStepId: id, eventSequence: s.observation?.eventSequence ?? 0 } };
-		const next = s.inbox.wait('action_result', e => e.payload.actionId === id && ['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(e.payload.state), args.timeoutMs * Math.max(1, 20 / s.tickRate) + 30_000);
+		const next = s.inbox.wait('action_result', e => e.payload.actionId === id && ['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(e.payload.state), args.timeoutMs * (s.tickRate === 'sprint' ? 1 : Math.max(1, 20 / s.tickRate)) + 30_000);
 		await s.bridge.send('action_command', s.record.agentId, payload);
 		const r = (await next).payload;
 		await s.bridge.send('action_result_ack', s.record.agentId, { actionId: id, goalRevision: s.record.goalRevision });
@@ -105,7 +105,7 @@ for await (const { item: [, raw, checkpoint], server: s, error: bootError } of w
 			// On the ground at the first spot: a body summoned in the air over an ocean drowned before its goal started.
 			const first = seedSpots[0], fx = first.x ?? first.checkpointData?.setup.position[0] ?? 0, fz = first.z ?? first.checkpointData?.setup.position[2] ?? 0;
 			await s.command(`forceload add ${Math.floor(fx)} ${Math.floor(fz)}`);
-			for (let wait = 0; wait < 600 && !/time is/i.test(await s.command(`execute if loaded ${Math.floor(fx)} 0 ${Math.floor(fz)} run time query gametime`)); wait++) await sleep(100);
+			for (let wait = 0; wait < 2400 && !/time is/i.test(await s.command(`execute if loaded ${Math.floor(fx)} 0 ${Math.floor(fz)} run time query gametime`)); wait++) await sleep(25);
 			console.log(`summon: ${await s.command(`execute positioned ${fx} 0 ${fz} positioned over motion_blocking_no_leaves run mineagen summon gpt-6.1-sol low ${AGENT}`)}`);
 			e = await registered;
 		}
@@ -129,7 +129,7 @@ for await (const { item: [, raw, checkpoint], server: s, error: bootError } of w
 				if (spot.y !== undefined) {
 					const [cx, cz] = [Math.floor(setup.position[0]), Math.floor(setup.position[2])];
 					await s.command(`forceload add ${cx} ${cz}`);
-					for (let wait = 0; wait < 600 && !/time is/i.test(await s.command(`execute if loaded ${cx} 0 ${cz} run time query gametime`)); wait++) await sleep(100);
+					for (let wait = 0; wait < 2400 && !/time is/i.test(await s.command(`execute if loaded ${cx} 0 ${cz} run time query gametime`)); wait++) await sleep(25);
 					await s.command(`fill ${cx} ${spot.y} ${cz} ${cx} ${spot.y + 1} ${cz} minecraft:air`);
 					await s.command(`setblock ${cx} ${spot.y - 1} ${cz} minecraft:deepslate`);
 					setup.position = [cx + 0.5, spot.y, cz + 0.5];

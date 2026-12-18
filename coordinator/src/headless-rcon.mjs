@@ -85,6 +85,7 @@ export class HeadlessRconClient {
       let socket;
       try {
         socket = this.socketFactory ? this.socketFactory() : net.createConnection({ host: this.host, port: this.port });
+        socket.setNoDelay?.(true);
       } catch (error) {
         this.state = 'closed';
         fail(new RconError('RCON_CONNECT_FAILED', error.message || 'RCON socket creation failed'));
@@ -224,6 +225,15 @@ export class HeadlessRconClient {
           if (remaining > 0) pending.chunks.push(Buffer.from(body.subarray(0, remaining)));
           pending.bytes += body.length;
           pending.truncated ||= pending.bytes > this.maxResponseBytes;
+          // Minecraft's RconClient.sendCmdResponse splits a reply only when its Java string length exceeds 4096
+          // characters. Because UTF-8 bytes >= UTF-16 code units, any first packet strictly below 4096 bytes is
+          // guaranteed complete without a second completion-marker round trip.
+          if (pending.markerId === null && body.length < 4096) {
+            this.pending.delete(pending.id);
+            clearTimeout(pending.timer);
+            pending.resolve({ id: pending.id, type: 0, text: new TextDecoder().decode(Buffer.concat(pending.chunks), { stream: pending.truncated }), complete: !pending.truncated, truncated: pending.truncated });
+            continue;
+          }
           if (pending.markerId === null) {
             // The target server answers unsupported type 0 after completing
             // sendCmdResponse, including every same-ID multipart packet.

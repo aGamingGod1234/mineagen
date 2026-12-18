@@ -11,7 +11,9 @@ const packet = (id, type, text = '') => {
   payload.writeInt32LE(type, 4);
   body.copy(payload, 8);
   payload[payload.length - 1] = 0;
-  return Buffer.concat([Buffer.from([payload.length, 0, 0, 0]), payload]);
+  const length = Buffer.allocUnsafe(4);
+  length.writeInt32LE(payload.length, 0);
+  return Buffer.concat([length, payload]);
 };
 const readPacket = (socket, onPacket) => {
   let buffered = Buffer.alloc(0);
@@ -221,4 +223,27 @@ test('closing a client cancels a command waiting for another client\'s lock', as
     assert.equal(client.socket, null);
     assert.equal((await stat(commandLock)).isDirectory(), true, 'another client still owns the lock');
   } finally { await client.close(); await stopServer(server); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('skips the completion-marker round trip for single-packet replies under 4096 bytes and keeps it for multipart replies', async () => {
+  const markers = [];
+  const { server, port } = await startServer((socket, request) => {
+    if (request.type === 3) { socket.write(packet(request.id, 2, '')); return; }
+    if (request.type === 0) { markers.push(request.id); socket.write(packet(request.id, 0, '')); return; }
+    if (request.text === 'short') {
+      socket.write(packet(request.id, 0, 'ok'));
+    } else if (request.text === 'long') {
+      socket.write(packet(request.id, 0, 'a'.repeat(4096)));
+      socket.write(packet(request.id, 0, 'tail'));
+    }
+  });
+  const client = new HeadlessRconClient({ host: '127.0.0.1', port, password: 'pw' });
+  try {
+    await client.connect();
+    assert.equal((await client.command('short')).text, 'ok');
+    assert.equal(markers.length, 0, 'single-packet replies under 4096 bytes need no marker round trip');
+    const long = await client.command('long');
+    assert.equal(long.text, 'a'.repeat(4096) + 'tail');
+    assert.equal(markers.length, 1, '4096-byte replies still send the completion marker to collect trailing parts');
+  } finally { await client.close(); await stopServer(server); }
 });
