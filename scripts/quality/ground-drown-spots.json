@@ -1,0 +1,63 @@
+[
+ {
+  "name": "pocket-1",
+  "seed": "368717694",
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:cobblestone",
+    "count": 32
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "monsters": false,
+  "note": "Ground lane, drowning under a ceiling (a2 game 18, main 8 Dec): a sealed flooded pocket (3x3 across, 7 tall, stone ceiling) drains into a dry 1x2 tunnel, as the bot's own observations recorded it. The body breathes on the tunnel floor, then swims east and up into the pocket (the recorded escape took it there); the only air is back down in the tunnel. Reflexes only after that unless a call says otherwise. Counted: deaths. Version 1: no AI call after the entry.",
+  "setup": [
+   "fill {x-8} {y-32} {z-3} {x+6} {y-20} {z+4} minecraft:stone",
+   "fill {x-6} {y-30} {z+0} {x+0} {y-29} {z+0} minecraft:air",
+   "fill {x+1} {y-30} {z-1} {x+3} {y-24} {z+1} minecraft:water",
+   "tp Probe {x-3.5} {y-30} {z+0.5} -90 0"
+  ],
+  "after": {
+   "ms": 4000,
+   "commands": []
+  },
+  "budgetMs": 60000,
+  "holdMs": 45000,
+  "calls": [
+   {
+    "name": "act",
+    "atMs": 0,
+    "arguments": {
+     "actionType": "control",
+     "arguments": {
+      "forward": 1,
+      "strafe": 0,
+      "jump": true,
+      "sneak": false,
+      "sprint": false,
+      "attack": false,
+      "use": false,
+      "yaw": -90,
+      "pitch": -40,
+      "hand": "main",
+      "ticks": 60,
+      "instantLook": true,
+      "selectedSlot": 0
+     }
+    }
+   }
+  ],
+  "expectDamageTaken": 0
+ }
+]
