@@ -21,7 +21,7 @@ const out=resolve(process.argv[2] ?? 'runtime/portal-frame-live');
 const template=process.env.ARENA_HEADLESS_SERVER_TEMPLATE;
 if(!template || !process.env.SLOT_PORT_BASE) throw new Error('Set ARENA_HEADLESS_SERVER_TEMPLATE and launch under slot.sh live');
 const port=Number(process.env.SLOT_PORT_BASE);
-const { server, secret, log, child } = await stageFlatServer({ out, template, jar: join(root, MOD_JAR), port, properties: (port, secret) => `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port+2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port+1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261017\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:plains"}\nspawn-protection=0\nview-distance=5\nsimulation-distance=5\npause-when-empty-seconds=-1\nmax-players=4\n` });
+const { server, secret, log, child } = await stageFlatServer({ out, template, jar: resolve(root, MOD_JAR), port, properties: (port, secret) => `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port+2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port+1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261017\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:plains"}\nspawn-protection=0\nview-distance=5\nsimulation-distance=5\npause-when-empty-seconds=-1\nmax-players=4\n` });
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let rcon,bridge,record,observation,rate;
 const agent='Frame';

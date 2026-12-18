@@ -22,7 +22,7 @@ const template=process.env.ARENA_HEADLESS_SERVER_TEMPLATE;
 if(!template || !process.env.SLOT_PORT_BASE) throw new Error('Set ARENA_HEADLESS_SERVER_TEMPLATE and launch under slot.sh live');
 const port=Number(process.env.SLOT_PORT_BASE);
 // BARTER_JAR compares another build (the base jar) on the same fixture.
-const jar=resolve(process.env.BARTER_JAR ?? join(root,MOD_JAR));
+const jar=resolve(process.env.BARTER_JAR ?? resolve(root,MOD_JAR));
 const { server, secret, log, child } = await stageFlatServer({ out, template, jar, port, manifestExtra: { jar }, properties: (port, secret) => `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port+2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port+1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261021\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:plains"}\nspawn-protection=0\nview-distance=5\nsimulation-distance=5\npause-when-empty-seconds=-1\nmax-players=4\n` });
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let rcon,bridge,record,observation,rate,play=null;

@@ -20,7 +20,7 @@ import { unshownTickRate } from './watch-replay.mjs';
 const root=fileURLToPath(new URL('../..',import.meta.url));
 const out=resolve(process.argv[2] ?? 'runtime/routines/live');
 const template=process.env.ARENA_HEADLESS_SERVER_TEMPLATE;
-const jar=process.env.NETHERBODY_JAR ?? join(root,MOD_JAR);
+const jar=resolve(process.env.NETHERBODY_JAR ?? resolve(root,MOD_JAR));
 if(!template || !process.env.SLOT_PORT_BASE) throw new Error('Set ARENA_HEADLESS_SERVER_TEMPLATE and launch under slot.sh live');
 const portIdx=process.argv.indexOf('--port-base');
 const port=portIdx>=0?Number(process.argv[portIdx+1]):Number(process.env.SLOT_PORT_BASE);

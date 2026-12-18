@@ -28,7 +28,7 @@ const awaySeconds = Number(process.argv[3] ?? 60);
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE;
 if (!template || !process.env.SLOT_PORT_BASE || !process.env.JAVA_HOME) throw new Error('Set ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME and launch under slot.sh live');
 const port = Number(process.env.SLOT_PORT_BASE);
-const jar = resolve(process.env.RESPAWN_RECOVERY_JAR ?? join(root, MOD_JAR));
+const jar = resolve(process.env.RESPAWN_RECOVERY_JAR ?? resolve(root, MOD_JAR));
 const { server, secret, log, child } = await stageFlatServer({ out, template, jar, port, properties: (port, secret) => `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port + 2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port + 1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261024\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:plains"}\nspawn-protection=0\nview-distance=6\nsimulation-distance=6\npause-when-empty-seconds=-1\nmax-players=4\ndifficulty=peaceful\n` });
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const AGENT = 'Recover';
