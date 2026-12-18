@@ -19,6 +19,9 @@
 // recorded model sent it; the spot's holdMs keeps watching (reflexes on, no call) until that long after play starts.
 // Every spot reports lavaSamples: trail samples with lava at the body's
 // feet or head.
+// Every spot reports preplay: damage between setup and placement (the moment the body is put where play starts), damage
+// and distance moved between placement and play start, and damageFromPlacement beside damageTaken (from play start).
+// probe: commands whose replies are kept as terrain truth, run after placement, or before it with probeAt "stand".
 // reachBiome (e.g. "minecraft:warped_forest"): the spot passes when the body itself stands in that biome (its own sampled
 // biome, timed in game ticks from the start: row.reachedTicks) within reachTicks (default 12000), not on FIND_SEEN; a
 // FIND_SEEN from afar is followed by travel_to the seen cell and the call again, as a model does with a far sighting.
@@ -211,13 +214,17 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 				const reply = String(await s.command(atBody(text, base))).slice(0, 160);
 				if (process.env.FIND_SETUP_LOG === "1" || /error|unknown|incorrect|expected|not loaded|no entity/i.test(reply)) console.log(`[${spot.name}] setup: ${atBody(text, base)} -> ${reply}`);
 			}
+			// probeAt "stand": the terrain probes run before placement, so play starts right at placement (a long probe list
+			// after a hazard placement lets the body's escape start before the clock). Default: after placement, as before.
+			row.fixtureAt = base;
+			row.probe = [];
+			const probe = async () => { for (const text of spot.probe ?? []) row.probe.push(String(await s.command(atBody(text, base))).slice(0, 200)); };
+			if (spot.probeAt === 'stand') await probe();
 			if (!spot.after?.commands?.length) await placed();
 			await s.idleSleep(spot.after?.ms ?? 1500);
 			for (const text of spot.after?.commands ?? []) await s.command(atBody(text, base));
 			if (spot.after?.commands?.length) await placed();
-			row.fixtureAt = base;
-			row.probe = [];
-			for (const text of spot.probe ?? []) row.probe.push(String(await s.command(atBody(text, base))).slice(0, 200));
+			if (spot.probeAt !== 'stand') await probe();
 			if (row.probe.length) console.log(`[${spot.name}] probe ${row.probe.join(' | ')}`);
 		}
 		row.start = await pos();

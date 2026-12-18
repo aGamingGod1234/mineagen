@@ -82,6 +82,7 @@
 			}
 		],
 		"expectDamageTaken": 0,
+		"probeAt": "stand",
 		"probe": [
 			"execute in minecraft:the_nether if block -50 66 -107 minecraft:lava",
 			"execute in minecraft:the_nether if block -50 66 -107 minecraft:air",
@@ -367,6 +368,7 @@
 			}
 		],
 		"expectDamageTaken": 0,
+		"probeAt": "stand",
 		"probe": [
 			"execute in minecraft:the_nether if block -49 64 -111 minecraft:lava",
 			"execute in minecraft:the_nether if block -49 64 -111 minecraft:air",
@@ -669,6 +671,7 @@
 			}
 		],
 		"expectDamageTaken": 0,
+		"probeAt": "stand",
 		"probe": [
 			"execute in minecraft:the_nether if block -14 69 -83 minecraft:lava",
 			"execute in minecraft:the_nether if block -14 69 -83 minecraft:air",
@@ -971,6 +974,7 @@
 			}
 		],
 		"expectDamageTaken": 0,
+		"probeAt": "stand",
 		"probe": [
 			"execute in minecraft:the_nether if block -14 69 -83 minecraft:lava",
 			"execute in minecraft:the_nether if block -14 69 -83 minecraft:air",
@@ -1250,6 +1254,7 @@
 			}
 		],
 		"expectDamageTaken": 0,
+		"probeAt": "stand",
 		"probe": [
 			"execute in minecraft:the_nether if block -50 66 -107 minecraft:lava",
 			"execute in minecraft:the_nether if block -50 66 -107 minecraft:air",
@@ -1544,6 +1549,7 @@
 			}
 		],
 		"expectDamageTaken": 0,
+		"probeAt": "stand",
 		"probe": [
 			"execute in minecraft:the_nether if block -14 69 -83 minecraft:lava",
 			"execute in minecraft:the_nether if block -14 69 -83 minecraft:air",
@@ -1829,6 +1835,7 @@
 			}
 		],
 		"expectDamageTaken": 0,
+		"probeAt": "stand",
 		"probe": [
 			"execute in minecraft:the_nether if block -50 66 -107 minecraft:lava",
 			"execute in minecraft:the_nether if block -50 66 -107 minecraft:air",
@@ -2099,6 +2106,7 @@
 			}
 		],
 		"expectDamageTaken": 0,
+		"probeAt": "stand",
 		"probe": [
 			"execute in minecraft:the_nether if block -14 69 -83 minecraft:lava",
 			"execute in minecraft:the_nether if block -14 69 -83 minecraft:air",
