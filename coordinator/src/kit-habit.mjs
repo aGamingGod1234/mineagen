@@ -37,7 +37,8 @@ const NETHER_ARMOUR = ARMOUR.map(piece => Object.freeze({
 	part: new RegExp(`^minecraft:(iron|diamond|netherite)${piece.part.source}`),
 }));
 const NETHER_EQUIPMENT = [{ itemId: 'minecraft:shield', slot: 'offhand', iron: 1, part: /^minecraft:shield$/ }, ...NETHER_ARMOUR];
-export const netherKitEnabled = (environment = process.env) => getSwitch('kit.netherEntry', environment).value;
+export const netherKitEnabled = (environment = process.env) => getSwitch('kit.netherEntry', environment).value
+	&& !getSwitch('plan.goalOnly', environment).value;
 
 export function needsIronLevel(o) {
 	const at = o.position ?? o.player?.position ?? o.player;
@@ -260,9 +261,9 @@ export function nextKitStep(o, { reserved = null, topUp = false, triedIronLevel 
 	return null;
 }
 
-/** MINEAGEN_KIT_HABIT=off turns the habit off (an A/B round's off arm); it is on otherwise. */
+/** In goal-only play the planner chooses when to craft and wear the kit. */
 export function kitHabitEnabled(environment = {}) {
-	return getSwitch('kit.habit', environment).value;
+	return getSwitch('kit.habit', environment).value && !getSwitch('plan.goalOnly', environment).value;
 }
 
 /**

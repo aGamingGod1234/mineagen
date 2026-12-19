@@ -82,6 +82,22 @@ test('after obtain succeeds, the body crafts the missing shield from held iron a
 	assert.ok(!commands.some(c => ['break_block', 'mine_vein', 'navigate_to'].includes(c.actionType) && c.arguments?.blockId !== undefined && /ore/.test(c.arguments.blockId)), 'no mining for kit');
 });
 
+test('goal-only play hands back a bucket or a partial pair without spending the rest of the iron', async t => {
+	const old = process.env.MINEAGEN_PLAN_GOAL_ONLY;
+	process.env.MINEAGEN_PLAN_GOAL_ONLY = 'on';
+	t.after(() => { if (old === undefined) delete process.env.MINEAGEN_PLAN_GOAL_ONLY; else process.env.MINEAGEN_PLAN_GOAL_ONLY = old; });
+	for (const count of [1, 2]) {
+		const { result, commands, items } = await obtainBucket({ kitHabit: true, target: { item: 'bucket', count, timeoutMs: 60000 }, craftRoom: 40 });
+		assert.equal(result.state, count === 1 ? 'SUCCEEDED' : 'FAILED');
+		assert.equal(result.kit, undefined);
+		assert.deepEqual(commands.filter(c => c.actionType === 'craft_table').map(c => c.arguments.recipeId), ['minecraft:bucket']);
+		assert.equal(items.find(row => row.itemId === 'minecraft:iron_ingot')?.count, 1);
+	}
+	const shield = await obtainBucket({ kitHabit: true, target: { item: 'shield' } });
+	assert.equal(shield.result.state, 'SUCCEEDED');
+	assert.equal(shield.items.find(row => row.itemId === 'minecraft:shield')?.slot, 6, 'explicit craft without a follow-up equip');
+});
+
 test('with the habit off, or with the body hurt, obtain hands back exactly as before', async () => {
 	for (const options of [{ kitHabit: false }, { kitHabit: true, health: 9 }]) {
 		const { result, commands } = await obtainBucket(options);

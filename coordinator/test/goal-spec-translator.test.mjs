@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 
 import { GoalSpecTranslator, buildGoalSpecTranslatorPrompt, fallbackCompiledDragonGoal, localGoalSpecFeedback } from '../src/goal-spec-translator.mjs';
+import { GOAL_SPEC_PROPOSAL_SCHEMA } from '../src/goal-spec.mjs';
 import { goalSpecInstructions } from '../src/codex-service.mjs';
 import { LiveTaskViews, validateTaskPlan } from '../src/live-task-view.mjs';
 import { emptyKnown, evaluatePlanCheck, parsePlanCheck } from '../src/plan-checks.mjs';
@@ -193,6 +194,37 @@ test('Luna supplies structured advice in the existing request while invalid opti
 	plan.steps[0].dependsOn = ['iron'];
 	const withoutAdvice = await translator.translate(REQUEST);
 	assert.deepEqual(withoutAdvice.plan.steps[0].dependsOn, []); assert.equal(withoutAdvice.predicate.itemId, 'minecraft:iron_pickaxe');
+});
+
+test('goal-only translation keeps the completion check and drops route advice even if returned', async t => {
+	const previous = process.env.MINEAGEN_PLAN_GOAL_ONLY;
+	t.after(() => {
+		if (previous === undefined) delete process.env.MINEAGEN_PLAN_GOAL_ONLY;
+		else process.env.MINEAGEN_PLAN_GOAL_ONLY = previous;
+	});
+	const dragon = { ...REQUEST, originalRequest: 'Beat the game.', candidateIds: ['minecraft:ender_dragon'] };
+	const plan = { steps: [{ id: 'iron', label: 'Get iron', kind: 'manual', status: 'pending', dependsOn: [], detail: '', evidence: null, check: null }] };
+	const calls = [];
+	const translator = new GoalSpecTranslator({ generate: async input => {
+		calls.push(input);
+		return { requestId: dragon.requestId, summary: 'Defeat the dragon.', predicate: { type: 'operator_confirmed' }, plan };
+	} });
+	process.env.MINEAGEN_PLAN_GOAL_ONLY = 'on';
+	const proposal = await translator.translate(dragon);
+	assert.equal(calls.length, 1);
+	assert.deepEqual(calls[0].request, dragon);
+	assert.deepEqual(calls[0].schema, GOAL_SPEC_PROPOSAL_SCHEMA);
+	assert.doesNotMatch(goalSpecInstructions(), /\bplan\b|milestones|prerequisite checks/i);
+	assert.doesNotMatch(calls[0].prompt, /\bplan\b|dependsOn|lava floors|pearl step|blaze_rod|iron capability/i);
+	assert.match(calls[0].prompt, /Preserve compound factual requests/);
+	assert.deepEqual(proposal, { requestId: dragon.requestId, summary: 'Defeat the dragon.',
+		predicate: { type: 'entity_killed_by_agent', entityType: 'minecraft:ender_dragon', afterGoalStart: true } });
+	const unlisted = new GoalSpecTranslator({ generate: async () => ({ ...proposal, plan }) });
+	await assert.rejects(unlisted.translate(REQUEST), { code: 'UNLISTED_GOAL_IDENTIFIER' });
+	process.env.MINEAGEN_PLAN_GOAL_ONLY = 'off';
+	assert.deepEqual((await translator.translate(dragon)).plan, plan);
+	assert.ok(calls[1].schema.required.includes('plan'));
+	assert.match(calls[1].prompt, /iron capability milestone/);
 });
 
 test('emitted goal output schema meets strict structured-output rules at every object node', async () => {

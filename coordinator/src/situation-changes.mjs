@@ -3,6 +3,7 @@
 // The comparison is against the last delivered state, so a change that reverts between wakes is never reported and a
 // failed delivery keeps its changes owed. The line adds no wakes: it rides on whichever wake comes next.
 
+import { getSwitch } from './switches.mjs';
 import { dayPhase } from './situation-facts.mjs';
 
 export const SITUATION_CHANGED_FIELD = 'changed';
@@ -109,14 +110,14 @@ export function situationChanges(before, after, { died = false, hpReported = fal
 	// After a death the wake's recovery facts list every lost stack, so the line only names what the loss breaks.
 	const moved = before.dimension !== after.dimension;
 	// A respawn in another dimension is one fact: where the body now is.
-	if (died) add('death', `respawned${moved ? ` in ${bare(after.dimension)}` : ''}${lost.length === 0 ? ' after death' : ' without pre-death gear: steps needing it are unmet'}`);
+	if (died) add('death', `respawned${moved ? ` in ${bare(after.dimension)}` : ''}${lost.length === 0 ? ' after death' : getSwitch('plan.goalOnly').value ? ' without pre-death gear' : ' without pre-death gear: steps needing it are unmet'}`);
 	if (moved && !died) add('dimension', `dimension ${bare(before.dimension)}->${bare(after.dimension)}`);
 	else if (!moved && before.biomeFamily !== null && after.biomeFamily !== null && before.biomeFamily !== after.biomeFamily) add('biome', `biome ${bare(before.biome)}->${bare(after.biome)}`);
 	if (before.night !== null && after.night !== null && before.night !== after.night) {
 		// The observed turn only: which mobs spawn depends on difficulty, gamerules, light and spawn rules this line does not see.
 		add('time', after.night ? 'night began' : 'dawn');
 	}
-	if (lost.length > 0 && !died) add('gear', `lost ${itemList(lost)}: steps needing ${lost.length === 1 ? 'it' : 'them'} are unmet`);
+	if (lost.length > 0 && !died) add('gear', getSwitch('plan.goalOnly').value ? `lost ${itemList(lost)}` : `lost ${itemList(lost)}: steps needing ${lost.length === 1 ? 'it' : 'them'} are unmet`);
 	if (!died && !hpReported && before.health !== null && after.health !== null && before.health + before.absorption - after.health - after.absorption >= LARGE_DROP) {
 		add('health', `health ${before.health}->${after.health}${before.absorption === after.absorption ? '' : `, absorption ${before.absorption}->${after.absorption}`}`);
 	}

@@ -1298,7 +1298,7 @@ export class NativeToolRuntime {
 	 * per life in a world, so an obtain that cannot finish never keeps the bot out of the portal.
 	 */
 	#portalStockGate(record, request, { kitReady = false } = {}) {
-		if (this.#portalStock === null || !getSwitch('stock.portalGate').value) return null;
+		if (this.#portalStock === null || !getSwitch('stock.portalGate').value || getSwitch('plan.goalOnly').value) return null;
 		const tool = request.tool;
 		const walks = tool?.kind === 'sequence' && Array.isArray(tool.actions) ? tool.actions
 			: ['action', 'start_action', 'replace_action'].includes(tool?.kind) ? [tool] : [];
@@ -1343,7 +1343,7 @@ export class NativeToolRuntime {
 	 * are turned per life in a world, so a seed with no animals never keeps the bot on the surface.
 	 */
 	#descentStockGate(record, request) {
-		if (this.#descentStock === null || !getSwitch('stock.descentGate').value) return null;
+		if (this.#descentStock === null || !getSwitch('stock.descentGate').value || getSwitch('plan.goalOnly').value) return null;
 		const tool = request.tool;
 		const latest = this.#observations.get(record.agentId)?.observation;
 		// Not while something is attacking: a turned call would send the bot hunting under fire.
@@ -1736,6 +1736,7 @@ export class NativeToolRuntime {
 	 * in reach seen since joins them. neededNames() gives the needed resource names; it is asked only when a new vein is in reach.
 	 */
 	stepOreLead(record, observation, neededNames) {
+		if (getSwitch('plan.goalOnly').value) return null;
 		const active = this.#actions.get(record.agentId);
 		if (active === undefined || active.goalRevision !== record.goalRevision || active.engineActionId !== undefined
 			|| active.cancelling === true || active.cancellationUncertain === true) return null;
@@ -3324,7 +3325,7 @@ export class NativeToolRuntime {
 		// COMBAT-2: a failed obtain that still changed what is held (iron mined before the search gave out) keeps the kit
 		// too; a time-out or a stop for danger does not, and a failure that changed nothing has nothing new to keep.
 		const changed = result?.state === 'FAILED' && held !== null && inventoryKey(this.#observations.get(record.agentId)?.observation) !== held;
-		if (!this.#kitHabit || !(result?.state === 'SUCCEEDED' || changed) || interrupted() || !current()) return result;
+		if (!this.#kitHabit || getSwitch('plan.goalOnly').value || !(result?.state === 'SUCCEEDED' || changed) || interrupted() || !current()) return result;
 		// The kit habit (kit-habit.mjs): from what is held, keep a shield, armour and food in reach before handing back.
 		// What this obtain handed back is kept from kit crafts (obtain iron_ingot count 3 keeps its 3 ingots).
 		const asked = resolveObtainItem(tool.arguments?.item ?? '');
@@ -4036,13 +4037,13 @@ export class NativeToolRuntime {
 			goalRevision: record.goalRevision, actionType: active.actionType, arguments: active.arguments, state, reasonCode, ...this.#failureStamp(observation) });
 		const rawMessage = payload.message === undefined ? undefined : String(payload.message).slice(0, 2_048);
 		let message = state === 'SUCCEEDED' && reasonCode === 'PORTAL_LIT' && active.actionType === 'build'
-			&& active.arguments?.structure === 'nether_portal' && active.dimension === 'minecraft:overworld'
+			&& active.arguments?.structure === 'nether_portal' && active.dimension === 'minecraft:overworld' && !getSwitch('plan.goalOnly').value
 			? `Next stage: ${PORTAL_ENTRY_NEXT}; ${portalEntryPrep()}.${rawMessage ? ` ${rawMessage}` : ''}`.slice(0, 2_048) : rawMessage;
 		const currentBody = this.#observations.get(record.agentId)?.observation;
 		const partialFrame = /; frame at (-?\d+),(-?\d+),(-?\d+) axis ([xz]): [1-9]\/10 cells seen cast\b/.exec(rawMessage ?? '');
 		if (state === 'FAILED' && ['NO_STAND_SPOT', 'FRAME_CELL_UNSEEN', 'FRAME_CELL_BLOCKED', 'NO_LAVA_IN_REACH'].includes(reasonCode)
 			&& active.actionType === 'cast_obsidian' && active.arguments?.frame === true && active.dimension === 'minecraft:overworld'
-			&& !active.cancelling && !active.interruptedBy && !active.suppressCastResumeAdvice && partialFrame
+			&& !active.cancelling && !active.interruptedBy && !active.suppressCastResumeAdvice && partialFrame && !getSwitch('plan.goalOnly').value
 			&& !this.#armedDangerInterrupts.has(record.agentId) && this.#blockingToolRuns.get(record.agentId)?.interruptedBy !== 'danger'
 			&& observation?.death == null && observation?.status !== 'PLAYER_DEAD' && observation?.player?.dead !== true
 			&& !(observation?.player?.health <= 0)

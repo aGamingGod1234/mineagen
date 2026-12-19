@@ -4436,7 +4436,7 @@ export class DynamicCoordinator extends EventEmitter {
 				...(entry.correctiveFeedback === null ? {} : { correctiveFeedback: entry.correctiveFeedback }),
 			});
 			if (entry.proposal.plan !== undefined) {
-				this.#taskViews.suggest(entry.agentId, entry.request.originalRequest, entry.proposal.plan);
+				if (!getSwitch('plan.goalOnly').value) this.#taskViews.suggest(entry.agentId, entry.request.originalRequest, entry.proposal.plan);
 				const { plan, ...wireProposal } = entry.proposal;
 				entry.proposal = wireProposal;
 			}
@@ -4703,7 +4703,7 @@ export class DynamicCoordinator extends EventEmitter {
 			// The same rule buildNativeEventInput uses to attach the healing section, which states natural regeneration.
 			healingReported: nativeEvent?.healing != null || HEALING_EVENT_TRIGGERS.has(trigger) || trigger === 'damage' && burnFacts(observation?.player) !== null,
 			lavaReported: inHazardContact(observation?.player),
-			strategyTopic: strategyReference.situationStrategyTopic?.(observation) ?? null,
+			strategyTopic: getSwitch('plan.goalOnly').value ? null : strategyReference.situationStrategyTopic?.(observation) ?? null,
 			// Danger wakes carry the uncovered dangers in their own field; the line names a change of them on other wakes.
 			uncovered, uncoveredReported: contextsOwed || DANGER_DECISION_TRIGGERS.has(trigger) || trigger === 'low_health',
 		});

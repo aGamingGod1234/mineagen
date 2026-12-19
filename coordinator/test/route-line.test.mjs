@@ -188,6 +188,10 @@ test('in a warped forest with pearls short, the route names the hunt there befor
 	const forest = at([['blaze_rod', 2]], 'minecraft:warped_forest');
 	assert.match(forest, /^usual next step: hunt here first: fight_until minecraft:enderman untilItem minecraft:ender_pearl untilCount 15; call it again after a hand-back; then find a fortress for 8 blaze_rods/);
 	assert.ok(Buffer.byteLength(forest) <= ROUTE_BYTES);
+	const seen = sample([...FIT, ['blaze_rod', 2]], { dimension: 'minecraft:the_nether' });
+	seen.world.biome = 'minecraft:warped_forest';
+	assert.equal(routeLine({ observation: seen, known: emptyKnown(), evaluate: evaluatePlanCheck,
+		environment: { MINEAGEN_PLAN_GOAL_ONLY: 'on' } }), null);
 	assert.match(at([['blaze_rod', 8], ['ender_pearl', 3]], 'minecraft:warped_forest'), /untilCount 15; call it again after a hand-back \(rods 8\/8/);
 	// Pearls met, another biome, or the biome hidden: the line as before.
 	assert.match(at([['blaze_rod', 2], ['ender_pearl', 15]], 'minecraft:warped_forest'), /find a fortress and fight_until 8 blaze_rods/);

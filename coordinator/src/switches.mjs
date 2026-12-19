@@ -219,6 +219,16 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'prep.rulesOff', env: 'MINEAGEN_PREP_RULES_OFF', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'Turns the Nether preparation rules off as one group (stock.foodFloor, stock.portalGate, stock.descentGate, kit.netherEntry, kit.ironTripArmour) and drops the kit sentence from the in-game instructions, for an A/B of the rules together.',
 		readers: ['coordinator/src/switches.mjs resolveOne (per call)', 'coordinator/src/minecraft-agent-workspace.mjs #prepare (per workspace)'] }),
+	entry({ name: 'plan.goalOnly', env: 'MINEAGEN_PLAN_GOAL_ONLY', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+		reason: 'Let the player choose its own route and gear without suggested plans or automatic kit detours. Preserve body safety and goal verification.',
+		readers: [
+			'coordinator/src/claude-service.mjs', 'coordinator/src/codex-service.mjs', 'coordinator/src/dynamic-main.mjs', 'coordinator/src/dragon-fight-facts.mjs',
+			'coordinator/src/goal-spec-translator.mjs', 'coordinator/src/kit-habit.mjs', 'coordinator/src/live-task-view.mjs',
+			'coordinator/src/minecraft-agent-workspace.mjs', 'coordinator/src/minecraft-control-reference.mjs', 'coordinator/src/native-minecraft-tools.mjs',
+			'coordinator/src/native-tool-runtime.mjs', 'coordinator/src/obtain-runner.mjs', 'coordinator/src/respawn-recovery.mjs', 'coordinator/src/situation-changes.mjs',
+			'coordinator/src/skill-fits.mjs', 'coordinator/src/wake-body-facts.mjs', 'coordinator/src/wake-input.mjs', 'coordinator/src/work-notices.mjs',
+		],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Paired games show earlier Nether entry, closer spawner approaches or more rods without additional deaths.' } }),
 	// coordinator/src/kit-habit.mjs kitHabitEnabled(environment): per call.
 	entry({ name: 'kit.habit', env: 'MINEAGEN_KIT_HABIT', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Keeps a shield, iron armour and food in reach after each obtain; off is the A/B off arm (#32).',

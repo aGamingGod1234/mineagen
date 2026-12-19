@@ -102,7 +102,10 @@ export class LiveTaskViews {
   if (sources !== null && typeof sources !== 'function') throw new TypeError('Live task view sources must be a function');
   this.#directory = directory; this.#now = now; this.#sources = sources; this.#progressTiming = progressTiming; this.#instincts = instincts === true;
  }
- suggest(agentId, goal, plan) { const checked=validateTaskPlan(plan); for(const step of checked.steps) step.status='pending'; this.#advice.set(`${agentId}:${goal}`, checked); }
+ suggest(agentId, goal, plan) {
+  if (getSwitch('plan.goalOnly').value) return;
+  const checked=validateTaskPlan(plan); for(const step of checked.steps) step.status='pending'; this.#advice.set(`${agentId}:${goal}`, checked);
+ }
  #state(record) {
   const identity = taskIdentity(record);
   let state = this.#states.get(record.agentId);
@@ -120,7 +123,7 @@ export class LiveTaskViews {
  }
  async #load(record, state) {
   if (!state.worldId) return;
-  const scope = createHash('sha256').update(JSON.stringify([state.worldId, record.agentId, state.goal])).digest('hex');
+  const scope = planScope(state.worldId, record.agentId, state.goal);
   if (state.scope === scope) { await state.loading; return; }
   state.scope = scope;
   state.loading = (async () => {
@@ -494,6 +497,7 @@ export class LiveTaskViews {
   // Every read re-checks each step against the current inventory, armour, dimension and placements (plan-drop credit included).
   if (tool.operation === 'read' && this.#reconcile(state)) { state.revision++; this.#save(state); }
   const checked = planEvidence(state.plan, authored);
+  if (getSwitch('plan.goalOnly').value) return { goal: state.goal, revision: state.revision, plan: structuredClone(state.plan), advisory: true, ...(checked === null ? {} : { checked }) };
   const facts = planProgress(state.plan), open = facts ? openOrder(state.plan, facts, state.observation, state.known, state.liveInventory, state.liveDimension) : [];
   const first = state.plan?.steps.find(s => s.id === state.intent?.step && s.status !== 'complete') ?? state.plan?.steps.find(s => s.id === open[0]);
   // The whole requirement chain, uncut, for the step the wake line abbreviates.
@@ -603,7 +607,7 @@ export class LiveTaskViews {
   }
   if (!state.plan) for (const name of textResources(record.currentGoal ?? '')) add(name);
   const items = o?.inventory?.items;
-  if ((routeGoal(record.currentGoal) || routeGoal(state.goal)) && o?.world?.dimension === 'minecraft:overworld' && Array.isArray(items)
+  if (!getSwitch('plan.goalOnly').value && (routeGoal(record.currentGoal) || routeGoal(state.goal)) && o?.world?.dimension === 'minecraft:overworld' && Array.isArray(items)
    && routeIronShort(o.inventory) > 0) add('iron');
   return names;
  }
@@ -634,7 +638,7 @@ export class LiveTaskViews {
   }
   // An open Nether entry needs a 10-obsidian frame (held obsidian plus the best seen unlit frame here).
   const items = state.observation?.inventory?.items, dimension = state.observation?.world?.dimension;
-  if (frame && nether && Array.isArray(items) && !needs.some(n => n.id === 'minecraft:obsidian') && !(state.known.frames ?? []).some(f => f.lit && f.dimension === dimension)) {
+  if (frame && nether && !getSwitch('plan.goalOnly').value && Array.isArray(items) && !needs.some(n => n.id === 'minecraft:obsidian') && !(state.known.frames ?? []).some(f => f.lit && f.dimension === dimension)) {
    const held = items.filter(i => i?.itemId === 'minecraft:obsidian').reduce((n, i) => n + (i.count > 0 ? i.count : 0), 0);
    const framed = (state.known.frames ?? []).filter(f => f.dimension === dimension).reduce((n, f) => Math.max(n, f.obsidian), 0);
    if (held + framed < 10) needs.push({ id: 'minecraft:obsidian', have: held + framed, need: 10 });
@@ -1020,7 +1024,7 @@ export class LiveTaskViews {
    this.#states.set(record.agentId, state);
    // Clear a reused task file immediately, even if the coordinator restarts before the first new sample.
    if (previous?.worldId) {
-    state.scope = createHash('sha256').update(JSON.stringify([previous.worldId, record.agentId, state.goal])).digest('hex');
+    state.scope = planScope(previous.worldId, record.agentId, state.goal);
     this.#save(state); state.scope = null;
    }
   }
@@ -1270,7 +1274,7 @@ const EYE_LEAD = /(^| )(seen:minecraft:stronghold|in:minecraft:the_end)( |$)/;
 // for it only while the last live dimension is known and is neither the Nether nor the End.
 function eyesLead(plan, open, observation, held, heldDimension) {
  const items = observation?.inventory?.items ?? (heldDimension && !BED_UNSAFE.has(heldDimension) ? held : null) ?? [];
- if (!getSwitch('route.eyesHold').value || !items.some(r => r?.itemId === 'minecraft:ender_eye' && r.count > 0)) return [...open];
+ if (getSwitch('plan.goalOnly').value || !getSwitch('route.eyesHold').value || !items.some(r => r?.itemId === 'minecraft:ender_eye' && r.count > 0)) return [...open];
  // The stronghold step is taken from the whole plan, not only the open steps: a plan whose stronghold step depends on
  // 12 eyes closes it once the eyes fall short, which is the case this is for. The End step leads only once open.
  const lead = plan.steps.filter(s => s.status !== 'complete' && EYE_LEAD.test(s.check ?? '') && (open.includes(s.id) || /(^| )seen:minecraft:stronghold( |$)/.test(s.check))).map(s => s.id);
@@ -1294,6 +1298,7 @@ export function openOrder(plan, facts, observation, known = null, held = null, h
  const manual = s => s.check === null && s.kind === 'manual';
  const steps = facts.open.map(id => byId.get(id)).filter(s => !(s.check ?? '').split(' ').includes('spawn:bed')
   && !(manual(s) && s.dependsOn.length && s.dependsOn.every(d => facts.skipped[d])));
+ if (getSwitch('plan.goalOnly').value) return steps.map(s => s.id);
  const sighted = (s, seen = new Set()) => s.dependsOn.reduce((n, d) => {
   const p = byId.get(d); if (!p || seen.has(d)) return n; seen.add(d);
   return n + (p.status === 'complete' && /(^| )seen:/.test(p.check ?? '') ? 1 : 0) + sighted(p, seen);
@@ -1327,6 +1332,13 @@ function requirementItem(term, items) {
   return { id: `minecraft:${need?.id ?? `${term.tier}_boots`}`, count: need?.count ?? 0, alternative: true, ...(carried.length ? { fact: `${carried.join('|')} carried, not worn` } : {}) };
  }
  return null;
+}
+// A restart must not seed a goal-only session with an old translator's plan.
+// Preserve the normal save key and let the player keep its own plans in either mode.
+function planScope(worldId, agentId, goal) {
+ const key = [worldId, agentId, goal];
+ if (getSwitch('plan.goalOnly').value) key.push('goalOnly');
+ return createHash('sha256').update(JSON.stringify(key)).digest('hex');
 }
 function taskIdentity(record) {
  if (record.currentGoalSpec?.fingerprint) return `spec:${record.currentGoalSpec.fingerprint}`;

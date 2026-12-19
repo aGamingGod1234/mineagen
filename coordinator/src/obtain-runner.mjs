@@ -679,6 +679,8 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			return result;
 		}) };
 	const asked = shortId(String(item).trim().toLowerCase().replace(/[\s-]+/g, '_'));
+	// A chosen obtain still plans its whole recipe. Only the route's additional supplies are optional.
+	const stockTrip = OBTAIN_COSTS && !getSwitch('plan.goalOnly').value;
 	const fluid = FILLS[asked] ?? null;
 	const target = fluid !== null ? { ids: [asked], label: asked } : resolveObtainItem(item, index);
 	if (target.ids.length === 0) return { state: 'FAILED', reasonCode: 'NO_SUCH_ITEM', message: `No item named ${item} in the game data${target.candidates?.length ? `; did you mean ${target.candidates.slice(0, 5).join(', ')}?` : ''}` };
@@ -2086,7 +2088,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			const places = OBTAIN_COSTS ? seenPlaces(o) : null;
 			// The food the trip down still lacks: a village's bread is then worth the visit before the trip, not after; with a
 			// full bar's worth held, none is.
-			const foodShort = OBTAIN_COSTS ? tripFoodShort(counts) : 0;
+			const foodShort = stockTrip ? tripFoodShort(counts) : 0;
 			plan = planObtain(goal, { held, seen, stations, index, coalFirst, dimension: o.world?.dimension, loot, gear: gearOf(o), places, food: foodShort });
 			lastPlan = plan;
 			// What the plan weighed, once per change: the loot it knew of and the way each need takes.
@@ -2094,7 +2096,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			if (weighed !== lastWeighed) { lastWeighed = weighed; step(weighed); }
 			// At the ore for an iron tool, the rest of the route's kit iron comes in the same trip: a second trip down for
 			// the shield's, buckets' and flint and steel's iron costs the whole descent again.
-			const extra = OBTAIN_COSTS && !topUp ? kitIronExtra(o, plan) : 0;
+			const extra = stockTrip && !topUp ? kitIronExtra(o, plan) : 0;
 			if (extra > 0) kitTrip = true;
 			if (extra > 0) plan = planObtain({ ...goal, also: [{ ids: ['raw_iron'], count: extra }] }, { held, seen, stations, index, coalFirst, dimension: o.world?.dimension, loot, gear: gearOf(o), places, food: foodShort });
 			// The wood kept back for the next pickaxes never sends the body up for wood from under cover: there it is spent

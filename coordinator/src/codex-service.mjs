@@ -6,6 +6,7 @@ import { CodexStdioTransport, CodexProtocolError, codexTurnError, isCodexAllowan
 import { presentFailures, toolErrorResult } from './failure-schema.mjs';
 import { arenaScriptDiagnosticFields, arenaScriptDiagnosticSummary } from './arena-script/errors.mjs';
 import { DEFAULT_AGENT_CAP, DEFAULT_SERVICE_TIER } from './constants.mjs';
+import { getSwitch } from './switches.mjs';
 import { parseDecision } from './decision-parser.mjs';
 import { ModelCatalogCache } from './model-catalog-cache.mjs';
 import { parseCodexAccount, parseCodexRateLimits } from './provider-discovery.mjs';
@@ -523,6 +524,11 @@ export class CodexService {
 }
 
 export function nativeInstructions(minecraftInstructions, skillInstructions = '', agentInstructions = NATIVE_AGENT_INSTRUCTIONS) {
+	if (getSwitch('plan.goalOnly').value) agentInstructions = agentInstructions
+		.replace(/^On start, changed or failure .*\n\n/m, '')
+		.replace(' batch known steps in one sequence or do_step, next read in inspectAfter; reuse facts.', ' reuse facts.')
+		.replace(' Give repeat work to one background do_step; chain known next steps with after:<actionId>.', '')
+		.replace(' Reclaim workstations.', '');
 	if (minecraftInstructions === '') return agentInstructions;
 	return `${agentInstructions}\n\nWorkspace instructions for this Minecraft body (authoritative):\n${minecraftInstructions}${skillInstructions === '' ? '' : `\n\nBundled minecraft-control skill (already loaded; no filesystem read needed):\n${skillInstructions}`}`;
 }
@@ -2083,6 +2089,7 @@ function assertReconciliationActive(signal) {
 }
 
 export function goalSpecInstructions() {
+	if (getSwitch('plan.goalOnly').value) return 'Translate one player request into one bounded Minecraft goal predicate. Use only caller-supplied identifiers for the final predicate. Return only schema-valid JSON.';
 	return 'Translate one player request into one bounded Minecraft goal predicate with an advisory plan. Use only caller-supplied identifiers for the final predicate; prerequisite checks may use ordinary Minecraft identifiers. Suggest short capability milestones with minimal verifiable outcomes, not methods or stockpile quotas. The controlling model chooses and revises all actions and routes. Return only schema-valid JSON.';
 }
 

@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { applyWindowsOwnerOnlyDacl } from './private-artifact-permissions.mjs';
+import { controlReferenceInstructions } from './minecraft-control-reference.mjs';
 import { getSwitch } from './switches.mjs';
 
 const AGENTS_TEMPLATE = 'AGENTS.md';
@@ -21,6 +22,17 @@ const HUNGER_RULE = 'At hunger or health <=14/20, eat or get food before moving 
 const HUNGER_NEAR = 'At hunger or health <=14/20, eat carried food or get nearby food, then resume.';
 
 export function agentInstructions(text, environment = process.env) {
+	// Apply before door and preparation substitutions, which address the omitted route.
+	if (getSwitch('plan.goalOnly', environment).value) return text
+		.replace(/^# The route\r?\n[\s\S]*?(?=^# Survival\r?$)/m, '')
+		.replace(' Between steps you think about the route, not single blocks or moves.', '')
+		.replace(' After a death, recover drops if safe or rebuild.', '')
+		.replace(/ A step is a whole piece of work taking minutes: .*?\. verb is /, ' verb is ')
+		.replace('; use it first.', '.')
+		.replace(', the goal changes, or needed ore comes within a short detour (a wake, or a moveTo or travelTo result)', ' or the goal changes')
+		.replace(' (now.intent)', '')
+		.replace(/ When the next step is certain, .*$/m, '')
+		.replace(/ When the body stopped it, .*$/m, '');
 	const door = getSwitch('portal.door', environment).value;
 	const rulesOff = getSwitch('prep.rulesOff', environment).value;
 	if (!door && !rulesOff) return text;
@@ -36,6 +48,20 @@ export function agentInstructions(text, environment = process.env) {
 		swap(KIT_FOLLOW, '');
 	}
 	return text;
+}
+
+export function skillInstructions(text, environment = process.env) {
+	if (!getSwitch('plan.goalOnly', environment).value) return text;
+	return text
+		.replace(/^Use the plan already shown .*\r?\n\r?\n/m, '')
+		.replace(/^## Preparation and travel\r?\n[\s\S]*?(?=^Raw forward\+jump)/m, '')
+		.replace(' Control topic routines gives casting, placement, bridging and blaze mechanics only.', '')
+		.replace(/ Compare recovering earlier equipment .*?(?= Multiple death sites)/, '')
+		.replace(' A removed bottom log leaves the next at head height.', '')
+		.replace(' like #minecraft:base_stone_overworld', '')
+		.replace(', compare fresh accepted sources and choose the nearest reachable one.', '.')
+		.replace(' for semantics and examples', ' for semantics')
+		.replace(' Examples show syntax; use observed targets, handles, revisions and fingerprints.', '');
 }
 
 const permissionsConfig = (workspaceRoot) => `default_permissions = "minecraft"
@@ -154,22 +180,22 @@ export class MinecraftAgentWorkspace {
 		}
 		await this.#replaceContent(permissionsConfig(workspaceRoot), path.join(this.codexHome, 'config.toml'), 0o600);
 		const instructions = agentInstructions(await this.#readTemplate(AGENTS_TEMPLATE));
-		const skillInstructions = await this.#readTemplate(SKILL_TEMPLATE);
+		const skill = skillInstructions(await this.#readTemplate(SKILL_TEMPLATE));
 		await this.#replace(AGENTS_TEMPLATE, path.join(workspaceRoot, AGENTS_TEMPLATE), instructions);
-		await this.#replace(SKILL_TEMPLATE, path.join(skillRoot, 'SKILL.md'), skillInstructions);
+		await this.#replace(SKILL_TEMPLATE, path.join(skillRoot, 'SKILL.md'), skill);
 		// References remain readable within the same dedicated capability root,
 		// without joining the always-loaded instructions or widening permissions.
 		const controlReference = await this.#readOptionalTemplate(CONTROL_REFERENCE_TEMPLATE);
 		if (controlReference !== null) {
 			await this.#operation('mkdir', path.join(skillRoot, 'references'), { recursive: true });
-			await this.#replace(CONTROL_REFERENCE_TEMPLATE, path.join(skillRoot, 'references', 'control-reference.md'), controlReference);
+			await this.#replace(CONTROL_REFERENCE_TEMPLATE, path.join(skillRoot, 'references', 'control-reference.md'), controlReferenceInstructions(controlReference));
 		}
 		return {
 			cwd: workspaceRoot,
 			codexHome: this.codexHome,
 			permissionProfile: 'minecraft',
 			instructions,
-			skillInstructions,
+			skillInstructions: skill,
 			selectedCapabilityRoots: [{
 				id: 'minecraft-control',
 				location: { type: 'environment', environmentId: 'local', path: skillRoot },
