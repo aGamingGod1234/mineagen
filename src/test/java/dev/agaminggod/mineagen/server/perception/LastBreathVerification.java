@@ -61,6 +61,32 @@ public final class LastBreathVerification {
 		other.step(new BlockPos(5, 70, 5), false, OVERWORLD);
 		other.step(new BlockPos(5, 69, 5), true, OVERWORLD);
 		checks += check(other.wayBack(new BlockPos(5, 69, 5), OVERWORLD).size() == 2, "and the next breath keeps a new one");
+		var door = new BlockPos(0, 35, 0);
+		var wet = door.east();
+		LastBreath pocket = new LastBreath();
+		pocket.step(door, false, OVERWORLD);
+		pocket.step(wet, false, OVERWORLD);
+		pocket.step(wet, true, OVERWORLD);
+		pocket.step(wet.above(), true, OVERWORLD);
+		pocket.step(wet.above(2), true, OVERWORLD);
+		checks += check(pocket.entry(wet.above(2), OVERWORLD) == null, "keep following the longer trail down");
+		pocket.step(wet.above(), true, OVERWORLD);
+		checks += check(door.equals(pocket.entry(wet.above(), OVERWORLD)), "return through the dry side of the entrance");
+		checks += check(pocket.wayBack(wet.above(), OVERWORLD).equals(List.of(wet.above(), wet)), "ordinary trail stays intact");
+		pocket.step(wet, true, OVERWORLD);
+		checks += check(door.equals(pocket.entry(wet, OVERWORLD)), "keep crossing even after reaching the flooded breath cell");
+		pocket.step(wet.east(), true, OVERWORLD);
+		checks += check(pocket.entry(wet.east(), OVERWORLD) == null, "do not cut across a lateral return");
+		pocket.step(wet, true, OVERWORLD);
+		pocket.forget();
+		checks += check(pocket.entry(wet, OVERWORLD) == null, "a stalled return also forgets the doorway");
+		pocket.step(door, false, OVERWORLD);
+		pocket.step(wet.above(), false, OVERWORLD);
+		checks += check(pocket.entry(wet.above(), OVERWORLD) == null, "a diagonal step is not a level crossing");
+		pocket.step(wet, false, OVERWORLD);
+		pocket.step(door, false, OVERWORLD);
+		pocket.step(door.above(), true, "minecraft:the_nether");
+		checks += check(pocket.entry(door.above(), "minecraft:the_nether") == null, "a doorway cannot cross dimensions");
 		return checks;
 	}
 

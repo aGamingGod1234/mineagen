@@ -150,6 +150,16 @@ public final class WaterAirFactsVerification {
 				"stand up in the current here instead of swimming back into deeper water");
 		var down = java.util.List.of(eye, eye.below());
 		check(WaterAirFacts.floodedBelow(tunnel, down), "the last breath directly below is now submerged under the roof");
+		cells.put(eye.above(), Cell.WATER);
+		check(WaterAirFacts.floodedBelow(tunnel, down), "avoid dipping back into water one block before reaching the roof");
+		for (var other : new Cell[] { Cell.UNKNOWN, Cell.OPEN, Cell.WATER }) {
+			cells.put(eye.above(2), other);
+			check(!WaterAirFacts.floodedBelow(tunnel, down), "a taller roof must be confirmed, saw " + other);
+		}
+		cells.remove(eye.above(2));
+		cells.put(eye.above(), Cell.UNKNOWN);
+		check(!WaterAirFacts.floodedBelow(tunnel, down), "the extra layer of water must also be known");
+		cells.remove(eye.above());
 		check(!WaterAirFacts.floodedBelow(tunnel, java.util.List.of(eye, eye.below(), eye.below().east())),
 				"a longer trail can lead down and out");
 		check(!WaterAirFacts.floodedBelow(tunnel, java.util.List.of(eye, eye.east())), "keep a horizontal way back");
@@ -157,7 +167,7 @@ public final class WaterAirFactsVerification {
 		check(!WaterAirFacts.floodedBelow(tunnel, down), "do not discard air below");
 		cells.put(eye.below(), Cell.UNKNOWN);
 		check(!WaterAirFacts.floodedBelow(tunnel, down), "water below must be confirmed");
-		return 21;
+		return 26;
 	}
 
 	private static int verifySearchBudget() {

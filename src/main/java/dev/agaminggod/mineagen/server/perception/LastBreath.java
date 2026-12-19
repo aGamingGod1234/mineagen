@@ -23,6 +23,7 @@ public final class LastBreath {
 	static final int MAX_STEP = 3;
 	private static final Map<UUID, LastBreath> PLAYERS = new HashMap<>();
 	private final List<BlockPos> trail = new ArrayList<>();
+	private BlockPos previousBreath;
 	private String dimension;
 
 	LastBreath() {
@@ -56,25 +57,46 @@ public final class LastBreath {
 
 	void forget() {
 		trail.clear();
+		previousBreath = null;
 	}
 
 	private void observe(ServerPlayer player) {
-		if (!player.isAlive()) { trail.clear(); return; }
+		if (!player.isAlive()) { forget(); return; }
 		step(BlockPos.containing(player.getEyePosition()), player.isUnderWater(), player.level().dimension().identifier().toString());
 	}
 
 	/** One tick's sample: the eye cell, whether the eyes are under water, and the dimension. */
 	void step(BlockPos eye, boolean underWater, String dimensionId) {
-		if (!dimensionId.equals(dimension)) { trail.clear(); dimension = dimensionId; }
-		if (!underWater) { trail.clear(); trail.add(eye.immutable()); return; }
+		if (!dimensionId.equals(dimension)) { forget(); dimension = dimensionId; }
+		if (!underWater) {
+			// The underwater flag can lag one cell at a dry doorway. Retain the last adjacent
+			// breath in case this sample is already on the flooded side of the threshold.
+			BlockPos last = trail.size() == 1 ? trail.getFirst() : null;
+			if (!eye.equals(last)) previousBreath = last != null && last.getY() == eye.getY()
+					&& last.distManhattan(eye) == 1 ? last : null;
+			trail.clear();
+			trail.add(eye.immutable());
+			return;
+		}
 		if (trail.isEmpty()) return;
 		BlockPos last = trail.get(trail.size() - 1);
 		if (last.equals(eye)) return;
-		if (last.distManhattan(eye) > MAX_STEP) { trail.clear(); return; }
+		if (last.distManhattan(eye) > MAX_STEP) { forget(); return; }
 		int earlier = trail.indexOf(eye);
 		if (earlier >= 0) { trail.subList(earlier + 1, trail.size()).clear(); return; }
 		trail.add(eye.immutable());
-		if (trail.size() > MAX_TRAIL) trail.clear();
+		if (trail.size() > MAX_TRAIL) forget();
+	}
+
+	static BlockPos entry(ServerPlayer player) {
+		LastBreath memory = PLAYERS.get(player.getUUID());
+		return memory == null ? null : memory.entry(BlockPos.containing(player.getEyePosition()), player.level().dimension().identifier().toString());
+	}
+
+	BlockPos entry(BlockPos eye, String dimensionId) {
+		if (previousBreath == null || trail.isEmpty() || trail.size() > 2 || !dimensionId.equals(dimension)
+				|| !trail.getLast().equals(eye)) return null;
+		return trail.size() == 1 || eye.below().equals(trail.getFirst()) ? previousBreath : null;
 	}
 
 	List<BlockPos> wayBack(BlockPos eye, String dimensionId) {

@@ -455,9 +455,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'The model could only keep the air reflex or switch it off, and off meant no rise at all: 4 of 7 recorded drownings had it switched off. On, a switch-off quiets only the early rise; a last-breath rise at 1 bubble stays.',
 		readers: ['coordinator/src/reflexes.mjs ReflexBook #lastBreathOn (per rule change and per sample)'] }),
 	// ReflexActions.java SwimUp: per call, property or env.
-	entry({ name: 'reflex.airCeiling', env: 'MINEAGEN_REFLEX_AIR_CEILING', property: 'mineagen.reflex.airCeiling', side: 'server', default: false, parser: ON_WORD,
-		propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'When the bot is low on air, gets stuck rising under a flooded ceiling and sees no route to air, it swims sideways to find an opening.',
+	entry({ name: 'reflex.airCeiling', env: 'MINEAGEN_REFLEX_AIR_CEILING', property: 'mineagen.reflex.airCeiling', side: 'server', default: true,
+		// Keep the tested interpretation of every explicit value. Only an absent setting changes.
+		parser: Object.freeze({ ...ON_WORD, unset: true }),
+		propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
+		reason: 'When low on air under a flooded roof, the bot can swim down through a known dry doorway or search sideways for air instead of diving back to a submerged breath.',
 		readers: ['ReflexActions.java SwimUp (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Keep it if paired air-rise rooms show fewer drownings under flooded ceilings and no loss of successful rises in open water.' } }),
 	// coordinator/src/schema.mjs validateAction travel_to, ProtocolCodec.java travel_to and ServerActionExecutor.java
