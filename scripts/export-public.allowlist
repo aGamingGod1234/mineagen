@@ -840,6 +840,7 @@ docs/technical-catalogue/437-pov-reliability.md
 docs/technical-catalogue/439-speed-up-tests.md
 docs/technical-catalogue/439-voice-measured-cutoff.md
 docs/technical-catalogue/440-mineagen-rename.md
+docs/technical-catalogue/444-speed-up-agent-harnesses.md
 docs/technical-catalogue/47-ci-flake-fixes.md
 docs/technical-catalogue/7-find-sweep-dead-ends.md
 gradle.lockfile
