@@ -31,7 +31,7 @@ export function oreToolFact(id, items) {
 
 export function workNotices(o, receipt = o?.lastResult) {
  if (!o || o.player?.dead === true || o.continuity?.phase === 'dead' || !positioned(at(o))) return [];
- const goalOnly = getSwitch('plan.goalOnly').value;
+ const goalOnly = getSwitch('plan.goalOnly').value || getSwitch('program.javascriptOnly').value;
  const p = at(o), notices = [], items = inventory(o);
  const own = (o.leftBehind ?? []).filter(r => positioned(r) && r.available !== false
   && (!r.dimension || r.dimension === o.world?.dimension)

@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import { applyWindowsOwnerOnlyDacl } from './private-artifact-permissions.mjs';
 import { controlReferenceInstructions } from './minecraft-control-reference.mjs';
-import { getSwitch } from './switches.mjs';
+import { getSwitch, javascriptProgramsEnabled } from './switches.mjs';
 
 const AGENTS_TEMPLATE = 'AGENTS.md';
 const SKILL_TEMPLATE = path.join('.codex', 'skills', 'minecraft-control', 'SKILL.md');
@@ -22,9 +22,26 @@ const HUNGER_RULE = 'At hunger or health <=14/20, eat or get food before moving 
 const HUNGER_NEAR = 'At hunger or health <=14/20, eat carried food or get nearby food, then resume.';
 
 export function agentInstructions(text, environment = process.env) {
-	if (getSwitch('program.javascript', environment).value) {
+	text = routeInstructions(text, environment);
+	if (javascriptProgramsEnabled(environment)) {
 		text = text.replace('; any body call carries reflexes:[...].', '.');
 	}
+	if (!getSwitch('program.javascriptOnly', environment).value) return text;
+	return text
+		.replace(' and why, and the body decides how', ' and why')
+		.replace(' with finish, not actions alone', '')
+		.replace(/^# Steps\r?\n[\s\S]*?(?=^# )/m, '')
+		.replace(/^For "beat the game", now\.route .*?(?=The casting tools)/m, '')
+		.replace(/ obtain bucket .*?(?= If a bed)/, '')
+		.replace(' Stage facts: capabilities strategy topics.', '')
+		.replace(KIT_FOLLOW, '')
+		.replace(/ At a blaze spawner, .*$/m, '')
+		.replace(" (dig_to's default)", '')
+		.replace(/^# Low-level tools\r?\n[\s\S]*?(?=Read the control topic)/m, '')
+		.replace('; use say for communication.', '.');
+}
+
+function routeInstructions(text, environment) {
 	// Apply before door and preparation substitutions, which address the omitted route.
 	if (getSwitch('plan.goalOnly', environment).value) return text
 		.replace(/^# The route\r?\n[\s\S]*?(?=^# Survival\r?$)/m, '')
@@ -54,7 +71,7 @@ export function agentInstructions(text, environment = process.env) {
 }
 
 export function skillInstructions(text, environment = process.env) {
-	if (getSwitch('program.javascript', environment).value) {
+	if (javascriptProgramsEnabled(environment)) {
 		text = text
 			.replace('postAction.observation and program observation already contain', 'postAction.observation already contains')
 			.replace('act, sequence and the other body calls carry', 'act and sequence carry')
@@ -66,6 +83,7 @@ export function skillInstructions(text, environment = process.env) {
 			.replace(', survival before changing watchers', '')
 			.replace(' section:"program" is ArenaScript.', '');
 	}
+	if (getSwitch('program.javascriptOnly', environment).value) text = javascriptOnlySkill(text);
 	if (!getSwitch('plan.goalOnly', environment).value) return text;
 	return text
 		.replace(/^Use the plan already shown .*\r?\n\r?\n/m, '')
@@ -77,6 +95,29 @@ export function skillInstructions(text, environment = process.env) {
 		.replace(', compare fresh accepted sources and choose the nearest reachable one.', '.')
 		.replace(' for semantics and examples', ' for semantics')
 		.replace(' Examples show syntax; use observed targets, handles, revisions and fingerprints.', '');
+}
+
+function javascriptOnlySkill(text) {
+	return text.replace(/\r\n/g, '\n')
+		.replace(', steps and native tools', '')
+		.replace('Native tools execute your actions; plain', 'Plain')
+		.replace(/^## Steps first\n[\s\S]*?(?=^## Read,)/m, '')
+		.replace(/ finish asks .*?(?= AWAITING_OPERATOR_CONFIRMATION)/, '')
+		.replace('report once with say, end', 'end')
+		.replace(' Use say for player communication; speech playback is asynchronous.', '')
+		.replace(/^Use the plan already shown .*\n\n/m, '')
+		.replace(/act and sequence carry .*?the reflexes tool/, 'the reflexes tool')
+		.replace(/ Use sequence .*?(?= Player calls)/, '')
+		.replace(/ startAction .*?(?= Deadline\/lifecycle)/, '')
+		.replace(/ Control topic routines [\s\S]*?(?=Choose a supported landing)/, '\n\n')
+		.replace(/: answer it with one direct action, .*?(?= Fight in-reach)/, '.')
+		.replace(/^Arm live-authored reflexes .*?(?=The setup syntax)/m, '')
+		.replace(/^LOW_HEALTH_BAILOUT .*\n\n/m, '')
+		.replace('taskMemory, current inventory', 'current inventory')
+		.replace(/^Remember places [\s\S]*?Notebook\/queryMemory/m, 'queryMemory')
+		.replace(/^## Precision and transactions\n[\s\S]*?(?=^## Reference)/m, '')
+		.replace('action:<actionType> or ', '')
+		.replace(/ for semantics and examples, .*$/m, ' for semantics.');
 }
 
 const permissionsConfig = (workspaceRoot) => `default_permissions = "minecraft"

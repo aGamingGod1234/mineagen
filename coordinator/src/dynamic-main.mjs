@@ -75,7 +75,7 @@ import { carriedFoodToEat, naturalRegeneration } from './fork-rule.mjs';
 // Danger triggers a running count skill handles itself when they come from its own mob (see countSkillKinds).
 const COUNT_SKILL_HELD = new Set(['damage', 'threat', 'projectile', 'fire']);
 import { DEFAULT_REFLEXES, ReflexBook, dimensionReflexes, instinctsEnabled } from './reflexes.mjs';
-import { describeSwitches, getSwitch, resolveSwitches } from './switches.mjs';
+import { describeSwitches, getSwitch, javascriptProgramsEnabled, resolveSwitches } from './switches.mjs';
 import { kitHabitEnabled } from './kit-habit.mjs';
 import { createServerThinkFreeze, thinkFreezeEnabled } from './think-freeze.mjs';
 // Namespace import: situationStrategyTopic is optional, so the changed line works with or without it.
@@ -376,7 +376,7 @@ export class DynamicCoordinator extends EventEmitter {
 				await this.#taskViews.observe(record, observation, result.observation);
 				// A requested sample and its ordinary publication share a sequence. The
 				// inspection can arrive here first, before the publication is classified.
-				if (getSwitch('program.javascript').value) return { ...result, observation,
+				if (javascriptProgramsEnabled()) return { ...result, observation,
 					priority: classifyObservationTrigger(result.observation, result.observation).priority };
 				return { ...result, observation };
 			},

@@ -97,7 +97,7 @@ function fireResistanceFact(observation, goalOnly) {
 }
 
 // Installed vanilla mechanics attached to observed mobs, structures and worn gear, never hidden mob intentions.
-export function combatFacts(observation, { lean = false, ownPours = [], goalOnly = false } = {}) {
+export function combatFacts(observation, { lean = false, ownPours = [], goalOnly = false, javascriptOnly = false } = {}) {
 	if (observation?.ready !== true || observation.player?.dead === true
 		|| observation.continuity?.rememberedSections?.includes('player')) return null;
 	const threats = Array.isArray(observation.player?.threats) ? observation.player.threats : [];
@@ -110,7 +110,7 @@ export function combatFacts(observation, { lean = false, ownPours = [], goalOnly
 		// PiglinAi.angerNearbyPiglins: a 16-block box around the player; breaking needs no line of sight, opening does.
 		const near = (observation.entities ?? []).filter(e => e.type === 'minecraft:piglin' && e.alive !== false && Number.isFinite(e.distance) && e.distance <= 16).length;
 		if (lean) facts.push(`Gold armor ${worn === null ? 'unknown' : worn ? 'worn' : 'not worn'}: one worn piece keeps ordinary piglins calm (not brutes); breaking gold blocks, gold ores or chests, or opening chests, angers piglins within 16.`);
-		else facts.push(`Gold armor ${worn === null ? 'unknown' : worn ? 'worn' : 'not worn'}: one worn piece stops ordinary piglin on-sight aggression (held gold does not; brutes ignore gold). Still, breaking gold blocks, gold ores (nether too) or gilded blackstone angers all piglins within 16 blocks, even unseen behind walls (silence does not prove clearance); breaking chests, barrels or shulker boxes does too; opening a chest, barrel or shulker box angers those within 16 that see you; hitting one (sword sweeps too) angers it.${near ? ` Piglins within 16 now: ${near}.` : ''} Sword sweeps hit neutral neighbors${goalOnly ? '' : ': choose separation, or select a held axe and use attack'}; fight_target selects its own hotbar weapon.`);
+		else facts.push(`Gold armor ${worn === null ? 'unknown' : worn ? 'worn' : 'not worn'}: one worn piece stops ordinary piglin on-sight aggression (held gold does not; brutes ignore gold). Still, breaking gold blocks, gold ores (nether too) or gilded blackstone angers all piglins within 16 blocks, even unseen behind walls (silence does not prove clearance); breaking chests, barrels or shulker boxes does too; opening a chest, barrel or shulker box angers those within 16 that see you; hitting one (sword sweeps too) angers it.${near ? ` Piglins within 16 now: ${near}.` : ''} Sword sweeps hit neutral neighbors${goalOnly ? '' : ': choose separation, or select a held axe and use attack'}${javascriptOnly ? '' : '; fight_target selects its own hotbar weapon'}.`);
 		// ZombifiedPiglin.alertOthers: FOLLOW_RANGE 35 horizontally, 10 vertically; PERSISTENT_ANGER_TIME 20-39 s.
 		if (types.has('minecraft:zombified_piglin') && lean) facts.push('Hurting one zombified piglin (sweeps and stray arrows count) angers every one within 35 blocks for 20-39 s.');
 		else if (types.has('minecraft:zombified_piglin')) facts.push('Zombified piglins stay calm until you hurt one (a sword sweep or stray arrow counts); then it and every zombified piglin within 35 blocks (10 up or down) attack for 20-39 s.');
@@ -137,7 +137,7 @@ export function combatFacts(observation, { lean = false, ownPours = [], goalOnly
 	if (types.has('minecraft:magma_cube')) facts.push('Magma cubes damage on contact even when tiny; larger cubes split on death. A kill can leave several attackers.');
 	if (types.has('minecraft:enderman')) facts.push(endermanFact(observation, threats));
 	if (types.has('minecraft:ender_dragon')) facts.push(dragonFact(observation, ownPours));
-	if (facts.length || types.has('minecraft:blaze')) facts.push('fight_target pursues by default (including drops up to 3); pursue:false aims/swings without movement or backoff. Knockback can still move you. Choose footing/cover before combat.');
+	if (!javascriptOnly && (facts.length || types.has('minecraft:blaze'))) facts.push('fight_target pursues by default (including drops up to 3); pursue:false aims/swings without movement or backoff. Knockback can still move you. Choose footing/cover before combat.');
 	if (observation.world?.dimension === 'minecraft:overworld' && portalRoomSeen(observation)) facts.push(PORTAL_ROOM_LAVA);
 	const crystals = observation.world?.dimension === 'minecraft:the_end' ? endCrystalFact(observation.endCrystals, observation.player) : null;
 	if (crystals !== null) facts.push(crystals);

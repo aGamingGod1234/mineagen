@@ -1524,7 +1524,7 @@ ${encoded}`);
 		return [
 			midTurn
 				? `${reason}: an active tool turn resumes below. Use the completed tool result once, then continue the current goal with the latest event facts.`
-				: getSwitch('plan.goalOnly').value
+				: getSwitch('plan.goalOnly').value || getSwitch('program.javascriptOnly').value
 					? `${reason}: earlier turns are not shown. The event restates goal, task memory and facts.`
 					: `${reason}: earlier turns are not shown. The event restates goal, intent (now), task memory and facts; read taskPlan${programToolsOffered() ? ', programStatus' : ''} or memory for more.`,
 			...(lines.length === 0 ? [] : ['Your most recent tool calls (oldest first):', ...lines]),

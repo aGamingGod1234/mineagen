@@ -270,6 +270,9 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'program.javascript', env: 'MINEAGEN_PROGRAM_JAVASCRIPT', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
 		reason: 'Measure whether the player can write bounded live JavaScript routines alongside the movement menu.',
 		readers: ['coordinator/src/native-minecraft-tools.mjs offeredMinecraftTools', 'coordinator/src/native-tool-runtime.mjs NativeToolRuntime'] }),
+	entry({ name: 'program.javascriptOnly', env: 'MINEAGEN_PROGRAM_JAVASCRIPT_ONLY', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+		reason: 'Measure player-written JavaScript as the only way to request movement, with senses, cancellation and reflexes still available.',
+		readers: ['coordinator/src/native-minecraft-tools.mjs offeredMinecraftTools', 'coordinator/src/switches.mjs javascriptProgramsEnabled'] }),
 	// coordinator/src/native-minecraft-tools.mjs programToolsOffered(environment): per call.
 	entry({ name: 'tools.program', env: 'MINEAGEN_PROGRAM_TOOLS', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
 		reason: 'Rounds 4-6 called runProgram 21 times in 7,653 calls and the 22 Nov checkpoint round made 27 program-tool calls in 25,038, so the six program tools leave the tool list unless on (#145).',
@@ -558,6 +561,11 @@ export function getSwitch(name, env = process.env, options = {}) {
 	const item = BY_NAME.get(name);
 	if (!item) throw new TypeError(`unknown switch ${name}`);
 	return Object.freeze(resolveOne(item, env, options.properties ?? null));
+}
+
+// Selecting the restricted menu must also select its engine, even without the mixed menu switch.
+export function javascriptProgramsEnabled(environment = process.env) {
+	return getSwitch('program.javascript', environment).value || getSwitch('program.javascriptOnly', environment).value;
 }
 
 export const switchEntry = (name) => BY_NAME.get(name) ?? null;

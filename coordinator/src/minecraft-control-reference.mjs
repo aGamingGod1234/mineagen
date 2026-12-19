@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { JAVASCRIPT_API } from './javascript-api.mjs';
-import { getSwitch } from './switches.mjs';
+import { JAVASCRIPT_API, JAVASCRIPT_ONLY_TOOL_NAMES } from './javascript-api.mjs';
+import { getSwitch, javascriptProgramsEnabled } from './switches.mjs';
 
 // Build the topic index from the same text the player can read in the workspace.
 const CONTROL_REFERENCE = readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/control-reference.md', import.meta.url), 'utf8');
@@ -49,10 +49,45 @@ function javascriptReference(text) {
 		.trimEnd() + '\n';
 }
 
+// Select only the facts, safety rules and offered contracts. Neither the
+// workspace nor a topic lookup should carry an example from the larger menu.
+const JAVASCRIPT_FACTS = ['Observations and memory', 'Portals and dimension changes', 'Survival and recovery'];
+function javascriptOnlyReference(text) {
+	const sections = text.split(/(?=^## )/m);
+	const facts = sections.filter(section => JAVASCRIPT_FACTS.includes(section.split('\n', 1)[0].slice(3))).join('')
+		.replace(/; choose coordinates with moveTo.*$/m, '.')
+		.replace('Notebook stores model-authored notes up to 2048 characters. ', '')
+		.replace(/ Selecting food with .*$/m, '')
+		.replace(/^After death, [\s\S]*?(?=^At a firing report)/m, '')
+		.replace(' Send the physical response or rule repair before narrating it in chat.', '');
+	const tools = sections.find(section => section.startsWith('## Tool examples\n')) ?? '';
+	const contracts = tools.split(/(?=^### )/m)
+		.filter(section => JAVASCRIPT_ONLY_TOOL_NAMES.includes(section.split('\n', 1)[0].slice(4)))
+		.map(section => section.replace(/^```[^\n]*\n[\s\S]*?^```\n\n/gm, '').trimEnd())
+		.join('\n\n')
+		.replace('versioned action fields, query sections, limits, and runtime support', 'limits and runtime support')
+		.replace('; use `finish` for that.', '.')
+		.replace('; turn or use lookAround with survey to see around.', '.')
+		.replace(/, or add `reflexes` .*?(?= An entry with)/, '.')
+		.replace(' For close danger, the short escape or defense call itself carries them.', '')
+		.replace(" by pick_up_item's route", '')
+		.replace(' or obtain a visible source', '')
+		.replace(/^- Default rules: .*\n/m, '') // The standalone setup vocabulary also lists defaults.
+		.replace(/ but `fight_target`.*?(?=: the shield turns)/, '')
+		.replace(/it stands aside for `fight_target`.*?(?=an escape)/, 'it stands aside for ')
+		.replace(/ Health lost under the firing .*$/m, '')
+		.replace(/^- Example, .*\n/m, '')
+		.replace(/^When work is already blocked .*?(?=Rules need no lookup)/m, '')
+		.replace('; attach rules to ready act/sequence calls.', '.')
+		.replace(' but a fight_target, fight_until, use_ranged or flee_from', '');
+	return `${facts}## Tools\n\n${contracts}\n`;
+}
+
 // Keep command signatures, observations, receipts and safety. A topic lookup and the
 // complete file must never disagree about what examples or advice are available.
 export function controlReferenceInstructions(text, environment = process.env) {
-	if (getSwitch('program.javascript', environment).value) text = javascriptReference(text);
+	if (javascriptProgramsEnabled(environment)) text = javascriptReference(text);
+	if (getSwitch('program.javascriptOnly', environment).value) return javascriptOnlyReference(text);
 	if (!getSwitch('plan.goalOnly', environment).value) return text;
 	const controls = text.replace(/\r\n/g, '\n')
 		.replace(/^### Live advisory plan\n[\s\S]*?(?=^# Minecraft player control$)/m, '')
@@ -78,22 +113,23 @@ export function controlReferenceInstructions(text, environment = process.env) {
 		.replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
 }
 
-function indexReference(text, goalOnly, javascript = false) {
+function indexReference(text, goalOnly, javascript = false, javascriptOnly = false) {
 	const topics = new Map([['all', { title: 'Complete Minecraft control reference', text }]]);
 	const headings = [...text.matchAll(/^(#{1,3}) ([^\r\n]+)\r?$/gm)]
 		.map((match) => ({ level: match[1].length, title: match[2], offset: match.index }));
 
-	const overviewEnd = headingOffset(goalOnly ? 'Tools' : 'Tool examples');
-	const actionsStart = headingOffset('Advanced action reference');
-	const validationStart = headingOffset('Dependent calls and rejected inputs');
+	const overviewEnd = headingOffset(goalOnly || javascriptOnly ? 'Tools' : 'Tool examples');
+	const actionsStart = javascriptOnly ? text.length : headingOffset('Advanced action reference');
+	const validationStart = javascriptOnly ? text.length : headingOffset('Dependent calls and rejected inputs');
 	topics.set('overview', { title: 'Control workflow and behavioral rules', text: text.slice(0, overviewEnd) });
-	topics.set('tools', { title: goalOnly ? 'All native tool contracts' : 'All native tool contracts and examples', text: text.slice(overviewEnd, actionsStart) });
-	topics.set('actions', { title: goalOnly ? 'All action contracts' : 'All action contracts and examples', text: text.slice(actionsStart, validationStart) });
-	topics.set('validation', { title: 'Dependent calls and rejected inputs', text: text.slice(validationStart) });
+	topics.set('tools', { title: goalOnly || javascriptOnly ? 'All native tool contracts' : 'All native tool contracts and examples', text: text.slice(overviewEnd, actionsStart) });
+	if (!javascriptOnly) topics.set('actions', { title: goalOnly ? 'All action contracts' : 'All action contracts and examples', text: text.slice(actionsStart, validationStart) });
+	if (!javascriptOnly) topics.set('validation', { title: 'Dependent calls and rejected inputs', text: text.slice(validationStart) });
 
 	for (const [id, title] of Object.entries({ plan: 'Live advisory plan', workflow: 'Read facts, choose, act, verify', observations: 'Observations and memory', preparation: 'Trip preparation', travel: 'Cave travel', portals: 'Portals and dimension changes', survival: 'Survival and recovery', precision: 'Input ownership and precision', interaction: 'Interaction details', programs: 'Programs, standing guards and watchers' })) {
 		if (goalOnly && ['plan', 'preparation', 'travel'].includes(id)) continue;
 		if (javascript && id === 'programs') continue;
+		if (javascriptOnly && !JAVASCRIPT_FACTS.includes(title)) continue;
 		const heading = headings.find((entry) => entry.title === title);
 		if (heading === undefined) throw new Error(`Missing Minecraft control reference heading: ${title}`);
 		const end = headings.find((entry) => entry.offset > heading.offset && entry.level <= heading.level)?.offset ?? text.length;
@@ -107,8 +143,8 @@ function indexReference(text, goalOnly, javascript = false) {
 		}
 	}
 	if (javascript) topics.set('programs', topics.get('tool:runProgram'));
-	if (!goalOnly) topics.set('tool:taskPlan', topics.get('plan'));
-	if (!goalOnly) {
+	if (!goalOnly && !javascriptOnly) {
+		topics.set('tool:taskPlan', topics.get('plan'));
 		const routines = readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/routine-examples.md', import.meta.url), 'utf8');
 		topics.set('routines', {
 			title: 'Construction and combat facts (no stored programs)',
@@ -128,10 +164,11 @@ const TOPICS = indexReference(CONTROL_REFERENCE, false);
 const variants = new Map();
 function currentTopics() {
 	const goalOnly = getSwitch('plan.goalOnly').value;
-	const javascript = getSwitch('program.javascript').value;
+	const javascript = javascriptProgramsEnabled();
+	const javascriptOnly = getSwitch('program.javascriptOnly').value;
 	if (!goalOnly && !javascript) return TOPICS;
-	const key = `${goalOnly}:${javascript}`;
-	if (!variants.has(key)) variants.set(key, indexReference(controlReferenceInstructions(CONTROL_REFERENCE), goalOnly, javascript));
+	const key = `${goalOnly}:${javascript}:${javascriptOnly}`;
+	if (!variants.has(key)) variants.set(key, indexReference(controlReferenceInstructions(CONTROL_REFERENCE), goalOnly, javascript, javascriptOnly));
 	return variants.get(key);
 }
 

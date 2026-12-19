@@ -529,6 +529,11 @@ export function nativeInstructions(minecraftInstructions, skillInstructions = ''
 		.replace(' batch known steps in one sequence or do_step, next read in inspectAfter; reuse facts.', ' reuse facts.')
 		.replace(' Give repeat work to one background do_step; chain known next steps with after:<actionId>.', '')
 		.replace(' Reclaim workstations.', '');
+	if (getSwitch('program.javascriptOnly').value) agentInstructions = agentInstructions
+		.replace(' batch known steps in one sequence or do_step, next read in inspectAfter;', '')
+		.replace(' Give repeat work to one background do_step; chain known next steps with after:<actionId>.', '')
+		.replace(' exploreFrontier lists moveTo legs.', '')
+		.replace(/ No task: takeTask .*$/, '');
 	if (minecraftInstructions === '') return agentInstructions;
 	return `${agentInstructions}\n\nWorkspace instructions for this Minecraft body (authoritative):\n${minecraftInstructions}${skillInstructions === '' ? '' : `\n\nBundled minecraft-control skill (already loaded; no filesystem read needed):\n${skillInstructions}`}`;
 }

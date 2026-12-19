@@ -159,6 +159,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	const eventName = typeof event === 'string' && event.length > 0 ? event : event?.event;
 	const normalizedEvent = typeof eventName === 'string' && eventName.length > 0 ? eventName : 'observation';
 	const goalOnly = getSwitch('plan.goalOnly').value;
+	const javascriptOnly = getSwitch('program.javascriptOnly').value;
 	const notice = normalizedEvent === 'program_planning_due' || conversationOnly === true ? [] : workNotices(observation, actionReceipt);
 	// Read before presentation copies the observation: the drop clock rides on recovery as a non-enumerable field.
 	const respawnRecovery = trigger === 'respawn' && conversationOnly !== true ? respawnLead(observation.recovery ?? null, observation) : null;
@@ -166,11 +167,15 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	let header = continuity !== null && typeof continuity === 'object' ? continuity : null;
 	// Filter before budgeting so route advice cannot crowd out observations. The
 	// same projection applies to queued events and headers from a prior session.
-	if (goalOnly) {
+	if (goalOnly || javascriptOnly) {
 		doing = goalNow = skillFits = strategy = progress = null;
 		if (header) {
 			header = { ...header };
 			for (const key of ['plan', 'route', 'strategy', 'intent', 'next', 'valid', 'options', 'progress', 'hunt', 'craft', 'casting', 'oreLead']) delete header[key];
+			if (javascriptOnly && typeof header.up === 'string') {
+				header.up = header.up.split('travel_to')[0].replace(/;?\s*$/, '');
+				if (!header.up) delete header.up;
+			}
 			if (!Object.keys(header).length) header = null;
 		}
 	}
@@ -189,7 +194,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	const blockSource = asArray(observation.blocks);
 	const landmarkSource = Array.isArray(observation.landmarks) ? observation.landmarks : null;
 	const nearbyContainerSource = Array.isArray(observation.nearbyContainers) ? observation.nearbyContainers : null;
-	const optionSource = Array.isArray(observation.options) ? observation.options : null;
+	const optionSource = !javascriptOnly && Array.isArray(observation.options) ? observation.options : null;
 	const dangerTrigger = normalizedEvent === 'program_attention' ? status?.decision?.trigger ?? trigger : trigger;
 	// A danger wake is read for one decision (fight, flee, cover, eat): it carries the facts for that decision and leaves
 	// world detail (tag lists, distant landmarks, routine sounds, hit boxes) to observe/inspect (audit 2026-11-01 #9).
@@ -282,6 +287,9 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	const healingSource = healing ?? ((healingTrigger || needsFoodFacts || residualBurn) && Number.isFinite(observation.player?.health) ? healingFacts(observation) : null);
 	const eventHealing = presentEventHealing(visibleHealing(compactHealingForEvent(healingSource, hazardContact), compactObservation.player));
 	const outlook = isPlanningDue ? null : threatOutlook(observation);
+	// Keep sensed food, health, threats and program receipts. The generated options
+	// are calls to the hidden menu and must not be presented as available moves.
+	if (javascriptOnly && eventHealing) delete eventHealing.options;
 	const hud = hudFacts(compactObservation.player, compactObservation.world, observation.interaction?.menu);
 	// Move only facts present in the lead sections; runtime observations and tool results retain their full shapes.
 	if (hud !== null) {
@@ -298,7 +306,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	// The side glance is stated once, in the danger line; the raw rows stay in the stored observation.
 	const glance = isPlanningDue || conversationOnly === true ? null : dangerGlance(visibleObservation(observation).player);
 	delete compactObservation.player.edges;
-	const combat = isPlanningDue ? null : combatFacts(observation, { lean: leanInputEnabled(), ownPours, goalOnly });
+	const combat = isPlanningDue ? null : combatFacts(observation, { lean: leanInputEnabled(), ownPours, goalOnly: goalOnly || javascriptOnly, javascriptOnly });
 	// Only the wake that first reports a dimension change: what the arrival spot shows before the first step.
 	const arrival = isPlanningDue || !reportsDimensionChange(changed) ? null : arrivalFacts(observation);
 	const pendingResourceSightings = boundedResourceSightings(record, queuedResourceSightings, status?.decision?.resourceSightings, result?.resourceSightings);
@@ -493,7 +501,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 		instruction = `${NEW_CONTEXT_EVENT_INSTRUCTION} ${respawnRecovery}${instruction.slice(NEW_CONTEXT_EVENT_INSTRUCTION.length)}`;
 	}
 	if (!conversationOnly && !isPlanningDue && !awaitingConfirmation) {
-		const recovery = failureRecoveryInstruction(observation, status, header?.failure, goalOnly);
+		const recovery = failureRecoveryInstruction(observation, status, header?.failure, goalOnly || javascriptOnly);
 		if ((instruction === GENERIC_UPDATE_INSTRUCTION || instruction === GENERIC_FACTS_INSTRUCTION) && recovery !== null) instruction = recovery;
 		const menu = observation.interaction?.menu;
 		const player = visibleObservation(observation).player;
@@ -506,7 +514,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 		}
 	}
 	if (!conversationOnly && !isPlanningDue) {
-		const dead = deathInstruction(normalizedEvent, observation, taskMemory, record?.name);
+		const dead = deathInstruction(normalizedEvent, observation, taskMemory, record?.name, javascriptOnly);
 		if (dead !== null) instruction = dead;
 	}
 	// Survival facts and finished-goal ownership must both reach the model, including lava/fire wakes.
@@ -547,7 +555,16 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	const presented = JSON.parse(json);
 	compactRoutineCoverage(presented.observation);
 	if (goalOnly && instruction.startsWith(NEW_CONTEXT_EVENT_INSTRUCTION)) instruction = GOAL_ONLY_CONTEXT + instruction.slice(NEW_CONTEXT_EVENT_INSTRUCTION.length);
+	if (javascriptOnly && !instruction.startsWith('Died:')) instruction = withoutMenuAdvice(instruction);
 	return `${compactEventInstruction(instruction)}\n${JSON.stringify(presented)}`;
+}
+
+// Only filter generated guidance. Never rewrite a player's message, goal,
+// observation or correlated action receipt to hide a tool name.
+function withoutMenuAdvice(instruction) {
+	return instruction.split(/(?<=\.) /).filter(sentence =>
+		!/\b(?:do_step|fight_target|flee_from|use_ranged|block_with_shield|pick_up_item|moveTo|menu_close|takeTask|healing\.options|fleeAtHealth)\b|reply with say|call can carry reflexes/.test(sentence)
+	).join(' ') || GENERIC_FACTS_INSTRUCTION;
 }
 
 // Transpose the repeated labels, preserving every count and omission after budget trimming.
@@ -635,12 +652,13 @@ function failureRecoveryInstruction(observation, status, unresolvedFailure, goal
 // (38 of them, e.g. "Action failed: fight_target ... Make progress now"); none named the death. While dead the only
 // action is respawn: a model that respawned straight into the zombies camping the spawn point died six times in three
 // minutes, each time hit within ~5 s, before its first post-respawn call. The death and what waits there are the news.
-function deathInstruction(event, observation, taskMemory, name) {
+function deathInstruction(event, observation, taskMemory, name, javascriptOnly) {
 	const player = visibleObservation(observation).player ?? {};
 	if (!(player.dead === true || event === 'player_death' && player.dead !== false && !(player.health > 0))) return null;
 	const raw = typeof observation.death?.cause === 'string' ? observation.death.cause.trim() : '';
 	// Vanilla death messages begin with the player's name.
 	const cause = (typeof name === 'string' && name.length > 0 && raw.startsWith(`${name} `) ? raw.slice(name.length + 1) : raw).replace(/^was /, '') || 'cause unknown';
+	if (javascriptOnly) return `Died: ${cause}.`;
 	// Respawning at night lands an empty-handed body in the pack that killed it (game 13: 4 deaths in 3 minutes).
 	const night = nightFor({ ...observation, player: { ...player, dead: false, armor: 0 } }) === 'night' ? ` ${RESPAWN_NIGHT_LINE}` : '';
 	return `Died: ${cause}. While dead only respawn acts. Respawn keeps the goal; then choose dropped-item recovery or re-kit from fresh inventory.${night}${respawnSurroundings(observation, taskMemory)}`;

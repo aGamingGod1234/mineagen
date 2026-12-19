@@ -1,5 +1,5 @@
 import { DEFAULT_FIND_TIMEOUT_MS, DEFAULT_FIND_WITHIN, FIND_KINDS, MAX_FIND_TIMEOUT_MS, MAX_FIND_WITHIN, MIN_FIND_WITHIN } from './find-search.mjs';
-import { JAVASCRIPT_API } from './javascript-api.mjs';
+import { JAVASCRIPT_API, JAVASCRIPT_ONLY_TOOL_NAMES } from './javascript-api.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { repairActionArguments } from './action-argument-repairs.mjs';
 import { codePointLength } from './text-length.mjs';
@@ -29,7 +29,7 @@ import { OBTAIN_DEFAULT_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS } from './obtain-runne
 import { STANDING_TEMPLATES } from './standing-templates.mjs';
 import { MAX_REFLEXES, normalizeReflexEntries } from './reflexes.mjs';
 import { compactStandingOrder, DEFAULT_STANDING_TTL_S, MAX_STANDING_SOURCE_BYTES, MAX_STANDING_TTL_S, MAX_STANDING_WHEN_BYTES, STANDING_ORDER_ID } from './standing-orders.mjs';
-import { getSwitch } from './switches.mjs';
+import { getSwitch, javascriptProgramsEnabled } from './switches.mjs';
 
 export const MAX_TOOL_RESULT_BYTES = 16_384;
 const COORDINATE_LIMIT = 30_000_000;
@@ -85,16 +85,26 @@ const SURVEY_PROPERTIES = {
 };
 
 const CAPABILITY_SECTIONS = ['all', 'program', 'control', 'strategy', 'howto'];
+const JS_ONLY_SECTIONS = ['all', 'program', 'control'];
 const GOAL_ONLY_SECTIONS = CAPABILITY_SECTIONS.filter(section => section !== 'strategy');
 
 export function minecraftCapabilities({ section = 'all', topic, offset } = {}) {
-	if (section === 'program' && getSwitch('program.javascript').value) return { version: 1, section, engine: 'JavaScript', reference: JAVASCRIPT_API };
+	const jsOnly = getSwitch('program.javascriptOnly').value;
+	if (jsOnly && !JS_ONLY_SECTIONS.includes(section)) invalid(notOneOf('section', section, JS_ONLY_SECTIONS));
+	if (section === 'program' && javascriptProgramsEnabled()) return { version: 1, section, engine: 'JavaScript', reference: JAVASCRIPT_API };
 	if (section === 'program') return { version: 1, section: 'program', engine: 'ArenaScript', reference: ARENA_SCRIPT_API_REFERENCE };
 	if (section === 'control') return minecraftControlReference({ topic, offset });
 	if (section === 'strategy') {
 		if (getSwitch('plan.goalOnly').value) invalid(notOneOf('section', section, GOAL_ONLY_SECTIONS));
 		return minecraftStrategyReference({ topic });
 	}
+	if (jsOnly) return {
+		version: 1, inspectionSections: [...INSPECTION_SECTIONS],
+		programReference: { tool: 'capabilities', arguments: { section: 'program' } },
+		controlReference: { tool: 'capabilities', arguments: { section: 'control' } },
+		limits: { inspectionPage: 32, resultBytes: MAX_TOOL_RESULT_BYTES, programSourceBytes: MAX_PROGRAM_SOURCE_BYTES,
+			programActions: MAX_PROGRAM_ACTIONS, programCommands: 64, programTimeoutMs: MAX_PROGRAM_TIMEOUT_MS },
+	};
 	return {
 		version: 1,
 		actions: Object.entries(ACTION_FIELDS).map(([actionType, fields]) => ({ actionType, fields: [...fields], requiredFields: fields.filter((field) => !(OPTIONAL_ACTION_FIELDS[actionType] ?? []).includes(field)), optionalFields: [...(OPTIONAL_ACTION_FIELDS[actionType] ?? [])], ...conditionalActionFields(actionType),
@@ -105,7 +115,7 @@ export function minecraftCapabilities({ section = 'all', topic, offset } = {}) {
 		programReference: { tool: 'capabilities', arguments: { section: 'program' } },
 		controlReference: { tool: 'capabilities', arguments: { section: 'control' } },
 		...(getSwitch('plan.goalOnly').value ? {} : { strategyReference: { tool: 'capabilities', arguments: { section: 'strategy' } } }),
-		limits: { sequenceActions: MAX_SEQUENCE_ACTIONS, inspectionPage: 32, resultBytes: MAX_TOOL_RESULT_BYTES, actionArgumentBytes: MAX_ACTION_ARGUMENT_BYTES, programSourceBytes: MAX_PROGRAM_SOURCE_BYTES, ...(getSwitch('program.javascript').value ? { programActions: MAX_PROGRAM_ACTIONS, programCommands: 64 } : { programParameterBytes: MAX_PROGRAM_PARAMETER_BYTES, programPreconditionBytes: MAX_PROGRAM_PRECONDITION_BYTES, pendingProgramSuccessors: 1, programActions: MAX_PROGRAM_ACTIONS, programCommands: DEFAULT_ARENA_SCRIPT_LIMITS.commandsPerProgram, programLoopIterations: DEFAULT_ARENA_SCRIPT_LIMITS.loopIterationsPerYield }), programTimeoutMs: MAX_PROGRAM_TIMEOUT_MS },
+		limits: { sequenceActions: MAX_SEQUENCE_ACTIONS, inspectionPage: 32, resultBytes: MAX_TOOL_RESULT_BYTES, actionArgumentBytes: MAX_ACTION_ARGUMENT_BYTES, programSourceBytes: MAX_PROGRAM_SOURCE_BYTES, ...(javascriptProgramsEnabled() ? { programActions: MAX_PROGRAM_ACTIONS, programCommands: 64 } : { programParameterBytes: MAX_PROGRAM_PARAMETER_BYTES, programPreconditionBytes: MAX_PROGRAM_PRECONDITION_BYTES, pendingProgramSuccessors: 1, programActions: MAX_PROGRAM_ACTIONS, programCommands: DEFAULT_ARENA_SCRIPT_LIMITS.commandsPerProgram, programLoopIterations: DEFAULT_ARENA_SCRIPT_LIMITS.loopIterationsPerYield }), programTimeoutMs: MAX_PROGRAM_TIMEOUT_MS },
 	};
 }
 
@@ -298,13 +308,25 @@ const JAVASCRIPT_TOOLS = MINECRAFT_DYNAMIC_TOOLS.filter(entry => !ARENA_ONLY.has
 	const fields = JS_FIELDS.map(key => [key, entry.inputSchema.properties[key]]);
 	return { ...entry, description: JAVASCRIPT_API, inputSchema: objectSchema(Object.fromEntries(fields), ['source']) };
 });
+const JAVASCRIPT_ONLY_TOOLS = Object.freeze(JAVASCRIPT_TOOLS.filter(t => JAVASCRIPT_ONLY_TOOL_NAMES.includes(t.name)).map(entry => {
+	if (entry.name === 'capabilities') {
+		const schema = entry.inputSchema;
+		return { ...entry, description: entry.description.replace('action fields, ', '').replace(' or action:<actionType>', '').split(' strategy:')[0],
+			inputSchema: { ...schema, properties: { ...schema.properties, section: { ...schema.properties.section, enum: JS_ONLY_SECTIONS } } } };
+	}
+	if (entry.name === 'inspect') return { ...entry, description: entry.description.split(' moveTo/')[0] };
+	if (entry.name === 'observe') return { ...entry, description: entry.description.replace(/ Action\/sequence .*?baseline\./, '') };
+	return entry;
+}));
+
 export function programToolsOffered(environment = process.env) {
-	return getSwitch('tools.program', environment).value || getSwitch('program.javascript', environment).value;
+	return getSwitch('tools.program', environment).value || javascriptProgramsEnabled(environment);
 }
 
-/** JavaScript replaces the program interface without removing the normal body tools. */
+/** The restricted menu takes precedence over both mixed menus. */
 export function offeredMinecraftTools(environment = process.env) {
-	const tools = getSwitch('program.javascript', environment).value ? JAVASCRIPT_TOOLS : programToolsOffered(environment) ? MINECRAFT_DYNAMIC_TOOLS : WITHOUT_PROGRAM_TOOLS;
+	if (getSwitch('program.javascriptOnly', environment).value) return JAVASCRIPT_ONLY_TOOLS;
+	const tools = javascriptProgramsEnabled(environment) ? JAVASCRIPT_TOOLS : programToolsOffered(environment) ? MINECRAFT_DYNAMIC_TOOLS : WITHOUT_PROGRAM_TOOLS;
 	if (!getSwitch('plan.goalOnly', environment).value) return tools;
 	return tools.map(entry => {
 		if (entry.name === 'do_step') return { ...entry, description: entry.description
@@ -537,7 +559,9 @@ function repairToolArguments(name, value) {
 }
 
 export function normalizeMinecraftToolCall(name, original) {
-	if (PROGRAM_TOOL_NAMES.includes(name) && getSwitch('program.javascript').value) {
+	// Enforce the advertised boundary even for stale or hand-written provider requests.
+	if (getSwitch('program.javascriptOnly').value && !JAVASCRIPT_ONLY_TOOL_NAMES.includes(name)) invalid('Unavailable in JavaScript-only mode');
+	if (PROGRAM_TOOL_NAMES.includes(name) && javascriptProgramsEnabled()) {
 		if (ARENA_ONLY.has(name)) invalid('Unavailable for JavaScript programs');
 		if (name === 'runProgram') requireExactKeys(requireObject(original), JS_FIELDS);
 	}
@@ -601,7 +625,7 @@ function normalizeMinecraftToolArguments(name, value) {
 			return { kind: 'observe', ...(args.view === undefined ? {} : { view: args.view }), ...(args.afterObservationId === undefined ? {} : { afterObservationId: boundedText(args.afterObservationId, 'afterObservationId', 128) }) };
 		case 'capabilities':
 			requireExactKeys(args, ['section', 'topic', 'offset']);
-			const sections = getSwitch('plan.goalOnly').value ? GOAL_ONLY_SECTIONS : CAPABILITY_SECTIONS;
+			const sections = getSwitch('program.javascriptOnly').value ? JS_ONLY_SECTIONS : getSwitch('plan.goalOnly').value ? GOAL_ONLY_SECTIONS : CAPABILITY_SECTIONS;
 			if (args.section !== undefined && !sections.includes(args.section)) invalid(notOneOf('section', args.section, sections));
 			if (args.section === 'howto') {
 				return { kind: 'capabilities', section: 'howto', topic: boundedText(args.topic, 'topic', 128), ...(args.offset === undefined ? {} : { offset: integer(args.offset, 'offset', 0, 4_096) }) };

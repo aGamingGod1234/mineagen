@@ -17,8 +17,12 @@ function enable(t) {
 	t.after(() => { process.env = previous; });
 }
 
-function setup(t, overrides = {}) {
+function setup(t, overrides = {}, only = false) {
 	enable(t);
+	if (only) {
+		process.env.MINEAGEN_PROGRAM_JAVASCRIPT = 'off';
+		process.env.MINEAGEN_PROGRAM_JAVASCRIPT_ONLY = 'on';
+	}
 	const events = new EventEmitter();
 	const sent = [];
 	const samples = [];
@@ -315,4 +319,38 @@ test('background handback reports a failed call without a body action and bounds
 	assert.equal(result.lastFailure.state, 'FAILED');
 	assert.deepEqual(JSON.parse(result.returnJson), { foundFood: false });
 	assert.equal(view({ ...event, result: { ...event.result, returnJson: JSON.stringify('x'.repeat(1024)) } }).omittedReturnValue, true);
+});
+
+test('JavaScript alone owns movement, keeps reflexes available and hands the body back on damage', async t => {
+	const game = setup(t, {}, true);
+	assert.equal((await game.call('reflexes', { reflexes: [] })).state, 'REFLEXES');
+	assert.equal((await game.call('capabilities')).runtime.reactivePrograms.engine, 'JavaScript');
+	assert.throws(() => game.call('moveTo', { x: 2, y: 64, z: 0 }), /Unavailable/);
+	const pending = game.call('runProgram', { source: look + walk + look });
+	const camera = await game.next();
+	assert.equal(camera.actionType, 'look_at');
+	game.finish(camera);
+	const move = await game.next();
+	assert.equal(move.actionType, 'navigate_to');
+	assert.equal(move.provenance.issuer, 'program');
+	const cancelled = game.next('action_cancel');
+	game.observation.player.health--;
+	game.runtime.updateObservation(record, adaptObservation(game.observation), { eventSequence: 3 });
+	assert.equal((await cancelled).actionId, move.actionId);
+	game.finish(move, 'CANCELLED');
+	const result = await pending;
+	assert.equal(result.reasonCode, 'DANGER');
+	assert.equal(result.observation.player.health, 19);
+	assert.equal(game.sent.length, 3);
+	assert.equal(game.runtime.bodyBusy(record.agentId), false);
+});
+
+test('a cached direct move cannot bypass the JavaScript-only menu through the runtime', async t => {
+	const stale = normalizeMinecraftToolCall('moveTo', { x: 2, y: 64, z: 0 });
+	const game = setup(t, {}, true);
+	for (const tool of [stale, { kind: 'observe', step: { verb: 'find' } }, { kind: 'capabilities', section: 'howto', topic: 'shield' }]) {
+		await assert.rejects(game.runtime.execute({ agentId: record.agentId, goalRevision: 1,
+			turnId: 'turn', callId: 'stale', tool }, record), { code: 'INVALID_NATIVE_TOOL' });
+	}
+	assert.deepEqual(game.sent, []);
 });

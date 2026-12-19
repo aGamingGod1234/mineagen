@@ -37,7 +37,7 @@ import { failureChange, failureFacts, isFailureResult, triedText } from './failu
 import { classifyBodyFailure, composeTwoCallView } from './two-call-llm-wrap.mjs';
 import { DugStairs, PlacedWorkstations } from './resource-facts.mjs';
 import { howto, howtoHoldings } from './howto.mjs';
-import { getSwitch } from './switches.mjs';
+import { getSwitch, javascriptProgramsEnabled } from './switches.mjs';
 import { eyePickupEnabled, usesItem, flightKeys, pickUpThrownEye, eyePickupLine, EYE_PICKUP_MS } from './eye-pickup.mjs';
 import { eyesHeld } from './find-eyes.mjs';
 import { bucketHotbarMove } from './end-readiness.mjs';
@@ -50,6 +50,7 @@ import { IRON_KIT_ITEMS, KIT_CRAFT_TIMEOUT_MS, keepKit, missingNetherEquipment, 
 import { nightFor, restsFirst } from './night-cover.mjs';
 import { runInventoryRepair } from './inventory-repair.mjs';
 import { doorOn, NETHER_FOOD_POINTS, netherFoodNeed, PORTAL_ENTRY_NEXT, portalEntryPrep } from './skill-fits.mjs';
+import { JAVASCRIPT_ONLY_TOOL_KINDS } from './javascript-api.mjs';
 import { JavascriptProgramExecutor } from './javascript-program-executor.mjs';
 import { NativeProgramExecutor } from './native-program-executor.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
@@ -393,7 +394,7 @@ export class NativeToolRuntime {
 		this.#portalStock = typeof portalStock === 'function' ? portalStock : null;
 		this.#descentStock = typeof descentStock === 'function' ? descentStock : null;
 		this.#memoryObservation = memoryObservation;
-		this.#programExecutor = programExecutor ?? (getSwitch('program.javascript').value ? new JavascriptProgramExecutor()
+		this.#programExecutor = programExecutor ?? (javascriptProgramsEnabled() ? new JavascriptProgramExecutor()
 			: this.#clock === WALL_CLOCK ? new NativeProgramExecutor({ sessionId })
 			// The cancel acknowledgement is a bridge round trip, not body time, so it keeps wall-time timers.
 			: new NativeProgramExecutor({ sessionId, now: this.#clock.now, setTimeoutFn: this.#clock.setTimeout, clearTimeoutFn: this.#clock.clearTimeout, acknowledgementSetTimeoutFn: setTimeout, acknowledgementClearTimeoutFn: clearTimeout }));
@@ -1061,6 +1062,16 @@ export class NativeToolRuntime {
 	async execute(request, record, { lifecycleGeneration = null } = {}) {
 		validateRecord(record);
 		validateRequest(request, record);
+		// Check normalized submissions before any automatic preparation or movement.
+		// The guest's own validated calls enter through executeAction inside the program.
+		if (getSwitch('program.javascriptOnly').value) {
+			const tool = request.tool;
+			if (!JAVASCRIPT_ONLY_TOOL_KINDS.includes(tool.kind) || tool.step !== undefined || tool.actionType !== undefined
+				|| tool.after !== undefined || tool.keepGoing !== undefined || tool.inspectAfter !== undefined
+				|| (tool.kind === 'capabilities' && tool.section === 'howto')) {
+				throw codedError('INVALID_NATIVE_TOOL', 'Unavailable in JavaScript-only mode');
+			}
+		}
 		if (lifecycleGeneration !== null && (!Number.isSafeInteger(lifecycleGeneration) || lifecycleGeneration < 0)) throw new TypeError('lifecycleGeneration must be a nonnegative safe integer or null');
 		const idleSince = STOOD_STILL_KINDS.has(request.tool.kind) && request.tool.actionType !== 'chat'
 			&& !this.#actions.has(record.agentId) && !this.#programRuns.has(record.agentId) ? this.#bodyIdleSince.get(record.agentId) : undefined;
@@ -1583,7 +1594,8 @@ export class NativeToolRuntime {
 				}
 				return predecessor.result;
 			}
-			throw codedError('NATIVE_PROGRAM_IN_PROGRESS', 'A model-authored program owns this player; use programStatus and cancelProgram before issuing another body operation (fight_target/flee_from are allowed while it is paused for your decision)');
+			const paused = getSwitch('program.javascriptOnly').value ? '' : ' (fight_target/flee_from are allowed while it is paused for your decision)';
+			throw codedError('NATIVE_PROGRAM_IN_PROGRESS', 'A model-authored program owns this player; use programStatus and cancelProgram before issuing another body operation' + paused);
 		}
 		if (isWaitTool(request.tool)) {
 			// A background program reported as just started can end before this turn's wait arrives; its end
