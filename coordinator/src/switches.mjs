@@ -163,6 +163,9 @@ export const SWITCHES = Object.freeze([
 		reason: 'The eye search\'s swim hops from a bank aim up to 8 blocks below the feet, not 2, so a body stopped on its own bridge high over a lake with no blocks drops into the water and swims on. In eye room g6 main stalled at that gap in 6 of 10 runs (about 650 refusals in 15 min).',
 		readers: ['coordinator/src/find-eyes.mjs swimDrop (per call)'],
 		temporary: { retireBy: '2027-01-15', retireTest: 'Eye room g6, 10 runs a arm: runs that stall at a lake gap main 6/10 v branch 0/10, room passes no worse, and two water rooms no worse; then default on.' } }),
+	entry({ name: 'nether.tableRecovery', env: 'MINEAGEN_NETHER_TABLE_RECOVERY', side: 'coordinator', default: false, parser: ON_EXACT, status: 'default-off',
+		reason: 'When a manual break leaves the last crafting table on the ground in the Nether, trade one surplus stack of netherrack for it before walking away.',
+		readers: ['coordinator/src/native-tool-runtime.mjs after a manual break'] }),
 	// coordinator/src/eye-pickup.mjs eyePickupEnabled(): per call.
 	entry({ name: 'eyes.pickup', env: 'MINEAGEN_EYES_PICKUP', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'After the model throws an eye itself (an act or sequence use_item, not find\'s throws, which find recovers), the body watches the flight and walks to a dropped eye within 24 blocks to pick it up, with no bridging, a 45 s cap and a stop for danger. 8 twelve-eyes games: 36 of 45 throws were the model\'s own and about 22 dropped eyes were left lying. Eye pickup rooms (18 Dec, five spots): dropped eyes picked up 0 of 53 valid throws off v 48 of 48 on, deaths 0 v 0. Six-switch check (18-19 Dec, all six on v off, same code both arms, practice rooms with no model): stage rooms portal-lava 562/740 v 560/740, iron-kit 347/370 v 341/370, travel 155/158 v 157/159; no stage lower. off is the A/B off arm.',
