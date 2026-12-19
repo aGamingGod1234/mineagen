@@ -107,10 +107,10 @@ export function cleanScript({ marker, imageDir = 'rooms', mode = 'check', ports 
 		// arguments, so the scan never finds itself, and find's tab-separated output keeps paths with spaces whole.
 		scanFunction(killJava),
 		'left=""',
-		'for round in 1 2 3 4 5; do',
+		'for round in $(seq 1 50); do',
 		'  left="$(scan)"; left="${left% }"',
 		'  [ -z "$left" ] && break',
-		'  kill -9 $left 2>/dev/null; sleep 1',
+		'  [ $((round % 10)) -eq 1 ] && kill -9 $left 2>/dev/null; sleep 0.1',
 		'done',
 		'[ -n "$left" ] && { echo "processes of an earlier batch would not die:$left" >&2; exit 4; }',
 		`if command -v ss >/dev/null; then held="$(ss -Htln 2>/dev/null | awk '{ n = split($4, a, ":"); p = a[n] + 0; if (p >= ${ports[0]} && p <= ${ports[1]}) print p }' | head -5 | tr '\\n' ' ')"; [ -n "$held" ] && { echo "room ports still held: $held" >&2; exit 4; }; fi`,

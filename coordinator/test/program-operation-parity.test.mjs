@@ -15,17 +15,18 @@ const operations = ['actionStatus', 'cancelAction', 'replaceAction', 'programSta
 const endedStates = new Set(['UNKNOWN', 'YIELDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
 const terminalStates = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
 
-function harness(t, { realTimers = false, preparingProgram = false, preparingAction = false } = {}) {
+function harness(t, { realTimers = false, preparingProgram = false, preparingAction = false, cancellationTimeoutMs, cancelAckTimeoutMs } = {}) {
 	if (!realTimers) t.mock.timers.enable({ apis: ['setTimeout'] });
 	const sent = [], pending = [];
 	let current = observation(20), callId = 0, releaseJournal, uncertainDispatch = false, holdJournal = false;
 	const journal = new Promise(resolve => { releaseJournal = resolve; });
 	const runtime = new NativeToolRuntime({ sessionId: 'operation-contract',
+		...(cancelAckTimeoutMs === undefined ? {} : { cancelAckTimeoutMs }),
 		bridge: { send: async (type, _agentId, payload) => {
 			sent.push({ type, payload });
 			if (uncertainDispatch && type === 'action_command') throw Object.assign(new Error('dispatch uncertain'), { code: 'TEST_DISPATCH_UNKNOWN' });
 		} },
-		programExecutor: new NativeProgramExecutor(),
+		programExecutor: new NativeProgramExecutor(cancellationTimeoutMs === undefined ? {} : { cancellationTimeoutMs }),
 		requestObservation: async (_record, { afterEventSequence }) => ({ observation: current, eventSequence: afterEventSequence + 1 }),
 		inspectObservation: async () => new Promise(() => {}),
 		...(preparingProgram ? { memoryOperation: async () => new Promise(() => {}) } : {}),
@@ -257,7 +258,7 @@ for (const paused of [false, true]) test(`latest ${paused ? 'paused' : 'active'}
 });
 
 test('UNKNOWN program end exposes its held action at both real cancellation deadlines', { timeout: 20000 }, async t => {
-	const h = harness(t, { realTimers: true });
+	const h = harness(t, { realTimers: true, cancellationTimeoutMs: 40, cancelAckTimeoutMs: 200 });
 	// Real deadlines use unref'd timers; keep the loop alive so the runner does not cancel the pending wait on fast hosts.
 	const keepAlive = setInterval(() => {}, 1000); t.after(() => clearInterval(keepAlive));
 	const program = await h.call('runProgram', { background: true, source }); await tick();
@@ -269,8 +270,12 @@ test('UNKNOWN program end exposes its held action at both real cancellation dead
 	assert.equal(first.code, 'NATIVE_ACTION_IN_PROGRESS'); assert.equal(first.current.body, 'action');
 	assert.equal(first.current.action.actionId, actionId); assert.equal(first.current.action.state, 'CANCELLING');
 	assert.deepEqual(first.current.next, ['actionStatus', 'programStatus']);
-	await new Promise(resolve => setTimeout(resolve, 5100));
-	const second = await refused();
+	const deadline = Date.now() + 5_000;
+	let second = await refused();
+	while (second.current.action.state === 'CANCELLING' && Date.now() < deadline) {
+		await new Promise(resolve => setTimeout(resolve, 15));
+		second = await refused();
+	}
 	assert.equal(second.current.body, 'action'); assert.equal(second.current.action.state, 'CANCELLATION_UNCONFIRMED');
 	assert.deepEqual(second.current.next, ['actionStatus', 'cancelAction', 'replaceAction', 'programStatus']);
 	const retry = h.call('cancelAction', { actionId, goalRevision: 1 }); await tick(); h.finish('CANCELLED');

@@ -279,14 +279,19 @@ public final class BundledCoordinatorInstallerVerification {
 	}
 
 	private static Process startOwnedSleeper(Path main) throws Exception {
-		String executable = Path.of(
-				System.getProperty("java.home"),
-				"bin",
-				System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")
-						? "java.exe" : "java"
-		).toString();
+		boolean windows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+		if (!windows) {
+			Process process = new ProcessBuilder("/bin/sh", "-c", "printf R; sleep 60", "_", main.toString()).start();
+			int ready = process.getInputStream().read();
+			assertTrue(ready == 'R' && process.isAlive(), "stale coordinator fixture starts before runtime corruption");
+			return process;
+		}
+		String executable = Path.of(System.getProperty("java.home"), "bin", "java.exe").toString();
 		Process process = new ProcessBuilder(
 				executable,
+				"-XX:TieredStopAtLevel=1",
+				"-Xms8m",
+				"-Xmx32m",
 				"-cp",
 				CoordinatorProcessOwnershipVerification.fixtureClassPath(),
 				CoordinatorProcessFixture.class.getName(),

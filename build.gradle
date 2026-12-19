@@ -426,6 +426,8 @@ tasks.register('verifyShippingCore', JavaExec) {
 	}
 }
 
+def coreTmpDir = null
+def strategyGuide = layout.projectDirectory.file('coordinator/config/minecraft-agent/.codex/skills/minecraft-control/references/strategy-guide.md')
 tasks.register('verifyCore', JavaExec) {
 	group = 'verification'
 	description = 'Runs core verification, including the coordinator startup smoke test.'
@@ -433,7 +435,7 @@ tasks.register('verifyCore', JavaExec) {
 	dependsOn tasks.named('testClasses'), tasks.named('installCoordinatorProductionDependencies')
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass.set(coreVerificationMainClass)
-	jvmArgs '--enable-native-access=ALL-UNNAMED'
+	jvmArgs '-XX:TieredStopAtLevel=1', '--enable-native-access=ALL-UNNAMED'
 
 	doFirst {
 		def verificationMain = coreVerificationClassFile.get().asFile
@@ -441,6 +443,30 @@ tasks.register('verifyCore', JavaExec) {
 			throw new GradleException(
 				"Required core verification main is missing: ${project.relativePath(verificationMain)}"
 			)
+		}
+		def shm = new File('/dev/shm')
+		def mountsFile = new File('/proc/mounts')
+		def shmExecutable = !isWindowsHost && shm.isDirectory() && shm.canWrite() && mountsFile.isFile() && mountsFile.readLines('UTF-8').any { line ->
+			def parts = line.split(' ')
+			if (parts.length < 4 || parts[1] != '/dev/shm') return false
+			def opts = parts[3].split(',') as Set
+			return !opts.contains('noexec') && !opts.contains('ro')
+		}
+		if (shmExecutable) {
+			coreTmpDir = java.nio.file.Files.createTempDirectory(shm.toPath(), 'mineagen-verify-core-').toFile()
+			systemProperty 'java.io.tmpdir', coreTmpDir.absolutePath
+		}
+		if (project.gradle.taskGraph.hasTask(tasks.named('verifyStrategyKnowledge').get())) {
+			def jars = classpath.files.findAll { it.name.startsWith('minecraft-common-') && it.name.endsWith('.jar') }
+			if (jars.size() != 1) throw new GradleException('Strategy knowledge requires exactly one resolved Minecraft common jar.')
+			systemProperty 'mineagen.verify.strategyKnowledgeJar', jars.first().absolutePath
+			systemProperty 'mineagen.verify.strategyKnowledgeGuide', strategyGuide.asFile.absolutePath
+		}
+	}
+	doLast {
+		if (coreTmpDir != null) {
+			project.delete(coreTmpDir)
+			coreTmpDir = null
 		}
 	}
 }
@@ -456,6 +482,7 @@ if (!defaultTarget) {
 		dependsOn tasks.named('testClasses')
 		classpath = sourceSets.test.runtimeClasspath
 		mainClass.set('dev.agaminggod.mineagen.compat.FurnaceFuelDurationVerification')
+		jvmArgs '-XX:TieredStopAtLevel=1'
 	}
 }
 
@@ -468,6 +495,7 @@ tasks.register('verifyClientMixins', JavaExec) {
 		classpath += files(project.property('facebarVerificationJar'))
 	}
 	mainClass.set('dev.agaminggod.mineagen.client.ClientMixinVerification')
+	jvmArgs '-XX:TieredStopAtLevel=1'
 	systemProperty 'java.awt.headless', 'true'
 	systemProperty 'fabric.development', 'true'
 	systemProperty 'fabric.defaultModDistributionNamespace', 'official'
@@ -482,20 +510,53 @@ tasks.register('verifyClientMixins', JavaExec) {
 			.collect { it.absolutePath }.join(File.pathSeparator)
 		def gameDirectory = layout.buildDirectory.dir('client-mixin-verification').get().asFile
 		java.nio.file.Files.createDirectories(gameDirectory.toPath())
-		setArgs(['--gameDir', gameDirectory.absolutePath])
+		def runArgs = ['--gameDir', gameDirectory.absolutePath]
+		if (project.gradle.taskGraph.hasTask(tasks.named('verifyPovMixins').get())) runArgs << '--include-pov'
+		setArgs(runArgs)
 	}
 }
 
 // Each mode needs a fresh JVM because AWT caches its first headless decision.
-['true', 'false', 'auto'].each { mode ->
+def awtModes = ['true', 'false', 'auto']
+awtModes.each { mode ->
 	tasks.register("verifyClientAwt${mode.capitalize()}", JavaExec) {
 		group = 'verification'
 		description = "Verifies desktop AWT initialization after Minecraft Main forces headless (${mode})."
 		dependsOn tasks.named('testClasses')
+		onlyIf { !project.gradle.taskGraph.hasTask(tasks.named('verifyClientAwt').get()) }
 		classpath = sourceSets.test.runtimeClasspath
 		mainClass.set('dev.agaminggod.mineagen.control.ClientAwtInitializationVerification')
+		jvmArgs '-XX:TieredStopAtLevel=1', '-Xms16m', '-Xmx128m'
 		setArgs([mode, '--minecraft-main'])
 		if (mode != 'auto') systemProperty 'java.awt.headless', mode
+	}
+}
+
+tasks.register('verifyClientAwt') {
+	group = 'verification'
+	description = 'Runs all three fresh-JVM AWT headless initialization checks in parallel.'
+	dependsOn tasks.named('testClasses')
+	doLast {
+		def javaBin = new File(System.getProperty('java.home'), isWindowsHost ? 'bin/java.exe' : 'bin/java').absolutePath
+		def cp = sourceSets.test.runtimeClasspath.asPath
+		def procs = awtModes.collect { mode ->
+			def cmd = [javaBin, '-XX:TieredStopAtLevel=1', '-Xms16m', '-Xmx128m']
+			if (mode != 'auto') cmd << "-Djava.awt.headless=${mode}"
+			cmd.addAll(['-cp', cp, 'dev.agaminggod.mineagen.control.ClientAwtInitializationVerification', mode, '--minecraft-main'])
+			[mode: mode, proc: new ProcessBuilder(cmd.collect { it.toString() }).redirectErrorStream(true).start()]
+		}
+		def outputs = new String[procs.size()]
+		def readers = procs.withIndex().collect { entry, idx ->
+			Thread.start { outputs[idx] = entry.proc.inputStream.getText('UTF-8') }
+		}
+		def failures = []
+		procs.eachWithIndex { entry, idx ->
+			readers[idx].join()
+			def rc = entry.proc.waitFor()
+			if (outputs[idx]) print(outputs[idx])
+			if (rc != 0) failures << "${entry.mode} (exit ${rc})"
+		}
+		if (!failures.isEmpty()) throw new GradleException("Client AWT verification failed for: ${failures.join(', ')}")
 	}
 }
 
@@ -505,6 +566,7 @@ tasks.register('verifyLiveWindows', JavaExec) {
 	dependsOn tasks.named('testClasses')
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass.set('dev.agaminggod.mineagen.control.LiveTaskWindowRenderVerification')
+	jvmArgs '-XX:TieredStopAtLevel=1'
 	systemProperty 'java.awt.headless', 'true'
 }
 
@@ -512,8 +574,10 @@ tasks.register('verifyPovMixins', JavaExec) {
 	group = 'verification'
 	description = 'Verifies that every POV mixin applies under Fabric without starting client main or a world.'
 	dependsOn tasks.named('testClasses'), tasks.named('clientClasses'), tasks.named('processResources'), tasks.named('processClientResources')
+	onlyIf { !project.gradle.taskGraph.hasTask(tasks.named('verifyClientMixins').get()) }
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass.set('dev.agaminggod.mineagen.pov.PovMixinVerification')
+	jvmArgs '-XX:TieredStopAtLevel=1'
 	systemProperty 'java.awt.headless', 'true'
 	systemProperty 'fabric.development', 'true'
 	systemProperty 'fabric.defaultModDistributionNamespace', 'official'
@@ -558,17 +622,21 @@ tasks.register('verifyHowtoIndex', JavaExec) {
 	dependsOn tasks.named('compileHowtoIndexExporter')
 	classpath = files(howtoIndexExporterClasses) + sourceSets.main.runtimeClasspath + configurations.testRuntimeClasspath
 	mainClass.set('dev.agaminggod.mineagen.howto.HowtoIndexExporter')
+	jvmArgs '-XX:TieredStopAtLevel=1'
 	args howtoIndex.asFile.absolutePath, '--check'
 }
 
-def strategyGuide = layout.projectDirectory.file('coordinator/config/minecraft-agent/.codex/skills/minecraft-control/references/strategy-guide.md')
 ['verifyStrategyKnowledge', 'exportStrategyKnowledge'].each { taskName ->
 	tasks.register(taskName, JavaExec) {
 		group = 'verification'
 		description = 'Checks or exports the strategy pickaxe table from the resolved Minecraft tags, registry and loot.'
 		dependsOn tasks.named('testClasses')
+		if (taskName == 'verifyStrategyKnowledge') {
+			onlyIf { !project.gradle.taskGraph.hasTask(tasks.named('verifyCore').get()) }
+		}
 		classpath = sourceSets.test.runtimeClasspath
 		mainClass.set('dev.agaminggod.mineagen.verification.StrategyKnowledgeVerification')
+		jvmArgs '-XX:TieredStopAtLevel=1'
 		doFirst {
 			def jars = classpath.files.findAll { it.name.startsWith('minecraft-common-') && it.name.endsWith('.jar') }
 			if (jars.size() != 1) throw new GradleException('Strategy knowledge requires exactly one resolved Minecraft common jar.')
@@ -622,7 +690,7 @@ tasks.named('check') {
 	if (!defaultTarget) dependsOn tasks.named('verifyFurnaceFuelDuration')
 	dependsOn tasks.named('verifyStrategyKnowledge')
 	dependsOn tasks.named('verifyCore'), tasks.named('verifyClientMixins'), tasks.named('verifyPovMixins'), tasks.named('verifyEntrypoints'), ':voice-addon:check'
-	dependsOn tasks.named('verifyClientAwtTrue'), tasks.named('verifyClientAwtFalse'), tasks.named('verifyClientAwtAuto')
+	dependsOn tasks.named('verifyClientAwt')
 }
 
 publishing {

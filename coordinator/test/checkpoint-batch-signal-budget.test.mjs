@@ -12,7 +12,7 @@ test('checkpoint batch keeps the first cleanup pass inside the signal\'s budget 
 	const root = setup();
 	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'HANG'), '');
 	const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50', CHECKPOINT_SIGNAL_BUDGET_MS: '6000' }, stdio: ['ignore', 'pipe', 'pipe'] });
+		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '20', CHECKPOINT_SIGNAL_BUDGET_MS: '1500' }, stdio: ['ignore', 'pipe', 'pipe'] });
 	try {
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		let out = '';
@@ -43,11 +43,11 @@ test('checkpoint batch cuts a stalled retirement on SIGTERM and still deletes th
 	const root = setup();
 	writeFileSync(path.join(root, 'STALL_AT_SIGNOFF'), '');
 	const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50', CHECKPOINT_SIGNAL_BUDGET_MS: '6000' }, stdio: ['ignore', 'pipe', 'pipe'] });
+		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '20', CHECKPOINT_SIGNAL_BUDGET_MS: '1500' }, stdio: ['ignore', 'pipe', 'pipe'] });
 	try {
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		// Every game ends quickly, so a machine with no further game is retired, and its sign-in removal stalls.
-		for (let i = 0; i < 600 && !existsSync(path.join(root, 'stalled.log')); i++) await new Promise(r => setTimeout(r, 100));
+		for (let i = 0; i < 600 && !existsSync(path.join(root, 'stalled.log')); i++) await new Promise(r => setTimeout(r, 20));
 		assert.ok(existsSync(path.join(root, 'stalled.log')), 'a retirement stalled');
 		const signalledAt = Date.now();
 		child.kill('SIGTERM');
@@ -69,12 +69,12 @@ test('checkpoint batch cuts a stalled drop of a lost machine on SIGTERM and stil
 	writeFileSync(path.join(root, 'bx_bbbbbbbb/BROKEN'), ''); writeFileSync(path.join(root, 'bx_aaaaaaaa/HANG'), '');
 	writeFileSync(path.join(root, 'STALL_AT_SIGNOFF'), '');
 	const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '50', CHECKPOINT_SIGNAL_BUDGET_MS: '6000' }, stdio: ['ignore', 'pipe', 'pipe'] });
+		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '20', CHECKPOINT_SIGNAL_BUDGET_MS: '1500' }, stdio: ['ignore', 'pipe', 'pipe'] });
 	try {
 		let code = null;
 		const exited = new Promise(resolve => child.on('exit', c => { code = c; resolve(); }));
 		const stalled = () => existsSync(path.join(root, 'stalled.log')) && readFileSync(path.join(root, 'stalled.log'), 'utf8').includes('bx_bbbbbbbb');
-		for (let i = 0; i < 600 && !stalled(); i++) await new Promise(r => setTimeout(r, 100));
+		for (let i = 0; i < 600 && !stalled(); i++) await new Promise(r => setTimeout(r, 20));
 		assert.ok(stalled(), 'the drop of bx_bbbbbbbb stalled at its sign-in removal');
 		assert.match(readFileSync(path.join(root, 'out/batch.log'), 'utf8'), /dropping bx_bbbbbbbb: 2 launches in a row/);
 		const signalledAt = Date.now();

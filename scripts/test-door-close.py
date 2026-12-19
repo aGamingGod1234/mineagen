@@ -188,5 +188,4 @@ public class DoorCloseRegression {
 with tempfile.TemporaryDirectory(prefix="arena-f01-door-close-") as directory:
     java = Path(directory) / "DoorCloseRegression.java"
     java.write_text(fixture)
-    subprocess.run(["javac", "-d", directory, str(java)], check=True)
-    subprocess.run(["java", "-cp", directory, "DoorCloseRegression"], check=True)
+    subprocess.run(["java", "-XX:TieredStopAtLevel=1", "-Xms16m", "-Xmx128m", str(java)], check=True)

@@ -15,8 +15,13 @@ ROOT = Path(__file__).resolve().parents[3]
 
 class PovAgentLightingRegression(unittest.TestCase):
     def test_arm_handlers_use_agent_light_at_partial_tick(self):
-        for version in ("26.1", "26.2"):
-            with self.subTest(version=version):
+        versions = ("26.1", "26.2")
+        with tempfile.TemporaryDirectory(prefix="f33-agent-light-") as temporary:
+            temp_dir = Path(temporary)
+            sources = []
+            for version in versions:
+                tag = version.replace(".", "_")
+                cls = f"AgentLightingFixture_{tag}"
                 source = (ROOT / f"src/compat/{version}/clientJava/dev/agaminggod/"
                           "mineagen/client/compat/mixin/ItemInHandRendererPovMixin.java").read_text()
                 handler = re.search(r'private void mineagen\$povArm\(.*?\n\t\}', source, re.S)[0]
@@ -93,18 +98,24 @@ public class AgentLightingFixture {
                 throw new AssertionError("Unexpected light lookup count");
             cases++;
         }
-        System.out.println(cases + " arm lighting cases passed");
+        System.out.println("VERSION:" + cases + " arm lighting cases passed");
     }
 }
-'''.replace('HANDLER', handler)
-                with tempfile.TemporaryDirectory(prefix="f33-agent-light-") as temporary:
-                    path = Path(temporary) / "AgentLightingFixture.java"
-                    path.write_text(fixture)
-                    subprocess.run(["javac", str(path)], check=True, capture_output=True, text=True)
-                    result = subprocess.run(["java", "-cp", temporary, "AgentLightingFixture"],
-                                            capture_output=True, text=True)
-                    self.assertEqual(0, result.returncode, result.stderr)
-                    self.assertIn("32 arm lighting cases passed", result.stdout)
+'''.replace('AgentLightingFixture', cls).replace('HANDLER', handler).replace('VERSION', version)
+                path = temp_dir / f"{cls}.java"
+                path.write_text(fixture)
+                sources.append(str(path))
+            runner = temp_dir / "RunAll.java"
+            calls = "\n        ".join(f"AgentLightingFixture_{v.replace('.', '_')}.main(args);" for v in versions)
+            runner.write_text(f"public class RunAll {{ public static void main(String[] args) {{\n        {calls}\n    }} }}\n")
+            sources.append(str(runner))
+            subprocess.run(["javac", "-J-XX:TieredStopAtLevel=1", "-J-Xmx128m", *sources], check=True, capture_output=True, text=True)
+            result = subprocess.run(["java", "-XX:TieredStopAtLevel=1", "-Xms16m", "-Xmx128m", "-cp", temporary, "RunAll"],
+                                    capture_output=True, text=True)
+            self.assertEqual(0, result.returncode, result.stderr)
+            for version in versions:
+                with self.subTest(version=version):
+                    self.assertIn(f"{version}:32 arm lighting cases passed", result.stdout)
 
     def test_available_vanilla_callers_derive_light_from_operator(self):
         checked = 0
@@ -114,7 +125,7 @@ public class AgentLightingFixture {
                 continue
             with self.subTest(target=env):
                 bytecode = subprocess.run([
-                    "javap", "-c", "-p", "-classpath", os.environ[env],
+                    "javap", "-J-XX:TieredStopAtLevel=1", "-J-Xmx128m", "-c", "-p", "-classpath", os.environ[env],
                     "net.minecraft.client.renderer.GameRenderer"],
                     check=True, capture_output=True, text=True).stdout
                 self.assertRegex(bytecode, r'Minecraft\.player:.*\n\s+\d+: fload_2\n'

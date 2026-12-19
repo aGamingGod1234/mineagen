@@ -15,7 +15,12 @@ import { copyFile, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises
 import path from 'node:path';
 import { PACK_EXCLUDES } from './room-batch-core.mjs';
 
+let customBoatRunner = null;
+/** Test hook: overrides spawning the boat CLI in-process (pass null to restore). */
+export function setBoatRunner(runner) { customBoatRunner = runner; }
+
 export function boat(args, { timeoutMs = 10 * 60_000, input = null, binary = false, anyExit = false, signal = null } = {}) {
+	if (customBoatRunner) return customBoatRunner(args, { timeoutMs, input, binary, anyExit, signal });
 	return new Promise((resolve, reject) => {
 		if (signal?.aborted) { reject(new Error('stopped')); return; }
 		const child = spawn(process.env.BOAT_BIN ?? 'boat', ['--no-update', ...args], { stdio: [input === null ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
@@ -110,7 +115,8 @@ export function hasZstd() { try { execFileSync('zstd', ['--version'], { stdio: '
  */
 export async function buildBundle({ root, ref = 'HEAD', jars, inputs = [], helper, work, zstd = hasZstd() }) {
 	const tarFile = path.join(work, 'bundle.tar');
-	const present = BUNDLE_PATHS.filter(entry => execFileSync('git', ['-C', root, 'ls-tree', '--name-only', ref, '--', entry], { encoding: 'utf8' }).trim());
+	const present = execFileSync('git', ['-C', root, 'ls-tree', '--name-only', ref, '--', ...BUNDLE_PATHS], { encoding: 'utf8' })
+		.split('\n').map(line => line.trim()).filter(Boolean);
 	execFileSync('git', ['-C', root, 'archive', '--format=tar', '-o', tarFile, ref, ...present]);
 	execFileSync('tar', ['-C', root, '-rf', tarFile, 'coordinator/node_modules']);
 	const extra = path.join(work, 'stage', EXTRA);
@@ -170,7 +176,7 @@ export async function createMachine({ from = null, type = 'default', ttlSeconds 
  * started after it passed. Hydration took 12 to 25 s. Resolves to the seconds waited; a machine that never says so
  * within maxMs is used anyway.
  */
-export async function waitHydrated(id, { maxMs = 5 * 60_000, everyMs = 2000, log = () => {} } = {}) {
+export async function waitHydrated(id, { maxMs = 5 * 60_000, everyMs = Number(process.env.ROOM_BATCH_HYDRATE_POLL_MS ?? 2000), log = () => {} } = {}) {
 	const began = Date.now();
 	while (Date.now() - began < maxMs) {
 		const info = JSON.parse(await boat(['info', id, '--json'], { timeoutMs: 60_000 }).catch(() => '{}')).sandbox ?? null;

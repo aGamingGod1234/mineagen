@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readdir, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import { join } from 'node:path';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { RuntimeMemoryContext } from '../src/runtime-memory-context.mjs';
@@ -28,7 +28,7 @@ test('PLACED1 own successful table placement stays complete with age and distanc
 });
 
 test('PLACED2 placed furnace proves the item and exact world step, surviving restart and death', async t => {
- const directory = await mkdtemp(join(tmpdir(), 'plan-placement-')); t.after(() => rm(directory, { recursive: true, force: true }));
+ const directory = await mkdtemp(join(bulkTempRoot, 'plan-placement-')); t.after(() => rm(directory, { recursive: true, force: true }));
  const evidence = { itemIds: [], count: 1, dimension: 'minecraft:overworld', x: 7, y: 64, z: 7, blockId: 'minecraft:furnace' };
  let view = await make([step('furnace_item', 'has:minecraft:furnace*1'), step('furnace', null, ['furnace_item'], 'world', evidence), step('smelt', null, ['furnace'], 'manual')], { directory }, observation([['furnace', 1]]));
  await view.actionReceipt(record, placed('furnace')); await view.observe(record, observation([], { observedAtEpochMs: 1200 }));
@@ -90,7 +90,7 @@ test('correlated runtime receipts credit placements only after matching dispatch
 });
 
 test('restart drops life-bound presence proof without forgetting placement or historical visits', async t => {
- const directory = await mkdtemp(join(tmpdir(), 'plan-presence-')); t.after(() => rm(directory, { recursive: true, force: true }));
+ const directory = await mkdtemp(join(bulkTempRoot, 'plan-presence-')); t.after(() => rm(directory, { recursive: true, force: true }));
  const view = await make([step('eyes', 'has:minecraft:ender_eye*12'), step('ow', 'visited:minecraft:overworld', ['eyes'], 'world')], { directory }, observation([['ender_eye', 12]])); await view.flush();
  const restored = new LiveTaskViews({ directory }); await restored.observe(record, observation());
  assert.doesNotMatch(restored.progress(record), /skipped eyes/); assert.equal(status(restored, 'ow'), 'pending');
@@ -102,7 +102,7 @@ test('__proto__ IDs have no inherited skipped fact', async () => {
 });
 
 test('loss-at-death counts only factual completed possession losses and survives restart', async t => {
- const directory = await mkdtemp(join(tmpdir(), 'plan-death-loss-')); t.after(() => rm(directory, { recursive: true, force: true }));
+ const directory = await mkdtemp(join(bulkTempRoot, 'plan-death-loss-')); t.after(() => rm(directory, { recursive: true, force: true }));
  let view = await make([step('pick', 'tool:pickaxe:wooden+')], { directory }, observation([['wooden_pickaxe', 1]]));
  await view.observe(record, dead); await view.observe(record, dead); await view.observe(record, observation());
  assert.match(view.progress(record), /lost at death ×1/);
@@ -194,7 +194,7 @@ test('the coordinator adapter path retains source visibility and continuity for 
 });
 
 test('building receipts keep an earlier table and only plan-relevant material cells', async t => {
- const directory = await mkdtemp(join(tmpdir(), 'plan-building-'));
+ const directory = await mkdtemp(join(bulkTempRoot, 'plan-building-'));
  const evidence = { itemIds: [], count: 1, dimension: 'minecraft:overworld', x: 500, y: 64, z: 7, blockId: 'minecraft:cobblestone' };
  const view = await make([step('table', 'has:minecraft:crafting_table*1'), step('wall', null, [], 'world', evidence)], { directory });
  t.after(async () => { await view.flush(); await rm(directory, { recursive: true, force: true }); });
@@ -214,7 +214,7 @@ test('building receipts keep an earlier table and only plan-relevant material ce
 });
 
 test('placement history is capped oldest-first on receipt and legacy restart', async t => {
- const directory = await mkdtemp(join(tmpdir(), 'plan-cap-'));
+ const directory = await mkdtemp(join(bulkTempRoot, 'plan-cap-'));
  const view = await make([step('table', 'has:minecraft:crafting_table*1')], { directory });
  t.after(async () => { await view.flush(); await rm(directory, { recursive: true, force: true }); });
  for (let i = 0; i < 1100; i++) await view.actionReceipt(record, placed('crafting_table', 1200 + i, `station-${i}`, i));

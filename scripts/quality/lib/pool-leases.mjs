@@ -15,7 +15,12 @@ import { mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } f
 import os from 'node:os';
 import path from 'node:path';
 
-const sleep = ms => new Promise(done => setTimeout(done, ms));
+const sleep = (ms, signal = null) => new Promise((done) => {
+	if (signal?.aborted) { done(); return; }
+	const onAbort = () => { clearTimeout(timer); done(); };
+	const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); done(); }, ms);
+	signal?.addEventListener('abort', onAbort, { once: true });
+});
 export const defaultPoolDir = () => path.resolve(process.env.ROOM_BATCH_POOL_DIR ?? path.join(os.homedir(), '.cache/mineagen/boat-pool'));
 
 export function processAlive(pid) {
@@ -337,7 +342,7 @@ export function leaseStore({ dir = defaultPoolDir(), leaseStaleMs = 5 * 60_000, 
 					return until - at;
 				});
 				if (!wait) { if (past.length) onPastPlan?.(past); return now() - began; }
-				await sleep(Math.min(wait, 5_000));
+				await sleep(Math.min(wait, 5_000), signal);
 			}
 		},
 		async recentStarts(windowMs = 3_600_000) { return ((await readJson(ledgerFile)) ?? []).filter(time => now() - time < windowMs).length; },

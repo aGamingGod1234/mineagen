@@ -273,10 +273,11 @@ test('Codex startup owns its deadline and a later probe starts a fresh transport
 	};
 	const service = new CodexService({ cwd: 'C:\\workspace', startupTimeoutMs: 100 }, { transport, catalog });
 	try {
+		let outerTimer;
 		const first = await Promise.race([
 			service.start().then(() => 'fulfilled', (error) => error?.code),
-			new Promise((resolve) => setTimeout(() => resolve('outer-timeout'), 1_000)),
-		]);
+			new Promise((resolve) => { outerTimer = setTimeout(() => resolve('outer-timeout'), 1_000); }),
+		]).finally(() => clearTimeout(outerTimer));
 		assert.equal(first, 'PROVIDER_START_TIMEOUT');
 		const second = service.start();
 		await new Promise((resolve) => setImmediate(resolve));
@@ -323,7 +324,13 @@ test('late cleanup from a timed-out startup cannot stop a newer shared-transport
 	};
 	const service = new CodexService({ cwd: 'C:\\workspace', startupTimeoutMs: 5 }, { transport });
 	try {
-		await assert.rejects(service.start(), (error) => error?.code === 'PROVIDER_START_TIMEOUT');
+		// withDeadline unrefs its timer; keep the event loop alive on Node 22 while awaiting the fake transport timeout.
+		const keepAlive = setTimeout(() => {}, 1_000);
+		try {
+			await assert.rejects(service.start(), (error) => error?.code === 'PROVIDER_START_TIMEOUT');
+		} finally {
+			clearTimeout(keepAlive);
+		}
 		const replacement = service.start();
 		await new Promise((resolve) => setImmediate(resolve));
 		assert.equal(startCalls, 2);

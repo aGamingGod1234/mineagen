@@ -1,13 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, writeFile, appendFile, readFile, rename, rm } from 'node:fs/promises';
+import { statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Tail } from '../../scripts/quality/run-scenarios.mjs';
 import { readJsonl, writeJsonl } from '../src/benchmark/jsonl-stream.mjs';
 import { regenerateLongReport, runLong, parseLongArgs } from '../../scripts/quality/run-long.mjs';
-const fixture = async fn => { const dir = await mkdtemp(path.join(tmpdir(), 'long-harness-')); try { await fn(dir); } finally { await rm(dir, { recursive: true, force: true }); } };
+async function largeFixtureRoot() {
+	if (bulkTempRoot !== tmpdir()) {
+		try {
+			const stats = await statfs(bulkTempRoot);
+			if (stats.bavail * stats.bsize >= 768 * 1024 * 1024) return bulkTempRoot;
+		} catch {}
+	}
+	return tmpdir();
+}
+const fixture = async (fn, root = tmpdir()) => { const dir = await mkdtemp(path.join(root, 'long-harness-')); try { await fn(dir); } finally { await rm(dir, { recursive: true, force: true }); } };
 
 test('live journal survives rotation to a larger file and split UTF-8, preserving the old inode tail', () => fixture(async dir => {
 	const file = path.join(dir, 'protocol.jsonl'), journal = path.join(dir, 'captured.jsonl');
@@ -25,7 +36,7 @@ test('live journal survives rotation to a larger file and split UTF-8, preservin
 	assert.equal(tail.droppedLines, 0);
 }));
 
-test('streamed JSONL writer and reader handle captures larger than V8 maximum string length', () => fixture(async dir => {
+test('streamed JSONL writer and reader handle captures larger than V8 maximum string length', async () => fixture(async dir => {
 	const module = new URL('../src/benchmark/jsonl-stream.mjs', import.meta.url).href;
 	const result = spawnSync(process.execPath, ['--max-old-space-size=64', '--input-type=module', '-e', `
 		import { constants } from 'node:buffer';
@@ -41,7 +52,7 @@ test('streamed JSONL writer and reader handle captures larger than V8 maximum st
 	`], { encoding: 'utf8', timeout: 60000 });
 	assert.equal(result.status, 0, result.stderr);
 	assert.ok(Number(result.stdout) > 500);
-}));
+}, await largeFixtureRoot()));
 
 test('regeneration recovers rotated evidence, terminal diagnostics, deaths and usage without a ledger', () => fixture(async dir => {
 	const start = 1700000000000, windowMs = 60000;

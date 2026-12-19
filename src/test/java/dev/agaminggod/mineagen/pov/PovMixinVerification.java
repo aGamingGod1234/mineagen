@@ -27,9 +27,13 @@ public final class PovMixinVerification {
 	}
 
 	public static void main(String[] args) throws Exception {
+		ClassLoader target = new Knot(EnvType.CLIENT).init(args);
+		verify(target);
+	}
+
+	public static void verify(ClassLoader target) throws Exception {
 		List<String> targets = readTargets();
 		if (targets.isEmpty()) throw new AssertionError("No POV mixin targets are listed in " + TARGETS_RESOURCE);
-		ClassLoader target = new Knot(EnvType.CLIENT).init(args);
 		List<String> failures = new ArrayList<>();
 		for (String name : targets) {
 			try {

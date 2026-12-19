@@ -93,10 +93,10 @@ async function loadRenderer() {
 	};
 }
 
-export async function main(argv = process.argv.slice(2)) {
+export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
 	const options = parseArgs(argv);
 	if (options.help || !options.cases || !options.candidate) {
-		process.stderr.write('usage: compare.mjs --cases <file|dir> --candidate <run.json> [--baseline <run.json>] [--out <dir>] [--judge auto|off]\n');
+		stderr.write('usage: compare.mjs --cases <file|dir> --candidate <run.json> [--baseline <run.json>] [--out <dir>] [--judge auto|off]\n');
 		return 2;
 	}
 	const started = Date.now();
@@ -111,7 +111,7 @@ export async function main(argv = process.argv.slice(2)) {
 	if (out) { await mkdir(out, { recursive: true }); options['judge-cache'] ??= path.join(out, 'judge-cache.jsonl'); }
 	const readManifest = async (option) => (options[option] ? JSON.parse(await readFile(options[option], 'utf8')) : null);
 	const refuse = (problems) => {
-		process.stderr.write(`refusing: ${problems.length} input problems\n${problems.slice(0, 20).map(p => `  ${p}`).join('\n')}\n`);
+		stderr.write(`refusing: ${problems.length} input problems\n${problems.slice(0, 20).map(p => `  ${p}`).join('\n')}\n`);
 		return 2;
 	};
 	// Loaded files go straight into validation; from here on only the validated evidence is used.
@@ -182,7 +182,7 @@ export async function main(argv = process.argv.slice(2)) {
 		const spot = Number(options['spot-check']);
 		if (spot > 0) await writeSpotChecks(path.join(out, 'spot-check'), selectSpotChecks(gradedRows, spot), { renderContext: await loadRenderer() });
 	}
-	process.stdout.write(markdown);
+	stdout.write(markdown);
 	return EXIT[report.verdict] ?? 2;
 }
 

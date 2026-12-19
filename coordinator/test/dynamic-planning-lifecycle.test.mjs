@@ -1326,6 +1326,29 @@ test('account usage warnings stay out of game chat: yellow, red and recovery rea
 async function blockedTurnRun(code, { allowance = null } = {}) {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
+	let nowMs = Date.now();
+	let nextTimerId = 0;
+	const pending = new Map();
+	const goalSchedule = (callback, delay) => {
+		const id = ++nextTimerId;
+		pending.set(id, { id, callback, due: nowMs + Math.max(0, delay) });
+		return id;
+	};
+	const cancelGoalSchedule = (id) => { pending.delete(id); };
+	const advance = async (ms) => {
+		const target = nowMs + ms;
+		while (true) {
+			let earliest = null;
+			for (const entry of pending.values()) {
+				if (entry.due <= target && (earliest === null || entry.due < earliest.due || (entry.due === earliest.due && entry.id < earliest.id))) earliest = entry;
+			}
+			if (earliest === null) break;
+			pending.delete(earliest.id);
+			nowMs = earliest.due;
+			await earliest.callback();
+		}
+		nowMs = target;
+	};
 	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		if (planner.requests.length === 1) {
@@ -1335,7 +1358,8 @@ async function blockedTurnRun(code, { allowance = null } = {}) {
 		return { status: 'completed', toolCalls: 0 };
 	};
 	const traces = [];
-	const run = await start({ registry, planner, traceWriter: { write: (event, fields) => { traces.push({ event, ...fields }); } },
+	const run = await start({ registry, planner, goalClock: () => nowMs, goalSchedule, cancelGoalSchedule,
+		traceWriter: { write: (event, fields) => { traces.push({ event, ...fields }); } },
 		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
 	const failedAt = Date.now();
 	run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Collect wood.' } });
@@ -1344,14 +1368,14 @@ async function blockedTurnRun(code, { allowance = null } = {}) {
 	const sentAtFailure = run.bridge.sent.length;
 	// The recovery lease asks Minecraft for a fresh observation; that request is the retry.
 	const retries = () => run.bridge.sent.slice(sentAtFailure).filter((message) => message.type === 'request_observation').length;
-	return { run, planner, registry, traces, failedAt, retries };
+	return { run, planner, registry, traces, failedAt, retries, advance };
 }
 
 test('a used-up allowance or expired login blocks the agent until the reset instead of retrying every 2 s, and the Usage view shows why', async () => {
 	// Baseline: an ordinary failed turn is retried within a few seconds, so the waits below are long enough to see a retry.
 	const plain = await blockedTurnRun('TURN_FAILED');
 	try {
-		await new Promise((resolve) => setTimeout(resolve, 3_500));
+		await plain.advance(3_500);
 		assert.ok(plain.retries() >= 1, 'an ordinary failure is retried within seconds');
 	} finally { await plain.run.coordinator.stop(); }
 
@@ -1362,7 +1386,7 @@ test('a used-up allowance or expired login blocks the agent until the reset inst
 			assert.equal(trace.code, code);
 			const expectedDelay = code === 'RATE_LIMITED' ? 60_000 : 120_000;
 			assert.ok(Math.abs(trace.nextProbeAtEpochMs - blocked.failedAt - expectedDelay) < 5_000, `${code} waits about ${expectedDelay} ms`);
-			await new Promise((resolve) => setTimeout(resolve, 3_500));
+			await blocked.advance(3_500);
 			assert.equal(blocked.retries(), 0, `${code} is not retried within seconds`);
 			assert.notEqual(blocked.registry.get('agent-a').state, DynamicAgentState.ERROR, `${code} does not end the goal`);
 			const account = blocked.run.coordinator.usageRoster().accounts.find((row) => row.provider === 'codex');

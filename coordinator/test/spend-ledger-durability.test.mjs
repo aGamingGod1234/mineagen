@@ -22,7 +22,7 @@ test('r5: clock skew cannot steal a paused live writer lock', async () => {
  const { SpendLedger } = await import(${JSON.stringify(moduleUrl)});
  process.send(await new SpendLedger({ capUsd: 4, file: process.argv[2] }).reserve('first', 4));
  process.disconnect();`);
- const child = fork(script, [file], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+ const child = fork(script, [file], { execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
  const exited = once(child, 'exit');
  const now = Date.now;
  try {

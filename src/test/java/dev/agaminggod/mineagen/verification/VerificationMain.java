@@ -147,7 +147,8 @@ public final class VerificationMain {
 		// The mod bundles no model catalog; verifications run against a discovered-looking one.
 		dev.agaminggod.mineagen.control.TestCatalog.install();
 		ProtocolCodec codec = new ProtocolCodec();
-		java.util.concurrent.ExecutorService parallelChecks = java.util.concurrent.Executors.newFixedThreadPool(3, runnable -> {
+		int workerCount = Math.max(4, Math.min(8, Runtime.getRuntime().availableProcessors()));
+		java.util.concurrent.ExecutorService parallelChecks = java.util.concurrent.Executors.newFixedThreadPool(workerCount, runnable -> {
 			Thread thread = new Thread(runnable, "mineagen-verify-worker");
 			thread.setDaemon(true);
 			return thread;
@@ -156,6 +157,16 @@ public final class VerificationMain {
 		try {
 			pendingChecks.add(parallelChecks.submit(AgentServerRuntimeVoiceStartVerification::verify));
 			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.perception.SightBlockersVerification::verify));
+			pendingChecks.add(parallelChecks.submit(LocalPathfinderVerification::verify));
+			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.audit.InterventionAuditVerification::verify));
+			String strategyJar = System.getProperty("mineagen.verify.strategyKnowledgeJar");
+			String strategyGuide = System.getProperty("mineagen.verify.strategyKnowledgeGuide");
+			if (strategyJar != null && strategyGuide != null) {
+				pendingChecks.add(parallelChecks.submit(() -> {
+					StrategyKnowledgeVerification.main(new String[] { strategyJar, strategyGuide });
+					return 1;
+				}));
+			}
 
 		passedAssertions += AgentChatSanitizerVerification.verify();
 		verifyProtocolConstants();
@@ -171,7 +182,6 @@ public final class VerificationMain {
 		verifyCommandImmutability();
 		verifyCommandEncodingRoundTrip(codec);
 		verifyActionResultContract();
-		passedAssertions += LocalPathfinderVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.ReflexVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.ReflexBodyVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.ReflexShieldVerification.verify();
@@ -191,7 +201,6 @@ public final class VerificationMain {
 		passedAssertions += QueuedGoalRevalidationVerification.verify();
 		passedAssertions += AgentSavedDataGoalDraftVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.PendingDragonKillVerification.verify();
-		passedAssertions += dev.agaminggod.mineagen.server.audit.InterventionAuditVerification.verify();
 		passedAssertions += GoalCompilerVerification.verify();
 		dev.agaminggod.mineagen.server.voice.VoiceProfileVerification.main(new String[0]);
 		passedAssertions += GoalInventoryCapacityVerification.verify();

@@ -47,34 +47,38 @@ class ServerJvmArgumentsTest(unittest.TestCase):
                 finally:
                     server.log.close()
 
-    def parse_with_build(self, root, command):
+    def parse_with_build_batch(self, root, commands):
         # Execute the current server configuration, not a duplicate parser in Python.
         build = (ROOT / 'build.gradle').read_text()
         body = build.split('\n\t\tserver {', 1)[1].split('\n\t\t}', 1)[0]
-        properties = dict(arg[2:].split('=', 1) for arg in command if arg.startswith('-P'))
+        cases = [dict(arg[2:].split('=', 1) for arg in command if arg.startswith('-P')) for command in commands]
         data = root / 'arguments.json'
-        data.write_text(json.dumps(properties))
+        data.write_text(json.dumps(cases))
         fixture = root / 'parse.groovy'
         fixture.write_text('''
-def properties = new groovy.json.JsonSlurper().parse(new File(args[0]))
-def captured = []
-def binding = new Binding([
-    project: new Expando(findProperty: { name -> properties[name] }),
-    developmentBridgeSecret: '/development/bridge-secret.txt',
-    vmArg: { arg -> captured.add(arg.toString()) },
-    vmArgs: { Object... values -> captured.addAll(values.collect { it.toString() }) }
-])
-new GroovyShell(binding).evaluate(new File(args[1]))
-println groovy.json.JsonOutput.toJson(captured)
+def cases = new groovy.json.JsonSlurper().parse(new File(args[0]))
+def scriptText = new File(args[1]).text
+def results = cases.collect { properties ->
+    def captured = []
+    def binding = new Binding([
+        project: new Expando(findProperty: { name -> properties[name] }),
+        developmentBridgeSecret: '/development/bridge-secret.txt',
+        vmArg: { arg -> captured.add(arg.toString()) },
+        vmArgs: { Object... values -> captured.addAll(values.collect { it.toString() }) }
+    ])
+    new GroovyShell(binding).evaluate(scriptText)
+    captured
+}
+println groovy.json.JsonOutput.toJson(results)
 ''')
         source = root / 'server.groovy'
         source.write_text(body)
-        result = subprocess.run([self.java, '-cp', self.classpath, 'groovy.ui.GroovyMain',
-                                 str(fixture), str(data), str(source)],
+        result = subprocess.run([self.java, '-XX:TieredStopAtLevel=1', '-Xms16m', '-Xmx128m', '-cp', self.classpath,
+                                 'groovy.ui.GroovyMain', str(fixture), str(data), str(source)],
                                 capture_output=True, text=True, check=True)
         return json.loads(result.stdout)
 
-    def test_argument_boundaries_through_java(self):
+    def test_argument_boundaries_and_empty_through_java(self):
         with tempfile.TemporaryDirectory(prefix='Mineagen ') as directory:
             root = Path(directory)
             secret = root / 'build/live-server/26.3-bridge-secret.txt'
@@ -83,20 +87,15 @@ println groovy.json.JsonOutput.toJson(captured)
                         f'-Dmineagen.bridgeSecretFile={secret}',
                         '-Dmineagen.argumentProbe=C:\\Mineagen\\"quoted"\\雪\tvalue']
             command = self.capture_launch(root, expected)
-            actual = self.parse_with_build(root, command)
+            empty_command = self.capture_launch(root / 'empty', [])
+            self.assertFalse(any(arg.startswith('-PserverJvmArgs=') for arg in empty_command))
+            actual, empty_actual = self.parse_with_build_batch(root, [command, empty_command])
             self.assertEqual(expected, actual[1:])
+            self.assertEqual(['-Dmineagen.bridgeSecretFile=/development/bridge-secret.txt'], empty_actual)
             result = subprocess.run([self.java, *actual, '-XshowSettings:properties', '-version'],
                                     capture_output=True, text=True)
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn(f'mineagen.bridgeSecretFile = {secret}', result.stderr)
-
-    def test_no_extra_arguments(self):
-        with tempfile.TemporaryDirectory(prefix='Mineagen ') as directory:
-            root = Path(directory)
-            command = self.capture_launch(root, [])
-            self.assertFalse(any(arg.startswith('-PserverJvmArgs=') for arg in command))
-            self.assertEqual(['-Dmineagen.bridgeSecretFile=/development/bridge-secret.txt'],
-                             self.parse_with_build(root, command))
 
 
 if __name__ == '__main__':

@@ -513,9 +513,16 @@ public final class CoordinatorProcessOwnershipVerification {
 	}
 
 	private static Process startSleeper(Path main) throws Exception {
-		String java = Path.of(System.getProperty("java.home"), "bin", isWindows() ? "java.exe" : "java").toString();
+		if (!isWindows()) {
+			Process process = new ProcessBuilder("/bin/sh", "-c", "printf R; sleep 60", "_", main.toString()).start();
+			if (process.getInputStream().read() != 'R') throw new AssertionError("ownership fixture process did not signal readiness");
+			assertTrue(process.isAlive(), "ownership fixture process started");
+			return process;
+		}
+		String java = Path.of(System.getProperty("java.home"), "bin", "java.exe").toString();
 		Process process = new ProcessBuilder(
 				java,
+				"-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
 				"-cp",
 				fixtureClassPath(),
 				CoordinatorProcessFixture.class.getName(),
@@ -527,9 +534,18 @@ public final class CoordinatorProcessOwnershipVerification {
 	}
 
 	private static Process startTreeSleeper(Path main) throws Exception {
-		String java = Path.of(System.getProperty("java.home"), "bin", isWindows() ? "java.exe" : "java").toString();
+		if (!isWindows()) {
+			Process process = new ProcessBuilder("/bin/sh", "-c", "sleep 60 </dev/null >/dev/null 2>&1 & printf R; wait", "_", main.toString()).start();
+			if (process.getInputStream().read() != 'R') throw new AssertionError("ownership tree fixture process did not signal readiness");
+			long deadline = System.currentTimeMillis() + 5_000L;
+			while (process.toHandle().descendants().findAny().isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(5L);
+			assertTrue(process.isAlive(), "ownership tree fixture process started");
+			return process;
+		}
+		String java = Path.of(System.getProperty("java.home"), "bin", "java.exe").toString();
 		Process process = new ProcessBuilder(
 				java,
+				"-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
 				"-cp",
 				fixtureClassPath(),
 				CoordinatorProcessTreeFixture.class.getName(),

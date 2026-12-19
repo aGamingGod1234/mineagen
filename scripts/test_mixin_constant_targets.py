@@ -8,6 +8,7 @@ import json
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 SPEC = importlib.util.spec_from_file_location('mixin_checker', pathlib.Path(__file__).with_name('check-mixin-targets.py'))
 checker = importlib.util.module_from_spec(SPEC)
@@ -92,12 +93,15 @@ class Renderer { void draw() {} void arm() {} }
             classes = root / 'classes'
             external = root / 'External.java'
             external.write_text('package fixture; class External { static final String ARM = "Lfixture/Renderer;missing()V"; }')
-            subprocess.run(['javac', '-d', str(classes), str(source), str(external)], check=True, capture_output=True)
-            compiled = subprocess.run(['javap', '-v', '-p', '-cp', str(classes), 'fixture.Hands'],
+            subprocess.run(['javac', '-J-XX:TieredStopAtLevel=1', '-J-Xmx128m', '-d', str(classes), str(source), str(external)], check=True, capture_output=True)
+            compiled = subprocess.run(['javap', '-J-XX:TieredStopAtLevel=1', '-J-Xmx128m', '-v', '-p', '-cp', str(classes), 'fixture.Hands'],
                                       check=True, capture_output=True, text=True).stdout
             self.assertIn('target="Lfixture/Renderer;missing()V"', compiled)
             jar = root / 'fixture.jar'
-            subprocess.run(['jar', '--create', '--file', str(jar), '-C', str(classes), '.'], check=True, capture_output=True)
+            with zipfile.ZipFile(jar, 'w') as zf:
+                for item in sorted(classes.rglob('*')):
+                    if item.is_file():
+                        zf.write(item, item.relative_to(classes))
             with patch.object(checker, 'configs', return_value=['fixture.Hands']), \
                     patch.object(checker, 'source_for', return_value=str(source)):
                 _, problems = checker.check(checker.Jar([str(jar)], 'javap'), 'fixture')
@@ -111,9 +115,13 @@ class Renderer { void draw() {} void arm() {} }
             shutil.copyfile(SPEC.origin, script)
             java = root / 'Renderer.java'
             java.write_text('package fixture; public class Renderer { public void draw() {} public void arm() {} }')
-            subprocess.run(['javac', '-d', str(root / 'classes'), str(java)], check=True, capture_output=True)
+            classes = root / 'classes'
+            subprocess.run(['javac', '-J-XX:TieredStopAtLevel=1', '-J-Xmx128m', '-d', str(classes), str(java)], check=True, capture_output=True)
             jar = root / 'fixture.jar'
-            subprocess.run(['jar', '--create', '--file', str(jar), '-C', str(root / 'classes'), '.'], check=True, capture_output=True)
+            with zipfile.ZipFile(jar, 'w') as zf:
+                for item in sorted(classes.rglob('*')):
+                    if item.is_file():
+                        zf.write(item, item.relative_to(classes))
             resources = root / 'src/main/resources'
             resources.mkdir(parents=True)
             (resources / 'mineagen.mixins.json').write_text(json.dumps({'package': 'fixture', 'mixins': ['Hands']}))

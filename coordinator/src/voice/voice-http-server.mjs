@@ -592,7 +592,9 @@ export function createVoiceHttpServer({
 				activeSttPlayers.clear();
 				sttNextAllowedAt.clear();
 				if (server.listening) {
-					await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+					const closed = new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+					server.closeAllConnections?.();
+					await closed;
 				}
 				if (typeof profileStore.close === 'function') await profileStore.close();
 				else if (typeof profileStore.flush === 'function') await profileStore.flush();

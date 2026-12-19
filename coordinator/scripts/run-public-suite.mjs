@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Both trees use the same private-input selections; an archive enables every selection it can supply.
-import { readFile, readdir } from 'node:fs/promises';
+import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recordingsRoot, unavailableInputs } from './private-inputs.mjs';
@@ -93,6 +94,79 @@ export function partitionShard(files, index, total, weights = defaultShardWeight
 	return buckets[index - 1].files.sort((a, b) => a.localeCompare(b));
 }
 
+// Tests that touch process-wide state or timers run in their own Node process; the rest share batched
+// --test-isolation=none worker processes (sequential inside each bucket, parallel across OS processes).
+const ISOLATE_PATTERN = /\b(?:process\.chdir|syncBuiltinESMExports|setBoatRunner|fork)\b|\.mock\.(?:timers|module)\b|\bprocess\.env(?:\.[A-Za-z0-9_$]+|\[[^\]]+\])\s*=|\bdelete\s+process\.env\b|\bObject\.assign\(\s*process\.env\b|\bprocess\.(?:exit|stdout\.write|stderr\.write|cwd|argv)\s*=|\b(?:globalThis|global|console)(?:\.[A-Za-z0-9_$]+|\[[^\]]+\])\s*=|\bt\.mock\.method\(\s*(?:process|console|fs|os|Date|Math|globalThis|global)\b/;
+const ISOLATED_TEST_FILES = new Set([
+	'test/trace-writer.test.mjs',
+	'test/recovery-real-process.test.mjs',
+]);
+
+function parseConcurrencyFlag(args) {
+	let concurrency = null;
+	const rest = [];
+	for (let i = 0; i < args.length; i += 1) {
+		const arg = args[i];
+		let raw = null;
+		if (arg.startsWith('--test-concurrency=')) raw = arg.slice('--test-concurrency='.length);
+		else if (arg === '--test-concurrency' && i + 1 < args.length) raw = args[++i];
+		else { rest.push(arg); continue; }
+		const value = Number(raw);
+		if (Number.isInteger(value) && value >= 1) concurrency = value;
+	}
+	if (concurrency === null) {
+		const envValue = Number(process.env.ARENA_TEST_CONCURRENCY);
+		if (Number.isInteger(envValue) && envValue >= 1) concurrency = envValue;
+	}
+	if (concurrency === null) {
+		const cpus = typeof os.availableParallelism === 'function' ? os.availableParallelism() : 4;
+		concurrency = Math.max(4, Math.min(16, cpus));
+	}
+	return { concurrency, rest };
+}
+
+function resolveIsolationNoneFlag(version = process.versions.node) {
+	const [major, minor] = version.split('.').map(Number);
+	if (major >= 24) return '--test-isolation=none';
+	if (major === 23 || (major === 22 && minor >= 8)) return '--experimental-test-isolation=none';
+	return null;
+}
+
+function hasFlag(args, name) {
+	return args.some(arg => arg === name || arg.startsWith(`${name}=`));
+}
+
+function runWorker(args, { cwd, env }) {
+	return new Promise((resolve) => {
+		const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+		let stdout = '';
+		let stderr = '';
+		child.stdout.setEncoding('utf8');
+		child.stderr.setEncoding('utf8');
+		child.stdout.on('data', chunk => { stdout += chunk; });
+		child.stderr.on('data', chunk => { stderr += chunk; });
+		child.on('error', error => resolve({ code: 1, signal: null, stdout, stderr: `${stderr}\n${error.stack ?? error.message}` }));
+		child.on('close', (code, signal) => resolve({ code, signal, stdout, stderr }));
+	});
+}
+
+function parseTapSummary(stdout) {
+	const counts = { tests: 0, suites: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
+	let sawTests = false;
+	let durationMs = null;
+	for (const line of stdout.split(/\r?\n/)) {
+		const match = /^# (tests|suites|pass|fail|cancelled|skipped|todo) (\d+)\s*$/.exec(line);
+		if (match) {
+			counts[match[1]] = Number(match[2]);
+			if (match[1] === 'tests') sawTests = true;
+			continue;
+		}
+		const dur = /^# duration_ms ([0-9.]+)\s*$/.exec(line);
+		if (dur) durationMs = Number(dur[1]);
+	}
+	return { counts, sawTests, durationMs };
+}
+
 async function runSuite() {
 	const root = fileURLToPath(new URL('../', import.meta.url));
 	const manifestPath = 'test/private-inputs.json';
@@ -119,22 +193,117 @@ async function runSuite() {
 	}
 	console.log(`${omitted.length} tests need private fixtures and were not run (${manifestPath}).`);
 	for (const entry of omitted) console.log(`SKIP ${entry.file}: ${entry.test}: private input unavailable; set ARENA_PRIVATE_INPUTS to the archive root. Missing: ${unavailableInputs(entry, archive).join(', ')}`);
-	const args = ['--test', '--test-reporter=tap', '--test-concurrency=4', '--test-timeout=900000'];
-	if (titles.length) args.push('--test-skip-pattern', '^(?:' + titles.map(escape).join('|') + ')$');
 	const { shard, rest: requested } = parseShardFlag(process.argv.slice(2));
 	const files = requested.filter(arg => arg.endsWith('.test.mjs'));
+	const rawExtra = requested.filter(arg => !files.includes(arg));
+	const { concurrency, rest: extraArgs } = parseConcurrencyFlag(rawExtra);
 	let selected = (files.length ? files : discovered).filter(file => !skippedModules.has(file));
 	if (shard) selected = partitionShard(selected, shard.index, shard.total);
 	if (!selected.length) process.exit(0);
-	args.push(...requested.filter(arg => !files.includes(arg)), ...selected);
 	// A session's model override (coordinator/src/default-models.mjs) must not change the defaults tests pin.
 	const env = { ...process.env };
 	if (recordings) env.ARENA_PRIVATE_INPUTS = recordings;
 	delete env.ARENA_CODEX_MODEL;
 	delete env.ARENA_CLAUDE_MODEL;
-	const child = spawn(process.execPath, args, { cwd: root, stdio: 'inherit', env });
-	child.on('error', error => { console.error(error); process.exitCode = 1; });
-	child.on('exit', (code, signal) => { process.exitCode = signal ? 1 : code ?? 1; });
+	if (!env.NODE_COMPILE_CACHE) {
+		const cacheDir = path.join(os.tmpdir(), 'mineagen-node-compile-cache');
+		await mkdir(cacheDir, { recursive: true }).catch(() => {});
+		env.NODE_COMPILE_CACHE = cacheDir;
+	}
+	const isolationNoneFlag = resolveIsolationNoneFlag();
+	const direct = selected.length <= 2
+		|| files.length > 0
+		|| isolationNoneFlag === null
+		|| env.ARENA_TEST_ISOLATION === 'process'
+		|| hasFlag(extraArgs, '--test-isolation')
+		|| hasFlag(extraArgs, '--experimental-test-isolation')
+		|| hasFlag(extraArgs, '--test-reporter')
+		|| hasFlag(extraArgs, '--watch');
+	const commonArgs = ['--test', '--test-reporter=tap'];
+	if (!hasFlag(extraArgs, '--test-timeout')) commonArgs.push('--test-timeout=900000');
+	if (titles.length) commonArgs.push('--test-skip-pattern', '^(?:' + titles.map(escape).join('|') + ')$');
+	if (direct) {
+		const directArgs = ['--test'];
+		if (!hasFlag(extraArgs, '--test-reporter')) directArgs.push('--test-reporter=tap');
+		if (!hasFlag(extraArgs, '--test-timeout')) directArgs.push('--test-timeout=900000');
+		directArgs.push(`--test-concurrency=${concurrency}`);
+		if (titles.length) directArgs.push('--test-skip-pattern', '^(?:' + titles.map(escape).join('|') + ')$');
+		directArgs.push(...extraArgs, ...selected);
+		const child = spawn(process.execPath, directArgs, { cwd: root, stdio: 'inherit', env });
+		child.on('error', error => { console.error(error); process.exitCode = 1; });
+		child.on('exit', (code, signal) => { process.exitCode = signal ? 1 : code ?? 1; });
+		return;
+	}
+	const weights = defaultShardWeights();
+	const classified = await Promise.all(selected.map(async (file) => {
+		const weight = weights[file] ?? 1;
+		if (weight >= 10 || ISOLATED_TEST_FILES.has(file)) return { file, weight, isolated: true };
+		const source = await readFile(path.join(root, file), 'utf8');
+		return { file, weight, isolated: ISOLATE_PATTERN.test(source) };
+	}));
+	const isolated = classified.filter(item => item.isolated).sort((a, b) => b.weight - a.weight || a.file.localeCompare(b.file));
+	const batchable = classified.filter(item => !item.isolated).map(item => item.file);
+	const jobs = isolated.map(item => ({ label: item.file, weight: item.weight, files: [item.file] }));
+	if (batchable.length > 0) {
+		const bucketCount = Math.min(batchable.length, Math.max(concurrency, Math.ceil(batchable.length / 16)));
+		const buckets = Array.from({ length: bucketCount }, () => ({ load: 0, files: [] }));
+		const ranked = [...batchable].sort((a, b) => (weights[b] ?? 1) - (weights[a] ?? 1) || a.localeCompare(b));
+		for (const file of ranked) {
+			let best = buckets[0];
+			for (let i = 1; i < buckets.length; i += 1) if (buckets[i].load < best.load) best = buckets[i];
+			best.files.push(file);
+			best.load += weights[file] ?? 1;
+		}
+		for (let i = 0; i < buckets.length; i += 1) {
+			if (!buckets[i].files.length) continue;
+			jobs.push({ label: `batch-${i + 1} (${buckets[i].files.length} files)`, weight: buckets[i].load, files: buckets[i].files.sort((a, b) => a.localeCompare(b)) });
+		}
+	}
+	jobs.sort((a, b) => b.weight - a.weight || a.label.localeCompare(b.label));
+	const startedAt = performance.now();
+	const totals = { tests: 0, suites: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
+	const failures = [];
+	const timings = [];
+	let nextIndex = 0;
+	const workerCount = Math.min(concurrency, jobs.length);
+	const runNext = async () => {
+		while (true) {
+			const idx = nextIndex;
+			nextIndex += 1;
+			if (idx >= jobs.length) return;
+			const job = jobs[idx];
+			const jobStart = performance.now();
+			const args = [...commonArgs, isolationNoneFlag, ...extraArgs, ...job.files];
+			const result = await runWorker(args, { cwd: root, env });
+			const { counts, sawTests, durationMs: tapMs } = parseTapSummary(result.stdout);
+			if (env.ARENA_TEST_PROFILE) timings.push({ label: job.label, ms: performance.now() - jobStart, tapMs });
+			for (const key of Object.keys(totals)) totals[key] += counts[key];
+			const ok = result.code === 0 && !result.signal && counts.fail === 0 && sawTests;
+			if (!ok) failures.push({ job, result });
+		}
+	};
+	await Promise.all(Array.from({ length: workerCount }, () => runNext()));
+	const durationMs = performance.now() - startedAt;
+	console.log('TAP version 13');
+	for (const { job, result } of failures) {
+		console.log(`# FAILED ${job.label} (exit ${result.code ?? 'null'}, signal ${result.signal ?? 'none'})`);
+		if (result.stdout) process.stdout.write(result.stdout.endsWith('\n') ? result.stdout : `${result.stdout}\n`);
+		if (result.stderr) process.stderr.write(result.stderr.endsWith('\n') ? result.stderr : `${result.stderr}\n`);
+	}
+	if (env.ARENA_TEST_PROFILE) {
+		timings.sort((a, b) => b.ms - a.ms);
+		for (const item of timings.slice(0, 15)) console.log(`# slow wall=${item.ms.toFixed(0)}ms tap=${item.tapMs == null ? '?' : item.tapMs.toFixed(0) + 'ms'} ${item.label}`);
+	}
+	console.log(`# jobs ${jobs.length} (isolated ${isolated.length}, batched ${batchable.length}, workers ${workerCount})`);
+	console.log(`# tests ${totals.tests}`);
+	console.log(`# suites ${totals.suites}`);
+	console.log(`# pass ${totals.pass}`);
+	console.log(`# fail ${totals.fail}`);
+	console.log(`# cancelled ${totals.cancelled}`);
+	console.log(`# skipped ${totals.skipped}`);
+	console.log(`# todo ${totals.todo}`);
+	console.log(`# duration_ms ${durationMs}`);
+	if (failures.length > 0 || totals.fail > 0) process.exitCode = 1;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

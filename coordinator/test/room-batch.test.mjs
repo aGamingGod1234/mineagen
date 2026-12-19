@@ -8,8 +8,10 @@ import { armTotals, formatSummary, mergeArms, parseCommands, plannedOf, repeatGr
 import { runBatch, serverModsLine } from '../../scripts/quality/lib/room-batch-run.mjs';
 import { regionFiles, slimRoom } from '../../scripts/quality/lib/room-worlds.mjs';
 import { cutoffTime, nextClockTime, nextSlot, parseWindowsHosts, pastCutoff, portClashes, slotPortBase, windowsBatchDir, windowsPath, windowsPool } from '../../scripts/quality/lib/windows-pool.mjs';
-import { BUNDLE_PATHS, PACK_EXCLUDES, buildBundle, hasZstd, launchScript, prepareScript, readWait, waitAndPackScript } from '../../scripts/quality/lib/boat-pool.mjs';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { BUNDLE_PATHS, PACK_EXCLUDES, boat as defaultBoat, buildBundle, hasZstd, launchScript, prepareScript, readWait, setBoatRunner, waitAndPackScript } from '../../scripts/quality/lib/boat-pool.mjs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 
 const LINE = 'node scripts/quality/test-build-live.mjs scripts/quality/carve-hidden-fluid-spots.json $OUT $JAR --descriptive';
@@ -644,7 +646,7 @@ test('the room launch returns at once and leaves only the helper running, so ssh
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'room-batch-launch-'));
 	try {
 		const helper = path.join(dir, 'helper.mjs');
-		await writeFile(helper, `import { writeFileSync } from 'node:fs'; setTimeout(() => writeFileSync(process.argv[2] + '.ran', 'yes'), 3000);\n`);
+		await writeFile(helper, `import { writeFileSync } from 'node:fs'; setTimeout(() => writeFileSync(process.argv[2] + '.ran', 'yes'), 350);\n`);
 		await mkdir(path.join(dir, 'out', 'r'), { recursive: true });
 		const script = launchScript({ outDir: path.join(dir, 'out', 'r'), code: dir, helper, jobFile: path.join(dir, 'job.json'), log: path.join(dir, 'job.log'), node: process.execPath });
 		const { spawn } = await import('node:child_process');
@@ -658,9 +660,9 @@ test('the room launch returns at once and leaves only the helper running, so ssh
 			child.stdout.on('end', () => resolve(text));
 		});
 		assert.equal(output.trim(), 'started');
-		assert.ok(Date.now() - began < 2000, `the launch held the output open for ${Date.now() - began} ms`);
+		assert.ok(Date.now() - began < 300, `the launch held the output open for ${Date.now() - began} ms`);
 		const deadline = Date.now() + 10_000;
-		while (Date.now() < deadline) { try { await readFile(path.join(dir, 'job.json.ran')); break; } catch { await new Promise(done => setTimeout(done, 200)); } }
+		while (Date.now() < deadline) { try { await readFile(path.join(dir, 'job.json.ran')); break; } catch { await new Promise(done => setTimeout(done, 25)); } }
 		assert.equal(await readFile(path.join(dir, 'job.json.ran'), 'utf8'), 'yes', 'the helper kept running after the launch returned');
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -770,18 +772,18 @@ test('the long poll says RUNNING while a room plays, the room folder as soon as 
 			child.on('error', reject);
 			child.on('close', code => resolve({ code, data: Buffer.concat(chunks) }));
 		});
-		const idle = await waitFor(1);
+		const idle = await waitFor(0);
 		assert.equal(idle.code, 0);
 		assert.equal(readWait('vm1', idle.data), 'running');
 		assert.throws(() => readWait('vm1', Buffer.alloc(0)), /no answer from vm1/);
 		assert.throws(() => readWait('vm1', Buffer.from('ssh: connection closed')), /no answer from vm1: ssh: connection closed/);
 		const began = Date.now();
-		setTimeout(() => writeFile(path.join(dir, 'out/r/done.json'), '{"seconds":3}'), 1500);
+		setTimeout(() => writeFile(path.join(dir, 'out/r/done.json'), '{"seconds":3}'), 250);
 		const done = await waitFor(30);
 		const waited = Date.now() - began;
 		assert.equal(done.code, 0);
 		assert.ok(Buffer.isBuffer(readWait('vm1', done.data)));
-		assert.ok(waited < 3000, `the end was seen ${waited - 1500} ms late`);
+		assert.ok(waited < 1500, `the end was seen ${waited - 250} ms late`);
 		await mkdir(path.join(dir, 'back'));
 		const untar = spawnSync('tar', ['-xz', '-C', path.join(dir, 'back')], { input: done.data });
 		assert.equal(untar.status, 0);
@@ -1222,28 +1224,95 @@ else if (command === 'exec') {
 } else { console.error('fake boat cannot ' + command); process.exit(1); }
 `;
 
+function runFakeBoatInProcess(rawArgs, { dir, binary = false, anyExit = false } = {}) {
+	const boxes = path.join(dir, 'sandboxes');
+	mkdirSync(boxes, { recursive: true });
+	const args = rawArgs.filter(arg => arg !== '--no-update');
+	appendFileSync(path.join(dir, 'calls.log'), JSON.stringify(args) + '\n');
+	const opt = name => { const at = args.indexOf(name); return at < 0 ? null : args[at + 1]; };
+	const iso = ms => new Date(ms).toISOString();
+	const home = id => path.join(dir, 'homes', id);
+	const read = id => existsSync(path.join(boxes, id + '.json')) ? JSON.parse(readFileSync(path.join(boxes, id + '.json'), 'utf8')) : null;
+	const save = box => writeFileSync(path.join(boxes, box.id + '.json'), JSON.stringify(box));
+	let stdoutText = '', stderrText = '', code = 0;
+	const out = value => { stdoutText += JSON.stringify(value) + '\n'; };
+	const [command, id] = args;
+	if (command === 'new') {
+		if (process.env.FAKE_BOAT_LIMIT_ONCE && !existsSync(path.join(dir, 'limited'))) { writeFileSync(path.join(dir, 'limited'), '1'); stderrText = '429 rate_limited: the start limit for this minute is full, retryAfterSeconds 1\n'; code = 1; }
+		else {
+			const box = { id: 'bx_' + randomBytes(4).toString('hex'), name: opt('--name'), type: opt('--type'), state: 'idle', createdAt: iso(Date.now()), archiveAfter: iso(Date.now() + Number(opt('--ttl')) * 1000) };
+			mkdirSync(path.join(home(box.id), 'rooms/jdk/bin'), { recursive: true });
+			mkdirSync(path.join(home(box.id), 'rooms/template-26.3'), { recursive: true });
+			writeFileSync(path.join(home(box.id), 'rooms/jdk/bin/java'), '#!/bin/sh\n', { mode: 0o755 });
+			writeFileSync(path.join(home(box.id), 'rooms/template-26.3/server.jar'), '');
+			save(box); out({ event: 'ready', id: box.id });
+		}
+	} else if (command === 'list') out({ sandboxes: readdirSync(boxes).map(file => JSON.parse(readFileSync(path.join(boxes, file), 'utf8'))) });
+	else if (command === 'snapshots') out({ named: process.env.FAKE_BOAT_SNAPSHOTS ? JSON.parse(process.env.FAKE_BOAT_SNAPSHOTS) : [{ name: 'img', snapshotId: process.env.FAKE_BOAT_SNAPSHOT_ID ?? 'sid-1' }] });
+	else if (command === 'limits') out(process.env.FAKE_BOAT_LIMITS ? JSON.parse(process.env.FAKE_BOAT_LIMITS) : { starts: { minute: { remaining: 30 }, hour: { remaining: Number(process.env.FAKE_BOAT_HOUR_LEFT ?? 100) }, day: { remaining: 500 } } });
+	else if (command === 'info') { const box = read(id); if (!box) { stderrText = 'sandbox not found\n'; code = 1; } else out({ sandbox: { ...box, hydrated: Date.now() - Date.parse(box.createdAt) >= Number(process.env.FAKE_BOAT_HYDRATE_MS ?? 0) } }); }
+	else if (command === 'extend') { const box = read(id); box.archiveAfter = iso(Date.now() + Number(opt('--ttl')) * 1000); save(box); out({}); }
+	else if (command === 'delete') { rmSync(path.join(boxes, id + '.json'), { force: true }); out({}); }
+	else if (command === 'usage') out({ seconds: 1 });
+	else if (command === 'exec' && process.env.FAKE_BOAT_EXEC_DOWN) { out({ success: false, error: 'api unavailable' }); }
+	else if (command === 'exec') {
+		if (!read(id)) { out({ success: false, error: 'sandbox not found' }); }
+		else {
+			const run = spawnSync('bash', ['-c', args.at(-1)], { env: { ...process.env, HOME: home(id), PATH: path.join(dir, 'bin') + ':' + process.env.PATH }, encoding: 'utf8' });
+			out({ success: run.status === 0, exitCode: run.status, stdout: run.stdout, stderr: run.stderr });
+		}
+	} else { stderrText = 'fake boat cannot ' + command + '\n'; code = 1; }
+	const stdout = binary ? Buffer.from(stdoutText) : stdoutText;
+	if (code === 0 || anyExit) return stdout;
+	throw Object.assign(new Error(`boat ${args[0]} exited ${code}: ${(stderrText || stdoutText).trim().split('\n').slice(-2).join(' ').slice(0, 400)}`), { stdout });
+}
+
+let activeFakeBoat = null;
 async function fakeBoat(env = {}) {
-	const dir = await mkdtemp(path.join(os.tmpdir(), 'fake-boat-'));
+	const dir = await mkdtemp(path.join(bulkTempRoot, 'fake-boat-'));
 	await mkdir(path.join(dir, 'bin'), { recursive: true });
 	await writeFile(path.join(dir, 'bin/eatmydata'), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
 	// A fake machine has no listening ports of its own: this computer's (other live rooms) must not show through.
 	await writeFile(path.join(dir, 'bin/ss'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-	await writeFile(path.join(dir, 'boat.mjs'), FAKE_BOAT);
-	await writeFile(path.join(dir, 'boat'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(dir, 'boat.mjs')}" "$@"\n`, { mode: 0o755 });
-	const saved = { BOAT_BIN: process.env.BOAT_BIN, FAKE_BOAT_DIR: process.env.FAKE_BOAT_DIR, ...Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]])) };
-	Object.assign(process.env, { BOAT_BIN: path.join(dir, 'boat'), FAKE_BOAT_DIR: dir, ...env });
+	const boatMjs = path.join(dir, 'boat.mjs');
+	const boatBin = path.join(dir, 'boat');
+	await writeFile(boatMjs, FAKE_BOAT);
+	const initialMjsStat = statSync(boatMjs);
+	await writeFile(boatBin, `#!/bin/sh\nexec "${process.execPath}" "${boatMjs}" "$@"\n`, { mode: 0o755 });
+	const saved = { BOAT_BIN: process.env.BOAT_BIN, FAKE_BOAT_DIR: process.env.FAKE_BOAT_DIR, ROOM_BATCH_STARTS_PER_MINUTE: process.env.ROOM_BATCH_STARTS_PER_MINUTE, ...Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]])) };
+	Object.assign(process.env, { BOAT_BIN: boatBin, FAKE_BOAT_DIR: dir, ROOM_BATCH_STARTS_PER_MINUTE: '6000', ...env });
+	const previousFake = activeFakeBoat;
+	const currentRunner = (args, options) => {
+		if (options?.signal?.aborted) return Promise.reject(new Error('stopped'));
+		const mjsChanged = !existsSync(boatMjs) || (() => { const s = statSync(boatMjs); return s.mtimeMs !== initialMjsStat.mtimeMs || s.size !== initialMjsStat.size; })();
+		if (process.env.BOAT_BIN !== boatBin || process.env.FAKE_BOAT_DIR !== dir || mjsChanged) {
+			setBoatRunner(null);
+			try { return defaultBoat(args, options); } finally { if (activeFakeBoat?.boatBin === boatBin) setBoatRunner(currentRunner); }
+		}
+		try { return Promise.resolve(runFakeBoatInProcess(args, { dir, binary: options?.binary, anyExit: options?.anyExit })); }
+		catch (error) { return Promise.reject(error); }
+	};
+	activeFakeBoat = { dir, boatBin, runner: currentRunner };
+	setBoatRunner(currentRunner);
 	return {
 		dir, poolDir: path.join(dir, 'pool'),
 		home: id => path.join(dir, 'homes', id),
 		calls: async kind => (await readFile(path.join(dir, 'calls.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(args => args[0] === kind),
 		exists: id => existsSync(path.join(dir, 'sandboxes', `${id}.json`)),
-		async close() { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } await rm(dir, { recursive: true, force: true }); },
+		async close() {
+			if (activeFakeBoat?.boatBin === boatBin) {
+				activeFakeBoat = previousFake;
+				setBoatRunner(previousFake?.runner ?? null);
+			}
+			for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+			await rm(dir, { recursive: true, force: true });
+		},
 	};
 }
 const { leaseStore } = await import('../../scripts/quality/lib/pool-leases.mjs');
 const { warmBoatPool, rateLimited, poolMember, machineName, startWindows, extraStartsWanted } = await import('../../scripts/quality/lib/boat-warm.mjs');
 const quiet = process.env.POOL_TEST_LOG ? message => console.log(`${Date.now() % 100000} ${message}`) : () => {};
-const warm = (fake, extra = {}) => warmBoatPool({ snapshot: 'img', type: 'default', store: leaseStore({ dir: fake.poolDir }), log: quiet, roomPorts: [1, 0], startsPerMinute: 600, ...extra });
+const warm = (fake, extra = {}) => warmBoatPool({ snapshot: 'img', type: 'default', store: leaseStore({ dir: fake.poolDir }), log: quiet, roomPorts: [1, 0], startsPerMinute: 6000, ...extra });
 const exited = child => new Promise(resolve => { if (child.exitCode !== null || child.signalCode !== null) resolve(); else child.once('exit', resolve); });
 
 test('a machine goes back to the warm pool killed and wiped, and the next batch leases it with no boat start', { skip: process.platform === 'win32' }, async () => {
@@ -1260,7 +1329,8 @@ test('a machine goes back to the warm pool killed and wiped, and the next batch 
 		await mkdir(path.join(fake.home(vm.id), '.cache/mineagen/fixtures/servers/s1'), { recursive: true });
 		const room = spawn('sleep', ['300'], { cwd: path.join(batchDir, 'out/r1'), stdio: 'ignore', detached: true });
 		assert.equal(await first.release(vm), true);
-		await Promise.race([exited(room), new Promise((_, reject) => setTimeout(() => reject(new Error('the room process outlived the release')), 5000))]);
+		let exitTimer;
+		await Promise.race([exited(room), new Promise((_, reject) => { exitTimer = setTimeout(() => reject(new Error('the room process outlived the release')), 5000); })]).finally(() => clearTimeout(exitTimer));
 		assert.equal(existsSync(batchDir), false, 'the batch folder is wiped');
 		assert.equal(existsSync(path.join(fake.home(vm.id), '.cache/mineagen/fixtures/worlds')), false, 'fixture worlds go, as on a fresh machine');
 		assert.ok(existsSync(path.join(fake.home(vm.id), '.cache/mineagen/fixtures/servers/s1')), 'prepared servers stay');
@@ -1357,7 +1427,7 @@ test('leases are exclusive across processes, the lease of a batch that died is b
 	try {
 		const lib = new URL('../../scripts/quality/lib/pool-leases.mjs', import.meta.url).href;
 		const racer = `const { leaseStore } = await import(${JSON.stringify(lib)}); const store = leaseStore({ dir: ${JSON.stringify(dir)} });
-console.log(JSON.stringify(await store.take(['m1', 'm2'], { batch: String(process.pid) }))); setTimeout(() => process.exit(0), 1500);`;
+console.log(JSON.stringify(await store.take(['m1', 'm2'], { batch: String(process.pid) }))); setTimeout(() => process.exit(0), 300);`;
 		const children = Array.from({ length: 6 }, () => spawn(process.execPath, ['--input-type=module', '-e', racer], { stdio: ['ignore', 'pipe', 'inherit'] }));
 		const taken = await Promise.all(children.map(child => new Promise(resolve => { let text = ''; child.stdout.on('data', chunk => { text += chunk; }); child.on('exit', () => resolve(JSON.parse(text.trim()))); })));
 		assert.deepEqual(taken.filter(Boolean).sort(), ['m1', 'm2'], 'each machine went to exactly one of six racing batches');
@@ -1381,11 +1451,11 @@ test('machine starts are paced over every batch on the computer, a full minute i
 	try {
 		const began = Date.now();
 		const a = leaseStore({ dir }), b = leaseStore({ dir });
-		await Promise.all([a.reserveStart({ perMinute: 100, minGapMs: 250 }), b.reserveStart({ perMinute: 100, minGapMs: 250 }), a.reserveStart({ perMinute: 100, minGapMs: 250 })]);
-		assert.ok(Date.now() - began >= 480, 'three starts from two batches are spaced by the gap');
+		await Promise.all([a.reserveStart({ perMinute: 100, minGapMs: 40 }), b.reserveStart({ perMinute: 100, minGapMs: 40 }), a.reserveStart({ perMinute: 100, minGapMs: 40 })]);
+		assert.ok(Date.now() - began >= 70, 'three starts from two batches are spaced by the gap');
 		assert.equal(await a.recentStarts(), 3);
 		const controller = new AbortController();
-		setTimeout(() => controller.abort(), 300);
+		setTimeout(() => controller.abort(), 80);
 		await assert.rejects(b.reserveStart({ perMinute: 3, minGapMs: 0, signal: controller.signal }), /batch stopped/, 'a fourth start in the minute waits');
 	} finally { await rm(dir, { recursive: true, force: true }); }
 	assert.deepEqual(rateLimited(new Error('boat new exited 1: 429 rate_limited window hour, retryAfterSeconds 1800')), { window: 'hour', retryAfterSeconds: 1800, concurrent: false });
@@ -1657,14 +1727,14 @@ test('a stop during prepare gives a machine back to the pool only once its uploa
 });
 
 test('a new machine gets its first room only once its image has fully arrived', { skip: process.platform === 'win32' }, async () => {
-	const fake = await fakeBoat({ FAKE_BOAT_HYDRATE_MS: '2500' });
+	const fake = await fakeBoat({ FAKE_BOAT_HYDRATE_MS: '80', ROOM_BATCH_HYDRATE_POLL_MS: '20' });
 	try {
 		const began = Date.now();
 		const vm = await warm(fake).create();
-		assert.ok(Date.now() - began >= 2500, 'create waited for hydration');
+		assert.ok(Date.now() - began >= 75, 'create waited for hydration');
 		const infos = (await fake.calls('info')).filter(args => args[1] === vm.id);
 		assert.ok(infos.length >= 2, 'it asked boat until the machine said hydrated');
-	} finally { delete process.env.FAKE_BOAT_HYDRATE_MS; await fake.close(); }
+	} finally { delete process.env.FAKE_BOAT_HYDRATE_MS; delete process.env.ROOM_BATCH_HYDRATE_POLL_MS; await fake.close(); }
 });
 
 test('a PC cutoff: parsed as the next time the local clock shows it, and a PC past it gets no slot', () => {
@@ -1890,7 +1960,8 @@ test('second review: a lost lease stops the batch touching the machine, named ma
 		assert.equal(service.exitCode ?? service.signalCode, null, 'the named machine kept its own process on the image Java');
 		const again = await warm(fake).create();
 		assert.equal(again.id, vm.id);
-		await Promise.race([exited(service), new Promise((_, reject) => setTimeout(() => reject(new Error('a pool machine kept a process on the image Java')), 5000))]);
+		let serviceTimer;
+		await Promise.race([exited(service), new Promise((_, reject) => { serviceTimer = setTimeout(() => reject(new Error('a pool machine kept a process on the image Java')), 5000); })]).finally(() => clearTimeout(serviceTimer));
 
 		// Five minutes from auto-stop is still worth leasing: the lease pushes the deadline back instead of paying a start.
 		const box = path.join(fake.dir, 'sandboxes', `${again.id}.json`);

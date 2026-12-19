@@ -201,7 +201,7 @@ class LiveServer:
         with open(os.path.join(self.run_dir, 'server.properties'), 'w') as handle:
             handle.writelines(f'{key}={value}\n' for key, value in server.items())
 
-    def start(self, timeout=900):
+    def start(self, timeout=900, poll_interval=0.1):
         if os.name != 'nt' and sys.platform != 'linux':
             raise RuntimeError('Live-server process ownership is supported on Linux and Windows')
         self.prepare()
@@ -230,7 +230,7 @@ class LiveServer:
                     return self
             if self.process.poll() is not None:
                 raise RuntimeError(f'server exited with {self.process.returncode} before it was ready; see {self.log_path}')
-            time.sleep(min(1, max(0, deadline - time.monotonic())))
+            time.sleep(min(poll_interval, max(0, deadline - time.monotonic())))
         raise TimeoutError(f'server was not ready in {timeout} s; see {self.log_path}')
 
     def read_log(self):
@@ -246,7 +246,7 @@ class LiveServer:
         while time.time() < deadline:
             if re.search(rf'\b{re.escape(name)}\b', self.command('list')):
                 return True
-            time.sleep(0.5)
+            time.sleep(0.1)
         return False
 
     def _kill_process_tree(self):
@@ -342,9 +342,24 @@ def main():
         server.command('player LiveFall spawn at 3 -60 3')
         server.wait_for_player('LiveFall')  # Carpet adds the body a moment (online: seconds) after the command returns
         server.command('gamemode survival LiveFall')
-        time.sleep(3)
+        # Advance the 60-tick spawn invulnerability and the 10-block fall without waiting 7 wall seconds.
+        server.command('tick rate 200')
+        def wait_ticks(ticks, cap_seconds=10):
+            m0 = re.search(r'(\d+)', server.command('time query gametime') or '')
+            if not m0:
+                time.sleep(ticks / 20)
+                return
+            goal = int(m0.group(1)) + ticks
+            until = time.monotonic() + cap_seconds
+            while time.monotonic() < until:
+                m = re.search(r'(\d+)', server.command('time query gametime') or '')
+                if m and int(m.group(1)) >= goal:
+                    return
+                time.sleep(0.05)
+        wait_ticks(65)
         server.command('tp LiveFall 3 -50 3')
-        time.sleep(4)
+        wait_ticks(80)
+        server.command('tick rate 20')
         health = re.search(r'(-?[0-9.]+)f', server.command('data get entity LiveFall Health') or '')
         checks.append((f"fall damage applies to a fake player (health {health.group(1) if health else '?'} of 20)",
                        bool(health) and 0 < float(health.group(1)) < 20))

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { appendFile, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import path from 'node:path';
 import test from 'node:test';
 import {
@@ -25,7 +25,7 @@ const evidenceTurn = (overrides = {}) => ({ ...evidenceProfile, agentId: 'fixtur
 const evidenceJsonl = (rows) => rows.map((row) => JSON.stringify(row)).join('\n') + '\n';
 
 async function runEvidenceFixture(options = {}) {
-	const directory = await mkdtemp(path.join(tmpdir(), 'headless-evidence-'));
+	const directory = await mkdtemp(path.join(bulkTempRoot, 'headless-evidence-'));
 	try {
 		return await runEvidenceFixtureInDirectory(directory, options);
 	} finally {

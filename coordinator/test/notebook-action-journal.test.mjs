@@ -42,7 +42,7 @@ test('action deltas preserve exact durable dispatch and terminal evidence withou
 });
 
 test('legacy v1 checkpoints migrate lazily and bounded compaction survives a crash before log truncation', async t => {
-	const directory = await fixture(t);
+	const directory = await fixture(t, bulkTempRoot);
 	const disk = new AtomicAgentStore({ directory, namespace: 'notebook' });
 	const legacy = { version: 1, revision: 2, notes: [{ kind: 'note', source: 'model_authored', worldId: 'world-one', key: 'legacy', text: 'Saved source.', revision: 1 }],
 		receipts: [{ ...identity('legacy-action'), kind: 'receipt', source: 'coordinator_dispatch', state: 'DISPATCHED', reasonCode: 'AWAITING_AUTHORITATIVE_RESULT', revision: 2 }], evictedReceipts: 0, evictedNotes: 0 };
@@ -68,7 +68,7 @@ test('legacy v1 checkpoints migrate lazily and bounded compaction survives a cra
 });
 
 test('failed checkpoint publication leaves the old journal replayable and the new action uncommitted', async t => {
-	const directory = await fixture(t), notebook = new ModelNotebook({ directory });
+	const directory = await fixture(t, bulkTempRoot), notebook = new ModelNotebook({ directory });
 	for (let i = 0; i < 128; i++) await notebook.recordReceipt('a', terminal(`result-${i}`));
 	const path = await logPath(directory), originalLog = await readFile(path);
 	const write = AtomicAgentStore.prototype.write;
@@ -86,7 +86,7 @@ test('failed checkpoint publication leaves the old journal replayable and the ne
 });
 
 test('large action arguments trigger the byte checkpoint bound before the record count bound', async t => {
-	const directory = await fixture(t), notebook = new ModelNotebook({ directory, maximumReceipts: 8 });
+	const directory = await fixture(t, bulkTempRoot), notebook = new ModelNotebook({ directory, maximumReceipts: 8 });
 	for (let i = 0; i < 24; i++) {
 		const action = { worldId: 'world-one', actionId: `book-${i}`, actionType: 'edit_book', arguments: { slot: 0, pages: Array(24).fill('x'.repeat(1024)), expectedFingerprint: `book-${i}` } };
 		await notebook.recordDispatch('a', action);

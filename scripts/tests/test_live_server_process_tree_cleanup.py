@@ -167,7 +167,7 @@ class ProcessTreeCleanupTest(unittest.TestCase):
             self.skipTest('requires the pinned Gradle distribution already cached')
         directory = self.pids_file.parent
         (directory / 'settings.gradle').write_text("rootProject.name = 'owned-process-regression'\n")
-        (directory / 'gradle.properties').write_text('org.gradle.jvmargs=-Xmx1G\n')
+        (directory / 'gradle.properties').write_text('org.gradle.jvmargs=-Xmx256m -XX:TieredStopAtLevel=1\n')
         (directory / 'build.gradle').write_text('''tasks.register('hold') { doLast {
             def child = new ProcessBuilder(PYTHON, '-c', 'import time; time.sleep(60)').start()
             new File(PIDS).text = '[' + ProcessHandle.current().pid() + ',' + child.pid() + ']'
