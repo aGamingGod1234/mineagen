@@ -139,6 +139,11 @@ public final class WaterAirFactsVerification {
 		check(eye.east().equals(WaterAirFacts.ceilingStep(tunnel, eye, shallow::equals)),
 				"prefer a shallow current under stone to an unseen roof");
 		cells.put(north.above(), Cell.WATER);
+		cells.put(eye.east().above(), Cell.WATER);
+		check(eye.east().equals(WaterAirFacts.ceilingStep(tunnel, eye, p -> false))
+				&& eye.east().equals(WaterAirFacts.peekCell(tunnel, 0, 60, 0)),
+				"keep the usual ledge direction when east and north look equally promising");
+		cells.remove(eye.east().above());
 		check(eye.east().equals(WaterAirFacts.ceilingStep(tunnel, eye, shallow::equals)),
 				"prefer the shallow current east even when the water immediately north rises higher");
 		check(eye.equals(WaterAirFacts.ceilingStep(tunnel, eye, eye::equals)),
@@ -152,7 +157,7 @@ public final class WaterAirFactsVerification {
 		check(!WaterAirFacts.floodedBelow(tunnel, down), "do not discard air below");
 		cells.put(eye.below(), Cell.UNKNOWN);
 		check(!WaterAirFacts.floodedBelow(tunnel, down), "water below must be confirmed");
-		return 20;
+		return 21;
 	}
 
 	private static int verifySearchBudget() {

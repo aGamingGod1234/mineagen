@@ -82,11 +82,14 @@ public final class WaterAirFacts {
 		return (float) Math.toDegrees(Math.atan2(-dx, dz));
 	}
 
+	// Break ties the same way for an adjacent ledge and a wider roof.
+	private static final int[][] PEEK_SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
 	static BlockPos peekCell(SwimPlanning.ColumnView view, int x, int eyeY, int z) {
 		if (view.at(x, eyeY + 1, z) != SwimPlanning.Cell.SOLID) return null;
 		BlockPos best = null;
 		int bestRank = Integer.MAX_VALUE;
-		for (int[] side : new int[][] { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) {
+		for (int[] side : PEEK_SIDES) {
 			// The body's own height must fit: open at eye level and just below it, as the surface search asks of each cell.
 			if (!swimmable(view.at(x + side[0], eyeY, z + side[1])) || !swimmable(view.at(x + side[0], eyeY - 1, z + side[1]))) continue;
 			var above = view.at(x + side[0], eyeY + 1, z + side[1]);
@@ -141,8 +144,8 @@ public final class WaterAirFacts {
 		while (!queue.isEmpty()) {
 			var current = queue.removeFirst();
 			if (current.distance() >= SwimPlanning.SURFACE_SEARCH_RADIUS) continue;
-			for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
-				BlockPos next = current.pos().relative(direction);
+			for (int[] side : PEEK_SIDES) {
+				BlockPos next = current.pos().offset(side[0], 0, side[1]);
 				int x = next.getX(), z = next.getZ();
 				if (!visited.add(next) || !SwimPlanning.swimmable(view.at(x, y, z))
 						|| !swimmable(view.at(x, y - 1, z))) continue;
