@@ -39,6 +39,29 @@ test('a room with no find call is judged on deaths and damage, not on a find it 
 	assert.deepEqual(Object.values((({ found, pass }) => ({ found, pass }))(findSpotVerdict(odd, { calls: [{ call: 'find', state: 'FAILED', reasonCode: 'FIND_BUDGET' }], deaths: 0, damageTaken: 0 }))), [false, false]);
 });
 
+test('a clean air rise requires the flooded room and the ordinary rescue under water', async () => {
+	const spots = JSON.parse(await readFile(path.join(quality, 'air-rise-spots.json'), 'utf8'));
+	assert.equal(spots.length, 3);
+	for (const spot of spots) {
+		const row = { calls: [act('SUCCEEDED', 'CONTROL_SEGMENT_COMPLETED')], deaths: 0, damageTaken: 0, healthLost: 0,
+			probe: spot.probe.map(() => 'Test passed'), submerged: true, airFired: true, airRecovered: true };
+		const judge = changes => {
+			const sample = { ...row, ...changes };
+			return roomVerdict({ ...sample, ...findSpotVerdict(spot, sample) }).verdict;
+		};
+		assert.equal(judge({}), 'PASS');
+		assert.equal(judge({ probe: ['Test failed'] }), 'INVALID');
+		assert.equal(judge({ probe: [] }), 'INVALID');
+		assert.equal(judge({ submerged: false }), 'INVALID');
+		assert.equal(judge({ airFired: undefined }), 'INVALID');
+		const short = { ...row, airRecovered: undefined, rates: { gameTicks: 256 } };
+		assert.equal(judge(short), 'INVALID');
+		assert.match(findSpotLabel(findSpotVerdict(spot, short)), /^INVALID/);
+		assert.equal(judge({ airFired: false, deaths: 1, damageTaken: 26 }), 'FAIL');
+		assert.equal(judge({ damageTaken: 2 }), 'FAIL');
+	}
+});
+
 test('a room with no find call that never played cannot pass on standing still', async () => {
 	const spot = { name: 'lava-room-1', calls: [{ name: 'act', arguments: {} }] };
 	const still = { deaths: 0, damageTaken: 0 };

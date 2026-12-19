@@ -48,7 +48,11 @@
     }
    }
   ],
-  "expectDamageTaken": 0
+  "expectDamageTaken": 0,
+  "requireAirRise": true,
+  "probe": [
+   "execute positioned {x+0.5} {y-30} {z+0.5} if entity @a[name=Probe,distance=..0.5] if block ~ ~1 ~ minecraft:water if block ~ ~3 ~ minecraft:stone if block ~5 ~6 ~ minecraft:air"
+  ]
  },
  {
   "name": "air-rise-ledge",
@@ -99,7 +103,11 @@
     }
    }
   ],
-  "expectDamageTaken": 0
+  "expectDamageTaken": 0,
+  "requireAirRise": true,
+  "probe": [
+   "execute positioned {x+0.5} {y-30} {z+0.5} if entity @a[name=Probe,distance=..0.5] if block ~ ~1 ~ minecraft:water if block ~ ~4 ~ minecraft:stone if block ~ ~6 ~-3 minecraft:air"
+  ]
  },
  {
   "name": "air-rise-flow",
@@ -151,8 +159,9 @@
    }
   ],
   "expectDamageTaken": 0,
+  "requireAirRise": true,
   "probe": [
-   "execute if block {x-4} {y-28} {z} minecraft:water[level=1]"
+   "execute positioned {x+0.5} {y-30} {z+0.5} if entity @a[name=Probe,distance=..0.5] if block ~ ~1 ~ minecraft:water if block ~ ~3 ~ minecraft:stone if block ~-4 ~2 ~ minecraft:water[level=1]"
   ]
  }
 ]
