@@ -152,7 +152,7 @@ final class ReflexActions {
 			case "step_back" -> new StepBack(action.number("blocks", 2.0D));
 			case "eat" -> new Eat();
 			case "select" -> new Select(action.text("tool"), action.text("item"));
-			case "swim_up" -> new SwimUp();
+			case "swim_up" -> new SwimUp(dev.agaminggod.mineagen.server.Switches.get("reflex.airCeiling"));
 			case "pickup" -> new Pickup(action.number("within", 4.0D));
 			case "collect_drops" -> new CollectDrops();
 			case "place" -> new Place(action.text("item"), action.text("where"));
@@ -2341,15 +2341,21 @@ final class ReflexActions {
 	 * the player has seen (the observation's {@code breathable}), which is straight up under open water and around the
 	 * ceiling of a flooded tunnel. With no seen air under a seen ceiling, duck out into the open water beside it looking
 	 * up (travel's PEEK step, WaterAirFacts.peekCell), so the way up beside the ledge comes into view; with neither,
-	 * hold jump with the view tilted up.
+	 * hold jump with the view tilted up. With the ceiling search enabled, the reflex also checks
+	 * for a shallow current or an opening beyond the adjacent column before a blind rise.
 	 */
 	static final class SwimUp implements Behaviour {
+		private final boolean searchCeiling;
 		private boolean wasInWater;
 		private int surfacedTicks;
 		private int ticks;
 		private int peekTicks;
 		private boolean backing;
 		private final SwimAirProgress progress = new SwimAirProgress();
+
+		SwimUp(boolean searchCeiling) {
+			this.searchCeiling = searchCeiling;
+		}
 
 		@Override
 		public Step tick(Context context, Consumer<AgentInputState> input) {
@@ -2367,7 +2373,8 @@ final class ReflexActions {
 			backing = back != null;
 			if (back != null) {
 				BlockPos breath = new BlockPos(back.x(), back.openY(), back.z());
-				if (progress.stalled(breath, SwimAirProgress.remaining(player.getEyePosition(), back.path()), ticks)) {
+				if ((searchCeiling && WaterAirFacts.floodedBelow(player, back))
+						|| progress.stalled(breath, SwimAirProgress.remaining(player.getEyePosition(), back.path()), ticks)) {
 					// The way back is blocked: forget it until the next breath and swim on the way it did before.
 					dev.agaminggod.mineagen.server.perception.LastBreath.forget(player);
 					backing = false;
@@ -2376,6 +2383,14 @@ final class ReflexActions {
 					input.accept(EscapeMoves.swimBack(player, back.path().get(1)));
 					return Step.running(String.format(Locale.ROOT, "swimming back to where it last breathed at %d,%d,%d, %d cells",
 							back.x(), back.openY(), back.z(), back.path().size() - 1));
+				}
+			}
+			if (searchCeiling && surface == null && player.isUnderWater()) {
+				BlockPos step = WaterAirFacts.ceilingStep(player);
+				if (step != null) {
+					boolean here = step.equals(BlockPos.containing(player.getEyePosition()));
+					input.accept(here ? riseBlind(player) : duckOut(player, step));
+					return Step.running(here ? "rising over flowing water" : "swimming under the ceiling toward " + step.toShortString());
 				}
 			}
 			BlockPos peek = surface == null && peekTicks < WaterAirFacts.PEEK_TICKS ? WaterAirFacts.peekCell(player) : null;

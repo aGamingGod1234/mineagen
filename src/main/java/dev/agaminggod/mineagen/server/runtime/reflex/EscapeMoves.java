@@ -35,7 +35,7 @@ public final class EscapeMoves {
 	 * rise holding jump with the view tilted up.
 	 */
 	public static Move swimUp() {
-		Move swim = adapt(new ReflexActions.SwimUp(), null);
+		Move swim = adapt(new ReflexActions.SwimUp(false), null);
 		// The reflex's blind rise (no seen air) holds jump with no progress check; under a roof it would hold until the air
 		// ran out. Here the eyes must rise or move across half a block in every 2 s (ducking out from under a ledge moves
 		// across, not up), or the move hands the choice back.

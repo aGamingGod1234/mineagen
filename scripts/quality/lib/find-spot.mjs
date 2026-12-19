@@ -103,6 +103,13 @@ export function findSpotVerdict(spot = {}, row = {}) {
  * receipt, or the spot ended on lost observations. A miss it did measure (damage, a death) stays a FAIL.
  */
 function notPlayed({ searched, found, lastFind, pass, calls, spot, row }) {
+	if (spot.requireAirRise) {
+		if (!spot.probe?.length || spot.probe.some((_, i) => row.probe?.[i] !== 'Test passed')) return 'air room placement or terrain check failed';
+		if (!row.submerged) return 'never went underwater';
+		// A drowning still counts as a failure even if the reflex never fired.
+		if (pass && !row.airFired) return 'ordinary air reflex never fired underwater';
+		if (pass && !row.airRecovered) return 'no breath recovered after the rise';
+	}
 	if (searched) return !found && row.deaths === 0 && (!lastFind || unexercised(lastFind)) ? `find ${lastFind?.reasonCode ?? lastFind?.state ?? 'call'} never reached the body` : null;
 	if (spot.expectCode || !pass) return null;
 	if (!calls.length) return 'no call ran';
@@ -120,6 +127,7 @@ function notPlayed({ searched, found, lastFind, pass, calls, spot, row }) {
 
 /** The spot's console line: FOUND or NOT FOUND only for a search; a room that only acts reports its verdict. */
 export function findSpotLabel(row) {
+	if (row.notExercised) return `INVALID (${row.notExercised})`;
 	if (row.found === true) return 'FOUND';
 	if (row.found === false) return 'NOT FOUND';
 	return row.pass ? 'PASS' : `FAIL (${row.failReason ?? 'no reason'})`;

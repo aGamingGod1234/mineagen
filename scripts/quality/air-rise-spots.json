@@ -1,0 +1,167 @@
+[
+ {
+  "name": "air-rise-ceiling",
+  "seed": "368717694",
+  "monsters": false,
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   }
+  ],
+  "note": "Rise in a flooded passage under a flat roof. A shaft five blocks east reaches air. Stay alive without damage with the ordinary air reflex armed.",
+  "setup": [
+   "fill {x-8} {y-32} {z-8} {x+8} {y-19} {z+8} minecraft:stone",
+   "fill {x} {y-30} {z} {x+5} {y-28} {z} minecraft:water",
+   "fill {x+5} {y-27} {z} {x+5} {y-25} {z} minecraft:water",
+   "fill {x+5} {y-24} {z} {x+5} {y-23} {z} minecraft:air"
+  ],
+  "after": {
+   "ms": 1500,
+   "commands": [
+    "tp Probe {x+0.5} {y-30} {z+0.5} -90 0"
+   ]
+  },
+  "budgetMs": 45000,
+  "holdMs": 32000,
+  "calls": [
+   {
+    "name": "act",
+    "atMs": 0,
+    "arguments": {
+     "actionType": "control",
+     "arguments": {
+      "forward": 0,
+      "strafe": 0,
+      "jump": true,
+      "sneak": false,
+      "sprint": false,
+      "attack": false,
+      "use": false,
+      "yaw": -90,
+      "pitch": -45,
+      "hand": "main",
+      "ticks": 12,
+      "instantLook": true,
+      "selectedSlot": 0
+     }
+    }
+   }
+  ],
+  "expectDamageTaken": 0,
+  "requireAirRise": true,
+  "probe": [
+   "execute positioned {x+0.5} {y-30} {z+0.5} if entity @a[name=Probe,distance=..0.5] if block ~ ~1 ~ minecraft:water if block ~ ~3 ~ minecraft:stone if block ~5 ~6 ~ minecraft:air"
+  ]
+ },
+ {
+  "name": "air-rise-ledge",
+  "seed": "368717694",
+  "monsters": false,
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   }
+  ],
+  "note": "Rise below a wide ledge. Water continues north beyond its edge to a higher surface. Reach air without damage with the ordinary air reflex armed.",
+  "setup": [
+   "fill {x-8} {y-32} {z-8} {x+8} {y-19} {z+8} minecraft:stone",
+   "fill {x-1} {y-30} {z-4} {x+1} {y-27} {z} minecraft:water",
+   "fill {x-1} {y-26} {z-4} {x+1} {y-25} {z-3} minecraft:water",
+   "fill {x-1} {y-24} {z-4} {x+1} {y-23} {z-3} minecraft:air"
+  ],
+  "after": {
+   "ms": 1500,
+   "commands": [
+    "tp Probe {x+0.5} {y-30} {z+0.5} 90 0"
+   ]
+  },
+  "budgetMs": 45000,
+  "holdMs": 32000,
+  "calls": [
+   {
+    "name": "act",
+    "atMs": 0,
+    "arguments": {
+     "actionType": "control",
+     "arguments": {
+      "forward": 0,
+      "strafe": 0,
+      "jump": true,
+      "sneak": false,
+      "sprint": false,
+      "attack": false,
+      "use": false,
+      "yaw": 90,
+      "pitch": -45,
+      "hand": "main",
+      "ticks": 12,
+      "instantLook": true,
+      "selectedSlot": 0
+     }
+    }
+   }
+  ],
+  "expectDamageTaken": 0,
+  "requireAirRise": true,
+  "probe": [
+   "execute positioned {x+0.5} {y-30} {z+0.5} if entity @a[name=Probe,distance=..0.5] if block ~ ~1 ~ minecraft:water if block ~ ~4 ~ minecraft:stone if block ~ ~6 ~-3 minecraft:air"
+  ]
+ },
+ {
+  "name": "air-rise-flow",
+  "seed": "368717694",
+  "monsters": false,
+  "inventory": [
+   {
+    "item": "minecraft:iron_pickaxe",
+    "count": 1
+   }
+  ],
+  "note": "A tunnel ends in low flowing water under stone. Just before it, a higher flooded passage to the north has no air. Find the thin air gap above the current and keep breathing without damage.",
+  "setup": [
+   "fill {x-8} {y-32} {z-8} {x+8} {y-19} {z+8} minecraft:stone",
+   "fill {x-4} {y-30} {z} {x-4} {y-28} {z} minecraft:air",
+   "fill {x-3} {y-30} {z} {x} {y-28} {z} minecraft:water",
+   "fill {x-3} {y-30} {z-1} {x-3} {y-27} {z-1} minecraft:water"
+  ],
+  "after": {
+   "ms": 2500,
+   "commands": [
+    "tp Probe {x+0.5} {y-30} {z+0.5} 90 0"
+   ]
+  },
+  "budgetMs": 45000,
+  "holdMs": 32000,
+  "calls": [
+   {
+    "name": "act",
+    "atMs": 0,
+    "arguments": {
+     "actionType": "control",
+     "arguments": {
+      "forward": 0,
+      "strafe": 0,
+      "jump": true,
+      "sneak": false,
+      "sprint": false,
+      "attack": false,
+      "use": false,
+      "yaw": 90,
+      "pitch": -45,
+      "hand": "main",
+      "ticks": 12,
+      "instantLook": true,
+      "selectedSlot": 0
+     }
+    }
+   }
+  ],
+  "expectDamageTaken": 0,
+  "requireAirRise": true,
+  "probe": [
+   "execute positioned {x+0.5} {y-30} {z+0.5} if entity @a[name=Probe,distance=..0.5] if block ~ ~1 ~ minecraft:water if block ~ ~3 ~ minecraft:stone if block ~-4 ~2 ~ minecraft:water[level=1]"
+  ]
+ }
+]
