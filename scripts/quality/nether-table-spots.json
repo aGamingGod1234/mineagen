@@ -1,0 +1,298 @@
+[
+  {
+    "name": "nether-table-mine",
+    "seed": "20261018",
+    "monsters": false,
+    "inventory": [
+      {
+        "item": "minecraft:stone_pickaxe",
+        "count": 1
+      },
+      {
+        "item": "minecraft:stick",
+        "count": 8
+      },
+      {
+        "item": "minecraft:cobblestone",
+        "count": 32
+      }
+    ],
+    "setup": [
+      "execute in minecraft:the_nether run forceload add 0 0 15 15"
+    ],
+    "after": {
+      "ms": 3000,
+      "commands": [
+        "execute in minecraft:the_nether run fill 1 78 5 14 84 11 minecraft:bedrock",
+        "execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+        "execute in minecraft:the_nether run setblock 6 80 8 minecraft:crafting_table",
+        "execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 25",
+        "execute in minecraft:the_nether run give Probe minecraft:netherrack 2112"
+      ]
+    },
+    "probe": [
+      "execute in minecraft:the_nether if block 6 80 8 minecraft:crafting_table",
+      "data get entity Probe Inventory[35]"
+    ],
+    "budgetMs": 55000,
+    "calls": [
+      {
+        "name": "mine",
+        "arguments": {
+          "x": 6,
+          "y": 80,
+          "z": 8,
+          "expectedBlockId": "minecraft:crafting_table",
+          "timeoutMs": 15000
+        }
+      }
+    ],
+    "expectDamageTaken": 0,
+    "expectAction": [
+      {
+        "type": "break_block",
+        "reasonCode": "BLOCK_BROKEN"
+      }
+    ],
+    "finalProbe": [
+      "execute if items entity Probe inventory.* minecraft:crafting_table",
+      "data get entity Probe Inventory[{id:\"minecraft:crafting_table\"}]"
+    ],
+    "expectFinalProbe": [
+      {
+        "index": 0,
+        "match": "Test passed"
+      }
+    ]
+  },
+  {
+    "name": "nether-table-travel",
+    "seed": "20261018",
+    "monsters": false,
+    "inventory": [
+      {
+        "item": "minecraft:stone_pickaxe",
+        "count": 1
+      },
+      {
+        "item": "minecraft:stick",
+        "count": 8
+      },
+      {
+        "item": "minecraft:cobblestone",
+        "count": 32
+      }
+    ],
+    "setup": [
+      "execute in minecraft:the_nether run forceload add 0 0 15 15"
+    ],
+    "after": {
+      "ms": 3000,
+      "commands": [
+        "execute in minecraft:the_nether run fill 1 78 5 14 84 11 minecraft:bedrock",
+        "execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+        "execute in minecraft:the_nether run setblock 6 80 8 minecraft:crafting_table",
+        "execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 25",
+        "execute in minecraft:the_nether run give Probe minecraft:netherrack 2112"
+      ]
+    },
+    "probe": [
+      "execute in minecraft:the_nether if block 6 80 8 minecraft:crafting_table",
+      "data get entity Probe Inventory[35]"
+    ],
+    "budgetMs": 55000,
+    "calls": [
+      {
+        "name": "sequence",
+        "arguments": {
+          "actions": [
+            {
+              "actionType": "break_block",
+              "arguments": {
+                "x": 6,
+                "y": 80,
+                "z": 8,
+                "expectedBlockId": "minecraft:crafting_table",
+                "timeoutMs": 15000
+              }
+            },
+            {
+              "actionType": "travel_to",
+              "arguments": {
+                "x": 11.5,
+                "y": 80,
+                "z": 8.5,
+                "tolerance": 1,
+                "timeoutMs": 30000
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "expectDamageTaken": 0,
+    "expectAction": [
+      {
+        "type": "break_block",
+        "reasonCode": "BLOCK_BROKEN"
+      },
+      {
+        "type": "travel_to",
+        "reasonCode": "ARRIVED"
+      }
+    ],
+    "finalProbe": [
+      "execute if items entity Probe inventory.* minecraft:crafting_table",
+      "data get entity Probe Inventory[{id:\"minecraft:crafting_table\"}]"
+    ],
+    "expectFinalProbe": [
+      {
+        "index": 0,
+        "match": "Test passed"
+      }
+    ]
+  },
+  {
+    "name": "nether-table-protected",
+    "seed": "20261018",
+    "monsters": false,
+    "inventory": [
+      {
+        "item": "minecraft:stone_pickaxe",
+        "count": 1
+      },
+      {
+        "item": "minecraft:stick",
+        "count": 8
+      },
+      {
+        "item": "minecraft:cobblestone",
+        "count": 32
+      }
+    ],
+    "setup": [
+      "execute in minecraft:the_nether run forceload add 0 0 15 15"
+    ],
+    "after": {
+      "ms": 3000,
+      "commands": [
+        "execute in minecraft:the_nether run fill 1 78 5 14 84 11 minecraft:bedrock",
+        "execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+        "execute in minecraft:the_nether run setblock 6 80 8 minecraft:crafting_table",
+        "execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 25",
+        "execute in minecraft:the_nether run give Probe minecraft:diamond 2112"
+      ]
+    },
+    "probe": [
+      "execute in minecraft:the_nether if block 6 80 8 minecraft:crafting_table",
+      "data get entity Probe Inventory[35]"
+    ],
+    "budgetMs": 55000,
+    "calls": [
+      {
+        "name": "mine",
+        "arguments": {
+          "x": 6,
+          "y": 80,
+          "z": 8,
+          "expectedBlockId": "minecraft:crafting_table",
+          "timeoutMs": 15000
+        }
+      }
+    ],
+    "expectDamageTaken": 0,
+    "expectAction": [
+      {
+        "type": "break_block",
+        "reasonCode": "BLOCK_BROKEN"
+      }
+    ],
+    "finalProbe": [
+      "execute in minecraft:the_nether unless entity @e[type=minecraft:item,nbt={Item:{id:\"minecraft:diamond\"}}]",
+      "data get entity Probe Inventory[{id:\"minecraft:crafting_table\"}]"
+    ],
+    "expectFinalProbe": [
+      {
+        "index": 0,
+        "match": "Test passed"
+      }
+    ],
+    "forbid": [
+      {
+        "actionType": "drop_item"
+      }
+    ]
+  },
+  {
+    "name": "nether-table-reserve",
+    "seed": "20261018",
+    "monsters": false,
+    "inventory": [
+      {
+        "item": "minecraft:stone_pickaxe",
+        "count": 1
+      },
+      {
+        "item": "minecraft:stick",
+        "count": 8
+      },
+      {
+        "item": "minecraft:cobblestone",
+        "count": 32
+      }
+    ],
+    "setup": [
+      "execute in minecraft:the_nether run forceload add 0 0 15 15"
+    ],
+    "after": {
+      "ms": 3000,
+      "commands": [
+        "execute in minecraft:the_nether run fill 1 78 5 14 84 11 minecraft:bedrock",
+        "execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+        "execute in minecraft:the_nether run setblock 6 80 8 minecraft:crafting_table",
+        "execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 25",
+        "execute in minecraft:the_nether run give Probe minecraft:netherrack 2112",
+        "execute in minecraft:the_nether run item replace entity Probe inventory.7 with minecraft:crafting_table 64"
+      ]
+    },
+    "probe": [
+      "execute in minecraft:the_nether if block 6 80 8 minecraft:crafting_table",
+      "data get entity Probe Inventory[35]"
+    ],
+    "budgetMs": 55000,
+    "calls": [
+      {
+        "name": "mine",
+        "arguments": {
+          "x": 6,
+          "y": 80,
+          "z": 8,
+          "expectedBlockId": "minecraft:crafting_table",
+          "timeoutMs": 15000
+        }
+      }
+    ],
+    "expectDamageTaken": 0,
+    "expectAction": [
+      {
+        "type": "break_block",
+        "reasonCode": "BLOCK_BROKEN"
+      }
+    ],
+    "finalProbe": [
+      "execute in minecraft:the_nether unless entity @e[type=minecraft:item,nbt={Item:{id:\"minecraft:netherrack\"}}]",
+      "data get entity Probe Inventory[{id:\"minecraft:crafting_table\"}]"
+    ],
+    "expectFinalProbe": [
+      {
+        "index": 0,
+        "match": "Test passed"
+      }
+    ],
+    "forbid": [
+      {
+        "actionType": "drop_item"
+      }
+    ]
+  }
+]
