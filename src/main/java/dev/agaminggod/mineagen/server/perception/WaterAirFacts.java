@@ -2,6 +2,9 @@ package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.server.runtime.controller.SwimPlanning;
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.server.level.ServerPlayer;
@@ -91,6 +94,67 @@ public final class WaterAirFacts {
 			if (rank >= 0 && rank < bestRank) { bestRank = rank; best = new BlockPos(x + side[0], eyeY, z + side[1]); }
 		}
 		return best;
+	}
+
+	/** Don't dive back a block to a remembered breath that is now under a full column of water. */
+	public static boolean floodedBelow(ServerPlayer player, SwimPlanning.Surface back) {
+		return floodedBelow(view(player), back.path());
+	}
+
+	static boolean floodedBelow(SwimPlanning.ColumnView view, java.util.List<BlockPos> path) {
+		// A longer trail may lead down and out of a pocket. Only reject the final vertical step.
+		if (path.size() != 2 || !path.getFirst().below().equals(path.getLast())) return false;
+		BlockPos eye = path.getFirst();
+		int x = eye.getX(), y = eye.getY(), z = eye.getZ();
+		return view.at(x, y + 1, z) == SwimPlanning.Cell.SOLID && view.at(x, y, z) == SwimPlanning.Cell.WATER
+				&& view.at(x, y - 1, z) == SwimPlanning.Cell.WATER;
+	}
+
+	/**
+	 * A wider roof can hide the top of a shaft. Search sideways along it through seen, two-high
+	 * water. Prefer a thin layer of air above a current to a higher column that could still be
+	 * flooded. Return the eye cell itself to stay and rise in place above that current.
+	 */
+	public static BlockPos ceilingStep(ServerPlayer player) {
+		var seen = SeenTerrain.of(player);
+		return ceilingStep(view(player), BlockPos.containing(player.getEyePosition()), pos -> {
+			var state = seen.known(pos.getX(), pos.getY(), pos.getZ());
+			// A standing player's eyes reach 0.82 under a full block. Flow reaches at most 7/9,
+			// while a source or falling column reaches 8/9.
+			if (state == null || state.getFluidState().getAmount() >= 8) return false;
+			var roof = seen.known(pos.getX(), pos.getY() + 1, pos.getZ());
+			return roof != null && roof.getFluidState().isEmpty();
+		});
+	}
+
+	static BlockPos ceilingStep(SwimPlanning.ColumnView view, BlockPos eye, Predicate<BlockPos> shallow) {
+		int y = eye.getY();
+		if (view.at(eye.getX(), y + 1, eye.getZ()) != SwimPlanning.Cell.SOLID
+				|| view.at(eye.getX(), y, eye.getZ()) != SwimPlanning.Cell.WATER) return null;
+		if (shallow.test(eye) && swimmable(view.at(eye.getX(), y - 1, eye.getZ()))) return eye;
+		record Step(BlockPos pos, BlockPos first, int distance) { }
+		var queue = new ArrayDeque<Step>();
+		var visited = new HashSet<BlockPos>();
+		queue.add(new Step(eye, null, 0));
+		visited.add(eye);
+		BlockPos higher = null, unseenRoof = null;
+		while (!queue.isEmpty()) {
+			var current = queue.removeFirst();
+			if (current.distance() >= SwimPlanning.SURFACE_SEARCH_RADIUS) continue;
+			for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+				BlockPos next = current.pos().relative(direction);
+				int x = next.getX(), z = next.getZ();
+				if (!visited.add(next) || !SwimPlanning.swimmable(view.at(x, y, z))
+						|| !swimmable(view.at(x, y - 1, z))) continue;
+				BlockPos first = current.first() == null ? next : current.first();
+				var above = view.at(x, y + 1, z);
+				if (above == SwimPlanning.Cell.SOLID && shallow.test(next)) return first;
+				if (swimmable(above) && higher == null) higher = first;
+				if (above == SwimPlanning.Cell.UNKNOWN && unseenRoof == null) unseenRoof = first;
+				if (above == SwimPlanning.Cell.SOLID) queue.addLast(new Step(next, first, current.distance() + 1));
+			}
+		}
+		return higher != null ? higher : unseenRoof;
 	}
 
 	private static boolean swimmable(SwimPlanning.Cell cell) {
