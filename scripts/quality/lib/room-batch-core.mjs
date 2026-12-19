@@ -371,11 +371,25 @@ export function formatSummary({ batch, merged, arms, wallSeconds, vms, rooms }) 
 			if (entry.lost) return `LOST (${entry.reason})`;
 			const rows = merged[arm].rows.filter(row => row.room === room.room);
 			if (!rows.length) return `no rows (exit ${entry.exit})`;
-			return rows.map(row => `${({ PASS: 'pass', FAIL: 'fail', INVALID: 'INVALID', SKIPPED: 'skipped' })[roomVerdict(row).verdict]} d=${row.deaths ?? '?'} dmg=${row.damageTaken ?? '?'}`).join(', ') + ` ${clock(entry.seconds ?? 0)}`;
+			return rows.map(row => `${({ PASS: 'pass', FAIL: 'fail', INVALID: 'INVALID', SKIPPED: 'skipped' })[roomVerdict(row).verdict]} d=${row.deaths ?? '?'} dmg=${row.damageTaken ?? '?'}${preplayNote(row.preplay)}`).join(', ') + ` ${clock(entry.seconds ?? 0)}`;
 		});
 		lines.push(`${room.room}: ${cells.join(' | ')}`);
 	}
 	return lines.join('\n');
+}
+
+/**
+ * A room that hurt or moved the body before play start, as the harness reported it (test-find-live's preplay): damage in the
+ * stand phase (setup to placement) and in the placed phase (placement to play start), and distance moved after placement.
+ * An unreadable value shows as ?. Empty when nothing happened, so clean rooms read as before.
+ */
+export function preplayNote(preplay) {
+	if (!preplay || typeof preplay !== 'object') return '';
+	const parts = [];
+	if (preplay.standDamage !== 0) parts.push(`stand dmg=${preplay.standDamage ?? '?'}`);
+	if (preplay.placedDamage !== 0) parts.push(`placed dmg=${preplay.placedDamage ?? '?'}`);
+	if (!(Number.isFinite(preplay.placedMoved) && preplay.placedMoved <= 0.5)) parts.push(`moved=${preplay.placedMoved ?? '?'}`);
+	return parts.length ? ` BEFORE-START(${parts.join(' ')})` : '';
 }
 
 /** A room's repeat group: its name without a trailing repeat label (.c3 or -r4), so ROOM.c1..c10 top up together. */

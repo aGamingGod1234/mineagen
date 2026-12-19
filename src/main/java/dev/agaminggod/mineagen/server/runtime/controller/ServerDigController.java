@@ -462,7 +462,7 @@ public final class ServerDigController implements ServerController {
 	}
 
 	/**
-	 * Off unless -Dmineagen.search.heardLava=true or MINEAGEN_SEARCH_HEARD_LAVA=on. A player looking for lava who hears it
+	 * On unless -Dmineagen.search.heardLava=false or MINEAGEN_SEARCH_HEARD_LAVA=false. A player looking for lava who hears it
 	 * pop digs toward the sound. In 6 of 12 fresh games of 6 Dec the pool the bot later used was heard first, 1.5 to 28 min
 	 * before it was found, while the dig went on another way.
 	 */
@@ -471,16 +471,24 @@ public final class ServerDigController implements ServerController {
 	}
 
 	/**
-	 * Off unless -Dmineagen.dig.heardLavaOpen=true or MINEAGEN_DIG_HEARD_LAVA_OPEN=on. A player tunnelling past lava they only
+	 * On unless -Dmineagen.dig.heardLavaOpen=false or MINEAGEN_DIG_HEARD_LAVA_OPEN=false. A player tunnelling past lava they only
 	 * hear (a stronghold portal room's pool behind its wall) opens the block with a block in hand and plugs what shows.
 	 */
 	static boolean heardLavaOpenEnabled() {
 		return dev.agaminggod.mineagen.server.Switches.get("dig.heardLavaOpen");
 	}
 
-	/** A lava search's leg ends where lava shows; any other dig plugs it and goes on (dig.heardLavaOpen). */
+	/**
+	 * dig.heardLavaOpen: whether a dig that plugged lava goes on instead of ending LAVA_AHEAD. Only a level tunnel step that is
+	 * not a lava search: a lava search's leg ends where lava shows, and stairs and shafts down keep plug-and-stop, since the
+	 * next step down can open onto more of the same pool.
+	 */
+	static boolean digsOnAfterPlug(boolean enabled, String stopWhenSeen, Pattern shape) {
+		return enabled && shape == Pattern.TUNNEL && !"minecraft:lava".equals(stopWhenSeen) && !"minecraft:obsidian".equals(stopWhenSeen);
+	}
+
 	private boolean plugsAndGoesOn() {
-		return heardLavaOpenEnabled() && !"minecraft:lava".equals(stopWhenSeen) && !"minecraft:obsidian".equals(stopWhenSeen);
+		return digsOnAfterPlug(heardLavaOpenEnabled(), stopWhenSeen, stepShape());
 	}
 
 	/**
@@ -489,7 +497,7 @@ public final class ServerDigController implements ServerController {
 	 * would pour onto the body) nor below the feet (the floor could give onto it).
 	 */
 	private boolean opensPastHeard(ServerPlayer player, BlockPos cell) {
-		if (!plugsAndGoesOn() || !sealFluids || stepShape() != Pattern.TUNNEL || feet == null || player.isInLava() || filler(player) == null) return false;
+		if (!plugsAndGoesOn() || !sealFluids || feet == null || player.isInLava() || filler(player) == null) return false;
 		if (sealsThisStep >= MAX_SEALS_PER_STEP || seals >= MAX_SEALS) return false;
 		if (seenFluidBeside(player, cell, true) != null) return false;
 		// Every source heard within reach, not only the nearest: one heard above or below still refuses.

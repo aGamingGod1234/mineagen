@@ -146,10 +146,9 @@ export const SWITCHES = Object.freeze([
 		reason: 'The portal-room search remembers a passage spot it could not walk to and tries the next one instead of handing back the same spot: a 27 Nov twelve-eyes game spent 87 min inside a stronghold, handed back the same unreachable spots 3-5 times each and never came within 40 blocks of the portal room; off is the A/B off arm.',
 		readers: ['coordinator/src/find-portal-room.mjs skipFailed (per call)'] }),
 	// coordinator/src/find-portal-room.mjs heardLavaSteer(): per call.
-	entry({ name: 'find.heardLava', env: 'MINEAGEN_FIND_HEARD_LAVA', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
-		reason: 'The stronghold portal-room search walks first to the seen passage spots nearest lava it hears (the room has a lava pool under its stairs), with none left walks toward the sound, and where the sound lies below a drop the walk refuses digs stairs then a short tunnel toward it until the frame shows; a source reached with no frame in view is given up. In the g4 stronghold room main stood still and handed back (FIND_BLOCKED) in 10 of 10 runs 15 blocks from the room it could hear.',
-		readers: ['coordinator/src/find-portal-room.mjs heardLavaSteer (per call)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'Stronghold portal-search rooms: room reached on 9+/10 where main reaches it 2/10 or fewer, with no more deaths or lava burns; then default on.' } }),
+	entry({ name: 'find.heardLava', env: 'MINEAGEN_FIND_HEARD_LAVA', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'The stronghold portal-room search walks first to the seen passage spots nearest lava it hears (the room has a lava pool under its stairs), with none left walks toward the sound, and where the sound lies below a drop the walk refuses digs stairs then a short tunnel toward it until the frame shows; a source reached with no frame in view is given up. In the g4 stronghold room main stood still and handed back (FIND_BLOCKED) in 10 of 10 runs 15 blocks from the room it could hear. 18 Dec, twice 10 a side: room reached 0 of 10 off v 10 of 10 on both times, deaths 0 v 0, lava contact 0 v 0. Six-switch check (18-19 Dec, all six on v off, same code both arms, practice rooms with no model): stage rooms portal-lava 562/740 v 560/740, iron-kit 347/370 v 341/370, travel 155/158 v 157/159; no stage lower. off is the A/B off arm.',
+		readers: ['coordinator/src/find-portal-room.mjs heardLavaSteer (per call)'] }),
 	// coordinator/src/find-eyes.mjs longLegs(): per call.
 	entry({ name: 'find.eyeLongLegs', env: 'MINEAGEN_EYE_LONG_LEGS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The eye search walks up to 300 blocks between throws while the eye keeps its bearing or the throw\'s crossing puts the stronghold far ahead, counts its search circle from the last throw, and walks on instead of throwing over the sea: a 27 Nov twelve-eyes game threw 8 eyes 60 blocks apart on one bearing over an ocean, lost 7 and never reached a stronghold about 1,000 blocks off; off is the A/B off arm.',
@@ -165,10 +164,9 @@ export const SWITCHES = Object.freeze([
 		readers: ['coordinator/src/find-eyes.mjs swimDrop (per call)'],
 		temporary: { retireBy: '2027-01-15', retireTest: 'Eye room g6, 10 runs a arm: runs that stall at a lake gap main 6/10 v branch 0/10, room passes no worse, and two water rooms no worse; then default on.' } }),
 	// coordinator/src/eye-pickup.mjs eyePickupEnabled(): per call.
-	entry({ name: 'eyes.pickup', env: 'MINEAGEN_EYES_PICKUP', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
-		reason: 'After the model throws an eye itself (an act or sequence use_item, not find\'s throws, which find recovers), the body watches the flight and walks to a dropped eye within 24 blocks to pick it up, with no bridging, a 45 s cap and a stop for danger. 8 twelve-eyes games: 36 of 45 throws were the model\'s own and about 22 dropped eyes were left lying.',
-		readers: ['coordinator/src/eye-pickup.mjs eyePickupEnabled (per call)'],
-		temporary: { retireBy: '2027-01-15', retireTest: 'Eye pickup rooms, 10 valid runs a arm: dropped eyes picked up main 0-2/10 v branch 9+/10, deaths and falls no worse; then default on.' } }),
+	entry({ name: 'eyes.pickup', env: 'MINEAGEN_EYES_PICKUP', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'After the model throws an eye itself (an act or sequence use_item, not find\'s throws, which find recovers), the body watches the flight and walks to a dropped eye within 24 blocks to pick it up, with no bridging, a 45 s cap and a stop for danger. 8 twelve-eyes games: 36 of 45 throws were the model\'s own and about 22 dropped eyes were left lying. Eye pickup rooms (18 Dec, five spots): dropped eyes picked up 0 of 53 valid throws off v 48 of 48 on, deaths 0 v 0. Six-switch check (18-19 Dec, all six on v off, same code both arms, practice rooms with no model): stage rooms portal-lava 562/740 v 560/740, iron-kit 347/370 v 341/370, travel 155/158 v 157/159; no stage lower. off is the A/B off arm.',
+		readers: ['coordinator/src/eye-pickup.mjs eyePickupEnabled (per call)'] }),
 	// coordinator/src/skill-fits.mjs routeLine and coordinator/src/live-task-view.mjs openOrder: per call.
 	entry({ name: 'route.eyesHold', env: 'MINEAGEN_EYES_HOLD', side: 'coordinator', default: true,
 		parser: Object.freeze({ id: 'off-if:0|off', kind: 'boolean', unset: true, parse: (raw) => !['0', 'off'].includes(String(raw)) }), status: 'default-on',
@@ -226,10 +224,9 @@ export const SWITCHES = Object.freeze([
 		reason: 'Keeps a shield, iron armour and food in reach after each obtain; off is the A/B off arm (#32).',
 		readers: ['coordinator/src/kit-habit.mjs kitHabitEnabled (per call)'] }),
 	// coordinator/src/obtain-plan.mjs keepPickaxeMakings: per call.
-	entry({ name: 'kit.shieldPlanks', env: 'MINEAGEN_KIT_SHIELD_PLANKS', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
-		reason: 'A shield keeps back one pickaxe\'s sticks instead of eight, and none while two pickaxes that mine iron are held, so the kit habit makes the shield from held wood. In game 4 of 6 Dec (kit-gap-17) the eight-stick reserve left 5 planks against the shield\'s 7 and no shield was made.',
-		readers: ['coordinator/src/obtain-plan.mjs keepPickaxeMakings (per call)'],
-		temporary: { retireBy: '2027-01-15', retireTest: 'Kit room (scripts/quality/shield-planks-rooms.json): shield made from held wood on the branch in 9+/10 where main makes it in 2/10 or fewer, and the iron pickaxe still made; then default on.' } }),
+	entry({ name: 'kit.shieldPlanks', env: 'MINEAGEN_KIT_SHIELD_PLANKS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'A shield keeps back one pickaxe\'s sticks instead of eight, and none while two pickaxes that mine iron are held, so the kit habit makes the shield from held wood. In game 4 of 6 Dec (kit-gap-17) the eight-stick reserve left 5 planks against the shield\'s 7 and no shield was made. Kit rooms (18 Dec, 10 a side in each of two starts): shield made from held wood 0 of 20 off v 17 of 20 on, iron pickaxe made 9 of 10 in both arms. Six-switch check (18-19 Dec, all six on v off, same code both arms, practice rooms with no model): stage rooms portal-lava 562/740 v 560/740, iron-kit 347/370 v 341/370, travel 155/158 v 157/159; no stage lower. off is the A/B off arm.',
+		readers: ['coordinator/src/obtain-plan.mjs keepPickaxeMakings (per call)'] }),
 	// coordinator/src/kit-habit.mjs rekitEnabled(environment): per call. coordinator/src/reflexes.mjs materializeDefault: per call.
 	entry({ name: 'kit.rekit', env: 'MINEAGEN_REKIT', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Armour from carried iron before a second bucket, armour put on when hurt, and eating with a mob 4+ blocks off when hurt (cautious stance). 40 of 42 deaths in 8 fresh games on main 069e471 had no armour, one with 13 iron carried; off is the A/B off arm.',
@@ -450,6 +447,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'reflex.respawnRearm', env: 'MINEAGEN_REFLEX_RESPAWN_REARM', side: 'coordinator', default: true, parser: OFF_EXACT, status: 'default-on',
 		reason: 'The book never saw a dead sample (not ready), so an AI switch-off of a default reflex outlived the death: 2 of 7 recorded drownings had the air reflex off in a later life. On by default: it restores the re-arm the book already does after a death.',
 		readers: ['coordinator/src/native-tool-runtime.mjs #considerReflexes (per sample)'] }),
+	// coordinator/src/reflexes.mjs ReflexBook #syncLastBreath: per rule change and per sample.
+	entry({ name: 'reflex.airLastBreath', env: 'MINEAGEN_REFLEX_AIR_LAST_BREATH', side: 'coordinator', default: false, parser: ON_EXACT, status: 'default-off',
+		reason: 'The model could only keep the air reflex or switch it off, and off meant no rise at all: 4 of 7 recorded drownings had it switched off. On, a switch-off quiets only the early rise; a last-breath rise at 1 bubble stays.',
+		readers: ['coordinator/src/reflexes.mjs ReflexBook #lastBreathOn (per rule change and per sample)'] }),
 	// coordinator/src/schema.mjs validateAction travel_to, ProtocolCodec.java travel_to and ServerActionExecutor.java
 	// retrace: per call; property or env.
 	entry({ name: 'travel.retraceFightThrough', env: 'MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH', property: 'mineagen.travel.retraceFightThrough', side: 'both', default: false,
@@ -464,17 +465,17 @@ export const SWITCHES = Object.freeze([
 		readers: ['ServerTravelController.java cutBambooEnabled (per call)'],
 		temporary: { retireBy: '2027-01-10', retireTest: 'A save-point check with this on against off shows no drop in progress or rise in deaths; then default on and remove the switch.' } }),
 	// ServerDigController.java heardLavaEnabled(): per call.
-	entry({ name: 'search.heardLava', env: 'MINEAGEN_SEARCH_HEARD_LAVA', property: 'mineagen.search.heardLava', side: 'server', default: false, parser: ON_WORD,
-		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'A dig_to that stops on seeing lava turns toward lava it has heard within 24 blocks, level with or below the feet: level, it tunnels; lower, it takes stairs down. It drops a heard source once it stands within 2 blocks of it or stops closing on it. In 6 of 12 fresh games of 6 Dec the pool the bot later used was heard first, 1.5 to 28 min before it was found, while the dig went another way. Heard-lava rooms (11 Dec, 10 runs each, five recorded spots): lava reached 0 of 50 off v 30 of 50 on (three spots 0/10 v 10/10), deaths 0 v 0, lava contact 0 v 0.',
+	entry({ name: 'search.heardLava', env: 'MINEAGEN_SEARCH_HEARD_LAVA', property: 'mineagen.search.heardLava', side: 'server', default: true,
+		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
+		reason: 'A dig_to that stops on seeing lava turns toward lava it has heard within 24 blocks, level with or below the feet: level, it tunnels; lower, it takes stairs down. It drops a heard source once it stands within 2 blocks of it or stops closing on it. In 6 of 12 fresh games of 6 Dec the pool the bot later used was heard first, 1.5 to 28 min before it was found, while the dig went another way. Heard-lava rooms (11 Dec, 10 runs each, five recorded spots): lava reached 0 of 50 off v 30 of 50 on (three spots 0/10 v 10/10), deaths 0 v 0, lava contact 0 v 0. Three spots again on 18 Dec, twice: 0 of 30 off v 30 of 30 and 0 of 30 v 29 of 30 on; one death on (lava flowed into the search tunnel while it stood for a zombie, and the lava reflex saw no dry footing to step to). Six-switch check (18-19 Dec, all six on v off, same code both arms, practice rooms with no model): stage rooms portal-lava 562/740 v 560/740, iron-kit 347/370 v 341/370, travel 155/158 v 157/159; no stage lower. false is the A/B off arm.',
 		readers: ['ServerDigController.java heardLavaEnabled (per call)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'Heard-lava rooms (five recorded spots where the bot heard its later pool and dug away): lava reached on 9+/10 where main reaches it 2/10 or fewer, with no more deaths or lava burns and no drop in lava-gate-3/7/8; then default on.' } }),
+		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 19 Dec. Keep it if a paired fresh-game check shows no rise in lava deaths and the heard-lava rooms stay at 1 death or fewer in 40; then drop this label.' } }),
 	// ServerDigController.java heardLavaOpenEnabled(): per call.
-	entry({ name: 'dig.heardLavaOpen', env: 'MINEAGEN_DIG_HEARD_LAVA_OPEN', property: 'mineagen.dig.heardLavaOpen', side: 'server', default: false, parser: ON_WORD,
-		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'A level dig_to tunnel that is not a lava search, carrying a block to plug with, breaks a block whose only lava is heard beside it (not above it, not below the feet) instead of ending LAVA_AHEAD; the lava the opening shows is plugged as before, and the dig then goes on. Lava seen on three or more sides of the plug is a lake and still ends the leg. Lava heard above, stairs and shafts down, and lava searches are unchanged.',
+	entry({ name: 'dig.heardLavaOpen', env: 'MINEAGEN_DIG_HEARD_LAVA_OPEN', property: 'mineagen.dig.heardLavaOpen', side: 'server', default: true,
+		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
+		reason: 'A level dig_to tunnel that is not a lava search, carrying a block to plug with, breaks a block whose only lava is heard beside it (not above it, not below the feet) instead of ending LAVA_AHEAD; the lava the opening shows is plugged as before, and the dig then goes on; a level tunnel that plugs lava it sees goes on the same way. Lava seen on three or more sides of the plug is a lake and still ends the leg. Lava heard above, stairs and shafts down (they plug and stop) and lava searches are unchanged; until 18 Dec stairs and shafts also dug on after a plug, wider than this text said. Stronghold wall room (18 Dec, twice 10 a side): reached 0 of 10 off v 10 of 10 on both times, deaths 0 v 0, lava contact 0 v 0; level-tunnel dig rooms plug and dig on with 0 deaths, 0 lava contact, 0 damage, and the shaft and stairs rooms stop as before. Six-switch check (18-19 Dec, all six on v off, same code both arms, practice rooms with no model): stage rooms portal-lava 562/740 v 560/740, iron-kit 347/370 v 341/370, travel 155/158 v 157/159; no stage lower. false is the A/B off arm.',
 		readers: ['ServerDigController.java heardLavaOpenEnabled (per call)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'The stronghold wall room (lava channel behind the portal room wall) reached on 9+/10 where main reaches it 2/10 or fewer, with no more deaths or lava burns in it or the heard-lava rooms; then default on.' } }),
+		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 19 Dec. Keep it if a paired fresh-game check shows no rise in lava deaths or burns; then drop this label.' } }),
 	// ReflexActions.java LeaveFire.cutStepEnabled(): per call.
 	entry({ name: 'reflex.lavaCutStep', env: 'MINEAGEN_REFLEX_LAVA_CUT_STEP', property: 'mineagen.reflex.lavaCutStep', side: 'server', default: true,
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',

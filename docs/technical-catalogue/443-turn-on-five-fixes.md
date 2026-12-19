@@ -1,0 +1,5 @@
+# #443 Turn on five fixes that passed their practice rooms
+
+- **Problem:** A fix that passes its own practice room can still cause harm somewhere else in the game, so five fixes that had passed were still switched off. As first written, one of them, the wall dig, also did more than its description said: stairs and shafts that met lava plugged it and kept digging.
+- **Solution:** The wall dig now digs on after a plug only in a level tunnel. All five fixes, plus a sixth that stays off, were run on and off against the same code across all 1,300 stage rooms. Each room the check flagged was rerun, and the records of the minute before each death were read.
+- **Result (measured, practice rooms with no model):** The stage pass rates stayed level: 562 v 560 of 740 runs in the portal and lava rooms, and 347 v 341 of 370 in the iron and kit rooms. The two rooms flagged for deaths did not repeat on rerun. In their own rooms the fixes went from 0 to 10 of 10 (portal room and stronghold wall), 17 of 20 (shield), 48 of 48 (eye pickup) and 29 of 30 (heard lava, one death).
