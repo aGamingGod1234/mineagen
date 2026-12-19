@@ -1,0 +1,206 @@
+[
+  {
+    "name": "no-pick-netherrack",
+    "seed": "20261018",
+    "monsters": false,
+    "inventory": [
+      {
+        "item": "minecraft:cobblestone",
+        "count": 32
+      }
+    ],
+    "setup": [
+      "execute in minecraft:the_nether run forceload add 0 0 15 15"
+    ],
+    "after": {
+      "ms": 3000,
+      "commands": [
+        "execute in minecraft:the_nether run fill 1 78 5 14 84 11 minecraft:bedrock",
+        "execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+        "execute in minecraft:the_nether run fill 6 80 8 6 81 8 minecraft:netherrack",
+        "execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+      ]
+    },
+    "probe": [
+      "execute in minecraft:the_nether if block 6 80 8 minecraft:netherrack run time query gametime"
+    ],
+    "budgetMs": 80000,
+    "calls": [
+      {
+        "name": "act",
+        "arguments": {
+          "actionType": "travel_to",
+          "arguments": {
+            "x": 11.5,
+            "y": 80,
+            "z": 8.5,
+            "tolerance": 1,
+            "build": true,
+            "timeoutMs": 60000
+          }
+        }
+      }
+    ],
+    "expectDamageTaken": 0,
+    "expectAction": [
+      {
+        "type": "travel_to",
+        "reasonCode": "ARRIVED"
+      }
+    ]
+  },
+  {
+    "name": "no-pick-basalt",
+    "seed": "20261018",
+    "monsters": false,
+    "inventory": [
+      {
+        "item": "minecraft:cobblestone",
+        "count": 32
+      }
+    ],
+    "setup": [
+      "execute in minecraft:the_nether run forceload add 0 0 15 15"
+    ],
+    "after": {
+      "ms": 3000,
+      "commands": [
+        "execute in minecraft:the_nether run fill 1 78 5 14 84 11 minecraft:bedrock",
+        "execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+        "execute in minecraft:the_nether run fill 6 80 8 6 81 8 minecraft:basalt",
+        "execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+      ]
+    },
+    "probe": [
+      "execute in minecraft:the_nether if block 6 80 8 minecraft:basalt run time query gametime"
+    ],
+    "budgetMs": 80000,
+    "calls": [
+      {
+        "name": "act",
+        "arguments": {
+          "actionType": "travel_to",
+          "arguments": {
+            "x": 11.5,
+            "y": 80,
+            "z": 8.5,
+            "tolerance": 1,
+            "build": true,
+            "timeoutMs": 60000
+          }
+        }
+      }
+    ],
+    "expectDamageTaken": 0,
+    "expectAction": [
+      {
+        "type": "travel_to",
+        "reasonCode": "ARRIVED"
+      }
+    ]
+  },
+  {
+    "name": "pick-equipped-basalt",
+    "seed": "20261018",
+    "monsters": false,
+    "inventory": [
+      {
+        "item": "minecraft:cobblestone",
+        "count": 32
+      },
+      {
+        "item": "minecraft:iron_pickaxe",
+        "count": 1
+      }
+    ],
+    "setup": [
+      "execute in minecraft:the_nether run forceload add 0 0 15 15"
+    ],
+    "after": {
+      "ms": 3000,
+      "commands": [
+        "execute in minecraft:the_nether run fill 1 78 5 14 84 11 minecraft:bedrock",
+        "execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+        "execute in minecraft:the_nether run fill 6 80 8 6 81 8 minecraft:basalt",
+        "execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+      ]
+    },
+    "probe": [
+      "execute in minecraft:the_nether if block 6 80 8 minecraft:basalt run time query gametime"
+    ],
+    "budgetMs": 80000,
+    "calls": [
+      {
+        "name": "act",
+        "arguments": {
+          "actionType": "travel_to",
+          "arguments": {
+            "x": 11.5,
+            "y": 80,
+            "z": 8.5,
+            "tolerance": 1,
+            "build": true,
+            "timeoutMs": 60000
+          }
+        }
+      }
+    ],
+    "expectDamageTaken": 0,
+    "expectAction": [
+      {
+        "type": "travel_to",
+        "reasonCode": "ARRIVED"
+      }
+    ]
+  },
+  {
+    "name": "no-pick-deep-wall",
+    "seed": "20261018",
+    "monsters": false,
+    "inventory": [
+      {
+        "item": "minecraft:cobblestone",
+        "count": 32
+      }
+    ],
+    "setup": [
+      "execute in minecraft:the_nether run forceload add 0 0 15 15"
+    ],
+    "after": {
+      "ms": 3000,
+      "commands": [
+        "execute in minecraft:the_nether run fill 1 78 5 14 84 11 minecraft:bedrock",
+        "execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+        "execute in minecraft:the_nether run fill 6 80 8 8 81 8 minecraft:netherrack",
+        "execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+      ]
+    },
+    "probe": [
+      "execute in minecraft:the_nether if block 6 80 8 minecraft:netherrack run time query gametime"
+    ],
+    "budgetMs": 80000,
+    "calls": [
+      {
+        "name": "act",
+        "arguments": {
+          "actionType": "travel_to",
+          "arguments": {
+            "x": 11.5,
+            "y": 80,
+            "z": 8.5,
+            "tolerance": 1,
+            "build": true,
+            "timeoutMs": 60000
+          }
+        }
+      }
+    ],
+    "expectDamageTaken": 0,
+    "expectAction": [
+      {
+        "type": "travel_to",
+        "reasonCode": "NO_TOOL"
+      }
+    ]
+  }
+]
