@@ -85,7 +85,7 @@ let ledgerOffset = 0, ledgerTotal = 0, ledgerCarry = '', ledgerPending = null;
 function ledgerSpentUsd() {
 	if (budgetLedger === null) return Promise.resolve(null);
 	if (ledgerPending) return ledgerPending;
-	const pending = (async () => {
+	ledgerPending = (async () => {
 		let handle;
 		try {
 			handle = await open(budgetLedger, 'r');
@@ -102,9 +102,11 @@ function ledgerSpentUsd() {
 			}
 			return ledgerTotal + (Number(ledgerCarry.split('\t')[0]) || 0);
 		} catch { return 0; }
-		finally { await handle?.close().catch(() => {}); }
+		finally {
+			await handle?.close().catch(() => {});
+			ledgerPending = null;
+		}
 	})();
-	ledgerPending = pending.finally(() => { if (ledgerPending === pending) ledgerPending = null; });
 	return ledgerPending;
 }
 const sampleOffset = Number(args['sample-offset']);

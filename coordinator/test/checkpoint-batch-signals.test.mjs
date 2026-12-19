@@ -35,6 +35,22 @@ test('checkpoint batch ends its running games and cleans up at once on SIGTERM',
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+async function waitForRecordedRuns(root, count) {
+	const deadline = Date.now() + 10_000;
+	while (Date.now() < deadline) {
+		let ready = 0;
+		for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) {
+			const gamesDir = path.join(root, id, 'ck/games');
+			if (!existsSync(gamesDir)) continue;
+			for (const entry of readdirSync(gamesDir)) {
+				if (existsSync(path.join(gamesDir, entry, 'run.log'))) ready++;
+			}
+		}
+		if (ready >= count) return;
+		await new Promise(r => setTimeout(r, 10));
+	}
+}
+
 test('checkpoint batch copies the replay and world of a running game before it deletes the machine on SIGTERM', posixOnly, async () => {
 	const root = setup({ record: true });
 	writeFileSync(path.join(root, 'RECORD'), '');
@@ -48,6 +64,7 @@ test('checkpoint batch copies the replay and world of a running game before it d
 			const timer = setTimeout(() => reject(new Error(`no game started: ${out}`)), 60_000);
 			child.stdout.on('data', chunk => { out += chunk; if ((out.match(/started nether/g) ?? []).length >= 2) { clearTimeout(timer); resolve(); } });
 		});
+		await waitForRecordedRuns(root, 2);
 		child.kill('SIGTERM');
 		await exited;
 		assert.equal(readdirSync(path.join(root, 'out/salvage')).length, 2);
@@ -71,6 +88,7 @@ test('checkpoint batch keeps a machine whose running game\'s replays could not b
 			const timer = setTimeout(() => reject(new Error(`no game started: ${out}`)), 60_000);
 			child.stdout.on('data', chunk => { out += chunk; if ((out.match(/started nether/g) ?? []).length >= 2) { clearTimeout(timer); resolve(); } });
 		});
+		await waitForRecordedRuns(root, 2);
 		const signalledAt = Date.now();
 		child.kill('SIGTERM');
 		await exited;
