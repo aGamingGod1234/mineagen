@@ -12,6 +12,7 @@ describe('checkpoint batch lost machines', { concurrency: 5 }, () => {
 test('checkpoint batch drops a machine whose launches end without a done file twice in a row, and plays on the rest', posixOnly, async () => {
 	const root = setup();
 	writeFileSync(path.join(root, 'bx_bbbbbbbb/BROKEN'), '');
+	writeFileSync(path.join(root, 'bx_aaaaaaaa/SLOW'), '');
 	try {
 		await runAsync(root);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));

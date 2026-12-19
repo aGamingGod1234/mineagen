@@ -735,7 +735,12 @@ const noMoreGames = () => stopped || existsSync(path.join(out, 'STOP')) || !canS
 const deletes = vm => plan.drain === 'delete' || vm.created;
 // Its calls carry the abort signal, so a stalled one cannot hold a SIGTERM back from the cleanup, which redoes both steps.
 async function retire(vm) {
-	if (!vm.signInRemoved) { await removeCodexSignIn(vm.id, undefined, live); vm.signInRemoved = true; await log(`removed the sign-in from ${vm.id} (no further game for it)`); }
+	if (!vm.signInRemoved) {
+		try { await removeCodexSignIn(vm.id, undefined, live); }
+		catch (error) { await log(`could not remove the sign-in from ${vm.id}: ${error.message}`); throw error; }
+		vm.signInRemoved = true;
+		await log(`removed the sign-in from ${vm.id} (no further game for it)`);
+	}
 	if (copiesLeft(vm)) await retryCopies(vm, { timeoutMs: 20 * 60_000, ...live });
 	if (plan.drain === 'delete' && !vm.deleted && !holds(vm)) { await destroyMachine(vm.id, live); vm.deleted = true; await log(`deleted ${vm.id} (no further game for it)`); }
 }
