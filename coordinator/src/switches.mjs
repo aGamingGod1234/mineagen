@@ -261,6 +261,9 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'tools.program', env: 'MINEAGEN_PROGRAM_TOOLS', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
 		reason: 'Rounds 4-6 called runProgram 21 times in 7,653 calls and the 22 Nov checkpoint round made 27 program-tool calls in 25,038, so the six program tools leave the tool list unless on (#145).',
 		readers: ['coordinator/src/native-minecraft-tools.mjs programToolsOffered (per call)'] }),
+	entry({ name: 'turns.paceEmpty', env: 'MINEAGEN_PACE_EMPTY_TURNS', side: 'coordinator', default: false, parser: ON_EXACT, status: 'default-off',
+		reason: 'Repeated silence near lava used hundreds of idle turns. Check for delayed orders before enabling slower retries.',
+		readers: ['coordinator/src/dynamic-main.mjs createDynamicCoordinator (at startup)'] }),
 	// coordinator/src/experience-store.mjs experienceSettings(environment): at startup; an unknown value refuses to start.
 	entry({ name: 'experience', env: 'MINEAGEN_EXPERIENCE', side: 'coordinator', default: 'off', parser: oneOf(['off', 'lessons'], 'off'), status: 'experimental',
 		reason: 'Lessons from earlier games and this game\'s death review (issue #2 Step 4, #17).',

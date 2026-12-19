@@ -8,6 +8,8 @@ import { adaptObservation } from '../src/observation-adapter.mjs';
 import { FakeSharedTransport } from './fixtures/codex-service-fixture.mjs';
 import { FakePlanner, NativeLifecycleClock, eventually, factToWireObservation, record, start } from './fixtures/dynamic-main-fixture.mjs';
 
+const pacedSignature = observation => nativeObservationSignature(observation, true);
+
 function sample(sequence) {
 	const wire = factToWireObservation({}, 1, sequence, false, sequence * 500);
 	wire.reflexes = { rules: [{ id: 'fire', state: 'armed', fired: 0, expiresInS: 600 - sequence }], events: [] };
@@ -22,8 +24,8 @@ function sample(sequence) {
 test('timers and repeated sounds refresh live facts without hiding rule changes or approaching sounds', () => {
 	const first = adaptObservation(sample(1));
 	const second = adaptObservation(sample(2));
-	const signature = nativeObservationSignature(first);
-	assert.equal(nativeObservationSignature(second), signature);
+	const signature = pacedSignature(first);
+	assert.equal(pacedSignature(second), signature);
 	assert.equal(second.player.heardLava.count, 2);
 	assert.equal(second.reflexes.rules[0].expiresInS, 598);
 	for (const change of [
@@ -37,7 +39,7 @@ test('timers and repeated sounds refresh live facts without hiding rule changes 
 	]) {
 		const wire = sample(2);
 		change(wire);
-		assert.notEqual(nativeObservationSignature(adaptObservation(wire)), signature);
+		assert.notEqual(pacedSignature(adaptObservation(wire)), signature);
 	}
 });
 
@@ -48,14 +50,14 @@ test('reordering equally close lava sounds leaves every bearing in the signature
 	wire.heard.reverse();
 	const reordered = adaptObservation(wire);
 	assert.notEqual(original.player.heardLava.direction, reordered.player.heardLava.direction);
-	assert.equal(nativeObservationSignature(original), nativeObservationSignature(reordered));
+	assert.equal(pacedSignature(original), pacedSignature(reordered));
 	wire.heard.pop();
-	assert.notEqual(nativeObservationSignature(original), nativeObservationSignature(adaptObservation(wire)));
+	assert.notEqual(pacedSignature(original), pacedSignature(adaptObservation(wire)));
 });
 
 test('empty provider messages force a full next observation without requiring private capture', async t => {
 	const transport = new FakeSharedTransport();
-	const service = new CodexService({ cwd: process.cwd() }, { transport });
+	const service = new CodexService({ cwd: process.cwd(), paceEmptyTurns: true }, { transport });
 	t.after(() => service.stop());
 	const agent = await service.createAgent(record(), { controlProtocol: 'native_tools' });
 	await agent.setGoalRevision(1);
@@ -73,7 +75,7 @@ test('empty provider messages force a full next observation without requiring pr
 	assert.deepEqual(modes, ['full', 'changes', 'full']);
 });
 
-async function play(t, reply) {
+async function play(t, reply, env = { MINEAGEN_PACE_EMPTY_TURNS: 'on' }) {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
 	const clock = new NativeLifecycleClock();
@@ -82,7 +84,7 @@ async function play(t, reply) {
 		planner.requests.push(request);
 		return reply(planner.requests.length);
 	};
-	const run = await start({ registry, planner, ...clock.dependencies(), controlNow: () => clock.now,
+	const run = await start({ env, registry, planner, ...clock.dependencies(), controlNow: () => clock.now,
 		traceWriter: { write(event, fields) { traces.push({ event, ...fields }); } },
 		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
 	t.after(() => run.coordinator.stop());
@@ -98,6 +100,27 @@ async function play(t, reply) {
 }
 
 const empty = { status: 'completed', toolCalls: 0, emptyReply: true };
+
+test('by default countdowns still wake the model and empty replies keep the usual retry', async t => {
+	const { observe, completed, clock, checks } = await play(t, () => empty, {});
+	await completed(1);
+	observe();
+	await completed(2);
+	await clock.advance(2000);
+	observe();
+	await completed(3);
+	await clock.advance(2000);
+	assert.equal(checks(), 2);
+
+	const transport = new FakeSharedTransport();
+	transport.message = '';
+	const service = new CodexService({ cwd: process.cwd() }, { transport });
+	t.after(() => service.stop());
+	const agent = await service.createAgent(record(), { controlProtocol: 'native_tools' });
+	await agent.setGoalRevision(1);
+	const result = await agent.act('observation', { goalRevision: 1, executeTool: assert.fail });
+	assert.equal(result.emptyReply, undefined);
+});
 
 test('noise during a turn does not queue a second turn, repeated silence still gets fresh checks', async t => {
 	const gate = Promise.withResolvers();
@@ -152,7 +175,7 @@ test('danger on the requested sample keeps the quick retry even if the body has 
 
 test('silence requires a completed turn without text on any delivery path', async t => {
 	const transport = new FakeSharedTransport();
-	const service = new CodexService({ cwd: process.cwd() }, { transport });
+	const service = new CodexService({ cwd: process.cwd(), paceEmptyTurns: true }, { transport });
 	t.after(() => service.stop());
 	const agent = await service.createAgent(record(), { controlProtocol: 'native_tools' });
 	await agent.setGoalRevision(1);

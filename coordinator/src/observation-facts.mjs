@@ -680,8 +680,8 @@ export function asArray(value) {
 	return Array.isArray(value) ? value : [];
 }
 
-export function nativeObservationSignature(observation) {
-	return createHash('sha256').update(canonicalJson(nativeActionableObservationProjection(observation))).digest('hex');
+export function nativeObservationSignature(observation, paceEmptyTurns = false) {
+	return createHash('sha256').update(canonicalJson(nativeActionableObservationProjection(observation, paceEmptyTurns))).digest('hex');
 }
 
 // Beyond this range an entity's arrival or departure is a change, its wandering is not. Threats that target or
@@ -704,10 +704,10 @@ function signatureSound({ count, secondsAgo, ...sound }) {
 	return canonicalJson(sound);
 }
 
-function nativeActionableObservationProjection(observation) {
+function nativeActionableObservationProjection(observation, paceEmptyTurns) {
 	const projection = { ...observation };
 	// Rule lifetimes tick even in a frozen world. Installing, firing and losing a rule still change the signature.
-	if (Array.isArray(observation.reflexes?.rules)) {
+	if (paceEmptyTurns && Array.isArray(observation.reflexes?.rules)) {
 		projection.reflexes = { ...observation.reflexes, rules: observation.reflexes.rules.map((rule) => {
 			if (rule?.expiresInS === undefined) return rule;
 			const { expiresInS, ...state } = rule;
@@ -750,7 +750,7 @@ function nativeActionableObservationProjection(observation) {
 		delete projection.player.lavaSeen;
 		// Repetition and age can reorder the list. Keep all nearest lava bearings (including ties)
 		// and every other kind of sound. Distant bubbles in the same pool churn on every sample.
-		if (Array.isArray(observation.player.heard)) {
+		if (paceEmptyTurns && Array.isArray(observation.player.heard)) {
 			const nearest = observation.player.heardLava?.distance ?? Infinity;
 			projection.player.heard = observation.player.heard
 				.filter(({ sound, distance }) => !(distance > nearest && (sound === 'block.lava.pop' || sound === 'block.lava.ambient')))

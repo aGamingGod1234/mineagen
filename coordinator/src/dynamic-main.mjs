@@ -75,7 +75,7 @@ import { carriedFoodToEat, naturalRegeneration } from './fork-rule.mjs';
 // Danger triggers a running count skill handles itself when they come from its own mob (see countSkillKinds).
 const COUNT_SKILL_HELD = new Set(['damage', 'threat', 'projectile', 'fire']);
 import { DEFAULT_REFLEXES, ReflexBook, dimensionReflexes, instinctsEnabled } from './reflexes.mjs';
-import { describeSwitches, resolveSwitches } from './switches.mjs';
+import { describeSwitches, getSwitch, resolveSwitches } from './switches.mjs';
 import { kitHabitEnabled } from './kit-habit.mjs';
 import { createServerThinkFreeze, thinkFreezeEnabled } from './think-freeze.mjs';
 // Namespace import: situationStrategyTopic is optional, so the changed line works with or without it.
@@ -166,6 +166,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#memoryDirectory;
 	#nativeConversationRecoveries = new Map();
 	#nativeObservationSignatures = new Map();
+	#paceEmptyTurns;
 	// Per agent and goal revision: a pending situation assessment (goal start, death or respawn, another dimension). It is
 	// cleared only once an event carrying the assessment instruction and the situation line is delivered.
 	#eventContexts = new Map();
@@ -255,10 +256,11 @@ export class DynamicCoordinator extends EventEmitter {
 	#lastRosterTraceAt = 0;
 	#dangerSteerIntervalMs;
 
-	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, codexControlProtocol = 'native_tools', memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, benchmarkRecorder = null, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null, dangerSteerIntervalMs = undefined }) {
+	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, codexControlProtocol = 'native_tools', memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, benchmarkRecorder = null, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, paceEmptyTurns = false, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null, dangerSteerIntervalMs = undefined }) {
 		super();
 		if (thinkFreezeFactory !== null && typeof thinkFreezeFactory !== 'function') throw new TypeError('thinkFreezeFactory must be a function or null');
 		this.#thinkFreezeFactory = thinkFreezeFactory;
+		this.#paceEmptyTurns = paceEmptyTurns;
 		this.#dangerSteerIntervalMs = dangerSteerIntervalMs;
 		this.#memoryDirectory = memoryDirectory;
 		this.#decisionLog = decisionLog;
@@ -1124,7 +1126,7 @@ export class DynamicCoordinator extends EventEmitter {
 				const ledger = this.#ledger(record.agentId);
 				ledger.ingest('observation', wireObservation);
 				if (this.#usesNativeTools(record)) {
-					const observationSignature = nativeObservationSignature(observation);
+					const observationSignature = nativeObservationSignature(observation, this.#paceEmptyTurns);
 					const previousSignature = this.#nativeObservationSignatures.get(record.agentId);
 					const supervisedRequest = this.#supervisedObservationRequests.get(record.agentId);
 					const forcedContinuation = supervisedRequest?.goalRevision === record.goalRevision
@@ -3083,7 +3085,7 @@ export class DynamicCoordinator extends EventEmitter {
 				&& this.#isConnectionEpochCurrent(work.connectionEpoch)
 				&& this.#isLifecycleGenerationCurrent(work.agentId, work.lifecycleGeneration)) {
 			const signature = this.#nativeObservationSignatures.get(work.agentId);
-			const empty = result?.emptyReply === true && result.toolCalls === 0 && work.request.nativeEvent?.event === 'observation';
+			const empty = this.#paceEmptyTurns && result?.emptyReply === true && result.toolCalls === 0 && work.request.nativeEvent?.event === 'observation';
 			// Give the first empty turn the normal quick check. If that check is empty too, pace only
 			// the supervisor's next request. New facts and pending events still go through immediately.
 			const idle = empty && pending === null && work.request.priority !== 'urgent' && !work.survivalAware;
@@ -4844,6 +4846,7 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		async close() { await originalTurnRecorder?.close(); await decisionLog.close(); },
 	};
 	const coordinatorEnvironment = dependencies.env ?? process.env;
+	const paceEmptyTurns = getSwitch('turns.paceEmpty', coordinatorEnvironment).value;
 	const strictSpendGate = strictSpendRuntime(coordinatorEnvironment);
 	const config = normalizeDynamicConfig(configValue, coordinatorEnvironment);
 	rememberCredential(coordinatorEnvironment[config.bridge.secretEnvironmentVariable]);
@@ -4886,7 +4889,7 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 	const discoveryEnabled = providerCliHealth.enabled === true;
 	const injectedProviders = dependencies.providerService ?? dependencies.codexService ?? null;
 	const codexProvider = injectedProviders !== null ? null
-		: new CodexService({ ...config.codex, environment: providerEnvironments.codex, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, { transport: dependencies.codexTransport, now: dependencies.now ?? Date.now, workspaceManager, minecraftWorkspace,
+		: new CodexService({ ...config.codex, paceEmptyTurns, environment: providerEnvironments.codex, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, { transport: dependencies.codexTransport, now: dependencies.now ?? Date.now, workspaceManager, minecraftWorkspace,
 			failoverCodexHomes: failoverCodexHomes(coordinatorEnvironment) });
 	const codexService = injectedProviders ?? new ProviderService({
 		codex: codexProvider,
@@ -4968,6 +4971,7 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		...(dependencies.reflexDefaults === undefined ? {} : { reflexDefaults: dependencies.reflexDefaults }),
 		reflexInstincts: instinctsEnabled(coordinatorEnvironment),
 		kitHabit: kitHabitEnabled(coordinatorEnvironment),
+		paceEmptyTurns,
 		thinkFreezeFactory: thinkFreezeEnabled(coordinatorEnvironment) ? (options) => createServerThinkFreeze({ ...options, environment: coordinatorEnvironment }) : null,
 		clearWakeHoldTimeout: dependencies.clearWakeHoldTimeout,
 		...(dependencies.dangerSteerIntervalMs === undefined ? {} : { dangerSteerIntervalMs: dependencies.dangerSteerIntervalMs }),

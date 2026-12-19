@@ -159,6 +159,7 @@ test('every coordinator reader answers as its old expression did, through the re
 
 // Each reader reads through the registry (no file parses its switch itself any more), at the time it read before.
 const READS = [
+	['turns.paceEmpty', 'coordinator/src/dynamic-main.mjs', "getSwitch('turns.paceEmpty', coordinatorEnvironment)"],
 	['find.caveFirst', 'coordinator/src/find-search.mjs', "getSwitch('find.caveFirst', environment)"],
 	['find.lavaStairs', 'coordinator/src/find-search.mjs', "getSwitch('find.lavaStairs')"],
 	['find.dryStart', 'coordinator/src/find-search.mjs', "getSwitch('find.dryStart', environment)"],

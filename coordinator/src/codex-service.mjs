@@ -280,6 +280,7 @@ export class CodexService {
 			midTurnRotation: this.#config.midTurnContextRotation,
 			midTurnRotationTokens: this.#config.midTurnContextRotationTokens,
 			observationViewSession: this.#observationViewSession,
+			paceEmptyTurns: this.#config.paceEmptyTurns,
 		});
 		if (lifecycleGeneration !== this.#lifecycleGeneration) {
 			await agent.dispose();
@@ -546,6 +547,7 @@ export class SharedCodexAgent {
 	#disposed = false;
 	#invalidationError = null;
 	#observationViews;
+	#paceEmptyTurns;
 	#nativeUsageTotal = null;
 	#nativeUsagePreviousEnd = null;
 	// Interrupted turns whose counters never arrived; the baseline stays at their start so the next delta includes them.
@@ -573,6 +575,7 @@ export class SharedCodexAgent {
 	#midTurnRotation = DEFAULT_CODEX_MID_TURN_ROTATION;
 
 	constructor(profile, threadId, transport, dependencies = {}) {
+		this.#paceEmptyTurns = dependencies.paceEmptyTurns === true;
 		this.#observationViews = new ModelObservationViews({ session: dependencies.observationViewSession ?? null });
 		this.#profile = structuredClone(profile);
 		this.#threadId = threadId;
@@ -859,6 +862,7 @@ export class SharedCodexAgent {
 		const createCollector = (threadId, routeEpoch) => {
 			let created;
 			created = createNativeTurnCollector({
+				paceEmptyTurns: this.#paceEmptyTurns,
 				callLog,
 				transport: this.#transport,
 				threadId,
@@ -1504,7 +1508,7 @@ function appendNativeSteer(response, text) {
 	}] };
 }
 
-function createNativeTurnCollector({ callLog: initialCallLog = null, transport, threadId, agentId, goalRevision, executeTool, onVerbose, usageStart = null, usagePreviousEnd = null, interruptedTurns = 0, onUsageTotal = () => {}, observationViews = new ModelObservationViews(), isRouteCurrent = () => true, onInputObserved = () => {}, onAgentMessage = () => {}, onProviderActivity = () => {}, onToolResult = async () => false, onToolExecutionStart = () => {}, onToolExecutionEnd = () => {}, onToolTiming = () => {} }) {
+function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = null, transport, threadId, agentId, goalRevision, executeTool, onVerbose, usageStart = null, usagePreviousEnd = null, interruptedTurns = 0, onUsageTotal = () => {}, observationViews = new ModelObservationViews(), isRouteCurrent = () => true, onInputObserved = () => {}, onAgentMessage = () => {}, onProviderActivity = () => {}, onToolResult = async () => false, onToolExecutionStart = () => {}, onToolExecutionEnd = () => {}, onToolTiming = () => {} }) {
 	const liveMessages = new Map();
 	let expectedTurnId = null;
 	let bufferedEvents = [];
@@ -1608,7 +1612,7 @@ function createNativeTurnCollector({ callLog: initialCallLog = null, transport, 
 		settled = true;
 		if (completionStatus.status === 'failed') rejectPromise(completionStatus.error);
 		else resolvePromise({ status: 'completed', toolCalls, nativeTurn: snapshot(),
-			...(toolCalls === 0 && completionStatus.status === 'completed' && !hasAgentText ? { emptyReply: true } : {}) });
+			...(paceEmptyTurns && toolCalls === 0 && completionStatus.status === 'completed' && !hasAgentText ? { emptyReply: true } : {}) });
 	};
 	const respondToTool = (request) => {
 		if (settled || completionStatus !== null) return;
