@@ -2367,6 +2367,14 @@ final class ReflexActions {
 			if (surfacedTicks >= 10 || !inWater) return Step.done("surfaced");
 			ticks++;
 			var surface = airRoute(player);
+			if (searchCeiling && surface == null && player.isUnderWater()) {
+				BlockPos door = WaterAirFacts.dryEntry(player);
+				if (door != null && !progress.stalled(door, player.getEyePosition().distanceTo(Vec3.atCenterOf(door)), ticks)) {
+					input.accept(EscapeMoves.swimBack(player, door));
+					return Step.running("swimming down through the dry entrance at " + door.toShortString());
+				}
+				if (door != null) dev.agaminggod.mineagen.server.perception.LastBreath.forget(player);
+			}
 			// No seen air: swim back the way the eyes came from their last breath, as a player does, before ducking out or
 			// rising blind (5 of 30 Overworld deaths in the 25 Nov fresh games rose blind into a ceiling with air behind them).
 			var back = surface == null && (backing || !WaterAirFacts.surface(player).searching()) ? WaterAirFacts.wayBack(player) : null;

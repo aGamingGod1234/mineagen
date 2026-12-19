@@ -99,6 +99,23 @@ public final class WaterAirFacts {
 		return best;
 	}
 
+	/** At the flooded end of the return trail, keep sinking toward a known dry doorway beside it. */
+	public static BlockPos dryEntry(ServerPlayer player) {
+		BlockPos door = LastBreath.entry(player);
+		if (door == null) return null;
+		var eye = BlockPos.containing(player.getEyePosition());
+		var view = view(player);
+		if (view.at(eye.getX(), door.getY(), eye.getZ()) != SwimPlanning.Cell.WATER
+				|| view.at(eye.getX(), door.getY() + 1, eye.getZ()) != SwimPlanning.Cell.WATER) return null;
+		var seen = SeenTerrain.of(player);
+		for (var pos : java.util.List.of(door, door.below())) {
+			var state = seen.known(pos.getX(), pos.getY(), pos.getZ());
+			if (state == null || !state.getFluidState().isEmpty() || state.is(net.minecraft.tags.BlockTags.FIRE)
+					|| !state.getCollisionShape(player.level(), pos).isEmpty()) return null;
+		}
+		return door;
+	}
+
 	/** Don't dive back a block to a remembered breath that is now under a full column of water. */
 	public static boolean floodedBelow(ServerPlayer player, SwimPlanning.Surface back) {
 		return floodedBelow(view(player), back.path());
@@ -109,8 +126,11 @@ public final class WaterAirFacts {
 		if (path.size() != 2 || !path.getFirst().below().equals(path.getLast())) return false;
 		BlockPos eye = path.getFirst();
 		int x = eye.getX(), y = eye.getY(), z = eye.getZ();
-		return view.at(x, y + 1, z) == SwimPlanning.Cell.SOLID && view.at(x, y, z) == SwimPlanning.Cell.WATER
-				&& view.at(x, y - 1, z) == SwimPlanning.Cell.WATER;
+		if (view.at(x, y, z) != SwimPlanning.Cell.WATER || view.at(x, y - 1, z) != SwimPlanning.Cell.WATER) return false;
+		// The return can start one block before the player reaches the roof.
+		var above = view.at(x, y + 1, z);
+		return above == SwimPlanning.Cell.SOLID
+				|| (above == SwimPlanning.Cell.WATER && view.at(x, y + 2, z) == SwimPlanning.Cell.SOLID);
 	}
 
 	/**
