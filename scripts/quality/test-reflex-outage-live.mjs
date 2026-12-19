@@ -22,7 +22,7 @@ import { MultiplexedServerBridge } from '../../coordinator/src/protocol-v2.mjs';
 import { ReplayPlanner, idleProvider } from '../../coordinator/src/decision-eval/replay-harness.mjs';
 import { normalizeMinecraftToolCall } from '../../coordinator/src/native-minecraft-tools.mjs';
 import { defaultModel, fixtureCatalogCodexModels } from '../../coordinator/src/default-models.mjs';
-import { boot, unshownTickRate } from './watch-replay.mjs';
+import { boot, raceTimeout, unshownTickRate } from './watch-replay.mjs';
 import { finishRun } from './lib/fixture-run.mjs';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -248,7 +248,7 @@ async function repeat(dir, jar, port, longOutage = false) {
 		second = await startCoordinator(bridge, { port, secret }, 'coordinator-2', log);
 		const ready = new Promise(resolve => bridge.once('ready', resolve));
 		bridge.start();
-		await Promise.race([ready, sleep(30000).then(() => { throw new Error('the new coordinator connection never became ready'); })]);
+		await raceTimeout(ready, 30000, () => { throw new Error('the new coordinator connection never became ready'); });
 		await bridge.send('catalog_snapshot', 'server', { refreshedAtEpochMs: Date.now(), models: fixtureCatalogCodexModels().map(model => ({ provider: 'codex', model, id: model, displayName: 'Provider-free outage fixture', reasoningEfforts: ['low'], serviceTiers: ['default'] })) });
 		// The operator resumes the disconnected task, as the chat notice asks.
 		for (let i = 0; i < 60; i++) {

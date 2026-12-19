@@ -62,13 +62,14 @@
 // A Nether or End target that a save point already holds (its advancement given back at setup) while the game starts
 // outside that dimension is scored from the sampled dimension track: the minutes to the first sample there.
 // Output: OUT/games/ID/{run.log,done,report/long-run.json,game.tgz (everything, raw journals under raw/)}, OUT/state.json, OUT/summary.json, OUT/summary.txt, OUT/batch.log.
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { createReadStream, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { appendFile, copyFile, link, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boat, createMachine, destroyMachine, download, extendMachine, installClaude, installCodex, machineState, quote, remote, removeCodexSignIn, upload, waitHydrated } from './lib/boat-pool.mjs';
+import { promisify } from 'node:util';
+import { BUNDLE_PATHS, boat, createMachine, destroyMachine, download, extendMachine, hasZstd, machineState, quote, remote, removeCodexSignIn, upload, waitHydrated } from './lib/boat-pool.mjs';
 import { readArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
 import { canStart, codexHomes, expandPlan, healthSplits, loseGame, moveWithPartners, nextGame, pairSplits, restartStalled, routeGame, scoreGame, summarize, summaryText } from './lib/checkpoint-batch-core.mjs';
@@ -83,7 +84,25 @@ if (args.includes('--help') || (!flag('score') && (!flag('plan') || !flag('out')
 // CHECKPOINT_POLL_MS and CHECKPOINT_LOST_AFTER_MS shorten the pass and the drop wait for the fake-boat
 // tests (coordinator/test/checkpoint-batch-*.test.mjs).
 const POLL_MS = Number(process.env.CHECKPOINT_POLL_MS ?? 60_000), SIGNAL_BUDGET_MS = Number(process.env.CHECKPOINT_SIGNAL_BUDGET_MS ?? 60_000), LOST_AFTER_MS = Number(process.env.CHECKPOINT_LOST_AFTER_MS ?? 5 * 60_000), LIVE = new Set(['provisioned', 'cloning', 'ready', 'idle', 'running']);
+const execFileAsync = promisify(execFile);
 const sha = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+const shaFile = file => new Promise((resolve, reject) => {
+	const hash = createHash('sha256');
+	const stream = createReadStream(file);
+	stream.on('error', reject);
+	stream.on('data', chunk => hash.update(chunk));
+	stream.on('end', () => resolve(hash.digest('hex')));
+});
+const copyOrLink = async (src, dst) => { try { await link(src, dst); } catch { await copyFile(src, dst); } };
+async function removeAuthJson(dir) {
+	const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+	await Promise.all(entries.map(entry => {
+		const full = path.join(dir, entry.name);
+		if (entry.isDirectory()) return removeAuthJson(full);
+		if (entry.name === 'auth.json') return rm(full, { force: true });
+		return null;
+	}));
+}
 // Local copy failures of one game (a full disk) are retried each pass; past this many the game scores unknown and the
 // machine is let go, so the batch can always end.
 const MAX_LOCAL_COPY_FAILURES = 30;
@@ -156,9 +175,15 @@ if (args.includes('--dry-run')) {
 	console.log(`${games.length} games, ${plan.minutes} min each, last start ${new Date(Date.parse(plan.deadline) - (plan.minutes + 10) * 60_000).toISOString()}`);
 	process.exit(0);
 }
-for (const id of plan.vms ?? []) {
-	const name = JSON.parse(await boat(['info', id, '--json'], { timeoutMs: 60_000 })).sandbox?.name ?? '';
-	if (/^rbpool-/.test(name)) throw new Error(`${id} is a warm-pool machine (${name}): the pool can wipe or delete it mid-game, so list machines outside the pool`);
+const listedVms = plan.vms ?? [];
+if (listedVms.length) {
+	const byId = new Map((JSON.parse(await boat(['list', '--json'], { timeoutMs: 60_000 }).catch(() => '{}')).sandboxes ?? []).map(s => [s.id, s]));
+	const checked = await Promise.all(listedVms.map(async id => [id, byId.has(id)
+		? byId.get(id)?.name ?? ''
+		: JSON.parse(await boat(['info', id, '--json'], { timeoutMs: 60_000 })).sandbox?.name ?? '']));
+	for (const [id, name] of checked) {
+		if (/^rbpool-/.test(name)) throw new Error(`${id} is a warm-pool machine (${name}): the pool can wipe or delete it mid-game, so list machines outside the pool`);
+	}
 }
 if (existsSync(out) && (await readdir(out)).length) throw new Error(`${out} is not empty: use a fresh folder`);
 await mkdir(path.join(out, 'games'), { recursive: true });
@@ -167,23 +192,59 @@ const log = async line => { const text = `${new Date().toISOString()} ${line}`; 
 // launchedAuth: the sign-in hash each running game was launched with, kept out of state.json.
 const authShas = authFiles.map(sha), launchedAuth = new Map();
 const codexVersion = playsCodex ? execFileSync('codex', ['--version'], { encoding: 'utf8' }).trim().split(/\s+/).pop() : null;
+if (playsCodex && !/^[0-9][0-9A-Za-z.+-]*$/.test(codexVersion)) throw new Error(`bad codex version ${codexVersion}`);
 // Machines get the Claude Code version this computer runs ("2.1.337 (Claude Code)").
 const claudeVersion = playsClaude ? execFileSync('claude', ['--version'], { encoding: 'utf8' }).trim().split(/\s+/)[0] : null;
+if (playsClaude && !/^[0-9][0-9A-Za-z.+-]*$/.test(claudeVersion)) throw new Error(`bad claude version ${claudeVersion}`);
 
-// Package each arm once.
-const pkgs = {};
-for (const [name, arm] of Object.entries(plan.arms)) {
-	const tarFile = path.join(out, 'pkg', `${name}.tar`);
-	execFileSync('git', ['-C', arm.root, 'archive', '--format=tar', `--prefix=${name}/`, '-o', tarFile, arm.ref]);
-	execFileSync('tar', ['-C', arm.root, '-rf', tarFile, `--transform=s,^coordinator,${name}/coordinator,`, 'coordinator/node_modules']);
-	execFileSync('gzip', ['-f', tarFile]);
-	pkgs[name] = { tar: `${tarFile}.gz`, jarSha256: sha(arm.jar), commit: execFileSync('git', ['-C', arm.root, 'rev-parse', arm.ref], { encoding: 'utf8' }).trim() };
-}
 // The template every game plays on: the machine's own, or a copy of it with Lithium (prepare() writes its path to
 // ~/ck/server-template).
 const lithium = plan.lithium === false ? null : typeof plan.lithium === 'string' ? plan.lithium : await lithiumJar(targetProperties(fileURLToPath(new URL('../..', import.meta.url))));
 const freshFile = path.join(out, 'pkg', 'fresh.json');
 await writeFile(freshFile, 'FRESH\n');
+
+// Package each arm and shared static assets once, in parallel. Use BUNDLE_PATHS for full checkouts (skips Java sources
+// and tests) and zstd when available (falling back to gzip).
+const useZstd = hasZstd(), armExt = useZstd ? 'tar.zst' : 'tar.gz';
+const armEntries = Object.entries(plan.arms);
+const armCommits = Object.fromEntries(await Promise.all(armEntries.map(async ([name, arm]) => [name, (await execFileAsync('git', ['-C', arm.root, 'rev-parse', arm.ref], { encoding: 'utf8' })).stdout.trim()])));
+const pkgs = {};
+const packArm = async ([name, arm]) => {
+	const tarFile = path.join(out, 'pkg', `${name}.tar`);
+	const present = (await execFileAsync('git', ['-C', arm.root, 'ls-tree', '--name-only', arm.ref, '--', ...BUNDLE_PATHS], { encoding: 'utf8' })).stdout.split('\n').map(l => l.trim()).filter(Boolean);
+	const archivePaths = present.includes('scripts') && present.includes('coordinator/src') ? present : [];
+	await execFileAsync('git', ['-C', arm.root, 'archive', '--format=tar', `--prefix=${name}/`, '-o', tarFile, arm.ref, ...archivePaths]);
+	await execFileAsync('tar', ['-C', arm.root, '-rf', tarFile, `--transform=s,^coordinator,${name}/coordinator,`, 'coordinator/node_modules']);
+	if (useZstd) await execFileAsync('zstd', ['-q', '-6', '-T0', '--rm', tarFile]);
+	else await execFileAsync('gzip', ['-1', '-f', tarFile]);
+	pkgs[name] = { tar: `${tarFile}.${useZstd ? 'zst' : 'gz'}`, jarSha256: await shaFile(arm.jar), commit: armCommits[name] };
+};
+const packAssets = async () => {
+	const stage = path.join(out, 'pkg', 'assets');
+	await mkdir(path.join(stage, 'sp'), { recursive: true });
+	for (const [name, arm] of armEntries) {
+		const armDir = path.join(stage, 'arms', name);
+		await mkdir(armDir, { recursive: true });
+		await copyOrLink(arm.jar, path.join(armDir, 'mod.jar'));
+		// ARENA_BUILD_COMMIT: the unpacked arm has no git history, so run-long.mjs records this as the game's commit.
+		const env = Object.entries({ ...arm.env, ARENA_BUILD_COMMIT: armCommits[name] }).map(([k, v]) => `${k}=${v}`).join('\n');
+		await writeFile(path.join(armDir, 'env'), `${env}\n`);
+	}
+	for (const [name, point] of Object.entries(plan.savepoints)) await copyOrLink(point.fresh ? freshFile : point.file, path.join(stage, 'sp', `${name}.json`));
+	if (lithium) await copyOrLink(lithium, path.join(stage, path.basename(lithium)));
+	if (recordingKit) {
+		await mkdir(path.join(stage, 'rec'), { recursive: true });
+		for (const file of recordingKit) await copyOrLink(file, path.join(stage, 'rec', path.basename(file)));
+	}
+	if (games.some(g => g.stopWhen)) await copyOrLink(fileURLToPath(new URL('./lib/stop-when.mjs', import.meta.url)), path.join(stage, 'stop-when.mjs'));
+	const assetsTar = path.join(out, 'pkg', 'assets.tar');
+	await execFileAsync('tar', ['-C', stage, '-cf', assetsTar, '.']);
+	await rm(stage, { recursive: true, force: true });
+	if (useZstd) await execFileAsync('zstd', ['-q', '-6', '--long=27', '-T0', '--rm', assetsTar]);
+	else await execFileAsync('gzip', ['-1', '-f', assetsTar]);
+	return `${assetsTar}.${useZstd ? 'zst' : 'gz'}`;
+};
+const [, assetsArchive] = await Promise.all([Promise.all(armEntries.map(packArm)), packAssets()]);
 const gameScript = path.join(out, 'pkg', 'game.sh');
 await writeFile(gameScript, `#!/bin/bash
 # game.sh ID ARM SAVEPOINT_FILE MINUTES SALT MODEL EFFORT PROVIDER: one game on this machine; writes ~/ck/games/ID/done when it ends.
@@ -220,7 +281,7 @@ async function meterOk() {
 	meterAt = Date.now();
 	try {
 		// Number('') is 0, so an empty reading would pass as 0% left and stop every start: it is unreadable instead.
-		const reading = execFileSync('bash', ['-c', plan.meter.command], { encoding: 'utf8', timeout: 60_000 }).trim().split(/\s+/).pop();
+		const reading = (await execFileAsync('bash', ['-c', plan.meter.command], { encoding: 'utf8', timeout: 60_000 })).stdout.trim().split(/\s+/).pop();
 		if (!reading) throw new Error('no output');
 		const left = Number(reading);
 		if (!Number.isFinite(left)) throw new Error('not a number');
@@ -275,7 +336,13 @@ async function pickGame(list) {
 }
 
 const state = { plan: { ...plan, codexHome: '(private)', codexHomes: authFiles.map((_, i) => `(private sign-in ${i + 1})`), ...(plan.claudeSignIn ? { claudeSignIn: '(private)' } : {}) }, startedAt: new Date().toISOString(), codexVersion, claudeVersion, arms: pkgs, games, machines: [] };
-const save = async () => { await writeFile(path.join(out, 'state.json.tmp'), JSON.stringify(state, null, 2)); await rename(path.join(out, 'state.json.tmp'), path.join(out, 'state.json')); };
+let saving = Promise.resolve();
+const save = () => {
+	const run = async () => { await writeFile(path.join(out, 'state.json.tmp'), JSON.stringify(state, null, 2)); await rename(path.join(out, 'state.json.tmp'), path.join(out, 'state.json')); };
+	const next = saving.then(run, run);
+	saving = next.catch(() => {});
+	return next;
+};
 let created = 0, spares = plan.spares ?? 0, stopped = false, aborted = false, abortedAt = 0, interrupts = 0, wake = () => {};
 // Every boat call of the loop (preparing, launching, checking, copying home) carries this signal, so an abort kills a
 // transfer in flight (up to 15 minutes) instead of waiting for it, and the cleanup starts at once. The cleanup's own
@@ -338,51 +405,76 @@ async function addRequested() {
 	const free = machines.filter(m => !m.lost && !m.deleted && !m.game).length;
 	const n = Math.max(0, Math.min(want, games.filter(g => g.state === 'queued').length - free));
 	await log(`adding ${n} machine${n === 1 ? '' : 's'} (asked for ${want})`);
-	for (let i = 0; i < n && !stopped; i++) {
+	await Promise.all(Array.from({ length: n }, async () => {
+		if (stopped) return;
 		const vm = await addMachine('added').catch(async error => { await log(`machine creation failed: ${error.message.split('\n')[0].slice(0, 300)}`); return null; });
-		if (vm) { machines.push(vm); await save().catch(() => {}); }
-	}
+		if (vm) {
+			machines.push(vm);
+			await save().catch(() => {});
+			if (!aborted) await prepareOne(vm);
+		}
+	}));
 }
 
 async function prepare(vm) {
-	await remote(vm.id, 'set -e; mkdir -p ~/ck/arms ~/ck/sp ~/ck/games; command -v eatmydata >/dev/null; test -x ~/rooms/jdk/bin/java', live);
+	const setupLines = [
+		'set -e',
+		'mkdir -p ~/ck/arms ~/ck/sp ~/ck/games',
+		...(playsClaude ? ['mkdir -p ~/ck/claude-home && chmod 700 ~/ck/claude-home'] : []),
+		...(authFiles.length > 1 ? ['mkdir -p ~/ck/failover-codex-home && chmod 700 ~/ck/failover-codex-home'] : []),
+		'command -v eatmydata >/dev/null',
+		'test -x ~/rooms/jdk/bin/java',
+		...(useZstd ? ['command -v zstd >/dev/null'] : []),
+		...(playsCodex ? [
+			'mkdir -p ~/.codex; chmod 700 ~/.codex',
+			`[ "$(~/.local/bin/codex --version 2>/dev/null | awk '{print $NF}')" = ${quote(codexVersion)} ] || npm i -g --prefix ~/.local @openai/codex@${quote(codexVersion)} >/dev/null 2>&1`,
+			'~/.local/bin/codex --version >/dev/null',
+		] : []),
+		...(playsClaude ? [
+			`[ "$(~/.local/bin/claude --version 2>/dev/null | awk '{print $1}')" = ${quote(claudeVersion)} ] || npm i -g --prefix ~/.local @anthropic-ai/claude-code@${quote(claudeVersion)} >/dev/null 2>&1`,
+			`[ "$(~/.local/bin/claude --version | awk '{print $1}')" = ${quote(claudeVersion)} ]`,
+		] : []),
+	];
+	await remote(vm.id, setupLines.join('\n'), { timeoutMs: 15 * 60_000, ...live });
 	vm.signInRemoved = false;
-	if (playsCodex) {
-		const want = sha(authFile), hash = await installCodex(vm.id, { authFile, version: codexVersion, ...live });
-		if (hash !== want) throw new Error(`sign-in copy on ${vm.id} does not match its source`);
+	for (const [name, pkg] of Object.entries(pkgs)) await upload(vm.id, pkg.tar, `ck/arms/${name}.${armExt}`, live);
+	await Promise.all([
+		upload(vm.id, assetsArchive, `ck/assets.${armExt}`, live),
+		upload(vm.id, gameScript, 'ck/game.sh', live),
+	]);
+	const unpackLines = ['set -e -o pipefail'];
+	for (const name of Object.keys(pkgs)) {
+		const unpack = useZstd ? `zstd -dc ~/ck/arms/${name}.${armExt} | tar -x -C ~/ck/arms/${name}` : `tar -xzf ~/ck/arms/${name}.${armExt} -C ~/ck/arms/${name}`;
+		unpackLines.push(`rm -rf ~/ck/arms/${name}; mkdir -p ~/ck/arms/${name}; ${unpack}; rm -f ~/ck/arms/${name}.${armExt}`);
 	}
-	if (playsClaude) await installClaude(vm.id, { version: claudeVersion, ...live });
-	for (const [name, pkg] of Object.entries(pkgs)) {
-		await upload(vm.id, pkg.tar, `ck/arms/${name}.tar.gz`, live);
-		await upload(vm.id, plan.arms[name].jar, `ck/arms/${name}.jar`, live);
-		// ARENA_BUILD_COMMIT: the unpacked arm has no git history, so run-long.mjs records this as the game's commit.
-		const env = Object.entries({ ...plan.arms[name].env, ARENA_BUILD_COMMIT: pkg.commit }).map(([k, v]) => `${k}=${v}`).join('\n');
-		await remote(vm.id, `set -e; cd ~/ck/arms; rm -rf ${name}; mkdir -p ${name}; tar -xzf ${name}.tar.gz -C ${name}; mv ${name}.jar ${name}/mod.jar; rm ${name}.tar.gz; printf '%s\\n' ${quote(env)} > ${name}/env`, live);
-	}
+	if (recordingKit) unpackLines.push('rm -rf ~/ck/rec');
+	unpackLines.push(useZstd ? `zstd -dc --long=27 ~/ck/assets.${armExt} | tar -x -C ~/ck; rm -f ~/ck/assets.${armExt}` : `tar -xzf ~/ck/assets.${armExt} -C ~/ck; rm -f ~/ck/assets.${armExt}`);
 	if (lithium) {
 		const name = path.basename(lithium);
-		await upload(vm.id, lithium, `ck/${name}`, live);
 		// A copy with no other Lithium version in mods/ (two would stop the server), built beside it and moved into place.
-		await remote(vm.id, `set -e; t=~/rooms/template-26.3; j=~/ck/${quote(name)}
-if cmp -s "$t/mods/"${quote(name)} "$j"; then echo "$t" > ~/ck/server-template; exit 0; fi
-fp=$( (cd "$t" && find . -type f -printf '%p %s %T@\\n' | sort; sha256sum < "$j") | sha256sum | cut -c1-12); c="$t+lithium-$fp"
-if [ ! -f "$c/.mineagen-server-mods" ]; then rm -rf "$c.tmp"; cp -r "$t" "$c.tmp"; rm -f "$c.tmp"/mods/lithium-*.jar; mkdir -p "$c.tmp/mods"; cp "$j" "$c.tmp/mods/"; echo ${quote(name)} > "$c.tmp/.mineagen-server-mods"; rm -rf "$c"; mv "$c.tmp" "$c"; fi
-echo "$c" > ~/ck/server-template`, live);
-	} else await remote(vm.id, 'echo ~/rooms/template-26.3 > ~/ck/server-template', live);
+		unpackLines.push(`t=~/rooms/template-26.3; j=~/ck/${quote(name)}
+if cmp -s "$t/mods/"${quote(name)} "$j"; then
+  echo "$t" > ~/ck/server-template
+else
+  fp=$( (cd "$t" && find . -type f -printf '%p %s %T@\\n' | sort; sha256sum < "$j") | sha256sum | cut -c1-12); c="$t+lithium-$fp"
+  if [ ! -f "$c/.mineagen-server-mods" ]; then rm -rf "$c.tmp"; cp -r "$t" "$c.tmp"; rm -f "$c.tmp"/mods/lithium-*.jar; mkdir -p "$c.tmp/mods"; cp "$j" "$c.tmp/mods/"; echo ${quote(name)} > "$c.tmp/.mineagen-server-mods"; rm -rf "$c"; mv "$c.tmp" "$c"; fi
+  echo "$c" > ~/ck/server-template
+fi`);
+	} else unpackLines.push('echo ~/rooms/template-26.3 > ~/ck/server-template');
 	if (recordingKit) {
 		// A copy of the chosen template with the recorder added, built beside it and moved into place.
-		await remote(vm.id, 'rm -rf ~/ck/rec; mkdir -p ~/ck/rec', live);
-		for (const file of recordingKit) await upload(vm.id, file, `ck/rec/${path.basename(file)}`, live);
-		await remote(vm.id, `set -e; t=$(cat ~/ck/server-template); c="$t+rec"; rm -rf "$c.tmp"; cp -r "$t" "$c.tmp"; rm -f "$c.tmp"/mods/ServerReplay-*.jar "$c.tmp"/mods/fabric-language-kotlin-*.jar
+		unpackLines.push(`t=$(cat ~/ck/server-template); c="$t+rec"; rm -rf "$c.tmp"; cp -r "$t" "$c.tmp"; rm -f "$c.tmp"/mods/ServerReplay-*.jar "$c.tmp"/mods/fabric-language-kotlin-*.jar
 cp ~/ck/rec/*.jar "$c.tmp/mods/"; mkdir -p "$c.tmp/config/server-replay"; cp ~/ck/rec/server-replay-config.json "$c.tmp/config/server-replay/config.json"
-rm -rf "$c"; mv "$c.tmp" "$c"; echo "$c" > ~/ck/server-template`, live);
+rm -rf "$c"; mv "$c.tmp" "$c"; echo "$c" > ~/ck/server-template`);
 	}
-	for (const [name, point] of Object.entries(plan.savepoints)) await upload(vm.id, point.fresh ? freshFile : point.file, `ck/sp/${name}.json`, live);
-	await upload(vm.id, gameScript, 'ck/game.sh', live);
-	if (games.some(g => g.stopWhen)) await upload(vm.id, fileURLToPath(new URL('./lib/stop-when.mjs', import.meta.url)), 'ck/stop-when.mjs', live);
-	await remote(vm.id, 'chmod +x ~/ck/game.sh', live);
+	unpackLines.push('chmod +x ~/ck/game.sh');
+	await remote(vm.id, unpackLines.join('\n'), live);
 	vm.prepared = true;
 }
+const prepareOne = vm => prepare(vm).then(
+	() => { vm.failingSince = null; return log(`prepared ${vm.id}`); },
+	error => log(`machine ${vm.id}: ${error.message.split('\n')[0].slice(0, 300)}`),
+);
 
 async function addMachine(kind) {
 	// The deadline (TTL_SECONDS, pushed back each pass) is the cost backstop if this runner dies; boat stops the machine
@@ -402,17 +494,19 @@ async function addMachine(kind) {
 async function start(vm, game) {
 	// The same game starting again here would wipe ~/ck/games/ID, whose run.log is the only pointer to an uncopied replay
 	// and world: the copy is tried first, and if it still fails that folder is moved aside and the machine is kept.
-	if ((vm.uncopied ?? []).includes(game.id)) {
-		if (copiesLeft(vm)) await retryCopies(vm, { timeoutMs: 20 * 60_000, ...live });
+	try {
 		if ((vm.uncopied ?? []).includes(game.id)) {
-			const dir = `${game.id}.held-${Date.now()}`;
-			await remote(vm.id, `mv ~/ck/games/${game.id} ~/ck/games/${dir}`, live);
-			vm.uncopied = vm.uncopied.filter(id => id !== game.id); vm.heldDirs = [...(vm.heldDirs ?? []), dir];
-			await log(`kept the uncopied run folder of ${game.id} on ${vm.id} as ~/ck/games/${dir}; the machine is kept`);
+			if (copiesLeft(vm)) await retryCopies(vm, { timeoutMs: 20 * 60_000, ...live });
+			if ((vm.uncopied ?? []).includes(game.id)) {
+				const dir = `${game.id}.held-${Date.now()}`;
+				await remote(vm.id, `mv ~/ck/games/${game.id} ~/ck/games/${dir}`, live);
+				vm.uncopied = vm.uncopied.filter(id => id !== game.id); vm.heldDirs = [...(vm.heldDirs ?? []), dir];
+				await log(`kept the uncopied run folder of ${game.id} on ${vm.id} as ~/ck/games/${dir}; the machine is kept`);
+			}
 		}
-	}
-	try { await launch(vm, game); }
-	catch (error) {
+		await launch(vm, game);
+	} catch (error) {
+		if (vm.game !== game.id && game.state === 'running') game.state = 'queued';
 		if (aborted || vm.game === game.id) throw error;
 		vm.launchFailingSince ??= Date.now();
 		// boatSays carries the abort signal; an answer the abort cut says nothing about the machine.
@@ -445,40 +539,49 @@ async function launch(vm, game) {
 	if (game.provider === 'claude') {
 		// Marked before the upload, as for Codex: a launch that fails after the sign-in landed must still have it taken off.
 		vm.signInRemoved = false;
-		await remote(vm.id, 'mkdir -p ~/ck/claude-home && chmod 700 ~/ck/claude-home', live);
+		const source = sha(claudeSignIn);
 		await upload(vm.id, claudeSignIn, 'ck/claude-home/auth.json', live);
-		const copied = (await remote(vm.id, 'chmod 600 ~/ck/claude-home/auth.json; sha256sum ~/ck/claude-home/auth.json | cut -c1-64', live)).trim();
-		if (copied !== sha(claudeSignIn)) throw new Error(`the Claude sign-in did not copy intact to ${vm.id}`);
-		return startGame(vm, game, 'the Claude sign-in');
+		const verify = `chmod 600 ~/ck/claude-home/auth.json; test "$(sha256sum ~/ck/claude-home/auth.json | cut -c1-64)" = ${quote(source)} || exit 17`;
+		return startGame(vm, game, 'the Claude sign-in', verify, () => `the Claude sign-in did not copy intact to ${vm.id}`);
 	}
 	// Codex on this computer refreshed the sign-in at its source: this game and later ones take the new copy.
 	const source = sha(authFiles[game.account]);
 	if (source !== authShas[game.account]) { authShas[game.account] = source; await log(`SIGN-IN REFRESHED at its source (sign-in ${game.account + 1}): later games take the new copy`); }
 	// Marked before the upload: a launch that fails after the sign-in landed must still have it taken off.
 	vm.signInRemoved = false;
-	await upload(vm.id, authFiles[game.account], '.codex/auth.json', live);
-	const copied = (await remote(vm.id, 'chmod 600 ~/.codex/auth.json; sha256sum ~/.codex/auth.json | cut -c1-64', live)).trim();
-	if (copied !== source) throw new Error(`sign-in ${game.account + 1} did not copy intact to ${vm.id}`);
 	// With two sign-ins the other one goes along as the game's failover. It sits under ~/ck, where taking the sign-in off
 	// the machine (removeCodexSignIn) deletes every auth.json, and outside the game folder, so it is never packed.
 	const failover = authFiles.length > 1 ? (game.account + 1) % authFiles.length : null;
-	let failoverSource = null;
-	if (failover !== null) {
-		failoverSource = sha(authFiles[failover]);
-		await remote(vm.id, 'mkdir -p ~/ck/failover-codex-home && chmod 700 ~/ck/failover-codex-home', live);
-		await upload(vm.id, authFiles[failover], 'ck/failover-codex-home/auth.json', live);
-		const copiedFailover = (await remote(vm.id, 'chmod 600 ~/ck/failover-codex-home/auth.json; sha256sum ~/ck/failover-codex-home/auth.json | cut -c1-64', live)).trim();
-		if (copiedFailover !== failoverSource) throw new Error(`sign-in ${failover + 1} did not copy intact to ${vm.id}`);
-	}
+	const failoverSource = failover !== null ? sha(authFiles[failover]) : null;
+	const uploads = [upload(vm.id, authFiles[game.account], '.codex/auth.json', live)];
+	if (failover !== null) uploads.push(upload(vm.id, authFiles[failover], 'ck/failover-codex-home/auth.json', live));
+	await Promise.all(uploads);
+	const verifyLines = [`chmod 600 ~/.codex/auth.json; test "$(sha256sum ~/.codex/auth.json | cut -c1-64)" = ${quote(source)} || exit 17`];
+	if (failover !== null) verifyLines.push(`chmod 600 ~/ck/failover-codex-home/auth.json; test "$(sha256sum ~/ck/failover-codex-home/auth.json | cut -c1-64)" = ${quote(failoverSource)} || exit 18`);
+	const prevAuth = launchedAuth.get(game.id);
 	launchedAuth.set(game.id, failoverSource === null ? [source] : [source, failoverSource]);
-	return startGame(vm, game, `sign-in ${game.account + 1}`);
+	return startGame(vm, game, `sign-in ${game.account + 1}`, verifyLines.join('\n'), code => `sign-in ${(code === 18 ? failover : game.account) + 1} did not copy intact to ${vm.id}`, () => {
+		if (prevAuth === undefined) launchedAuth.delete(game.id); else launchedAuth.set(game.id, prevAuth);
+	});
 }
-async function startGame(vm, game, signIn) {
+async function startGame(vm, game, signIn, verifyScript, verifyError, revertAuth = () => {}) {
+	const prev = { state: game.state, attempts: game.attempts, machine: game.machine, startedAt: game.startedAt, commit: game.commit, timingOut: game.timingOut, localCopyFailures: game.localCopyFailures, launchFailingSince: vm.launchFailingSince };
 	vm.launchFailingSince = null;
 	game.state = 'running'; game.attempts++; game.machine = vm.id; game.startedAt = new Date().toISOString(); vm.game = game.id;
 	game.commit = pkgs[game.arm].commit;
 	game.timingOut = false; game.localCopyFailures = 0;
-	await remote(vm.id, `rm -rf ~/ck/games/${game.id}; mkdir -p ~/ck/games/${game.id}\nsetsid nohup ~/ck/game.sh ${game.id} ${game.arm} "$HOME/ck/sp/${game.savepoint}.json" ${plan.minutes} ${game.salt} ${quote(game.model)} ${quote(game.effort)} ${quote(game.provider)} > /dev/null 2>&1 < /dev/null &\necho started`, live);
+	try {
+		await remote(vm.id, `${verifyScript}\nrm -rf ~/ck/games/${game.id}; mkdir -p ~/ck/games/${game.id}\nsetsid nohup ~/ck/game.sh ${game.id} ${game.arm} "$HOME/ck/sp/${game.savepoint}.json" ${plan.minutes} ${game.salt} ${quote(game.model)} ${quote(game.effort)} ${quote(game.provider)} > /dev/null 2>&1 < /dev/null &\necho started`, live);
+	} catch (error) {
+		const mismatch = /command failed on \S+ \((17|18)\)/.exec(error.message);
+		if (mismatch) {
+			Object.assign(game, { state: 'queued', attempts: prev.attempts, machine: prev.machine, startedAt: prev.startedAt, commit: prev.commit, timingOut: prev.timingOut, localCopyFailures: prev.localCopyFailures });
+			vm.game = null; vm.launchFailingSince = prev.launchFailingSince;
+			revertAuth();
+			throw new Error(verifyError(Number(mismatch[1])));
+		}
+		throw error;
+	}
 	await log(`started ${game.id} on ${vm.id} (salt ${game.salt}, ${signIn}, ${game.model} at ${game.effort} effort, attempt ${game.attempts})`);
 }
 
@@ -488,9 +591,9 @@ async function fetch(vm, game) {
 	// could free enough space for an archive with partial journals to pass its check.
 	const text = await remote(vm.id, `cd ~/ck/games/${game.id}; raw=$(sed -n 's/^Running [^:]*: //p' run.log | tail -1); staged=yes
 if [ -n "$raw" ] && [ -d "$raw" ]; then rm -rf raw; mkdir raw
-  if (set -o pipefail; tar -C "$raw" --exclude=server --exclude=.codex-home --exclude=auth.json --exclude=rcon-password.txt --exclude=secret.txt -cf - . | tar -C raw -xf -); then ${keepsWorlds ? 'worlds=yes; for w in $(find "$raw/server" -maxdepth 2 -name level.dat -printf \'%h\\n\'); do tar -C "$(dirname "$w")" -czf "world-$(basename "$w").tgz" "$(basename "$w")" || worlds=no; done; ' : 'worlds=yes; '}if [ -d "$raw/server/recordings" ]; then tar -C "$raw/server" -cf recordings.tar recordings || worlds=no; fi; if [ $worlds = yes ]; then rm -rf "$raw/server"; else staged=no; echo world-failed; fi; else staged=no; rm -rf raw; echo stage-failed; fi; fi
+  if (set -o pipefail; tar -C "$raw" --exclude=server --exclude=.codex-home --exclude=auth.json --exclude=rcon-password.txt --exclude=secret.txt -cf - . | tar -C raw -xf -); then ${keepsWorlds ? 'worlds=yes; for w in $(find "$raw/server" -maxdepth 2 -name level.dat -printf \'%h\\n\'); do (set -o pipefail; tar -C "$(dirname "$w")" -cf - "$(basename "$w")" | gzip -1 > "world-$(basename "$w").tgz") || worlds=no; done; ' : 'worlds=yes; '}if [ -d "$raw/server/recordings" ]; then tar -C "$raw/server" -cf recordings.tar recordings || worlds=no; fi; if [ $worlds = yes ]; then rm -rf "$raw/server"; else staged=no; echo world-failed; fi; else staged=no; rm -rf raw; echo stage-failed; fi; fi
 [ -n "$raw" ] && find "$raw" -path '*.codex-home/auth.json' -exec sha256sum {} + 2>/dev/null | cut -c1-64 | sed 's/^/run=/'
-[ $staged = yes ] && tar --exclude=auth.json --exclude=.codex-home -czf ../${game.id}.tgz . && echo ok; echo tgz=$(sha256sum ../${game.id}.tgz | cut -c1-64); { sha256sum ~/.codex/auth.json 2>/dev/null || echo none; } | cut -c1-64`, { timeoutMs: 15 * 60_000, ...live });
+[ $staged = yes ] && (set -o pipefail; tar --exclude=auth.json --exclude=.codex-home -cf - . | gzip -1 > ../${game.id}.tgz) && echo ok; echo tgz=$(sha256sum ../${game.id}.tgz | cut -c1-64); { sha256sum ~/.codex/auth.json 2>/dev/null || echo none; } | cut -c1-64`, { timeoutMs: 15 * 60_000, ...live });
 	const lines = text.trim().split('\n'), remoteSha = lines.pop();
 	// The game's coordinator works on its own copy of the sign-in (.codex-home under the run folder), so a refresh during
 	// the game shows there, not in ~/.codex: both are compared with the copy the game was launched with.
@@ -512,20 +615,21 @@ if [ -n "$raw" ] && [ -d "$raw" ]; then rm -rf raw; mkdir raw
 	const local = error => Object.assign(error, { local: true });
 	try {
 	await rm(dest, { recursive: true, force: true }); await mkdir(dest, { recursive: true });
-	await download(vm.id, `ck/games/${game.id}.tgz`, path.join(dest, 'game.tgz'), live).catch(error => { throw local(error); });
-	if (tgzSha && sha(path.join(dest, 'game.tgz')) !== tgzSha) throw local(new Error(`copy of ${game.id} does not match the machine's (sha), copied again next pass`));
+	const tgzPath = path.join(dest, 'game.tgz');
+	await download(vm.id, `ck/games/${game.id}.tgz`, tgzPath, live).catch(error => { throw local(error); });
+	if (tgzSha && await shaFile(tgzPath) !== tgzSha) throw local(new Error(`copy of ${game.id} does not match the machine's (sha), copied again next pass`));
 	// A member the archive lacks (a game that died before its report) scores unknown; failing to list or unpack the
 	// archive here (a full disk) is a local error, so the game is copied again next pass instead of counting as unplayed.
 	let members;
-	try { members = new Set(execFileSync('tar', ['-tzf', path.join(dest, 'game.tgz')], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n')); }
+	try { members = new Set((await execFileAsync('tar', ['-tzf', tgzPath], { encoding: 'utf8', maxBuffer: 1 << 28 })).stdout.split('\n')); }
 	catch (error) { throw local(new Error(`could not read the copy of ${game.id}: ${error.message.split('\n')[0]}`)); }
 	const wanted = ['./done', './run.log', './ledger.json', './report/'].filter(m => members.has(m));
 	if (wanted.length < 4) await log(`${game.id}: copy is missing some of done, run.log, ledger.json, report`);
 	// The two small model journals the health rule reads (lib/model-health.mjs) unpack in the same pass.
 	const journals = [...members].filter(m => /^\.\/raw\/quality-(provider-)?usage\.jsonl(\.\d+)?(\.gz)?$/.test(m));
-	try { if (wanted.length) execFileSync('tar', ['-xzf', path.join(dest, 'game.tgz'), '-C', dest, ...wanted.map(m => m.replace(/\/$/, '')), ...journals], { stdio: 'ignore' }); }
+	try { if (wanted.length) await execFileAsync('tar', ['-xzf', tgzPath, '-C', dest, ...wanted.map(m => m.replace(/\/$/, '')), ...journals]); }
 	catch (error) { throw local(new Error(`could not unpack the copy of ${game.id}: ${error.message.split('\n')[0]}`)); }
-	execFileSync('find', [dest, '-name', 'auth.json', '-delete']);
+	await removeAuthJson(dest);
 	} catch (error) { throw error.local ? error : local(error); }
 	game.done = (await readFile(path.join(dest, 'done'), 'utf8').catch(() => 'missing')).trim();
 	game.score = await scoreFrom(out, game, plan);
@@ -554,7 +658,7 @@ async function salvage(vm, game, opts = live) {
 	const text = await remote(vm.id, `cd ~/ck/games/${game.id} 2>/dev/null || exit 0; g=$PWD; raw=$(sed -n 's/^Running [^:]*: //p' run.log 2>/dev/null | tail -1); set --
 if [ -n "$raw" ] && [ -d "$raw/server" ]; then cd "$raw/server"; set -- $(ls -d recordings 2>/dev/null) $(find . -mindepth 2 -maxdepth 2 -name level.dat -printf '%h\n'); fi
 if [ $# -eq 0 ]; then cd "$g"; set -- $(ls -d recordings.tar world-*.tgz 2>/dev/null); fi
-[ $# -gt 0 ] || exit 0; tar -czf ~/ck/games/${name}.salvage.tgz "$@" && echo packed`, opts);
+[ $# -gt 0 ] || exit 0; (set -o pipefail; tar -cf - "$@" | gzip -1 > ~/ck/games/${name}.salvage.tgz) && echo packed`, opts);
 	if (!/packed/.test(text)) return false;
 	await mkdir(path.join(out, 'salvage'), { recursive: true });
 	await download(vm.id, `ck/games/${name}.salvage.tgz`, path.join(out, 'salvage', `${name}.tgz`), opts);
@@ -646,10 +750,11 @@ async function retire(vm) {
 // for LOST_AFTER_MS in a row (or boat no longer lists it), never because of a local copy failure.
 async function tend(vm, step) {
 	try {
-		await step();
+		const keepFailureClock = await step();
 		// Boat answered again, so a launch failure clock that ran through the outage starts over too (as in dropDue).
 		if ((vm.inOutage || vm.unansweredSince) && vm.launchFailingSince != null) vm.launchFailingSince = Date.now();
-		vm.failingSince = null; vm.unansweredSince = null; vm.inOutage = false;
+		if (!keepFailureClock) vm.failingSince = null;
+		vm.unansweredSince = null; vm.inOutage = false;
 	}
 	catch (error) {
 		// A call the abort killed says nothing about the machine; the cleanup comes next.
@@ -701,14 +806,14 @@ async function holdDeadline(vm) {
 	}
 	await extendMachine(vm.id, TTL_SECONDS, live);
 }
-async function check(vm) {
+async function check(vm, toFetch) {
 	// A failed push is logged and tried again next pass; it does not count against the machine.
 	if (Date.now() - (vm.extendedAt ?? 0) > EXTEND_EVERY_MS) {
 		await holdDeadline(vm).then(() => { vm.extendedAt = Date.now(); }, e => log(`could not push back the deadline of ${vm.id}: ${e.message.split('\n')[0].slice(0, 200)}`));
 	}
 	if (!vm.prepared) { await prepare(vm); await log(`prepared ${vm.id}`); }
 	// An idle machine that failed last time must answer before it counts as healthy again.
-	if (!vm.game) { if (vm.failingSince) await remote(vm.id, 'true', { timeoutMs: 60_000, ...live }); return; }
+	if (!vm.game) { if (vm.failingSince) await remote(vm.id, 'true', { timeoutMs: 60_000, ...live }); return false; }
 	const game = games.find(g => g.id === vm.game);
 	// pgrep first, the done file second: game.sh writes done as it exits, so the other order can miss both.
 	const status = await remote(vm.id, `if pgrep -f 'ck/game.sh ${game.id} ' >/dev/null; then echo RUNNING; elif test -f ~/ck/games/${game.id}/done; then echo DONE; else echo GONE; fi`, { timeoutMs: 120_000, ...live });
@@ -721,8 +826,8 @@ async function check(vm) {
 if [ -n "$sid" ]; then for i in $(seq 1 1500); do pgrep -s "$sid" >/dev/null || break; sleep 0.2; done; pkill -KILL -s "$sid"; for i in $(seq 1 20); do pgrep -s "$sid" >/dev/null || break; sleep 0.1; done; fi
 ${leftovers}
 mkdir -p "$d"; echo "exit timeout $(date -Is)" > "$d/done"`, { timeoutMs: 10 * 60_000, ...live });
-		await fetch(vm, game); vm.game = null; vm.goneInRow = 0;
-		return;
+		toFetch.push({ vm, game });
+		return true;
 	}
 	if (/GONE/.test(status)) {
 		// No done file and no game process: the launch never ran (its ssh dropped first) or the session was killed. The
@@ -739,7 +844,7 @@ mkdir -p "$d"; echo "exit timeout $(date -Is)" > "$d/done"`, { timeoutMs: 10 * 6
 		vm.game = null;
 		vm.goneInRow = (vm.goneInRow ?? 0) + 1;
 		if (vm.goneInRow >= 2) { await log(`dropping ${vm.id}: ${vm.goneInRow} launches in a row ended without a done file`); await dropMachine(vm); }
-		return;
+		return false;
 	}
 	if (!/DONE/.test(status) && Date.now() - Date.parse(game.startedAt) > (plan.minutes + 30) * 60_000) {
 		// A game past its window plus half an hour is hung: end its session. run-long writes its partial timeline and report
@@ -750,13 +855,14 @@ if [ -n "$sid" ]; then pkill -TERM -s "$sid"; for i in $(seq 1 1500); do pgrep -
 ${leftovers}
 mkdir -p ~/ck/games/${game.id}; echo "exit timeout $(date -Is)" > ~/ck/games/${game.id}/done`, { timeoutMs: 10 * 60_000, ...live });
 		await log(`timed out ${game.id} on ${vm.id}`);
-		await fetch(vm, game); vm.game = null; vm.goneInRow = 0;
-		return;
+		toFetch.push({ vm, game });
+		return true;
 	}
 	// A running game proves the machine launches games: only launches that die in a row count against it.
 	vm.goneInRow = 0;
 	if (/RUNNING/.test(status) && game.stopWhen && !game.stoppedEarly) await stopIfAnswered(vm, game);
-	if (/DONE/.test(status)) { await fetch(vm, game); vm.game = null; vm.goneInRow = 0; }
+	if (/DONE/.test(status)) { toFetch.push({ vm, game }); return true; }
+	return false;
 }
 // stopWhen: lib/stop-when.mjs reads the game's protocol journal on its machine. Once the question is answered (or the bot
 // is stuck), it records the reason as the game's operator stop and run-long gets a SIGTERM, the hang timeout's path:
@@ -765,12 +871,14 @@ mkdir -p ~/ck/games/${game.id}; echo "exit timeout $(date -Is)" > ~/ck/games/${g
 async function stopIfAnswered(vm, game) {
 	const spec = Buffer.from(JSON.stringify(game.stopWhen)).toString('base64');
 	let answer;
-	try { answer = (await remote(vm.id, `node ~/ck/stop-when.mjs ~/ck/games/${game.id} ${spec}`, { timeoutMs: 120_000, ...live })).trim().split('\n').pop(); }
+	try {
+		answer = (await remote(vm.id, `set -e; out=$(node ~/ck/stop-when.mjs ~/ck/games/${game.id} ${spec})
+last=$(printf '%s\\n' "$out" | tail -1)
+case "$last" in "STOP "*) pkill -TERM -f "scripts/quality/run-long.mjs .*/ck/games/${game.id}/report" || true;; esac
+printf '%s\\n' "$last"`, { timeoutMs: 120_000, ...live })).trim().split('\n').pop();
+	}
 	catch (error) { await log(`stopWhen check of ${game.id} on ${vm.id} failed: ${error.message.split('\n')[0].slice(0, 200)}; it plays on`); return; }
 	if (!answer.startsWith('STOP ')) return;
-	// Marked only once the signal went out: a failed call is tried again next pass, and the check answers STOP again.
-	try { await remote(vm.id, `pkill -TERM -f "scripts/quality/run-long.mjs .*/ck/games/${game.id}/report" || true`, { timeoutMs: 60_000, ...live }); }
-	catch (error) { await log(`could not stop ${game.id} on ${vm.id} early: ${error.message.split('\n')[0].slice(0, 200)}; trying again next pass`); return; }
 	game.stoppedEarly = answer.slice(5);
 	await log(`stopping ${game.id} on ${vm.id} early, ${Math.round((Date.now() - Date.parse(game.startedAt)) / 60_000)} min in: ${game.stoppedEarly}`);
 }
@@ -786,32 +894,61 @@ const copyLimit = plan.copyConcurrency ?? 8;
 // its sign-in, and created machines are deleted.
 let crash = null;
 try {
-	// Machines: the listed ones, then new ones. A machine that cannot be made is logged and the batch plays on the rest;
-	// the state is saved after each, so every machine made so far is on record, and the cleanup below always runs.
+	// Machines: the listed ones, then new ones. Listed machines start preparing immediately while new ones are created,
+	// hydrated and prepared concurrently; state is saved after each new machine, so cleanup always sees every machine made.
 	for (const id of plan.vms ?? []) machines.push({ id, created: false });
 	// The first probe comes before any machine is made: with every sign-in slow, the batch makes and prepares none.
 	await checkSignIns();
-	for (let i = 0; i < (plan.create ?? 0) && !allSlow() && !stopped && !existsSync(path.join(out, 'STOP')); i++) {
+	const startup = [];
+	const createCount = !allSlow() && !stopped && !existsSync(path.join(out, 'STOP')) ? (plan.create ?? 0) : 0;
+	if (!allSlow()) {
+		for (const vm of machines) startup.push(prepareOne(vm));
 		const failed = async e => { await log(`machine creation failed: ${e.message.split('\n')[0].slice(0, 300)}`); return { id: 'none', lost: true }; };
-		let vm = await addMachine('pool').catch(failed);
-		// A machine that could not be made is replaced by a spare while spares are left.
-		while (vm.lost && spares > 0 && !stopped) { spares--; vm = await addMachine('replacement').catch(failed); }
-		machines.push(vm);
-		await save().catch(error => log(`could not write the state: ${error.message}`));
+		for (let i = 0; i < createCount; i++) {
+			startup.push((async () => {
+				if (allSlow() || stopped || existsSync(path.join(out, 'STOP'))) return;
+				let vm = await addMachine('pool').catch(failed);
+				// A machine that could not be made is replaced by a spare while spares are left.
+				while (vm.lost && spares > 0 && !stopped) { spares--; vm = await addMachine('replacement').catch(failed); }
+				machines.push(vm);
+				await save().catch(error => log(`could not write the state: ${error.message}`));
+				if (!vm.lost && !aborted && !allSlow()) await prepareOne(vm);
+			})());
+		}
 	}
-	await log(`batch: ${games.length} games, ${plan.minutes} min, ${machines.length} machines, deadline ${plan.deadline}`);
-	// Prepare every machine at once (about a minute each), so the first wave starts together; one that fails is retried in the loop.
-	await Promise.all(machines.filter(vm => vm.id !== 'none' && !allSlow()).map(vm => prepare(vm).then(() => { vm.failingSince = null; return log(`prepared ${vm.id}`); }, error => log(`machine ${vm.id}: ${error.message.split('\n')[0].slice(0, 300)}`))));
+	await log(`batch: ${games.length} games, ${plan.minutes} min, ${machines.length + createCount} machines, deadline ${plan.deadline}`);
+	await Promise.all(startup);
 	while (!aborted) {
-	await eachLimited(machines.filter(m => !m.lost && !m.deleted), copyLimit, vm => aborted ? null : tend(vm, () => check(vm)));
+	// Separate light polls (all machines at once) from heavy downloads (capped by copyLimit) so slow copies never stall status/stopWhen checks.
+	const toFetch = [];
+	await Promise.all(machines.filter(m => !m.lost && !m.deleted).map(vm => aborted ? null : tend(vm, () => check(vm, toFetch))));
+	if (toFetch.length && !aborted) {
+		await eachLimited(toFetch, copyLimit, ({ vm, game }) => aborted ? null : tend(vm, async () => { await fetch(vm, game); vm.game = null; vm.goneInRow = 0; }));
+	}
 	if (!noMoreGames()) await addRequested().catch(error => log(`could not add machines: ${error.message}`));
-	// Starts stay one at a time, so two machines never take the same game.
-	for (const vm of machines.filter(m => !m.lost && !m.deleted && m.prepared && !m.game)) {
-		if (aborted) break;
-		if (noMoreGames()) { await tend(vm, () => retire(vm)); continue; }
-		// A game that went GONE on a machine waits for another one, unless no other live machine is left.
-		const others = machines.some(m => m !== vm && !m.lost && !m.deleted);
-		if (underCap() && await meterOk()) await tend(vm, async () => { const game = await pickGame(others ? games.filter(g => g.avoid !== vm.id) : games); if (game) await start(vm, game); });
+	// Reserve games synchronously in memory so two machines never take the same game or pass caps, then launch concurrently.
+	const freeVms = machines.filter(m => !m.lost && !m.deleted && m.prepared && !m.game);
+	if (freeVms.length && !aborted) {
+		const starts = [];
+		if (!noMoreGames()) {
+			if (probe) await checkSignIns();
+			if (await meterOk()) {
+				for (const vm of freeVms) {
+					if (aborted || noMoreGames() || !underCap()) break;
+					// A game that went GONE on a machine waits for another one, unless no other live machine is left.
+					const others = machines.some(m => m !== vm && !m.lost && !m.deleted);
+					const game = await pickGame(others ? games.filter(g => g.avoid !== vm.id) : games);
+					if (!game) continue;
+					game.state = 'running';
+					starts.push({ vm, game });
+				}
+			}
+		}
+		if (starts.length) await Promise.all(starts.map(({ vm, game }) => aborted ? (game.state = 'queued', null) : tend(vm, () => start(vm, game))));
+		if (!aborted && noMoreGames()) {
+			const toRetire = machines.filter(m => !m.lost && !m.deleted && m.prepared && !m.game);
+			await Promise.all(toRetire.map(vm => aborted ? null : tend(vm, () => retire(vm))));
+		}
 	}
 	// A failed local write (a full disk) is retried next pass; the state in memory is complete.
 	await save().then(() => writeSummary(out, state)).catch(error => log(`could not write the state: ${error.message}`));

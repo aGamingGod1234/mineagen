@@ -240,8 +240,8 @@ export function parseJudgeVerdicts(text, ids) {
 
 // A verdict is reused for the same case (id and recorded state), the same accepted trajectory, rubric and judge model, so
 // identical answers from any arm, sample or run are judged once.
-export function judgeCacheKey(judgeConfig, caseDef, rubric, sample) {
-	const state = createHash('sha256').update(stable(caseDef.state ?? null)).digest('hex');
+export function judgeCacheKey(judgeConfig, caseDef, rubric, sample, stateHash = null) {
+	const state = stateHash ?? createHash('sha256').update(stable(caseDef.state ?? null)).digest('hex');
 	return createHash('sha256').update(stable({ v: 3, projection: JUDGE_PROJECTION_VERSION, judge: [judgeConfig.provider, judgeConfig.model, judgeConfig.effort], caseId: caseDef.id, state, steps: caseDef.steps ?? null, rubric, trajectory: trajectoryHash(sample) })).digest('hex');
 }
 
@@ -266,7 +266,7 @@ async function appendCache(file, rows) {
 // `task` swaps the rubric question for another blind question over the same projection (choices.mjs classifies answers
 // into a menu): { key(caseDef), prompt({ caseDef, situation, answers }), schema(caseDef), parse(text, ids, caseDef) }; the judge then
 // returns the task's cached rows as they are.
-export function createJudge({ playerProvider, overrides = {}, invoke = invokeJudgeCli, cacheFile = null, timeoutMs = 180_000, concurrency = 6,
+export function createJudge({ playerProvider, overrides = {}, invoke = invokeJudgeCli, cacheFile = null, timeoutMs = 180_000, concurrency = 12,
 	maxSpendUsd = Infinity, seed = 7, task = null } = {}) {
 	const config = crossFamilyJudge(playerProvider, overrides);
 	const ledger = { config, calls: 0, cacheHits: 0, answersJudged: 0, costUsd: 0, unknownCostCalls: 0, unknownCostReservedUsd: 0, failures: 0, wallMs: 0, durationsMs: [] };
@@ -284,21 +284,21 @@ export function createJudge({ playerProvider, overrides = {}, invoke = invokeJud
 	const judge = async (caseDef, samples) => {
 		cachePromise ??= loadJudgeCache(cacheFile);
 		const cache = await cachePromise;
-		const { context, labels } = entityLabels(caseDef);
-		const situation = projectSituation(caseDef, { context, labels });
 		const rubric = task ? task.key(caseDef) : caseDef.expect.judge.rubric;
-		const answers = samples.map(sample => projectAnswer(sample, labels, caseDef));
-		const keys = samples.map(sample => judgeCacheKey(config, caseDef, rubric, sample));
+		const stateHash = createHash('sha256').update(stable(caseDef.state ?? null)).digest('hex');
+		const keys = samples.map(sample => judgeCacheKey(config, caseDef, rubric, sample, stateHash));
 		const results = keys.map(key => cache.get(key) ?? null);
 		ledger.cacheHits += results.filter(Boolean).length;
 		const todo = results.map((r, i) => (r ? -1 : i)).filter(i => i >= 0);
 		if (todo.length) {
+			const { context, labels } = entityLabels(caseDef);
+			const situation = projectSituation(caseDef, { context, labels });
 			// Identical answers share one verdict; distinct answers are shuffled so position cannot reveal the arm.
 			const unique = [...new Map(todo.map(i => [keys[i], i])).values()];
 			const rng = mulberry32(seed ^ parseInt(keys[unique[0]].slice(0, 8), 16));
 			const order = unique.map(i => [rng(), i]).sort((a, b) => a[0] - b[0]).map(([, i]) => i);
 			const ids = order.map((_, n) => `A${n + 1}`);
-			const ordered = order.map((i, n) => ({ id: ids[n], ...answers[i] }));
+			const ordered = order.map((i, n) => ({ id: ids[n], ...projectAnswer(samples[i], labels, caseDef) }));
 			const prompt = task ? task.prompt({ caseDef, situation, answers: ordered }) : buildJudgePrompt({ rubric, situation, answers: ordered });
 			// The cap is checked after the slot is acquired, counting calls still in flight, so queued calls cannot all
 			// pass the check before any of them has billed.

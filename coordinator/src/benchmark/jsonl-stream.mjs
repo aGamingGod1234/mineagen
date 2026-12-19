@@ -170,20 +170,27 @@ const RUN_JOURNAL_FILE = /^(?:quality-(?:protocol|samples|usage|provider-usage)\
  * Compress finished run JSONL journals directly inside `directory`. Only regular files matching known finished-run
  * journals are compressed; missing directories and per-file errors never destroy uncompressed originals.
  */
-export async function compressRunJournals(directory, { level = 6 } = {}) {
+export async function compressRunJournals(directory, { level = 6, concurrency = 4 } = {}) {
 	if (!directory) return [];
 	let entries;
 	try { entries = await readdir(directory, { withFileTypes: true }); }
 	catch (error) { if (error.code === 'ENOENT') return []; throw error; }
-	const results = [];
-	for (const entry of entries) {
-		if (!entry.isFile() || !RUN_JOURNAL_FILE.test(entry.name)) continue;
-		const file = path.join(directory, entry.name);
-		try {
-			results.push(await compressJsonlFile(file, { level }));
-		} catch (error) {
-			results.push({ compressed: false, source: file, target: `${file}.gz`, error: error.message });
+	const files = entries
+		.filter(entry => entry.isFile() && RUN_JOURNAL_FILE.test(entry.name))
+		.map(entry => path.join(directory, entry.name));
+	const results = new Array(files.length);
+	let next = 0;
+	const workers = Math.max(1, Math.min(concurrency, files.length));
+	await Promise.all(Array.from({ length: workers }, async () => {
+		while (next < files.length) {
+			const index = next++;
+			const file = files[index];
+			try {
+				results[index] = await compressJsonlFile(file, { level });
+			} catch (error) {
+				results[index] = { compressed: false, source: file, target: `${file}.gz`, error: error.message };
+			}
 		}
-	}
+	}));
 	return results;
 }

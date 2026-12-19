@@ -3,7 +3,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readdir, readFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readdir, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,14 +51,28 @@ export async function resolveBuild(spec, name, { harnessRoot = HARNESS_ROOT, tem
 		await mkdir(path.dirname(path.join(root, file)), { recursive: true });
 		await copyFile(path.join(harnessRoot, file), path.join(root, file));
 	}
-	// Every worktree installs its own locked dependencies; node_modules is never shared.
-	await new Promise((resolve, reject) => {
-		const child = spawn('npm ci --ignore-scripts --omit=dev --no-audit --no-fund', { cwd: path.join(root, 'coordinator'), shell: true, stdio: ['ignore', 'ignore', 'pipe'] });
-		let errorText = '';
-		child.stderr.on('data', (chunk) => { errorText += chunk; });
-		child.on('error', reject);
-		child.on('close', (code) => code === 0 ? resolve() : reject(new Error(`npm ci failed in ${root}: ${errorText.slice(-2000)}`)));
-	});
+	// Every worktree gets its own unshared node_modules. When the locked dependencies match the harness checkout byte
+	// for byte, copy its installed node_modules instead of spawning `npm ci`.
+	const sourceLock = path.join(harnessRoot, 'coordinator', 'package-lock.json');
+	const targetLock = path.join(root, 'coordinator', 'package-lock.json');
+	const sourceModules = path.join(harnessRoot, 'coordinator', 'node_modules');
+	let copiedModules = false;
+	if (existsSync(sourceModules) && existsSync(sourceLock) && existsSync(targetLock)) {
+		const [a, b] = await Promise.all([readFile(sourceLock), readFile(targetLock)]);
+		if (a.equals(b)) {
+			await cp(sourceModules, path.join(root, 'coordinator', 'node_modules'), { recursive: true });
+			copiedModules = true;
+		}
+	}
+	if (!copiedModules) {
+		await new Promise((resolve, reject) => {
+			const child = spawn('npm ci --ignore-scripts --omit=dev --no-audit --no-fund', { cwd: path.join(root, 'coordinator'), shell: true, stdio: ['ignore', 'ignore', 'pipe'] });
+			let errorText = '';
+			child.stderr.on('data', (chunk) => { errorText += chunk; });
+			child.on('error', reject);
+			child.on('close', (code) => code === 0 ? resolve() : reject(new Error(`npm ci failed in ${root}: ${errorText.slice(-2000)}`)));
+		});
+	}
 	return { spec, root, commit, temporary: true };
 }
 

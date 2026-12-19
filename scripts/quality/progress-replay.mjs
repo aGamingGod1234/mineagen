@@ -34,7 +34,7 @@ function readTurns(dir) {
 	const file = path.join(dir, 'provider-turns.private.jsonl');
 	const events = [];
 	forEachJsonlLineSync(file, line => {
-		if (!line) return;
+		if (!line || !line.includes('taskPlan')) return;
 		let row; try { row = JSON.parse(line); } catch { return; }
 		for (const call of row.capture?.calls ?? []) for (const tool of call.toolCalls ?? []) {
 			if (tool.name !== 'taskPlan') continue;

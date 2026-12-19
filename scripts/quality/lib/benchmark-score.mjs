@@ -9,9 +9,17 @@ import { holmAdjust, stratifiedExactTest } from '../../../coordinator/src/decisi
 import { roomVerdict } from './fixture-run.mjs';
 import { armRows } from './room-batch-core.mjs';
 
+const effectiveEst = room => {
+	if (Number.isFinite(room.estWallMinutes)) return room.estWallMinutes;
+	const est = room.estMinutes ?? 0;
+	const speedup = room.tickRate === 'sprint' ? 4 : Number(room.tickRate) > 20 ? Number(room.tickRate) / 20 : 1;
+	return est / speedup;
+};
+
 /**
- * The room-batch commands for a benchmark: each room ROOM becomes `copies` rooms ROOM.c1.. (longest first, so long
- * rooms do not trail at the end), each played by `slots` arms r1..rK with the same jar side by side.
+ * The room-batch commands for a benchmark: each room ROOM becomes `copies` rooms ROOM.c1.. (longest rate-adjusted wall
+ * time first, with all copies of each slow room up front so no second copy trails behind the batch), each played by
+ * `slots` arms r1..rK with the same jar side by side.
  */
 export function planBenchmark(rooms, { repeats = 10, slots = 5 } = {}) {
 	if (!Number.isInteger(repeats) || repeats < 1) throw new Error('repeats wants a whole number of 1 or more');
@@ -25,9 +33,9 @@ export function planBenchmark(rooms, { repeats = 10, slots = 5 } = {}) {
 		ids.add(room.room);
 		if (!/\$OUT\b/.test(room.line ?? '') || !/(^|\s)node\s/.test(room.line)) throw new Error(`room ${room.room} needs a "node ... $OUT ..." line`);
 	}
-	const sorted = [...rooms].sort((a, b) => (b.estMinutes ?? 0) - (a.estMinutes ?? 0) || a.room.localeCompare(b.room));
+	const sorted = [...rooms].sort((a, b) => effectiveEst(b) - effectiveEst(a) || a.room.localeCompare(b.room));
 	const instances = [], lines = [];
-	for (let copy = 1; copy <= copies; copy++) for (const room of sorted) {
+	for (const room of sorted) for (let copy = 1; copy <= copies; copy++) {
 		const name = `${room.room}.c${copy}`;
 		instances.push({ name, room: room.room, copy });
 		const rate = room.tickRate === 'sprint' || Number(room.tickRate ?? 20) > 20 ? `FIXTURE_TICK_RATE=${room.tickRate} ` : '';

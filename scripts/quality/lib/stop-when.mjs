@@ -73,6 +73,11 @@ const at = row => { const e = row.envelope ?? row, p = e.payload ?? {}; return p
 
 /** Folds protocol rows into the state: the goal start, then every advancement, held item kind and dimension after it. */
 export function feed(state, rows, spec) {
+	if (!rows.length) return state;
+	const seenAdvancements = new Set(state.advancements);
+	const seenKinds = new Set(state.kinds);
+	const seenDimensions = new Set(state.dimensions);
+	const seenStartActions = spec.startStall ? new Set(state.startActions ??= []) : null;
 	for (const row of rows) {
 		const e = row.envelope ?? row, p = e.payload ?? {};
 		if (state.goalAt === null) {
@@ -85,19 +90,22 @@ export function feed(state, rows, spec) {
 		// startStall: the distinct actions that finished in the first minutes (receipts, not copies in observations; a
 		// command refused before it ran counts too, which only makes the rule more lenient).
 		if (spec.startStall && e.type === 'action_result' && TERMINAL.has(p.state) && p.actionId && when - state.goalAt <= spec.startStall.minutes * 60_000) {
-			state.startActions ??= [];
-			if (!state.startActions.includes(p.actionId) && state.startActions.length < spec.startStall.actions) state.startActions.push(p.actionId);
+			if (!seenStartActions.has(p.actionId) && state.startActions.length < spec.startStall.actions) {
+				seenStartActions.add(p.actionId);
+				state.startActions.push(p.actionId);
+			}
 		}
 		if (e.type === 'advancement_granted' && typeof p.advancementId === 'string') {
 			const id = name(p.advancementId);
-			if (!id.includes(':recipes/') && !state.advancements.includes(id)) { state.advancements.push(id); progress(); }
+			if (!id.includes(':recipes/') && !seenAdvancements.has(id)) { seenAdvancements.add(id); state.advancements.push(id); progress(); }
 			if (!state.answer && spec.advancement?.includes(id)) state.answer = `advancement ${id}`;
 		}
 		if (e.type === 'observation') {
 			const dimension = p.dimension ?? p.world?.dimension;
-			if (dimension && !state.dimensions.includes(dimension)) {
+			if (dimension && !seenDimensions.has(dimension)) {
 				// The first observation is where the goal started, not progress.
 				if (state.dimensions.length) progress();
+				seenDimensions.add(dimension);
 				state.dimensions.push(dimension);
 			}
 			const held = {};
@@ -106,7 +114,7 @@ export function feed(state, rows, spec) {
 			// are no progress, and an item count it already holds does not answer the question.
 			const first = state.baseline === null;
 			if (first) state.baseline = held;
-			for (const id of Object.keys(held)) if (!state.kinds.includes(id)) { state.kinds.push(id); if (!first) progress(); }
+			for (const id of Object.keys(held)) if (!seenKinds.has(id)) { seenKinds.add(id); state.kinds.push(id); if (!first) progress(); }
 			// carried: held in that dimension, entered after the start (a save point that starts there never answers).
 			if (!state.answer && spec.carried && dimension === spec.carried.dimension && state.dimensions.indexOf(dimension) > 0
 				&& Object.entries(spec.carried.items).every(([id, n]) => (held[id] ?? 0) >= n))
@@ -176,26 +184,42 @@ export function readFrom(file, offset, limit = 256 * 1024 * 1024) {
 	if (size < offset) offset = 0;
 	const length = Math.min(size - offset, limit);
 	if (length <= 0) return { rows: [], offset };
-	const buffer = Buffer.alloc(length), fd = openSync(file, 'r');
-	try { readSync(fd, buffer, 0, length, offset); } finally { closeSync(fd); }
-	const end = buffer.lastIndexOf(10);
+	const buffer = Buffer.allocUnsafe(length), fd = openSync(file, 'r');
+	let bytesRead = 0;
+	try { bytesRead = readSync(fd, buffer, 0, length, offset); } finally { closeSync(fd); }
+	if (bytesRead <= 0) return { rows: [], offset };
+	const slice = buffer.subarray(0, bytesRead);
+	const end = slice.lastIndexOf(10);
 	if (end < 0) return { rows: [], offset };
 	const rows = [];
-	for (const line of buffer.subarray(0, end).toString('utf8').split('\n')) { if (!line) continue; try { rows.push(JSON.parse(line)); } catch { /* a damaged line is skipped */ } }
+	let pos = 0;
+	while (pos < end) {
+		const nl = slice.indexOf(10, pos);
+		const lineEnd = nl < 0 || nl > end ? end : nl;
+		if (lineEnd > pos) { try { rows.push(JSON.parse(slice.toString('utf8', pos, lineEnd))); } catch { /* a damaged line is skipped */ } }
+		if (nl < 0 || nl >= end) break;
+		pos = nl + 1;
+	}
 	return { rows, offset: offset + end + 1 };
 }
 
 /** One pass for GAME_DIR: returns { stop, reason }. Writes the state, and operator-stop.json on a stop. */
 export function check(gameDir, spec, now = Date.now()) {
 	const stateFile = path.join(gameDir, 'stop-when-state.json');
-	const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : freshState();
-	const log = existsSync(path.join(gameDir, 'run.log')) ? readFileSync(path.join(gameDir, 'run.log'), 'utf8') : '';
-	const raw = [...log.matchAll(/^Running [^:]*: (.+)$/gm)].at(-1)?.[1]?.trim();
+	const hadState = existsSync(stateFile);
+	const state = hadState ? JSON.parse(readFileSync(stateFile, 'utf8')) : freshState();
+	let dirty = !hadState;
+	let raw = state.raw && existsSync(state.raw) ? state.raw : null;
+	if (!raw) {
+		const log = existsSync(path.join(gameDir, 'run.log')) ? readFileSync(path.join(gameDir, 'run.log'), 'utf8') : '';
+		raw = [...log.matchAll(/^Running [^:]*: (.+)$/gm)].at(-1)?.[1]?.trim() ?? null;
+		if (raw && raw !== state.raw) { state.raw = raw; dirty = true; }
+	}
 	// The whole backlog is read before the verdict, so progress later in it cannot be missed by a stall check.
 	if (raw) for (;;) {
 		const read = readFrom(path.join(raw, 'quality-protocol.jsonl'), state.offset, 64 * 1024 * 1024);
 		if (read.offset === state.offset) break;
-		feed(state, read.rows, spec); state.offset = read.offset;
+		feed(state, read.rows, spec); state.offset = read.offset; dirty = true;
 	}
 	// A run without the usage journal (an older arm) gives no timeout verdict, never a stall.
 	if (raw && spec.startStall?.timeoutShare) {
@@ -203,12 +227,12 @@ export function check(gameDir, spec, now = Date.now()) {
 			state.usageOffset ??= 0;
 			const read = readFrom(path.join(raw, 'quality-provider-usage.jsonl'), state.usageOffset, 64 * 1024 * 1024);
 			if (read.offset === state.usageOffset) break;
-			feedTurns(state, read.rows, spec); state.usageOffset = read.offset;
+			feedTurns(state, read.rows, spec); state.usageOffset = read.offset; dirty = true;
 		}
-		if (state.goalAt !== null && state.earlyTurns?.length) feedTurns(state, [], spec);
+		if (state.goalAt !== null && state.earlyTurns?.length) { feedTurns(state, [], spec); dirty = true; }
 	}
 	const reason = verdict(state, spec, now);
-	writeFileSync(`${stateFile}.tmp`, JSON.stringify(state)); renameSync(`${stateFile}.tmp`, stateFile);
+	if (dirty) { writeFileSync(`${stateFile}.tmp`, JSON.stringify(state)); renameSync(`${stateFile}.tmp`, stateFile); }
 	if (!reason) return { stop: false };
 	// The schema of operator-stop.mjs, written here since older arms may lack it; run-long keeps it on the SIGTERM.
 	const report = path.join(gameDir, 'report'), file = path.join(report, 'operator-stop.json');

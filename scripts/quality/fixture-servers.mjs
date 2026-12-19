@@ -19,7 +19,7 @@
 //                 without a save and its server folder deleted, so a world whose play never reached disk is never left
 //                 to inspect. A kept world is saved at stop. server.log next to the folder stays either way.
 // Prepared servers and worlds live under ARENA_FIXTURE_CACHE (default ~/.cache/mineagen/fixtures).
-import { cp, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, open, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -114,17 +114,31 @@ async function fileFingerprint(file) {
 }
 
 /** Content fingerprint of a server template (server jars, mods, configs; excludes world/ and mineagen-*.jar). */
-export async function templateFingerprint(template) {
+export async function templateFingerprint(template, { cacheRoot = fixtureCacheRoot() } = {}) {
 	const resolved = path.resolve(template);
 	const files = (await walk(resolved)).filter(rel => !rel.split(path.sep).includes('world') && !rel.startsWith(`mods${path.sep}mineagen-`)).sort();
-	const ids = [];
-	for (const rel of files) {
+	const stats = await Promise.all(files.map(async rel => {
 		const full = path.join(resolved, rel);
 		const info = await stat(full);
-		const hash = await fileFingerprint(full);
-		ids.push(`${rel}:${info.size}:${hash.slice(0, 16)}`);
+		return { rel, full, size: info.size, mtimeMs: info.mtimeMs };
+	}));
+	const statSig = `${resolved}\n${stats.map(item => `${item.rel}:${item.size}:${item.mtimeMs}`).join('\n')}`;
+	const cacheFile = path.join(cacheRoot, 'fingerprints', `tpl-${createHash('sha256').update(resolved).digest('hex').slice(0, 24)}.json`);
+	const cached = await readFile(cacheFile, 'utf8').then(JSON.parse, () => null);
+	if (cached?.statSig === statSig && typeof cached.hash === 'string') return cached.hash;
+	const ids = [];
+	for (const item of stats) {
+		const hash = await fileFingerprint(item.full);
+		ids.push(`${item.rel}:${item.size}:${hash.slice(0, 16)}`);
 	}
-	return createHash('sha256').update(`${resolved}\n${ids.join('\n')}`).digest('hex').slice(0, 24);
+	const result = createHash('sha256').update(`${resolved}\n${ids.join('\n')}`).digest('hex').slice(0, 24);
+	try {
+		await mkdir(path.dirname(cacheFile), { recursive: true });
+		const tmp = `${cacheFile}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+		await writeFile(tmp, JSON.stringify({ statSig, hash: result }) + '\n');
+		await rename(tmp, cacheFile).catch(async () => { await rm(tmp, { force: true }).catch(() => {}); });
+	} catch {}
+	return result;
 }
 
 /** The cache key: the Minecraft server, its mods, the arena jar and the generating properties (seed included). */
@@ -142,20 +156,58 @@ export async function lookupWorld(settings) {
 	return { key, dir, world: path.join(dir, 'world'), hit };
 }
 
+function isPidAlive(pid) {
+	if (!Number.isInteger(pid) || pid <= 0) return false;
+	try { process.kill(pid, 0); return true; } catch (error) { return error?.code === 'EPERM'; }
+}
+
+async function tryAcquireSnapshotLock(lockPath, staleMs = 120_000) {
+	await mkdir(path.dirname(lockPath), { recursive: true });
+	for (let attempt = 0; attempt < 2; attempt++) {
+		try {
+			const fh = await open(lockPath, 'wx');
+			try { await fh.writeFile(`${process.pid}\n${Date.now()}\n`, 'utf8'); } finally { await fh.close(); }
+			return async () => { await rm(lockPath, { force: true }).catch(() => {}); };
+		} catch (error) {
+			if (error?.code !== 'EEXIST') throw error;
+			const info = await stat(lockPath).catch(() => null);
+			if (!info) continue;
+			const age = Date.now() - info.mtimeMs;
+			const text = await readFile(lockPath, 'utf8').catch(() => '');
+			const pid = Number(text.split(/\r?\n/)[0]);
+			if (age > staleMs || (age > 1000 && Number.isInteger(pid) && pid > 0 && !isPidAlive(pid))) {
+				await rm(lockPath, { force: true }).catch(() => {});
+				continue;
+			}
+			return null;
+		}
+	}
+	return null;
+}
+
 /** Saves a just-started server's world into the cache; the case's own server keeps running unchanged. */
 export async function snapshotWorld(entry, serverWorld, command) {
+	if (existsSync(path.join(entry.dir, 'world', 'level.dat'))) return;
+	// Only one concurrent arm saves a missed seed; the others already have their own world and skip the duplicate flush/copy.
+	const release = await tryAcquireSnapshotLock(`${entry.dir}.lock`);
+	if (!release) return;
 	const temp = `${entry.dir}.tmp-${process.pid}-${Date.now()}`;
-	await command('save-off');
 	try {
-		await command('save-all flush');
-		await cp(serverWorld, path.join(temp, 'world'), { recursive: true, filter: from => path.basename(from) !== 'session.lock' });
-		await writeFile(path.join(temp, 'meta.json'), JSON.stringify({ key: entry.key, savedAt: new Date().toISOString() }, null, 2));
-		await mkdir(path.dirname(entry.dir), { recursive: true });
-		// Another slot may have saved the same world first: keep theirs.
-		await rename(temp, entry.dir).catch(() => {});
+		if (existsSync(path.join(entry.dir, 'world', 'level.dat'))) return;
+		await command('save-off');
+		try {
+			await command('save-all flush');
+			await cp(serverWorld, path.join(temp, 'world'), { recursive: true, filter: from => path.basename(from) !== 'session.lock' });
+			await writeFile(path.join(temp, 'meta.json'), JSON.stringify({ key: entry.key, savedAt: new Date().toISOString() }, null, 2));
+			await mkdir(path.dirname(entry.dir), { recursive: true });
+			// Another slot may have saved the same world first: keep theirs.
+			await rename(temp, entry.dir).catch(() => {});
+		} finally {
+			await rm(temp, { recursive: true, force: true }).catch(() => {});
+			await command('save-on');
+		}
 	} finally {
-		await rm(temp, { recursive: true, force: true }).catch(() => {});
-		await command('save-on');
+		await release();
 	}
 }
 
@@ -256,7 +308,7 @@ export async function* warmBoots(items, planOf, { ahead, boot, replayPort, abort
 		await mkdir(plan.dir, { recursive: true });
 		let s;
 		try {
-			s = await boot(plan.dir, { ...plan.options, port: replayPort(plan.options.port, i), onSpawn: server => {
+			s = await boot(plan.dir, { ...plan.options, discardOnStop: plan.options.discardOnStop ?? !keepWorld, port: replayPort(plan.options.port, i), onSpawn: server => {
 				ownServer(server);
 				plan.options.onSpawn?.(server);
 			} });

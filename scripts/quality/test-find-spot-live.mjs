@@ -61,7 +61,7 @@ for (let run = 0; run < runs; run++) {
 		await s.command('gamerule minecraft:advance_time false').catch(() => {});
 		await s.command('time set 1000');
 		await s.command(`forceload add ${cx - 48} ${cz - 48} ${cx + 48} ${cz + 48}`);
-		for (let i = 0; i < 90 && !/time is/i.test(await s.command(`execute if loaded ${cx} 0 ${cz} run time query gametime`)); i++) await sleep(1000);
+		for (let i = 0; i < 3600 && !/time is/i.test(await s.command(`execute if loaded ${cx} 0 ${cz} run time query gametime`)); i++) await sleep(25);
 		const name = `Fs${run}`;
 		const registered = s.inbox.wait('agent_registered', () => true, 60_000);
 		await s.command(`execute positioned ${cx} 0 ${cz} positioned over motion_blocking_no_leaves run mineagen summon gpt-6.1-sol low ${name}`);

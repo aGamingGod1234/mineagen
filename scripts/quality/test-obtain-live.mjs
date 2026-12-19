@@ -145,7 +145,7 @@ process.exit(report.exitCode);
 
 async function surfaceAt(s, x, z) {
 	await s.command(`forceload add ${x} ${z}`);
-	for (let wait = 0; wait < 60 && !/time is/i.test(await s.command(`execute if loaded ${x} 0 ${z} run time query gametime`)); wait++) await sleep(1000);
+	for (let wait = 0; wait < 2400 && !/time is/i.test(await s.command(`execute if loaded ${x} 0 ${z} run time query gametime`)); wait++) await sleep(25);
 	// Like a world spawn: dry land on soil (grass, dirt, podzol, moss), not water, sand or a cliff of stone.
 	// Dry land of any kind: only water, lava, ice and powder snow on top are refused (a spawn is never in them).
 	const top = async (test) => /passed/i.test(await s.command(`execute positioned ${x} 0 ${z} positioned over motion_blocking if block ~ ~-1 ~ ${test}`).catch(() => ''));
@@ -233,7 +233,7 @@ async function runLane(s, agent, queue, seed, seedIndex, nextSpot) {
 			if (Array.isArray(entry.at)) {
 				const [ax, ay, az] = entry.at;
 				await s.command(`forceload add ${Math.floor(ax)} ${Math.floor(az)}`);
-				for (let wait = 0; wait < 60 && !/time is/i.test(await s.command(`execute if loaded ${Math.floor(ax)} 0 ${Math.floor(az)} run time query gametime`)); wait++) await sleep(1000);
+				for (let wait = 0; wait < 2400 && !/time is/i.test(await s.command(`execute if loaded ${Math.floor(ax)} 0 ${Math.floor(az)} run time query gametime`)); wait++) await sleep(25);
 				spot = [Math.floor(ax), Math.floor(az)];
 				row.spot = spot;
 				// A built spot (a leaf canopy 26 blocks up): its commands run before the body is put there.

@@ -49,7 +49,8 @@ export async function stageFlatServer({ out, template, jar, port, properties, jv
 	}
 	const secret = randomBytes(32).toString('hex');
 	await writeFile(join(out, 'secret.txt'), secret, { mode: 0o600 });
-	const propsText = typeof properties === 'function' ? properties(port, secret) : properties;
+	const rawProps = typeof properties === 'function' ? properties(port, secret) : properties;
+	const propsText = /^sync-chunk-writes=/m.test(rawProps) ? rawProps : `${rawProps}${rawProps.endsWith('\n') ? '' : '\n'}sync-chunk-writes=false\n`;
 	const host = await acquireFixtureHost({ template, jar, jvmArgs }).catch(() => null);
 	if (host) {
 		await mkdir(server, { recursive: true });
@@ -100,14 +101,27 @@ export async function stageFlatServer({ out, template, jar, port, properties, jv
 			return true;
 		};
 		const log = { close: async () => { if (child.exitCode === null) await host.conn.stopServer({ discard: true }).catch(() => {}); finishExit(0); } };
-		return { server, secret, log, child, host };
+		const command = (text) => host.conn.command(text);
+		return { server, secret, log, child, host, command };
 	}
 	await stageServer(template, server, jar);
 	await writeFile(join(server, 'server.properties'), propsText);
-	const log = await open(join(out, 'server.log'), 'a');
-	const child = spawn(`${process.env.JAVA_HOME}/bin/java`, [`-Dmineagen.bridgePort=${port}`, '-Dmineagen.coordinatorAutoStart=false', `-Dmineagen.bridgeSecretFile=${join(out, 'secret.txt')}`, ...jvmArgs, '-Xms512M', '-Xmx2G', '-jar', 'fabric-server-launch.jar', 'nogui'], { cwd: server, stdio: ['ignore', log.fd, log.fd] });
+	const rawLog = await open(join(out, 'server.log'), 'a');
+	const child = spawn(`${process.env.JAVA_HOME}/bin/java`, [`-Dmineagen.bridgePort=${port}`, '-Dmineagen.coordinatorAutoStart=false', `-Dmineagen.bridgeSecretFile=${join(out, 'secret.txt')}`, ...jvmArgs, '-Xms512M', '-Xmx2G', '-jar', 'fabric-server-launch.jar', 'nogui'], { cwd: server, stdio: ['ignore', rawLog.fd, rawLog.fd] });
 	await writeFile(join(out, 'server.pid'), String(child.pid));
-	return { server, secret, log, child };
+	const rconPort = Number(/^rcon\.port=(\d+)/m.exec(propsText)?.[1] ?? port + 1);
+	let lazyRcon = null;
+	const command = async (text) => {
+		if (!lazyRcon) lazyRcon = await connectRcon(rconPort, secret);
+		else if (lazyRcon.state === 'closed') {
+			const next = new HeadlessRconClient({ host: '127.0.0.1', port: rconPort, password: secret, commandTimeoutMs: 5000 });
+			await next.connect();
+			lazyRcon = next;
+		}
+		return (await lazyRcon.command(text)).text;
+	};
+	const log = { fd: rawLog.fd, close: async () => { await lazyRcon?.close().catch(() => {}); lazyRcon = null; return rawLog.close(); } };
+	return { server, secret, log, child, command };
 }
 
 export async function connectRcon(port, secret, attempts = 150) {

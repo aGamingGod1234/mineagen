@@ -182,7 +182,8 @@ async function session(seed, index) {
 					sped = true;
 				}
 			}
-			await Promise.race([act, s.gameSleep(5000)]);
+			const actWait = new AbortController();
+			await Promise.race([act, s.gameSleep(5000, { signal: actWait.signal })]).finally(() => actWait.abort());
 			// The dawn case watches 10 s more after rest hands back, with no command (the model thinking): what an opened
 			// wall lets in shows up here.
 			if (name === 'dawn' && !died) {

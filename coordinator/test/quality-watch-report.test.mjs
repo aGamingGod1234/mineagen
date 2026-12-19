@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildWatchReport, formatWatchReport, rankPatches, summarizeWatch } from '../../scripts/quality/watch-report.mjs';
-import { collectWatchFiles, findWatchDirs } from '../../scripts/quality/watch-files.mjs';
+import { collectWatchFiles, findWatchDirs, readWatchDir } from '../../scripts/quality/watch-files.mjs';
 import { milestoneTest } from '../src/benchmark/checkpoint.mjs';
 
 const fixtures = fileURLToPath(new URL('./fixtures/watch/', import.meta.url));
@@ -77,4 +77,17 @@ test('a save point can be taken at a wall-clock time', () => {
 	const at = milestoneTest('at:1500');
 	assert.equal(at({ at: 1499 }), false);
 	assert.equal(at({ at: 1500 }), true);
+});
+
+test('readWatchDir skips -progress.jsonl files without parsing or counting them', async () => {
+	const run = await mkdtemp(path.join(tmpdir(), 'watch-skip-progress-'));
+	try {
+		const watchDir = path.join(run, 'arena-watch');
+		await mkdir(watchDir, { recursive: true });
+		await writeFile(path.join(watchDir, 'agent-episodes.jsonl'), '{"v":1,"type":"episode","kind":"lava","outcome":"avoided"}\n');
+		await writeFile(path.join(watchDir, 'agent-progress.jsonl'), 'not json at all {{{{\n');
+		const data = await readWatchDir(watchDir);
+		assert.equal(data.episodes.length, 1);
+		assert.equal(data.dropped, 0, 'progress journals are ignored by readWatchDir');
+	} finally { await rm(run, { recursive: true, force: true }); }
 });

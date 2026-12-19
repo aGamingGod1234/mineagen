@@ -113,3 +113,27 @@ test('scoreChoices labels both models with two classifiers and counts only agree
 	assert.deepEqual(result.agreement, { agreed: 1, labelled: 2, share: 0.5 });
 	assert.equal(result.summaries.trigger.skills.fighting.claude.good, 1);
 });
+
+test('scoreChoices runs independent classifiers concurrently while preserving classifier order', async () => {
+	const c = choiceCase();
+	const runs = {
+		sol: [{ caseId: c.id, sample: 0, provider: 'codex', calls: [mine] }],
+		claude: [{ caseId: c.id, sample: 0, provider: 'claude', calls: [flee] }],
+	};
+	let inFlight = 0, maxInFlight = 0;
+	const invoke = async args => {
+		inFlight += 1;
+		maxInFlight = Math.max(maxInFlight, inFlight);
+		await new Promise(resolve => setTimeout(resolve, args.provider === 'claude' ? 35 : 5));
+		try { return await fakeClassifier()(args); }
+		finally { inFlight -= 1; }
+	};
+	const classifiers = [
+		{ provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
+		{ provider: 'codex', model: 'gpt-6.1-sol', effort: 'medium' },
+	];
+	const result = await scoreChoices({ cases: [c], runs, invoke, classifiers });
+	assert.equal(maxInFlight, 2, 'both independent classifiers overlapped');
+	assert.deepEqual(result.ledgers.map(l => l.config.provider), ['claude', 'codex']);
+	assert.deepEqual(result.rows[0].classifierLabels.map(l => l.by), ['claude:claude-opus-5-5', 'codex:gpt-6.1-sol']);
+});

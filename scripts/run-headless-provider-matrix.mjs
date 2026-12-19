@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { chmod, copyFile, cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, cp, link, mkdir, readFile, readdir, readlink, symlink, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -106,6 +106,25 @@ async function assertCleanTemplate(directory) {
 	}
 }
 
+/** Copies a server template tree, hardlinking immutable .jar files (with copy fallback) to avoid redundant 200+ MB writes. */
+export async function copyTemplateTree(source, target, { filter = () => true } = {}) {
+	await mkdir(target, { recursive: true });
+	const entries = await readdir(source, { withFileTypes: true });
+	await Promise.all(entries.map(async entry => {
+		const from = path.join(source, entry.name), to = path.join(target, entry.name);
+		if (!filter(from)) return;
+		if (entry.isDirectory()) return copyTemplateTree(from, to, { filter });
+		if (entry.isSymbolicLink()) {
+			try { await symlink(await readlink(from), to); return; }
+			catch { await cp(from, to); return; }
+		}
+		if (entry.isFile() && entry.name.endsWith('.jar')) {
+			try { await link(from, to); return; } catch {}
+		}
+		await copyFile(from, to);
+	}));
+}
+
 export async function runMatrix(options) {
 	if (process.platform === 'win32') throw new Error('Use run-headless-provider-matrix.ps1 on Windows');
 	const root = path.resolve(options.ProjectRoot), coordinatorRoot = path.resolve(options.CoordinatorRoot ?? root);
@@ -150,7 +169,7 @@ export async function runMatrix(options) {
 			};
 			let server, coordinator, failure = null, cleanupFailure = null, runnerReport = null, recording = false, recorder = null, recordingReport = null;
 			try {
-				await cp(template, serverDirectory, { recursive: true, filter: entry => !/^mineagen-.*\.jar$/i.test(path.basename(entry)) });
+				await copyTemplateTree(template, serverDirectory, { filter: entry => !/^mineagen-.*\.jar$/i.test(path.basename(entry)) });
 				await mkdir(path.join(serverDirectory, 'mods'), { recursive: true });
 				await copyFile(jar, path.join(serverDirectory, 'mods', path.basename(jar)));
 				recording = await replayRecorderInstalled(path.join(serverDirectory, 'mods'));
@@ -186,10 +205,21 @@ export async function runMatrix(options) {
 				await waitFor(async () => (await text(path.join(serverDirectory, 'logs/latest.log'))).includes('Done ('), startupMs, 'Fabric readiness', server);
 				const env = { ARENA_AGENT_BRIDGE_SECRET: secret, ARENA_HEADLESS_RUN_ID: runId, ARENA_HEADLESS_SCENARIO_ID: scenario.id, ARENA_PROTOCOL_AUDIT_PATH: protocol, ARENA_PROVIDER_TURNS_PATH: turns, ARENA_HEADLESS_TRACE_PATH: path.join(directory, 'coordinator.jsonl'), ARENA_HEADLESS_PRIVATE_TRACE_PATH: path.join(directory, 'coordinator-private.jsonl'), ARENA_CAPTURE_SHUTDOWN_PATH: capture, ARENA_QUALITY_CAPTURE: scenario.qualitySetup ? '1' : '0', ARENA_HEADLESS_BRIDGE_PORT: String(ports.bridge), ARENA_HEADLESS_RCON_PORT: String(ports.rcon), ARENA_HEADLESS_MINECRAFT_PORT: String(ports.minecraft) };
 				coordinator = start(process.execPath, [path.join(coordinatorRoot, 'coordinator/src/dynamic-main.mjs'), '--config', configFile], path.join(coordinatorRoot, 'coordinator'), path.join(directory, 'traces/dynamic'), env);
-				await waitFor(async () => coordinatorReady(await text(protocol), scenario), startupMs, 'Coordinator readiness', coordinator);
-				world.savedSpawn = parseSavedWorldSpawn(await readFile(path.join(serverDirectory, worldId, 'level.dat')));
-				const rcon = new HeadlessRconClient({ port: ports.rcon, password: secret });
-				try { await rcon.connect(); world.spawnLoading = await prepareSpawnChunk({ rcon, spawn: scenario.world.spawn.policy === 'surface' ? scenario.world.spawn : world.savedSpawn }); } finally { await rcon.close(); }
+				const prepareSpawn = async () => {
+					const levelDat = path.join(serverDirectory, worldId, 'level.dat');
+					let bytes = null;
+					await waitFor(async () => {
+						try { bytes = await readFile(levelDat); return true; }
+						catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+					}, startupMs, 'World level.dat', server);
+					world.savedSpawn = parseSavedWorldSpawn(bytes);
+					const rcon = new HeadlessRconClient({ port: ports.rcon, password: secret });
+					try { await rcon.connect(); world.spawnLoading = await prepareSpawnChunk({ rcon, spawn: scenario.world.spawn.policy === 'surface' ? scenario.world.spawn : world.savedSpawn }); } finally { await rcon.close(); }
+				};
+				await Promise.all([
+					waitFor(async () => coordinatorReady(await text(protocol), scenario), startupMs, 'Coordinator readiness', coordinator),
+					prepareSpawn(),
+				]);
 				await json(worldFile, world);
 				const runner = start(process.execPath, [path.join(root, 'coordinator/src/headless-matrix.mjs'), '--config', matrixFile, '--scenario', scenario.id, '--run-directory', directory, '--rcon-host', '127.0.0.1', '--rcon-port', String(ports.rcon), '--rcon-password-file', passwordFile, '--protocol-audit', protocol, '--provider-turns', turns, '--world-manifest', worldFile, ...(options.RequireAll ? ['--require-all'] : [])], path.join(root, 'coordinator'), path.join(directory, 'traces/runner'), env);
 				console.log(`Running ${scenario.id}: ${directory}`);
@@ -208,10 +238,19 @@ export async function runMatrix(options) {
 				}
 				if (coordinator && !exited(coordinator)) try { await requestCaptureShutdown(capture); } catch (e) { cleanupFailure = e.message; }
 				// Each child leads a separate POSIX group. Kill that owned group, including provider descendants.
+				const groupAlive = child => {
+					if (!child.pid) return false;
+					try { process.kill(-child.pid, 0); return true; }
+					catch (e) { return e.code !== 'ESRCH'; }
+				};
 				const killGroups = async group => {
-					for (const signal of ['SIGTERM', 'SIGKILL']) {
-						for (const child of group) if (child.pid) try { process.kill(-child.pid, signal); } catch (e) { if (e.code !== 'ESRCH') cleanupFailure = e.message; }
-						await sleep(signal === 'SIGTERM' ? 1000 : 100);
+					const alive = () => group.filter(groupAlive);
+					for (const [signal, waitMs] of [['SIGTERM', 1000], ['SIGKILL', 100]]) {
+						const targets = alive();
+						if (!targets.length) break;
+						for (const child of targets) try { process.kill(-child.pid, signal); } catch (e) { if (e.code !== 'ESRCH') cleanupFailure = e.message; }
+						const deadline = Date.now() + waitMs;
+						while (Date.now() < deadline && alive().length) await sleep(50);
 					}
 				};
 				let stopping = children;

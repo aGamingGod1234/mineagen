@@ -31,16 +31,39 @@ export function fixtureHostEnabled(env = process.env) {
 	return !/^(0|false|off|no)$/i.test(String(env.ARENA_FIXTURE_HOST ?? '1').trim());
 }
 
-/** Fast (~3 ms) check of whether the mod JAR includes FixtureServerHost, memoized by file stat. */
-export async function jarSupportsFixtureHost(jar) {
+const cacheRootFor = (env = process.env) => env?.ARENA_FIXTURE_CACHE ? path.resolve(env.ARENA_FIXTURE_CACHE) : fixtureCacheRoot();
+
+async function readJarMetadata(jar, env = process.env) {
 	const full = path.resolve(jar);
 	const info = await stat(full);
 	const key = `${full}:${info.size}:${info.mtimeMs}`;
-	if (!jarSupportCache.has(key)) {
-		const data = await readFile(full);
-		jarSupportCache.set(key, data.includes(HOST_CLASS_MARKER));
+	if (jarSupportCache.has(key)) return jarSupportCache.get(key);
+	const cacheFile = path.join(cacheRootFor(env), 'fingerprints', `jar-${createHash('sha256').update(full).digest('hex').slice(0, 24)}.json`);
+	const cached = await readFile(cacheFile, 'utf8').then(JSON.parse, () => null);
+	if (cached?.size === info.size && cached?.mtimeMs === info.mtimeMs && typeof cached.sha256 === 'string' && typeof cached.supportsHost === 'boolean') {
+		jarSupportCache.set(key, cached);
+		return cached;
 	}
-	return jarSupportCache.get(key);
+	const data = await readFile(full);
+	const meta = {
+		size: info.size,
+		mtimeMs: info.mtimeMs,
+		sha256: createHash('sha256').update(data).digest('hex'),
+		supportsHost: data.includes(HOST_CLASS_MARKER),
+	};
+	jarSupportCache.set(key, meta);
+	try {
+		await mkdir(path.dirname(cacheFile), { recursive: true });
+		const tmp = `${cacheFile}.tmp-${process.pid}-${++spawnSeq}`;
+		await writeFile(tmp, JSON.stringify(meta) + '\n');
+		await rename(tmp, cacheFile).catch(async () => { await rm(tmp, { force: true }).catch(() => {}); });
+	} catch {}
+	return meta;
+}
+
+/** Fast check of whether the mod JAR includes FixtureServerHost, memoized in memory and on disk by file stat. */
+export async function jarSupportsFixtureHost(jar, env = process.env) {
+	return (await readJarMetadata(jar, env)).supportsHost;
 }
 
 /** Relevant switch env vars that the mod may latch at class load: a different switch set gets its own warm JVM. */
@@ -53,13 +76,13 @@ function switchFingerprint(env = process.env) {
 }
 
 export async function hostFingerprint({ template, jar, jvmArgs = [], slot = '', env = process.env }) {
-	const jInfo = await stat(jar);
-	const jHash = createHash('sha256').update(await readFile(jar)).digest('hex').slice(0, 16);
+	const jMeta = await readJarMetadata(jar, env);
+	const jHash = jMeta.sha256.slice(0, 16);
 	const resolvedTemplate = path.resolve(template);
-	const templateId = await templateFingerprint(resolvedTemplate).catch(() => resolvedTemplate);
+	const templateId = await templateFingerprint(resolvedTemplate, { cacheRoot: cacheRootFor(env) }).catch(() => resolvedTemplate);
 	const filteredJvm = jvmArgs.filter(a => !a.startsWith('-Dmineagen.bridgePort=') && !a.startsWith('-Dmineagen.bridgeSecretFile=') && !a.startsWith('-Dmineagen.watch='));
 	return createHash('sha256')
-		.update(JSON.stringify({ template: resolvedTemplate, templateId, jar: jHash, jarSize: jInfo.size, jvm: filteredJvm, switches: switchFingerprint(env), slot }))
+		.update(JSON.stringify({ template: resolvedTemplate, templateId, jar: jHash, jarSize: jMeta.size, jvm: filteredJvm, switches: switchFingerprint(env), slot }))
 		.digest('hex')
 		.slice(0, 20);
 }
@@ -261,7 +284,7 @@ async function tryAttachDescriptor(descriptorPath, busyPids = null) {
  */
 export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = process.env, idleMs = 180_000 } = {}) {
 	if (!fixtureHostEnabled(env)) return null;
-	if (!await jarSupportsFixtureHost(jar).catch(() => false)) return null;
+	if (!await jarSupportsFixtureHost(jar, env).catch(() => false)) return null;
 	const sharedDir = env.ARENA_FIXTURE_HOST_DIR ? path.resolve(env.ARENA_FIXTURE_HOST_DIR) : null;
 	const slot = env.ARENA_FIXTURE_HOST_SLOT ?? '';
 	const key = await hostFingerprint({ template, jar, jvmArgs, slot, env });

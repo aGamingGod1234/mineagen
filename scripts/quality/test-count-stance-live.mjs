@@ -6,7 +6,7 @@ import { MultiplexedServerBridge } from '../../coordinator/src/protocol-v2.mjs';
 import { HeadlessRconClient } from '../../coordinator/src/headless-rcon.mjs';
 import { normalizeReflexEntries } from '../../coordinator/src/reflexes.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
-import { installTickRate, unshownTickRate } from './watch-replay.mjs';
+import { installTickRate, raceTimeout, unshownTickRate } from './watch-replay.mjs';
 import { damageCounter, recordDamageEvidence } from './lib/damage-counter.mjs';
 import { Inbox, connectRcon, stageFlatServer, waitChildExit } from './lib/fixture-play.mjs';
 
@@ -162,7 +162,7 @@ try {
 			await rate.clock.sleep(200);
 		}
 		// A wall-time watchdog for a result that never comes.
-		const final = done ?? await Promise.race([result, sleep(15000).then(() => null)]);
+		const final = done ?? await raceTimeout(result, 15000, () => null);
 		// elapsed() reads the world tick first, so the clock is anchored on it when seconds is read.
 		const gameMs = await timer.elapsed(), seconds = (rate.clock.now() - start.at) / 1000;
 		const tick = { tickRate: rate.tickRate, gameSeconds: Math.round(gameMs / 1000), wallSeconds: Math.round((Date.now() - wall0) / 1000), rates: await timer.rates().catch(() => null) };

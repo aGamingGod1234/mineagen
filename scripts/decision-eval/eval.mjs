@@ -26,6 +26,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { RUNNER_SCRIPT, resolveBuild as resolveBuildIn, removeWorktrees } from './builds.mjs';
+import { main as compareMain } from './compare.mjs';
 
 const harnessRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const EXIT = { PASS: 0, FAIL: 1, INCONCLUSIVE: 3 };
@@ -37,7 +38,7 @@ const { values: args } = parseArgs({
 		'import-cache': { type: 'string' }, 'import-runtime': { type: 'string' },
 		'no-confirm': { type: 'boolean', default: false }, concurrency: { type: 'string', default: '32' }, out: { type: 'string' }, 'cache-dir': { type: 'string' },
 		'cache-candidate': { type: 'boolean', default: false }, judge: { type: 'string', default: 'auto' }, 'judge-max-usd': { type: 'string', default: '5' },
-		'allow-same-family-judge': { type: 'boolean', default: false }, 'judge-provider': { type: 'string' }, 'judge-model': { type: 'string' }, 'judge-effort': { type: 'string' }, 'judge-waits': { type: 'string' }, 'judge-wait-minutes': { type: 'string', default: '20' },
+		'allow-same-family-judge': { type: 'boolean', default: false }, 'judge-provider': { type: 'string' }, 'judge-model': { type: 'string' }, 'judge-effort': { type: 'string' }, 'judge-concurrency': { type: 'string' }, 'judge-waits': { type: 'string' }, 'judge-wait-minutes': { type: 'string', default: '20' },
 		'budget-usd': { type: 'string' }, provider: { type: 'string', default: 'claude' }, model: { type: 'string' }, effort: { type: 'string', default: 'low' },
 		'random-view-id': { type: 'boolean', default: false }, 'keep-worktrees': { type: 'boolean', default: false }, 'spot-check': { type: 'string' }, ids: { type: 'string' }, 'sample-offset': { type: 'string', default: '0' },
 		help: { type: 'boolean', default: false },
@@ -165,8 +166,8 @@ async function runBoth(builds, { stage, ids = null, count, offset, stageCap = bu
 	const dir = path.join(out, stage);
 	await mkdir(dir, { recursive: true });
 	const plan = { baseline: { cache: true }, candidate: { cache: args['cache-candidate'] } };
-	const plans = {};
-	for (const arm of ['baseline', 'candidate']) plans[arm] = await missingSamples(builds[arm], arm, { ids, count, offset, cache: plan[arm].cache });
+	const [baselinePlan, candidatePlan] = await Promise.all(['baseline', 'candidate'].map((arm) => missingSamples(builds[arm], arm, { ids, count, offset, cache: plan[arm].cache })));
+	const plans = { baseline: baselinePlan, candidate: candidatePlan };
 	const estimate = estimateUsd(plans);
 	if (budgetUsd !== null) {
 		const available = stageCap - await ledgerSpentUsd();
@@ -204,30 +205,43 @@ async function compare({ stage, screen = null, confirm = null, manifest = null }
 	const inputs = { candidate: [screen.candidate.file], baseline: [screen.baseline.file],
 		...(confirm === null ? {} : { 'confirm-candidate': [confirm.candidate.file], 'confirm-baseline': [confirm.baseline.file] }), ...(manifest === null ? {} : { 'confirm-manifest': [manifest] }) };
 	const expected = Object.fromEntries(await Promise.all(Object.entries(inputs).map(async ([option, files]) => [option, await Promise.all(files.map(sha256File))])));
-	const compareArgs = [path.join(harnessRoot, 'scripts', 'decision-eval', 'compare.mjs'), ...casePaths.flatMap((entry) => ['--cases', entry]), '--run-id', stageRunId,
+	const compareArgs = [...casePaths.flatMap((entry) => ['--cases', entry]), '--run-id', stageRunId,
 		'--candidate', screen.candidate.file, '--baseline', screen.baseline.file,
 		...(confirm === null ? [] : ['--confirm-candidate', confirm.candidate.file, '--confirm-baseline', confirm.baseline.file, '--confirm-samples', String(confirmSamples)]),
 		...(manifest === null ? [] : ['--confirm-manifest', manifest]),
 		'--out', path.join(out, stage), '--judge', args.judge,
 		...(args['allow-same-family-judge'] ? ['--allow-same-family-judge'] : []),
-		...['judge-provider', 'judge-model', 'judge-effort'].flatMap((option) => args[option] ? [`--${option}`, args[option]] : []), '--judge-cache', path.join(cacheDir, 'judge-cache.jsonl'), '--judge-max-usd', args['judge-max-usd'],
+		...['judge-provider', 'judge-model', 'judge-effort', 'judge-concurrency'].flatMap((option) => args[option] ? [`--${option}`, args[option]] : []), '--judge-cache', path.join(cacheDir, 'judge-cache.jsonl'), '--judge-max-usd', args['judge-max-usd'],
 		// Held-out wake text and answers never leave the evaluator's machine through spot checks.
 		'--spot-check', args['spot-check'] ?? (heldout ? '0' : '12')];
-	return new Promise((resolve) => {
-		const child = spawn(process.execPath, compareArgs, { cwd: harnessRoot, stdio: ['ignore', 'pipe', 'pipe'] });
-		let markdown = '';
-		child.stdout.on('data', (chunk) => { markdown += chunk; });
-		child.stderr.on('data', (chunk) => { for (const line of String(chunk).split('\n')) if (line.trim()) say(`[compare:${stage}] ${line.trimEnd()}`); });
-		child.on('close', async (code, signal) => {
-			if (!DECIDING.has(code)) { resolve({ code, markdown, report: null, error: `compare exited ${code ?? `on signal ${signal}`}` }); return; }
-			let report = null;
-			try { report = JSON.parse(await readFile(path.join(stageDir, 'report.json'), 'utf8')); } catch { resolve({ code, markdown, report: null, error: 'compare wrote no report' }); return; }
-			const problem = report.inputs?.runId !== stageRunId ? `report run id ${report.inputs?.runId ?? 'missing'} is not ${stageRunId}`
-				: JSON.stringify(report.inputs?.sha256 ?? null) !== JSON.stringify(expected) ? 'report input digests do not match the files compared'
-				: report.verdict !== DECIDING.get(code) ? `report verdict ${report.verdict} does not match exit ${code}` : null;
-			resolve(problem === null ? { code, markdown, report } : { code, markdown, report: null, error: problem });
+	let markdown = '';
+	let stderrBuffer = '';
+	let code;
+	try {
+		code = await compareMain(compareArgs, {
+			stdout: { write: (chunk) => { markdown += String(chunk); return true; } },
+			stderr: {
+				write: (chunk) => {
+					stderrBuffer += String(chunk);
+					const lines = stderrBuffer.split('\n');
+					stderrBuffer = lines.pop();
+					for (const line of lines) if (line.trim()) say(`[compare:${stage}] ${line.trimEnd()}`);
+					return true;
+				},
+			},
 		});
-	});
+		if (stderrBuffer.trim()) say(`[compare:${stage}] ${stderrBuffer.trimEnd()}`);
+	} catch (error) {
+		say(`[compare:${stage}] ${error?.stack ?? error}`);
+		code = 2;
+	}
+	if (!DECIDING.has(code)) return { code, markdown, report: null, error: `compare exited ${code}` };
+	let report = null;
+	try { report = JSON.parse(await readFile(path.join(stageDir, 'report.json'), 'utf8')); } catch { return { code, markdown, report: null, error: 'compare wrote no report' }; }
+	const problem = report.inputs?.runId !== stageRunId ? `report run id ${report.inputs?.runId ?? 'missing'} is not ${stageRunId}`
+		: JSON.stringify(report.inputs?.sha256 ?? null) !== JSON.stringify(expected) ? 'report input digests do not match the files compared'
+		: report.verdict !== DECIDING.get(code) ? `report verdict ${report.verdict} does not match exit ${code}` : null;
+	return problem === null ? { code, markdown, report } : { code, markdown, report: null, error: problem };
 }
 
 const armSummary = (result) => {
@@ -264,14 +278,30 @@ async function mergeScreen(stage, keep, replace, replacedIds) {
 let exitCode = 2;
 try {
 	say(`decision-eval: baseline ${args.baseline} vs candidate ${args.candidate ?? harnessRoot}; split ${args.split}${mode ? ` (${mode})` : ''}, ${samples} samples; out ${out}`);
-	const builds = await timed('setup', async () => ({ baseline: await resolveBuild(args.baseline, 'baseline'), candidate: await resolveBuild(args.candidate ?? harnessRoot, 'candidate') }));
+	const builds = await timed('setup', async () => {
+		const settled = await Promise.allSettled([resolveBuild(args.baseline, 'baseline'), resolveBuild(args.candidate ?? harnessRoot, 'candidate')]);
+		const rejected = settled.find((item) => item.status === 'rejected');
+		if (rejected) throw rejected.reason;
+		return { baseline: settled[0].value, candidate: settled[1].value };
+	});
 	for (const [arm, build] of Object.entries(builds)) say(`${arm}: ${build.commit.slice(0, 12)} at ${build.root}${build.temporary ? ' (temporary worktree, harness overlaid)' : ''}`);
 	// Every stage asks for sample indexes no earlier stage used, so no sample can count twice.
 	let nextOffset = firstSample;
 	const stages = [];
 	const judgeCost = [];
 	const ungraded = (report) => (report.coverage?.ungraded ?? 0) + (report.confirm?.coverage?.ungraded ?? 0);
-	const compareStage = async (stage, files, confirm = null, manifest = null) => {
+	const judgeErrorDetails = async (stage, report) => {
+		const total = ungraded(report);
+		if (total <= 0) return { retryable: 0, reasons: [] };
+		const text = await readFile(path.join(out, stage, 'graded-samples.jsonl'), 'utf8').catch(() => null);
+		if (text === null) return { retryable: total, reasons: [] };
+		const rows = text.split('\n').filter(Boolean).map((line) => JSON.parse(line).grade);
+		const errors = rows.filter((grade) => grade?.source === 'judge-error' || grade?.source === 'judge-missing');
+		// Confirm-stage judge errors are not listed in screen's graded-samples.jsonl; keep them retryable.
+		const confirmUngraded = report.confirm?.coverage?.ungraded ?? 0;
+		return { retryable: errors.length + confirmUngraded, reasons: errors.map((grade) => grade.reason).filter(Boolean) };
+	};
+	const compareStage = async (stage, files, confirm = null, manifest = null, { maxWaits = judgeWaits } = {}) => {
 		const once = async () => {
 			const result = await timed(`${stage}Compare`, () => compare({ stage, screen: files, confirm, manifest }));
 			if (result.report === null) abort(`${stage} comparison failed: ${result.error}`);
@@ -279,12 +309,12 @@ try {
 			return result;
 		};
 		let result = await once();
-		// Ungraded answers are a grading outage, not a player result. Cached verdicts are reused, so each wait only pays
-		// for the answers still missing; the players are not asked again.
-		for (let wait = 1; wait <= judgeWaits && ungraded(result.report) > 0 && args.judge !== 'off'; wait++) {
-			const reasons = (await readFile(path.join(out, stage, 'graded-samples.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean)
-				.map((line) => JSON.parse(line).grade).filter((grade) => grade?.source === 'judge-error').map((grade) => grade.reason);
-			say(`${stage}: ${ungraded(result.report)} answers ungraded${reasons[0] ? ` (${reasons[0].slice(0, 160)})` : ''}; waiting ${judgeWaitMs / 60_000} min, then grading again (${wait}/${judgeWaits})`);
+		// Ungraded judge errors are a grading outage, not a player result (missing rubrics are skipped). Cached verdicts
+		// are reused, so each wait only pays for the answers still missing; the players are not asked again.
+		for (let wait = 1; wait <= maxWaits && args.judge !== 'off'; wait++) {
+			const { retryable, reasons } = await judgeErrorDetails(stage, result.report);
+			if (retryable <= 0) break;
+			say(`${stage}: ${retryable} answers ungraded${reasons[0] ? ` (${reasons[0].slice(0, 160)})` : ''}; waiting ${judgeWaitMs / 60_000} min, then grading again (${wait}/${maxWaits})`);
 			await new Promise((resolve) => setTimeout(resolve, judgeWaitMs));
 			result = await once();
 		}
@@ -311,10 +341,14 @@ try {
 	let result = await compareStage('screen', screenFiles);
 	const firstScreenVerdict = result.report.verdict;
 	stages.at(-1).verdict = firstScreenVerdict;
-	// Ungraded answers are a grading outage, not a player result: grade once more (cached verdicts are reused).
-	if (result.report.coverage?.ungraded > 0 && args.judge !== 'off') {
-		say(`screen has ${result.report.coverage.ungraded} ungraded answers; grading again`);
-		result = await compareStage('screen-regrade', screenFiles);
+	// With --judge-waits 0, retry retryable judge errors once immediately (cached verdicts are reused); when --judge-waits
+	// > 0, compareStage('screen') already ran its retry loop so do not double-wait.
+	if (judgeWaits === 0 && result.report.coverage?.ungraded > 0 && args.judge !== 'off') {
+		const { retryable } = await judgeErrorDetails('screen', result.report);
+		if (retryable > 0) {
+			say(`screen has ${retryable} ungraded answers; grading again`);
+			result = await compareStage('screen-regrade', screenFiles, null, null, { maxWaits: 0 });
+		}
 	}
 	let newScreen = null;
 	// Errored samples have no decision: answer those cases again with fresh samples and screen the completed set anew.

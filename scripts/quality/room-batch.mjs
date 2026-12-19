@@ -53,7 +53,7 @@ import { parseCommands } from './lib/room-batch-core.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
 import { AI_ARM, SCRIPT_ARM, aiRoomCommands, findRefreshedSignIn, selectAiRooms } from './lib/ai-room-lines.mjs';
 import { runBatch } from './lib/room-batch-run.mjs';
-import { boatPool, buildBundle } from './lib/boat-pool.mjs';
+import { BUNDLE_PATHS, boatPool, buildBundle } from './lib/boat-pool.mjs';
 import { extraStartsWanted, warmBoatPool } from './lib/boat-warm.mjs';
 import { parseWindowsHosts, windowsPool } from './lib/windows-pool.mjs';
 
@@ -176,7 +176,9 @@ if (windowsHosts) {
 	// A Windows PC unpacks with its own tar, which has no zstd: the code goes up as a gzip tar, the helper, jars and inputs
 	// as their own files (windows-pool.mjs).
 	const codeTar = path.join(work, 'code.tar');
-	execFileSync('git', ['-C', root, 'archive', '--format=tar', '-o', codeTar, code]);
+	const present = execFileSync('git', ['-C', root, 'ls-tree', '--name-only', code, '--', ...BUNDLE_PATHS], { encoding: 'utf8' })
+		.split('\n').map(line => line.trim()).filter(Boolean);
+	execFileSync('git', ['-C', root, 'archive', '--format=tar', '-o', codeTar, code, ...present]);
 	execFileSync('tar', ['-C', root, '-rf', codeTar, 'coordinator/node_modules']);
 	execFileSync('gzip', ['-1', codeTar]);
 	bundle = { codeTar: `${codeTar}.gz`, helper, jars, inputs };

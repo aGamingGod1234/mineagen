@@ -25,7 +25,7 @@ export function parseClassifier(text) {
 	return { provider, model, effort };
 }
 
-export async function scoreChoices({ cases, runs, classifiers, invoke, cacheFile = null, maxUsd = 20, concurrency = 4, minMoments = 20 }) {
+export async function scoreChoices({ cases, runs, classifiers, invoke, cacheFile = null, maxUsd = 20, concurrency = 8, minMoments = 20 }) {
 	const choiceCases = cases.filter(c => c.expect?.choices);
 	const caseById = new Map(choiceCases.map(c => [c.id, c]));
 	const models = Object.keys(runs);
@@ -35,24 +35,28 @@ export async function scoreChoices({ cases, runs, classifiers, invoke, cacheFile
 	for (const model of models) for (const sample of runs[model]) {
 		if (!caseById.has(sample.caseId)) { skipped.unknownCase++; continue; }
 		if (sampleErrored(sample)) { skipped.errored++; continue; }
-		answers.push({ model, sample, caseDef: caseById.get(sample.caseId), labels: [] });
+		answers.push({ model, sample, caseDef: caseById.get(sample.caseId), labels: new Array(classifiers.length) });
 	}
-	const ledgers = [];
-	for (const config of classifiers) {
+	const byCase = new Map();
+	for (const a of answers) {
+		const group = byCase.get(a.caseDef.id);
+		if (group) group.push(a);
+		else byCase.set(a.caseDef.id, [a]);
+	}
+	const groups = [...byCase.values()];
+	const ledgers = await Promise.all(classifiers.map(async (config, idx) => {
 		const other = config.provider === 'claude' ? 'codex' : 'claude';
 		const judge = createJudge({ playerProvider: other, overrides: { ...config }, task: choiceTask(), cacheFile, maxSpendUsd: maxUsd, concurrency, ...(invoke ? { invoke } : {}) });
-		const byCase = new Map();
-		for (const a of answers) byCase.set(a.caseDef.id, [...(byCase.get(a.caseDef.id) ?? []), a]);
-		await Promise.all([...byCase.values()].map(async group => {
+		await Promise.all(groups.map(async group => {
 			try {
 				const rows = await judge(group[0].caseDef, group.map(a => a.sample));
-				group.forEach((a, i) => a.labels.push(rows[i] ? { label: rows[i].label, rationale: rows[i].rationale, by: `${config.provider}:${config.model}` } : null));
+				group.forEach((a, i) => { a.labels[idx] = rows[i] ? { label: rows[i].label, rationale: rows[i].rationale, by: `${config.provider}:${config.model}` } : null; });
 			} catch (error) {
-				group.forEach(a => a.labels.push({ label: null, error: String(error?.message ?? error).slice(0, 200), by: `${config.provider}:${config.model}` }));
+				group.forEach(a => { a.labels[idx] = { label: null, error: String(error?.message ?? error).slice(0, 200), by: `${config.provider}:${config.model}` }; });
 			}
 		}));
-		ledgers.push({ ...judge.ledger, durationsMs: undefined });
-	}
+		return { ...judge.ledger, durationsMs: undefined };
+	}));
 	const rows = answers.map(a => ({ model: a.model, caseDef: a.caseDef, sample: a.sample.sample, ...combineLabels(a.caseDef, a.labels), classifierLabels: a.labels }));
 	const agreed = rows.filter(r => r.agree === true).length, labelled = rows.filter(r => r.agree !== null).length;
 	return {
@@ -88,7 +92,7 @@ export function choicesMarkdown(result) {
 async function main() {
 	const { values: args } = parseArgs({ options: {
 		cases: { type: 'string', multiple: true }, run: { type: 'string', multiple: true }, out: { type: 'string' }, classifier: { type: 'string', multiple: true },
-		'max-usd': { type: 'string', default: '20' }, 'min-moments': { type: 'string', default: '20' }, 'cache-file': { type: 'string' }, concurrency: { type: 'string', default: '4' },
+		'max-usd': { type: 'string', default: '20' }, 'min-moments': { type: 'string', default: '20' }, 'cache-file': { type: 'string' }, concurrency: { type: 'string', default: '8' },
 	} });
 	if (!args.cases?.length || !args.run?.length || !args.out) { console.error('usage: choices.mjs --cases <file|dir> --run a=<run.json> --run b=<run.json> --out <dir>'); process.exit(2); }
 	const cases = (await Promise.all(args.cases.map(c => loadCases(c)))).flat();

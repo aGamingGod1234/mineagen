@@ -131,7 +131,7 @@ function cleanStage(stage, status, endAt) {
 }
 const compactSample = s => ({ at: s.at, health: s.health, damageTakenCounter: s.damageTakenCounter, deathCounter: s.deathCounter, position: s.position, dimension: s.dimension, counts: resourceCounts(s) });
 
-export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
+export async function scoreStageRun(directory, { rawDirectory = null, report: providedReport = undefined } = {}) {
 	directory = path.resolve(directory);
 	const diagnostics = [], integrity = [];
 	const json = async file => {
@@ -142,16 +142,20 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 			return null;
 		}
 	};
-	const report = await json(path.join(directory, 'long-run.json'));
+	const report = providedReport !== undefined ? providedReport : await json(path.join(directory, 'long-run.json'));
 	const raw = rawDirectory ?? (report?.artifacts && existsSync(report.artifacts) ? await findRaw(report.artifacts) : null) ?? await findRaw(directory);
-	const context = raw ? await json(path.join(raw, 'long-run-context.json')) : null;
-	const runner = raw ? await json(path.join(raw, 'report.json')) : null;
-	const outcome = raw ? await json(path.join(raw, 'quality-run.json')) : null;
-	const manifest = raw ? await json(path.join(raw, 'manifest.json')) : null;
-	const startRecord = await json(path.join(directory, 'long-run-start.json'));
+	const [context, runner, outcome, manifest, startRecord, dirOperatorStop, rawOperatorStop] = await Promise.all([
+		raw ? json(path.join(raw, 'long-run-context.json')) : null,
+		raw ? json(path.join(raw, 'report.json')) : null,
+		raw ? json(path.join(raw, 'quality-run.json')) : null,
+		raw ? json(path.join(raw, 'manifest.json')) : null,
+		json(path.join(directory, 'long-run-start.json')),
+		json(path.join(directory, 'operator-stop.json')),
+		raw ? json(path.join(raw, 'operator-stop.json')) : null,
+	]);
 	const definition = report?.definition ?? context?.definition ?? outcome?.definition ?? startRecord?.definition;
 	const windowMs = report?.windowMs ?? context?.windowMs ?? definition?.durationBudgetMs ?? runner?.budget?.playWindowMs ?? null;
-	let operatorStop = await json(path.join(directory, 'operator-stop.json')) ?? (raw ? await json(path.join(raw, 'operator-stop.json')) : null) ?? report?.operatorStop ?? null;
+	let operatorStop = dirOperatorStop ?? rawOperatorStop ?? report?.operatorStop ?? null;
 	if (!operatorStop) {
 		const done = await readFile(`${directory}.done`, 'utf8').catch(() => '');
 		const stop = done.match(/^stopped\s+(\S+)(?:\s+(.+))?/);
@@ -191,7 +195,7 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 	}, diagnostics);
 	if (!protocol.rows) diagnostics.push('Protocol absent: command arguments, exact perception, rule expiry and controller ownership may be unobservable.');
 	const traceName = raw && resolveJsonlPath(path.join(raw, 'coordinator.jsonl')) ? 'coordinator.jsonl' : 'quality-usage.jsonl';
-	await streamFiles(raw, traceName, row => { if (row.goalRevision >= 1 && row.agentId) agentId ??= row.agentId; }, diagnostics);
+	if (!agentId) await streamFiles(raw, traceName, row => { if (row.goalRevision >= 1 && row.agentId) agentId ??= row.agentId; }, diagnostics);
 	const watchDirs = raw ? [path.join(raw, 'arena-watch'), path.join(raw, 'server', 'arena-watch')] : [];
 	const watchFiles = [];
 	const endsJsonl = (name, suffix) => name.endsWith(suffix) || name.endsWith(`${suffix}.gz`);
@@ -199,7 +203,7 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 		const files = (await readdir(dir).catch(() => [])).filter(n => endsJsonl(n, '-episodes.jsonl') && (!agentId || n.startsWith(agentId))).map(n => path.join(dir, n));
 		if (files.length) { watchFiles.push(...files); break; }
 	}
-	const fatalEpisodes = [];
+	const fatalEpisodes = [], deathEpisodes = [];
 	// One copy of the progress journal: the retained one, else the server's live original (like the episode files).
 	for (const dir of watchDirs) {
 		const files = (await readdir(dir).catch(() => [])).filter(n => endsJsonl(n, '-progress.jsonl') && (!agentId || n.startsWith(agentId)));
@@ -208,7 +212,10 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 	}
 	for (const f of watchFiles) await readJsonl(f, e => {
 		// The episode keeps the vanilla death message (Episode.deathMessage), the cause when no receipt survives.
-		if (e.outcome === 'death') acceptDeath({ at: e.closedAt?.epochMs, cause: e.source?.type ?? e.kind, message: typeof e.deathMessage === 'string' ? e.deathMessage : null, source: 'watcher' });
+		if (e.outcome === 'death') {
+			deathEpisodes.push(e);
+			acceptDeath({ at: e.closedAt?.epochMs, cause: e.source?.type ?? e.kind, message: typeof e.deathMessage === 'string' ? e.deathMessage : null, source: 'watcher' });
+		}
 	});
 	// A run record writes 'unknown' for a death it saw only as a counter step (long-run.mjs): that is no evidence.
 	for (const d of outcome?.metrics?.deathEvents ?? report?.timeline?.deaths ?? []) acceptDeath({ ...d, message: typeof d.cause === 'string' && !/^unknown\b/i.test(d.cause) ? d.cause : null, source: 'run-record' });
@@ -241,9 +248,9 @@ export async function scoreStageRun(directory, { rawDirectory = null } = {}) {
 	const samples = await streamFiles(raw, 'quality-samples.jsonl', consume, diagnostics);
 	if (!samples.files.length && raw && existsSync(path.join(raw, 'quality-samples.json'))) await legacySamples(path.join(raw, 'quality-samples.json'), consume);
 	if (firstDeath) {
-		for (const f of watchFiles) await readJsonl(f, e => {
-			if (e.outcome === 'death' && Math.abs((e.closedAt?.epochMs ?? Infinity) - firstDeath.at) < 2500) fatalEpisodes.push(e);
-		});
+		for (const e of deathEpisodes) {
+			if (Math.abs((e.closedAt?.epochMs ?? Infinity) - firstDeath.at) < 2500) fatalEpisodes.push(e);
+		}
 	}
 	const fatalStart = fatalEpisodes.reduce((t, e) => Math.min(t, e.perceived?.firstObservedAt ?? e.openedAt?.epochMs ?? t), firstDeath?.at ?? Infinity);
 	const deathTrace = firstDeath ? { death: firstDeath, encounterStartAt: fatalEpisodes.length && finite(fatalStart) ? fatalStart : null,

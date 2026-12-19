@@ -205,34 +205,38 @@ export async function collectRun(dir) {
 		cells.delete(key); cells.set(key, cell);
 		if (cells.size > MAX_KNOWN) cells.delete(cells.keys().next().value);
 	};
-	const replayed = await replay(dir, {
-		onCommand: (payload, at) => commands.push({ at, actionType: payload.actionType }),
-		onResult: (payload, command, at) => results.push({ at, actionType: command.actionType, state: payload.state, reasonCode: payload.reasonCode ?? null }),
-		onObservation: ({ at, wire, observation, views, record }) => {
-			dim = observation.world?.dimension ?? wire.world?.dimension ?? dim;
-			for (const row of observedTargets(wire)) remember(row.kind, { ...row, dim, at });
-			const isDead = observation.player?.dead === true;
-			if (isDead && !dead) deaths++;
-			dead = isDead;
-			if (at - lastSample < SAMPLE_MS) return;
-			lastSample = at;
-			const snapshot = views.snapshot(record), focus = focusStep(snapshot.plan, views.intent(record));
-			const pos = positionOf(observation);
-			const knownDist = {};
-			for (const kind of stepTargets(focus?.check)) {
-				let best = null;
-				if (pos) for (const cell of known.get(kind)?.values() ?? []) {
-					if (cell.dim !== dim) continue;
-					const d = Math.hypot(cell.x + 0.5 - pos.x, cell.y + 0.5 - pos.y, cell.z + 0.5 - pos.z);
-					if (best === null || d < best) best = d;
+	const [replayed, progress, wakes, tools] = await Promise.all([
+		replay(dir, {
+			onCommand: (payload, at) => commands.push({ at, actionType: payload.actionType }),
+			onResult: (payload, command, at) => results.push({ at, actionType: command.actionType, state: payload.state, reasonCode: payload.reasonCode ?? null }),
+			onObservation: ({ at, wire, observation, views, record }) => {
+				dim = observation.world?.dimension ?? wire.world?.dimension ?? dim;
+				for (const row of observedTargets(wire)) remember(row.kind, { ...row, dim, at });
+				const isDead = observation.player?.dead === true;
+				if (isDead && !dead) deaths++;
+				dead = isDead;
+				if (at - lastSample < SAMPLE_MS) return;
+				lastSample = at;
+				const snapshot = views.snapshot(record), focus = focusStep(snapshot.plan, views.intent(record));
+				const pos = positionOf(observation);
+				const knownDist = {};
+				for (const kind of stepTargets(focus?.check)) {
+					let best = null;
+					if (pos) for (const cell of known.get(kind)?.values() ?? []) {
+						if (cell.dim !== dim) continue;
+						const d = Math.hypot(cell.x + 0.5 - pos.x, cell.y + 0.5 - pos.y, cell.z + 0.5 - pos.z);
+						if (best === null || d < best) best = d;
+					}
+					knownDist[kind] = best === null ? null : Math.round(best * 10) / 10;
 				}
-				knownDist[kind] = best === null ? null : Math.round(best * 10) / 10;
-			}
-			samples.push({ at, dim, pos, deaths, plan: Boolean(snapshot.plan?.steps?.length), focus: focus ? { id: focus.id, label: focus.label, check: focus.check ?? null } : null,
-				action: wire.currentAction?.active ? wire.currentAction.actionType : null, knownDist });
-		},
-	});
-	const [progress, wakes, tools] = await Promise.all([readProgress(dir), readWakes(dir), readToolCalls(dir)]);
+				samples.push({ at, dim, pos, deaths, plan: Boolean(snapshot.plan?.steps?.length), focus: focus ? { id: focus.id, label: focus.label, check: focus.check ?? null } : null,
+					action: wire.currentAction?.active ? wire.currentAction.actionType : null, knownDist });
+			},
+		}),
+		readProgress(dir),
+		readWakes(dir),
+		readToolCalls(dir),
+	]);
 	try { agentId = JSON.parse(await readFile(path.join(dir, 'quality-run.json'), 'utf8')).agentId ?? null; } catch { /* optional */ }
 	const ids = [...new Set(progress.map(p => p.agentId))];
 	const truth = ids.length > 1 && agentId ? progress.filter(p => p.agentId === agentId) : progress;

@@ -393,7 +393,8 @@ try {
 		await setReflexes([{ id: 'table-eat', kind: 'stance', priority: 3, when: [{ type: 'hunger_below', value: 18 }, { type: 'hostile_near', within: 8, not: true }], do: { type: 'eat' }, cooldownS: 20 }]);
 		const craftStillActive = (await observe()).currentAction?.active === true;
 		// Well past the craft's own 30 s: a craft held paused by a meal that never starts has no result in this window.
-		const crafted = await Promise.race([craft.result, rate.clock.sleep(60000).then(() => null)]);
+		const craftWait = new AbortController();
+		const crafted = await Promise.race([craft.result, rate.clock.sleep(60000, { signal: craftWait.signal }).then(() => null)]).finally(() => craftWait.abort());
 		await rate.clock.sleep(500); o = await observe();
 		const tick = await played();
 		const rows = events(o, 'table-eat');

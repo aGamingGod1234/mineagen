@@ -105,7 +105,17 @@ export async function readStart(command, agent, spec, { sight = null } = {}) {
 	if (spec.footing) {
 		for (const cell of ['feet', 'head']) {
 			const facts = {};
-			for (const bad of spec.footing.notIn ?? []) {
+			const notIn = spec.footing.notIn ?? [];
+			if (notIn.length) {
+				for (const bad of notIn) if (bad !== 'leaves' && bad !== 'fluid') throw new Error(`readStart cannot test ${bad} (leaves or fluid)`);
+				// An air cell (air, cave_air, void_air) cannot hold leaves or any fluid/waterlogged block.
+				if (await at('#minecraft:air', cell) === true) {
+					for (const bad of notIn) facts[bad] = false;
+					start[cell] = facts;
+					continue;
+				}
+			}
+			for (const bad of notIn) {
 				if (bad === 'leaves') facts.leaves = await at('#minecraft:leaves', cell);
 				else if (bad === 'fluid') {
 					// Water also fills underwater plants, bubble columns and waterlogged blocks; a block with a waterlogged state
@@ -118,7 +128,6 @@ export async function readStart(command, agent, spec, { sight = null } = {}) {
 					}
 					facts.fluid = found || (unknown ? null : false);
 				}
-				else throw new Error(`readStart cannot test ${bad} (leaves or fluid)`);
 			}
 			start[cell] = facts;
 		}
