@@ -28,7 +28,7 @@ async function launch(t, { provider = 'claude', holdTool = false, initialDanger 
 		planner.interruptions.push(agentId);
 		turns.at(-1).reject(Object.assign(new Error('interrupted'), { code: 'STALE_PLAN' }));
 	};
-	const run = await start({ registry, planner, config, initialRegistry: [{ ...record(), provider, model: provider === 'claude' ? 'claude-opus-5-5' : 'gpt-6.1-sol' }],
+	const run = await start({ registry, planner, config, dangerSteerIntervalMs: 20, initialRegistry: [{ ...record(), provider, model: provider === 'claude' ? 'claude-opus-5-5' : 'gpt-6.1-sol' }],
 		controlNow: () => now, traceWriter: { write: (event, details) => traces.push({ event, ...details }) } });
 	t.after(async () => { for (const turn of turns) turn.resolve({ toolCalls: 0 }); await run.coordinator.stop(); });
 	run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Get food.', goalSpec: immutableGoalSpec('Get food.') } });

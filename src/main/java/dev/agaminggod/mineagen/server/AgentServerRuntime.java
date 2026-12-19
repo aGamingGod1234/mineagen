@@ -61,11 +61,11 @@ public final class AgentServerRuntime {
 	private static final Map<Path, CachedExplicitSecretObservation> EXPLICIT_SECRET_OBSERVATIONS = new ConcurrentHashMap<>();
 	private static final long PLANNING_UPDATE_INTERVAL_MS = 30_000L;
 	private static final long COORDINATOR_STATUS_MAXIMUM_AGE_MS = 2_500L;
-	private static final long MISSING_SECRET_RECHECK_NANOS = 250_000_000L;
+	static final long MISSING_SECRET_RECHECK_NANOS = 250_000_000L;
 	// Metadata alone misses a rotation that keeps the size and modification time (cp -p, robocopy), so the content is
 	// re-read at least this often. The window bounds how long a same-size, same-time rotation goes unnoticed.
 	static final long EXPLICIT_SECRET_REHASH_INTERVAL_MS = 1_000L;
-	private static final long EXPLICIT_SECRET_REHASH_NANOS = EXPLICIT_SECRET_REHASH_INTERVAL_MS * 1_000_000L;
+	static final long EXPLICIT_SECRET_REHASH_NANOS = EXPLICIT_SECRET_REHASH_INTERVAL_MS * 1_000_000L;
 	private static final int MIN_EXPLICIT_SECRET_CHARACTERS = 32;
 	private static final int MAX_EXPLICIT_SECRET_CHARACTERS = 512;
 	private static boolean registered;
@@ -346,6 +346,14 @@ public final class AgentServerRuntime {
 
 	static Object explicitSecretCacheEntryForVerification(Path path) {
 		return EXPLICIT_SECRET_OBSERVATIONS.get(path.toAbsolutePath().normalize());
+	}
+
+	static void ageExplicitSecretCacheForVerification(Path path, long deltaNanos) {
+		Path normalized = path.toAbsolutePath().normalize();
+		EXPLICIT_SECRET_OBSERVATIONS.computeIfPresent(normalized, (key, cached) -> new CachedExplicitSecretObservation(
+				cached.present(), cached.size(), cached.lastModified(),
+				cached.checkedAtNanos() - deltaNanos, cached.observation()
+		));
 	}
 
 	static String explicitSecretContentFingerprint(Path path) throws IOException {

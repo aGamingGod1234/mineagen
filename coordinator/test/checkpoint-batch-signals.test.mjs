@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import { script, setup, posixOnly, leftSignIns } from './checkpoint-batch-fixture.mjs';
 
 // How scripts/quality/checkpoint-batch.mjs ends its games, copies them home and cleans up on SIGTERM, against the fake boat
 // CLI in checkpoint-batch-fixture.mjs.
+
+describe('checkpoint batch signals', { concurrency: 3 }, () => {
 
 test('checkpoint batch ends its running games and cleans up at once on SIGTERM', posixOnly, async () => {
 	const root = setup();
@@ -105,7 +107,7 @@ test('checkpoint batch copies the replay and world again at the end when SIGTERM
 	writeFileSync(path.join(root, 'RECORD'), ''); writeFileSync(path.join(root, 'bx_bbbbbbbb/BROKEN'), ''); writeFileSync(path.join(root, 'bx_aaaaaaaa/HANG'), '');
 	writeFileSync(path.join(root, 'STALLSALVAGE'), '');
 	const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '20', CHECKPOINT_SIGNAL_BUDGET_MS: '3000' }, stdio: ['ignore', 'pipe', 'pipe'] });
+		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '20', CHECKPOINT_SIGNAL_BUDGET_MS: '15000' }, stdio: ['ignore', 'pipe', 'pipe'] });
 	try {
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		const stalled = path.join(root, 'salvage-stalled');
@@ -121,7 +123,7 @@ test('checkpoint batch copies the replay and world again at the end when SIGTERM
 		assert.equal(leftSignIns(root), '0');
 	} finally {
 		child.kill('SIGKILL');
-		for (const pattern of [`${root}/bin/boat`, '^sleep 299$', `${root}/bx_`]) { try { execFileSync('pkill', ['-f', pattern]); } catch {} }
+		for (const pattern of [`${root}/bin/boat`, `sleep 299 # ${root}`, `${root}/bx_`]) { try { execFileSync('pkill', ['-f', pattern]); } catch {} }
 		rmSync(root, { recursive: true, force: true });
 	}
 });
@@ -131,7 +133,7 @@ test('checkpoint batch copies what a finished game already packed when SIGTERM c
 	writeFileSync(path.join(root, 'RECORD'), ''); writeFileSync(path.join(root, 'bx_bbbbbbbb/HANG'), ''); writeFileSync(path.join(root, 'STALLFETCH'), '');
 	// bx_aaaaaaaa's game finishes and its normal copy hangs; bx_bbbbbbbb's game runs on.
 	const child = spawn('node', [script, '--plan', path.join(root, 'plan.json'), '--out', path.join(root, 'out')], {
-		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '20', CHECKPOINT_SIGNAL_BUDGET_MS: '3000' }, stdio: ['ignore', 'pipe', 'pipe'] });
+		env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '20', CHECKPOINT_SIGNAL_BUDGET_MS: '15000' }, stdio: ['ignore', 'pipe', 'pipe'] });
 	try {
 		const exited = new Promise(resolve => child.on('exit', resolve));
 		const stalled = path.join(root, 'fetch-stalled');
@@ -149,7 +151,9 @@ test('checkpoint batch copies what a finished game already packed when SIGTERM c
 		assert.equal(leftSignIns(root), '0');
 	} finally {
 		child.kill('SIGKILL');
-		for (const pattern of [`${root}/bin/boat`, '^sleep 299$', `${root}/bx_`]) { try { execFileSync('pkill', ['-f', pattern]); } catch {} }
+		for (const pattern of [`${root}/bin/boat`, `sleep 299 # ${root}`, `${root}/bx_`]) { try { execFileSync('pkill', ['-f', pattern]); } catch {} }
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
 });

@@ -180,20 +180,20 @@ test('checkpoint batch launches each arm with its own model and effort', posixOn
 
 test('checkpoint batch judges each game\'s model health from its copied journals: a slow model\'s games score unknown and count apart', posixOnly, async () => {
 	const root = setup();
+	const healthyRoot = setup();
 	writeFileSync(path.join(root, 'SLOW_MODEL'), '');
 	try {
-		await runAsync(root);
+		await Promise.all([runAsync(root), runAsync(healthyRoot)]);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.ok(state.games.every(g => g.state === 'done' && !g.score.known && g.score.invalidModel && g.score.health.answers.count === 5), 'every game judged invalid');
 		assert.match(readFileSync(path.join(root, 'out/batch.log'), 'utf8'), /finished nether-r1-main: .*; model invalid: slow model: median answer 10\.0 s \(over 6 s\)/);
 		assert.match(readFileSync(path.join(root, 'out/summary.txt'), 'utf8'), /0\/2 games scored, 2 invalid \(slow or failing model\)/);
-	} finally { rmSync(root, { recursive: true, force: true }); }
-	const healthyRoot = setup();
-	try {
-		await runAsync(healthyRoot);
 		const healthy = JSON.parse(readFileSync(path.join(healthyRoot, 'out/state.json'), 'utf8'));
 		assert.ok(healthy.games.every(g => g.score.known && g.score.health.verdict === 'valid'), 'a healthy model\'s games score as before, with the block');
-	} finally { rmSync(healthyRoot, { recursive: true, force: true }); }
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+		rmSync(healthyRoot, { recursive: true, force: true });
+	}
 });
 
 test('checkpoint batch stops a game that stalls at the start and plays it again on the next sign-in', posixOnly, async () => {
@@ -226,8 +226,17 @@ test('checkpoint batch makes the machines asked for in ADD_MACHINES mid-run and 
 	for (const id of ['bx_aaaaaaaa', 'bx_bbbbbbbb']) writeFileSync(path.join(root, id, 'SLOW'), '');
 	try {
 		// The out folder must start empty, so the request goes in once the batch has begun.
-		execFileSync('bash', ['-c', `(until [ -f "${root}/out/batch.log" ]; do sleep 0.05; done; echo 5 > "${root}/out/ADD_MACHINES") & node ${JSON.stringify(path.resolve('../scripts/quality/checkpoint-batch.mjs'))} --plan ${root}/plan.json --out ${root}/out; wait`], {
-			env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, BOAT_BIN: path.join(root, 'bin/boat'), FAKE_BOAT_ROOT: root, CHECKPOINT_POLL_MS: '200' }, encoding: 'utf8', timeout: 120_000 });
+		let stopped = false;
+		const watcher = (async () => {
+			while (!stopped && !existsSync(path.join(root, 'out/batch.log'))) await new Promise(r => setTimeout(r, 20));
+			if (!stopped) writeFileSync(path.join(root, 'out/ADD_MACHINES'), '5\n');
+		})();
+		try {
+			await runAsync(root, { CHECKPOINT_POLL_MS: '100' });
+		} finally {
+			stopped = true;
+			await watcher;
+		}
 		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
 		const added = Number(log.match(/adding (\d+) machines? \(asked for 5\)/)?.[1]);
 		assert.ok(added >= 1 && added <= 2, `made at most the queued games' worth of machines: ${added}`);
@@ -258,7 +267,9 @@ test('checkpoint batch puts a game back in the queue when its launch never ran, 
 	const root = setup();
 	writeFileSync(path.join(root, 'NODONE'), '');
 	try {
-		await runAsync(root);
+		// Give both machines' first-attempt NODONE launches time to exit before the first poll so one machine does not
+		// poll early, pick a third unattempted game, and hit two empty launches in a row under CI load.
+		await runAsync(root, { CHECKPOINT_POLL_MS: '200' });
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
 		assert.ok(state.games.every(g => g.attempts === 2));
@@ -348,6 +359,8 @@ test('checkpoint batch treats an empty meter reading as unreadable and plays eve
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+});
+
 test('removing a sign-in tolerates missing files and folders but rejects a removal that fails', posixOnly, async t => {
 	const root = setup();
 	const home = path.join(root, 'bx_aaaaaaaa');
@@ -375,6 +388,4 @@ test('removing a sign-in tolerates missing files and folders but rejects a remov
 		for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 		rmSync(root, { recursive: true, force: true });
 	}
-});
-
 });

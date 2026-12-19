@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import { script, setup, posixOnly } from './checkpoint-batch-fixture.mjs';
 
 // How scripts/quality/checkpoint-batch.mjs keeps its cleanup inside the signal budget when ssh or a drop stalls after SIGTERM,
 // against the fake boat CLI in checkpoint-batch-fixture.mjs.
+
+describe('checkpoint batch signal budget', { concurrency: 3 }, () => {
 
 test('checkpoint batch keeps the first cleanup pass inside the signal\'s budget when ssh stalls after SIGTERM', posixOnly, async () => {
 	const root = setup();
@@ -34,7 +36,7 @@ test('checkpoint batch keeps the first cleanup pass inside the signal\'s budget 
 		assert.deepEqual(readFileSync(path.join(root, 'deleted.log'), 'utf8').trim().split('\n').sort(), ['bx_aaaaaaaa', 'bx_bbbbbbbb']);
 	} finally {
 		child.kill('SIGKILL');
-		for (const pattern of [`${root}/bin/boat`, '^sleep 300[.]5$', `${root}/bx_`]) { try { execFileSync('pkill', ['-f', pattern]); } catch {} }
+		for (const pattern of [`${root}/bin/boat`, `sleep 300[.]5 # ${root}`, `${root}/bx_`]) { try { execFileSync('pkill', ['-f', pattern]); } catch {} }
 		rmSync(root, { recursive: true, force: true });
 	}
 });
@@ -57,7 +59,7 @@ test('checkpoint batch cuts a stalled retirement on SIGTERM and still deletes th
 		assert.deepEqual(readFileSync(path.join(root, 'deleted.log'), 'utf8').trim().split('\n').sort(), ['bx_aaaaaaaa', 'bx_bbbbbbbb']);
 	} finally {
 		child.kill('SIGKILL');
-		for (const pattern of [`${root}/bin/boat`, '^sleep 300[.]5$', `${root}/bx_`]) { try { execFileSync('pkill', ['-f', pattern]); } catch {} }
+		for (const pattern of [`${root}/bin/boat`, `sleep 300[.]5 # ${root}`, `${root}/bx_`]) { try { execFileSync('pkill', ['-f', pattern]); } catch {} }
 		rmSync(root, { recursive: true, force: true });
 	}
 });
@@ -89,7 +91,9 @@ test('checkpoint batch cuts a stalled drop of a lost machine on SIGTERM and stil
 		assert.deepEqual(readFileSync(path.join(root, 'deleted.log'), 'utf8').trim().split('\n').sort(), ['bx_aaaaaaaa', 'bx_bbbbbbbb']);
 	} finally {
 		child.kill('SIGKILL');
-		for (const pattern of [`${root}/bin/boat`, '^sleep 300[.]5$', `${root}/bx_`]) { try { execFileSync('pkill', ['-f', pattern]); } catch {} }
+		for (const pattern of [`${root}/bin/boat`, `sleep 300[.]5 # ${root}`, `${root}/bx_`]) { try { execFileSync('pkill', ['-f', pattern]); } catch {} }
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
 });

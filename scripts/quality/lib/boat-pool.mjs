@@ -10,20 +10,30 @@
 // carries about 2.8 MB/s, while `boat exec` (over the boat API, real exit codes) answers in about 0.4 s but takes no
 // input. So a machine gets everything in one ssh with the bundle on its input (prepare), a room starts with one exec,
 // and one ssh both waits for the room's end and brings its folder back (poll).
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { PACK_EXCLUDES } from './room-batch-core.mjs';
 
 let customBoatRunner = null;
+const boatRunnerStorage = new AsyncLocalStorage();
 /** Test hook: overrides spawning the boat CLI in-process (pass null to restore). */
 export function setBoatRunner(runner) { customBoatRunner = runner; }
+/** Test hook: scopes a custom boat CLI runner to an async execution tree without mutating process globals. */
+export function withBoatRunner(runner, fn) { return boatRunnerStorage.run(runner, fn); }
+/** Test hook: binds a custom boat CLI runner to the current async execution context. */
+export function enterBoatRunner(runner) { boatRunnerStorage.enterWith(runner); }
+export function currentBoatRunner() { return boatRunnerStorage.getStore() ?? null; }
 
-export function boat(args, { timeoutMs = 10 * 60_000, input = null, binary = false, anyExit = false, signal = null } = {}) {
-	if (customBoatRunner) return customBoatRunner(args, { timeoutMs, input, binary, anyExit, signal });
+export function boat(args, { timeoutMs = 10 * 60_000, input = null, binary = false, anyExit = false, signal = null, env = null } = {}) {
+	const scoped = boatRunnerStorage.getStore();
+	const runner = scoped === undefined ? customBoatRunner : scoped;
+	if (runner) return runner(args, { timeoutMs, input, binary, anyExit, signal });
 	return new Promise((resolve, reject) => {
 		if (signal?.aborted) { reject(new Error('stopped')); return; }
-		const child = spawn(process.env.BOAT_BIN ?? 'boat', ['--no-update', ...args], { stdio: [input === null ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+		const spawnEnv = env ?? process.env;
+		const child = spawn(spawnEnv.BOAT_BIN ?? 'boat', ['--no-update', ...args], { stdio: [input === null ? 'ignore' : 'pipe', 'pipe', 'pipe'], env: spawnEnv });
 		const chunks = [];
 		let stderr = '';
 		child.stdout.on('data', chunk => { chunks.push(chunk); });

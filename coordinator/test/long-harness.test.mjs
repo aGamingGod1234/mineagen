@@ -38,7 +38,7 @@ test('live journal survives rotation to a larger file and split UTF-8, preservin
 
 test('streamed JSONL writer and reader handle captures larger than V8 maximum string length', async () => fixture(async dir => {
 	const module = new URL('../src/benchmark/jsonl-stream.mjs', import.meta.url).href;
-	const result = spawnSync(process.execPath, ['--max-old-space-size=64', '--input-type=module', '-e', `
+	const result = spawnSync(process.execPath, ['--max-old-space-size=128', '--input-type=module', '-e', `
 		import { constants } from 'node:buffer';
 		import { writeJsonl, readJsonl } from ${JSON.stringify(module)};
 		const row = { padding: 'x'.repeat(1024 * 1024) };

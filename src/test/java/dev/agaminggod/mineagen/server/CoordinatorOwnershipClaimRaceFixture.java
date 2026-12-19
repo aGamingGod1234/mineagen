@@ -21,25 +21,61 @@ final class CoordinatorOwnershipClaimRaceFixture {
 		String launchId = arguments[2];
 		Path signals = Path.of(arguments[3]);
 		String name = arguments[4];
-		String javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-		Process child = new ProcessBuilder(javaExecutable, "-cp", System.getProperty("java.class.path"),
-				CoordinatorProcessFixture.class.getName(), main.toString()).start();
-		String outcome;
+		Process child = startSleeper(main);
 		try {
-			CoordinatorProcessOwnership.record(root, new PausingProcess(child, signals, name), main,
-					"a".repeat(64), launchId, CoordinatorProcessOwnership.SupervisorIdentity.create());
-			outcome = "CLAIMED " + child.pid();
-		} catch (java.io.IOException conflict) {
-			// A rejected launch retires its own coordinator, as the supervisor does after a failed record.
+			String outcome;
+			try {
+				Files.writeString(signals.resolve(name + ".entering"), "entering", StandardCharsets.UTF_8);
+				CoordinatorProcessOwnership.record(root, new PausingProcess(child, signals, name), main,
+						"a".repeat(64), launchId, CoordinatorProcessOwnership.SupervisorIdentity.create());
+				outcome = "CLAIMED " + child.pid();
+			} catch (java.io.IOException conflict) {
+				// A rejected launch retires its own coordinator, as the supervisor does after a failed record.
+				stopChild(child);
+				outcome = "CONFLICT " + child.pid();
+			}
+			Path pending = signals.resolve(name + ".outcome.tmp");
+			Files.writeString(pending, outcome, StandardCharsets.UTF_8);
+			Files.move(pending, signals.resolve(name + ".outcome"), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+			awaitFile(signals.resolve("stop"), 60_000L);
+		} finally {
+			stopChild(child);
+		}
+	}
+
+	private static Process startSleeper(Path main) throws Exception {
+		if (!isWindows()) {
+			Process process = new ProcessBuilder(
+					"/bin/sh", "-c",
+					"trap 'kill $p 2>/dev/null; exit 0' TERM INT; printf R; sleep 60 </dev/null >/dev/null 2>&1 & p=$!; wait $p",
+					"_", main.toString()
+			).start();
+			if (process.getInputStream().read() != 'R') {
+				stopChild(process);
+				throw new AssertionError("claim race sleeper did not signal readiness");
+			}
+			return process;
+		}
+		String javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java.exe").toString();
+		return new ProcessBuilder(
+				javaExecutable, "-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
+				"-cp", System.getProperty("java.class.path"),
+				CoordinatorProcessFixture.class.getName(), main.toString()
+		).start();
+	}
+
+	private static void stopChild(Process child) throws InterruptedException {
+		if (child == null || !child.isAlive()) return;
+		child.destroy();
+		if (!child.waitFor(2, TimeUnit.SECONDS)) {
+			child.toHandle().descendants().forEach(ProcessHandle::destroyForcibly);
 			child.destroyForcibly();
 			child.waitFor(5, TimeUnit.SECONDS);
-			outcome = "CONFLICT " + child.pid();
 		}
-		Path pending = signals.resolve(name + ".outcome.tmp");
-		Files.writeString(pending, outcome, StandardCharsets.UTF_8);
-		Files.move(pending, signals.resolve(name + ".outcome"), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-		awaitFile(signals.resolve("stop"), 60_000L);
-		child.destroyForcibly();
+	}
+
+	private static boolean isWindows() {
+		return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
 	}
 
 	private static boolean awaitFile(Path file, long timeoutMs) throws InterruptedException {

@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -8,14 +8,37 @@ import { armTotals, formatSummary, mergeArms, parseCommands, plannedOf, repeatGr
 import { runBatch, serverModsLine } from '../../scripts/quality/lib/room-batch-run.mjs';
 import { regionFiles, slimRoom } from '../../scripts/quality/lib/room-worlds.mjs';
 import { cutoffTime, nextClockTime, nextSlot, parseWindowsHosts, pastCutoff, portClashes, slotPortBase, windowsBatchDir, windowsPath, windowsPool } from '../../scripts/quality/lib/windows-pool.mjs';
-import { BUNDLE_PATHS, PACK_EXCLUDES, boat as defaultBoat, buildBundle, hasZstd, launchScript, prepareScript, readWait, setBoatRunner, waitAndPackScript } from '../../scripts/quality/lib/boat-pool.mjs';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { BUNDLE_PATHS, PACK_EXCLUDES, boat as defaultBoat, buildBundle, currentBoatRunner, enterBoatRunner, hasZstd, launchScript, prepareScript, readWait, setBoatRunner, waitAndPackScript, withBoatRunner } from '../../scripts/quality/lib/boat-pool.mjs';
+import { runBoatPoolCli } from '../../scripts/quality/boat-pool.mjs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 
 const LINE = 'node scripts/quality/test-build-live.mjs scripts/quality/carve-hidden-fluid-spots.json $OUT $JAR --descriptive';
 const room = name => ({ room: name, lines: [{ arm: 'new', env: {}, args: [] }, { arm: 'old', env: {}, args: [] }], planned: 1 });
+async function writeRoom(out, roomName, arm, rows, planned = rows.length) {
+	const dir = path.join(out, 'rooms', roomName, arm);
+	await mkdir(dir, { recursive: true });
+	await writeFile(path.join(dir, 'result.json'), JSON.stringify(rows));
+	await writeFile(path.join(dir, 'result-summary.json'), JSON.stringify({ planned }));
+}
+const row = (name, extra = {}) => ({ name, startedAt: 1, finishedAt: 2, pass: true, deaths: 0, damageTaken: 0, ...extra });
+const fakeWindows = ({ claim = async () => JSON.stringify({ node: 'C:\\node.exe', excluded: '' }), uploads = [], scripts = [], jars = { new: '/tmp/n.jar' } } = {}) => windowsPool({
+	hosts: [{ host: 'pc-a', slots: 1, slotBase: 0 }],
+	batchName: 'win-case',
+	bundle: { codeTar: '/tmp/c.tgz', helper: '/tmp/h.mjs', jars, inputs: [] },
+	log: () => {},
+	runUpload: async (host, local) => { uploads.push(local); },
+	runDownload: async () => {},
+	runPs: async (host, script) => {
+		const kind = script.includes('ConvertTo-Json') ? 'claim' : script.includes('refusing to delete outside batches root') ? 'clean' : 'other';
+		scripts.push(kind);
+		return kind === 'claim' ? claim(script) : '';
+	},
+});
+
+describe('room-batch unit', { concurrency: 8 }, () => {
 
 test('a room line runs once per arm, an arm line overrides it, and bad lines are refused', () => {
 	const rooms = parseCommands(`# comment\n\n@lava BUILD_ONLY=a,b ${LINE}\n@water BUILD_ONLY=w ${LINE}\n@water:old BUILD_ONLY=w EXTRA="x y" ${LINE}\n`, ['new', 'old']);
@@ -104,14 +127,6 @@ test('a replacement machine takes the re-queued room when the only machine dies'
 	assert.deepEqual(log, ['w1:a', 'w1-again:a', 'w1-again:b']);
 	assert.ok(outcomes.every(outcome => !outcome.lost));
 });
-
-async function writeRoom(out, roomName, arm, rows, planned = rows.length) {
-	const dir = path.join(out, 'rooms', roomName, arm);
-	await mkdir(dir, { recursive: true });
-	await writeFile(path.join(dir, 'result.json'), JSON.stringify(rows));
-	await writeFile(path.join(dir, 'result-summary.json'), JSON.stringify({ planned }));
-}
-const row = (name, extra = {}) => ({ name, startedAt: 1, finishedAt: 2, pass: true, deaths: 0, damageTaken: 0, ...extra });
 
 test('the merge keeps room folders, counts a lost room as notStarted and calls the arm INVALID', async () => {
 	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-merge-'));
@@ -716,7 +731,7 @@ test('the batch bundle holds every file the live fixtures import and every repos
 });
 
 for (const zstd of [true, false]) test(`a ${zstd ? 'zstd' : 'gzip'} bundle unpacks on the machine side into code, helper, jars and inputs, and prepare checks the image`, { skip: process.platform === 'win32' || !existsSync(path.join(repoRoot, '.git')) || (zstd && !hasZstd()) }, async () => {
-	const dir = await mkdtemp(path.join(os.tmpdir(), 'room-batch-bundle-'));
+	const dir = await mkdtemp(path.join(bulkTempRoot, 'room-batch-bundle-'));
 	try {
 		await mkdir(path.join(dir, 'local'));
 		for (const [name, text] of [['new.jar', 'new jar'], ['old.jar', 'old jar'], ['spots.json', '[]']]) await writeFile(path.join(dir, 'local', name), text);
@@ -1126,20 +1141,6 @@ test('a row that ran safely but missed its bar counts and reads as a fail, as th
 	} finally { await rm(out, { recursive: true, force: true }); }
 });
 
-const fakeWindows = ({ claim = async () => JSON.stringify({ node: 'C:\\node.exe', excluded: '' }), uploads = [], scripts = [], jars = { new: '/tmp/n.jar' } } = {}) => windowsPool({
-	hosts: [{ host: 'pc-a', slots: 1, slotBase: 0 }],
-	batchName: 'win-case',
-	bundle: { codeTar: '/tmp/c.tgz', helper: '/tmp/h.mjs', jars, inputs: [] },
-	log: () => {},
-	runUpload: async (host, local) => { uploads.push(local); },
-	runDownload: async () => {},
-	runPs: async (host, script) => {
-		const kind = script.includes('ConvertTo-Json') ? 'claim' : script.includes('refusing to delete outside batches root') ? 'clean' : 'other';
-		scripts.push(kind);
-		return kind === 'claim' ? claim(script) : '';
-	},
-});
-
 test('windowsPool refuses arm names that differ only in case', () => {
 	assert.throws(() => fakeWindows({ jars: { A: '/tmp/a.jar', a: '/tmp/b.jar' } }), /differ in more than case/);
 });
@@ -1186,6 +1187,8 @@ test('windowsPool deletes a batch folder whose claim made it but never answered'
 	assert.deepEqual(scripts, ['claim', 'other', 'clean'], 'the folder the claim may have made is deleted');
 });
 
+}); // end concurrent room-batch unit tests
+
 // The warm pool against a fake boat: sandboxes are files, exec runs the script here with HOME at the sandbox's own folder.
 const FAKE_BOAT = `import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -1203,7 +1206,7 @@ const save = box => writeFileSync(path.join(boxes, box.id + '.json'), JSON.strin
 const out = value => console.log(JSON.stringify(value));
 const [command, id] = args;
 if (command === 'new') {
-	if (process.env.FAKE_BOAT_LIMIT_ONCE && !existsSync(path.join(dir, 'limited'))) { writeFileSync(path.join(dir, 'limited'), '1'); console.error('429 rate_limited: the start limit for this minute is full, retryAfterSeconds 1'); process.exit(1); }
+	if (process.env.FAKE_BOAT_LIMIT_ONCE && !existsSync(path.join(dir, 'limited'))) { writeFileSync(path.join(dir, 'limited'), '1'); console.error('429 rate_limited: the start limit for this minute is full, retryAfterSeconds 0.05'); process.exit(1); }
 	const box = { id: 'bx_' + randomBytes(4).toString('hex'), name: opt('--name'), type: opt('--type'), state: 'idle', createdAt: iso(Date.now()), archiveAfter: iso(Date.now() + Number(opt('--ttl')) * 1000) };
 	mkdirSync(path.join(home(box.id), 'rooms/jdk/bin'), { recursive: true });
 	mkdirSync(path.join(home(box.id), 'rooms/template-26.3'), { recursive: true });
@@ -1224,7 +1227,18 @@ else if (command === 'exec') {
 } else { console.error('fake boat cannot ' + command); process.exit(1); }
 `;
 
-function runFakeBoatInProcess(rawArgs, { dir, binary = false, anyExit = false } = {}) {
+function execBashAsync(script, env) {
+	return new Promise((resolve) => {
+		const child = spawn('bash', ['-c', script], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+		let stdout = '', stderr = '';
+		child.stdout.on('data', chunk => { stdout += chunk; });
+		child.stderr.on('data', chunk => { stderr += chunk; });
+		child.on('error', error => resolve({ status: 1, stdout, stderr: `${stderr}\n${error.message}` }));
+		child.on('close', code => resolve({ status: code ?? 1, stdout, stderr }));
+	});
+}
+
+async function runFakeBoatInProcess(rawArgs, { dir, env = {}, binary = false, anyExit = false } = {}) {
 	const boxes = path.join(dir, 'sandboxes');
 	mkdirSync(boxes, { recursive: true });
 	const args = rawArgs.filter(arg => arg !== '--no-update');
@@ -1234,11 +1248,12 @@ function runFakeBoatInProcess(rawArgs, { dir, binary = false, anyExit = false } 
 	const home = id => path.join(dir, 'homes', id);
 	const read = id => existsSync(path.join(boxes, id + '.json')) ? JSON.parse(readFileSync(path.join(boxes, id + '.json'), 'utf8')) : null;
 	const save = box => writeFileSync(path.join(boxes, box.id + '.json'), JSON.stringify(box));
+	const getEnv = key => env[key] ?? process.env[key];
 	let stdoutText = '', stderrText = '', code = 0;
 	const out = value => { stdoutText += JSON.stringify(value) + '\n'; };
 	const [command, id] = args;
 	if (command === 'new') {
-		if (process.env.FAKE_BOAT_LIMIT_ONCE && !existsSync(path.join(dir, 'limited'))) { writeFileSync(path.join(dir, 'limited'), '1'); stderrText = '429 rate_limited: the start limit for this minute is full, retryAfterSeconds 1\n'; code = 1; }
+		if (getEnv('FAKE_BOAT_LIMIT_ONCE') && !existsSync(path.join(dir, 'limited'))) { writeFileSync(path.join(dir, 'limited'), '1'); stderrText = '429 rate_limited: the start limit for this minute is full, retryAfterSeconds 0.05\n'; code = 1; }
 		else {
 			const box = { id: 'bx_' + randomBytes(4).toString('hex'), name: opt('--name'), type: opt('--type'), state: 'idle', createdAt: iso(Date.now()), archiveAfter: iso(Date.now() + Number(opt('--ttl')) * 1000) };
 			mkdirSync(path.join(home(box.id), 'rooms/jdk/bin'), { recursive: true });
@@ -1248,17 +1263,17 @@ function runFakeBoatInProcess(rawArgs, { dir, binary = false, anyExit = false } 
 			save(box); out({ event: 'ready', id: box.id });
 		}
 	} else if (command === 'list') out({ sandboxes: readdirSync(boxes).map(file => JSON.parse(readFileSync(path.join(boxes, file), 'utf8'))) });
-	else if (command === 'snapshots') out({ named: process.env.FAKE_BOAT_SNAPSHOTS ? JSON.parse(process.env.FAKE_BOAT_SNAPSHOTS) : [{ name: 'img', snapshotId: process.env.FAKE_BOAT_SNAPSHOT_ID ?? 'sid-1' }] });
-	else if (command === 'limits') out(process.env.FAKE_BOAT_LIMITS ? JSON.parse(process.env.FAKE_BOAT_LIMITS) : { starts: { minute: { remaining: 30 }, hour: { remaining: Number(process.env.FAKE_BOAT_HOUR_LEFT ?? 100) }, day: { remaining: 500 } } });
-	else if (command === 'info') { const box = read(id); if (!box) { stderrText = 'sandbox not found\n'; code = 1; } else out({ sandbox: { ...box, hydrated: Date.now() - Date.parse(box.createdAt) >= Number(process.env.FAKE_BOAT_HYDRATE_MS ?? 0) } }); }
+	else if (command === 'snapshots') out({ named: getEnv('FAKE_BOAT_SNAPSHOTS') ? JSON.parse(getEnv('FAKE_BOAT_SNAPSHOTS')) : [{ name: 'img', snapshotId: getEnv('FAKE_BOAT_SNAPSHOT_ID') ?? 'sid-1' }] });
+	else if (command === 'limits') out(getEnv('FAKE_BOAT_LIMITS') ? JSON.parse(getEnv('FAKE_BOAT_LIMITS')) : { starts: { minute: { remaining: 30 }, hour: { remaining: Number(getEnv('FAKE_BOAT_HOUR_LEFT') ?? 100) }, day: { remaining: 500 } } });
+	else if (command === 'info') { const box = read(id); if (!box) { stderrText = 'sandbox not found\n'; code = 1; } else out({ sandbox: { ...box, hydrated: Date.now() - Date.parse(box.createdAt) >= Number(getEnv('FAKE_BOAT_HYDRATE_MS') ?? 0) } }); }
 	else if (command === 'extend') { const box = read(id); box.archiveAfter = iso(Date.now() + Number(opt('--ttl')) * 1000); save(box); out({}); }
 	else if (command === 'delete') { rmSync(path.join(boxes, id + '.json'), { force: true }); out({}); }
 	else if (command === 'usage') out({ seconds: 1 });
-	else if (command === 'exec' && process.env.FAKE_BOAT_EXEC_DOWN) { out({ success: false, error: 'api unavailable' }); }
+	else if (command === 'exec' && getEnv('FAKE_BOAT_EXEC_DOWN')) { out({ success: false, error: 'api unavailable' }); }
 	else if (command === 'exec') {
 		if (!read(id)) { out({ success: false, error: 'sandbox not found' }); }
 		else {
-			const run = spawnSync('bash', ['-c', args.at(-1)], { env: { ...process.env, HOME: home(id), PATH: path.join(dir, 'bin') + ':' + process.env.PATH }, encoding: 'utf8' });
+			const run = await execBashAsync(args.at(-1), { ...process.env, ...env, HOME: home(id), PATH: path.join(dir, 'bin') + ':' + process.env.PATH });
 			out({ success: run.status === 0, exitCode: run.status, stdout: run.stdout, stderr: run.stderr });
 		}
 	} else { stderrText = 'fake boat cannot ' + command + '\n'; code = 1; }
@@ -1267,44 +1282,36 @@ function runFakeBoatInProcess(rawArgs, { dir, binary = false, anyExit = false } 
 	throw Object.assign(new Error(`boat ${args[0]} exited ${code}: ${(stderrText || stdoutText).trim().split('\n').slice(-2).join(' ').slice(0, 400)}`), { stdout });
 }
 
-let activeFakeBoat = null;
-async function fakeBoat(env = {}) {
-	const dir = await mkdtemp(path.join(bulkTempRoot, 'fake-boat-'));
-	await mkdir(path.join(dir, 'bin'), { recursive: true });
-	await writeFile(path.join(dir, 'bin/eatmydata'), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+function fakeBoat(initialEnv = {}) {
+	const dir = mkdtempSync(path.join(bulkTempRoot, 'fake-boat-'));
+	mkdirSync(path.join(dir, 'bin'), { recursive: true });
+	writeFileSync(path.join(dir, 'bin/eatmydata'), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
 	// A fake machine has no listening ports of its own: this computer's (other live rooms) must not show through.
-	await writeFile(path.join(dir, 'bin/ss'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+	writeFileSync(path.join(dir, 'bin/ss'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 	const boatMjs = path.join(dir, 'boat.mjs');
 	const boatBin = path.join(dir, 'boat');
-	await writeFile(boatMjs, FAKE_BOAT);
+	writeFileSync(boatMjs, FAKE_BOAT);
 	const initialMjsStat = statSync(boatMjs);
-	await writeFile(boatBin, `#!/bin/sh\nexec "${process.execPath}" "${boatMjs}" "$@"\n`, { mode: 0o755 });
-	const saved = { BOAT_BIN: process.env.BOAT_BIN, FAKE_BOAT_DIR: process.env.FAKE_BOAT_DIR, ROOM_BATCH_STARTS_PER_MINUTE: process.env.ROOM_BATCH_STARTS_PER_MINUTE, ...Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]])) };
-	Object.assign(process.env, { BOAT_BIN: boatBin, FAKE_BOAT_DIR: dir, ROOM_BATCH_STARTS_PER_MINUTE: '6000', ...env });
-	const previousFake = activeFakeBoat;
+	writeFileSync(boatBin, `#!/bin/sh\nexec "${process.execPath}" "${boatMjs}" "$@"\n`, { mode: 0o755 });
+	const fakeEnv = { ...initialEnv };
+	const previousRunner = currentBoatRunner();
 	const currentRunner = (args, options) => {
 		if (options?.signal?.aborted) return Promise.reject(new Error('stopped'));
 		const mjsChanged = !existsSync(boatMjs) || (() => { const s = statSync(boatMjs); return s.mtimeMs !== initialMjsStat.mtimeMs || s.size !== initialMjsStat.size; })();
-		if (process.env.BOAT_BIN !== boatBin || process.env.FAKE_BOAT_DIR !== dir || mjsChanged) {
-			setBoatRunner(null);
-			try { return defaultBoat(args, options); } finally { if (activeFakeBoat?.boatBin === boatBin) setBoatRunner(currentRunner); }
+		if (mjsChanged) {
+			const spawnEnv = { ...process.env, BOAT_BIN: boatBin, FAKE_BOAT_DIR: dir, ROOM_BATCH_STARTS_PER_MINUTE: '6000', ...fakeEnv };
+			return withBoatRunner(null, () => defaultBoat(args, { ...options, env: spawnEnv }));
 		}
-		try { return Promise.resolve(runFakeBoatInProcess(args, { dir, binary: options?.binary, anyExit: options?.anyExit })); }
-		catch (error) { return Promise.reject(error); }
+		return runFakeBoatInProcess(args, { dir, env: fakeEnv, binary: options?.binary, anyExit: options?.anyExit });
 	};
-	activeFakeBoat = { dir, boatBin, runner: currentRunner };
-	setBoatRunner(currentRunner);
+	enterBoatRunner(currentRunner);
 	return {
-		dir, poolDir: path.join(dir, 'pool'),
+		dir, boatBin, env: fakeEnv, poolDir: path.join(dir, 'pool'),
 		home: id => path.join(dir, 'homes', id),
 		calls: async kind => (await readFile(path.join(dir, 'calls.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(args => args[0] === kind),
 		exists: id => existsSync(path.join(dir, 'sandboxes', `${id}.json`)),
 		async close() {
-			if (activeFakeBoat?.boatBin === boatBin) {
-				activeFakeBoat = previousFake;
-				setBoatRunner(previousFake?.runner ?? null);
-			}
-			for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+			if (currentBoatRunner() === currentRunner) enterBoatRunner(previousRunner);
 			await rm(dir, { recursive: true, force: true });
 		},
 	};
@@ -1314,6 +1321,10 @@ const { warmBoatPool, rateLimited, poolMember, machineName, startWindows, extraS
 const quiet = process.env.POOL_TEST_LOG ? message => console.log(`${Date.now() % 100000} ${message}`) : () => {};
 const warm = (fake, extra = {}) => warmBoatPool({ snapshot: 'img', type: 'default', store: leaseStore({ dir: fake.poolDir }), log: quiet, roomPorts: [1, 0], startsPerMinute: 6000, ...extra });
 const exited = child => new Promise(resolve => { if (child.exitCode !== null || child.signalCode !== null) resolve(); else child.once('exit', resolve); });
+
+describe('warm boat pool', { concurrency: 8 }, () => {
+	before(() => setBoatRunner(() => Promise.reject(new Error('unexpected real boat call in unit test'))));
+	after(() => setBoatRunner(null));
 
 test('a machine goes back to the warm pool killed and wiped, and the next batch leases it with no boat start', { skip: process.platform === 'win32' }, async () => {
 	const fake = await fakeBoat();
@@ -1394,11 +1405,11 @@ test('a warm machine that fails its check, or comes from a rebuilt image, is nev
 		assert.equal((await third.create()).id, next.id, 'a set-aside machine is never leased again');
 		third.store.stop();
 		// The image was saved again under the same name: its old machines do not match and a new one starts.
-		process.env.FAKE_BOAT_SNAPSHOT_ID = 'sid-2';
+		fake.env.FAKE_BOAT_SNAPSHOT_ID = 'sid-2';
 		const rebuilt = await warm(fake).create();
 		assert.notEqual(rebuilt.id, next.id);
 		assert.ok(fake.exists(next.id), 'an old-image machine is left for prune or its idle deadline, not taken');
-	} finally { delete process.env.FAKE_BOAT_SNAPSHOT_ID; await fake.close(); }
+	} finally { await fake.close(); }
 });
 
 test('machines named with --machines are leased, cleaned and given back, and never created or deleted', { skip: process.platform === 'win32' }, async () => {
@@ -1557,11 +1568,10 @@ test('extra starts check the wallet\'s start windows, keep the reserve, and say 
 	} finally { await none.close(); }
 
 	// boat-pool.mjs warm takes --extra-starts as a switch (the --snapshot after it is still read), and the env var also turns it on.
-	const cli = fileURLToPath(new URL('../../scripts/quality/boat-pool.mjs', import.meta.url));
 	for (const [args, env] of [[['warm', '1', '--extra-starts', '--snapshot', 'img'], {}], [['warm', '1', '--snapshot', 'img'], { ROOM_BATCH_EXTRA_STARTS: '1' }], [['warm', '1', '--snapshot', 'img'], {}]]) {
 		const fake = await fakeBoat({ FAKE_BOAT_LIMITS: limitsJson({ dayUsed: 104 }) });
 		try {
-			const run = spawnSync(process.execPath, [cli, ...args], { env: { ...process.env, ROOM_BATCH_POOL_DIR: fake.poolDir, ROOM_BATCH_EXTRA_STARTS: '', ...env }, encoding: 'utf8' });
+			const run = await runBoatPoolCli(args, { env: { ...process.env, ROOM_BATCH_POOL_DIR: fake.poolDir, ROOM_BATCH_STARTS_PER_MINUTE: '6000', ROOM_BATCH_EXTRA_STARTS: '', ...env } });
 			const on = args.includes('--extra-starts') || env.ROOM_BATCH_EXTRA_STARTS;
 			assert.equal(run.status, on ? 0 : 1, run.stdout + run.stderr);
 			assert.equal((await fake.calls('new')).length, on ? 1 : 0);
@@ -1675,16 +1685,15 @@ test('a warm machine whose check gets no answer is skipped and kept, never delet
 		const vm = await pool.create();
 		await pool.release(vm);
 		// The next check cannot reach the machine (exec fails the way a boat API error does), so it is not reused.
-		await writeFile(path.join(fake.dir, 'boat.mjs'), FAKE_BOAT.replace("else if (command === 'exec') {", "else if (command === 'exec' && process.env.FAKE_BOAT_EXEC_DOWN) { out({ success: false, error: 'api unavailable' }); }\nelse if (command === 'exec') {"));
-		process.env.FAKE_BOAT_EXEC_DOWN = '1';
+		fake.env.FAKE_BOAT_EXEC_DOWN = '1';
 		const other = await warm(fake).create().catch(error => error);
 		assert.ok(other instanceof Error, 'the new machine cannot be checked either');
 		assert.ok(fake.exists(vm.id), 'the unreachable warm machine is still there');
 		assert.deepEqual(await leaseStore({ dir: fake.poolDir }).asideList(), [], 'a check that got no answer sets nothing aside, a new machine included');
-		delete process.env.FAKE_BOAT_EXEC_DOWN;
+		delete fake.env.FAKE_BOAT_EXEC_DOWN;
 		const again = await warm(fake).create();
 		assert.equal(again.id, vm.id, 'once it answers, it is reused');
-	} finally { delete process.env.FAKE_BOAT_EXEC_DOWN; await fake.close(); }
+	} finally { await fake.close(); }
 });
 
 test('a machine with auto-stop turned off keeps it through a lease and a return', { skip: process.platform === 'win32' }, async () => {
@@ -1724,17 +1733,6 @@ test('a stop during prepare gives a machine back to the pool only once its uploa
 		assert.deepEqual(events, ['prepare ended', 'release']);
 		assert.equal(result.outcomes[0].reason, 'batch stopped');
 	} finally { await rm(out, { recursive: true, force: true }); }
-});
-
-test('a new machine gets its first room only once its image has fully arrived', { skip: process.platform === 'win32' }, async () => {
-	const fake = await fakeBoat({ FAKE_BOAT_HYDRATE_MS: '80', ROOM_BATCH_HYDRATE_POLL_MS: '20' });
-	try {
-		const began = Date.now();
-		const vm = await warm(fake).create();
-		assert.ok(Date.now() - began >= 75, 'create waited for hydration');
-		const infos = (await fake.calls('info')).filter(args => args[1] === vm.id);
-		assert.ok(infos.length >= 2, 'it asked boat until the machine said hydrated');
-	} finally { delete process.env.FAKE_BOAT_HYDRATE_MS; delete process.env.ROOM_BATCH_HYDRATE_POLL_MS; await fake.close(); }
 });
 
 test('a PC cutoff: parsed as the next time the local clock shows it, and a PC past it gets no slot', () => {
@@ -1905,9 +1903,9 @@ test('review fixes: a replacement never leases the machine its room was lost on,
 
 	const images = await fakeBoat({ FAKE_BOAT_SNAPSHOTS: JSON.stringify([{ name: 'room-image', snapshotId: 'a' }, { name: 'roomimage', snapshotId: 'b' }]) });
 	try {
-		for (const snapshot of ['room-image', 'roomimage']) await warmBoatPool({ snapshot, type: 'default', store: leaseStore({ dir: images.poolDir }), log: quiet, roomPorts: [1, 0], startsPerMinute: 600 }).startNew();
+		for (const snapshot of ['room-image', 'roomimage']) await warmBoatPool({ snapshot, type: 'default', store: leaseStore({ dir: images.poolDir }), log: quiet, roomPorts: [1, 0], startsPerMinute: 6000 }).startNew();
 		const cli = fileURLToPath(new URL('../../scripts/quality/boat-pool.mjs', import.meta.url));
-		const run = spawnSync(process.execPath, [cli, 'status', '--json'], { env: { ...process.env, ROOM_BATCH_POOL_DIR: images.poolDir }, encoding: 'utf8' });
+		const run = spawnSync(process.execPath, [cli, 'status', '--json'], { env: { ...process.env, BOAT_BIN: images.boatBin, FAKE_BOAT_DIR: images.dir, ...images.env, ROOM_BATCH_POOL_DIR: images.poolDir }, encoding: 'utf8' });
 		assert.equal(run.status, 0, run.stderr);
 		const members = JSON.parse(run.stdout).members;
 		assert.deepEqual(members.map(item => [item.image, item.currentImage]).sort(), [['room-image', true], ['roomimage', true]]);
@@ -2011,16 +2009,15 @@ test('third review: warm does not count a set-aside machine, and prune deletes o
 	const fake = await fakeBoat();
 	try {
 		const store = leaseStore({ dir: fake.poolDir });
-		const pool = warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 600 });
+		const pool = warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 6000 });
 		const vm = await pool.startNew();
 		await pool.release(vm);
 		await store.setAside(vm.name, 'test');
-		const cli = fileURLToPath(new URL('../../scripts/quality/boat-pool.mjs', import.meta.url));
-		const run = args => spawnSync(process.execPath, [cli, ...args], { env: { ...process.env, ROOM_BATCH_POOL_DIR: fake.poolDir }, encoding: 'utf8' });
-		const warmed = run(['warm', '1', '--snapshot', 'img']);
+		const run = args => runBoatPoolCli(args, { env: { ...process.env, ROOM_BATCH_POOL_DIR: fake.poolDir, ROOM_BATCH_STARTS_PER_MINUTE: '6000' } });
+		const warmed = await run(['warm', '1', '--snapshot', 'img']);
 		assert.equal(warmed.status, 0, warmed.stdout + warmed.stderr);
 		assert.equal((await fake.calls('new')).length, 2, 'warm 1 started a machine: the set-aside one is not capacity');
-		const pruned = run(['prune']);
+		const pruned = await run(['prune']);
 		assert.equal(pruned.status, 0, pruned.stdout + pruned.stderr);
 		assert.equal(fake.exists(vm.id), false, 'prune deleted the set-aside machine');
 		assert.deepEqual(await store.asideList(), []);
@@ -2040,7 +2037,7 @@ test('fourth review: a new machine whose drawn name is already reserved draws an
 			if (!refused) { refused = true; return null; }
 			return real.take(names, options);
 		} });
-		const vm = await warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 600 }).startNew();
+		const vm = await warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 6000 }).startNew();
 		assert.equal(taken.length, 2, 'a second name was drawn');
 		assert.equal(vm.name, taken[1]);
 		assert.ok(real.holds(vm.name), 'the machine was created under a lease this batch holds');
@@ -2082,7 +2079,7 @@ test('keepalive --warm keeps the most recently used idle machines, deletes the r
 	const fake = await fakeBoat();
 	try {
 		const store = leaseStore({ dir: fake.poolDir });
-		const pool = warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 600 });
+		const pool = warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 6000 });
 		const vms = [];
 		for (let i = 0; i < 4; i++) vms.push(await pool.startNew());
 		for (const vm of vms) { await pool.release(vm); await new Promise(done => setTimeout(done, 20)); }
@@ -2091,8 +2088,7 @@ test('keepalive --warm keeps the most recently used idle machines, deletes the r
 		try {
 			const spareBox = path.join(fake.dir, 'sandboxes', `${vms[0].id}.json`);
 			await writeFile(spareBox, JSON.stringify({ ...JSON.parse(await readFile(spareBox, 'utf8')), archiveAfter: new Date(Date.now() + 5 * 60_000).toISOString() }));
-			const cli = fileURLToPath(new URL('../../scripts/quality/boat-pool.mjs', import.meta.url));
-			const run = spawnSync(process.execPath, [cli, 'keepalive', '--warm', '2', '--grace', '0'], { env: { ...process.env, ROOM_BATCH_POOL_DIR: fake.poolDir }, encoding: 'utf8' });
+			const run = await runBoatPoolCli(['keepalive', '--warm', '2', '--grace', '0'], { env: { ...process.env, ROOM_BATCH_POOL_DIR: fake.poolDir } });
 			assert.equal(run.status, 0, run.stdout + run.stderr);
 			assert.ok(fake.exists(vms[3].id) && fake.exists(vms[2].id), 'the two most recently used stay warm');
 			assert.equal(fake.exists(vms[1].id), false, 'an idle one beyond the warm two is deleted');
@@ -2129,15 +2125,14 @@ test('keepalive --warm never deletes a pool machine matching --keep, and a lease
 	const fake = await fakeBoat();
 	try {
 		const store = leaseStore({ dir: fake.poolDir });
-		const pool = warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 600 });
+		const pool = warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 6000 });
 		const vm = await pool.startNew();
 		await pool.release(vm);
 		const before = (await store.idleSince())[vm.name];
 		await store.take([vm.name]);
 		await store.drop(vm.name, { idle: false });
 		assert.equal((await store.idleSince())[vm.name], before, 'an inspection lease leaves the idle time alone');
-		const cli = fileURLToPath(new URL('../../scripts/quality/boat-pool.mjs', import.meta.url));
-		const run = spawnSync(process.execPath, [cli, 'keepalive', '--warm', '0', '--grace', '0', '--keep', 'rbpool-'], { env: { ...process.env, ROOM_BATCH_POOL_DIR: fake.poolDir }, encoding: 'utf8' });
+		const run = await runBoatPoolCli(['keepalive', '--warm', '0', '--grace', '0', '--keep', 'rbpool-'], { env: { ...process.env, ROOM_BATCH_POOL_DIR: fake.poolDir } });
 		assert.equal(run.status, 0, run.stdout + run.stderr);
 		assert.ok(fake.exists(vm.id), 'a pool machine matching --keep is not deleted');
 		assert.match(run.stdout, /0 deleted/);
@@ -2175,7 +2170,7 @@ test('idle records: gone machines are forgotten, a dead batch counts from its la
 	const fake = await fakeBoat();
 	try {
 		const store = leaseStore({ dir: fake.poolDir });
-		const pool = warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 600 });
+		const pool = warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 6000 });
 		const made = await pool.startNew();
 		await pool.release(made);
 		await store.forgetIdle(made.name);
@@ -2231,7 +2226,7 @@ test('keepalive ranks idle machines by when they were last used and forgets gone
 	const fake = await fakeBoat();
 	try {
 		const store = leaseStore({ dir: fake.poolDir });
-		const pool = warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 600 });
+		const pool = warmBoatPool({ snapshot: 'img', type: 'default', store, log: quiet, roomPorts: [1, 0], startsPerMinute: 6000 });
 		const [old, used, fresh] = [await pool.startNew(), await pool.startNew(), await pool.startNew()];
 		for (const vm of [old, used]) await pool.release(vm);
 		const idleDir = path.join(fake.poolDir, 'idle');
@@ -2252,9 +2247,8 @@ test('keepalive ranks idle machines by when they were last used and forgets gone
 		// Records of machines long gone: one of this pool, one of a named machine.
 		await writeFile(path.join(idleDir, 'rbpool-gone-default-img-00000000-1.json'), JSON.stringify({ at: hoursAgo(30) }));
 		await writeFile(path.join(idleDir, 'named-box-1.json'), JSON.stringify({ at: hoursAgo(6) }));
-		const cli = fileURLToPath(new URL('../../scripts/quality/boat-pool.mjs', import.meta.url));
-		const run = args => spawnSync(process.execPath, [cli, ...args], { env: { ...process.env, ROOM_BATCH_POOL_DIR: fake.poolDir }, encoding: 'utf8' });
-		const kept = run(['keepalive', '--warm', '1', '--grace', '30']);
+		const run = args => runBoatPoolCli(args, { env: { ...process.env, ROOM_BATCH_POOL_DIR: fake.poolDir } });
+		const kept = await run(['keepalive', '--warm', '1', '--grace', '30']);
 		assert.equal(kept.status, 0, kept.stdout + kept.stderr);
 		assert.match(kept.stdout, /forgot the idle records of 2 machines that no longer exist/);
 		assert.ok(fake.exists(used.id), 'the machine a batch used a minute ago is the warm one');
@@ -2267,7 +2261,7 @@ test('keepalive ranks idle machines by when they were last used and forgets gone
 		// prune: a record whose machine went away between runs is forgotten as well, and clearing the dead batch's lease
 		// keeps its last heartbeat as the machine's idle time.
 		await writeFile(path.join(idleDir, 'rbpool-gone-default-img-00000000-2.json'), JSON.stringify({ at: hoursAgo(1) }));
-		const pruned = run(['prune']);
+		const pruned = await run(['prune']);
 		assert.equal(pruned.status, 0, pruned.stdout + pruned.stderr);
 		assert.match(pruned.stdout, /forgot 1 idle records of machines that no longer exist/);
 		assert.deepEqual(readdirSync(idleDir), [`${used.name}.json`]);
@@ -2355,6 +2349,21 @@ test('an exit-code room (no rows file) is judged by its exit code and own JSON, 
 		const unlaunched = await mergeArms({ out, rooms: rooms.slice(1, 2), arms: ['new'], outcomes: [{ room: 'lava-b', lost: false, worker: 'vm1', attempts: 1, arms: { new: { error: 'spawn failed' } } }] });
 		assert.deepEqual([armTotals(unlaunched.new).invalid, armTotals(unlaunched.new).notStarted, armTotals(unlaunched.new).deaths, armTotals(unlaunched.new).damage], [1, 1, null, null]);
 	} finally { await rm(out, { recursive: true, force: true }); }
+});
+
+}); // end concurrent warm boat pool tests
+
+test('a new machine gets its first room only once its image has fully arrived', { skip: process.platform === 'win32' }, async () => {
+	const savedPoll = process.env.ROOM_BATCH_HYDRATE_POLL_MS;
+	process.env.ROOM_BATCH_HYDRATE_POLL_MS = '20';
+	const fake = await fakeBoat({ FAKE_BOAT_HYDRATE_MS: '80' });
+	try {
+		const began = Date.now();
+		const vm = await warm(fake).create();
+		assert.ok(Date.now() - began >= 75, 'create waited for hydration');
+		const infos = (await fake.calls('info')).filter(args => args[1] === vm.id);
+		assert.ok(infos.length >= 2, 'it asked boat until the machine said hydrated');
+	} finally { if (savedPoll === undefined) delete process.env.ROOM_BATCH_HYDRATE_POLL_MS; else process.env.ROOM_BATCH_HYDRATE_POLL_MS = savedPoll; await fake.close(); }
 });
 
 test('the summary flags a room that hurt or moved the body before play start, and leaves clean rooms as they were', async () => {

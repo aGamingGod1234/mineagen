@@ -37,6 +37,15 @@ async function testFiles(dir = 'test') {
 	return nested.flat();
 }
 
+let cachedTestSources = null;
+async function testSources() {
+	if (!cachedTestSources) {
+		const files = await testFiles();
+		cachedTestSources = Promise.all(files.map(async (file) => [file, await readFile(path.join(root, file), 'utf8')]));
+	}
+	return cachedTestSources;
+}
+
 test('every source module that sends a body moves is listed as a body helper', async () => {
 	const sources = (await readdir(path.join(root, 'src'))).filter((name) => name.endsWith('.mjs'));
 	const senders = [];
@@ -50,9 +59,8 @@ test('every source module that sends a body moves is listed as a body helper', a
 
 test('tests call the body helpers through the checked entry points, so every body they pass is checked', async () => {
 	const direct = [];
-	for (const file of await testFiles()) {
-		if (EXEMPT.has(file)) continue;
-		const text = await readFile(path.join(root, file), 'utf8');
+	for (const [file, text] of await testSources()) {
+		if (EXEMPT.has(file) || !IMPORTS_BODY_MODULE.test(text)) continue;
 		for (const [, names] of text.matchAll(STATIC_ENTRY_IMPORT)) {
 			for (const name of names.split(',').map((entry) => entry.trim().split(/\s+as\s+/)[0])) {
 				if (ENTRY_POINTS.includes(name)) direct.push(`${file}: ${name}`);
@@ -82,8 +90,7 @@ test('tests call the body helpers through the checked entry points, so every bod
 
 test('every fake body a body-helper test drives checks its moves against the real tool', async () => {
 	const unchecked = [];
-	for (const file of await testFiles()) {
-		const text = await readFile(path.join(root, file), 'utf8');
+	for (const [file, text] of await testSources()) {
 		if (!IMPORTS_BODY_MODULE.test(text) || !DEFINES_ACT.test(text)) continue;
 		if (HELPER_IMPORT.test(text) || EXEMPT.has(file)) continue;
 		unchecked.push(file);
@@ -93,12 +100,11 @@ test('every fake body a body-helper test drives checks its moves against the rea
 });
 
 test('every exemption still names a test file that drives a body helper', async () => {
-	const files = new Set(await testFiles());
+	const files = new Map(await testSources());
 	for (const [file, reason] of EXEMPT) {
 		assert.ok(files.has(file), `${file} is exempt but no longer exists`);
 		assert.ok(reason.length > 20, `${file} needs a reason`);
-		const text = await readFile(path.join(root, file), 'utf8');
-		assert.ok(IMPORTS_BODY_MODULE.test(text), `${file} no longer drives a body helper: drop its exemption`);
+		assert.ok(IMPORTS_BODY_MODULE.test(files.get(file)), `${file} no longer drives a body helper: drop its exemption`);
 	}
 });
 

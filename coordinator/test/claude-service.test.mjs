@@ -3,7 +3,7 @@ import { parseArenaScript } from '../src/arena-script/parser.mjs';
 import { decodeModelFacts } from '../src/model-fact-encoding.mjs';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 
 import { CLAUDE_REASONING_EFFORTS, ClaudeProviderService, buildClaudeLaunch } from '../src/claude-service.mjs';
 import { MAX_PROGRAM_TIMEOUT_MS } from '../src/arena-script/limits.mjs';
@@ -16,6 +16,40 @@ import { NATIVE_AGENT_INSTRUCTIONS, offeredMinecraftTools } from '../src/native-
 import { coordinatorWithProviderAgent, emitLavaObservation, returnLavaResult } from './fixtures/hazard-provider-fixture.mjs';
 
 import { harness, profile, AGENTS_TEXT, SKILL_TEXT } from './fixtures/claude-service-fixture.mjs';
+import { buildNativeEventInput } from '../src/dynamic-main.mjs';
+import { representativeProgramWake, representativeRecord } from '../src/benchmark/token-budget.mjs';
+
+const nativeEvent = (sequence, change = (wake) => wake) => {
+	const wake = representativeProgramWake(sequence);
+	wake.conversation = { mode: 'unread', baseSequence: 12, nextSequence: 13, entries: sequence === 1 ? [{ sequence: 13, kind: 'player_message', sourceId: '11111111-1111-4111-8111-111111111111', sourceName: 'ExamplePlayer', text: 'meet me at the village' }] : [] };
+	return buildNativeEventInput(representativeRecord(), change(wake));
+};
+const usageLine = (child, id, context) => {
+	child.emitLine({ type: 'stream_event', event: { type: 'message_start', message: { id, usage: { input_tokens: 5, cache_read_input_tokens: context, cache_creation_input_tokens: 200, output_tokens: 1 } } } });
+	child.emitLine({ type: 'stream_event', event: { type: 'message_delta', usage: { output_tokens: 40 } } });
+	child.emitLine({ type: 'stream_event', event: { type: 'message_stop' } });
+};
+const modelCall = (verbose) => verbose.filter(([stage]) => stage === 'live_usage').map(([, message]) => JSON.parse(message).call);
+// A scripted Claude process: each entry is one model call (its context) followed by one tool call; it stops at a handoff.
+const scriptedLongTurn = (scripts, { onTool = () => {} } = {}) => ({
+	async onUser(child, content) {
+		const index = child.scriptIndex ??= scripts.findIndex((_, i) => !scripts.claimed?.has(i));
+		(scripts.claimed ??= new Set()).add(index);
+		child.received = [...(child.received ?? []), content];
+		for (const [step, context] of scripts[index].entries()) {
+			usageLine(child, `call-${index}-${step}`, context);
+			const response = await child.rpc('tools/call', { name: 'say', arguments: { message: `s${index}-${step}` }, _meta: { 'claudecode/toolUseId': `toolu_${index}_${step}` } });
+			onTool(index, step);
+			if (JSON.stringify(response).includes('SESSION_ROTATED')) {
+				child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'old process ended', session_id: `session-${index + 1}` });
+				return;
+			}
+		}
+		child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: `session-${index + 1}` });
+	},
+});
+
+describe('ClaudeService', { concurrency: 8 }, () => {
 
 test('Claude catalog offers Opus 5.5, Sonnet 5.5, and Fable 5.1 at Low through High only', async () => {
 	const { service, close } = await harness();
@@ -628,19 +662,7 @@ test('pending Claude steers are superseded and built at the next tool boundary',
 	} finally { await close(); }
 });
 
-const { buildNativeEventInput } = await import('../src/dynamic-main.mjs');
-const { representativeProgramWake, representativeRecord } = await import('../src/benchmark/token-budget.mjs');
-const nativeEvent = (sequence, change = (wake) => wake) => {
-	const wake = representativeProgramWake(sequence);
-	wake.conversation = { mode: 'unread', baseSequence: 12, nextSequence: 13, entries: sequence === 1 ? [{ sequence: 13, kind: 'player_message', sourceId: '11111111-1111-4111-8111-111111111111', sourceName: 'ExamplePlayer', text: 'meet me at the village' }] : [] };
-	return buildNativeEventInput(representativeRecord(), change(wake));
-};
 const sentPayload = (content) => JSON.parse(content.slice(content.lastIndexOf('\n{') + 1));
-const usageLine = (child, id, context) => {
-	child.emitLine({ type: 'stream_event', event: { type: 'message_start', message: { id, usage: { input_tokens: 5, cache_read_input_tokens: context, cache_creation_input_tokens: 200, output_tokens: 1 } } } });
-	child.emitLine({ type: 'stream_event', event: { type: 'message_delta', usage: { output_tokens: 40 } } });
-	child.emitLine({ type: 'stream_event', event: { type: 'message_stop' } });
-};
 const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test('Claude per-call usage and timing reach live usage; cost is a per-process running total and output comes from the turn result', async () => {
@@ -667,36 +689,11 @@ test('Claude per-call usage and timing reach live usage; cost is a per-process r
 	} finally { await close(); }
 });
 
-const modelCall = (verbose) => verbose.filter(([stage]) => stage === 'live_usage').map(([, message]) => JSON.parse(message).call);
 function providerEvents(verbose) { return verbose.filter(([stage]) => stage === 'provider_event').map(([, message]) => JSON.parse(message)); }
 
 const latestCallUsage = verbose => [...new Map(verbose.filter(([stage]) => stage === 'live_usage')
 	.map(([, text]) => JSON.parse(text)).filter(value => value.call)
 	.map(value => [value.call.modelCallId, value])).values()];
-
-test('model-call end time excludes synchronous standby preparation work', async () => {
-	let clock = 1000, expectedEnd;
-	const verbose = [];
-	const h = await harness({
-		onUser(child) {
-			const originalNow = Date.now;
-			try {
-				Date.now = () => clock;
-				expectedEnd = clock;
-				usageLine(child, 'timed-call', 90_000);
-			} finally { Date.now = originalNow; }
-			child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: 'session-1' });
-		},
-	}, { contextRotationTokens: 80_000 });
-	try {
-		const agent = await h.service.createAgent(profile(), { controlProtocol: 'native_tools' });
-		const register = h.toolServer.register.bind(h.toolServer);
-		h.toolServer.register = options => { clock += 500; return register(options); };
-		await agent.act('One.', { goalRevision: 0, onVerbose: (stage, text) => verbose.push([stage, text]), executeTool: async () => ({}) });
-		assert.equal(clock, expectedEnd + 500, 'standby registration exercised the synchronous overhead');
-		assert.equal(modelCall(verbose)[0].endedAt, expectedEnd);
-	} finally { await h.close(); }
-});
 
 test('stopping the Claude tool server during listener startup leaves no live route, and a later start still works', async () => {
 	const server = new ClaudeToolServer();
@@ -1355,29 +1352,10 @@ test('Claude can rotate again during a later long turn', async () => {
 	} finally { await close(); }
 });
 
-// A scripted Claude process: each entry is one model call (its context) followed by one tool call; it stops at a handoff.
-const scriptedLongTurn = (scripts, { onTool = () => {} } = {}) => ({
-	async onUser(child, content) {
-		const index = child.scriptIndex ??= scripts.findIndex((_, i) => !scripts.claimed?.has(i));
-		(scripts.claimed ??= new Set()).add(index);
-		child.received = [...(child.received ?? []), content];
-		for (const [step, context] of scripts[index].entries()) {
-			usageLine(child, `call-${index}-${step}`, context);
-			const response = await child.rpc('tools/call', { name: 'say', arguments: { message: `s${index}-${step}` }, _meta: { 'claudecode/toolUseId': `toolu_${index}_${step}` } });
-			onTool(index, step);
-			if (JSON.stringify(response).includes('SESSION_ROTATED')) {
-				child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'old process ended', session_id: `session-${index + 1}` });
-				return;
-			}
-		}
-		child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: `session-${index + 1}` });
-	},
-});
-
 test('a slow private-directory repair runs once at agent creation, never on a Claude Code start or standby warm-up', async () => {
 	// On Windows the private-artifact helper starts whoami and PowerShell twice, seconds on a CI host.
 	const prepared = [];
-	const slowWindowsAcl = async (file) => { prepared.push(file); await settle(600); };
+	const slowWindowsAcl = async (file) => { prepared.push(file); await settle(80); };
 	let toolExecutions = 0;
 	const { service, children, close } = await harness({
 		async onUser(child, content) {
@@ -1436,28 +1414,6 @@ test('a handoff session that starts over the threshold rotates again only after 
 		assert.equal(children.length, 3);
 		assert.equal(children[1].lines.filter((line) => line.type === 'user').length, 1, 'no thrash: the large session was not abandoned at its first boundaries');
 	} finally { await close(); }
-});
-
-test('a mid-turn handoff keeps the newest turn digests without repeating them and dates an old turn input', async () => {
-	const realNow = Date.now;
-	let offset = 0;
-	Date.now = () => realNow() + offset;
-	const { service, children, close } = await harness(scriptedLongTurn([
-		[...Array.from({ length: 15 }, () => 30_000), 85_000],
-		[40_000],
-	], { onTool: (index, step) => { if (index === 0 && step === 14) offset = 45_000; } }), { contextRotationTokens: 80_000 });
-	try {
-		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
-		await agent.act(nativeEvent(2), { goalRevision: 0, executeTool: async () => ({ state: 'SUCCEEDED' }) });
-		assert.equal(children.length, 2);
-		const handoff = children[1].received[0];
-		assert.doesNotMatch(handoff, /Your most recent tool calls/, 'the turn digests already hold the recent calls');
-		const digests = handoff.split('Completed tool calls this turn (one-line digests):\n')[1].split('\n\n')[0].split('\n');
-		assert.equal(digests.filter(line => line.startsWith('- say ')).length, 12);
-		assert.deepEqual(digests.filter(line => !line.startsWith('- say ')), ['- actionResult -> SUCCEEDED BLOCK_BROKEN (actionId="native:fixture:2")']);
-		assert.match(digests.at(-1), /s0-15/, 'the newest completed call is kept');
-		assert.match(handoff, /Current turn input to continue \(delivered 4[5-6] s ago; later tool results are newer\):/);
-	} finally { Date.now = realNow; await close(); }
 });
 
 test('a hung Claude standby times out quickly and is not respawned at each tool boundary', async () => {
@@ -1575,7 +1531,7 @@ test('a warm standby expires even when the turn that warmed it failed', async ()
 			await settle(20);
 			child.emitLine({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'boom', session_id: 'session-1' });
 		},
-	}, { contextRotationTokens: 80_000, standbyIdleTimeoutMs: 1_000 });
+	}, { contextRotationTokens: 80_000, standbyIdleTimeoutMs: 150 });
 	try {
 		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 		await assert.rejects(agent.act('Failing long turn.', { goalRevision: 0, executeTool: async () => ({}) }));
@@ -1956,32 +1912,6 @@ test('rotation keeps the newest finished action ID so it can still be replaced, 
 		assert.match(content, /actionId="native:finished-2"/, 'the newest finished action can still be replaced after rotation');
 		assert.doesNotMatch(content, /native:finished-1/, 'older finished IDs are not carried');
 	} finally { await close(); }
-});
-
-test('quality capture retains the first visible model content, including tool-only output', async () => {
-	const previous = process.env.ARENA_QUALITY_CAPTURE;
-	process.env.ARENA_QUALITY_CAPTURE = '1';
-	const { service, close } = await harness({
-		async onUser(child) {
-			child.emitLine({ type: 'assistant', message: { id: 'first', content: [{ type: 'thinking', thinking: 'private thought' }], usage: {} } });
-			child.emitLine({ type: 'assistant', message: { id: 'first', content: [{ type: 'tool_use', name: 'mcp__minecraft__observe', input: { section: 'inventory' } }], usage: {} } });
-			child.emitLine({ type: 'assistant', message: { id: 'second', content: [{ type: 'text', text: 'Later message' }], usage: {} } });
-			child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: 'session-1' });
-		},
-	});
-	try {
-		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
-		const verbose = [];
-		await agent.act('Inspect the start.', { goalRevision: 0, onVerbose: (stage, message) => verbose.push([stage, message]), executeTool: async () => ({}) });
-		const captures = verbose.filter(([stage]) => stage === 'quality_first_message');
-		assert.equal(captures.length, 1);
-		assert.equal(JSON.parse(captures[0][1])[0].name, 'mcp__minecraft__observe');
-		assert.equal(captures[0][1].includes('private thought'), false);
-		assert.equal(captures[0][1].includes('Later message'), false);
-	} finally {
-		await close();
-		if (previous === undefined) delete process.env.ARENA_QUALITY_CAPTURE; else process.env.ARENA_QUALITY_CAPTURE = previous;
-	}
 });
 
 for (const mode of ['warm', 'cold']) {
@@ -2483,3 +2413,77 @@ for (const mode of ['assistant', 'split_blocks', 'streamed', 'result_only', 'emp
 		} finally { await close(); }
 	});
 }
+
+});
+
+test('model-call end time excludes synchronous standby preparation work', async () => {
+	let clock = 1000, expectedEnd;
+	const verbose = [];
+	const h = await harness({
+		onUser(child) {
+			const originalNow = Date.now;
+			try {
+				Date.now = () => clock;
+				expectedEnd = clock;
+				usageLine(child, 'timed-call', 90_000);
+			} finally { Date.now = originalNow; }
+			child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: 'session-1' });
+		},
+	}, { contextRotationTokens: 80_000 });
+	try {
+		const agent = await h.service.createAgent(profile(), { controlProtocol: 'native_tools' });
+		const register = h.toolServer.register.bind(h.toolServer);
+		h.toolServer.register = options => { clock += 500; return register(options); };
+		await agent.act('One.', { goalRevision: 0, onVerbose: (stage, text) => verbose.push([stage, text]), executeTool: async () => ({}) });
+		assert.equal(clock, expectedEnd + 500, 'standby registration exercised the synchronous overhead');
+		assert.equal(modelCall(verbose)[0].endedAt, expectedEnd);
+	} finally { await h.close(); }
+});
+
+test('a mid-turn handoff keeps the newest turn digests without repeating them and dates an old turn input', async () => {
+	const realNow = Date.now;
+	let offset = 0;
+	Date.now = () => realNow() + offset;
+	const { service, children, close } = await harness(scriptedLongTurn([
+		[...Array.from({ length: 15 }, () => 30_000), 85_000],
+		[40_000],
+	], { onTool: (index, step) => { if (index === 0 && step === 14) offset = 45_000; } }), { contextRotationTokens: 80_000 });
+	try {
+		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
+		await agent.act(nativeEvent(2), { goalRevision: 0, executeTool: async () => ({ state: 'SUCCEEDED' }) });
+		assert.equal(children.length, 2);
+		const handoff = children[1].received[0];
+		assert.doesNotMatch(handoff, /Your most recent tool calls/, 'the turn digests already hold the recent calls');
+		const digests = handoff.split('Completed tool calls this turn (one-line digests):\n')[1].split('\n\n')[0].split('\n');
+		assert.equal(digests.filter(line => line.startsWith('- say ')).length, 12);
+		assert.deepEqual(digests.filter(line => !line.startsWith('- say ')), ['- actionResult -> SUCCEEDED BLOCK_BROKEN (actionId="native:fixture:2")']);
+		assert.match(digests.at(-1), /s0-15/, 'the newest completed call is kept');
+		assert.match(handoff, /Current turn input to continue \(delivered 4[5-6] s ago; later tool results are newer\):/);
+	} finally { Date.now = realNow; await close(); }
+});
+
+test('quality capture retains the first visible model content, including tool-only output', async () => {
+	const previous = process.env.ARENA_QUALITY_CAPTURE;
+	process.env.ARENA_QUALITY_CAPTURE = '1';
+	const { service, close } = await harness({
+		async onUser(child) {
+			child.emitLine({ type: 'assistant', message: { id: 'first', content: [{ type: 'thinking', thinking: 'private thought' }], usage: {} } });
+			child.emitLine({ type: 'assistant', message: { id: 'first', content: [{ type: 'tool_use', name: 'mcp__minecraft__observe', input: { section: 'inventory' } }], usage: {} } });
+			child.emitLine({ type: 'assistant', message: { id: 'second', content: [{ type: 'text', text: 'Later message' }], usage: {} } });
+			child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: 'session-1' });
+		},
+	});
+	try {
+		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
+		const verbose = [];
+		await agent.act('Inspect the start.', { goalRevision: 0, onVerbose: (stage, message) => verbose.push([stage, message]), executeTool: async () => ({}) });
+		const captures = verbose.filter(([stage]) => stage === 'quality_first_message');
+		assert.equal(captures.length, 1);
+		assert.equal(JSON.parse(captures[0][1])[0].name, 'mcp__minecraft__observe');
+		assert.equal(captures[0][1].includes('private thought'), false);
+		assert.equal(captures[0][1].includes('Later message'), false);
+	} finally {
+		await close();
+		if (previous === undefined) delete process.env.ARENA_QUALITY_CAPTURE; else process.env.ARENA_QUALITY_CAPTURE = previous;
+	}
+});

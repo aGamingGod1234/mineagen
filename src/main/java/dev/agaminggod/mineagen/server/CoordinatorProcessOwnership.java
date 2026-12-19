@@ -148,8 +148,8 @@ final class CoordinatorProcessOwnership {
 		}
 	}
 
-	/** Verification hook run inside the cleanup lock after the reread; null in production. */
-	static volatile Runnable cleanupProbeForVerification;
+	/** Verification hook run inside the cleanup lock after the reread on the installing thread; empty in production. */
+	static final ThreadLocal<Runnable> cleanupProbeForVerification = new ThreadLocal<>();
 
 	static synchronized void recordPosix(
 			Path runtimeRoot,
@@ -571,7 +571,7 @@ final class CoordinatorProcessOwnership {
 		// exactly that identity. A newer record is never moved out of the ownership path, even briefly.
 		return underOwnershipLock(root, () -> {
 			Ownership current = read(root);
-			Runnable probe = cleanupProbeForVerification;
+			Runnable probe = cleanupProbeForVerification.get();
 			if (probe != null) probe.run();
 			if (!expected.equals(current)) return false;
 			Files.deleteIfExists(ownershipFile(root));

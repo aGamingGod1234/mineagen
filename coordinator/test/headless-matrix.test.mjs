@@ -107,7 +107,8 @@ test('natural runner accepts Codex Fast attested as priority while retaining raw
 });
 
 test('explicit provider contradiction invalidates every gameplay outcome without losing factual results', async () => {
-	for (const gameplay of ['DEAD', 'TIMEOUT', 'PASSED']) for (const mismatch of [true, false]) {
+	const cases = ['DEAD', 'TIMEOUT', 'PASSED'].flatMap((gameplay) => [true, false].map((mismatch) => ({ gameplay, mismatch })));
+	await Promise.all(cases.map(async ({ gameplay, mismatch }) => {
 		const turns = [evidenceTurn(mismatch ? { executionSettings: {
 			effective: { ...evidenceProfile, model: 'different-effective-model' },
 			evidence: { model: 'provider_reported', reasoningEffort: 'submitted', serviceTier: 'submitted' },
@@ -121,43 +122,49 @@ test('explicit provider contradiction invalidates every gameplay outcome without
 		assert.equal(report.settings.effective?.model ?? null, mismatch ? 'different-effective-model' : null);
 		if (gameplay === 'DEAD') assert.equal(report.lifecycle, 'DEAD');
 		if (gameplay === 'TIMEOUT') assert.equal(report.postRunEvidence.status, 'STOPPED');
-	}
+	}));
 });
 
 test('headless evidence retains exact identity and early assertion facts across event volume and rotation', async () => {
-	for (const rotate of [false, true]) {
-		const report = await runEvidenceFixture({ durableCount: 4200, rotate, assertions: [
+	const [plain, rotated, mismatched] = await Promise.all([
+		runEvidenceFixture({ durableCount: 4200, rotate: false, assertions: [
 			{ type: 'chat', message: 'EARLY_SUCCESS' }, { type: 'action', actionType: 'move', args: { x: 1 }, resultState: 'SUCCEEDED' },
-		] });
+		] }),
+		runEvidenceFixture({ durableCount: 4200, rotate: true, assertions: [
+			{ type: 'chat', message: 'EARLY_SUCCESS' }, { type: 'action', actionType: 'move', args: { x: 1 }, resultState: 'SUCCEEDED' },
+		] }),
+		runEvidenceFixture({ rotate: true, mismatch: true, durableCount: 4200 }),
+	]);
+	for (const report of [plain, rotated]) {
 		assert.equal(report.classification, 'PASSED', report.diagnostics);
 		assert.equal(report.settings.configuredVerified, true);
 		assert.equal(report.metrics.tokens.input, 100);
 		assert.equal(report.evidence.coverage.protocol.complete, true);
 	}
-	assert.equal((await runEvidenceFixture({ rotate: true, mismatch: true, durableCount: 4200 })).classification, 'PROFILE_MISMATCH');
+	assert.equal(mismatched.classification, 'PROFILE_MISMATCH');
 });
 
 test('headless usage totals include every recorded turn and large private records across rotation', async () => {
-	for (const turns of [Array.from({ length: 300 }, () => evidenceTurn({ retry: true, compaction: true, rateLimited: true })),
-		Array.from({ length: 3 }, () => evidenceTurn({ input: 'x'.repeat(65536), output: 'y'.repeat(65536) }))]) {
+	await Promise.all([Array.from({ length: 300 }, () => evidenceTurn({ retry: true, compaction: true, rateLimited: true })),
+		Array.from({ length: 3 }, () => evidenceTurn({ input: 'x'.repeat(65536), output: 'y'.repeat(65536) }))].map(async (turns) => {
 		const report = await runEvidenceFixture({ turns, rotate: true, prior: evidenceJsonl([evidenceTurn({ tokens: { input: 999999 } })]) });
 		assert.equal(report.classification, 'PASSED');
 		assert.equal(report.metrics.tokens.input, turns.length * 100);
 		assert.equal(report.evidence.providerTurnsRows, turns.length);
 		assert.equal(report.metrics.usageEvidence.complete, true);
 		if (turns.length === 300) for (const field of ['retries', 'compactions', 'rateLimits']) assert.equal(report.metrics[field], 300);
-	}
+	}));
 });
 
 test('headless incomplete usage stays unknown for lost prefixes, partial records, and recorder loss', async () => {
-	for (const options of [{ corrupt: true }, { loseStart: true }, { captureLoss: true, durableCount: 4200 }]) {
+	await Promise.all([{ corrupt: true }, { loseStart: true }, { captureLoss: true, durableCount: 4200 }].map(async (options) => {
 		const report = await runEvidenceFixture(options);
 		assert.equal(report.classification, 'PASSED');
 		assert.equal(report.metrics.usageEvidence.complete, false);
 		assert.ok(report.metrics.usageEvidence.reasons.length > 0);
 		assert.equal(report.metrics.tokens.input, null);
 		assert.equal(report.metrics.retries, null);
-	}
+	}));
 });
 
 test('headless usage excludes other agents, scenarios and explicit profiles without inventing missing tokens', async () => {

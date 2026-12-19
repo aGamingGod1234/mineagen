@@ -45,7 +45,7 @@ async function harness({ rejectLoopOnce = false } = {}) {
 		steers.push(input);
 		return { turnId: 'thinking' };
 	};
-	const run = await start({ registry, planner, config: {
+	const run = await start({ registry, planner, dangerSteerIntervalMs: 20, config: {
 		bridge: { port: 27710, secret: 's'.repeat(32) },
 		codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 	} });

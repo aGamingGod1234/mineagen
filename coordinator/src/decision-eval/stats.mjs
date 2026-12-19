@@ -107,18 +107,36 @@ function logFactorial(n) {
 }
 function logChoose(n, k) { return k < 0 || k > n ? -Infinity : logFactorial(n) - logFactorial(k) - logFactorial(n - k); }
 
+const hypergeometricCache = new Map();
+const MAX_HYPERGEOMETRIC_CACHE = 8192;
+
 // P(X = k) for X candidate goods when `total` goods are split between n1 candidate and n0 baseline samples.
 export function hypergeometricPmf(n1, n0, total) {
+	const key = `${n1}:${n0}:${total}`;
+	const cached = hypergeometricCache.get(key);
+	if (cached) return cached;
 	const lo = Math.max(0, total - n0), hi = Math.min(n1, total);
 	const pmf = new Array(n1 + 1).fill(0);
 	const denom = logChoose(n1 + n0, total);
 	for (let k = lo; k <= hi; k++) pmf[k] = Math.exp(logChoose(n1, k) + logChoose(n0, total - k) - denom);
+	Object.freeze(pmf);
+	if (hypergeometricCache.size >= MAX_HYPERGEOMETRIC_CACHE) hypergeometricCache.clear();
+	hypergeometricCache.set(key, pmf);
 	return pmf;
 }
 
 function convolve(a, b) {
 	const out = new Array(a.length + b.length - 1).fill(0);
-	for (let i = 0; i < a.length; i++) if (a[i]) for (let j = 0; j < b.length; j++) out[i + j] += a[i] * b[j];
+	const nzB = [];
+	for (let j = 0; j < b.length; j++) if (b[j]) nzB.push(j);
+	for (let i = 0; i < a.length; i++) {
+		const ai = a[i];
+		if (!ai) continue;
+		for (let idx = 0; idx < nzB.length; idx++) {
+			const j = nzB[idx];
+			out[i + j] += ai * b[j];
+		}
+	}
 	return out;
 }
 
@@ -137,19 +155,28 @@ function stretch(pmf, weight) {
  */
 export function stratifiedExactTest(strata) {
 	const usable = strata.filter(s => s.n1 > 0 && s.n0 > 0);
+	if (!usable.length) return { pLower: 1, pUpper: 1, observed: 0, expected: 0, strata: 0 };
 	let dist = [1];
-	let observed = 0, expected = 0;
+	let observed = 0, expected = 0, offset = 0;
 	for (const s of usable) {
 		const weight = s.weight ?? 1;
 		const total = s.k1 + s.k0;
-		dist = convolve(dist, stretch(hypergeometricPmf(s.n1, s.n0, total), weight));
 		observed += weight * s.k1;
 		expected += weight * s.n1 * total / (s.n1 + s.n0);
+		// Degenerate strata (all failures or all successes) have point mass at 0 or n1; shift instead of convolving.
+		if (total === 0) continue;
+		if (total === s.n1 + s.n0) { offset += weight * s.n1; continue; }
+		dist = convolve(dist, stretch(hypergeometricPmf(s.n1, s.n0, total), weight));
 	}
-	if (!usable.length) return { pLower: 1, pUpper: 1, observed: 0, expected: 0, strata: 0 };
+	const shifted = observed - offset;
+	let lower = 0, upper = 0;
+	for (let i = 0; i < dist.length; i++) {
+		if (i <= shifted) lower += dist[i];
+		if (i >= shifted) upper += dist[i];
+	}
 	// A small tolerance keeps ties of equal probability on the inclusive side despite floating point error.
-	const pLower = Math.min(1, dist.slice(0, observed + 1).reduce((a, b) => a + b, 0) + 1e-12);
-	const pUpper = Math.min(1, dist.slice(observed).reduce((a, b) => a + b, 0) + 1e-12);
+	const pLower = Math.min(1, lower + 1e-12);
+	const pUpper = Math.min(1, upper + 1e-12);
 	return { pLower, pUpper, observed, expected, strata: usable.length };
 }
 

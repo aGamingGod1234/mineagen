@@ -61,6 +61,10 @@ public final class HowtoIndexExporter {
 	private final Set<String> worldgenUnbounded = new HashSet<>();
 	private final Map<String, Integer> skippedRecipeTypes = new TreeMap<>();
 	private final Map<String, Integer> fuels = new TreeMap<>();
+	private final Map<Path, JsonElement> jsonCache = new HashMap<>();
+	private final Map<Path, Boolean> regularFileCache = new HashMap<>();
+	private Set<String> placedFeatureIds;
+	private List<net.minecraft.core.component.DataComponentInitializers.PendingComponents<?>> pendingComponents;
 	private final net.minecraft.core.HolderLookup.Provider lookup = net.minecraft.data.registries.VanillaRegistries.createReloadableLookup(net.minecraft.data.registries.VanillaRegistries.createWorldLookup());
 
 	private HowtoIndexExporter(Path data) {
@@ -366,7 +370,7 @@ public final class HowtoIndexExporter {
 					else {
 						String reference = shortId(value.getAsString());
 						Path file = data.resolve("loot_table/" + reference + ".json");
-						if (visiting.add(reference) && Files.isRegularFile(file)) walkTable(read(file), flags, sink, visiting);
+						if (visiting.add(reference) && isRegularFile(file)) walkTable(read(file), flags, sink, visiting);
 					}
 				}
 				case "alternatives", "group", "sequence" -> walkEntries(entry.getAsJsonArray("children"), flags, sink, visiting);
@@ -464,7 +468,7 @@ public final class HowtoIndexExporter {
 			Set<String> tradeIds = tradesTag.startsWith("#") ? resolve("villager_trade", tradesTag.substring(1)) : Set.of(tradesTag);
 			for (String tradeId : tradeIds) {
 				Path tradeFile = data.resolve("villager_trade/" + shortId(tradeId) + ".json");
-				if (!Files.isRegularFile(tradeFile)) continue;
+				if (!isRegularFile(tradeFile)) continue;
 				JsonObject trade = read(tradeFile);
 				List<List<Object>> wants = new ArrayList<>();
 				for (String slot : List.of("wants", "additional_wants")) {
@@ -490,9 +494,16 @@ public final class HowtoIndexExporter {
 	}
 
 
+	private List<net.minecraft.core.component.DataComponentInitializers.PendingComponents<?>> pendingComponents() {
+		if (pendingComponents == null) {
+			pendingComponents = BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(lookup);
+		}
+		return pendingComponents;
+	}
+
 	private void readHarvestTools() {
 		// Item components bind when a server loads registries; the data generator's lookup binds them here.
-		for (var pending : BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(lookup)) pending.apply();
+		for (var pending : pendingComponents()) pending.apply();
 		Map<String, List<Tool.Rule>> tools = new TreeMap<>();
 		for (Item item : BuiltInRegistries.ITEM) {
 			Tool tool = item.components().get(DataComponents.TOOL);
@@ -542,7 +553,7 @@ public final class HowtoIndexExporter {
 	/** Furnace burn time in ticks per item: the cooking_fuel component's number provider, read as a furnace (not fast). */
 	@SuppressWarnings("unchecked")
 	private void readFuels() throws IOException {
-		for (var pending : BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(lookup)) {
+		for (var pending : pendingComponents()) {
 			if (!pending.key().equals(net.minecraft.core.registries.Registries.ITEM)) continue;
 			Map<String, net.minecraft.world.item.component.CookingFuel> found = new TreeMap<>();
 			((net.minecraft.core.component.DataComponentInitializers.PendingComponents<Item>) pending).forEach((holder, components) -> {
@@ -564,9 +575,9 @@ public final class HowtoIndexExporter {
 	private int furnaceTicks(JsonElement provider) throws IOException {
 		if (provider.isJsonPrimitive() && provider.getAsJsonPrimitive().isNumber()) return provider.getAsInt();
 		if (provider.isJsonPrimitive()) {
-			String id = provider.getAsString();
-			return furnaceTicks(JsonParser.parseString(Files.readString(data.getParent().resolve(net.minecraft.resources.Identifier.parse(id).getNamespace())
-					.resolve("context_int_provider").resolve(net.minecraft.resources.Identifier.parse(id).getPath() + ".json"), StandardCharsets.UTF_8)));
+			net.minecraft.resources.Identifier id = net.minecraft.resources.Identifier.parse(provider.getAsString());
+			return furnaceTicks(readElement(data.getParent().resolve(id.getNamespace())
+					.resolve("context_int_provider").resolve(id.getPath() + ".json")));
 		}
 		JsonObject object = provider.getAsJsonObject();
 		return switch (shortId(object.get("type").getAsString())) {
@@ -588,20 +599,25 @@ public final class HowtoIndexExporter {
 			JsonObject settings = read(data.resolve("worldgen/noise_settings/" + noise.getKey() + ".json")).getAsJsonObject("noise");
 			bounds.put(noise.getValue(), new int[] {settings.get("min_y").getAsInt(), settings.get("height").getAsInt()});
 		}
+		Path placedRoot = data.resolve("worldgen/placed_feature");
+		placedFeatureIds = new HashSet<>();
+		for (Path file : jsonFiles(placedRoot)) placedFeatureIds.add(relativeName(placedRoot, file));
 		Map<String, String> biomeDimensions = biomeDimensions();
 		Path biomes = data.resolve("worldgen/biome");
+		Set<String> seenTopLevel = new HashSet<>();
 		for (Path file : jsonFiles(biomes)) {
 			String dimension = biomeDimensions.get(relativeName(biomes, file));
 			if (dimension == null) continue;
 			for (JsonElement step : read(file).getAsJsonArray("features")) {
 				for (JsonElement placed : step.getAsJsonArray()) {
+					if (placed.isJsonPrimitive() && !seenTopLevel.add(dimension + "\0" + placed.getAsString())) continue;
 					walkPlaced(placed, dimension, bounds.get(dimension), null, new HashSet<>());
 				}
 			}
 		}
 		for (Map.Entry<String, String> noise : NOISE_DIMENSIONS.entrySet()) {
 			Path file = data.resolve("worldgen/noise_settings/" + noise.getKey() + ".json");
-			if (Files.isRegularFile(file)) scanBlocks(read(file), noise.getValue(), null, bounds.get(noise.getValue()), new HashSet<>());
+			if (isRegularFile(file)) scanBlocks(read(file), noise.getValue(), null, bounds.get(noise.getValue()), new HashSet<>());
 		}
 	}
 
@@ -670,9 +686,8 @@ public final class HowtoIndexExporter {
 		JsonObject feature;
 		if (placed.isJsonPrimitive()) {
 			String id = shortId(placed.getAsString());
-			Path file = data.resolve("worldgen/placed_feature/" + id + ".json");
-			if (!Files.isRegularFile(file) || !visiting.add("placed:" + id)) return;
-			feature = read(file);
+			if (!placedFeatureIds.contains(id) || !visiting.add("placed:" + id)) return;
+			feature = read(data.resolve("worldgen/placed_feature/" + id + ".json"));
 		} else feature = placed.getAsJsonObject();
 		int[] y = inheritedY;
 		if (feature.has("placement")) {
@@ -687,7 +702,7 @@ public final class HowtoIndexExporter {
 			String id = shortId(configured.getAsString());
 			// 26.3 renamed worldgen/configured_feature to worldgen/feature.
 			Path file = data.resolve("worldgen/feature/" + id + ".json");
-			if (!Files.isRegularFile(file) || !visiting.add("configured:" + id + ":" + java.util.Arrays.toString(y))) return;
+			if (!isRegularFile(file) || !visiting.add("configured:" + id + ":" + java.util.Arrays.toString(y))) return;
 			scanBlocks(read(file), dimension, y, bounds, visiting);
 		} else scanBlocks(configured, dimension, y, bounds, visiting);
 	}
@@ -699,7 +714,7 @@ public final class HowtoIndexExporter {
 			return;
 		}
 		if (value.isJsonPrimitive()) {
-			if (value.getAsJsonPrimitive().isString() && Files.isRegularFile(data.resolve("worldgen/placed_feature/" + shortId(value.getAsString()) + ".json"))) {
+			if (value.getAsJsonPrimitive().isString() && placedFeatureIds.contains(shortId(value.getAsString()))) {
 				walkPlaced(value, dimension, bounds, y, visiting);
 			}
 			return;
@@ -744,7 +759,7 @@ public final class HowtoIndexExporter {
 	private void scanReference(String registry, JsonElement id, String dimension, int[] y, int[] bounds, Set<String> visiting) throws IOException {
 		if (!id.getAsJsonPrimitive().isString() || !id.getAsString().contains(":")) return;
 		Path file = data.resolve("worldgen/" + registry + "/" + shortId(id.getAsString()) + ".json");
-		if (Files.isRegularFile(file) && visiting.add(registry + ":" + shortId(id.getAsString()) + ":" + java.util.Arrays.toString(y))) {
+		if (isRegularFile(file) && visiting.add(registry + ":" + shortId(id.getAsString()) + ":" + java.util.Arrays.toString(y))) {
 			scanBlocks(read(file), dimension, y, bounds, visiting);
 		}
 	}
@@ -811,8 +826,20 @@ public final class HowtoIndexExporter {
 		return name.substring(0, name.length() - ".json".length());
 	}
 
-	private static JsonObject read(Path file) throws IOException {
-		return JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+	private boolean isRegularFile(Path file) {
+		return regularFileCache.computeIfAbsent(file, Files::isRegularFile);
+	}
+
+	private JsonElement readElement(Path file) throws IOException {
+		JsonElement cached = jsonCache.get(file);
+		if (cached != null) return cached;
+		JsonElement parsed = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8));
+		jsonCache.put(file, parsed);
+		return parsed;
+	}
+
+	private JsonObject read(Path file) throws IOException {
+		return readElement(file).getAsJsonObject();
 	}
 
 	private static String shortId(String id) {

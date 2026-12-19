@@ -19,29 +19,39 @@ if [ -f "$F/OUTAGE" ]; then
   [ "$cmd" = scp ] && [ -f "$F/OUTAGE_ENDS_AT_UPLOAD" ] && case $2 in *:.codex/auth.json) rm -f "$F/OUTAGE" "$F/OUTAGE_ENDS_AT_UPLOAD";; esac
   echo "connection refused" >&2; exit 1; fi
 [ -f "$F/$1/VANISH" ] && { echo "sandbox not found: $1" >&2; exit 1; }
-map() { case $1 in bx_*:*) echo "$F/\${1%%:*}/\${1#*:}";; *) echo "$1";; esac; }
-seed() { mkdir -p "$1/rooms/jdk/bin" "$1/rooms/template-26.3/mods" "$1/.local/bin"; : > "$1/rooms/jdk/bin/java"; chmod +x "$1/rooms/jdk/bin/java"; printf '#!/bin/bash\\necho codex-cli 0.1.0\\n' > "$1/.local/bin/codex"; chmod +x "$1/.local/bin/codex"; printf '#!/bin/bash\\necho 2.1.0 \\(Claude Code\\)\\n' > "$1/.local/bin/claude"; chmod +x "$1/.local/bin/claude"; }
+seed() { mkdir -p "$1/rooms/jdk/bin" "$1/rooms/template-26.3/mods" "$1/.local/bin"; : > "$1/rooms/jdk/bin/java"; printf '#!/bin/bash\\necho codex-cli 0.1.0\\n' > "$1/.local/bin/codex"; printf '#!/bin/bash\\necho 2.1.0 \\(Claude Code\\)\\n' > "$1/.local/bin/claude"; chmod +x "$1/rooms/jdk/bin/java" "$1/.local/bin/codex" "$1/.local/bin/claude"; }
 case $cmd in
   ssh) id=$1; shift; [ "$1" = -- ] && shift; [ -f "$F/$id.deleted" ] && { echo gone >&2; exit 255; }
     # A STALLSSH file makes every ssh hang for minutes in a child that holds the pipes, as a stalled ssh under boat does.
-    [ -f "$F/STALLSSH" ] && { sleep 300.5; exit 1; }
+    [ -f "$F/STALLSSH" ] && { bash -c "sleep 300.5 # $F"; exit 1; }
+    c=$*; b=; dec=
+    case "$c" in *' | base64 -d'*)
+      b=\${c#*echo }; b=\${b%% | base64 -d*}; dec=$(printf '%s' "$b" | base64 -d 2>/dev/null) ;;
+    esac
     # A STALL_AT_SIGNOFF file makes every sign-in removal hang the same way (logged in stalled.log).
-    if [ -f "$F/STALL_AT_SIGNOFF" ] && printf '%s' "$*" | sed -n 's/.*echo \\([A-Za-z0-9+\/=]*\\) | base64 -d.*/\\1/p' | base64 -d 2>/dev/null | grep -q 'rm -f ~/.codex/auth.json'; then
-      echo "$id" >> "$F/stalled.log"; sleep 300.5; exit 1; fi
+    if [ -f "$F/STALL_AT_SIGNOFF" ] && [[ "$dec" == *'rm -f ~/.codex/auth.json'* ]]; then
+      echo "$id" >> "$F/stalled.log"; bash -c "sleep 300.5 # $F"; exit 1; fi
     # An OUTAGE_AT_SIGNOFF file starts a brief boat outage at the first sign-in removal (an outage as the batch ends).
-    if [ -f "$F/OUTAGE_AT_SIGNOFF" ] && printf '%s' "$*" | sed -n 's/.*echo \\([A-Za-z0-9+\/=]*\\) | base64 -d.*/\\1/p' | base64 -d 2>/dev/null | grep -q 'rm -f ~/.codex/auth.json'; then
+    if [ -f "$F/OUTAGE_AT_SIGNOFF" ] && [[ "$dec" == *'rm -f ~/.codex/auth.json'* ]]; then
       rm -f "$F/OUTAGE_AT_SIGNOFF"; touch "$F/OUTAGE"; (sleep 0.15; rm -f "$F/OUTAGE") > /dev/null 2>&1 < /dev/null & echo "connection refused" >&2; exit 1; fi
     # The fake machines share this host's process table, and test files run side by side: the batch's game.sh lookups
     # (pgrep -f 'ck/game.sh ...') are narrowed to this machine's home, so they see only its games, as on a real machine.
-    c=$*; b=$(printf '%s' "$c" | sed -n 's/.*echo \\([A-Za-z0-9+\/=]*\\) | base64 -d.*/\\1/p')
-    if [ -n "$b" ]; then
-      b2=$(printf '%s' "$b" | base64 -d | sed "s#\\[c\\]k/game\\.sh #$F/$id/[c]k/game.sh #g; s#pgrep -f 'ck/game\\.sh #pgrep -f '$F/$id/ck/game.sh #g" | base64 | tr -d '\\n')
-      c=\${c/"$b"/"$b2"}; fi
-    o=$(cd "$F/$id" && HOME="$F/$id" bash -c "$c"); rc=$?
+    if [ -n "$dec" ]; then
+      if [[ "$dec" == *'k/game.sh '* ]]; then
+        dec=\${dec//"[c]k/game.sh "/"$F/$id/[c]k/game.sh "}
+        dec=\${dec//"pgrep -f 'ck/game.sh "/"pgrep -f '$F/$id/ck/game.sh "}
+      fi
+      o=$(cd "$F/$id" && HOME="$F/$id" bash /dev/fd/3 3<<< "$dec"); rc=$?
+    else
+      o=$(cd "$F/$id" && HOME="$F/$id" bash -c "$c"); rc=$?
+    fi
     # A DROPSTART file loses the answer to the first game launch there (the game itself starts), as when ssh drops.
-    if [ -f "$F/$id/DROPSTART" ] && printf '%s\n' "$o" | grep -qx started; then rm -f "$F/$id/DROPSTART"; exit 255; fi
-    printf '%s\n' "$o"; exit $rc;;
-  scp) s=$(map "$1"); d=$(map "$2"); mkdir -p "$(dirname "$d")"
+    if [ -f "$F/$id/DROPSTART" ] && [[ $'\\n'"$o"$'\\n' == *$'\\n'started$'\\n'* ]]; then rm -f "$F/$id/DROPSTART"; exit 255; fi
+    printf '%s\\n' "$o"; exit $rc;;
+  scp) s=$1; d=$2
+    [[ $s == bx_*:* ]] && s="$F/\${s%%:*}/\${s#*:}"
+    [[ $d == bx_*:* ]] && d="$F/\${d%%:*}/\${d#*:}"
+    ddir=\${d%/*}; [ -d "$ddir" ] || mkdir -p "$ddir"
     # A NOAUTH file in a prepared machine's home makes every sign-in upload for a game fail while ssh still works.
     case $2 in *:.codex/auth.json) h=$F/\${2%%:*}; [ -f "$h/NOAUTH" ] && [ -f "$h/ck/game.sh" ] && { echo "scp failed" >&2; exit 1; };; esac
     # A BLOCKSCP file makes every upload of an arm package hang for minutes, as a slow transfer does.
@@ -49,13 +59,13 @@ case $cmd in
     # A NOSALVAGE file makes every copy home of a game's salvaged replays and world fail.
     case $1 in *.salvage.tgz) [ -f "$F/NOSALVAGE" ] && { echo "scp failed" >&2; exit 1; };; esac
     # A STALLFETCH file makes the normal copy home of a finished game hang, after the machine packed it, until a signal cuts it.
-    case $1 in *.salvage.tgz) ;; *:ck/games/*.tgz) [ -f "$F/STALLFETCH" ] && { touch "$F/fetch-stalled"; sleep 299; };; esac
+    case $1 in *.salvage.tgz) ;; *:ck/games/*.tgz) [ -f "$F/STALLFETCH" ] && { touch "$F/fetch-stalled"; bash -c "sleep 299 # $F"; };; esac
     # A STALLSALVAGE file makes that copy hang, as a slow transfer does, until a signal cuts it.
-    case $1 in *.salvage.tgz) [ -f "$F/STALLSALVAGE" ] && { touch "$F/salvage-stalled"; sleep 299; };; esac
+    case $1 in *.salvage.tgz) [ -f "$F/STALLSALVAGE" ] && { touch "$F/salvage-stalled"; bash -c "sleep 299 # $F"; };; esac
     case $2 in *:ck/game.sh) cp "$F/fake-game.sh" "$d";; *) cp "$s" "$d";; esac;;
-  info) [ -f "$F/$1.deleted" ] && echo '{"sandbox":{"state":"deleted"}}' || printf '{"sandbox":{"state":"running","name":"%s"}}\\n' "$(cat "$F/$1.name" 2>/dev/null)";;
-  delete) touch "$F/$1.deleted"; echo "$1" >> "$F/deleted.log"; echo '{}';;
-  new) echo "new $*" >> "$F/new.log"; [ -f "$F/NEWFAIL" ] && { rm -f "$F/NEWFAIL"; echo "no capacity" >&2; exit 1; }; n=$(ls "$F" | grep -c '^bx_new'); id=bx_new$n; seed "$F/$id"; printf '{"event":"ready","id":"%s"}\\n' "$id";;
+  info) if [ -f "$F/$1.deleted" ]; then echo '{"sandbox":{"state":"deleted"}}'; else nm=; [ -f "$F/$1.name" ] && nm=$(<"$F/$1.name"); printf '{"sandbox":{"state":"running","name":"%s"}}\\n' "$nm"; fi;;
+  delete) : > "$F/$1.deleted"; echo "$1" >> "$F/deleted.log"; echo '{}';;
+  new) echo "new $*" >> "$F/new.log"; [ -f "$F/NEWFAIL" ] && { rm -f "$F/NEWFAIL"; echo "no capacity" >&2; exit 1; }; n=0; while ! mkdir "$F/bx_new$n" 2>/dev/null; do n=$((n+1)); done; id=bx_new$n; seed "$F/$id"; printf '{"event":"ready","id":"%s"}\\n' "$id";;
   extend) echo "extend $*" >> "$F/extend.log"; echo '{}';;
   list) echo '{"sandboxes":[]}';;
   *) echo "fake boat: $cmd not handled" >&2; exit 2;;
@@ -63,7 +73,7 @@ esac
 `;
 // game.sh ID ARM SP MINUTES SALT MODEL EFFORT; the run folder sits under ~/ck like a real one. A REFRESH file in the fake root makes the game's own sign-in copy change.
 export const FAKE_GAME = `#!/bin/bash
-id=$1; dir=$HOME/ck/games/$id; raw=$HOME/ck/arms/runs/$id; mkdir -p "$raw/.codex-home" "$raw/server" "$dir/report"; echo world > "$raw/server/level.dat"
+id=$1; dir=$HOME/ck/games/$id; raw=$HOME/ck/arms/runs/$id; rm -rf "$raw"; mkdir -p "$raw/.codex-home" "$raw/server" "$dir/report"; echo world > "$raw/server/level.dat"
 echo "$1 $2 model=$6 effort=$7 auth=$(head -c 40 "$HOME/.codex/auth.json" 2>/dev/null) provider=\${8:-} claude=$(head -c 40 "$HOME/ck/claude-home/auth.json" 2>/dev/null) $(grep -s '^ARENA_BUILD_COMMIT=' "$HOME/ck/arms/$2/env")" >> "$FAKE_BOAT_ROOT/launches.log"
 # A RECORD file gives the game a replay and a world the way a recording server leaves them, and names the run folder at once.
 [ -f "$FAKE_BOAT_ROOT/RECORD" ] && { mkdir -p "$raw/server/recordings/players/agent" "$raw/server/headless-w"; echo replay > "$raw/server/recordings/players/agent/r.zip"; echo world > "$raw/server/headless-w/level.dat"; echo secret > "$raw/server/server.properties"; echo "Running q: $raw" > "$dir/run.log"; }

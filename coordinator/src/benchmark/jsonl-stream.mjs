@@ -28,10 +28,10 @@ export function openJsonlStream(file) {
 	const resolved = resolveJsonlPath(file);
 	if (!resolved) throw missingError(file);
 	if (!isGzipPath(resolved)) {
-		const raw = createReadStream(resolved, { encoding: 'utf8' });
+		const raw = createReadStream(resolved, { encoding: 'utf8', highWaterMark: 256 * 1024 });
 		return { path: resolved, input: raw, close: () => raw.destroy() };
 	}
-	const raw = createReadStream(resolved);
+	const raw = createReadStream(resolved, { highWaterMark: 256 * 1024 });
 	const unzip = createGunzip();
 	raw.on('error', error => unzip.destroy(error));
 	raw.pipe(unzip);
@@ -128,8 +128,17 @@ export async function rotatedJsonlFiles(file) {
 
 export async function writeJsonl(file, rows, { append = false } = {}) {
 	const handle = await open(file, append ? 'a' : 'w');
-	try { for (const row of rows) await handle.writeFile(JSON.stringify(row) + '\n'); }
-	finally { await handle.close(); }
+	try {
+		let chunk = '';
+		for (const row of rows) {
+			chunk += JSON.stringify(row) + '\n';
+			if (chunk.length >= 262_144) {
+				await handle.writeFile(chunk);
+				chunk = '';
+			}
+		}
+		if (chunk.length > 0) await handle.writeFile(chunk);
+	} finally { await handle.close(); }
 }
 
 /**

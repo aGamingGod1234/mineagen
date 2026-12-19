@@ -229,18 +229,10 @@ public final class CoordinatorProcessSupervisorVerification {
 			Path main = root.resolve("coordinator/src/dynamic-main.mjs").toAbsolutePath().normalize();
 			Files.createDirectories(main.getParent());
 			Files.writeString(main, "// POSIX ownership seam", StandardCharsets.UTF_8);
-			String java = Path.of(
-					System.getProperty("java.home"), "bin", isWindows() ? "java.exe" : "java"
-			).toString();
-			String classpath = System.getProperty("java.class.path");
-			session = new ProcessBuilder(java, "-cp", classpath, ProviderFixture.class.getName(), "session").start();
-			coordinator = new ProcessBuilder(
-					java, "-cp", classpath, ProviderFixture.class.getName(), main.toString()
-			).start();
-			duplicate = new ProcessBuilder(
-					java, "-cp", classpath, ProviderFixture.class.getName(), main.toString()
-			).start();
-			unrelated = new ProcessBuilder(java, "-cp", classpath, ProviderFixture.class.getName(), "unrelated").start();
+			session = startProviderSleeper("session");
+			coordinator = startProviderSleeper(main.toString());
+			duplicate = startProviderSleeper(main.toString());
+			unrelated = startProviderSleeper("unrelated");
 			CoordinatorProcessOwnership.ProcessIdentity sessionIdentity =
 					CoordinatorProcessOwnership.ProcessIdentity.from(session.toHandle()).orElseThrow();
 			CoordinatorProcessOwnership.ProcessIdentity rootIdentity =
@@ -351,7 +343,8 @@ public final class CoordinatorProcessSupervisorVerification {
 			).toString();
 			CoordinatorProcessSupervisor.LaunchRequest request = new CoordinatorProcessSupervisor.LaunchRequest(
 					List.of(
-							java, "-cp", System.getProperty("java.class.path"),
+							java, "-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
+							"-cp", System.getProperty("java.class.path"),
 							RootExitFixture.class.getName(), providerPid.toString(), releaseRoot.toString()
 					),
 					root,
@@ -448,7 +441,8 @@ public final class CoordinatorProcessSupervisorVerification {
 			String java = Path.of(System.getProperty("java.home"), "bin", "java.exe").toString();
 			String providerClass = ProviderFixture.class.getName();
 			unrelated = new ProcessBuilder(
-					java, "-cp", System.getProperty("java.class.path"), providerClass
+					java, "-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
+					"-cp", System.getProperty("java.class.path"), providerClass
 			).start();
 			Process exactUnrelated = unrelated;
 			assertTrue(exactUnrelated.isAlive(), "unrelated process is alive before job cleanup");
@@ -554,7 +548,8 @@ public final class CoordinatorProcessSupervisorVerification {
 					System.getProperty("java.home"), "bin", isWindows() ? "java.exe" : "java"
 			).toString();
 			coordinator = new ProcessBuilder(
-					java, "-cp", System.getProperty("java.class.path"),
+					java, "-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
+					"-cp", System.getProperty("java.class.path"),
 					RootExitFixture.class.getName(), providerPid.toString(), releaseRoot.toString()
 			).start();
 			awaitCondition(() -> readablePid(providerPid), "fast-exit fixture launches its provider descendant");
@@ -1444,18 +1439,22 @@ public final class CoordinatorProcessSupervisorVerification {
 				Files.setLastModifiedTime(secret, timestamp);
 				assertEquals(initial, AgentServerRuntime.voiceConfigurationSnapshot(supervisor),
 						"same-size/same-time content is not re-read inside the rehash interval");
-				Thread.sleep(AgentServerRuntime.EXPLICIT_SECRET_REHASH_INTERVAL_MS + 100L);
+				AgentServerRuntime.ageExplicitSecretCacheForVerification(
+						secret, AgentServerRuntime.EXPLICIT_SECRET_REHASH_NANOS + 1L);
 				var rotated = AgentServerRuntime.voiceConfigurationSnapshot(supervisor);
 				assertTrue(rotated.prepared() && rotated.revision() != initial.revision(), "same-size/same-time rotation detected after the rehash interval");
 				Files.writeString(secret, "short");
 				assertTrue(!AgentServerRuntime.voiceConfigurationSnapshot(supervisor).prepared(), "invalid secret fences voice");
 			}
-		} catch (IOException | InterruptedException failure) {
+		} catch (IOException failure) {
 			throw new AssertionError("manual secret fixture", failure);
 		} finally {
 			restoreProperty("mineagen.coordinatorAutoStart", oldAutoStart);
 			restoreProperty("mineagen.voiceSecretFile", oldSecret);
-			if (secret != null) try { Files.deleteIfExists(secret); } catch (IOException failure) { throw new AssertionError(failure); }
+			if (secret != null) {
+				AgentServerRuntime.clearExplicitSecretCacheForVerification(secret);
+				try { Files.deleteIfExists(secret); } catch (IOException failure) { throw new AssertionError(failure); }
+			}
 		}
 	}
 
@@ -2667,11 +2666,14 @@ public final class CoordinatorProcessSupervisorVerification {
 			Files.setLastModifiedTime(secretFile, originalTimestamp);
 			AgentServerRuntime.reconcileBridgeConfiguration(slot, uninitializedManager(), supervisor);
 			assertEquals(initialBridge, slot.bridge(), "same-size/same-time content is not re-read inside the rehash interval");
+			AgentServerRuntime.ageExplicitSecretCacheForVerification(
+					secretFile, AgentServerRuntime.EXPLICIT_SECRET_REHASH_NANOS + 1L);
 			long rotationDeadline = System.currentTimeMillis() + 3_000L;
 			while ((slot.bridge() == null || slot.bridge() == initialBridge)
 					&& System.currentTimeMillis() < rotationDeadline) {
-				Thread.sleep(25L);
 				AgentServerRuntime.reconcileBridgeConfiguration(slot, uninitializedManager(), supervisor);
+				if (slot.bridge() != null && slot.bridge() != initialBridge) break;
+				Thread.sleep(25L);
 			}
 			assertTrue(slot.bridge() != null && slot.bridge() != initialBridge,
 					"same-size same-timestamp rotation after byte 257 rebinds the explicit Java bridge");
@@ -3305,16 +3307,38 @@ public final class CoordinatorProcessSupervisorVerification {
 		}
 
 		public static void main(String[] arguments) throws Exception {
-			String java = Path.of(
-					System.getProperty("java.home"), "bin", isWindows() ? "java.exe" : "java"
-			).toString();
-			Process provider = new ProcessBuilder(
-					java, "-cp", System.getProperty("java.class.path"), ProviderFixture.class.getName()
-			).start();
+			Process provider;
+			if (!isWindows()) {
+				provider = new ProcessBuilder("/bin/sh", "-c", "exec sleep 60 </dev/null >/dev/null 2>&1").start();
+			} else {
+				String java = Path.of(System.getProperty("java.home"), "bin", "java.exe").toString();
+				provider = new ProcessBuilder(
+						java, "-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
+						"-cp", System.getProperty("java.class.path"), ProviderFixture.class.getName()
+				).start();
+			}
 			Files.writeString(Path.of(arguments[0]), Long.toString(provider.pid()), StandardCharsets.UTF_8);
 			Path release = Path.of(arguments[1]);
 			while (!Files.exists(release)) Thread.sleep(10L);
 		}
+	}
+
+	private static Process startProviderSleeper(String marker) throws IOException {
+		if (!isWindows()) {
+			Process process = new ProcessBuilder(
+					"/bin/sh", "-c", "trap 'exit 0' TERM INT; printf R; read _", "_", marker
+			).start();
+			if (process.getInputStream().read() != 'R') {
+				process.destroyForcibly();
+				throw new AssertionError("provider sleeper did not signal readiness");
+			}
+			return process;
+		}
+		String java = Path.of(System.getProperty("java.home"), "bin", "java.exe").toString();
+		return new ProcessBuilder(
+				java, "-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
+				"-cp", System.getProperty("java.class.path"), ProviderFixture.class.getName(), marker
+		).start();
 	}
 
 	public static final class ProviderFixture {
@@ -3498,7 +3522,7 @@ public final class CoordinatorProcessSupervisorVerification {
 				import { setTimeout as delay } from 'node:timers/promises';
 				const [pidFile, releaseFile, java, classpath, providerClass] = process.argv.slice(2);
 				while (!existsSync(releaseFile)) await delay(5);
-				const provider = spawn(java, ['-cp', classpath, providerClass], {
+				const provider = spawn(java, ['-XX:TieredStopAtLevel=1', '-Xms8m', '-Xmx32m', '-cp', classpath, providerClass], {
 				  detached: true,
 				  stdio: 'ignore',
 				  windowsHide: true,

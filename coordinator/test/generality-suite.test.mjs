@@ -31,7 +31,7 @@ test('location parser accepts vanilla coordinates and rejects absent locate outp
 });
 test('fixture setup keeps weather and injury evaluator-side, injury follows survival transition',async()=>{
  const commands=[]; const setup={generality:true,dimension:'minecraft:overworld',position:[0,100,0],commands:[],weather:'rain',finalCommands:['damage {agent} 14 minecraft:generic'],inventory:[],effects:[],mobs:[]};
- const receipt=await applyQualitySetup(setup,async cmd=>{commands.push(cmd);return {text:cmd.includes('if loaded')?'The time is 1':'ok'};},'Player');
+ const receipt=await applyQualitySetup(setup,async cmd=>{commands.push(cmd);return {text:cmd.includes('if loaded')?'The time is 1':'ok'};},'Player',{sleep:async()=>{}});
  assert.ok(!commands.includes('damage Player 14 minecraft:generic'));
  await activateQualitySetup(receipt,async cmd=>{commands.push(cmd);return {text:cmd.includes('if loaded')?'The time is 1':'ok'};},{stage:'goal-start'});
  assert.ok(commands.includes('weather rain 1000000')); assert.ok(commands.indexOf('damage Player 14 minecraft:generic')>commands.indexOf('gamemode survival Player'));
@@ -179,7 +179,7 @@ test('timed out placements cannot prove shelter authorship and post-window rows 
 
 test('generality construction never puts the model player in creative and removes its placement marker',async()=>{
  const commands=[];
- await applyQualitySetup({generality:true,dimension:'minecraft:overworld',position:[0,100,0],commands:['execute at {agent} run setblock ~ ~-1 ~ minecraft:stone'],inventory:[],effects:[],mobs:[],freezeUntilGoalStart:true,activation:'first-decision',finalCommands:['execute at {agent} run setblock ~ ~ ~ minecraft:fire']},async cmd=>{commands.push(cmd);return {text:cmd.includes('if loaded')?'The time is 1':'ok'}},'Player');
+ await applyQualitySetup({generality:true,dimension:'minecraft:overworld',position:[0,100,0],commands:['execute at {agent} run setblock ~ ~-1 ~ minecraft:stone'],inventory:[],effects:[],mobs:[],freezeUntilGoalStart:true,activation:'first-decision',finalCommands:['execute at {agent} run setblock ~ ~ ~ minecraft:fire']},async cmd=>{commands.push(cmd);return {text:cmd.includes('if loaded')?'The time is 1':'ok'}},'Player',{sleep:async()=>{}});
  assert.ok(!commands.some(c=>c.startsWith('gamemode creative')));
  assert.ok(commands.some(c=>c.includes('run summon minecraft:armor_stand')));
  const placement=commands.findIndex(c=>c.includes('run setblock')&&c.includes('qo_prepare_Player'));

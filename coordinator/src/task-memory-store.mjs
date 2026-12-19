@@ -51,7 +51,7 @@ const taskPartitions = {
 
 /** Durable task evidence. It describes options; it never selects or executes gameplay. */
 export class TaskMemoryStore {
-	#disk; #worlds = new Map(); #loads = new Map(); #writes = new Map(); #errors = new Map(); #dirty = new Set(); #authored = new Map(); #receipts = new Map();
+	#disk; #worlds = new Map(); #loads = new Map(); #writes = new Map(); #errors = new Map(); #dirty = new Set(); #dirtyOwners = new Map(); #authored = new Map(); #receipts = new Map();
 	// Where each agent last died this session, so a respawn in another dimension still sees that death in its summary.
 	#lastDeathScopes = new Map();
 	#livePositions = new Map(); #portals = new Map();
@@ -121,22 +121,34 @@ export class TaskMemoryStore {
 		}
 		return this.#loads.get(key);
 	}
-	#save(scope, state) {
+	#save(scope, state, ownerId = null) {
 		const key = scopeKey(scope);
 		state.revision++;
 		this.#dirty.add(key);
+		if (ownerId !== null) {
+			let owners = this.#dirtyOwners.get(key);
+			if (!owners) { owners = new Set(); this.#dirtyOwners.set(key, owners); }
+			owners.add(ownerId);
+		}
 		// Coalesce discoveries from one observation batch without delaying actions on disk I/O.
 		if (!this.#writes.has(key)) {
 			const write = new Promise((resolve) => setImmediate(resolve)).then(async () => {
 				this.#dirty.delete(key);
+				const dirtyParts = this.#dirtyOwners.get(key) ?? new Set();
+				this.#dirtyOwners.delete(key);
 				// AtomicAgentStore captures state synchronously at write(). Only these
 				// exact authored values depend on this snapshot's outcome.
 				const authored = state.entries.filter((value) => this.#authored.has(value));
 				const receipts = this.#receipts.get(key) ?? [];
 				this.#receipts.delete(key);
 				let failure;
-				try { await this.#disk.write(key, state); this.#errors.delete(key); }
-				catch (error) { this.#errors.set(key, error.message); failure = new Error(`TASK_MEMORY_WRITE_FAILED: ${error.message}`); }
+				try { await this.#disk.write(key, state, { dirtyParts }); this.#errors.delete(key); }
+				catch (error) {
+					let pendingOwners = this.#dirtyOwners.get(key);
+					if (!pendingOwners) { pendingOwners = new Set(); this.#dirtyOwners.set(key, pendingOwners); }
+					for (const id of dirtyParts) pendingOwners.add(id);
+					this.#errors.set(key, error.message); failure = new Error(`TASK_MEMORY_WRITE_FAILED: ${error.message}`);
+				}
 				for (const pending of receipts) { if (failure) pending.reject(failure); else pending.resolve(); }
 				for (const value of authored) {
 					const pending = this.#authored.get(value);
@@ -182,7 +194,10 @@ export class TaskMemoryStore {
 		// Synchronous once loaded, so ingestion keeps its ordering against concurrent writes.
 		const book = this.#books.get(scope.agentId) ?? await this.#book(scope.agentId);
 		const priorActive = book.active;
-		const prior = structuredClone(book.worlds[scope.worldId] ?? null);
+		const priorEntry = book.worlds[scope.worldId];
+		const priorDeath = priorEntry?.deathClock ? { ...priorEntry.deathClock } : null;
+		const priorLive = priorEntry?.liveClock ? { ...priorEntry.liveClock } : null;
+		const priorEpoch = priorEntry?.epochStartMs ?? null;
 		const clock = bodyClock(observation);
 		const lifecycle = lifecycleFor(book, scope.worldId, clock);
 		// A sample from a retired world or producer epoch describes nothing current.
@@ -198,7 +213,7 @@ export class TaskMemoryStore {
 				const otherAgent = other === state || other.worldId !== scope.worldId ? null : other.agents[scope.agentId];
 				if (!otherAgent?.lastLive || otherAgent.lastLive.dead === true) continue;
 				otherAgent.lastLive = { ...otherAgent.lastLive, inventory: [], dead: true };
-				this.#save({ worldId: other.worldId, dimension: other.dimension }, other);
+				this.#save({ worldId: other.worldId, dimension: other.dimension }, other, scope.agentId);
 			}
 		}
 		if (earlierDeath && death && position) {
@@ -230,7 +245,7 @@ export class TaskMemoryStore {
 					const otherAgent = other === state || other.worldId !== scope.worldId ? null : other.agents[scope.agentId];
 					if (!otherAgent?.trail.length) continue;
 					otherAgent.trail = []; otherAgent.omittedWaypoints = 0;
-					this.#save({ worldId: other.worldId, dimension: other.dimension }, other);
+					this.#save({ worldId: other.worldId, dimension: other.dimension }, other, scope.agentId);
 				}
 				this.#lastDeathScopes.set(recoveryKey, { worldId: scope.worldId, dimension: scope.dimension });
 				this.#livePositions.delete(recoveryKey); this.#portals.delete(recoveryKey);
@@ -266,7 +281,7 @@ export class TaskMemoryStore {
 					latest.respawnedAt = { dimension: scope.dimension, ...position };
 					// A respawn scope not loaded at the death (e.g. after a restart) still holds the previous body's trail.
 					if (agent.trail.length) { agent.trail = []; agent.omittedWaypoints = 0; changed = true; }
-					this.#save({ ...scope, ...deathScope }, deathState);
+					this.#save({ ...scope, ...deathScope }, deathState, scope.agentId);
 					// Kept on the respawn side as well, so a restarted coordinator still recalls a death in another dimension.
 					if (deathScope.dimension !== scope.dimension && agent.diedIn !== deathScope.dimension) { agent.diedIn = deathScope.dimension; changed = true; }
 				}
@@ -275,7 +290,7 @@ export class TaskMemoryStore {
 			const inventory = freshInventory ? stacks(observation.inventory) : agent.lastLive?.inventory ?? [];
 			const inventoryTick = freshInventory ? tick : (agent.lastLive && Object.hasOwn(agent.lastLive, 'inventoryTick') ? agent.lastLive.inventoryTick : agent.lastLive?.tick ?? null);
 			const inventoryAtEpochMs = freshInventory ? at : (agent.lastLive && Object.hasOwn(agent.lastLive, 'inventoryAtEpochMs') ? agent.lastLive.inventoryAtEpochMs : agent.lastLive?.observedAtEpochMs ?? null);
-			if (JSON.stringify(agent.lastLive?.inventory) !== JSON.stringify(inventory)) changed = true;
+			if (!sameStacks(agent.lastLive?.inventory, inventory)) changed = true;
 			agent.lastLive = { position, inventory, tick, observedAtEpochMs: at, inventoryTick, inventoryAtEpochMs };
 			// The revival boundary is saved: after a restart, later death details must still not be charged with this loss.
 			if (agent.deathInventory && agent.deathInventory.revivedAt === null) { agent.deathInventory = { ...agent.deathInventory, revivedAt: at ?? Number.MAX_SAFE_INTEGER }; changed = true; }
@@ -286,13 +301,12 @@ export class TaskMemoryStore {
 				if (agent.trail.length > MAX_TRAIL) { agent.trail.splice(1, 1); agent.omittedWaypoints++; }
 			}
 		}
-		const awaitingRevival = prior?.deathClock != null && (prior.liveClock === null || clockPrecedes(prior.deathClock, prior.liveClock));
+		const awaitingRevival = priorDeath != null && (priorLive === null || clockPrecedes(priorDeath, priorLive));
 		// Only fences that protect facts are written at once: a new death, a revival after it, or a producer epoch change.
-		const boundaryMoved = JSON.stringify(prior?.deathClock ?? null) !== JSON.stringify(lifecycle.deathClock)
-			|| (prior?.epochStartMs ?? null) !== lifecycle.epochStartMs;
-		const revived = awaitingRevival && JSON.stringify(prior.liveClock) !== JSON.stringify(lifecycle.liveClock);
+		const boundaryMoved = !sameClock(priorDeath, lifecycle.deathClock) || priorEpoch !== lifecycle.epochStartMs;
+		const revived = awaitingRevival && !sameClock(priorLive, lifecycle.liveClock);
 		if (boundaryMoved || revived) this.#saveBook(scope.agentId, true);
-		else if (book.active !== priorActive || JSON.stringify(prior?.liveClock ?? null) !== JSON.stringify(lifecycle.liveClock)) this.#saveBook(scope.agentId, false);
+		else if (book.active !== priorActive || !sameClock(priorLive, lifecycle.liveClock)) this.#saveBook(scope.agentId, false);
 		for (const block of directBlockEvidence(observation).values()) {
 			const position = vector(block);
 			if (!position) continue;
@@ -316,7 +330,7 @@ export class TaskMemoryStore {
 			// A later sighting is what now supports the station, so its age and source describe that sighting.
 			else Object.assign(asset, evidence, { source: 'observed_block' });
 		}
-		if (changed) this.#save(scope, state);
+		if (changed) this.#save(scope, state, scope.agentId);
 	}
 	async recordReceipt(scope, receipt) {
 		requireAgent(scope);
@@ -374,7 +388,7 @@ export class TaskMemoryStore {
 		}
 		const pending = Promise.withResolvers();
 		this.#authored.set(value, pending);
-		this.#save(scope, state);
+		this.#save(scope, state, scope.agentId);
 		await pending.promise;
 		return structuredClone(publicEntry(value));
 	}
@@ -386,7 +400,7 @@ export class TaskMemoryStore {
 		if (!['all', 'deaths', 'assets', 'trail', ...KINDS].includes(kind) || typeof text !== 'string' || codePointLength(text) > 256 || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 64) throw new TypeError('Invalid task memory query');
 		const state = await this.#world(scope);
 		if (!this.#books.has(scope.agentId)) await this.#book(scope.agentId);
-		if (this.#retireStaleBody(state, scope.agentId)) this.#save(scope, state);
+		if (this.#retireStaleBody(state, scope.agentId)) this.#save(scope, state, scope.agentId);
 		const own = state.agents[scope.agentId];
 		const records = [...state.entries.filter((e) => e.agentId === scope.agentId || e.shared === true).map(publicEntry),
 			...knownAssets(state, scope).map(a => ({ kind: 'assets', ...a })),
@@ -399,7 +413,7 @@ export class TaskMemoryStore {
 		requireAgent(scope);
 		const state = await this.#world(scope);
 		if (!this.#books.has(scope.agentId)) await this.#book(scope.agentId);
-		if (this.#retireStaleBody(state, scope.agentId)) this.#save(scope, state);
+		if (this.#retireStaleBody(state, scope.agentId)) this.#save(scope, state, scope.agentId);
 		const own = state.agents[scope.agentId];
 		const entries = state.entries.filter((e) => (e.agentId === scope.agentId || e.shared === true) && e.status !== 'retired')
 			.sort((a, b) => a.updatedRevision - b.updatedRevision || a.order - b.order);
@@ -483,10 +497,29 @@ export function validateTaskEntry(entry) {
 	return { ...entry, ...(entry.position ? { position: vector(entry.position) } : {}), ...(entry.waypoints ? { waypoints: entry.waypoints.map(vector) } : {}) };
 }
 
+const SCOPE_KEY_CACHE = new Map();
 function scopeKey(scope) {
 	if (!scope || ![scope.worldId, scope.dimension].every((v) => typeof v === 'string' && v.length > 0 && v.length <= 256)
 		|| scope.agentId !== undefined && (typeof scope.agentId !== 'string' || !scope.agentId || ['__proto__', 'constructor', 'prototype'].includes(scope.agentId))) throw new TypeError('Task memory requires an observed world and dimension');
-	return createHash('sha256').update(JSON.stringify([scope.worldId, scope.dimension])).digest('hex');
+	const cacheKey = `${scope.worldId}\0${scope.dimension}`;
+	let digest = SCOPE_KEY_CACHE.get(cacheKey);
+	if (digest === undefined) {
+		if (SCOPE_KEY_CACHE.size >= 1024) SCOPE_KEY_CACHE.clear();
+		digest = createHash('sha256').update(JSON.stringify([scope.worldId, scope.dimension])).digest('hex');
+		SCOPE_KEY_CACHE.set(cacheKey, digest);
+	}
+	return digest;
+}
+function sameClock(a, b) {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return a.lastSeenTick === b.lastSeenTick && a.observedAtEpochMs === b.observedAtEpochMs;
+}
+function sameStacks(a, b) {
+	if (a === b) return true;
+	if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) if (a[i].itemId !== b[i].itemId || a[i].count !== b[i].count) return false;
+	return true;
 }
 function vector(p) { return p && ['x', 'y', 'z'].every((k) => typeof p[k] === 'number' && Number.isFinite(p[k]) && Math.abs(p[k]) <= (k === 'y' ? 2048 : 30_000_000)) ? { x: p.x, y: p.y, z: p.z } : null; }
 function stacks(inventory) { return (Array.isArray(inventory) ? inventory : inventory?.items ?? []).filter((i) => typeof i?.itemId === 'string' && i.itemId.length <= 256 && Number.isSafeInteger(i.count) && i.count > 0).slice(0, 64).map(({ itemId, count }) => ({ itemId, count })); }

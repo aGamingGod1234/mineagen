@@ -227,21 +227,31 @@ public final class CoordinatorProcessOwnershipVerification {
 		Process first = null;
 		Process second = null;
 		try {
-			first = new ProcessBuilder(javaExecutable, "-cp", classPath, CoordinatorOwnershipClaimRaceFixture.class.getName(),
+			first = new ProcessBuilder(javaExecutable, "-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
+					"-cp", classPath, CoordinatorOwnershipClaimRaceFixture.class.getName(),
 					root.toString(), main.toString(), LAUNCH_A, signals.toString(), "first").start();
-			second = new ProcessBuilder(javaExecutable, "-cp", classPath, CoordinatorOwnershipClaimRaceFixture.class.getName(),
+			second = new ProcessBuilder(javaExecutable, "-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
+					"-cp", classPath, CoordinatorOwnershipClaimRaceFixture.class.getName(),
 					root.toString(), main.toString(), LAUNCH_B, signals.toString(), "second").start();
-			// Give both claims time to reach the pause. With a cross-JVM lock only one can be inside the claim.
-			long deadline = System.currentTimeMillis() + 3_000L;
+			// Wait for both JVMs to enter record() and one to hold the claim pause, then give the contender
+			// a brief window to hit the cross-JVM lock (or race past it if the lock were broken).
+			long deadline = System.currentTimeMillis() + 15_000L;
 			while (System.currentTimeMillis() < deadline
+					&& !(Files.exists(signals.resolve("first.entering"))
+					&& Files.exists(signals.resolve("second.entering"))
+					&& (Files.exists(signals.resolve("first.reached")) || Files.exists(signals.resolve("second.reached"))))) {
+				Thread.sleep(10L);
+			}
+			long contentionDeadline = System.currentTimeMillis() + 200L;
+			while (System.currentTimeMillis() < contentionDeadline
 					&& !(Files.exists(signals.resolve("first.reached")) && Files.exists(signals.resolve("second.reached")))) {
-				Thread.sleep(20L);
+				Thread.sleep(10L);
 			}
 			Files.writeString(signals.resolve("release"), "go", StandardCharsets.UTF_8);
 			deadline = System.currentTimeMillis() + 30_000L;
 			while (System.currentTimeMillis() < deadline
 					&& !(Files.exists(signals.resolve("first.outcome")) && Files.exists(signals.resolve("second.outcome")))) {
-				Thread.sleep(20L);
+				Thread.sleep(10L);
 			}
 			String firstOutcome = Files.readString(signals.resolve("first.outcome"), StandardCharsets.UTF_8);
 			String secondOutcome = Files.readString(signals.resolve("second.outcome"), StandardCharsets.UTF_8);
@@ -308,8 +318,8 @@ public final class CoordinatorProcessOwnershipVerification {
 			// The reaper has its stale snapshot; server B claims before the reaper's cleanup step.
 			CoordinatorProcessOwnership.PosixSessionTerminator lateCleanup = (runtimeRoot, launchId, session) -> {
 				try {
-					servers[0] = new ProcessBuilder(javaExecutable, "-cp", classPath,
-							CoordinatorOwnershipClaimRaceFixture.class.getName(),
+					servers[0] = new ProcessBuilder(javaExecutable, "-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
+							"-cp", classPath, CoordinatorOwnershipClaimRaceFixture.class.getName(),
 							root.toString(), main.toString(), LAUNCH_B, signals.toString(), "b").start();
 					assertTrue(awaitOutcome(signals.resolve("b.outcome"), 30_000L).startsWith("CLAIMED"),
 							"server B claims the root after the reaper read the stale record");
@@ -319,18 +329,24 @@ public final class CoordinatorProcessOwnershipVerification {
 				return PosixCoordinatorSession.Termination.TERMINATED;
 			};
 			// Server C tries to claim while the reaper is inside its cleanup.
-			CoordinatorProcessOwnership.cleanupProbeForVerification = () -> {
+			CoordinatorProcessOwnership.cleanupProbeForVerification.set(() -> {
 				try {
-					servers[1] = new ProcessBuilder(javaExecutable, "-cp", classPath,
-							CoordinatorOwnershipClaimRaceFixture.class.getName(),
+					servers[1] = new ProcessBuilder(javaExecutable, "-XX:TieredStopAtLevel=1", "-Xms8m", "-Xmx32m",
+							"-cp", classPath, CoordinatorOwnershipClaimRaceFixture.class.getName(),
 							root.toString(), main.toString(), LAUNCH_C, signals.toString(), "c").start();
-					awaitOutcome(signals.resolve("c.outcome"), 2_000L);
+					long enterDeadline = System.currentTimeMillis() + 15_000L;
+					while (System.currentTimeMillis() < enterDeadline
+							&& !Files.exists(signals.resolve("c.entering"))
+							&& !Files.exists(signals.resolve("c.outcome"))) {
+						Thread.sleep(10L);
+					}
+					awaitOutcome(signals.resolve("c.outcome"), 200L);
 				} catch (Exception exception) {
 					throw new IllegalStateException(exception);
 				}
-			};
+			});
 			CoordinatorProcessOwnership.reapOrphaned(root, SUPERVISOR_B, lateCleanup);
-			CoordinatorProcessOwnership.cleanupProbeForVerification = null;
+			CoordinatorProcessOwnership.cleanupProbeForVerification.remove();
 
 			String cOutcome = awaitOutcome(signals.resolve("c.outcome"), 30_000L);
 			assertTrue(cOutcome.startsWith("CONFLICT"), "server C is rejected while server B is live: " + cOutcome);
@@ -346,7 +362,7 @@ public final class CoordinatorProcessOwnershipVerification {
 					"server C's rejected launch retires its coordinator");
 			return 6;
 		} finally {
-			CoordinatorProcessOwnership.cleanupProbeForVerification = null;
+			CoordinatorProcessOwnership.cleanupProbeForVerification.remove();
 			Files.writeString(signals.resolve("stop"), "stop", StandardCharsets.UTF_8);
 			for (Process process : servers) {
 				if (process == null) continue;
@@ -365,7 +381,7 @@ public final class CoordinatorProcessOwnershipVerification {
 				String text = Files.readString(file, StandardCharsets.UTF_8);
 				if (!text.isBlank()) return text;
 			}
-			Thread.sleep(20L);
+			Thread.sleep(10L);
 		}
 		return "";
 	}
@@ -514,7 +530,7 @@ public final class CoordinatorProcessOwnershipVerification {
 
 	private static Process startSleeper(Path main) throws Exception {
 		if (!isWindows()) {
-			Process process = new ProcessBuilder("/bin/sh", "-c", "printf R; sleep 60", "_", main.toString()).start();
+			Process process = new ProcessBuilder("/bin/sh", "-c", "trap 'exit 0' TERM INT; printf R; read _", "_", main.toString()).start();
 			if (process.getInputStream().read() != 'R') throw new AssertionError("ownership fixture process did not signal readiness");
 			assertTrue(process.isAlive(), "ownership fixture process started");
 			return process;

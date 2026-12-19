@@ -1412,7 +1412,7 @@ async function scanEvidenceFile(file, baseline, readFile, accept, shouldStop = (
 function createProtocolEvidenceCollector(scope) {
 	const identities = new Map();
 	const relevantIds = new Set();
-	const recent = [];
+	const recent = createBoundedBuffer(4096);
 	const witnesses = new Map();
 	const pending = new Map();
 	let rescanActions = false;
@@ -1447,7 +1447,7 @@ function createProtocolEvidenceCollector(scope) {
 				}
 				return;
 			}
-			retainBounded(recent, raw, 4096);
+			recent.push(raw);
 			const agentId = row.agentId ?? row.payload?.agentId ?? '';
 			if (agentId && !relevantIds.has(agentId)) return;
 			for (const [index, assertion] of assertions.entries()) {
@@ -1469,7 +1469,10 @@ function createProtocolEvidenceCollector(scope) {
 					const command = pending.get(actionKey);
 					if (command && row.payload?.state === assertion.resultState) witnesses.set(key, [command, raw]);
 					pending.delete(actionKey);
-				} else if (evaluateHeadlessAssertions([assertion], makeEvidence({ protocolRows: [raw] })).passed) witnesses.set(key, [raw]);
+				} else if ((assertion.type === 'chat' && row.type === 'chat')
+					|| (assertion.type === 'program' && typeof row.type === 'string' && row.type.startsWith('program_'))) {
+					if (evaluateHeadlessAssertions([assertion], makeEvidence({ protocolRows: [raw] })).passed) witnesses.set(key, [raw]);
+				}
 			}
 		},
 		async recover(scan) {
@@ -1499,8 +1502,9 @@ function createProtocolEvidenceCollector(scope) {
 			// Most overflows still fit in the existing diagnostic window. Join it
 			// first without rereading files; older evidence remains recoverable.
 			const window = new Map();
-			for (const raw of recent) matchCommand(raw, (key, value) => window.set(key, value));
-			for (const raw of recent) matchResult(raw, window);
+			const recentRows = recent.toArray();
+			for (const raw of recentRows) matchCommand(raw, (key, value) => window.set(key, value));
+			for (const raw of recentRows) matchResult(raw, window);
 			// Bounded batches preserve complete rotated history while replacing
 			// one full result scan per candidate with one scan per 256 candidates.
 			const batch = new Map();
@@ -1524,11 +1528,42 @@ function createProtocolEvidenceCollector(scope) {
 			await flush();
 		},
 		rows() {
-			const retained = [...new Set([...identities.values(), ...recent])];
+			const retained = [...new Set([...identities.values(), ...recent.toArray()])];
+			const retainedSet = new Set(retained);
+			let retainedJson = null;
 			for (const witness of [...witnesses.values()].flat()) {
-				if (!retained.includes(witness) && !retained.some((row) => JSON.stringify(row) === JSON.stringify(witness))) retained.push(witness);
+				if (retainedSet.has(witness)) continue;
+				retainedJson ??= new Set(retained.map((row) => JSON.stringify(row)));
+				const encoded = JSON.stringify(witness);
+				if (!retainedJson.has(encoded)) {
+					retained.push(witness);
+					retainedSet.add(witness);
+					retainedJson.add(encoded);
+				}
 			}
 			return retained;
+		},
+	};
+}
+
+function createBoundedBuffer(limit) {
+	const items = new Array(limit);
+	let head = 0;
+	let count = 0;
+	return {
+		push(row) {
+			if (count < limit) {
+				items[(head + count) % limit] = row;
+				count += 1;
+			} else {
+				items[head] = row;
+				head = (head + 1) % limit;
+			}
+		},
+		toArray() {
+			if (count === 0) return [];
+			if (head === 0) return items.slice(0, count);
+			return [...items.slice(head, limit), ...items.slice(0, head)];
 		},
 	};
 }

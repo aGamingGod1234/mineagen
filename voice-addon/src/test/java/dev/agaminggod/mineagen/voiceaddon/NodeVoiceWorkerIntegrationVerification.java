@@ -25,72 +25,145 @@ final class NodeVoiceWorkerIntegrationVerification {
 
 	static int verify() throws Exception {
 		int cleanupAssertions = verifyReadinessCleanup();
+		try (StartedNodeFixture fixture = startNodeFixtureAndVerifyBase()) {
+			net.minecraft.SharedConstants.tryDetectVersion();
+			net.minecraft.server.Bootstrap.bootStrap();
+			dev.agaminggod.mineagen.control.TestCatalog.install();
+			return cleanupAssertions + fixture.finishAfterBootstrap();
+		}
+	}
+
+	static StartedNodeFixture startNodeFixtureAndVerifyBase() throws Exception {
 		ProcessBuilder builder = new ProcessBuilder(
 				"node", "coordinator/fixtures/voice-worker-cross-runtime-fixture.mjs"
 		);
 		builder.redirectErrorStream(true);
 		builder.environment().put("VOICE_FIXTURE_SECRET", SECRET);
 		Process process = builder.start();
-		return cleanupAssertions + verify(process, Duration.ofSeconds(10));
+		StartedNodeFixture fixture = StartedNodeFixture.open(process, Duration.ofSeconds(10));
+		try {
+			fixture.verifyBase();
+			return fixture;
+		} catch (Throwable failure) {
+			try {
+				fixture.close();
+			} catch (Throwable closeFailure) {
+				failure.addSuppressed(closeFailure);
+			}
+			throw failure;
+		}
 	}
 
 	private static int verify(Process process, Duration readinessTimeout) throws Exception {
-		// The process must exit before reader/executor cleanup can wait on its stdout.
-		try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-			try (BufferedReader output = new BufferedReader(new InputStreamReader(
+		try (StartedNodeFixture fixture = StartedNodeFixture.open(process, readinessTimeout)) {
+			fixture.verifyBase();
+			net.minecraft.SharedConstants.tryDetectVersion();
+			net.minecraft.server.Bootstrap.bootStrap();
+			dev.agaminggod.mineagen.control.TestCatalog.install();
+			return fixture.finishAfterBootstrap();
+		}
+	}
+
+	static final class StartedNodeFixture implements AutoCloseable {
+		private final Process process;
+		private final java.util.concurrent.ExecutorService executor;
+		private final BufferedReader output;
+		private final Future<String> readyLine;
+		private final HttpClient client;
+		private final VoiceWorkerClient tts;
+		private final SpeechWorkerClient stt;
+		private boolean closed;
+
+		private StartedNodeFixture(
+				Process process,
+				java.util.concurrent.ExecutorService executor,
+				BufferedReader output,
+				Future<String> readyLine,
+				int port
+		) {
+			this.process = process;
+			this.executor = executor;
+			this.output = output;
+			this.readyLine = readyLine;
+			this.client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+			this.tts = new VoiceWorkerClient(client, URI.create("http://127.0.0.1:" + port + "/v1/tts"), SECRET);
+			this.stt = new SpeechWorkerClient(client, URI.create("http://127.0.0.1:" + port + "/v1/stt"), SECRET);
+		}
+
+		private static StartedNodeFixture open(Process process, Duration readinessTimeout) throws Exception {
+			var executor = Executors.newVirtualThreadPerTaskExecutor();
+			BufferedReader output = new BufferedReader(new InputStreamReader(
 					process.getInputStream(), StandardCharsets.UTF_8
-			))) {
-				Future<String> readyLine = executor.submit(output::readLine);
+			));
+			Future<String> readyLine = executor.submit(output::readLine);
+			try {
+				String ready = readyLine.get(readinessTimeout.toMillis(), TimeUnit.MILLISECONDS);
+				if (ready == null || !ready.startsWith("READY ")) {
+					throw new AssertionError("Node voice fixture did not start: " + ready);
+				}
+				int port = Integer.parseInt(ready.substring("READY ".length()));
+				return new StartedNodeFixture(process, executor, output, readyLine, port);
+			} catch (Throwable failure) {
+				cleanupResources(process, executor, output, readyLine);
+				throw failure;
+			}
+		}
+
+		private void verifyBase() {
+			short[] samples = tts.synthesize(new VoiceRequest(
+					AGENT, "Cross-runtime voice test.", "voice.auto.v1", 48, 21L
+			)).join();
+			assertEquals(480, samples.length, "Node resampling reaches 48 kHz");
+			assertEquals(true, samples[100] != 0, "Node PCM survives Java decoding");
+
+			SpeechWorkerClient.Transcript transcript = stt.transcribe(
+					PLAYER, 22L, true, new short[] { -1, 0, 1 }
+			).join();
+			assertEquals("fixture heard 6 bytes", transcript.text(), "Java PCM reaches Node STT route");
+			assertEquals(0.88D, transcript.confidence(), "Node confidence reaches Java client");
+		}
+
+		int finishAfterBootstrap() throws Exception {
+			for (var settings : java.util.Arrays.asList(null,
+					new dev.agaminggod.mineagen.server.voice.VoiceProfile("voice.ethan.v1", "dramatic", 1.25, 64),
+					dev.agaminggod.mineagen.server.voice.VoiceProfile.inheritingSpeed("voice.auto.v1", "neutral", 48))) {
+				VoiceRequest ordinary = dev.agaminggod.mineagen.server.voice.VoiceAsyncChatContractVerification
+						.captureOrdinaryReply(settings);
+				assertEquals(480, tts.synthesize(ordinary).join().length,
+						"ordinary action reaches the fake provider with inherited or saved settings");
+			}
+			assertEquals(480, tts.synthesize(new VoiceRequest(AGENT, "Explicit speed one.", "voice.auto.v1",
+					48, 23L, 1.0, "neutral")).join().length, "an explicit 1.0 override remains explicit");
+
+			process.getOutputStream().write("close\n".getBytes(StandardCharsets.UTF_8));
+			process.getOutputStream().flush();
+			assertEquals(true, process.waitFor(10, TimeUnit.SECONDS), "Node voice fixture exits cleanly");
+			assertEquals(0, process.exitValue(), "Node voice fixture exit code");
+			return 10;
+		}
+
+		@Override
+		public void close() throws Exception {
+			if (closed) return;
+			closed = true;
+			cleanupResources(process, executor, output, readyLine);
+		}
+
+		private static void cleanupResources(
+				Process process,
+				java.util.concurrent.ExecutorService executor,
+				BufferedReader output,
+				Future<String> readyLine
+		) throws Exception {
+			// The process must exit before reader/executor cleanup can wait on its stdout.
+			try {
+				terminate(process);
+			} finally {
+				readyLine.cancel(true);
 				try {
-					String ready = readyLine.get(readinessTimeout.toMillis(), TimeUnit.MILLISECONDS);
-					if (ready == null || !ready.startsWith("READY ")) {
-						throw new AssertionError("Node voice fixture did not start: " + ready);
-					}
-					int port = Integer.parseInt(ready.substring("READY ".length()));
-					HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
-					VoiceWorkerClient tts = new VoiceWorkerClient(
-							client, URI.create("http://127.0.0.1:" + port + "/v1/tts"), SECRET
-					);
-					short[] samples = tts.synthesize(new VoiceRequest(
-							AGENT, "Cross-runtime voice test.", "voice.auto.v1", 48, 21L
-					)).join();
-					assertEquals(480, samples.length, "Node resampling reaches 48 kHz");
-					assertEquals(true, samples[100] != 0, "Node PCM survives Java decoding");
-
-					net.minecraft.SharedConstants.tryDetectVersion();
-					net.minecraft.server.Bootstrap.bootStrap();
-					dev.agaminggod.mineagen.control.TestCatalog.install();
-					for (var settings : java.util.Arrays.asList(null,
-							new dev.agaminggod.mineagen.server.voice.VoiceProfile("voice.ethan.v1", "dramatic", 1.25, 64),
-							dev.agaminggod.mineagen.server.voice.VoiceProfile.inheritingSpeed("voice.auto.v1", "neutral", 48))) {
-						VoiceRequest ordinary = dev.agaminggod.mineagen.server.voice.VoiceAsyncChatContractVerification
-								.captureOrdinaryReply(settings);
-						assertEquals(480, tts.synthesize(ordinary).join().length,
-								"ordinary action reaches the fake provider with inherited or saved settings");
-					}
-					assertEquals(480, tts.synthesize(new VoiceRequest(AGENT, "Explicit speed one.", "voice.auto.v1",
-							48, 23L, 1.0, "neutral")).join().length, "an explicit 1.0 override remains explicit");
-
-					SpeechWorkerClient stt = new SpeechWorkerClient(
-							client, URI.create("http://127.0.0.1:" + port + "/v1/stt"), SECRET
-					);
-					SpeechWorkerClient.Transcript transcript = stt.transcribe(
-							PLAYER, 22L, true, new short[] { -1, 0, 1 }
-					).join();
-					assertEquals("fixture heard 6 bytes", transcript.text(), "Java PCM reaches Node STT route");
-					assertEquals(0.88D, transcript.confidence(), "Node confidence reaches Java client");
-
-					process.getOutputStream().write("close\n".getBytes(StandardCharsets.UTF_8));
-					process.getOutputStream().flush();
-					assertEquals(true, process.waitFor(10, TimeUnit.SECONDS), "Node voice fixture exits cleanly");
-					assertEquals(0, process.exitValue(), "Node voice fixture exit code");
-					return 10;
+					output.close();
 				} finally {
-					try {
-						terminate(process);
-					} finally {
-						readyLine.cancel(true);
-					}
+					executor.close();
 				}
 			}
 		}
@@ -103,10 +176,13 @@ final class NodeVoiceWorkerIntegrationVerification {
 		}
 	}
 
-	private static int verifyReadinessCleanup() throws Exception {
+	static int verifyReadinessCleanup() throws Exception {
 		String[] modes = { "early-exit", "invalid-line", "silent" };
-		String javaBin = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java").toString();
-		String classPath = System.getProperty("java.class.path");
+		boolean windows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+		String javaBin = java.nio.file.Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java").toString();
+		String classPath = java.nio.file.Path.of(
+				ReadinessFixture.class.getProtectionDomain().getCodeSource().getLocation().toURI()
+		).toString();
 		try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
 			java.util.List<Future<Integer>> tasks = new java.util.ArrayList<>(modes.length);
 			for (String mode : modes) {

@@ -249,7 +249,7 @@ public final class DurableActionJournalVerification {
 		String journalArgument = journal.toAbsolutePath().normalize().toString().replace('\\', '/');
 		String markerArgument = marker.toAbsolutePath().normalize().toString().replace('\\', '/');
 		// Java argument files split on whitespace unless a token is quoted; checkouts can live under paths with spaces.
-		String arguments = "-cp " + argumentFileToken(classPath) + "\r\n"
+		String arguments = "-XX:TieredStopAtLevel=1\r\n-Xms8m\r\n-Xmx32m\r\n-cp " + argumentFileToken(classPath) + "\r\n"
 				+ DurableActionJournalCrashWorker.class.getName() + "\r\n"
 				+ mode + "\r\n" + argumentFileToken(journalArgument) + "\r\n" + argumentFileToken(markerArgument) + "\r\n";
 		try {
