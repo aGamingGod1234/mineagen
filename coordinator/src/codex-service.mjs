@@ -1065,11 +1065,11 @@ export class SharedCodexAgent {
 				const totalToolCalls = [...turnCollectors].reduce((sum, current) => sum + current.snapshot().toolCalls, 0);
 				result.toolCalls = totalToolCalls;
 				if (result.nativeTurn) result.nativeTurn.toolCalls = totalToolCalls;
-				// A retry after silence needs a self-contained observation, even when nothing has changed.
-				if (totalToolCalls === 0 && result.emptyReply) this.#observationViews.forgetEventView();
 				this.#turnsSinceRotation += 1;
 				completed = true;
 			}
+			// A real observation can take over a warmup turn. Its retry needs the full view too.
+			if (result.emptyReply && result.toolCalls === 0) this.#observationViews.forgetEventView();
 			return result;
 		} catch (error) {
 			if (['PLANNING_TIMEOUT', 'PROVIDER_SETTINGS_MISMATCH', 'TURN_NOTIFICATION_OVERFLOW', 'TOOL_RESPONSE_DELIVERY_FAILED'].includes(error?.code)) {

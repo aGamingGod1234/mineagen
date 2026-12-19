@@ -6,7 +6,7 @@ import { buildNativeEventInput, nativeObservationSignature } from '../src/dynami
 import { decodeModelFacts } from '../src/model-fact-encoding.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
 import { FakeSharedTransport } from './fixtures/codex-service-fixture.mjs';
-import { FakePlanner, NativeLifecycleClock, eventually, factToWireObservation, record, start } from './fixtures/dynamic-main-fixture.mjs';
+import { FakePlanner, NativeLifecycleClock, eventually, factToWireObservation, record, resolveNativeSteerInput, start } from './fixtures/dynamic-main-fixture.mjs';
 
 const pacedSignature = observation => nativeObservationSignature(observation, true);
 
@@ -75,6 +75,31 @@ test('empty provider messages force a full next observation without requiring pr
 	assert.deepEqual(modes, ['full', 'changes', 'full']);
 });
 
+test('an empty turn adopted during warmup sends a full observation on retry', async t => {
+	const transport = new FakeSharedTransport();
+	transport.autoComplete = false;
+	transport.message = '';
+	const service = new CodexService({ cwd: process.cwd(), paceEmptyTurns: true }, { transport });
+	t.after(() => service.stop());
+	const agent = await service.createAgent(record(), { controlProtocol: 'native_tools' });
+	await agent.setGoalRevision(1);
+	const input = buildNativeEventInput({ ...record(), goalRevision: 1, currentGoal: 'Find a cave.' }, {
+		event: 'observation', observation: { player: { x: 1, y: 64, z: 2 }, world: { worldId: 'cave', dimension: 'minecraft:overworld' } },
+	});
+	const warming = agent.prewarm({ goalRevision: 1 });
+	await eventually(() => transport.turnSequence === 1);
+	const adopted = agent.act(input, { goalRevision: 1, executeTool: assert.fail });
+	await eventually(() => transport.calls.some(call => call.method === 'turn/steer'));
+	const { threadId, expectedTurnId } = transport.calls.find(call => call.method === 'turn/steer').params;
+	transport.complete(threadId, expectedTurnId);
+	const [result] = await Promise.all([adopted, warming]);
+	assert.equal(result.emptyReply, true);
+	transport.autoComplete = true;
+	await agent.act(input, { goalRevision: 1, executeTool: assert.fail });
+	const sent = transport.calls.findLast(call => call.method === 'turn/start').params.input[0].text;
+	assert.equal(decodeModelFacts(JSON.parse(sent.slice(sent.indexOf('\n') + 1))).observationView.mode, 'full');
+});
+
 async function play(t, reply, env = { MINEAGEN_PACE_EMPTY_TURNS: 'on' }) {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
@@ -96,10 +121,29 @@ async function play(t, reply, env = { MINEAGEN_PACE_EMPTY_TURNS: 'on' }) {
 	run.bridge.emit('goal_control', { agentId, payload: { operation: 'start', goalRevision: 1, goal: 'Find a cave.' } });
 	observe();
 	await eventually(() => planner.requests.length === 1);
-	return { observe, completed, clock, checks, requests: planner.requests };
+	return { observe, completed, clock, checks, requests: planner.requests, planner, bridge: run.bridge, traces };
 }
 
 const empty = { status: 'completed', toolCalls: 0, emptyReply: true };
+
+test('a player order delivered mid-turn breaks the streak of idle replies', async t => {
+	const gate = Promise.withResolvers();
+	const { observe, completed, clock, checks, requests, planner, bridge, traces } = await play(t, n => n === 2 ? gate.promise : empty);
+	planner.steerNativeTurn = async request => { await resolveNativeSteerInput(request); };
+	await completed(1);
+	await clock.advance(2000);
+	observe();
+	await eventually(() => requests.length === 2);
+	bridge.emit('conversation_event', { agentId: 'agent-a', payload: {
+		sequence: 1, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a',
+		scope: 'direct', text: 'Come back now', goalRevision: 1, observedAtEpochMs: clock.now,
+	} });
+	await eventually(() => traces.some(row => row.event === 'native_turn_steered'));
+	gate.resolve(empty);
+	await completed(2);
+	await clock.advance(2000);
+	assert.equal(checks(), 2);
+});
 
 test('by default countdowns still wake the model and empty replies keep the usual retry', async t => {
 	const { observe, completed, clock, checks } = await play(t, () => empty, {});

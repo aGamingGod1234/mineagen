@@ -2169,6 +2169,7 @@ export class DynamicCoordinator extends EventEmitter {
 			steerQueued: null,
 			steerRequest: null,
 			steerPromise: null,
+			receivedSteer: false,
 			// Repeated damage/threat steers into this turn fold into one summary (see danger-steer-coalescer.mjs).
 			dangerSteer: new DangerSteerCoalescer(this.#dangerSteerIntervalMs === undefined ? undefined : { intervalMs: this.#dangerSteerIntervalMs }),
 			dangerSteerTimer: null,
@@ -2684,6 +2685,7 @@ export class DynamicCoordinator extends EventEmitter {
 				this.#nativeRuntime.disarmBlockingInterrupt?.(work.agentId);
 				if (!isCurrent()) { this.#restoreNativeConversation(deliveryRequest); work.steerQueued = null; return; }
 				await this.#commitNativeConversation(deliveryRequest);
+				work.receivedSteer = true;
 				work.steeredPlayerRequests = [...(work.steeredPlayerRequests ?? []), ...(deliveryRequest.deliveredPlayerRequests ?? [])];
 				if (!isCurrent()) { work.steerQueued = null; return; }
 				// Continue only to reach unread waking messages. A public-only suffix
@@ -3088,7 +3090,8 @@ export class DynamicCoordinator extends EventEmitter {
 			const empty = this.#paceEmptyTurns && result?.emptyReply === true && result.toolCalls === 0 && work.request.nativeEvent?.event === 'observation';
 			// Give the first empty turn the normal quick check. If that check is empty too, pace only
 			// the supervisor's next request. New facts and pending events still go through immediately.
-			const idle = empty && pending === null && work.request.priority !== 'urgent' && !work.survivalAware;
+			// A new order can arrive during an ordinary check without leaving a pending wake.
+			const idle = empty && pending === null && !work.receivedSteer && work.request.priority !== 'urgent' && !work.survivalAware;
 			if (idle && signature?.emptyReply && work.request.nativeEvent.trigger === 'continuation'
 					&& GENERIC_WAKE_TRIGGERS.has(work.request.trigger) && this.#isActiveNativeGoal(work)
 					&& !this.#nativeRuntime.hasModelAction(record) && !this.#nativeRuntime.hasProgram(record)) {
