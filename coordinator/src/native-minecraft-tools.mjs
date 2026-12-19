@@ -1,4 +1,5 @@
 import { DEFAULT_FIND_TIMEOUT_MS, DEFAULT_FIND_WITHIN, FIND_KINDS, MAX_FIND_TIMEOUT_MS, MAX_FIND_WITHIN, MIN_FIND_WITHIN } from './find-search.mjs';
+import { JAVASCRIPT_API } from './javascript-api.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { repairActionArguments } from './action-argument-repairs.mjs';
 import { codePointLength } from './text-length.mjs';
@@ -87,6 +88,7 @@ const CAPABILITY_SECTIONS = ['all', 'program', 'control', 'strategy', 'howto'];
 const GOAL_ONLY_SECTIONS = CAPABILITY_SECTIONS.filter(section => section !== 'strategy');
 
 export function minecraftCapabilities({ section = 'all', topic, offset } = {}) {
+	if (section === 'program' && getSwitch('program.javascript').value) return { version: 1, section, engine: 'JavaScript', reference: JAVASCRIPT_API };
 	if (section === 'program') return { version: 1, section: 'program', engine: 'ArenaScript', reference: ARENA_SCRIPT_API_REFERENCE };
 	if (section === 'control') return minecraftControlReference({ topic, offset });
 	if (section === 'strategy') {
@@ -103,7 +105,7 @@ export function minecraftCapabilities({ section = 'all', topic, offset } = {}) {
 		programReference: { tool: 'capabilities', arguments: { section: 'program' } },
 		controlReference: { tool: 'capabilities', arguments: { section: 'control' } },
 		...(getSwitch('plan.goalOnly').value ? {} : { strategyReference: { tool: 'capabilities', arguments: { section: 'strategy' } } }),
-		limits: { sequenceActions: MAX_SEQUENCE_ACTIONS, inspectionPage: 32, resultBytes: MAX_TOOL_RESULT_BYTES, actionArgumentBytes: MAX_ACTION_ARGUMENT_BYTES, programSourceBytes: MAX_PROGRAM_SOURCE_BYTES, programParameterBytes: MAX_PROGRAM_PARAMETER_BYTES, programPreconditionBytes: MAX_PROGRAM_PRECONDITION_BYTES, pendingProgramSuccessors: 1, programActions: MAX_PROGRAM_ACTIONS, programCommands: DEFAULT_ARENA_SCRIPT_LIMITS.commandsPerProgram, programLoopIterations: DEFAULT_ARENA_SCRIPT_LIMITS.loopIterationsPerYield, programTimeoutMs: MAX_PROGRAM_TIMEOUT_MS },
+		limits: { sequenceActions: MAX_SEQUENCE_ACTIONS, inspectionPage: 32, resultBytes: MAX_TOOL_RESULT_BYTES, actionArgumentBytes: MAX_ACTION_ARGUMENT_BYTES, programSourceBytes: MAX_PROGRAM_SOURCE_BYTES, ...(getSwitch('program.javascript').value ? { programActions: MAX_PROGRAM_ACTIONS, programCommands: 64 } : { programParameterBytes: MAX_PROGRAM_PARAMETER_BYTES, programPreconditionBytes: MAX_PROGRAM_PRECONDITION_BYTES, pendingProgramSuccessors: 1, programActions: MAX_PROGRAM_ACTIONS, programCommands: DEFAULT_ARENA_SCRIPT_LIMITS.commandsPerProgram, programLoopIterations: DEFAULT_ARENA_SCRIPT_LIMITS.loopIterationsPerYield }), programTimeoutMs: MAX_PROGRAM_TIMEOUT_MS },
 	};
 }
 
@@ -282,19 +284,27 @@ const TOOL_SCHEMAS = new Map(MINECRAFT_DYNAMIC_TOOLS.map(tool => [tool.name, too
  * (runProgram's standing field). Every call sends the whole tool list, and these six cost 4,680 of its 38,540 bytes,
  * yet rounds 4-6 called runProgram 21 times in 7,653 calls and authored no guard, and the 22 Nov checkpoint round made
  * 27 program-tool calls in 25,038. They are offered only with
- * MINEAGEN_PROGRAM_TOOLS=on; the runtime and the capabilities program section are unchanged either way.
+ * MINEAGEN_PROGRAM_TOOLS=on. JavaScript uses the same menu with a smaller program interface.
  */
 export const PROGRAM_TOOL_NAMES = Object.freeze(['runProgram', 'queueProgram', 'respondProgram', 'programStatus', 'cancelProgram', 'cancelQueuedProgram']);
 const WITHOUT_PROGRAM_TOOLS = Object.freeze(MINECRAFT_DYNAMIC_TOOLS.filter(tool => !PROGRAM_TOOL_NAMES.includes(tool.name)));
 
-/** Whether this environment offers the program tools to the model (MINEAGEN_PROGRAM_TOOLS=on; off by default). */
+const ARENA_ONLY = new Set(['queueProgram', 'respondProgram', 'cancelQueuedProgram']);
+const JS_FIELDS = ['source', 'background', 'maxActions', 'timeoutMs'];
+const JAVASCRIPT_TOOLS = MINECRAFT_DYNAMIC_TOOLS.filter(entry => !ARENA_ONLY.has(entry.name)).map(entry => {
+	if (entry.name === 'capabilities') return { ...entry, description: entry.description.replace(' program: read before writing ArenaScript.', '') };
+	if (entry.name === 'programStatus') return { ...entry, description: 'Read the running program or latest terminal result.' };
+	if (entry.name !== 'runProgram') return entry;
+	const fields = JS_FIELDS.map(key => [key, entry.inputSchema.properties[key]]);
+	return { ...entry, description: JAVASCRIPT_API, inputSchema: objectSchema(Object.fromEntries(fields), ['source']) };
+});
 export function programToolsOffered(environment = process.env) {
-	return getSwitch('tools.program', environment).value;
+	return getSwitch('tools.program', environment).value || getSwitch('program.javascript', environment).value;
 }
 
-/** The tools sent to the model on every call: all of them with the program tools on, else all but the program tools. */
+/** JavaScript replaces the program interface without removing the normal body tools. */
 export function offeredMinecraftTools(environment = process.env) {
-	const tools = programToolsOffered(environment) ? MINECRAFT_DYNAMIC_TOOLS : WITHOUT_PROGRAM_TOOLS;
+	const tools = getSwitch('program.javascript', environment).value ? JAVASCRIPT_TOOLS : programToolsOffered(environment) ? MINECRAFT_DYNAMIC_TOOLS : WITHOUT_PROGRAM_TOOLS;
 	if (!getSwitch('plan.goalOnly', environment).value) return tools;
 	return tools.map(entry => {
 		if (entry.name === 'do_step') return { ...entry, description: entry.description
@@ -527,6 +537,10 @@ function repairToolArguments(name, value) {
 }
 
 export function normalizeMinecraftToolCall(name, original) {
+	if (PROGRAM_TOOL_NAMES.includes(name) && getSwitch('program.javascript').value) {
+		if (ARENA_ONLY.has(name)) invalid('Unavailable for JavaScript programs');
+		if (name === 'runProgram') requireExactKeys(requireObject(original), JS_FIELDS);
+	}
 	// Rules ride on these single body calls as they do on act, so the call answering a danger also arms them (DeepSeek
 	// sent reflexes with moveTo/control 8 times in five runs; each rejection cost a whole decision). Kept out of their
 	// schemas to hold the tool bytes.
@@ -1423,6 +1437,14 @@ function isSequenceResult(value) {
 
 function compactProgramResult(value) {
 	const result = { ...resultMetadata(value), state: boundedResultField(value.state, 64), reasonCode: boundedResultField(value.reasonCode, 128), programId: boundedResultField(value.programId, 256), actions: safeResultInteger(value.actions), eventSequence: safeResultInteger(value.eventSequence), ...(value.finishRequested === true ? { finishRequested: true } : {}), ...(typeof value.summary === 'string' ? { summary: boundedResultField(value.summary, 256) } : {}), receipts: [], truncated: true, detail: 'Program observations were omitted. Query historical receipts by bodyActionId and observe for current facts.' };
+	if (value.engine === 'JavaScript') {
+		Object.assign(result, { engine: value.engine, calls: value.calls, callsFailed: value.callsFailed,
+			actionsSucceeded: value.actionsSucceeded, actionsFailed: value.actionsFailed, lastFailure: value.lastFailure });
+		if (value.returnJson !== undefined) {
+			if (Buffer.byteLength(JSON.stringify({ ...result, returnJson: value.returnJson })) < MAX_TOOL_RESULT_BYTES - 1024) result.returnJson = value.returnJson;
+			else result.omittedReturnValue = true;
+		}
+	}
 	if (value.observation) {
 		const compact = compactToolResult({ observation: value.observation }, MAX_TOOL_RESULT_BYTES - 2048);
 		if (Buffer.byteLength(JSON.stringify(compact), 'utf8') < MAX_TOOL_RESULT_BYTES - 2048) {

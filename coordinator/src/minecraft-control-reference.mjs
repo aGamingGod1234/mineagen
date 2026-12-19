@@ -1,12 +1,58 @@
 import { readFileSync } from 'node:fs';
+import { JAVASCRIPT_API } from './javascript-api.mjs';
 import { getSwitch } from './switches.mjs';
 
 // Build the topic index from the same text the player can read in the workspace.
 const CONTROL_REFERENCE = readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/control-reference.md', import.meta.url), 'utf8');
 
+// Strip the interpreter's contracts before building either the complete reference
+// or its indexes. Keep the native calls, including the separate reflexes tool.
+function javascriptReference(text) {
+	return text.replace(/\r\n/g, '\n')
+		.replace(/^## Programs, standing guards and watchers\n[\s\S]*?(?=^## Tool examples$)/m, '')
+		.replace(/^### runProgram\n[\s\S]*?(?=^### reflexes$)/m, () => `### runProgram\n\n${JAVASCRIPT_API}\n\n`)
+		.replace(/^### queueProgram\n[\s\S]*?(?=^### programStatus$)/m, '')
+		.replace(/^### respondProgram\n[\s\S]*?(?=^### cancelProgram$)/m, '')
+		.replace(', pending decision, pendingSuccessor summary,', '')
+		.replace(' The summary carries the exact queue identity and execution bounds.', '')
+		.replace(', including a pending notebook load,', '')
+		.replace(/^```json executor-bad-call\n\{"tool":"(?:queueProgram|cancelQueuedProgram|runProgram)".*\n```\n?/gm, '')
+		.replace(/^Read the shared ArenaScript .*\n\n/m, '')
+		.replace(/^RunProgram executes your ArenaScript [\s\S]*?(?=^## Interaction details$)/m, '')
+		.replace('postAction.observation and program observation already contain', 'postAction.observation already contains')
+		.replace(/^3\. For repeated work, .*?(?=Use sequence for )/m, '3. ')
+		.replace(' ArenaScript player.state().harm is null when no harm is perceived.', '')
+		.replace(/ Continue a live-authored background program .*? match\./, '')
+		.replace(/^Declare `program\.onUnhandledAttention.*\n\n/m, '')
+		.replace(/ The filter does not turn .*$/m, '')
+		.replace(/^```javascript\n[\s\S]*?^```\n\n/gm, '')
+		.replace(/ Optional player\.state\(\)\.incomingProjectiles .*$/m, '')
+		.replace(', or `world.state().dimension` in ArenaScript', '')
+		.replace(/ A routine can stop for your decision .*$/m, '')
+		.replace(' Author bounded interrupt handlers that execute those choices.', '')
+		.replace(/^(?:Use program\.watch|The default survival policy|Inside ArenaScript|Guard facts report).*\n\n/gm, '')
+		.replace(/; use a standing guard .*$/m, '.')
+		.replace(' and bounded interrupts', '')
+		.replace(' or a guard.', '.')
+		.replace('; `runProgram({reflexes:[...]})` does the same when offered', '')
+		.replace(', `do_step`, a runProgram that starts a program, or a standing order', ' or `do_step`')
+		.replace('; your program keeps waiting on that action.', '.')
+		.replace(/ Programs read `world\.state\(\)\.reflexes` .*$/m, '')
+		.replace(/ Standing guards remain .*?(?= Time a firing holds)/, '')
+		.replace(" or the program's timeoutMs.", '.')
+		.replace('act, sequence and runProgram all accept', 'act and sequence accept')
+		.replace(/, runProgram with source\/standing .*?lookup;/, '. Rules need no lookup;')
+		.replace(' Use watchers/standing guards for larger escapes.', '')
+		.replace('success-dependent program steps and sequences', 'success-dependent sequences')
+		.replace(/ In ArenaScript, player\.moveTo .*$/m, '')
+		.replace(' Program deadlines still apply.', '')
+		.trimEnd() + '\n';
+}
+
 // Keep command signatures, observations, receipts and safety. A topic lookup and the
 // complete file must never disagree about what examples or advice are available.
 export function controlReferenceInstructions(text, environment = process.env) {
+	if (getSwitch('program.javascript', environment).value) text = javascriptReference(text);
 	if (!getSwitch('plan.goalOnly', environment).value) return text;
 	const controls = text.replace(/\r\n/g, '\n')
 		.replace(/^### Live advisory plan\n[\s\S]*?(?=^# Minecraft player control$)/m, '')
@@ -32,7 +78,7 @@ export function controlReferenceInstructions(text, environment = process.env) {
 		.replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
 }
 
-function indexReference(text, goalOnly) {
+function indexReference(text, goalOnly, javascript = false) {
 	const topics = new Map([['all', { title: 'Complete Minecraft control reference', text }]]);
 	const headings = [...text.matchAll(/^(#{1,3}) ([^\r\n]+)\r?$/gm)]
 		.map((match) => ({ level: match[1].length, title: match[2], offset: match.index }));
@@ -47,6 +93,7 @@ function indexReference(text, goalOnly) {
 
 	for (const [id, title] of Object.entries({ plan: 'Live advisory plan', workflow: 'Read facts, choose, act, verify', observations: 'Observations and memory', preparation: 'Trip preparation', travel: 'Cave travel', portals: 'Portals and dimension changes', survival: 'Survival and recovery', precision: 'Input ownership and precision', interaction: 'Interaction details', programs: 'Programs, standing guards and watchers' })) {
 		if (goalOnly && ['plan', 'preparation', 'travel'].includes(id)) continue;
+		if (javascript && id === 'programs') continue;
 		const heading = headings.find((entry) => entry.title === title);
 		if (heading === undefined) throw new Error(`Missing Minecraft control reference heading: ${title}`);
 		const end = headings.find((entry) => entry.offset > heading.offset && entry.level <= heading.level)?.offset ?? text.length;
@@ -59,8 +106,15 @@ function indexReference(text, goalOnly) {
 			topics.set(`${prefix}:${heading.title}`, { title: heading.title, text: text.slice(heading.offset, entries[index + 1]?.offset ?? end) });
 		}
 	}
+	if (javascript) topics.set('programs', topics.get('tool:runProgram'));
 	if (!goalOnly) topics.set('tool:taskPlan', topics.get('plan'));
-	if (!goalOnly) topics.set('routines', { title: 'Construction and combat facts (no stored programs)', text: readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/routine-examples.md', import.meta.url), 'utf8') });
+	if (!goalOnly) {
+		const routines = readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/routine-examples.md', import.meta.url), 'utf8');
+		topics.set('routines', {
+			title: 'Construction and combat facts (no stored programs)',
+			text: javascript ? routines.replace(' and world.state().portalFrames[0] show', ' shows') : routines,
+		});
+	}
 	return topics;
 
 	function headingOffset(title) {
@@ -71,10 +125,14 @@ function indexReference(text, goalOnly) {
 }
 
 const TOPICS = indexReference(CONTROL_REFERENCE, false);
-let controls;
+const variants = new Map();
 function currentTopics() {
-	if (!getSwitch('plan.goalOnly').value) return TOPICS;
-	return controls ??= indexReference(controlReferenceInstructions(CONTROL_REFERENCE), true);
+	const goalOnly = getSwitch('plan.goalOnly').value;
+	const javascript = getSwitch('program.javascript').value;
+	if (!goalOnly && !javascript) return TOPICS;
+	const key = `${goalOnly}:${javascript}`;
+	if (!variants.has(key)) variants.set(key, indexReference(controlReferenceInstructions(CONTROL_REFERENCE), goalOnly, javascript));
+	return variants.get(key);
 }
 
 export function controlReferenceTopics() {

@@ -305,6 +305,13 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	const sightingClock = { observedAtEpochMs: compactObservation.observedAtEpochMs };
 	const resourceSightings = historicalResourceSightings(pendingResourceSightings, compactObservation, sightingClock);
 	const decision = status?.decision == null ? undefined : (({ resourceSightings, ...rest }) => rest)(status.decision);
+	// A JavaScript call can fail before it issues a body action. Keep that
+	// distinction in a background wake and bound the guest's own result.
+	const scriptResult = result?.engine === 'JavaScript' ? {
+		engine: result.engine, calls: result.calls, callsFailed: result.callsFailed, lastFailure: result.lastFailure,
+		...(typeof result.returnJson !== 'string' ? {} : Buffer.byteLength(JSON.stringify(result.returnJson)) <= 1024
+			? { returnJson: result.returnJson } : { omittedReturnValue: true }),
+	} : {};
 	const payload = {
 		event: normalizedEvent,
 		...(mergedEvents === undefined ? {} : { mergedEvents: mergedEvents.map((entry) => {
@@ -350,7 +357,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 		...(Array.isArray(uncovered) && uncovered.length > 0 && !isPlanningDue && (DANGER_DECISION_TRIGGERS.has(dangerTrigger) || dangerTrigger === 'low_health') ? { noRuleFor: uncovered } : {}),
 		...(programId === undefined ? {} : { program: { programId,
 			...(status === undefined ? {} : { state: status.state, engineState: status.engineState, programVersion: status.programVersion, deadlineEpochMs: status.deadlineEpochMs, planningLeadMs: status.planningLeadMs ?? eventPlanningLeadMs, planningBasis: status.planningBasis, ...(isPlanningDue ? { next: PLANNING_TAIL_NOTE } : {}), timing: status.timing, decision, pendingSuccessor: status.pendingSuccessor, ...(status.standingOrder == null ? {} : { standingOrder: compactStandingOrder(status.standingOrder) }) }),
-			...(result === undefined ? {} : { result: { state: result.state, reasonCode: result.reasonCode, ...(typeof result.summary === 'string' ? { summary: result.summary } : {}), ...(isFailureResult(result) ? { failure: withFailureSchema(result).failure } : {}), ...(result.standingOrder == null ? {} : { standingOrder: compactStandingOrder(result.standingOrder) }), actions: result.actions, actionsSucceeded: result.actionsSucceeded, actionsFailed: result.actionsFailed, timing: result.timing, freshness: result.freshness, programVersion: result.programVersion, queueId: result.queueId, predecessorProgramId: result.predecessorProgramId, discardedSuccessor: result.discardedSuccessor, receipts: result.receipts?.slice(-8).map(wakeReceipt), omittedReceipts: Math.max(0, (result.receipts?.length ?? 0) - 8) + (result.omittedReceipts ?? 0) } }) } }),
+			...(result === undefined ? {} : { result: { state: result.state, reasonCode: result.reasonCode, ...scriptResult, ...(typeof result.summary === 'string' ? { summary: result.summary } : {}), ...(isFailureResult(result) ? { failure: withFailureSchema(result).failure } : {}), ...(result.standingOrder == null ? {} : { standingOrder: compactStandingOrder(result.standingOrder) }), actions: result.actions, actionsSucceeded: result.actionsSucceeded, actionsFailed: result.actionsFailed, timing: result.timing, freshness: result.freshness, programVersion: result.programVersion, queueId: result.queueId, predecessorProgramId: result.predecessorProgramId, discardedSuccessor: result.discardedSuccessor, receipts: result.receipts?.slice(-8).map(wakeReceipt), omittedReceipts: Math.max(0, (result.receipts?.length ?? 0) - 8) + (result.omittedReceipts ?? 0) } }) } }),
 		...(header === null ? {} : { now: header }),
 		...(situation === null ? {} : { situation }),
 		...(typeof changed === 'string' && !isPlanningDue ? { [SITUATION_CHANGED_FIELD]: changed } : {}),

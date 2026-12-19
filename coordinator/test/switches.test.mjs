@@ -179,6 +179,7 @@ const READS = [
 	['kit.netherEntry', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.netherEntry', environment)"],
 	['fight.blazeSurvival', 'coordinator/src/skill-fits.mjs', "getSwitch('fight.blazeSurvival', environment)"],
 	['night.cover', 'coordinator/src/night-cover.mjs', "getSwitch('night.cover', environment)"],
+	['program.javascript', 'coordinator/src/native-minecraft-tools.mjs', "getSwitch('program.javascript', environment)"],
 	['tools.program', 'coordinator/src/native-minecraft-tools.mjs', "getSwitch('tools.program', environment)"],
 	['experience', 'coordinator/src/experience-store.mjs', "getSwitch('experience', environment)"],
 	['experience.frozen', 'coordinator/src/experience-store.mjs', "getSwitch('experience.frozen', environment)"],

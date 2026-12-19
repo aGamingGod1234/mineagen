@@ -22,6 +22,9 @@ const HUNGER_RULE = 'At hunger or health <=14/20, eat or get food before moving 
 const HUNGER_NEAR = 'At hunger or health <=14/20, eat carried food or get nearby food, then resume.';
 
 export function agentInstructions(text, environment = process.env) {
+	if (getSwitch('program.javascript', environment).value) {
+		text = text.replace('; any body call carries reflexes:[...].', '.');
+	}
 	// Apply before door and preparation substitutions, which address the omitted route.
 	if (getSwitch('plan.goalOnly', environment).value) return text
 		.replace(/^# The route\r?\n[\s\S]*?(?=^# Survival\r?$)/m, '')
@@ -51,6 +54,18 @@ export function agentInstructions(text, environment = process.env) {
 }
 
 export function skillInstructions(text, environment = process.env) {
+	if (getSwitch('program.javascript', environment).value) {
+		text = text
+			.replace('postAction.observation and program observation already contain', 'postAction.observation already contains')
+			.replace('act, sequence and the other body calls carry', 'act and sequence carry')
+			.replace(' and decision IDs', '')
+			.replace(/^ArenaScript programs, .*?; read it and /m, 'Read control topic programs and ')
+			.replace(/; checkpoint for a new decision .*$/m, '.')
+			.replace(/; standing guards and watchers, .*$/m, '.')
+			.replace(/ ArenaScript world\.taskMemory .*$/m, '')
+			.replace(', survival before changing watchers', '')
+			.replace(' section:"program" is ArenaScript.', '');
+	}
 	if (!getSwitch('plan.goalOnly', environment).value) return text;
 	return text
 		.replace(/^Use the plan already shown .*\r?\n\r?\n/m, '')

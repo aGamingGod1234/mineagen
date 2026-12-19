@@ -156,6 +156,9 @@ def coordinatorRuntimeIncludes = [
 	'src/**',
 	'scripts/read-decisions.mjs',
 	'node_modules/acorn/**',
+	'node_modules/quickjs-emscripten-core/**',
+	'node_modules/@jitl/quickjs-wasmfile-release-sync/**',
+	'node_modules/@jitl/quickjs-ffi-types/**',
 ]
 def coordinatorRuntimeExcludes = [
 	'**/__pycache__/**',
@@ -221,6 +224,9 @@ tasks.register('installCoordinatorProductionDependencies', Exec) {
 	inputs.files(coordinatorPackageJson, coordinatorPackageLock)
 			.withPathSensitivity(PathSensitivity.RELATIVE)
 	outputs.dir(coordinatorAcornDirectory)
+	outputs.dir(coordinatorDirectory.dir('node_modules/quickjs-emscripten-core'))
+	outputs.dir(coordinatorDirectory.dir('node_modules/@jitl/quickjs-wasmfile-release-sync'))
+	outputs.dir(coordinatorDirectory.dir('node_modules/@jitl/quickjs-ffi-types'))
 
 	doFirst {
 		def path = System.getenv('PATH')
@@ -241,12 +247,14 @@ tasks.register('installCoordinatorProductionDependencies', Exec) {
 		if (executionResult.get().exitValue != 0) {
 			throw new GradleException('Coordinator packaging failed because npm ci did not complete successfully.')
 		}
-		def missing = [coordinatorAcornPackage, coordinatorAcornModule]
+		def missing = [coordinatorAcornPackage, coordinatorAcornModule,
+				coordinatorDirectory.file('node_modules/quickjs-emscripten-core/dist/index.mjs'),
+				coordinatorDirectory.file('node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm')]
 				.collect { it.asFile }
 				.findAll { !it.isFile() }
 		if (!missing.isEmpty()) {
 			throw new GradleException(
-					'Coordinator packaging failed because npm ci did not install the required Acorn runtime.'
+					'Coordinator packaging failed because npm ci did not install the required coordinator runtimes.'
 			)
 		}
 	}

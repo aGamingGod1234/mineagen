@@ -18,6 +18,9 @@ export const COORDINATOR_RUNTIME_INCLUDES = Object.freeze([
 	'src/**',
 	'scripts/read-decisions.mjs',
 	'node_modules/acorn/**',
+	'node_modules/quickjs-emscripten-core/**',
+	'node_modules/@jitl/quickjs-wasmfile-release-sync/**',
+	'node_modules/@jitl/quickjs-ffi-types/**',
 ]);
 
 export const COORDINATOR_RUNTIME_EXCLUDES = Object.freeze([

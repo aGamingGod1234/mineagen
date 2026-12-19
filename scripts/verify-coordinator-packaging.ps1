@@ -53,7 +53,10 @@ try {
 		'config/minecraft-agent/AGENTS.md',
 		'config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md',
         'node_modules/acorn/package.json',
-        'node_modules/acorn/dist/acorn.mjs'
+        'node_modules/acorn/dist/acorn.mjs',
+        'src/javascript-guest.mjs',
+        'node_modules/quickjs-emscripten-core/dist/index.mjs',
+        'node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm'
     )) {
         if ($expected -notcontains $required) { throw "Required coordinator entry is missing: $required" }
     }

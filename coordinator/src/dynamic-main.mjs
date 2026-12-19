@@ -374,6 +374,10 @@ export class DynamicCoordinator extends EventEmitter {
 				const result = await this.#inspections.request(record, { section: 'observation' }, { connectionEpoch: this.#connectionEpoch });
 				const observation = adaptObservation(result.observation);
 				await this.#taskViews.observe(record, observation, result.observation);
+				// A requested sample and its ordinary publication share a sequence. The
+				// inspection can arrive here first, before the publication is classified.
+				if (getSwitch('program.javascript').value) return { ...result, observation,
+					priority: classifyObservationTrigger(result.observation, result.observation).priority };
 				return { ...result, observation };
 			},
 			inspectObservation: async (record, query, authority = {}) => {

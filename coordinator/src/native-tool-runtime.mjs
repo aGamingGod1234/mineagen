@@ -50,6 +50,7 @@ import { IRON_KIT_ITEMS, KIT_CRAFT_TIMEOUT_MS, keepKit, missingNetherEquipment, 
 import { nightFor, restsFirst } from './night-cover.mjs';
 import { runInventoryRepair } from './inventory-repair.mjs';
 import { doorOn, NETHER_FOOD_POINTS, netherFoodNeed, PORTAL_ENTRY_NEXT, portalEntryPrep } from './skill-fits.mjs';
+import { JavascriptProgramExecutor } from './javascript-program-executor.mjs';
 import { NativeProgramExecutor } from './native-program-executor.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
 import { parseArenaScript } from './arena-script/parser.mjs';
@@ -392,10 +393,11 @@ export class NativeToolRuntime {
 		this.#portalStock = typeof portalStock === 'function' ? portalStock : null;
 		this.#descentStock = typeof descentStock === 'function' ? descentStock : null;
 		this.#memoryObservation = memoryObservation;
-		this.#programExecutor = programExecutor ?? (this.#clock === WALL_CLOCK ? new NativeProgramExecutor({ sessionId })
+		this.#programExecutor = programExecutor ?? (getSwitch('program.javascript').value ? new JavascriptProgramExecutor()
+			: this.#clock === WALL_CLOCK ? new NativeProgramExecutor({ sessionId })
 			// The cancel acknowledgement is a bridge round trip, not body time, so it keeps wall-time timers.
 			: new NativeProgramExecutor({ sessionId, now: this.#clock.now, setTimeoutFn: this.#clock.setTimeout, clearTimeoutFn: this.#clock.clearTimeout, acknowledgementSetTimeoutFn: setTimeout, acknowledgementClearTimeoutFn: clearTimeout }));
-		this.#executorOnGameClock = programExecutor === null && this.#clock !== WALL_CLOCK;
+		this.#executorOnGameClock = programExecutor === null && this.#clock !== WALL_CLOCK && !(this.#programExecutor instanceof JavascriptProgramExecutor);
 		if (typeof onProgramEvent !== 'function') throw new TypeError('onProgramEvent must be a function');
 		this.#onProgramEvent = onProgramEvent;
 		if (typeof onWorkStarted !== 'function') throw new TypeError('onWorkStarted must be a function');
@@ -513,7 +515,12 @@ export class NativeToolRuntime {
 		if (!Number.isSafeInteger(eventSequence) || eventSequence < 0) throw new TypeError('eventSequence must be a nonnegative safe integer');
 		if (force !== true && force !== false) throw new TypeError('force must be a boolean');
 		const latest = this.#observations.get(record.agentId);
-		if (!force && latest?.goalRevision === record.goalRevision && eventSequence <= latest.eventSequence) return false;
+		if (!force && latest?.goalRevision === record.goalRevision && eventSequence <= latest.eventSequence) {
+			if (eventSequence === latest.eventSequence && priority === 'urgent' && this.#programExecutor instanceof JavascriptProgramExecutor) {
+				this.#programExecutor.cancel(record.agentId, 'DANGER');
+			}
+			return false;
+		}
 		const storedSequence = force && latest?.goalRevision === record.goalRevision
 			? Math.max(eventSequence, latest.eventSequence)
 			: eventSequence;
@@ -867,6 +874,10 @@ export class NativeToolRuntime {
 	interruptBlockingTool(agentId, { armNext = false, forkStop = null } = {}) {
 		if (forkStop === null) {
 			this.#wakeProgramWaits(agentId, 'danger');
+			if (this.#programExecutor instanceof JavascriptProgramExecutor && this.#programRuns.has(agentId)) {
+				this.#programExecutor.cancel(agentId, 'DANGER');
+				return true;
+			}
 			// Advice must yield to danger before the asynchronous action interruption marker catches up.
 			const action = this.#actions.get(agentId);
 			if (action?.actionType === 'cast_obsidian') action.suppressCastResumeAdvice = true;
@@ -1486,7 +1497,7 @@ export class NativeToolRuntime {
 				return howto(request.tool.topic, howtoHoldings({ observation: this.#observations.get(record.agentId)?.observation ?? null, placedStations }), { offset: request.tool.offset ?? 0 });
 			}
 			if (['program', 'control', 'strategy'].includes(request.tool.section)) return { ...minecraftCapabilities(request.tool), ...await this.#executionMetadata(record) };
-			return { ...minecraftCapabilities(), ...await this.#executionMetadata(record), ...await this.#memorySummary(record), runtime: { freshObservations: this.#requestObservation !== null, focusedInspection: this.#inspectObservation !== null, notebook: this.#notebook !== null || this.#memoryOperation !== null, asynchronousActions: true, cancellation: true, reactivePrograms: { available: true, background: true, engine: 'ArenaScript', modelAuthored: true, plannerCalls: false } } };
+			return { ...minecraftCapabilities(), ...await this.#executionMetadata(record), ...await this.#memorySummary(record), runtime: { freshObservations: this.#requestObservation !== null, focusedInspection: this.#inspectObservation !== null, notebook: this.#notebook !== null || this.#memoryOperation !== null, asynchronousActions: true, cancellation: true, reactivePrograms: { available: true, background: true, engine: this.#programExecutor instanceof JavascriptProgramExecutor ? 'JavaScript' : 'ArenaScript', modelAuthored: true, plannerCalls: false } } };
 		}
 		if (request.tool.kind === 'action_status') {
 			const status = this.#actionStatus(record, request.tool.actionId);
@@ -1494,6 +1505,9 @@ export class NativeToolRuntime {
 			return status;
 		}
 		if (request.tool.kind === 'program_status') return this.#programStatus(record, request.tool.programId);
+		if (this.#programExecutor instanceof JavascriptProgramExecutor && ['queue_program', 'cancel_queued_program', 'standing_order', 'respond_program'].includes(request.tool.kind)) {
+			throw codedError('INVALID_NATIVE_TOOL', 'Unavailable for JavaScript programs');
+		}
 		if (request.tool.kind === 'queue_program') return this.#queueProgram(request, record);
 		if (request.tool.kind === 'cancel_queued_program') return this.#cancelQueuedProgram(record, request.tool);
 		if (request.tool.kind === 'cancel_program') return this.#cancelProgram(record, request.tool);
@@ -2144,7 +2158,8 @@ export class NativeToolRuntime {
 		this.#assertCurrent(record);
 		if (this.#executionEpoch(record.agentId) !== epoch) throw codedError('STALE_NATIVE_TOOL', 'Observation request outlived its lifecycle');
 		if (!Number.isSafeInteger(sampled?.eventSequence) || sampled.eventSequence <= afterEventSequence || sampled.observation === null || typeof sampled.observation !== 'object' || Array.isArray(sampled.observation)) throw codedError('FRESH_OBSERVATION_REQUIRED', 'Observation callback did not return a newer server sample');
-		this.#storeObservation(record, sampled.observation, { eventSequence: sampled.eventSequence, conversation: sampled.conversation });
+		this.#storeObservation(record, sampled.observation, { eventSequence: sampled.eventSequence, conversation: sampled.conversation,
+			...(this.#programExecutor instanceof JavascriptProgramExecutor && { priority: sampled.priority }) });
 	}
 
 	/**
@@ -2398,6 +2413,14 @@ export class NativeToolRuntime {
 	}
 
 	async #runProgram(request, record) {
+		if (this.#programExecutor instanceof JavascriptProgramExecutor) {
+			if (request.tool.noteKey !== undefined) throw codedError('INVALID_NATIVE_TOOL', 'JavaScript requires live source');
+			if (this.#armedDangerInterrupts.delete(record.agentId) || this.#reflexes.firing(record.agentId)) {
+				const latest = this.#observations.get(record.agentId);
+				return { state: 'YIELDED', reasonCode: 'DANGER', executed: false,
+					...(latest?.goalRevision === record.goalRevision && { observation: structuredClone(latest.observation), eventSequence: latest.eventSequence }) };
+			}
+		}
 		const { run, attentionResult } = this.#createProgramRun(request, record);
 		this.#programRuns.set(record.agentId, run);
 		// Own the body before any asynchronous notebook lookup. The returned handle
@@ -2805,9 +2828,21 @@ export class NativeToolRuntime {
 			},
 			cancelAction: (commandId) => {
 				const active = this.#actions.get(record.agentId);
-				if (active?.engineActionId !== commandId) return { state: 'NO_MATCHING_ACTION' };
-				if (active.cancelling) return active.result;
-				return this.#cancelAction(record, { actionId: active.actionId, goalRevision: active.goalRevision }, { invalidateProgram: false });
+				const javascript = this.#programExecutor instanceof JavascriptProgramExecutor;
+				if (active?.engineActionId !== commandId) {
+					if (javascript) return this.#receipts.get(record.agentId)?.findLast(entry => entry.engineActionId === commandId);
+					return { state: 'NO_MATCHING_ACTION' };
+				}
+				const cancellation = active.cancelling ? active.result
+					: this.#cancelAction(record, { actionId: active.actionId, goalRevision: active.goalRevision }, { invalidateProgram: false });
+				if (!javascript) return cancellation;
+				// An unsent action is already settled even if its journal is stuck.
+				// Never wait indefinitely for another caller's cancellation either.
+				if (!active.dispatched) cancellation.catch(error => this.#trace('native_receipt_persistence_failed', {
+					agentId: record.agentId, actionId: active.actionId, reasonCode: error?.code ?? 'MEMORY_WRITE_FAILED',
+				}));
+				return withDeadline(Promise.race([active.result, cancellation]), this.#cancelAckTimeoutMs,
+					'CANCEL_ACK_TIMEOUT', 'No cancellation acknowledgement').then(result => ({ ...result, actionId: active.actionId }));
 			},
 			inspect: async (query) => {
 				const tool = normalizeMinecraftToolCall('inspect', query);
