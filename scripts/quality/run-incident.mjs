@@ -44,7 +44,7 @@ async function main() {
 		try {
 			const bootAt = Date.now(), registry = new AgentRegistry();
 			planner = new ScriptedPlanner(registry, { ...incident.script, budgetMs: incident.spot.totalMs, log });
-			s = await boot(out, { jar, template: process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port: Number(process.env.SLOT_PORT_BASE), seed: String(incident.spot.seed), spawnMonsters: true, handleGoalSpec: false, followRevision: false,
+			s = await boot(out, { jar, template: process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port: Number(process.env.SLOT_PORT_BASE), seed: String(incident.spot.seed), spawnMonsters: true, handleGoalSpec: false, followRevision: false, discardOnStop: !values['keep-world'],
 				onBridge: async (session, connection) => {
 					const bridge = session.bridge, send = bridge.send.bind(bridge);
 					bridge.send = async (type, agentId, payload, options) => {

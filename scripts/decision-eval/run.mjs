@@ -81,26 +81,31 @@ const maxCalls = args['max-calls'] === undefined ? null : positive(args['max-cal
 const budgetLedger = args['budget-ledger'] === undefined ? null : path.resolve(args['budget-ledger']);
 // Spend recorded by every run sharing the ledger, this one included. Reads only newly appended bytes instead of
 // rescanning the full file before every sample; concurrent workers can still start up to --concurrency before recording.
-let ledgerOffset = 0, ledgerTotal = 0, ledgerCarry = '';
-async function ledgerSpentUsd() {
-	if (budgetLedger === null) return null;
-	let handle;
-	try {
-		handle = await open(budgetLedger, 'r');
-		const { size } = await handle.stat();
-		if (size < ledgerOffset) { ledgerOffset = 0; ledgerTotal = 0; ledgerCarry = ''; }
-		if (size > ledgerOffset) {
-			const buf = Buffer.allocUnsafe(size - ledgerOffset);
-			const { bytesRead } = await handle.read(buf, 0, buf.length, ledgerOffset);
-			ledgerOffset += bytesRead;
-			const text = ledgerCarry + buf.toString('utf8', 0, bytesRead);
-			const lines = text.split('\n');
-			ledgerCarry = lines.pop();
-			for (const line of lines) ledgerTotal += Number(line.split('\t')[0]) || 0;
-		}
-		return ledgerTotal + (Number(ledgerCarry.split('\t')[0]) || 0);
-	} catch { return 0; }
-	finally { await handle?.close().catch(() => {}); }
+let ledgerOffset = 0, ledgerTotal = 0, ledgerCarry = '', ledgerPending = null;
+function ledgerSpentUsd() {
+	if (budgetLedger === null) return Promise.resolve(null);
+	if (ledgerPending) return ledgerPending;
+	const pending = (async () => {
+		let handle;
+		try {
+			handle = await open(budgetLedger, 'r');
+			const { size } = await handle.stat();
+			if (size < ledgerOffset) { ledgerOffset = 0; ledgerTotal = 0; ledgerCarry = ''; }
+			if (size > ledgerOffset) {
+				const buf = Buffer.allocUnsafe(size - ledgerOffset);
+				const { bytesRead } = await handle.read(buf, 0, buf.length, ledgerOffset);
+				ledgerOffset += bytesRead;
+				const text = ledgerCarry + buf.toString('utf8', 0, bytesRead);
+				const lines = text.split('\n');
+				ledgerCarry = lines.pop();
+				for (const line of lines) ledgerTotal += Number(line.split('\t')[0]) || 0;
+			}
+			return ledgerTotal + (Number(ledgerCarry.split('\t')[0]) || 0);
+		} catch { return 0; }
+		finally { await handle?.close().catch(() => {}); }
+	})();
+	ledgerPending = pending.finally(() => { if (ledgerPending === pending) ledgerPending = null; });
+	return ledgerPending;
 }
 const sampleOffset = Number(args['sample-offset']);
 if (!Number.isSafeInteger(sampleOffset) || sampleOffset < 0) { console.error('--sample-offset must be a nonnegative integer'); process.exit(2); }

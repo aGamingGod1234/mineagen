@@ -279,8 +279,10 @@ let exitCode = 2;
 try {
 	say(`decision-eval: baseline ${args.baseline} vs candidate ${args.candidate ?? harnessRoot}; split ${args.split}${mode ? ` (${mode})` : ''}, ${samples} samples; out ${out}`);
 	const builds = await timed('setup', async () => {
-		const [baseline, candidate] = await Promise.all([resolveBuild(args.baseline, 'baseline'), resolveBuild(args.candidate ?? harnessRoot, 'candidate')]);
-		return { baseline, candidate };
+		const settled = await Promise.allSettled([resolveBuild(args.baseline, 'baseline'), resolveBuild(args.candidate ?? harnessRoot, 'candidate')]);
+		const rejected = settled.find((item) => item.status === 'rejected');
+		if (rejected) throw rejected.reason;
+		return { baseline: settled[0].value, candidate: settled[1].value };
 	});
 	for (const [arm, build] of Object.entries(builds)) say(`${arm}: ${build.commit.slice(0, 12)} at ${build.root}${build.temporary ? ' (temporary worktree, harness overlaid)' : ''}`);
 	// Every stage asks for sample indexes no earlier stage used, so no sample can count twice.
