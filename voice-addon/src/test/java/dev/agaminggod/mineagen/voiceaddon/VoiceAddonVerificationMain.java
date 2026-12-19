@@ -44,9 +44,19 @@ public final class VoiceAddonVerificationMain {
 		java.util.concurrent.Future<Integer> readinessAssertions = background.submit(
 				NodeVoiceWorkerIntegrationVerification::verifyReadinessCleanup
 		);
-		java.util.concurrent.Future<NodeVoiceWorkerIntegrationVerification.StartedNodeFixture> nodeFixture = background.submit(
-				NodeVoiceWorkerIntegrationVerification::startNodeFixtureAndVerifyBase
-		);
+		java.util.concurrent.atomic.AtomicBoolean cleanupRequested = new java.util.concurrent.atomic.AtomicBoolean(false);
+		java.util.concurrent.atomic.AtomicReference<NodeVoiceWorkerIntegrationVerification.StartedNodeFixture> startedFixture =
+				new java.util.concurrent.atomic.AtomicReference<>();
+		java.util.concurrent.Future<NodeVoiceWorkerIntegrationVerification.StartedNodeFixture> nodeFixture = background.submit(() -> {
+			NodeVoiceWorkerIntegrationVerification.StartedNodeFixture started =
+					NodeVoiceWorkerIntegrationVerification.startNodeFixtureAndVerifyBase();
+			startedFixture.set(started);
+			if (cleanupRequested.get() && startedFixture.compareAndSet(started, null)) {
+				started.close();
+				return null;
+			}
+			return started;
+		});
 		NodeVoiceWorkerIntegrationVerification.StartedNodeFixture activeFixture = null;
 		try {
 			int assertions = 0;
@@ -69,15 +79,20 @@ public final class VoiceAddonVerificationMain {
 			assertions += activeFixture.finishAfterBootstrap();
 			System.out.println("PASS: " + assertions + " voice-addon assertions");
 		} finally {
+			cleanupRequested.set(true);
 			if (activeFixture != null) {
+				startedFixture.compareAndSet(activeFixture, null);
 				activeFixture.close();
 			} else {
-				nodeFixture.cancel(true);
 				try {
 					NodeVoiceWorkerIntegrationVerification.StartedNodeFixture late =
 							nodeFixture.get(5, java.util.concurrent.TimeUnit.SECONDS);
-					if (late != null) late.close();
-				} catch (Throwable ignored) { }
+					if (late != null && startedFixture.compareAndSet(late, null)) late.close();
+				} catch (Throwable ignored) {
+					nodeFixture.cancel(true);
+				}
+				NodeVoiceWorkerIntegrationVerification.StartedNodeFixture remaining = startedFixture.getAndSet(null);
+				if (remaining != null) remaining.close();
 			}
 			// Wait for Bootstrap to finish before main() calls Util.shutdownExecutors().
 			try { bootstrapReady.get(); } catch (Throwable ignored) { }
