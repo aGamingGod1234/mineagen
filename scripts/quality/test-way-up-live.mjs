@@ -98,7 +98,7 @@ for (let run = 1; run <= Number(process.env.WAYUP_REPS ?? 1); run++) {
 	await mkdir(dir, { recursive: true });
 	let s = null;
 	try {
-		s = server = await boot(dir, { jar, template, port, seed: SEED, tickRate: TICK_RATE });
+		s = server = await boot(dir, { jar, template, port, seed: SEED, tickRate: TICK_RATE, ...(scenario === 'restart' ? { discardOnStop: false } : {}) });
 		await s.normalRate();
 		await build(s);
 		const registered = s.inbox.wait('agent_registered');
@@ -144,7 +144,7 @@ for (let run = 1; run <= Number(process.env.WAYUP_REPS ?? 1); run++) {
 			await s.normalRate();
 			row.walkedBeforeRestart = (await s.observe()).routeMemory?.walkedCells ?? null;
 			const record = s.record, ordinal = s.ordinal;
-			await s.stop();
+			await s.stop({ discard: false });
 			// The same world in a new server process: the registry brings the agent and its body back where it stood.
 			s = server = await boot(path.join(dir, 'after-restart'), { jar, template, port, world: path.join(dir, 'server', 'world'), seed: SEED, tickRate: TICK_RATE });
 			await s.normalRate();

@@ -68,8 +68,10 @@ async function gradeEvidence(caseById, evidence, options, judges) {
 	for (const [family, { provider, samples }] of byProvider) {
 		let judge = null;
 		if (options.judge !== 'off') {
+			const judgeConcurrency = options['judge-concurrency'] !== undefined ? Number(options['judge-concurrency']) : undefined;
 			if (!judges.has(family)) judges.set(family, createJudge({ playerProvider: provider, cacheFile: options['judge-cache'],
 				maxSpendUsd: Number(options['judge-max-usd']),
+				...(Number.isSafeInteger(judgeConcurrency) && judgeConcurrency > 0 ? { concurrency: judgeConcurrency } : {}),
 				overrides: { ...(options['judge-provider'] ? { provider: options['judge-provider'] } : {}), ...(options['judge-model'] ? { model: options['judge-model'] } : {}),
 					...(options['judge-effort'] ? { effort: options['judge-effort'] } : {}),
 					...((options['allow-same-family-judge'] || process.env.AA_JUDGE_ALLOW_SAME_FAMILY === '1') ? { allowSameFamily: true } : {}) } }));

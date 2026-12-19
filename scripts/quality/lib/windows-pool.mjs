@@ -12,7 +12,7 @@
 // Windows to stay awake while the room plays. destroy() kills that room's process tree and deletes the worker's
 // folder, and the PC's last worker deletes the batch folder. Nothing is installed, and no PC is ever slept or shut down.
 import { execFile } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -150,7 +150,7 @@ export function windowsPool({ hosts, batchName, bundle, root = 'C:/aa-runs', log
 			const task = runPs(pc.host, `$baseFull = [System.IO.Path]::GetFullPath(${psQuote(windowsPath(batchesRoot))}).TrimEnd('\\') + '\\'
 $batchFull = [System.IO.Path]::GetFullPath(${psQuote(windowsPath(batchDir))})
 if (-not $batchFull.StartsWith($baseFull, [System.StringComparison]::OrdinalIgnoreCase)) { throw "refusing to delete outside batches root: $batchFull" }
-foreach ($i in 1..10) { if (-not (Test-Path -LiteralPath ${psQuote(batchDir)})) { break }; Remove-Item -Recurse -Force -LiteralPath ${psQuote(batchDir)} -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
+foreach ($i in 1..10) { if (-not (Test-Path -LiteralPath ${psQuote(batchDir)})) { break }; Remove-Item -Recurse -Force -LiteralPath ${psQuote(batchDir)} -ErrorAction SilentlyContinue; if (-not (Test-Path -LiteralPath ${psQuote(batchDir)})) { break }; Start-Sleep -Seconds 2 }
 if (Test-Path -LiteralPath ${psQuote(batchDir)}) { throw 'could not delete ${batchDir}' }`, { timeoutMs: 180_000 })
 				.then(() => { pc.claimedBatchDir = false; })
 				.finally(() => { if (pc.cleaning === task) pc.cleaning = null; });
@@ -198,17 +198,37 @@ foreach ($d in 'cache', 'tmp') { New-Item -ItemType Directory -Force -Path (Join
 		await runUpload(pc.host, bundle.codeTar, `${batchDir}/code.tgz`);
 		stopped();
 		await runUpload(pc.host, bundle.helper, `${batchDir}/room-batch-remote.mjs`);
-		const jars = {};
-		for (const [arm, local] of Object.entries(bundle.jars)) { stopped(); jars[arm] = `${batchDir}/jars/${arm}.jar`; await runUpload(pc.host, local, jars[arm]); }
+		const jars = {}, jarHashes = new Map(), uploadedByHash = new Map(), jarCopies = [];
+		const contentKey = async local => {
+			const resolved = path.resolve(local);
+			if (!jarHashes.has(resolved)) {
+				const key = await readFile(local).then(data => `sha256:${createHash('sha256').update(data).digest('hex')}`, () => `path:${resolved}`);
+				jarHashes.set(resolved, key);
+			}
+			return jarHashes.get(resolved);
+		};
+		for (const [arm, local] of Object.entries(bundle.jars)) {
+			stopped();
+			const remoteJar = `${batchDir}/jars/${arm}.jar`;
+			jars[arm] = remoteJar;
+			const key = await contentKey(local);
+			const existing = uploadedByHash.get(key);
+			if (existing) {
+				jarCopies.push(`Copy-Item -LiteralPath ${psQuote(existing)} -Destination ${psQuote(remoteJar)} -Force`);
+			} else {
+				await runUpload(pc.host, local, remoteJar);
+				uploadedByHash.set(key, remoteJar);
+			}
+		}
 		const inputs = {};
 		for (const input of bundle.inputs) { stopped(); inputs[input.local] = `${batchDir}/inputs/${input.name}`; await runUpload(pc.host, input.local, inputs[input.local]); }
 		stopped();
 		await runPs(pc.host, `
-Set-Location -LiteralPath ${psQuote(`${batchDir}/code`)}
+${jarCopies.length ? `${jarCopies.join('\n')}\n` : ''}Set-Location -LiteralPath ${psQuote(`${batchDir}/code`)}
 tar -xzf ../code.tgz; if ($LASTEXITCODE -ne 0) { throw "tar exited $LASTEXITCODE" }
 Remove-Item -LiteralPath ../code.tgz
 $major = [int]((& ${psQuote(facts.node)} -p 'process.versions.node') -split '\\.')[0]; if ($major -lt 22) { throw "node $major is older than 22" }`);
-		log(`${pc.host}: code, ${arms} jars and ${bundle.inputs.length} inputs in place; ports ${first}-${last} clear`);
+		log(`${pc.host}: code, ${arms} jars (${uploadedByHash.size} uploaded) and ${bundle.inputs.length} inputs in place; ports ${first}-${last} clear`);
 		return { node: facts.node, jars, inputs };
 	}
 
@@ -309,7 +329,7 @@ ${vm.pid ? `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${vm.pid}"
 if ($p -and $p.CreationDate.ToFileTimeUtc() -eq ${vm.born}) { try { & taskkill /T /F /PID ${vm.pid} 2>&1 | Out-Null } catch {} }` : ''}
 $mark = @(${psQuote(`${dir}/`)}, ${psQuote(`${windowsPath(dir)}\\`)})
 Get-CimInstance Win32_Process | Where-Object { $c = $_.CommandLine; $c -and ($mark | Where-Object { $c.Contains($_) }) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-foreach ($i in 1..10) { if (-not (Test-Path -LiteralPath ${psQuote(dir)})) { break }; Remove-Item -Recurse -Force -LiteralPath ${psQuote(dir)} -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
+foreach ($i in 1..10) { if (-not (Test-Path -LiteralPath ${psQuote(dir)})) { break }; Remove-Item -Recurse -Force -LiteralPath ${psQuote(dir)} -ErrorAction SilentlyContinue; if (-not (Test-Path -LiteralPath ${psQuote(dir)})) { break }; Start-Sleep -Seconds 2 }
 if (Test-Path -LiteralPath ${psQuote(dir)}) { throw 'could not delete ${dir}' }`, { timeoutMs: 180_000 });
 				vm.dirCleaned = true;
 			}

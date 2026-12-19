@@ -2,7 +2,7 @@
 // Decision-eval runner: render each case through this build, ask the play model N times, capture its tool calls
 // without executing them, and write a run file for compare.mjs. See coordinator/src/decision-eval/schema.mjs.
 import { createHash } from 'node:crypto';
-import { appendFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -79,12 +79,28 @@ if (!(budgetUsd > 0) || Number.isNaN(budgetUsd)) { console.error('--budget-usd m
 if (Number.isFinite(budgetUsd) && fakeProvider === null) try { requireTokenPrice({ provider, model }); } catch (error) { console.error(error.message); process.exit(2); }
 const maxCalls = args['max-calls'] === undefined ? null : positive(args['max-calls'], 'max-calls');
 const budgetLedger = args['budget-ledger'] === undefined ? null : path.resolve(args['budget-ledger']);
-// Spend recorded by every run sharing the ledger, this one included. Within one run, concurrent workers can start
-// up to one batch of samples (at most --concurrency) before their costs are recorded.
+// Spend recorded by every run sharing the ledger, this one included. Reads only newly appended bytes instead of
+// rescanning the full file before every sample; concurrent workers can still start up to --concurrency before recording.
+let ledgerOffset = 0, ledgerTotal = 0, ledgerCarry = '';
 async function ledgerSpentUsd() {
 	if (budgetLedger === null) return null;
-	try { return (await readFile(budgetLedger, 'utf8')).split('\n').reduce((sum, line) => sum + (Number(line.split('\t')[0]) || 0), 0); }
-	catch { return 0; }
+	let handle;
+	try {
+		handle = await open(budgetLedger, 'r');
+		const { size } = await handle.stat();
+		if (size < ledgerOffset) { ledgerOffset = 0; ledgerTotal = 0; ledgerCarry = ''; }
+		if (size > ledgerOffset) {
+			const buf = Buffer.allocUnsafe(size - ledgerOffset);
+			const { bytesRead } = await handle.read(buf, 0, buf.length, ledgerOffset);
+			ledgerOffset += bytesRead;
+			const text = ledgerCarry + buf.toString('utf8', 0, bytesRead);
+			const lines = text.split('\n');
+			ledgerCarry = lines.pop();
+			for (const line of lines) ledgerTotal += Number(line.split('\t')[0]) || 0;
+		}
+		return ledgerTotal + (Number(ledgerCarry.split('\t')[0]) || 0);
+	} catch { return 0; }
+	finally { await handle?.close().catch(() => {}); }
 }
 const sampleOffset = Number(args['sample-offset']);
 if (!Number.isSafeInteger(sampleOffset) || sampleOffset < 0) { console.error('--sample-offset must be a nonnegative integer'); process.exit(2); }
@@ -101,12 +117,15 @@ async function loadCases(inputs) {
 	}
 	const cases = [];
 	const digests = [];
+	let singleHash = null;
 	for (const file of files) {
 		const bytes = await readFile(file);
-		digests.push(`${path.basename(file)}\0${createHash('sha256').update(bytes).digest('hex')}`);
+		const digest = createHash('sha256').update(bytes).digest('hex');
+		if (files.length === 1) singleHash = digest;
+		digests.push(`${path.basename(file)}\0${digest}`);
 		cases.push(...validateCaseFile(JSON.parse(bytes.toString('utf8')), path.basename(file)));
 	}
-	const setSha256 = files.length === 1 ? createHash('sha256').update(await readFile(files[0])).digest('hex')
+	const setSha256 = files.length === 1 ? singleHash
 		: createHash('sha256').update(digests.sort().join('\n')).digest('hex');
 	return { files, cases, setSha256 };
 }
@@ -186,6 +205,26 @@ const caseAnswerKey = (testCase) => createHash('sha256').update(`${JSON.stringif
 const cacheFile = (testCase) => path.join(cacheDir, cacheBuildKey.slice(0, 24), `${testCase.id}-${caseAnswerKey(testCase)}.jsonl`);
 const importDir = args['import-cache'] === undefined ? null : path.resolve(args['import-cache']);
 const importedResults = [];
+let importIndexPromise = null;
+function getImportIndex() {
+	importIndexPromise ??= (async () => {
+		const index = new Map();
+		if (importDir === null) return index;
+		for (const folder of await readdir(importDir).catch(() => [])) {
+			for (const name of await readdir(path.join(importDir, folder)).catch(() => [])) {
+				if (!name.endsWith('.jsonl')) continue;
+				const match = /^(.+)-[0-9a-f]{16}\.jsonl$/.exec(name);
+				if (!match) continue;
+				const list = index.get(match[1]);
+				const rel = path.join(folder, name);
+				if (list) list.push(rel);
+				else index.set(match[1], [rel]);
+			}
+		}
+		return index;
+	})();
+	return importIndexPromise;
+}
 /**
  * Samples of an older cache (an earlier harness version) are reused only when they provably answered the same input:
  * the same build commit and clean tree, the same rendered prefix and wake bytes, the same profile, view-id mode and
@@ -195,18 +234,16 @@ async function importCached(testCase) {
 	// The old rows do not name their CLI version, so the caller states it and it must equal today's runtime.
 	if (importDir === null || args.probe || testCase.steps?.length || !runtime?.version || args['import-runtime'] !== runtime.version) return [];
 	const render = renders.get(testCase.id);
+	const files = (await getImportIndex()).get(testCase.id) ?? [];
 	const rows = [];
-	for (const folder of await readdir(importDir).catch(() => [])) {
-		const files = (await readdir(path.join(importDir, folder)).catch(() => [])).filter((name) => name.startsWith(`${testCase.id}-`) && name.endsWith('.jsonl'));
-		for (const name of files) {
-			for (const line of (await readFile(path.join(importDir, folder, name), 'utf8')).split('\n').filter(Boolean)) {
-				const row = JSON.parse(line);
-				if (row.caseId !== testCase.id || row.error !== null || row.build?.commit !== build.commit || row.build?.dirty === true || build.dirty) continue;
-				if (row.rendered?.prefixSha256 !== prefix.prefixSha256 || row.rendered?.encodedSha256 !== render.encodedSha256 || row.rendered?.sentMatches !== true) continue;
-				if (row.provider !== provider || row.model !== model || row.effort !== effort || maxCalls !== null) continue;
-				if ((viewSession === null) !== (row.viewIdMode === 'random')) continue;
-				rows.push({ ...row, importedFrom: path.join(folder, name) });
-			}
+	for (const rel of files) {
+		for (const line of (await readFile(path.join(importDir, rel), 'utf8')).split('\n').filter(Boolean)) {
+			const row = JSON.parse(line);
+			if (row.caseId !== testCase.id || row.error !== null || row.build?.commit !== build.commit || row.build?.dirty === true || build.dirty) continue;
+			if (row.rendered?.prefixSha256 !== prefix.prefixSha256 || row.rendered?.encodedSha256 !== render.encodedSha256 || row.rendered?.sentMatches !== true) continue;
+			if (row.provider !== provider || row.model !== model || row.effort !== effort || maxCalls !== null) continue;
+			if ((viewSession === null) !== (row.viewIdMode === 'random')) continue;
+			rows.push({ ...row, importedFrom: rel });
 		}
 	}
 	return rows;
@@ -251,6 +288,10 @@ for (const failure of renderErrors) {
 let pool = { results: [], wallMs: 0, maxConcurrency: 0, meanConcurrency: 0, rateLimitEvents: [] };
 let spentUsd = 0;
 const cachedResults = [];
+if (!args['dry-run'] && renders.size === 0 && args['cache-report']) {
+	console.log(JSON.stringify({ cached: 0, missing: 0, missingFirst: 0, sampleCounts: Object.fromEntries(sampleCounts), cacheBuildKey, build }));
+	process.exit(0);
+}
 if (!args['dry-run'] && renders.size > 0) {
 	// Sample-major order spreads each case's samples across the run, so later samples find the wake in the prompt cache.
 	const tasks = [];

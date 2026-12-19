@@ -248,7 +248,7 @@ function untar(data, dir) {
  * poll() is a long poll: one ssh that waits up to waitSeconds for the room's done.json and, once it is there, brings the
  * room's folder back in the same call, so a room's end is seen within about a second and fetch() needs no call of its own.
  */
-export function boatPool({ snapshot, type = 'default', ttlSeconds = 7200, namePrefix, bundle, imageDir = 'rooms', waitSeconds = 60, log = console.log }) {
+export function boatPool({ snapshot, type = 'default', ttlSeconds = 7200, namePrefix, bundle, imageDir = 'rooms', waitSeconds = 180, log = console.log }) {
 	let count = 0, payload = null;
 	return {
 		async create() {

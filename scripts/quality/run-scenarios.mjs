@@ -7,7 +7,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, createWriteStream } from 'node:fs';
-import { cp, mkdir, open, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireRunBudgetPolicy, isStrictBudget, requireStrictGoal } from '../../coordinator/src/benchmark/auxiliary-budget-policy.mjs';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +24,7 @@ import { defaultModel } from '../../coordinator/src/default-models.mjs';
 import { startAnthropicGateway, PREPARATION_ALLOWANCE_USD } from '../../coordinator/src/benchmark/spend-gate.mjs';
 import { LadderEvaluator, checkAdvancements, evaluateSamples, parseSuccessCheck, stagedDeaths } from './ladder-evaluator.mjs';
 import { spawnOwnedProcess, terminateChildProcess } from '../../coordinator/src/child-process-lifecycle.mjs';
-import { RECORDING_SHUTDOWN_MS, replayRecorderInstalled } from '../run-headless-provider-matrix.mjs';
+import { RECORDING_SHUTDOWN_MS, copyTemplateTree, replayRecorderInstalled } from '../run-headless-provider-matrix.mjs';
 import { collectWatchFiles } from './watch-files.mjs';
 import { leanInputEnabled } from '../../coordinator/src/lean-input.mjs';
 
@@ -154,17 +154,20 @@ export class Tail {
 	}
 	async finish() {
 		try { await this.poll(); await this.parse(this.carry + (this.decoder?.end() ?? '')); this.carry = ''; }
-		finally { await this.handle?.close(); this.handle = null; }
+		finally { await this.handle?.close(); this.handle = null; this.buffer = null; }
 	}
 	async drain(handle) {
 		const size = (await handle.stat()).size;
 		if (size < this.offset) { this.truncations++; this.offset = 0; this.carry = ''; this.decoder = new StringDecoder('utf8'); }
-		const rows = [], buffer = Buffer.alloc(1024 * 1024);
+		if (size === this.offset) return [];
+		const need = Math.min(1024 * 1024, size - this.offset);
+		if (!this.buffer || this.buffer.length < need) this.buffer = Buffer.allocUnsafe(Math.min(1024 * 1024, Math.max(need, 64 * 1024)));
+		const rows = [];
 		while (this.offset < size) {
-			const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, size - this.offset), this.offset);
+			const { bytesRead } = await handle.read(this.buffer, 0, Math.min(this.buffer.length, size - this.offset), this.offset);
 			if (!bytesRead) break;
 			this.offset += bytesRead;
-			const text = this.carry + this.decoder.write(buffer.subarray(0, bytesRead));
+			const text = this.carry + this.decoder.write(this.buffer.subarray(0, bytesRead));
 			const last = text.lastIndexOf('\n');
 			this.carry = text.slice(last + 1);
 			if (last >= 0) for (const row of await this.parse(text.slice(0, last))) rows.push(row);
@@ -204,12 +207,35 @@ export async function pollWithin(observer, limitMs) {
 export class Observer {
 	/** controls.gate is the run's SpendGate; controls.hardStop terminates the process tree this runner started. */
 	constructor(directory, manifest, definition, profile, { gate = null, hardStop = null, stopCommand = null, stopConfirmMs = 20000, stopRetryMs = 2000, maxStopFailures = 3, rconFactory = options => new HeadlessRconClient(options) } = {}) {
-		Object.assign(this, { directory, manifest, definition, profile, samples: [], targets: [], errors: [], terminalObserverErrors: [], samplingGaps: [], startedAt: null, endedAt: null, initialPlan: null, rcon: null, agent: null, agentId: null, nextSample: 0 });
+		Object.assign(this, { directory, manifest, definition, profile, samples: [], targets: [], errors: [], terminalObserverErrors: [], samplingGaps: [], startedAt: null, endedAt: null, initialPlan: null, rcon: null, agent: null, agentId: null, nextSample: 0, goalRows: [], goalRowsScanned: 0, goalRowsSource: null, goalWindowAgentId: undefined, grantedAdvancements: new Set() });
 		Object.assign(this, { gate, hardStop, stopCommand, stopConfirmMs, stopRetryMs, maxStopFailures, rconFactory });
 		this.longRun = definition.id === 'LONG';
 		this.trace = new Tail(path.join(directory, 'coordinator.jsonl'), this.longRun ? { project: longTraceRow, journal: path.join(directory, 'quality-usage.jsonl'), journalProject: longTraceRow } : {});
 		this.protocol = new Tail(manifest.protocolAudit, { journal: path.join(directory, 'quality-protocol.jsonl'), ...(this.longRun ? { project: longProtocolRow } : {}) });
 		this.provider = new Tail(manifest.providerTurns, this.longRun ? { journal: path.join(directory, 'quality-provider-usage.jsonl'), journalProject: ({ input, output, ...usage }) => usage } : {});
+	}
+	syncGoalRows(fresh = []) {
+		const isGoalRow = r => {
+			const e = r?.envelope ?? r;
+			return e?.type === 'goal_control' || e?.type === 'goal_completion_result';
+		};
+		let grew = false;
+		const rows = this.protocol?.rows;
+		if (rows) {
+			if (this.goalRowsSource !== rows || rows.length < this.goalRowsScanned) {
+				this.goalRows = [];
+				this.goalRowsScanned = 0;
+				this.goalRowsSource = rows;
+			}
+			for (; this.goalRowsScanned < rows.length; this.goalRowsScanned++) {
+				const r = rows[this.goalRowsScanned];
+				if (isGoalRow(r)) { this.goalRows.push(r); grew = true; }
+			}
+		}
+		for (const r of fresh) {
+			if (isGoalRow(r) && !this.goalRows.includes(r)) { this.goalRows.push(r); grew = true; }
+		}
+		return grew;
 	}
 	async poll() {
 		await this.progressStop();
@@ -218,8 +244,11 @@ export class Observer {
 		const protocol = await this.protocol.poll();
 		await this.progressStop();
 		await this.capturePlan();
-		const window = resolveGoalWindow(this.protocol.rows, { agentId: this.agentId, startedAt: this.startedAt, endedAt: this.endedAt });
-		this.startedAt = window.startedAt; this.endedAt = window.endedAt;
+		if (this.syncGoalRows(protocol) || this.goalWindowAgentId !== this.agentId) {
+			const window = resolveGoalWindow(this.goalRows, { agentId: this.agentId, startedAt: this.startedAt, endedAt: this.endedAt });
+			this.startedAt = window.startedAt; this.endedAt = window.endedAt;
+			this.goalWindowAgentId = this.agentId;
+		}
 		for (const r of protocol) {
 			const e = r.envelope ?? r, p = e.payload ?? {};
 			if (e.type === 'goal_control' && p.operation === 'dead') this.playerInactive = true;
@@ -269,12 +298,14 @@ export class Observer {
 			// Another client of the run held the shared RCON lock past this sample's 2 s budget (the runner's teardown
 			// commands do). Skip the sample; watchSampler still turns a real gap (over SAMPLER_GAP_MS) into an error.
 			if (error.code === 'RCON_LOCK_TIMEOUT') { this.lockSkippedSamples = (this.lockSkippedSamples ?? 0) + 1; return; }
-			await this.protocol.poll();
-			const latestLifecycle = this.protocol.rows.map(r => r.envelope ?? r).findLast(e => e.type === 'goal_control' && (!this.agentId || e.agentId === this.agentId) && ['dead', 'start', 'respawn'].includes(e.payload?.operation));
+			const fresh = await this.protocol.poll();
+			this.syncGoalRows(fresh);
+			const latestLifecycle = this.goalRows.map(r => r.envelope ?? r).findLast(e => e.type === 'goal_control' && (!this.agentId || e.agentId === this.agentId) && ['dead', 'start', 'respawn'].includes(e.payload?.operation));
 			if (latestLifecycle) this.playerInactive = latestLifecycle.payload.operation === 'dead';
 			if (error.code === 'QUALITY_PLAYER_UNAVAILABLE' && this.playerInactive) return;
-			const terminal = resolveGoalWindow(this.protocol.rows, { agentId: this.agentId, startedAt: this.startedAt, endedAt: this.endedAt });
+			const terminal = resolveGoalWindow(this.goalRows, { agentId: this.agentId, startedAt: this.startedAt, endedAt: this.endedAt });
 			this.startedAt = terminal.startedAt; this.endedAt = terminal.endedAt;
+			this.goalWindowAgentId = this.agentId;
 			if (isTerminalRconClosure(error) && terminal.endedAt !== null) this.terminalObserverErrors.push({ message: error.message, at: Date.now(), terminalAt: terminal.endedAt });
 			else throw error;
 		}
@@ -340,8 +371,9 @@ export class Observer {
 		}
 		s.advancements = [];
 		for (const advancement of this.definition.sampledAdvancements ?? DEFAULT_SAMPLED_ADVANCEMENTS) {
+			if (this.grantedAdvancements.has(advancement)) { s.advancements.push(advancement); continue; }
 			const text = (await this.rcon.command(`execute if entity @a[name=${this.agent},advancements={minecraft:${advancement}=true}] run time query gametime`)).text;
-			if (/time is \d+/i.test(text)) s.advancements.push(advancement);
+			if (/time is \d+/i.test(text)) { this.grantedAdvancements.add(advancement); s.advancements.push(advancement); }
 		}
 		if ((s.damageTakenCounter ?? 0) > (this.samples.at(-1)?.damageTakenCounter ?? 0)) {
 			const relation = (await this.rcon.command(`execute as ${this.agent} on attacker run data get entity @s Pos`)).text;
@@ -409,7 +441,7 @@ export class Observer {
 		const stop = this.stopRequest;
 		if (!stop || ['confirmed', 'escalated', 'escalating'].includes(stop.state)) return;
 		const now = Date.now();
-		if (!stop.endAttempt && (this.endedAt !== null || resolveGoalWindow(this.protocol.rows, { agentId: this.agentId, startedAt: this.startedAt }).endedAt !== null)) { Object.assign(stop, { state: 'confirmed', confirmedAt: now }); return; }
+		if (!stop.endAttempt && (this.endedAt !== null || (this.syncGoalRows(), resolveGoalWindow(this.goalRows, { agentId: this.agentId, startedAt: this.startedAt }).endedAt !== null))) { Object.assign(stop, { state: 'confirmed', confirmedAt: now }); return; }
 		if (now - stop.at >= this.stopConfirmMs || stop.failures.length >= this.maxStopFailures) {
 			if (now < (stop.nextHardStopAt ?? 0)) return;
 			stop.state = 'escalating';
@@ -462,7 +494,7 @@ export class Observer {
 			}
 		}
 	}
-	async finish() {
+	async finish({ compressJournals = true } = {}) {
 		await this.collectWatch(true);
 		await Promise.all([this.trace.finish(), this.protocol.finish(), this.provider.finish()]);
 		await this.capturePlan();
@@ -481,7 +513,8 @@ export class Observer {
 			return null;
 		});
 		const runner = report?.runner ?? report;
-		const window = resolveGoalWindow(this.protocol.rows, { agentId: this.agentId, startedAt: this.startedAt, endedAt: this.endedAt });
+		this.syncGoalRows();
+		const window = resolveGoalWindow(this.goalRows, { agentId: this.agentId, startedAt: this.startedAt, endedAt: this.endedAt });
 		const end = window.endedAt ?? this.samples.at(-1)?.at ?? null;
 		const jsonlDroppedLines = notebookDroppedLines + this.trace.droppedLines + this.protocol.droppedLines + this.provider.droppedLines;
 		const metrics = this.longRun ? longMetrics({ traceRows: this.trace.rows, protocolRows: this.protocol.rows, profile: this.profile, providerRows: this.provider.rows }) : extractQualityMetrics({ traceRows: this.trace.rows, protocolRows: this.protocol.rows, providerRows: this.provider.rows, notebookRows: notebook,
@@ -501,8 +534,8 @@ export class Observer {
 		// Protocol and samples are journaled during play, before any report extraction can fail.
 		if (!this.longRun) await writeFile(path.join(this.directory, 'quality-samples.json'), JSON.stringify({ samples: this.samples, targets: this.targets }, null, 2));
 		await writeArtifactReport(path.join(this.directory, 'quality-run.json'), run);
-		// Compress finished run journals after all tails are closed and the run report is written.
-		await compressRunJournals(this.directory);
+		// Compress finished run journals after all tails are closed and the run report is written, unless deferred by the caller.
+		if (compressJournals) await compressRunJournals(this.directory);
 		return run;
 	}
 }
@@ -557,7 +590,7 @@ export async function runScenarios(options, { spawnLauncher = spawnOwnedProcess,
 	const token = `q-${Date.now().toString(36).slice(-6)}-${randomUUID().slice(0, 4)}`;
 	const work = path.join(ROOT, 'runtime/quality', token), template = path.join(work, 'server-template');
 	await mkdir(options.out, { recursive: true }); await mkdir(work, { recursive: true });
-	await cp(options.template, template, { recursive: true, filter: entry => !['world', 'logs'].includes(path.basename(entry)) && !/^mineagen-.*\.jar$/i.test(path.basename(entry)) });
+	await copyTemplateTree(options.template, template, { filter: entry => !['world', 'logs'].includes(path.basename(entry)) && !/^mineagen-.*\.jar$/i.test(path.basename(entry)) });
 	const recordingTemplate = await replayRecorderInstalled(path.join(template, 'mods'));
 	const definitions = new Map();
 	const scenarios = [];
@@ -640,7 +673,7 @@ export async function runScenarios(options, { spawnLauncher = spawnOwnedProcess,
 	const runs = [];
 	for (const [id, definition] of definitions) {
 		const observer = observers.get(id);
-		const run = observer ? await observer.finish().catch(error => ({ scenario: definition.id, profile, definition, artifacts: observer.directory, measurementStatus: 'INCOMPLETE', termination: 'REPORT_EXTRACTION_FAILED', diagnostics: error.stack, metrics: null, observerErrors: [...observer.errors, error.message], stopRequest: observer.stopRequest ?? null })) : { scenario: definition.id, profile, definition, measurementStatus: 'UNAVAILABLE', termination: 'NO_OBSERVER', metrics: null };
+		const run = observer ? await observer.finish({ compressJournals: options.compressJournals !== false }).catch(error => ({ scenario: definition.id, profile, definition, artifacts: observer.directory, measurementStatus: 'INCOMPLETE', termination: 'REPORT_EXTRACTION_FAILED', diagnostics: error.stack, metrics: null, observerErrors: [...observer.errors, error.message], stopRequest: observer.stopRequest ?? null })) : { scenario: definition.id, profile, definition, measurementStatus: 'UNAVAILABLE', termination: 'NO_OBSERVER', metrics: null };
 		run.repetition = definition.repetition;
 		run.coordinatorInputs = coordinatorInputs;
 		if (hardStopped) { run.hardStopped = hardStopped; run.termination = hardStopped.reason; }

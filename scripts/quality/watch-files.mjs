@@ -60,7 +60,9 @@ export async function readWatchDir(watchDir) {
 	let dropped = 0, dangerFiles = 0, dangerDropped = 0;
 	for (const name of (await readdir(watchDir).catch(() => [])).sort()) {
 		const plain = name.replace(/\.gz$/, '');
-		if (!plain.endsWith('.jsonl')) continue;
+		// Progress journals are read by watch-time.mjs / stage-score.mjs; skip them here so readWatchDir does not
+		// decompress and parse megabytes of lines only to discard them.
+		if (!plain.endsWith('.jsonl') || plain.endsWith('-progress.jsonl')) continue;
 		const parsed = parseWatchLines(await readJsonlText(path.join(watchDir, name)));
 		dropped += parsed.dropped;
 		if (plain.endsWith('-danger.jsonl')) { dangerFiles++; dangerDropped += parsed.dropped; danger.push(...parsed.rows); continue; }

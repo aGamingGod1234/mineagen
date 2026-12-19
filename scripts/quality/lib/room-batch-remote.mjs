@@ -16,7 +16,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createWriteStream, existsSync } from 'node:fs';
-import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -52,6 +52,37 @@ async function renameWithRetries(from, to) {
 		}
 	}
 }
+function isPidAlive(pid) {
+	if (!Number.isInteger(pid) || pid <= 0) return false;
+	try { process.kill(pid, 0); return true; } catch (error) { return error?.code === 'EPERM'; }
+}
+// Cross-process lockfile so concurrent slots on one machine do not duplicate-copy the ~140 MB server template at once.
+async function acquireTemplateLock(lockPath, isReady, { staleMs = 120_000, waitMs = 100, timeoutMs = 180_000 } = {}) {
+	await mkdir(path.dirname(lockPath), { recursive: true });
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (isReady()) return null;
+		try {
+			const fh = await open(lockPath, 'wx');
+			try { await fh.writeFile(`${process.pid}\n${Date.now()}\n`, 'utf8'); } finally { await fh.close(); }
+			return async () => { await rm(lockPath, { force: true }).catch(() => {}); };
+		} catch (error) {
+			if (error?.code !== 'EEXIST') throw error;
+			const info = await stat(lockPath).catch(() => null);
+			if (info) {
+				const age = Date.now() - info.mtimeMs;
+				const text = await readFile(lockPath, 'utf8').catch(() => '');
+				const pid = Number(text.split(/\r?\n/)[0]);
+				if (age > staleMs || (age > 1000 && Number.isInteger(pid) && pid > 0 && !isPidAlive(pid))) {
+					await rm(lockPath, { force: true }).catch(() => {});
+					continue;
+				}
+			}
+			await new Promise(resolve => setTimeout(resolve, waitMs));
+		}
+	}
+	return null;
+}
 async function templateWithMods(template, mods) {
 	const hashes = await Promise.all(mods.map(fileHash));
 	const present = await Promise.all(mods.map(async (file, i) => {
@@ -64,6 +95,8 @@ async function templateWithMods(template, mods) {
 	const target = `${template}+${[...new Set(mods.map(modId))].join('+')}-${fingerprint.digest('hex').slice(0, 12)}`;
 	const marker = path.join(target, '.mineagen-server-mods');
 	if (existsSync(marker)) return target;
+	const release = await acquireTemplateLock(`${target}.lock`, () => existsSync(marker));
+	if (existsSync(marker)) { await release?.(); return target; }
 	// Built beside the target and renamed into place, so two rooms starting at once on one machine never see half a copy.
 	const temp = `${target}.tmp-${process.pid}-${Date.now()}`;
 	try {
@@ -77,6 +110,7 @@ async function templateWithMods(template, mods) {
 		// Losing the race to another room is fine: its copy is the same.
 		await renameWithRetries(temp, target).catch(error => { if (!existsSync(marker)) throw error; });
 	} finally {
+		await release?.();
 		// A scanner holding a file in the leftover folder must not fail a room whose copy is in place.
 		await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
 	}

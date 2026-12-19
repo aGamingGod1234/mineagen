@@ -88,7 +88,7 @@ export function plannedOf(env) {
  * workers still coming up (null for one that never did): each starts pulling rooms the moment it resolves, so no room
  * waits for the slowest machine.
  */
-export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAttempts = 2, replace = null, release = null, more = null, log = () => {} }) {
+export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAttempts = 2, replace = null, release = null, more = null, maxTopUps = null, log = () => {} }) {
 	const queue = rooms.map(room => ({ room, tries: 0, triedOn: new Set() }));
 	const all = [...rooms];
 	// more(room, outcome) -> rooms to add (top-ups): they join the queue before this worker looks for its next room.
@@ -101,8 +101,12 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
 			for (const added of extra ?? []) { all.push(added); queue.push({ room: added, tries: 0, triedOn: new Set() }); }
 		} finally { settling--; wake(); }
 	};
-	// With top-ups on, a room still playing or being counted may add rooms, so an idle machine is kept until none is.
-	const mayAddRooms = worker => Boolean(more) && (settling > 0 || [...live].some(other => other !== worker && other.busy));
+	// With top-ups on, keep at most maxTopUps() idle workers on standby while another worker is still playing or settling.
+	const mayAddRooms = worker => {
+		if (!more || !(settling > 0 || [...live].some(other => other !== worker && other.busy))) return false;
+		const limit = maxTopUps ? Math.max(0, maxTopUps()) : Infinity;
+		return waiting.length < limit;
+	};
 	const results = new Map(), live = new Set(), running = [];
 	let waiting = [];
 	const wake = () => { const list = waiting; waiting = []; for (const done of list) done(); };
@@ -434,6 +438,18 @@ export function topUp({ rooms, arms, valid, out, meta = {}, code = null, countVa
 		}
 		return extra;
 	};
+	// Maximum additional copies that currently-pending groups could still add concurrently without exceeding the 2N cap.
+	const maxPotentialMore = () => {
+		let total = 0;
+		for (const group of groups.values()) {
+			if (group.pending <= 0) continue;
+			const short = Math.max(0, ...arms.map(arm => valid - group.valid[arm]));
+			if (short <= 0) continue;
+			const capLeft = Math.max(0, Math.floor((2 * valid) / group.perCopy) - group.copies);
+			total += Math.min(Math.ceil(short / group.perCopy), capLeft);
+		}
+		return total;
+	};
 	const report = () => [...groups].map(([name, group]) => ({ group: name, copies: group.copies, perCopy: group.perCopy, planned: group.copies * group.perCopy, valid: { ...group.valid }, short: arms.filter(arm => group.valid[arm] < valid) }));
-	return { more, added, report };
+	return { more, added, report, maxPotentialMore };
 }

@@ -2,7 +2,8 @@
 // FIXTURE_TICK_RATE runs the 7 s watch faster: the room, the summon of the body and its walk in stay at 20 TPS, and from
 // the zombie's summon the watch and its samples are game time on the fixture clock (rate.clock). The spot records
 // seconds (game), wallSeconds and rates.
-import { readFile, writeFile, mkdir, cp, readdir, unlink, open, rm } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
+import { readFile, writeFile, mkdir, readdir, open, rm } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
@@ -14,7 +15,9 @@ import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-r
 import { spotPassed } from './lib/reflex-failspot-pass.mjs';
 import { reflexHold } from './lib/room-evidence.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
-import { installTickRate, fixtureTickRate } from './watch-replay.mjs';
+import { installTickRate, fixtureTickRate, watchArgs } from './watch-replay.mjs';
+import { stageServer } from './fixture-servers.mjs';
+import { acquireFixtureHost } from './fixture-host.mjs';
 import { deathCounter } from './lib/damage-counter.mjs';
 import { Inbox, waitChildExit } from './lib/fixture-play.mjs';
 
@@ -54,18 +57,64 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { if (liveS
 
 async function boot(dir) {
 	const server = join(dir, 'server');
-	await cp(template, server, { recursive: true });
-	for (const name of await readdir(join(server, 'mods'))) if (name.startsWith('mineagen-')) await unlink(join(server, 'mods', name));
-	await cp(jarPath, join(server, 'mods/mineagen-0.2.0.jar'));
+	const discardOnStop = process.env.ARENA_FIXTURE_KEEP !== '1';
+	const host = await acquireFixtureHost({ template, jar: jarPath }).catch(() => null);
+	if (host) {
+		await mkdir(server, { recursive: true });
+		await writeFile(join(server, 'eula.txt'), 'eula=true\n');
+	} else {
+		await stageServer(template, server, jarPath);
+	}
 	const secret = randomBytes(32).toString('hex');
 	await writeFile(join(dir, 'secret.txt'), secret, { mode: 0o600 });
-	await writeFile(join(server, 'server.properties'), `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port + 2}\nenable-rcon=true\nrcon.ip=127.0.0.1\nrcon.port=${port + 1}\nrcon.password=${secret}\nlevel-name=world\nlevel-seed=20261029\nspawn-protection=0\nview-distance=6\nsimulation-distance=6\npause-when-empty-seconds=-1\nmax-players=4\nspawn-monsters=false\ndifficulty=normal\n`);
-	const log = await open(join(dir, 'server.log'), 'a');
-	const child = spawn(`${process.env.JAVA_HOME}/bin/java`, [`-Dmineagen.bridgePort=${port}`, '-Dmineagen.coordinatorAutoStart=false', `-Dmineagen.bridgeSecretFile=${join(dir, 'secret.txt')}`, '-Xms512M', '-Xmx2G', '-jar', 'fabric-server-launch.jar', 'nogui'], { cwd: server, stdio: ['ignore', log.fd, log.fd] });
-	const s = { child, log, secret, record: null, observation: null, ordinal: 0, revision: 0 };
-	liveServer = child;
-	for (let i = 0; i < 150; i++) { try { s.rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, connectTimeoutMs: 500, commandTimeoutMs: 30000 }); await s.rcon.connect(); break; } catch (e) { await s.rcon?.close(); if (i === 149) throw e; await sleep(1000); } }
-	s.command = async (text) => { if (s.rcon.state === 'closed') { s.rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, commandTimeoutMs: 30000 }); await s.rcon.connect(); } return (await s.rcon.command(text)).text; };
+	await writeFile(join(server, 'server.properties'), `online-mode=false\nserver-ip=127.0.0.1\nserver-port=${port + 2}\nenable-rcon=${!host}\nrcon.ip=127.0.0.1\nrcon.port=${port + 1}\nrcon.password=${secret}\nsync-chunk-writes=false\nlevel-name=world\nlevel-seed=20261029\nspawn-protection=0\nview-distance=6\nsimulation-distance=6\npause-when-empty-seconds=-1\nmax-players=4\nspawn-monsters=false\ndifficulty=normal\n`);
+	let s;
+	if (host) {
+		const child = new EventEmitter();
+		child.pid = host.pid;
+		child.exitCode = null;
+		child.signalCode = null;
+		child.kill = () => {
+			if (child.exitCode !== null) return true;
+			host.conn.stopServer({ discard: true }, 10_000).then(() => {
+				if (child.exitCode === null) { child.exitCode = 0; child.emit('exit', 0, null); }
+				host.release?.();
+			}, () => {
+				if (host.pid) { try { process.kill(host.pid, 'SIGKILL'); } catch {} }
+				host.drop?.();
+			});
+			return true;
+		};
+		s = { host, child, log: null, secret, record: null, observation: null, ordinal: 0, revision: 0 };
+		liveServer = child;
+		try {
+			await host.conn.startServer({
+				serverDir: server,
+				logFile: join(dir, 'server.log'),
+				bridgePort: port,
+				bridgeSecretFile: join(dir, 'secret.txt'),
+				watch: watchArgs().length > 0,
+				discardOnStop,
+				ownerPid: process.pid,
+				readyTimeoutMs: 60_000,
+			}, 90_000);
+		} catch (error) {
+			host.release?.();
+			throw error;
+		}
+		s.command = (text) => host.conn.command(text);
+	} else {
+		const log = await open(join(dir, 'server.log'), 'a');
+		const child = spawn(`${process.env.JAVA_HOME}/bin/java`, [`-Dmineagen.bridgePort=${port}`, '-Dmineagen.coordinatorAutoStart=false', `-Dmineagen.bridgeSecretFile=${join(dir, 'secret.txt')}`, ...watchArgs(), '-Xms512M', '-Xmx2G', '-jar', 'fabric-server-launch.jar', 'nogui'], { cwd: server, stdio: ['ignore', log.fd, log.fd] });
+		s = { child, log, secret, record: null, observation: null, ordinal: 0, revision: 0 };
+		liveServer = child;
+		const rconDeadline = Date.now() + 150_000;
+		for (;;) {
+			try { s.rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, connectTimeoutMs: 500, commandTimeoutMs: 30000 }); await s.rcon.connect(); break; }
+			catch (e) { await s.rcon?.close(); if (Date.now() >= rconDeadline || child.exitCode !== null) throw e; await sleep(50); }
+		}
+		s.command = async (text) => { if (s.rcon.state === 'closed') { s.rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, commandTimeoutMs: 30000 }); await s.rcon.connect(); } return (await s.rcon.command(text)).text; };
+	}
 	// The fixture tick rate helpers (s.normalRate, s.fastRate, s.clock, s.gameTimer) over the reconnecting command above.
 	installTickRate(s, fixtureTickRate());
 	s.bridge = new MultiplexedServerBridge({ port, secret }, {}); s.inbox = new Inbox(s.bridge);
@@ -73,6 +122,7 @@ async function boot(dir) {
 	s.bridge.on('goal_spec_request', e => { s.bridge.send('goal_spec_proposal', e.agentId, { requestId: e.payload.requestId, summary: 'Controlled live mechanics fixture', predicate: { type: 'survive_duration', ticks: 24000 } }).catch(() => {}); });
 	const ready = s.inbox.wait('ready'); s.bridge.start(); await ready;
 	await s.bridge.send('catalog_snapshot', 'server', { refreshedAtEpochMs: Date.now(), models: [{ provider: 'codex', model: 'gpt-6.1-sol', id: 'gpt-6.1-sol', displayName: 'Provider-free failspot fixture', reasoningEfforts: ['low'], serviceTiers: ['priority'] }] });
+	if (host) await host.conn.waitCatalog(5_000).catch(() => {});
 	await s.command('gamerule minecraft:send_command_feedback false');
 	await s.command('scoreboard objectives add deaths deathCount');
 	s.observeOrNull = async () => { try { return await s.observe(); } catch { return null; } };
@@ -94,9 +144,21 @@ async function boot(dir) {
 		throw new Error(`reflex revision ${s.revision} never echoed`);
 	};
 	s.stop = async () => {
+		if (host) {
+			s.bridge?.stop();
+			try {
+				await host.conn.stopServer({ discard: discardOnStop }, 15_000);
+				if (s.child.exitCode === null) { s.child.exitCode = 0; s.child.emit('exit', 0, null); }
+				host.release?.();
+			} catch {
+				if (host.pid) { try { process.kill(host.pid, 'SIGKILL'); } catch {} }
+				host.drop?.();
+			}
+			return;
+		}
 		await s.command('stop').catch(() => {});
 		s.bridge?.stop(); await s.rcon?.close();
-		await waitChildExit(child, 15000); if (child.exitCode === null) child.kill('SIGTERM'); await log.close();
+		await waitChildExit(s.child, 15000); if (s.child.exitCode === null) s.child.kill('SIGTERM'); await s.log.close();
 	};
 	return s;
 }

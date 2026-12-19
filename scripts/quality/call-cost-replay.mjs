@@ -22,7 +22,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { openJsonlStream, resolveJsonlPath } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 
 const POST_ACTION_TOOLS = new Set(['moveTo', 'mine', 'act', 'sequence']);
@@ -141,10 +141,46 @@ function replay(checkout, items, observations) {
 	return texts;
 }
 
-function tiktokenCounts(texts) {
-	return JSON.parse(execFileSync('uv', ['run', '--no-project', '--with', 'tiktoken', 'python', '-c',
-		'import json,sys,tiktoken; e=tiktoken.get_encoding("o200k_base"); print(json.dumps([len(e.encode(s,disallowed_special=())) for s in json.load(sys.stdin)]))'],
-	{ input: JSON.stringify(texts), maxBuffer: 256 * 1024 * 1024, encoding: 'utf8' }));
+function createTiktokenWorker() {
+	let child = null;
+	let rl = null;
+	const pending = [];
+	const start = () => {
+		if (child) return;
+		child = spawn('uv', ['run', '--no-project', '--with', 'tiktoken', 'python', '-u', '-c',
+			'import json,sys,tiktoken\ne=tiktoken.get_encoding("o200k_base")\nfor line in sys.stdin:\n if not line.strip(): continue\n print(json.dumps([len(e.encode(s,disallowed_special=())) for s in json.loads(line)]), flush=True)\n'],
+		{ stdio: ['pipe', 'pipe', 'inherit'] });
+		rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+		rl.on('line', (line) => {
+			const next = pending.shift();
+			if (!next) return;
+			try { next.resolve(JSON.parse(line)); } catch (error) { next.reject(error); }
+		});
+		const failAll = (error) => {
+			while (pending.length) pending.shift().reject(error);
+			child = null;
+			rl = null;
+		};
+		child.on('error', failAll);
+		child.on('close', (code) => failAll(new Error(`tiktoken worker exited ${code}`)));
+	};
+	return {
+		count(texts) {
+			if (!texts.length) return Promise.resolve([]);
+			start();
+			return new Promise((resolve, reject) => {
+				pending.push({ resolve, reject });
+				child.stdin.write(`${JSON.stringify(texts)}\n`);
+			});
+		},
+		close() {
+			if (!child) return;
+			try { child.stdin.end(); } catch {}
+			rl?.close();
+			child = null;
+			rl = null;
+		},
+	};
 }
 
 function latencyReport(calls) {
@@ -185,12 +221,12 @@ function compositionReport(items, calls, tokensPerByte) {
 		parts: rows(grouped), toolResults: rows(new Map([...totals].filter(([key]) => key.startsWith('result:')))).filter(row => row.share >= 0.5) };
 }
 
-async function analyse(dir, checkouts, options) {
+async function analyse(dir, checkouts, options, tokenizer) {
 	const { items, calls } = await readTurns(dir);
 	const samples = items.map(item => item.untruncated).filter(text => typeof text === 'string' && bytes(text) > 2_000).slice(0, 300);
 	let tokensPerByte = DEFAULT_TOKENS_PER_BYTE;
 	if (options.tokens && samples.length > 0) {
-		const counts = tiktokenCounts(samples);
+		const counts = await tokenizer.count(samples);
 		tokensPerByte = counts.reduce((a, b) => a + b, 0) / samples.reduce((a, text) => a + bytes(text), 0);
 	}
 	const report = { dir, tokensPerByte: round(tokensPerByte, 3), latency: latencyReport(calls), composition: compositionReport(items, calls, tokensPerByte) };
@@ -199,7 +235,7 @@ async function analyse(dir, checkouts, options) {
 	const [before, after] = checkouts.map(checkout => replay(checkout, items, observations));
 	const indexes = [...before.keys()].filter(index => after.has(index));
 	const texts = indexes.flatMap(index => [before.get(index), after.get(index)]);
-	const counts = options.tokens ? tiktokenCounts(texts) : texts.map(text => Math.round(bytes(text) * tokensPerByte));
+	const counts = options.tokens ? await tokenizer.count(texts) : texts.map(text => Math.round(bytes(text) * tokensPerByte));
 	const saved = new Map(), byTool = new Map();
 	indexes.forEach((index, i) => {
 		const [b, a] = [counts[2 * i], counts[2 * i + 1]];
@@ -256,10 +292,13 @@ function markdown(report) {
 
 const options = parseArgs(process.argv.slice(2));
 const checkouts = options.before && options.after ? [await loadCheckout(options.before), await loadCheckout(options.after)] : [];
+const tokenizer = createTiktokenWorker();
 const reports = [];
-for (const dir of options.dirs) {
-	const report = await analyse(path.resolve(dir), checkouts, options);
-	reports.push(report);
-	console.log(markdown(report));
-}
-if (options.json) await writeFile(options.json, JSON.stringify(reports, null, 2) + '\n');
+try {
+	for (const dir of options.dirs) {
+		const report = await analyse(path.resolve(dir), checkouts, options, tokenizer);
+		reports.push(report);
+		console.log(markdown(report));
+	}
+	if (options.json) await writeFile(options.json, JSON.stringify(reports, null, 2) + '\n');
+} finally { tokenizer.close(); }

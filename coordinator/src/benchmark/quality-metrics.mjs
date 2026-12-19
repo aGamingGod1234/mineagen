@@ -77,10 +77,17 @@ export function parseEntitySample(text, at = Date.now()) {
 		health: numeric('Health'), fallDistance: numeric('fall_distance') ?? numeric('FallDistance'), onGround: numeric('OnGround') === 1,
 		dimension: text.match(/\bDimension:\s*"([^"]+)"/)?.[1] ?? null, entityNbt: text, equipmentNbt: wornArmourNbt(text), inventoryNbt: inventoryNbt(text) };
 }
-export function itemCount(text, pattern) {
-	let count = 0, quoted = false, escaped = false;
+const INVENTORY_COUNT_CACHE = new Map();
+const MAX_INVENTORY_COUNT_CACHE = 64;
+
+function parseInventoryCounts(text) {
+	const raw = String(text);
+	const cached = INVENTORY_COUNT_CACHE.get(raw);
+	if (cached) return cached;
+	const counts = new Map();
+	let quoted = false, escaped = false;
 	const stack = [];
-	for (const c of String(text)) {
+	for (const c of raw) {
 		if (!quoted && c === '{') {
 			const parent = stack.at(-1);
 			stack.push({ direct: '', component: parent?.component || /\bcomponents:\s*$/.test(parent?.direct ?? '') });
@@ -90,7 +97,7 @@ export function itemCount(text, pattern) {
 			const entry = stack.pop();
 			if (!entry) continue;
 			const id = entry.direct.match(/\bid:\s*"([^"]+)"/)?.[1];
-			if (!entry.component && id && pattern.test(id)) count += Number(entry.direct.match(/\bcount:\s*(\d+)/)?.[1] ?? 1);
+			if (!entry.component && id) counts.set(id, (counts.get(id) ?? 0) + Number(entry.direct.match(/\bcount:\s*(\d+)/)?.[1] ?? 1));
 			if (stack.length) stack.at(-1).direct += '{}';
 			continue;
 		}
@@ -99,7 +106,19 @@ export function itemCount(text, pattern) {
 		else if (quoted && c === '\\') escaped = true;
 		else if (c === '"') quoted = !quoted;
 	}
-	return count;
+	if (INVENTORY_COUNT_CACHE.size >= MAX_INVENTORY_COUNT_CACHE) INVENTORY_COUNT_CACHE.delete(INVENTORY_COUNT_CACHE.keys().next().value);
+	INVENTORY_COUNT_CACHE.set(raw, counts);
+	return counts;
+}
+
+export function itemCount(text, pattern) {
+	const counts = parseInventoryCounts(text);
+	let total = 0;
+	for (const [id, count] of counts) {
+		if (pattern.global || pattern.sticky) pattern.lastIndex = 0;
+		if (pattern.test(id)) total += count;
+	}
+	return total;
 }
 
 // Thread-total rows carry a legacy uncachedInputTokens that still includes cache writes, so derive uncached input

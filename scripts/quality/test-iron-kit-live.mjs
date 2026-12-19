@@ -175,7 +175,7 @@ process.exit(report.exitCode);
 
 async function surfaceAt(s, x, z) {
 	await s.command(`forceload add ${x} ${z}`);
-	for (let wait = 0; wait < 60 && !/time is/i.test(await s.command(`execute if loaded ${x} 0 ${z} run time query gametime`)); wait++) await sleep(1000);
+	for (let wait = 0; wait < 2400 && !/time is/i.test(await s.command(`execute if loaded ${x} 0 ${z} run time query gametime`)); wait++) await sleep(25);
 	const top = async (test) => /passed/i.test(await s.command(`execute positioned ${x} 0 ${z} positioned over motion_blocking if block ~ ~-1 ~ ${test}`).catch(() => ''));
 	const wet = await top('minecraft:water') || await top('minecraft:lava') || await top('#minecraft:ice') || await top('minecraft:powder_snow');
 	// The body is summoned over motion_blocking_no_leaves: under a tree that is the ground inside the canopy, with leaves in

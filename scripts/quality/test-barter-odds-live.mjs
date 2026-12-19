@@ -79,7 +79,8 @@ async function trial(ingots, salt, { sprint = true, piglins = PIGLINS } = {}) {
 }
 const result = { piglins: PIGLINS, plan, trials: [], controls: {} };
 try {
-	for (let attempt = 0; attempt < 180; attempt++) { try { rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, connectTimeoutMs: 500, commandTimeoutMs: 10000 }); await rcon.connect(); break; } catch (error) { await rcon?.close(); if (attempt === 179) throw error; await sleep(1000); } }
+	const rconDeadline = Date.now() + 180_000;
+	for (;;) { try { rcon = new HeadlessRconClient({ host: '127.0.0.1', port: port + 1, password: secret, connectTimeoutMs: 500, commandTimeoutMs: 10000 }); await rcon.connect(); break; } catch (error) { await rcon?.close(); if (Date.now() >= rconDeadline || child.exitCode !== null) throw error; await sleep(50); } }
 	await command('difficulty easy'); await command('gamerule minecraft:send_command_feedback false'); await command('time set noon');
 	await command('scoreboard objectives add odds dummy');
 	await command('forceload add -8 -8 40 8'); await sleep(2000);

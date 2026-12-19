@@ -119,7 +119,7 @@ try {
 			{ id: 'hurt-bread', priority: 6, when: { type: 'health_below', value: 19 }, do: { type: 'select', item: 'minecraft:bread' }, maxFirings: 1 },
 		] : []);
 		await s.command(`forceload add ${X - west - 8} ${Z - 24} ${X + 24} ${Z + 24}`);
-		for (let i = 0; i < 60 && !/time is/i.test(await s.command(`execute if loaded ${X} 0 ${Z} run time query gametime`)); i++) await sleep(1000);
+		for (let i = 0; i < 2400 && !/time is/i.test(await s.command(`execute if loaded ${X} 0 ${Z} run time query gametime`)); i++) await sleep(25);
 		// A pad in the air, the same in every trial whatever the seed's terrain (an ocean there once flooded a dry hole),
 		// ringed with barrier two high so no walk leaves it.
 		const F = PAD_Y;

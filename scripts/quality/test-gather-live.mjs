@@ -62,7 +62,7 @@ for await (const { item: [, spot], server: s, error: bootError } of warmBoots([.
 		for (let attempt = 0; attempt < 3 && !e; attempt++) {
 			const registered = s.inbox.wait('agent_registered', () => true, 45000).catch(() => null);
 			await s.command(`forceload add ${fx} ${fz}`);
-			for (let wait = 0; wait < 60 && !/time is/i.test(await s.command(`execute if loaded ${fx} 0 ${fz} run time query gametime`)); wait++) await sleep(1000);
+			for (let wait = 0; wait < 2400 && !/time is/i.test(await s.command(`execute if loaded ${fx} 0 ${fz} run time query gametime`)); wait++) await sleep(25);
 			await s.command(`execute positioned ${fx} 0 ${fz} positioned over motion_blocking_no_leaves run mineagen summon gpt-6.1-sol low ${AGENT}`);
 			e = await registered;
 		}

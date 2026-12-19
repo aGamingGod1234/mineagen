@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { readLongArtifacts } from '../../coordinator/src/benchmark/long-run-artifacts.mjs';
+import { compressRunJournals } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
 import { readArtifactReport, writeArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
 import { SpendGate } from '../../coordinator/src/benchmark/spend-gate.mjs';
 import { SpendLedger, runSpendUsd } from '../../coordinator/src/benchmark/spend-ledger.mjs';
@@ -149,7 +150,7 @@ export async function runLong(options, { execute = runScenarios } = {}) {
 	let results = null, failure = null, discoveredArtifacts = null;
 	try {
 		results = await execute({ ...build, definitions: [definition], scenarios: [definition.id], runs: 1, repetition: 1, provider: options.provider, model: options.model, effort: options.effort,
-			serviceTier: options.serviceTier, budget: null, goalStartClock: true, env: { ...longRunDecisionLogEnv(), ...(build.env ?? {}), ...experienceEnv }, spendGate: gate, codexObserverCap: options.codexObserverCap, portBase: options.portBase, out: path.join(options.out, 'run'), sourceCommit: build.commit ?? null, template: options.template, java: options.java }, { onObserver: observer => { discoveredArtifacts = observer.directory; } });
+			serviceTier: options.serviceTier, budget: null, goalStartClock: true, compressJournals: false, env: { ...longRunDecisionLogEnv(), ...(build.env ?? {}), ...experienceEnv }, spendGate: gate, codexObserverCap: options.codexObserverCap, portBase: options.portBase, out: path.join(options.out, 'run'), sourceCommit: build.commit ?? null, template: options.template, java: options.java }, { onObserver: observer => { discoveredArtifacts = observer.directory; } });
 	} catch (error) { failure = error; }
 	finally { process.off('SIGTERM', onTerm); process.off('SIGINT', onInt); }
 	if (signalRecord) await signalRecord;
@@ -158,32 +159,36 @@ export async function runLong(options, { execute = runScenarios } = {}) {
 	let totals = {};
 	try { totals = await ledger.settle(runId, spend.usd, { meteredUsd: spend.meteredUsd, reservedUsd: spend.reservedUsd, notes: spend.notes }); }
 	catch (error) { failure ??= Object.assign(new Error(`LEDGER_SETTLEMENT_FAILED: ${error.message}`), { cause: error }); }
-	let evidence = null;
-	// The Watcher's danger records travel with the long-run report; the raw run dir keeps its own copy too.
-	if (run?.artifacts) await collectWatchFiles(run.artifacts, options.out).catch(error => console.warn(`Watch file copy: ${error.message}`));
-	// Where the time went (watch-time.mjs), next to the artifacts so the dashboard can show it; never fails the run.
-	if (run?.artifacts) await writeTimeReport([run.artifacts], run.artifacts).catch(error => console.warn(`Time report: ${error.message}`));
-	if (run?.artifacts) {
-		try { evidence = await readLongArtifacts(run.artifacts, { profile, windowMs: options.windowMs, termination: run.errorCode ?? run.termination, stopRequest: run.stopRequest, authoritativeDragon: isStrictBudget(options) }); }
-		catch (error) { failure ??= error; }
+	let report;
+	try {
+		// Overlap watch copy, time report, artifact extraction and switch inspection while journals are still uncompressed.
+		const [, , evidence, switches] = await Promise.all([
+			run?.artifacts ? collectWatchFiles(run.artifacts, options.out).catch(error => console.warn(`Watch file copy: ${error.message}`)) : null,
+			run?.artifacts ? writeTimeReport([run.artifacts], run.artifacts).catch(error => console.warn(`Time report: ${error.message}`)) : null,
+			run?.artifacts ? readLongArtifacts(run.artifacts, { profile, windowMs: options.windowMs, termination: run.errorCode ?? run.termination, stopRequest: run.stopRequest, authoritativeDragon: isStrictBudget(options) }).catch(error => { failure ??= error; return null; }) : null,
+			switchRecord(run?.artifacts ?? null, { ...process.env, ...(build.env ?? {}), ...experienceEnv }).catch(error => ({ error: error.message })),
+		]);
+		const timeline = evidence?.timeline ?? extractLongRunTimeline({ profile, windowMs: options.windowMs, termination: failure?.code ?? failure?.message ?? run?.termination ?? 'NO_ARTIFACTS' });
+		report = { schemaVersion: 1, benchmark: 'long-run', budgetPolicy: isStrictBudget(options) ? STRICT_BUDGET_POLICY : OBSERVER_BUDGET_POLICY, runId, seed: definition.seed, goal: definition.goal, windowMs: options.windowMs, profile, build: { commit: build.commit ?? null, jar: results?.jar ?? null, coordinatorSha256: results?.coordinatorSha256 ?? null },
+			definition, termination: run?.termination ?? null, measurementStatus: run?.measurementStatus ?? 'UNAVAILABLE', observerErrors: [...(run?.observerErrors ?? []), ...(evidence?.errors ?? [])], diagnostics: run?.diagnostics ?? null, stopRequest: run?.stopRequest ?? null, failure: failure?.message ?? null,
+			// Memory state on every round row: off, or the profile hash, frozen flag and this game's seed hash.
+			experience: { ...experienceRow(options.experience, definition.seed), observed: evidence?.experience ?? null },
+			// The switch set this game played with: the coordinator's environment as launched, and the mod's own logged line.
+			switches,
+			spend, ledger: { file: options.ledger, capUsd: options.capUsd, reservedForRunUsd: reserveUsd, stopAtUsd, ...totals }, spendCap: { mode: spendCapMode, stopAtUsd, crossed: run?.spendCap?.crossed ?? null }, timeline, artifacts: run?.artifacts ?? null, capturedAt: new Date().toISOString() };
+		report.stageScore = await scoreStageRun(options.out, { rawDirectory: run?.artifacts, report }).catch(error => ({ error: error.message }));
+		report.ending = report.stageScore.ending ?? null;
+		report.operatorStop = report.ending?.operatorStop ?? null;
+		report.stop = stopOf(report);
+		await Promise.all([
+			writeFile(path.join(options.out, 'stage-score.json'), JSON.stringify(report.stageScore, null, 2) + '\n'),
+			writeFile(path.join(options.out, 'long-run.md'), formatLongRunTimeline(report)),
+			writeArtifactReport(path.join(options.out, 'long-run.json'), report),
+		]);
+		console.log(`Long run ${runId}: ${timeline.stopReason}, furthest ${timeline.furthestMilestone ?? 'none'}, $${spend.usd.toFixed(3)}; ${path.join(options.out, 'long-run.md')}`);
+	} finally {
+		if (run?.artifacts) await compressRunJournals(run.artifacts).catch(error => console.warn(`Journal compression: ${error.message}`));
 	}
-	const timeline = evidence?.timeline ?? extractLongRunTimeline({ profile, windowMs: options.windowMs, termination: failure?.code ?? failure?.message ?? run?.termination ?? 'NO_ARTIFACTS' });
-	const report = { schemaVersion: 1, benchmark: 'long-run', budgetPolicy: isStrictBudget(options) ? STRICT_BUDGET_POLICY : OBSERVER_BUDGET_POLICY, runId, seed: definition.seed, goal: definition.goal, windowMs: options.windowMs, profile, build: { commit: build.commit ?? null, jar: results?.jar ?? null, coordinatorSha256: results?.coordinatorSha256 ?? null },
-		definition, termination: run?.termination ?? null, measurementStatus: run?.measurementStatus ?? 'UNAVAILABLE', observerErrors: [...(run?.observerErrors ?? []), ...(evidence?.errors ?? [])], diagnostics: run?.diagnostics ?? null, stopRequest: run?.stopRequest ?? null, failure: failure?.message ?? null,
-		// Memory state on every round row: off, or the profile hash, frozen flag and this game's seed hash.
-		experience: { ...experienceRow(options.experience, definition.seed), observed: evidence?.experience ?? null },
-		// The switch set this game played with: the coordinator's environment as launched, and the mod's own logged line.
-		switches: await switchRecord(run?.artifacts ?? null, { ...process.env, ...(build.env ?? {}), ...experienceEnv }).catch(error => ({ error: error.message })),
-		spend, ledger: { file: options.ledger, capUsd: options.capUsd, reservedForRunUsd: reserveUsd, stopAtUsd, ...totals }, spendCap: { mode: spendCapMode, stopAtUsd, crossed: run?.spendCap?.crossed ?? null }, timeline, artifacts: run?.artifacts ?? null, capturedAt: new Date().toISOString() };
-	await writeArtifactReport(path.join(options.out, 'long-run.json'), report);
-	report.stageScore = await scoreStageRun(options.out, { rawDirectory: run?.artifacts }).catch(error => ({ error: error.message }));
-	report.ending = report.stageScore.ending ?? null;
-	report.operatorStop = report.ending?.operatorStop ?? null;
-	report.stop = stopOf(report);
-	await writeFile(path.join(options.out, 'stage-score.json'), JSON.stringify(report.stageScore, null, 2) + '\n');
-	await writeFile(path.join(options.out, 'long-run.md'), formatLongRunTimeline(report));
-	await writeArtifactReport(path.join(options.out, 'long-run.json'), report);
-	console.log(`Long run ${runId}: ${timeline.stopReason}, furthest ${timeline.furthestMilestone ?? 'none'}, $${spend.usd.toFixed(3)}; ${path.join(options.out, 'long-run.md')}`);
 	if (failure) throw failure;
 	return report;
 }
@@ -207,13 +212,15 @@ export async function regenerateLongReport(directory, out) {
 		spend: prior?.spend ?? { usd: metrics.costEstimateUsd, meteredUsd: null, reservedUsd: null }, ledger: prior?.ledger ?? { committedUsd: null, capUsd: null },
 		artifacts: directory, budgetPolicy: prior?.budgetPolicy ?? OBSERVER_BUDGET_POLICY,
 		experience: { ...(prior?.experience ?? { mode: 'unknown' }), observed: evidence.experience } };
-	report.stageScore = await scoreStageRun(out, { rawDirectory: directory });
+	report.stageScore = await scoreStageRun(out, { rawDirectory: directory, report });
 	report.ending = report.stageScore.ending;
 	report.operatorStop = report.ending?.operatorStop ?? null;
 	report.stop = stopOf(report);
-	await writeFile(path.join(out, 'stage-score.json'), JSON.stringify(report.stageScore, null, 2) + '\n');
-	await writeFile(path.join(out, 'long-run.md'), formatLongRunTimeline(report));
-	await writeArtifactReport(path.join(out, 'long-run.json'), report);
+	await Promise.all([
+		writeFile(path.join(out, 'stage-score.json'), JSON.stringify(report.stageScore, null, 2) + '\n'),
+		writeFile(path.join(out, 'long-run.md'), formatLongRunTimeline(report)),
+		writeArtifactReport(path.join(out, 'long-run.json'), report),
+	]);
 	console.log(`Regenerated ${path.join(out, 'long-run.md')}: ${timeline.stopReason}, ${timeline.milestonesReached}/24 milestones, ${timeline.totals.calls} calls`);
 	return report;
 }

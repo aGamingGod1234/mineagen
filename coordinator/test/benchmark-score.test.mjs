@@ -18,11 +18,12 @@ test('a benchmark plays each room as copies x side-by-side arms, longest first, 
 	const plan = planBenchmark([{ room: 'short', line: LINE, estMinutes: 1 }, { room: 'long', line: LINE, estMinutes: 9, tickRate: 60 }], { repeats: 10, slots: 5 });
 	assert.equal(plan.copies, 2);
 	assert.deepEqual(plan.arms, ['r1', 'r2', 'r3', 'r4', 'r5']);
-	assert.deepEqual(plan.instances.map(item => item.name), ['long.c1', 'short.c1', 'long.c2', 'short.c2']);
+	assert.deepEqual(plan.instances.map(item => item.name), ['long.c1', 'long.c2', 'short.c1', 'short.c2']);
 	const rooms = parseCommands(plan.commands, plan.arms);
 	assert.equal(rooms.length, 4);
 	assert.equal(rooms[0].lines[0].env.FIXTURE_TICK_RATE, '60');
-	assert.equal(rooms[1].lines[4].env.FIXTURE_TICK_RATE, undefined);
+	assert.equal(rooms[1].lines[0].env.FIXTURE_TICK_RATE, '60');
+	assert.equal(rooms[2].lines[4].env.FIXTURE_TICK_RATE, undefined);
 	assert.throws(() => planBenchmark([{ room: 'a', line: LINE }, { room: 'a', line: LINE }]), /twice/);
 	assert.throws(() => planBenchmark([{ room: 'a', line: 'node x.mjs' }]), /\$OUT/);
 	assert.throws(() => planBenchmark([{ room: 'a', line: LINE }], { repeats: 2, slots: 3 }), /slots/);

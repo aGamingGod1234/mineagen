@@ -55,7 +55,7 @@ case $cmd in
     # A NOAUTH file in a prepared machine's home makes every sign-in upload for a game fail while ssh still works.
     case $2 in *:.codex/auth.json) h=$F/\${2%%:*}; [ -f "$h/NOAUTH" ] && [ -f "$h/ck/game.sh" ] && { echo "scp failed" >&2; exit 1; };; esac
     # A BLOCKSCP file makes every upload of an arm package hang for minutes, as a slow transfer does.
-    case $2 in *:ck/arms/*.tar.gz) [ -f "$F/BLOCKSCP" ] && { echo "blocked $2" >> "$F/blocked.log"; sleep 300; };; esac
+    case $2 in *:ck/arms/*.tar.gz|*:ck/arms/*.tar.zst) [ -f "$F/BLOCKSCP" ] && { echo "blocked $2" >> "$F/blocked.log"; sleep 300; };; esac
     # A NOSALVAGE file makes every copy home of a game's salvaged replays and world fail.
     case $1 in *.salvage.tgz) [ -f "$F/NOSALVAGE" ] && { echo "scp failed" >&2; exit 1; };; esac
     # A STALLFETCH file makes the normal copy home of a finished game hang, after the machine packed it, until a signal cuts it.

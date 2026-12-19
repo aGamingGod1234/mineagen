@@ -178,7 +178,8 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 		};
 		outcomes = await runQueue({ rooms, workers: [], arrivals, attempt, replace, release: vm => retire(vm, 'no rooms left'), log,
 			// A stopped batch plays nothing more, so it makes no top-ups either.
-			more: topUps ? async (room, outcome) => { if (signal?.aborted) return []; const extra = await topUps.more(room, outcome); for (const copy of extra) log(`top-up ${copy.room}: ${copy.topUpOf} is short of ${valid} valid runs`); return extra; } : null });
+			more: topUps ? async (room, outcome) => { if (signal?.aborted) return []; const extra = await topUps.more(room, outcome); for (const copy of extra) log(`top-up ${copy.room}: ${copy.topUpOf} is short of ${valid} valid runs`); return extra; } : null,
+			maxTopUps: topUps ? () => (signal?.aborted ? 0 : topUps.maxPotentialMore()) : null });
 		if (!layouts.size && !signal?.aborted) throw new Error('no machine came up');
 		// A stopped batch leaves its unfinished rooms lost for that reason, not for want of a machine.
 		if (signal?.aborted) outcomes = outcomes.map(outcome => outcome?.lost ? { ...outcome, reason: 'batch stopped' } : outcome);

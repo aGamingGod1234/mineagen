@@ -78,7 +78,7 @@ try {
 	// highest top so the only way out is the ledge. Bed at B = F - depth; the water's top block is F - 1.
 	const X = 200, Z = 200, F = 120;
 	await s.command(`forceload add ${X - 16} ${Z - 16} ${X + 16} ${Z + 16}`);
-	for (let i = 0; i < 60 && !/time is/i.test(await s.command(`execute if loaded ${X} 0 ${Z} run time query gametime`)); i++) await sleep(1000);
+	for (let i = 0; i < 2400 && !/time is/i.test(await s.command(`execute if loaded ${X} 0 ${Z} run time query gametime`)); i++) await sleep(25);
 	for (const state of states) {
 		const depth = DEPTH[state];
 		if (!depth) throw new Error(`unknown state ${state}`);
