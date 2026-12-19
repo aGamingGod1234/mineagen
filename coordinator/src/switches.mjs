@@ -475,6 +475,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A walk that has stalled (feet moved under a block in 10 s, nothing placed or mined) with bamboo stalks on its path breaks those stalks at their base one at a time, aiming at the stalk itself, then plans again, as a player cuts through a bamboo jungle; nothing else about the walk changes. A stalk stands off the middle of its block, and the tunnel step aimed at the block middle and never swung. Bamboo crossing room (10 Dec, 10 runs each): main stood still in 9 of 10, on crossed 10 of 10, deaths 0 v 0.',
 		readers: ['ServerTravelController.java cutBambooEnabled (per call)'],
 		temporary: { retireBy: '2027-01-10', retireTest: 'A save-point check with this on against off shows no drop in progress or rise in deaths; then default on and remove the switch.' } }),
+	// ServerTravelController.java handPassageEnabled() reads the property or environment on each call.
+	entry({ name: 'travel.handPassage', env: 'MINEAGEN_TRAVEL_HAND_PASSAGE', property: 'mineagen.travel.handPassage', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'After losing its last pickaxe in the Nether, the bot can clear a short netherrack or basalt wall by hand to keep travelling.',
+		readers: ['ServerTravelController.java handPassageEnabled (per call)'],
+		temporary: { retireBy: '2027-01-10', retireTest: 'Compare paired Nether trips without a pickaxe. Keep the rule if more trips reach the far side of the wall without increasing lava contact or deaths.' } }),
 	// ServerDigController.java heardLavaEnabled(): per call.
 	entry({ name: 'search.heardLava', env: 'MINEAGEN_SEARCH_HEARD_LAVA', property: 'mineagen.search.heardLava', side: 'server', default: true,
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
