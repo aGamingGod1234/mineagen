@@ -174,6 +174,7 @@ const READS = [
 	['obtain.cleanupGoOn', 'coordinator/src/obtain-runner.mjs', "getSwitch('obtain.cleanupGoOn', process.env)"],
 	['obtain.fillEdge', 'coordinator/src/obtain-runner.mjs', "const FILL_EDGE = getSwitch('obtain.fillEdge').value;"],
 	['route.forestPearls', 'coordinator/src/skill-fits.mjs', "getSwitch('route.forestPearls').value"],
+	['plan.goalOnly', 'coordinator/src/wake-input.mjs', "getSwitch('plan.goalOnly')"],
 	['kit.habit', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.habit', environment)"],
 	['kit.netherEntry', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.netherEntry', environment)"],
 	['fight.blazeSurvival', 'coordinator/src/skill-fits.mjs', "getSwitch('fight.blazeSurvival', environment)"],

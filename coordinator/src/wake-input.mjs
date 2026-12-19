@@ -1,4 +1,5 @@
 // Wake input: builds the event input the model reads on each wake and compacts it to its byte budget (moved from dynamic-main.mjs).
+import { getSwitch } from './switches.mjs';
 import { workNotices } from './work-notices.mjs';
 import { visibleObservation, visibleHealing, visibleEntity, visibleMenu } from './player-visible-facts.mjs';
 import { isFailureResult, withFailureSchema } from './failure-schema.mjs';
@@ -7,7 +8,7 @@ import { presentEventHealing, presentEventObservation } from './event-observatio
 import { boundedResourceSightings } from './resource-sightings.mjs';
 import { compactProjectileObservation } from './projectile-attention.mjs';
 import { encodeModelFacts, withoutHeardSoundEvents } from './model-fact-encoding.mjs';
-import { NEW_CONTEXT_EVENT_INSTRUCTION, ROUTINE_NEW_CONTEXT_EVENT_INSTRUCTION } from './native-event-instructions.mjs';
+import { GOAL_ONLY_CONTEXT, NEW_CONTEXT_EVENT_INSTRUCTION, ROUTINE_NEW_CONTEXT_EVENT_INSTRUCTION } from './native-event-instructions.mjs';
 import { respawnLead } from './respawn-recovery.mjs';
 import { withToolWear } from './resource-facts.mjs';
 import { PLANNING_TAIL_NOTE } from './native-tool-runtime.mjs';
@@ -157,11 +158,22 @@ function historicalObservation(observation) {
 export function buildNativeEventInput(record, { event, trigger, programId, status, result, mergedEvents, resourceSightings: queuedResourceSightings, planningLeadMs, eventSequence, taskMemory = null, progress = null, goalNow = null, doing = null, skillFits = null, continuity = null, dangerSummary = null, movementLoop = false, observation = {}, conversation = { mode: 'unread', baseSequence: -1, nextSequence: -1, entries: [] }, conversationOnly = false, awaitingConfirmation = false, confirmationFacts = null, dangerWake = false, selfCareWake = false, healing = null, newContext = false, changed = null, strategy = null, contexts = null, uncovered = null, runningActionStart = null, runningAction = null, actionReceipt = observation.lastResult, ownPours = [] } = {}) {
 	const eventName = typeof event === 'string' && event.length > 0 ? event : event?.event;
 	const normalizedEvent = typeof eventName === 'string' && eventName.length > 0 ? eventName : 'observation';
+	const goalOnly = getSwitch('plan.goalOnly').value;
 	const notice = normalizedEvent === 'program_planning_due' || conversationOnly === true ? [] : workNotices(observation, actionReceipt);
 	// Read before presentation copies the observation: the drop clock rides on recovery as a non-enumerable field.
 	const respawnRecovery = trigger === 'respawn' && conversationOnly !== true ? respawnLead(observation.recovery ?? null, observation) : null;
 	observation = presentEventObservation(compactProjectileObservation(observation), { inventoryLimit: normalizedEvent === 'program_planning_due' ? 8 : 32 });
 	let header = continuity !== null && typeof continuity === 'object' ? continuity : null;
+	// Filter before budgeting so route advice cannot crowd out observations. The
+	// same projection applies to queued events and headers from a prior session.
+	if (goalOnly) {
+		doing = goalNow = skillFits = strategy = progress = null;
+		if (header) {
+			header = { ...header };
+			for (const key of ['plan', 'route', 'strategy', 'intent', 'next', 'valid', 'options', 'progress', 'hunt', 'craft', 'casting', 'oreLead']) delete header[key];
+			if (!Object.keys(header).length) header = null;
+		}
+	}
 	// The needed-ore wake (dynamic-main.mjs) leads with its line instead of carrying it in now: ore-lead rooms round 1, the
 	// line last in now under the routine header was let run in 6 of 6 wakes, each turn ending in about 1 s with no call.
 	const oreLead = trigger === ORE_LEAD_TRIGGER && typeof header?.oreLead === 'string' ? header.oreLead : null;
@@ -286,7 +298,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	// The side glance is stated once, in the danger line; the raw rows stay in the stored observation.
 	const glance = isPlanningDue || conversationOnly === true ? null : dangerGlance(visibleObservation(observation).player);
 	delete compactObservation.player.edges;
-	const combat = isPlanningDue ? null : combatFacts(observation, { lean: leanInputEnabled(), ownPours });
+	const combat = isPlanningDue ? null : combatFacts(observation, { lean: leanInputEnabled(), ownPours, goalOnly });
 	// Only the wake that first reports a dimension change: what the arrival spot shows before the first step.
 	const arrival = isPlanningDue || !reportsDimensionChange(changed) ? null : arrivalFacts(observation);
 	const pendingResourceSightings = boundedResourceSightings(record, queuedResourceSightings, status?.decision?.resourceSightings, result?.resourceSightings);
@@ -349,7 +361,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 		// The goal and event instruction already state task ownership; HUD wakes need no duplicate mode label.
 		...(hud === null ? { mode: conversationOnly === true ? 'conversation_only' : 'goal' } : {}),
 		goal: record?.currentGoal ?? null,
-		goalSpec: presentGoalSpec(record?.currentGoalSpec ?? null, record?.currentGoal),
+		...(goalOnly ? {} : { goalSpec: presentGoalSpec(record?.currentGoalSpec ?? null, record?.currentGoal) }),
 		goalRevision: record?.goalRevision ?? 0,
 		...(awaitingConfirmation ? { completion: { state: 'AWAITING_OPERATOR_CONFIRMATION', factsAtFinish: confirmationFacts ?? [] } } : {}),
 		...(taskMemory === null ? {} : { taskMemory: presentTaskMemory(taskMemory, record?.agentId) }),
@@ -474,7 +486,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 		instruction = `${NEW_CONTEXT_EVENT_INSTRUCTION} ${respawnRecovery}${instruction.slice(NEW_CONTEXT_EVENT_INSTRUCTION.length)}`;
 	}
 	if (!conversationOnly && !isPlanningDue && !awaitingConfirmation) {
-		const recovery = failureRecoveryInstruction(observation, status, header?.failure);
+		const recovery = failureRecoveryInstruction(observation, status, header?.failure, goalOnly);
 		if ((instruction === GENERIC_UPDATE_INSTRUCTION || instruction === GENERIC_FACTS_INSTRUCTION) && recovery !== null) instruction = recovery;
 		const menu = observation.interaction?.menu;
 		const player = visibleObservation(observation).player;
@@ -527,6 +539,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	// Coverage must keep one shape when HUD or running-action facts appear and disappear.
 	const presented = JSON.parse(json);
 	compactRoutineCoverage(presented.observation);
+	if (goalOnly && instruction.startsWith(NEW_CONTEXT_EVENT_INSTRUCTION)) instruction = GOAL_ONLY_CONTEXT + instruction.slice(NEW_CONTEXT_EVENT_INSTRUCTION.length);
 	return `${compactEventInstruction(instruction)}\n${JSON.stringify(presented)}`;
 }
 
@@ -593,7 +606,7 @@ export const GENERIC_FACTS_INSTRUCTION = 'Update. Use fresh facts for the goal.'
 // The trigger of the needed-ore wake (dynamic-main.mjs STEP_ORE_TRIGGER).
 const ORE_LEAD_TRIGGER = 'needed_ore_in_reach';
 
-function failureRecoveryInstruction(observation, status, unresolvedFailure) {
+function failureRecoveryInstruction(observation, status, unresolvedFailure, goalOnly) {
 	if (status?.decision != null) return null;
 	const failed = observation.lastResult;
 	if (!isFailureResult(failed) && typeof unresolvedFailure !== 'string') return null;
@@ -606,6 +619,7 @@ function failureRecoveryInstruction(observation, status, unresolvedFailure) {
 		return `Your ${current.actionType} is running; lastResult describes an earlier action. End this turn to let it continue unless fresh facts require a changed action. No status lookup is needed.`;
 	}
 	const reason = isFailureResult(failed) ? `${failed.actionType ?? 'action'} ${failed.reasonCode}` : unresolvedFailure;
+	if (goalOnly) return `Action failed: ${reason}.`;
 	const repair = FAILURE_REPAIR_HINTS[failed?.reasonCode] ?? 'Read the reported blocker and current facts; repair that cause or choose a feasible alternative.';
 	return `Action failed: ${reason}. Keep the existing goal; choose its next unmet step from these fresh facts. Skip gathering resources already sufficient for that step. Repair this attempt only if still useful: ${repair} Mining needs room for drops and the right harvest tier (stone: wooden+, iron ore: stone+, diamond/gold/redstone: iron+). Use drop_item only on expendable stacks if room is needed; batch known setup with the useful action in sequence. Make progress now; no status lookup or unchanged retry.`;
 }

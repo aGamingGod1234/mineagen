@@ -36,6 +36,7 @@ function blazeSpawnerDistance(o, sightings) {
  * Returns at most one line, or null when no goal skill fits.
  */
 export function skillFitsLine({ observation: o = null, needs = [], sightings = [], lavaPools = [] } = {}) {
+	if (getSwitch('plan.goalOnly').value) return null;
 	if (!live(o) || !Array.isArray(o.inventory?.items) || remembered(o, 'inventory') || !needs.length) return null;
 	const at = o.position ?? o.player?.position ?? o.player;
 	if (![at?.x, at?.y, at?.z].every(Number.isFinite)) return null;
@@ -481,6 +482,7 @@ export function forestFit(o, items, count) {
 }
 
 export function routeLine({ observation: o = null, known = null, memory = null, foodHandedBack = false, woodHandedBack = false, kitHandedBack = new Set(), diedSincePortal = false, evaluate, instincts = false, environment = process.env } = {}) {
+	if (getSwitch('plan.goalOnly', environment).value) return null;
 	if (!live(o) || !Array.isArray(o.inventory?.items) || remembered(o, 'inventory') || known === null || typeof evaluate !== 'function') return null;
 	const items = o.inventory.items.filter(i => i?.count > 0);
 	const count = re => items.filter(i => re.test(i.itemId ?? '')).reduce((n, i) => n + i.count, 0);

@@ -1,3 +1,5 @@
+import { getSwitch } from './switches.mjs';
+
 // Short player facts from the current sample. No searches, target selection or body actions.
 const short = id => String(id).replace(/^minecraft:/, '');
 const xyz = p => ['x', 'y', 'z'].map(k => Math.round(p[k] * 10) / 10).join(',');
@@ -29,6 +31,7 @@ export function oreToolFact(id, items) {
 
 export function workNotices(o, receipt = o?.lastResult) {
  if (!o || o.player?.dead === true || o.continuity?.phase === 'dead' || !positioned(at(o))) return [];
+ const goalOnly = getSwitch('plan.goalOnly').value;
  const p = at(o), notices = [], items = inventory(o);
  const own = (o.leftBehind ?? []).filter(r => positioned(r) && r.available !== false
   && (!r.dimension || r.dimension === o.world?.dimension)
@@ -39,23 +42,23 @@ export function workNotices(o, receipt = o?.lastResult) {
   const planks = held(id => /_planks$/.test(id)), stone = held(id => ['minecraft:cobblestone', 'minecraft:cobbled_deepslate', 'minecraft:blackstone'].includes(id));
   const fresh = [own.some(r => r.blockId === 'minecraft:crafting_table') && planks >= 4 ? `crafting_table from 4 planks (you hold ${planks})` : null,
    own.some(r => r.blockId === 'minecraft:furnace') && stone >= 8 ? `furnace from 8 cobblestone (you hold ${stone})` : null].filter(Boolean);
-  notices.push(`Your placed ${own.map(r => `${short(r.blockId)} @${xyz(r)} (${Math.round(distance(p, r))} blocks away)`).join('; ')}; remembered, not checked now. Can mine and carry; furnaces need a pickaxe, contents drop too${fresh.length ? `; or craft a new one here: ${fresh.join(', ')}` : ''}.`);
+  notices.push(`Your placed ${own.map(r => `${short(r.blockId)} @${xyz(r)} (${Math.round(distance(p, r))} blocks away)`).join('; ')}; remembered, not checked now.${goalOnly ? '' : ` Can mine and carry; furnaces need a pickaxe, contents drop too${fresh.length ? `; or craft a new one here: ${fresh.join(', ')}` : ''}.`}`);
  }
  const stairs = (Array.isArray(o.ownStairs) ? o.ownStairs : []).filter(positioned).slice(0, 1);
  if (stairs.length && (!receipt || receipt.actionType !== 'dig_to' || receipt.state !== 'RUNNING'))
-  notices.push(`Your staircase from here goes down ${stairs[0].levels} levels to ${xyz(stairs[0])}; travel_to ${xyz(stairs[0])} with retrace:true walks it down.`);
+  notices.push(`Your staircase from here goes down ${stairs[0].levels} levels to ${xyz(stairs[0])}${goalOnly ? '.' : `; travel_to ${xyz(stairs[0])} with retrace:true walks it down.`}`);
  const down = o.descent, kind0 = receipt?.actionType;
  if (down && down.levels >= 4 && down.levels <= 40 && kind0 === 'dig_to') {
   const count = (test) => items.filter(i => test(String(i.itemId ?? ''))).reduce((sum, i) => sum + (i.count ?? 0), 0);
   const tables = count(id => id === 'minecraft:crafting_table'), planks = count(id => /_planks$/.test(id)) + 4 * count(id => /_(log|stem|wood|hyphae)$/.test(id));
   const sticks = count(id => id === 'minecraft:stick'), food = count(id => FOOD.test(id)), furnaces = count(id => id === 'minecraft:furnace');
   if ((tables === 0 && planks < 4) || food === 0)
-   notices.push(`${down.levels} levels below your staircase top (y${down.topY}), carrying: crafting_table ${tables}, planks ${planks} (logs counted as 4), sticks ${sticks}, food ${food}, furnace ${furnaces}. A pickaxe crafted down here needs a table (4 planks) and 2 sticks; climbing back for them takes about as long as the dig.`);
+   notices.push(`${down.levels} levels below your staircase top (y${down.topY}), carrying: crafting_table ${tables}, planks ${planks} (logs counted as 4), sticks ${sticks}, food ${food}, furnace ${furnaces}.${goalOnly ? '' : ` A pickaxe crafted down here needs a table (4 planks) and 2 sticks; climbing back for them takes about as long as the dig.`}`);
  }
  const stations = rows(o, 'blocks').filter(r => positioned(r) && ['minecraft:crafting_table', 'minecraft:furnace', 'minecraft:blast_furnace', 'minecraft:smoker'].includes(r.blockId)
   && distance(eye(o), { x: r.x + .5, y: r.y + .5, z: r.z + .5 }) <= 4.5
   && !items.some(i => i.itemId === r.blockId && i.count > 0)).slice(0, 2);
- if (!own.length && stations.length) notices.push(`Workstations in reach: ${stations.map(r => `${short(r.blockId)} @${xyz(r)}`).join('; ')}. Can mine and carry to the work site; furnaces need a pickaxe, contents drop too.`);
+ if (!own.length && stations.length) notices.push(`Workstations in reach: ${stations.map(r => `${short(r.blockId)} @${xyz(r)}`).join('; ')}.${goalOnly ? '' : ` Can mine and carry to the work site; furnaces need a pickaxe, contents drop too.`}`);
  const craftedTool = ['craft_inventory', 'craft_table'].includes(receipt?.actionType) && receipt?.state === 'SUCCEEDED'
   ? String(receipt.message ?? '').match(/Crafted \d+ minecraft:((?:wooden|golden|stone|copper|iron|diamond|netherite)_(?:pickaxe|axe|shovel|hoe|sword))\b/)?.[1] : null;
  if (craftedTool) {
@@ -89,7 +92,7 @@ export function workNotices(o, receipt = o?.lastResult) {
   const seenFluid = rows(o, 'blocks').filter(b => b.blockId === `minecraft:${fluid}` && positioned(b)).sort((a, b) => distance(p, a) - distance(p, b))[0];
   const where = cell ? cell.slice(1).join(',') : seenFluid ? xyz(seenFluid) : null;
   const held = items.filter(i => i.count > 0 && solid.test(i.itemId)).slice(0, 2).map(i => `${short(i.itemId)} x${i.count}`).join(', ');
-  notices.push(`Dig stopped at ${fluid}${where ? ` @${where}` : ''}. Options: place_block a solid block in the visible fluid cell if in reach and supported (${held ? `held: ${held}` : 'no solid filler shown'}; may need more than one); or dig_to with another heading from here. Other headings are unverified.`);
+  notices.push(`Dig stopped at ${fluid}${where ? ` @${where}` : ''}.${goalOnly ? '' : ` Options: place_block a solid block in the visible fluid cell if in reach and supported (${held ? `held: ${held}` : 'no solid filler shown'}; may need more than one); or dig_to with another heading from here. Other headings are unverified.`}`);
  }
  // Keep ore facts separate from the bulk mined-stone tally, even when a different action just completed.
  const ores = rows(o, 'blocks').filter(b => valuable.test(b.blockId) && positioned(b));

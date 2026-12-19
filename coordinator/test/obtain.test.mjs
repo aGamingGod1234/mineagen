@@ -2334,14 +2334,28 @@ test('review of #117: at night on open ground with no armour obtain does not gat
 
 // Review of 47cdd2cb, finding 7: an iron pickaxe's trip took on the kit's other 8 iron, but a vein that covered the
 // pickaxe ended the call. With more iron ore at hand, the trip mines it before handing back.
-test('an iron pickaxe trip mines the next vein at hand for the kit once its own vein covered the pickaxe', async () => {
+async function pickaxeVeins() {
 	const body = simulatedBody({ start: { stone_pickaxe: 1, furnace: 1, crafting_table: 1, stick: 2, oak_planks: 10 } });
 	const observe = body.observe;
 	body.observe = async () => { const o = await observe(); o.blocks.push({ blockId: 'minecraft:iron_ore', x: 4, y: 64, z: 4 }, { blockId: 'minecraft:iron_ore', x: -4, y: 64, z: 4 }); return o; };
 	const result = await runObtain({ item: 'iron_pickaxe', count: 1 }, body, { now: ticking() });
 	assert.equal(result.state, 'SUCCEEDED', result.message);
 	const veins = [...new Set(body.calls.filter(([type, args]) => type === 'mine' && args.vein).map(([, args]) => `${args.x},${args.z}`))];
+	assert.equal(body.calls.filter(([type]) => type === 'search').length, 0, 'no fresh search for the kit');
+	return { veins, body };
+}
+
+test('an iron pickaxe trip mines the next vein at hand for the kit once its own vein covered the pickaxe', async () => {
+	const { veins, body } = await pickaxeVeins();
 	assert.equal(veins.length, 2, `both veins at hand: ${veins.join(' ')}`);
 	assert.ok((body.inv.get('raw_iron') ?? 0) + (body.inv.get('iron_ingot') ?? 0) >= 5, 'iron for the kit kept beside the pickaxe');
-	assert.equal(body.calls.filter(([type]) => type === 'search').length, 0, 'no fresh search for the kit');
+});
+
+test('goal-only play finishes the pickaxe without mining the next vein for the kit', async t => {
+	const old = process.env.MINEAGEN_PLAN_GOAL_ONLY;
+	process.env.MINEAGEN_PLAN_GOAL_ONLY = 'on';
+	t.after(() => { if (old === undefined) delete process.env.MINEAGEN_PLAN_GOAL_ONLY; else process.env.MINEAGEN_PLAN_GOAL_ONLY = old; });
+	const { veins, body } = await pickaxeVeins();
+	assert.equal(body.inv.get('iron_pickaxe'), 1);
+	assert.equal(veins.length, 1);
 });

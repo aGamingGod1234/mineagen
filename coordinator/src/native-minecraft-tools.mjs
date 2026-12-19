@@ -21,7 +21,7 @@ import { validateTaskEntry } from './task-memory-store.mjs';
 import { TASK_PLAN_SCHEMA, validateTaskPlan } from './live-task-view.mjs';
 import TOOL_CONTRACTS from './tool-descriptions.json' with { type: 'json' };
 import { INTENT_FIELDS, validateIntent } from './continuity-header.mjs';
-import { CONTROL_REFERENCE_TOPICS, minecraftControlReference } from './minecraft-control-reference.mjs';
+import { controlReferenceTopics, minecraftControlReference } from './minecraft-control-reference.mjs';
 import { STRATEGY_REFERENCE_TOPICS, minecraftStrategyReference, resolveStrategyTopic } from './minecraft-strategy-reference.mjs';
 import { validateToolSchema } from './tool-schema-contract.mjs';
 import { OBTAIN_DEFAULT_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS } from './obtain-runner.mjs';
@@ -83,10 +83,16 @@ const SURVEY_PROPERTIES = {
 	limit: integerSchema(1, MAX_SURVEY_ROWS),
 };
 
+const CAPABILITY_SECTIONS = ['all', 'program', 'control', 'strategy', 'howto'];
+const GOAL_ONLY_SECTIONS = CAPABILITY_SECTIONS.filter(section => section !== 'strategy');
+
 export function minecraftCapabilities({ section = 'all', topic, offset } = {}) {
 	if (section === 'program') return { version: 1, section: 'program', engine: 'ArenaScript', reference: ARENA_SCRIPT_API_REFERENCE };
 	if (section === 'control') return minecraftControlReference({ topic, offset });
-	if (section === 'strategy') return minecraftStrategyReference({ topic });
+	if (section === 'strategy') {
+		if (getSwitch('plan.goalOnly').value) invalid(notOneOf('section', section, GOAL_ONLY_SECTIONS));
+		return minecraftStrategyReference({ topic });
+	}
 	return {
 		version: 1,
 		actions: Object.entries(ACTION_FIELDS).map(([actionType, fields]) => ({ actionType, fields: [...fields], requiredFields: fields.filter((field) => !(OPTIONAL_ACTION_FIELDS[actionType] ?? []).includes(field)), optionalFields: [...(OPTIONAL_ACTION_FIELDS[actionType] ?? [])], ...conditionalActionFields(actionType),
@@ -96,7 +102,7 @@ export function minecraftCapabilities({ section = 'all', topic, offset } = {}) {
 		inspectionSections: [...INSPECTION_SECTIONS],
 		programReference: { tool: 'capabilities', arguments: { section: 'program' } },
 		controlReference: { tool: 'capabilities', arguments: { section: 'control' } },
-		strategyReference: { tool: 'capabilities', arguments: { section: 'strategy' } },
+		...(getSwitch('plan.goalOnly').value ? {} : { strategyReference: { tool: 'capabilities', arguments: { section: 'strategy' } } }),
 		limits: { sequenceActions: MAX_SEQUENCE_ACTIONS, inspectionPage: 32, resultBytes: MAX_TOOL_RESULT_BYTES, actionArgumentBytes: MAX_ACTION_ARGUMENT_BYTES, programSourceBytes: MAX_PROGRAM_SOURCE_BYTES, programParameterBytes: MAX_PROGRAM_PARAMETER_BYTES, programPreconditionBytes: MAX_PROGRAM_PRECONDITION_BYTES, pendingProgramSuccessors: 1, programActions: MAX_PROGRAM_ACTIONS, programCommands: DEFAULT_ARENA_SCRIPT_LIMITS.commandsPerProgram, programLoopIterations: DEFAULT_ARENA_SCRIPT_LIMITS.loopIterationsPerYield, programTimeoutMs: MAX_PROGRAM_TIMEOUT_MS },
 	};
 }
@@ -134,7 +140,7 @@ export const MINECRAFT_DYNAMIC_TOOLS = Object.freeze([
 		query: objectSchema({ kind: { type: 'string', enum: ['all', 'place', 'route', 'progress', 'lesson', 'deaths', 'assets', 'trail'] }, dimension: { type: 'string', minLength: 1, maxLength: 128 }, text: { type: 'string', maxLength: 256 }, offset: integerSchema(0, Number.MAX_SAFE_INTEGER), limit: integerSchema(1, 64) }),
 	}, ['operation'])),
 	tool('observe', objectSchema({ view: { type: 'string', enum: ['full', 'changes'] }, afterObservationId: { type: 'string', minLength: 1, maxLength: 128 } })),
-	tool('capabilities', objectSchema({ section: { type: 'string', enum: ['all', 'program', 'control', 'strategy', 'howto'] }, topic: { type: 'string', minLength: 1, maxLength: 128 }, offset: integerSchema(0, Number.MAX_SAFE_INTEGER) })),
+	tool('capabilities', objectSchema({ section: { type: 'string', enum: CAPABILITY_SECTIONS }, topic: { type: 'string', minLength: 1, maxLength: 128 }, offset: integerSchema(0, Number.MAX_SAFE_INTEGER) })),
 	tool('inspect', objectSchema({
 		section: { type: 'string', enum: INSPECTION_SECTIONS }, offset: integerSchema(0, 4_096), limit: integerSchema(1, 32),
 		slot: integerSchema(0, 255), x: integerSchema(-COORDINATE_LIMIT, COORDINATE_LIMIT), y: integerSchema(-2_048, 2_048), z: integerSchema(-COORDINATE_LIMIT, COORDINATE_LIMIT),
@@ -288,7 +294,19 @@ export function programToolsOffered(environment = process.env) {
 
 /** The tools sent to the model on every call: all of them with the program tools on, else all but the program tools. */
 export function offeredMinecraftTools(environment = process.env) {
-	return programToolsOffered(environment) ? MINECRAFT_DYNAMIC_TOOLS : WITHOUT_PROGRAM_TOOLS;
+	const tools = programToolsOffered(environment) ? MINECRAFT_DYNAMIC_TOOLS : WITHOUT_PROGRAM_TOOLS;
+	if (!getSwitch('plan.goalOnly', environment).value) return tools;
+	return tools.map(entry => {
+		if (entry.name === 'do_step') return { ...entry, description: entry.description
+			.replace('after a refused Overworld portal build, ', '')
+			.replace('; light the completed frame with flint_and_steel', '') };
+		if (entry.name === 'act') return { ...entry, description: entry.description.replace('; conserve 12 minus filled frames', '') };
+		if (entry.name === 'taskPlan') return { ...entry, description: entry.description.replace(' now.plan has current needs; read detail if it changes action.', '') };
+		if (entry.name !== 'capabilities') return entry;
+		const schema = entry.inputSchema;
+		return { ...entry, description: entry.description.replace(' strategy: mechanics incl ores; no topic lists all.', ''),
+			inputSchema: { ...schema, properties: { ...schema.properties, section: { ...schema.properties.section, enum: GOAL_ONLY_SECTIONS } } } };
+	});
 }
 
 /** Schema claims whose out-of-range values are bounded and reported instead of rejected (tool:path). */
@@ -444,9 +462,9 @@ function repairToolArguments(name, value) {
 			break;
 		case 'capabilities':
 			// tool:use_item and the like (DeepSeek: 7 lost reads in five runs) name an action under the other prefix.
-			if (args.section === 'control' && typeof args.topic === 'string' && !CONTROL_REFERENCE_TOPICS.includes(args.topic)) {
+			if (args.section === 'control' && typeof args.topic === 'string' && !controlReferenceTopics().includes(args.topic)) {
 				const name = args.topic.replace(/^(tool|action):/, '');
-				const topic = [`action:${name}`, `tool:${name}`].find(candidate => CONTROL_REFERENCE_TOPICS.includes(candidate));
+				const topic = [`action:${name}`, `tool:${name}`].find(candidate => controlReferenceTopics().includes(candidate));
 				if (topic !== undefined) { adjusted.topic = `read ${topic} (asked ${args.topic})`; args.topic = topic; }
 			}
 			break;
@@ -569,7 +587,8 @@ function normalizeMinecraftToolArguments(name, value) {
 			return { kind: 'observe', ...(args.view === undefined ? {} : { view: args.view }), ...(args.afterObservationId === undefined ? {} : { afterObservationId: boundedText(args.afterObservationId, 'afterObservationId', 128) }) };
 		case 'capabilities':
 			requireExactKeys(args, ['section', 'topic', 'offset']);
-			if (args.section !== undefined && !['all', 'program', 'control', 'strategy', 'howto'].includes(args.section)) invalid(notOneOf('section', args.section, ['all', 'program', 'control', 'strategy', 'howto']));
+			const sections = getSwitch('plan.goalOnly').value ? GOAL_ONLY_SECTIONS : CAPABILITY_SECTIONS;
+			if (args.section !== undefined && !sections.includes(args.section)) invalid(notOneOf('section', args.section, sections));
 			if (args.section === 'howto') {
 				return { kind: 'capabilities', section: 'howto', topic: boundedText(args.topic, 'topic', 128), ...(args.offset === undefined ? {} : { offset: integer(args.offset, 'offset', 0, 4_096) }) };
 			}
@@ -582,7 +601,7 @@ function normalizeMinecraftToolArguments(name, value) {
 				}
 			} else {
 				if ((args.topic !== undefined || args.offset !== undefined) && args.section !== 'control') invalid('topic and offset require the control reference section');
-				if (args.topic !== undefined && !CONTROL_REFERENCE_TOPICS.includes(args.topic)) invalid(`control topic ${quoted(args.topic)} is unknown; capabilities({section:"control"}) lists topics`);
+				if (args.topic !== undefined && !controlReferenceTopics().includes(args.topic)) invalid(`control topic ${quoted(args.topic)} is unknown; capabilities({section:"control"}) lists topics`);
 			}
 			if (args.offset !== undefined && args.topic === undefined) invalid('control reference offset requires a topic');
 			return { kind: 'capabilities', ...(args.section === undefined ? {} : { section: args.section }), ...(args.topic === undefined ? {} : { topic: args.topic }), ...(args.offset === undefined ? {} : { offset: integer(args.offset, 'offset', 0, Number.MAX_SAFE_INTEGER) }) };

@@ -1,3 +1,4 @@
+import { getSwitch } from './switches.mjs';
 import { quickBedSource } from './survival-advice.mjs';
 import { howtoHeldRecipe, howtoHoldings } from './howto.mjs';
 import { TOOLS } from './plan-checks.mjs';
@@ -18,7 +19,7 @@ export function lightLine(observation) {
 	const timing = tick < 13_000 ? 'night lasts ~8m' : tick < 23_000 ? `sunrise in ${minutes(23_000 - tick)}` : `daylight in ${minutes(24_000 - tick)}`;
 	const exposure = o.player?.skyOpen === true ? '; sky-exposed' : o.player?.skyOpen === false ? '; sky covered' : '';
 	// Planning for the night before it falls: unarmoured, stay down (or get under cover) rather than climb into it.
-	const plan = tick < 12_000 && Number.isFinite(o.player?.armor) && o.player.armor < 15 ? '; no armour: be under cover by dusk' : '';
+	const plan = !getSwitch('plan.goalOnly').value && tick < 12_000 && Number.isFinite(o.player?.armor) && o.player.armor < 15 ? '; no armour: be under cover by dusk' : '';
 	return cap(`${phase} (day ${day}); ${timing}; mobs spawn in darkness${exposure}${plan}`, LIGHT_LINE_BYTES);
 }
 
@@ -123,7 +124,7 @@ export function sleepLine(o) {
 	const explosive = rules?.bedExplodes === true || ['minecraft:the_nether', 'minecraft:the_end'].includes(dimension);
 	if (explosive) return beds.length ? 'beds explode here; cannot sleep or set bed spawn' : null;
 	if (dimension !== 'minecraft:overworld' && !rules) return null;
-	if (!quickBedSource(o)) return null;
+	if (getSwitch('plan.goalOnly').value || !quickBedSource(o)) return null;
 	if (tick !== null && tick < 8_400 && !o.world?.thundering) return null;
 	const blocks = fresh('blocks') ? (o.blocks ?? []) : [];
 	const bed = blocks.find(b => /^minecraft:\w+_bed$/.test(b.blockId));
@@ -151,7 +152,7 @@ export function sleepLine(o) {
 export function spawnLine(o, spawn = null) {
 	if (!live(o) || o.world?.dimension !== 'minecraft:overworld' || spawn?.kind === 'set'
 		|| ['inventory', 'world'].some(section => o.continuity?.rememberedSections?.includes(section)) || !Array.isArray(o.inventory?.items)) return null;
-	if (!quickBedSource(o)) return null;
+	if (getSwitch('plan.goalOnly').value || !quickBedSource(o)) return null;
 	const items = o.inventory.items.filter(i => i.count > 0);
 	const now = spawn?.kind === 'world' ? 'respawn: world spawn' : 'respawn: no bed use seen yet';
 	const use = 'optional quick stop after the available stage: placed and used (by day too: "Respawn point set"; sleep only at night) moves your respawn beside it, so a death costs a short walk back to the dropped items';

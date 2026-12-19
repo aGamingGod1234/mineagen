@@ -1,3 +1,4 @@
+import { getSwitch } from './switches.mjs';
 import { headingOf } from './search-coverage.mjs';
 
 const MIN_Y = { 'minecraft:overworld': -64, 'minecraft:the_nether': 0, 'minecraft:the_end': 0 };
@@ -125,18 +126,20 @@ export function deathSiteSight(death, observation) {
 /** Only held items, worn slots and remembered sightings; no terrain scan or autonomous recovery choice. */
 export function recoveryPreparation(death, observation) {
  if (!finite(death) || typeof death.dimensionId !== 'string') return '';
+ const goalOnly = getSwitch('plan.goalOnly').value;
  const parts = [], memory = observation?.routeMemory;
  const items = observation?.inventory?.items ?? [];
  const hasPick = items.some(i => i.count > 0 && i.itemId?.endsWith('_pickaxe'));
  const wornGold = items.some(i => i.count > 0 && ['head','chest','legs','feet'].includes(i.slot) && /^minecraft:golden_(helmet|chestplate|leggings|boots)$/.test(i.itemId));
- if (memory?.connected === true) parts.push(`Walked retrace route: ${memory.length} blocks, ${memory.waypoints} waypoints; hazards remembered: ${(memory.hazards ?? []).join(', ') || 'none recorded (terrain may have changed)'}. travelTo({x:${death.x},y:${death.y},z:${death.z},dimension:${JSON.stringify(death.dimensionId)},retrace:true}) follows remembered turns with travel safety; enter remembered portals and reissue after the dimension change.`);
+ if (memory?.connected === true) parts.push(`Walked retrace route: ${memory.length} blocks, ${memory.waypoints} waypoints; hazards remembered: ${(memory.hazards ?? []).join(', ') || 'none recorded (terrain may have changed)'}.${goalOnly ? '' : ` travelTo({x:${death.x},y:${death.y},z:${death.z},dimension:${JSON.stringify(death.dimensionId)},retrace:true}) follows remembered turns with travel safety; enter remembered portals and reissue after the dimension change.`}`);
  else if (memory) parts.push('No connected walked route to these drops is remembered from this respawn; straight-line distance is not route length.');
  const resources = memory?.seenResources ?? (observation?.continuity?.rememberedSections?.includes('blocks') ? [] : observation?.blocks ?? []).filter(b => finite(b) && /_(log|stem|wood|hyphae|planks)$|^minecraft:(crafting_table|chest|barrel)$/.test(b.blockId ?? '')).map(b => ({...b, dimension: observation.world?.dimension, kind: b.blockId.endsWith('_planks') ? 'planks' : /crafting_table/.test(b.blockId) ? 'crafting table' : /chest|barrel/.test(b.blockId) ? 'chest' : 'wood'})).slice(0,4);
  if (resources.length) parts.push(`Nearest remembered resources (last seen, availability unverified): ${resources.map(r => `${r.kind} ${r.blockId.replace('minecraft:','')} ${cell(r)} in ${dimensionName(r.dimension)}`).join('; ')}.`);
  else if (memory) parts.push('No wood, planks, crafting table or chest location remembered here.');
- if (!hasPick) parts.push('No pickaxe held. Reopening stone/deepslate tunnels needs a pickaxe; an open walked tunnel needs none. Basic tools: 3 logs -> 12 planks -> table + 4 sticks -> wooden pick -> 3 cobblestone -> stone pick. With adjacent logs and exposed stone, measured body time was 0.25 min to a wooden pick and 0.36 min total to a stone pick; travel and thinking are extra. An open route can be walked without a pick; bare-hand stone drops no cobblestone.');
+ if (!hasPick && goalOnly) parts.push('No pickaxe held. Reopening stone/deepslate tunnels needs a pickaxe; an open walked tunnel needs none.');
+ else if (!hasPick) parts.push('No pickaxe held. Reopening stone/deepslate tunnels needs a pickaxe; an open walked tunnel needs none. Basic tools: 3 logs -> 12 planks -> table + 4 sticks -> wooden pick -> 3 cobblestone -> stone pick. With adjacent logs and exposed stone, measured body time was 0.25 min to a wooden pick and 0.36 min total to a stone pick; travel and thinking are extra. An open route can be walked without a pick; bare-hand stone drops no cobblestone.');
  if ((death.dimensionId === 'minecraft:the_nether' || (memory?.portals ?? []).some(p => p.to === 'minecraft:the_nether')) && !wornGold) parts.push('Piglin territory on the return route: no gold armour worn. Ordinary piglins attack without a worn gold piece; the lost helmet cannot protect you before pickup. Brutes attack through gold. Gold mining or opening chests can anger piglins, including ones out of view.');
- if (death.dimensionId === 'minecraft:the_end') parts.push('End re-entry needs blocks or a pearl for the crossing and protection from knockback. A stronghold library can have oak planks for tools and blocks; bookshelves drop books, not wood. Use planks you have actually seen.');
- parts.push(`Recovery plan checks: tool:pickaxe:wooden+ or tool:pickaxe:stone+; near:${death.dimensionId}@${Math.floor(death.x)},${Math.floor(death.y)},${Math.floor(death.z)}*4 tracks distance to drops; has:<lost item id>*N confirms pickup.`);
+ if (!goalOnly && death.dimensionId === 'minecraft:the_end') parts.push('End re-entry needs blocks or a pearl for the crossing and protection from knockback. A stronghold library can have oak planks for tools and blocks; bookshelves drop books, not wood. Use planks you have actually seen.');
+ if (!goalOnly) parts.push(`Recovery plan checks: tool:pickaxe:wooden+ or tool:pickaxe:stone+; near:${death.dimensionId}@${Math.floor(death.x)},${Math.floor(death.y)},${Math.floor(death.z)}*4 tracks distance to drops; has:<lost item id>*N confirms pickup.`);
  return parts.join(' ');
 }

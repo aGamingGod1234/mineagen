@@ -158,11 +158,12 @@ test('keepKit hands back the result of the step that stopped it', async () => {
 	assert.equal(stop.result, running);
 });
 
-test('MINEAGEN_KIT_HABIT=off is the only way to turn it off', () => {
+test('goal-only play disables kit upkeep even with the habit switched on', () => {
 	assert.equal(kitHabitEnabled({}), true);
 	assert.equal(kitHabitEnabled({ MINEAGEN_KIT_HABIT: 'off' }), false);
 	assert.equal(kitHabitEnabled({ MINEAGEN_KIT_HABIT: 'OFF ' }), false);
 	assert.equal(kitHabitEnabled({ MINEAGEN_KIT_HABIT: 'on' }), true);
+	assert.equal(kitHabitEnabled({ MINEAGEN_KIT_HABIT: 'on', MINEAGEN_PLAN_GOAL_ONLY: 'on' }), false);
 });
 
 // The route's trip now mines the kit's armour iron too (skill-fits KIT_ARMOUR, 23 in all). With all of it held after the
