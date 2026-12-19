@@ -267,7 +267,9 @@ test('checkpoint batch puts a game back in the queue when its launch never ran, 
 	const root = setup();
 	writeFileSync(path.join(root, 'NODONE'), '');
 	try {
-		await runAsync(root);
+		// Give both machines' first-attempt NODONE launches time to exit before the first poll so one machine does not
+		// poll early, pick a third unattempted game, and hit two empty launches in a row under CI load.
+		await runAsync(root, { CHECKPOINT_POLL_MS: '200' });
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
 		assert.ok(state.games.every(g => g.attempts === 2));

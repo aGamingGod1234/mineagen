@@ -65,7 +65,7 @@ case $cmd in
     case $2 in *:ck/game.sh) cp "$F/fake-game.sh" "$d";; *) cp "$s" "$d";; esac;;
   info) if [ -f "$F/$1.deleted" ]; then echo '{"sandbox":{"state":"deleted"}}'; else nm=; [ -f "$F/$1.name" ] && nm=$(<"$F/$1.name"); printf '{"sandbox":{"state":"running","name":"%s"}}\\n' "$nm"; fi;;
   delete) : > "$F/$1.deleted"; echo "$1" >> "$F/deleted.log"; echo '{}';;
-  new) echo "new $*" >> "$F/new.log"; [ -f "$F/NEWFAIL" ] && { rm -f "$F/NEWFAIL"; echo "no capacity" >&2; exit 1; }; n=0; for p in "$F"/bx_new*; do [ -e "$p" ] && n=$((n+1)); done; id=bx_new$n; seed "$F/$id"; printf '{"event":"ready","id":"%s"}\\n' "$id";;
+  new) echo "new $*" >> "$F/new.log"; [ -f "$F/NEWFAIL" ] && { rm -f "$F/NEWFAIL"; echo "no capacity" >&2; exit 1; }; n=0; while ! mkdir "$F/bx_new$n" 2>/dev/null; do n=$((n+1)); done; id=bx_new$n; seed "$F/$id"; printf '{"event":"ready","id":"%s"}\\n' "$id";;
   extend) echo "extend $*" >> "$F/extend.log"; echo '{}';;
   list) echo '{"sandboxes":[]}';;
   *) echo "fake boat: $cmd not handled" >&2; exit 2;;
