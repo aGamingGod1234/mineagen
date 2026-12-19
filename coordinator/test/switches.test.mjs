@@ -243,6 +243,7 @@ const READS = [
 	['dig.heardLavaOpen', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerDigController.java', 'Switches.get("dig.heardLavaOpen")'],
 	['reflex.lavaCutStep', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'Switches.get("reflex.lavaCutStep")'],
 	['reflex.respawnRearm', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('reflex.respawnRearm')"],
+	['reflex.airLastBreath', 'coordinator/src/reflexes.mjs', "getSwitch('reflex.airLastBreath')"],
 	['find.swimDrop', 'coordinator/src/find-eyes.mjs', "getSwitch('find.swimDrop', environment)"],
 	['kit.shieldPlanks', 'coordinator/src/obtain-plan.mjs', "getSwitch('kit.shieldPlanks', environment)"],
 	['eyes.pickup', 'coordinator/src/eye-pickup.mjs', "getSwitch('eyes.pickup', environment)"],
@@ -270,10 +271,10 @@ test('every reader reads its switch through the registry, and no switch variable
 			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
 		'travel.cutBamboo': { env: 'MINEAGEN_TRAVEL_CUT_BAMBOO', property: 'mineagen.travel.cutBamboo', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
-		'search.heardLava': { env: 'MINEAGEN_SEARCH_HEARD_LAVA', property: 'mineagen.search.heardLava', table: [[undefined, false], [' ON ', true], ['true', false]],
-			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
-		'dig.heardLavaOpen': { env: 'MINEAGEN_DIG_HEARD_LAVA_OPEN', property: 'mineagen.dig.heardLavaOpen', table: [[undefined, false], [' ON ', true], ['true', false]],
-			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
+		'search.heardLava': { env: 'MINEAGEN_SEARCH_HEARD_LAVA', property: 'mineagen.search.heardLava', table: [[undefined, true], [' FALSE ', false], ['off', true]],
+			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
+		'dig.heardLavaOpen': { env: 'MINEAGEN_DIG_HEARD_LAVA_OPEN', property: 'mineagen.dig.heardLavaOpen', table: [[undefined, true], [' FALSE ', false], ['off', true]],
+			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'reflex.lavaCutStep': { env: 'MINEAGEN_REFLEX_LAVA_CUT_STEP', property: 'mineagen.reflex.lavaCutStep', table: [[undefined, true], [' FALSE ', false], ['off', true]],
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'travel.shallowShore': { env: 'MINEAGEN_TRAVEL_SHALLOW_SHORE', property: 'mineagen.travel.shallowShore', table: [[undefined, true], [' FALSE ', false], ['off', true]],
@@ -421,6 +422,14 @@ public class SwitchesParity {
 		Boolean defaultFromEnv = defaultEnv == null ? null : !"false".equalsIgnoreCase(defaultEnv.trim());
 		Boolean defaultFromProperty = defaultProperty == null ? null : !"false".equals(defaultProperty);
 		boolean defaultRearm = Boolean.TRUE.equals(defaultFromEnv) || Boolean.TRUE.equals(defaultFromProperty) || defaultFromEnv == null && defaultFromProperty == null;
+		String heardEnv = env.get("MINEAGEN_SEARCH_HEARD_LAVA"), heardProperty = p.get("mineagen.search.heardLava");
+		Boolean heardFromEnv = heardEnv == null ? null : !"false".equalsIgnoreCase(heardEnv.trim());
+		Boolean heardFromProperty = heardProperty == null ? null : !"false".equals(heardProperty);
+		boolean heardLava = Boolean.TRUE.equals(heardFromEnv) || Boolean.TRUE.equals(heardFromProperty) || heardFromEnv == null && heardFromProperty == null;
+		String openEnv = env.get("MINEAGEN_DIG_HEARD_LAVA_OPEN"), openProperty = p.get("mineagen.dig.heardLavaOpen");
+		Boolean openFromEnv = openEnv == null ? null : !"false".equalsIgnoreCase(openEnv.trim());
+		Boolean openFromProperty = openProperty == null ? null : !"false".equals(openProperty);
+		boolean heardLavaOpen = Boolean.TRUE.equals(openFromEnv) || Boolean.TRUE.equals(openFromProperty) || openFromEnv == null && openFromProperty == null;
 		String cutEnv = env.get("MINEAGEN_REFLEX_LAVA_CUT_STEP"), cutProperty = p.get("mineagen.reflex.lavaCutStep");
 		Boolean cutFromEnv = cutEnv == null ? null : !"false".equalsIgnoreCase(cutEnv.trim());
 		Boolean cutFromProperty = cutProperty == null ? null : !"false".equals(cutProperty);
@@ -457,10 +466,10 @@ public class SwitchesParity {
 				"true".equalsIgnoreCase(p.get("mineagen.travel.retraceFightThrough")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH")).trim()),
 				// travel.cutBamboo is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.travel.cutBamboo")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_CUT_BAMBOO")).trim()),
-				// search.heardLava is new (no old reader): property true or env on.
-				"true".equalsIgnoreCase(p.get("mineagen.search.heardLava")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_SEARCH_HEARD_LAVA")).trim()),
-				// dig.heardLavaOpen is new (no old reader): property true or env on.
-				"true".equalsIgnoreCase(p.get("mineagen.dig.heardLavaOpen")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_HEARD_LAVA_OPEN")).trim()),
+				// search.heardLava (no old reader; on by default since 19 Dec): on unless env or property says false.
+				heardLava,
+				// dig.heardLavaOpen (no old reader; on by default since 19 Dec): on unless env or property says false.
+				heardLavaOpen,
 				// reflex.lavaCutStep is new (no old reader): on unless env or property says false.
 				cutStep };
 		String[] names = { "instincts", "travel.walkAround", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",

@@ -37,9 +37,10 @@ function fakeBody({ outcome = 'dropped', droppedAt = { x: 0, y: 64, z: 12 }, hos
 	};
 }
 
-test('eyes.pickup is off unless MINEAGEN_EYES_PICKUP=on', () => {
-	assert.equal(eyePickupEnabled({}), false);
+test('eyes.pickup is on unless MINEAGEN_EYES_PICKUP=off', () => {
+	assert.equal(eyePickupEnabled({}), true);
 	assert.equal(eyePickupEnabled({ MINEAGEN_EYES_PICKUP: 'on' }), true);
+	assert.equal(eyePickupEnabled({ MINEAGEN_EYES_PICKUP: 'off' }), false);
 });
 
 test('only an act or sequence with a use_item step may throw', () => {

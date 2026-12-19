@@ -2365,3 +2365,20 @@ test('a new machine gets its first room only once its image has fully arrived', 
 		assert.ok(infos.length >= 2, 'it asked boat until the machine said hydrated');
 	} finally { if (savedPoll === undefined) delete process.env.ROOM_BATCH_HYDRATE_POLL_MS; else process.env.ROOM_BATCH_HYDRATE_POLL_MS = savedPoll; await fake.close(); }
 });
+
+test('the summary flags a room that hurt or moved the body before play start, and leaves clean rooms as they were', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-preplay-'));
+	try {
+		const rooms = parseCommands(`@clean ${LINE}\n@dipped ${LINE}\n@unread ${LINE}`, ['new']);
+		await writeRoom(out, 'clean', 'new', [row('spot-a', { preplay: { standDamage: 0, placedDamage: 0, placedMoved: 0.1 } })]);
+		await writeRoom(out, 'dipped', 'new', [row('spot-b', { preplay: { standDamage: 4.5, placedDamage: 0, placedMoved: 2.3 } })]);
+		await writeRoom(out, 'unread', 'new', [row('spot-c', { preplay: { standDamage: null, placedDamage: 0, placedMoved: null } })]);
+		const outcomes = ['clean', 'dipped', 'unread'].map(room => ({ room, lost: false, worker: 'vm1', attempts: 1, arms: { new: { exit: 0, seconds: 5 } } }));
+		const merged = await mergeArms({ out, rooms, arms: ['new'], outcomes });
+		const text = formatSummary({ batch: { name: 'b', code: 'abcdef12' }, merged, arms: ['new'], wallSeconds: 1, vms: 1, rooms });
+		assert.match(text, /^clean: pass d=0 dmg=0 \d/m);
+		assert.match(text, /^dipped: pass d=0 dmg=0 BEFORE-START\(stand dmg=4\.5 moved=2\.3\) /m);
+		// An unreadable value is shown as unknown, never dropped as clean.
+		assert.match(text, /^unread: pass d=0 dmg=0 BEFORE-START\(stand dmg=\? moved=\?\) /m);
+	} finally { await rm(out, { recursive: true, force: true }); }
+});
