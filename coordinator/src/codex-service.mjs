@@ -1061,6 +1061,8 @@ export class SharedCodexAgent {
 				const totalToolCalls = [...turnCollectors].reduce((sum, current) => sum + current.snapshot().toolCalls, 0);
 				result.toolCalls = totalToolCalls;
 				if (result.nativeTurn) result.nativeTurn.toolCalls = totalToolCalls;
+				// A retry after silence needs a self-contained observation, even when nothing has changed.
+				if (totalToolCalls === 0 && result.emptyReply) this.#observationViews.forgetEventView();
 				this.#turnsSinceRotation += 1;
 				completed = true;
 			}
@@ -1507,6 +1509,11 @@ function createNativeTurnCollector({ callLog: initialCallLog = null, transport, 
 	let expectedTurnId = null;
 	let bufferedEvents = [];
 	let publishedAgentMessage = false;
+	let hasAgentText = false;
+	const noteMessage = (item) => {
+		if (item?.type !== 'agentMessage' || typeof item.text !== 'string') return;
+		if (item.text.trim()) hasAgentText = true;
+	};
 	let settled = false;
 	let toolCalls = 0;
 	let toolResultBytes = 0;
@@ -1600,7 +1607,8 @@ function createNativeTurnCollector({ callLog: initialCallLog = null, transport, 
 		if (settled || completionStatus === null || pendingTools.size > 0) return;
 		settled = true;
 		if (completionStatus.status === 'failed') rejectPromise(completionStatus.error);
-		else resolvePromise({ status: 'completed', toolCalls, nativeTurn: snapshot() });
+		else resolvePromise({ status: 'completed', toolCalls, nativeTurn: snapshot(),
+			...(toolCalls === 0 && completionStatus.status === 'completed' && !hasAgentText ? { emptyReply: true } : {}) });
 	};
 	const respondToTool = (request) => {
 		if (settled || completionStatus !== null) return;
@@ -1809,7 +1817,10 @@ function createNativeTurnCollector({ callLog: initialCallLog = null, transport, 
 		if (params?.threadId !== threadId || expectedTurnId === null || notificationTurnId(params) !== expectedTurnId) return;
 		onProviderActivity();
 		if (['item/agentMessage/delta', 'item/reasoning/summaryTextDelta'].includes(method) && typeof params.delta === 'string') {
-			if (method === 'item/agentMessage/delta') onInputObserved();
+			if (method === 'item/agentMessage/delta') {
+				onInputObserved();
+				if (params.delta.trim()) hasAgentText = true;
+			}
 			const key = `${method}:${params.itemId ?? expectedTurnId}`;
 			const text = ((liveMessages.get(key) ?? '') + params.delta).slice(-2048);
 			liveMessages.set(key, text); if (liveMessages.size > 128) liveMessages.delete(liveMessages.keys().next().value);
@@ -1818,10 +1829,14 @@ function createNativeTurnCollector({ callLog: initialCallLog = null, transport, 
 		if (callLog !== null && method === 'item/agentMessage/delta') callLog.outputDelta(params.itemId ?? expectedTurnId, params.delta);
 		if (callLog !== null && method === 'item/reasoning/summaryTextDelta') callLog.reasoningDelta(params.itemId ?? expectedTurnId, params.delta);
 		if (callLog !== null && method === 'item/completed') captureCodexItem(callLog, params.item, params.itemId);
-		if (callLog !== null && method === 'turn/completed') {
-			for (const item of Array.isArray(params.turn?.items) ? params.turn.items : []) captureCodexItem(callLog, item);
+		if (method === 'turn/completed') {
+			for (const item of Array.isArray(params.turn?.items) ? params.turn.items : []) {
+				noteMessage(item);
+				if (callLog !== null) captureCodexItem(callLog, item);
+			}
 		}
 		if (method === 'item/completed' && params?.item?.type === 'agentMessage' && typeof params.item.text === 'string') {
+			noteMessage(params.item);
 			onInputObserved();
 			onAgentMessage(params.item.text);
 			if (!publishedAgentMessage) {
@@ -1836,7 +1851,7 @@ function createNativeTurnCollector({ callLog: initialCallLog = null, transport, 
 			rejectPromise(completionStatus.error);
 			return;
 		}
-		completionStatus = { status: 'completed' };
+		completionStatus = { status: params.turn?.status };
 		settleCompletedTurn();
 	};
 	transport.on('serverRequest', onServerRequest);

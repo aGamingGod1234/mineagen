@@ -96,6 +96,7 @@ export { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION
 export { buildNativeEventInput, compactEventInstruction, EVENT_BLOCK_DEFAULTS, EVENT_ITEM_DEFAULTS, GENERIC_FACTS_INSTRUCTION, GENERIC_UPDATE_INSTRUCTION, isLeanDangerWake, LEAN_DANGER_NOTE } from './wake-input.mjs';
 
 const EMPTY_TURN_RETRY_DELAY_MS = 1_000;
+const REPEATED_EMPTY_OBSERVATION_RETRY_MS = 15_000;
 const FAILOVER_RESTART_DELAY_MS = 1_000;
 const GOAL_SPEC_RETRY_BASE_MS = 1_000;
 const GOAL_SPEC_RETRY_MAX_MS = 30_000;
@@ -1130,16 +1131,17 @@ export class DynamicCoordinator extends EventEmitter {
 						&& supervisedRequest.lifecycleGeneration === lifecycleGeneration
 						&& supervisedRequest.connectionEpoch === connectionEpoch;
 					if (forcedContinuation) this.#supervisedObservationRequests.delete(record.agentId);
-					const unchangedHeartbeat = attention.attention === false && !forcedContinuation
-						&& previousSignature?.goalRevision === record.goalRevision
+					const sameObservation = previousSignature?.goalRevision === record.goalRevision
 						&& previousSignature.lifecycleGeneration === lifecycleGeneration
 						&& previousSignature.connectionEpoch === connectionEpoch
 						&& previousSignature.signature === observationSignature;
+					const unchangedHeartbeat = attention.attention === false && !forcedContinuation && sameObservation;
 					this.#nativeObservationSignatures.set(record.agentId, {
 						goalRevision: record.goalRevision,
 						lifecycleGeneration,
 						connectionEpoch,
 						signature: observationSignature,
+						emptyReply: sameObservation && previousSignature.emptyReply,
 					});
 					const memory = this.#conversationMemory(record.agentId);
 					const conversation = memory.history();
@@ -3080,7 +3082,19 @@ export class DynamicCoordinator extends EventEmitter {
 		if (record !== null && record.goalRevision === work.goalRevision
 				&& this.#isConnectionEpochCurrent(work.connectionEpoch)
 				&& this.#isLifecycleGenerationCurrent(work.agentId, work.lifecycleGeneration)) {
+			const signature = this.#nativeObservationSignatures.get(work.agentId);
+			const empty = result?.emptyReply === true && result.toolCalls === 0 && work.request.nativeEvent?.event === 'observation';
+			// Give the first empty turn the normal quick check. If that check is empty too, pace only
+			// the supervisor's next request. New facts and pending events still go through immediately.
+			const idle = empty && pending === null && work.request.priority !== 'urgent' && !work.survivalAware;
+			if (idle && signature?.emptyReply && work.request.nativeEvent.trigger === 'continuation'
+					&& GENERIC_WAKE_TRIGGERS.has(work.request.trigger) && this.#isActiveNativeGoal(work)
+					&& !this.#nativeRuntime.hasModelAction(record) && !this.#nativeRuntime.hasProgram(record)) {
+				this.#goalSupervisor.recover(work.supervisionKey, { reason: 'repeated_empty_turn', retryDelayMs: REPEATED_EMPTY_OBSERVATION_RETRY_MS });
+			}
+			if (signature) signature.emptyReply = idle;
 			this.#writeTrace('native_turn_completed', { agentId: work.agentId, goalRevision: work.goalRevision, traceId: work.traceId, toolCalls: result?.toolCalls ?? 0,
+				...(empty ? { emptyReply: true } : {}),
 				trigger: work.request.nativeEvent?.trigger ?? work.request.trigger ?? null, wakeEvent: work.request.nativeEvent?.event ?? null,
 				...(work.inputBytes === undefined ? {} : { inputBytes: work.inputBytes }), ...turnUsageTraceFields(result?.usage),
 				...(pendingWaitMs === null ? {} : { pendingWaitMs, pendingTrigger: pending?.trigger ?? null }) });

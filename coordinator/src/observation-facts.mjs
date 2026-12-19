@@ -700,8 +700,20 @@ function nativeSignatureEntity({ distance, velocity, ...entity }) {
 	return block;
 }
 
+function signatureSound({ count, secondsAgo, ...sound }) {
+	return canonicalJson(sound);
+}
+
 function nativeActionableObservationProjection(observation) {
 	const projection = { ...observation };
+	// Rule lifetimes tick even in a frozen world. Installing, firing and losing a rule still change the signature.
+	if (Array.isArray(observation.reflexes?.rules)) {
+		projection.reflexes = { ...observation.reflexes, rules: observation.reflexes.rules.map((rule) => {
+			if (rule?.expiresInS === undefined) return rule;
+			const { expiresInS, ...state } = rule;
+			return state;
+		}) };
+	}
 	// Receipt/sample identity remains in raw facts, but is not a changed world fact.
 	delete projection.observedAtEpochMs;
 	delete projection.eventSequence;
@@ -736,6 +748,16 @@ function nativeActionableObservationProjection(observation) {
 		delete projection.player.hurtBy;
 		delete projection.player.recentDamage;
 		delete projection.player.lavaSeen;
+		// Repetition and age can reorder the list. Keep all nearest lava bearings (including ties)
+		// and every other kind of sound. Distant bubbles in the same pool churn on every sample.
+		if (Array.isArray(observation.player.heard)) {
+			const nearest = observation.player.heardLava?.distance ?? Infinity;
+			projection.player.heard = observation.player.heard
+				.filter(({ sound, distance }) => !(distance > nearest && (sound === 'block.lava.pop' || sound === 'block.lava.ambient')))
+				.map(signatureSound).sort();
+			// The adapter picks the first nearest row from heard, which can change when tied rows swap.
+			delete projection.player.heardLava;
+		}
 		// A flow on its way is a change when it appears or changes course, not as its arrival time counts down.
 		if (observation.player.lavaFlow && typeof observation.player.lavaFlow === 'object') {
 			const { inS, ...course } = observation.player.lavaFlow;
