@@ -4,7 +4,9 @@
 // (short rooms, fast machines) cannot choose the verdict. Every copy plays both arms side by side on one machine; each of
 // its rows is one pair. Invalid, lost and unknown rows count as no pair (lib/sequential.mjs). Once the verdict is reached,
 // the batch starts no more rooms; rooms already playing finish and are reported as played after the verdict. The
-// verdict is also locked in OUT/verdict-lock.json, so `verdict.mjs judge` on the folder gives the same one.
+// verdict is also locked in OUT/verdict-lock.json, so `verdict.mjs judge` on the folder gives the same one; a verdict
+// that folder already holds for these arms stands and is reported as locked. A user's stop (Ctrl-C) ends the reading at
+// the first copy it cut short, in both readers, so the moment of the stop never chooses a verdict.
 //
 // The live reading is verdict.mjs's own (readPairs on the batch folder, in copyOrder): the same copy names, the same
 // order, the same scoring, so the live verdict and a later `judge` read the same pairs.
@@ -56,10 +58,20 @@ export function cardWatch({ card, newArm, oldArm, out, log = () => {} }) {
 		const rooms = new Set(pairs.map(copyOf)).size;
 		latest = { ...result, rooms, roomsSettled: settled.size, pairsDecided: decided, pairsRead: outcomes.length, unknownPairs: outcomes.length - decided };
 		if (!final && stopped(result.verdict) && !result.ranOut) {
-			// The copies the verdict read: a reading can already hold pairs past the verdict's own.
-			final = { ...latest, rooms: new Set(pairs.slice(0, result.consumed).map(copyOf)).size, at: new Date().toISOString() };
-			await writeLock({ source: out, newArm, oldArm }, card, result, pairs);
-			log(`card ${hash}: ${result.verdict} after ${result.pairs} pairs (${result.wins} won, ${result.losses} lost) from the first ${final.rooms} copies; starting no more rooms`);
+			// The pairs the verdict read: a reading can already hold pairs past the verdict's own, counted after it.
+			const read = outcomes.slice(0, result.consumed);
+			const held = await writeLock({ source: out, newArm, oldArm }, card, result, pairs);
+			if (held) {
+				// A verdict already locked on this folder for these arms (a `verdict.mjs judge` while the batch played) stands,
+				// as `judge` gives it: the batch reports that verdict under the card it was locked under, never this one.
+				const lockedRead = held.read ?? [];
+				final = { ...held.result, rooms: new Set(lockedRead.map(([key]) => key.replace(/#\d+$/, ''))).size, unknownPairs: held.unknown ?? lockedRead.filter(([, outcome]) => outcome === null).length,
+					lockedEarlier: true, lockedCard: held.card, lockedCardDiffers: held.cardDiffers, at: held.at ?? new Date().toISOString() };
+				log(`card ${hash}: this folder already holds a verdict for ${newArm} v ${oldArm}, ${final.verdict}${held.cardDiffers ? ` under card ${held.card ?? '(unknown)'}` : ''}; it stands, so the batch reports it and starts no more rooms`);
+			} else {
+				final = { ...latest, rooms: new Set(pairs.slice(0, result.consumed).map(copyOf)).size, unknownPairs: read.filter(outcome => outcome === null || outcome === undefined).length, at: new Date().toISOString() };
+				log(`card ${hash}: ${result.verdict} after ${result.pairs} pairs (${result.wins} won, ${result.losses} lost) from the first ${final.rooms} copies; starting no more rooms`);
+			}
 		}
 		// What came after the verdict, counted on its own: the verdict stays frozen at its pair, the pairs past it are
 		// tallied here. Each reading extends the one before, so the verdict's pair keeps its place in every later one.
@@ -73,16 +85,20 @@ export function cardWatch({ card, newArm, oldArm, out, log = () => {} }) {
 	};
 	return {
 		rule, hash,
-		update: (planned, settled) => (chain = chain.then(() => judge(planned, settled), error => { log(`card verdict failed: ${error.message}`); return latest; })),
+		// Every update reads, and none rejects: a reading that throws is logged, and the next update reads afresh.
+		update: (planned, settled) => (chain = chain.catch(() => {}).then(() => judge(planned, settled)).catch(error => { log(`card verdict failed: ${error.message}`); return latest; })),
 		reached: () => final !== null,
 		/** The verdict as it stood at the stop (or at the batch's end when it never stopped), and what came after. */
-		report: ({ skipped = 0 } = {}) => {
+		report: ({ skipped = 0, userStopped = false } = {}) => {
 			const at = final ?? latest;
 			const verdict = final ? final.verdict : at && stopped(at.verdict) ? at.verdict : 'RUNNING';
 			// Early only when the verdict left planned copies unplayed; one reached at the last copy played to the end.
 			return { rule: rule.rule, cardHash: hash, newArm, oldArm, verdict, stoppedEarly: Boolean(final) && skipped > 0, pairs: at?.pairs ?? 0, wins: at?.wins ?? 0, losses: at?.losses ?? 0,
 				ties: (at?.pairs ?? 0) - (at?.wins ?? 0) - (at?.losses ?? 0), why: at?.why ?? null, roomsJudged: at?.rooms ?? 0, signP: at?.signP ?? null, unknownPairs: at?.unknownPairs ?? 0,
 				afterVerdict: final ? latest?.after ?? null : null,
+				// Set when the folder already held a verdict for these arms: the card that one was locked under.
+				lockedEarlier: Boolean(final?.lockedEarlier), lockedCard: final?.lockedCard ?? null, lockedCardDiffers: final?.lockedCardDiffers ?? false,
+				userStopped: Boolean(userStopped) && !final,
 				roomsSkipped: skipped };
 		},
 	};
@@ -91,6 +107,11 @@ export function cardWatch({ card, newArm, oldArm, out, log = () => {} }) {
 /** The summary line for summary.txt. */
 export function cardLine(report, card) {
 	const after = report.afterVerdict && report.afterVerdict.rooms > 0 ? `; ${report.afterVerdict.rooms} copies already playing finished after it (${report.afterVerdict.pairs} pairs, not counted)` : '';
-	const stop = report.stoppedEarly ? `stopped early, ${report.roomsSkipped} planned copies not played` : report.verdict === 'RUNNING' ? 'the batch ran out of copies before a verdict: play more copies under the same card' : 'played to the end';
-	return `card ${report.cardHash} (${report.rule}, ${card.question ?? 'no question'}): ${report.verdict} on ${report.newArm} v ${report.oldArm} after ${report.pairs} pairs (${report.wins} won, ${report.losses} lost, ${report.ties} tied${report.unknownPairs ? `; ${report.unknownPairs} unknown, not counted` : ''}); ${stop}${after}`;
+	const stop = report.stoppedEarly ? `stopped early, ${report.roomsSkipped} planned copies not played`
+		: report.verdict === 'RUNNING' ? (report.userStopped ? 'no verdict: the batch was stopped before the card\'s next look, and a stop locks none'
+			: 'no verdict: the batch ran out of copies before the card\'s next look (invalid or lost copies use up pairs); a new batch under the same card starts its count again, so list more spare copies beyond maxPairs')
+			: 'played to the end';
+	const locked = report.lockedEarlier
+		? `; this folder already held this verdict${report.lockedCardDiffers ? `, locked under card ${report.lockedCard ?? '(unknown)'}` : ''}, and it stands` : '';
+	return `card ${report.cardHash} (${report.rule}, ${card.question ?? 'no question'}): ${report.verdict} on ${report.newArm} v ${report.oldArm} after ${report.pairs} pairs (${report.wins} won, ${report.losses} lost, ${report.ties} tied${report.unknownPairs ? `; ${report.unknownPairs} unknown, not counted` : ''})${locked}; ${stop}${after}`;
 }
