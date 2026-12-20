@@ -131,9 +131,13 @@ test('roomPairs: arms of one room copy pair row by row; an invalid new-arm row i
 	assert.deepEqual([playing.map(p => p.key), playing.pending], [['a.c1#1', 'b.c1#1'], 'c.c1']);
 	const ended = roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, plan: { names: ['a.c1', 'b.c1', 'c.c1', 'a.c2'], ended: true } });
 	assert.deepEqual(ended.map(p => [p.key, p.outcome]), [['a.c1#1', 1], ['b.c1#1', 0], ['c.c1#1', null], ['a.c2#1', -1]]);
-	// A row the new arm never wrote beside an old row is an unknown run of the new arm, counted at its worst.
-	const short = [{ room: 'r', copy: 1, arm: 'new', verdict: 'PASS' }, { room: 'r', copy: 1, arm: 'old', verdict: 'FAIL' }, { room: 'r', copy: 1, arm: 'old', verdict: 'PASS' }, { room: 'r', copy: 1, arm: 'old', verdict: 'FAIL' }];
-	assert.deepEqual(roomPairs(short, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } }).map(p => [p.key, p.newOnlyUnknown, p.outcome]), [['r.c1#1', false, 1], ['r.c1#2', true, -1], ['r.c1#3', true, 0]]);
+	// A room with more than one result row on an arm is refused: its rows come in the order its cases finished, so
+	// pairing them by position could pair different cases (the same 6 passes and 6 fails in opposite orders read as 6 wins
+	// then 6 losses).
+	const lanes = arm => ['PASS', 'PASS', 'FAIL', 'FAIL'].map(verdict => ({ room: 'r', copy: 1, arm, verdict }));
+	assert.throws(() => roomPairs([...lanes('new'), ...lanes('old').reverse()], { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } }), /r\.c1 gave 4 result rows on one arm: a room with more than one result row cannot be judged yet/);
+	const short = [{ room: 'r', copy: 1, arm: 'new', verdict: 'PASS' }, { room: 'r', copy: 1, arm: 'old', verdict: 'FAIL' }, { room: 'r', copy: 1, arm: 'old', verdict: 'PASS' }];
+	assert.throws(() => roomPairs(short, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } }), /gave 2 result rows on one arm/);
 	// A time card on rooms must say which row field it measures; deaths are never read as a time.
 	assert.throws(() => roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'time' } }), /metric.field/);
 });
@@ -243,6 +247,8 @@ test('card numbers are range-checked: a percentage, overlapping error rates or a
 		assert.ok(cardProblems(card(extra)).length > 0, JSON.stringify(extra));
 	}
 	assert.deepEqual(cardProblems(card({ alpha: 0.1, beta: 0.1, theta1: 0.7 })), []);
+	// A card whose rule would pass two identical arms more often than its alpha is refused (beta 0.8: 14% at alpha 5%).
+	assert.ok(cardProblems(card({ base: 0.5, bar: 0.3, beta: 0.8, maxPairs: 40 })).some(p => /passes two identical arms 1\d\.\d% of the time at worst, above its alpha 5%/.test(p)));
 });
 
 test('backtest counts every pair played up to the stop, unknown ones too', () => {
