@@ -130,8 +130,8 @@ const hasYield = (args) => args.some((arg) => arg.includes('default_exec_yield_t
 test('the launch adds the long exec yield only when the launch profile carries the switch', () => {
 	assert.deepEqual(codexExecYieldArgs(sol), []);
 	assert.deepEqual(codexExecYieldArgs({ ...sol, longExecYield: true }), yieldArg(CODE_MODE_EXEC_YIELD_MS));
-	assert.deepEqual(resolveCodexLaunch(sol, { platform: 'linux' }).args, buildCodexArgs(sol));
-	assert.deepEqual(resolveCodexLaunch({ ...sol, longExecYield: true }, { platform: 'linux' }).args, [...buildCodexArgs(sol), ...yieldArg(CODE_MODE_EXEC_YIELD_MS)]);
+	assert.deepEqual(resolveCodexLaunch(sol, { platform: 'linux', env: {} }).args, buildCodexArgs(sol));
+	assert.deepEqual(resolveCodexLaunch({ ...sol, longExecYield: true }, { platform: 'linux', env: {} }).args, [...buildCodexArgs(sol), ...yieldArg(CODE_MODE_EXEC_YIELD_MS)]);
 });
 
 test('codex.longExecYield reaches the Codex launch from the coordinator environment through the filtered game environment', async () => {

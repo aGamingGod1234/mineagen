@@ -313,7 +313,8 @@ test('no new mob range, health level or food level is set from a number outside 
 // files at once, and failing on the lower side would turn main red when two of them land together.
 const SLACK = 50;
 const LINE_CAPS = {
-	'coordinator/src/dynamic-main.mjs': 5_345,
+	// 5_355: the codex.longExecYield switch reads once at start and rides the Codex launch profile (#492).
+	'coordinator/src/dynamic-main.mjs': 5_355,
 	'coordinator/src/native-tool-runtime.mjs': 4_510,
 };
 
