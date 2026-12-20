@@ -15,13 +15,12 @@ import { doorOn, NETHER_FOOD_POINTS, netherFoodNeed } from '../skill-fits.mjs';
  *
  * beforeOrder(stage, request, record):
  * - 'order': the model's call as it arrives. End bucket move, then the Nether kit check, then the portal or descent
- *   stock turn, then the eye-throw watch. Returns { request, turned, eyeThrow, did } synchronously when no habit has
+ *   stock turn, then the eye-throw watch. Returns { request, turned, eyeThrow } synchronously when no habit has
  *   to move the body (no extra tick: one once let a disposed lifecycle's successor slip past its fence), else a promise of it.
  * - 'after': a call whose `after` predecessor succeeded. Kit check and stock turns only.
  * - 'dispatch': at body dispatch, after the step, inspectAfter and reflex wrappers are unwrapped. Rest-first after a
  *   night respawn. Returns null synchronously when it cannot apply, else a promise of null or
- *   { goOn, note, result?, did }.
- * `did` names each habit that acted, in order.
+ *   { goOn, note, result? }. Each habit that acts traces itself.
  *
  * The body port is the runtime's: latest sample entry, who holds the body, the lifecycle epoch, and the calls a habit
  * makes (observe, inspect, executeAction, withBlockingToolRun, searchBody, knownSources, trace).
@@ -48,7 +47,10 @@ const DESCENT_Y = 48;
 // Obtains that mine underground: the kit's iron, the frame's obsidian and lava, diamonds.
 const DESCENT_ITEMS = /^(?:minecraft:)?(?:obsidian|crying_obsidian|lava_bucket|raw_iron|iron_ingot|iron_pickaxe|diamond|diamond_pickaxe)$/;
 const DESCENT_FINDS = /^(?:minecraft:)?(?:lava|obsidian|[a-z_]*_ore)$/;
+/** A night's wait in a hole: about 575 s from dusk to dawn at 20 ticks a second. */
 const REST_FIRST_MS = 600_000;
+// end.bucketHotbar: body calls that may wait for the End bucket move first, the inventory actions that never do, and
+// the most moves that do not succeed per goal before it stops trying.
 const END_BUCKET_KINDS = new Set(['gather', 'find', 'obtain', 'lookAround']);
 const INVENTORY_ACTIONS = new Set(['select_tool', 'select_item', 'equip_item', 'drop_item', 'menu_click', 'chat', 'craft', 'furnace_transaction', 'use_item']);
 const END_BUCKET_TRIES = 3;
@@ -84,8 +86,8 @@ export class Habits {
 		const bucketFirst = stage === 'order' ? this.#endBucketFirst(request, record) : null;
 		if (bucketFirst !== null) return this.#orderAfterMove(stage, request, record, bucketFirst);
 		const checkingKit = this.#netherKitGate(record, request);
-		if (checkingKit !== null) return checkingKit.then(netherKit => this.#settleOrder(stage, request, record, netherKit, []));
-		return this.#settleOrder(stage, request, record, null, []);
+		if (checkingKit !== null) return checkingKit.then(netherKit => this.#settleOrder(stage, request, record, netherKit));
+		return this.#settleOrder(stage, request, record, null);
 	}
 
 	/** eyes.pickup after an order that beforeOrder watched (its eyeThrow); returns the result, with eyePickup when it ran. */
@@ -115,19 +117,16 @@ export class Habits {
 		await bucketFirst;
 		const checkingKit = this.#netherKitGate(record, request);
 		const netherKit = checkingKit === null ? null : await checkingKit;
-		return this.#settleOrder(stage, request, record, netherKit, ['end_bucket']);
+		return this.#settleOrder(stage, request, record, netherKit);
 	}
 
-	#settleOrder(stage, request, record, netherKit, did) {
+	#settleOrder(stage, request, record, netherKit) {
 		const kitReady = netherKit === KIT_READY;
 		const gated = stage === 'after' || request.tool.after === undefined;
 		const turned = gated ? (kitReady || netherKit === KIT_RELEASED_SHORT ? null : netherKit) ?? this.#portalStockGate(record, request, { kitReady }) ?? this.#descentStockGate(record, request) : null;
-		if (netherKit !== null) did.push(kitReady ? 'nether_kit_ready' : netherKit === KIT_RELEASED_SHORT ? 'nether_kit_released_short' : 'nether_kit');
-		if (turned !== null && turned !== netherKit) did.push(turned.habit);
 		const next = turned === null ? request : turned.request;
 		const eyeThrow = stage === 'order' && turned === null ? this.#eyeThrowBefore(next, record) : null;
-		if (eyeThrow !== null) did.push('eye_watch');
-		return { request: next, turned, eyeThrow, did };
+		return { request: next, turned, eyeThrow };
 	}
 
 	/** eyes.pickup: what an eye throw by the model's own act or sequence starts from (eyes held, flight receipts seen). */
@@ -369,7 +368,7 @@ export class Habits {
 		// The planner sized this call's lease from the walk (about 20 s), and in room ai-stock-portal its expiry cancelled
 		// both turned obtains about 20 s into the hunt (PLANNING_LEASE_EXPIRED): the lease now covers the obtain.
 		try { request.extendLease?.(obtain.arguments.timeoutMs); } catch { /* the lease is the planner's */ }
-		return { request: { ...request, tool: obtain }, note, habit: 'portal_stock' };
+		return { request: { ...request, tool: obtain }, note };
 	}
 
 	/**
@@ -412,7 +411,7 @@ export class Habits {
 		const note = `Stock food first on the surface: ${stock.line.replace(/^usual next step: /, '')}. The ${what} call that went down became this obtain; go down again when it ends.`;
 		this.#body.trace('native_descent_stock_turned', { agentId: record.agentId, goalRevision: record.goalRevision, kind: what, item: stock.item, count: stock.count, turn: turns + 1 });
 		try { request.extendLease?.(obtain.arguments.timeoutMs); } catch { /* the lease is the planner's */ }
-		return { request: { ...request, tool: obtain }, note, habit: 'descent_stock' };
+		return { request: { ...request, tool: obtain }, note };
 	}
 
 	/**
@@ -445,9 +444,9 @@ export class Habits {
 		if (['SUCCEEDED', 'FAILED', 'TIMED_OUT'].includes(result?.state) && result?.reasonCode !== 'AGENT_DEAD') {
 			// The rest may have spent the lease; the errand starts now with its own.
 			try { request.renewLease?.(); } catch { /* the lease is the planner's */ }
-			return { goOn: true, note, did: ['rest_first'] };
+			return { goOn: true, note };
 		}
-		return { goOn: false, note, did: ['rest_first'], result: result !== null && typeof result === 'object'
+		return { goOn: false, note, result: result !== null && typeof result === 'object'
 			? { ...result, message: `${note}; ${result.message ?? ''}; your ${tool.kind === 'action' ? tool.actionType : tool.kind} did not start: decide, then carry on` } : result };
 	}
 }
