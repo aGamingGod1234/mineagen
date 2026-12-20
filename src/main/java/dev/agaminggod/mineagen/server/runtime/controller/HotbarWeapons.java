@@ -29,10 +29,7 @@ public final class HotbarWeapons {
 		return hotbar;
 	}
 
-	/**
-	 * Whether a fight must choose its weapon slot again: none chosen yet, or the chosen slot no longer holds a weapon
-	 * (it broke or was moved). A chosen bare hand (rank 0) re-checks each time, which is cheap and keeps the slot.
-	 */
+	/** A fight re-picks its weapon when none is chosen yet or the chosen slot no longer holds one (broke or moved). */
 	public static boolean needsReselection(int cachedSlot, int liveRank) {
 		return cachedSlot < 0 || liveRank == 0;
 	}

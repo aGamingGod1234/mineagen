@@ -19,9 +19,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Pure geometry behind fight_target's reachability check: which cells a player could stand in and still reach the
- * target's hitbox, and what a finished bounded search over the terrain the player has seen says about getting to one.
- * It only answers "can the chosen target be reached on foot"; the model still decides what to do about it.
+ * Geometry behind fight_target's reachability check: which cells reach the target's hitbox, and what a bounded search
+ * over seen terrain says about getting to one.
  */
 public final class MeleeReach {
 	/** Player eye height above the feet while standing. */
@@ -36,18 +35,12 @@ public final class MeleeReach {
 	}
 
 	/**
-	 * REACHABLE: a route ends on a reach cell. UNREACHABLE: the whole area the player can walk from here is known and
-	 * was searched, and none of it is within reach.
- UNSEEN: no route through seen terrain, but the walkable area runs on
-	 * into unseen or unloaded cells or past the search box, so a route may exist there. UNKNOWN: the search did not
-	 * finish (cap, invalid start); nothing is decided.
+	 * UNREACHABLE: the whole walkable area is known and none is in reach. UNSEEN: it runs on into unseen cells, so a route
+	 * may exist. UNKNOWN: the search did not finish.
 	 */
 	public enum Verdict { REACHABLE, UNREACHABLE, UNSEEN, UNKNOWN }
 
-	/**
-	 * Cells (feet positions) a player can stand, swim or climb in with the target's box within {@code reach} of the
-	 * eyes. Scans only a small box around the target, so it costs a few hundred cell reads.
-	 */
+	/** Scans only a small box around the target: a few hundred cell reads. */
 	public static Set<GridPosition> reachCells(WalkabilityView view, double minX, double minY, double minZ,
 			double maxX, double maxY, double maxZ, double reach) {
 		ReachCells cells = new ReachCells(minX, minY, minZ, maxX, maxY, maxZ, reach);
@@ -56,10 +49,8 @@ public final class MeleeReach {
 	}
 
 	/**
-	 * {@link #reachCells} as resumable work: each cell close enough to reach from claims one unit of work (the caller's
-	 * share of the tick), so many fights checking at once spread the scan over ticks. Distance is checked before any
-	 * terrain read. A cell whose footing could not be decided because a cell it needs is unknown is counted
-	 * ({@link #undetermined}): with no known spot in reach, such a cell means a spot may exist out of sight.
+	 * {@link #reachCells} as resumable work, so many fights spread the scan over ticks; undecided cells count toward
+	 * {@link #undetermined}.
 	 */
 	public static final class ReachCells {
 		private final double minX, minY, minZ, maxX, maxY, maxZ, reach;
@@ -148,7 +139,6 @@ public final class MeleeReach {
 			return cells;
 		}
 
-		/** Cells in reach whose footing depends on a cell the player does not know. */
 		public int undetermined() {
 			return undetermined;
 		}
@@ -180,15 +170,14 @@ public final class MeleeReach {
 		return unknown[0] ? null : Boolean.FALSE;
 	}
 
-	/** Search box half-size for a target this far away (blocks, 3D). */
 	public static int searchRadius(double distance) {
 		int wanted = (int) Math.ceil(distance) + 8;
 		return Math.max(MIN_SEARCH_RADIUS, Math.min(MAX_SEARCH_RADIUS, wanted));
 	}
 
 	/**
-	 * Reads a bounded search (see {@link Verdict}). {@code boundaryReached}: a legal move left the search box.
-	 * {@code openUnknown}: the search ran into an unknown cell beside known open space ({@link ObservedTerrain}).
+	 * {@code boundaryReached}: a legal move left the search box; {@code openUnknown}: it met an unknown cell beside known
+	 * open space.
 	 */
 	public static Verdict verdict(PathPlan plan, boolean finished, int retainedNodes, Set<GridPosition> goals,
 			boolean boundaryReached, boolean openUnknown) {

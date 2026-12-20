@@ -9,8 +9,8 @@ import { getSwitch } from './switches.mjs';
 const AGENTS_TEMPLATE = 'AGENTS.md';
 const SKILL_TEMPLATE = path.join('.codex', 'skills', 'minecraft-control', 'SKILL.md');
 const CONTROL_REFERENCE_TEMPLATE = path.join('.codex', 'skills', 'minecraft-control', 'references', 'control-reference.md');
-// The in-game instructions as portal.door and prep.rulesOff change them. The file keeps the default text; the
-// workspace copy swaps these sentences, so an arm's saved workspace AGENTS.md shows what that arm read.
+// The in-game instructions as portal.door and prep.rulesOff change them: the workspace copy swaps these sentences,
+// so an arm's saved workspace AGENTS.md shows what that arm read.
 const KIT_RULE = 'Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots, equip a shield in the off hand, and stock 16–32 cooked food or at least 128 prepared food points.';
 const DOOR_FOOD = 'cross with the food you carry: cook raw meat you hold if a furnace is at hand, and with no food at all take one meal from animals already in view. Never leave a lit portal to hunt.';
 const DOOR_RULE = `Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots and equip a shield in the off hand, then ${DOOR_FOOD}`;
@@ -54,14 +54,11 @@ export class MinecraftAgentWorkspace {
 	#preparationSignal = null;
 	#codexHomeSanitized = false;
 	#lastSyncedSourceAuthHash = undefined;
-	// The isolated login of each account this workspace switched away from, so a switch back resumes its own refreshed
-	// tokens instead of the source copy whose refresh token the isolated home may have already rotated.
+	// The isolated login of each account switched away from, so a switch back resumes its own refreshed tokens.
 	#leftAccountAuth = new Map();
-	// The sign-in folder the isolated login was last synced from. Only a move to another folder (account failover) lets a
-	// different account replace the isolated login; within one folder an independent login on another account is kept.
+	// Only a move to another sign-in folder (account failover) lets a different account replace the isolated login.
 	#lastSourceHome = undefined;
-	// Each DACL repair starts PowerShell. The home is secured once per instance, before anything is written into it;
-	// files created there inherit its owner-only entry, and auth.json is re-secured and verified after each rewrite.
+	// Each DACL repair starts PowerShell, so the home is secured once per instance; files created there inherit its owner-only entry.
 	#codexHomeSecured = false;
 	#authSecured = false;
 
@@ -117,8 +114,7 @@ export class MinecraftAgentWorkspace {
 		const signal = this.#preparationSignal;
 		signal?.throwIfAborted();
 		const pending = this.fs[method](...args);
-		// Reads and recursive creation of these fixed directories can finish late without overwriting a successor. Keep file
-		// mutations serialized until the OS operation settles; aborting a Promise does not cancel a rename.
+		// Keep file mutations serialized until the OS operation settles; aborting a Promise does not cancel a rename.
 		const result = signal && ['readFile', 'readdir', 'mkdir'].includes(method)
 			? await abandonablePreparationRead(pending, signal)
 			: await pending;
@@ -144,8 +140,7 @@ export class MinecraftAgentWorkspace {
 			this.#codexHomeSanitized = true;
 		}
 		await this.#syncAuth(sourceCodexHome);
-		// Repairs an auth.json this instance has not secured yet (one written earlier, or by an older version) and verifies
-		// a freshly written one; an unchanged, already secured file costs nothing.
+		// Repairs an auth.json this instance has not secured yet and verifies a freshly written one.
 		const isolatedAuth = path.join(this.codexHome, 'auth.json');
 		if (this.platform === 'win32' && !this.#authSecured && await this.#readOptionalAuth(isolatedAuth) !== null) {
 			await this.#securePrivate(isolatedAuth, false);
@@ -235,8 +230,7 @@ export class MinecraftAgentWorkspace {
 			});
 			return;
 		}
-		// Account failover pointed the workspace at another sign-in folder: the isolated login belongs to the old account and
-		// is replaced, however recently it refreshed.
+		// Account failover pointed the workspace at another sign-in folder: the old account's isolated login is replaced.
 		const sourceAccount = authAccount(sourceContent);
 		const isolatedAccount = authAccount(isolatedContent);
 		if (switchedHome && sourceAccount !== null && isolatedAccount !== null && sourceAccount !== isolatedAccount) {
@@ -247,8 +241,7 @@ export class MinecraftAgentWorkspace {
 			this.#leftAccountAuth.delete(sourceAccount);
 			return;
 		}
-		// Both homes may refresh the same login independently. Prefer the more recent
-		// refresh even when the source file itself has not changed since the last sync.
+		// Both homes may refresh the same login independently: prefer the more recent refresh.
 		if (hasNewerSourceAuth(sourceContent, isolatedContent)) {
 			await this.#commitSourceAuthHash(sourceHash, () => this.#replaceCredential(sourceContent, destination));
 			return;
@@ -265,8 +258,8 @@ export class MinecraftAgentWorkspace {
 	async #commitSourceAuthHash(hash, mutate = async () => {}) {
 		const signal = this.#preparationSignal;
 		signal?.throwIfAborted();
-		// prepare's queue owns this bounded auth/ownership commit. Once it starts, finish both durable and in-memory bookkeeping
-		// before surfacing cancellation; otherwise a successful auth rename looks like an independent login on retry.
+		// Once this commit starts, finish durable and in-memory bookkeeping before surfacing cancellation, or a successful auth
+		// rename looks like an independent login on retry.
 		this.#preparationSignal = null;
 		try {
 			await mutate();

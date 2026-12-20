@@ -1,12 +1,8 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 /**
- * fight_until's cleared area: after at least one kill, a look around that finds no mob of the type left ends the call
- * with what it got, as a player who has cleared a herd moves on, instead of looking around the empty area for the full
- * {@link ServerFightUntilController#NO_TARGET_MS}. The quiet time starts at the first tick of looking around after the
- * last seen target or the last tick the body was busy (walking back to its spot, drops waiting for a hostile to leave, a
- * passed-over mob still in view), and restarts after ticks spent elsewhere; the look-around turns count from then too,
- * so a mob behind the body is looked for before the area counts as cleared.
+ * fight_until's cleared area: after a kill, a look around that finds no mob of the type left ends the call, as a player
+ * moves on from a cleared herd, instead of waiting {@link ServerFightUntilController#NO_TARGET_MS}.
  */
 final class AreaCleared {
 	/** The look around takes at least this long. */
@@ -24,13 +20,7 @@ final class AreaCleared {
 	private long lastObservedMs = Long.MIN_VALUE / 2;
 	private int fromStep;
 
-	/**
-	 * Zero kills keeps the long wait (nothing was found yet, so the herd may still come into view). Blazes keep it too:
-	 * they come from fortress spawners, which keep making more, and nothing handles spawners yet. So does roof:true: from
-	 * inside the shelter the body sees out only through its doorway, so a look around there cannot show the area clear.
-	 * Roaming enderman hunts (open ground, no spot) keep walking on to remembered sightings instead: a hunt finds endermen
-	 * one at a time, so one kill does not clear the area.
-	 */
+	/** Zero kills or {@code waitsForMore} (spawners, a roofed body, roaming hunts) keeps the long wait. */
 	static boolean applies(int kills, boolean waitsForMore) {
 		return kills > 0 && !waitsForMore;
 	}
@@ -40,10 +30,7 @@ final class AreaCleared {
 		busyMs = elapsedMs;
 	}
 
-	/**
-	 * One tick of looking around between targets, before its turn. Returns how long the body has looked around once the
-	 * area counts as cleared, else -1.
-	 */
+	/** One tick of looking around between targets: how long it looked once the area counts as cleared, else -1. */
 	long observe(int kills, boolean waitsForMore, long elapsedMs, long lastTargetMs, boolean busyNow, int lookStep) {
 		if (!applies(kills, waitsForMore)) return -1L;
 		if (busyNow) busyMs = elapsedMs;

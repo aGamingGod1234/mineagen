@@ -17,10 +17,8 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The optional {@code collect:true} after a kill: walks to each drop the player saw fall, one at a time, by the same
- * route pick_up_item takes (navigation over seen, hazard-free footing; a blaze rod is followed on the shooter's deck),
- * and reports what came into the inventory or why a drop was left: it burns in lava or fire below, the inventory has
- * no room, the route failed, or the collect time ran out.
+ * The optional {@code collect:true} after a kill: walks to each drop the player saw fall by pick_up_item's route, and
+ * reports what it took or why a drop was left (burning, no room, no route, out of time).
  */
 public final class KillDropCollector {
 	public static final long COLLECT_BUDGET_MS = 15_000L;
@@ -38,17 +36,10 @@ public final class KillDropCollector {
 	private long routeTick;
 	private final java.util.Set<UUID> built = new java.util.HashSet<>();
 	private boolean crouched;
-	/** Set by {@link #makingRoom}: who may Q-drop junk to make room for a drop; null leaves a drop with no room behind. */
 	private java.util.function.Predicate<ServerPlayer> mayDrop;
 	private int roomStacks;
-	/** Set by {@link #refusingLavaGaps}: each drop's pickup walk refuses to jump a gap floored by lava (mine_vein's ore collect). */
 	private boolean refuseLavaGaps;
-	/**
-	 * A drop that fell over an edge below the feet: the pickup walk stops at the brink, which will not step off onto
-	 * ground it has not seen (22 Nov checkpoints: a rod fell off a fortress deck, the walk timed out at the brink and the
-	 * rod was left). As a player does, the body looks down at the drop from where the walk stopped, so the ground under
-	 * it is seen, then walks again once. The drop being looked at, the ticks spent, and the drops already looked for.
-	 */
+	/** A drop over an edge: the walk stops at the brink, the body looks down at it as a player does, then walks again. */
 	private UUID lookingDown;
 	private int lookTicks;
 	/** The step up to the brink before the look down: from 1.5 blocks back the edge hides the floor below. */
@@ -82,7 +73,7 @@ public final class KillDropCollector {
 		return this;
 	}
 
-	/** Q-drop up to {@link #ROOM_STACKS} junk stacks when a drop does not fit (1b): a full inventory left most lost loot. */
+	/** Q-drop up to {@link #ROOM_STACKS} junk stacks when a drop does not fit. */
 	public KillDropCollector makingRoom(java.util.function.Predicate<ServerPlayer> mayDrop) {
 		this.mayDrop = mayDrop;
 		return this;
@@ -202,24 +193,20 @@ public final class KillDropCollector {
 	/** Junk a player throws away for loot, the dig_to discard list (ServerDigController's hints). */
 	static final java.util.Set<String> JUNK = java.util.Set.of("minecraft:cobblestone", "minecraft:cobbled_deepslate", "minecraft:diorite",
 			"minecraft:andesite", "minecraft:granite", "minecraft:tuff", "minecraft:dirt", "minecraft:gravel");
-	/** Junk blocks kept for pillars, bridges and shelters, all kinds together (obtain keeps 16 cobble the same way). */
+	/** Junk blocks kept for pillars, bridges and shelters, all kinds together. */
 	static final int KEEP_BLOCKS = 16;
 	/** Stacks one collector run may throw away. */
 	static final int ROOM_STACKS = 2;
 
 	/**
-	 * The main-inventory slot (0..35) to Q-drop for room, or -1: a junk stack, only while {@link #KEEP_BLOCKS} junk
-	 * blocks of any kind stay for building, and never to take junk (one block kind for another is no gain); the
-	 * smallest such stack, then the lowest slot.
+	 * The main-inventory slot to Q-drop for room, or -1: the smallest junk stack that still leaves {@link #KEEP_BLOCKS}
+	 * for building, never to take junk (one block kind for another is no gain).
 	 */
 	static int junkSlot(String[] ids, int[] counts, String collecting) {
 		return junkSlot(ids, counts, collecting, JUNK);
 	}
 
-	/**
-	 * {@link #junkSlot(String[], int[], String)} over the kinds in {@code junk}: dig_to's make-room uses the call's own
-	 * discard list, so a dig throws only what the caller named and still keeps {@link #KEEP_BLOCKS} of them.
-	 */
+	/** As {@link #junkSlot(String[], int[], String)} over {@code junkKinds}: dig_to throws only what its caller named. */
 	static int junkSlot(String[] ids, int[] counts, String collecting, java.util.Set<String> junkKinds) {
 		if (collecting == null || junkKinds.contains(collecting)) return -1;
 		int junk = 0;
@@ -264,13 +251,10 @@ public final class KillDropCollector {
 		return dropped.isEmpty() ? null : "made room: dropped " + String.join(", ", dropped);
 	}
 
-	/** collect:false (ExamplePlayer, Oct 29): the body does not leave to collect while a hostile is within this many blocks. */
+	/** collect:false: the body does not leave to collect while a hostile is within this many blocks. */
 	public static final double CLEAR_RANGE = 16.0D;
 
-	/**
-	 * The nearest hostile within {@link #CLEAR_RANGE} with a clear line to the body or that hurt it in the last 3 s (a blaze
-	 * behind a wall still firing), as "minecraft:blaze 7.2 blocks away"; null when the area is clear to walk out for drops.
-	 */
+	/** The nearest hostile within {@link #CLEAR_RANGE} in clear sight or that hurt the body in 3 s; null when clear. */
 	public static String hostileNear(ServerPlayer player) {
 		net.minecraft.world.entity.LivingEntity hurtBy = player.getLastHurtByMob();
 		boolean recent = hurtBy != null && hurtBy.isAlive() && player.tickCount - player.getLastHurtByMobTimestamp() <= 60;
@@ -302,11 +286,7 @@ public final class KillDropCollector {
 		if (brinkStep != null) { brinkStep.cancel(player); brinkStep = null; }
 	}
 
-	/**
-	 * The last spot on the body's own floor along the line toward a drop below it, 0.3 short of the edge: the column
-	 * under each step is checked in the world as the body has walked it (its own floor), or null when the drop is not
-	 * past an edge of that floor within 4 blocks.
-	 */
+	/** The last spot on the body's floor toward a drop below, 0.3 short of the edge; null if no edge within 4 blocks. */
 	private static Vec3 brink(ServerPlayer player, Vec3 drop) {
 		double dx = drop.x - player.getX(), dz = drop.z - player.getZ();
 		double length = Math.hypot(dx, dz);

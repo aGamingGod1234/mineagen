@@ -20,16 +20,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * Terrain as the player knows it ({@link SeenTerrain}: seen now, touched, or remembered from the last 10 s as it looked
- * then), for fight and flee. A cell nobody knows reads as unknown ({@link Cell#UNLOADED}, which every rule refuses), so
- * hidden ramps, floors and drops never shape a route or a refusal. One view keeps the value each cell first read as,
- * so a check that spans ticks judges one consistent picture. A read that puts an unknown cell beside a known open one
- * (air, water, a ladder) marks where a route could continue out of sight: a search that ran into one cannot claim the
- * target is unreachable. A view made for a check also notes the facts known when it began, so the check can tell
- * whether what the player knows of the cells it read has changed since (never whether the hidden world has).
- * Traversal follows navigation's rules ({@link MinecraftNavigationWorld}: no jump from honey or cobweb, slow ground,
- * lava beside a cell, fire a gap jump clears, magma safe for a protected body) read from the known block states; a
- * rule that needs a cell nobody knows keeps the plain default, never the hidden value.
+ * Terrain as the player knows it ({@link SeenTerrain}), for fight and flee. Unknown cells read as {@link Cell#UNLOADED},
+ * which every rule refuses; one view keeps each cell's first read so a check spanning ticks sees one picture.
  */
 final class ObservedTerrain implements WalkabilityView {
 	private static final int[][] FACES = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
@@ -103,10 +95,7 @@ final class ObservedTerrain implements WalkabilityView {
 		return onLevel(y, 0);
 	}
 
-	/**
-	 * As {@link #onLevel(int)}, also standing up to {@code band} blocks above or below the deck: one-block steps up and
-	 * drops are planned between those levels, never gap jumps, swims or climbs.
-	 */
+	/** As {@link #onLevel(int)}, standing up to {@code band} above or below: steps and drops only, never gap jumps, swims or climbs. */
 	ObservedTerrain onLevel(int y, int band) {
 		movementLevel = y;
 		levelBand = Math.max(0, band);
@@ -201,7 +190,6 @@ final class ObservedTerrain implements WalkabilityView {
 		return this;
 	}
 
-	/** A view for a pure check over {@code memory}. */
 	static ObservedTerrain forCheck(Known known, SeenTerrain.Memory<?> memory) {
 		return new ObservedTerrain(known, new Facts() {
 			@Override
@@ -216,15 +204,11 @@ final class ObservedTerrain implements WalkabilityView {
 		});
 	}
 
-	/**
-	 * A view over a plain terrain model for pure checks: {@code sight} says which cells the eye sees at {@code tick};
-	 * {@code memory} carries what earlier views saw (pass the same one to model a later look).
-	 */
+	/** A view over a plain terrain model: {@code sight} is what the eye sees at {@code tick}, {@code memory} what earlier views saw. */
 	static ObservedTerrain over(WalkabilityView world, SeenTerrain.Memory<Cell> memory, long tick, Predicate<GridPosition> sight) {
 		return new ObservedTerrain(known(reader(world, memory, tick, sight)), null);
 	}
 
-	/** A reader over a plain terrain model whose eye sees {@code sight} at {@code tick}. */
 	static SeenTerrain.Reader<Cell> reader(WalkabilityView world, SeenTerrain.Memory<Cell> memory, long tick, Predicate<GridPosition> sight) {
 		return new SeenTerrain.Reader<>(memory, new SeenTerrain.Source<>() {
 			@Override
@@ -240,7 +224,6 @@ final class ObservedTerrain implements WalkabilityView {
 		}, tick, null);
 	}
 
-	/** Cells as {@code reader} knows them. */
 	static Known known(SeenTerrain.Reader<Cell> reader) {
 		return new Known() {
 			@Override public Cell cellAt(GridPosition position) { return reader.known(position.x(), position.y(), position.z()); }
@@ -313,10 +296,7 @@ final class ObservedTerrain implements WalkabilityView {
 		return MinecraftNavigationWorld.classifyCell(support, supportShape, false) == Cell.SAFE_SUPPORT;
 	}
 
-	/**
-	 * Reads later cells through {@code now} (a check spanning ticks looks through the current tick's eyes); cells
-	 * already read keep the value they read as.
-	 */
+	/** Later cells are read through {@code now}; cells already read keep their value. */
 	void rebind(Known now) {
 		known = Objects.requireNonNull(now, "now must not be null");
 	}
@@ -502,11 +482,7 @@ final class ObservedTerrain implements WalkabilityView {
 		return unknownReads;
 	}
 
-	/**
-	 * Before a check reads on (after {@link #rebind}): notes whether the player learned something new, since the last
-	 * {@link #endSlice}, about a cell this view read: seen or touched since, it now reads otherwise (newly seen, or seen
-	 * changed). Only facts acquired in between are compared, not every cell read; changes nobody perceived never count.
-	 */
+	/** Notes whether the player learned something new about a cell this view read since {@link #endSlice}; unperceived changes never count. */
 	void beginSlice() {
 		if (facts == null || stale) return;
 		stale = facts.changedSince(stamp, key -> {
@@ -524,10 +500,7 @@ final class ObservedTerrain implements WalkabilityView {
 		if (facts != null) stamp = facts.now();
 	}
 
-	/**
-	 * False once {@link #beginSlice} found the player had learned something new about a cell this view read: an answer
-	 * built on these reads should be checked again.
-	 */
+	/** False once {@link #beginSlice} found news about a cell this view read: an answer built on it should be checked again. */
 	boolean unchanged() {
 		return !stale;
 	}

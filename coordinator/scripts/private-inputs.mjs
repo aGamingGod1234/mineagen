@@ -7,8 +7,8 @@ import test from 'node:test';
 const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
 const ARCHIVE_MANIFEST = 'rundata-manifest.json';
 
-// ARENA_PRIVATE_INPUTS names the private archive root. Its recordings keep repository-relative paths either directly under
-// the root or in the one subfolder that carries the archive's rundata-manifest.json. Two such subfolders are an error, never a guess.
+// ARENA_PRIVATE_INPUTS names the private archive root. Recordings sit directly under it or in the one subfolder that
+// carries the archive's rundata-manifest.json. Two such subfolders are an error, never a guess.
 export function recordingsRoot(root = process.env.ARENA_PRIVATE_INPUTS) {
  if (!root) return null;
  const resolved = path.resolve(root);
@@ -70,8 +70,8 @@ const skipReason = (missing) => `private input unavailable; set ARENA_PRIVATE_IN
 const manifestFile = (moduleUrl) => path.relative(coordinatorRoot, fileURLToPath(moduleUrl)).split(path.sep).join('/');
 
 /**
- * A test that needs private inputs: test() when its manifest selection's inputs are here, a reported skip when they are
- * not, so `node --test <file>` run directly skips it as npm test does. The title must be the manifest entry's.
+ * Reports a skip when its inputs are missing, so `node --test <file>` run directly skips it as npm test does.
+ * The title must be the manifest entry's.
  */
 export function privateTest(title, ...rest) {
  const entry = manifestEntries().find((row) => row.test === title);

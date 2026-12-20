@@ -39,17 +39,15 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Holds a seen fortress spawner from a roofed cell. The body peeks out from the two-high doorway, fights there in
- * melee, seals the doorway to recover and leaves the spawner radius once it holds the requested rods.
+ * Holds a seen fortress spawner from a roofed cell: fights from the two-high doorway, seals it to heal, and leaves with
+ * the rods.
  */
 public final class ServerSpawnerHoldController implements ServerController {
 	private enum Phase { SCAN, APPROACH, UNBOX, SITE, CARVE, WALK, BUILD, LINTEL, ENTRY, HOLD }
 
 	/**
-	 * Where this body last held a spawner: the spawner, its cell and doorway. A player knows the spawner it just fought at
-	 * after a hand-back (out of food, a time cap), also from inside a walled-up cell where it is out of sight; a fight_until
-	 * reissued there resumes the hold in the same cell (round 3 live: a reissued call found no spawner in view from the
-	 * walled-in cell and stood there for 6 minutes seeing no blaze).
+	 * Where this body last held a spawner, so a fight_until reissued there (after running out of food or time) resumes in
+	 * the same cell.
 	 */
 	private record Held(BlockPos spawner, BlockPos cell, Direction opening, Direction mouth, boolean shielded) {
 	}
@@ -73,7 +71,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private final ServerFightUntilController.Roofing roofing;
 	private BlockPos spawner;
 	private int scanTicks;
-	/** No spawner found by looking round: the ordinary fight_until runs instead, under this controller. */
 	private ServerController fallback;
 	/** The fight_target form's ordinary fight, run when no hold applies here (no spawner or no cell site). */
 	private java.util.function.Supplier<ServerController> openFight;
@@ -90,7 +87,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private String fallbackWhy = "";
 	/** fight_target on this blaze, held from the cell: the hold ends when it dies (or is gone), not at a rod count. */
 	private LivingEntity target;
-	/** The fight_target form's open fight while healthy (open fight on). */
 	private ServerController openPart;
 	/** fight_target form: the call's end held back until the walled-up doorway is open again (the next call must see out). */
 	private TickResult pendingEnd;
@@ -119,9 +115,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private final List<BlockPos> triedSites = new ArrayList<>();
 	private final Set<BlockPos> triedApproaches = new java.util.HashSet<>();
 	private final Map<String, Integer> engineEnds = new LinkedHashMap<>();
-	/** Hits taken, by damage kind and where the body was (in the cell, or the phase and a rod trip). */
 	private final Map<String, Integer> hurts = new LinkedHashMap<>();
-	/** Health lost, by the last damage kind and where the body was: hit counts alone hid which hits cost health. */
 	private final Map<String, Float> lost = new LinkedHashMap<>();
 	private float lastHealth = -1.0F;
 	/** Health lost to hits (not burning) by game tick, for the rate the walk back is expected to cost: {tick, loss}. */
@@ -139,7 +133,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 	/** The margin ran out outside the cell: the heal starts on arrival whatever the health (up to TURTLE_DONE). */
 	private boolean coverWanted;
 	private int marginTurns;
-	/** Health at each heal start, for the receipt: the heal began at 2.4-8.3 before the turn-back counted the walk back. */
 	private final List<String> healStarts = new ArrayList<>();
 	private int turtleTicks, blockingTicks;
 	private final CombatInputLease fireInput = new CombatInputLease();
@@ -175,10 +168,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private long meleeHeldTick = Long.MIN_VALUE / 2;
 	private KillDropCollector collector;
 	/**
-	 * A rod that landed on a ledge above the feet (the platform round a fortress spawner, over the cell's floor) is
-	 * fetched by the count fight's ledge trip: up the steps, or a pillar beside the ledge, and back down to the cell.
-	 * Live (real fortress spawner room): the pickup refused such rods on every tick, 1,977 trips that stopped the fight
-	 * each time, 19 kills for 1 rod.
+	 * A rod on a ledge above the cell's floor is fetched by the count fight's ledge trip; the plain pickup never leaves
+	 * the floor.
 	 */
 	private LedgeFetch ledge;
 	private final Set<UUID> ledgeTried = new java.util.HashSet<>();
@@ -200,35 +191,22 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private int lastBoxSwings, lastBoxHeld, lastBoxDefends;
 	private int lastHurtTime;
 	private TickResult finished;
-	/** Game tick each blaze within SCAN was first seen charged (glowing) in its current charge. */
 	private final Map<UUID, Long> chargedSince = new java.util.HashMap<>();
 	private int bitesStopped;
 	/** Heal ticks the shield was asked up, and ticks the body was using an item then (by hand and item): a heal that never blocked needs both. */
 	private int shieldAsks, usingTicks;
 	private final Map<String, Integer> usedInHeal = new LinkedHashMap<>();
 	private final Map<String, Integer> healWinners = new LinkedHashMap<>();
-	/**
-	 * The heal walls the doorway up (sill and window, two blocks), as a player blocks themself in to heal: round 3 live,
-	 * every heal death came after the shield had worn out on 36-45 blocked fireballs through the doorway, so "shield up"
-	 * held an empty offhand and fireballs and fire took the last 11 health in the cell. Once healed, the two blocks are
-	 * mined out and the fight goes on from the same cell.
-	 */
+	/** The heal walls the doorway up, as a player blocks themself in: a shield heal wears the shield out on fireballs. */
 	private ServerController sealWork, reopenWork;
 	private boolean sealed, sealTried, reopening, skipLintel;
-	/**
-	 * Hurt before the cell stands (walking to the site or building under fire): the body walls itself in where it stands,
-	 * as a player blocks themself in, and heals there; that spot becomes the cell. Blaze spawner rooms: the deaths came
-	 * 6 s into the walk or build, 14 health lost to several blazes at once, before any cell stood.
-	 */
+	/** Hurt before the cell stands: wall in where the body stands and heal; that spot becomes the cell. */
 	private ServerController emergency;
 	private Direction emergencyOpening;
 	private BlockPos emergencyCell;
 	private long emergencyRetryTick;
 	private int emergencies;
-	/**
-	 * Part of the doorway placed (the sill) but its window still open: the heal stays the shield heal and the wall-in is
-	 * retried, and whatever stands is mined open after the heal. Only both blocks placed make the unshielded sealed heal.
-	 */
+	/** Only the sill placed: the heal stays the shield heal and the wall-in is retried. */
 	private boolean partlySealed;
 	private long sealRetryTick;
 	private int seals, reopens, reopenFails;
@@ -255,15 +233,11 @@ public final class ServerSpawnerHoldController implements ServerController {
 				arguments.has("timeoutMs") ? arguments.get("timeoutMs").getAsLong() : ServerFightUntilController.DEFAULT_TIMEOUT_MS);
 		this.elapsedTime = new ElapsedTimeAccumulator(now);
 		Arrays.fill(witherHits, Long.MIN_VALUE);
-		// The hold owns the body from the moment it is the active action: reflexes run before its first tick, and a
-		// retreat started then would walk the hurt body away instead of the wall-in.
+		// Reflexes run before the first tick, and a retreat started then would walk the hurt body away instead of walling in.
 		HOLDING.add(player.getUUID());
 	}
 
-	/**
-	 * The nearest fortress spawner (nether bricks beside it) within {@link SpawnerHold#SCAN} blocks that the body has
-	 * seen, or null. The world is scanned for spawner blocks; only one the body's own terrain view knows counts.
-	 */
+	/** The nearest fortress spawner within {@link SpawnerHold#SCAN} that the body's own terrain view knows, or null. */
 	public static BlockPos seenFortressSpawner(ServerPlayer player) {
 		return seenFortressSpawner(player, null);
 	}
@@ -289,17 +263,12 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return null;
 	}
 
-	/**
-	 * A fortress spawner this body saw in the last NOTICE_TICKS (5 minutes): a player who built cover between it and the
-	 * spawner still knows where the spawner is (blaze spawner cover room: the two cover blocks hid the spawner, the fight
-	 * ran in the open and died 4 of 4). Kept fresh by {@link #notice} once a second from the reflex engine.
-	 */
+	/** A fortress spawner seen in the last NOTICE_TICKS: a player who built cover still knows where it is. */
 	private record Noticed(BlockPos spawner, long tick) {
 	}
 	private static final Map<UUID, Noticed> NOTICED = new java.util.concurrent.ConcurrentHashMap<>();
 	private static final long NOTICE_TICKS = 6_000L;
 
-	/** Remembers a fortress spawner in view now (the reflex engine calls this once a second in the Nether). */
 	public static void notice(ServerPlayer player) {
 		if (player.level().dimension() != Level.NETHER) return;
 		BlockPos now = inViewFortressSpawner(player);
@@ -343,7 +312,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return this;
 	}
 
-	/** The ordinary fight with the time left ({@code elapsed} of the action spent), not a fresh timeout. */
 	private ServerController ordinaryFight(ServerPlayer player, long now, long elapsed) {
 		if (openFight != null) return openFight.get();
 		JsonObject left = model.deepCopy();
@@ -396,8 +364,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 			return stop(player, TickResult.failed("IN_LAVA", "Lava contact during the spawner hold", progress(player)));
 		if (pendingEnd != null) return closeOut(player, now);
 		boolean inCell = cell != null && phase == Phase.HOLD && player.blockPosition().equals(cell);
-		// The hold owns the body from its first tick to its hand-back: site walk, build, rod trips and the walk back
-		// included. Round 1 lost 3 of 4 deaths to default take-cover pausing the hold outside the cell and walking off.
+		// The hold owns the body until it hands back, so a take-cover reflex cannot pause it outside the cell and walk off.
 		HOLDING.add(player.getUUID());
 		senseHits(player, inCell);
 		senseCharges(player);
@@ -412,20 +379,16 @@ public final class ServerSpawnerHoldController implements ServerController {
 		if (spawner != null && blazeSeen(player)) lastBlazeMs = elapsed;
 		var seenSpawner = spawner == null ? null : SeenTerrain.of(player).known(spawner.getX(), spawner.getY(), spawner.getZ());
 		boolean spawnerGone = seenSpawner != null && !seenSpawner.is(Blocks.SPAWNER);
-		// The fight_target form ends at its own timeout with fight_target's code (the hold's own is FIGHT_UNTIL_TIMED_OUT).
-		// A kill's drop look and pickup under way (the open fight's, or the hold's own) finish first, up to 10 s past it.
-		// The open fight's own after-kill work (drop look, pickup) gets 10 s from the kill. With continueWithAttackers it may
-		// instead fight on against another blaze: past that window that is an ordinary open fight again (wall-in, timeout).
+		// The fight_target form ends at its own timeout with fight_target's code; a kill's drop look and pickup under way
+		// finish first, up to 10 s past it.
 		if (target != null && openPart != null && target.isDeadOrDying() && openKillTick < 0L) openKillTick = player.level().getGameTime();
 		boolean afterOpenKill = openKillTick >= 0L && player.level().getGameTime() - openKillTick < KILL_COLLECT_MAX_TICKS;
 		boolean pickingUp = target != null && target.isDeadOrDying() && (openPart != null && afterOpenKill || collecting());
 		if (target != null && elapsed >= timeoutMs && !(pickingUp && elapsed < timeoutMs + KILL_COLLECT_MAX_TICKS * 50L))
 			return endTarget(player, now, TickResult.timedOut("FIGHT_TIMED_OUT", String.format(Locale.ROOT, "%.0f s timeout reached; %s", timeoutMs / 1000.0D,
 					summary(player, elapsed)), progress(player)));
-		// fight_target form: below TURTLE_HEALTH the wall-in is the answer to low health while one is left (a hand-back at
-		// fleeAtHealth 12 would leave the hurt body in the open with no step taken); with none left the open fight's own
-		// floor and retreat apply: the open fight below runs then and owns that floor (its bailout retreats before it hands
-		// back), so the hold does not hand back first. Its timeout is the check above.
+		// fight_target form: below TURTLE_HEALTH the wall-in answers low health while one is left, so the body is not handed
+		// back hurt in the open; with none left the open fight below owns the floor and retreats before it hands back.
 		boolean openFightNext = openHold() && phase != Phase.HOLD && emergency == null;
 		float floor = SpawnerHold.KILL_BOX && spawner != null || target != null && (wallInLeft(player) || openFightNext) ? -1.0F : fleeAtHealth;
 		int held = ServerFightUntilController.count(player, untilItem);
@@ -491,14 +454,9 @@ public final class ServerSpawnerHoldController implements ServerController {
 			else if (!target.isAlive() || target.isRemoved() || target.level() != player.level()) code = "TARGET_GONE";
 		}
 		if (code != null) return target != null ? endTarget(player, now, handBackResult(player, code, elapsed)) : stop(player, handBackResult(player, code, elapsed));
-		// The look round for a spawner comes after the action-wide checks above (death, lava, rod count, health floor,
-		// timeout), so a hurt or finished body never turns on the spot for 4 s.
-		// fight_target form, open fight on: the model's own fight_target runs; once the margin is gone (the hold's own rule,
-		// SpawnerHold.backToCell with no walk: health after the wall-in's 2 s of hits and the fire still burning under
-		// TURTLE_HEALTH), the body walls in where it stands and heals (emergency), then fights on. No site walk: in the blaze spawner rooms the deaths came on
-		// the walk to a cell site and while building it under fire.
-		// A call that starts walled up in the last hold's cell heals on there and opens the doorway once healed (a blaze the
-		// wall hides could not be fought from inside it).
+		// The look round for a spawner comes after the action-wide checks, so a hurt or finished body never spins for 4 s.
+		// Open fight on: once the margin is gone, wall in where the body stands; walking to a site under fire is where it
+		// dies.
 		if (target != null && openHold() && !resumeChecked && phase != Phase.HOLD && openPart == null && emergency == null) {
 			resumeChecked = true;
 			if (resumeCell(player)) return TickResult.running(progress(player));
@@ -506,10 +464,9 @@ public final class ServerSpawnerHoldController implements ServerController {
 		if (target != null && openHold() && phase != Phase.HOLD && emergency == null
 				&& (!marginGone(player, 0.0D) || !canWallIn(player) || openPart != null && target.isDeadOrDying() && afterOpenKill
 						|| blazeInMelee(player) || openPart != null && meleeHeldPart && atFleeLine(player))) {
-			// A lull in the open fight: health regrows slowly, and the default eat waits for no hostile within 8 blocks, which
-			// a spawner room never has (blaze spawner rooms: bodies sat at 10 health for minutes, then died to the next crowd).
-			// A player eats then: no blaze in reach, nothing hit for 2 s, no volley charging, the blaze in sight. A hit ends
-			// the bite (it is no longer a lull), as does a blaze or other hostile closing to melee reach, and the fight resumes.
+			// A lull bite: health regrows slowly and the default eat waits for no hostile within 8 blocks, which a spawner room
+			// never has. A player eats with no blaze in reach, no hit for 2 s, no volley charging and the blaze in sight; a hit
+			// or a hostile closing to melee reach ends the bite.
 			if (lullBite) {
 				if (eatTicks >= 0 && lastLossTick <= lullStartTick && !hostileNear(player)) return eat(player);
 				if (eatTicks >= 0) { eatTicks = -1; eatInput.release(); bitesStopped++; }
@@ -540,11 +497,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 					return stop(player, TickResult.failed(lost.code(), lost.getMessage() + "; " + summary(player, elapsed), progress(player)));
 				}
 			}
-			// (A kill's drop look and pickup in the open fight finish before any wall-in: the blaze is dead, the rod is near.)
-			// The hold keeps the body while it can still wall in: the wall-in is its answer to low health, and a back-off reflex
-			// started first walks the hurt body away under fire (review-fix jar, freeing them for the whole open fight: alive in
-			// 3 of 15 blaze spawner rooms against 19 of 30). With no blocks to wall in, the open fight is the model's ordinary
-			// fight and the back-off and cover reflexes are free for it.
+			// The hold keeps the body while it can still wall in, so a back-off reflex does not walk it away under fire first;
+			// with no blocks left the back-off and cover reflexes are free for the open fight.
 			if (wallInLeft(player)) HOLDING.add(player.getUUID());
 			else HOLDING.remove(player.getUUID());
 			TickResult fought = openPart.tick(player, now);
@@ -637,12 +591,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return collector != null || ledge != null || returning || killBox != null && killBox.pickingUp();
 	}
 
-	/**
-	 * No fortress spawner in view at the start: look round (a full turn level, then one looking down, where a spawner
-	 * under a deck lies) and take the hold once one comes into view; otherwise the ordinary fight_until runs. Real games
-	 * (22 Nov): a spawner the body never saw lay 5 and 12 blocks away while blaze fights there found no blaze. Null once
-	 * a spawner is found (the hold goes on this tick).
-	 */
+	/** No spawner in view at the start: look round (level, then down at the deck) before the ordinary fight_until runs. */
 	private TickResult scan(ServerPlayer player, long now, long elapsed) {
 		if (scanTicks % 5 == 0) {
 			BlockPos found = seenFortressSpawner(player);
@@ -669,9 +618,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 	}
 
 	/**
-	 * The defend reflex stands aside for fight_until, so outside the cell the hold defends itself: a mob that targets the
-	 * body from within 3.5 blocks (a wither skeleton on the walkway, a blaze come close) is fought with the sword and the
-	 * shield for up to 20 s; the interrupted walk, build or trip starts again after. Null when nothing needs fighting.
+	 * The defend reflex stands aside for fight_until, so outside the cell the hold fights a mob within
+	 * {@link SpawnerHold#DEFEND_RANGE} itself.
 	 */
 	private TickResult defend(ServerPlayer player, long now, boolean healing) {
 		long tick = player.level().getGameTime();
@@ -1006,7 +954,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 				+ 4.0D * Math.abs(dy) + 0.45D * needed + 0.9D * digging + firePenalty + Math.abs(Math.atan2(sideways, forward) - Math.PI / 4.0D);
 	}
 
-	/** Line of sight from a candidate peeking position to the spawner or the block above it where blazes hover. */
 	private boolean spawnerLine(ServerPlayer player, BlockPos at) {
 		Vec3 eye = Vec3.atBottomCenterOf(at).add(0.0D, 1.62D, 0.0D);
 		for (BlockPos aim : new BlockPos[] {spawner, spawner.above()}) {
@@ -1023,10 +970,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 				|| block.is(Blocks.COBBLESTONE) || block.is(Blocks.COBBLED_DEEPSLATE) || block.is(Blocks.DIRT);
 	}
 
-	/**
-	 * When emergency cover (such as default-blaze-cover) boxed the body in beside the spawner, no open doorway exists
-	 * for chooseSite; adopt the current cell and mine a carveable cover doorway open toward the spawner.
-	 */
+	/** Emergency cover boxed the body in beside the spawner: adopt this cell and mine a doorway toward the spawner. */
 	private TickResult adoptBoxedCell(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, Set<BlockPos> deck, long now) {
 		BlockPos feet = player.blockPosition();
 		if (deck.size() > 2 || triedSites.contains(feet) || !player.onGround()) return null;
@@ -1068,10 +1012,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return enterHold(player);
 	}
 
-	/**
-	 * When embedded netherrack or emergency blocks trap the body in a tiny pocket right beside the spawner,
-	 * carve a two-high exit through one adjacent carveable block onto solid footing and step out.
-	 */
+	/** Trapped in a tiny pocket beside the spawner: carve a two-high exit onto solid footing and step out. */
 	private TickResult breakOutOfPocket(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, Set<BlockPos> deck, long now) {
 		BlockPos feet = player.blockPosition();
 		if (approachTries >= SpawnerHold.MAX_APPROACH_TRIES || !player.onGround()) return null;
@@ -1123,10 +1064,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return unboxPocket(player, now);
 	}
 
-	/**
-	 * When an elevated walkway or corridor stops right behind a fortress spawner balcony's 1.5-tall fence rim
-	 * (or a thin netherrack/cobble barrier toward the spawner), mine that barrier open so navigation can step onto the deck.
-	 */
+	/** A walkway stops behind a spawner balcony's 1.5-tall fence rim or a thin barrier: mine it open onto the deck. */
 	private TickResult breachSpawnerBarrier(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, long now) {
 		BlockPos feet = player.blockPosition();
 		if (approachTries >= SpawnerHold.MAX_APPROACH_TRIES || !player.onGround()) return null;
@@ -1154,7 +1092,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 					return unboxPocket(player, now);
 				}
 				if (dy > SpawnerHold.BOX_ABOVE) continue;
-				// Thin fence/netherrack/cobble barrier at feet/head height directly toward the spawner.
 				if (targetPos.equals(spawner) || targetPos.above().equals(spawner) || triedApproaches.contains(targetPos)) continue;
 				if (!solid(player, seen, targetPos.below()) && !solid(player, seen, targetPos.below(2))) continue;
 				boolean blocked = false;
@@ -1414,15 +1351,13 @@ public final class ServerSpawnerHoldController implements ServerController {
 		builds++;
 		lintelTicks = 0;
 		phase = Phase.LINTEL;
-		// The lintel only keeps wither skeletons (2.4 tall) out, and placing it means a walk out of the cell under fire
-		// (real fortress spawner room: 12.5 health lost to a blaze there before the hold began). None in view: no lintel.
+		// The lintel only keeps wither skeletons (2.4 tall) out and costs a walk out under fire: none in view, no lintel.
 		skipLintel = !SpawnerHold.KILL_BOX && player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(SpawnerHold.SCAN),
 				e -> e.getType() == McEntityTypes.WITHER_SKELETON && e.isAlive() && ObservationVisibility.canSeeEntity(player, e)).isEmpty();
 		if (skipLintel) note("no wither skeleton in view: no lintel");
 		return TickResult.running(progress(player));
 	}
 
-	/** The block over the doorway, placed from the open cell outside it (its face is in view from there). */
 	private TickResult lintel(ServerPlayer player, long now) {
 		BlockPos lintel = cell.relative(opening).above(2);
 		var seen = SeenTerrain.of(player);
@@ -1496,7 +1431,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return true;
 	}
 
-	/** The doorway of {@code at} facing {@code door}: any block in it ({@code both} false), or both its blocks. */
 	private static boolean doorwayClosed(ServerPlayer player, BlockPos at, Direction door, boolean both) {
 		BlockPos low = at.relative(door), high = low.above();
 		boolean sill = !player.level().getBlockState(low).getCollisionShape(player.level(), low).isEmpty();
@@ -1656,8 +1590,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 				if (built.state() == State.RUNNING) return TickResult.running(progress(player));
 				sealWork.cancel(player);
 				sealWork = null;
-				// A wall-in that failed after placing part of the doorway (the sill) is mined open after the heal, but the
-				// heal stays the shield heal and the wall-in is retried while the window is open.
+				// Only the sill placed: mined open after the heal, which stays the shield heal while the wall-in is retried.
 				BlockPos doorway = cell.relative(opening);
 				boolean partly = !player.level().getBlockState(doorway).getCollisionShape(player.level(), doorway).isEmpty()
 						|| !player.level().getBlockState(doorway.above()).getCollisionShape(player.level(), doorway.above()).isEmpty();
@@ -1679,7 +1612,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 				return TickResult.running(progress(player));
 			}
 			shieldUp(player);
-			// Who drives the body's keys in the heal, and whether the winning keys hold the shield (0 of 294 heal ticks blocked).
 			var inputs = dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime.controller(player);
 			var agentId = dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime.requireAgentId(player);
 			String winner = inputs.currentWinner(agentId).map(l -> l.owner().name().toLowerCase(Locale.ROOT) + "/" + l.priority()).orElse("none");
@@ -1776,7 +1708,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return TickResult.running(progress(player));
 	}
 
-	/** The engine in the cell: the model's choices, held in place (pursue:false), no walk-outs, attackers in reach fought. */
 	private JsonObject engineArguments(long elapsed) {
 		JsonObject args = model.deepCopy();
 		args.remove("roof");
@@ -1788,8 +1719,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 			args.addProperty("pursue", false);
 			args.addProperty("collect", false);
 		}
-		// The hold answers low health itself (the walled-in heal below TURTLE_HEALTH): the engine's own bailout stays under
-		// it, or with fleeAtHealth 12+ the engine would retreat out of the cell first, then restart and repeat.
+		// The hold answers low health itself (walled in below TURTLE_HEALTH): the engine's bailout stays under it, or the
+		// engine would retreat out of the cell and repeat.
 		float flee = model.has("fleeAtHealth") ? model.get("fleeAtHealth").getAsFloat() : ServerFightUntilController.DEFAULT_FLEE_AT_HEALTH;
 		args.addProperty("fleeAtHealth", Math.min(flee, SpawnerHold.TURTLE_HEALTH - 1.0F));
 		if (!args.has("continueWithAttackers")) args.addProperty("continueWithAttackers", true);
@@ -1855,9 +1786,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 	}
 
 	/**
-	 * Fire standing in the cell (a fireball that missed lights the floor) is punched out: a hit on its flame breaks it at
-	 * once. The engine's own fire step is off under pursue:false, and the cell is where the body heals now, so without
-	 * this it sat in the flames (round 2 live: two of three runs burned to death in the hold). Null when no fire is there.
+	 * Fire in the cell is punched out: the engine's fire step is off under pursue:false and the cell is where the body
+	 * heals.
 	 */
 	private TickResult punchOutFire(ServerPlayer player) {
 		BlockPos flame = null;
@@ -1914,7 +1844,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return TickResult.running(progress(player));
 	}
 
-	/** The shield raised toward the nearest seen blaze, else out of the doorway at eye height. */
 	private void shieldUp(ServerPlayer player) {
 		shieldAsks++;
 		Vec3 eye = player.getEyePosition();
@@ -1937,7 +1866,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 				player.getInventory().getSelectedSlot(), InteractionHand.OFF_HAND));
 	}
 
-	/** A blaze targeting the body can hit it in melee now ({@link SpawnerHold#MELEE_BLAZE}): no wall-in starts. Counted once per tick it holds one back. */
+	/** A blaze targeting the body can hit it in melee now ({@link SpawnerHold#MELEE_BLAZE}): no wall-in starts. */
 	private boolean blazeInMelee(ServerPlayer player) {
 		double reach = SpawnerHold.MELEE_BLAZE * SpawnerHold.MELEE_BLAZE;
 		for (LivingEntity mob : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(SpawnerHold.MELEE_BLAZE),
@@ -1965,11 +1894,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 
 	private TickResult emergency(ServerPlayer player, long now, long elapsed) {
 		if (emergency == null) {
-			// fight_target form (no cell walk): the same margin rule as the hold's turn-back, with the cell where the body
-			// stands (round 2220d78: a fixed "below 12" began heals at 2.4-8.3 under blaze volleys and fire; the margin began
-			// them at a median 16.1). fight_until form, walking to or building its planned cell: only below TURTLE_HEALTH,
-			// since the margin there fired at 14-19 health on the spawner deck and the wall-in at a brink killed it (real
-			// fortress room, 9fd4736: deaths 3 -> 6 of 10).
+			// fight_until walking to or building its cell walls in only below TURTLE_HEALTH: the margin fires at high health on
+			// the deck, where a wall-in at a brink is deadly.
 			boolean wallInNow = SpawnerHold.KILL_BOX ? player.getHealth() < SpawnerHold.BOX_RETREAT_HEALTH : target != null ? marginGone(player, 0.0D)
 					: player.getHealth() < SpawnerHold.TURTLE_HEALTH || ServerFightUntilController.BLAZE_SURVIVAL && player.getHealth() <= fleeAtHealth;
 			if (phase == Phase.HOLD || phase == Phase.SCAN || !wallInNow || !canWallIn(player) || SpawnerHold.KILL_BOX && (BrinkGuard.needsFooting(player) || blazeInMelee(player))) return null;
@@ -1995,8 +1921,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 			note("walling in where it stood failed (" + emergencyFails + "): " + built.reasonCode());
 			emergencyRetryTick = player.level().getGameTime() + 20L;
 			if ((emergencyFails >= EMERGENCY_TRIES || !wallInLeft(player)) && doorwayClosed(player, emergencyCell, emergencyOpening, false)) {
-				// No tries (or too few blocks for another) left and part of the doorway placed (a blaze hovering in the window): the body would fight on boxed
-				// behind its own sill. It becomes the cell and is mined open first.
+				// Out of tries with only the sill placed: this becomes the cell and is mined open first.
 				cell = emergencyCell;
 				opening = emergencyOpening;
 				mouth = null;
@@ -2027,10 +1952,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 	/** fight_target form: end now, or first open a walled-up doorway so the next call can see out (death and lava end at once). */
 	private TickResult endTarget(ServerPlayer player, long now, TickResult end) {
 		if (!(sealed || partlySealed || sealWork != null || emergency != null) || cell == null && emergencyCell == null) return stop(player, end);
-		// Still hurt: the call ends walled in and the body heals on behind the wall, also when the wall-in's last block
-		// landed this tick (its result comes a tick later). Opening first exposed a hurt body at every 15 s call's end (blaze
-		// spawner rooms, review-fix jar: alive in 3 of 15 against 19 of 30 before). The next blaze fight_target or
-		// fight_until from this cell heals on there and opens the doorway once healed.
+		// Still hurt: the call ends walled in and heals on, since opening first would expose a hurt body at every call's end.
 		if (player.getHealth() < SpawnerHold.TURTLE_DONE) {
 			BlockPos at = emergency != null || cell == null ? emergencyCell : cell;
 			Direction door = emergency != null || cell == null ? emergencyOpening : opening;
@@ -2068,8 +1990,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 	}
 
 	/**
-	 * The doorway for a cell: toward the spawner, or for a cell right beside it (the spawner in the doorway) the side
-	 * with a seen way out: seen solid ground under the doorway, and two blocks of air over seen solid ground one step past it.
+	 * Toward the spawner, or beside it the side with a seen way out: solid ground under the doorway and two air blocks
+	 * past it.
 	 */
 	private Direction doorwayAt(ServerPlayer player, BlockPos at) {
 		var seen = dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player);
@@ -2088,7 +2010,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		});
 	}
 
-	/** Mines the walled-up doorway open again (window first, then sill). Null once it is open or cannot be opened. */
+	/** Window first, then sill. Null once open or not openable. */
 	private TickResult reopen(ServerPlayer player, long now) {
 		if (reopenWork == null) {
 			if (spawner != null && (cell.relative(opening).equals(spawner) || cell.relative(opening).above().equals(spawner))) {
@@ -2171,10 +2093,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return TickResult.running(progress(player));
 	}
 
-	/**
-	 * A doorway that could not be mined open is tried again 2 s later, three times; then the hold hands back walled in
-	 * with the refusal's code and its summary, rather than sitting sealed with no heal and no fight.
-	 */
+	/** Retried every 2 s, three times; then hand back walled in with the refusal rather than sit sealed. */
 	private TickResult reopenFailed(ServerPlayer player, String code, String why) {
 		reopenFails++;
 		note("mining the doorway open failed (" + reopenFails + "): " + code);
@@ -2222,7 +2141,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return TickResult.running(progress(player));
 	}
 
-	/** The hotbar slot of the most filling ordinary food the body can eat now, or -1. */
 	static int foodSlot(ServerPlayer player) {
 		int best = -1;
 		int bestNutrition = 0;
@@ -2252,12 +2170,12 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return -1;
 	}
 
-	/** Seen rods on walkable ground near the cell that {@link SpawnerHold#mayCollect} allows a trip to now. */
 	/** collect:false (the model's choice): no rod trip while a hostile is within 16 blocks, as the ordinary count fight. */
 	private boolean collectHeldBack(ServerPlayer player) {
 		return model.has("collect") && !model.get("collect").getAsBoolean() && KillDropCollector.hostileNear(player) != null;
 	}
 
+	/** Rods on walkable ground near the cell that {@link SpawnerHold#mayCollect} allows a trip to. */
 	private List<UUID> collectibleRods(ServerPlayer player) {
 		Vec3 middle = Vec3.atBottomCenterOf(cell);
 		List<UUID> ids = new ArrayList<>();
@@ -2293,7 +2211,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return item.onGround() && item.getY() > player.getY() + 0.6D;
 	}
 
-	/** Seen rods on a ledge above the feet near the cell, not yet tried, that {@link SpawnerHold#mayCollect} allows a trip to now. */
+	/** Rods on a ledge above the feet near the cell, not yet tried, that {@link SpawnerHold#mayCollect} allows. */
 	private List<UUID> ledgeRods(ServerPlayer player) {
 		Vec3 middle = Vec3.atBottomCenterOf(cell);
 		List<UUID> ids = new ArrayList<>();
@@ -2347,7 +2265,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 		chargedSince.keySet().retainAll(charged);
 	}
 
-	/** The longest charge, in ticks, of a blaze with a clear line to the body (it can shoot it), or -1. */
 	private int oldestCharge(ServerPlayer player) {
 		long tick = player.level().getGameTime();
 		int oldest = -1;
@@ -2360,15 +2277,14 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return oldest;
 	}
 
-	/** A live blaze within {@link SpawnerHold#EAT_BLAZE_CLEAR} blocks of the body: no bite then. */
 	private static boolean blazeNear(ServerPlayer player) {
 		return !player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(SpawnerHold.EAT_BLAZE_CLEAR),
 				e -> e.getType() == McEntityTypes.BLAZE && e.isAlive()).isEmpty();
 	}
 
 	/**
-	 * The open fight's flee line (raised to half health against a blaze with a rod in hand, as ServerFightController does):
-	 * at or under it the fight backs out, so a lull bite neither starts nor cuts a back-out short.
+	 * The open fight's flee line (half health against a blaze with a rod in hand): a lull bite neither starts nor cuts a
+	 * back-out short.
 	 */
 	private long floorTick = Long.MIN_VALUE / 2;
 
@@ -2473,7 +2389,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return hit.getType() == HitResult.Type.MISS || hit instanceof net.minecraft.world.phys.BlockHitResult block && block.getBlockPos().equals(spawner);
 	}
 
-	/** Shelter walls and roof (no sill) plus the lintel. */
 	static List<BlockPos> shelterCells(BlockPos center, Direction opening) {
 		List<BlockPos> cells = new ArrayList<>();
 		for (ServerShelterController.Cell cell : ServerShelterController.plan(center, opening, true, false)) cells.add(cell.at());
@@ -2509,9 +2424,8 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private TickResult handBackResult(ServerPlayer player, String code, long elapsed) {
 		String text = summary(player, elapsed);
 		return switch (code) {
-			// Done only out of the spawner range: the sealed cell, a retreat that ran out of time or found no way, and a
-			// count reached outside the hold all say RODS_HELD_UNSAFE with where the body is and the way home.
-			// Only a blaze rod count is judged by the spawner range; any other item keeps the plain count hand-back.
+			// Done only outside the spawner range; anything else says RODS_HELD_UNSAFE with the way home. Other items keep the
+			// plain count.
 			case "UNTIL_COUNT_REACHED" -> "minecraft:blaze_rod".equals(untilItemId)
 					? ServerFightUntilController.rodsHeld(player, spawner == null ? null : Vec3.atCenterOf(spawner),
 							ServerFightUntilController.count(player, untilItem), untilItemId, untilCount, text)
@@ -2562,7 +2476,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return sum;
 	}
 
-	/** Whether the margin to the cell is gone with the body this far from it (0 in the cell): see {@link SpawnerHold#backToCell(float, double, float, int)}. */
+	/** See {@link SpawnerHold#backToCell(float, double, float, int)}; {@code toCell} is 0 in the cell. */
 	private boolean marginGone(ServerPlayer player, double toCell) {
 		int fire = HazardExits.fireResistant(player) ? 0 : player.getRemainingFireTicks();
 		return SpawnerHold.backToCell(player.getHealth(), toCell, hitLossRecent(player), fire);
@@ -2632,10 +2546,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 		return result;
 	}
 
-	/**
-	 * The hold's receipt for a cancel: a death ends the action through the lifecycle cancel before the hold ticks again,
-	 * and without this the phase, spot and health lost at death were known only from server death lines.
-	 */
+	/** A death cancels before the hold ticks again, so the phase, spot and health lost at death are reported here. */
 	public String stoppedBodyFacts(ServerPlayer player) {
 		if (fallback != null) return "; the spawner hold handed over to the ordinary fight: " + fallbackWhy;
 		return cancelFacts != null ? cancelFacts : facts(player);
@@ -2654,8 +2565,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 	public void resumed(ServerPlayer player) {
 		if (fallback != null) { fallback.resumed(player); return; }
 		if (!SpawnerHold.KILL_BOX) return;
-		// A reflex can own the body long enough for the hold's input leases to expire. Restart interrupted hands
-		// from the blocks already placed, and recheck the route back to the cell from the new footing.
+		// A reflex can hold the body past the input leases: restart from the blocks already placed and recheck the way back.
 		if (sealWork != null) {
 			partlySealed = doorwayClosed(player, cell, opening, false);
 			sealTried = false;

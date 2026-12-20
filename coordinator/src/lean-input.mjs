@@ -136,8 +136,7 @@ function clip(text, limit) {
 }
 
 // Options hold one segment per need and the current state ("now: ..."), joined by " | " with route alternatives
-// between them. Every need and the current state stay, without long parenthetical asides; route alternatives are left out.
-// The fortress search segments and the golden helmet line stay whole: the model cannot read those facts elsewhere.
+// between them. The fortress search segments and the golden helmet line stay whole: the model cannot read those facts elsewhere.
 const OPTION_HEAD = /^(\([^)]*\) )?[a-z0-9_]+: /;
 const OPTION_WHOLE = /^(Fortress search, your choice: |bastion seen, so no fortress in: |regions with nothing seen yet|option golden helmet now: )/;
 const MIN_ASIDE_CHARS = 80;
@@ -297,7 +296,7 @@ export function presentLeanWake(value, maxThreats = MAX_THREATS) {
 
 /**
  * After observation views have used the world identity, the model needs only the dimension: a world UUID decides
- * nothing it can do. Applied to the presented wake (observation and a changes view's replaced world section).
+ * nothing it can do.
  */
 export function withoutWorldId(presented) {
 	if (!record(presented)) return presented;

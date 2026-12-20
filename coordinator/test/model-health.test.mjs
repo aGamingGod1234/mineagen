@@ -44,7 +44,6 @@ test('model health: each leg alone, the few-answers stalled start, and nothing t
 	const turned = modelHealth({ answers: [...answers(120, 2500, 0, 120), ...answers(30, 3000, 120, 180).map(a => ({ ...a, ms: 9000 }))], turns: turns(80, null, 0, 180), startedAt: T0, endedAt: T0 + 180 * MIN });
 	assert.equal(turned.answers.p50Ms, 2500, 'the whole-game median stays healthy');
 	assert.deepEqual(turned.reasons, ['slow stretch: 6 of 18 ten-minute windows slow']);
-	// Nothing recorded: unknown, never valid.
 	const none = modelHealth({ startedAt: T0, endedAt: T0 + 60 * MIN });
 	assert.equal(none.verdict, 'unknown');
 });

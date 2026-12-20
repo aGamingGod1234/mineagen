@@ -29,7 +29,6 @@ test('a bed held at the lit portal: place it by the portal and use it, ahead of 
 test('three matching wool held: craft the bed, then place and use it', () => {
 	assert.equal(route(sample([['white_wool', 3]])),
 		'usual next step: obtain white_bed, then place_block it by the portal at 3,60,4, interact_block it until "Respawn point set" (by day too), keep it (3 white_wool held)');
-	// Three wool of mixed colours make no bed.
 	assert.equal(route(sample([['white_wool', 2], ['black_wool', 1]])), NO_BED);
 });
 

@@ -23,7 +23,6 @@ test('experience is off by default and on only with a directory', () => {
 	assert.throws(() => experienceSettings({ MINEAGEN_EXPERIENCE: 'practice', MINEAGEN_EXPERIENCE_DIR: '/x' }), /must be one of/);
 	const on = experienceSettings({ MINEAGEN_EXPERIENCE: 'lessons', MINEAGEN_EXPERIENCE_DIR: '/x', MINEAGEN_WORLD_SEED_HASH: '12345', MINEAGEN_EXPERIENCE_EXCLUDE_SEEDS: '12345,abcdef0123456789' });
 	assert.equal(on.frozen, false);
-	// A raw seed is hashed before it is kept.
 	assert.equal(on.seedHash, normalizeSeedHash('12345'));
 	assert.notEqual(on.seedHash, '12345');
 	assert.deepEqual(on.excludedSeedHashes, [normalizeSeedHash('12345'), normalizeSeedHash('abcdef0123456789')]);
@@ -40,7 +39,6 @@ test('a lesson recorded in one game is a candidate in a later game of the same p
 	assert.deepEqual(second.candidates(GAME_B), [{ id: lesson.id, rule: lesson.rule, slots: lesson.slots, games: 1, count: 2, shownGames: 0, repeatsAfterShown: 0, thisGame: 0 }]);
 	assert.equal(second.state().games, 1);
 	assert.match(second.state().snapshotSha256, /^[0-9a-f]{64}$/);
-	// Another profile shares nothing.
 	const other = new ExperienceStore(settings(directory, { MINEAGEN_EXPERIENCE_PROFILE: 'profile-two' }));
 	await other.load();
 	assert.deepEqual(other.candidates(GAME_B), []);
@@ -244,6 +242,5 @@ test('the experience folder must be outside the checkout, by whole path componen
 	assert.throws(() => settings(join(directory, 'link', 'new')), /must be outside the checkout/);
 	assert.equal(settings(join(directory, 'checkout-x')).directory, join(directory, 'checkout-x'));
 	assert.throws(() => experienceSettings({ MINEAGEN_EXPERIENCE: 'lessons', MINEAGEN_EXPERIENCE_DIR: join(CHECKOUT_ROOT, 'player-lessons') }), /must be outside the checkout/);
-	// Off stays off without touching the path.
 	assert.equal(experienceSettings({ MINEAGEN_EXPERIENCE: 'off', MINEAGEN_EXPERIENCE_DIR: join(CHECKOUT_ROOT, 'x') }), null);
 }));

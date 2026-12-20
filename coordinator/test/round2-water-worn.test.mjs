@@ -96,7 +96,6 @@ test('production interrupted live approach retains genuine ownership without can
 	assert.equal(commands.filter(x => x.type === 'action_cancel' && x.actionId === actions[0].actionId).length, 0);
 });
 
-// Keep the research's exact search reconstruction too, including failed-source bookkeeping.
 for (const cancel of [false, true]) test(`retained b3 runObtain: ${cancel ? 'cancellation priority' : 'one search and no unreachable mark'}`, async () => {
 	let searches = 0, acts = 0, stopped = false;
 	const misses = [];

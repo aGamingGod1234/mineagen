@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 
-// Optional progression knowledge, read on demand through capabilities section strategy so it never grows the
-// always-loaded instructions. It never selects a route or issues gameplay.
+// Read on demand through capabilities section strategy so it never grows the always-loaded instructions.
 const STRATEGY_GUIDE = readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/strategy-guide.md', import.meta.url), 'utf8');
 const COOKABLE_FOODS = new Set(JSON.parse(readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/cookable-foods.json', import.meta.url), 'utf8')).items);
 const PICKAXE_MATERIALS = new Map([...STRATEGY_GUIDE.matchAll(/^\| ([a-z_]+) \| ([a-z,]+) \| /gm)].map(([, block, materials]) => [`minecraft:${block}`, new Set(materials.split(','))]));
@@ -128,10 +127,7 @@ const HINT_RULES = [
 	['beat-the-game', /\b(beat the game|ender dragon|kill the dragon|dragon)\b/i],
 ];
 
-/**
- * Topic pointers for the current dimension, goal and unfinished plan steps.
- * Only names on-demand topics; the model decides whether to read them.
- */
+/** Only names on-demand topics; the model decides whether to read them. */
 export function strategyHints({ goal = null, plan = null, dimension = null, includeMechanics = false } = {}) {
 	const texts = [typeof goal === 'string' ? goal : goal?.text ?? goal?.originalRequest ?? ''];
 	for (const step of Array.isArray(plan?.steps) ? plan.steps : []) {
@@ -142,8 +138,7 @@ export function strategyHints({ goal = null, plan = null, dimension = null, incl
 	const dimensionTopic = dimension === 'minecraft:the_nether' ? 'nether' : dimension === 'minecraft:the_end' ? 'end' : null;
 	const rules = HINT_RULES.filter(([, pattern]) => pattern.test(text));
 	const matches = rules.map(([topic]) => topic);
-	// The wake emits only the first topic. Additional mechanics stay discoverable
-	// in plan reads without removing the original resource/progression topics.
+	// The wake emits only the first topic.
 	const primaryText = rules.length > 0 ? texts.find((value) => rules[0][1].test(value)) : includeMechanics ? text : null;
 	const specific = primaryText === null ? null : MECHANICS_HINT_RULES.find(([, pattern]) => pattern.test(primaryText));
 	if ((matches.length > 0 || includeMechanics) && specific) matches.unshift(specific[0]);

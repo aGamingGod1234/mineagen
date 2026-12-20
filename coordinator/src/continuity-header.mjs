@@ -1,5 +1,4 @@
-// The working intent each wake shows: one model-authored commitment (taskPlan intent) plus the facts
-// that support or contradict it. It is the single owner of "next"; facts annotate validity, they never pick a replacement.
+// The working intent each wake shows. It is the single owner of "next"; facts annotate validity, they never pick a replacement.
 
 const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
 // A cancellation is the model's or the lifecycle's choice, not a failed attempt.
@@ -8,7 +7,7 @@ const RESULT_HISTORY = 8;
 const CHAIN_LIMIT = 4;
 export const INTENT_FIELDS = { step: 48, why: 100, via: 100, until: 100, unless: 100, next: 100 };
 
-/** Validates model-authored intent. `step` is a plan step ID, or the model's own short label. */
+/** `step` is a plan step ID, or the model's own short label. */
 export function validateIntent(value) {
 	if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('intent must be an object');
 	if (Object.keys(value).some((key) => !Object.hasOwn(INTENT_FIELDS, key))) throw new TypeError(`intent fields: ${Object.keys(INTENT_FIELDS).join(', ')}`);
@@ -22,7 +21,6 @@ export function validateIntent(value) {
 	return result;
 }
 
-/** Remembers the last few terminal results seen in observations (lastResult), oldest first. */
 export function rememberResult(history, lastResult) {
 	if (lastResult?.present === false || typeof lastResult?.actionId !== 'string' || !TERMINAL.has(lastResult.state)) return false;
 	if (history.some((row) => row.actionId === lastResult.actionId)) return false;
@@ -40,8 +38,7 @@ export function unresolvedFailure(results, running = null) {
 	for (let index = results.length - 1; index >= 0; index--) {
 		const row = results[index];
 		if (!FAILED.has(row.state) || results.slice(index + 1).some((later) => later.state === 'SUCCEEDED' && later.actionType === row.actionType)) continue;
-		// One body action runs at a time, so an active action of the same type that is not among the finished results
-		// started after this failure ended.
+		// One body action runs at a time, so an active action of the same type not among the finished results started after this failure.
 		const retrying = running?.active === true && running.actionType === row.actionType && !results.some((done) => done.actionId === running.actionId);
 		const same = results.filter((other) => FAILED.has(other.state) && other.actionType === row.actionType && other.reasonCode === row.reasonCode).length;
 		return { ...row, text: `${row.actionType} ${row.reasonCode}${same > 1 ? ` (${same} of last ${results.length})` : ''}${row.message ? `: ${failureDetail(row)}` : ''}${retrying ? `; newer ${row.actionType} running` : ''}` };
@@ -55,8 +52,7 @@ function failureDetail(row) {
 		const repair = row.message.match(/repair=[^;]+/)?.[0];
 		return clip([cause, repair].filter(Boolean).join('; '), 300);
 	}
-	// Navigation appends the actionable geometry after its generic retry explanation. Keep that evidence across
-	// context rotation instead of spending the whole summary on "observe or choose another route".
+	// Navigation appends the actionable geometry after its generic retry explanation: keep that evidence across context rotation.
 	if (['navigate_to', 'move_to'].includes(row.actionType)) {
 		const obstruction = row.message.match(/Seen obstruction: [^;]+/i)?.[0];
 		const support = row.message.match(/(?:nearest seen standing cell: [^)]*\)|no seen standing cell[^;]*)/i)?.[0];

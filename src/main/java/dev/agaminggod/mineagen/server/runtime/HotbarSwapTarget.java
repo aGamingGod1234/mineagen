@@ -7,8 +7,7 @@ import net.minecraft.world.item.Items;
 
 /**
  * The hotbar slot a stack swapped in from the pack lands in. The fall catch and every other bucket reflex place only
- * from the hotbar or offhand, so a swap over the water bucket sends it to the pack: in a 6 Dec End game a pillar's block
- * swapped in over the held bucket twice, and the next knock-off from that pillar fell 22 blocks with no catch.
+ * from the hotbar or offhand, so a swap must not push the water bucket to the pack.
  */
 public final class HotbarSwapTarget {
 	public static final int EMPTY = 0, WATER_BUCKET = 1, TOOL = 2, OTHER = 3;
@@ -32,11 +31,7 @@ public final class HotbarSwapTarget {
 		return spare(inventory.getSelectedSlot(), kinds);
 	}
 
-	/**
-	 * Where travel's build blocks from the main inventory go. They stay on the hotbar (the lava plug and seal take blocks
-	 * only from there), so the slot is not given back unless {@link #givesBack} says so; {@code held} is the slot held
-	 * before travel's first switch.
-	 */
+	/** Where travel's build blocks go; they stay on the hotbar (the lava plug takes blocks only from there) unless {@link #givesBack} says so. */
 	public static int blocks(Inventory inventory, int held) {
 		int[] kinds = new int[9];
 		for (int slot = 0; slot < 9; slot++) kinds[slot] = buildKind(inventory.getItem(slot));
@@ -52,10 +47,7 @@ public final class HotbarSwapTarget {
 		return kind;
 	}
 
-	/**
-	 * An empty slot; then a plain item other than the held one; then the held slot; then a tool; then a kept item (food,
-	 * a bucket, a totem, a pearl, an eye); the water bucket only when every slot holds one.
-	 */
+	/** An empty slot, a plain item other than the held one, the held slot, a tool, a kept item; the water bucket only when every slot holds one. */
 	public static int blocks(int held, int[] kinds) {
 		for (int slot = 0; slot < 9; slot++) if (kinds[slot] == EMPTY) return slot;
 		for (int slot = 0; slot < 9; slot++) if (kinds[slot] == OTHER && slot != held) return slot;

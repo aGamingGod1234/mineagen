@@ -26,8 +26,7 @@ function actionText(name, args) {
 }
 const limitMap = (map, size) => { while (map.size > size) map.delete(map.keys().next().value); return map; };
 const LINK_LIMIT = 4096;
-// A restart reads action links back from every kept earlier session, newest file first, up to this many bytes in all
-// (the default retention keeps at most 3 sessions x 3 files x 4 MiB per bot).
+// Bytes of action links a restart reads back (default retention keeps at most 3 sessions x 3 files x 4 MiB per bot).
 const RESTORE_BUDGET_BYTES = 64 * MiB;
 export const DEFAULT_DECISION_LOG_RETENTION = Object.freeze({ maxFileBytes: 4 * MiB, retainedGenerations: 2, keepSessions: 4, maxPending: 64 });
 const SESSION_FILE = /^decision-\d+-[a-zA-Z0-9-]+--[a-zA-Z0-9_-]+\.jsonl(?:\.\d+)?$/;
@@ -308,10 +307,7 @@ export class DecisionLog {
    droppedRows: stats.droppedRows, failedWrites: stats.failedWrites, unreportedGap: stats.gap.droppedRows + stats.gap.failedWrites > 0 ? { ...stats.gap } : null,
    linkEvictions: this.#linkEvictions, unlinkedResults: this.#unlinkedResults, queueDropped: this.#queue.droppedCount, retention: this.#retention(), prunedSessions: this.#pruned };
  }
- /**
-  * Reads the action links of the kept earlier sessions back into memory, newest session and file first; a newer row wins
-  * over an older one, and links this session already made win over all of them.
-  */
+ /** A newer row wins over an older one, and links this session already made win over all of them. */
  async #restoreLinks() {
   let names; try { names = await readdir(this.#directory); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
   const sessionOf = name => name.slice(9, name.indexOf('--'));
@@ -365,8 +361,7 @@ export class DecisionLog {
   this.#closing = (async () => {
    await this.#queue.close();
    if (!this.#enabled) return;
-   // Every bot that logged anything gets a coverage row naming its gaps, the last row of its session. It is written after
-   // the queue drained, so a full queue cannot drop it, and within the queue's close bound.
+   // Each bot's coverage row is written after the queue drained, so a full queue cannot drop it.
    let timer;
    const bound = new Promise(resolve => { timer = setTimeout(resolve, this.#closeTimeoutMs); });
    const write = async agentId => (await this.#sink(agentId)).append(`${JSON.stringify(this.#coverage(agentId))}\n`, { encoding: 'utf8', mode: 0o600 }, { waitForIdle: true });

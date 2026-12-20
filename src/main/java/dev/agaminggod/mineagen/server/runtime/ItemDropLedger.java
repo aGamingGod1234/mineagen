@@ -12,15 +12,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Who threw each stack a body dropped, and whether the body picked it up again. A long run's vanilla counters showed
- * 42,730 cobble-family drop units against 27,173 picked up, with no way to tell which path threw them or whether the
- * same blocks came back (issue #335). Every drop path names its cause; each throw and each pickup of a thrown stack is
- * one server log line ("Mineagen drop:" / "Mineagen drop picked up:"), so a run's log gives the counts per cause.
+ * Who threw each stack a body dropped, and whether the body picked it up again. Every drop path names its cause; each
+ * throw and each pickup of a thrown stack is one server log line ("Mineagen drop:" / "Mineagen drop picked up:").
  */
 public final class ItemDropLedger {
 	private static final Logger LOGGER = LoggerFactory.getLogger(ItemDropLedger.class);
 
-	/** The path that threw the stack. */
 	public enum Cause {
 		/** dig_to making room for a block's drop with a full inventory. */
 		DIG,
@@ -53,7 +50,7 @@ public final class ItemDropLedger {
 	private ItemDropLedger() {
 	}
 
-	/** Counts {@code dropped} (null when the world refused the drop) against {@code cause}. Returns {@code dropped}. */
+	/** Counts {@code dropped} (null when the world refused the drop) against {@code cause}. */
 	public static ItemEntity record(ServerPlayer player, Cause cause, ItemEntity dropped) {
 		if (dropped == null || dropped.getItem().isEmpty()) return dropped;
 		int count = dropped.getItem().getCount();
@@ -80,7 +77,6 @@ public final class ItemDropLedger {
 		LOGGER.info("Mineagen drop picked up: player={} cause={} item={} count={}", name(player), cause.label(), itemId, gained);
 	}
 
-	/** {stacks thrown, units thrown, units picked up again} for {@code cause}. */
 	public static long[] totals(Cause cause) {
 		synchronized (TOTALS) {
 			long[] totals = TOTALS.get(cause);

@@ -5,13 +5,12 @@ import { foodAdviceNeeded, portalBedSource } from './survival-advice.mjs';
 import { heldCounts, keepPickaxeMakings, planObtain } from './obtain-plan.mjs';
 import { IRON_KIT_ITEMS, ironTripArmourEnabled, kitHabitEnabled, missingNetherEquipment, needsIronLevel, netherKitEnabled, tripOverruleEnabled } from './kit-habit.mjs';
 
-// One wake fact: a goal skill (fight_until, barter_until, build nether_portal by casting, cast_obsidian) whose preconditions hold right now, with the
-// call's fields and the facts that make it fit. It names a call the model may make; nothing runs from it.
+// One wake fact: a goal skill whose preconditions hold right now. It names a call the model may make; nothing runs from it.
 
 export const SKILL_FITS_BYTES = 240;
-// fight_until's default area radius; barter_until looks for piglins within 32 blocks (it walks that far to one), cast_obsidian for lava within 16.
 // Off switch for the eyes-in-hand route below: MINEAGEN_EYES_HOLD=0 (or off) restores the count-and-go-back route.
 const EYES_HOLD = () => getSwitch('route.eyesHold').value;
+// fight_until's default area radius; barter_until looks for piglins within 32 blocks (it walks that far to one), cast_obsidian for lava within 16.
 const FIGHT_RANGE = 24;
 const BARTER_RANGE = 32;
 const LAVA_RANGE = 16;
@@ -19,7 +18,6 @@ const MELEE = /^minecraft:(wooden|golden|stone|copper|iron|diamond|netherite)_(s
 const GOLD_ARMOUR = /^minecraft:golden_(helmet|chestplate|leggings|boots)$/;
 const WORN = new Set(['head', 'chest', 'legs', 'feet']);
 
-/** Nearest seen or remembered blaze spawner within fighting distance. */
 function blazeSpawnerDistance(o, sightings) {
 	const at = o.position ?? o.player?.position ?? o.player;
 	if (![at?.x, at?.y, at?.z].every(Number.isFinite)) return null;
@@ -30,10 +28,6 @@ function blazeSpawnerDistance(o, sightings) {
 	return nearest <= FIGHT_RANGE ? nearest : null;
 }
 
-/**
- * needs: the plan's open counted needs in plan order, { id, have, need } (have < need). sightings: remembered source rows
- * (kind spawner with mob or nether). lavaPools: remembered still lava. Returns at most one line, or null when no goal skill fits.
- */
 export function skillFitsLine({ observation: o = null, needs = [], sightings = [], lavaPools = [] } = {}) {
 	if (!live(o) || !Array.isArray(o.inventory?.items) || remembered(o, 'inventory') || !needs.length) return null;
 	const at = o.position ?? o.player?.position ?? o.player;
@@ -64,8 +58,7 @@ export function skillFitsLine({ observation: o = null, needs = [], sightings = [
 		return mob && `fight_until mob:minecraft:enderman untilItem:minecraft:ender_pearl untilCount:${need.need} (enderman ${m(mob.distance)}, ${melee}, pearls ${need.have}/${need.need})`;
 	};
 	const barter = need => {
-		// barter_until crafts carried gold blocks and nuggets into ingots and puts on carried gold armour itself; nuggets
-		// need a crafting table carried or one seen within reach (4.5 blocks), as the job crafts them there.
+		// Nuggets need a crafting table carried or one seen within reach (4.5 blocks), as barter_until crafts them there.
 		const table = count(/^minecraft:crafting_table$/) > 0 || (remembered(o, 'blocks') ? [] : o.blocks ?? [])
 			.some(b => b?.blockId === 'minecraft:crafting_table' && [b.x, b.y, b.z].every(Number.isFinite) && away({ x: b.x + .5, y: b.y + .5, z: b.z + .5 }) <= 4.5);
 		const gold = count(/^minecraft:gold_ingot$/) + 9 * count(/^minecraft:gold_block$/) + (table ? Math.floor(count(/^minecraft:gold_nugget$/) / 9) : 0);
@@ -141,8 +134,8 @@ const byPortal = (a, near) => Math.hypot(a.x - near.x, Number.isFinite(a.y) && N
 const USE_BED = 'interact_block it until "Respawn point set" (by day too), keep it';
 
 /**
- * The respawn bed by the Overworld portal, so a Nether death does not mean a long walk back. Only from what is in reach
- * (portalBedSource), never a wool search. Returns { step: [next, why] } or { skip: reason }.
+ * The respawn bed by the Overworld portal, so a Nether death does not mean a long walk back.
+ * Only from what is in reach (portalBedSource), never a wool search.
  */
 function portalBed(o, known, { lit, frame = null }) {
 	const at = o.position ?? o.player?.position ?? o.player;
@@ -408,7 +401,6 @@ const reflexEats = (item, o) => !(o.player?.foodLevel >= 14
 
 const HOGLIN_HEALTH = 10;
 
-// A food source each dimension has, in view now; null when none is.
 function foodSource(o) {
 	const dimension = o.world?.dimension;
 	if (dimension === 'minecraft:the_nether') {
@@ -435,10 +427,7 @@ export function forestFit(o, items, count) {
 	return worn.some(i => i.slot === 'chest') || worn.length >= 2;
 }
 
-/**
- * The usual next step toward beating the game from the player's state, or null without a live sample. diedSincePortal:
- * the body died after it last stood in the Nether, or after the portal stage was first seen, so the kit comes back first.
- */
+/** diedSincePortal: the body died after it last stood in the Nether, or after the portal stage was first seen, so the kit comes back first. */
 export function routeLine({ observation: o = null, known = null, memory = null, foodHandedBack = false, woodHandedBack = false, kitHandedBack = new Set(), diedSincePortal = false, evaluate, instincts = false, environment = process.env } = {}) {
 	if (!live(o) || !Array.isArray(o.inventory?.items) || remembered(o, 'inventory') || known === null || typeof evaluate !== 'function') return null;
 	const items = o.inventory.items.filter(i => i?.count > 0);
@@ -538,7 +527,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		return line(`obtain cooked_${meat} count ${n} using a furnace, taking only the ${animal} in view, before entering the portal`,
 			'no food held: one try at the animals in view, then cross');
 	};
-	// Instincts arm: food first in every dimension, before more resource travel.
+	// Food first in every dimension, before more resource travel.
 	let foodNote = '';
 	if (instincts === true) {
 		const food = items.filter(i => EDIBLE.test(i.itemId ?? ''));
@@ -595,8 +584,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 			return line(`${prep}; ${fortress}`, `no gold worn; ${planFacts}`);
 		}
 		if (pearlsShort > 0) return line(`get ${eyesPlanned} ender_pearls: warped-forest endermen, or barter_until with gold`, planFacts);
-		// The remembered Nether portal, by its coordinates: after the spawner the walk home is the next leg, and a line
-		// with no place left the model to dig the portal out of memory or wander.
+		// The remembered Nether portal, by its coordinates: after the spawner the walk home is the next leg.
 		const here = o.position ?? o.player?.position ?? {};
 		const home = knownPortal(o, memory, 'minecraft:the_nether') ?? (known?.frames ?? [])
 			.filter(f => f?.lit === true && f.dimension === 'minecraft:the_nether' && [f.x, f.y, f.z].every(Number.isFinite))
@@ -707,8 +695,7 @@ export function kitLeft(count) {
 	const buckets = count(/^minecraft:obsidian$/) >= 10 ? 0 : Math.max(0, 2 - count(/^minecraft:(bucket|water_bucket|lava_bucket)$/));
 	if (buckets > 0) items.push({ id: 'bucket', count: count(/^minecraft:bucket$/) + buckets, iron: 3 * buckets, name: `${buckets} bucket${buckets > 1 ? 's' : ''} ${3 * buckets}` });
 	if (!count(/^minecraft:flint_and_steel$/)) items.push({ id: 'flint_and_steel', count: 1, iron: 1, name: 'flint_and_steel 1' });
-	// Armour is not in the trip: mining its 12 iron with the kit's 11 held the iron pickaxe back. It is its own step once the
-	// kit is made (the armour row).
+	// Armour is not in the trip (mining its 12 iron with the kit's 11 holds the iron pickaxe back); it is the armour row.
 	const other = items.reduce((n, item) => n + item.iron, 0);
 	return { items, iron: other, other, parts: items.map(item => item.name).join(', ') };
 }
@@ -750,7 +737,6 @@ function ownPortal(o, dimension) {
 	return o.world?.dimension === dimension && own?.dimension === dimension && [own.x, own.y, own.z].every(Number.isFinite) ? own : null;
 }
 
-/** The nearest remembered nether_portal in `dimension`, when the body is in it; null otherwise. */
 function knownPortal(o, memory, dimension) {
 	if (o.world?.dimension !== dimension || remembered(o, 'world')) return null;
 	const scoped = row => (row.worldId === undefined || row.worldId === o.world?.worldId)
