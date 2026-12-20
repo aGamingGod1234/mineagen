@@ -22,11 +22,9 @@ public final class VoiceAudienceDelivery {
 	}
 
 	/**
-	 * Agent bodies in range get the line only when the whole line falls back to text, as the router's player
-	 * delivery did before audience routing; that is what a takeover operator sees through the body. A body is skipped
-	 * when {@code relaysTo(human, body)} holds for a human who already has the line, which would show it twice. When no
-	 * human in range can hear audio, only {@code driven} bodies get it: an undriven body already has the line as its
-	 * own conversation event.
+	 * Agent bodies in range get the line only when it falls back to text, and not when {@code relaysTo(human, body)} holds
+	 * for a human who already has it. With no audio listener, only {@code driven} bodies get it: an undriven body already
+	 * has it as a conversation event.
 	 */
 	public static void speak(List<Listener> listeners, List<Listener> agentBodies, int radius, Predicate<UUID> canReceive,
 			Consumer<UUID> text, BiPredicate<UUID, UUID> relaysTo, Predicate<UUID> driven,

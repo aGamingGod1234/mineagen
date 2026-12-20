@@ -7,10 +7,7 @@ public final class CoordinatorLaunchPolicy {
 	/** Unexpected exits within {@link #RESTART_WINDOW_MS} that spend the restart budget: a crash loop, not a passing fault. */
 	public static final int MAX_UNEXPECTED_EXITS = 10;
 	public static final long RESTART_WINDOW_MS = 10L * 60_000L;
-	/**
-	 * Once the budget is spent, one probe launch per this interval instead of one every 30 s. Recovery is never latched
-	 * (see the coordinator recovery design): a probe that stays up resets the budget, as does a runtime or config change.
-	 */
+	/** Once the budget is spent, one probe launch per interval; a probe that stays up, or a runtime/config change, resets it. */
 	public static final long EXHAUSTED_RETRY_MS = 10L * 60_000L;
 
 	private CoordinatorLaunchPolicy() {
@@ -20,7 +17,7 @@ public final class CoordinatorLaunchPolicy {
 		return !bridgeAuthenticated && !ownedProcessAlive && nowEpochMs - createdAtEpochMs >= STARTUP_GRACE_MS;
 	}
 
-	/** The capped delay before retry number {@code failures} (1 or more): 1, 2, 5, 15, then 30 s. */
+	/** Capped delay before retry number {@code failures} (1+): 1, 2, 5, 15, then 30 s. */
 	public static long restartDelayMs(int failures) {
 		if (failures < 1) throw new IllegalArgumentException("failures must be at least 1");
 		return RESTART_DELAYS_MS[Math.min(failures, RESTART_DELAYS_MS.length) - 1];
@@ -31,10 +28,7 @@ public final class CoordinatorLaunchPolicy {
 		private int restartCount;
 		private boolean exhausted;
 
-		/**
-		 * Records one unexpected exit at {@code nowEpochMs}. Returns false once {@link #MAX_UNEXPECTED_EXITS} of them fall
-		 * within {@link #RESTART_WINDOW_MS}; the budget then stays spent until {@link #resetAfterStability()}.
-		 */
+		/** Returns false once the budget is spent; it stays spent until {@link #resetAfterStability()}. */
 		public boolean recordUnexpectedExit(long nowEpochMs) {
 			if (restartCount < Integer.MAX_VALUE) restartCount++;
 			if (exhausted) return false;
@@ -56,7 +50,6 @@ public final class CoordinatorLaunchPolicy {
 			return restartCount;
 		}
 
-		/** Whether the fast restarts are spent and only the slow probe remains. */
 		public boolean exhausted() {
 			return exhausted;
 		}

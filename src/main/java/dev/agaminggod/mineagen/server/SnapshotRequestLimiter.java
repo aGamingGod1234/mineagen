@@ -9,11 +9,9 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Per-player token bucket for control snapshot requests. Building a snapshot walks every agent record and the model
- * catalog, and any connected client (operator or not) can ask for one, so one requester gets at most {@link #BURST}
- * at once and then one per {@link #REFILL_INTERVAL_MS}. The control center pairs each snapshot with the request that
- * asked for it, so an over-rate request is deferred and answered later rather than dropped; only past
- * {@link #MAX_DEFERRED} waiting requests (far more than the control center ever sends) are they dropped.
+ * Per-player token bucket for control snapshot requests, which any client can send and which walk every agent record.
+ * The control center pairs each snapshot with its request, so an over-rate request is deferred, not dropped, up to
+ * {@link #MAX_DEFERRED}.
  */
 final class SnapshotRequestLimiter {
 	enum Decision { SEND, DEFERRED, DROPPED }
