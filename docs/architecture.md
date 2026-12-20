@@ -49,7 +49,7 @@ Three moments show who should decide what. Each says what happens today and what
 - Meant to: the body holds the walk. The one danger sense decides the mob matters, a reflex fights or retreats, and the walk carries on. The model is woken only if the reflexes cannot handle it.
 
 **The bot dies and respawns.**
-- Today: the model is woken within seconds and given the death spot, the distance, the lost items and the walked route back. But a respawn the model presses itself loses its wake name in the queue, so the opening line that says where the drops lie and which way is missing (0 of 17 respawns showed it). Walk-backs to the drops arrived 3 of 9 times.
+- Today: the model is woken within seconds and given the death spot, the distance, the lost items and the walked route back. But the opening line that says where the drops lie and which way was missing (0 of 17 respawns showed it); the cause is still being traced. Walk-backs to the drops arrived 3 of 9 times.
 - Meant to: the respawn wake leads with the drops and the heading. The order the bot was on when it died is kept in memory and offered back once the drops are safe.
 
 **The model's call fails, or a turn is cut short.**

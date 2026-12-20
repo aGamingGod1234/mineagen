@@ -100,7 +100,7 @@ Counted on the ten from-scratch games of 20 Dec 2026. Each fix lands behind a sw
 | Danger is defined in at least 13 places, with different thresholds (low health is 8 in the controllers and 10 in `CorneredStand`) | The same mob 8 blocks away ends a walk, leaves a build running, and may or may not wake the model. Tuning one place does not move the others |
 | A stopped order is not kept anywhere. It is mentioned once, then forgotten, and a death or a session refresh wipes it with the conversation | Of 387 orders cut short, 80 were never picked up again, and about 21 were truly lost. Walk-backs to the drops after a death arrived 3 of 9 times |
 | A failed model call cancels the body's running order (only a running program is spared) | Not seen in these games. During a model outage the body would stand still instead of finishing its walk |
-| A respawn the model presses itself loses its wake name in the queue, so the next turn lacks the respawn lead (where the drops lie and which way) | 0 of 17 respawns showed the lead. The death spot itself still reached the model |
+| After a respawn, the next turn does not open with the respawn lead (where the drops lie and which way); the cause is still being traced | 0 of 17 respawns showed the lead. The death spot itself still reached the model |
 | Habits are hidden in tool dispatch: the Nether kit check, portal and descent stock checks, rest-first after a night respawn | The model cannot see why its order turned into something else |
 
 ## One agent turn
