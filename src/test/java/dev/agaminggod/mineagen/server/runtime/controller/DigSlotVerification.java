@@ -114,7 +114,7 @@ public final class DigSlotVerification {
 			inventory.setItem(hotbar, moving);
 			return true;
 		};
-		DigSlot.Swap refused = (source, hotbar) -> false;
+		DigSlot.Swap untouched = (source, hotbar) -> { throw new AssertionError("a slot that must stay was swapped"); };
 
 		backpackDig(inventory, dig, swap);
 		check(inventory.getItem(BACKPACK_PICK).is(Items.IRON_SWORD), "the swap left the sword in the main inventory");
@@ -160,24 +160,25 @@ public final class DigSlotVerification {
 		dig.chose(SWORD);
 		inventory.setItem(SWORD, inventory.getItem(SPARE_PICK));
 		inventory.setItem(SPARE_PICK, ItemStack.EMPTY);
-		check(!dig.restore(inventory, refused) && inventory.getItem(SWORD).is(Items.NETHERRACK) && inventory.getItem(BACKPACK_PICK).is(Items.IRON_SWORD),
+		check(!dig.restore(inventory, untouched) && inventory.getItem(SWORD).is(Items.NETHERRACK) && inventory.getItem(BACKPACK_PICK).is(Items.IRON_SWORD),
 				"a block carried before the dig and moved into the slot stays");
 
 		// A new block in the slot while the brought pickaxe is still in the inventory (the model moved it): nothing is swapped.
 		backpackDig(inventory, dig, swap);
 		inventory.setItem(SPARE_PICK, inventory.getItem(SWORD));
 		inventory.setItem(SWORD, new ItemStack(Items.NETHERRACK));
-		check(!dig.restore(inventory, refused) && inventory.getItem(SWORD).is(Items.NETHERRACK) && inventory.getItem(BACKPACK_PICK).is(Items.IRON_SWORD),
+		check(!dig.restore(inventory, untouched) && inventory.getItem(SWORD).is(Items.NETHERRACK) && inventory.getItem(BACKPACK_PICK).is(Items.IRON_SWORD),
 				"a new block beside a pickaxe that did not break stays");
 		inventory.clearContent();
 
-		// Something else put a different item into that hotbar slot: it stays, and the sword stays where it is.
+		// Something else moved the brought pickaxe out and put a different item into that hotbar slot: it stays, and the
+		// sword stays where it is. (A new stack in the slot once the brought pickaxe is gone counts as picked up: see above.)
 		backpackDig(inventory, dig, swap);
+		inventory.setItem(SPARE_PICK, inventory.getItem(SWORD));
 		inventory.setItem(SWORD, new ItemStack(Items.STONE_PICKAXE));
-		check(!dig.restore(inventory, refused) && inventory.getItem(BACKPACK_PICK).is(Items.IRON_SWORD)
+		check(!dig.restore(inventory, untouched) && inventory.getItem(BACKPACK_PICK).is(Items.IRON_SWORD)
 				&& inventory.getItem(SWORD).is(Items.STONE_PICKAXE), "a slot something else changed is left alone");
-		inventory.setItem(SWORD, ItemStack.EMPTY);
-		inventory.setItem(BACKPACK_PICK, ItemStack.EMPTY);
+		inventory.clearContent();
 
 		// The model moved the sword itself: nothing to swap.
 		backpackDig(inventory, dig, swap);

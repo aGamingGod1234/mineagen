@@ -299,7 +299,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			if (pr?.present) trace.push({ t: now() - t0, gameTime: pr.gameTime, pos: pr.pos, health: pr.health, fire: pr.fire, lavaFeet: pr.lavaFeet, lavaHead: pr.lavaHead, alive: pr.alive });
 			await s.clock.sleep(spot.traceMs);
 		} })() : null;
-		// watch: { ms, commands }: operator commands read this often during play (game time), kept on the row (row.watch) each time a
+		// watch: { ms, commands }: operator commands read this often during play (game time, at least 50 ms apart), kept on the row (row.watch) each time a
 		// reply changes, with its time from play start: what the body holds while a call runs, a block that opens, and so on.
 		const watched = [];
 		const watcher = Number.isFinite(spot.watch?.ms) && Array.isArray(spot.watch?.commands) ? (async () => { let last = null; while (sampling) {
@@ -307,7 +307,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			for (const text of spot.watch.commands) replies.push(String(await s.command(text).catch(error => `error: ${error?.message ?? error}`)).slice(0, 600));
 			const key = JSON.stringify(replies);
 			if (key !== last) { watched.push({ t: now() - t0, replies }); last = key; }
-			await s.clock.sleep(spot.watch.ms);
+			await s.clock.sleep(Math.max(spot.watch.ms, 50));
 		} })() : null;
 		const budgetMs = spot.budgetMs ?? 900_000;
 		for (const [callIndex, call] of (spot.calls ?? []).entries()) {
