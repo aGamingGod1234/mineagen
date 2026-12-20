@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -8,14 +9,19 @@ import test from 'node:test';
 
 import { DEFAULT_NATIVE_TURN_BUDGET_MS } from '../src/agent-planner.mjs';
 import { MAX_PROGRAM_TIMEOUT_MS } from '../src/arena-script/limits.mjs';
-import { buildCodexArgs, CODE_MODE_EXEC_YIELD_MS, codexExecYieldArgs, resolveCodexLaunch } from '../src/codex-app-server.mjs';
+import { buildCodexArgs, CODE_MODE_EXEC_YIELD_MS, codexExecYieldArgs, CodexStdioTransport, resolveCodexLaunch } from '../src/codex-app-server.mjs';
 import { MAX_DURATION_MS } from '../src/constants.mjs';
+import { codexLaunchSwitches } from '../src/dynamic-main.mjs';
 import { MAX_FIND_TIMEOUT_MS } from '../src/find-search.mjs';
 import { OBTAIN_MAX_TIMEOUT_MS } from '../src/obtain-runner.mjs';
+import { createProviderChildEnvironment } from '../src/provider-environment.mjs';
 
-// Runs the installed Codex against a fake model server, so it costs no model calls.
-const codexInstalled = spawnSync('codex', ['--version'], { encoding: 'utf8', shell: process.platform === 'win32' }).status === 0;
+// Runs the installed Codex against a fake model server, so it costs no model calls. Not on Windows: there Codex is a
+// shell shim, the quoted -c values would need cmd quoting and killing the shell would leave Codex running.
+const liveCodex = process.platform === 'win32' ? 'the live Codex tests run on Linux and macOS only'
+	: spawnSync('codex', ['--version'], { encoding: 'utf8' }).status === 0 ? false : 'codex is not installed';
 const STEP_MS = 2_500;
+const TURN_LIMIT_MS = 30_000;
 
 // The fake model answers the first request with an exec script that calls do_step, and every later
 // request with an empty reply that ends the turn. It records the last input item of each request.
@@ -45,19 +51,30 @@ function startFakeModel() {
 	return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, requests, port: server.address().port })));
 }
 
-// One native turn in which do_step takes stepMs (Infinity: it never answers). Returns the last input item of each model request.
+// One native turn in which do_step takes stepMs (Infinity: it never answers). Returns the last input item of each model
+// request. Fails, instead of hanging, when Codex exits or errors first or the turn runs past TURN_LIMIT_MS.
 async function runTurn(args, stepMs = STEP_MS) {
 	const { server, requests, port } = await startFakeModel();
 	const home = mkdtempSync(path.join(tmpdir(), 'codex-exec-yield-'));
-	const child = spawn('codex', [...args,
-		'-c', 'model_provider="fake"',
-		'-c', `model_providers.fake={name="fake",base_url="http://127.0.0.1:${port}/v1",wire_api="responses",env_key="FAKE_MODEL_KEY"}`,
-	], { env: { ...process.env, CODEX_HOME: home, FAKE_MODEL_KEY: 'fake' }, stdio: ['pipe', 'pipe', 'ignore'], shell: process.platform === 'win32' });
+	let child = null;
+	let timer = null;
 	try {
+		child = spawn('codex', [...args,
+			'-c', 'model_provider="fake"',
+			'-c', `model_providers.fake={name="fake",base_url="http://127.0.0.1:${port}/v1",wire_api="responses",env_key="FAKE_MODEL_KEY"}`,
+		], { env: { ...process.env, CODEX_HOME: home, FAKE_MODEL_KEY: 'fake' }, stdio: ['pipe', 'pipe', 'ignore'] });
+		const failed = new Promise((resolve, reject) => {
+			child.once('error', reject);
+			child.once('exit', (code, signal) => reject(new Error(`codex exited early (code ${code}, signal ${signal})`)));
+			child.stdin.on('error', reject);
+			timer = setTimeout(() => reject(new Error(`the turn did not finish within ${TURN_LIMIT_MS} ms`)), TURN_LIMIT_MS);
+		});
+		failed.catch(() => {});
+		const guard = (promise) => Promise.race([promise, failed]);
 		let nextId = 0;
 		const pending = new Map();
 		const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
-		const call = (method, params) => new Promise((resolve) => { nextId += 1; pending.set(nextId, resolve); send({ id: nextId, method, params }); });
+		const call = (method, params) => guard(new Promise((resolve) => { nextId += 1; pending.set(nextId, resolve); send({ id: nextId, method, params }); }));
 		let turnDone;
 		const completed = new Promise((resolve) => { turnDone = resolve; });
 		let buffer = '';
@@ -79,25 +96,60 @@ async function runTurn(args, stepMs = STEP_MS) {
 		const started = await call('thread/start', { ephemeral: true, approvalPolicy: 'never', sandbox: 'read-only', baseInstructions: 'Test.',
 			dynamicTools: [{ name: 'do_step', description: 'Runs one step.', inputSchema: { type: 'object', properties: { verb: { type: 'string' } } } }] });
 		await call('turn/start', { threadId: started.thread.id, input: [{ type: 'text', text: 'wake' }] });
-		await completed;
+		await guard(completed);
 		return requests;
 	} finally {
-		child.kill();
+		clearTimeout(timer);
+		if (child !== null && child.exitCode === null && child.signalCode === null) {
+			const exited = new Promise((resolve) => child.once('exit', resolve));
+			child.kill();
+			await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5_000))]);
+		}
 		server.close();
 		rmSync(home, { recursive: true, force: true });
 	}
+}
+
+// A child process that reports itself started and records nothing else, so a transport can launch without Codex.
+function fakeChild() {
+	const child = new EventEmitter();
+	child.stdout = new EventEmitter(); child.stderr = new EventEmitter(); child.stdin = new EventEmitter();
+	child.stdin.write = () => true; child.stdin.end = () => {};
+	child.pid = 4242; child.exitCode = null; child.signalCode = null;
+	child.kill = () => { child.exitCode = 0; child.emit('exit', 0, null); return true; };
+	return child;
 }
 
 const outputText = (item) => JSON.stringify(item?.output ?? '');
 const sol = { model: 'gpt-6.2-sol', reasoningEffort: 'low', serviceTier: 'default' };
 const SWITCH_ON = { MINEAGEN_CODEX_LONG_EXEC_YIELD: 'on' };
 const yieldArg = (ms) => ['-c', `features.code_mode.default_exec_yield_time_ms=${ms}`];
+const hasYield = (args) => args.some((arg) => arg.includes('default_exec_yield_time_ms'));
 
-test('the launch adds the long exec yield only when codex.longExecYield is on', () => {
-	assert.deepEqual(codexExecYieldArgs({}), []);
-	assert.deepEqual(codexExecYieldArgs(SWITCH_ON), yieldArg(CODE_MODE_EXEC_YIELD_MS));
-	assert.ok(!resolveCodexLaunch(sol, { env: {}, platform: 'linux' }).args.some((arg) => arg.includes('default_exec_yield_time_ms')));
-	assert.ok(resolveCodexLaunch(sol, { env: SWITCH_ON, platform: 'linux' }).args.includes(yieldArg(CODE_MODE_EXEC_YIELD_MS)[1]));
+test('the launch adds the long exec yield only when the launch profile carries the switch', () => {
+	assert.deepEqual(codexExecYieldArgs(sol), []);
+	assert.deepEqual(codexExecYieldArgs({ ...sol, longExecYield: true }), yieldArg(CODE_MODE_EXEC_YIELD_MS));
+	assert.deepEqual(resolveCodexLaunch(sol, { platform: 'linux' }).args, buildCodexArgs(sol));
+	assert.deepEqual(resolveCodexLaunch({ ...sol, longExecYield: true }, { platform: 'linux' }).args, [...buildCodexArgs(sol), ...yieldArg(CODE_MODE_EXEC_YIELD_MS)]);
+});
+
+test('codex.longExecYield reaches the Codex launch through the filtered game environment', async () => {
+	const codex = { launchProfile: { ...sol, cwd: process.cwd() } };
+	assert.equal(codexLaunchSwitches(codex, {}), codex);
+	const coordinatorEnvironment = { ...SWITCH_ON, PATH: process.env.PATH ?? '' };
+	// The game launch hands Codex the filtered environment, which drops the switch variable itself.
+	const filtered = createProviderChildEnvironment('codex', coordinatorEnvironment, null);
+	assert.equal(filtered.MINEAGEN_CODEX_LONG_EXEC_YIELD, undefined);
+	for (const switchOn of [false, true]) {
+		const launched = [];
+		const profile = codexLaunchSwitches(codex, switchOn ? coordinatorEnvironment : { PATH: coordinatorEnvironment.PATH }).launchProfile;
+		const transport = new CodexStdioTransport(profile, { spawn: (command, args) => { launched.push(args); return fakeChild(); }, launch: { platform: 'linux' }, stopTimeoutMs: 1, usageMirror: null });
+		transport.setEnvironment({ ...filtered, CODEX_HOME: path.join(tmpdir(), 'unused-codex-home') });
+		await transport.start();
+		await transport.stop();
+		assert.equal(launched.length, 1);
+		assert.equal(hasYield(launched[0]), switchOn, `switch ${switchOn ? 'on' : 'off'}`);
+	}
 });
 
 test('the long exec yield outlasts every step time limit', () => {
@@ -106,19 +158,20 @@ test('the long exec yield outlasts every step time limit', () => {
 	}
 });
 
-test('a step outlasting the exec yield costs the model an extra call', { skip: !codexInstalled && 'codex is not installed', timeout: 60_000 }, async () => {
+test('a step outlasting the exec yield costs the model an extra call', { skip: liveCodex, timeout: 60_000 }, async () => {
 	const requests = await runTurn([...buildCodexArgs(sol), ...yieldArg(1_000)]);
 	assert.equal(requests[1]?.type, 'custom_tool_call_output');
 	assert.match(outputText(requests[1]), /Script running/);
 });
 
-test('a hung step still hands control back to the model at the yield', { skip: !codexInstalled && 'codex is not installed', timeout: 60_000 }, async () => {
+test('a hung step still hands control back to the model at the yield', { skip: liveCodex, timeout: 60_000 }, async () => {
 	const requests = await runTurn([...buildCodexArgs(sol), ...yieldArg(1_000)], Infinity);
 	assert.match(outputText(requests[1]), /Script running/);
 });
 
-test('with the switch on, the step result returns in the first exec reply', { skip: !codexInstalled && 'codex is not installed', timeout: 60_000 }, async () => {
-	const requests = await runTurn([...buildCodexArgs(sol), ...codexExecYieldArgs(SWITCH_ON)]);
+// The same 2.5 s step against a 1 s yield: the switch's flag, launched after it, must lift the yield past the step.
+test('with the switch on, a step longer than the yield returns in the first exec reply', { skip: liveCodex, timeout: 60_000 }, async () => {
+	const requests = await runTurn([...buildCodexArgs(sol), ...yieldArg(1_000), ...codexExecYieldArgs({ ...sol, longExecYield: true })]);
 	assert.equal(requests.length, 2);
 	assert.equal(requests[1]?.type, 'custom_tool_call_output');
 	assert.match(outputText(requests[1]), /Script completed/);

@@ -4841,6 +4841,16 @@ export class DynamicCoordinator extends EventEmitter {
 
 }
 
+/**
+ * The Codex config with the launch switches read from the coordinator's environment. Codex starts with a filtered
+ * environment that drops MINEAGEN_ variables, so a launch switch travels in the launch profile instead.
+ */
+export function codexLaunchSwitches(codex, coordinatorEnvironment) {
+	const longExecYield = getSwitch('codex.longExecYield', coordinatorEnvironment).value;
+	if (!longExecYield || codex.launchProfile === undefined) return codex;
+	return { ...codex, launchProfile: { ...codex.launchProfile, longExecYield } };
+}
+
 export function createDynamicCoordinator(configValue, dependencies = {}) {
 	const decisionLog = dependencies.decisionLog ?? null;
 	const originalTurnRecorder = dependencies.providerTurnRecorder ?? null;
@@ -4892,7 +4902,7 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 	const discoveryEnabled = providerCliHealth.enabled === true;
 	const injectedProviders = dependencies.providerService ?? dependencies.codexService ?? null;
 	const codexProvider = injectedProviders !== null ? null
-		: new CodexService({ ...config.codex, paceEmptyTurns, environment: providerEnvironments.codex, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, { transport: dependencies.codexTransport, now: dependencies.now ?? Date.now, workspaceManager, minecraftWorkspace,
+		: new CodexService({ ...codexLaunchSwitches(config.codex, coordinatorEnvironment), paceEmptyTurns, environment: providerEnvironments.codex, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, { transport: dependencies.codexTransport, now: dependencies.now ?? Date.now, workspaceManager, minecraftWorkspace,
 			failoverCodexHomes: failoverCodexHomes(coordinatorEnvironment) });
 	const codexService = injectedProviders ?? new ProviderService({
 		codex: codexProvider,
