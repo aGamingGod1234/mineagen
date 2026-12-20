@@ -30,8 +30,7 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * A bucket acts only along its own ray: an empty one fills from the first fluid source it meets, a filled one empties
- * against the first block outline. A player filling from a pool looks at the part of the water they can see; aiming at
- * the cell's hidden center (behind the obsidian the cast just made) clicks that obsidian instead.
+ * against the first block outline. Aim at a visible part of the fluid, not the cell's possibly hidden center.
  */
 final class BucketUse {
 	private BucketUse() { }
@@ -44,11 +43,7 @@ final class BucketUse {
 		return held.is(Items.BUCKET) ? ClipContext.Fluid.SOURCE_ONLY : ClipContext.Fluid.NONE;
 	}
 
-	/**
-	 * The look for a bucket aimed at {@code requested}. An empty bucket aimed into a fluid source keeps that source as its
-	 * target: the requested point when the bucket ray meets the source there, else a visible point of the same source.
-	 * One aimed into flowing fluid moves to the source that flow comes from ({@link #flowAim}). Every other aim is kept.
-	 */
+	/** An empty bucket's aim moves to a visible point of the aimed source, or for flowing fluid to its source; other aims are kept. */
 	static Vec3 aim(Player player, Item bucket, Vec3 requested) {
 		if (bucket != Items.BUCKET) return requested;
 		BlockPos cell = BlockPos.containing(requested);
@@ -72,7 +67,6 @@ final class BucketUse {
 				+ describe(player.level(), eye, direct, reach));
 	}
 
-	/** A point of the source at {@code cell} the empty-bucket ray meets first from the eye, or null. */
 	private static Vec3 visibleSourcePoint(Player player, BlockPos cell) {
 		Vec3 center = Vec3.atCenterOf(cell);
 		if (meets(VanillaItemRay.atAim(player, center, ClipContext.Fluid.SOURCE_ONLY), cell)) return center;
@@ -89,10 +83,8 @@ final class BucketUse {
 	private static final int FLOW_SEARCH_CELLS = 256;
 
 	/**
-	 * An empty bucket aimed at flowing fluid: its vanilla ray passes flowing cells (SOURCE_ONLY) and meets whatever is
-	 * behind them, usually the floor. A player scoops the source the flow comes from, so the aim moves to the nearest
-	 * source connected to the aimed flow that the ray can meet. Even an aim whose ray happens to cross a source moves:
-	 * past a source toward far flow it grazes the surface, and a body the flow pushes then misses it (End refill room).
+	 * The empty-bucket ray passes flowing cells (SOURCE_ONLY), so aim at the nearest connected source the ray can meet.
+	 * Even a ray that crosses a source moves: it only grazes the surface, and a body the flow pushes then misses it.
 	 */
 	private static Vec3 flowAim(Player player, Vec3 requested, BlockPos cell, FluidState flowing) {
 		BlockPos unreachable = null;
@@ -113,7 +105,6 @@ final class BucketUse {
 				eye.distanceTo(Vec3.atCenterOf(unreachable)), player.blockInteractionRange()));
 	}
 
-	/** The sources connected to {@code start} through cells of the same fluid, nearest along the flow first. */
 	static java.util.List<BlockPos> flowSources(BlockGetter level, BlockPos start, FluidState fluid) {
 		java.util.ArrayDeque<BlockPos> queue = new java.util.ArrayDeque<>();
 		java.util.Set<BlockPos> seen = new java.util.HashSet<>();
@@ -140,11 +131,8 @@ final class BucketUse {
 	static final double POUR_REACH_SECONDS = 9.0D;
 
 	/**
-	 * Why a held lava bucket emptied along the current look would leave a lava source whose flow reaches the body, or null.
-	 * Vanilla empties a filled bucket into the cell on the clicked face's side of the first outline its ray meets. Water
-	 * above or beside that cell casts the new source to obsidian at once (vanilla's LiquidBlock rule: the exact outcome of
-	 * the pour, which the player then sees); otherwise it stays a source and spreads by {@link LavaSpread} over the cells
-	 * the player knows, unknown cells at or above the feet counted open.
+	 * Why a held lava bucket emptied along the current look would leave a source whose flow reaches the body, or null.
+	 * Water above or beside the landing cell casts it to obsidian at once (vanilla's LiquidBlock rule).
 	 */
 	static String lavaPourAtBody(ServerPlayer player, ItemStack held) {
 		if (!held.is(Items.LAVA_BUCKET)) return null;
@@ -164,7 +152,7 @@ final class BucketUse {
 		return refusal(cell, clicked, seconds, nether ? null : waterCell(seen::known, body, cell), nether);
 	}
 
-	/** Seconds until lava poured along the current look reaches the body (negative: never), as lavaPourAtBody reckons it. */
+	/** Seconds until lava poured along the current look reaches the body (negative: never). */
 	static double lavaReachSecondsAtLook(ServerPlayer player) {
 		BlockHitResult hit = VanillaItemRay.hit(player, ClipContext.Fluid.NONE);
 		if (hit.getType() != HitResult.Type.BLOCK) return -1.0D;
@@ -172,7 +160,6 @@ final class BucketUse {
 		return lavaReachSeconds(SeenTerrain.of(player)::known, player.getBoundingBox(), cell, Fluids.LAVA.getTickDelay(player.level()));
 	}
 
-	/** The LAVA_POUR_AT_BODY failure text: where it lands, when its flow reaches the body, and the vanilla ways out. */
 	static String refusal(BlockPos cell, String clicked, double seconds, BlockPos water, boolean nether) {
 		String reach = seconds <= 0.0D ? ", in a cell your body occupies"
 				: String.format(Locale.ROOT, "; no water touches that cell, so it stays a source and its flow reaches your body in about %.1f s", seconds);
@@ -183,12 +170,8 @@ final class BucketUse {
 	}
 
 	/**
-	 * Seconds until a lava source placed at {@code cell} reaches a cell the body box overlaps, by vanilla spread over the
-	 * known cells with vanilla's slope search (only toward the nearest drop within 2 cells, 4 where lava is fast; a drop
-	 * that fills with lava stays a drop, as vanilla's isWaterHole counts the same fluid below), or -1 when it does not
-	 * within {@link #POUR_REACH_SECONDS}. Unknown cells at or above the feet count open (the flow is not ruled out).
-	 * Unknown cells below them are tried both ways, solid (a flow there cannot rise into the body) and open (a drop the
-	 * player has not seen under the body draws the slope search toward it), and the earliest arrival counts.
+	 * Seconds until a lava source placed at {@code cell} reaches the body by vanilla spread over the known cells, or -1
+	 * within {@link #POUR_REACH_SECONDS}. Unknown cells at or above the feet count open; those below are tried both ways.
 	 */
 	static double lavaReachSeconds(LavaSpread.Read known, AABB body, BlockPos cell, int delayTicks) {
 		if (overlaps(body, cell)) return 0.0D;
@@ -196,8 +179,7 @@ final class BucketUse {
 		double step = delayTicks / 20.0D, best = -1.0D;
 		for (boolean unknownBelowOpen : new boolean[] {false, true}) {
 			best = earliest(best, reach(known, body, cell, delayTicks, feetY, unknownBelowOpen, false));
-			// A source over an open cell falls into it first; once that cell holds lava (which lava cannot replace), vanilla's
-			// next tick spreads the source to its sides, one delay later.
+			// A source over an open cell falls into it first, then spreads to its sides one delay later.
 			BlockState below = cellState(known, cell.below(), feetY, unknownBelowOpen);
 			if (below.getFluidState().isEmpty() && (below.isAir() || below.canBeReplaced(Fluids.LAVA))) {
 				double sides = reach(known, body, cell, delayTicks, feetY, unknownBelowOpen, true);
@@ -216,7 +198,6 @@ final class BucketUse {
 		return state != null ? state : at.getY() >= feetY || unknownBelowOpen ? Blocks.AIR.defaultBlockState() : Blocks.STONE.defaultBlockState();
 	}
 
-	/** One world's spread from the source; {@code belowFilled} holds the source's own cell below as filled. */
 	private static double reach(LavaSpread.Read known, AABB body, BlockPos cell, int delayTicks, int feetY, boolean unknownBelowOpen,
 			boolean belowFilled) {
 		BlockState source = Blocks.LAVA.defaultBlockState(), stone = Blocks.STONE.defaultBlockState();
@@ -236,7 +217,7 @@ final class BucketUse {
 		return arrival == null ? -1.0D : arrival.seconds();
 	}
 
-	/** A known open cell above or beside the landing cell, outside the body, where water would cast the lava, or null. */
+	/** A known open cell above or beside the landing cell, outside the body, where water would cast the lava. */
 	static BlockPos waterCell(LavaSpread.Read known, AABB body, BlockPos cell) {
 		for (Direction side : COOLING_SIDES) {
 			BlockPos at = cell.relative(side);
@@ -288,7 +269,6 @@ final class BucketUse {
 		return hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(cell);
 	}
 
-	/** Faces whose outward side holds the eye, most squarely facing it first. */
 	private static Direction[] facesToward(Vec3 eye, BlockPos cell) {
 		Vec3 toEye = eye.subtract(Vec3.atCenterOf(cell));
 		return Arrays.stream(Direction.values())

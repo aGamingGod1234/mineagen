@@ -19,10 +19,7 @@ public final class BreakOutcomeEvidence {
 	private BreakOutcomeEvidence() {
 	}
 
-	/**
-	 * {@code itemId} is null for an empty hand. {@code required} is vanilla's tool rule for the block, such as
-	 * "stone+ pickaxe", named only when the hand lacks it and the block's tags state it; otherwise null.
-	 */
+	/** {@code required} is vanilla's tool rule, such as "stone+ pickaxe", named only when the hand lacks it. */
 	public record Tool(String itemId, boolean missingCorrectTool, String required) {
 		public Tool(String itemId, boolean missingCorrectTool) {
 			this(itemId, missingCorrectTool, null);
@@ -64,10 +61,7 @@ public final class BreakOutcomeEvidence {
 		return tier + kind;
 	}
 
-	/**
-	 * One completed break: the hand at removal time, whether a new visible drop appeared, and the items of new drops the
-	 * inventory had no room for at that moment (they stay on the ground, as a player sees).
-	 */
+	/** One completed break: the hand at removal, whether a new drop was seen, and drops the full inventory left on the ground. */
 	public record Outcome(Tool tool, boolean dropsSeen, List<String> noRoom, List<SeenDrop> drops) {
 		public Outcome {
 			noRoom = noRoom == null ? List.of() : List.copyOf(noRoom);
@@ -93,12 +87,7 @@ public final class BreakOutcomeEvidence {
 	/** Drops named in one break's result; the rest are counted, so a shower of drops does not grow the text. */
 	static final int NAMED_DROPS = 3;
 
-	/**
-	 * The structured counterpart of the result text, for programs and scripts: blocks this action broke (0 when the break
-	 * did not complete), the hand of the latest break or attempt, whether any lacked the correct tool, whether any showed no drops,
-	 * and whether the hand differs between breaks or from the hand at the result (a tool used up or swapped). handChanged is
-	 * null only for a result journalled before that fact existed: unknown, never assumed.
-	 */
+	/** The result text as structured data: blocks broken, the latest hand, and whether any break lacked the tool or drops; null handChanged means unknown. */
 	public record Summary(int blocks, String heldItemId, boolean correctTool, boolean noDropsSeen, Boolean handChanged) {
 		public Summary {
 			if (blocks < 0) throw new IllegalArgumentException("blocks must be non-negative");
@@ -112,7 +101,6 @@ public final class BreakOutcomeEvidence {
 		return new Tool(itemId(player.getMainHandItem()), missing, missing ? requiredTool(state) : null);
 	}
 
-	/** The same rule on a bare stack, for verification without a player. */
 	static Tool tool(ItemStack held, BlockState state, boolean creative) {
 		boolean missing = !creative && state.requiresCorrectToolForDrops() && !held.isCorrectToolForDrops(state);
 		return new Tool(itemId(held), missing, missing ? requiredTool(state) : null);
@@ -133,7 +121,7 @@ public final class BreakOutcomeEvidence {
 				if (!view.canSeeEntity(item)) continue;
 				visible.put(item.getUUID(), item.getItem().getCount());
 				if (item.getItem().getCount() <= before.getOrDefault(item.getUUID(), 0)) continue;
-				// K10: remembered where it lies, so a pickup by id still finds it after the body turns away.
+				// Remembered where it lies, so a pickup by id still finds it after the body turns away.
 				dev.agaminggod.mineagen.server.perception.ObservedDrops.remember(player, item,
 						dev.agaminggod.mineagen.server.perception.ObservedDrops.Source.BREAK);
 				drops.add(new SeenDrop(item.getUUID(), BuiltInRegistries.ITEM.getKey(item.getItem().getItem()).toString(), item.getItem().getCount()));
@@ -215,11 +203,7 @@ public final class BreakOutcomeEvidence {
 			return blocks == 0;
 		}
 
-		/**
-		 * One hand: "; broke 3 blocks with hand; no block drops without correct tool/tier (2); no drops seen (2)".
-		 * Several hands: "; broke 2 blocks: 1 with hand (no block drops without correct tool/tier; no drops seen), 1 with
-		 * diamond_pickaxe (drops seen)". Empty without breaks.
-		 */
+		/** E.g. "; broke 3 blocks with hand; no block drops without correct tool/tier (2); no drops seen (2)"; empty without breaks. */
 		String note() {
 			if (blocks == 0) return "";
 			StringBuilder text = new StringBuilder("; broke ").append(blocks).append(blocks == 1 ? " block" : " blocks");
@@ -240,7 +224,6 @@ public final class BreakOutcomeEvidence {
 			return text.append(noRoomNote(noRoom)).toString();
 		}
 
-		/** {@code currentItemId} is the main hand when the result is built, null when empty. */
 		Summary summary(String currentItemId) {
 			if (blocks == 0) return null;
 			boolean missing = groups.values().stream().anyMatch(group -> group.missingTool > 0);

@@ -4,11 +4,8 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * A compact snapshot of the server facts that justify an action's progress.
- * Null nested values mean that a fact is not applicable to the action, never
- * that an executor timer may be used as a substitute. onGround is true only
- * when standing on a block, not in a fluid, riding or gliding; teleportTick is
- * the latest forced reposition, only while it is recent.
+ * Server facts that justify an action's progress; a null nested value means not applicable, never a timer substitute.
+ * onGround means standing on a block (not in fluid, riding or gliding); teleportTick is set only while recent.
  */
 public record ServerActionObservation(
 		Long worldTick,
