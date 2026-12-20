@@ -164,7 +164,9 @@ export function commandRooms(text) {
 
 /**
  * Planned order for repeats of several save points or keys: repeat 1 of every one, then repeat 2, and so on. They rank
- * in the order they are first named, or by name when byName is set. Room copies use copyOrder (lib/room-batch-core.mjs).
+ * in the order they are first named, or by name when byName is set. Room copies use copyOrder (lib/room-batch-core.mjs),
+ * the order room-batch.mjs --card plays them in; a batch without a card plays its file order, so a reading may wait
+ * longer for its next pair.
  */
 function plannedOrder(items, roomOf, copyOf, { byName = false } = {}) {
 	const first = new Map();
