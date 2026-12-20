@@ -26,7 +26,7 @@ A card is a small JSON file that fixes the test before any result comes in. Its 
 | `minPairs`, `wave`, `maxPairs` | The first look, the pairs between looks, and the most pairs it may play. |
 | `perRun`, `budget` | What one run costs (machine minutes, model calls). A card that spends model calls needs `budget.calls` and the OK of whoever owns the model spend. |
 
-`node scripts/quality/verdict.mjs plan CARD.json` checks the card and prints its numbers: the chance of a false PASS when the change does nothing, how many pairs it plays on average, and the worst-case cost. Defaults: 5% false PASS, 80% power.
+`node scripts/quality/verdict.mjs plan CARD.json` checks the card and prints its numbers: the chance of a false PASS when the change does nothing, how many pairs it plays on average, and the worst-case cost. Defaults: 5% false PASS, 80% power. A card whose rule would pass two identical arms more often than its `alpha` at worst (a `beta` set too high) is refused: lower `beta`.
 
 ### 2. Run what costs nothing
 
@@ -48,6 +48,8 @@ A card is a small JSON file that fixes the test before any result comes in. Its 
 | The whole run, after many changes | Full games from scratch: the scoreboard, not a test of one change ([long runs](#long-runs-beat-the-game-on-a-random-seed)) | about 650 calls and 3 hours a game |
 
 Pair the arms on the same room copy, save point and loot, or seed, so a hard seed or a slow machine hits both alike.
+
+A room that writes more than one result row a run (one row per case, as the obtain rooms do) cannot be judged under a card yet: `room-batch.mjs --card` refuses it before anything plays, and `verdict.mjs judge` refuses it too. Play such a room without a card.
 
 ### 4. Let it stop itself
 
