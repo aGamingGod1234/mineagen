@@ -117,10 +117,7 @@ public final class BridgeJournalGroupVerification {
 		}
 	}
 
-	/**
-	 * A model respawn replaces the body, so it must not start before its acceptance is durable. The fixture agents are
-	 * alive, so the real starter rejects them; its rejection reason shows whether and when it ran.
-	 */
+	/** A model respawn replaces the body, so it must not start before its acceptance is durable. */
 	private static void verifyRespawnStartsOnlyAfterDurableAcceptance() throws Exception {
 		try (Fixture fixture = new Fixture()) {
 			Agent outage = fixture.agent("RespawnOutage", "respawn-outage");

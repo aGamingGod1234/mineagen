@@ -136,9 +136,8 @@ public final class LocalPathfinderVerification {
 	}
 
 	/**
-	 * A river wider than the planning radius, entered from its bank one block above the water: the far bank is out of
-	 * the search, and no bank lies beside the farthest water. The swim back to the near bank keeps the way out, so the
-	 * partial route ends in the river and the next leg swims on, as before the walled-inlet rule.
+	 * A river wider than the planning radius, entered from a bank one block up: no bank lies beside the farthest water,
+	 * so the partial route ends in the river and the next leg swims on.
 	 */
 	private static int verifyFrontierSwimsOnAcrossAWideRiver() {
 		TestWorld world = new TestWorld();
@@ -662,10 +661,7 @@ public final class LocalPathfinderVerification {
 		return 2;
 	}
 
-	/**
-	 * A ledge 11 blocks over a two-deep pool: before, the drop cap (3) left no path and travel had to look for stairs;
-	 * now the body steps off into the water. One block of water is still no landing past three blocks.
-	 */
+	/** A ledge 11 blocks over a two-deep pool: the body steps off into the water; one block of water is no landing past three. */
 	private static int verifyDeepWaterDrop() {
 		GridPosition start = position(0, 80, 0);
 		GridPosition surface = position(1, 69, 0);

@@ -503,7 +503,7 @@ public final class DurableActionJournalVerification {
 		if (DurableActionJournal.encodeResult(result).getAsJsonObject("breakOutcome").has("held")) {
 			throw new AssertionError("An empty hand has no held item id");
 		}
-		// A round-2 journal frame has no handChanged property: it must recover as unknown and replay the same result.
+		// An older frame without handChanged recovers as unknown and replays the same result.
 		ServerActionRequest legacyRequest = request(agentId, 16L, "broken-r2", "broken-r2-step", 12L);
 		ServerActionResult legacyPlain = result(legacyRequest, "BLOCK_BROKEN");
 		ServerActionResult legacy = new ServerActionResult(legacyPlain.agentId(), legacyPlain.goalRevision(), legacyPlain.actionId(),

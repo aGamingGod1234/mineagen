@@ -3,10 +3,7 @@ package dev.agaminggod.mineagen.control;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * The mod bundles no catalog; verifications that need models install this one, shaped like a coordinator's
- * discovery on a machine with Codex and Claude Code.
- */
+/** A catalog shaped like a coordinator's discovery with Codex and Claude Code, for verifications that need models. */
 public final class TestCatalog {
 	private TestCatalog() {
 	}
