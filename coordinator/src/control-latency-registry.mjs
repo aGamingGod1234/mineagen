@@ -120,7 +120,6 @@ export class ControlLatencyRegistry {
 		}
 	}
 
-	/** Marks a trace incomplete when a producer detects an invalid span before recording it. */
 	invalidateTrace(traceIdValue) {
 		const traceId = requireTraceId(traceIdValue);
 		this.#ensureTrace(traceId).invalid = true;
