@@ -67,7 +67,7 @@ for (const scenario of [
 		assert.equal(result.executionStarted, true);
 		if (scenario.guided) {
 			assertEntry(result.message); assert.ok(result.message.endsWith(original)); assertEntry(completed[0].message);
-			// The result cannot see the inventory, so it names the portal bed's condition (C33) instead of calling the bed optional.
+			// The result cannot see the inventory, so it names the portal bed's condition instead of calling the bed optional.
 			assert.match(result.message, /place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach/);
 			const shown = decodeModelFacts(JSON.parse(presentNativeToolResult(result, { kind: 'action_status' }).response.contentItems[0].text));
 			assertEntry(shown.message); assert.match(shown.message, /229\.5, -54\.0, 7\.5/);

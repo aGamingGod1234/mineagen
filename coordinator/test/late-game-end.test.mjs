@@ -7,7 +7,7 @@ import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 import { FakePlanner, eventually, factToWireObservation, start } from './fixtures/dynamic-main-fixture.mjs';
 import { AgentRegistry } from '../src/agent-registry.mjs';
 
-// The late-game contract, part C: End defaults armed by the dimension (wall-breakers late-game-contract.md).
+// The late-game contract, part C: End defaults armed by the dimension.
 const END = 'minecraft:the_end', OVERWORLD = 'minecraft:overworld', NETHER = 'minecraft:the_nether';
 const live = (dimension) => ({ world: { dimension }, player: { health: 20 } });
 const ids = (book) => book.list('a').map((row) => `${row.id}${row.default ? '*' : ''}`);

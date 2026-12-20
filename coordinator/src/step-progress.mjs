@@ -80,8 +80,7 @@ export function trackProgress(state, focus, at, { noProgressMs = NO_PROGRESS_MS,
 
 /**
  * Counts terminal results that changed nothing (a failure, or a shot that missed or was stopped) by action and cause
- * within REPEAT_WINDOW_MS. Each one changed nothing itself, so other plan progress meanwhile (another crystal broken)
- * does not reset the count; the line says whether the plan moved. Returns true when one reached REPEAT_COUNT.
+ * within REPEAT_WINDOW_MS. Each one changed nothing itself, so other plan progress meanwhile does not reset the count.
  */
 export function noteRepeat(state, receipt, at, focus, { repeatCount = REPEAT_COUNT, onRepeat = null } = {}) {
  const sig = repeatSignature(receipt);
@@ -100,9 +99,8 @@ export function noteRepeat(state, receipt, at, focus, { repeatCount = REPEAT_COU
  return true;
 }
 
-// the recorded Oct 29 Terra game: 3.6 min of camera turns and short hops looking for an iron cave on the surface, 0 iron seen,
-// before any no-progress fact (10 min). Three minutes of mostly looking and moving with no plan progress is stated once,
-// with the step's measured ways, in the header; it asks for no wake (the model is taking those turns anyway).
+// Three minutes of mostly looking and moving with no plan progress is stated once, with the step's measured ways, in the
+// header; it asks for no wake (the model is taking those turns anyway).
 export const SEARCH_MS = 3 * 60_000;
 export const SEARCH_ACTIONS = 10;
 const LOOKING = new Set(['control', 'look_at']), MOVING = new Set(['navigate_to', 'move_to', 'travel_to']);

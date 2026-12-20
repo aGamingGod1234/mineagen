@@ -200,9 +200,7 @@ function estimateTokenCost(tokens, profile) {
 
 /**
  * Goal-window time with no body action in progress. Body occupancy is the union of each body action's dispatch to its
- * completion (chat runs alongside the body and is excluded), clipped to the goal window, so overlapping actions are not
- * charged twice and initial and final idle count. Unknown (null) when the window or any body action's start or completion
- * is missing.
+ * completion, clipped to the goal window; null when the window or any body action's start or completion is missing.
  */
 function bodyIdleTime(dispatches, startByAction, endByAction, windowStart, windowEnd) {
 	if (!Number.isFinite(windowStart) || !Number.isFinite(windowEnd) || windowEnd < windowStart) return null;

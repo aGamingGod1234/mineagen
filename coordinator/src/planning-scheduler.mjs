@@ -525,9 +525,8 @@ export class PlanningScheduler {
 	}
 
 	/**
-	 * The Minecraft server is paused (a single-player Esc) or running again. Paused, no planning lease expires: a turn
-	 * waiting on its foreground tool keeps its phase lease and its overall budget; on resume each gets the time it had
-	 * left, and the budget moves out by the paused time (playtest: a pause cancelled the bot's running step).
+	 * The Minecraft server is paused (a single-player Esc) or running again. Paused, no planning lease expires; on resume
+	 * each gets the time it had left, so a pause does not cancel the bot's running step.
 	 */
 	serverPaused(paused) {
 		if (paused === (this.#pausedAt !== null)) return false;
