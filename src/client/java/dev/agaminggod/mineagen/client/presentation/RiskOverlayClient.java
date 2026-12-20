@@ -9,10 +9,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
-/**
- * Latest risk view of the agent this player spectates or takes over, shown as a compact suffix on name tags
- * ("⚠ 42" in red while active, a dim "potential 18" otherwise). Presentation only.
- */
+/** Latest risk view of the watched agent, as a name tag suffix ("⚠ 42" in red while active, else a dim "potential 18"). */
 public final class RiskOverlayClient {
 	private static volatile Map<Integer, RiskOverlayPayload.Row> rows = Map.of();
 
@@ -30,11 +27,11 @@ public final class RiskOverlayClient {
 
 	public static boolean has(int entityId) {
 		Map<Integer, RiskOverlayPayload.Row> current = rows;
-		// Fast path: nothing to draw (no boxing per rendered entity) unless this player watches an agent.
+		// Fast path: no boxing per rendered entity unless this player watches an agent.
 		return !current.isEmpty() && current.containsKey(entityId);
 	}
 
-	/** The name tag with the risk label appended (or the label alone), or {@code current} when no row exists. */
+	/** The label alone when {@code current} is empty; {@code current} when no row exists. */
 	public static Component decorate(int entityId, Component current) {
 		RiskOverlayPayload.Row row = rows.get(entityId);
 		if (row == null) return current;

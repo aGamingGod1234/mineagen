@@ -35,13 +35,11 @@ import net.minecraft.world.entity.player.Player;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Client side of /mineagen spectate and /mineagen takeover: session state, camera binding, hand source and the exit key. */
+/** Client side of /mineagen spectate and takeover: session state, camera binding, hand source and the exit key. */
 public final class PovClient {
 	private static final Logger LOGGER = LoggerFactory.getLogger(PovClient.class);
-	// Category is a record, so an equal id joins AgentControlClient's registered "Mineagen" group. Unbound, the only way
-	// out was the chat command, and a mirrored agent screen kept chat from opening (playtest). F9 is free in vanilla (F4,
-	// F6 and F7-F8 are its debug keys or common mods'). The id is new: options.txt keeps every binding, so the old
-	// unbound "exit_agent_view" would have stayed unbound on every install that ever ran the mod.
+	// Category is a record, so an equal id joins AgentControlClient's "Mineagen" group. F9 is free in vanilla.
+	// The id is new because options.txt keeps every binding, and the old unbound "exit_agent_view" would stay unbound.
 	private static final KeyMapping EXIT_VIEW = new KeyMapping(
 			"key.mineagen.leave_agent_view",
 			McClientCompat.KEYBOARD,
@@ -55,9 +53,9 @@ public final class PovClient {
 	private static final PovHands HANDS = new PovHands();
 	private static final PovBodyPosition BODY_POSITION = new PovBodyPosition();
 	private static final PovLatencyProbe LATENCY = new PovLatencyProbe(LOGGER::info);
-	// A teleport or respawn this far is shown as a cut rather than a one-tick streak across the world.
+	// A teleport or respawn this far is shown as a cut rather than a one-tick streak.
 	private static final double SNAP_DISTANCE_SQR = 8.0D * 8.0D;
-	// The corner label: a dark backdrop at about half opacity behind light text, clear of the action bar and hotbar.
+	// Corner label: a half-opacity backdrop behind light text, clear of the action bar and hotbar.
 	private static final int LABEL_MARGIN = 4;
 	private static final int LABEL_PADDING = 2;
 	private static final int LABEL_BACKDROP = 0x80000000;
@@ -120,7 +118,7 @@ public final class PovClient {
 		return TRACKER.session().map(PovClientSession::takeover).orElse(false);
 	}
 
-	/** Asks the server to end the view; permission checks and the actual exit stay server-side. */
+	/** Permission checks and the actual exit stay server-side. */
 	public static void requestExit() {
 		Minecraft client = Minecraft.getInstance();
 		PovClientSession current = TRACKER.session().orElse(null);
@@ -131,7 +129,7 @@ public final class PovClient {
 		if (client.getConnection() == null || silentTicks >= SILENT_SERVER_TICKS) endLocal(client);
 	}
 
-	/** The exit key, pressed inside a screen (key mappings are only polled with no screen open). */
+	/** For use inside a screen: key mappings are only polled with no screen open. */
 	public static boolean isExitKey(net.minecraft.client.input.KeyEvent event) {
 		return EXIT_VIEW.matches(event);
 	}
@@ -152,7 +150,7 @@ public final class PovClient {
 		return Optional.ofNullable(latestMenu);
 	}
 
-	/** The last server look reset that {@link PovLook} has adopted; echo it with takeover input. */
+	/** The last server look reset {@link PovLook} adopted; echoed with takeover input. */
 	public static int lookResetSeq() {
 		return TRACKER.lookResetSeq();
 	}
@@ -169,18 +167,14 @@ public final class PovClient {
 		return TRACKER.session().isPresent();
 	}
 
-	/**
-	 * True when {@code entity} is the operator's own body seen from an agent view: the body stays in the world
-	 * during spectate and takeover, so it is drawn like any other player. A spectator body stays hidden, as it is
-	 * for everyone else.
-	 */
-	/** True while the taken-over agent is asleep, which is when vanilla would show the in-bed screen. */
+	/** True while the taken-over agent is asleep, when vanilla would show the in-bed screen. */
 	public static boolean agentSleeping() {
 		if (!isTakeover()) return false;
 		AbstractClientPlayer agent = agentPlayer();
 		return agent != null && agent.isSleeping();
 	}
 
+	/** The operator's body stays in the world during an agent view, so it draws; a spectator body stays hidden. */
 	public static boolean showsOperatorBody(Object entity) {
 		if (!isActive()) return false;
 		Minecraft client = Minecraft.getInstance();
@@ -188,10 +182,7 @@ public final class PovClient {
 				&& !client.player.isSpectator();
 	}
 
-	/**
-	 * The agent's in-level client entity while it is what the camera shows. Null without a session,
-	 * while the signal is lost or while the agent is dead, so first-person hands draw nothing then.
-	 */
+	/** The agent's client entity while the camera shows it; null without a session, on signal loss or death. */
 	public static AbstractClientPlayer agentPlayer() {
 		if (TRACKER.phase() != PovSessionTracker.Phase.ACTIVE) return null;
 		if (latestState != null && latestState.death().isPresent()) return null;
@@ -201,18 +192,14 @@ public final class PovClient {
 				? player : null;
 	}
 
-	/**
-	 * Binds that happen outside the tick loop (state payload, respawn) can be followed by frames before
-	 * the next client tick; seeding the bob there keeps the hands level with the agent's look at once.
-	 */
+	/** Binds outside the tick loop can draw frames before the next tick; seeding keeps the hands level at once. */
 	private static void seedHands(Player agent) {
 		if (agent != null && !HANDS.seeded()) HANDS.tick(agent.getViewXRot(1.0F), agent.getViewYRot(1.0F));
 	}
 
 	/**
-	 * Spectate free look is wanted while the operator holds the bound sneak key with no screen open. Takeover never
-	 * free-looks: there the mouse drives the body. Called every frame from the mouse hook and every tick here, so a
-	 * press or release lands on the next frame and a release while the mouse is not captured still returns.
+	 * Spectate free look is held with the sneak key and no screen open; takeover never free-looks.
+	 * Called every frame and every tick, so a release while the mouse is not captured still returns.
 	 */
 	public static void updateFreeLook(Minecraft client) {
 		PovClientSession current = TRACKER.session().orElse(null);
@@ -220,20 +207,17 @@ public final class PovClient {
 		PovFreeLook.hold(wanted, System.nanoTime());
 	}
 
-	/**
-	 * While the camera is off the agent's look the agent's hands are hidden: drawn at the camera they would claim the
-	 * agent looks where the operator does. They come back once the return ease has landed on the agent's look.
-	 */
+	/** Hidden while the camera is off the agent's look (until the return ease lands), so they never misstate it. */
 	public static boolean handsHidden() {
 		return PovFreeLook.detached(System.nanoTime());
 	}
 
-	/** Smoothed agent look for the first-person hands; advanced once per client tick. */
+	/** Advanced once per client tick. */
 	public static PovHands hands() {
 		return HANDS;
 	}
 
-	/** Called after vanilla rebuilt the local player; keeps the view in the same level or a spectate view's new one. */
+	/** Keeps the view in the same level, or a spectate view's new one. */
 	public static void afterRespawn(Minecraft client) {
 		PovClientSession current = TRACKER.session().orElse(null);
 		if (current == null) return;
@@ -290,7 +274,7 @@ public final class PovClient {
 			McClientCompat.overlayMessage(client, Component.literal(payload.reason()), false);
 	}
 
-	// Entry for a new session or a switch to another agent; camera ownership is captured only once.
+	// Camera ownership is captured only once, even across agent switches.
 	private static void begin(Minecraft client, PovClientSession next) {
 		if (!cameraCaptured) {
 			previousCamera = client.getCameraEntity();
@@ -331,9 +315,8 @@ public final class PovClient {
 		else BODY_POSITION.reset();
 		PovHudProxy.tick(client, agent);
 		updateFreeLook(client);
-		// The view rotation is what the camera shows, so the hands chase exactly that; a lost agent forgets
-		// the bob so the hands snap to its look when it reappears instead of swinging in from a stale one.
-		// Free look hides the hands, which then reseed on the agent's look the same way.
+		// The hands chase the view rotation; a lost agent or free look resets the bob
+		// so the hands snap to its look instead of swinging in from a stale one.
 		if (agent != null && !handsHidden()) HANDS.tick(agent.getViewXRot(1.0F), agent.getViewYRot(1.0F));
 		else HANDS.reset();
 		// The body stays in the world in both modes; only a takeover can end on its damage, so only then is it announced.
@@ -342,10 +325,8 @@ public final class PovClient {
 	}
 
 	/**
-	 * Puts the taken-over body where the server's latest pose says, once per client tick and after the level ticked
-	 * entities, so vanilla's lerp toward the older tracker position is overwritten. Setting xo to the previous
-	 * stream position makes the camera's partial-tick lerp run between consecutive server ticks, the same way the
-	 * operator's own body renders. Nothing new this tick holds the last position instead of drifting back.
+	 * Puts the taken-over body at the latest server pose each tick, after entities ticked, overriding vanilla's older lerp.
+	 * xo is the previous stream position so the partial-tick lerp runs between consecutive server ticks.
 	 */
 	private static void followServerPosition(Player agent) {
 		if (agent != followedBody) {
@@ -379,20 +360,19 @@ public final class PovClient {
 		lastFollowed = null;
 	}
 
-	/** Debug-only: times a sent input frame until a pose produced after it arrives (see {@link PovLatencyProbe}). */
+	/** Debug-only latency timing (see {@link PovLatencyProbe}). */
 	public static void inputFrameSent(int sequence) {
 		if (PovLatencyProbe.ENABLED) LATENCY.sent(sequence, System.nanoTime());
 	}
 
 	/**
-	 * Draws the lasting way-out label in the top-left corner every frame while an agent view is active. Called from each
-	 * target's HUD mixin inside the part of the HUD that F1 hides; the corner is free of chat (bottom left), effects (top
-	 * right) and the action bar and hotbar (bottom centre), and the F3 screen there hides the label.
+	 * Draws the way-out label top left every frame during an agent view, from each target's HUD mixin (hidden by F1).
+	 * That corner is free of chat, effects, action bar and hotbar; only the F3 screen covers it.
 	 */
 	public static void extractCornerLabel(GuiGraphicsExtractor graphics, Minecraft client) {
 		PovClientSession current = TRACKER.session().orElse(null);
-		// Only the F3 text screen covers this corner. Hitboxes (F3+B) and chunk borders (F3+G) also count as "debug
-		// shown", yet draw nothing here, so they must not hide the way out.
+		// Hitboxes (F3+B) and chunk borders (F3+G) also count as "debug shown" but draw nothing here,
+		// so only the F3 text screen hides the label.
 		java.util.List<String> keys = PovCornerLabel.lines(current != null, current != null && current.takeover(),
 				EXIT_VIEW.isUnbound(), client.debugEntries.isOverlayVisible());
 		if (keys.isEmpty()) return;
@@ -439,7 +419,7 @@ public final class PovClient {
 			lastZ = agent.getZ();
 			target = agent;
 		} else {
-			// A far-away agent is paired only after its chunk arrives, so the first bind of a view is a wait, not a loss.
+			// A far agent is paired only after its chunk arrives, so the first bind is a wait, not a loss.
 			if (TRACKER.entityMissing()) overlay(client, (hasLastPosition ? "Signal lost - waiting for " : "Waiting for ")
 					+ (current.agentName().isBlank() ? "the agent" : current.agentName()));
 			target = anchor(client);
@@ -447,7 +427,7 @@ public final class PovClient {
 		PovView.bind(target, current.takeover());
 		if (target != null && client.getCameraEntity() != target) setCamera(client, target);
 		if (target == null) {
-			// Nothing known to look at yet: never leave the camera on a removed entity.
+			// Never leave the camera on a removed entity.
 			Entity camera = client.getCameraEntity();
 			if (camera == null || camera.isRemoved() || camera.level() != client.level) setCamera(client, client.player);
 		}
@@ -467,7 +447,7 @@ public final class PovClient {
 		return agent ? candidate : null;
 	}
 
-	// Signal lost: hold the view at the agent's last eye position on a client-side marker entity.
+	// Signal lost: hold the view at the agent's last eye position on a client-side marker.
 	private static Entity anchor(Minecraft client) {
 		if (!hasLastPosition || client.level == null) return null;
 		return SIGNAL_ANCHOR.hold(client.level, lastX, lastEyeY, lastZ, PovView.currentYaw(), PovView.currentPitch());
@@ -486,9 +466,8 @@ public final class PovClient {
 	}
 
 	/**
-	 * The server moved a spectator's body into the agent's new level (or home again): keep the session and let the next
-	 * bind find the agent there. What belonged to the old level goes: the signal-loss marker and the last position it
-	 * would park the camera at. False for a takeover, which still ends on a level change.
+	 * The server moved a spectator's body into the agent's new level (or home): keep the session and drop the old level's
+	 * signal-loss marker and last position. False for a takeover, which ends on a level change.
 	 */
 	private static boolean followLevel(Minecraft client) {
 		if (!TRACKER.keepsAcrossLevelChange() || client.level == null || client.player == null) return false;

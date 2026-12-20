@@ -45,11 +45,7 @@ public final class ServerShelterController implements ServerController {
 	/** What the body has seen at a cell: a full block, replaceable space, something else, or nothing yet. */
 	public enum Seen { SOLID, OPEN, OTHER, UNKNOWN }
 
-	/**
-	 * Support for a ground-level wall or sill cell whose seen support below is open, as a player pillars up from a
-	 * lower floor: one or two blocks below it (max 2), lowest first, or one placement against a seen solid side face.
-	 * Empty when the cell is supported, unseen, or no seen support exists (the placement then refuses as before).
-	 */
+	/** Support under a wall cell over open space, as a player pillars up: up to two blocks below, or one seen side face. */
 	public static List<Cell> support(BlockPos center, BlockPos at, java.util.function.Function<BlockPos, Seen> seen) {
 		BlockPos below = at.below();
 		if (seen.apply(below) != Seen.OPEN) return List.of();
@@ -105,23 +101,12 @@ public final class ServerShelterController implements ServerController {
 		return new ServerShelterController(doorway, mouth, turnWalls(doorway, fromCell, mouth), timeoutMs, now, environment);
 	}
 
-	/**
-	 * Closes the eye-height window over the sill too, so no side, roof or window is open: a player walling itself in to
-	 * wait out a night or a crowd it cannot fight. Mobs cannot reach or shoot in; leaving means digging a wall out.
-	 */
-	/**
-	 * A side, roof or floor that keeps mobs out: a full block, or mud under rest.softGround (its top sits 2 pixels low, so
-	 * it is not a full block, yet no mob walks through it). Rest room: a hole dug in mud was never sealed (0 of 3), the
-	 * seal digging out each mud wall to replace it until it timed out.
-	 */
+	/** A side, roof or floor that keeps mobs out: a full block, or mud under rest.softGround (2 pixels low, yet no mob walks through it). */
 	static boolean walls(BlockState state, ServerPlayer player, BlockPos at) {
 		return state.isCollisionShapeFullBlock(player.level(), at) || ServerRestController.softGround && state.is(net.minecraft.world.level.block.Blocks.MUD);
 	}
 
-	/**
-	 * The cell the feet stand in. On mud (rest.softGround) the feet sit 2 pixels into the block below, so blockPosition is
-	 * a cell under the interior and the body never counted as inside: a hole dug in mud timed out sealing, 0 of 3.
-	 */
+	/** The cell the feet stand in; on mud (rest.softGround) the feet sit 2 pixels into the block below. */
 	static BlockPos feetCell(ServerPlayer player) {
 		return ServerRestController.softGround ? BlockPos.containing(player.getX(), player.getY() + 0.2D, player.getZ()) : player.blockPosition();
 	}
@@ -133,6 +118,7 @@ public final class ServerShelterController implements ServerController {
 		return dx * dx + dz * dz > 0.04D || Math.abs(player.getY() - target.y) >= 0.2D;
 	}
 
+	/** Also closes the window over the sill: walled in to wait out a night or a crowd, leaving means digging a wall out. */
 	public ServerShelterController sealed() {
 		if (!sealed) cells.add(new Cell(center.relative(opening).above(), Direction.UP, false));
 		sealed = true;
@@ -160,9 +146,7 @@ public final class ServerShelterController implements ServerController {
 		if (clearingAt != null) return clearTick(player, now);
 		// Navigation gets to the cell; ordinary crouched input centres the body inside its narrow walls.
 		BlockState floor = SeenTerrain.of(player).known(center.getX(), center.getY()-1, center.getZ());
-		// The block the body stands on is felt, not seen: a body on the ground in the interior cell knows its floor even when
-		// its eyes never saw that block (batches 3-4: 5 covers failed NO_STANDABLE_PATH 0.2-0.6 blocks from the centre, 0 walked,
-		// because navigation would not arrive on an unseen floor).
+		// The floor under a body standing in the interior is felt, not seen; navigation will not arrive on an unseen floor.
 		if (floor == null && player.onGround() && feetCell(player).equals(center)) floor = player.level().getBlockState(center.below());
 		if (feetCell(player).equals(center) && player.onGround() && Math.abs(player.getY()-center.getY())<0.2D
 				&& floor != null && walls(floor, player, center.below())
@@ -215,8 +199,7 @@ public final class ServerShelterController implements ServerController {
 		}
 		Cell cell = cells.get(index);
 		if (cell.jump() && !checkedCeiling) {
-			// The cap is scaffolding for a NEW ceiling, not a repair requirement. Once the ceiling exists,
-			// it hides this cap and prevents jumping; inspect the visible underside instead of rebuilding it.
+			// The cap is scaffolding for a new ceiling; once the ceiling exists it hides the cap, so inspect the underside instead.
 			BlockPos roof = center.above(2);
 			input.release();
 			if (!ServerLookController.turnToward(player, Vec3.atCenterOf(roof))) return TickResult.running(progress());
@@ -229,7 +212,6 @@ public final class ServerShelterController implements ServerController {
 		}
 		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
 		BlockPos at = cell.at();
-		// Only inspect blocks in the body's acquired terrain, never hidden level contents.
 		BlockState known = seen.known(at.getX(), at.getY(), at.getZ());
 		if (known != null && walls(known, player, at)) {
 			index++; cellTicks = 0;

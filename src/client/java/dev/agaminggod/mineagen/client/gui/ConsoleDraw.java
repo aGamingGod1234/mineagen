@@ -9,11 +9,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
 /**
- * Drawing primitives for the control center: rounded surfaces, rings, the panel shadow, icons and type.
- *
- * GUI sprites are point-sampled, so a single hi-res texture scaled by 3 or 5 gets uneven corners. Every sprite
- * exists once per GUI scale at one texel per screen pixel (scripts/generate-console-sprites.py), and these
- * helpers draw it in screen pixels by undoing the GUI scale around the blit.
+ * Drawing primitives for the control center. GUI sprites are point-sampled, so each sprite exists once per GUI
+ * scale at one texel per screen pixel (scripts/generate-console-sprites.py) and is drawn by undoing the GUI scale.
  */
 public final class ConsoleDraw {
 	public static final int RADIUS_SMALL = 3;
@@ -41,11 +38,7 @@ public final class ConsoleDraw {
 		return minecraft == null ? 2 : Math.max(1, minecraft.getWindow().getGuiScale());
 	}
 
-	/**
-	 * A filled rectangle in GUI pixels, tinted with an ARGB color. Corners are square with a one-screen-pixel chamfer:
-	 * the console is a crisp tool, not a stack of rounded cards. {@code radius} 0 draws a fully square block; any
-	 * other value only asks for the chamfer, whatever its size.
-	 */
+	/** A tinted rectangle with a one-screen-pixel chamfer; {@code radius} 0 draws it square. */
 	public static void surface(GuiGraphicsExtractor graphics, int x, int y, int width, int height, int radius, int color) {
 		if (width <= 0 || height <= 0 || (color >>> 24) == 0) return;
 		int scale = guiScale();
@@ -63,7 +56,7 @@ public final class ConsoleDraw {
 		graphics.pose().popMatrix();
 	}
 
-	/** An outline one screen pixel thick (two from GUI scale 4), used for keyboard focus. */
+	/** One screen pixel thick (two from GUI scale 4); used for keyboard focus. */
 	public static void ring(GuiGraphicsExtractor graphics, int x, int y, int width, int height, int radius, int color) {
 		if (width <= 0 || height <= 0 || (color >>> 24) == 0) return;
 		int scale = guiScale();
@@ -78,10 +71,7 @@ public final class ConsoleDraw {
 		graphics.pose().popMatrix();
 	}
 
-	/**
-	 * A one-screen-pixel horizontal line. A GUI-pixel line is 3 or 4 screen pixels thick at GUI scale 3 or 4, which is
-	 * what made dividers read as heavy boxes.
-	 */
+	/** One screen pixel thick; a GUI-pixel line is 3 or 4 screen pixels at GUI scale 3 or 4 and reads as a box. */
 	public static void hairline(GuiGraphicsExtractor graphics, int x1, int x2, int y, int color) {
 		if (x2 <= x1 || (color >>> 24) == 0) return;
 		int scale = guiScale();
@@ -91,7 +81,6 @@ public final class ConsoleDraw {
 		graphics.pose().popMatrix();
 	}
 
-	/** A one-screen-pixel vertical line; see {@link #hairline}. */
 	public static void vhairline(GuiGraphicsExtractor graphics, int x, int y1, int y2, int color) {
 		if (y2 <= y1 || (color >>> 24) == 0) return;
 		int scale = guiScale();
@@ -101,7 +90,6 @@ public final class ConsoleDraw {
 		graphics.pose().popMatrix();
 	}
 
-	/** Soft shadow that spreads {@link #SHADOW_SPREAD} GUI px beyond the given panel bounds. */
 	public static void shadow(GuiGraphicsExtractor graphics, int x, int y, int width, int height, int alpha) {
 		int scale = guiScale();
 		int set = Math.min(scale, MAX_SHAPE_SCALE);
@@ -122,13 +110,10 @@ public final class ConsoleDraw {
 		blitScaled(graphics, id, x, y, size, size, color, scale, set);
 	}
 
-	/**
-	 * The state mark's size: the icons' own 12 GUI px, so each sprite set maps texel for texel. Drawn smaller, point
-	 * sampling skipped whole columns of the art (the pause bars all but vanished at GUI scale 1).
-	 */
+	/** The icons' own 12 GUI px, so sprites map texel for texel; smaller, point sampling drops whole columns. */
 	public static final int STATE_MARK_SIZE = 12;
 
-	/** How a state is marked: an icon for what the bot is doing, else a dot (hollow when the state is not known live). */
+	/** An icon for what the bot is doing, else a dot (hollow when the state is not known live). */
 	public record StateMark(Icon icon, boolean hollow, int color) {
 	}
 
@@ -146,7 +131,7 @@ public final class ConsoleDraw {
 		};
 	}
 
-	/** Draws the mark of a raw lifecycle state (AgentLifecycleState name) in a {@link #STATE_MARK_SIZE} square. */
+	/** {@code lifecycleState} is an AgentLifecycleState name. */
 	public static void stateMark(GuiGraphicsExtractor graphics, String lifecycleState, int x, int y) {
 		stateMark(graphics, stateMark(AgentControlPresentation.stateCue(lifecycleState)), x, y, STATE_MARK_SIZE);
 	}
@@ -162,12 +147,10 @@ public final class ConsoleDraw {
 		else surface(graphics, x + offset, y + offset, dot, dot, RADIUS_SMALL, mark.color());
 	}
 
-	/** Text in the Medium weight, for titles, values and buttons. */
 	public static void strong(GuiGraphicsExtractor graphics, Font font, String text, int x, int y, int color) {
 		graphics.text(font, ConsoleText.strong(text), x, y, color, false);
 	}
 
-	/** Text drawn at a fractional size from its top-left corner; type scale for labels and titles. */
 	public static void scaledText(GuiGraphicsExtractor graphics, Font font, Component text, float x, float y, float size, int color) {
 		graphics.pose().pushMatrix();
 		graphics.pose().translate(x, y);
@@ -191,7 +174,7 @@ public final class ConsoleDraw {
 		scaledText(graphics, font, ConsoleText.strong(text), x, y, TITLE_SIZE, color);
 	}
 
-	/** Linear blend of two ARGB colors; {@code amount} 0 gives {@code from}, 1 gives {@code to}. */
+	/** {@code amount} 0 gives {@code from}, 1 gives {@code to}. */
 	public static int mix(int from, int to, float amount) {
 		float t = Math.clamp(amount, 0F, 1F);
 		int a = Math.round(((from >>> 24) & 0xFF) + (((to >>> 24) & 0xFF) - ((from >>> 24) & 0xFF)) * t);
@@ -213,10 +196,7 @@ public final class ConsoleDraw {
 		blitScaled(graphics, id, x, y, width, height, color, scale, set);
 	}
 
-	/**
-	 * Blits in screen pixels: the pose shrinks by the GUI scale and the sprite set's own scale brings it back, so
-	 * each texel covers exactly one pixel when the set matches the GUI scale.
-	 */
+	/** The pose undoes the GUI scale and the set's scale restores it, so a matching set maps one texel per pixel. */
 	private static void blitScaled(GuiGraphicsExtractor graphics, Identifier id, int x, int y, int width, int height,
 			int color, int scale, int set) {
 		graphics.pose().pushMatrix();

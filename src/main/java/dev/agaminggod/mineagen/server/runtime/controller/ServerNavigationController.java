@@ -54,18 +54,13 @@ public final class ServerNavigationController implements ServerController {
 	/** Straight-line steering looks this many walk nodes ahead, so cardinal grid paths run as diagonals. */
 	static final int STEERING_LOOKAHEAD_NODES = 8;
 	/**
-	 * Clear-line envelope. Between samples the body is at most half a spacing from the nearest sample on
-	 * each axis, so a sample square of half-width player (0.3) + spacing / 2 + slack covers the swept
-	 * hitbox; the slack also absorbs small drift off the line. The square stays under one block wide, so
-	 * its four corners name every cell it touches.
+	 * Half-width player (0.3) + spacing / 2 + slack covers the hitbox swept between clear-line samples, under a block
+	 * wide.
 	 */
 	private static final double PLAYER_HALF_WIDTH = 0.3D;
 	static final double STEERING_SAMPLE_SPACING = 0.1D;
 	static final double STEERING_HALF_WIDTH = PLAYER_HALF_WIDTH + STEERING_SAMPLE_SPACING / 2.0D + 0.05D;
-	/**
-	 * Walking gaze: a little below the horizon, the way a player watches the ground ahead. It also keeps the crosshair
-	 * off enderman eyes (about one block above yours) beyond a couple of blocks, where a level view provokes them.
-	 */
+	/** A little below the horizon, as a player watches the ground; it also keeps the crosshair off enderman eyes. */
 	public static final float WALKING_GAZE_PITCH = 10.0F;
 	private static final double GAZE_MIN_HORIZONTAL = 3.0D;
 	/** A step-up jump is pressed only next to the step; vanilla step height covers 0.6 without one. */
@@ -105,9 +100,9 @@ public final class ServerNavigationController implements ServerController {
 	private final LinkedHashSet<GridPosition> previousFrontiers = new LinkedHashSet<>();
 	private boolean searchRecovery;
 	private PathPlan plan;
-	/** Route cells lava already flowed beside when the route was chosen: the planner paid for them, so they never replan. */
+	/** Lava already beside route cells when the route was chosen: the planner paid for it, so it never replans. */
 	private Set<GridPosition> acceptedLavaContacts = Set.of();
-	/** Route cells that held a seen hazard (fire) when the route was chosen: the planner accepted them, so they never replan. */
+	/** Fire already in route cells when the route was chosen: the planner accepted it, so it never replans. */
 	private Set<GridPosition> acceptedHazards = Set.of();
 	private boolean planEndsAtUnknown;
 	private GridPosition reachedUnknownFrontier;
@@ -149,15 +144,11 @@ public final class ServerNavigationController implements ServerController {
 	private final LandingCheck landingCheck = new LandingCheck();
 	private boolean lineUpForJump;
 	private boolean crouched;
-	/**
-	 * The action's knockback holds, set by travel_to's forward legs, move_to and pick_up_item (issue 2, K9); null for every
-	 * other walk (fights, flees, shelters, retreats, drop collection), which keeps moving.
-	 */
+	/** Set by travel_to's forward legs, move_to and pick_up_item; null for other walks, which keep moving. */
 	private KnockbackHolds knockbackHolds;
 	/** This tick held for the knockback margin; read once at the top of the next tick. */
 	private boolean heldForKnockback;
 	private long lastElapsedMs;
-	/** The stall budget: the shared defaults unless one caller sets its own ({@link #stallBudget}). */
 	private long stallTimeoutMs = STALL_TIMEOUT_MS;
 	private int maxReplans = MAX_REPLANS;
 	private boolean seenRouteOnly;
@@ -206,8 +197,7 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * Holds a walking step that the knockback margin refuses while a mob is that close, counting against {@code holds},
-	 * which every walk of one action shares (see {@link KnockbackHolds}).
+	 * Holds a step the knockback margin refuses while a mob is close; {@code holds} is shared by every walk of one action.
 	 */
 	public ServerNavigationController keepsKnockbackMargin(KnockbackHolds holds) {
 		this.knockbackHolds = Objects.requireNonNull(holds, "knockback holds must not be null");
@@ -215,19 +205,15 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * The model's sneak:true held through a walk a fight runs for it: crouched the whole way and never sprinting. A crouched
-	 * player cannot step off an edge (vanilla's sneak edge back-off) or sprint-jump a gap, so a route that needs a drop or a
-	 * gap jump hands back SNEAK_HOLDS_EDGE at that edge instead of standing up.
+	 * sneak:true through the walk: a crouched player cannot step off an edge or sprint-jump a gap, so such a route hands
+	 * back SNEAK_HOLDS_EDGE.
 	 */
 	public ServerNavigationController crouched(boolean crouched) {
 		this.crouched = crouched;
 		return this;
 	}
 
-	/**
-	 * One caller's own stall budget (pick_up_item): navigation is shared, so the defaults ({@value #STALL_TIMEOUT_MS} ms,
-	 * {@value #MAX_REPLANS} replans) stay for every other walk.
-	 */
+	/** One caller's own stall budget (pick_up_item); the defaults stay for every other walk. */
 	ServerNavigationController stallBudget(long stallMs, int replans) {
 		if (stallMs <= 0L || replans < 0) throw new IllegalArgumentException("stall budget must be positive and replans non-negative");
 		this.stallTimeoutMs = stallMs;
@@ -235,11 +221,7 @@ public final class ServerNavigationController implements ServerController {
 		return this;
 	}
 
-	/**
-	 * Walk only a route that reaches the destination over seen cells: a route ending at the edge of what the body has
-	 * seen is never walked. The body looks toward the destination for more as any walk does (the bounded observation
-	 * replans) and hands back NO_SEEN_ROUTE when that shows no seen way, instead of walking to the edge first.
-	 */
+	/** Walk only a route that reaches the destination over seen cells; else look toward it and hand back NO_SEEN_ROUTE. */
 	ServerNavigationController seenRouteOnly() {
 		this.seenRouteOnly = true;
 		return this;
@@ -261,7 +243,6 @@ public final class ServerNavigationController implements ServerController {
 		return this;
 	}
 
-	/** Stall and recovery replans this walk has used. */
 	int stallReplans() {
 		return progress == null ? 0 : progress.replans();
 	}
@@ -315,7 +296,7 @@ public final class ServerNavigationController implements ServerController {
 		if (breathingResult != null) return breathingResult;
 		double remaining = player.position().distanceTo(destination);
 		if (route == null) route = new RouteProgress(player.getX(), player.getY(), player.getZ(), remaining, elapsedMs);
-		// A knockback hold stands still on purpose (issue 2, K9): its time is not a stall.
+		// A knockback hold stands still on purpose: its time is not a stall.
 		if (heldLastTick) route.excuse(tickMs);
 		// Catching breath before a dive (air refilling with the eyes above water) is not standing still.
 		RouteProgress.Stop stop = route.observe(player.getX(), player.getY(), player.getZ(), remaining, routeRemaining(player.position()), elapsedMs,
@@ -382,7 +363,7 @@ public final class ServerNavigationController implements ServerController {
 		}
 		if (lavaReachesRouteAhead(world, nodes, waypointIndex, acceptedLavaContacts)) {
 			// Lava that has spread beside the cells ahead since the route was chosen: a player turns away from a flow
-			// coming at the path instead of walking on into it (d22-lava).
+			// coming at the path instead of walking on into it.
 			noteReplan("lava-beside-route", player);
 			plan = null;
 			TickResult replanned = replan(player, world, nowEpochMs, elapsedMs, false);
@@ -532,11 +513,8 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * Whether this tick's walking step waits (issue 2, K9): a mob that can hit the body is within knockback range and the
-	 * step would put lava, fire or a damaging drop beside the body (the fight's route margin). Only standing on ground
-	 * before a walking step; swimming or climbing the walk goes on. A body knocked off the ground while holding keeps
-	 * braking until it lands, rather than steering at the refused step in the air. Never in lava or fire, where walking on
-	 * gets out sooner.
+	 * A mob in knockback range and the step would put lava, fire or a damaging drop beside the body. Never in lava or
+	 * fire, where walking on gets out sooner.
 	 */
 	private boolean holdsForKnockback(ServerPlayer player, PathNode waypoint, CombatPlanning.Margin margin, boolean heldLastTick) {
 		if (knockbackHolds == null || player.isInWater() || player.onClimbable() || player.isInLava() || player.isOnFire()) return false;
@@ -553,9 +531,8 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * The cell the knockback margin refuses on the walking step toward {@code next}, or null to walk on. Never where the
-	 * body already stands beside lava, fire or a damaging drop (walking on leaves the edge sooner than standing on it), nor
-	 * where it stands in or on a hazard (walking on gets it out).
+	 * The refused cell, or null. Never where the body already stands at an edge or in a hazard: walking on gets it out
+	 * sooner.
 	 */
 	static CombatPlanning.Refusal knockbackRefusal(WalkabilityView world, GridPosition feet, PathNode next, CombatPlanning.Margin margin) {
 		if (margin == null || !margin.active() || next.traversal() != TraversalType.WALK || inHazardCell(world, feet)) return null;
@@ -563,12 +540,10 @@ public final class ServerNavigationController implements ServerController {
 		return refusal == null || exposedBeside(world, feet) ? null : refusal;
 	}
 
-	/** The feet cell or the block under it is a hazard (lava, fire, magma and the like). */
 	static boolean inHazardCell(WalkabilityView world, GridPosition feet) {
 		return world.cellAt(feet) == WalkabilityView.Cell.HAZARD || world.cellAt(feet.below()) == WalkabilityView.Cell.HAZARD;
 	}
 
-	/** Lava, fire or a damaging drop in one of the four cells beside the feet. */
 	static boolean exposedBeside(WalkabilityView world, GridPosition feet) {
 		for (int[] step : new int[][] {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
 			if (CombatPlanning.unsafeColumn(world, new GridPosition(feet.x() + step[0], feet.y(), feet.z() + step[1])) != null) return true;
@@ -587,12 +562,11 @@ public final class ServerNavigationController implements ServerController {
 		brake(player, motion, (float) Math.min(1.0D, motion.horizontalDistance() / 0.1D));
 	}
 
-	/** Whether the body is following a planned walking stretch now (no jump, drop, swim or climb under way). Read-only. */
+	/** Following a planned walking stretch now (no jump, drop, swim or climb under way). */
 	public boolean walking() {
 		return plan != null && waypointIndex < plan.nodes().size() && plan.nodes().get(waypointIndex).traversal() == TraversalType.WALK;
 	}
 
-	/** The planned route still ahead (feet cells), empty before a plan exists. Read-only. */
 	public List<GridPosition> plannedRoute() {
 		if (plan == null) return List.of();
 		List<PathNode> nodes = plan.nodes();
@@ -602,8 +576,8 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * The planned route's estimated walking time over the ground it plans on (cobwebs and soul sand are slow), without
-	 * sprinting and at crouch speed when the walk is held crouched, NaN before a plan exists. Read-only.
+	 * Estimated walking time over the planned ground (cobwebs and soul sand are slow), at crouch speed when crouched; NaN
+	 * before a plan.
 	 */
 	public double plannedTravelSeconds() {
 		return plan == null || navigationWorld == null ? Double.NaN : plan.estimatedTravelSeconds(navigationWorld, false, crouched);
@@ -685,7 +659,6 @@ public final class ServerNavigationController implements ServerController {
 		}
 	}
 
-	/** Refreshes what finished planning consulted; if any of it changed, planning starts again from what is known now. */
 	private boolean refreshedOrDiscarded(ServerPlayer player) {
 		if (searchWorld.refreshConsulted()) return true;
 		if (TICK_DIAGNOSTICS_ENABLED) LOGGER.info("NAV_DISCARD reason=final");
@@ -818,10 +791,7 @@ public final class ServerNavigationController implements ServerController {
 		return new Vec3(horizontalTarget.x, targetY, horizontalTarget.z);
 	}
 
-	/**
-	 * Returns the last server-observed navigation facts for callers that publish action evidence.
-	 * The endpoint is retained from the selected final path node, never inferred from raw proximity.
-	 */
+	/** The endpoint is the selected final path node, never inferred from proximity. */
 	public AuthoritativeState authoritativeState(ServerPlayer player, long observedAtEpochMs) {
 		Objects.requireNonNull(player, "player must not be null");
 		MinecraftNavigationWorld world = navigationWorld(player);
@@ -904,7 +874,7 @@ public final class ServerNavigationController implements ServerController {
 		Vec3 motion = player.getDeltaMovement();
 		if (fireAhead(world, player.getBoundingBox(), motion)) {
 			// Letting go here would slide the box into seen fire or lava beside the endpoint: press against the motion
-			// until it stops (a navigate_to that stopped 0.2 past the middle of a cell with lava on two sides slid into it).
+			// until it stops.
 			endpointStabilityPosition = null;
 			endpointStabilityConfirmed = false;
 			brake(player, motion, 1.0F);
@@ -1009,8 +979,8 @@ public final class ServerNavigationController implements ServerController {
 				&& searchWorld.isCurrent(dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player), false)));
 		if (search == null) {
 			if (preparation == null) {
-				// Keep the lease and sprint through planning; releasing here made every replan a visible
-				// stop, sprint drop and re-acceleration (the sprint-walk-sprint gait).
+				// Keep the lease and sprint through planning; releasing here would make every replan a visible
+				// stop, sprint drop and re-acceleration (a sprint-walk-sprint gait).
 				coast(player);
 				plan = null;
 				searchWorld = world;
@@ -1069,7 +1039,6 @@ public final class ServerNavigationController implements ServerController {
 		GridPosition endpoint = candidate.nodes().getLast().position();
 		boolean finalSegment = searchGoals.contains(endpoint);
 		if (seenRouteOnly && !finalSegment && unknownEndpoint) {
-			// Never walked: the body looks toward the destination for more (the bounded observation replans), then hands back.
 			return retrySeenRoute(player, world, nowEpochMs, elapsedMs, "The seen route ends at " + endpoint.x() + "," + endpoint.y() + "," + endpoint.z()
 					+ ", short of the destination");
 		}
@@ -1080,14 +1049,13 @@ public final class ServerNavigationController implements ServerController {
 				targetFor(searchWorld, candidate.nodes().getLast(), false), destination,
 				finalSegment, unknownEndpoint, player.isUnderWater())) {
 			// As a player at the edge of what it has seen: turn toward the destination and look before giving up (bounded by
-			// the continuation's empty replans). the recorded Oct 29 game failed 6 short moves here at once, each a new model turn.
+			// the continuation's empty replans).
 			return retrySeenRoute(player, world, nowEpochMs, elapsedMs, "Selected continuation gets no closer");
 		}
 		GridPosition flowEntry = lavaFlowEntry(world, candidate.nodes());
 		if (flowEntry != null) {
-			// d22-nether2: a one-cell move into a tunnel cell beside lava a break had just opened; the lava flowed in
-			// 0.1 s after arrival. A player does not step into the cell a flow is about to fill; a body already in one
-			// may cross such cells to get out.
+			// A player does not step into the cell a flow is about to fill; a body already in one may cross such cells to
+			// get out.
 			return fail(player, "LAVA_FLOW", lavaFlowMessage(player, flowEntry), currentProgress());
 		}
 		continuation.accepted();
@@ -1144,9 +1112,9 @@ public final class ServerNavigationController implements ServerController {
 		return null;
 	}
 
-	/** A recheck may reveal a complete detour, but a worse unknown boundary is a new route choice for the player.
-	 * Weighted path heuristics and a changing view can otherwise replace the reached frontier with a backtrack.
-	 * Known radius continuations keep their ordinary execution paths.
+	/**
+	 * A recheck may reveal a full detour, but a worse unknown boundary is a new route choice, so weighted heuristics and a
+	 * changing view do not swap the reached frontier for a backtrack. Known radius continuations keep their usual paths.
 	 */
 	static boolean nonImprovingUnknownContinuation(GridPosition reached, Vec3 body, Vec3 endpoint,
 			Vec3 destination, boolean finalSegment, boolean unknownEndpoint, boolean underWater) {
@@ -1222,7 +1190,7 @@ public final class ServerNavigationController implements ServerController {
 				step.state().yaw(), step.state().pitch(), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 	}
 
-	/** Presses against {@code motion} at {@code amount} of full input; takes the lease if no walk input has yet. */
+	/** Takes the lease if no walk input has yet. */
 	private void brake(ServerPlayer player, Vec3 motion, float amount) {
 		boolean guarding = shieldToward != null;
 		float[] look = guarding ? shieldLook(player) : null;
@@ -1235,14 +1203,13 @@ public final class ServerNavigationController implements ServerController {
 				player.getInventory().getSelectedSlot(), guarding ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND));
 	}
 
-	/** Holds the lease, view and sprint with no movement keys while a route is being planned. */
 	private void coast(ServerPlayer player) {
 		if (shieldToward != null) {
 			brake(player, Vec3.ZERO, 0.0F);
 			return;
 		}
 		if (inputLease == null || motorState == null) return;
-		// Afloat, keep holding jump while planning; releasing it sank the body back under between plans.
+		// Afloat, keep holding jump while planning; releasing it sinks the body back under between plans.
 		applyInput(player, new AgentInputState(
 				0.0F, 0.0F, SwimPlanning.floatJump(player.isInWater(), player.onGround(), player.isUnderWater()), crouched,
 				!crouched && lastSprint && !gapSprintGuard.active() && player.getFoodData().getFoodLevel() > 6,
@@ -1261,8 +1228,7 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * The first route cell after the start that seen lava fills next (see {@link WalkabilityView#lavaFillsNext}), or
-	 * null when there is none or the start is itself such a cell (the body is in the flow's way and may walk out).
+	 * The first route cell after the start that seen lava fills next, or null (also when the body already stands in one).
 	 */
 	static GridPosition lavaFlowEntry(WalkabilityView world, List<PathNode> nodes) {
 		if (nodes.isEmpty() || world.lavaFillsNext(nodes.getFirst().position())) return null;
@@ -1286,7 +1252,6 @@ public final class ServerNavigationController implements ServerController {
 				+ " flows next; not entered. Keep out of the flow's way, or block the lava first";
 	}
 
-	/** Whether seen lava now flows into a route cell within the look-ahead that it did not reach when the route was chosen. */
 	static boolean lavaReachesRouteAhead(WalkabilityView world, List<PathNode> nodes, int from, Set<GridPosition> accepted) {
 		for (int i = Math.max(0, from - 1); i < nodes.size() && i <= from + LAVA_LOOKAHEAD_NODES; i++) {
 			GridPosition cell = nodes.get(i).position();
@@ -1305,7 +1270,6 @@ public final class ServerNavigationController implements ServerController {
 		return world.cellAt(cell) == WalkabilityView.Cell.HAZARD || world.cellAt(cell.above()) == WalkabilityView.Cell.HAZARD;
 	}
 
-	/** Whether a seen hazard now fills a route cell within the look-ahead that held none when the route was chosen. */
 	static boolean hazardReachesRouteAhead(WalkabilityView world, List<PathNode> nodes, int from, Set<GridPosition> accepted) {
 		for (int i = Math.max(0, from); i < nodes.size() && i <= from + LAVA_LOOKAHEAD_NODES; i++) {
 			GridPosition cell = nodes.get(i).position();
@@ -1436,8 +1400,7 @@ public final class ServerNavigationController implements ServerController {
 		double steerDz = steer.z - player.getZ();
 		double steerHorizontal = Math.sqrt(steerDx * steerDx + steerDz * steerDz);
 		boolean walkingOnGround = !swimming && !climbing && !crouching && !gapJump && player.onGround();
-		// Swimming and climbing move where the view points (no separate walk direction), so they never hold the
-		// heading near a point: a swimmer that held it swam on past the point, looped back and stalled.
+		// Swimming and climbing move where the view points, so they never hold the heading: a swimmer would loop back.
 		Heading heading = heading(motorState.yaw(), steerDx, steerDz, steerIsEndpoint,
 				walkingOnGround && steerIsWaypoint ? gazeYaw(player.position(), plan.nodes(), waypointIndex) : Float.NaN,
 				!swimming && !climbing);
@@ -1488,16 +1451,14 @@ public final class ServerNavigationController implements ServerController {
 				nowEpochMs
 		);
 		motorState = step.state();
-		// About to touch seen fire (momentum or a corner carrying the box off the line): press against the motion this
-		// tick, as a player taps back short of flames; the route then goes on past them or is replanned.
+		// About to touch seen fire: press against the motion this tick, as a player taps back short of flames.
 		Vec3 motion = player.getDeltaMovement();
 		boolean fire = fireAhead(world, player.getBoundingBox(), motion)
 				|| fireAhead(world, player.getBoundingBox(), inputMotion(motion, step.forward(), step.strafe(), step.state().yaw(), player.onGround()))
 				|| runoutBrake;
 		float[] brake = fire ? brakeInput(motion, step.state().yaw()) : null;
 		if (fire && !runoutBrake && player.onGround() && !fireAhead(world, player.getBoundingBox(), motion)) {
-			// A safe route through a cell can still clip fire when entered off centre. Settle within that same
-			// standing cell before resuming, rather than alternating forward and back across the fire boundary.
+			// Entered off centre a safe cell can still clip fire: settle in it before going on, not back and forth.
 			Vec3 centre = new Vec3(Math.floor(player.getX()) + 0.5D, player.getY(), Math.floor(player.getZ()) + 0.5D);
 			Vec3 correction = centre.subtract(player.position()).scale(0.5D).subtract(motion.multiply(1, 0, 1));
 			float[] centering = brakeInput(correction.scale(-1), step.state().yaw());
@@ -1550,8 +1511,7 @@ public final class ServerNavigationController implements ServerController {
 					boolean flame = state.is(net.minecraft.world.level.block.Blocks.FIRE) || state.is(net.minecraft.world.level.block.Blocks.SOUL_FIRE);
 					boolean lava = state.getFluidState().getType().isSame(net.minecraft.world.level.material.Fluids.LAVA);
 					if (lava) hazard = new AABB(x, y, z, x + 1, y + Math.max(0.1D, state.getFluidState().getOwnHeight()), z + 1);
-					// Strict intersection matters at a cell boundary: a tunnel retreat must move away when its box
-					// merely touches the arriving lava. Only a newly intersected flame/fluid volume needs braking.
+					// Strict intersection: a box merely touching arriving lava must still move away; brake only for a new overlap.
 					if ((flame || lava) && next.intersects(hazard) && !box.intersects(hazard)) return true;
 				}
 			}
@@ -1562,10 +1522,8 @@ public final class ServerNavigationController implements ServerController {
 	static final double FIRE_LOOKAHEAD_TICKS = 3.0D;
 
 	/**
-	 * A guarded drop, along its direction from the departure cell's middle (the lip is 0.5, the landing's middle 1.0):
-	 * crouched from {@link #DROP_CROUCH_FROM} so vanilla's edge back-off stops the body at the lip, upright again from
-	 * {@link #DROP_STEP_OFF} so it steps off nearly from rest, and braked once its motion would carry the middle past
-	 * {@link #DROP_RUNOUT_LIMIT} (the box then still clears the next cell's fluid by 0.1).
+	 * Along the drop from the departure cell's middle (lip 0.5): crouch so vanilla's edge back-off stops at the lip, step
+	 * off nearly from rest, and brake before the next cell's fluid.
 	 */
 	static final double DROP_CROUCH_FROM = 0.0D, DROP_STEP_OFF = 0.7D, DROP_RUNOUT_LIMIT = 1.1D;
 	private GridPosition dropDeparture, dropLanding;
@@ -1630,10 +1588,8 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * The view yaw for a body on the ground below a one-wide step-up: the notch's axis, or NaN elsewhere (in the air,
-	 * landed, or at an open step). Its jump waits for the view to face the notch, and a view held near a walk's end, turned
-	 * to a later node's gaze, or to an off-centre endpoint never did: water-3-y-54 pressed against the step after a
-	 * pillar, facing yaw -126 with the notch due east, until the stall replans ran out.
+	 * The notch's axis for a body on the ground below a one-wide step-up, else NaN: the jump waits for the view to face
+	 * it.
 	 */
 	static float notchViewYaw(WalkabilityView world, List<PathNode> nodes, int index, double bodyY, boolean walkingOnGround) {
 		if (!walkingOnGround || !narrowStepUp(world, nodes, index) || bodyY >= nodes.get(index).position().y() - 0.5D) return Float.NaN;
@@ -1650,9 +1606,7 @@ public final class ServerNavigationController implements ServerController {
 		boolean swimming = waypoint.traversal() == TraversalType.SWIM || player.isInWater();
 		boolean settleOnFloor = waypoint.position().equals(resolvedEndpointPosition) && submergedFloor(world, waypoint.position());
 		boolean climbing = waypoint.traversal() == TraversalType.CLIMB;
-		// Step and gap jumps are timed from the landing cell, as a player jumps at the step. An exact destination on a
-		// block corner put the steering point 1.3 blocks from a body already pressed against the step, past the trigger,
-		// so it walked into the step until the stall replans ran out.
+		// Step and gap jumps are timed from the landing cell, as a player jumps at the step.
 		Vec3 landing = center(waypoint.position());
 		double targetDx = landing.x - player.getX();
 		double targetDz = landing.z - player.getZ();
@@ -1667,9 +1621,8 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * In one-deep water a held jump floats the body off the bed, and a walk waypoint only advances on the ground: in the
-	 * 8 fresh games of 25 Nov the bot bobbed in place until navigation timed out. A wading player walks on the bed and
-	 * jumps only at a step up or when pressed against the bank.
+	 * In one-deep water a held jump floats the body off the bed and the waypoint never advances, so a wader jumps only at
+	 * a step or bank.
 	 */
 	static boolean wadeWithoutJump(TraversalType traversal, boolean inWater, boolean shallowUnderFeet, double rise,
 			boolean horizontalCollision) {
@@ -1682,10 +1635,7 @@ public final class ServerNavigationController implements ServerController {
 		return targetedPortal != null && !targetedPortal.isEmpty();
 	}
 
-	/**
-	 * Opens the targeted portal's cells to step into. Read until the portal is seen (from the floor of a portal room
-	 * the frame hides the pool; the stairs show it), then kept for the rest of the move.
-	 */
+	/** Read until the portal is seen (a portal room's frame hides the pool from its floor), then kept for the move. */
 	private MinecraftNavigationWorld portalAware(MinecraftNavigationWorld world) {
 		if (!targetsPortal()) targetedPortal = world.targetedPortal(destination);
 		if (!world.portalEntries().equals(targetedPortal)) world.allowPortalEntries(targetedPortal);
@@ -1698,10 +1648,7 @@ public final class ServerNavigationController implements ServerController {
 		return crouched ? world : world.opensDoors();
 	}
 
-	/**
-	 * Plan through cells seen lava fills next and fail the route with LAVA_FLOW naming the cell, as before the detour rule:
-	 * a portal cast waits for the lava it drained to stop flowing (ServerBuildController) instead of walking round.
-	 */
+	/** Fail with LAVA_FLOW instead of detouring: a portal cast waits for the lava it drained to stop flowing. */
 	public ServerNavigationController keepLavaFlowRoutes() {
 		if (!keepsLavaFlowRoutes) {
 			keepsLavaFlowRoutes = true;
@@ -1724,8 +1671,8 @@ public final class ServerNavigationController implements ServerController {
 	private BlockPos openedDoor;
 
 	/**
-	 * A closed wooden door or fence gate in the next two route cells, opened as a player does: stop, look at it,
-	 * right-click once. True while the body is busy with it; a door it cannot open hands the walk back.
+	 * A closed wooden door or fence gate in the next two route cells: stop, look at it, right-click once, as a player
+	 * does.
 	 */
 	private boolean doorAhead(ServerPlayer player, MinecraftNavigationWorld world, List<PathNode> nodes, long nowEpochMs) {
 		if (crouched || !world.planesThroughDoors()) return false;
@@ -1792,7 +1739,6 @@ public final class ServerNavigationController implements ServerController {
 				: state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock;
 	}
 
-	/** One turn step toward the door with the feet still; true when a right-click toggles its open state. */
 	private boolean clickDoor(ServerPlayer player, BlockPos door, long nowEpochMs) {
 		if (motorState == null) motorState = AgentInputStates.MotorState.initial(player.getYRot(), player.getXRot());
 		Vec3 aim = dev.agaminggod.mineagen.server.runtime.TargetSightline.block(player.level(),
@@ -1824,10 +1770,8 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * A step the brink guard refused because the body would have touched lava at its own level (Nether lava safety):
-	 * place a held building block into that lava cell, as a player plugs a flow across the path, then plan again; without
-	 * a block on the hotbar, a support face in reach or past {@link LavaStep#MAX_SEALS} seals, stop with LAVA_STEP before
-	 * the body enters. Null while no refusal is pending.
+	 * A step refused for touching lava at the body's level: plug the cell with a held block and plan again, else stop with
+	 * LAVA_STEP.
 	 */
 	private TickResult lavaStep(ServerPlayer player, long nowEpochMs) {
 		if (sealCell == null) {
@@ -1836,9 +1780,8 @@ public final class ServerNavigationController implements ServerController {
 			int refusedAt = BrinkGuard.lavaRefusalTick(player);
 			BrinkGuard.clearLavaRefusal(player);
 			if (!LavaStep.lava(player.level().getBlockState(lava))) return null;
-			// A first refusal is often one braked tick at a corner: release the keys and plan again from where the body
-			// stopped. The same cell refused again is in the way (plug it or stop), but only once the new plan's own keys
-			// were refused: the leased old keys, or the slide, refused on the next ticks are no second refusal.
+			// A first refusal is often one braked tick at a corner, so plan again; only a refusal of the new plan's own keys at
+			// the same cell counts as the second.
 			if (!lava.equals(lavaRefusedCell)) {
 				lavaRefusedCell = lava;
 				keysAfterReplanTick = -1;
@@ -1857,18 +1800,12 @@ public final class ServerNavigationController implements ServerController {
 		return sealTick(player, nowEpochMs);
 	}
 
-	/**
-	 * Whether a refusal at the cell already refused once is the second one: recorded after the first tick the replanned
-	 * route applied movement keys ({@code keysAfterReplanTick}, -1 until then).
-	 */
+	/** Counted only after the replanned route's first keys ({@code keysAfterReplanTick}, -1 until then). */
 	static boolean secondLavaRefusal(int refusalTick, int keysAfterReplanTick) {
 		return keysAfterReplanTick >= 0 && refusalTick > keysAfterReplanTick;
 	}
 
-	/**
-	 * Lets this walk seal lava in its way, with the caller's placement permission (its build flag and the server's
-	 * protection policy). A walk without it never places a block: it stops with LAVA_STEP instead.
-	 */
+	/** Lets this walk seal lava with the caller's placement permission; without it the walk stops with LAVA_STEP. */
 	public ServerNavigationController sealsLava(java.util.function.BiPredicate<ServerPlayer, BlockPos> mayPlace) {
 		sealPermission = mayPlace;
 		return this;
@@ -1876,13 +1813,12 @@ public final class ServerNavigationController implements ServerController {
 
 	private java.util.function.BiPredicate<ServerPlayer, BlockPos> sealPermission;
 
-	/** Why this walk may not place a seal at the cell, or null: no permission was given, or it denies the cell. */
 	static String sealPermissionRefusal(java.util.function.BiPredicate<ServerPlayer, BlockPos> permission, ServerPlayer player, BlockPos cell) {
 		if (permission == null) return "this walk may not place blocks";
 		return permission.test(player, cell) ? null : "placing a block there is not allowed";
 	}
 
-	/** Why the lava cell cannot be sealed from here, or null (and sealFace, sealSlot set). */
+	/** Null when it can (sealFace and sealSlot then set). */
 	private String sealRefusal(ServerPlayer player, BlockPos lava) {
 		String denied = sealPermissionRefusal(sealPermission, player, lava);
 		if (denied != null) return denied;
@@ -1895,7 +1831,6 @@ public final class ServerNavigationController implements ServerController {
 		var level = player.level();
 		java.util.List<net.minecraft.core.Direction> faces = LavaStep.sealFaces(lava, at -> level.getBlockState(at).isCollisionShapeFullBlock(level, at));
 		if (faces.isEmpty()) return "no solid block beside it to place against";
-		// The first face in preference order that is in reach and may be used.
 		for (net.minecraft.core.Direction face : faces) {
 			BlockPos support = lava.relative(face.getOpposite());
 			if (sealAim(support, face).distanceToSqr(player.getEyePosition()) > LavaStep.SEAL_REACH_SQUARED || !level.mayInteract(player, support)) continue;
@@ -1910,7 +1845,6 @@ public final class ServerNavigationController implements ServerController {
 		return Vec3.atCenterOf(support).add(face.getStepX() * 0.499D, face.getStepY() * 0.499D, face.getStepZ() * 0.499D);
 	}
 
-	/** Turn to the support face with the feet still, select the block, and click once the crosshair is on that face. */
 	private TickResult sealTick(ServerPlayer player, long nowEpochMs) {
 		BlockPos cell = sealCell;
 		if (!LavaStep.lava(player.level().getBlockState(cell))) return sealed(player);
@@ -1941,7 +1875,6 @@ public final class ServerNavigationController implements ServerController {
 		return LavaStep.lava(player.level().getBlockState(cell)) ? TickResult.running(currentProgress()) : sealed(player);
 	}
 
-	/** The cell holds a block now: plan again from here over the changed ground. */
 	private TickResult sealed(ServerPlayer player) {
 		if (TICK_DIAGNOSTICS_ENABLED) LOGGER.info("NAV_LAVA_SEALED cell={} seals={}", sealCell, seals);
 		sealCell = null;
@@ -1950,7 +1883,6 @@ public final class ServerNavigationController implements ServerController {
 		return TickResult.running(currentProgress());
 	}
 
-	/** Ticks one seal may take (turning to the face and the click). */
 	static final int SEAL_TICKS = 40;
 
 	private MinecraftNavigationWorld navigationWorld(ServerPlayer player) {
@@ -1972,10 +1904,7 @@ public final class ServerNavigationController implements ServerController {
 		return portalAware(navigationWorld);
 	}
 
-	/**
-	 * Only acquired search geometry can establish a pocket or exhausted edges. Unknown
-	 * neighbours cannot establish either fact.
-	 */
+	/** Only acquired search geometry can establish a pocket or exhausted edges; unknown neighbours cannot. */
 	static String exploredDetail(LocalPathfinder.Search search, boolean fullySeen) {
 		if (!fullySeen || search == null || !search.finished()) return "";
 		int cells = search.retainedNodes();
@@ -2109,9 +2038,8 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * Jump only where the terrain needs it: next to a step taller than vanilla's step height, or from the
-	 * take-off cell of a gap. Holding jump for the whole waypoint re-jumped on every landing short of the
-	 * waypoint center, which read as a jump-walk-jump gait.
+	 * Jump only next to a step taller than vanilla's step height or from a gap's take-off cell: a held jump re-jumps on
+	 * every landing.
 	 */
 	static boolean jumpNeeded(TraversalType traversal, double rise, double horizontalDistance) {
 		return switch (traversal) {
@@ -2157,9 +2085,8 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * Direction to the furthest of the next {@link #GAZE_LOOKAHEAD_NODES} walk, step and drop nodes, or NaN. Used
-	 * where the straight-line lookahead stops (each level change of a stair): steering node by node there turns
-	 * the view left and right at every step of a diagonal staircase, while a player looks down the stairs.
+	 * Toward the furthest of the next {@link #GAZE_LOOKAHEAD_NODES} walk, step and drop nodes, or NaN: a player looks down
+	 * a stair rather than left and right.
 	 */
 	static float gazeYaw(Vec3 position, List<PathNode> nodes, int index) {
 		int furthest = -1;
@@ -2179,9 +2106,7 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * Index of the furthest node, up to {@link #STEERING_LOOKAHEAD_NODES} ahead, that the player can walk
-	 * to in a straight line over standable cells at its own level. The planner only links cardinal
-	 * neighbours, so following each node turns a diagonal route into a staircase of 90 degree turns.
+	 * The furthest node ahead reachable in a straight line at the same level: the planner links only cardinal neighbours.
 	 */
 	static int steeringIndex(WalkabilityView world, Vec3 position, List<PathNode> nodes, int index) {
 		PathNode first = nodes.get(index);
@@ -2199,11 +2124,7 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * Index of a node within the lookahead window whose cell holds the player's feet, or -1. Nodes before it must be
-	 * walk or drop nodes, which a body can step past or fly over, except that the waypoint itself may also be the
-	 * landing of a gap jump or step-up. A body that overshoots a landing, or clears a short step on the way down, is
-	 * already standing in a later cell; requiring it to walk back onto the skipped cell first cost about a second
-	 * after most drops (measured on a headless server).
+	 * A later node whose cell already holds the feet, or -1, so an overshot landing or short step is not walked back onto.
 	 */
 	static int occupiedWalkNode(List<PathNode> nodes, int index, GridPosition feet) {
 		int last = Math.min(nodes.size() - 2, index + STEERING_LOOKAHEAD_NODES);
@@ -2219,12 +2140,8 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	/**
-	 * True when a grounded body at a walk or drop waypoint's level has gone past it toward the next walk or drop node,
-	 * within {@link #HOLD_HEADING_DISTANCE} of its center. Without this the controller stepped back onto the waypoint
-	 * (the heading hold below), though a player just keeps going down the stairs. A body standing in a later path cell
-	 * is passed on by {@link #occupiedWalkNode}; anywhere else it must still have walkable support under the whole
-	 * swept hitbox on the way to the next node, so a body shoved off a narrow bridge or ledge corner is not waved on
-	 * across the gap.
+	 * Gone past a walk or drop waypoint within {@link #HOLD_HEADING_DISTANCE}, with support under the whole swept hitbox,
+	 * so a body shoved off a bridge corner is not waved on.
 	 */
 	static boolean passedWaypoint(WalkabilityView world, Vec3 position, List<PathNode> nodes, int index, double supportY) {
 		if (index < 0 || index + 1 >= nodes.size() || !Double.isFinite(supportY)) return false;
@@ -2307,7 +2224,7 @@ public final class ServerNavigationController implements ServerController {
 				if (world.movementSpeedMultiplier(standing) + 1.0E-6D < minimumSpeed
 						|| world.exposureCost(standing) > maximumExposure) return false;
 				// Nor cut back along an edge the route kept a step in from: no cell beside a dangerous drop between the
-				// line's ends (a lip-to-lip walk's shortcut ran straight along the lip again).
+				// line's ends.
 				if (!standing.equals(source) && !standing.equals(target) && world.edgeDropCost(standing) > 0) return false;
 			}
 		}
@@ -2334,7 +2251,6 @@ public final class ServerNavigationController implements ServerController {
 				+ (route == null ? "" : route.closestFacts()) + knockbackFacts();
 	}
 
-	/** The action's knockback holds so far (every walk of it shares them), or nothing when it held none. */
 	String knockbackFacts() {
 		CombatPlanning.Refusal last = knockbackHolds == null ? null : knockbackHolds.lastRefusal();
 		if (last == null) return "";
@@ -2580,7 +2496,6 @@ public final class ServerNavigationController implements ServerController {
 		return supportedEndpoint(world, position) || submergedFloor(world, position) || surfaceEndpoint(world, position);
 	}
 
-	/** Consecutive submerged route cells from {@code index}: the swim the breath must cover before reaching air. */
 	static int submergedNodesAhead(WalkabilityView world, List<PathNode> nodes, int index) {
 		int count = 0;
 		for (int i = Math.max(0, index); i < nodes.size() && world.isSubmerged(nodes.get(i).position()); i++) count++;

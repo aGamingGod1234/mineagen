@@ -34,10 +34,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Runs each agent's model-authored reflex rules every server tick, before actions tick. A firing takes the body through
- * a REFLEX input lease above every action; the agent's running action is paused (not ticked, its input lease kept
- * alive) and resumes when the firing ends, so the program waiting on it continues. Rules come only from the model via
- * the coordinator; nothing here invents one.
+ * Runs each agent's reflex rules every server tick, before actions. A firing takes the body through a REFLEX lease above
+ * every action; the running action pauses and resumes when the firing ends.
  */
 public final class ReflexEngine {
 	public static final int INPUT_PRIORITY = 400;
@@ -61,10 +59,7 @@ public final class ReflexEngine {
 	static final Set<String> HAZARDS = Set.of("creeper_fusing", "fireball_incoming", "in_lava", "in_fire", "air_below", "edge_near",
 			"suffocating", "lava_flowing");
 
-	/**
-	 * A coordinator default that moves the body away because it is losing (low health), not because of a hazard:
-	 * default-retreat and default-cover, never default-creeper. Those are the rules a cornered stand holds back.
-	 */
+	/** Defaults that back off a losing body (retreat, cover), not from a hazard: the rules a cornered stand holds back. */
 	static boolean backsOffWhenWeaker(ReflexSpec.Rule rule) {
 		if (!rule.coordinatorDefault() || !MOVES_AWAY.contains(rule.action().type())) return false;
 		boolean weaker = false;
@@ -75,10 +70,7 @@ public final class ReflexEngine {
 		return weaker;
 	}
 
-	/**
-	 * Keep a moving retreat through a melee chase. Hunger and low-health cover can turn the body back into the pack, and the
-	 * default arrow shield would take the whole firing for a drawn bow: the body stops to block while the pack closes.
-	 */
+	/** Keeps a moving retreat going in a melee chase: eating, cover or the arrow shield would stop it as the pack closes. */
 	static boolean chaseGate(ReflexScheduler scheduler, ReflexSpec.Rule rule, boolean truth, boolean fleeingWithChaser) {
 		String type = rule.action().type();
 		if (!fleeingWithChaser || !rule.coordinatorDefault() || !(backsOffWhenWeaker(rule) || "eat".equals(type) || "shield".equals(type))) return truth;
@@ -87,11 +79,8 @@ public final class ReflexEngine {
 	}
 
 	/**
-	 * The body walling itself in from a shooter, or standing in the cell its walls closed: the low-health back-off rules
-	 * (retreat, cover) and the arrow dodge do not take it there. They ran or stepped it out into the open under the same
-	 * shooter, and defend was not there to roof the cell (defend-shallow: all 3 deaths left after #209). Neither does the
-	 * arrow shield: a body with a shield walls in from two or more shooters, and a shield firing on each shot would end the
-	 * walls half built. Hazard flinches still interrupt. A queued start goes too, as in the other gates.
+	 * The body walling in from a shooter, or in the cell its walls closed: back-off rules, the arrow dodge and the arrow
+	 * shield do not take it there. Hazard flinches still interrupt.
 	 */
 	static boolean shelterGate(ReflexScheduler scheduler, ReflexSpec.Rule rule, boolean truth, boolean sheltered) {
 		String type = rule.action().type();
@@ -104,9 +93,8 @@ public final class ReflexEngine {
 	static final double PACE_RANGE = 6.0D;
 
 	/**
-	 * Issue 2 Step 2 (instincts arm): whether a run at {@code bodySpeed} would be caught by any of these chasers' movement
-	 * speeds ({@link ReflexActions.Defend#outpaces}). Then default-retreat does not fire: running from a baby zombie (or a spider when
-	 * the body cannot sprint) only turns the body's back, and defend and cover still answer the hits.
+	 * Whether any chaser outpaces a run at {@code bodySpeed} ({@link ReflexActions.Defend#outpaces}): then default-retreat
+	 * does not fire, since running only turns the body's back.
 	 */
 	static boolean retreatOutpaced(double bodySpeed, List<Double> chaserSpeeds) {
 		for (double speed : chaserSpeeds) if (!ReflexActions.Defend.outpaces(bodySpeed, speed)) return true;
@@ -128,11 +116,7 @@ public final class ReflexEngine {
 		return false;
 	}
 
-	/**
-	 * Actions that are the body's own fight or flight. A defend rule stands aside for them: it does not fire while one runs,
-	 * and a defend firing ends on the tick one starts (a program's fight or flee that no model command yielded it to).
-	 * Defend covers every other action, as it covers the idle body.
-	 */
+	/** The body's own fight or flight: defend does not fire while one runs, and a defend firing ends when one starts. */
 	static final Set<ActionType> DEFEND_STANDS_ASIDE = Set.copyOf(java.util.EnumSet.of(ActionType.FIGHT_TARGET, ActionType.FIGHT_UNTIL,
 			ActionType.USE_RANGED, ActionType.FLEE_FROM));
 
@@ -141,17 +125,13 @@ public final class ReflexEngine {
 	}
 
 	/**
-	 * The commands a run to a perched dragon's head may pause: waits and walks, whose navigation leases sit below the fight's.
-	 * A paused key, look, mine or place command keeps its own lease (direct control 250, interaction 300) over the fight's
-	 * combat lease (200), so its old keys would drive the body instead of the approach.
+	 * Commands a run to a perched dragon's head may pause: waits and walks. A key, look, mine or place command keeps a
+	 * lease above the fight's, so its old keys would drive the body.
 	 */
 	static final Set<ActionType> STRIKE_TAKES_FROM = Set.copyOf(java.util.EnumSet.of(ActionType.WAIT, ActionType.TRAVEL_TO,
 			ActionType.MOVE_TO, ActionType.NAVIGATE_TO));
 
-	/**
-	 * A head run whose dragon has lifted off holds on while its fight steps clear (CombatBailout.dragonTakeoff): ended
-	 * there, the retreat stopped on its first tick and left the body under the departing dragon's head and wings.
-	 */
+	/** A head run holds on after take-off while its fight steps clear, not stopping under the departing head and wings. */
 	static boolean strikeHoldsThroughTakeoff(ReflexSpec.Rule rule, boolean firing, boolean retreating) {
 		return firing && retreating && "strike_head".equals(rule.action().type());
 	}
@@ -161,11 +141,7 @@ public final class ReflexEngine {
 		return gatedTruth(rule, truth, activeType, false);
 	}
 
-	/**
-	 * As above; {@code escapingShooter}: the body's escape step runs with a shooter in sight. Defend stands aside as it
-	 * does for a flee: its melee stance held the body in the open behind a shield while the escape's own walk to cover
-	 * (which blocks with the shield itself) waited (skeleton escape room: paused 7 to 30 s of a 30 s window).
-	 */
+	/** As above; with {@code escapingShooter} defend stands aside as for a flee, or it would hold the body in the open. */
 	static boolean gatedTruth(ReflexSpec.Rule rule, boolean truth, ActionType activeType, boolean escapingShooter) {
 		// The run to a perched dragon's head stands aside the same way: the body's own fight, shot or flight is its choice.
 		return truth && !("defend".equals(rule.action().type()) && (defendStandsAside(activeType) || escapingShooter))
@@ -173,31 +149,22 @@ public final class ReflexEngine {
 	}
 
 	/**
-	 * A shield rule that answers shots ({@code incoming_projectile}, not negated) does not take the body from a firing that
-	 * blocks shots itself (cover with a shield in hand). Taken, the cover would end and, its shooter still in sight, not
-	 * fire again (a pre-empted trigger is not re-armed), leaving the body shielding in the open. A shield for melee keeps
-	 * its priority, as cover does not guard against a swing; so does one on {@code fireball_incoming}, which also senses
-	 * ghast and dragon fireballs, wither skulls and wind charges that cover does not turn its shield to.
+	 * A shot-answering shield rule does not take the body from a firing that blocks shots itself (cover with a shield): a
+	 * pre-empted cover is not re-armed. Melee and fireball shields keep their priority.
 	 */
 	static boolean shieldStandsAsideFor(ReflexSpec.Rule rule, boolean firingBlocksShots) {
 		return firingBlocksShots && "shield".equals(rule.action().type())
 				&& rule.when().stream().anyMatch(condition -> "incoming_projectile".equals(condition.type()) && !condition.negated());
 	}
 
-	/**
-	 * A dodge stands aside for whatever already moves or guards the body against the shooter: the body's own fight or
-	 * flight (as defend does), an escape walking to cover from a shooter, and a firing that runs or hides (take_cover,
-	 * sprint_away, defend backing out, walling in or walking to cover). Stepping sideways there would pause the walk to
-	 * cover or the run that gets the body out of the shot line for good.
-	 */
+	/** A dodge stands aside for whatever already moves or guards the body against the shooter (fight, flight, cover). */
 	static boolean dodgeStandsAside(ReflexSpec.Rule rule, ActionType activeType, boolean escapingShooter, boolean firingMoves) {
 		return "dodge".equals(rule.action().type()) && (defendStandsAside(activeType) || escapingShooter || firingMoves);
 	}
 
 	/**
-	 * A dodge mid-volley gives way to a cover rule that is due (default-cover, default-blaze-cover: priority 6, as the dodge
-	 * is, and only a strictly higher priority preempts a firing that has not settled). Marked settled, the firing yields to the
-	 * highest ready rule, which is that cover rule or one above it, so a body losing health under a volley goes for cover.
+	 * A dodge mid-volley gives way to a due cover rule of its own priority: marked settled, it yields to the highest ready
+	 * rule, so a body losing health under a volley goes for cover.
 	 */
 	static boolean dodgeGivesWayToCover(ReflexActions.Behaviour behaviour, boolean coverReady) {
 		return behaviour instanceof ReflexActions.Dodge && coverReady;
@@ -217,10 +184,7 @@ public final class ReflexEngine {
 		return false;
 	}
 
-	/**
-	 * Apply the retreat pace check. Forcing truth false alone leaves a retreat edge queued before the outpacing chaser came
-	 * (while a higher-priority firing held the body) to start within its pending window, so the queued start goes too.
-	 */
+	/** Apply the retreat pace check, dropping a queued retreat start too. */
 	static boolean paceGate(ReflexScheduler scheduler, ReflexSpec.Rule rule, boolean truth, boolean paceHolds) {
 		if (!paceHolds) return truth;
 		scheduler.discardPendingStart(rule.id());
@@ -228,28 +192,19 @@ public final class ReflexEngine {
 	}
 
 	/**
-	 * Whether the firing that ends hands its reflex input lease straight to {@code next}. Keeping it avoids dropping a
-	 * raised shield for a tick and restarting its 5-tick raise, the window a trigger exists to cover. A behaviour that
-	 * drives its own navigation (owed-drops collection) gets a released lease instead: the kept one, renewed every tick,
-	 * would outrank its navigation leases and hold the body still until the pass timed out.
+	 * Whether the ending firing hands its lease straight to {@code next}, so a raised shield is not dropped for a tick. A
+	 * behaviour driving its own navigation gets a released lease, which would otherwise outrank its navigation.
 	 */
 	static boolean handsOverLease(ReflexActions.Behaviour next) {
 		return next != null && !next.drivesOwnNavigation();
 	}
 
-	/**
-	 * Owed-drop collection runs only on an idle body. Its edge, queued while a higher-priority firing held the body, would
-	 * otherwise start within its pending window after a model command arrived and pause that command for the pass, so a
-	 * false condition (the body no longer idle, or nothing owed) drops the queued start.
-	 */
+	/** Owed-drop collection runs only on an idle body: a false condition drops its queued start too. */
 	static void owedDropsGate(ReflexScheduler scheduler, ReflexSpec.Rule rule, boolean truth) {
 		if (!truth && "collect_drops".equals(rule.action().type())) scheduler.discardPendingStart(rule.id());
 	}
 
-	/**
-	 * Apply the shield's stand-aside gate. Forcing truth false alone leaves a queued arrow edge (seen during the shield's
-	 * cooldown on the tick cover starts) to pre-empt cover once the cooldown ends, so the queued start goes too.
-	 */
+	/** Apply the shield's stand-aside gate, dropping a queued arrow edge that would pre-empt cover after the cooldown. */
 	static boolean shieldGate(ReflexScheduler scheduler, ReflexSpec.Rule rule, boolean truth, boolean firingBlocksShots) {
 		if (!shieldStandsAsideFor(rule, firingBlocksShots)) return truth;
 		scheduler.discardPendingStart(rule.id());
@@ -261,9 +216,8 @@ public final class ReflexEngine {
 	}
 
 	/**
-	 * The engine's own exits for a running firing whose behaviour reports {@code status}: defend hands the body to a fight
-	 * or flee the tick one starts (not after its release grace, up to 10 s when chased); a firing that only holds on after
-	 * reaching its goal ends done at its maxS; an action that yields to a fight ends done under a paused one.
+	 * The engine's own exits: defend hands the body to a fight or flee the tick one starts, a settled firing ends done at
+	 * its maxS, and an action that yields to a fight ends done under a paused one.
 	 */
 	static FiringStep firingStep(ReflexSpec.Rule rule, ReflexScheduler.ActionStatus status, String detail, ActionType activeType, boolean settled,
 			long elapsedTicks, long maxTicks, boolean yieldsToFight) {
@@ -292,11 +246,7 @@ public final class ReflexEngine {
 		return decision;
 	}
 
-	/**
-	 * Whether the running firing is a safety run a model command must wait for (reflex.holdRun): a coordinator default
-	 * retreat, cover or defend outside the End. In 21 of 42 deaths of the 8 fresh games on main 069e471, the model's next
-	 * command ended one of these mid-run in the last minute. Floor rules keep their own deferral in the scheduler.
-	 */
+	/** A safety run a model command must wait for (reflex.holdRun): a default retreat, cover or defend outside the End. */
 	static boolean runHolds(AgentReflexes agent, boolean inEnd) {
 		if (!holdRun || inEnd || agent.behaviour == null) return false;
 		ReflexScheduler.Firing firing = agent.scheduler.current();
@@ -372,18 +322,12 @@ public final class ReflexEngine {
 		return rule != null && rule.coordinatorDefault() && END_DEFAULTS.contains(rule.id());
 	}
 
-	/**
-	 * A command waiting under a floor firing stays paused in the gap between two of its firings (a failed run's cooldown):
-	 * one free tick let a paused travel_to step back toward the cloud.
-	 */
+	/** A command waiting under a floor firing stays paused between its firings, or it would step back toward the cloud. */
 	static boolean holdsCommandBetweenFirings(ReflexScheduler scheduler, boolean commandActive) {
 		return commandActive && scheduler.current() == null && scheduler.holdsWaitingCommand();
 	}
 
-	/**
-	 * A cornered breath floor gives the body to the running command, whether it asked for the body (a yield request) or was
-	 * already running when the cloud came, or was admitted between two firings.
-	 */
+	/** A cornered breath floor gives the body to the running command, however that command came to be running. */
 	static ReflexScheduler.Decision corneredHandBack(ReflexScheduler scheduler, CommandFollower command, boolean commandActive, long now) {
 		return commandActive && scheduler.corneredUnyielded() ? yieldTo(scheduler, command, now) : ReflexScheduler.Decision.NONE;
 	}
@@ -477,10 +421,7 @@ public final class ReflexEngine {
 		return server == null ? Optional.empty() : Optional.ofNullable(ENGINES.get(server));
 	}
 
-	/**
-	 * Installs the agent's complete rule set (validated first, so a bad set never replaces a good one). {@code yield}
-	 * ends the current firing because a direct model command takes the body.
-	 */
+	/** Installs the agent's complete rule set, validated first; {@code yield} ends the firing for a model command. */
 	public synchronized void update(AgentId agentId, long revision, JsonArray rules, boolean yield) {
 		Objects.requireNonNull(agentId, "agentId must not be null");
 		List<ReflexSpec.Rule> parsed = ReflexSpec.parseRules(rules);
@@ -514,12 +455,8 @@ public final class ReflexEngine {
 	}
 
 	/**
-	 * Coordinator gone: the model's rules go with the plans they served, but the coordinator's defaults (lava, fire, air,
-	 * creeper, eat, defend, ...) stay armed until their own lifetime ends, so the body is not left without survival reflexes
-	 * through a crash, restart or lost socket. The running firing ends and its lease is released; commands it was yielding to
-	 * were cancelled with the coordinator. Revision 0 reports the set as not installed by any coordinator, so the next
-	 * coordinator resends its full set instead of reading the dropped model rules as expired. One agent's failure never
-	 * stops the rest.
+	 * Coordinator gone: drop the model's rules but keep the defaults armed, so the body keeps its survival reflexes through
+	 * a crash. Revision 0 makes the next coordinator resend its full set.
 	 */
 	public synchronized void coordinatorGone() {
 		long now = now();
@@ -613,7 +550,7 @@ public final class ReflexEngine {
 			AgentId agentId = entry.getKey();
 			AgentReflexes agent = entry.getValue();
 			if (!registered(agentId)) {
-				// Removed (a rule set that outlived its agent, or an update that landed after removal): nothing to sense or move.
+				// Removed: nothing to sense or move.
 				release(agentId, agent, false);
 				entries.remove();
 				continue;
@@ -652,10 +589,7 @@ public final class ReflexEngine {
 		return passesThrough(agent.behaviour != null && agent.behaviour.passesMovement(), active != null && CommandFollower.movesUnderHold(active), agent.scheduler, senses);
 	}
 
-	/**
-	 * A firing that lets a walking command move behind it (a held shield) does not while a breath run is owed: in the breath
-	 * cooldown a shield stance composed the command's forward input and resumed it toward the cloud (council R3).
-	 */
+	/** A held shield does not pass a walking command's input while a breath run is owed: it would walk into the cloud. */
 	static boolean passesThrough(boolean passesMovement, boolean commandMoves, ReflexScheduler scheduler) {
 		return passesThrough(passesMovement, commandMoves, scheduler, null);
 	}
@@ -688,8 +622,7 @@ public final class ReflexEngine {
 		if (ShelterHold.danger(player) || player.isInLava() || player.isOnFire()) agent.lastHazardTick = gameTime;
 		agent.holding = agent.shelter.tick(ShelterHold.on(agent.scheduler.current() != null && ShelterHold.shelters(agent.behaviour),
 				agent.lastSafetyTick, agent.lastHazardTick, gameTime), true, gameTime);
-		// The put-off yield is paid once the hold ends, the firing ends, or the command turns out not to be a plain walk
-		// (a fight, escape or spawner back-out takes the body at once).
+		// The put-off yield is paid once the hold or firing ends, or the command is not a plain walk.
 		agent.lastActiveId = active == null ? null : active.actionId();
 		// The replaced action still running (replace_action yields before its cancel) is not the command: wait for the new one.
 		boolean replacementStarted = active != null && !active.actionId().equals(agent.owedBaselineId);
@@ -721,8 +654,7 @@ public final class ReflexEngine {
 		// the attackers free hits, so the back-off rules wait; hazard flinches still interrupt.
 		boolean cornered = active != null && (active.type() == ActionType.FLEE_FROM || active.type() == ActionType.ESCAPE)
 				&& dev.agaminggod.mineagen.server.runtime.controller.CorneredStand.standing(player)
-				// A blaze spawner hold owns the body for its whole run: its roofed cell is the cover a retreat would look for,
-				// it heals there, and rod trips turn back to it when hurt. Running out onto the fortress floor is what kills.
+				// A blaze spawner hold owns the body for its whole run: its roofed cell is the cover, and the fortress floor kills.
 				|| active != null && (active.type() == ActionType.FIGHT_UNTIL || active.type() == ActionType.FIGHT_TARGET)
 				&& dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController.holding(player);
 		boolean fleeing = activeType == ActionType.FLEE_FROM && !cornered
@@ -734,8 +666,8 @@ public final class ReflexEngine {
 		boolean sheltered = agent.scheduler.current() != null && agent.behaviour instanceof ReflexActions.Defend walling && walling.wallingIn()
 				&& ReflexActions.Defend.nearestChaser(player, ReflexActions.PACK_RANGE) >= ReflexActions.PACK_RANGE
 				|| ReflexActions.WallIn.sheltered(player);
-		// Defend also stands aside while a cast has a cell half done: lava poured and not yet cooled, or its water not yet
-		// scooped back. A pause there leaves the lava to flow onto the body or the water to run into the pool (2-3 s at most).
+		// Defend also stands aside while a cast is half done (lava not yet cooled, water not yet scooped back), or the lava
+		// flows onto the body.
 		boolean escapingShooter = activeType == ActionType.ESCAPE && !EscapeMoves.shooters(player).isEmpty()
 				|| activeType == ActionType.BUILD && dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.castCellOpen(player);
 		Map<String, ReflexScheduler.Sense> senses = new HashMap<>();
@@ -760,8 +692,7 @@ public final class ReflexEngine {
 				if (found == null && reading.focus() != null) found = reading.focus();
 				if (point == null && reading.point() != null) point = reading.point();
 			}
-			// A default rule sleeps while its action needs an item the body does not hold (no shield, no food), so a
-			// default shield or eat rule costs nothing and reports no failure until the item is there.
+			// A default rule sleeps while its action lacks its item (no shield, no food), reporting no failure.
 			if (truth && sleepsWithoutItem(rule, ReflexActions.lacks(player, rule.action(), rule.coordinatorDefault()))) truth = false;
 			truth = paceGate(agent.scheduler, rule, truth, Instincts.enabled() && paceHoldsRetreat(rule, player));
 			if (deferFlowDuringCast(rule, activeType)) {
@@ -783,15 +714,12 @@ public final class ReflexEngine {
 			truth = chaseGate(agent.scheduler, rule, truth, fleeingWithChaser);
 			truth = shelterGate(agent.scheduler, rule, truth, sheltered);
 			owedDropsGate(agent.scheduler, rule, truth);
-			// A default "back off when weaker" rule does not pause a flee that has already found no way out and stands its
-			// ground: running or taking cover there only hands the attackers free hits (cornered fixture: 4.6 s paused
-			// mid-fight). Hazard flinches (a fusing creeper, fire, lava, air, an edge, suffocation) still interrupt it.
+			// A default back-off rule does not pause a cornered flee's stand: running there only hands out free hits.
 			if (truth && cornered && backsOffWhenWeaker(rule)) truth = false;
 			if (truth && cornered && rule.coordinatorDefault() && "leave_fire".equals(rule.action().type())
 					&& dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController.clearsDoorwayFire(player)) truth = false;
 			if ("brace".equals(rule.action().type())) {
-				// A brace rule never fires: while its condition holds, the brink guard walks a shove back in any stance
-				// (not only a commanded one), so a hit near an edge during control keys, a program or a firing is undone too.
+				// A brace rule never fires: the brink guard walks a shove back in any stance.
 				if (truth) dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.braceArmed(player);
 				senses.put(rule.id(), new ReflexScheduler.Sense(false, until));
 				continue;
@@ -853,8 +781,7 @@ public final class ReflexEngine {
 			return true;
 		}
 		if (agent.scheduler.current() == null) {
-			// Between two breath runs a waiting command stays paused and the reflex lease holds still input, so the command's
-			// last forward/sprint/jump does not replay into the cloud; with nothing owed the lease goes.
+			// Between breath runs the reflex lease holds still input, so the command's last keys do not replay into the cloud.
 			if (agent.controller == null && agent.lease == null && !holdsCommandBetweenFirings(agent.scheduler, active != null)) return false;
 			if (agent.controller == null) agent.controller = AgentInputRuntime.controller(player);
 			agent.lease = gapStep(agent.scheduler, agent.controller, agentId, agent.lease, active != null,
@@ -980,9 +907,8 @@ public final class ReflexEngine {
 	public static final java.util.Set<String> HOLDING_ACTIONS = java.util.Set.of("defend", "shield", "brace");
 
 	/**
-	 * Whether the firing that holds the agent now is a hold the reflex-hold limit leaves alone: a hazard floor or a fight,
-	 * shield or brace, which hold for as long as their danger lasts. Anything else (a meal, a pickup) that keeps the body
-	 * for minutes is stuck.
+	 * Whether the current firing holds the body on purpose (a hazard floor, fight, shield or brace); anything else that
+	 * keeps it for minutes is stuck.
 	 */
 	public synchronized boolean firingHoldsOnPurpose(AgentId agentId) {
 		AgentReflexes agent = agents.get(agentId);
@@ -1002,10 +928,7 @@ public final class ReflexEngine {
 		return firing == null ? null : firing.ruleId();
 	}
 
-	/**
-	 * A read-only copy of an agent's rules, current firing and recent events, for server-side audits. {@code generation}
-	 * names the scheduler the events came from (0 without one).
-	 */
+	/** A read-only copy of an agent's rules, firing and events for audits; {@code generation} names their scheduler. */
 	public record View(List<RuleView> rules, ReflexScheduler.Firing current, List<ReflexScheduler.Event> events, long generation, long nowTick) {
 	}
 
@@ -1088,11 +1011,7 @@ public final class ReflexEngine {
 	/** The protocol's limit on a reflex detail (protocol-v2 reflexes.firing.detail and reflexes.events.detail). */
 	static final int WIRE_DETAIL_CHARS = 240;
 
-	/**
-	 * A detail clipped to {@link #WIRE_DETAIL_CHARS} with an ellipsis, never splitting a surrogate pair. A longer one made
-	 * the coordinator reject the whole observation and drop the bridge: in the iron-kit room both agents of a server
-	 * lost their coordinator 13 min in, and a body left dead with no coordinator stayed dead for the rest of the round.
-	 */
+	/** A detail clipped to {@link #WIRE_DETAIL_CHARS} without splitting a surrogate pair; longer drops the bridge. */
 	static String wireDetail(String detail) {
 		if (detail.length() <= WIRE_DETAIL_CHARS) return detail;
 		int end = WIRE_DETAIL_CHARS - 1;

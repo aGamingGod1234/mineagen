@@ -15,8 +15,8 @@ abstract class SkinManagerMixin {
 	@Inject(method = "createLookup", at = @At("HEAD"), cancellable = true)
 	private void mineagen$profileSkin(GameProfile profile, boolean requireSecure,
 			CallbackInfoReturnable<Supplier<PlayerSkin>> callback) {
-		// Facebar reads SkinManager directly instead of AbstractClientPlayer.getSkin.
-		// Only verified offline agents/actors use the bundled resource texture here.
+		// Facebar reads SkinManager directly instead of AbstractClientPlayer.getSkin;
+		// only verified offline agents use the bundled texture here.
 		AgentPlayerSkins.forProfile(profile).ifPresent(skin -> callback.setReturnValue(() -> skin));
 	}
 }

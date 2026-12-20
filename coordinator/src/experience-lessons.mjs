@@ -1,5 +1,5 @@
-// The lesson rules of the coordinator's death and failure review. Advice text is fixed here and slots are vocabulary ids,
-// so a lesson can never carry a coordinate or a place name. A rule whose cause a skill fix removes should be retired with it.
+// Advice text is fixed here and slots are vocabulary ids, so a lesson can never carry a coordinate or a place name.
+// A rule whose cause a skill fix removes should be retired with it.
 
 const RANGED = new Set(['skeleton', 'stray', 'bogged', 'pillager', 'piglin', 'blaze', 'ghast', 'drowned']);
 // The only killers a lesson may name: vanilla mobs. A player or a name-tagged mob is never stored or shown.
@@ -31,16 +31,14 @@ const HAZARD_PLACE = { lava: 'lava', fall: 'drops', drown: 'deep water', fire: '
 function pretty(id) { return String(id).replace(/_/g, ' '); }
 function cap(text) { return text[0].toUpperCase() + text.slice(1); }
 function a(id) { const name = pretty(id); return `${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name}`; }
-// Active at the death: still running, or ended by the death itself (AGENT_DEAD). A result whose action never started
-// is no evidence that the body did it.
+// Active at the death: still running, or ended by the death itself (AGENT_DEAD); an action that never started is no evidence.
 const DEATH_RESULT_MS = 2_000;
 function activeAtDeath(context, types) {
 	return context.running.some((type) => types.has(type))
 		|| context.results.some((result) => types.has(result.actionType) && result.reasonCode === 'AGENT_DEAD' && result.executionStarted !== false
 			&& Math.abs(result.at - context.at) <= DEATH_RESULT_MS);
 }
-// Hurt to at most `threshold` at least `ms` before the death and never healed back above it before the death. A fight
-// begun after healing is not one taken at low health. With no sample that old, not low.
+// A fight begun after healing is not one taken at low health. With no sample that old, not low.
 function stayedLowBefore(context, ms, threshold) {
 	const index = context.samples.findLastIndex((entry) => context.at - entry.at >= ms && Number.isFinite(entry.health));
 	if (index < 0 || context.samples[index].health > threshold) return false;
@@ -49,7 +47,6 @@ function stayedLowBefore(context, ms, threshold) {
 function resultWithin(context, types, codes, withinMs) {
 	return context.results.some((result) => types.has(result.actionType) && codes.includes(result.reasonCode) && context.at - result.at <= withinMs);
 }
-/** Counts one failure in this game's tally and says whether it is the nth inside the window. */
 function repeated(row, tally, key, times, withinMs) {
 	const seen = (tally.get(key) ?? []).filter((at) => row.at - at <= withinMs);
 	seen.push(row.at);
@@ -158,10 +155,7 @@ export function lessonId(rule, slots) {
 	return [rule, ...Object.keys(slots).sort().map((key) => `${key}=${slots[key]}`)].join(':');
 }
 
-/**
- * How well a lesson fits the current situation: 0 means do not show. A lesson recorded in the last few minutes is
- * shown on the next wakes (the respawn decision) even before its situation returns.
- */
+/** 0 means do not show. A lesson recorded in the last few minutes is shown on the next wakes even before its situation returns. */
 export function situationScore(candidate, situation) {
 	const spec = LESSON_RULES[candidate.rule];
 	if (!spec) return 0;

@@ -2,13 +2,13 @@ package dev.agaminggod.mineagen.client.control;
 
 import java.lang.management.ManagementFactory;
 
-/** Restore desktop detection before this graphical client first touches AWT or Swing. */
+/** Restores desktop detection before this graphical client first touches AWT or Swing. */
 public final class DesktopAwtInitialization {
 	private DesktopAwtInitialization() { }
 
 	public static void initialize() {
-		// Minecraft Main forces this property to true, even when its launcher requested false.
-		// Keep an explicit JVM setting for headless tests; otherwise let the JDK detect DISPLAY/platform.
+		// Minecraft Main forces this property to true even when its launcher requested false.
+		// Keep an explicit JVM setting for headless tests; otherwise let the JDK detect the display.
 		String requested = null;
 		String prefix = "-Djava.awt.headless=";
 		for (String argument : ManagementFactory.getRuntimeMXBean().getInputArguments()) {

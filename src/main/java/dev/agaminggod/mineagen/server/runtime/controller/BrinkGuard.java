@@ -76,7 +76,6 @@ public final class BrinkGuard {
 		private boolean needsFooting;
 		private int recheck;
 		private int ownJump;
-		/** The input's sprint key this tick (see tick). */
 		private boolean sprintKey;
 		private boolean sneakSet;
 		private Vec3 destination;
@@ -112,10 +111,7 @@ public final class BrinkGuard {
 	/** Horizontal distance in one tick past any walk, sprint or shove: the body was teleported (a pearl, a command). */
 	static final double TELEPORT_BLOCKS = 2.0D;
 
-	/**
-	 * The lava cell this body's keys were last refused a step into, within {@link LavaStep#REFUSAL_TICKS}, or null: the
-	 * walker that sent the keys seals it or hands back.
-	 */
+	/** The lava cell this body's keys were last refused a step into, within {@link LavaStep#REFUSAL_TICKS}. */
 	public static synchronized BlockPos lavaRefusal(ServerPlayer player) {
 		Memory memory = MEMORY.get(player);
 		return memory == null || memory.lavaCell == null || player.tickCount - memory.lavaTick > LavaStep.REFUSAL_TICKS ? null : memory.lavaCell;
@@ -127,27 +123,18 @@ public final class BrinkGuard {
 		return memory == null ? -1000 : memory.lavaTick;
 	}
 
-	/**
-	 * Whether a jump's landing is checked for same-level lava: every grounded take-off, a held jump's second and later
-	 * hops included (the jump key held refreshes the own-jump window, so that window cannot gate this check).
-	 */
+	/** Every grounded take-off is checked: a held jump refreshes the own-jump window, so that window cannot gate this. */
 	static boolean checksJumpLanding(boolean jump, boolean brace, boolean onGround, boolean fireResistant) {
 		return jump && !brace && onGround && !fireResistant;
 	}
 
-	/**
-	 * The lava cell a jump taken now would touch at take-off height, or null: the jump model below (take-off push, sprint
-	 * boost, air control) run tick by tick against the blocks, from take-off to two ticks past its last landing tick.
-	 */
+	/** The lava cell a jump taken now would touch at take-off height, simulated tick by tick to past its last landing. */
 	static BlockPos jumpLava(LavaStep.Read read, AABB box, double motionX, double motionZ, double[] heading, boolean sprint) {
 		double[] launch = jumpLaunch(motionX, motionZ, heading, sprint);
 		return LavaStep.jumpPath(read, box, launch[0], launch[1], heading, jumpAirControl(sprint), JUMP_AIR_TICKS + 2);
 	}
 
-	/**
-	 * Whether the same-level lava step check runs this tick: on every grounded moving tick (a held jump's own-jump
-	 * window included, so a walk after a step-up is judged), except a take-off whose whole path the jump check passed.
-	 */
+	/** On every grounded moving tick, except a take-off whose whole path the jump check passed. */
 	static boolean stepCheckRuns(boolean moving, boolean onGround, boolean fireResistant, boolean takeOffChecked) {
 		return moving && onGround && !fireResistant && !takeOffChecked;
 	}
@@ -177,20 +164,14 @@ public final class BrinkGuard {
 		return memory != null && !memory.levelHolders.isEmpty() && memory.needsFooting;
 	}
 
-	/**
-	 * The destination of the movement action driving the body this tick (navigate_to, move_to, a travel_to leg), stamped
-	 * every tick it runs; raw control keys carry none.
-	 */
+	/** The destination of the movement action driving the body this tick; raw control keys carry none. */
 	public static synchronized void commandedDestination(ServerPlayer player, Vec3 destination) {
 		Memory memory = MEMORY.computeIfAbsent(player, ignored -> new Memory());
 		memory.destination = destination;
 		memory.destinationTick = player.tickCount;
 	}
 
-	/**
-	 * The route cells a navigation is stepping to this tick (its active waypoint and the point it steers at), stamped
-	 * every tick it steers: in the Nether a drop with an unseen bottom is taken only onto one of these.
-	 */
+	/** The route cells a navigation steps to this tick: in the Nether an unseen-bottom drop is taken only onto one. */
 	public static synchronized void plannedStep(ServerPlayer player, Vec3 target, Vec3 steer) {
 		Memory memory = MEMORY.computeIfAbsent(player, ignored -> new Memory());
 		memory.plannedTarget = target;
@@ -198,11 +179,7 @@ public final class BrinkGuard {
 		memory.plannedTick = player.tickCount;
 	}
 
-	/**
-	 * A model-commanded action other than raw control keys drives the body this tick (a move, a use such as a raised
-	 * shield or eating, a placement, a controller such as build_shelter, fight_target or dig_to), stamped every tick it
-	 * runs. Ruling 12: the walk-back after a shove runs only in such a commanded stance or move.
-	 */
+	/** A commanded action other than raw keys drives the body this tick; the shove walk-back runs only then. */
 	public static synchronized void commandedAction(ServerPlayer player) {
 		MEMORY.computeIfAbsent(player, ignored -> new Memory()).actionTick = player.tickCount;
 	}
@@ -218,20 +195,13 @@ public final class BrinkGuard {
 		return memory.destination != null && player.tickCount - memory.destinationTick <= 2;
 	}
 
-	/**
-	 * The body holds a stance or a move the model set (ruling 12): a commanded action, a stance keeping its level, or an
-	 * item in use (a shield a model-armed rule raised, food). Raw control keys, a program's keys and an idle body are
-	 * not: the still rule below covers a body holding no keys.
-	 */
+	/** A commanded action, a level-keeping stance or an item in use; raw keys, a program's keys and idling are not. */
 	private static boolean inStance(ServerPlayer player, Memory memory) {
 		return !memory.levelHolders.isEmpty() || player.isUsingItem() || player.tickCount - memory.actionTick <= 2
 				|| commandedMove(player, memory) || player.tickCount - memory.braceTick <= BRACE_HOLD_TICKS;
 	}
 
-	/**
-	 * What the guard did for this body at or after game time {@code since}, for the result of the action that ran then
-	 * (the model learns why its move or jump did not go as sent); null when it did nothing.
-	 */
+	/** What the guard did for this body since game time {@code since}, so the action's result can say why. */
 	public static synchronized String savedSince(ServerPlayer player, long since) {
 		Memory memory = MEMORY.get(player);
 		if (memory == null || memory.savedWhat == null || memory.savedTime < since) return null;
@@ -240,11 +210,7 @@ public final class BrinkGuard {
 				+ " (below: " + memory.savedBelow + ")";
 	}
 
-	/**
-	 * The drop a body takes when the only block under its feet is broken, as the player knows the columns under it: a
-	 * lethal one (lava or fire, the void, a fall that kills at its health) or one whose bottom is unseen; null when a
-	 * seen landing is a survivable fall.
-	 */
+	/** The lethal or unseen drop a body takes when the only block under it breaks; null for a seen survivable fall. */
 	public static Fall dropThroughFloor(ServerPlayer player) {
 		return fall(ObservedTerrain.of(player), player.getBoundingBox().move(0.0D, -1.0D, 0.0D), player.level().getMinY(),
 				(x, y, z) -> VoidColumn.below(player.level(), x, y, z), player.fallDistance + 1.0D,
@@ -260,12 +226,8 @@ public final class BrinkGuard {
 	static final double LANDING_REACH = 1.5D;
 
 	/**
-	 * Whether a commanded move may step or jump off an edge whose bottom the player has not seen. Outside the Nether a
-	 * destination anywhere below the feet allows it (a walk down into a cave). In the Nether an unseen bottom is mostly
-	 * the lava sea or a long drop (#329: a fortress 30 lower and 80 away let every unseen lip through), so only a
-	 * planned landing allows it: a point of the move's own (its destination or the route step it is on) at most
-	 * {@link dev.agaminggod.mineagen.client.navigation.LocalPathfinder#MAX_DROP_BLOCKS} lower and within
-	 * {@link #LANDING_REACH} across.
+	 * Outside the Nether any destination below the feet allows stepping off an unseen edge (a walk into a cave). In the
+	 * Nether an unseen bottom is mostly lava sea, so only a planned landing within {@link #LANDING_REACH} allows it.
 	 */
 	static boolean unseenDropAllowed(boolean nether, Vec3 feet, Vec3... planned) {
 		int feetY = Mth.floor(feet.y + 1.0E-4D);
@@ -296,10 +258,8 @@ public final class BrinkGuard {
 	}
 
 	/**
-	 * One tick before the body moves, with the keys its input holds. Returns the keys to move with; the caller applies
-	 * {@link Keys#sneak} only when it differs from the body's shift state (see {@link #applySneak}). {@code sprintKey} is
-	 * the sprint the body takes this tick (the key held, not sneaking, enough food): a sprint jump from a standstill
-	 * gets sprint's boost on the very tick the key starts the sprint, so its landing is judged as a sprint jump.
+	 * One tick before the body moves: returns the keys to move with (see {@link #applySneak} for the sneak).
+	 * {@code sprintKey} is the sprint the body takes this tick, so a sprint jump from a standstill is judged as one.
 	 */
 	public static synchronized Keys tick(ServerPlayer player, float forward, float strafe, boolean sneak, boolean jump,
 			boolean clickUse, InputPresence input, boolean sprintKey) {
@@ -343,8 +303,7 @@ public final class BrinkGuard {
 			memory.ownJump = 0;
 			return release(player, memory, forward, strafe, sneak);
 		}
-		// A teleported body keeps no spot from before it: walking back there crossed the open lip of a bridge it had been
-		// moved off (knockback-edge: stepped off a 22-block drop on the way back to the bridge's end).
+		// A teleported body keeps no spot from before it: walking back there can cross an open lip.
 		Vec3 position = player.position();
 		if (memory.lastPosition != null && horizontal(position, memory.lastPosition) > TELEPORT_BLOCKS) {
 			memory.anchor = null;
@@ -358,10 +317,7 @@ public final class BrinkGuard {
 		memory.needsFooting = false;
 		if (!brace) memory.bracePoint = null;
 		WalkabilityView world = null;
-		// Ruling 11 covers commanded moves (its exception: a destination below the lip). Control keys, a program's keys, a
-		// fight's crit jump and a rule's jump are judged too, but only for a landing no one means to make (NE-LAVA-2):
-		// lava, fire, the void or a killing fall as the player knows it, and in the Nether an edge whose bottom it has
-		// not seen (see refusedForEverySource). A control frame's sprint jump off a deck's lip into lava was let through.
+		// Commanded moves may jump to a destination below the lip; every other jump is judged by refusedForEverySource.
 		Fall refusedFall = null;
 		if (jump && !brace && player.onGround()) {
 			Fall landing = jumpLandsLethal(player, worldHeading(player.getYRot(), forward, strafe), jumpSprints(player, memory, forward));
@@ -370,8 +326,7 @@ public final class BrinkGuard {
 					HazardExits.fireResistant(player))) refusedFall = landing;
 		}
 		boolean refuseJump = refusedFall != null;
-		// Nether lava safety: a jump that would come down in lava at take-off height (the model's own keys too: a
-		// sprint jump out of a flooded tunnel ended in the flow) is refused like a jump over a lethal drop.
+		// A jump that would come down in lava at take-off height is refused like one over a lethal drop.
 		boolean takeOffChecked = false;
 		if (!refuseJump && checksJumpLanding(jump, brace, player.onGround(), HazardExits.fireResistant(player))) {
 			double[] heading = worldHeading(player.getYRot(), forward, strafe);
@@ -423,9 +378,7 @@ public final class BrinkGuard {
 		boolean idle = forward == 0.0F && strafe == 0.0F && !jump;
 		if (!idle && !keepLevel) memory.anchor = null;
 		else if (memory.anchor != null && horizontal(player.position(), memory.anchor) > LOST_ANCHOR && player.onGround()) memory.anchor = null;
-		// The anchor is where the body came to rest, not where the keys were released: a stop that is still sliding
-		// (a reflex walk's last cell, a sprint's coast) settles first (replay of death 7: an anchor taken mid-slide held
-		// the body overlapping the fire it had just walked out of).
+		// Anchor where the body came to rest, not where the keys were released: mid-slide can be in the fire it just left.
 		Vec3 motion = player.getDeltaMovement();
 		boolean settled = motion.x * motion.x + motion.z * motion.z < SETTLED_SPEED * SETTLED_SPEED;
 		if ((idle && settled || keepLevel) && memory.anchor == null && player.onGround()) {
@@ -444,8 +397,7 @@ public final class BrinkGuard {
 			}
 			if (memory.near) {
 				braced = true;
-				// A raised shield cannot undo a whole knockback hop at a lip. Gain a little room before the hit,
-				// using only already-seen, continuous footing on this level.
+				// A raised shield cannot undo a whole knockback hop at a lip: gain room on seen footing before the hit.
 				Vec3 inward = null;
 				if (brace && idle && player.onGround()) {
 					if (memory.bracePoint != null && (horizontal(player.position(), memory.bracePoint) < 0.2D
@@ -469,7 +421,7 @@ public final class BrinkGuard {
 					float[] keys = keysToward(player.getYRot(), dx, dz);
 					keysForward = keys[0];
 					keysStrafe = keys[1];
-					// Ruling 15: in the air the shield comes down so the walk-back runs at full speed.
+					// In the air the shield comes down so the walk-back runs at full speed.
 					lowerShield = !player.onGround() && shieldRaised(player);
 				} else {
 					// Settled: crouched, so a slide over the lip is clipped. A click on a block while crouched is vanilla's
@@ -481,11 +433,9 @@ public final class BrinkGuard {
 				memory.anchor = player.position();
 			}
 		}
-		// Moving (on the input's keys, walking back or still sliding): the whole body would be over a lethal column
-		// within two ticks.
+		// Moving: the whole body would be over a lethal column within two ticks.
 		boolean moving = keysForward != 0.0F || keysStrafe != 0.0F || !settled;
-		// The guard's own walk back to its spot is never a reason to go over an edge: any drop that hurts stops it, not
-		// only one that kills at this health.
+		// The guard's own walk-back stops at any drop that hurts, not only one that kills.
 		boolean guardKeys = keysForward != forward || keysStrafe != strafe;
 		if (!hold && moving && memory.ownJump == 0 && player.onGround()) {
 			double[] heading = worldHeading(player.getYRot(), keysForward, keysStrafe);
@@ -501,10 +451,8 @@ public final class BrinkGuard {
 				if (refused && !guardKeys) saved(player, memory, "stopped at an edge", drop);
 			}
 		}
-		// Nether lava safety: a supported step whose box would overlap lava at the feet or head within three ticks (a
-		// flow across the floor, a pool level with the walk) is not taken: the keys stop and the body crouches. The fall
-		// check above only sees lava below an unsupported box. Every input is judged, the model's own keys too: no one
-		// means to walk into lava, and 6 of 10 lava deaths were such walk-ins with no mob near.
+		// A supported step whose box would touch lava before its coast ends (LavaStep.refused) is not taken, whoever sent the
+		// keys: the fall check above sees lava only below an unsupported box.
 		if (stepCheckRuns(moving, player.onGround(), HazardExits.fireResistant(player), takeOffChecked)) {
 			double[] heading = worldHeading(player.getYRot(), keysForward, keysStrafe);
 			BlockPos lava = LavaStep.refused((x, y, z) -> player.level().getBlockState(new BlockPos(x, y, z)), player.getBoundingBox(),
@@ -517,8 +465,7 @@ public final class BrinkGuard {
 				return new Keys(0.0F, 0.0F, true, braced, refuseJump, false);
 			}
 		}
-		// A refused jump also holds sneak: the move was aimed over a real drop, and without it forward and sprint walked
-		// the body off the same lip (claude/d41-travel derived replay flee-jump5, 3/3 dead).
+		// A refused jump also holds sneak: forward and sprint would walk the body off the same lip.
 		if (refuseJump) hold = true;
 		if (!hold) {
 			Keys keys = release(player, memory, keysForward, keysStrafe, sneak, braced);
@@ -530,20 +477,14 @@ public final class BrinkGuard {
 
 	/** Upward motion past which a grounded body without its own jump was lifted by a hit (vanilla knockback: 0.4). */
 	static final double SHOVE_LIFT = 0.2D;
-	/**
-	 * Whether a jump taken now gets sprint's boost: the body sprints already, or the sprint key is held with forward (the
-	 * lava-lip room: a sprint jump from rest was judged as a 1-block hop onto the deck and flew 3.5 blocks into the lava).
-	 */
+	/** A jump now gets sprint's boost when the body sprints or holds sprint with forward. */
 	private static boolean jumpSprints(ServerPlayer player, Memory memory, float forward) {
 		return player.isSprinting() || memory.sprintKey && forward > 0.0F;
 	}
 
 	/**
-	 * Whether a jump the body's own keys take (not a commanded move's) is refused for its landing: lava, fire, the void or
-	 * a killing fall as the player knows it, and in the Nether also an edge whose bottom it has not seen. Over the lava
-	 * sea a lip's drop is mostly out of sight from the take-off (the lava-lip room: 2 blocks seen open, then nothing,
-	 * above lava 5 down), and no player there sprint-jumps off a lip into the dark. A fire-resistant body may jump into
-	 * lava or fire, as the lava jump check already lets it; a killing fall or the void still counts.
+	 * A self-keyed jump is refused for lava, fire, the void or a killing fall, and in the Nether for an unseen bottom. Fire
+	 * resistance allows lava or fire, never a killing fall or the void.
 	 */
 	static boolean refusedForEverySource(Fall landing, boolean nether, boolean fireResistant) {
 		if (landing == null) return false;
@@ -566,9 +507,8 @@ public final class BrinkGuard {
 	}
 
 	/**
-	 * Where a hop under way comes down at the take-off height {@code floorY} with no keys (vanilla air drag 0.91,
-	 * gravity 0.08 with 0.98 drag): the drop it would go over there (lethal or unseen bottom), or null when it lands on
-	 * footing or over a survivable drop.
+	 * The lethal or unseen drop a keyless hop comes down over at take-off height {@code floorY} (vanilla air drag 0.91,
+	 * gravity 0.08 with 0.98 drag), or null.
 	 */
 	static Fall shoveLanding(ServerPlayer player, WalkabilityView world, double floorY) {
 		Vec3 v = player.getDeltaMovement();
@@ -602,11 +542,7 @@ public final class BrinkGuard {
 	 */
 	static final int JUMP_FIRST_LANDING_TICK = 10;
 
-	/**
-	 * Horizontal displacement (x, z) of a jump after {@code ticks} airborne ticks, from the motion now and the keys'
-	 * world heading: the take-off tick's ground push and sprint-jump boost, then vanilla air control (0.02 a tick, 0.026
-	 * sprinting) and air drag (0.91).
-	 */
+	/** Horizontal (x, z) of a jump after {@code ticks} airborne: take-off push, sprint boost, air control and drag. */
 	static double[] jumpDisplacement(double motionX, double motionZ, double[] heading, boolean sprint, int ticks) {
 		double[] launch = jumpLaunch(motionX, motionZ, heading, sprint);
 		double vx = launch[0], vz = launch[1];
@@ -632,11 +568,8 @@ public final class BrinkGuard {
 	}
 
 	/**
-	 * Whether a jump taken now lands the whole body over a drop that kills as the player knows it (lava or fire, the void,
-	 * a killing fall) or whose bottom the player has not seen. Every tick of the jump's way down (airborne ticks 10 to 14)
-	 * is a possible landing: any of them on footing or over a known survivable drop allows the jump. A wall on the way
-	 * stops the jump short, so a landing past it is never judged; a block only at take-off height is a ledge one up across
-	 * the gap, which the jump lands on.
+	 * Whether a jump now lands the whole body over a known lethal drop or unseen bottom: any safe landing tick (10 to 14)
+	 * allows it, and a wall on the way stops it short.
 	 */
 	static Fall jumpLandsLethal(ServerPlayer player, double[] heading, boolean sprint) {
 		Vec3 motion = player.getDeltaMovement();
@@ -666,10 +599,7 @@ public final class BrinkGuard {
 		return last;
 	}
 
-	/**
-	 * The landing a jump is judged by over its possible landing ticks: a known lethal one (lava under the near landings)
-	 * outweighs an unseen bottom further on, so a seen pool is not hidden by the dark beyond it.
-	 */
+	/** A known lethal landing outweighs an unseen bottom further on, so a seen pool is not hidden by the dark past it. */
 	static Fall worse(Fall so, Fall next) {
 		if (so == null) return next;
 		return so.unknown() && !next.unknown() ? next : so;
@@ -785,9 +715,8 @@ public final class BrinkGuard {
 		AABB box = player.getBoundingBox();
 		Memory memory = MEMORY.get(player);
 		if (keepLevel && memory != null && memory.anchor != null) box = box.move(0.0D, memory.anchor.y - player.getY(), 0.0D);
-		// A drop whose bottom the body has not seen counts too (fall's UNKNOWN): a shoved body has not looked behind it
-		// (the lava sea under a ledge it stood on with its back to the edge), and walking back to where it stood is safe
-		// whatever is down there. A level-keeping stance counts every drop off its deck.
+		// An unseen bottom counts too: a shoved body has not looked behind it, and walking back to where it stood is safe.
+		// A level-keeping stance counts every drop off its deck.
 		java.util.function.Function<AABB, Fall> drops = keepLevel ? shifted -> OFF_DECK : shifted -> fall(player, world, shifted);
 		return brinkWithin(box, brace ? LEVEL_BRACE_STEPS : BRACE_STEPS, blocked(player), shifted -> unsupportedAt(player, shifted), drops) != null;
 	}
@@ -800,9 +729,8 @@ public final class BrinkGuard {
 	}
 
 	/**
-	 * The first drop a shove of up to the last of {@code reaches} any of eight ways would put {@code box} over that
-	 * {@code drops} names (non-null), or null. A wall (or a step up) that way ends the reach: the body is not shoved
-	 * through it; the first unsupported shift that way decides it.
+	 * The first drop {@code drops} names under {@code box} shoved up to the last of {@code reaches} any of eight ways; a
+	 * wall or step up that way ends the reach.
 	 */
 	static Fall brinkWithin(AABB box, double[] reaches, java.util.function.Predicate<AABB> blocked,
 			java.util.function.Predicate<AABB> unsupported, java.util.function.Function<AABB, Fall> drops) {
@@ -821,20 +749,14 @@ public final class BrinkGuard {
 	}
 
 	/**
-	 * The drop a shove of at most {@link #BRACE_REACH} would put the body over if it stood with its feet centred on
-	 * {@code feet}: lava or fire, the void, a fall that kills at its health, or a drop whose bottom it has not seen
-	 * (as the player knows the terrain); null when every way within that reach is wall, level floor or a seen
-	 * survivable drop. A reflex about to stand still under fire asks this first: defend's wall-in on a fortress bridge's
-	 * edge column, centring and placing with a blaze's fireballs landing, was shoved off into the lava sea (NE-LAVA-1).
+	 * The lethal or unseen drop a shove of at most {@link #BRACE_REACH} would put the body over standing at {@code feet}. A
+	 * reflex about to stand still under fire asks this first.
 	 */
 	public static Fall brinkFrom(ServerPlayer player, Vec3 feet, Vec3 shooter) {
 		return brinkFrom(player, feet, shooter, BRACE_STEPS);
 	}
 
-	/**
-	 * As {@link #brinkFrom(ServerPlayer, Vec3, Vec3)} for a throw of up to {@code reach} blocks: a hoglin's or a large
-	 * magma cube's hit carries the body further than a fireball's shove.
-	 */
+	/** As {@link #brinkFrom(ServerPlayer, Vec3, Vec3)} for a throw of {@code reach}: a hoglin's hit carries further. */
 	public static Fall brinkFrom(ServerPlayer player, Vec3 feet, Vec3 from, double reach) {
 		return brinkFrom(player, feet, from, steps(reach));
 	}
@@ -863,20 +785,14 @@ public final class BrinkGuard {
 		});
 	}
 
-	/**
-	 * Whether a lethal or unseen drop lies within the braced level reach (the guard's longest, {@code LEVEL_BRACE_STEPS})
-	 * of the body as it stands: a deck where a stance standing still under fire should keep its level.
-	 */
+	/** A lethal or unseen drop lies within the longest braced reach: a stance standing still under fire keeps its level. */
 	public static boolean exposedDeck(ServerPlayer player) {
 		WalkabilityView world = ObservedTerrain.of(player);
 		return brinkWithin(player.getBoundingBox(), LEVEL_BRACE_STEPS, blocked(player), shifted -> unsupportedAt(player, shifted),
 				shifted -> fall(player, world, shifted)) != null;
 	}
 
-	/**
-	 * A hit pushes away from the shooter: an unseen drop on the shooter's side of the body is no brink (a hit does not
-	 * push the body that way), while one on the far side is, and a known lethal drop counts whichever way it lies.
-	 */
+	/** A hit pushes away from the shooter: an unseen drop on its side is no brink; a known lethal drop counts either way. */
 	static Fall pushSide(Fall drop, AABB box, AABB shifted, double awayX, double awayZ) {
 		if (drop == null || !drop.unknown()) return drop;
 		double dx = shifted.getCenter().x - box.getCenter().x, dz = shifted.getCenter().z - box.getCenter().z;
@@ -884,9 +800,8 @@ public final class BrinkGuard {
 	}
 
 	/**
-	 * The nearest cell centre within {@code within} blocks on the body's own level, reached in a straight line over seen
-	 * level floor, where {@link #brinkFrom} finds no brink; null when none. A player on a bridge's edge under fire steps
-	 * to its middle (or off it) before standing still to build.
+	 * The nearest cell centre within {@code within} blocks on this level, reached straight over seen floor, with no brink
+	 * ({@link #brinkFrom}); a player on a bridge edge under fire steps inland before building.
 	 */
 	public static Vec3 inlandStand(ServerPlayer player, int within, Vec3 shooter) {
 		WalkabilityView world = ObservedTerrain.of(player);
@@ -937,10 +852,8 @@ public final class BrinkGuard {
 	}
 
 	/**
-	 * What a body dropping straight down from {@code box} dies of, as the player knows the columns under the box: lava
-	 * or fire before (or as) it lands, the void, or a landing whose fall damage reaches its health; null when the drop
-	 * is survivable; {@link #UNKNOWN} when no column's landing is known. A hot floor, a cactus or a berry bush hurts but
-	 * is no reason to refuse a step.
+	 * What a body dropping straight from {@code box} dies of (lava or fire, the void, a killing fall); null if survivable,
+	 * {@link #UNKNOWN} if no landing is known. A hot floor or cactus hurts but is no reason to refuse a step.
 	 */
 	static Fall fall(ServerPlayer player, WalkabilityView world, AABB box) {
 		return fall(world, box, player.level().getMinY(), (x, y, z) -> VoidColumn.below(player.level(), x, y, z),
@@ -1026,11 +939,7 @@ public final class BrinkGuard {
 		return null;
 	}
 
-	/**
-	 * The nearest lethal brink a shove of at most {@link #BRACE_REACH} would put the body over, as the player knows the
-	 * terrain, for the model's view: {dir (compass), at (blocks of shove), below (lava, fire, void or drop), drop}. Null
-	 * off the ground or with no lethal brink in reach.
-	 */
+	/** The nearest lethal brink a shove of at most {@link #BRACE_REACH} would reach, for the model's view; null if none. */
 	public static com.google.gson.JsonObject facts(ServerPlayer player) {
 		com.google.gson.JsonObject fact = brinkFact(player);
 		Memory memory = MEMORY.get(player);

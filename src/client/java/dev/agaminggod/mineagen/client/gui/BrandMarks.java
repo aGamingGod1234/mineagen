@@ -9,9 +9,8 @@ import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 
 /**
- * Provider and boat logos, drawn from sprites baked per GUI scale ({@code console/brand/<mark>_h<height>_s<set>}) so
- * each texel lands on one screen pixel. A mark ships only with its owner's permission: until its sprite is in the
- * resources, {@link #width} is 0 and nothing is drawn, so layouts close the gap instead of showing a stand-in.
+ * Provider and boat logos, from sprites baked per GUI scale so each texel lands on one screen pixel.
+ * A mark ships only with its owner's permission; until then {@link #width} is 0 and layouts close the gap.
  */
 public final class BrandMarks {
 	public enum Mark {
@@ -29,7 +28,7 @@ public final class BrandMarks {
 		}
 	}
 
-	/** Heights the sprites are baked at, in GUI pixels. */
+	/** Baked sprite heights, in GUI pixels. */
 	public static final int SMALL = 10;
 	public static final int LARGE = 14;
 	private static final int MAX_SET = 4;
@@ -38,7 +37,7 @@ public final class BrandMarks {
 	private BrandMarks() {
 	}
 
-	/** The mark for a provider id ("codex" is OpenAI's tool), or null. */
+	/** "codex" is OpenAI's tool; null for an unknown provider. */
 	public static Mark forProvider(String provider) {
 		if (provider == null) return null;
 		return switch (provider.toLowerCase(Locale.ROOT)) {
@@ -49,13 +48,13 @@ public final class BrandMarks {
 		};
 	}
 
-	/** GUI width the mark takes at {@code height}; 0 when it is not shipped. */
+	/** 0 when the mark is not shipped. */
 	public static int width(Mark mark, int height) {
 		if (mark == null || !shipped(mark, height)) return 0;
 		return Math.max(1, Math.round(height * mark.aspect));
 	}
 
-	/** Draws the mark with its top-left at (x, y); returns its width, 0 when it is not shipped. */
+	/** Draws with its top-left at (x, y); returns its width, 0 when not shipped. */
 	public static int draw(GuiGraphicsExtractor graphics, Mark mark, int x, int y, int height) {
 		int width = width(mark, height);
 		if (width == 0) return 0;

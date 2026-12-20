@@ -15,10 +15,7 @@ import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/**
- * Minecraft look for the desktop windows: the game's bitmap font, dirt background, bevelled panels and
- * button sprite, all read from the vanilla client jar so the windows match the game without bundled art.
- */
+/** Minecraft look for the desktop windows, read from the vanilla client jar so no art is bundled. */
 final class McUi {
 	private static final Logger LOGGER = LoggerFactory.getLogger(McUi.class);
 	static final Color WHITE = new Color(0xFFFFFF), GRAY = new Color(0xAAAAAA), DARK_GRAY = new Color(0x555555),
@@ -80,7 +77,7 @@ final class McUi {
 		return 0;
 	}
 
-	/** Width of text in game pixels (before scaling). */
+	/** In game pixels (before scaling). */
 	static int width(String text) {
 		load();
 		int total = 0;
@@ -98,7 +95,7 @@ final class McUi {
 		return encoded.length == 1 && encoded[0] != '?' ? encoded[0] & 0xFF : '?';
 	}
 
-	/** Draws text with the vanilla drop shadow; scale is screen pixels per game pixel. */
+	/** Vanilla drop shadow; scale is screen pixels per game pixel. */
 	static void text(Graphics2D g, String text, int x, int y, Color color, int scale) {
 		load();
 		Color shadow = new Color(color.getRed() / 4, color.getGreen() / 4, color.getBlue() / 4);
@@ -166,7 +163,7 @@ final class McUi {
 		return lines;
 	}
 
-	/** Shortens text with "..." so it fits maxWidth game pixels. */
+	/** {@code maxWidth} is in game pixels. */
 	static String ellipsize(String text, int maxWidth) {
 		if (width(text) <= maxWidth) return text;
 		String cut = text;
@@ -174,7 +171,6 @@ final class McUi {
 		return cut + "...";
 	}
 
-	/** Vanilla options-screen background: dirt tiled at 4x and darkened. */
 	static void dirtBackground(Graphics2D g, int width, int height, float brightness) {
 		load();
 		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
@@ -189,7 +185,7 @@ final class McUi {
 		g.fillRect(0, 0, width, height);
 	}
 
-	/** A dark inset panel with the vanilla two-tone bevel (like list and slot backgrounds). */
+	/** The vanilla two-tone bevel, like list and slot backgrounds. */
 	static void panel(Graphics2D g, int x, int y, int width, int height, Color fill, Color border) {
 		g.setColor(fill);
 		g.fillRect(x, y, width, height);
@@ -206,7 +202,7 @@ final class McUi {
 		}
 	}
 
-	/** Vanilla button sprite, nine-sliced with a 3 px border at the given scale. */
+	/** Nine-sliced with a 3 px border at the given scale. */
 	static void button(Graphics2D g, int x, int y, int width, int height, int scale) {
 		load();
 		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);

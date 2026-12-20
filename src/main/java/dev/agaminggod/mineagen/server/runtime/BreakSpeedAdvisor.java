@@ -11,9 +11,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * Tells the model what a player sees in the crack speed: when the inventory holds a tool that breaks the block
- * strictly faster than the one in hand, the break result names both times. It never picks or swaps a tool.
- * The times are vanilla's own formula (destroy speed over hardness over 30, or 100 without the right tool).
+ * Names both break times when the inventory holds a strictly faster tool than the one in hand, as a player sees in the
+ * crack speed; it never picks or swaps a tool.
  */
 final class BreakSpeedAdvisor {
 	private BreakSpeedAdvisor() {

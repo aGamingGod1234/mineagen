@@ -2,8 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.input;
 
 /**
  * The run-sprint rules a vanilla client applies every tick (LocalPlayer.aiStep), for Carpet bodies whose sprint flag
- * never passes through a client. Carpet kept a body sprinting with no forward key and while pressed into a wall, so
- * an agent "sprinted in place" (sprint particles, hunger drain, no movement), which no player can do.
+ * never passes through a client. Carpet alone keeps sprinting with no forward key or against a wall, which no player can.
  */
 public final class VanillaSprint {
 	/** ClientInput.hasForwardImpulse: forward input above this counts as pressing forward. */
@@ -15,10 +14,7 @@ public final class VanillaSprint {
 	private VanillaSprint() {
 	}
 
-	/**
-	 * LocalPlayer.shouldStopRunSprinting inverted: sprint holds while it is requested, forward is pressed, and the
-	 * body is not stopped by a wall (a minor graze does not count). Swimming keeps the swim-sprint rule (forward only).
-	 */
+	/** LocalPlayer.shouldStopRunSprinting inverted: requested, forward pressed, no wall stop; swimming needs forward only. */
 	public static boolean keeps(boolean requested, float forward, boolean horizontalCollision, boolean minorCollision,
 			boolean swimming) {
 		return keeps(requested, forward, horizontalCollision, minorCollision, swimming, true);
@@ -36,10 +32,7 @@ public final class VanillaSprint {
 		return passenger || foodLevel > 6 || mayfly;
 	}
 
-	/**
-	 * LocalPlayer.isHorizontalCollisionMinor: the input direction (strafe, forward rotated by yaw) and the movement
-	 * the collision left are within 8 degrees. No input or no movement is a full stop, never minor.
-	 */
+	/** LocalPlayer.isHorizontalCollisionMinor: input and leftover movement within 8 degrees; a full stop is never minor. */
 	public static boolean minorCollision(float yawDegrees, float strafe, float forward, double moveX, double moveZ) {
 		double radians = yawDegrees * 0.017453292F;
 		double sin = Math.sin(radians);

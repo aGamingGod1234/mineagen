@@ -16,13 +16,13 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import com.mojang.blaze3d.platform.InputConstants;
 
-/** Rounded control-center button: tone sets its weight, an optional icon leads the label. */
+/** Control-center button: tone sets its weight, an optional icon leads the label. */
 public final class ConsoleButton extends AbstractWidget implements ConsoleFocusTarget {
 	public enum Tone {
 		SECONDARY,
 		PRIMARY,
 		DANGER,
-		/** Text-only action that gains a surface on hover; for Back and other low-weight actions. */
+		/** Text-only action that gains a surface on hover. */
 		GHOST
 	}
 	private final Font font;
@@ -73,13 +73,13 @@ public final class ConsoleButton extends AbstractWidget implements ConsoleFocusT
 		return this;
 	}
 
-	/** Label-sized text, for small inline actions such as Rescan beside a field label. */
+	/** Label-sized text, for inline actions such as Rescan beside a field label. */
 	public ConsoleButton small() {
 		this.small = true;
 		return this;
 	}
 
-	/** Width that fits the label and icon with even padding, so text-only actions line up with content edges. */
+	/** Even padding, so text-only actions line up with content edges. */
 	public static int fittedWidth(Font font, String label, boolean icon, boolean small) {
 		int text = small ? ConsoleDraw.labelWidth(font, label) : ConsoleText.strongWidth(font, label);
 		return text + (icon ? (small ? 14 : 16) : 0) + 18;
@@ -100,7 +100,7 @@ public final class ConsoleButton extends AbstractWidget implements ConsoleFocusT
 		int iconSize = small ? 10 : 12;
 		int iconSpace = icon == null ? 0 : label.isEmpty() ? iconSize : iconSize + 4;
 		int textWidth = small ? ConsoleDraw.labelWidth(font, label) : ConsoleText.strongWidth(font, label);
-		// Ghost actions read as text, so they start at their padding and line up with the content edge.
+		// Ghost actions read as text, so they start at their padding on the content edge.
 		int startX = tone == Tone.GHOST ? getX() + 8 : getX() + (getWidth() - textWidth - iconSpace) / 2;
 		if (icon != null) ConsoleDraw.icon(graphics, icon, startX, getY() + (getHeight() - iconSize) / 2, iconSize, text);
 		if (small) {
@@ -111,10 +111,7 @@ public final class ConsoleButton extends AbstractWidget implements ConsoleFocusT
 		}
 	}
 
-	/**
-	 * Colors for one state. {@code border} is the focus ring (fully transparent when none is drawn); buttons have no
-	 * outline at rest, so their weight comes from the fill alone.
-	 */
+	/** {@code border} is the focus ring (transparent when none); buttons have no outline at rest. */
 	public static Presentation presentation(
 			Tone tone,
 			boolean active,

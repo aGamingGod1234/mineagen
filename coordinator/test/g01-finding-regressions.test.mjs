@@ -123,8 +123,7 @@ try {
   });
   assert.deepEqual(formatter.circuits.map(row => [row.operation, row.count, row.circuit]), [['native_turn', 5, 'open']]);
 
-  // Countercontrol: explicitly injecting legacy data is visible, proving the
-  // coordinator reads the other key rather than delaying/filtering all data.
+  // Countercontrol: injecting legacy data explicitly is visible, so the coordinator reads the other key rather than filtering all data.
   healthRegistry.record({ provider: profiles[0].provider, model: profiles[0].model,
     operation: 'decide', durationMs: 37, errorCode: null });
   const legacyControl = await statusAfterTick();
@@ -144,7 +143,6 @@ try {
 });
 
 test("g01 f020 factual dragon fallback survives exhausted local corrections and subsequent outage but respects server rejection", { timeout: 120000 }, async () => {
-// Only the Minecraft bridge, provider responses, and retry clock are fake.
 const { EventEmitter } = await import('node:events');
 const { createDynamicCoordinator } = await import('../src/dynamic-main.mjs');
 const { fallbackCompiledDragonGoal } = await import('../src/goal-spec-translator.mjs');
@@ -216,8 +214,7 @@ async function run(spec) {
     async removeAgent(id) { removed.push(id); touch(); },
     async stop() { stopped = true; },
   };
-  // Omitted controlProtocol selects the current native_tools default. No planner
-  // override is passed, so factory wiring creates the real AgentPlanner.
+  // No planner override is passed, so factory wiring creates the real AgentPlanner.
   const coordinator = createDynamicCoordinator({ bridge: { port: 25570, secret: 'owned-fixture-secret'.repeat(3) }, codex: {} }, {
     bridge, codexService: provider, memoryDirectory: null, env: {},
     setStatusInterval: () => 1, clearStatusInterval: () => {},
@@ -286,7 +283,6 @@ const { TaskMemoryStore } = await import('../src/task-memory-store.mjs');
 const { AtomicAgentStore } = await import('../src/observed-memory-store.mjs');
 const { NativeToolRuntime } = await import('../src/native-tool-runtime.mjs');
 
-// External bridge/provider are inert fixtures; coordinator ingress, native storage and both memory layers are real.
 const results = [];
 const originals = [];
 const calls = [];
@@ -536,8 +532,7 @@ try {
       }
     }
   }
-  // A missing Fish configuration rejects before profile resolution rather than
-  // silently substituting another provider.
+  // A missing Fish configuration rejects before profile resolution rather than silently substituting another provider.
   let providerCalls = 0;
   const missingStore = new VoiceProfileStore();
   const missing = await startVoiceWorker({ voice: { secret, port: 0 } }, {}, {
@@ -561,7 +556,6 @@ const { default: path } = await import('node:path');
 const { fileURLToPath } = await import('node:url');
 const { createVoiceSupervisor, normalizeDynamicConfig, startCoordinatorControl, startVoiceWorker } = await import('../src/dynamic-main.mjs');
 
-// Only the production I/O, provider/server boundaries, and supervisor clock are injected.
 const ownDirectory = path.dirname(fileURLToPath(import.meta.url));
 const secret = 'f051-isolated-fixture-secret';
 const environment = { OPENAI_API_KEY: 'f051-fixture-key', FISH_API_KEY: 'f051-fixture-key' };
@@ -716,8 +710,7 @@ try {
 
 });
 
-// Each lifecycle/mode scenario retains its own deadline instead of sharing one
-// aggregate budget across 21 real coordinator start/stop cycles.
+// Each lifecycle/mode scenario retains its own deadline instead of sharing one budget across 21 start/stop cycles.
 for (const state of ['PAUSED', 'COMPLETED', 'IDLE']) {
   for (const mode of ['no-tool', 'no-tool-then-say', 'read-only', 'invalid-say', 'failed-say', 'valid-say', 'observe-then-say']) {
 test(`g01 f055 bounded reply correction requires successful chat receipt: ${state}/${mode}`, { timeout: 120000 }, async () => {
@@ -728,7 +721,6 @@ const { fileURLToPath } = await import('node:url');
 const { createDynamicCoordinator } = await import('../src/dynamic-main.mjs');
 const { CodexService } = await import('../src/codex-service.mjs');
 
-// The production coordinator, planner, collector and native runtime execute.
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const MODEL = { id: 'gpt-5.6-sol', model: 'gpt-5.6-sol', supportedReasoningEfforts: [{ reasoningEffort: 'high' }], serviceTiers: [{ id: 'priority' }] };
 const PLAYER = '11111111-1111-4111-8111-111111111111';
@@ -906,7 +898,6 @@ const { SharedCodexAgent } = await import('../src/codex-service.mjs');
 const { goalSpecFingerprint } = await import('../src/goal-spec.mjs');
 const { validateProtocolV2Payload } = await import('../src/protocol-v2.mjs');
 
-// Only transport/server replies are fixtures.
 const owned = fileURLToPath(new URL('./', import.meta.url));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function until(predicate, label, timeoutMs=120000) {

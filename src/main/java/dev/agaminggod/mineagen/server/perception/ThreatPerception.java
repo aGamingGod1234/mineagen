@@ -78,6 +78,43 @@ public final class ThreatPerception {
 	public static final double MELEE_CONTACT = 2.0D;
 	private static final double TICKS_PER_SECOND = 20.0D;
 
+	// The body's danger sense: every mob range and low-health or low-food level at which a body controller stops or
+	// hands back its order. Each controller has its own entry, even where the numbers match, so one can be tuned without
+	// moving the others; the controllers keep their own constant names, initialised from these.
+	/** travel_to watches hostiles this far off (the threat sense range). */
+	public static final double TRAVEL_MOB_RANGE = RANGE;
+	/** A hostile already in range when a walk starts stops it only this close. */
+	public static final double TRAVEL_MOB_CLOSE = 6.0D;
+	/** A hostile this close always stops a walk ({@code TravelStops}). */
+	public static final double TRAVEL_STOP_CLOSE = 6.0D;
+	/** travel_to's default minHealth. */
+	public static final float TRAVEL_LOW_HEALTH = 8.0F;
+	/** Vanilla sprinting needs food above 6; a walk stops when food falls to it. */
+	public static final int TRAVEL_LOW_FOOD = 6;
+	public static final double DIG_MOB_RANGE = 12.0D;
+	/** Any hostile this close stops a dig; farther off, only one after the body. */
+	public static final double DIG_MOB_CLOSE = 4.0D;
+	public static final float DIG_LOW_HEALTH = 8.0F;
+	public static final int DIG_LOW_FOOD = 6;
+	public static final double VEIN_MOB_RANGE = 12.0D;
+	public static final double BUILD_MOB_RANGE = 10.0D;
+	public static final double CAST_MOB_RANGE = 12.0D;
+	public static final float CAST_LOW_HEALTH = 8.0F;
+	public static final double BARTER_MOB_RANGE = 12.0D;
+	public static final float BARTER_LOW_HEALTH = 8.0F;
+	/** A piglin with a seen hoglin, zoglin or brute this close is passed over. */
+	public static final double BARTER_PIGLIN_DANGER = 8.0D;
+	/** A cornered flee stands its ground at or below this health. */
+	public static final float CORNERED_LOW_HEALTH = 10.0F;
+	/** With more threats, the level is this much health per threat, if that is higher. */
+	public static final float CORNERED_HEALTH_PER_THREAT = 4.0F;
+	/** The owed-drops habit waits under this health before walking out for loot. */
+	public static final float OWED_LOW_HEALTH = 10.0F;
+	/** A water hold keeps its pour while an angry enderman is this close, whatever it targets. */
+	public static final double WATER_HOLD_MOB_CLOSE = 6.0D;
+	/** Warped forest walks keep this far from where a hostile or a hit stopped one. */
+	public static final double WARPED_MOB_KEEP = 24.0D;
+
 	public record Entry(String uuid, String type, double distance, double bearing, boolean targeting,
 			boolean swelling, boolean lineOfSight, List<String> signals, double risk, Map<String, Double> riskFactors,
 			double expectedHitDamage, Trend trend, double contactRisk, double dy, String holding, boolean targetable,

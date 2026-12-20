@@ -12,13 +12,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
 
-/**
- * Layout B of the live windows: one card per agent (wrapping to more rows), then one line per account.
- * Everything comes from the task view's usage roster, so one request draws every agent. Sizes are GUI pixels;
- * drawing multiplies by the window scale.
- */
+/** The live windows' usage strip: a card per agent, then a line per account, from one usage roster. Sizes are GUI pixels. */
 public final class UsageCards {
-	/** Narrowest card whose lines all fit at full scale; cards in a row share the row width equally. */
+	/** Narrowest card whose lines all fit at full scale; cards in a row share its width equally. */
 	static final int MIN_CARD_W = 178, CARD_H = 70, COMPACT_H = 24, GAP = 4, LINE = 10, PAD = 6;
 	private static final String SEP = " \u00b7 ";
 	private static final Color CARD = new Color(0, 0, 0, 150), CARD_SELECTED = new Color(40, 40, 40, 200), TRACK = new Color(255, 255, 255, 40);
@@ -29,7 +25,7 @@ public final class UsageCards {
 	public record Hit(String agentId, Rectangle bounds) {
 	}
 
-	/** Cards per row: as many as fit at MIN_CARD_W, but never more than there are agents, so the row is filled. */
+	/** As many as fit at MIN_CARD_W, but never more than there are agents, so the row is filled. */
 	static int columns(int width, int agents) {
 		return Math.max(1, Math.min(agents, (width + GAP) / (MIN_CARD_W + GAP)));
 	}
@@ -47,10 +43,7 @@ public final class UsageCards {
 		return rows * ((compact ? COMPACT_H : CARD_H) + GAP) + lines * LINE + 2;
 	}
 
-	/**
-	 * Draws the strip at (x, y) GUI pixels within width; compact cards (plan window switcher) show name and model only.
-	 * Returns where each card was drawn, for click selection.
-	 */
+	/** Compact cards (plan window switcher) show name and model only; returns where each card was drawn, for clicks. */
 	public static List<Hit> paint(Graphics2D g, JsonObject roster, String selectedId, Function<String, String> names,
 	                              int x, int y, int width, int scale, boolean compact) {
 		List<Hit> hits = new ArrayList<>();
@@ -104,10 +97,7 @@ public final class UsageCards {
 		return hits;
 	}
 
-	/**
-	 * Joins parts with " · " while they fit; parts that do not fit are dropped whole, never cut mid-value. Only an
-	 * identity first part (a model name) may be shortened, when even it alone is too wide.
-	 */
+	/** Parts that don't fit are dropped whole, never cut mid-value; only an identity first part may be shortened. */
 	static String fit(List<String> parts, int width, boolean shortenFirst) {
 		String line = "";
 		for (String part : parts) {
@@ -119,10 +109,7 @@ public final class UsageCards {
 		return line;
 	}
 
-	/**
-	 * The account line wrapped to the width. A limit (used or left, time left, rates) moves to the next line whole
-	 * when it does not fit after the previous one; a single part is never split unless it alone is wider than the line.
-	 */
+	/** A limit that doesn't fit moves to the next line whole; a part splits only when wider than the line. */
 	static List<String> accountLines(JsonObject account, int width) {
 		List<List<String>> groups = accountGroups(account);
 		List<String> lines = new ArrayList<>();
@@ -209,11 +196,7 @@ public final class UsageCards {
 		return String.join(SEP, spendParts(agent));
 	}
 
-	/**
-	 * Every number the account exposes, one group per limit in reading order: used or left, time left, rate per hour,
-	 * rate per minute. The first group names the tool and its plan (never the account, which can be part of an email
-	 * address); then windows, credits and request counts.
-	 */
+	/** One group per limit in reading order; the first names the tool and plan, never the account (it can hold an email). */
 	static List<List<String>> accountGroups(JsonObject account) {
 		List<List<String>> groups = new ArrayList<>();
 		String who = string(account, "label", string(account, "provider", "")) + (has(account, "plan") ? " (" + string(account, "plan", "") + ")" : "");

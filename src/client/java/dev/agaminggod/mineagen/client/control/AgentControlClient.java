@@ -105,14 +105,14 @@ public final class AgentControlClient {
 
 	public static final String LOCAL_KEY_ONLY_REASON = "API keys can only be saved in a world you host on this machine.";
 
-	/** True only when this client hosts its own integrated world over the in-memory connection, so a key never crosses a network. */
+	/** True only for this client's own integrated world over the in-memory connection, so a key never crosses a network. */
 	public static boolean canSaveProviderApiKey() {
 		Minecraft minecraft = Minecraft.getInstance();
 		var listener = minecraft.getConnection();
 		return minecraft.hasSingleplayerServer() && listener != null && listener.getConnection().isMemoryConnection();
 	}
 
-	/** Credentials use the serverbound payload so they do not enter command or chat logs. Never sent off this machine. */
+	/** Sent as a serverbound payload so the key stays out of command and chat logs. */
 	public static boolean setProviderApiKey(String provider, String key) {
 		try {
 			if (!canSaveProviderApiKey()) return false;
@@ -123,7 +123,7 @@ public final class AgentControlClient {
 		} catch (RuntimeException failure) { return false; }
 	}
 
-	/** Boat account, Runs on and model sign-in actions; the server honours them only for this machine's own host. */
+	/** The server honours these only for this machine's own host. */
 	public static boolean sendBoatAction(String action) {
 		try {
 			if (!canSaveProviderApiKey()) return false;
@@ -134,10 +134,7 @@ public final class AgentControlClient {
 		} catch (RuntimeException failure) { return false; }
 	}
 
-	/**
-	 * The boat panel's state, read from this machine's runtime folder: the host's own computer runs the coordinator's
-	 * runner, so no network message is needed. Off a local host there is nothing to show.
-	 */
+	/** Read from this machine's runtime folder, where the host runs the coordinator's runner; null off a local host. */
 	public static dev.agaminggod.mineagen.server.BoatAccount.Status boatStatus() {
 		if (!canSaveProviderApiKey()) return null;
 		try {
@@ -259,10 +256,7 @@ public final class AgentControlClient {
 		preferences = Preferences.reconcile(preferences, catalogAuthoritative);
 	}
 
-	/**
-	 * Only provider and model persist between menu openings; thinking depth and speed deliberately restart at
-	 * the catalog defaults (lowest effort, Normal) every time a screen opens.
-	 */
+	/** Only provider and model persist; thinking depth and speed restart at the catalog defaults on every open. */
 	public record Preferences(String provider, String model) {
 		/** Blank provider and model mean nothing has been discovered yet. */
 		public Preferences {

@@ -26,7 +26,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import com.mojang.blaze3d.platform.InputConstants;
 
-/** One concise agent portrait that emits semantic roster intents without owning roster state. */
+/** One agent portrait that emits roster intents without owning roster state. */
 public final class AgentRosterTile extends AbstractWidget implements ConsoleFocusTarget {
 	private static final String ELLIPSIS = "…";
 	private static final int FACE_MAXIMUM = 32;
@@ -89,7 +89,7 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 		dev.agaminggod.mineagen.client.gui.ConsoleDraw.surface(graphics, getX(), getY(), getWidth(), getHeight(),
 				dev.agaminggod.mineagen.client.gui.ConsoleDraw.RADIUS_CARD, surface);
 		boolean focus = focusVisible(isFocused(), contextFocused.getAsBoolean());
-		// Keyboard focus lifts the tile and shows the accent bar; an outline would read as a box.
+		// Focus lifts the tile and shows the accent bar; an outline would read as a box.
 		if (focus && !selected) {
 			dev.agaminggod.mineagen.client.gui.ConsoleDraw.surface(graphics, getX(), getY(), getWidth(), getHeight(),
 					dev.agaminggod.mineagen.client.gui.ConsoleDraw.RADIUS_CARD, ConsoleTheme.BUTTON_HOVER);
@@ -99,8 +99,8 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 		}
 
 		Bounds portrait = metrics.portraitBounds();
-		// The provider's bare mark, centred where a face would sit: an agent's head is that logo on a coloured
-		// square, which read as a sticker. The name beside it tells two agents on one model apart.
+		// The provider's bare mark where a face would sit (a logo on a coloured square read as a sticker);
+		// the name beside it tells two agents on one model apart.
 		dev.agaminggod.mineagen.client.gui.BrandMarks.Mark brand = dev.agaminggod.mineagen.client.gui.BrandMarks.forProvider(entry.provider());
 		int markHeight = portrait.width() >= 20 ? dev.agaminggod.mineagen.client.gui.BrandMarks.LARGE : 7;
 		int markWidth = dev.agaminggod.mineagen.client.gui.BrandMarks.width(brand, markHeight);
@@ -129,11 +129,11 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 	public static int surfaceColor(boolean selected, boolean selectable, boolean hovered) {
 		if (!selectable) return ConsoleTheme.ROSTER_UNAVAILABLE_SURFACE;
 		if (selected) return ConsoleTheme.ROSTER_SELECTED_SURFACE;
-		// Flat at rest: the grid is rows of names on the panel, not a wall of cards.
+		// Flat at rest: rows of names on the panel, not a wall of cards.
 		return hovered ? ConsoleTheme.BUTTON_HOVER : 0x00000000;
 	}
 
-	/** What the tile draws for its entry's state: read from the raw lifecycle state, never from the label text. */
+	/** Read from the raw lifecycle state, never from the label text. */
 	public static ConsoleDraw.StateMark stateMark(AgentRosterEntry entry) {
 		return ConsoleDraw.stateMark(dev.agaminggod.mineagen.control.AgentControlPresentation.stateCue(entry.lifecycleState()));
 	}

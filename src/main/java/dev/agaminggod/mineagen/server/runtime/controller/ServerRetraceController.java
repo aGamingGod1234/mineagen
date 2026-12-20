@@ -43,10 +43,10 @@ public final class ServerRetraceController implements ServerController {
  /** How far around an unreachable waypoint remembered footsteps count as the same blocked stretch. */
  static final double BLOCKED_RADIUS=1.5D;
  public ServerRetraceController resumeWith(String arguments) { resumeArguments=arguments; return this; }
- /** The trip's fight rules, passed to every walking leg as plain travel_to takes them (b2 step 2d): fightThrough:true fights
-  *  a hostile on the trail and goes on, fightThrough:false keeps every stop, unset under the instincts arm fights a lone
-  *  beatable mob. Behind the travel.retraceFightThrough switch (default off): off leaves every walking leg with no fight
-  *  settings, so it stops for any hostile, and the schema refuses fightThrough with retrace, as before. */
+ /**
+  * The trip's fight rules, passed to every leg as travel_to takes them; with travel.retraceFightThrough off (default)
+  * every leg stops for any hostile.
+  */
  private boolean fightThrough,fightsBeatable,fightThroughOff,fightsOn;
  public ServerRetraceController fights(boolean enabled,boolean through,boolean beatable,boolean off) { fightsOn=enabled;fightThrough=through;fightsBeatable=beatable;fightThroughOff=off; return this; }
  private ServerTravelController walk(ServerTravelController travel) { return fightsOn ? travel.fightThrough(fightThrough).fightsBeatable(fightsBeatable).fightThroughOff(fightThroughOff) : travel; }
@@ -112,8 +112,7 @@ public final class ServerRetraceController implements ServerController {
     WalkedRoute.Point target=path.points().get(legEnd);
     double horizontal=Math.hypot(target.x()+0.5-p.getX(),target.z()+0.5-p.getZ());
     boolean alignVertical=verticalNext && Math.abs(p.getY()-target.y())<=0.6;
-    // The join leg from off the route (a bed pocket, a drop) has no remembered footing to follow: path-find to the
-    // footstep through what the body sees, as moveTo does, rather than walk straight at it.
+    // The join leg from off the route has no remembered footing: path-find to the footstep through what the body sees.
     boolean joining=index==0 && path.join()>0;
     boolean navigate=lookedOut || rememberedClimb || p.onClimbable() || alignVertical || joining;
     // First see the remembered ladder from adjacent ground; the navigation goal is its supported landing.
@@ -173,19 +172,13 @@ public final class ServerRetraceController implements ServerController {
   }
   return TickResult.succeeded("ARRIVED","Retraced "+Math.round(path.length())+" blocks along "+path.points().size()+" remembered waypoints; target "+x+","+y+","+z);
  }
- /**
-  * Whether the body has reached a waypoint: near it, level with it, and on its feet (standing, swimming or climbing).
-  * Two ticks into the jump up to a stair step one block higher the body is already within 0.6 of the step's height while
-  * still over the step below. Counted there, the leg was cut mid-jump and the body dropped back, so every next leg
-  * aimed two steps up and missed its landing: a retrace up the trip's own dug stairs climbed 9 of 19 blocks.
-  */
+ /** Near, level and on its feet: mid-jump up a stair the body is level with the step while still over the one below. */
  static boolean reachedWaypoint(double distance,double arrival,double aboveWaypoint,boolean onFeet) {
   return onFeet && distance<=arrival && Math.abs(aboveWaypoint)<=0.6;
  }
  /**
-  * A remembered footstep whose feet or head cell is now seen as a full solid block: the bot's own stair steps placed over
-  * an old tunnel, a filled hole, fallen gravel. Nobody can stand there any more, and a leg aimed at it ended on the block
-  * above and stalled for 60 s, so retrace goes on to the next footstep as a player walks the way the ground now runs.
+  * A remembered footstep now seen filled by a full block (own stairs, gravel): nobody can stand there, so retrace goes
+  * on to the next.
   */
  private static boolean buried(ServerPlayer p,WalkedRoute.Point at) {
   if(!at.dimension().equals(RouteMemory.point(p).dimension()) || RouteMemory.of(p).climbable(at)) return false;
@@ -193,7 +186,6 @@ public final class ServerRetraceController implements ServerController {
   return buriedCells(fullBlock(seen,p,new BlockPos(at.x(),at.y(),at.z())),fullBlock(seen,p,new BlockPos(at.x(),at.y()+1,at.z())));
  }
  static boolean buriedCells(Boolean feetFull,Boolean headFull) {return Boolean.TRUE.equals(feetFull) || Boolean.TRUE.equals(headFull);}
- /** True for a seen full block, false for a seen cell that is not one, null for an unseen cell. */
  private static Boolean fullBlock(MinecraftNavigationWorld seen,ServerPlayer p,BlockPos cell) {
   net.minecraft.world.level.block.state.BlockState state=seen.stateAt(cell);
   if(state==null) return null;
@@ -206,10 +198,8 @@ public final class ServerRetraceController implements ServerController {
  static final java.util.Set<String> SHORTCUT_GIVE_UP=java.util.Set.of("NO_ROUTE","BUILD_FAILED","OUT_OF_BLOCKS","TUNNEL_FLOODED","TUNNEL_LAVA_PLUGGED","ORE_TOOL_REQUIRED","NO_TOOL","TOOL_WORN","PATH_BLOCKED","STALLED_IN_PLACE","SURFACE_NOT_FOUND");
 
  /**
-  * A remembered footstep straight overhead (its stair, seen through a gap a later tunnel opened) whose way on is much
-  * shorter than the walked loop round to it: look up the gap once and pillar straight to it when every cell up to its
-  * headroom is seen open, dry and away from seen lava, as a player climbs to the step they see above them. Returns a
-  * running result while looking up, null otherwise (with leg set when the shortcut is taken).
+  * A remembered footstep straight overhead, much shorter than the walked loop: pillar to it when the column is seen
+  * open, dry and away from lava.
   */
  private TickResult startShortcut(ServerPlayer p,long nowEpochMs) {
   if(!build || p.onClimbable() || TravelBuilder.blockSlot(p)<0) return null;
@@ -254,10 +244,8 @@ public final class ServerRetraceController implements ServerController {
   return null;
  }
  /**
-  * A leg that could not reach its waypoint (a cave-in, gravel, water, a wall travel may not open): as a player who finds
-  * one stretch of their way blocked goes round by another stretch they know, search the remembered route again from
-  * where the body now stands, leaving that stretch out. Null (hand the stop back) for safety stops, after MAX_REPLANS,
-  * or when no other remembered way connects.
+  * A leg that could not reach its waypoint: search the remembered route again without that stretch, as a player goes
+  * round by another known way.
   */
  private TickResult replan(ServerPlayer p,TickResult result,WalkedRoute.Point unreachable) {
   if(!REPLAN_STOPS.contains(result.reasonCode()) || replans>=MAX_REPLANS) return null;
@@ -274,7 +262,7 @@ public final class ServerRetraceController implements ServerController {
  }
  /** Leg stops that mean the waypoint could not be reached from here; damage, health, food and hostile stops are not. */
  static final java.util.Set<String> REPLAN_STOPS=java.util.Set.of("NO_ROUTE","STALLED_IN_PLACE","PATH_BLOCKED","NO_SEEN_ROUTE","NO_STANDABLE_PATH");
- /** A leg that stopped short: its own state and reason, the leg target in the message as before and as nextWaypoint. */
+ /** A leg that stopped short: its own state and reason, the leg target in the message and as nextWaypoint. */
  static TickResult legStopped(TickResult result,int index,int count,WalkedRoute.Point target,double progress) {
   return new TickResult(result.state(),result.reasonCode(),"Retrace "+index+"/"+count+" toward "+target+": "+result.message(),progress).withNextWaypoint(cell(target));
  }

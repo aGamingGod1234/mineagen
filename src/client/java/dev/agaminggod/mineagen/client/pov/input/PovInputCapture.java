@@ -4,7 +4,7 @@ import dev.agaminggod.mineagen.pov.OperatorInputPayload;
 import java.util.ArrayDeque;
 import java.util.List;
 
-/** Operator input captured during one client tick; plain state so it can be verified without Minecraft. */
+/** Operator input captured during one client tick; plain state so it is verified without Minecraft. */
 public final class PovInputCapture {
 	public static final int HOTBAR_SIZE = 9;
 	public static final int SLOT_ACK_TICKS = 20;
@@ -57,7 +57,7 @@ public final class PovInputCapture {
 		return movementCaptured;
 	}
 
-	/** The operator's own double-tap window option; 0 turns double-tap sprinting off like vanilla. */
+	/** 0 turns double-tap sprinting off, like vanilla. */
 	public void setSprintWindow(int ticks) {
 		sprintWindow = Math.max(0, ticks);
 	}
@@ -84,12 +84,12 @@ public final class PovInputCapture {
 		}
 	}
 
-	/** Same step rule as vanilla ScrollWheelHandler.getNextScrollWheelSelection: one slot against the wheel sign. */
+	/** Same step rule as vanilla ScrollWheelHandler.getNextScrollWheelSelection. */
 	public void scroll(int amount) {
 		scrollSteps -= Integer.signum(amount);
 	}
 
-	/** The agent's slot from the server; adopted unless a local change is still waiting for its echo. */
+	/** Adopted unless a local change still waits for its echo. */
 	public void observeServerSlot(int slot) {
 		if (slot < 0 || slot >= HOTBAR_SIZE) return;
 		serverSlot = slot;
@@ -99,7 +99,7 @@ public final class PovInputCapture {
 		}
 	}
 
-	/** The hotbar slot the operator should see selected now, or -1 before the server first reports one. */
+	/** -1 before the server first reports one. */
 	public int selectedSlot() {
 		return currentSlot();
 	}
@@ -136,10 +136,8 @@ public final class PovInputCapture {
 	}
 
 	/**
-	 * The key half of vanilla LocalPlayer.aiStep's double-tap: a fresh forward press arms the window, and a
-	 * second fresh press inside it requests sprint for one frame. Sneak (as of the previous tick, like vanilla)
-	 * and the back key disarm it. The server applies the body half (hunger, blindness, item use, collisions),
-	 * so the request rides the sprint flag and the server's sprint latch decides.
+	 * The key half of vanilla LocalPlayer.aiStep's double-tap; sneak (previous tick, like vanilla) and back disarm it.
+	 * The server applies the body half, so the request rides the sprint flag and the server's sprint latch decides.
 	 */
 	private boolean doubleTappedForward(boolean forwardImpulse) {
 		if (sprintTriggerTicks > 0) sprintTriggerTicks--;
@@ -163,7 +161,7 @@ public final class PovInputCapture {
 		return new Frame(0.0F, 0.0F, 0, Math.max(currentSlot(), 0));
 	}
 
-	/** Spectating: drop everything the operator pressed but keep following the agent's slot. */
+	/** Spectating: drop what the operator pressed but keep following the agent's slot. */
 	public void discard() {
 		clearKeys();
 		localSlot = -1;

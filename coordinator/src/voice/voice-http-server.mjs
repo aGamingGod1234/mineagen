@@ -489,8 +489,7 @@ export function createVoiceHttpServer({
 		live = false;
 		notifyFailure(error);
 	};
-	// The mod's Java HttpClient keeps an idle connection for 30 s and Node closes one after 5 s, so a request could go out on
-	// a socket Node was closing and fail with a reset. Holding idle sockets longer than the client leaves the close to the client.
+	// Idle sockets outlive the Java HttpClient's 30 s, leaving the close to the client, so no request goes out on a socket Node is closing.
 	server.keepAliveTimeout = IDLE_KEEP_ALIVE_MS;
 	server.on('error', (error) => {
 		if (live) recordTerminalFailure(error);
@@ -860,8 +859,7 @@ class VoiceChannelLifecycle {
 			const error = typedError(`${this.#component === 'voice:stt' ? 'STT' : 'TTS'}_TIMEOUT`, 'Voice health probe timed out');
 			error.name = 'TimeoutError';
 			token.failure = error;
-			// Retain the physical probe until cancellation settles. Reuse the normal recovery
-			// delay as the acknowledgement window; a stuck operation still cannot overlap a retry.
+			// Retain the physical probe until cancellation settles; a stuck operation still cannot overlap a retry.
 			token.timeout = this.#schedule(() => {
 				token.timeout = null;
 				if (!this.#closed && this.#probeToken === token && token.epoch === this.#epoch) this.#markStalled();
@@ -1193,8 +1191,7 @@ function authenticateRequest(request, secret, nonces, authentication, body, curr
 	// Admission checked capacity before the body arrived; concurrent uploads must not overshoot it when they commit.
 	for (const [candidate, expiresAt] of nonces) if (expiresAt < currentTime) nonces.delete(candidate);
 	if (nonces.size >= MAX_AUTH_NONCES) return null;
-	// Retain the nonce for the signed timestamp's whole validity window, not 30 s from admission: a client clock ahead
-	// of the worker otherwise leaves a still-valid signature replayable once the nonce is dropped.
+	// Retain the nonce for the signed timestamp's whole validity window: a client clock ahead of the worker otherwise leaves a valid signature replayable.
 	nonces.set(nonce, timestamp + AUTH_MAX_CLOCK_SKEW_MS);
 	return { nonce };
 }

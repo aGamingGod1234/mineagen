@@ -7,16 +7,12 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.Vec3;
 
 public final class AgentInputStates {
-	/**
-	 * Eased, player-like view turning. Each tick covers TURN_EASE of the remaining angle, at least
-	 * MIN_TURN_STEP_DEGREES and at most MAX_TURN_STEP_DEGREES, so a 180 degree flick settles in about
-	 * 300 ms and a 90 degree turn in about 200 ms, without the one-tick snap a direct rotation write makes.
-	 */
+	/** Eased turning: each tick covers TURN_EASE of the remaining angle within these step limits (180 degrees in ~300 ms). */
 	public static final float MAX_TURN_STEP_DEGREES = 45.0F;
 	public static final float MIN_TURN_STEP_DEGREES = 6.0F;
 	public static final float TURN_EASE = 0.7F;
 
-	/** Analog motor limits. These values are deliberately independent of server TPS. */
+	/** Analog motor limits, independent of server TPS. */
 	public static final float STRAFE_ACCELERATION = 0.20F;
 	public static final float MOVE_DECELERATION = 0.35F;
 	private static final float MOVEMENT_EPSILON = 1.0E-4F;
@@ -49,9 +45,8 @@ public final class AgentInputStates {
 	}
 
 	/**
-	 * Advances a small player-like movement motor toward a target view and movement direction.
-	 * The target's jump flag is a held request. Carpet converts the first true edge into its
-	 * continuous jump action, so the state must remain true until navigation releases it.
+	 * One tick of the movement motor toward the target. Jump stays true until navigation releases it: Carpet turns its
+	 * first true edge into a continuous jump.
 	 */
 	public static MotorStep stepMotor(MotorState state, MotorTarget target, long nowEpochMs) {
 		Objects.requireNonNull(state, "state must not be null");
@@ -66,9 +61,7 @@ public final class AgentInputStates {
 		float desiredStrafe = 0.0F;
 		boolean sprint = target.sprint();
 		if (target.moving() && target.decoupled()) {
-			// The view and the walk direction differ (holding the heading on a short approach, or watching the path
-			// ahead): press the keys that move toward moveYaw relative to the view, backpedalling if it is behind,
-			// as a player who steps back onto a spot instead of turning around.
+			// View and walk direction differ: press the keys that move toward moveYaw, backpedalling if it is behind.
 			float relativeRadians = (float) Math.toRadians(shortestAngleDelta(yaw, target.moveYaw()));
 			desiredForward = (float) Math.cos(relativeRadians);
 			desiredStrafe = -(float) Math.sin(relativeRadians);
@@ -77,8 +70,7 @@ public final class AgentInputStates {
 			// Vanilla cannot sprint without forward input.
 			sprint = sprint && desiredForward > 0.0F;
 		} else if (target.moving()) {
-			// Move mostly forward while turning, then bleed into a lateral component. This avoids
-			// the stop-and-reverse oscillation that a hard yaw snap causes around corners.
+			// Mostly forward while turning, then lateral: a hard yaw snap oscillates around corners.
 			float relativeRadians = (float) Math.toRadians(shortestAngleDelta(yaw, target.yaw()));
 			desiredForward = Math.max(0.0F, (float) Math.cos(relativeRadians));
 			// Positive strafe is left, opposite the positive yaw turn toward the right.
@@ -117,7 +109,6 @@ public final class AgentInputStates {
 		return step >= magnitude ? delta : Math.copySign(step, delta);
 	}
 
-	/** Returns the shortest signed turn from {@code current} to {@code target}. */
 	public static float shortestAngleDelta(float current, float target) {
 		if (!Float.isFinite(current) || !Float.isFinite(target)) {
 			throw new IllegalArgumentException("angles must be finite");
@@ -163,10 +154,7 @@ public final class AgentInputStates {
 		}
 	}
 
-	/**
-	 * {@code yaw} is where the view turns. {@code moveYaw} is the walk direction when it differs from the view, or
-	 * NaN to walk where the view points (turning first, then walking).
-	 */
+	/** {@code moveYaw}: the walk direction when it differs from the view, or NaN to walk where the view points. */
 	public record MotorTarget(
 			float yaw,
 			float pitch,

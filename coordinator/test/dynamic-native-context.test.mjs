@@ -1220,8 +1220,7 @@ for (const failTail of [false, true]) for (const toolCalls of [0, 1]) {
 			await eventually(() => failTail ? tailRejected : delivered.length === 12);
 			finish();
 			await eventually(() => delivered.length === 12);
-			// Fake turns make no visible reply, so the last turn is followed by a no-reply retry that may start before the
-			// next poll. Count the turns that are not retries: steering alone drains the tail, or one replacement turn does.
+			// Fake turns make no visible reply, so a no-reply retry may start before the next poll; count only the turns that are not retries.
 			await eventually(() => planner.requests.length >= 2);
 			assert.deepEqual(delivered, Array.from({ length: 12 }, (_, index) => index + 1));
 			const turns = planner.requests.filter(request => !request.input.includes('previous turn made no visible reply'));
@@ -1239,8 +1238,7 @@ test('oversized task memory is trimmed so unread conversation still reaches the 
 	const message = sequence => run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: { sequence, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct', text: `Important ${sequence}`, goalRevision: 0, observedAtEpochMs: sequence } });
 	const entries = request => JSON.parse(request.input.split('\n')[1]).conversation.entries.map(entry => entry.sequence);
 	try {
-		// These fake turns never call say, so the coordinator follows each one with a no-reply retry turn that may start
-		// before the next poll. Wait for the delivery itself, not an exact turn count.
+		// These fake turns never call say, so a no-reply retry may follow; wait for the delivery itself, not an exact turn count.
 		message(1);
 		await eventually(() => planner.requests.length >= 1);
 		const first = JSON.parse(planner.requests[0].input.split('\n')[1]);

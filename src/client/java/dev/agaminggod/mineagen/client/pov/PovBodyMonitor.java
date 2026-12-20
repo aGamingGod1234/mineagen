@@ -6,7 +6,7 @@ public final class PovBodyMonitor {
 	private float lastHealth = Float.NaN;
 	private int flashTicks;
 
-	/** Returns true on the tick damage lands; the first reading after a reset is only a baseline. */
+	/** True on the tick damage lands; the first reading after a reset is only a baseline. */
 	public boolean observe(float healthWithAbsorption) {
 		if (flashTicks > 0) flashTicks--;
 		boolean damaged = !Float.isNaN(lastHealth) && healthWithAbsorption < lastHealth;
