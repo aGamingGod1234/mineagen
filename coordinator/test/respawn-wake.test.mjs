@@ -73,7 +73,10 @@ async function respawnInsideTurn() {
 		}
 		return { status: 'completed', toolCalls: 0 };
 	};
-	const run = await start({ registry, planner, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+	const rows = [];
+	const traceWriter = { write(event, fields) { rows.push({ event, ...fields }); } };
+	const run = await start({ registry, planner, traceWriter, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+	const queued = (trigger) => rows.filter((row) => row.event === 'native_event_ready' && row.mode === 'pending' && row.trigger === trigger).length;
 	const t0 = Date.now();
 	const world = (tick) => ({ worldId: 'same-game', dimension, gameTime: 100 + tick, dayTime: 100 + tick, raining: false, thundering: false });
 	const deathRecord = { ...DEATH, x: 30, y: 64, z: 0, cause: 'Probe was slain by Zombie', gameMode: 'survival', diedAtEpochMs: t0 + 1 };
@@ -94,11 +97,9 @@ async function respawnInsideTurn() {
 		await eventually(() => run.bridge.sent.filter((m) => m.type === 'agent_ready').length >= 2);
 		run.bridge.emit('observation', { agentId: 'agent-a', payload: after(4, ['landmarks']) });
 		run.bridge.emit('observation', { agentId: 'agent-a', payload: after(5) });
-		// Quiet samples, as recorded between the respawn and the end of the turn.
-		const quiet = (sequence) => ({ ...factToWireObservation({ player: { x: 0.5, y: 64, z: 0.5 }, inventory: { items: [] }, world: world(sequence) }, 1, sequence, false, t0 + sequence),
-			recovery: { lastDeath: deathRecord, lastLostInventory: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }] } });
-		// The turn stays open while these arrive, as it did in play for 2-3 s; releasing it at once would hide the merge.
-		for (const sequence of [6, 7, 8]) { run.bridge.emit('observation', { agentId: 'agent-a', payload: quiet(sequence) }); await new Promise((resolve) => setTimeout(resolve, 50)); }
+		// The turn ends only once the coordinator has queued the respawn wake behind it and two routine wakes after it,
+		// as in play; without this the respawn could start its own turn and the "on" test would pass without the switch.
+		await eventually(() => queued('respawn') === 1 && queued('attention') >= 2);
 		const before = planner.requests.length;
 		release();
 		await eventually(() => planner.requests.length > before);
@@ -109,7 +110,7 @@ async function respawnInsideTurn() {
 
 test('in play, off: the turn after a respawn pressed mid-turn is a routine wake without the lead', async () => {
 	const turn = await withSwitch(undefined, respawnInsideTurn);
-	assert.notEqual(turn.trigger, 'respawn');
+	assert.equal(turn.trigger, 'attention');
 	assert.doesNotMatch(turn.input, LEAD);
 });
 
