@@ -61,7 +61,7 @@ test('spawn read saves the world first, because a new world holds the blank spaw
 	const spawn = await readSavedWorldSpawn({ levelDat: 'w/level.dat',
 		rcon: { command: async (command) => { steps.push(command); return { text: 'Saving the game (this may take a moment!)Saved the game' }; } },
 		read: async (file) => { steps.push(`read ${file}`); return saved([modern()]); } });
-	assert.deepEqual(steps, ['save-all flush', 'read w/level.dat']);
+	assert.deepEqual(steps, ['save-all', 'read w/level.dat']);
 	assert.deepEqual(spawn, { source: 'level.dat', dimension: 'minecraft:overworld', x: -48, y: 77, z: 112 });
 });
 

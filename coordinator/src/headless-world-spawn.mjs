@@ -63,11 +63,12 @@ export function parseSavedWorldSpawn(compressed) {
 /**
  * Saves the running world, then reads its spawn from level.dat. A new 26.x server first writes level.dat with the blank
  * spawn (0, 0, 0) and rewrites it with the real spawn only just after its "Done" line, so reading the file without a
- * save first can put the player at y 0 inside stone (4 of 10 fresh games on 20 Dec). The save reply arrives after the
- * save has finished, so the file then holds the spawn the server is using.
+ * save first can put the player at y 0 inside stone (4 of 10 fresh games on 20 Dec). The reply comes after the server
+ * has rewritten level.dat, so the file then holds the spawn the server is using. No "flush": that also forces every new
+ * chunk to disk, which took 51 s on a game machine's disk against the 10 s RCON command limit.
  */
 export async function readSavedWorldSpawn({ rcon, levelDat, read = readFile }) {
-	const reply = await rcon.command('save-all flush');
+	const reply = await rcon.command('save-all');
 	if (!/\bSaved the game\b/i.test(String(reply?.text ?? reply))) throw new Error('NATURAL_SPAWN_EVIDENCE: the server did not confirm saving the world before the spawn read');
 	return parseSavedWorldSpawn(await read(levelDat));
 }
