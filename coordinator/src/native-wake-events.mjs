@@ -29,16 +29,12 @@ function eventsOf(request) {
 	return [snapshot];
 }
 
-/**
- * The protected envelopes a request owes the model, as historical events. A delayed steer that swaps in a fresher
- * observation keeps these, so a threat or hit that left perception before delivery is still reported.
- */
+/** A delayed steer that swaps in a fresher observation keeps these, so a threat or hit that left perception before delivery is still reported. */
 export function owedWakeEvents(request) {
 	return eventsOf(request);
 }
 
-// A merge changes the wake boundary, not which facts are owed. Only a routine heartbeat (no attention: event and trigger
-// 'observation') is owed solely for its retained failure; every attention envelope keeps its own facts.
+// Only a routine heartbeat (no attention) is owed solely for its retained failure; every attention envelope keeps its own facts.
 function failureOnlyKey(event) {
 	const last = event?.observation?.lastResult;
 	if (event?.event !== 'observation' || event.trigger !== 'observation' || event.dangerSummary !== undefined

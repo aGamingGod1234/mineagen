@@ -1,7 +1,4 @@
-/**
- * Wake filter for a running model action or skill (System 1 runs, System 2 sleeps). While the model's own action runs,
- * ordinary results and facts do not wake the model; they are summed into the next wake as `now.whileActing`.
- */
+/** While the model's own action runs, ordinary results and facts are summed into the next wake as `now.whileActing`. */
 
 // Same floor as the low-health danger context (danger-contexts.mjs: 8, or 40% of max health when lower).
 export const WAKE_LOW_HEALTH = 8;
@@ -24,8 +21,7 @@ const FOLDED_LABELS = { resource_discovery: 'resource sighting', structure_sight
 	furnace_ready: 'furnace update', context_entry: 'context entered', no_progress: 'plan-stall note', repeated_result: 'repeated-result note', movement_loop: 'movement loop (the body kept going)',
 	search_danger: 'danger the search answered itself' };
 
-// A running travel_to or dig_to would fold the sighting of ore the plan needs until the step ends. navigate_to is the
-// blocking moveTo walk; a blocking walk runs inside the model's own call, so the lead ends that call instead (dynamic-main.mjs).
+// navigate_to is the blocking moveTo walk: it runs inside the model's own call, so the lead ends that call instead.
 export const ORE_LEAD_STEPS = new Set(['travel_to', 'dig_to', 'navigate_to']);
 export const ORE_LEAD_REACH = 16;
 // The code a blocking walk's call ends with when needed ore comes in reach; the walk itself runs on.
@@ -33,20 +29,18 @@ export const ORE_LEAD_STOP_CODE = 'NEEDED_ORE_IN_REACH';
 // A vein this far below the feet is across a drop (a fall from 4 blocks hurts); this far above, up a climb.
 export const ORE_LEAD_BELOW = 4;
 export const ORE_LEAD_ABOVE = 6;
-// Lava seen this close to the vein makes the detour a hazard (need-sources marks it "lava seen nearby" at 3 too).
+// Lava seen this close to the vein makes the detour a hazard.
 export const ORE_LEAD_LAVA = 3;
 // Ore of one kind within this many blocks of a known vein is that vein seen again.
 const ORE_LEAD_SAME = 8;
 const oreFamily = (id) => short(id ?? '').replace(/^deepslate_/u, '');
 
-/** The vein rows a sample shows now within ORE_LEAD_REACH, each with its distance from the body. */
 export function oreLeadRows(observation) {
 	if (observation?.continuity?.rememberedSections?.includes('sighted')) return [];
 	return rowsOf(observation?.sighted?.veins).filter((row) => typeof row?.blockId === 'string' && [row.x, row.y, row.z].every(Number.isFinite)
 		&& Number.isFinite(row.distance) && row.distance <= ORE_LEAD_REACH);
 }
 
-/** Why a vein row is no safe detour from where the body stands (lava beside it, a drop, a climb), or null. */
 export function oreLeadHazard(row, observation) {
 	const feet = observation?.player?.y ?? observation?.position?.y;
 	if (Number.isFinite(feet) && row.y < Math.floor(feet) - ORE_LEAD_BELOW) return 'below a drop';
@@ -57,15 +51,11 @@ export function oreLeadHazard(row, observation) {
 	return lava ? 'lava beside it' : null;
 }
 
-/** Whether two vein rows are one vein: the same ore (deepslate or not) within ORE_LEAD_SAME blocks. */
 export function sameVein(left, right) {
 	return oreFamily(left.blockId) === oreFamily(right.blockId) && Math.hypot(left.x - right.x, left.y - right.y, left.z - right.z) < ORE_LEAD_SAME;
 }
 
-/**
- * The vein a running step's sample should wake the model for, or null: a row in reach that is no vein in `known`
- * (veins in reach already seen during this step), names a needed resource, a carried pickaxe mines and is no hazard.
- */
+/** The vein a running step's sample should wake the model for, or null. */
 export function stepOreLead({ step, observation, known = [], needed, harvests }) {
 	if (!ORE_LEAD_STEPS.has(step) || typeof needed !== 'function' || typeof harvests !== 'function') return null;
 	for (const row of oreLeadRows(observation).sort((left, right) => left.distance - right.distance)) {
@@ -76,29 +66,23 @@ export function stepOreLead({ step, observation, known = [], needed, harvests })
 	return null;
 }
 
-/**
- * Whether this attention is folded into the next wake because a step owns the body. A major discovery (decide() wakes
- * for it) is not ordinary news, so the caller asks decide() first.
- */
+/** A major discovery is not ordinary news, so the caller asks decide() first. */
 export function stepFolds(step, attention, observation = null) {
 	if (typeof step !== 'string' || step.length === 0) return false;
 	if (STEP_FOLDED_TRIGGERS.has(attention?.trigger)) return true;
-	// escape is already answering a drowning edge (it swims to air and out of the water), so the edge joins its end wake,
-	// but never the last few seconds of air: a stalled escape must not hide the final warning.
+	// escape already answers a drowning edge, so it joins its end wake, but never the last few seconds of air: a stalled escape must not hide the final warning.
 	const air = observation?.player?.airSecondsLeft;
 	return step === 'escape' && ESCAPE_FOLDED_TRIGGERS.has(attention?.trigger) && Number.isFinite(air) && air > ESCAPE_FOLD_MIN_AIR_S;
 }
 export const ESCAPE_FOLDED_TRIGGERS = new Set(['drowning']);
 export const ESCAPE_FOLD_MIN_AIR_S = 4;
 
-// A step's stall notes: the plan clock's no-progress fact and the walk's movement loop. They are folded like other step
-// news, but a search stuck this long is handed back to the model. A player checks a search going nowhere after a few minutes.
+// Stall notes are folded like other step news, but a search stuck this long is handed back to the model.
 export const STEP_STALL_TRIGGERS = new Set(['no_progress', 'movement_loop']);
 export const STEP_STALL_WAKE_MS = 180_000;
 // No stall note for this long: the step is moving again, so the next note starts a new clock.
 export const STEP_STALL_QUIET_MS = 120_000;
-// Background steps that search or travel: a stall wakes the model while the step runs on. Fights, rest, casting, building
-// and bartering loop or gain nothing for minutes while working, so they are never judged stalled.
+// Fights, rest, casting, building and bartering loop or gain nothing for minutes while working, so they are never judged stalled.
 export const STALL_WAKE_STEPS = new Set(['travel_to', 'dig_to', 'mine', 'mine_vein']);
 // obtain runs inside the model's own call, so a wake could only reach the model when obtain ends: a stall stops it.
 export const STALL_STOP_STEPS = new Set(['obtain']);
@@ -124,7 +108,6 @@ function threatRows(observation) {
 	return rows.length > 0 ? rows : rowsOf(observation?.threats?.entries);
 }
 
-/** Mob and projectile kinds the observation shows (what a wake built from it tells the model). */
 export function shownKinds(observation) {
 	const kinds = new Set();
 	for (const row of threatRows(observation)) { const type = typeOf(row?.type); if (type) kinds.add(type); }
@@ -200,10 +183,7 @@ const MOB_SHOTS = new Map([['minecraft:blaze', ['minecraft:small_fireball']], ['
 	['minecraft:skeleton', ['minecraft:arrow']], ['minecraft:stray', ['minecraft:arrow']], ['minecraft:wither_skeleton', []]]);
 const ITEM_MOBS = new Map([['minecraft:blaze_rod', 'minecraft:blaze'], ['minecraft:ender_pearl', 'minecraft:enderman']]);
 
-/**
- * The kinds a running count skill fights itself (its mob and that mob's shots, as shownKinds names them), or null when
- * the running action is no count skill: fight_until, or fight_target / use_ranged with untilItem.
- */
+/** The kinds a running count skill fights itself, or null when the running action is no count skill. */
 export function countSkillKinds(running, observation) {
 	const args = running?.arguments;
 	if (args === null || typeof args !== 'object') return null;
@@ -273,8 +253,7 @@ export class WakeFilter {
 		const burning = player.onFire === true || player.fire === true || player.hazard === 'fire';
 		if (trigger === 'damage') {
 			const attacker = typeOf(player.lastAttacker?.type);
-			// Damage with no mob behind it is a burn (judged as fire below) or something the filter cannot judge (a fall,
-			// drowning, a cactus): that wakes.
+			// Damage with no mob behind it and no burn (a fall, drowning, a cactus) is something the filter cannot judge: that wakes.
 			if (attacker === null && !burning) return this.#wake(agent, observation, 'damage with no seen attacker');
 			if (attacker !== null && !known.has(attacker)) return this.#wake(agent, observation, `hit by a new kind: ${short(attacker)}`);
 			if (attacker !== null && ownKinds !== null && !ownKinds.has(attacker)) return this.#wake(agent, observation, `hit by ${short(attacker)}, not the skill's mob`);
@@ -312,12 +291,10 @@ export class WakeFilter {
 		return this.#fireVerdict(agent, observation, held, reflexRules, reflexEvents) ?? { verdict: 'hold', reason: 'fire rule handling it' };
 	}
 
-	/** The discovery this sample would wake for (decide() wakes for it whatever the trigger), or null; changes nothing. */
 	discovery(agentId, { attention, observation, goalText = null } = {}) {
 		return discoveryReason(this.#agent(agentId).known ?? new Set(), attention, observation, goalText);
 	}
 
-	/** Counts one ordinary wake a running step folded (stepFolds), for the next wake's whileActing line. */
 	fold(agentId, trigger, observation, reflexEvents = []) {
 		const held = this.#held(this.#agent(agentId), observation, reflexEvents);
 		if (trigger === 'attention' || trigger === 'observation') held.routine += 1;
@@ -327,12 +304,10 @@ export class WakeFilter {
 	/**
 	 * Whether a folded stall note ends the step's patience: { stalledMs, notes, stop } once the running step has gone
 	 * STEP_STALL_WAKE_MS since its first stall note, not counting reflex-held time, with no item gained; else null.
-	 * A new step, a model wake (take) or a model tool call (resetStall) starts the clock over, and so does firing.
 	 */
 	stalled(agentId, step, trigger, observation, reflexEvents = []) {
 		const agent = this.#agent(agentId);
-		// Any folded sample while no judged step searches (obtain walking to a seen block, gathering or crafting; or a
-		// step that is never judged) is progress or someone else's time: a later stall starts its own clock.
+		// Any folded sample while no judged step searches is progress or someone else's time: a later stall starts its own clock.
 		if (!(STALL_WAKE_STEPS.has(step) || STALL_STOP_STEPS.has(step))) { agent.stall = null; return null; }
 		if (!STEP_STALL_TRIGGERS.has(trigger)) return null;
 		const clock = stallClock(observation);
@@ -356,7 +331,6 @@ export class WakeFilter {
 		return { stalledMs, notes: stall.notes, stop: STALL_STOP_STEPS.has(step) };
 	}
 
-	/** A stall the model is woken for: the next whileActing line starts with it. */
 	noteStall(agentId, stalledMs, observation) {
 		this.#held(this.#agent(agentId), observation, []).stalledMs = stalledMs;
 	}
@@ -384,10 +358,7 @@ export class WakeFilter {
 		return { verdict: 'wake', reason };
 	}
 
-	/**
-	 * The facts held since the last wake as one line (consumed), or null. Also records what this wake shows the model
-	 * (added to the kinds already shown in this dimension), so the next hold judges "new" against it.
-	 */
+	/** The facts held since the last wake as one line (consumed), or null; also records what this wake shows the model. */
 	take(agentId, observation) {
 		const agent = this.#agent(agentId);
 		const held = agent.held;

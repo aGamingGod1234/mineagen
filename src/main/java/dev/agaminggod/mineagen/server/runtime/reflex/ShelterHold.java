@@ -11,22 +11,16 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 
 /**
- * A safety reflex keeps the body against the model's walk that would undo it. In the fortress records 5 of 8 Nether
- * deaths came seconds after the model's next walk took the body out of cover or a wall-in, into a blaze's fireballs and
- * then lava or a fall; a fresh game died when the walk after a lava escape went straight back in.
- *
- * <p>While a safety firing runs (cover, a fire or lava leave, a retreat, defend moving the body) the model's plain walks
- * wait under it instead of taking the body, and after it the walk waits until the danger has passed for
- * {@link #QUIET_TICKS}: no shooter after the body in sight, no shot hit, out of fire and lava. A hidden body waits still
- * in its cover meanwhile. One hold never lasts past {@link #MAX_TICKS}: by a spawner the danger never ends, and the
- * spawner's own back-out (a fight action, never held here) or the model's command takes over.
+ * Keeps the body under a safety reflex against a model walk that would undo it, such as out of cover into fireballs or
+ * back into lava. The model's plain walks wait while a safety firing runs and until the danger has been quiet for
+ * {@link #QUIET_TICKS}; one hold never lasts past {@link #MAX_TICKS}, since by a spawner the danger never ends.
  */
 final class ShelterHold {
-	/** Quiet this long (no hit from a shooter, none after the body in sight) ends the danger: a few seconds. */
+	/** Quiet this long (no hit from a shooter, none after the body in sight) ends the danger. */
 	static final int QUIET_TICKS = 60;
 	/** The longest one hold keeps the body (20 s), so a hold by a spawner hands over instead of trapping the body. */
 	static final int MAX_TICKS = 400;
-	/** Blazes shoot from up to 48 blocks; the fortress deaths were hit from 19 to 38. */
+	/** Blazes shoot from up to 48 blocks. */
 	static final double SHOOTER_RANGE = 40.0D;
 	/** The model's commands that only walk the body somewhere; anything else (a fight, escape, shelter build) is not held. */
 	static final Set<ActionType> HELD_WALKS = Set.copyOf(EnumSet.of(ActionType.TRAVEL_TO, ActionType.NAVIGATE_TO, ActionType.MOVE_TO,
@@ -53,7 +47,7 @@ final class ShelterHold {
 		return true;
 	}
 
-	/** Shot at lately, or a shooter after the body can see it. */
+	/** Shot at lately by a ranged mob, or a shooter after the body can see it. */
 	static boolean danger(ServerPlayer player) {
 		LivingEntity hitter = player.getLastHurtByMob();
 		if (hitter instanceof Mob mob && hitter.isAlive() && ThreatPerception.isRanged(mob)
@@ -61,7 +55,6 @@ final class ShelterHold {
 		return shooterSees(player);
 	}
 
-	/** A ranged hostile within {@link #SHOOTER_RANGE} that is after the body and has it in sight. */
 	static boolean shooterSees(ServerPlayer player) {
 		return !shooters(player).isEmpty();
 	}

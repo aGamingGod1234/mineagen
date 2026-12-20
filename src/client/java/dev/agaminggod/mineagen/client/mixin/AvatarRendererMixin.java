@@ -16,7 +16,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Keeps generated offline-player identifiers out of the world view for known Mineagen. */
+/** Keeps generated offline-player identifiers out of the world view for known Mineagen agents. */
 @Mixin(AvatarRenderer.class)
 abstract class AvatarRendererMixin {
 	@Inject(
@@ -74,7 +74,7 @@ abstract class AvatarRendererMixin {
 		});
 	}
 
-	/** Runs after the friendly-name injection above: appends the watched agent's risk label (presentation only). */
+	/** Runs after the friendly-name injection above: appends the watched agent's risk label. */
 	@Inject(
 			method = "extractRenderState(Lnet/minecraft/world/entity/Avatar;Lnet/minecraft/client/renderer/entity/state/AvatarRenderState;F)V",
 			at = @At("RETURN")

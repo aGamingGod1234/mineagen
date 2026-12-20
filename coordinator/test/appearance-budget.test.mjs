@@ -110,8 +110,7 @@ for (const count of [4, 8, 16]) test(`${count} named hostile endermen fit base a
 		assert.ok(Buffer.byteLength(encoded) <= baseline[count][stage], `stage ${stage}: ${Buffer.byteLength(encoded)} > ${baseline[count][stage]} base bytes`);
 		previous = apply(previous, decode(encoded));
 		const rawFacts = decode(raw);
-		// Encoding projects HUD facts into independent observation sections; stack fingerprints and own-inventory menu slots
-		// are named for inspect instead of repeated; item tags are listed once per itemId.
+		// Stack fingerprints and own-inventory menu slots are named for inspect instead of repeated; item tags are listed once per itemId.
 		assert.deepEqual(expand(previous), roundModelNumbers(presentItemTags(presentRequestableInventoryDetail({ ...(rawFacts.hud ?? {}), ...rawFacts.observation }))), `stage ${stage}: exact retained facts`);
 		assert.equal(previous.entities.length, count);
 		for (const row of expand(previous).entities) assert.deepEqual(row.appearance, observation.entities.find(source => source.uuid === row.uuid).appearance);

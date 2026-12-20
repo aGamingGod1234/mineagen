@@ -20,7 +20,7 @@ abstract class MouseHandlerPovMixin {
 			target = "Lnet/minecraft/client/player/LocalPlayer;turn(DD)V"))
 	private void mineagen$turnAgentView(LocalPlayer player, double yaw, double pitch, Operation<Void> original) {
 		if (OperatorInputSender.sessionActive()) {
-			// Spectate free look (sneak held) turns the camera only; otherwise the takeover look as before.
+			// Spectate free look (sneak held) turns the camera only; otherwise the takeover look turns.
 			PovClient.updateFreeLook(Minecraft.getInstance());
 			if (!PovFreeLook.turn(yaw, pitch)) PovLook.turn(yaw, pitch);
 			return;

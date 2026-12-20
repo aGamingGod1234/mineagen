@@ -11,10 +11,8 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * What the control center can see of an agent's body, read for display only. The world hosted on this PC gives
- * everything (food, hotbar, level); on another server only what the client is sent about a player it can see
- * (health, armour, held items, position). {@code entity} is the client-side body for the 3D preview, null when the
- * agent is outside render range.
+ * What the control center can see of an agent's body, for display only: everything on a world this client hosts,
+ * else only what a client is sent about a visible player. {@code entity} is null outside render range.
  */
 public record AgentBody(
 		LivingEntity entity,
@@ -100,7 +98,7 @@ public record AgentBody(
 					source.getArmorValue(), position.getX(), position.getY(), position.getZ(),
 					source.level().dimension().identifier().toString(), List.copyOf(equipment), List.copyOf(hotbar), selected, level);
 		} catch (RuntimeException unavailable) {
-			// read off the server thread for display only; a body changing under us just skips this refresh
+			// Read off the server thread for display only; a body changing under us just skips this refresh.
 			return null;
 		}
 	}

@@ -55,15 +55,12 @@ public final class PlanItemIcons {
   loader.addListenerOrdering(ResourceReloaderKeys.AFTER_VANILLA, id);
  }
 
- /**
-  * GuiItemAtlas allocates its colour texture without copy-source usage, so reading an icon back was rejected.
-  * Only the private plan-icon atlas gains that usage; vanilla's own GUI atlas is unchanged.
-  */
+ /** GuiItemAtlas has no copy-source usage, so readback fails; only the private plan-icon atlas gains it. */
  public static int iconAtlasUsage(int usage) {
   return allocatingIconAtlas ? usage | McClientCompat.TEXTURE_USAGE_COPY_SRC : usage;
  }
 
- /** Stable presentation keys come from evidence. No label parsing or gameplay choices occur. */
+ /** Keys come from the step's evidence, never from parsing its label. */
  static String itemId(JsonObject step) {
   String kind = string(step, "kind");
   var value = step.get("evidence");
@@ -161,16 +158,16 @@ public final class PlanItemIcons {
  }
 
  private static synchronized boolean activeRequest(Request request) {
-  // Identity also distinguishes two captures of the same item within one resource generation.
+  // Identity also tells apart two captures of the same item within one resource generation.
   return request.generation == generation && wanted.contains(request.itemId) && REQUESTED.get(request.itemId) == request;
  }
 
  private static synchronized void failed(Request request) {
   if (activeRequest(request)) REQUESTED.remove(request.itemId);
-  // A later normal repaint may retry. Do not repaint on failure and create a retry loop.
+  // No repaint on failure, which would loop; a later normal repaint may retry.
  }
 
- /** Native atlas readback is bottom-up RGBA, whereas BufferedImage stores top-down ARGB. */
+ /** Native atlas readback is bottom-up RGBA; BufferedImage is top-down ARGB. */
  static BufferedImage rgbaImage(ByteBuffer rgba, int width, int height) {
   BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
   int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();

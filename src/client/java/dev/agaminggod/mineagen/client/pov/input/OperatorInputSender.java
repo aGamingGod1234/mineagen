@@ -73,21 +73,21 @@ public final class OperatorInputSender {
 		while (options.keyPickItem.consumeClick()) CAPTURE.click(PovInputCapture.Click.PICK);
 	}
 
-	/** One-shot takeover action; spectators never send anything. */
+	/** Spectators never send anything. */
 	public static void sendAction(OperatorAction action, int a, int b, int c) {
 		PovClientSession session = PovClient.session().filter(PovClientSession::takeover).orElse(null);
 		if (session == null) return;
 		send(Minecraft.getInstance(), new OperatorActionPayload(session.sessionId(), nextSequence(), action, a, b, c));
 	}
 
-	/** Text typed into a vanilla screen for the agent (anvil, sign, book); spectators never send anything. */
+	/** Text typed into a vanilla screen for the agent (anvil, sign, book). */
 	public static void sendText(java.util.function.BiFunction<Long, Integer, OperatorTextPayload> build) {
 		PovClientSession session = PovClient.session().filter(PovClientSession::takeover).orElse(null);
 		if (session == null) return;
 		send(Minecraft.getInstance(), build.apply(session.sessionId(), nextSequence()));
 	}
 
-	/** A creative inventory change for a creative agent (slot -1 drops the stack). */
+	/** Slot -1 drops the stack. */
 	public static void sendCreativeSlot(short slot, net.minecraft.world.item.ItemStack stack) {
 		PovClientSession session = PovClient.session().filter(PovClientSession::takeover).orElse(null);
 		if (session == null) return;
@@ -159,8 +159,8 @@ public final class OperatorInputSender {
 		};
 	}
 
-	// One counter for frames and actions, never reset, so it stays increasing within every session
-	// (including the release frame of a session that just ended) and orders clicks after their frame.
+	// Never reset, so it keeps increasing within every session (including a just-ended session's release frame)
+	// and orders clicks after their frame.
 	private static int nextSequence() {
 		return ++sequence;
 	}

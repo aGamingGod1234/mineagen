@@ -37,7 +37,7 @@ test('a coordinator diff is covered, a mixed diff partly covered, docs alone no 
 	assert.equal(stakeCoverage(null).short, 'coverage unknown');
 	assert.equal(stakeHeadline(report(null)).description, 'head passes · 4/4 same · 0 diffs · 168 ms', 'unknown coverage makes no claim in the status');
 	assert.match(formatStake(report(null)), /Coverage unknown: the changed files could not be listed\./);
-	// A report with no diff field (the raw local test report) keeps its old headline.
+	// A report with no diff field (the raw local test report).
 	assert.equal(stakeHeadline(report(undefined)).description, 'head passes · 4/4 same · 0 diffs · 168 ms');
 });
 

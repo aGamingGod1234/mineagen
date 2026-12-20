@@ -31,13 +31,12 @@ function packAppearanceRows(rows) {
 }
 
 // Separate stable visual detail from geometry so an appearance change does not resend whole entity/block rows.
-// Indices refer to the retained arrays after trimming. Provider tools and wakes share this layout for view reuse.
+// Indices refer to the retained arrays after trimming; provider tools and wakes share this layout.
 export function presentAppearanceWake(payload) {
 	const observation = payload.observation;
 	if (observation === null || typeof observation !== 'object') return payload;
 	const result = { ...observation };
-	// Effect countdowns can change every wake. Tuple cells retain every value
-	// without repeating field names when the whole player section is replaced.
+	// Effect countdowns can change every wake; tuple cells retain every value without repeating field names.
 	if (Array.isArray(observation.player?.effects)) {
 		const fields = ['effectId', 'amplifier', 'seconds'];
 		result.player = { ...observation.player, effects: observation.player.effects.map(effect =>

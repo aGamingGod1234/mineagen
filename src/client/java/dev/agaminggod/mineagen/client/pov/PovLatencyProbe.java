@@ -3,10 +3,8 @@ package dev.agaminggod.mineagen.client.pov;
 import java.util.function.Consumer;
 
 /**
- * Debug-only takeover latency probe, enabled with {@code -Dmineagen.povLatencyLog=true}. It times each input
- * frame from the moment it is sent until a pose arrives that the server produced after applying it (the pose
- * echoes the last applied frame sequence), which covers client send, server queueing, the server tick with its
- * physics, and the trip back. Every {@link #WINDOW} samples it reports the average and worst round trip.
+ * Debug-only takeover latency probe ({@code -Dmineagen.povLatencyLog=true}): times each input frame until a pose that
+ * echoes it arrives, and reports the average and worst round trip every {@link #WINDOW} samples.
  */
 public final class PovLatencyProbe {
 	public static final boolean ENABLED = Boolean.getBoolean("mineagen.povLatencyLog");
@@ -31,7 +29,7 @@ public final class PovLatencyProbe {
 		sentNanos[slot] = nowNanos;
 	}
 
-	/** Returns the measured round trip in nanoseconds, or -1 when the pose acknowledges nothing new. */
+	/** Nanoseconds, or -1 when the pose acknowledges nothing new. */
 	public long acknowledged(int sequence, long nowNanos) {
 		if (sequence <= 0 || sequence == lastAcknowledged) return -1L;
 		lastAcknowledged = sequence;

@@ -1188,8 +1188,7 @@ test('Minecraft reads planning_state.stepStatus under the same name and bound, a
 	assert.equal(STEP_STATUS_FIELD, 'stepStatus');
 	assert.match(java, new RegExp(`public static final String STEP_STATUS_FIELD = "${STEP_STATUS_FIELD}";`));
 	assert.match(java, new RegExp(`public static final int STEP_STATUS_MAX_LENGTH = ${STEP_STATUS_MAX_LENGTH};`));
-	// Compatibility: plannerReady handles planning_state without a requireKeys allowlist, so a server that predates the
-	// field accepts the message. If someone adds an allowlist there, it must include the field.
+	// plannerReady handles planning_state without a requireKeys allowlist; an allowlist added there must include the field.
 	const start = java.indexOf('private void plannerReady(');
 	const plannerReady = java.slice(start, java.indexOf('private boolean shouldRequestReadyObservation(', start));
 	assert.ok(start >= 0 && plannerReady.length > 0);
@@ -1497,8 +1496,7 @@ test('bridge probes an authenticated peer and reconnects when heartbeat silence 
 });
 
 test('a heartbeat deadline that runs late after a coordinator stall probes again instead of reconnecting', async (t) => {
-	// Timers starved for minutes, then the overdue deadline fired before any probe went out or any buffered reply was read.
-	// Lateness is the coordinator's silence, not the server's.
+	// Timers starved for minutes: lateness is the coordinator's silence, not the server's.
 	const socket = new FakeSocket();
 	const deadlines = new ManualTimerQueue();
 	let now = 0;
@@ -1615,8 +1613,7 @@ test('a paused single-player server keeps the link: its heartbeats renew the dea
 });
 
 test('the server announces a pause unprompted, so deadlines stop before the next heartbeat probe', async (t) => {
-	// The mod's pause watcher sends the heartbeat fields the moment a pause starts; waiting for the 5 s probe, a program
-	// with a second or two left would time out first.
+	// The mod's pause watcher sends the heartbeat fields the moment a pause starts, not at the 5 s probe.
 	const { socket, errors, pauses, beat } = await tickClockBridge(t);
 	const probesBefore = socket.writes.filter((line) => JSON.parse(line).type === 'heartbeat').length;
 	beat('server-pause-start', { tickAgeMs: 120, paused: true });
@@ -3209,8 +3206,7 @@ function javaSignals(file, source = readFileSync(new URL(file, JAVA_PERCEPTION),
 			end++;
 		}
 		assert.equal(depth, 0, `${file} signal emitter has a complete body`);
-		// Keep the emitter form closed: aliases, transformed returns and new collection emission paths
-		// must update this contract instead of silently bypassing the named-constant check.
+		// Keep the emitter form closed: new emission paths must update this contract instead of bypassing the named-constant check.
 		const remainder = source.slice(start, end - 1)
 			.replace(/\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, '')
 			.replace(/List<String>\s+signals\s*=\s*new ArrayList<>\(\d+\);/g, '')
@@ -3316,7 +3312,6 @@ test('one observation with an invalid payload is dropped and reported without cl
 	assert.equal(fixture.bridge.ready, true);
 	assert.deepEqual(fixture.observations.map((envelope) => envelope.messageId), ['server-good']);
 	assert.equal(fixture.socket.writes.some((line) => JSON.parse(line).type === 'request_observation'), false, 'drift alone keeps the existing behaviour');
-	// Reported on the 1st, 2nd and 4th repeat: visible, bounded, never silent.
 	assert.deepEqual(fixture.rejections.map((rejection) => rejection.count), [1, 2, 4]);
 	const [first] = fixture.rejections;
 	assert.equal(first.error.code, 'INBOUND_MESSAGE_REJECTED');
@@ -3425,7 +3420,6 @@ test('the bridge closes only after eight bad snapshots in a row for one agent an
 	const good = (id) => `${JSON.stringify(serverEnvelope('observation', 'agent-a', id, readyServerObservation(4)))}\n`;
 	const progress = (id) => `${JSON.stringify(serverEnvelope('action_progress', 'agent-a', id, { traceId: null, goalRevision: 4, actionId: 'action-1' }))}\n`;
 
-	// Seven in a row, a good one, then seven more: each streak is reset by a delivered snapshot.
 	const reset = await readyBridgeFixture(t);
 	for (let index = 0; index < 7; index++) reset.socket.emit('data', corrupt(index));
 	reset.socket.emit('data', good('server-good'));
@@ -3698,8 +3692,7 @@ test('far-sight lava rows marked flowing or small pass wire validation and reach
 });
 
 test('a far-sight block row marked flowing or small passes the wire schema and reaches find', () => {
-	// The mod marks a far lava or water row with no source in sight as flowing, and a lava pool too small for a cast as
-	// small (FarSight render). An unknown key drops the whole observation as schema drift, right while the body is near it.
+	// An unknown key drops the whole observation as schema drift, right while the body is near it.
 	const observation = readyServerObservation();
 	observation.sighted = { blocks: [
 		{ blockId: 'minecraft:lava', count: 3, flowing: true, x: 4, y: -40, z: 9, distance: 12, bearing: 30 },
@@ -3902,8 +3895,7 @@ test('a full inventory in an observation dropped for other drift still resolves 
 });
 
 test('an agent registered again resolves markers only from the full inventory sent after it (PERF-ARCH-8)', async (t) => {
-	// The server forgets its stored inventory whenever it sends agent_registered (a new agent, or the revised record
-	// after a stop or steer while dead), so the coordinator dropping its copy then leaves both sides in step.
+	// The server forgets its stored inventory whenever it sends agent_registered, so the coordinator drops its copy then too.
 	const fixture = await readyBridgeFixture(t);
 	const full = readyServerObservation(4);
 	fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('observation', 'agent-a', 'server-full', { ...full, inventoryHash: 'h1' }))}\n`);

@@ -21,8 +21,7 @@ const defaults = {
  structure: 'nether_portal', itemId: 'minecraft:stone', expectedItemId: 'minecraft:stone', expectedBlockId: 'minecraft:stone', recipeId: 'minecraft:stick',
 };
 
-// Hints only enlarge the state-derived universe. They never decide whether a
-// predicate matches, and contain no knowledge of matcher operators or dot paths.
+// Hints only enlarge the state-derived universe; they never decide whether a predicate matches.
 function literals(value, numbers = new Set(), strings = new Set()) {
  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 64) numbers.add(value);
  if (typeof value === 'string' && /^minecraft:[a-z_]+$/.test(value)) strings.add(value);
@@ -77,8 +76,7 @@ export function candidateActions(c, recipes) {
  return [...actions.values()];
 }
 
-// Cover every tool-supported length, not a length inferred by parsing matchers. This is deterministic bounded
-// testing, not the exponential Cartesian product of every world coordinate.
+// Cover every tool-supported length, not a length inferred by parsing matchers.
 export function* candidateSequences(actions) {
  const wait = actions.find(a => a.actionType === 'wait');
  const crafts = actions.filter(a => a.actionType === 'craft_inventory');
@@ -110,8 +108,7 @@ export function concreteCounterexample(c, recipes, feasibility) {
  const context = buildContext(c);
  const actions = candidateActions(c, recipes);
  for (const sequence of candidateSequences(actions)) {
-  // Canonical primitives were normalized above. Sequences preserve those exact
-  // action bytes in production; raw args are also provided for raw-path predicates.
+  // Sequences preserve the canonical action bytes in production; raw args are also provided for raw-path predicates.
   const single = sequence.length === 1;
   const args = single ? sequence[0] : { actions: sequence };
   const normalized = single ? { kind: 'action', ...sequence[0] } : { kind: 'sequence', actions: sequence };

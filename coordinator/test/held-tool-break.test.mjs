@@ -6,8 +6,7 @@ import { heldToolBreak } from '../src/held-tool-break.mjs';
 import { NativeProgramExecutor } from '../src/native-program-executor.mjs';
 import { FakePlanner, RecordingGoalSupervisor, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
-// A held tool breaking (the sound and particles a player sees and hears) reaches the model while a program runs, with
-// what broke and the tools of the same kind still held. Nothing swaps the tool: the model decides.
+// A held tool breaking reaches the model while a program runs. Nothing swaps the tool: the model decides.
 
 const CONFIG = { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } };
 const tick = () => new Promise((resolve) => setImmediate(resolve));

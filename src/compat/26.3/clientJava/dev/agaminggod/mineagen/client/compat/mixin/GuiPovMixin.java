@@ -32,10 +32,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * While an agent view is active the HUD (Hud since 26.3) reads the stand-in player: getCameraPlayer covers hotbar,
- * hearts, food, armor and air; the wraps below cover the reads that go to the operator directly.
- * getPlayerMode needs no wrap here: MultiPlayerGameModePovMixin answers it for every caller.
- * It also draws the lasting "leave agent view" corner label.
+ * During an agent view the HUD (Hud since 26.2) reads the stand-in player through getCameraPlayer; the wraps below
+ * cover reads that go to the operator directly (MultiPlayerGameModePovMixin answers getPlayerMode).
  */
 @Mixin(Hud.class)
 abstract class GuiPovMixin {
@@ -43,7 +41,7 @@ abstract class GuiPovMixin {
 	@Final
 	private Minecraft minecraft;
 
-	// The tab list is drawn only while F1 has not hidden the HUD, so the label hides with the rest of it.
+	// The tab list draws only while F1 has not hidden the HUD, so the label hides with it.
 	@Inject(method = "extractTabList", at = @At("HEAD"))
 	private void mineagen$povCornerLabel(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker, CallbackInfo ci) {
 		PovClient.extractCornerLabel(graphics, minecraft);
@@ -113,7 +111,7 @@ abstract class GuiPovMixin {
 	@WrapOperation(method = "extractCrosshair", at = @At(value = "INVOKE",
 			target = "Lnet/minecraft/world/item/component/AttackRange;isInRange(Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/phys/Vec3;)Z"))
 	private boolean mineagen$povAttackRange(AttackRange range, LivingEntity attacker, Vec3 location, Operation<Boolean> original) {
-		// Reach is measured from the agent's eyes, which is where the crosshair ray started.
+		// Reach is measured from the agent's eyes, where the crosshair ray started.
 		Entity camera = minecraft.getCameraEntity();
 		LivingEntity source = PovHudProxy.current() != null && camera instanceof LivingEntity living ? living : attacker;
 		return original.call(range, source, location);

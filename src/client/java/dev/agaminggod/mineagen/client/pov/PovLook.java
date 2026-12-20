@@ -1,6 +1,6 @@
 package dev.agaminggod.mineagen.client.pov;
 
-/** Locally predicted takeover look. Mouse capture turns it and the camera reads it every frame. */
+/** Locally predicted takeover look: mouse capture turns it and the camera reads it every frame. */
 public final class PovLook {
 	// Entity.turn scales raw mouse deltas by the same factor, in float arithmetic.
 	static final float TURN_SCALE = 0.15F;

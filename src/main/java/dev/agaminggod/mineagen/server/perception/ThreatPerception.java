@@ -108,6 +108,12 @@ public final class ThreatPerception {
 	public static final float CORNERED_LOW_HEALTH = 10.0F;
 	/** With more threats, the level is this much health per threat, if that is higher. */
 	public static final float CORNERED_HEALTH_PER_THREAT = 4.0F;
+	/** The owed-drops habit waits under this health before walking out for loot. */
+	public static final float OWED_LOW_HEALTH = 10.0F;
+	/** A water hold keeps its pour while an angry enderman is this close, whatever it targets. */
+	public static final double WATER_HOLD_MOB_CLOSE = 6.0D;
+	/** Warped forest walks keep this far from where a hostile or a hit stopped one. */
+	public static final double WARPED_MOB_KEEP = 24.0D;
 
 	public record Entry(String uuid, String type, double distance, double bearing, boolean targeting,
 			boolean swelling, boolean lineOfSight, List<String> signals, double risk, Map<String, Double> riskFactors,

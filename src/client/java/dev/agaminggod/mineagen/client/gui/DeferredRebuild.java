@@ -1,9 +1,8 @@
 package dev.agaminggod.mineagen.client.gui;
 
 /**
- * Holds widget rebuilds requested while an input event is being dispatched. Vanilla focuses the widget it just
- * clicked after the click handler returns, so rebuilding inside the handler left focus (and keys) on a discarded
- * widget. The screen wraps each click and key press in {@link #enter()}/{@link #exit()} and rebuilds once afterwards.
+ * Holds widget rebuilds requested during input dispatch: vanilla focuses the clicked widget after the handler returns,
+ * so a rebuild inside it would leave focus on a discarded widget. Wrap input in {@link #enter()}/{@link #exit()}.
  */
 final class DeferredRebuild {
 	private int depth;
@@ -13,7 +12,7 @@ final class DeferredRebuild {
 		depth++;
 	}
 
-	/** True when the rebuild may run now; false when it was queued until the current input finishes. */
+	/** False when the rebuild was queued until the current input finishes. */
 	boolean request() {
 		if (depth > 0) {
 			pending = true;
@@ -22,7 +21,7 @@ final class DeferredRebuild {
 		return true;
 	}
 
-	/** True when a rebuild was queued during the input that just finished and should run now. */
+	/** True when a rebuild queued during the input should run now. */
 	boolean exit() {
 		depth = Math.max(0, depth - 1);
 		if (depth == 0 && pending) {

@@ -16,8 +16,7 @@ const CLOSE_BRACKET = 0x5d;
 const OPEN_BRACE = 0x7b;
 const CLOSE_BRACE = 0x7d;
 
-// The set matched by the /\s/u character class. Only the first four are legal JSON
-// whitespace; the rest keep the scanner from rejecting a frame before JSON.parse does.
+// The /\s/u set: only the first four are legal JSON whitespace; the rest keep the scanner from rejecting a frame before JSON.parse does.
 function isWhitespace(code) {
 	if (code === 0x20) return true;
 	if (code >= 0x09 && code <= 0x0d) return true;
@@ -383,8 +382,7 @@ function scanValue() {
 	skipLiteral();
 }
 
-// JSON.parse deliberately accepts duplicate names by retaining the last one. The bridge treats those as ambiguous
-// identities, so scan the already-valid JSON grammar before materialising the object.
+// JSON.parse keeps the last of duplicate names; the bridge treats those as ambiguous identities, so scan before materialising.
 function assertNoDuplicateKeys(text) {
 	scanText = text;
 	scanLength = text.length;

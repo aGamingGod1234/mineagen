@@ -80,8 +80,7 @@ test('every catalogued failure carries a blocker and a validity condition, or sa
 });
 
 test('each validity condition is tied to the check at every producer of its code', () => {
-	// A witness is a token of the producer's own check, within 12 lines before or 3 after the site. When a producer
-	// changes its check or a new producer appears with another check, the condition must be re-derived.
+	// A witness is a token of the producer's own check, within 12 lines before or 3 after the site.
 	const files = new Map();
 	const lines = (file) => {
 		if (!files.has(file)) files.set(file, readFileSync(path.join(repositoryRoot, file), 'utf8').split('\n'));
@@ -91,8 +90,7 @@ test('each validity condition is tied to the check at every producer of its code
 	for (const [code, sites] of producedResultCodes(repositoryRoot)) {
 		const [, condition, witnesses] = FAILURE_CODES[code] ?? [];
 		if (!Array.isArray(witnesses)) continue;
-		// A bound (reach, count, length, health) is witnessed only by its comparison or the named predicate holding it,
-		// so inverting the check while keeping its variable name fails here.
+		// A bound is witnessed only by its comparison or the named predicate, so inverting the check while keeping its variable name fails here.
 		const bounded = BOUND.test(condition);
 		const checks = bounded ? witnesses.filter(witness => /[<>]=?|[A-Za-z]\(/.test(witness)) : witnesses;
 		if (checks.length === 0) unwitnessed.push(`${code}: a bounded condition names no comparison`);

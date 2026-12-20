@@ -26,7 +26,6 @@ export function parseDynamicCliArguments(args) {
 	return { configPath: args[1] };
 }
 
-// Decision log budget per bot: file size in MiB, older rolls kept per session, sessions kept in the folder, queued rows.
 // Unset or invalid values keep the log's defaults; the log's session_start row records the budget it used.
 const DECISION_LOG_LIMITS = { ARENA_DECISION_LOG_FILE_MB: ['maxFileMiB', 1024], ARENA_DECISION_LOG_ROLLS: ['retainedGenerations', 64], ARENA_DECISION_LOG_SESSIONS: ['keepSessions', 64], ARENA_DECISION_LOG_QUEUE: ['maxPending', 1024] };
 export function decisionLogRetention(environment = process.env) {
@@ -37,10 +36,7 @@ export function decisionLogRetention(environment = process.env) {
 	}
 	return out;
 }
-/**
- * The budget long runs and checkpoint games give the decision log, so one log covers a whole game: 16 MiB files with
- * 7 rolls cap one bot's session at 128 MiB. Values already in the environment win.
- */
+/** The budget long runs and checkpoint games give the decision log, so one log covers a whole game: 16 MiB files with 7 rolls cap a session at 128 MiB. */
 export const LONG_RUN_DECISION_LOG_ENV = Object.freeze({ ARENA_DECISION_LOG_FILE_MB: '16', ARENA_DECISION_LOG_ROLLS: '7', ARENA_DECISION_LOG_SESSIONS: '4', ARENA_DECISION_LOG_QUEUE: '256' });
 export const longRunDecisionLogEnv = (environment = process.env) => Object.fromEntries(Object.entries(LONG_RUN_DECISION_LOG_ENV).filter(([name]) => environment[name] === undefined));
 

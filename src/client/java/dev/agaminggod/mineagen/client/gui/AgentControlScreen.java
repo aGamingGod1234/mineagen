@@ -74,23 +74,19 @@ public final class AgentControlScreen extends Screen {
 	private static final int TITLE_BLOCK = 44;
 	private static final int FORM_GAP = 10;
 	private static final int LABEL_HEIGHT = 12;
-	// The Now card: one row per line of what the agent is doing, inside a padded card.
+	// The Now card: one row per line of what the agent is doing.
 	static final int NOW_ROW = 12;
 	static final int NOW_PAD = 5;
 	static final int NOW_GAP = 6;
 	static final int NOW_MAX_ROWS = 4;
-	/**
-	 * The narrow overview's Now strip, placed with the roster grid when widgets are built. A snapshot can change the
-	 * filtered count while a rebuild waits for a focused text box; drawn from fresh numbers, the strip would overlap the
-	 * stale grid.
-	 */
+	/** Placed with the roster grid at build, so a snapshot during a deferred rebuild can't overlap a stale grid. */
 	private AgentControlLayout.Bounds overviewNow;
-	/** How long each agent has been in its state while this client watched, for the Now card's duration. */
+	/** How long each agent has been in its state while this client watched. */
 	private static final dev.agaminggod.mineagen.control.AgentStateClock STATE_CLOCK = new dev.agaminggod.mineagen.control.AgentStateClock();
 	private static final String KEY_BILLING_NOTE = "An API key bills per token. Without one, the tool's signed-in plan is used.";
 	private ConsoleDropdown<String> modelDropdown;
 	private boolean animateProviderPick;
-	/** How far the New agent form is scrolled; only nonzero when the form is taller than the panel (small GUIs). */
+	/** Nonzero only when the New agent form is taller than the panel (small GUIs). */
 	private int createScroll;
 	private int createScrollMaximum;
 	private final java.util.Set<AbstractWidget> createBodyWidgets = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
@@ -110,11 +106,11 @@ public final class AgentControlScreen extends Screen {
 	private String prompt = "";
 	private String feedback = "";
 	private boolean feedbackError;
-	/** True only when the server confirmed the change; a sent command's "Sending..." line is pending, not success. */
+	/** Only a server-confirmed result is a success; a sent command's "Sending..." line is pending. */
 	private boolean feedbackConfirmed;
-	/** The newest server command result this screen has shown (or found when it opened), so each shows once. */
+	/** The newest server result shown (or found on open), so each shows once. */
 	private long seenResultSequence;
-	/** Height the status banner reserved when the widgets were last placed; {@link #layout()} pushes content below it. */
+	/** Banner height reserved at the last widget build; {@link #layout()} pushes content below it. */
 	private int builtBannerInset;
 	private final SingleSubmissionGate summonSubmission = new SingleSubmissionGate();
 	private boolean shownPlanWindowEnabled, shownTerminalEnabled;
@@ -124,7 +120,7 @@ public final class AgentControlScreen extends Screen {
 	private MultiLineEditBox promptInput;
 	private boolean widgetRefreshPending;
 	private final DeferredRebuild inputRebuild = new DeferredRebuild();
-	/** The agent a Task, Manage or Remove page was opened for; those pages close instead of retargeting if it goes. */
+	/** Task, Manage and Remove pages close instead of retargeting when this agent goes. */
 	private String pageAgentId = "";
 
 	public AgentControlScreen() {
@@ -145,7 +141,7 @@ public final class AgentControlScreen extends Screen {
 				Component.translatable("screen.mineagen.controls.title"));
 		this.parent = parent;
 		this.page = initialPage;
-		// Only provider and model are remembered; thinking depth and speed restart at their lowest/Normal defaults.
+		// Only provider and model are remembered; thinking depth and speed restart at the catalog defaults.
 		AgentControlClient.Preferences preferences = AgentControlClient.preferences();
 		CreateSelection normalized = normalizeCreateSelection(preferences.provider(), preferences.model());
 		provider = normalized.provider();
@@ -167,7 +163,7 @@ public final class AgentControlScreen extends Screen {
 		AgentControlSnapshot checkedSnapshot = Objects.requireNonNull(nextSnapshot, "nextSnapshot must not be null");
 		if (!mutationState.accepts(checkedSnapshot.generatedAtEpochMs())) return;
 		acceptSnapshotContent(checkedSnapshot, acknowledgedMutationId, contentChanged);
-		// After the content pass, which clears a pending line once the server answers: the answer itself replaces it.
+		// After the content pass, which clears a pending line: the server's answer replaces it.
 		AgentControlResult result = checkedSnapshot.result();
 		if (result != null && result.sequence() > seenResultSequence) {
 			seenResultSequence = result.sequence();
@@ -212,8 +208,7 @@ public final class AgentControlScreen extends Screen {
 		}
 		rosterState.focus(managementSelection.selectedAgentId());
 		if (isAgentPage(page) && pageAgentGone(pageAgentId, snapshot.agents())) {
-			// Another operator removed this agent. Selection has already moved to a different agent, so staying here
-			// would retarget the open page (and a pending Remove) at someone else.
+			// Another operator removed this agent; staying would retarget the page (and a pending Remove).
 			page = Page.OVERVIEW;
 			pageAgentId = "";
 			setFeedback("That agent was removed by someone else. Nothing was changed.", true);
@@ -222,8 +217,7 @@ public final class AgentControlScreen extends Screen {
 			return;
 		}
 		if (catalogChanged && page == Page.CREATE) {
-			// The form's dropdown and choices format ids from the catalog; rebuild now even while Name is focused,
-			// rather than leave widgets holding ids the new catalog no longer has. Name keeps its text and focus.
+			// Rebuild even while Name is focused, so no widget holds an id the new catalog dropped.
 			widgetRefreshPending = true;
 			rebuildWidgets();
 			return;
@@ -232,8 +226,8 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	/**
-	 * Tab order for a New agent form taller than the panel. Controls scrolled out of view are hidden, and vanilla
-	 * Tab skips hidden widgets, so the screen walks the order itself and scrolls the next control into view.
+	 * Tab order for a New agent form taller than the panel. Vanilla Tab skips hidden (scrolled-out) widgets,
+	 * so the screen walks the order itself and scrolls the next control into view.
 	 */
 	private boolean tabThroughScrolledForm(int direction) {
 		List<AbstractWidget> ring = children().stream().filter(AbstractWidget.class::isInstance).map(AbstractWidget.class::cast)
@@ -259,7 +253,7 @@ public final class AgentControlScreen extends Screen {
 		return true;
 	}
 
-	/** Scroll offset that brings the span {@code top..bottom} (unscrolled y) fully inside the view, moving as little as possible. */
+	/** Smallest scroll change that brings {@code top..bottom} (unscrolled y) fully into view. */
 	static int scrollToReveal(int scroll, int top, int bottom, int viewTop, int viewBottom, int maximum) {
 		int next = scroll;
 		if (top - next < viewTop) next = top - viewTop;
@@ -271,20 +265,18 @@ public final class AgentControlScreen extends Screen {
 		return page == Page.TASK || page == Page.MANAGE || page == Page.REMOVE_CONFIRM;
 	}
 
-	/** True when a page opened for {@code pageAgentId} must close because that agent is no longer in the roster. */
 	static boolean pageAgentGone(String pageAgentId, List<AgentControlAgent> agents) {
 		if (pageAgentId == null || pageAgentId.isBlank()) return false;
 		return agents.stream().noneMatch(agent -> agent.agentId().equals(pageAgentId));
 	}
 
-	/** The agent the open Task, Manage or Remove page belongs to, or null if it is gone. */
 	private AgentControlAgent pageAgent() {
 		if (snapshot == null || pageAgentId.isBlank()) return null;
 		return snapshot.agents().stream().filter(agent -> agent.agentId().equals(pageAgentId)).findFirst().orElse(null);
 	}
 
 	private void requestWidgetRefresh() {
-		// Accept model updates immediately, but retain the live editor until focus leaves it.
+		// Take model updates now, but keep the live editor until focus leaves it.
 		widgetRefreshPending = true;
 		if (minecraft != null && !textEditorFocused()) rebuildWidgets();
 	}
@@ -300,7 +292,7 @@ public final class AgentControlScreen extends Screen {
 		rosterState.reconcile(candidateEntries);
 		rosterState.focus(managementSelection.selectedAgentId());
 		snapshot = nextSnapshot;
-		// A result already in the snapshot when the screen opens answers an older command; do not replay it.
+		// A result already in the snapshot on open answers an older command; do not replay it.
 		if (nextSnapshot.result() != null) seenResultSequence = nextSnapshot.result().sequence();
 		dev.agaminggod.mineagen.client.control.LiveAgentWindows.select(selectedAgent());
 		mutationState = ConsoleMutationState.initial(nextSnapshot.generatedAtEpochMs());
@@ -362,8 +354,7 @@ public final class AgentControlScreen extends Screen {
 		return narration;
 	}
 
-	// Until the provider scan picks a provider and model there is nothing in the catalog to name, and the
-	// catalog throws on an unknown provider, which crashed the game when the screen narrated.
+	// Nothing to name until the provider scan picks a provider and model; the catalog throws on an unknown provider.
 	static String createNarration(String provider, String model) {
 		boolean known = provider != null && model != null && !model.isBlank()
 				&& AgentControlCatalog.providers().contains(provider.toLowerCase(Locale.ROOT));
@@ -414,9 +405,9 @@ public final class AgentControlScreen extends Screen {
 	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
 		boardMouseX = mouseX;
 		boardMouseY = mouseY;
-		// While the control center is open the selected agent's live view keeps coming, for its Now card.
+		// Keeps the selected agent's live view coming while the screen is open.
 		dev.agaminggod.mineagen.client.control.LiveAgentWindows.watch();
-		// Every agent, not just the selected one, so a switch back does not show a duration it never watched.
+		// Every agent, so switching back does not show a duration it never watched.
 		if (snapshot != null) STATE_CLOCK.observe(snapshot.agents(), System.currentTimeMillis());
 		AgentControlLayout layout = layout();
 		graphics.fill(0, 0, width, height, BACKDROP);
@@ -552,22 +543,21 @@ public final class AgentControlScreen extends Screen {
 		}
 	}
 
-	// ---- Mission board (layout B): agent list, live view, Runs on rail, task row ----
+	// ---- Mission board: agent list, live view, Runs on rail, task row ----
 
-	/** Where the board reads boat state and sends boat actions; tests and the local preview harness swap these. */
+	/** Tests and the local preview harness swap these. */
 	static java.util.function.Supplier<BoatAccount.Status> boatStatusSource = AgentControlClient::boatStatus;
 	static java.util.function.Supplier<BoatAccount.Settings> boatSettingsSource = AgentControlClient::boatSettings;
 	static java.util.function.Predicate<String> boatActionSink = AgentControlClient::sendBoatAction;
-	/** The boat status is a file read: every half second is plenty for a machine that takes a minute to start. */
+	/** The boat status is a file read; every half second is plenty. */
 	private static final int BOAT_POLL_TICKS = 10;
-	/** How long the switch shows a just-sent Runs on choice before trusting the settings file again. */
+	/** How long a just-sent Runs on choice shows before the settings file is trusted again. */
 	private static final long RUNS_ON_PENDING_MS = 8_000L;
 	static final int LIST_ROW = 26;
 	static final int LIST_ROW_GAP = 3;
-	/** The mission board's panel: dark glass that lets the blurred world show through. */
 	private static final int BOARD_GLASS = 0xD80B0F15;
 	static final int LIVE_BUTTON = 20;
-	/** The live view's height when folded at the narrowest side-by-side width: hero, Mission and Activity, buttons. */
+	/** Folded height at the narrowest side-by-side width: hero, Mission and Activity, buttons. */
 	static final int LIVE_NATURAL = BoardLiveView.naturalHeight(BoardLiveView.SIDE_BY_SIDE);
 	static final int STACK_GAP = 10;
 
@@ -576,11 +566,11 @@ public final class AgentControlScreen extends Screen {
 			boolean listMoreBelow, int centreScrollMaximum, int railScrollMaximum, boolean idle, boolean bodyShown, int actionsWidth) {
 	}
 
-	/** The rail's parts, placed once per build; drawing and widgets read the same numbers. Absent parts are -1. */
-	/** Rail machine block: 11px lines and a 3px gap under the title so title, detail and spec read as separate lines. */
+	/** 11px lines and a 3px title gap so title, detail and spec read as separate lines. */
 	private static final int MACHINE_LINE = 11;
 	private static final int MACHINE_TITLE_GAP = 3;
 
+	/** Placed once per build so drawing and widgets read the same numbers; absent parts are -1. */
 	record Rail(int left, int width, int top, int consentY, List<String> consentLines, int machineY, int machineHeight,
 			BoatPanelPresentation.Machine machine, List<String> head, int titleLines, int costY, int progressY, int errorY, List<String> errors,
 			int actionY, int providersY, List<BoatPanelPresentation.ProviderRow> providers, int bottom) {
@@ -603,11 +593,11 @@ public final class AgentControlScreen extends Screen {
 	private BoardLiveView liveView;
 	private int listScroll;
 	private int centreScroll;
-	/** The compute drawer scrolls on its own when consent, an error and the sign-in rows are taller than it. */
+	/** The compute drawer scrolls on its own when its rows are taller than it. */
 	private int railScroll;
-	/** The compute drawer: open from the header pill, closed by Escape or a click outside it. */
+	/** Open from the header pill; Escape or a click outside closes it. */
 	private boolean computeOpen;
-	// A new machine error waits for the next rebuild to open the drawer, so the drawer never shows stale rows or no controls.
+	// A new machine error opens the drawer at the next rebuild, so it never shows stale rows.
 	private boolean computeOpenPending;
 	private ComputePill computePill;
 	private final List<AbstractWidget> drawerWidgets = new ArrayList<>();
@@ -633,7 +623,7 @@ public final class AgentControlScreen extends Screen {
 		}
 	}
 
-	/** Re-reads boat state every {@link #BOAT_POLL_TICKS}; a change of phase, sign-in, error or setting rebuilds the rail. */
+	/** A change of phase, sign-in, error or setting rebuilds the rail. */
 	private void pollBoard() {
 		if (page != Page.OVERVIEW) return;
 		if (boatRead && --boatPollCountdown > 0) return;
@@ -654,14 +644,14 @@ public final class AgentControlScreen extends Screen {
 		body = AgentBody.read(minecraft, selectedAgent());
 	}
 
-	/** True when the machine reports an error it did not have before; the drawer opens once to show it. */
+	/** True for an error the machine did not have before; the drawer opens once to show it. */
 	static boolean newError(BoatAccount.Status before, BoatAccount.Status after) {
 		boolean had = before != null && before.error() != null && !before.error().isBlank();
 		boolean has = after != null && after.error() != null && !after.error().isBlank();
 		return has && (!had || !Objects.equals(before.error(), after.error()));
 	}
 
-	/** True when the rail's layout changes; the cost ticking up only redraws in place. */
+	/** Only a layout change rebuilds; the ticking cost redraws in place. */
 	static boolean boatShapeChanged(BoatAccount.Status before, BoatAccount.Status after) {
 		if (before == null || after == null) return before != after;
 		return !Objects.equals(before.phase(), after.phase()) || before.signedIn() != after.signedIn()
@@ -679,7 +669,7 @@ public final class AgentControlScreen extends Screen {
 		AgentControlAgent agent = selectedAgent();
 		if (body == null) body = AgentBody.read(minecraft, agent);
 
-		// The compute pill and its drawer come first, so an open drawer takes clicks before anything under it.
+		// The compute pill and its drawer come first, so an open drawer takes clicks first.
 		AgentControlLayout shell = layout.shell();
 		int middle = shell.panelTop() + AgentControlLayout.HEADER_HEIGHT / 2 + 2;
 		computePill = new ComputePill(font, shell.contentRight(), middle - 8, 16, this::pillLook, () -> computeOpen, () -> {
@@ -701,7 +691,6 @@ public final class AgentControlScreen extends Screen {
 			for (AbstractWidget widget : drawerWidgets) widget.visible = widget.getY() >= railView.top() && widget.getBottom() <= railView.bottom();
 		}
 
-		// Left: a count and "All" over the agents, then New agent right under the last one.
 		AgentControlLayout.Bounds list = layout.list();
 		List<AgentControlAgent> agents = snapshot == null ? List.of() : snapshot.agents();
 		boolean compact = layout.listCompact();
@@ -717,7 +706,7 @@ public final class AgentControlScreen extends Screen {
 				addRenderableWidget(roster);
 			}
 			int capacity = Math.max(0, (rowsBottom - rowsTop + LIST_ROW_GAP) / (LIST_ROW + LIST_ROW_GAP));
-			// An overflowing list sets New agent 8px lower to clear the more-below chevron; reserve that gap too.
+			// An overflowing list sets New agent 8px lower to clear the chevron; reserve that gap.
 			if (agents.size() > capacity) capacity = Math.max(0, (rowsBottom - 8 - rowsTop + LIST_ROW_GAP) / (LIST_ROW + LIST_ROW_GAP));
 			listScroll = Math.clamp(listScroll, 0, Math.max(0, agents.size() - capacity));
 			int shown = 0;
@@ -736,7 +725,7 @@ public final class AgentControlScreen extends Screen {
 			}
 			moreAbove = listScroll > 0;
 			moreBelow = listScroll + capacity < agents.size();
-			// New agent is the list's last row, a quiet one; a narrow list keeps the plus alone, named by its tooltip.
+			// A narrow list shows only the plus, named by its tooltip.
 			int newTop = rowsTop + shown * (LIST_ROW + LIST_ROW_GAP) + (moreBelow ? 8 : 0);
 			if (newTop + LIST_ROW <= list.bottom()) {
 				ConsoleButton create = ghostButton(compact ? "" : tr("screen.mineagen.board.new_agent"), list.left(), newTop, list.width(), LIST_ROW,
@@ -747,7 +736,6 @@ public final class AgentControlScreen extends Screen {
 			}
 		}
 
-		// Centre: the live view, scrolling only when the column is shorter than its parts.
 		AgentControlLayout.Bounds view = layout.centre();
 		int natural = BoardLiveView.naturalHeight(view.width());
 		int scrollMaximum = layout.centreScrollMaximum(natural);
@@ -779,7 +767,6 @@ public final class AgentControlScreen extends Screen {
 				idle, body != null, actionsWidth);
 	}
 
-	/** Space above the drawer's rows for its title and one line of help. */
 	static final int DRAWER_HEADER = 34;
 	static final int DRAWER_PAD = 12;
 
@@ -794,7 +781,7 @@ public final class AgentControlScreen extends Screen {
 				&& widget.getBottom() > bounds.top() && widget.getY() < bounds.bottom();
 	}
 
-	/** What the compute pill shows now: read each frame so the cost ticks without a rebuild. */
+	/** Read each frame so the cost ticks without a rebuild. */
 	private ComputePill.Look pillLook() {
 		BoatPanelPresentation.Pill pill = BoatPanelPresentation.pill(boatStatus, boatSettings,
 				BoatPanelPresentation.providerRows(AgentControlCatalog.providerRows(), boatStatus));
@@ -803,7 +790,6 @@ public final class AgentControlScreen extends Screen {
 				pill.attention());
 	}
 
-	/** Everything the live view draws for {@code agent}, read once per frame. */
 	private BoardLiveView.Frame frame(AgentControlAgent agent) {
 		com.google.gson.JsonObject liveJson = dev.agaminggod.mineagen.client.control.LiveAgentWindows.liveView(agent);
 		AgentNowCard.Live now = AgentNowCard.Live.from(liveJson);
@@ -818,7 +804,7 @@ public final class AgentControlScreen extends Screen {
 				attention.map(row -> ConsoleTheme.stateColor(row.tone())).orElse(ConsoleTheme.WARNING), actionsWidth, boardMouseX, boardMouseY);
 	}
 
-	/** Controls scrolled outside {@code view} hide, so they neither draw over the header nor take clicks. */
+	/** Hides controls scrolled outside {@code view} so they neither draw over the header nor take clicks. */
 	private void hideOutside(int from, int to, AgentControlLayout.Bounds view) {
 		for (var child : children().subList(from, to)) {
 			if (child instanceof AbstractWidget widget) {
@@ -827,10 +813,7 @@ public final class AgentControlScreen extends Screen {
 		}
 	}
 
-	/**
-	 * Pause or Resume, Respawn and Manage, small and quiet at the hero's top right on the name's line. A narrow hero
-	 * keeps their icons alone, named by tooltips. Returns the width they take.
-	 */
+	/** Pause/Resume, Respawn and Manage at the hero's top right; returns the width they take. */
 	private int addLiveButtons(AgentControlAgent agent, AgentControlLayout.Bounds hero, boolean hasBody) {
 		boolean canStop = AgentControlActions.supports(agent, "stop");
 		boolean canResume = !canStop && AgentControlActions.supports(agent, "resume");
@@ -860,7 +843,7 @@ public final class AgentControlScreen extends Screen {
 		return hero.right() - x;
 	}
 
-	/** Three task ideas under an idle agent; a click puts the text in the task box, ready to Start. */
+	/** Three task ideas under an idle agent; a click fills the task box. */
 	private void addIdeas(AgentControlLayout.Bounds strip) {
 		int x = strip.left();
 		int y = BoardLiveView.ideasTop(strip);
@@ -885,7 +868,6 @@ public final class AgentControlScreen extends Screen {
 		return live.top() + Math.max(0, (Math.min(live.bottom(), view.bottom()) - live.top()) / 2 - 52);
 	}
 
-	/** The bottom row: one line of task text and Start, Queue and Steer, for the agent picked in the list. */
 	private void addTaskRow(AgentControlLayout.Bounds row, AgentControlAgent agent) {
 		List<String> operations = List.of("start", "queue", "steer");
 		List<String> labels = List.of(tr("screen.mineagen.start"), tr("screen.mineagen.queue"), tr("screen.mineagen.steer"));
@@ -918,7 +900,7 @@ public final class AgentControlScreen extends Screen {
 		}
 	}
 
-	/** Places the rail's parts from {@code top}; measured with top 0 first so a folded column knows how far it scrolls. */
+	/** Measured with top 0 first so a folded column knows how far it scrolls. */
 	private Rail buildRail(int left, int top, int width) {
 		int inner = Math.max(24, width);
 		int y = top + LABEL_HEIGHT - 2 + MissionBoardLayout.ROW + 8;
@@ -958,7 +940,7 @@ public final class AgentControlScreen extends Screen {
 		height += 6;
 		y = machineY + height + 8;
 		int providersY = y;
-		// Boat's own sign-in lives in the machine section just above, so its provider row would repeat it.
+		// Boat signs in in the machine section above, so skip its provider row.
 		List<BoatPanelPresentation.ProviderRow> providers = BoatPanelPresentation.providerRows(AgentControlCatalog.providerRows(), boatStatus)
 				.stream().filter(row -> !"boat".equals(row.id())).toList();
 		y += 12 + providers.size() * 22 - 2;
@@ -1031,7 +1013,7 @@ public final class AgentControlScreen extends Screen {
 		}
 	}
 
-	/** What a click on the Runs on switch does. Boat always waits for consent first, since it receives the model sign-in. */
+	/** Switching to Boat always asks consent first, since Boat receives the model sign-in. */
 	enum RunsOnStep { NOTHING, ASK_CONSENT, SIGN_IN_FIRST, HOST_ONLY, SWITCH_LOCAL }
 
 	static RunsOnStep runsOnStep(String value, boolean shownBoat, BoatAccount.Status status) {
@@ -1043,7 +1025,7 @@ public final class AgentControlScreen extends Screen {
 		return shownBoat ? RunsOnStep.SWITCH_LOCAL : RunsOnStep.NOTHING;
 	}
 
-	/** Accepted consent: consent first, then the switch, and the switch only if consent was taken. */
+	/** The switch is sent only if consent was taken. */
 	static boolean sendSwitchToBoat(java.util.function.Predicate<String> sink) {
 		return sink.test("consent:on") && sink.test("runs_on:boat");
 	}
@@ -1163,7 +1145,7 @@ public final class AgentControlScreen extends Screen {
 		renderBoardList(graphics, current);
 		renderLive(graphics, current);
 		if (centreScroll < current.centreScrollMaximum()) {
-			// Fade the last rows under the chevron so it never sits on top of text.
+			// Fade the last rows so the chevron never sits on text.
 			graphics.fillGradient(current.view().left(), current.view().bottom() - 18, current.view().right(), current.view().bottom(),
 					ConsoleDraw.withAlpha(PANEL, 0F), PANEL);
 			ConsoleDraw.icon(graphics, ConsoleDraw.Icon.CHEVRON_DOWN, (current.view().left() + current.view().right()) / 2 - 6,
@@ -1196,13 +1178,13 @@ public final class AgentControlScreen extends Screen {
 		AgentControlAgent agent = selectedAgent();
 		if (agent == null) return;
 		BoardLiveView.Frame frame = frame(agent);
-		// The idle ideas and the buttons' line are placed at build; a change of either rebuilds the board.
+		// Idle ideas and the buttons' line are placed at build; a change of either rebuilds the board.
 		if (BoardLiveView.idle(frame) != current.idle() || (body != null) != current.bodyShown()) widgetRefreshPending = true;
 		if (liveView == null) liveView = new BoardLiveView(font);
 		liveView.render(graphics, view, current.live(), frame);
 	}
 
-	/** The drawer over the live view's right side: where agents run, the machine, and each model tool's sign-in. */
+	/** The drawer over the live view's right side: where agents run, the machine, and each tool's sign-in. */
 	private void renderDrawer(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
 		Board current = board;
 		if (current == null || !computeOpen) return;
@@ -1226,7 +1208,7 @@ public final class AgentControlScreen extends Screen {
 			graphics.disableScissor();
 		}
 		if (railScroll < current.railScrollMaximum()) {
-			// Fade the rows out under the chevron so it never sits on a name.
+			// Fade the rows so the chevron never sits on a name.
 			graphics.fillGradient(drawer.left(), view.bottom() - 22, drawer.right(), view.bottom(),
 					ConsoleDraw.withAlpha(ConsoleTheme.POPUP, 0F), ConsoleTheme.POPUP);
 			ConsoleDraw.icon(graphics, ConsoleDraw.Icon.CHEVRON_DOWN, (view.left() + view.right()) / 2 - 6, view.bottom() - 10, ConsoleTheme.SUBTLE);
@@ -1261,7 +1243,6 @@ public final class AgentControlScreen extends Screen {
 		}
 		BoatPanelPresentation.Machine machine = rail.machine();
 		int tone = boatToneColor(machine.tone());
-		// The machine: a section between two hairlines, not a card; its state in a dot after the title.
 		ConsoleDraw.hairline(graphics, left, left + width, rail.machineY(), ConsoleTheme.HAIRLINE);
 		ConsoleDraw.hairline(graphics, left, left + width, rail.machineY() + rail.machineHeight(), ConsoleTheme.HAIRLINE);
 		int mark = BrandMarks.draw(graphics, BrandMarks.Mark.BOAT, left, rail.machineY() + 4, BrandMarks.SMALL);
@@ -1286,7 +1267,7 @@ public final class AgentControlScreen extends Screen {
 		if (rail.progressY() >= 0) {
 			int track = width;
 			graphics.fill(left, rail.progressY() + 1, left + track, rail.progressY() + 3, 0x14FFFFFF);
-			// The runner reports no percentage while a machine starts, so the bar sweeps instead of claiming progress.
+			// The runner reports no percentage while a machine starts, so the bar sweeps.
 			int segment = Math.max(8, track / 3);
 			int offset = (int) ((System.currentTimeMillis() / 12L) % (track + segment)) - segment;
 			int from = Math.max(0, offset), to = Math.min(track, offset + segment);
@@ -1314,7 +1295,6 @@ public final class AgentControlScreen extends Screen {
 		}
 	}
 
-	/** Where a provider row's name starts: after its logo when the logo ships, else at the row's padding. */
 	private static int providerNameLeft(String id, int left) {
 		int mark = BrandMarks.width(BrandMarks.forProvider(id), BrandMarks.SMALL);
 		return left + 8 + (mark > 0 ? mark + 5 : 0);
@@ -1369,7 +1349,7 @@ public final class AgentControlScreen extends Screen {
 			gridLayout = AgentRosterGridLayout.calculate(region.left(), region.top(), region.right(), region.bottom(),
 					probe.totalFiltered());
 		} catch (IllegalArgumentException tooSmall) {
-			return; // a GUI below the design minimum has no room for a tile; the header and actions still work
+			return;
 		}
 		AgentRosterPage rosterPage = rosterState.page(Math.max(1, gridLayout.pageSize()));
 		Set<String> selected = mode == AgentRosterGrid.Mode.MULTI_SELECT
@@ -1464,7 +1444,6 @@ public final class AgentControlScreen extends Screen {
 		addRenderableWidget(create);
 	}
 
-	/** Where a page's controls start: below its title when the panel is tall enough to show one. */
 	private int bodyTop() {
 		return bodyTop(layout());
 	}
@@ -1473,12 +1452,11 @@ public final class AgentControlScreen extends Screen {
 		return layout.contentTop() + (layout.roomy() ? TITLE_BLOCK : 2);
 	}
 
-	/** The overview roster region the live screen uses, shared with the layout tests so they measure the real thing. */
+	/** Shared with the layout tests so they measure the real thing. */
 	static AgentControlLayout.Bounds overviewRosterBounds(AgentControlLayout layout, boolean filtersVisible) {
 		return layout.rosterBounds(bodyTop(layout), filtersVisible, false);
 	}
 
-	/** The roster region once a narrow overview's Now strip has its share (see {@link #overviewNowBounds}). */
 	static AgentControlLayout.Bounds overviewRosterBounds(AgentControlLayout layout, boolean filtersVisible, int shownAgents) {
 		AgentControlLayout.Bounds full = overviewRosterBounds(layout, filtersVisible);
 		AgentControlLayout.Bounds now = overviewNowBounds(layout, filtersVisible, shownAgents);
@@ -1486,10 +1464,8 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	/**
-	 * Where a narrow overview (no context rail, as at 1080p GUI scale 3 or 4) draws the selected agent's Now strip: across
-	 * the bottom of the roster region, as many rows (up to {@link #NOW_MAX_ROWS}) as leave the roster grid its rows and
-	 * readable tiles, and at least one row while the grid still fits. Null on a wide overview (the rail carries it), with
-	 * no agents shown, or when not even one row fits.
+	 * A narrow overview's Now strip across the bottom of the roster: as many rows (up to {@link #NOW_MAX_ROWS})
+	 * as keep the grid's rows and readable tiles. Null on a wide overview (the rail carries it) or when no row fits.
 	 */
 	static AgentControlLayout.Bounds overviewNowBounds(AgentControlLayout layout, boolean filtersVisible, int shownAgents) {
 		if (layout.splitWorkspace() || shownAgents <= 0) return null;
@@ -1508,7 +1484,7 @@ public final class AgentControlScreen extends Screen {
 		return null;
 	}
 
-	/** Roster tiles at least this tall keep the portrait, name and model line (AgentRosterGridLayout's preferred size). */
+	/** Tiles this tall keep the portrait, name and model line. */
 	private static final int READABLE_TILE_HEIGHT = 48;
 
 	private static AgentRosterGridLayout grid(AgentControlLayout.Bounds region, int bottom, int entries) {
@@ -1520,7 +1496,7 @@ public final class AgentControlScreen extends Screen {
 		}
 	}
 
-	/** The Manage page's Now card: below its three rows of controls, down to the footer. Null when no row fits. */
+	/** Below the Manage page's three control rows, down to the footer; null when no row fits. */
 	static AgentControlLayout.Bounds manageNowBounds(AgentControlLayout layout) {
 		int top = bodyTop(layout) + 3 * (LABEL_HEIGHT + ROW_HEIGHT + FORM_GAP) - FORM_GAP + NOW_GAP;
 		int bottom = Math.min(layout.contentBottom(), top + NOW_MAX_ROWS * NOW_ROW + NOW_PAD * 2);
@@ -1528,7 +1504,6 @@ public final class AgentControlScreen extends Screen {
 		return new AgentControlLayout.Bounds(layout.contentLeft(), top, layout.contentRight(), bottom);
 	}
 
-	/** How many Now rows a card of this height shows. */
 	static int nowRowCapacity(int height) {
 		return Math.max(0, (height - NOW_PAD * 2) / NOW_ROW);
 	}
@@ -1539,12 +1514,12 @@ public final class AgentControlScreen extends Screen {
 
 	private void initCreate() {
 		int bodyStart = children().size();
-		// A form rebuilt after a catalog change can be shorter than the old scroll offset; then it restarts once.
+		// A form rebuilt after a catalog change can be shorter than the old scroll; then it restarts once.
 		if (createBody(bodyStart)) return;
 		addCreateFooter();
 	}
 
-	/** Builds the form body; returns true when it had to restart the whole page with a smaller scroll offset. */
+	/** Returns true when it restarted the page with a smaller scroll offset. */
 	private boolean createBody(int bodyStart) {
 		AgentControlLayout layout = layout();
 		int x = layout.formLeft();
@@ -1555,7 +1530,7 @@ public final class AgentControlScreen extends Screen {
 		animateProviderPick = false;
 		if (!AgentControlCatalog.isEmpty()) normalizeCreateSelection();
 
-		// Brain: one card per model tool found on the server machine; picking a card picks the provider.
+		// Brain: one card per model tool found on the server machine.
 		addFormLabel("Brain", x, y + 1);
 		addRescanButton(x + width, y - 3);
 		y += LABEL_HEIGHT;
@@ -1631,10 +1606,7 @@ public final class AgentControlScreen extends Screen {
 		return finishCreateBody(bodyStart, y + 22);
 	}
 
-	/**
-	 * On GUIs too short for the whole form (320x240, scale 4 on small screens) the body scrolls with the mouse wheel:
-	 * controls outside the content area hide, and a chevron under the form says more is below.
-	 */
+	/** On GUIs too short for the form the body scrolls; controls outside the content area hide. */
 	private boolean finishCreateBody(int bodyStart, int formBottom) {
 		AgentControlLayout layout = layout();
 		createScrollMaximum = Math.max(0, formBottom + createScroll - layout.contentBottom());
@@ -1654,10 +1626,7 @@ public final class AgentControlScreen extends Screen {
 		return false;
 	}
 
-	/**
-	 * A segmented control when every option's label fits its segment; otherwise (many thinking levels on a narrow
-	 * GUI) a cycle control, so labels never overlap a neighbour's click target.
-	 */
+	/** Falls back to a cycle control when labels don't fit their segments, so they never overlap a neighbour. */
 	private <T> void addChoice(int x, int y, int width, String label, List<T> values, T current,
 			java.util.function.Function<T, String> formatter, java.util.function.Consumer<T> changed, boolean ranked, boolean active) {
 		AbstractWidget widget;
@@ -1674,7 +1643,7 @@ public final class AgentControlScreen extends Screen {
 		addRenderableWidget(widget);
 	}
 
-	/** A model's display name, or its id once a catalog refresh has dropped it, so an old widget never throws. */
+	/** Falls back to the id once a catalog refresh drops the model, so an old widget never throws. */
 	static String safeDisplayName(String provider, String model) {
 		try {
 			return AgentControlCatalog.displayName(provider, model);
@@ -1683,7 +1652,6 @@ public final class AgentControlScreen extends Screen {
 		}
 	}
 
-	/** Top of the message shown in place of the form when no tool offers a model yet. */
 	private int emptyCreateTop;
 
 	private void chooseProvider(String id) {
@@ -1697,11 +1665,10 @@ public final class AgentControlScreen extends Screen {
 		rebuildWidgets();
 	}
 
-	/** Small Rescan action whose text ends at {@code right}, on the same line as a field label. */
 	private void addRescanButton(int right, int y) {
 		int width = ConsoleButton.fittedWidth(font, "Rescan", true, true);
-		// Compact layouts start the body right at the content top; keep the unscrolled button inside it so it is never
-		// clipped. Once the form scrolls, the button scrolls away with the Brain label like any other control.
+		// Unscrolled, keep the button inside the content top so compact layouts never clip it;
+		// once the form scrolls it scrolls away like any other control.
 		int top = createScroll == 0 ? Math.max(layout().contentTop(), y) : y;
 		ConsoleButton rescan = ghostButton("Rescan", right - width + 8, top, width, 14, () -> {
 			AgentControlClient.requestProviderRescan();
@@ -1776,10 +1743,7 @@ public final class AgentControlScreen extends Screen {
 		return row.label();
 	}
 
-	/**
-	 * How the tool signs in, in the player's words. The account name the coordinator reports is never shown:
-	 * the plan or the key's last four characters say enough.
-	 */
+	/** How the tool signs in. The reported account name is never shown: the plan or the key's last four say enough. */
 	static String providerSignIn(dev.agaminggod.mineagen.control.AgentControlProvider row) {
 		if (row.apiKeySuffix() != null) return "API key ····" + row.apiKeySuffix();
 		if (Boolean.FALSE.equals(row.installed()) || Boolean.FALSE.equals(row.signedIn())) return "";
@@ -1787,7 +1751,6 @@ public final class AgentControlScreen extends Screen {
 		return Boolean.TRUE.equals(row.signedIn()) ? "Signed in" : "";
 	}
 
-	/** One status sentence for a tool's row on the Sign-in & keys page. */
 	static String keyStatusLine(dev.agaminggod.mineagen.control.AgentControlProvider row) {
 		if (Boolean.FALSE.equals(row.installed())) return "Not installed. An API key can't replace the tool itself";
 		if (Boolean.FALSE.equals(row.signedIn()) && row.apiKeySuffix() == null) return "Not signed in. Run the tool's login there, or add an API key";
@@ -1822,7 +1785,7 @@ public final class AgentControlScreen extends Screen {
 		return Boolean.FALSE.equals(row.signedIn()) ? ConsoleTheme.WARNING : SUCCESS;
 	}
 
-	/** A small glyph per tool so two tools that share an initial still read apart at a glance. */
+	/** Two tools that share an initial still read apart. */
 	private static ConsoleDraw.Icon providerMark(String id) {
 		return switch (id) {
 			case "codex" -> ConsoleDraw.Icon.TERMINAL;
@@ -1833,7 +1796,7 @@ public final class AgentControlScreen extends Screen {
 
 	private void renderProviderMark(GuiGraphicsExtractor graphics, String id, String title, int x, int y, int size) {
 		int mark = ConsoleTheme.providerColor(id);
-		// The owner's bare logo on the panel; the tinted glyph square is only the fallback when no logo ships.
+		// The bare logo; the tinted glyph square is only the fallback when no logo ships.
 		int brandWidth = BrandMarks.width(BrandMarks.forProvider(id), BrandMarks.LARGE);
 		if (brandWidth > 0) {
 			BrandMarks.draw(graphics, BrandMarks.forProvider(id), x + (size - brandWidth) / 2, y + (size - BrandMarks.LARGE) / 2, BrandMarks.LARGE);
@@ -1868,11 +1831,11 @@ public final class AgentControlScreen extends Screen {
 			String title = row.label() + (row.version() == null ? "" : "  v" + row.version());
 			graphics.text(font, ConsoleText.strong(fit(title, width - 150)), x + 36, y + 9, TEXT, false);
 			ConsoleDraw.surface(graphics, x + 36, y + 24, 4, 4, ConsoleDraw.RADIUS_SMALL, providerStatusColor(row));
-			// The line ends before the row's button; the button's tooltip carries the full sentence.
+			// The button's tooltip carries the full sentence.
 			ConsoleDraw.label(graphics, font, fitLabel(keyStatusLine(row), width - 43 - 112), x + 43, y + 22, MUTED);
 			y += PROVIDER_KEY_ROW_HEIGHT + (editing ? 30 : 0);
 		}
-		// Off the host machine a key cannot be saved at all, so that reason replaces the billing note.
+		// Off the host machine a key cannot be saved, so that reason replaces the billing note.
 		String note = AgentControlClient.canSaveProviderApiKey()
 				? KEY_BILLING_NOTE + " A key set in the server's environment overrides one saved here."
 				: AgentControlClient.LOCAL_KEY_ONLY_REASON;
@@ -1899,7 +1862,7 @@ public final class AgentControlScreen extends Screen {
 		AgentControlLayout layout = layout();
 		int x = layout.contentLeft();
 		int width = layout.contentWidth();
-		// The editor sits 6 px inside its drawn surface (renderInputSurfaces), so inset it by that much.
+		// The editor sits 6 px inside its drawn surface (renderInputSurfaces).
 		int promptY = bodyTop() + 6;
 		int promptHeight = Math.max(40, layout.contentBottom() - promptY - ROW_HEIGHT - 6 - FORM_GAP);
 		promptInput = multiLineInput(x + 6, promptY, width - 12, promptHeight, "Agent task",
@@ -1954,7 +1917,7 @@ public final class AgentControlScreen extends Screen {
 		int top = bodyTop();
 		int buttonWidth = (width - GAP * 2) / 3;
 		int half = (width - GAP) / 2;
-		// Grouped rows read as sections; the one destructive action sits apart in the footer.
+		// The one destructive action sits apart in the footer.
 		addFormLabel("Work", x, top);
 		int windowsTop = top + LABEL_HEIGHT + ROW_HEIGHT + FORM_GAP;
 		addFormLabel("Live windows", x, windowsTop);
@@ -2039,15 +2002,11 @@ public final class AgentControlScreen extends Screen {
 				ROW_HEIGHT, this::navigateBack).withIcon(ConsoleDraw.Icon.BACK));
 	}
 
-	/**
-	 * Header row: the mark and name on the left, the page's name after them only where no page title has room, and
-	 * on the right one quiet status and, on the board, the compute pill.
-	 */
+	/** Header row: mark and name left, the page's name where no page title has room; status and compute pill right. */
 	private void renderShell(GuiGraphicsExtractor graphics) {
 		AgentControlLayout layout = layout();
 		int left = layout.contentLeft();
 		int middle = layout.panelTop() + AgentControlLayout.HEADER_HEIGHT / 2 + 2;
-		// A wordmark only: the drawn diamond read as clip art.
 		int x = left;
 		graphics.text(font, ConsoleText.strong("Mineagen"), x, middle - 4, TEXT, false);
 		x += ConsoleText.strongWidth(font, "Mineagen");
@@ -2062,7 +2021,7 @@ public final class AgentControlScreen extends Screen {
 		ConsoleDraw.hairline(graphics, layout.panelLeft(), layout.panelRight(), layout.headerBottom(), ConsoleTheme.HAIRLINE);
 	}
 
-	/** The page's name in the header: none on the board, none where the page shows its own title. */
+	/** None on the board, none where the page shows its own title. */
 	private String crumb(AgentControlLayout layout) {
 		if (page == Page.OVERVIEW || layout.roomy() && page != Page.ROSTER) return "";
 		AgentControlAgent agent = selectedAgent();
@@ -2078,10 +2037,9 @@ public final class AgentControlScreen extends Screen {
 		};
 	}
 
-	/** Page title and one line of help, shown when the panel has room for them. */
 	private void renderHeader(GuiGraphicsExtractor graphics) {
 		AgentControlLayout layout = layout();
-		// The board names the selected agent in its live view; it has no page title.
+		// The board names the selected agent in its live view.
 		if (!layout.roomy() || page == Page.OVERVIEW) return;
 		AgentControlAgent agent = selectedAgent();
 		String title = switch (page) {
@@ -2154,10 +2112,7 @@ public final class AgentControlScreen extends Screen {
 		renderNowRows(graphics, agent, area.left() + 10, area.top() + NOW_PAD, area.right() - 10, area.bottom() - NOW_PAD, named, false);
 	}
 
-	/**
-	 * Draws the agent's Now rows (see {@link AgentNowCard}) from the top down while they fit: one line each, or in the
-	 * narrow context rail a label over up to two lines of text.
-	 */
+	/** One line per row, or in the narrow context rail a label over up to two lines. */
 	private void renderNowRows(GuiGraphicsExtractor graphics, AgentControlAgent agent, int left, int top, int right, int bottom,
 			boolean named, boolean stacked) {
 		List<AgentNowCard.Row> rows = AgentNowCard.rows(agent, stateMs(agent),
@@ -2194,7 +2149,7 @@ public final class AgentControlScreen extends Screen {
 		}
 	}
 
-	/** {@code text} on at most two lines of {@code width}: broken at a space where one fits, the rest cut with "...". */
+	/** Broken at a space where one fits; the rest cut with "...". */
 	private List<String> twoLines(String text, int width) {
 		if (font.width(text) <= width) return List.of(text);
 		String first = font.plainSubstrByWidth(text, width);
@@ -2203,7 +2158,7 @@ public final class AgentControlScreen extends Screen {
 		return List.of(first, fit(text.substring(first.length()).trim(), width));
 	}
 
-	/** How long the agent has been in its current state while this client watched, or -1 when not known. */
+	/** -1 when not known. */
 	private static long stateMs(AgentControlAgent agent) {
 		return STATE_CLOCK.durationMs(agent.agentId(), agent.state(), System.currentTimeMillis());
 	}
@@ -2232,8 +2187,8 @@ public final class AgentControlScreen extends Screen {
 		int x = layout.formLeft();
 		int width = layout.formWidth();
 		int y = emptyCreateTop;
-		// With the coordinator down nothing can scan, so its own reason (missing Node, restart loop) is the answer,
-		// not "no tool found", which sent a player with working tools looking in the wrong place.
+		// With the coordinator down nothing can scan, so its own reason is the answer,
+		// not "no tool found", which sends a player with working tools to the wrong place.
 		String message = snapshot != null && !snapshot.automationAvailable() ? snapshot.automationStatus()
 				: AgentControlCatalog.providerRows().isEmpty()
 				? "No model tool found on the server machine yet. Install Codex CLI or Claude Code there, then rescan."
@@ -2256,7 +2211,7 @@ public final class AgentControlScreen extends Screen {
 		AgentControlAgent agent = selectedAgent();
 		if (agent == null) return;
 		AgentControlLayout layout = layout();
-		// Short panels show no title; the breadcrumb already names the agent.
+		// Short panels show no title; the breadcrumb names the agent.
 		AgentControlLayout.Bounds now = manageNowBounds(layout);
 		if (now != null) renderNowCard(graphics, agent, now, false);
 	}
@@ -2287,7 +2242,7 @@ public final class AgentControlScreen extends Screen {
 				: promptInput.isHovered() ? 0xFF2E3846 : 0xFF1E252F);
 	}
 
-	/** The status line: its full text, colour, and the short label the header shows while the banner holds the text. */
+	/** The short text is what the header shows while the banner holds the full text. */
 	private record Status(String text, int color, String shortText, boolean danger) {
 	}
 
@@ -2312,12 +2267,11 @@ public final class AgentControlScreen extends Screen {
 		return new Status("Online", SUCCESS, "Online", false);
 	}
 
-	/** A feedback line is a success only once the server confirmed it; a line the screen wrote itself is pending. */
+	/** Only a server-confirmed line is a success; a line the screen wrote itself is pending. */
 	static AgentControlResult.Tone feedbackTone(boolean error, boolean confirmed) {
 		return error ? AgentControlResult.Tone.REFUSED : confirmed ? AgentControlResult.Tone.SUCCESS : AgentControlResult.Tone.PENDING;
 	}
 
-	/** Pending is neutral: green means the server confirmed the change, red that it refused it. */
 	static int toneColor(AgentControlResult.Tone tone) {
 		return switch (tone) {
 			case PENDING -> MUTED;
@@ -2326,7 +2280,6 @@ public final class AgentControlScreen extends Screen {
 		};
 	}
 
-	/** Where the header status may start: after the logo, the name and the page's name. */
 	private int headerStatusLeft(AgentControlLayout layout) {
 		int x = layout.contentLeft() + ConsoleText.strongWidth(font, "Mineagen");
 		String crumb = crumb(layout);
@@ -2334,13 +2287,12 @@ public final class AgentControlScreen extends Screen {
 		return x + 12;
 	}
 
-	/** Where the header status must end: before the compute pill on the board. */
 	private int headerStatusRight(AgentControlLayout layout) {
 		if (page != Page.OVERVIEW || font == null) return layout.contentRight();
 		return layout.contentRight() - ComputePill.preferredWidth(font, pillLook()) - 10;
 	}
 
-	/** The status text broken into banner lines, or none when it fits on the header line. */
+	/** None when the text fits on the header line. */
 	private List<String> bannerLines() {
 		if (font == null) return List.of();
 		AgentControlLayout base = page == Page.OVERVIEW ? AgentControlLayout.calculateBoard(width, height, 0)
@@ -2353,15 +2305,12 @@ public final class AgentControlScreen extends Screen {
 				bannerTextWidth(base), measure);
 	}
 
-	/** Bottom of the Manage page's last control row (its three label-and-row groups), the tallest fixed page. */
+	/** The Manage page is the tallest fixed page. */
 	static int manageRowsBottom(AgentControlLayout layout) {
 		return bodyTop(layout) + 3 * (LABEL_HEIGHT + ROW_HEIGHT + FORM_GAP) - FORM_GAP;
 	}
 
-	/**
-	 * Most banner lines (up to 3) this screen holds while the Manage page's last row still ends above the footer,
-	 * measured on the real layout. 0 means no banner: the header then shows the text shortened, as before.
-	 */
+	/** Most banner lines (up to 3) that keep the Manage page above the footer; 0 means no banner. */
 	static int maxBannerLines(int screenWidth, int screenHeight) {
 		for (int lines = 3; lines > 0; lines--) {
 			AgentControlLayout with = AgentControlLayout.calculate(screenWidth, screenHeight, bannerInset(lines));
@@ -2370,7 +2319,7 @@ public final class AgentControlScreen extends Screen {
 		return 0;
 	}
 
-	/** {@code lines} within {@code max}; the last kept line carries the rest, shortened with "...". */
+	/** The last kept line carries the rest, shortened with "...". */
 	static List<String> capBannerLines(List<String> lines, int max, int width, java.util.function.ToIntFunction<String> measure) {
 		if (lines.size() <= max) return lines;
 		if (max == 0) return List.of();
@@ -2388,18 +2337,16 @@ public final class AgentControlScreen extends Screen {
 		return Math.max(1, layout.contentWidth() - BANNER_PAD * 2);
 	}
 
-	/** Space the banner takes below the header, its 4-pixel gap to the content included; 0 with no banner. */
+	/** Includes the 4-pixel gap to the content. */
 	static int bannerInset(int lines) {
 		return lines <= 0 ? 0 : lines * BANNER_LINE + BANNER_PAD * 2 + 4;
 	}
 
-	/** Where the banner sits: from just below the header down to 4 pixels above where the page content starts. */
 	static AgentControlLayout.Bounds bannerBounds(AgentControlLayout layout, int lines) {
 		int top = layout.headerBottom() + 4;
 		return new AgentControlLayout.Bounds(layout.contentLeft(), top, layout.contentRight(), top + Math.max(0, bannerInset(lines) - 4));
 	}
 
-	/** The full result or offline reason, wrapped below the header when the header line is too short for it. */
 	private void renderBanner(GuiGraphicsExtractor graphics) {
 		List<String> lines = bannerLines();
 		if (!bannerHolds(lines)) return;
@@ -2415,22 +2362,18 @@ public final class AgentControlScreen extends Screen {
 		}
 	}
 
-	/**
-	 * True when the space reserved at the last widget build holds every banner line. While a focused text box defers
-	 * that rebuild, the header keeps showing the text itself (shortened) rather than a label for a banner not yet drawn.
-	 */
+	/** While a focused text box defers the rebuild, the header shows the text shortened instead. */
 	private boolean bannerHolds(List<String> lines) {
 		return !lines.isEmpty() && builtBannerInset >= bannerInset(lines.size());
 	}
 
-	/** One status on the header's right: the latest feedback, a pending update, or the link state. */
 	private int renderStatus(GuiGraphicsExtractor graphics, int minimumX, int right, int middle) {
 		Status status = status();
 		int room = Math.max(24, right - minimumX - 10);
-		// A text too long for the header is shown whole in the banner below; the header then names only its kind.
+		// Text too long for the header shows whole in the banner; the header names only its kind.
 		String shown = bannerHolds(bannerLines()) ? fit(status.shortText(), room) : fit(status.text(), room);
 		int textWidth = ConsoleText.width(font, shown);
-		// All well reads as a muted word and a small dot; only news takes the status colour.
+		// All well is a muted word; only news takes the status colour.
 		boolean quiet = status.color() == SUCCESS && "Online".equals(status.text());
 		graphics.text(font, ConsoleText.component(shown), right - textWidth, middle - 4, quiet ? ConsoleTheme.SUBTLE : status.color(), false);
 		ConsoleDraw.surface(graphics, right - textWidth - 8, middle - 2, 4, 4, ConsoleDraw.RADIUS_SMALL, status.color());
@@ -2540,7 +2483,7 @@ public final class AgentControlScreen extends Screen {
 		AgentControlClient.rememberPreferences(provider, model);
 	}
 
-	/** Re-validates the current form against the (possibly refreshed) catalog without discarding live choices. */
+	/** Re-validates against a refreshed catalog without discarding live choices. */
 	private void normalizeCreateSelection() {
 		if (AgentControlCatalog.isEmpty()) return;
 		CreateSelection normalized = normalizeCreateSelection(provider, model, reasoning, serviceTier);
@@ -2551,7 +2494,7 @@ public final class AgentControlScreen extends Screen {
 		if (AgentControlClient.catalogAuthoritative()) rememberPreferences();
 	}
 
-	/** Fresh menu state: remembered provider/model when still offered, lowest thinking depth, Normal speed. */
+	/** Remembered provider and model when still offered; catalog defaults for thinking depth and speed. */
 	static CreateSelection normalizeCreateSelection(String provider, String model) {
 		// Nothing discovered yet: keep the remembered choice until a catalog can confirm it.
 		if (AgentControlCatalog.isEmpty()) return new CreateSelection(provider, model, "", "");
@@ -2649,7 +2592,7 @@ public final class AgentControlScreen extends Screen {
 		setRosterFilterWithoutRebuild(new AgentRosterFilter(rosterFilter.query(), provider, state));
 	}
 
-	/** The roster's entries: each carries its agent's raw lifecycle state beside the label (verified by the roster tests). */
+	/** Each entry carries the agent's raw lifecycle state beside its label. */
 	static List<AgentRosterEntry> rosterEntries(AgentControlSnapshot snapshot) {
 		List<AgentRosterEntry> entries = new ArrayList<>();
 		for (AgentControlAgent agent : snapshot.agents()) {
@@ -2843,9 +2786,8 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	private enum Page {
-		/** The one-screen mission board: agent list, live view, Runs on rail and task row. */
 		OVERVIEW,
-		/** Every agent as a grid with search and filters; the board's "All" link opens it. */
+		/** The board's "All" link opens it. */
 		ROSTER,
 		CREATE,
 		KEYS,

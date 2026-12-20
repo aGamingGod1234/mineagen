@@ -10,10 +10,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.projectile.Projectile;
 
 /**
- * Projectiles that have already struck a player's body or shield. A blocked arrow bounces off the shield at a tenth of
- * its speed and falls back past the head, so the flight estimate still reads it as about to land; turned to, the shield
- * faced back along the bounce line, away from the archer, and the archer's next draw came from out of view (live
- * drawn-bow room: 149 of 245 unblocked hits on main). A player knows the arrow already hit the shield.
+ * Projectiles that already struck a player's body or shield. A blocked arrow bounces back past the head at a tenth of its
+ * speed, so the flight estimate still reads it as incoming; turning the shield to it faces away from the archer.
  */
 public final class StruckShots {
 	private static final Map<Object, Set<UUID>> STRUCK = new WeakHashMap<>();
@@ -36,7 +34,6 @@ public final class StruckShots {
 		STRUCK.computeIfAbsent(shot, key -> new HashSet<>()).add(player);
 	}
 
-	/** Whether {@code shot} already struck the player {@code player}. */
 	static synchronized boolean struck(Object shot, UUID player) {
 		Set<UUID> players = STRUCK.get(shot);
 		return players != null && players.contains(player);

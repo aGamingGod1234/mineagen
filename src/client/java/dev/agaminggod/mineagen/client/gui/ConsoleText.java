@@ -6,7 +6,7 @@ import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
-/** Text primitives for the product UI that intentionally avoid Minecraft's default shadow. */
+/** Text primitives for the product UI, without Minecraft's default shadow. */
 public final class ConsoleText {
 	private static final FontDescription CONSOLE_FONT = new FontDescription.Resource(ConsoleFont.ID);
 	private static final FontDescription CONSOLE_MEDIUM = new FontDescription.Resource(ConsoleFont.MEDIUM_ID);
@@ -22,7 +22,6 @@ public final class ConsoleText {
 		return message.copy().withStyle(style -> style.withFont(CONSOLE_FONT).withoutShadow());
 	}
 
-	/** Medium weight, for titles, values and button labels. */
 	public static MutableComponent strong(String message) {
 		return Component.literal(message).withStyle(style -> style.withFont(CONSOLE_MEDIUM).withoutShadow());
 	}

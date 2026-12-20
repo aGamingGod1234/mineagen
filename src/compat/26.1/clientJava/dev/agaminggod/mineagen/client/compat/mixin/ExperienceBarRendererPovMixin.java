@@ -11,7 +11,7 @@ import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/** The XP bar reads the operator directly; during an agent view it reads the stand-in instead. */
+/** During an agent view the XP bar reads the stand-in instead of the operator. */
 @Mixin(ExperienceBarRenderer.class)
 abstract class ExperienceBarRendererPovMixin {
 	@WrapOperation(method = "extractBackground", at = @At(value = "INVOKE",
