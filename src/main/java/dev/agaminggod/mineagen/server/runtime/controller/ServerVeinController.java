@@ -30,17 +30,10 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
- * mine_vein: one model call fells the tree or mines the ore vein a seen block belongs to, at body speed. Each block is
- * an ordinary break_block (its aim, every admission gate, its own tool choice), chosen from what the body perceives
- * ({@link VeinPlan}): a tree is cut from beside the trunk and then from inside its column, a vein from where the body
- * stands. It never breaks a block the body stands on or anything under it, never walks anywhere but to a seen standing
- * cell beside a trunk and one step into the trunk's own column, and stops and hands back on lava seen or heard behind a
- * block or opened by one, damage, a sensed hostile, a full inventory, maxBlocks or the timeout. A tree whose seen logs
- * it cannot all reach (or that has more than maxBlocks) is refused before the first swing, so it never leaves floating
- * logs it knew about. The model chose the block; nothing here picks another tree or vein. A mined ore vein with
- * {@link #collectsDrops} picks up the drops its own blocks let fall before it reports VEIN_MINED, as a player grabs the
- * ore it just mined, by pick_up_item's walk ({@link KillDropCollector}) within {@link #COLLECT_MS}; a drop it cannot
- * reach, one over lava and one the inventory has no room for stay, and the result says which and why.
+ * mine_vein: fells the tree or mines the ore vein a seen block belongs to, each block an ordinary break_block chosen from
+ * what the body perceives ({@link VeinPlan}). It never breaks what the body stands on, and stops on lava, damage, a
+ * sensed hostile, a full inventory, maxBlocks or the timeout. A tree whose seen logs it cannot all reach is refused
+ * before the first swing, so it never leaves floating logs. With {@link #collectsDrops} a vein picks up its own drops.
  */
 public final class ServerVeinController implements ServerController {
 	public interface Environment {
@@ -53,17 +46,10 @@ public final class ServerVeinController implements ServerController {
 	static final int ENTER_TICKS = 40;
 	/** Stances a vein may step to for blocks under the body; each needs a new block broken since the last. */
 	static final int STEP_OFFS = 3;
-	/**
-	 * Ticks the head rests on the last opened face before a vein is called done: a cell the eye could not see from an
-	 * unchanged pose is re-tested only once a second ({@link SeenTerrain}), so the block behind the one just broken can
-	 * still read unknown on the tick after the break.
-	 */
+	/** Ticks the head rests on the last opened face: an unseen cell is re-tested only once a second ({@link SeenTerrain}). */
 	static final int RELOOK_TICKS = 24;
 
-	/**
-	 * The most a vein spends walking to its own drops after the last block (L16 rooms, 6 Dec: the next walk started 0.0-1.4
-	 * s after VEIN_MINED and left all 3 raw iron in 2 of 10 runs; 21 of 30 came into the inventory over the round).
-	 */
+	/** The most a vein spends walking to its own drops after the last block. */
 	static final long COLLECT_MS = 8_000L;
 
 	private enum Phase { PLAN, APPROACH, OPEN_COLUMN, ENTER, CUT, RELOOK, COLLECT }
@@ -93,17 +79,16 @@ public final class ServerVeinController implements ServerController {
 	private final java.util.Map<BlockPos, String> skipWhy = new java.util.LinkedHashMap<>();
 	private int leaves, planned = 1;
 	private int stepOffs, relookedAt = -1, relookTicks;
-	/** Stances already walked to (or tried): a refused walk gives the next candidate its turn, never the same one again. */
+	/** Stances already tried: a refused walk gives the next candidate its turn. */
 	private final Set<BlockPos> triedStances = new HashSet<>();
 	private boolean underOnly;
-	/** Who may take a drop; null leaves a vein's drops where they fell (the result is reported at the last block). */
+	/** Who may take a drop; null leaves a vein's drops where they fell. */
 	private java.util.function.BiPredicate<ServerPlayer, net.minecraft.world.entity.Entity> mayTake;
-	/** Items lying near the block being broken before its break, so only what the break let fall counts as its drop. */
+	/** Items near the block before its break, so only what the break let fall counts as its drop. */
 	private Set<java.util.UUID> itemsBefore = Set.of();
-	/** Drops the vein's own broken blocks let fall, in break order. */
 	private final LinkedHashSet<java.util.UUID> drops = new LinkedHashSet<>();
 	private KillDropCollector collector;
-	/** The VEIN_MINED text, fixed at the last block, while the drops are collected. */
+	/** The VEIN_MINED text, fixed at the last block while the drops are collected. */
 	private String minedText;
 
 	public ServerVeinController(BlockPos target, int maxBlocks, long timeoutMs, long now, Environment environment) {
@@ -280,9 +265,8 @@ public final class ServerVeinController implements ServerController {
 	}
 
 	/**
-	 * Nothing left in reach and sight. A vein is not done yet while a block just broken may have opened one the eye has
-	 * not re-tested, or while vein blocks lie under the body: look at the opened face once, then step off onto a seen
-	 * cell beside and mine them from there, as a player does with an ore in the floor.
+	 * Nothing left in reach and sight. A vein first looks once at the face it opened, then steps off onto a seen cell
+	 * beside to mine blocks under the body, as a player does with an ore in the floor.
 	 */
 	private TickResult noneInReach(ServerPlayer player, long now) {
 		if (kind != VeinPlan.Kind.VEIN) return done(player, null, now);
@@ -309,7 +293,7 @@ public final class ServerVeinController implements ServerController {
 		return done(player, null, now);
 	}
 
-	/** The head rests on the last opened face so the cells it uncovered are seen (or seen to be stone) before deciding. */
+	/** The head rests on the last opened face so the cells it uncovered are seen before deciding. */
 	private TickResult relook(ServerPlayer player, long now) {
 		BlockPos last = broken.get(broken.size() - 1);
 		Vec3 eye = player.getEyePosition();
@@ -360,9 +344,8 @@ public final class ServerVeinController implements ServerController {
 	}
 
 	/**
-	 * Vanilla (PiglinAi.angerNearbyPiglins): breaking a block tagged guarded_by_piglins angers every idle piglin whose
-	 * box touches the player's box grown by 16 on each axis, seen or not. A piglin 12 east and 12 south (17 straight-line)
-	 * is inside it.
+	 * Vanilla (PiglinAi.angerNearbyPiglins): breaking a guarded_by_piglins block angers every idle piglin whose box touches
+	 * the player's box grown by 16 on each axis, seen or not, so a piglin 17 blocks away diagonally is inside it.
 	 */
 	public static final double PIGLIN_GUARD_RANGE = 16.0D;
 
@@ -370,11 +353,7 @@ public final class ServerVeinController implements ServerController {
 		return guardedBlock && body.inflate(PIGLIN_GUARD_RANGE).intersects(piglin);
 	}
 
-	/**
-	 * The calm piglin, seen or heard (piglins grunt; vanilla angers them unseen), that breaking this gold would turn on
-	 * the body, as a stop naming it; null when the block is not guarded or no piglin is inside the guard box. A player
-	 * listens and glances round before mining gold, and stops mid-swing when one walks up.
-	 */
+	/** A stop naming a calm piglin, seen or heard, that breaking this gold would turn on the body; null when none. */
 	private TickResult piglinGuard(ServerPlayer player, BlockPos at, long now) {
 		BlockState state = player.level().getBlockState(at);
 		if (!state.is(BlockTags.GUARDED_BY_PIGLINS)) return null;
@@ -494,7 +473,7 @@ public final class ServerVeinController implements ServerController {
 		return TickResult.succeeded(kind == VeinPlan.Kind.TREE ? "TREE_FELLED" : "VEIN_MINED", text);
 	}
 
-	/** Walks to each drop the vein let fall, one at a time, then reports the vein with what came in and what was left. */
+	/** Walks to each drop the vein let fall, then reports what came in and what was left. */
 	private TickResult collect(ServerPlayer player, long now) {
 		String summary = collector.tick(player, now);
 		if (summary == null) return TickResult.running(progress());
@@ -505,9 +484,8 @@ public final class ServerVeinController implements ServerController {
 	}
 
 	/**
-	 * The items a break let fall beside the block and the body saw fall: remembered where they fell (the body was looking
-	 * at the block as it broke), so the walk to them knows where to go even once the pocket's rim hides them. A drop out of
-	 * sight is never walked to, as a player does not go after what they did not see.
+	 * Remembers the drops the body saw fall, so the walk to them knows where to go once the pocket's rim hides them; a drop
+	 * it did not see is never walked to.
 	 */
 	private void witnessDrops(ServerPlayer player, BlockPos at) {
 		for (net.minecraft.world.entity.item.ItemEntity item : itemsNear(player, at)) {

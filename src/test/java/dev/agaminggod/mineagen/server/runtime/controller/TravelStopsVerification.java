@@ -53,9 +53,8 @@ public final class TravelStopsVerification {
 	}
 
 	/**
-	 * A night trip's encounters: two zombies that never notice the body, two that target it but fall behind the sprint,
-	 * a spider crossing at a distance, a skeleton that targets it, a creeper that comes at it; then a berry bush, a cactus
-	 * and a 2-damage drop. Before, each was a hand-back (10); now the skeleton and the creeper are (2).
+	 * A night trip's encounters: zombies that never notice the body or fall behind the sprint, a distant spider, a targeting
+	 * skeleton, an oncoming creeper, then a berry bush, a cactus and a 2-damage drop: only the skeleton and creeper stop it.
 	 */
 	private static void verifyNightTrip() {
 		List<Track> mobs = List.of(
@@ -96,7 +95,7 @@ public final class TravelStopsVerification {
 		assertions++;
 	}
 
-	/** Issue 2 Step 2 (instincts arm): which mob that would stop a trip the body fights through instead. */
+	/** Instincts arm: which mob that would stop a trip the body fights through instead. */
 	private static void verifyBeatable() {
 		check(TravelStops.beatable("minecraft:zombie", 0, true, 20.0F, 8.0F, 3.0D), "a lone zombie, sword held, full health: fought");
 		check(TravelStops.beatable("minecraft:spider", 0, true, 20.0F, 8.0F, 2.0D), "a lone spider: fought");

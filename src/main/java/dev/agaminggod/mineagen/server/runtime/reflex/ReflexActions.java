@@ -66,18 +66,16 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 
 /**
- * What a firing does with the body, one tick at a time, through the same input a player has: eased turning, held keys,
- * the hotbar, and a swing only when the crosshair is on the target and the attack has recharged. A new action adds a
- * case to {@link #create} and registers its parameters in {@link ReflexSpec}.
+ * What a firing does with the body, one tick at a time, through a player's input (eased turning, held keys, hotbar, a
+ * swing only on target and recharged). A new action adds a case to {@link #create} and its parameters to {@link ReflexSpec}.
  */
 final class ReflexActions {
 	private ReflexActions() {
 	}
 
 	/**
-	 * {@code point} is the place the condition is about (an edge, lava) when it names no entity. {@code below} is the input
-	 * of the agent's own action when it keeps running under a held action (null when it is paused); {@code fightShields}
-	 * says the agent's fight holds the shield itself between swings.
+	 * {@code point}: what the condition is about (an edge, lava) when it names no entity; {@code below}: the agent's own action
+	 * input while it runs under a held action; {@code fightShields}: the agent's fight raises the shield itself between swings.
 	 */
 	record Context(ServerPlayer player, Entity focus, boolean stance, ReflexSensors.Memory memory, Vec3 point,
 			AgentInputState below, boolean fightShields) {
@@ -89,7 +87,6 @@ final class ReflexActions {
 			this(player, focus, stance, memory, point, null, false);
 		}
 
-		/** Where the threat is: the live focus entity, else the condition's point, else null. */
 		Vec3 threat() {
 			if (focus != null && focus.isAlive()) return focus.position();
 			return point;
@@ -103,7 +100,7 @@ final class ReflexActions {
 	}
 
 	interface Behaviour {
-		/** Applies this tick's input through {@code input} (at most once) and reports the action's status. */
+		/** Applies this tick's input (at most once) and reports the status. */
 		Step tick(Context context, Consumer<AgentInputState> input);
 
 		/** A held action (a raised shield) ends when its condition clears, for triggers too. */
@@ -120,10 +117,7 @@ final class ReflexActions {
 		/** The agent's own moving action keeps running under this one, its movement keys passed through. */
 		default boolean passesMovement() { return false; }
 
-		/**
-		 * Its goal is met and it only holds on (a burn running out): reaching the rule's maxS is done, not a timeout, and
-		 * any ready rule may take the body from it, whatever its priority.
-		 */
+		/** Goal met, only holding on (a burn running out): maxS ends it done, and any ready rule may take the body from it. */
 		default boolean settled() { return false; }
 
 		/** Reaching the rule's maxS ends it done, not as a timeout; unlike {@link #settled}, it keeps its priority. */
@@ -138,10 +132,7 @@ final class ReflexActions {
 		/** Answers shots with a held shield itself this firing, so a shield rule for shots need not take the body. */
 		default boolean blocksShots() { return false; }
 
-		/**
-		 * Moves the body through controllers with their own navigation leases, never through the reflex input: a reflex
-		 * lease kept from the firing before it would outrank them and hold the body still.
-		 */
+		/** Moves through controllers with their own navigation leases: a reflex lease left from before would outrank them. */
 		default boolean drivesOwnNavigation() { return false; }
 	}
 
@@ -170,8 +161,8 @@ final class ReflexActions {
 			case "defend" -> new Defend();
 			case "dodge" -> new Dodge();
 			case "leave_fire", "leave_lava" -> new LeaveFire();
-			// Never started: the engine treats a brace rule as a body setting (see ReflexEngine), not a firing.
 			case "strike_head" -> new StrikeHead();
+			// Never started: the engine treats a brace rule as a body setting (see ReflexEngine), not a firing.
 			case "brace" -> (context, input) -> Step.done("brace never takes the body");
 			default -> (context, input) -> Step.failed("unknown action " + action.type());
 		};
@@ -189,21 +180,19 @@ final class ReflexActions {
 	}
 
 	/**
-	 * The coordinator's default eat rule tops up below 18 with or without the instincts arm (practice room: a hurt body at
-	 * hunger 16 with bread healed 12 to 20 in 10 of 10 runs at 18, and stayed at 12 in 10 of 10 at the old 14), so the
-	 * top-up food choice applies to it in both arms. A rule the model writes eats what it says.
+	 * The default eat rule tops up below 18 in both arms, so the top-up food choice applies to it; a rule the model writes
+	 * eats what it says.
 	 */
 	static boolean topUpApplies(ReflexSpec.Action action, boolean coordinatorDefault) {
 		return coordinatorDefault && "eat".equals(action.type());
 	}
 
-	/** At this hunger or more, eating only tops the bar up toward 18 for healing (issue 2 Step 2). */
+	/** At this hunger or more, eating only tops the bar up toward 18 for healing. */
 	static final int TOP_UP_HUNGER = 14;
 
 	/**
-	 * The default eat rule eats from hunger 17 to heal (health regrows only at 18+). Topping up is not worth a harmful food
-	 * (rotten flesh, raw chicken) or a golden apple above {@link Eat#HEALING_FOOD_HEALTH}, so at {@link #TOP_UP_HUNGER} or more
-	 * with only those in reach the default eat rule sleeps and says why, instead of eating them or failing each cooldown.
+	 * Health regrows only at hunger 18+. Topping up is not worth a harmful food or a golden apple above
+	 * {@link Eat#HEALING_FOOD_HEALTH}, so at {@link #TOP_UP_HUNGER}+ with only those in reach the default eat rule sleeps.
 	 */
 	static String topUpLacks(java.util.function.IntFunction<Held> slots, Held offhand, int foodLevel, float health) {
 		if (foodLevel < TOP_UP_HUNGER) return null;
@@ -212,7 +201,7 @@ final class ReflexActions {
 				: "only last-resort food in hotbar or offhand while hunger is " + TOP_UP_HUNGER + "+";
 	}
 
-	/** One inventory slot as {@link #lacks} reads it: the item id (null when empty), and whether it is food or a cover block. */
+	/** One inventory slot as {@link #lacks} reads it. */
 	record Held(String id, boolean food, boolean coverBlock) {
 		static final Held EMPTY = new Held(null, false, false);
 
@@ -221,10 +210,7 @@ final class ReflexActions {
 		}
 	}
 
-	/**
-	 * {@link #lacks(ServerPlayer, ReflexSpec.Action)} over inventory slots 0..35 (0..8 the hotbar), the selected hotbar
-	 * slot and the offhand.
-	 */
+	/** Over inventory slots 0..35 (0..8 the hotbar), the selected hotbar slot and the offhand. */
 	static String lacks(ReflexSpec.Action action, java.util.function.IntFunction<Held> slots, int selected, Held offhand) {
 		String item = action.text("item");
 		return switch (action.type()) {
@@ -280,8 +266,9 @@ final class ReflexActions {
 	static final double GUARD_RANGE = 3.5D;
 	/** Widest spread of attackers, either side of the shield's facing, that one facing still covers (vanilla blocks to 90). */
 	static final double GUARD_SPREAD_DEGREES = 75.0D;
-	/** A melee mob's swing is followed by vanilla's 20-tick attack cooldown; a counter needs this many of them left. */
+	/** Vanilla's attack cooldown after a melee mob's swing. */
 	static final long RECOVERY_TICKS = 20L;
+	/** Cooldown ticks every close attacker must have left for a counter. */
 	static final long COUNTER_WINDOW_TICKS = 8L;
 	/** Ticks a counter may wait with the shield lowered for the swing to land before it raises the shield again. */
 	static final int COUNTER_LOWERED_TICKS = 3;
@@ -339,8 +326,7 @@ final class ReflexActions {
 			long now = player.level().getGameTime();
 			// A player holding a shield turns it to the shot about to land, not to whichever mob is nearest.
 			Entity shot = pinned ? null : ReflexSensors.incomingShot(player, SHIELD_SHOT_SECONDS);
-			// In flight it faces where the shot will touch the body (vanilla's block test); after, back along its line,
-			// toward the shooter, so the next draw stays in view.
+			// In flight it faces where the shot will touch the body (vanilla's block test); after, toward the shooter.
 			Vec3 meet = shot == null ? null : ReflexSensors.strikeFacing(player, shot);
 			if (shot != null) {
 				shotFrom = ReflexSensors.aimPoint(shot);
@@ -368,7 +354,7 @@ final class ReflexActions {
 				input.accept(aim);
 				return Step.running(held);
 			}
-			// Walking behind the shield: the action's keys, re-pressed for the shield's view so the body keeps its course.
+			// The action's keys, re-pressed for the shield's facing so the body keeps its course.
 			float[] keys = keysFor(below.forward(), below.strafe(), below.yaw(), aim.yaw());
 			int slot = hand == InteractionHand.OFF_HAND ? below.selectedSlot() : aim.selectedSlot();
 			input.accept(new AgentInputState(keys[0], keys[1], below.jump(), below.sneak(), false, false, true,
@@ -377,9 +363,7 @@ final class ReflexActions {
 		}
 
 		/**
-		 * One tick of a counter, or null to keep guarding. Starts only with the sword recharged, the shield in the
-		 * offhand, a hostile in reach and every attacker near inside its cooldown with {@link #COUNTER_WINDOW_TICKS} to go;
-		 * then the use key is released and the swing lands once the shield is down, as vanilla drops attack clicks while an
+		 * One tick of a counter, or null to keep guarding. The use key is released first: vanilla drops attack clicks while an
 		 * item is in use.
 		 */
 		private Step counter(ServerPlayer player, Entity focus, List<Mob> close, long now, Consumer<AgentInputState> input) {
@@ -420,10 +404,7 @@ final class ReflexActions {
 			return Step.running("lowering the shield to counter " + type(target));
 		}
 
-		/**
-		 * Where the shield faces with no shot coming: toward every hostile within {@link #GUARD_RANGE} when one facing
-		 * covers them all, else the nearest whose attack is not cooling down, else the condition's mob.
-		 */
+		/** With no shot coming: toward every close hostile when one facing covers them all, else the nearest not cooling down. */
 		private Vec3 guardPoint(ServerPlayer player, Entity focus, List<Mob> close, long now) {
 			Vec3 fallback = focus == null || !focus.isAlive() ? null : ReflexSensors.aimPoint(focus);
 			if (close.size() < 2) return fallback != null || close.isEmpty() ? fallback : ReflexSensors.aimPoint(close.getFirst());
@@ -459,7 +440,6 @@ final class ReflexActions {
 			return McCompat.swingJustStarted(mob);
 		}
 
-		/** Hostile mobs within {@link #GUARD_RANGE} that the player can see, nearest first. */
 		private static List<Mob> attackers(ServerPlayer player) {
 			List<Mob> mobs = new ArrayList<>(player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(GUARD_RANGE),
 					mob -> mob.isAlive() && ThreatPerception.isHostileTo(mob, player) && !mob.isInvisibleTo(player)
@@ -482,13 +462,9 @@ final class ReflexActions {
 		public long releaseGraceTicks() { return SHIELD_GRACE_TICKS; }
 	}
 
-	/**
-	 * Movement keys {forward, strafe} that move the body the same way as {@code forward}/{@code strafe} pressed while
-	 * facing {@code fromYaw}, now pressed while facing {@code toYaw}, retaining analog length and direction.
-	 */
+	/** Keys {forward, strafe} that, pressed facing {@code toYaw}, move the body as the given keys did facing {@code fromYaw}. */
 	static float[] keysFor(float forward, float strafe, float fromYaw, float toYaw) {
-		// Vanilla normalizes axes longer than one before movement. Rotate that effective input, so every
-		// orientation fits AgentInputState's axis bounds without clipping or snapping small analog movement.
+		// Vanilla normalizes input longer than one; rotating that keeps every facing inside the axis bounds.
 		double length = Math.hypot(forward, strafe);
 		if (length > 1.0D) { forward /= (float) length; strafe /= (float) length; }
 		double turn = Math.toRadians(fromYaw - toYaw);
@@ -509,7 +485,7 @@ final class ReflexActions {
 		private String coverNote;
 		private int hits;
 		private int guardTicks;
-		/** The hotbar slot selected when the firing began: a changed slot is named so the model's next use_item knows. */
+		/** The slot selected at the start: a changed slot is named so the model's next use_item knows. */
 		private int startSlot = -1;
 		static final int CROWD = 2;
 		static final double CROWD_RANGE = 4.0D;
@@ -517,7 +493,7 @@ final class ReflexActions {
 		private static final double SPAWNER_ACTIVATION_RANGE = 16.0D;
 		/** A backing-out run's length: sprint_away's own run, from the pack. */
 		static final double BACK_OUT_BLOCKS = 8.0D;
-		/** A failed back-out (no heading away) is not tried again until the body has moved this far from where it failed. */
+		/** A failed back-out is not retried until the body has moved this far from where it failed. */
 		static final double BACK_OUT_RETRY_BLOCKS = 3.0D;
 		private SprintAway backOut;
 		/** The shieldless answer to a ranged mob beyond reach: the same step across its shot line as the dodge rule. */
@@ -532,10 +508,7 @@ final class ReflexActions {
 		private String backOutNote;
 		/** This many of a melee mob's hits (after the body's armour) would kill the body: it backs away rather than trade. */
 		static final int WEAK_HITS = 3;
-		/**
-		 * A mob the body backed away from that kept pace (still within {@link #CLOSING_RANGE} when the run ended, or hit the
-		 * body during it): backing away from it again only turns the body's back, so defend fights it instead.
-		 */
+		/** A mob that kept pace with a back-out: running again only turns the body's back, so defend fights it. */
 		private int keptPace = -1;
 		private int backOutStartTick;
 
@@ -592,17 +565,14 @@ final class ReflexActions {
 		static final double SPRINT_FACTOR = 1.3D;
 
 		/**
-		 * Whether a body running at {@code bodySpeed} (a player's movement speed, sprint included) leaves behind a mob with
-		 * movement speed {@code mobSpeed}. The two are not the same unit: a mob's move control sets both its speed and its
-		 * forward input to that value (Mob.setSpeed), so it accelerates by the square, where a player's forward key is 1.
-		 * On flat ground a zombie (0.23) chases at 0.053, a baby zombie (0.345) at 0.119, a spider or enderman (0.3) at 0.09;
-		 * a player walks at 0.1 and sprints at 0.13.
+		 * Not the same unit: a mob's move control sets both its speed and its forward input to {@code mobSpeed} (Mob.setSpeed),
+		 * so it accelerates by the square. A zombie (0.23) chases at 0.053; a player walks at 0.1 and sprints at 0.13.
 		 */
 		static boolean outpaces(double bodySpeed, double mobSpeed) {
 			return mobSpeed * mobSpeed <= OUTPACE_SHARE * bodySpeed;
 		}
 
-		/** The body's movement speed on a run: sprinting when its food allows (as SprintAway runs), else walking. */
+		/** Sprinting when its food allows (as SprintAway runs), else walking. */
 		static double runSpeed(ServerPlayer player) {
 			double speed = player.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
 			double walk = player.isSprinting() ? speed / SPRINT_FACTOR : speed;
@@ -613,7 +583,7 @@ final class ReflexActions {
 		/** How far a melee mob after the body still counts as chasing it: a back-out leaves the pack about 8-9 blocks behind. */
 		static final double CHASE_RANGE = 16.0D;
 
-		/** A melee mob within {@link #CHASE_RANGE} has the body as its target (sight not needed: it is following it). */
+		/** A melee mob near has the body as its target (sight not needed: it is following it). */
 		static boolean chasing(ServerPlayer player) {
 			return nearestChaser(player, CHASE_RANGE) < CHASE_RANGE;
 		}
@@ -631,16 +601,11 @@ final class ReflexActions {
 			return backOut != null && retreat != Retreat.WEAK;
 		}
 
-		/**
-		 * Backing out, walling in or walking to cover: the body is already leaving the shot line. Stepping inland off a brink
-		 * (from a shooter or out of a melee mob's throw) or bracing on one counts too, and so does waiting to land after a
-		 * hit's hop there: a strafe would pull the body off the step that keeps it from the drop.
-		 */
+		/** The body is already leaving the shot line or holding off a brink: a strafe would pull it off that step. */
 		boolean movingBody() {
 			return backOut != null || walls != null || cover != null || inland != null || meleeInland != null || braceInPlace || landing;
 		}
 
-		/** Building a wall-in round the body now. */
 		boolean wallingIn() {
 			return walls != null;
 		}
@@ -658,12 +623,12 @@ final class ReflexActions {
 		static final int INLAND_WITHIN = 3;
 		/** Ticks a step inland may take before defend gives it up (a crouched step is about 1.3 blocks a second). */
 		static final int INLAND_TICKS = 60;
-		/** Where defend is stepping to before it walls in, off a brink under fire; null when not stepping. */
+		/** Where defend is stepping to off a brink before it walls in. */
 		private Vec3 inland;
 		private int inlandTicks;
-		/** Set during a tick: no stand off the brink was found, so the body braces where it is (the guard leans inland). */
+		/** No stand off the brink was found this tick, so the body braces where it is. */
 		private boolean braceInPlace;
-		/** Set during a tick: in the air after a hit off a brink, waiting to land before judging it. */
+		/** In the air after a hit off a brink this tick, waiting to land before judging it. */
 		private boolean landing;
 		/** Until this tick the body braces in place without looking again for a stand (the search reads many columns). */
 		private int braceUntil = Integer.MIN_VALUE;
@@ -686,9 +651,8 @@ final class ReflexActions {
 		}
 
 		/**
-		 * Off a brink before walls go up: a shooter beyond reach, blocks to build and a lethal or unseen drop within a shove
-		 * of where the body would stand. It steps crouched to the nearest seen stand on its level with no brink in reach,
-		 * then walls in there; with none in reach it braces where it stands. Null when the body may wall in where it is.
+		 * Off a brink before walls go up: steps crouched to the nearest seen stand with no brink in a shove's reach, else
+		 * braces. Null when the body may wall in where it is.
 		 */
 		private Step offBrink(ServerPlayer player, LivingEntity shooter, Consumer<AgentInputState> input, String done) {
 			inlandTouched = true;
@@ -719,8 +683,7 @@ final class ReflexActions {
 			}
 			double dx = inland.x - player.getX(), dz = inland.z - player.getZ();
 			if (dx * dx + dz * dz <= 0.15D * 0.15D || ++inlandTicks > INLAND_TICKS || Math.abs(player.getY() - inland.y) > 0.6D) {
-				// Arrived, out of time, or off the level: the wall-in judges the cell it stands on now. A step that did not
-				// arrive is not tried again at once (the same stand would be chosen): the body braces for a while instead.
+				// A step that did not arrive is not retried at once (the same stand would be chosen): the body braces instead.
 				boolean timedOut = inlandTicks > INLAND_TICKS && dx * dx + dz * dz > 0.15D * 0.15D;
 				boolean offLevel = Math.abs(player.getY() - inland.y) > 0.6D;
 				inland = null;
@@ -740,7 +703,7 @@ final class ReflexActions {
 			return Step.running(done + "; stepping inland off the edge to wall in from " + type(shooter));
 		}
 
-		/** Where defend is stepping to, off a brink before a melee mob's hit; null when not stepping. */
+		/** Where defend is stepping to off a brink before a melee mob's hit. */
 		private Vec3 meleeInland;
 		private int meleeInlandTicks;
 		/** Until this tick defend does not look again for a stand off the brink (none was in reach, or the step failed). */
@@ -748,7 +711,7 @@ final class ReflexActions {
 		private String meleeNote;
 		private int meleeSteps;
 
-		/** The focus as a melee mob after the body within {@link #CLOSING_RANGE}, or null (one whose target is kept by its brain). */
+		/** The focus as a melee mob after the body within {@link #CLOSING_RANGE}, or null. */
 		static Mob meleeFocus(ServerPlayer player, Entity focus) {
 			return focus instanceof Mob mob && mob.isAlive() && packMember(mob, player) && ThreatPerception.isHostileTo(mob, player)
 					&& player.distanceTo(mob) <= CLOSING_RANGE ? mob : null;
@@ -757,11 +720,8 @@ final class ReflexActions {
 		/** A melee hit's shove with no knockback of its own (a zombie's, a small magma cube's): the brace reach. */
 		static final double MELEE_SHOVE = 1.4D;
 		/**
-		 * reflex.throwRoom: runs from melee stop with a throw's room of floor left before an edge. Traced Nether fight rooms
-		 * (6 Dec, wither skeletons and zombified piglins, 83 unblocked hits on a standing body): a hit threw the body a median
-		 * 1.45 blocks and 2.7 at the 90th percentile. All 15 falls into lava came within 1.5 s of a hit, 11 of them after a run
-		 * to the walkway's dead end and a step in that left it about 1.5 from the edge. The step in keeps MELEE_SHOVE: planning
-		 * it for 2.7 found no stand on a 3-wide walkway and the body fought at the brink instead (step-ins 101 v 27 fights).
+		 * reflex.throwRoom: runs from melee stop with a throw's room of floor left before an edge. A melee hit throws a standing
+		 * body about 1.45 blocks, 2.7 at the 90th percentile; the step in keeps MELEE_SHOVE, or a 3-wide walkway has no stand.
 		 */
 		static boolean throwRoom = dev.agaminggod.mineagen.server.Switches.get("reflex.throwRoom");
 		/** Cells of floor a run from melee keeps ahead of it before a lethal edge: the 2.7 throw, rounded up, and one. */
@@ -772,7 +732,6 @@ final class ReflexActions {
 		/** Ticks a step in off an edge may take: behind a raised shield the body walks at a fifth of its pace. */
 		static final int MELEE_INLAND_TICKS = 120;
 
-		/** How far {@code mob}'s hit can throw the body, from the knockback the game gives its attack. */
 		static double throwReach(Mob mob) {
 			var knockback = net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_KNOCKBACK;
 			double strength = mob.getAttributes().hasAttribute(knockback) ? mob.getAttributeValue(knockback) : 0.0D;
@@ -780,12 +739,8 @@ final class ReflexActions {
 		}
 
 		/**
-		 * Off a brink before a melee mob's hit. A hit the shield takes throws nothing; one that lands throws the body away
-		 * from the mob, a hoglin's nearly four blocks. With lava, the void or a killing fall within that throw on the side
-		 * away from the mob, the body walks to the nearest seen stand on its level clear of it, behind its raised shield and
-		 * without swinging (a swing lowers the shield); with no shield it steps crouched and swings as it goes. Five of
-		 * twelve traced Nether deaths were a magma cube or hoglin throwing the body off a ledge into lava while defend traded
-		 * blows where it stood. Null when the body may fight where it stands.
+		 * Off a brink before a melee mob's hit (a hoglin throws nearly four blocks): walks to a stand clear of the throw behind
+		 * the shield without swinging (a swing lowers it), or crouched and swinging with none. Null to fight where it stands.
 		 */
 		private Step meleeOffBrink(Context context, Mob mob, LivingEntity target, Swing swing, int slot, boolean shield,
 				Consumer<AgentInputState> input, String done) {
@@ -820,7 +775,6 @@ final class ReflexActions {
 			dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.braceArmed(player);
 			String why = "; stepping in off " + meleeNote;
 			if (shield) {
-				// The shield's walk: keys toward the stand as seen from the current view, re-pressed for the shield's aim.
 				float[] keys = dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.keysToward(player.getYRot(), dx, dz);
 				AgentInputState walk = new AgentInputState(keys[0], keys[1], false, false, false, false, false, player.getYRot(), player.getXRot(),
 						player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND);
@@ -870,9 +824,7 @@ final class ReflexActions {
 				return built.status() == ReflexScheduler.ActionStatus.DONE ? Step.done(built.detail()) : Step.failed(built.detail());
 			}
 			List<Mob> crowd = meleeNear(player, CROWD_RANGE);
-			// One melee mob coming at a body it would kill in WEAK_HITS hits is backed away from too, before the hit lands:
-			// a trade of blows at that health is lost (gate2A-2, gate2A-8: 8-9 health and no food, a zombie walked up while
-			// the model thought and its first hits began the end).
+			// One melee mob that would kill the body in WEAK_HITS hits is backed away from before it lands: that trade is lost.
 			Mob closing = closingMelee(player);
 			if (backOut == null && canBackOut(player)) {
 				if (closing != null || !crowd.isEmpty()) lookForSpawner(player, context.memory());
@@ -889,8 +841,7 @@ final class ReflexActions {
 					if (outmatching != null) startBackOut(player, Retreat.WEAK, outmatching, null);
 				}
 			}
-			// Backing away from one mob that still lands hits keeps pace after all (food ran out mid-run, rough ground):
-			// the run stops and defend fights it below this tick.
+			// A mob that still lands hits during a back-out kept pace: stop and fight it below this tick.
 			if (backOut != null && retreat == Retreat.WEAK && crowd.size() < CROWD && player.getLastHurtByMob() instanceof Mob hitter
 					&& player.getLastHurtByMobTimestamp() > backOutStartTick && closing == hitter) {
 				backOut.end(player);
@@ -956,16 +907,12 @@ final class ReflexActions {
 				return Step.running(done + "; fighting " + type(target));
 			}
 			LivingEntity shooter = shooterBeyondReach(player, context.focus(), player.getInventory().getItem(slot));
-			// Shot at counts as under fire, not only hit: a body that steps off each arrow may never take the hit that started
-			// the walls or the walk to cover, and stood dodging volleys while a zombie came on (cover-zombie: cover reached in
-			// 10 of 10 runs before the dodge, 1 of 10 with it).
+			// Shot at counts as under fire, not only hit: a body that dodges each arrow may never take the hit that starts cover.
 			if (shooter == null) shooter = shootingBeyondReach(player, player.getInventory().getItem(slot));
-			// Between draws too: one that drew lately is still shooting, as one that hit lately is (cover room, 24 Nov).
+			// Between draws too: one that drew lately is still shooting.
 			if (shooter == null && context.memory() != null) shooter = drewBeyondReach(player, context.memory(), player.getInventory().getItem(slot));
 			boolean canWall = PlaceBlock.blockSlot(player, null) >= 0 && nearestChaser(player, PACK_RANGE) >= PACK_RANGE;
-			// A shield faces one shooter at a time. With two or more beyond reach in sight, the others hit it side-on: in real
-			// fortress games (25 Nov) the shield stayed up under 3 to 5 blazes and the body lost 10 health in a second, and
-			// the walls went up only once the shield broke, at 8 health. So the body walls in as it does with no shield.
+			// A shield faces one shooter at a time: with two or more beyond reach the others hit it side-on, so the body walls in.
 			boolean outgunned = shield && (walls != null || shooter != null && canWall && cover == null && player.tickCount >= coverRetryTick
 					&& shootersBeyondReach(player, player.getInventory().getItem(slot)) >= SHIELD_SHOOTERS);
 			if (shield && !outgunned) {
@@ -973,8 +920,7 @@ final class ReflexActions {
 				if (held.status() == ReflexScheduler.ActionStatus.RUNNING) guardTicks++;
 				return Step.running(done + "; " + held.detail());
 			}
-			// A ranged mob beyond reach that is the focus but has not hit yet: on a lip its first hit is the fall (four
-			// traced lava-sea deaths: the first fireball knocked the body off), so the step inland does not wait for it.
+			// A ranged focus that has not hit yet: on a lip its first hit is the fall, so the step inland does not wait for it.
 			LivingEntity ranged = shooter != null ? shooter : rangedBeyondReach(player, context.focus(), player.getInventory().getItem(slot));
 			// With a melee mob near, defend's other answers come first: no crouched step with a zombie at the body's back.
 			if (ranged == null || walls != null || nearestChaser(player, PACK_RANGE) < PACK_RANGE) inland = null;
@@ -1028,10 +974,7 @@ final class ReflexActions {
 			return Step.running(done + "; no shield, facing the attacker" + (coverNote == null ? "" : "; cover: " + coverNote));
 		}
 
-		/**
-		 * The ranged attacker (or a shot's shooter) that hit the body within {@link #UNDER_FIRE_TICKS} and stands beyond the
-		 * weapon's reach, or null. In reach, or not the one that hit it, defend goes on as before.
-		 */
+		/** The ranged attacker (or a shot's shooter) that hit the body within {@link #UNDER_FIRE_TICKS} and stands beyond reach. */
 		static LivingEntity shooterBeyondReach(ServerPlayer player, Entity focus, ItemStack weapon) {
 			Entity source = focus instanceof Projectile shot ? shot.getOwner() : focus;
 			LivingEntity attacker = player.getLastHurtByMob();
@@ -1041,10 +984,7 @@ final class ReflexActions {
 			return player.getAttackRangeWith(weapon).isInRange(player, living.getBoundingBox(), 0.0D) ? null : living;
 		}
 
-		/**
-		 * The nearest ranged mob in sight of the body that is shooting at it now (a bow drawn or a loaded crossbow aimed,
-		 * {@link ReflexSensors#shotComing}) and stands beyond the weapon's reach, or null: under fire before any hit lands.
-		 */
+		/** A ranged mob beyond reach shooting at the body now: under fire before any hit lands. */
 		static LivingEntity shootingBeyondReach(ServerPlayer player, ItemStack weapon) {
 			for (Mob mob : watchers(player)) {
 				if (!ThreatPerception.isRanged(mob) || !ReflexSensors.shotComing(mob, player)) continue;
@@ -1053,7 +993,6 @@ final class ReflexActions {
 			return null;
 		}
 
-		/** The ranged mob that drew at the body within {@link #UNDER_FIRE_TICKS} and stands beyond the weapon's reach, or null. */
 		static LivingEntity drewBeyondReach(ServerPlayer player, ReflexSensors.Memory memory, ItemStack weapon) {
 			Mob drew = memory.drewWithin(player, UNDER_FIRE_TICKS);
 			if (drew == null || !ThreatPerception.isRanged(drew)) return null;
@@ -1063,7 +1002,6 @@ final class ReflexActions {
 		/** Shooters beyond reach that make a shield no cover: it faces one, the others hit it side-on. */
 		static final int SHIELD_SHOOTERS = 2;
 
-		/** Ranged mobs in sight of the body that stand beyond the weapon's reach. */
 		static int shootersBeyondReach(ServerPlayer player, ItemStack weapon) {
 			int count = 0;
 			for (Mob mob : watchers(player)) {
@@ -1072,21 +1010,15 @@ final class ReflexActions {
 			return count;
 		}
 
-		/** The focus (or a shot's shooter) when it is a ranged mob standing beyond the weapon's reach, hit or not; else null. */
 		static LivingEntity rangedBeyondReach(ServerPlayer player, Entity focus, ItemStack weapon) {
 			Entity source = focus instanceof Projectile shot ? shot.getOwner() : focus;
 			if (!(source instanceof Mob mob) || !mob.isAlive() || !ThreatPerception.isRanged(mob)) return null;
 			return player.getAttackRangeWith(weapon).isInRange(player, mob.getBoundingBox(), 0.0D) ? null : mob;
 		}
 
-		/** A mob defend can hit now and the point of its hitbox the swing aims at. */
 		record Swing(LivingEntity target, Vec3 aim) { }
 
-		/**
-		 * The attacker if a swing can hit it, else the nearest hostile a swing can hit, else null. A swing can hit a mob
-		 * when part of its hitbox is in the weapon's reach with no block between it and the eye: the eye seeing the mob's
-		 * eye is not enough, since round a corner its middle can sit behind the stone while its head shows.
-		 */
+		/** The attacker if a swing can hit it, else the nearest hostile a swing can hit. */
 		private static Swing inReach(ServerPlayer player, Entity focus, ItemStack weapon) {
 			if (focus instanceof LivingEntity living && living.isAlive()) {
 				Vec3 aim = swingPoint(player, living, weapon);
@@ -1106,7 +1038,7 @@ final class ReflexActions {
 			return nearest;
 		}
 
-		/** The visible point of the mob's hitbox within the weapon's reach (fight_target's test), or null. */
+		/** The visible point of the mob's hitbox in reach (fight_target's test): round a corner its middle can hide. */
 		static Vec3 swingPoint(ServerPlayer player, LivingEntity mob, ItemStack weapon) {
 			var range = player.getAttackRangeWith(weapon);
 			if (!range.isInRange(player, mob.getBoundingBox(), 0.0D)) return null;
@@ -1128,7 +1060,7 @@ final class ReflexActions {
 		private static final int APPROACH_TICKS = 20;
 		private int hits;
 		private int waited;
-		/** The hotbar weapon a player swaps to before swinging (sword over axe over tool), chosen once per firing. */
+		/** Sword over axe over tool, chosen once per firing. */
 		private int weapon = -1;
 
 		@Override
@@ -1166,7 +1098,6 @@ final class ReflexActions {
 		}
 	}
 
-	/** The dragon part a swing aims at: the head when in reach, else the nearest part in reach, else the head. */
 	static Entity dragonPart(ServerPlayer player, EnderDragon dragon) {
 		var range = player.getAttackRangeWith(player.getMainHandItem());
 		Entity best = null;
@@ -1231,12 +1162,8 @@ final class ReflexActions {
 	}
 
 	/**
-	 * Without a shield, step across a drawn bow's line as a player does: strafe perpendicular to the shooter from a few
-	 * ticks before release until shortly after it; the next draw keeps the way the body already runs, else takes the other way. A skeleton leads a moving target
-	 * only by its velocity at release, so a strafe that keeps going after release carries the body off the arrow's line.
-	 * Footing is checked like any step ({@link SafeStep#heading}: no drop over one block, no lava, fire or void); with no
-	 * safe side the body stands facing the shooter. A melee mob in reach is swung at while stepping, as a player strafes.
-	 * A hold: one firing covers a volley (its release grace bridges the gap between draws), and its maxS ends it done.
+	 * Without a shield, strafe across a drawn bow's line from before release until after it. A skeleton leads a moving
+	 * target only by its velocity at release, so a strafe that keeps going carries the body off the arrow's line.
 	 */
 	static final class Dodge implements Behaviour {
 		/** Headings tried around the chosen side: square across the line first, then angled off it. */
@@ -1247,15 +1174,10 @@ final class ReflexActions {
 		static final int MOVE_AFTER_TICKS = 12;
 		/** Ticks a firing holds after its condition clears: a second skeleton's draw or the next shot falls inside it. */
 		static final long GRACE_TICKS = 30L;
-		/**
-		 * Per body, the draw last answered and the side it was answered with. Every dodge (the rule's and defend's) reads the
-		 * same entry, so one draw gets one side however many firings start during it, and the next draw the side the body
-		 * already runs toward, else the other side.
-		 */
+		/** Per body, shared by every dodge, so one draw gets one side however many firings start during it. */
 		private static final Map<java.util.UUID, Answer> ANSWERED = new java.util.concurrent.ConcurrentHashMap<>();
 		/** Per body, the game tick any dodge last saw a shot coming or in flight: a loaded crossbow's hold has no draw start. */
 		private static final Map<java.util.UUID, Long> SEEN = new java.util.concurrent.ConcurrentHashMap<>();
-		/** A draw by its shooter and the game tick it began, and the side that met it. */
 		record Answer(int shooterId, long drawStart, int side) { }
 		private int side;
 		private int lastThreatTick = Integer.MIN_VALUE;
@@ -1267,7 +1189,7 @@ final class ReflexActions {
 		private Answer runFor;
 		private int runSide;
 
-		/** Minecraft yaw of the heading square across the line from {@code body} to {@code shooter}: side +1 or -1. */
+		/** Yaw square across the line from {@code body} to {@code shooter}, side +1 or -1. */
 		static float sideYaw(Vec3 body, Vec3 shooter, int side) {
 			double dx = shooter.x - body.x, dz = shooter.z - body.z;
 			float toward = (float) Math.toDegrees(Math.atan2(-dx, dz));
@@ -1277,10 +1199,7 @@ final class ReflexActions {
 		/** Ground speed (blocks a tick, after friction) past which the body counts as already running a step. */
 		static final double RUNNING_SPEED = 0.05D;
 
-		/**
-		 * The side for a new draw by the archer at {@code shooter}: the side whose step runs closest to the body's current
-		 * {@code velocity} when it is already running, so it keeps crossing the shot before; else {@code fallback}.
-		 */
+		/** For a new draw, the side closest to the way the body already runs, else {@code fallback}. */
 		static int continuingSide(Vec3 body, Vec3 shooter, Vec3 velocity, int fallback) {
 			if (Math.hypot(velocity.x, velocity.z) < RUNNING_SPEED) return fallback;
 			float running = (float) Math.toDegrees(Math.atan2(-velocity.x, velocity.z));
@@ -1289,20 +1208,16 @@ final class ReflexActions {
 			return plus <= minus ? 1 : -1;
 		}
 
-		/** The side after {@code previous}: the other one, or +1 the first time. */
 		static int nextSide(int previous) {
 			return previous == 0 ? 1 : -previous;
 		}
 
-		/** {@code preferred} when its footing is safe, else the other side when its is, else 0 (stand). */
+		/** {@code preferred} when its footing is safe, else the other side, else 0 (stand). */
 		static int chooseSide(int preferred, java.util.function.IntPredicate safe) {
 			return chooseSide(preferred, safe, safe);
 		}
 
-		/**
-		 * As above, preferring a side whose step keeps the knockback margin ({@code marginSafe}) over one with plain safe
-		 * footing: a side along a lava edge is taken only when the other side has no better footing.
-		 */
+		/** As above, preferring a side that keeps the knockback margin over one with plain safe footing. */
 		static int chooseSide(int preferred, java.util.function.IntPredicate marginSafe, java.util.function.IntPredicate safe) {
 			if (marginSafe.test(preferred)) return preferred;
 			if (marginSafe.test(-preferred)) return -preferred;
@@ -1310,10 +1225,7 @@ final class ReflexActions {
 			return safe.test(-preferred) ? -preferred : 0;
 		}
 
-		/**
-		 * The side for the draw {@code shooterId} began at {@code drawStart}, given the last answered draw: that draw keeps
-		 * its side, a new one takes the other side.
-		 */
+		/** The answered draw keeps its side; a new one takes the other side. */
 		static Answer answer(Answer last, int shooterId, long drawStart) {
 			// A tick either way is the same draw: the mob and the body tick in either order within one server tick.
 			if (last != null && last.shooterId() == shooterId && Math.abs(last.drawStart() - drawStart) <= 1L) return last;
@@ -1321,9 +1233,8 @@ final class ReflexActions {
 		}
 
 		/**
-		 * The side for a shot with no draw start (a loaded crossbow held at the body): the answer already given to this
-		 * shooter while any dodge saw its shot coming within {@link #MOVE_AFTER_TICKS} ticks, else a new one (the other side).
-		 * Between two crossbow shots the reload (25 ticks) is a gap, so each loaded hold is its own shot.
+		 * A shot with no draw start (a loaded crossbow): keeps the answer while its shot was seen within
+		 * {@link #MOVE_AFTER_TICKS}; the 25-tick reload is a gap, so each loaded hold is its own shot.
 		 */
 		static Answer held(Answer last, int shooterId, long now, long lastSeen) {
 			if (last != null && last.shooterId() == shooterId && now - lastSeen <= MOVE_AFTER_TICKS) return last;
@@ -1335,17 +1246,15 @@ final class ReflexActions {
 			ServerPlayer player = context.player();
 			Entity focus = context.focus() != null && context.focus().isAlive() ? context.focus() : null;
 			Entity from = focus instanceof Projectile shot && shot.getOwner() != null ? shot.getOwner() : focus;
-			// Two archers drawing at once: the draw already answered is answered until it ends. The focus is the nearer of the
-			// two, and following it as the strafe changes which is nearer flipped the side back and forth on both lines.
+			// Two archers drawing at once: keep answering the draw already answered, or the side flips as the nearer one changes.
 			if (shooter instanceof Mob answering && answering != from && answering.isAlive() && !(focus instanceof Projectile)
 					&& from instanceof Mob && ReflexSensors.shotComing(answering, player)) {
 				from = answering;
 				focus = answering;
 			}
 			if (from != null) shooter = from;
-			// Only a live threat keeps the strafe going: the engine hands a firing its last focus while the condition is false,
-			// a skeleton between draws or an arrow stuck in the ground. A loaded crossbow aimed at the body is one too (the
-			// drawn condition reads it), held 20-39 ticks before the bolt flies.
+			// Only a live threat keeps the strafe going (the engine hands a firing its last focus while the condition is false).
+			// A loaded crossbow aimed at the body counts, held 20-39 ticks before the bolt flies.
 			boolean drawing = from instanceof Mob mob && ReflexSensors.shotComing(mob, player);
 			boolean flying = focus instanceof Projectile shot && ReflexSensors.inFlight(shot);
 			if (drawing || flying) {
@@ -1357,9 +1266,8 @@ final class ReflexActions {
 				Answer now = drawer != null && drawer.isUsingItem() ? answer(last, drawer.getId(), gameTime - drawer.getTicksUsingItem())
 						: drawer != null ? held(last, drawer.getId(), gameTime, seen == null ? Long.MIN_VALUE / 2 : seen)
 						: last != null ? last : answer(null, from == null ? -1 : from.getId(), Long.MIN_VALUE);
-				// A new draw keeps the body running the way it already runs when that also crosses the new line: turning back
-				// stalls it while the last arrow is still in flight (archers-zombie trace: 61% of shots hit the body when it
-				// moved under half a block across the line during the flight, 3% at 1.5 blocks or more).
+				// A new draw keeps the way the body already runs when that also crosses the new line: turning back stalls it
+				// while the last arrow is still in flight.
 				if (now != last && from != null) {
 					int keep = continuingSide(player.position(), from.position(), player.getDeltaMovement(), now.side());
 					if (keep != now.side()) now = new Answer(now.shooterId(), now.drawStart(), keep);
@@ -1403,15 +1311,12 @@ final class ReflexActions {
 				headings[candidate + 1] = SafeStep.heading(player, sideYaw(body, at, candidate), OFFSETS, candidate == running ? lastHeading : null,
 						List.of(yaw -> SafeStep.edgeWithin(player, yaw, RUN_CELLS)), MAX_DROP, true);
 			}
-			// SafeStep tries the knockback margin first: a heading that passes canStep kept it. The shot it steps from knocks
-			// the body back from any range, so the margin holds however far the archer stands.
+			// A heading that passes canStep kept the knockback margin; a shot knocks back from any range, so it always applies.
 			java.util.function.IntPredicate marginSafe = candidate -> headings[candidate + 1] != null && SafeStep.canStep(player, headings[candidate + 1], true);
-			// A sprint runs 4 to 5 blocks a draw: a side whose run keeps clear of an edge goes first, so the body is not carried
-			// onto a rim where the next hit knocks it off (archers-zombie: every death today, 4 of 4, a fall off a platform edge).
+			// A sprint runs 4 to 5 blocks a draw: a side whose run keeps clear of an edge goes first, off rims the next hit tips.
 			java.util.function.IntPredicate clearRun = candidate -> marginSafe.test(candidate) && !SafeStep.edgeWithin(player, headings[candidate + 1], RUN_CELLS);
-			// The side picked for a draw holds for that draw while it keeps the margin and is no worse than the other: chosen
-			// afresh each tick, the run away from one side's edge clears that side once the edge is 5 cells off and turns the
-			// body back toward it. A held side whose run now meets an edge gives way to a clear one.
+			// A draw's side holds while it keeps the margin and is no worse than the other: chosen afresh each tick, the run
+			// away from one edge would turn back toward it once 5 cells off.
 			boolean hold = sameDraw && marginSafe.test(runSide) && (clearRun.test(runSide) || !clearRun.test(-runSide));
 			int chosen = hold ? runSide
 					: clearRun.test(side) ? side : clearRun.test(-side) ? -side
@@ -1419,10 +1324,8 @@ final class ReflexActions {
 			runFor = draw;
 			runSide = chosen;
 			Float heading = chosen == 0 ? null : headings[chosen + 1];
-			// On a rim with the shooter inland, neither side keeps the knockback margin and the step ran along the rim, where
-			// the next hit knocked the body off (archers-zombie: the last deaths, a fall off the west rim after an arrow). A
-			// heading angled inland toward the shooter that keeps the margin gets it off the rim, still moving across the shot.
-			// Only off a rim: with no step at all (a 1-wide tunnel along the shot) the body still stands facing the shooter.
+			// On a rim with the shooter inland neither side keeps the margin, and a step along the rim gets knocked off: angle
+			// inland toward the shooter instead, still across the shot.
 			if (heading != null && !SafeStep.canStep(player, heading, true)) {
 				Float inland = offRim(player, body, at, chosen);
 				if (inland != null) heading = inland;
@@ -1436,15 +1339,12 @@ final class ReflexActions {
 			lastHeading = heading;
 			// A one-block rise on the step is jumped, as a running player does; walked into, it would stop the body on the line.
 			boolean jump = player.onGround() && SafeStep.jumpAhead(player, heading);
-			// Not from a crossbow mob: it holds a loaded shot up to 39 ticks, and the firing ends 30 ticks after the shooter
-			// leaves the view a sprint turns away from, so against one the body strafes facing it, as before.
+			// Not from a crossbow mob: it holds a loaded shot up to 39 ticks, longer than the firing's 30-tick grace once a
+			// sprint turns it out of view, so the body strafes facing it.
 			if (melee == null && canSprint(player) && !(shooter instanceof CrossbowAttackMob)) {
-				// Nothing to swing at: the body turns along the step and sprints it, as a player runs across a shot, 1.3 times
-				// as far in the arrow's flight as a strafe facing the archer (walking pace: 41% of shots that flew under a
-				// second hit the body, at 1-1.5 blocks across 11%).
-				// While the body turns, forward and strafe split the step so it still runs along the checked heading, not
-				// along a view the turn has left up to 45 degrees short of it (toward the archer, onto unchecked ground). A jump
-				// onto a rise is walked: a sprint-jump carries past the two cells the footing check looked at.
+				// Nothing to swing at: turn along the step and sprint it, 1.3 times as far in the arrow's flight as a strafe.
+				// While turning, forward and strafe split the step so it stays on the checked heading. A jump onto a rise is
+				// walked: a sprint-jump carries past the two cells the footing check looked at.
 				float yaw = AgentInputStates.turnYaw(player.getYRot(), heading);
 				float error = AgentInputStates.shortestAngleDelta(yaw, heading);
 				float turn = (float) Math.toRadians(error);
@@ -1465,10 +1365,7 @@ final class ReflexActions {
 		/** How far a step off a rim turns from square toward the shooter: 30 degrees off its line, still across it. */
 		static final float RIM_TURN = 60.0F;
 
-		/**
-		 * A heading off a rim, turned from square toward the shooter (inland when the drop is behind the body), that keeps
-		 * the knockback margin and safe footing, tried on the given side first; or null.
-		 */
+		/** A heading off a rim, turned toward the shooter, that keeps the knockback margin; the given side first. */
 		private static Float offRim(ServerPlayer player, Vec3 body, Vec3 at, int side) {
 			for (int candidate : new int[]{side, -side}) {
 				float yaw = Mth.wrapDegrees(sideYaw(body, at, candidate) - RIM_TURN * candidate);
@@ -1478,7 +1375,6 @@ final class ReflexActions {
 			return null;
 		}
 
-		/** The nearest hostile a swing of {@code weapon} reaches now (defend's reach test), or null. */
 		private static LivingEntity meleeInReach(ServerPlayer player, ItemStack weapon) {
 			LivingEntity nearest = null;
 			double best = Double.POSITIVE_INFINITY;
@@ -1502,7 +1398,7 @@ final class ReflexActions {
 		@Override
 		public long releaseGraceTicks() { return GRACE_TICKS; }
 
-		/** Between shots it only watches: a lower rule (defend's swing at a zombie) may take the body until the next draw. */
+		/** Between shots it only watches: a lower rule may take the body until the next draw. */
 		@Override
 		public boolean settled() { return betweenShots; }
 
@@ -1511,14 +1407,9 @@ final class ReflexActions {
 		public boolean doneAtMaxS() { return true; }
 	}
 
-	/**
-	 * Eat the food a player would pick now, from the offhand or the hotbar: the one that fills the hunger gap best with
-	 * the most saturation and the least waste. Foods with a harmful effect (rotten flesh, spider eyes, poisonous potatoes,
-	 * pufferfish, suspicious stew) or a side effect (chorus fruit teleports) are eaten only when nothing else is held,
-	 * and golden apples are kept for low health ({@link #bestFood}).
-	 */
+	/** Eat the food a player would pick now from the offhand or hotbar ({@link #bestFood}). */
 	static final class Eat implements Behaviour {
-		/** Use held this long without the body starting to eat is a failed meal, not a wait (eating starts on the first tick). */
+		/** Use held this long without eating starting is a failed meal (eating starts on the first tick). */
 		static final int START_TICKS = 10;
 		/** Facing within this of the chosen look counts as there; the use key goes down only then. */
 		static final float AIM_TOLERANCE_DEGREES = 2.0F;
@@ -1545,9 +1436,7 @@ final class ReflexActions {
 				ItemStack stack = hand == InteractionHand.OFF_HAND ? player.getOffhandItem() : player.getInventory().getItem(slot);
 				item = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
 				count = stack.getCount();
-				// Use goes to what the crosshair is on before the food (a table opens, a villager trades), so a player
-				// turns from it first. Live playtest: 32 eats in a row faced the crafting table just placed, reopened it
-				// every few ticks and timed out, with the bread craft paused under them for minutes.
+				// Use goes to what the crosshair is on before the food (a table opens, a villager trades), so turn from it first.
 				float[] clear = clearLook(player);
 				lookYaw = clear[0];
 				lookPitch = clear[1];
@@ -1571,11 +1460,7 @@ final class ReflexActions {
 			return Step.running((aimed ? "eating " : "turning to eat ") + item);
 		}
 
-		/**
-		 * The look to eat with: the current one when use would reach no block or entity that answers it, else the first
-		 * clear one of looking up, down, then around at eye level and half up. With none clear, the current look (the meal
-		 * then fails fast and says what is in the way instead of holding the body).
-		 */
+		/** The current look if use reaches nothing that answers it, else the first clear one of up, down, then around. */
 		static float[] clearLook(ServerPlayer player) {
 			float yaw = player.getYRot();
 			float pitch = player.getXRot();
@@ -1589,7 +1474,7 @@ final class ReflexActions {
 			return new float[] {yaw, pitch};
 		}
 
-		/** What a use press at this look would act on instead of eating (a block with a use, an entity), or null for none. */
+		/** What a use press at this look would act on instead of eating, or null. */
 		static String useTarget(ServerPlayer player, float yaw, float pitch) {
 			Vec3 eye = player.getEyePosition();
 			Vec3 direction = Vec3.directionFromRotation(pitch, yaw);
@@ -1629,10 +1514,8 @@ final class ReflexActions {
 				"minecraft:pufferfish", "minecraft:suspicious_stew", "minecraft:chorus_fruit", "minecraft:chicken");
 		/** Kept for healing: their absorption and regeneration are worth far more than their hunger points. */
 		static final Set<String> HEALING_FOODS = Set.of("minecraft:golden_apple", "minecraft:enchanted_golden_apple");
-		/** At or below this health a golden apple is the right thing to eat. */
 		static final float HEALING_FOOD_HEALTH = 8.0F;
 
-		/** One hand or hotbar slot as the food choice reads it; {@link #NONE} when it holds nothing edible now. */
 		record FoodOption(String id, int nutrition, float saturation) {
 			static final FoodOption NONE = new FoodOption(null, 0, 0.0F);
 
@@ -1643,9 +1526,8 @@ final class ReflexActions {
 		}
 
 		/**
-		 * The index of the food to eat among hotbar slots 0..8 and the offhand (9), or -1 for none. Ordinary food scores
-		 * the hunger it fills plus its saturation minus half the hunger it wastes; healing foods come next (first at low
-		 * health), and last-resort foods only when nothing else is held. Ties keep the offhand, then the lower slot.
+		 * Index among hotbar 0..8 and offhand 9, or -1. Scores hunger filled plus saturation minus half the waste; healing
+		 * foods win at low health and rank below ordinary food otherwise; last-resort foods only when nothing else is held.
 		 */
 		static int bestFood(List<FoodOption> options, int hungerGap, float health) {
 			int best = -1;
@@ -1675,10 +1557,8 @@ final class ReflexActions {
 	}
 
 	/**
-	 * Pick the slot with the named item or the best tool of a kind ("any": the kind that just broke). In the hotbar it is
-	 * one number key; in the main inventory the screen opens, the stack is swapped into the hotbar with its number key,
-	 * and the screen closes, paced as a player does it (the body stands still while the screen is open). A tool at or
-	 * below a holding tool_low threshold is not a replacement.
+	 * Pick the named item or the best tool of a kind ("any": the kind that just broke). From the main inventory the screen
+	 * opens and the stack is swapped into the hotbar, paced as a player does it.
 	 */
 	static final class Select implements Behaviour {
 		/** Same pacing as the select_tool transaction: the screen is shown 2 ticks before the swap and 2 after. */
@@ -1767,10 +1647,7 @@ final class ReflexActions {
 			return best;
 		}
 
-		/**
-		 * The hotbar slot the stack goes to: the held slot when it is empty or holds the worn tool being replaced (the
-		 * worn one goes back into the inventory), else an empty hotbar slot, else the held slot.
-		 */
+		/** The held slot when empty or holding the worn tool being replaced, else an empty hotbar slot, else the held slot. */
 		private static int hotbarFor(ServerPlayer player, String kind, int low) {
 			int selected = player.getInventory().getSelectedSlot();
 			ItemStack held = player.getInventory().getItem(selected);
@@ -1805,9 +1682,8 @@ final class ReflexActions {
 	}
 
 	/**
-	 * Walk to a dropped item a few blocks away (the focus of item_nearby, else the nearest one in view) and let vanilla
-	 * pick it up on contact. A short straight walk over known safe footing, jumping a one-block step; anything farther or
-	 * blocked fails back to the program.
+	 * Walk straight to a dropped item a few blocks away over safe footing and let vanilla pick it up on contact; anything
+	 * farther or blocked fails back to the program.
 	 */
 	static final class Pickup implements Behaviour {
 		private final double within;
@@ -1881,11 +1757,8 @@ final class ReflexActions {
 	}
 
 	/**
-	 * The owed-drops habit (issue #2, 1b): walk to the drops a kill left behind (a hostile was near when the fight ended,
-	 * or the model moved on) by pick_up_item's own route, throwing junk for room, for at most {@link #COLLECT_MS}, then
-	 * walk back to where the body stood. Each drop is tried once. A hostile coming near stops the collecting and the body
-	 * walks back. It always ends DONE with what it picked up and left: an empty pass is not a failure, so a run of them
-	 * never switches the rule off. drops_owed holds only for an idle body, so it never pauses the agent's own action.
+	 * Walk to the drops a kill left behind by pick_up_item's route, then back to where the body stood; a hostile near stops
+	 * it. Always DONE: an empty pass is not a failure, so a run of them never switches the rule off.
 	 */
 	static final class CollectDrops implements Behaviour {
 		static final long COLLECT_MS = 12_000L;
@@ -1906,7 +1779,7 @@ final class ReflexActions {
 				if (owed.isEmpty()) return Step.done("no owed drop left");
 				dev.agaminggod.mineagen.server.perception.ObservedDrops.tried(player, owed);
 				start = player.position();
-				// The body's own kill loot, as the pickup reflex takes items; room is made from junk only.
+				// Room is made from junk only.
 				collector = new dev.agaminggod.mineagen.server.runtime.controller.KillDropCollector(owed, null, now, COLLECT_MS)
 						.makingRoom(ignored -> true);
 			}
@@ -1923,10 +1796,7 @@ final class ReflexActions {
 			return walkBack(player, now);
 		}
 
-		/**
-		 * The walk back to where the pass started. The engine reads a new firing's first-tick status only on its next
-		 * tick, so a pass that already finished (at its start, nothing to walk) gives its done step again.
-		 */
+		/** The engine reads a firing's first-tick status only a tick later, so a pass already finished repeats its done step. */
 		Step walkBack(ServerPlayer player, long now) {
 			if (back == null) return Step.done(finished == null ? "owed drops: " + summary : finished);
 			var walked = back.tick(player, now);
@@ -1951,10 +1821,7 @@ final class ReflexActions {
 			return pass;
 		}
 
-		/**
-		 * The collector's notes as counts, so the firing detail (cut at 160 characters) keeps its outcome: "picked up 2,
-		 * left 1, made room" with the first reason a drop was left, or the collector's own line when it has no notes.
-		 */
+		/** The collector's notes as counts, so the firing detail (cut at 160 characters) keeps its outcome. */
 		static String tally(String notes) {
 			int picked = 0, left = 0;
 			boolean room = false;
@@ -1981,18 +1848,11 @@ final class ReflexActions {
 	}
 
 	/**
-	 * A player waiting near the fountain runs in when the dragon lands and swings at its head until it takes off. The
-	 * model's own reply took 4-5 s and the landing is short: in 12 End games, 36 of 75 landings after the last crystal saw
-	 * no fight at all, and the 13 fights that did start ran under 10 s before take-off, dragon health flat in 11. The run
-	 * is fight_target on the head part (ServerFightController.strikingPart): its approach keeps out of the head, neck and
-	 * wing boxes and the breath (DragonPerchSafety), and it ends when the dragon lifts off (DRAGON_TOOK_OFF). Only that
-	 * end, or the kill, is done; any other end (low health, no way in) has failed.
+	 * Run in when the dragon perches and swing at its head until it takes off: the model's reply is too slow to use a landing.
+	 * It is fight_target on the head part; only take-off or the kill is done.
 	 */
 	static final class StrikeHead implements Behaviour {
-		/**
-		 * A perch with a player near lasts up to about 50 s (four breaths); a firing lasts at most the rule's 20 s, and the
-		 * stance takes the body again a second later while the dragon still sits.
-		 */
+		/** A perch with a player near lasts up to about 50 s (four breaths); each firing lasts at most the rule's 20 s. */
 		static final long STRIKE_MS = 50_000L;
 		/** Ends of the head fight that mean the perch is over, not that the run failed. */
 		static final Set<String> PERCH_OVER = Set.of("DRAGON_TOOK_OFF", "TARGET_KILLED", "TARGET_GONE");
@@ -2027,7 +1887,7 @@ final class ReflexActions {
 					? Step.done(detail) : Step.failed(detail);
 		}
 
-		/** The head of the sensed perched dragon (the focus is its head part, or the dragon itself). */
+		/** The focus is the head part or the dragon itself. */
 		static net.minecraft.world.entity.boss.enderdragon.EnderDragonPart head(Entity focus) {
 			net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon = focus instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragonPart part
 					? part.parentMob : focus instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon whole ? whole : null;
@@ -2051,10 +1911,8 @@ final class ReflexActions {
 	}
 
 	/**
-	 * Place the named item from the hotbar or offhand, with a player's right click on a face in reach: {@code below} the
-	 * feet (a block under a gap, a torch at the feet, water under a fall once the ground is in reach) or {@code ahead}
-	 * (the feet-level cell in front of the view: a block into flowing water or a hole, a torch on the floor). The view
-	 * turns at player speed and the click lands only when the crosshair is on that face.
+	 * Place the named item with a right click on a face in reach: {@code below} the feet (water under a fall once the
+	 * ground is in reach), {@code ahead} or {@code feet}. The click lands only when the crosshair is on that face.
 	 */
 	static final class Place implements Behaviour {
 		/** Ticks of horizontal motion a fall clutch leads its aim by: the body moves on between the click and the landing. */
@@ -2067,11 +1925,7 @@ final class ReflexActions {
 		private InteractionHand placedHand;
 		private int placedSlot;
 		private int landedTicks;
-		/**
-		 * Water poured at the feet against an angry enderman, which the body stands in until none is near and then scoops
-		 * back: the bucket is what the next enderman needs. Main's dragon room: 9 of 14 deaths were endermen, nearly all
-		 * after the one pour had been left behind and the bucket stayed empty.
-		 */
+		/** Water poured at the feet against an angry enderman, stood in until none is near, then scooped back for the next one. */
 		private BlockPos heldWater;
 		private int holdTicks, calmTicks, scoopTicks;
 		/** The dragon came near during the hold: the water is taken back now instead of left (see {@link #holdInWater}). */
@@ -2088,7 +1942,7 @@ final class ReflexActions {
 			this.where = where;
 		}
 
-		/** True when the 3x3 columns around the feet and the column the fall is heading for are empty down past the world's bottom. */
+		/** The 3x3 columns round the feet and the one the fall heads for are empty past the world's bottom. */
 		static boolean overVoid(Level level, ServerPlayer player, Vec3 motion) {
 			BlockPos feet = player.blockPosition();
 			for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
@@ -2099,7 +1953,7 @@ final class ReflexActions {
 			return VoidColumn.below(level, leadX, feet.getY(), leadZ);
 		}
 
-		/** A hold that reaches its rule's time ends done with the water left (its report names the cell), never as a timeout. */
+		/** A hold that reaches its rule's time ends done with the water left, never as a timeout. */
 		@Override
 		public boolean doneAtMaxS() { return heldWater != null; }
 
@@ -2180,9 +2034,8 @@ final class ReflexActions {
 		}
 
 		/**
-		 * An angry enderman after this body within 16 blocks, or any angry one within 6. One angry at something else further
-		 * off does not keep the water down: the rule fires on any angry one within 8, and holding for those left the bucket
-		 * empty again (one dragon-room run poured 12 times).
+		 * An angry enderman after this body within 16 blocks, or any angry one within 6. Holding for one angry at something
+		 * else further off leaves the bucket empty when the next one comes.
 		 */
 		private static boolean angryEndermanNear(ServerPlayer player) {
 			return !player.level().getEntitiesOfClass(McCompat.ENDERMAN, player.getBoundingBox().inflate(HOLD_ENDERMAN_RANGE), enderman -> {
@@ -2193,16 +2046,13 @@ final class ReflexActions {
 		}
 
 		/**
-		 * Standing in water poured against an angry enderman: still, looking down at the water (never at an enderman's eyes),
-		 * until none has been near ({@link #angryEndermanNear}) for half a second, then the emptied bucket takes the source back. The
-		 * hold ends with the water left (as before) after 10 s, when the dragon comes within 24 blocks (its swoop and breath
-		 * want the body free), or when the body has left the source.
+		 * Stand still in the poured water looking down at it (never at an enderman's eyes) until no angry enderman has been
+		 * near for half a second, then scoop it back. The dragon coming near scoops it at once unless an enderman is still on it.
 		 */
 		private Step holdInWater(ServerPlayer player, Consumer<AgentInputState> input) {
 			Level level = player.level();
 			String at = heldWater.getX() + "," + heldWater.getY() + "," + heldWater.getZ();
-			// Every report names the cell while the water stands, so a hold that ends any other way (preempted, a model command,
-			// the rule's time) leaves the pour remembered; the scoop's own done text does not name it.
+			// Every report names the cell while the water stands, so a hold that ends any other way leaves the pour remembered.
 			String placed = "placed " + item + " at feet " + at;
 			String left = placed + "; the source stays until scooped";
 			if (!level.getFluidState(heldWater).isSourceOfType(net.minecraft.world.level.material.Fluids.WATER)) return Step.done("poured water at feet " + at + "; the source is gone");
@@ -2210,25 +2060,20 @@ final class ReflexActions {
 			calmTicks = angryEndermanNear(player) ? 0 : calmTicks + 1;
 			Vec3 centre = Vec3.atCenterOf(heldWater);
 			if (player.getEyePosition().distanceTo(centre) > player.blockInteractionRange()) return Step.done(left + " (the body moved off it)");
-			// The dragon near: the water is scooped back before the body goes, as a player keeps the bucket for the next
-			// enderman. Left behind, the bucket was empty for the next one and the body walked back for it under the dragon
-			// (the full fight: 389 of 474 pours left with the dragon near; 17 of 37 deaths endermen, 10 dragon hits on those walks).
+			// The dragon near: scoop the water back before the body goes, keeping the bucket for the next enderman.
 			if (!dragonNear && calmTicks < CALM_TICKS && !level.getEntitiesOfClass(net.minecraft.world.entity.boss.enderdragon.EnderDragon.class,
 					player.getBoundingBox().inflate(HOLD_DRAGON_RANGE), Entity::isAlive).isEmpty()) dragonNear = true;
-			// An angry enderman still on the body keeps main's way: the hold ends with the water left as cover. Scooped then, the
-			// pour could not fire again while that enderman stayed angry (its rule fires on the first anger), and the body fought
-			// it dry (the full fight: enderman deaths 7 to 13 of 40, hits 76 to 105). One back while the scoop lines up ends it the same way.
+			// An angry enderman still on the body: leave the water as cover. Scooped, the pour cannot fire again while that
+			// enderman stays angry (its rule fires on the first anger). One back while the scoop lines up ends it the same way.
 			if (dragonNear && calmTicks == 0) return Step.done(left + " (the dragon came near)");
 			if (calmTicks < CALM_TICKS && !dragonNear) {
-				// Knocked onto dry ground within reach of the source, standing still would hold the body exposed: the hold ends
-				// (a few ticks first, for the body's water state to catch up with the pour).
+				// Knocked onto dry ground, standing still holds the body exposed (a few ticks first, for the water state to catch up).
 				if (holdTicks > HOLD_SETTLE_TICKS && !player.isInWater()) return Step.done(left + " (the body was pushed out of it)");
 				if (holdTicks > HOLD_TICKS) return Step.done(left + " (an angry enderman stayed near for 10 s)");
 				input.accept(look(player, centre, 0.0F, 0.0F, false, false, placedSlot, placedHand));
 				return Step.running(placed + "; standing in it while an angry enderman is near");
 			}
-			// Knocked onto dry ground with the dragon near, the scoop gets a few ticks, not the full aim: standing still to aim
-			// past a lip would hold the body exposed under the dragon.
+			// On dry ground with the dragon near, the scoop gets only a few ticks: aiming past a lip holds the body exposed.
 			int scoopBudget = dragonNear && holdTicks > HOLD_SETTLE_TICKS && !player.isInWater() ? 6 : 30;
 			if (++scoopTicks > scoopBudget) return Step.done(left + (dragonNear ? " (the dragon came near; could not scoop it back)" : " (could not scoop it back)"));
 			String scooping = dragonNear ? "; the dragon is near; " : "; no angry enderman near; ";
@@ -2248,7 +2093,7 @@ final class ReflexActions {
 			return Step.running(placed + scooping + "scooping it back");
 		}
 
-		/** After a water clutch: once the body has landed, use the emptied bucket on the source to take it back. */
+		/** After a water clutch: once landed, take the source back with the emptied bucket. */
 		private Step scoop(ServerPlayer player, Consumer<AgentInputState> input) {
 			Level level = player.level();
 			if (!level.getFluidState(placedWater).isSourceOfType(net.minecraft.world.level.material.Fluids.WATER)) {
@@ -2276,7 +2121,7 @@ final class ReflexActions {
 		private record Click(BlockPos against, Direction face, Vec3 point) {
 		}
 
-		/** The face to click so the item lands in the target cell, or null when nothing solid is beside it in reach. */
+		/** The face to click so the item lands in the target cell, or null. */
 		private Click target(ServerPlayer player, Level level, BlockPos feet, boolean bucket) {
 			BlockPos cell;
 			if (!"ahead".equals(where)) {
@@ -2312,10 +2157,7 @@ final class ReflexActions {
 		}
 	}
 
-	/**
-	 * Stop where you are: the body holds still (the paused action does not resume) until the coordinator, seeing this
-	 * firing, has cancelled the running program or action; then the firing ends and wakes the model.
-	 */
+	/** Hold still until the coordinator, seeing this firing, has cancelled the running work; the end wakes the model. */
 	static final class Stop implements Behaviour {
 		private int ticks;
 		private boolean running;
@@ -2337,12 +2179,8 @@ final class ReflexActions {
 	}
 
 	/**
-	 * Swim to air until the eyes are out of the water for half a second: along the route to the nearest breathable cell
-	 * the player has seen (the observation's {@code breathable}), which is straight up under open water and around the
-	 * ceiling of a flooded tunnel. With no seen air under a seen ceiling, duck out into the open water beside it looking
-	 * up (travel's PEEK step, WaterAirFacts.peekCell), so the way up beside the ledge comes into view; with neither,
-	 * hold jump with the view tilted up. With the ceiling search enabled, the reflex also checks
-	 * for a shallow current or an opening beyond the adjacent column before a blind rise.
+	 * Swim to air until the eyes are out for half a second: along the route to the nearest seen breathable cell, else back
+	 * to the last breath, else duck out from under a seen ceiling looking up, else rise blind.
 	 */
 	static final class SwimUp implements Behaviour {
 		private final boolean searchCeiling;
@@ -2375,8 +2213,7 @@ final class ReflexActions {
 				}
 				if (door != null) dev.agaminggod.mineagen.server.perception.LastBreath.forget(player);
 			}
-			// No seen air: swim back the way the eyes came from their last breath, as a player does, before ducking out or
-			// rising blind (5 of 30 Overworld deaths in the 25 Nov fresh games rose blind into a ceiling with air behind them).
+			// No seen air: swim back to the last breath, as a player does, before ducking out or rising blind into a ceiling.
 			var back = surface == null && (backing || !WaterAirFacts.surface(player).searching()) ? WaterAirFacts.wayBack(player) : null;
 			backing = back != null;
 			if (back != null) {
@@ -2425,29 +2262,21 @@ final class ReflexActions {
 		}
 	}
 
-	/** What the swim-up does this tick: along the seen route to air, out from under a capped head, or a blind rise. */
 	enum SwimUpStep { ROUTE, DUCK_OUT, BLIND }
 
-	/**
-	 * A seen route to air comes first. With none and the head capped by a seen block beside a seen open cell
-	 * ({@code peek}, WaterAirFacts.peekCell), duck out into that cell for up to WaterAirFacts.PEEK_TICKS: rising blind
-	 * under a ledge only presses the head into it until the air runs out. Otherwise rise blind.
-	 */
+	/** Rising blind under a ledge only presses the head into it, so a seen open cell beside it is ducked into first. */
 	static SwimUpStep swimUpStep(boolean route, boolean peek, int peekTicks) {
 		if (route) return SwimUpStep.ROUTE;
 		return peek && peekTicks < WaterAirFacts.PEEK_TICKS ? SwimUpStep.DUCK_OUT : SwimUpStep.BLIND;
 	}
 
-	/** The route to the nearest breathable cell the player has seen, while the eyes are under water; null when none is known. */
+	/** The route to the nearest seen breathable cell while the eyes are under water, or null. */
 	static dev.agaminggod.mineagen.server.runtime.controller.SwimPlanning.Surface airRoute(ServerPlayer player) {
 		var surface = player.isUnderWater() ? WaterAirFacts.surface(player).surface() : null;
 		return surface == null || surface.path().size() < 2 ? null : surface;
 	}
 
-	/**
-	 * Under a seen ceiling with no way up known: swim into the open cell beside it looking nearly straight up, holding jump,
-	 * as travel's PEEK step does. Not sprinting: a sprint-swim follows the view, which points up into the ceiling.
-	 */
+	/** Swim into the open cell beside a ceiling looking up. Not sprinting: a sprint-swim follows the view into the ceiling. */
 	static AgentInputState duckOut(ServerPlayer player, BlockPos peek) {
 		float heading = Mth.wrapDegrees(WaterAirFacts.peekYaw(player, peek));
 		float yaw = AgentInputStates.turnYaw(player.getYRot(), heading);
@@ -2457,14 +2286,13 @@ final class ReflexActions {
 				player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND);
 	}
 
-	/** No air seen: hold jump with the view tilted up, as a player rises blind. */
 	static AgentInputState riseBlind(ServerPlayer player) {
 		float pitch = AgentInputStates.turnPitch(player.getXRot(), -45.0F);
 		return new AgentInputState(0.0F, 0.0F, true, false, false, false, false, player.getYRot(), pitch,
 				player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND);
 	}
 
-	/** One tick of swimming along {@code surface}'s route: aim at the next cell (the path starts at the eye cell), rising to it. */
+	/** One tick along {@code surface}'s route (the path starts at the eye cell). */
 	static AgentInputState swimToAir(ServerPlayer player, dev.agaminggod.mineagen.server.runtime.controller.SwimPlanning.Surface surface) {
 		Vec3 eye = player.getEyePosition();
 		BlockPos next = surface.path().get(1);
@@ -2481,9 +2309,8 @@ final class ReflexActions {
 	}
 
 	/**
-	 * Punch a fireball back, as a player does: aim at it and swing when the crosshair is on it inside entity reach.
-	 * Vanilla sends only {@code #redirectable_projectile} (ghast fireballs, wind charges) back along the view; the hit
-	 * makes the player its owner, which ends the firing.
+	 * Punch a fireball back. Vanilla sends only {@code #redirectable_projectile} (ghast fireballs, wind charges) back along
+	 * the view; the hit makes the player its owner, which ends the firing.
 	 */
 	static final class Deflect implements Behaviour {
 		private int swings;
@@ -2518,7 +2345,7 @@ final class ReflexActions {
 	/** How far a fallback threat (a condition that names no mob, such as low health) is looked for. */
 	static final double WATCHER_RANGE = 24.0D;
 
-	/** Hostile mobs within range that can see the player (they can shoot or charge it), nearest first. */
+	/** Hostile mobs in range that can see the player, nearest first. */
 	static List<Mob> watchers(ServerPlayer player) {
 		List<Mob> mobs = new ArrayList<>(player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(WATCHER_RANGE),
 				mob -> mob.isAlive() && ThreatPerception.isHostileTo(mob, player) && !mob.isInvisibleTo(player)
@@ -2530,7 +2357,6 @@ final class ReflexActions {
 	/** How far round the body the mobs of a pack are counted when a run picks its way out of it. */
 	static final double PACK_RANGE = 8.0D;
 
-	/** Hostile pack members ({@link #packMember}) within {@code within} blocks and in the body's sight, nearest first. */
 	static List<Mob> meleeNear(ServerPlayer player, double within) {
 		List<Mob> mobs = new ArrayList<>(player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(within),
 				mob -> mob.isAlive() && ThreatPerception.isHostileTo(mob, player) && !mob.isInvisibleTo(player) && packMember(mob, player)
@@ -2543,13 +2369,12 @@ final class ReflexActions {
 	static final double CLOSING_RANGE = 5.0D;
 	/** Centre to centre, a melee mob this near can land its hit without another step. */
 	static final double STRIKE_RANGE = 2.5D;
-	/** Blocks a tick, along the ground, that a melee mob must have come toward the body to count as coming at it. */
+	/** Blocks a tick toward the body that a melee mob must move to count as coming at it. */
 	static final double COMING_STEP = 0.01D;
 
 	/**
-	 * Whether a melee mob after the body is coming at it: near enough to strike, or it moved toward the body on its last
-	 * tick. One that targets the body but stands still (a spider wedged on a ledge with no way down) never lands a hit, and
-	 * read as about to, it held defend facing it for 29 minutes in a mine while the walk to iron waited (iron-obtain-6006).
+	 * Near enough to strike, or it moved toward the body last tick. One that targets the body but stands still (a spider
+	 * wedged on a ledge) never lands a hit and must not hold defend facing it.
 	 */
 	static boolean comingAt(Mob mob, ServerPlayer player) {
 		if (player.distanceTo(mob) <= STRIKE_RANGE) return true;
@@ -2563,10 +2388,7 @@ final class ReflexActions {
 		return closingMelee(player, false);
 	}
 
-	/**
-	 * As above; {@code coming}: only a mob that will land its hit soon ({@link #comingAt}), not one that targets the body
-	 * but stands off where it is.
-	 */
+	/** As above; {@code coming}: only a mob that will land its hit soon ({@link #comingAt}). */
 	static Mob closingMelee(ServerPlayer player, boolean coming) {
 		Mob nearest = null;
 		double best = Double.POSITIVE_INFINITY;
@@ -2594,7 +2416,6 @@ final class ReflexActions {
 	/** How near a cell's centre a pack member stands for a retreat to refuse that cell: it would run into the mob. */
 	static final double PACK_CELL_RADIUS = 1.5D;
 
-	/** A pack member ({@link #packMember}) hostile to the body stands on or beside {@code cell}. */
 	static boolean packOnCell(ServerPlayer player, GridPosition cell) {
 		double x = cell.x() + 0.5D, z = cell.z() + 0.5D;
 		return !player.level().getEntitiesOfClass(Mob.class, new AABB(x - 2.0D, cell.y() - 2.0D, z - 2.0D, x + 2.0D, cell.y() + 3.0D, z + 2.0D),
@@ -2603,9 +2424,8 @@ final class ReflexActions {
 	}
 
 	/**
-	 * Where a pack presses from: its mobs' positions weighted by 1/distance squared, so the nearest count most and a run
-	 * leaves all of them behind instead of only the one it was told about (gate B7: a retreat from 4 zombies switched
-	 * between them and ran S, SW, W, NE, SE for 4 s, ending 3.8 blocks away). Null with fewer than two.
+	 * Where a pack presses from: positions weighted by 1/distance squared, so a run leaves all of them behind, not only
+	 * the one it was told about. Null with fewer than two.
 	 */
 	static Vec3 packCentre(ServerPlayer player, List<Mob> pack) {
 		if (pack.size() < 2) return null;
@@ -2624,7 +2444,6 @@ final class ReflexActions {
 		return player.getFoodData().getFoodLevel() > 6 || player.getAbilities().mayfly;
 	}
 
-	/** Walk the body toward a cell centre: face it, press forward when facing it, jump a step up, sprint if asked. */
 	private static AgentInputState walkToward(ServerPlayer player, GridPosition cell, boolean sprint, boolean separateAim) {
 		Vec3 centre = new Vec3(cell.x() + 0.5D, player.getEyeY(), cell.z() + 0.5D);
 		AgentInputState aim = look(player, centre, 0.0F, 0.0F, false, false, player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND);
@@ -2646,12 +2465,11 @@ final class ReflexActions {
 		private Vec3 last;
 		private int stuck;
 
-		/** Path cells a seen lava flow already reached when the walk began (it started in the flow's way). */
+		/** Path cells a seen lava flow already reached when the walk began. */
 		private java.util.Set<GridPosition> acceptedFlows;
 		private int sinceLavaCheck;
-		/** Ticks between checks of the cells ahead for lava that has flowed beside them. */
 		static final int LAVA_RECHECK_TICKS = 5;
-		/** Cells ahead of the body checked (a flow moves about a cell a second over a floor). */
+		/** A flow moves about a cell a second over a floor. */
 		static final int LAVA_LOOKAHEAD_CELLS = 6;
 
 		PathWalk(List<GridPosition> path) {
@@ -2663,17 +2481,14 @@ final class ReflexActions {
 			this.arrivalRadius = arrivalRadius;
 		}
 
-		/** Whether any of the next few cells fails {@code unsafe} (checked as the walk goes, for dangers that move). */
+		/** Whether any of the next few cells fails {@code unsafe}, for dangers that move. */
 		boolean unsafeAhead(ServerPlayer player, java.util.function.Predicate<GridPosition> unsafe) {
 			advance(player);
 			for (GridPosition cell : path.subList(index, Math.min(path.size(), index + LAVA_LOOKAHEAD_CELLS))) if (unsafe.test(cell)) return true;
 			return false;
 		}
 
-		/**
-		 * A cell within the next few that seen lava has flowed into since the walk began, or null; checked every
-		 * {@link #LAVA_RECHECK_TICKS} ticks. A player turns away from a flow coming at its path instead of walking on into it.
-		 */
+		/** A cell within the next few that seen lava has flowed into since the walk began, or null. */
 		GridPosition lavaAhead(ServerPlayer player) {
 			if (acceptedFlows == null) {
 				acceptedFlows = SafeStep.lavaFlows(player, path);
@@ -2686,13 +2501,11 @@ final class ReflexActions {
 			return newFlow(ahead, acceptedFlows, SafeStep.lavaFlows(player, ahead));
 		}
 
-		/** The first of {@code ahead} that lava flows into now ({@code flows}) and did not when the walk began. */
 		static GridPosition newFlow(List<GridPosition> ahead, java.util.Set<GridPosition> accepted, java.util.Set<GridPosition> flows) {
 			for (GridPosition cell : ahead) if (flows.contains(cell) && !accepted.contains(cell)) return cell;
 			return null;
 		}
 
-		/** A cell within the next {@link #PACK_LOOKAHEAD_CELLS} that a pack member stands on or beside, or null. */
 		GridPosition packAhead(ServerPlayer player) {
 			advance(player);
 			for (GridPosition cell : path.subList(index, Math.min(path.size(), index + PACK_LOOKAHEAD_CELLS))) {
@@ -2703,7 +2516,6 @@ final class ReflexActions {
 
 		static final int PACK_LOOKAHEAD_CELLS = 4;
 
-		/** The cell walked toward now (cells already reached are passed), or null once the last is reached. */
 		GridPosition next(ServerPlayer player) {
 			advance(player);
 			return index < path.size() ? path.get(index) : null;
@@ -2718,7 +2530,6 @@ final class ReflexActions {
 			}
 		}
 
-		/** RUNNING while walking, DONE on the last cell, FAILED when blocked. */
 		Step tick(ServerPlayer player, Consumer<AgentInputState> input, boolean sprint) {
 			return tick(player, input, sprint, false, 0.0025D);
 		}
@@ -2744,7 +2555,7 @@ final class ReflexActions {
 		private static final double CREEPER_CLEAR = 6.0D;
 		/** Health a drop taken in place of a level escape must leave. */
 		private static final float SURVIVE_MARGIN = 4.0F;
-		/** Headings back toward a cloud's centre, tried only when none of {@link #OFFSETS} has footing. */
+		/** Headings back toward a cloud's centre, tried only when no other has footing. */
 		private static final float[] BACK_OFFSETS = {150.0F, -150.0F, 180.0F};
 		/** One dragon-breath hit (Instant Damage I). */
 		private static final int CLOUD_CROSSING_DAMAGE = 6;
@@ -2766,15 +2577,14 @@ final class ReflexActions {
 		private Float dropHeading;
 		/** Feet height when {@link #dropHeading} was chosen: once the body lands below it the drop is taken. */
 		private int dropFromY;
-		/** {@link #dropHeading} is the level way back across a cloud, not a drop; {@link #spentAcross} once its footing ran out. */
+		/** {@link #dropHeading} is the level way back across a cloud, not a drop. */
 		private boolean acrossCloud;
 		private boolean spentAcross;
 		private String dropNote = "";
-		/** The run's end, held while the body steps back off a brink first ({@link #settle}). */
+		/** The run's end, held while the body steps back off a brink first. */
 		private Step ending;
 		private Vec3 settleTo;
 		private int settleTicks;
-		/** The climb out of a breath cloud the run had no level way out of ({@link RiseAboveCloud}). */
 		private RiseAboveCloud rise;
 		/** A way back along known walkable cells, taken when no straight heading has safe footing (a tunnel, a bend). */
 		private PathWalk walk;
@@ -2822,7 +2632,7 @@ final class ReflexActions {
 				rise = RiseAboveCloud.holding(player);
 				return rise.tick(player, input);
 			}
-			// The default sense hands over a lit creeper only within 5 blocks; one lit just beyond is still inside this run's clearance.
+			// The sense hands over a lit creeper only within 5 blocks; one lit just beyond is still inside this run's clearance.
 			if (creeper != null && (!creeper.isAlive() || !ReflexSensors.fusing(creeper))) {
 				Creeper next = otherFusing(player, creeper);
 				if (next != null) {
@@ -2835,8 +2645,7 @@ final class ReflexActions {
 			}
 			Vec3 threat = context.threat();
 			if (creeper != null) threat = creeper.position();
-			// From a melee mob with others of its kind about, the run leaves the pack, not the one mob. A fusing creeper, an
-			// archer or a place keep their own point: the creeper's blast is the danger whatever else stands near.
+			// From a melee mob with others about, the run leaves the pack; a creeper, an archer or a place keep their own point.
 			if (context.focus() instanceof Mob mob && !(mob instanceof Creeper) && !ThreatPerception.isRanged(mob)) {
 				Vec3 pack = packCentre(player, meleeNear(player, PACK_RANGE));
 				if (pack != null) threat = pack;
@@ -2858,9 +2667,8 @@ final class ReflexActions {
 				double nearest = Defend.nearestChaser(player, chaseGap);
 				ranFarEnough = nearest >= chaseGap && (ranFarEnough || context.point() != null && separation >= blocks);
 			}
-			// A lit creeper is let blow from just outside its blast, as a player baits one: past 6 blocks its blast does no harm,
-			// and inside 7 its fuse keeps burning, so it is gone. Run past 7, the fuse went out and the creeper stayed by the
-			// way (iron-6006: one that could not reach the body lit 20 times as the trip came back, and the trip timed out).
+			// A lit creeper is let blow from just outside its blast, as a player baits one: past 6 blocks it does no harm, and
+			// inside 7 its fuse keeps burning. Run past 7, the fuse goes out and the creeper stays by the way.
 			if (holdsForBlast(player)) {
 				input.accept(new AgentInputState(0.0F, 0.0F, false, false, false, false, false, player.getYRot(), player.getXRot(),
 						player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
@@ -2870,8 +2678,7 @@ final class ReflexActions {
 				return end(player, input, Step.done(String.format(Locale.ROOT, "ran %.1f blocks, now %.1f away", moved, separation) + dropNote + walkNote));
 			}
 			if (dropHeading != null && player.onGround() && Mth.floor(player.getY() + 1.0E-4D) < dropFromY) dropHeading = null;
-			// The way back across a cloud is a level heading: once its footing ends (the far rim of an End platform) the
-			// run ends there rather than carry on into the void, which it did with the heading checked only once.
+			// The way back across a cloud ends where its footing ends (an End platform's far rim), not on into the void.
 			if (dropHeading != null && acrossCloud && player.onGround() && SafeStep.blocked(player, dropHeading) != null) {
 				dropHeading = null;
 				acrossCloud = false;
@@ -2885,12 +2692,12 @@ final class ReflexActions {
 			}
 			// Lava flowing toward the way back: drop it and pick a heading (the probe refuses the flow's cells).
 			if (walk != null && walk.lavaAhead(player) != null) walk = null;
-			// A perched dragon turned its head or wings across the way back: dropped, and a heading or another way chosen.
+			// A perched dragon turned its head or wings across the way back.
 			if (walk != null) {
 				var perch = perchZones(player);
 				if (perch != null && walk.unsafeAhead(player, perch::unsafeCell)) walk = null;
 			}
-			// A pack member stepped onto the way back (one coming up the entry tunnel): a player turns off rather than run into it.
+			// A pack member stepped onto the way back: turn off rather than run into it.
 			if (walk != null && keepClearOfPack && walk.packAhead(player) != null) {
 				walk = null;
 				walkNote = "";
@@ -2926,15 +2733,13 @@ final class ReflexActions {
 			// SafeStep's last fallback drops every filter: never a heading into a perched dragon's head, neck or wings.
 			if (heading != null && runsIntoPerch(player, heading)) heading = null;
 			lastHeading = heading;
-			// Every way left runs to a dead end over lava or a drop: the run ends with a throw's room of floor still behind the
-			// body, where it fights, instead of at the end, where the next hit throws it off (fight rooms: 11 of 15 falls).
+			// Every way left runs to a dead end over lava or a drop: stop with a throw's room of floor left to fight on, not at
+			// the end, where the next hit throws the body off.
 			if (room && heading != null && SafeStep.edgeAhead(player, heading, Defend.ROOM_CELLS)) {
 				String why = String.format(Locale.ROOT, "ran %.1f blocks; stopped with room to fight: an edge %d ahead", moved, Defend.ROOM_CELLS);
 				return end(player, input, moved >= 1.0D ? Step.done(why) : Step.failed(why));
 			}
-			// No level heading out of a breath cloud (a bridge, a column top, a platform rim): the cloud is half a block high,
-			// so a block placed under the feet lifts the body out of it, where running back across it or a drop cost a hit or
-			// more each second. Dragon room: 6 of 14 deaths were breath with no heading out.
+			// No level heading out of a breath cloud: it is half a block high, so a block placed under the feet lifts the body out.
 			if (heading == null && context.focus() == null && dev.agaminggod.mineagen.server.perception.CloudDanger.touching(player) != null) {
 				rise = RiseAboveCloud.start(player, dev.agaminggod.mineagen.server.perception.CloudDanger.touching(player));
 				if (rise != null) return rise.tick(player, input);
@@ -2942,8 +2747,7 @@ final class ReflexActions {
 			if (heading == null && dropHeading != null) heading = dropHeading;
 			if (heading == null && spentAcross) return end(player, input, Step.done(String.format(Locale.ROOT, "ran %.1f blocks; no safe heading further", moved) + dropNote + walkNote));
 			if (heading == null) {
-				// No straight heading keeps footing (a bend in a tunnel, a ledge path): back along cells the player knows it
-				// can walk, as a player retraces the way it came.
+				// No straight heading keeps footing (a bend in a tunnel): retrace known walkable cells.
 				Step back = walkBack(context, input, separation);
 				if (back != null) return back;
 				if (!keepClearOfPack && !fusing && moved >= 1.0D) return end(player, input, Step.done(String.format(Locale.ROOT, "ran %.1f blocks; no safe heading further", moved) + dropNote + walkNote));
@@ -2952,10 +2756,7 @@ final class ReflexActions {
 					SafeStep.Blocked why = SafeStep.blocked(player, Mth.wrapDegrees(away + offset));
 					if (why != null) blocked.add(why);
 				}
-				// Footing the eye has not seen (it faced the threat, or looked up at the dragon): a player turns and looks
-				// where it will run before it decides there is nowhere to go.
-				// Each unseen heading gets a few ticks of the view; one the eye cannot reach (behind a wall) is not stared at.
-				// Unseen ground under a drop deeper than this run may take would not open a way: not looked at.
+				// Unseen footing: look where the run would go before deciding there is nowhere to go, a few ticks per heading.
 				SafeStep.Blocked unseen = blocked.stream().filter(why -> why.barrier() == SafeStep.Barrier.UNSEEN && why.drop() <= maxDrop
 						&& glancedAt.getOrDefault(Math.round(why.yaw()), 0) < GLANCE_TICKS_EACH).findFirst().orElse(null);
 				if (unseen != null && glanced < GLANCE_TICKS) {
@@ -2968,16 +2769,14 @@ final class ReflexActions {
 							player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 					return Step.running("looking at the footing " + SafeStep.compass(unseen.yaw()));
 				}
-				// Every level heading is a wall, a deep drop or unseen: a player still moves, down the shallowest drop
-				// onto known ground that leaves it alive, rather than stand in the cloud or the blast.
+				// Every level heading is a wall, a deep drop or unseen: take the shallowest survivable drop rather than stand there.
 				if (keepsFooting()) return Step.failed("no way away without a drop: " + describe(blocked, player));
 				SafeStep.Blocked least = null;
 				for (SafeStep.Blocked why : blocked) {
 					if (why.barrier() != SafeStep.Barrier.DROP || why.fallDamage() > player.getHealth() - SURVIVE_MARGIN) continue;
 					if (least == null || why.drop() < least.drop()) least = why;
 				}
-				// From a cloud (a place, not a mob) the way out can be back across it: one more breath hit, about what a
-				// 9-block drop costs; never back past a mob.
+				// From a cloud the way out can be back across it: one more breath hit, about a 9-block drop; never back past a mob.
 				Float across = null;
 				if (context.focus() == null && context.point() != null && (least == null || least.fallDamage() > CLOUD_CROSSING_DAMAGE)) {
 					for (float offset : BACK_OFFSETS) {
@@ -3014,8 +2813,7 @@ final class ReflexActions {
 				stuck = progress < 0.0025D ? stuck + 1 : 0;
 			}
 			last = now;
-			// A straight heading the probe allows can still jam the body on a corner (a diagonal into a side tunnel): a
-			// player steps around it along ground it knows rather than push into the corner.
+			// A straight heading can still jam on a corner: step round it along known ground.
 			if (stuck >= STUCK_REPATH_TICKS && !repathed) {
 				repathed = true;
 				Step back = walkBack(context, input, separation);
@@ -3037,7 +2835,6 @@ final class ReflexActions {
 			return Step.running(String.format(Locale.ROOT, "running %s, %.1f away", SafeStep.compass(heading), separation));
 		}
 
-		/** The nearest lit creeper other than {@code tracked} within {@link #CREEPER_HANDOVER} blocks, or null. */
 		static Creeper otherFusing(ServerPlayer player, Creeper tracked) {
 			Creeper nearest = null;
 			double best = CREEPER_HANDOVER;
@@ -3053,16 +2850,12 @@ final class ReflexActions {
 		static final double CREEPER_HANDOVER = 7.0D;
 
 		/**
-		 * Feet to feet, past this a creeper's blast does the body no harm: vanilla's blast hurts out to twice its power of 3.
-		 * The run stops here and slides about a third of a block on, still inside {@link #CREEPER_HANDOVER}.
+		 * Feet to feet, past this a creeper's blast does no harm (vanilla's blast hurts out to twice its power of 3). The run
+		 * slides about a third of a block on, still inside {@link #CREEPER_HANDOVER}.
 		 */
 		static final double BLAST_CLEAR = 6.15D;
 
-		/**
-		 * Whether the run stands still to let its lit creeper blow: a plain (not charged) creeper burning now, the body
-		 * between {@link #BLAST_CLEAR} and {@link #CREEPER_HANDOVER} from it, out of water, no other lit creeper and no melee
-		 * mob coming within {@link #CLOSING_RANGE}. A pack run (defend's back-out) keeps running.
-		 */
+		/** Stand still to let an uncharged lit creeper blow from just outside its blast; a pack run keeps running. */
 		private boolean holdsForBlast(ServerPlayer player) {
 			if (creeper == null || keepClearOfPack || !creeper.isAlive() || creeper.isPowered() || creeper.getSwellDir() <= 0 || player.isInWater()) return false;
 			double distance = player.position().distanceTo(creeper.position());
@@ -3073,7 +2866,6 @@ final class ReflexActions {
 			return distance >= BLAST_CLEAR && distance < CREEPER_HANDOVER;
 		}
 
-		/** A second fuse invalidates the first creeper's route, separation and any move to settle at its end. */
 		private void retarget(Vec3 position) {
 			start = position;
 			startSeparation = Double.NaN;
@@ -3094,9 +2886,8 @@ final class ReflexActions {
 		}
 
 		/**
-		 * creeper.guard: cornered by a lit creeper with no safe heading, a player turns a shield to it (a blocked blast does
-		 * no harm) or, with none, hits it back out of its blast range. Fresh game g6 64 min: "no safe heading: wall N, NE,
-		 * NW, E, W" in a dead-end tunnel, 20 to 0 in one blast with a shield carried and never raised.
+		 * creeper.guard: cornered by a lit creeper with no safe heading, turn a shield to it (a blocked blast does no harm)
+		 * or, with none, hit it back out of blast range.
 		 */
 		static boolean creeperGuard = dev.agaminggod.mineagen.server.Switches.get("creeper.guard");
 		private String guardNote;
@@ -3122,8 +2913,7 @@ final class ReflexActions {
 			}
 			input.accept(look(player, at, 0.0F, 0.0F, false, false, player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 			if (player.getAttackStrengthScale(0.5F) < 0.9F) return Step.running("cornered by a lit creeper with no shield, hitting it back (recharging)");
-			// The swing lands as Shield.counter's does, on the creeper in the crosshair. Sent as a held attack key (which
-			// hits an entity only on its press) it landed no hit in 10 dead-end rooms.
+			// Attack directly: a held attack key hits an entity only on its press.
 			var range = player.getAttackRangeWith(player.getMainHandItem());
 			if (player.distanceTo(creeper) <= 3.0F && !player.isUsingItem()
 					&& Tracer.rayTrace(player, 1.0F, range.effectiveMaxRange(player), false) instanceof EntityHitResult hit && hit.getEntity() == creeper) {
@@ -3141,7 +2931,7 @@ final class ReflexActions {
 			return -1;
 		}
 
-		/** Ends the run with {@code result}, after a step back off the brink of a seen void or damaging drop when it stands on one. */
+		/** Ends the run with {@code result}, after a step back off a brink when it stands on one. */
 		private Step end(ServerPlayer player, Consumer<AgentInputState> input, Step result) {
 			settleTo = SafeStep.brinkRetreat(player,
 					cell -> dev.agaminggod.mineagen.server.perception.CloudDanger.harmAt(player, new Vec3(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D)));
@@ -3150,10 +2940,7 @@ final class ReflexActions {
 			return settle(player, input);
 		}
 
-		/**
-		 * A player does not stop a run on the rim: it steps back toward the middle of the footing, crouched so the step
-		 * cannot carry it over, and keeps facing as it was. A few ticks at most; the run's result then stands.
-		 */
+		/** A player does not stop a run on the rim: it steps back crouched toward the middle, a few ticks at most. */
 		private Step settle(ServerPlayer player, Consumer<AgentInputState> input) {
 			double dx = settleTo.x - player.getX(), dz = settleTo.z - player.getZ();
 			if (Math.hypot(dx, dz) < 0.15D) return Step.done(ending.detail() + "; stepped back from the edge");
@@ -3165,12 +2952,11 @@ final class ReflexActions {
 			return Step.running("stepping back from the edge");
 		}
 
-		/** Starts a run back along known walkable cells away from the threat and takes its first step; null when there is none. */
+		/** Starts a run back along known walkable cells and takes its first step; null when there is none. */
 		private Step walkBack(Context context, Consumer<AgentInputState> input, double separation) {
 			ServerPlayer player = context.player();
 			List<GridPosition> preferred = keepClearOfPack ? context.memory().dryFooting() : List.of();
-			// Never back past a perched dragon's head, neck or wings (the perch room: 9 of 23 head hits during a breath run came
-			// on this way back along known ground).
+			// Never back past a perched dragon's head, neck or wings.
 			var perch = perchZones(player);
 			List<GridPosition> path = SafeStep.awayPath(player, origin.x, origin.z, MAX_PATH_STEPS, MAX_PATH_CELLS, PATH_MIN_GAIN,
 					cell -> runsIntoCloud(player, cell) || keepClearOfPack && packOnCell(player, cell) || perch != null && perch.unsafeCell(cell), maxDrop, preferred);
@@ -3189,9 +2975,8 @@ final class ReflexActions {
 	}
 
 	/**
-	 * Strafe toward the feet cell's centre line while the body is pressed against something: a 0.6-wide body running
-	 * off-centre catches the corner of a block beside the free column it runs along (live replay of End run 62ac775e:
-	 * the escape stood 1.3 s against a corner and failed as blocked); a player sidesteps it.
+	 * Strafe toward the feet cell's centre line while pressed against something: a 0.6-wide body running off-centre
+	 * catches the corner of a block beside the free column it runs along.
 	 */
 	static float centring(ServerPlayer player, float yaw) {
 		if (!player.horizontalCollision) return 0.0F;
@@ -3204,12 +2989,11 @@ final class ReflexActions {
 
 	/** Ticks an escape may spend turning to see footing it has not seen (a 180 degree turn takes about 5). */
 	static final int GLANCE_TICKS = 12;
-	/** Ticks of that spent on one heading. */
 	static final int GLANCE_TICKS_EACH = 5;
 	/** Below the horizon far enough that the cells one and two steps out, and the ground under them, are in view. */
 	static final float GLANCE_PITCH = 35.0F;
 
-	/** "walls N, NE; void E; 12-block drop S (9 damage at health 6.0); unseen ground W": every refused heading, grouped. */
+	/** "wall N, NE; void E; 12-block drop (9 damage) S; unseen ground W (health 6.0)": every refused heading, grouped. */
 	static String describe(List<SafeStep.Blocked> blocked, ServerPlayer player) {
 		Map<String, List<String>> groups = new java.util.LinkedHashMap<>();
 		for (SafeStep.Blocked why : blocked) {
@@ -3235,12 +3019,10 @@ final class ReflexActions {
 	/** Blocks farther from the threat a path back along known ground must lead. */
 	static final double PATH_MIN_GAIN = 2.0D;
 
-	/** Whether standing in {@code cell} puts the body in a harmful cloud it is not already in. */
 	static boolean runsIntoCloud(ServerPlayer player, GridPosition cell) {
 		return dev.agaminggod.mineagen.server.perception.CloudDanger.newHarmAt(player, new Vec3(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D));
 	}
 
-	/** Points along a sprint heading checked for a harmful cloud the body is not already in. */
 	private static final double[] CLOUD_LOOKAHEAD = {1.5D, 3.0D, 4.5D};
 
 	static boolean runsIntoCloud(ServerPlayer player, float yaw) {
@@ -3252,13 +3034,9 @@ final class ReflexActions {
 		return false;
 	}
 
-	/** Points along a sprint heading checked for a perched dragon's head, neck and wings. */
 	private static final double[] PERCH_LOOKAHEAD = {1.0D, 2.0D, 3.0D};
 
-	/**
-	 * A heading that runs into a perched dragon's head or neck (10 on contact) or its wings (a throw). The perch room: 12 of
-	 * 24 head hits on the breath fix came while this run sprinted out of the cloud, round the head, and into it.
-	 */
+	/** A heading that runs into a perched dragon's head or neck (10 on contact) or its wings (a throw). */
 	static boolean runsIntoPerch(ServerPlayer player, float yaw) {
 		var zones = perchZones(player);
 		if (zones == null) return false;
@@ -3272,7 +3050,6 @@ final class ReflexActions {
 		return false;
 	}
 
-	/** The head, neck and wing boxes of a dragon perched within 24 blocks in the End, else null. */
 	static dev.agaminggod.mineagen.server.runtime.controller.DragonPerchSafety.Zones perchZones(ServerPlayer player) {
 		if (player.level().dimension() != net.minecraft.world.level.Level.END) return null;
 		var dragons = player.level().getEntitiesOfClass(net.minecraft.world.entity.boss.enderdragon.EnderDragon.class, player.getBoundingBox().inflate(24.0D),
@@ -3280,7 +3057,6 @@ final class ReflexActions {
 		return dragons.isEmpty() ? null : dev.agaminggod.mineagen.server.runtime.controller.DragonPerchSafety.contacts(player, dragons.getFirst());
 	}
 
-	/** Distances along a sprint heading checked for a void edge (a column empty from the feet cell to the world's bottom). */
 	private static final double[] VOID_LOOKAHEAD = {1.0D, 2.0D, 3.0D, 4.0D, 5.0D};
 
 	static boolean runsTowardVoid(ServerPlayer player, float yaw) {
@@ -3299,10 +3075,8 @@ final class ReflexActions {
 	private static final int MAX_PATH_CELLS = 1_500;
 
 	/**
-	 * Out of a harmful cloud upward: jump and place a block under the feet until the feet stand at or above the cloud's box
-	 * top (vanilla clouds are 0.5 blocks high), then hold there while the cloud stays beneath, as a player stands on a block
-	 * out of dragon breath it cannot run from. Each firing holds {@link #HOLD_TICKS} at most; the breath floor fires again
-	 * while the cloud is in reach and a waiting command stays held, so a dig down or walk off waits for the cloud to go.
+	 * Out of a harmful cloud upward: pillar until the feet are above its box (vanilla clouds are 0.5 blocks high), then
+	 * hold while it stays beneath, {@link #HOLD_TICKS} a firing; the breath floor fires again while it is in reach.
 	 */
 	static final class RiseAboveCloud {
 		static final int MAX_BLOCKS = 3;
@@ -3322,13 +3096,12 @@ final class ReflexActions {
 			this.slot = slot;
 		}
 
-		/** Holding above a cloud the body already stands over. */
 		static RiseAboveCloud holding(ServerPlayer player) {
 			int feet = Mth.floor(player.getY() + 1.0E-4D);
 			return new RiseAboveCloud(feet, feet, player.getInventory().getSelectedSlot());
 		}
 
-		/** A rise out of {@code cloud}, or null: no plain block in the hotbar, too high a cloud, or no headroom. */
+		/** Null with no plain block in the hotbar, too high a cloud, or no headroom. */
 		static RiseAboveCloud start(ServerPlayer player, net.minecraft.world.entity.AreaEffectCloud cloud) {
 			if (cloud == null || !player.onGround()) return null;
 			int slot = PlaceBlock.blockSlot(player, null);
@@ -3337,8 +3110,7 @@ final class ReflexActions {
 			int goal = Mth.ceil(cloud.getBoundingBox().maxY - 1.0E-4D);
 			if (goal <= feet) goal = feet + 1;
 			if (goal - feet > MAX_BLOCKS) return null;
-			// A block up beside a perched dragon lifts the body into its head and neck (10 a touch; the perch room: a body
-			// stood up out of the breath under the head and was hit there).
+			// A block up beside a perched dragon lifts the body into its head and neck (10 a touch).
 			var perch = perchZones(player);
 			if (perch != null && perch.unsafe(player.getX(), goal, player.getZ(), 0.3D)) return null;
 			Level level = player.level();
@@ -3363,8 +3135,7 @@ final class ReflexActions {
 				return ++held >= HOLD_TICKS ? Step.done(risen + where + "; holding until it clears") : Step.running(risen + where);
 			}
 			if (goalY == fromY) {
-				// Holding, knocked off the stand (a wing, knockback): land with the keys up and end, so the breath floor decides
-				// afresh (run or rise again) rather than counting the hit as a failed climb.
+				// Knocked off the stand: land and end, so the breath floor decides afresh rather than count a failed climb.
 				input.accept(new AgentInputState(0.0F, 0.0F, false, false, false, false, false, player.getYRot(), player.getXRot(),
 						player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 				if (knockedAt < 0) knockedAt = ticks;
@@ -3389,7 +3160,7 @@ final class ReflexActions {
 		}
 	}
 
-	/** Go to a cell the model named (cover it chose) by a short safe path over seen terrain. */
+	/** Go to a cell the model named by a short safe path over seen terrain. */
 	static final class MoveToCell implements Behaviour {
 		private final GridPosition goal;
 		private final boolean sprint;
@@ -3404,7 +3175,7 @@ final class ReflexActions {
 		public Step tick(Context context, Consumer<AgentInputState> input) {
 			ServerPlayer player = context.player();
 			String at = goal.x() + "," + goal.y() + "," + goal.z();
-			// Seen lava flowing beside the cells ahead: find the way again (the search refuses the flow's cells).
+			// Seen lava flowing beside the cells ahead: find the way again.
 			if (walk != null && walk.lavaAhead(player) != null) walk = null;
 			if (walk == null) {
 				if (SafeStep.feet(player).equals(goal)) return Step.done("already at " + at);
@@ -3428,7 +3199,7 @@ final class ReflexActions {
 		private String goalText;
 		private int looked;
 		private Float lookYaw;
-		/** Clearance where the escape began, and whether the current walk's goal has the wanted clearance. */
+		/** Clearance where the escape began. */
 		private double start = -1.0D;
 		private boolean goalClear;
 		private int hops;
@@ -3450,7 +3221,7 @@ final class ReflexActions {
 						: "reached " + goalText);
 				if (escape.path() == null && hops > 0 && looked >= LOOK_TICKS) return Step.done("reached " + goalText + "; no seen footing further from the drop");
 				if (escape.path() == null) {
-					// Footing behind the body may simply be unseen (it faced the drop): a player turns and looks inland first.
+					// Footing behind the body may simply be unseen (it faced the drop): look inland first.
 					if (looked < LOOK_TICKS) {
 						if (lookYaw == null) {
 							Float inland = dev.agaminggod.mineagen.server.runtime.controller.FightingPosition.inlandYaw(player, 3.0D);
@@ -3476,7 +3247,7 @@ final class ReflexActions {
 			Step step = walk.tick(player, input, canSprint(player));
 			if (step.status() != ReflexScheduler.ActionStatus.DONE) return step;
 			if (goalClear || ++hops >= MAX_HOPS) return Step.done("reached " + goalText);
-			// Short of the clearance: the ground seen from here goes further; look inland again and keep going.
+			// Short of the clearance: the ground seen from here may go further.
 			walk = null;
 			looked = 0;
 			lookYaw = null;
@@ -3524,10 +3295,7 @@ final class ReflexActions {
 		}
 	}
 
-	/**
-	 * Place up to {@code count} blocks from the hotbar in the cell beside the body toward the threat (feet level, then
-	 * head level): quick cover. Each block goes on a face the crosshair is actually on, within reach, as a right-click.
-	 */
+	/** Quick cover: up to {@code count} blocks in the cell toward the threat, feet level up, each a right click on a seen face. */
 	static final class PlaceBlock implements Behaviour {
 		private final String item;
 		private final int count;
@@ -3580,10 +3348,8 @@ final class ReflexActions {
 		}
 
 		/**
-		 * Whether a right click now places into {@code target}: the crosshair is on the support face it was aimed at, or on
-		 * a replaceable block standing in {@code target} itself (short grass, leaf litter), which vanilla replaces with the
-		 * placed block. Gate A6: the ray stopped on short grass in the first wall cell and the wall-in placed 0 of 8 blocks
-		 * in 2.8 s while a skeleton shot the body from 7.2 to 3.2; gate B8 placed 0 of 9 on leaf litter.
+		 * Whether a right click now places into {@code target}: the crosshair is on the support face, or on a replaceable
+		 * block in {@code target} itself (short grass, leaf litter), which vanilla replaces with the placed block.
 		 */
 		static boolean clicksInto(ServerPlayer player, BlockHitResult face, BlockPos target) {
 			if (!(Tracer.rayTrace(player, 1.0F, player.blockInteractionRange(), false) instanceof BlockHitResult hit)
@@ -3592,7 +3358,7 @@ final class ReflexActions {
 			return hit.getBlockPos().equals(target) && player.level().getBlockState(target).canBeReplaced();
 		}
 
-		/** A solid face beside {@code target} that the eye sees and can reach, as the hit a right-click there makes. */
+		/** A solid face beside {@code target} that the eye sees and can reach. */
 		static BlockHitResult face(ServerPlayer player, BlockPos target) {
 			Vec3 eye = player.getEyePosition();
 			for (Direction toward : new Direction[] {Direction.DOWN, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.UP}) {
@@ -3633,9 +3399,8 @@ final class ReflexActions {
 	}
 
 	/**
-	 * Mine out the solid block the head is stuck in, as a player digs out of gravel or sand that fell onto it: the cells
-	 * vanilla's in-wall test touches (the eye cell first), with the hotbar's fastest tool for that block, by holding attack
-	 * on it (from inside a block any view targets that block). Sand or gravel that drops in after a break is mined too.
+	 * Mine out the blocks the head is stuck in (vanilla's in-wall cells, eye first) with the fastest hotbar tool. From
+	 * inside a block any view targets that block.
 	 */
 	static final class DigOut implements Behaviour {
 		private static final int SETTLE_TICKS = 12;
@@ -3709,7 +3474,7 @@ final class ReflexActions {
 			return !player.level().getEntitiesOfClass(FallingBlockEntity.class, column).isEmpty();
 		}
 
-		/** The hotbar slot that mines {@code state} fastest, the held slot on a tie, as a player reaches for a shovel. */
+		/** The held slot wins a tie. */
 		private static int fastestSlot(ServerPlayer player, BlockState state, int held) {
 			int best = player.getInventory().getSelectedSlot();
 			float speed = player.getInventory().getItem(best).getDestroySpeed(state);
@@ -3728,15 +3493,9 @@ final class ReflexActions {
 	}
 
 	/**
-	 * Defend's cover from a ranged attacker it cannot reach, for the gap while the model thinks: walls on every open side
-	 * of the body's cell, feet and head, then a roof while the shooter lives (with nothing bordering the roof cell, the body
-	 * jumps to put a block on a wall top first and roofs against it). A cell already solid counts. Each placement is a player's click on a seen face; the body steps to
-	 * the middle of its cell first and never places into itself. It does not start under water, or in water unless the cell is already closed on every side, with a creeper
-	 * within {@link #CREEPER_RANGE} blocks, or with a mob inside or beside the cells it would enclose; while building it
-	 * stops for water or a creeper, leaves a side open where a mob stands in a wall cell, and before the last block stops
-	 * if a mob got inside. It ends when the walls are up and says which sides are closed; the walls stay as blocks and
-	 * opening them is the model's call (its own digging and travel check lava and water). The firing ends at its maxS or
-	 * the model's next command, which is never held for it.
+	 * Defend's cover from a ranged attacker it cannot reach: walls on every open side of the body's cell, feet and head,
+	 * then a roof while the shooter lives. Refused in water, near a creeper or with a mob in the cells; the walls stay and
+	 * opening them is the model's call.
 	 */
 	static final class WallIn {
 		static final double CREEPER_RANGE = 6.0D;
@@ -3756,16 +3515,14 @@ final class ReflexActions {
 			this.shooter = shooter;
 		}
 
-		/** Per body, the cell its last wall-in began to close round it and the shooter it walled in from. */
+		/** Per body, its last wall-in's cell and shooter. */
 		private static final Map<java.util.UUID, Shelter> SHELTERS = new java.util.concurrent.ConcurrentHashMap<>();
-		/** {@code roofGaveUp}: the wall-in ended with the sides up and no roof (blocks ran out, the roof would not place). */
+		/** {@code roofGaveUp}: the wall-in ended with the sides up and no roof. */
 		record Shelter(BlockPos center, int shooterId, boolean roofGaveUp) { }
 
 		/**
-		 * Whether the body stands in the cell its own wall-in closed (or is closing) round it, the shooter it walled in from
-		 * still lives, and no melee mob presses it. That cell is its cover: the low-health retreat and cover rules would run it
-		 * into the open under that shooter, and a dodge or defend's own stand would step it out through a gap or off the roof
-		 * jump (defend-shallow: all 3 deaths left after #209 walled in, then retreat or dodge took the body out, roof unbuilt).
+		 * The body stands in its own wall-in's cell, its shooter lives and no melee mob presses it: that cell is cover, and
+		 * the retreat, cover and dodge rules would only step it out into the shots.
 		 */
 		static boolean sheltered(ServerPlayer player) {
 			Shelter shelter = SHELTERS.get(player.getUUID());
@@ -3774,12 +3531,10 @@ final class ReflexActions {
 			BlockPos feet = BlockPos.containing(player.getX(), player.getY() + 0.2D, player.getZ());
 			// The jump that puts a block on a wall top lifts the feet into the cell above.
 			if (!feet.equals(shelter.center()) && !feet.below().equals(shelter.center())) return false;
-			// Walls that never closed (blocks ran out, a creeper stopped the build) or were opened since are no cover, and neither
-			// is a side the build left as it found it when that is a slab, fence or other part block an arrow passes beside.
+			// Walls that never closed or were opened since are no cover, nor a part block (slab, fence) an arrow passes beside.
 			if (!walled(player.level(), shelter.center())) return false;
-			// Once the roof is given up, walls hide nothing from a shooter that sees down into the cell (a skeleton on a ledge,
-			// the first one or another): while any can see the body, the dodge and cover rules come back. While the roof is
-			// still going up the walls hold.
+			// Roofless walls hide nothing from a shooter that sees down into the cell: while any can, the dodge and cover rules
+			// come back.
 			if (shelter.roofGaveUp() && player.level().getBlockState(shelter.center().above(2)).canBeReplaced() && shooterSees(player)) return false;
 			return Defend.nearestChaser(player, PACK_RANGE) >= PACK_RANGE;
 		}
@@ -3794,9 +3549,8 @@ final class ReflexActions {
 		}
 
 		/**
-		 * Water a player cannot build from: the head under, the feet off the bottom of deeper water (afloat), or a current at the feet that
-		 * carries the body off the cell. Standing on the bottom of still water one deep is building ground (defend-shallow:
-		 * the refusal left the bot facing a skeleton in the open at 12 health, 2 of 3 runs dead).
+		 * Water a player cannot build from: head under, afloat in deeper water, or a current at the feet. The bottom of still
+		 * water one deep is building ground.
 		 */
 		static boolean unsteadyWater(ServerPlayer player) {
 			if (player.isUnderWater()) return true;
@@ -3806,11 +3560,7 @@ final class ReflexActions {
 			return !fluid.isEmpty() && !fluid.isSource();
 		}
 
-		/**
-		 * Off the bottom of still water one deep over solid ground: a hit's hop that came down in the pool, sinking back.
-		 * Nothing carries the body off there and it is on the bottom in a moment, so it is building ground as standing there
-		 * is (defend-shallow: the walls were refused on the tick a hop touched the water, 3 of 10 runs, 2 of them dead).
-		 */
+		/** Afloat in still water one deep over solid ground (a hit's hop sinking back): building ground too. */
 		static boolean settling(ServerPlayer player) {
 			if (player.onGround() || !player.isInWater() || player.isUnderWater()) return false;
 			Level level = player.level();
@@ -3821,7 +3571,6 @@ final class ReflexActions {
 					&& level.getBlockState(floor).isFaceSturdy(level, floor, Direction.UP);
 		}
 
-		/** Why the body must not wall in here now, or null. */
 		static String refusal(ServerPlayer player, BlockPos center, Vec3 shooter) {
 			if (unsteadyWater(player) && (player.isUnderWater() || !enclosed(player.level(), center))) return "the body is in water";
 			for (Creeper creeper : player.level().getEntitiesOfClass(Creeper.class, player.getBoundingBox().inflate(CREEPER_RANGE), Creeper::isAlive)) {
@@ -3836,7 +3585,6 @@ final class ReflexActions {
 			return null;
 		}
 
-		/** A brink as the refusal names it, or null. */
 		static String brink(dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.Fall fall) {
 			if (fall == null) return null;
 			return fall.unknown() ? "an edge whose drop has no seen bottom" : switch (fall.below()) {
@@ -3846,10 +3594,7 @@ final class ReflexActions {
 			};
 		}
 
-		/**
-		 * Releases the level hold this wall-in took on an exposed deck, if any. A wall-in cut off before its roof (defend's
-		 * time limit, a new command) records the roof as given up too: nothing is building it any more.
-		 */
+		/** A wall-in cut off before its roof records the roof as given up: nothing is building it any more. */
 		void end(ServerPlayer player) {
 			dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.keepLevel(player, this, false);
 			markRoofless(player.level());
@@ -3859,8 +3604,7 @@ final class ReflexActions {
 			ServerPlayer player = context.player();
 			Level level = player.level();
 			if (center == null) {
-				// Sinking back to the bottom of shallow water the cell is the water one the feet will stand in: from a hop's
-				// height the walls would go up a block too high.
+				// Sinking back in shallow water the cell is the one the feet will stand in, or the walls go up a block too high.
 				center = settling(player) ? player.blockPosition() : BlockPos.containing(player.getX(), player.getY() + 0.2D, player.getZ());
 				// Afloat in the jump that roofs a closed cell: the cell is the one below the body.
 				if (!enclosed(level, center) && enclosed(level, center.below()) && level.getBlockState(center.below()).canBeReplaced()) center = center.below();
@@ -3879,15 +3623,12 @@ final class ReflexActions {
 				planRoof(level, facing);
 				if (plan.isEmpty()) return Step.done(report(level, "already closed on every side"));
 			}
-			// In a cell closed on every side the still water there cannot carry the body off, and the jump that roofs it
-			// lifts the body off the bottom.
+			// In a cell closed on every side its water cannot carry the body off, and the roof jump lifts it off the bottom.
 			if (unsteadyWater(player) && (player.isUnderWater() || !enclosed(level, center))) return stop(level, "the body went into water");
 			for (Creeper creeper : level.getEntitiesOfClass(Creeper.class, player.getBoundingBox().inflate(CREEPER_RANGE), Creeper::isAlive)) {
 				if (player.distanceTo(creeper) <= CREEPER_RANGE) return stop(level, "a creeper came within " + (int) CREEPER_RANGE + " blocks");
 			}
-			// A shove while centring or placing is walked back (the guard's walk-back runs in an armed stance). The level
-			// hold below is taken only on an exposed deck: it counts every drop off the deck, so on ordinary ground beside a
-			// 1-block step it crouched and stood on alternate ticks.
+			// A shove while centring or placing is walked back.
 			dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.braceArmed(player);
 			if (!centred) {
 				// Off centre the 0.6-wide body overlaps a wall cell; a player steps to the middle first.
@@ -3896,9 +3637,8 @@ final class ReflexActions {
 				if (!overlaps || Math.abs(dx) <= 0.15D && Math.abs(dz) <= 0.15D || ++ticks > CENTER_TICKS) {
 					centred = true;
 					ticks = 0;
-					// On an exposed deck (a lethal or unseen drop within the guard's braced reach: the middle of a 3-wide
-					// bridge) the body keeps its level while it places, so a fireball's 1-2 block push is walked back. On
-					// ordinary ground it takes no hold: beside a 1-block step it crouched and stood on alternate ticks.
+					// Only on an exposed deck does the body keep its level (a fireball pushes 1-2 blocks): on ordinary ground
+					// beside a 1-block step the hold crouches and stands on alternate ticks.
 					if (dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.exposedDeck(player)) dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.keepLevel(player, this, true, false);
 				} else {
 					float[] keys = dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.keysToward(player.getYRot(), dx, dz);
@@ -3922,8 +3662,7 @@ final class ReflexActions {
 			boolean inBody = false;
 			for (BlockPos cell : open) {
 				if (player.getBoundingBox().intersects(new AABB(cell))) {
-					// Only a body still off the floor (the roof jump) or afloat comes down out of the roof cell; one standing on a
-					// raised block (a bed, a slab) keeps its head there.
+					// Only a body off the floor (the roof jump) or afloat comes down out of the roof cell; one on a slab stays there.
 					inBody |= cell.getY() >= center.getY() + 2 && (!player.onGround() || player.isInWater());
 					continue;
 				}
@@ -3935,8 +3674,7 @@ final class ReflexActions {
 			if (++ticks > STUCK_TICKS * plan.size()) return roofStop(level, "could not place the last wall");
 			if (target == null) {
 				if (!inBody) return roofStop(level, "could not place the last wall");
-				// Coming down from the jump that put a block on top of a wall: the roof cell is free once the body lands.
-				// Crouched, a body afloat in the cell's water goes down instead of bobbing at the top.
+				// Coming down from the wall-top jump; crouched, a body afloat in the cell's water sinks instead of bobbing.
 				input.accept(new AgentInputState(0.0F, 0.0F, false, true, false, false, false, player.getYRot(), player.getXRot(),
 						player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 				return Step.running("landing before the roof over the cell to shut out " + type(shooter));
@@ -3945,8 +3683,7 @@ final class ReflexActions {
 			if (slot < 0) return roofStop(level, "ran out of blocks");
 			BlockHitResult face = PlaceBlock.face(player, target);
 			if (face == null && target.getY() >= center.getY() + 2 && wallTop(level, target)) {
-				// A block on top of a wall: from the floor of a 2-high cell the wall's top face is above the eye, so a player
-				// jumps and clicks it near the top of the jump, then roofs against that block's side.
+				// From the floor of a 2-high cell the wall's top face is above the eye: jump and click it near the top of the jump.
 				if (++jumpTicks > STUCK_TICKS) {
 					// The jump never lifted the eye over the wall top (deep water, a low ceiling): the sides stand unroofed.
 					skipped.add(target);
@@ -3964,10 +3701,7 @@ final class ReflexActions {
 			return Step.running("walling in from " + type(shooter) + ": " + placed + "/" + plan.size());
 		}
 
-		/**
-		 * Adds the roof (and, when nothing borders the roof cell, a block on top of a wall to place it against) while the
-		 * shooter lives. True when it added a cell.
-		 */
+		/** Adds the roof, and a wall-top block to place it against when nothing borders it; true when it added a cell. */
 		private boolean planRoof(Level level, Direction facing) {
 			BlockPos roof = center.above(2);
 			if (plan.contains(roof) || skipped.contains(roof) || !level.getBlockState(roof).canBeReplaced() || !roofThreat(level)) return false;
@@ -3992,16 +3726,13 @@ final class ReflexActions {
 		}
 
 		/**
-		 * Whether the roof goes on: while the shooter lives. Where it stood when the walls began says nothing about where it
-		 * shoots from next: a skeleton that steps onto a rim or a rise sees down over 2-high walls, and once the sides are up
-		 * the arrow dodge, cover and retreat (all above defend) take the body, so defend is not there to roof it later
-		 * (defend-shallow: walled in on every side with no roof, shot from the 1-high rim at 1 block, 3 of 10 runs dead).
+		 * While the shooter lives, wherever it stood: a skeleton that steps onto a rim sees down over 2-high walls, and once
+		 * the sides are up higher rules take the body, so defend is not there to roof it later.
 		 */
 		private boolean roofThreat(Level level) {
 			return shooter.isAlive() && shooter.level() == level;
 		}
 
-		/** Whether the cell is closed on every side at feet and head. */
 		static boolean enclosed(Level level, BlockPos center) {
 			for (Direction side : Direction.Plane.HORIZONTAL) {
 				BlockPos feet = center.relative(side);
@@ -4020,13 +3751,11 @@ final class ReflexActions {
 			return true;
 		}
 
-		/** A cell standing on a wall block whose top a jump can click. */
 		private static boolean wallTop(Level level, BlockPos cell) {
 			BlockPos below = cell.below();
 			return level.getBlockState(below).isFaceSturdy(level, below, Direction.UP);
 		}
 
-		/** A living thing other than the body in the body's own two cells. */
 		private LivingEntity insider(ServerPlayer player) {
 			AABB inside = new AABB(center).expandTowards(0.0D, 1.0D, 0.0D);
 			for (LivingEntity mob : player.level().getEntitiesOfClass(LivingEntity.class, inside, mob -> mob != player && mob.isAlive())) return mob;
@@ -4037,19 +3766,14 @@ final class ReflexActions {
 			return Step.failed(report(level, "stopped walling in: " + why));
 		}
 
-		/** The body this wall-in registered its shelter for. */
 		private java.util.UUID owner;
 
-		/** A wall-in ending with its roof cell still open (skipped, refused, out of blocks) records the roof as given up. */
 		private void markRoofless(Level level) {
 			if (owner == null || center == null || !level.getBlockState(center.above(2)).canBeReplaced()) return;
 			SHELTERS.computeIfPresent(owner, (body, shelter) -> shelter.center().equals(center) ? new Shelter(center, shelter.shooterId(), true) : shelter);
 		}
 
-		/**
-		 * A stop that only the roof can meet: with every side already closed the wall-in did its job (the walls alone were
-		 * the whole plan before the roof), so it ends done without a roof instead of counting against defend.
-		 */
+		/** A stop at the roof with every side closed: the wall-in did its job, so it ends done without a roof. */
 		private Step roofStop(Level level, String why) {
 			if (enclosed(level, center)) {
 				markRoofless(level);
@@ -4058,7 +3782,6 @@ final class ReflexActions {
 			return stop(level, why);
 		}
 
-		/** Which sides are closed (feet and head), the roof, and that opening them is the model's call. */
 		private String report(Level level, String what) {
 			List<String> closed = new ArrayList<>(), open = new ArrayList<>();
 			for (Direction side : Direction.Plane.HORIZONTAL) {
@@ -4074,10 +3797,7 @@ final class ReflexActions {
 		}
 	}
 
-	/**
-	 * Back off to the nearest cell (by a short safe path) out of the line of sight of the focus mob and every shooter after
-	 * the body, at eye and body height, then report it. Plans once, from terrain the player has seen.
-	 */
+	/** Back off by a short safe path to the nearest seen cell out of sight of the focus and every shooter after the body. */
 	static final class TakeCover implements Behaviour {
 		/** Turns of the view (120 degrees apart) a cover search looks around before it decides there is none. */
 		private static final int GLANCE_TURNS = 3;
@@ -4090,30 +3810,22 @@ final class ReflexActions {
 		private PlaceBlock wall;
 		private LivingEntity shooter;
 		private final Shield walkingGuard;
-		/** With no hiding cell in reach, build two blocks of cover from the hotbar; false: natural cover only. */
+		/** With no hiding cell in reach, build two blocks of cover; false: natural cover only. */
 		private final boolean buildsCover;
 		private String why;
 		/**
-		 * A rule's firing: with no cell that hides and no block to build cover, it ends done and says so instead of failing,
-		 * since four failures in a row would switch the rule off (blaze cover with it) for nothing it could have done.
-		 * Defend's own cover step keeps the failure, which paces its retries.
+		 * A rule's firing with no cover to take or build ends done: four failures in a row would switch the rule off for
+		 * nothing it could have done. Defend's own cover step keeps the failure, which paces its retries.
 		 */
 		private final boolean openGroundDone;
-		/** Where the last shot due within {@link #SHIELD_SHOT_SECONDS} came from, and when it was seen. */
 		private Vec3 shotFrom;
 		private long shotTick;
 		private int shieldTicks;
-		/**
-		 * A shield in hand: this firing answers shots itself (see {@link #blocksShots}), in every phase and still once
-		 * {@link #MAX_SHIELD_TICKS} ends its stops, since a shield rule taking the body then would end cover for good.
-		 */
+		/** A shield in hand: this firing answers shots itself, or a shield rule taking the body would end cover for good. */
 		private boolean blocking;
-		/** Ticks the shield stays up after the last shot was seen coming: the 5-tick raise, so a shot just past is not missed. */
+		/** Ticks the shield stays up after the last shot was seen coming: the 5-tick raise. */
 		static final long BLOCK_AFTER_SHOT_TICKS = 5L;
-		/**
-		 * Shield-up ticks a firing spends at most: steady fire from several shooters would otherwise hold the body in the
-		 * open until the firing times out; past them it goes on without stopping.
-		 */
+		/** Shield-up ticks a firing spends at most: steady fire from several shooters would otherwise hold it in the open. */
 		static final int MAX_SHIELD_TICKS = 40;
 
 		TakeCover(int within, boolean openGroundDone) {
@@ -4140,10 +3852,6 @@ final class ReflexActions {
 			return blocking;
 		}
 
-		/**
-		 * Whether this tick stops to block: a shield in hand, a shot seen coming within the last few ticks and fewer than
-		 * {@link #MAX_SHIELD_TICKS} ticks of shield already spent this firing.
-		 */
 		static boolean blocksNow(boolean shieldInHand, long ticksSinceShot, int shieldTicks) {
 			return shieldInHand && ticksSinceShot >= 0L && ticksSinceShot <= BLOCK_AFTER_SHOT_TICKS && shieldTicks < MAX_SHIELD_TICKS;
 		}
@@ -4155,12 +3863,9 @@ final class ReflexActions {
 			if (blocked != null) return blocked;
 			if (wall != null) return buildCover(context, input);
 			if (walk == null) {
-				// The condition's mob; when it names none (low health), the hostiles that see the player and can shoot it,
-				// since cover stops shots and a melee mob walks around it; with no shooter, every hostile that sees it.
+				// With no focus, the shooters that see the player (a melee mob walks round cover), else every hostile that does.
 				List<? extends LivingEntity> from;
-				// Every shooter after the body counts, out to blaze range: cover from the one named alone, or from the
-				// 24-block watchers, read "already out of sight" while a second blaze 19 to 38 blocks off kept hitting
-				// (3 of 8 fortress deaths).
+				// Every shooter after the body counts, out to blaze range, not only the one named or the 24-block watchers.
 				List<Mob> farShooters = ShelterHold.shooters(player);
 				if (context.focus() instanceof LivingEntity mob && mob.isAlive()) {
 					List<LivingEntity> all = new ArrayList<>(List.of(mob));
@@ -4184,7 +3889,7 @@ final class ReflexActions {
 					break;
 				}
 				if (walk == null) {
-					// Ground the eye has not seen limits the search: a player looks around once before deciding.
+					// Unseen ground limits the search: look around once before deciding.
 					if (glanced < GLANCE_TURNS * TICKS_PER_TURN && SafeStep.unseenBeside(player, reach.keySet())) {
 						if (Float.isNaN(glanceStart)) glanceStart = player.getYRot();
 						float yaw = glanceStart + 120.0F * (1 + glanced / TICKS_PER_TURN);
@@ -4195,7 +3900,7 @@ final class ReflexActions {
 						return Step.running("looking around for cover");
 					}
 					why = "no cell within " + within + " steps hides from " + who + " (" + reach.size() + " cells reachable over seen ground)";
-					// In the open a player with blocks makes the cover: two blocks between it and the nearest shooter.
+					// In the open, build two blocks between the body and the nearest shooter.
 					shooter = from.getFirst();
 					if (!buildsCover || PlaceBlock.blockSlot(player, null) < 0) {
 						String open = why + (buildsCover ? "; no solid block in the hotbar to build cover" : "; not building cover here");
@@ -4224,9 +3929,8 @@ final class ReflexActions {
 		}
 
 		/**
-		 * A player taking cover under fire stops and turns the shield to a shot about to land, then goes on: walking behind
-		 * a raised shield moves at a fifth of the speed, and the walk, the look around and the wall each aim the view the
-		 * shield turns away. The blocking step, or null when this tick goes on with cover.
+		 * Stop and turn the shield to a shot about to land, then go on: a raised shield walks at a fifth of the speed. Null
+		 * when this tick goes on with cover.
 		 */
 		private Step blockShot(ServerPlayer player, Consumer<AgentInputState> input) {
 			InteractionHand hand = shieldHand(player);
@@ -4253,7 +3957,6 @@ final class ReflexActions {
 					+ (shieldTicks >= MAX_SHIELD_TICKS ? ", the most one firing blocks" : "");
 		}
 
-		/** The hand holding a shield, the offhand first, or null. */
 		private static InteractionHand shieldHand(ServerPlayer player) {
 			return player.getOffhandItem().is(Items.SHIELD) ? InteractionHand.OFF_HAND
 					: player.getMainHandItem().is(Items.SHIELD) ? InteractionHand.MAIN_HAND : null;
@@ -4281,14 +3984,9 @@ final class ReflexActions {
 	}
 
 	/**
-	 * Walk to the nearest cell the whole body can stand in without touching fire or lava, over seen footing at most
-	 * {@link #LEAVE_FIRE_STEPS} steps away: a player stepping out of the flames a blaze's fireball left at their feet, or
-	 * backing out of lava that flowed into a tunnel. Inside lava a player holds jump and forward (lava slows walking and
-	 * jump swims up and over a ledge); with no dry cell in reach it swims to the nearest seen exit (the exits facts name).
-	 * For lava the exit is out of the seen flow's way ({@link LavaSpread}): a cell the spread reaches within its horizon
-	 * is where the lava goes next, so a pit below a flow or a tunnel cell ahead of it is no way out (d22-lava2: the body
-	 * jumped out of a flow into the pit under it). It also runs before contact, while the flow is on its way to the body
-	 * (armed on lava_flowing), and ends only standing (or swimming) out of the flow's way, not in the air over a drop.
+	 * Walk to the nearest seen cell the whole body can stand in without touching fire or lava; in lava, hold jump and
+	 * forward (jump swims up and over a ledge). For lava the exit is out of the seen flow's way ({@link LavaSpread}): a
+	 * pit below a flow is where the lava goes next. It also runs while a flow is on its way to the body.
 	 */
 	static final class LeaveFire implements Behaviour {
 		static final int LEAVE_FIRE_STEPS = 6;
@@ -4308,22 +4006,15 @@ final class ReflexActions {
 		private int plugged;
 		private boolean plugGaveUp;
 		/**
-		 * reflex.lavaCutStep: in lava with no landing it can climb to (none seen, or a second of swimming at one closes no
-		 * distance: a landing two above the lava is out of a swimming body's reach), make one, as a player does: put a held block into the
-		 * lava beside the body and climb onto it, or with no block or no face to place it on, mine a step into the wall beside
-		 * the body. Recorded portal-pool deaths: the reflex swam 4 s at a landing two above a one-deep pool, or found no seen
-		 * footing at all, and the body burned in the pool. The same switch keeps a model command waiting until the lava run
-		 * ends (ReflexScheduler), not the first tick a bob at the surface lifts the body clear.
+		 * reflex.lavaCutStep: in lava with no landing it can climb to (a landing two above the lava is out of a swimming
+		 * body's reach), put a held block into the lava beside it and climb on, else mine a step into the wall beside it.
 		 */
 		static boolean cutStepEnabled() {
 			return dev.agaminggod.mineagen.server.Switches.get("reflex.lavaCutStep");
 		}
-		/**
-		 * Ticks swimming at a cell without closing a quarter block on it before a step is made instead. Not at once for a
-		 * landing two up: a one-wide hole's swim found its way out in half a second where cutting at once took two.
-		 */
+		/** Ticks swimming at a cell without closing a quarter block before a step is made instead. */
 		static final int STALL_TICKS = 10;
-		/** Ticks a block placement into the lava may take (aim and click) before the reflex mines a step instead. */
+		/** Ticks a block placement into the lava may take before the reflex mines a step instead. */
 		static final int PLACE_TICKS = 15;
 		/** The lava cell a held block goes into; its top is the step. Null when the step is mined into a wall. */
 		private BlockPos placeTarget;
@@ -4338,10 +4029,7 @@ final class ReflexActions {
 		private int cutTicks;
 		private int cutLimit;
 		private int cutBroken;
-		/**
-		 * An unfinished step, kept for the next lava firing: the rule's 4 s limit ends a firing mid-cut, and the next one would
-		 * first swim at the stalled landing again, letting go of the half-mined block. Server thread only; one per body.
-		 */
+		/** An unfinished step kept for the next lava firing: the rule's 4 s limit can end one mid-cut. Server thread only. */
 		private record CutInProgress(BlockPos placeTarget, int placeTicks, BlockPos cutLanding, BlockPos cutTarget, int cutTicks,
 				int cutLimit, int cutBroken, long gameTime) {
 		}
@@ -4358,7 +4046,7 @@ final class ReflexActions {
 		private boolean doused;
 		static final String WATER_BUCKET = "minecraft:water_bucket";
 
-		/** A water bucket in the hotbar or offhand, and water that stays where it is placed (not the Nether). */
+		/** A water bucket in the hotbar or offhand, where water does not evaporate (not the Nether). */
 		static boolean canDouse(ServerPlayer player) {
 			if (player.level().environmentAttributes().getValue(net.minecraft.world.attribute.EnvironmentAttributes.WATER_EVAPORATES, player.blockPosition())) return false;
 			if (player.getOffhandItem().is(net.minecraft.world.item.Items.WATER_BUCKET)) return true;
@@ -4367,26 +4055,22 @@ final class ReflexActions {
 		}
 		private String hazard;
 		private int sinceChoice;
-		/** Out of the hazard on safe footing with the body still burning: what the result says until the burn ends. */
+		/** Out of the hazard on safe footing, still burning: the result until the burn ends. */
 		private String afterburn;
 		/** Ticks spent putting out fire the body stands in with no fire-free cell to step to. */
 		private int punchTicks;
 		private boolean punching;
 		static final int PUNCH_TICKS = 60;
 
-		/**
-		 * Out and still burning, the rule keeps running on the footing it reached until the fire goes out (decision 13), so
-		 * its result is the burn's end; a higher rule or a model command still takes the body. Its maxS ends it as done.
-		 */
+		/** Out and still burning, the rule holds on the footing it reached until the fire goes out; maxS ends it done. */
 		@Override
 		public boolean settled() {
 			return afterburn != null;
 		}
 
 		/**
-		 * Out of a fire block and only burning: standing still does not put a burn out, and a paused fight against blazes
-		 * left them free hits (d41 platform fixture: 8 s held by default-fire, no swing and no shield, while blazes hit).
-		 * The fight steps off fire itself. Lava's afterburn still holds (decision 13).
+		 * Out of a fire block and only burning: standing still does not put a burn out, and a paused fight gives blazes free
+		 * hits. The fight steps off fire itself. Lava's afterburn still holds.
 		 */
 		@Override
 		public boolean yieldsToFight() {
@@ -4421,8 +4105,7 @@ final class ReflexActions {
 			}
 			if (walk != null && hazard.equals(HazardExits.Contact.LAVA.wire) && ++sinceChoice >= EXIT_RECHECK_TICKS) {
 				sinceChoice = 0;
-				// Lava keeps spreading while the body walks out: an exit it has reached, now sits under or will reach
-				// soon is no way out (d22-lava: the flow ran down into the pit chosen as the exit and the body burned there).
+				// Lava keeps spreading while the body walks out: an exit it has reached, sits under or will reach is no way out.
 				if (!fireFree(player, exit) || lavaAbove(player, exit) || exitOut && flowReaches(LavaSpread.reach(player), exit)) walk = null;
 			}
 			if (walk == null && hazard == null && PLUG_INFLOW) {
@@ -4483,8 +4166,7 @@ final class ReflexActions {
 					}
 				}
 				if (walk == null && contact == HazardExits.Contact.FIRE) {
-					// No fire-free cell to step to (a one-cell shelter lit through its window: d41 live floor deaths stood
-					// in it 15 s): punch the flame out, as a player does.
+					// No fire-free cell to step to (a one-cell shelter lit through its window): punch the flame out.
 					BlockPos fire = HazardExits.fireTouched(player);
 					if (fire != null) { punching = true; return punchOut(player, fire, input); }
 				}
@@ -4534,7 +4216,7 @@ final class ReflexActions {
 			return Step.done(out + burnRemaining(player));
 		}
 
-		/** The top lava cell's height in the body's column (feet cell, one above or one below), or null. */
+		/** The top lava cell's height in the body's column (feet cell, one above or below), or null. */
 		private static Integer lavaTop(ServerPlayer player) {
 			BlockPos feet = player.blockPosition();
 			for (int dy = 1; dy >= -1; dy--) {
@@ -4543,16 +4225,12 @@ final class ReflexActions {
 			return null;
 		}
 
-		/**
-		 * A landing two or more above the lava (out of a swimming body's reach) with a block in hand and a lava cell beside
-		 * to put it in: one click makes a step one up, so the reflex does not first spend a stall's lava hits swimming.
-		 */
+		/** A landing two or more above the lava with a block to place: one click makes a step, so do not first swim a stall. */
 		private static boolean placeableClimb(ServerPlayer player, GridPosition next) {
 			Integer top = lavaTop(player);
 			return top != null && next.y() >= top + 2 && stepBlockSlot(player) >= 0 && placeSite(player) != null;
 		}
 
-		/** Lava beside the cell's feet or head, or beside or under the floor it stands on (a step back down into a pool). */
 		private static boolean lavaNear(ServerPlayer player, GridPosition cell) {
 			BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
 			for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 1; dy++) {
@@ -4561,10 +4239,7 @@ final class ReflexActions {
 			return false;
 		}
 
-		/**
-		 * On a step it made, still beside the pool: the nearest reachable footing with no lava beside it or a step below it,
-		 * walked to before standing out the burn (an order sent from the pool would otherwise walk the body back in). Null when none.
-		 */
+		/** The nearest reachable footing with no lava near, so an order sent from the pool's edge does not walk back in. */
 		private GridPosition clearOfPool(ServerPlayer player, Map<GridPosition, GridPosition> reach, GridPosition feet) {
 			LavaSpread.Prediction flow = LavaSpread.reach(player);
 			for (GridPosition cell : reach.keySet()) {
@@ -4574,7 +4249,7 @@ final class ReflexActions {
 			return null;
 		}
 
-		/** Up on the step it made, still at the pool's edge: walk on to footing clear of it before standing out the burn. */
+		/** Up on the step it made at the pool's edge: walk on clear of it before standing out the burn. */
 		private Step walkOn(ServerPlayer player) {
 			if (cutLanding == null || cutting || walkedOn || !HazardExits.Contact.LAVA.wire.equals(hazard) || !lavaNear(player, SafeStep.feet(player))) return null;
 			walkedOn = true;
@@ -4589,7 +4264,6 @@ final class ReflexActions {
 			return Step.running("off the step it made, walking clear of the pool to " + clear.x() + "," + clear.y() + "," + clear.z());
 		}
 
-		/** What the reflex made to get out, for the result: the block it placed or the step it mined. */
 		private String madeNote() {
 			if (cutLanding == null || cutting) return "";
 			if (placeTarget != null) return "; got out by putting a block into the lava at " + placeTarget.toShortString();
@@ -4597,7 +4271,6 @@ final class ReflexActions {
 					: "; got out by mining a step at " + cutLanding.toShortString() + " (" + cutBroken + " block(s) mined)";
 		}
 
-		/** Swimming at {@code next} has closed less than a quarter block for {@link #STALL_TICKS} ticks. */
 		private boolean stalled(ServerPlayer player, GridPosition next) {
 			double gap = Math.hypot(next.x() + 0.5D - player.getX(), next.z() + 0.5D - player.getZ());
 			if (!next.equals(stallCell) || gap < closest - 0.25D) {
@@ -4609,7 +4282,7 @@ final class ReflexActions {
 			return ++stalled >= STALL_TICKS;
 		}
 
-		/** Picks the step to cut, once per firing; false when the switch is off or no wall beside the body can take one. */
+		/** Picks the step to cut, once per firing. */
 		private boolean startCut(ServerPlayer player) {
 			if (cutTried || !cutStepEnabled()) return false;
 			cutTried = true;
@@ -4622,10 +4295,7 @@ final class ReflexActions {
 			return true;
 		}
 
-		/**
-		 * A lava cell beside the body's cell, at the lava's top, that a held block can go into (a sturdy face beside it in
-		 * reach, clear of the body) with open, dry feet and head cells above it: its top is a step one up. The nearest.
-		 */
+		/** The nearest lava cell beside the body, at the lava's top, with a face to place on and open dry cells above. */
 		static BlockPos placeSite(ServerPlayer player) {
 			Integer top = lavaTop(player);
 			if (top == null) return null;
@@ -4654,7 +4324,7 @@ final class ReflexActions {
 			return best;
 		}
 
-		/** One tick of putting the held block into {@link #placeTarget}: null once it is placed or cannot be. */
+		/** Null once the block is placed or cannot be. */
 		private Step place(ServerPlayer player, Consumer<AgentInputState> input) {
 			if (!player.level().getBlockState(placeTarget).canBeReplaced()) return null;
 			int slot = stepBlockSlot(player);
@@ -4666,9 +4336,8 @@ final class ReflexActions {
 		}
 
 		/**
-		 * The feet cell of a step beside the body's cell (one of its four sides): a full, mineable-free floor block level with
-		 * the lava's top cell, and feet and head cells above it that are open or mineable, with no lava or water in them or
-		 * beside or over them (opening the step must not let a flow in). Fewest blocks to mine first, then the nearest.
+		 * The feet cell of a step beside the body, level with the lava's top, with open or mineable cells above and no fluid
+		 * beside them (opening the step must not let a flow in). Fewest blocks to mine first, then the nearest.
 		 */
 		static BlockPos stepSite(ServerPlayer player) {
 			Integer top = lavaTop(player);
@@ -4709,14 +4378,12 @@ final class ReflexActions {
 		}
 
 		/**
-		 * Mines the step's feet cell, then its head cell, with the hotbar's fastest tool, aiming at each and clicking only when
-		 * the view ray ends on it. Null when the step is open (done), cannot be cut (then {@link #cutLanding} is cleared), or the
-		 * body bobbed clear of the lava with it unfinished (still {@link #cutting}: it resumes when the body sinks back).
+		 * Mines the step's feet cell, then its head cell. Null when the step is open, cannot be cut (then {@link #cutLanding}
+		 * is cleared), or the body bobbed clear of the lava with it unfinished (it resumes when the body sinks back).
 		 */
 		private Step cut(ServerPlayer player, Consumer<AgentInputState> input) {
 			Level level = player.level();
-			// Out of the lava (a bob at the surface lifts the body clear for a tick) with the step unfinished: pause, and keep it
-			// for when the body sinks back. Cleared here, it was never resumed (cutTried) and the body swam back at the stalled exit.
+			// A bob at the surface lifts the body clear for a tick: pause and keep the step for when it sinks back.
 			boolean bobbed = !player.isInLava();
 			if (placeTarget != null) {
 				if (bobbed && level.getBlockState(placeTarget).canBeReplaced()) return null;
@@ -4770,7 +4437,7 @@ final class ReflexActions {
 					+ cell.toShortString() + (cutBroken > 0 ? " (" + cutBroken + " mined)" : ""));
 		}
 
-		/** A hotbar block to put into the lava as a step: a full block (PlaceBlock.coverBlock), never a hot floor such as magma. */
+		/** A full block to put into the lava as a step, never a hot floor such as magma. */
 		static int stepBlockSlot(ServerPlayer player) {
 			for (int index = 0; index < 9; index++) {
 				ItemStack stack = player.getInventory().getItem(index);
@@ -4780,13 +4447,12 @@ final class ReflexActions {
 			return -1;
 		}
 
-		/** Keeps this firing's unfinished step for the next lava firing (see {@link CutInProgress}). */
 		private void keepCut(ServerPlayer player) {
 			CUTS.put(player.getUUID(), new CutInProgress(placeTarget, placeTicks, cutLanding, cutTarget, cutTicks, cutLimit, cutBroken,
 					player.level().getGameTime()));
 		}
 
-		/** Takes up a step the last lava firing left unfinished a tick or two ago, before any swim, still in the same pool. */
+		/** Takes up a step the last lava firing left unfinished a tick or two ago, in the same pool. */
 		private void resumeCut(ServerPlayer player) {
 			CutInProgress kept = CUTS.remove(player.getUUID());
 			if (kept == null || player.level().getGameTime() - kept.gameTime() > 2L || !player.isInLava()
@@ -4804,7 +4470,7 @@ final class ReflexActions {
 			cutBroken = kept.cutBroken();
 		}
 
-		/** With a cut step open, swim for it: the step is the exit (it is out of the pool, and nothing flows into it). */
+		/** With a cut step open, it is the exit: out of the pool, and nothing flows into it. */
 		private void walkToCut(ServerPlayer player) {
 			if (cutLanding == null || cutting) return;
 			Level level = player.level();
@@ -4820,7 +4486,6 @@ final class ReflexActions {
 			stallCell = null;
 		}
 
-		/** Turn the view onto the fire's outline at the feet and click it once the view ray ends on it. */
 		private Step punchOut(ServerPlayer player, BlockPos fire, Consumer<AgentInputState> input) {
 			int slot = player.getInventory().getSelectedSlot();
 			AgentInputState aim = look(player, HazardExits.fireAim(fire), 0.0F, 0.0F, false, false, slot, InteractionHand.MAIN_HAND);
@@ -4831,10 +4496,8 @@ final class ReflexActions {
 		}
 
 		/**
-		 * Lava seen coming, not yet touching: one block in the cell the flow enters through (the opening a dig just made)
-		 * stops it, as a player puts the block back. Backing off alone left the flow running after the body: g3 161m backed
-		 * down its stairs, the lava followed, and it burned to death. Null when there is nothing to plug, no block, no face
-		 * to place against, or the click did not land in {@link #PLUG_TICKS}; the step back runs then.
+		 * Lava seen coming, not yet touching: one block in the cell the flow enters through stops it, where backing off
+		 * leaves it running after the body. Null when it cannot plug; the step back runs then.
 		 */
 		private Step plug(ServerPlayer player, Consumer<AgentInputState> input) {
 			Level level = player.level();
@@ -4869,8 +4532,7 @@ final class ReflexActions {
 		/** Out on safe footing and still burning: stand there, running, until the fire is out (see {@link #settled}). */
 		private Step holdBurning(String out, Context context, ServerPlayer player, Consumer<AgentInputState> input) {
 			afterburn = out;
-			// A player out of the flames with a water bucket douses the burn instead of standing in it: water at the feet
-			// puts the fire out at once and the source is scooped back (Place's clutch finish). Not where water evaporates.
+			// Water at the feet puts a burn out at once and the source is scooped back (Place's clutch finish).
 			if (douse == null && !doused && canDouse(player)) {
 				douse = new Place(WATER_BUCKET, "below");
 				doused = true;
@@ -4928,7 +4590,7 @@ final class ReflexActions {
 					: latest != null ? latest : clear != null ? clear : apart != null ? apart : edge;
 		}
 
-		/** Standing (or swimming) out of fire and lava, off a hot floor, where the seen flow does not reach. */
+		/** Out of fire and lava, off a hot floor, where the seen flow does not reach soon. */
 		private boolean safeFooting(ServerPlayer player) {
 			if (HazardExits.contact(player) != null || HazardExits.inHazardBlock(player)) return false;
 			if (!player.onGround() && !player.isInWater()) return false;
@@ -4936,21 +4598,18 @@ final class ReflexActions {
 			return coming == null || coming.seconds() > FLOW_LEAVE_SECONDS;
 		}
 
-		/** The seen flow reaches the cell's feet or head within the prediction's horizon. */
 		static boolean flowReaches(LavaSpread.Prediction flow, GridPosition cell) {
 			return flow.standing(cell.x(), cell.y(), cell.z()) != null;
 		}
 
-		/** Forward (and jump unless the cell is lower) toward the cell, as a player in lava does: jump swims up and over a ledge. */
 		private static AgentInputState swimToward(ServerPlayer player, GridPosition cell) {
 			Vec3 centre = new Vec3(cell.x() + 0.5D, player.getEyeY(), cell.z() + 0.5D);
 			AgentInputState aim = look(player, centre, 0.0F, 0.0F, false, false, player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND);
 			float error = AgentInputStates.shortestAngleDelta(aim.yaw(), (float) Math.toDegrees(Math.atan2(-(centre.x - player.getX()), centre.z - player.getZ())));
-			// Swim horizontally toward shore even when its remembered landing is high above us. Rising in place
-			// beneath a 40-block cliff never closes the distance to its wall or a climbable rim.
+			// Swim toward shore even when its landing is high above: rising in place under a cliff never closes the distance.
 			float forward = CombatPlanning.alignedForward(1.0F, error);
-			// Jump swims up: for a way out level with or above the feet, or a ledge in the way. Toward a lower one it
-			// only lifts the body up into the lava pouring onto it (d22-lava2 replay: it rose into a lava fall).
+			// Jump swims up, for a way out level or above or a ledge in the way; toward a lower one it lifts the body into
+			// lava pouring onto it.
 			boolean jump = cell.y() >= Mth.floor(player.getY()) || player.horizontalCollision;
 			return new AgentInputState(forward, 0.0F, jump, false, false, false, false,
 					aim.yaw(), aim.pitch(), aim.selectedSlot(), aim.hand());
@@ -4975,7 +4634,7 @@ final class ReflexActions {
 			return false;
 		}
 
-		/** Lava higher than the feet within one cell (beside or over the head, up to three above), so it can flow down here. */
+		/** Lava higher than the feet within one cell, so it can flow down here. */
 		static boolean lavaAbove(ServerPlayer player, GridPosition cell) {
 			BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
 			for (int dx = -1; dx <= 1; dx++) {
@@ -4992,7 +4651,7 @@ final class ReflexActions {
 			return player.level().getFluidState(new BlockPos(cell.x(), cell.y() - 1, cell.z())).is(net.minecraft.tags.FluidTags.LAVA);
 		}
 
-		/** Feet and head cells hold no fire or lava (a body centred in the cell overlaps only those two). */
+		/** Feet and head cells hold no fire or lava, and the floor is not hot. */
 		static boolean fireFree(ServerPlayer player, GridPosition cell) {
 			BlockState floor = player.level().getBlockState(new BlockPos(cell.x(), cell.y() - 1, cell.z()));
 			if (HazardExits.hotFloor(floor)) return false;

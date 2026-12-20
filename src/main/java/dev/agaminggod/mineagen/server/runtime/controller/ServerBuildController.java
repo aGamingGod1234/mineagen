@@ -51,25 +51,17 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
- * build: one named structure from a small blueprint library, made with what the body carries, as a player makes it.
- * The model names what and roughly where; the body picks the ground, clears it, places in an order where every block
- * touches one already there, and hands back when built, when short of a material (how many of what), or on danger.
+ * build: one named structure made with what the body carries, as a player makes it. The body picks seen ground, clears
+ * it, places so every block touches one already there, and hands back when built, short of a material, or on danger.
  * <ul>
- * <li>nether_portal: looks around, chooses flat dry ground (the frame's bottom row set into the ground, the side columns
- * standing on the ground corners), mines what is in the way, places the ten obsidian with a scaffold at a top corner and
- * one block to step up on (from carried blocks, else the dirt the bottom row gave), and lights it with flint and steel.
- * Without 10 obsidian, a water bucket and an empty bucket cast the frame in place beside a seen lava pool, as a player
- * without a diamond pickaxe does: a small mould of plain blocks behind the frame gives every pour a face to click, then for
- * each frame cell water goes in beside it first and lava second (vanilla casts a lava source that water touches the moment
- * it lands, so no lava ever stands or flows), and the water is scooped back; the empty bucket fetches the next lava from
- * the pool. Carried obsidian fills cells first.</li>
+ * <li>nether_portal: places ten obsidian on flat dry ground and lights it. Without the obsidian, a water bucket and an
+ * empty bucket cast the frame beside a seen lava pool behind a small mould of plain blocks: lava into each frame cell,
+ * then water against it (vanilla turns a lava source to obsidian the moment water touches it), and the water scooped back.</li>
  * <li>pillar: jump and place under the feet, size times, with headroom seen first.</li>
- * <li>bridge: a 1-wide line toward x,z: walks seen ground and sneak-bridges each gap, with travel_to's own judgement
- * of the cell ahead ({@link TravelBuilder#decide}).</li>
+ * <li>bridge: a 1-wide line toward x,z, judged cell by cell as travel_to does ({@link TravelBuilder#decide}).</li>
  * <li>shelter: build_shelter around the body's cell, opening the way it faces.</li>
  * </ul>
- * Every judgement of terrain reads what the body has seen or remembers ({@link SeenTerrain}); every block is placed
- * through the ordinary placement gates.
+ * Terrain is judged only from what the body has seen ({@link SeenTerrain}).
  */
 public final class ServerBuildController implements ServerController {
 	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(ServerBuildController.class);
@@ -89,7 +81,7 @@ public final class ServerBuildController implements ServerController {
 		String wire() { return name().toLowerCase(Locale.ROOT); }
 	}
 
-	/** The body's ordinary actions the build drives. Refusals are thrown as {@link AgentDomainException}. */
+	/** Refusals are thrown as {@link AgentDomainException}. */
 	public interface Environment {
 		Vec3 aim(ServerPlayer body, BlockPos at, Direction face, String item);
 		/** One placement; null when the block was placed, else why not. */
@@ -98,33 +90,24 @@ public final class ServerBuildController implements ServerController {
 		/** {@link #clear}, except that lava under the block is no bar (lava never flows up); lava beside or above it still refuses. */
 		ServerController uncover(ServerPlayer body, BlockPos at, long timeoutMs);
 		ServerController shelter(ServerPlayer body, BlockPos center, Direction opening, String item, long timeoutMs);
-		/** What the held kind of bucket's own ray meets aimed at {@code aim}: an empty one stops at fluid sources, a filled one passes fluids. */
+		/** What the held bucket's ray meets aimed at {@code aim}: an empty one stops at fluid sources, a filled one passes fluids. */
 		BlockHitResult bucketRay(ServerPlayer body, Vec3 aim, boolean empty);
 		Vec3 scoopAim(ServerPlayer body, BlockPos source);
-		/**
-		 * One use of the held bucket along the current look, when its ray meets {@code clicked} (and {@code face}, for a
-		 * filled bucket), through use_item's own lava pour guard; null when it acted, else why not.
-		 */
+		/** One use of the held bucket when its ray meets {@code clicked}, through use_item's lava pour guard; null when it acted. */
 		String useBucket(ServerPlayer body, BlockPos clicked, Direction face);
 
-		/**
-		 * {@link #useBucket(ServerPlayer, BlockPos, Direction)}, except that lava poured where no water touches it yet is
-		 * refused only when its flow would reach the body within {@code lavaGraceSeconds}: the cast's water follows sooner.
-		 */
+		/** As {@link #useBucket(ServerPlayer, BlockPos, Direction)}, but lava is refused only if its flow reaches the body within {@code lavaGraceSeconds}. */
 		default String useBucket(ServerPlayer body, BlockPos clicked, Direction face, double lavaGraceSeconds) {
 			return useBucket(body, clicked, face);
 		}
 
-		/**
-		 * Whether {@link #clear} would refuse the block for lava heard just behind it. Lava seen beside a block also refuses it,
-		 * but the site rules already rule out any site with seen fluid against a cell they break.
-		 */
+		/** Whether {@link #clear} would refuse the block for lava heard just behind it (seen fluid is ruled out by the site rules). */
 		default boolean lavaHeardBehind(ServerPlayer body, BlockPos at) {
 			return false;
 		}
 	}
 
-	/** Ticks a single block may take to mine with the best carried tool for a site to count it as clearable (dirt by hand: 15). */
+	/** Ticks a block may take to mine with the best carried tool for a site to count it as clearable. */
 	static final int MAX_CLEAR_TICKS = 40;
 	static final int SITE_RADIUS = 7;
 	static final int SURVEY_LOOKS = 12;
@@ -135,69 +118,47 @@ public final class ServerBuildController implements ServerController {
 	static final int DEFAULT_BRIDGE = 32;
 	static final int MAX_RELOCATIONS = 3;
 	static final String CAST_HINT = " (or carry a water bucket, an empty bucket and about 13 plain blocks to cast the frame beside a seen lava pool)";
-	/** How far from the body (or at) a seen lava pool may be for a cast frame; find's sightings reach this far. */
+	/** How far from the body a seen lava pool may be for a cast frame; find's sightings reach this far. */
 	static final int CAST_LAVA_RANGE = 64;
 	/** How far the frame may stand from the pool's nearest source: each of the ten casts walks there and back. */
 	static final double CAST_POOL_REACH = 16.0D;
-	/**
-	 * How far the frame's ground row may stand above (or below) the pool's sources. At 3 above, the body on the frame's floor
-	 * has its eye about 4.7 over the sources' tops, past a bucket's reach, and a carved tunnel seldom has a lower shore: in
-	 * full runs every cast from 3 above stopped short (7, 3 and 0 of 10 cells) and every lit portal stood 0-1 above.
-	 */
+	/** How far the frame's ground row may stand above or below the pool's sources: from 3 above, the sources are past a bucket's reach. */
 	static final double CAST_RISE = 2.0D;
 	static final int CAST_CLICK_TICKS = 60;
 	/**
-	 * Cells the poured water's run is followed for. A cast scoops its water 9-12 ticks after the pour, past the source's first
-	 * spread at 5, and taking the source up does not stop the flow already out: the drying spreads back from the source one
-	 * cell per 5 ticks, as fast as the front advances, so the front runs its whole vanilla course (7 cells on the flat,
-	 * afresh below each drop). In one cave room it ran 10 cells down a sloping floor into the pool and crusted it to
-	 * obsidian. The bound only ends the search; a run-off into the pool takes at most a few drops.
+	 * Cells the poured water's run is followed for. Scooping the source does not stop flow already out: the front runs its
+	 * whole vanilla course (7 cells on the flat, afresh below each drop). The bound only ends the search.
 	 */
 	static final int SPILL_CELLS = 32;
 	/**
-	 * Cells the water runs in the cast's own order (lava first, then water against it, scooped the next tick): vanilla
-	 * casts a lava source to obsidian the moment water lands beside or above it (LiquidBlock's neighbour update), and a
-	 * poured source first spreads at its 5-tick fluid tick, so water scooped before then never leaves its cell. One cell
-	 * allows a scoop as late as tick 9: the ring a source puts out at tick 5 dries at tick 10 without spreading on.
+	 * Cells the water runs in the lava-first order, scooped the next tick: a poured source first spreads at its 5-tick
+	 * fluid tick, so water scooped before then never leaves its cell.
 	 */
 	static final int QUICK_SPILL_CELLS = 1;
 	/**
-	 * The water's run a site is first chosen by (the bound before the quick scoop): a site whose 8-cell run meets no lava
-	 * stays safe when a scoop comes late. Open sites the quick bound alone admits sit tighter by the pool: in two away rooms
-	 * main always lit, they were taken over sites 3 blocks farther out, and 19 of 20 runs then had a frame cell no spot
-	 * could see or reach (BUILD_BLOCKED, NO_STAND_SPOT).
+	 * The water's run a site is first chosen by: an 8-cell run that meets no lava stays safe when a scoop comes late. Sites
+	 * only the quick bound admits sit tight by the pool, where frame cells often have no spot to pour from.
 	 */
 	static final int SURE_SPILL_CELLS = 8;
 	/** Added to a site's cost when only {@link #QUICK_SPILL_CELLS} admits it: any site {@link #SURE_SPILL_CELLS} admits comes first. */
 	static final double LOOSE_SITE_COST = 1000.0D;
-	/**
-	 * Ticks lava poured first may stand in a frame cell waiting for the water before it is taken back: it first flows at
-	 * its 30-tick fluid tick (the cast never runs where lava is fast, since water there boils away), and the turn back to
-	 * the lava's own aim and the click take well under the other 18.
-	 */
+	/** Ticks lava poured first may wait for the water before it is taken back: it first flows at its 30-tick fluid tick. */
 	static final int LAVA_HOLD_TICKS = 12;
 	/** Long enough for a 7-block lava flow with no source to drain (30 ticks a level in the Overworld). */
 	static final int DRAIN_TICKS = 300;
 	/** Water left standing longer than this (its lava click not landing) is scooped back to pour the pair from another spot. */
 	static final int WATER_STAND_TICKS = 25;
 	static final int WIDE_RADIUS = 14;
-	/**
-	 * Cast sites one build may carve into the rock (frame plane and the row in front, 32 cells at most) when nothing seen by
-	 * the lava is flat open floor: find stops at its first sighting, usually from its own 1-wide tunnel at the lava level.
-	 */
+	/** Cast sites one build may carve into the rock when nothing seen by the lava is flat open floor (find's own 1-wide tunnel). */
 	static final int MAX_CARVES = 2;
 	static final int CARVE_RADIUS = 10;
 	static final double CARVE_POOL_MARGIN = 6.0D;
-	/**
-	 * Open pool sources a cast wants in view before it starts: one bucket per frame cell and two spare. A pool met from the
-	 * side or through one opened block shows one source (sight stops at the first lava), and a scooped source refills as
-	 * flowing lava that hides the rest.
-	 */
+	/** Open pool sources a cast wants in view before it starts: one per frame cell and two spare (sight stops at the first lava). */
 	static final int UNCOVER_TARGET = 12;
 	static final int MAX_UNCOVERS = 24;
 	/** Blocks the build's lava fetches may open, in all, to scoop a source hidden behind one block. */
 	static final int MAX_FETCH_WINDOWS = 6;
-	/** Blocks the build's lava fetches may mine, in all, digging a way through rock to a known source, and how far across that source may lie. */
+	/** Blocks the lava fetches may mine in all to dig through to a known source, and how far across that source may lie. */
 	static final int MAX_FETCH_DIGS = 24;
 	static final int FETCH_DIG_REACH = 10;
 
@@ -239,9 +200,8 @@ public final class ServerBuildController implements ServerController {
 	public record Placement(BlockPos at, boolean scaffold) { }
 
 	/**
-	 * An order in which every cell touches a solid block or an earlier placement, lowest cells first, with scaffold
-	 * placements (from {@code scaffoldSpots}, which need not be removed) where no remaining cell has support. Null when
-	 * even scaffolds leave a cell with nothing to click against.
+	 * An order in which every cell touches a solid block or an earlier placement, lowest first, with scaffolds where no
+	 * cell has support. Null when even scaffolds leave a cell with nothing to click against.
 	 */
 	public static List<Placement> order(List<BlockPos> cells, List<BlockPos> scaffoldSpots, Predicate<BlockPos> solid) {
 		List<BlockPos> left = new ArrayList<>(cells);
@@ -287,10 +247,8 @@ public final class ServerBuildController implements ServerController {
 	enum CastStep { LAVA, WATER, SCOOP, TAKE_BACK }
 
 	/**
-	 * Lava first, water against it, the water scooped at once: {@code waterStanding} the cast's water still in its cell,
-	 * {@code lavaInCell} lava in the frame cell, {@code ourLava} poured there by this cast {@code lavaAge} ticks ago,
-	 * {@code waterLands} a water click from here would land beside it now. Lava the water cannot follow at once, or that
-	 * has stood {@link #LAVA_HOLD_TICKS}, is taken back before it flows.
+	 * Lava first, water against it, the water scooped at once. Lava the water cannot follow at once, or that has stood
+	 * {@link #LAVA_HOLD_TICKS}, is taken back before it flows.
 	 */
 	static CastStep castStep(boolean waterStanding, boolean lavaInCell, boolean ourLava, long lavaAge, boolean waterLands) {
 		if (waterStanding) return CastStep.SCOOP;
@@ -331,11 +289,11 @@ public final class ServerBuildController implements ServerController {
 	private boolean jumping;
 	private final Set<java.util.UUID> skippedDrops = new HashSet<>();
 
-	// portal cast from buckets: the mould wall behind the frame (on side back), then {frame cell, water cell} pairs in order
+	// Portal cast from buckets: the mould wall behind the frame (on side back), then {frame cell, water cell} pairs.
 	private boolean casting;
 	private Direction back;
 	private BlockPos poolAt;
-	/** Why the last survey found no site (the reject counts), kept for the hand-back after a walk to level ground. */
+	/** Why the last survey found no site, kept for the hand-back after a walk to level ground. */
 	private String siteRejects = "";
 	private final Set<BlockPos> mould = new HashSet<>();
 	/** Mould blocks this build placed or saw standing, and frame cells it saw cast: solid until it sees otherwise. */
@@ -349,17 +307,17 @@ public final class ServerBuildController implements ServerController {
 	private final Set<BlockPos> poolMemory = new HashSet<>();
 	/** Frame cells this build poured lava into and has not taken back: lava there until the eye sees the cell again. */
 	private final Set<BlockPos> ownLava = new HashSet<>();
-	/** How far from the frame the body looks for the next lava: a big pool's open surface often lies past its near rim. */
+	/** How far from the frame the body looks for the next lava: a big pool's open surface often lies past its rim. */
 	static final int CAST_FETCH_RANGE = 32;
 	private final Set<BlockPos> triedSources = new HashSet<>();
-	/** Cast sites given up before anything was built there (a clearing the break gates refused, such as lava heard behind). */
+	/** Cast sites given up before anything was built there (the break gates refused a clearing). */
 	private final Set<BlockPos> rejectedSites = new HashSet<>();
 	private String rejectNote;
 	private int standRetries;
-	/** Walks observe() has sent to spots stood on for the cell it looks at now; after 3 it tries seen spots, then hands back. */
+	/** Walks observe() sent to spots stood on for the current cell; after 3 it tries seen spots, then hands back. */
 	private int stoodWalks;
 	private boolean clearThenCast;
-	/** A carved site is being dug: when its cells are gone the body looks round and chooses a site again from what it sees. */
+	/** A carved site is being dug; once it is open the body looks round and chooses a site again. */
 	private boolean carving;
 	private int carves;
 	private final Set<BlockPos> uncovered = new HashSet<>();
@@ -367,23 +325,23 @@ public final class ServerBuildController implements ServerController {
 	private int uncovers, uncoverWalks, walksBeforeUncover = -1;
 	private BlockPos uncoverCell;
 	private BlockPos carveStand;
-	/** The site just carved and its mould side: chosen first when it passes the usual rules; its rock is looked at first. */
+	/** The site just carved and its mould side: chosen first when it passes the usual rules. */
 	private Portal carved;
 	private Direction carvedBack;
 	private final List<BlockPos> carveLooks = new ArrayList<>();
 	private int uncoverLooks;
 	private boolean carveLooked;
 	private String carveNote, uncoverNote;
-	/** Cells of this carve open to the air (dug, or open before): what water or lava met through the rock pours in by. */
+	/** Cells of this carve open to the air: what water or lava met through the rock pours in by. */
 	private final Set<BlockPos> carveOpened = new HashSet<>();
 	/** Opened carve cells a seen fluid outside the dig touches, filled with a carried block before it pours in. */
 	private final List<BlockPos> plugs = new ArrayList<>();
 	/** Water and lava a carve met behind the rock: out of sight behind the plugs, still there for the next site's rules. */
 	private final java.util.Map<BlockPos, BlockState> metFluid = new java.util.HashMap<>();
-	/** Why the carve stopped to plug, and (when a plug could not go in) why the body stepped back before handing back. */
+	/** Why the carve stopped to plug, and why the body stepped back when a plug could not go in. */
 	private String plugWhy, stepBackWhy;
 	private int plugged;
-	/** Steps the body took during the cast, cell to cell (a drop of 2+ one way only): the way back it knows it can walk. */
+	/** Steps the body took during the cast (a drop of 2+ one way only): the way back it knows it can walk. */
 	private final java.util.Map<BlockPos, Set<BlockPos>> stepsWalked = new java.util.HashMap<>();
 	private final Map<BlockPos, BlockState> walkedGround = new HashMap<>();
 	private boolean followingWalkedWay;
@@ -396,24 +354,22 @@ public final class ServerBuildController implements ServerController {
 	/** Bucket clicks that would not land, since the last that did; after one the body pours from another spot. */
 	private int clickStalls;
 	private boolean moveForClick;
-	/** When the standing water was poured; with no spot that reaches both cells of a cast, water goes in from one that reaches its own. */
 	private long waterTick;
 	private boolean waterAlone, staleWater;
-	/** Lava this cast poured first into a frame cell and when; the water then poured beside it is scooped the next tick. */
 	private BlockPos pouredLava;
 	private long lavaTick;
 	private boolean quickScoop, lavaWatered;
 	/**
-	 * The cell's pair goes in the old order, water first (no spot reaches both cells), allowed only where the water's
-	 * whole run ({@link #SPILL_CELLS}) meets no lava: water standing for the lava's turn runs its full course.
+	 * The cell's pair goes water first (no spot reaches both cells), allowed only where the water's whole run
+	 * ({@link #SPILL_CELLS}) meets no lava: water standing for the lava's turn runs its full course.
 	 */
 	private boolean waterFirst, runOffMeetsLava;
-	/** This cell has no spot whose water line misses the lava's cell: pour it from a spot where it crosses (main's way). */
+	/** This cell has no spot whose water line misses the lava's cell: pour it from a spot where it crosses. */
 	private boolean crossAllowed;
 	private int lavaTakes, fetchRetries, fetchWindows, fetchDigs;
 	/** Walks of this cell's fetch that stopped where the seen way ends: the spot they were for lies past rock. */
 	private int frontierFetches;
-	/** Unknown cells the dig toward lava has turned to look at; one look each, so two unknown cells never take turns. */
+	/** Unknown cells the dig toward lava has looked at; one look each, so two unknown cells never take turns. */
 	private final Set<BlockPos> fetchDigLooked = new HashSet<>();
 	/** The running UNCOVER child opens a way for a lava fetch, not the pool's surface: kept out of the pool's counts. */
 	private boolean uncoverForFetch;
@@ -444,9 +400,8 @@ public final class ServerBuildController implements ServerController {
 
 	@Override
 	public TickResult tick(ServerPlayer player, long now) {
-		// Lava this cast poured first stands uncooled until the water lands beside it or it is taken back, a few ticks: a
-		// build that stopped now would leave it to flow onto the working spot. The cell is finished first; only lava or
-		// fire on the body stops it at once.
+		// Lava this cast poured first stands until the water lands beside it: stopping now would leave it to flow onto the
+		// working spot, so the cell is finished first unless the body is in lava or on fire.
 		boolean finishing = lavaStanding(player) && !player.isInLava() && !player.isOnFire();
 		if (finishing) OPEN_CELLS.add(player.getUUID());
 		else OPEN_CELLS.remove(player.getUUID());
@@ -478,8 +433,7 @@ public final class ServerBuildController implements ServerController {
 					case "NO_STANDABLE_PATH", "PATH_BLOCKED", "REACHED_FRONTIER", "NO_PATH" -> true;
 					default -> false;
 				}) {
-					// The frame or pool can cut an old hop. Try the same target before refusing the whole patch of shore.
-					// Keep the detour on the working side. A route across the frame can close when more blocks go in.
+					// The frame or pool can cut an old hop: try the same target on the working side before refusing the shore.
 					walk = new ServerNavigationController(Vec3.atBottomCenterOf(walkTarget), 0.35D, false, now, 20_000L)
 							.withWalkedGround(walkedGround).seenRouteOnly();
 					LOGGER.info("[build] {} replan walk {} to {} after a remembered hop failed", player.getGameProfile().name(), walks, xyz(walkTarget));
@@ -494,7 +448,7 @@ public final class ServerBuildController implements ServerController {
 					walks--;
 					triedSpots.remove(walkTarget);
 				} else if (casting && walkTarget != null) {
-					// A cast's next spot is usually beside the one it could not reach (the same flow or ledge in the way): rule out its neighbours too.
+					// The next spot is usually beside the one it could not reach (the same flow or ledge): rule out its neighbours too.
 					for (BlockPos near : BlockPos.betweenClosed(walkTarget.offset(-1, -1, -1), walkTarget.offset(1, 1, 1))) triedSpots.add(near.immutable());
 				}
 			}
@@ -548,8 +502,7 @@ public final class ServerBuildController implements ServerController {
 			}
 			case PILLAR -> {
 				if (material != null && materialRefusal(material) != null) return badMaterial(player);
-				// A player towers on whatever plain blocks the pack holds, the asked one first and then the rest (the crystal
-				// room: 1,190 of 1,544 cage pillars refused with 22+ cobblestone and end stone carried together).
+				// A player towers on whatever plain blocks the pack holds, the asked one first.
 				String item = material != null ? material : plainBlock(player, false);
 				int carried = pillarBlocks(player, item);
 				if (carried < size) return short_(player, "a " + size + "-block pillar needs " + size + " plain full blocks, " + carried
@@ -597,8 +550,7 @@ public final class ServerBuildController implements ServerController {
 					}
 					looks = 0;
 					lookAim = null;
-					// The pool an earlier build here saw (out of sight now: the body is in its own carve, or a mob stopped that build):
-					// a player remembers where it was. Lava since seen gone is dropped.
+					// The pool an earlier build here saw, now out of sight: a player remembers where it was.
 					if (pool.isEmpty()) pool = rememberedPool(player, center);
 					if (pool.isEmpty()) return fail(player, "BUILD_NO_SITE", "Casting the frame needs a lava pool seen within " + CAST_LAVA_RANGE + " blocks of "
 							+ xyz(center) + " and none is after a look around; find lava first (find block minecraft:lava), then build here again");
@@ -712,8 +664,7 @@ public final class ServerBuildController implements ServerController {
 					cost += castCost;
 				}
 				cost += 0.3D * Math.sqrt(origin.distSqr(center));
-				// The site carved for this cast, when it passes: the rock was dug for it, and any other plane by it leaves dug air
-				// for the mould and a roof too low for the step up.
+				// The site carved for this cast comes first: another plane by it leaves dug air for the mould and a low roof.
 				if (candidate.equals(carved) && side == carvedBack) cost -= 100.0D;
 				if (lastFrame != null && candidate.equals(lastFrame.origin()) && side == lastFrame.back()) cost -= 80.0D;
 				// A site whose clearing clear's lava gate would refuse (lava heard just behind a block) is no site.
@@ -729,8 +680,8 @@ public final class ServerBuildController implements ServerController {
 				rejects[5], lavaRefused, rejects[0] + rejects[1] + rejects[2] + rejects[3] + rejects[4] + rejects[5] + lavaRefused,
 				casting ? String.format(Locale.ROOT, "; for casting, %d had no seen open or solid cells behind for the mould or before the frame, %d stood over %.0f blocks from, or %.0f above or below, the %d lava sources seen, %d would let the poured water run into the lava",
 						rejects[6], rejects[7], CAST_POOL_REACH, CAST_RISE, pool.size(), rejects[8]) : "");
-		// After a carve, an open site only the quick bound admits is the dug rock beside the refused carve (away-pair-1: 10
-		// of 10 runs lost the way to its spots mid-cast, where main carved a second site and lit it 10 of 10): the next carve first.
+		// After a carve, an open site only the quick bound admits is the dug rock beside it, which loses the way to its
+		// spots mid-cast: carve again first.
 		boolean loose = best != null && !bestSure && !(best.equals(carved) && bestBack == carvedBack);
 		if (loose && casting && carves > 0 && carves < MAX_CARVES && !pool.isEmpty()) {
 			Portal kept = best;
@@ -748,8 +699,7 @@ public final class ServerBuildController implements ServerController {
 			rejectedSites.add(carved.origin());
 			carved = null;
 		}
-		// Nothing seen by the lava is open floor (find's own tunnel, a closed cave): dig a site into the rock beside a spot
-		// the body can stand on, as a player does, before walking off to look for level ground.
+		// Nothing seen by the lava is open floor: dig a site into the rock, as a player does, before walking off.
 		if (best == null && casting && carves < MAX_CARVES && !pool.isEmpty() && carve(player, pool, plain)) return running();
 		if (best == null && relocations < MAX_RELOCATIONS && requested == null) return relocate(player, now);
 		if (best == null)
@@ -778,8 +728,8 @@ public final class ServerBuildController implements ServerController {
 		order = order(todo, portal.corners(), cell -> !clearing.contains(cell) && full(player, cell));
 		if (order == null) return fail(player, "BUILD_NO_SITE", "No placement order reaches every frame cell at " + xyz(portal.origin()));
 		for (Placement p : order) if (p.scaffold()) scaffolds++;
-		// Spares: each corner scaffold, and one block to step up on, since a body on the ground never sees the top faces
-		// the top row is placed against (eye 2.6 blocks up, 3.9 at the top of a jump; the column tops are 4 up).
+		// Spares: each corner scaffold, and one block to step up on: from the ground the eye never sees the top faces the
+		// top row is placed against.
 		spares = scaffolds + 1;
 		siteNote = (relocations > 0 ? "walked to level ground; " : "") + "site " + xyz(portal.origin()) + " axis " + axisName() + (portal.origin().equals(center) ? "" : " (asked near " + xyz(center) + ")")
 				+ ", " + clears.size() + " cells to clear, " + scaffolds + " corner scaffold" + (scaffolds == 1 ? "" : "s");
@@ -787,12 +737,7 @@ public final class ServerBuildController implements ServerController {
 		return running();
 	}
 
-	/**
-	 * What to do after BUILD_NO_SITE. A cast is tied to its pool: find stops at its first sighting of lava, often down its
-	 * own 1-wide tunnel, where nothing round the body is flat open floor (kit chain, gate seeds 1 and 6: both sightings
-	 * ended here, and "another spot on open ground" named no place). The answer names the pool and how near the site
-	 * must be.
-	 */
+	/** What to do after BUILD_NO_SITE: a cast is tied to its pool, so the answer names the pool and how near the site must be. */
 	private String nextSite() {
 		if (!casting || poolAt == null) return "; try another spot (at) on open ground";
 		return String.format(Locale.ROOT, "; the cast needs flat open floor 4 wide within %.0f blocks of the lava at %s and at most %.0f blocks above or below it, "
@@ -800,10 +745,7 @@ public final class ServerBuildController implements ServerController {
 				+ "or find block minecraft:lava from somewhere else for a pool in an open cave", CAST_POOL_REACH, xyz(poolAt), CAST_RISE);
 	}
 
-	/**
-	 * No site here (a peak, a slope): look out wider, then walk to the flattest seen ground 6-16 blocks away (the most
-	 * standable cells level with it in a 5x5) and survey again, as a player walks off a hill to build.
-	 */
+	/** No site here: look out wider, then walk to the flattest seen ground 6-16 blocks away and survey again. */
 	private TickResult relocate(ServerPlayer player, long now) {
 		ServerLevel level = (ServerLevel) player.level();
 		if (wideLooks < 6) {
@@ -867,7 +809,7 @@ public final class ServerBuildController implements ServerController {
 		return "passed, but another site cost less";
 	}
 
-	/** The site's cost, or MAX_VALUE with the reason counted: 0 ground, 1 fluid, 2 clearing, 3 standing, 4 other. */
+	/** The site's cost, or MAX_VALUE with the reason counted: 0 ground, 1 fluid, 2 clearing, 3 standing, 5 unseen ground. */
 	private double siteCost(ServerPlayer player, ServerLevel level, Portal p, int[] rejects) {
 		double cost = 0.0D;
 		Direction n = p.normal();
@@ -935,7 +877,7 @@ public final class ServerBuildController implements ServerController {
 		}
 		if (clears.isEmpty()) {
 			if (carving) {
-				// The rock left behind the dig (the mould) and under it (the ground row) is judged from sight: look at each first.
+				// The rock left behind the dig and under it is judged from sight: look at each first.
 				if (!carveLooked) {
 					carveLooked = true;
 					carveLooks.addAll(wallCells(portal, back));
@@ -1018,8 +960,8 @@ public final class ServerBuildController implements ServerController {
 					if (!safeHoleLanding(cell -> known(player, cell), player.level(), feet, hole)) { skippedDrops.add(drop.getUUID()); return running(); }
 					double dx = hole.getX() + 0.5D - player.getX(), dz = hole.getZ() + 0.5D - player.getZ();
 					if (collectSteps++ < 40) {
-						// Toward the middle of the hole, so the whole body fits over it and steps down (pathfinding will not
-						// enter a one-wide hole, and pickup reaches only half a block below the feet).
+						// Toward the middle of the hole: pathfinding will not enter a one-wide hole, and pickup reaches only
+						// half a block below the feet.
 						collectTries--;
 						apply(player, new AgentInputStates.MotorTarget(player.getYRot(), 30.0F, true, false, false, (float) Math.toDegrees(Math.atan2(-dx, dz))), false, now);
 						return running();
@@ -1042,11 +984,7 @@ public final class ServerBuildController implements ServerController {
 				+ have + " carried and no dropped block nearby; " + (spares - have) + " more" + lastWalk());
 	}
 
-	/**
-	 * Whether a body standing in {@code feet} may step down into {@code hole} to pick up a drop: the hole is the cell one
-	 * below the feet level, it and the cell over it are seen open and dry, and its floor is a seen sturdy dry block. An
-	 * unseen floor, a deeper drop or any fluid says no.
-	 */
+	/** Whether the body may step down one block into {@code hole} for a drop: seen open and dry, over a seen sturdy floor. */
 	public static boolean safeHoleLanding(java.util.function.Function<BlockPos, BlockState> known, net.minecraft.world.level.BlockGetter shapes,
 			GridPosition feet, BlockPos hole) {
 		if (hole.getY() != feet.y() - 1) return false;
@@ -1059,10 +997,7 @@ public final class ServerBuildController implements ServerController {
 				&& !floor.is(Blocks.MAGMA_BLOCK) && !TravelBuilder.lava(floor);
 	}
 
-	/**
-	 * The rim of a hole holding a drop: a seen standing cell beside it, level with the cell over it (one block above the
-	 * hole), nearest the body; null when the drop does not lie in a hole (no such rim, or the cell over it is not open).
-	 */
+	/** The seen standing cell beside a hole holding a drop, one block above it and nearest the body, or null. */
 	private BlockPos holeLip(ServerPlayer player, BlockPos hole) {
 		BlockState over = known(player, hole.above());
 		if (over == null || !over.getCollisionShape(player.level(), hole.above()).isEmpty()) return null;
@@ -1179,10 +1114,7 @@ public final class ServerBuildController implements ServerController {
 		return walkTo(player, raised, now);
 	}
 
-	/**
-	 * A seen spot with headroom for one block more, chosen by how many of the placements left an eye one block up
-	 * could make, standing or at the top of a jump (each needing a support face it sits outside of, within reach).
-	 */
+	/** A seen spot one block higher, chosen by how many placements left an eye there could make, standing or jumping. */
 	private BlockPos raisedSpot(ServerPlayer player) {
 		ServerLevel level = (ServerLevel) player.level();
 		BlockPos around = portal.at(1, 1);
@@ -1209,7 +1141,7 @@ public final class ServerBuildController implements ServerController {
 		return best;
 	}
 
-	/** Geometry only: the eye sits outside a support face toward the cell (a seen solid neighbour or a planned one) within reach. */
+	/** Geometry only: the eye sits outside a support face toward the cell, within reach. */
 	private boolean outsideFace(ServerPlayer player, Vec3 eye, BlockPos cell, Set<BlockPos> planned) {
 		for (Direction side : Direction.values()) {
 			BlockPos support = cell.relative(side);
@@ -1328,9 +1260,7 @@ public final class ServerBuildController implements ServerController {
 
 	/**
 	 * Opens the pool's surface as a player does before a cast: while fewer than {@link #UNCOVER_TARGET} open sources are in
-	 * view, mine the next block lying on the pool (on a seen source, or beside a block already opened over lava), from a
-	 * standing spot off it; lava under a block never flows up, and the break refuses one with lava seen or heard beside or
-	 * above it. Each opened block shows the source under it. Then the site survey.
+	 * view, mine the next block lying on the pool (lava under a block never flows up). Then the site survey.
 	 */
 	private TickResult uncoverTick(ServerPlayer player, long now) {
 		if (walksBeforeUncover < 0) walksBeforeUncover = walks;
@@ -1339,7 +1269,6 @@ public final class ServerBuildController implements ServerController {
 		int open = openSources(player);
 		BlockPos cell = open >= UNCOVER_TARGET || uncovers >= MAX_UNCOVERS ? null : nextUncover(player);
 		if (cell == null) {
-			// Walks over the pool do not count against the build's own walks.
 			walks = walksBeforeUncover + Math.min(uncoverWalks, 2);
 			uncoverNote = String.format(Locale.ROOT, "%d open lava source(s) in view after opening %d block(s) over the pool", open, uncovers);
 			phase = Phase.SURVEY;
@@ -1381,9 +1310,8 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	/**
-	 * The next block to open over the pool, nearest the eye first: a seen solid block on a seen source, or one beside an
-	 * open cell over a source (the pool goes on under it); never the body's own cells or the ground under it, and
-	 * nothing with fluid seen beside or above it. Null when none is left.
+	 * The next block to open over the pool, nearest the eye first: one on a seen source or beside an opened one; never the
+	 * body's own cells or the ground under it, nor one with fluid seen beside or above it.
 	 */
 	private BlockPos nextUncover(ServerPlayer player) {
 		ServerLevel level = (ServerLevel) player.level();
@@ -1422,7 +1350,6 @@ public final class ServerBuildController implements ServerController {
 
 	/** Walks to the cast center first when the pool was seen from afar (find stops at the first sighting). */
 	private TickResult approach(ServerPlayer player, long now) {
-		// Lava beside the body first (a search that stopped at the pool may have opened a cell it runs through): step back.
 		if (lavaWithin(player, player.blockPosition(), 2) && approaches < 3) {
 			approaches++;
 			BlockPos away = null;
@@ -1494,10 +1421,7 @@ public final class ServerBuildController implements ServerController {
 		return out;
 	}
 
-	/**
-	 * The pool a site is judged against: sources seen now, and the pool surface this build saw that is out of sight now and
-	 * not seen gone (sight memory fades in 10 s, and a carve or a walk turns the eyes away from the lava).
-	 */
+	/** The pool a site is judged against: sources seen now, and those this build saw that are not seen gone (sight memory fades in 10 s). */
 	private List<BlockPos> castPool(ServerPlayer player, BlockPos around, int radius) {
 		List<BlockPos> pool = new ArrayList<>(lavaSources(player, around, radius));
 		Set<BlockPos> listed = new HashSet<>(pool);
@@ -1514,9 +1438,8 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	/**
-	 * The mould behind a cast frame on side {@code wall}: behind the opening's two columns, rows 1-4 (the water there casts
-	 * the side columns and lava there casts the top row), and behind the side columns' top two rows (their lava, and the
-	 * top corners' water). The bottom row and the lower side cells take their lava on the block below.
+	 * The mould behind a cast frame on side {@code wall}: behind the opening's columns, rows 1-4, and behind the side
+	 * columns' top two rows. The bottom row and lower side cells take their lava on the block below.
 	 */
 	static List<BlockPos> wallCells(Portal p, Direction wall) {
 		List<BlockPos> cells = new ArrayList<>();
@@ -1525,10 +1448,7 @@ public final class ServerBuildController implements ServerController {
 		return cells;
 	}
 
-	/**
-	 * The frame cells in casting order, each with the open cell its water goes into: above a bottom cell, beside a side
-	 * cell in the opening, in the top corner beside a top cell (water below a lava source does not cast it).
-	 */
+	/** The frame cells in casting order, each with the open cell its water goes into (water below a lava source does not cast it). */
 	static List<BlockPos[]> castPairs(Portal p) {
 		List<BlockPos[]> pairs = new ArrayList<>();
 		pairs.add(new BlockPos[] { p.at(1, 0), p.at(1, 1) });
@@ -1559,8 +1479,7 @@ public final class ServerBuildController implements ServerController {
 			if (!state.isAir() && !state.canBeReplaced()) { rejects[6]++; return Double.MAX_VALUE; }
 			blocks++;
 		}
-		// The mould's first row stands on the ground behind the frame; a step up and the dug bottom row even out. Where that
-		// row is rock already (a carved site's wall) nothing is placed there, and the ground under it is buried and unseen.
+		// The mould's first row stands on the ground behind the frame; where it is rock already (a carved wall) nothing is placed.
 		for (int i = 1; i <= 2; i++)
 			if (!full(player, p.at(i, 1).relative(wall)) && !full(player, p.at(i, 0).relative(wall))) { rejects[6]++; return Double.MAX_VALUE; }
 		Direction front = wall.getOpposite();
@@ -1588,24 +1507,20 @@ public final class ServerBuildController implements ServerController {
 		}
 		// Ten trips there and back: a pool far below or above the frame's ground is a climb travel may not make each time.
 		if (near > CAST_POOL_REACH || rise > CAST_RISE) { rejects[7]++; return Double.MAX_VALUE; }
-		// The poured water must not run into the pool: lava it meets is cast where it lies, out of a bucket's use. Scooped
-		// the tick after it lands, it stays in its cell.
+		// The poured water must not run into the pool: lava it meets is cast to obsidian, out of a bucket's use.
 		if (spillMeetsLava(cell -> known(player, cell), p, wall, QUICK_SPILL_CELLS)) { rejects[8]++; return Double.MAX_VALUE; }
 		// Last, so a site refused here lacks only blocks.
 		int need = castBlocks(blocks);
 		if (need > plain) { rejects[9]++; rejects[10] = Math.min(rejects[10], need); return Double.MAX_VALUE; }
-		// The pours are made from in front: with the mould between the frame and the pool, each of the ten trips goes round
-		// the frame, and the frame's growing columns hide the way.
+		// Pours are made from in front: with the mould facing the pool, each trip goes round the frame.
 		double round = nearest != null && Vec3.atCenterOf(nearest).distanceTo(Vec3.atCenterOf(p.at(1, 1).relative(wall, 2)))
 				< Vec3.atCenterOf(nearest).distanceTo(Vec3.atCenterOf(p.at(1, 1).relative(front, 2))) ? 3.0D : 0.0D;
 		return 0.6D * blocks + 0.4D * near + 0.8D * rise + clearing + round;
 	}
 
 	/**
-	 * Whether water poured for the cast could run into a lava source: from each pour's water cell it falls where nothing
-	 * holds it up and spreads where something does (vanilla flow, 7 blocks on the flat and afresh below each drop), its
-	 * whole course even though the source is scooped (see {@link #SPILL_CELLS}), through cells seen open; the frame, opening
-	 * and the cells in front count as open (dug or cleared), the mould and the cells cast before as solid, unseen cells as rock.
+	 * Whether water poured for the cast could run into a lava source, by vanilla flow over its whole course
+	 * ({@link #SPILL_CELLS}). The frame and the cells in front count as open, the mould and cast cells as solid, unseen as rock.
 	 */
 	static boolean spillMeetsLava(java.util.function.Function<BlockPos, BlockState> world, Portal p, Direction wall) {
 		return spillMeetsLava(world, p, wall, SPILL_CELLS);
@@ -1613,7 +1528,6 @@ public final class ServerBuildController implements ServerController {
 
 	/** {@link #spillMeetsLava(java.util.function.Function, Portal, Direction)} with the water's run cut at {@code cells}. */
 	static boolean spillMeetsLava(java.util.function.Function<BlockPos, BlockState> world, Portal p, Direction wall, int cells) {
-		// Every pour's run reads the same cells: read each once.
 		java.util.Map<BlockPos, java.util.Optional<BlockState>> read = new java.util.HashMap<>();
 		java.util.function.Function<BlockPos, BlockState> known = cell -> read.computeIfAbsent(cell, at -> java.util.Optional.ofNullable(world.apply(at))).orElse(null);
 		Set<BlockPos> mould = new HashSet<>(wallCells(p, wall)), cleared = new HashSet<>(p.frame());
@@ -1649,10 +1563,7 @@ public final class ServerBuildController implements ServerController {
 		return false;
 	}
 
-	/**
-	 * Water left behind the new obsidian can run until the bot walks round to scoop it. Trace this pour with the
-	 * finished mould and frame under it. A drop restores the full flat reach, so a total cell limit cannot judge it.
-	 */
+	/** Water left behind the new obsidian runs until the body walks round to scoop it: trace this pour with the mould and frame done. */
 	static boolean crossPourMeetsLava(Function<BlockPos, BlockState> world, BlockPos water, BlockPos lava, Set<BlockPos> solid) {
 		Map<BlockPos, BlockState> read = new HashMap<>();
 		Function<BlockPos, BlockState> terrain = at -> {
@@ -1759,11 +1670,7 @@ public final class ServerBuildController implements ServerController {
 		return running();
 	}
 
-	/**
-	 * Fills each opening a fluid met through the rock can pour in by with a carried block, as the dig plugs a cell it
-	 * opened beside lava, then gives the carved site up. With no block, no face in reach, or the body in the opening, it
-	 * steps back from the opening and hands back.
-	 */
+	/** Plugs each opening a fluid can pour in by, then gives the carved site up; if it cannot, steps back and hands back. */
 	private TickResult plugTick(ServerPlayer player, long now) {
 		if (stepBackWhy != null) return fail(player, "BUILD_BLOCKED", stepBackWhy);
 		while (!plugs.isEmpty() && full(player, plugs.get(0))) { plugs.remove(0); cellTicks = 0; }
@@ -1830,9 +1737,8 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	/**
-	 * The cells a carved cast site digs out, in digging order: the row in front of the frame, then the frame's plane, each
-	 * 4 wide and rows 1-4 above the ground row, bottom row first. Each cell is open to the one dug before it, so the eye
-	 * sees it when its turn comes. The ground row, the mould cells behind and the rock round it stay.
+	 * The cells a carved cast site digs out: the row in front of the frame, then the frame's plane, bottom row first, so
+	 * each cell is open to the one before it and seen when its turn comes.
 	 */
 	static List<BlockPos> carveCells(Portal p, Direction wall) {
 		Direction front = wall.getOpposite();
@@ -1841,7 +1747,7 @@ public final class ServerBuildController implements ServerController {
 		return cells;
 	}
 
-	/** Every block a carved site has broken by the time its frame is cast: the dig, then the ground row's two middle cells the site clearing takes for the frame's foot. */
+	/** Every block a carved site breaks: the dig, then the ground row's two middle cells for the frame's foot. */
 	static List<BlockPos> carveBreaks(Portal p, Direction wall) {
 		List<BlockPos> cells = carveCells(p, wall);
 		cells.add(p.at(1, 0));
@@ -1849,7 +1755,7 @@ public final class ServerBuildController implements ServerController {
 		return cells;
 	}
 
-	/** The blocks an open site's clearing breaks (as {@link #chooseSite} and {@link #planCast} list them): the frame's plane and, for a cast, the row in front. */
+	/** The blocks an open site's clearing breaks: the frame's plane and, for a cast, the row in front. */
 	private List<BlockPos> siteClears(ServerPlayer player, Portal p, Direction wall) {
 		List<BlockPos> cells = new ArrayList<>();
 		for (int y = 4; y >= 0; y--) for (int i = 0; i <= 3; i++) {
@@ -1865,10 +1771,7 @@ public final class ServerBuildController implements ServerController {
 		return cells;
 	}
 
-	/**
-	 * The first of {@code cells} still to break that clear's lava gate would refuse for lava heard behind it, or null: the dig
-	 * and the chooser judge by the same rule. Fire is cleared without that gate.
-	 */
+	/** The first of {@code cells} clear's lava gate would refuse for lava heard behind it, or null; fire is cleared without that gate. */
 	private BlockPos digRefusedByLava(ServerPlayer player, List<BlockPos> cells) {
 		for (BlockPos cell : cells) {
 			BlockState state = known(player, cell);
@@ -1879,11 +1782,8 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	/**
-	 * Cells to dig for a cast site carved at {@code p} with its mould on side {@code wall}, judged from what is seen with
-	 * every unseen cell taken as rock; -1 when the seen terrain rules it out: a seen ground row or mould floor cell that is
-	 * not rock ({@code rock}), a fluid in the dig, the mould or against any of them, a block too slow to clear
-	 * ({@code clearable}), lava within two blocks of the footprint or water against it (the rule an open site has), or
-	 * poured water able to run into lava. After the dig the site is chosen again by the ordinary rules from what is seen.
+	 * Cells to dig for a cast site carved at {@code p}, unseen cells taken as rock; -1 when seen terrain rules it out (a
+	 * floor that is not rock, fluid in or against the dig, a slow block, lava near, or water that could run into lava).
 	 */
 	static int carveDig(java.util.function.Function<BlockPos, BlockState> known, java.util.function.BiPredicate<BlockPos, BlockState> rock,
 			java.util.function.BiPredicate<BlockPos, BlockState> clearable, Portal p, Direction wall) {
@@ -1925,9 +1825,8 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	/**
-	 * No open site by the lava: choose one to carve beside a seen standing spot within {@link #CARVE_RADIUS} of the cast
-	 * center, the frame two cells from the spot (the row between dug too), within reach of the pool, fewest cells to dig
-	 * and nearest first. True when the dig starts; false (with the reasons added to the site rejects) when none fits.
+	 * No open site by the lava: carve one beside a seen standing spot within {@link #CARVE_RADIUS} of the cast center,
+	 * fewest cells to dig and nearest first. False, with the reasons added to the site rejects, when none fits.
 	 */
 	private boolean carve(ServerPlayer player, List<BlockPos> pool, int plain) {
 		ServerLevel level = (ServerLevel) player.level();
@@ -1964,8 +1863,7 @@ public final class ServerBuildController implements ServerController {
 					if (castBlocks(open) > plain) { blocks++; continue; }
 					double cost = 0.5D * dig + 0.6D * open + 0.4D * near + 0.8D * rise + 0.3D * Math.sqrt(stand.distSqr(from));
 					if (spillMeetsLava(cell -> known(player, cell), p, wall, SURE_SPILL_CELLS)) cost += LOOSE_SITE_COST;
-					// The dig breaks each cell through clear's own lava gate, which also refuses lava heard just behind the rock
-					// (lava-gate-7: both carves went beside lava the find heard but never saw, and the first break was refused).
+					// The dig breaks each cell through clear's lava gate, which also refuses lava heard just behind the rock.
 					if (cost < bestCost && digRefusedByLava(player, carveBreaks(p, wall)) != null) { heard++; continue; }
 					if (cost < bestCost) { bestCost = cost; best = p; bestWall = wall; bestStand = stand; bestDig = dig; }
 				}
@@ -2031,12 +1929,10 @@ public final class ServerBuildController implements ServerController {
 			return running();
 		}
 		BlockPos cell = castOrder.get(castIndex)[0], water = castOrder.get(castIndex)[1];
-		// The water poured against the lava cast it as it landed: take it up before its first spread, whatever the eye
-		// has caught up with.
+		// The water poured against the lava cast it as it landed: take it up before its first spread.
 		if (castStep(quickScoop && pouredWater != null, false, false, 0, false) == CastStep.SCOOP) return pour(player, now, Pour.SCOOP, pouredWater, null);
 		BlockState state = known(player, cell);
-		// Water standing while the lava does not follow (the body gone to look or walk) runs out over the cave and into
-		// the pool: take it back before anything else.
+		// Water standing while the lava does not follow runs out into the pool: take it back before anything else.
 		if (pouredWater != null && player.level().getGameTime() - waterTick > WATER_STAND_TICKS && (known(player, pouredWater) == null || waterSource(player, pouredWater)) && (state == null || !state.is(Blocks.OBSIDIAN) && !TravelBuilder.lava(state))) {
 			// A spot counts once its stale water is taken back, not on each tick of the turn and clicks that scoop it.
 			if (!staleWater && staleScoops >= 4) return fail(player, "BUILD_BLOCKED", "Lava would not follow the water into frame cell " + xyz(cell) + " from " + (staleScoops + 1) + " spots" + (refusal == null ? "" : ": " + refusal));
@@ -2076,8 +1972,7 @@ public final class ServerBuildController implements ServerController {
 			}
 			// No spot reaches both cells and the water's whole run meets no lava: water first, the lava poured beside it after.
 			if (waterFirst && !lava) return pour(player, now, Pour.WATER, water, cell);
-			// Lava first, then water against it from the same spot, which casts it as it lands, then the water scooped the
-			// next tick, before it spreads: the cast's water never runs out over the cave into the pool.
+			// Lava first, then water against it from the same spot, scooped the next tick before it spreads.
 			boolean ours = cell.equals(pouredLava);
 			long age = ours ? player.level().getGameTime() - lavaTick : 0L;
 			if (ours && lavaWatered && player.level().getGameTime() - waterTick <= 20) {
@@ -2097,8 +1992,7 @@ public final class ServerBuildController implements ServerController {
 		if (!waterSource(player, pouredWater)) {
 			if (castWait++ < 20) { releaseInput(); ServerLookController.turnToward(player, Vec3.atCenterOf(pouredWater)); return running(); }
 			castWait = 0;
-			// The body remembers its own pour until it sees otherwise: out of sight (the flow pushed it), go back and take
-			// it up again, then cast the cell afresh.
+			// Its own pour out of sight: go back and take it up again, then cast the cell afresh.
 			if (!SeenTerrain.of(player).seesNow(pouredWater.getX(), pouredWater.getY(), pouredWater.getZ())) return pour(player, now, Pour.SCOOP, pouredWater, null);
 			pouredWater = null;
 			return running();
@@ -2118,18 +2012,14 @@ public final class ServerBuildController implements ServerController {
 		return state != null && state.getFluidState().isSource() && state.getFluidState().getType().isSame(Fluids.WATER);
 	}
 
-	/**
-	 * One bucket click: water or lava poured into {@code target} against a seen face beside it, or a source scooped. From a
-	 * spot that cannot reach it the body walks to one that reaches it (and {@code partner}, the other cell of the cast).
-	 */
+	/** One bucket click into {@code target}, or a scoop; from a spot that cannot reach it (and {@code partner}) the body walks first. */
 	private TickResult pour(ServerPlayer player, long now, Pour kind, BlockPos target, BlockPos partner) {
 		String item = switch (kind) { case WATER -> "minecraft:water_bucket"; case LAVA -> "minecraft:lava_bucket"; default -> "minecraft:bucket"; };
 		boolean scoop = kind == Pour.SCOOP || kind == Pour.FILL || kind == Pour.TAKE;
 		// Water against lava poured first comes in by a line clear of the lava's cell (see crosses).
 		BlockPos avoid = kind == Pour.WATER && partner == null && pouredLava != null && !waterFirst && !crossAllowed ? pouredLava : null;
 		BlockHitResult click = moveForClick ? null : scoop ? scoopClick(player, target) : pourClick(player, player.getEyePosition(), target, true, avoid);
-		// The water just poured against the lava is in the look's own line (it came in through the face it was poured
-		// against): scoop it along that look, with no turn, before its first spread.
+		// The water just poured is on the look's own line: scoop it with no turn, before its first spread.
 		BlockHitResult onLook = kind == Pour.SCOOP && quickScoop ? lookScoop(player, target) : null;
 		if (onLook != null) click = onLook;
 		// Water goes in only where the lava can follow from the same spot at once, and lava only where the water can.
@@ -2155,19 +2045,18 @@ public final class ServerBuildController implements ServerController {
 			Predicate<Vec3> reaches = kind == Pour.SCOOP || kind == Pour.TAKE ? eye -> scoopReaches(player, eye, target) : eye -> pourClick(player, eye, target, false, avoid) != null;
 			BlockPos partnerAvoid = paired && !crossAllowed ? target : null;
 			BlockPos spot = partner == null ? null : standFor(player, eye -> reaches.test(eye) && pourClick(player, eye, partner, false, partnerAvoid) != null);
-			// Water poured across the lava's cell stands behind the obsidian it casts, out of the scoop's reach until the body
-			// walks round (one stood 211 ticks): only where its whole run-off meets no lava, so it cannot crust the pool.
+			// Water poured across the lava's cell stands behind the obsidian it casts until the body walks round: only where
+			// its whole run-off meets no lava.
 			if (spot == null && paired && !crossAllowed
 					&& standFor(player, eye -> pourClick(player, eye, target, false) != null && pourClick(player, eye, partner, false) != null) != null
 					&& !crossPourMeetsLava(cell -> known(player, cell), partner, target, madeSolid)) {
-				// No spot's water line misses the lava's cell (a frame's top cell under a low roof, cast-obi-1: 9 of 10 runs
-				// pillared into the rock over the head): pour this cell from a spot whose line crosses it, as main did.
+				// No spot's water line misses the lava's cell (a top cell under a low roof): pour from a spot whose line crosses it.
 				crossAllowed = true;
 				return running();
 			}
 			if (spot == null && kind == Pour.WATER) waterAlone = true;
 			if (spot == null && paired && !runOffMeetsLava) {
-				// No spot pours both: the old order, water first, whose standing water runs its whole course and meets no lava here.
+				// No spot pours both: water first, allowed since its whole run meets no lava here.
 				waterFirst = true;
 				return running();
 			}
@@ -2216,17 +2105,15 @@ public final class ServerBuildController implements ServerController {
 		}
 		if (player.getInventory().getSelectedSlot() != slot) { player.getInventory().setSelectedSlot(slot); pause = 1; return running(); }
 		if (onLook == null && !turn(player, click.getLocation(), false)) return clickStall(player, now);
-		// The limit is checked before the click: a fourth pour checked after it would leave its lava standing uncooled in the frame.
+		// Checked before the click: a fourth pour checked after it would leave its lava standing in the frame.
 		if (kind == Pour.LAVA && cellPours >= 3)
 			return fail(player, "BUILD_BLOCKED", "Lava poured into frame cell " + xyz(target) + " " + cellPours + " times without casting it" + (refusal == null ? "" : "; " + refusal));
 		int held = carried(player, item);
-		// Lava poured first stands uncooled for the few ticks until the water lands beside it, or is taken back: refused
-		// only where its flow would meet the body before its first flow tick.
+		// Lava poured first stands only until the water lands: refused only where its flow would meet the body before then.
 		String why = paired
 				? environment.useBucket(player, click.getBlockPos(), click.getDirection(), Fluids.LAVA.getTickDelay(player.level()) / 20.0D)
 				: environment.useBucket(player, click.getBlockPos(), click.getDirection());
-		// A click counts only when the bucket changed (filled or emptied); one that reports success and leaves it as it
-		// was is a refused click, never a pour (gate-5: 3508 "pours" in 9 minutes cast nothing).
+		// A click counts only when the bucket changed; one that reports success and leaves it as it was is refused.
 		if (why == null && carried(player, item) == held) {
 			// A block that answers the click itself (redstone ore lights up) takes it before the bucket: pour against another face.
 			why = "the click on " + describe(known(player, click.getBlockPos())) + " at " + xyz(click.getBlockPos()) + " left the " + item.substring(10) + " as it was";
@@ -2309,13 +2196,9 @@ public final class ServerBuildController implements ServerController {
 		return false;
 	}
 
-	/**
-	 * Bodies whose cast has a cell half done this tick (see {@link #lavaStanding}): the defend reflex stands aside for them
-	 * as for the body's own fight or flight, since a pause would leave the lava to flow or the water to run into the pool.
-	 */
+	/** Bodies whose cast has a cell half done: the defend reflex stands aside, since a pause would leave the lava to flow. */
 	private static final Set<java.util.UUID> OPEN_CELLS = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-	/** Whether this body's cast has a cell half done (lava in and not cooled, or its water not scooped back). */
 	public static boolean castCellOpen(ServerPlayer player) {
 		return player != null && OPEN_CELLS.contains(player.getUUID());
 	}
@@ -2323,10 +2206,7 @@ public final class ServerBuildController implements ServerController {
 	/** Ticks past {@link #LAVA_HOLD_TICKS} a cell's standing lava may hold off a stop while its take-back walks into reach. */
 	static final int LAVA_FINISH_TICKS = 40;
 
-	/**
-	 * A cast cell half done: lava this cast poured first, not yet cooled by the water or taken back and still there, or
-	 * the water poured against it not yet scooped back (stood, it runs out over the cave into the pool).
-	 */
+	/** A cast cell half done: lava this cast poured not yet cooled or taken back, or its water not yet scooped back. */
 	private boolean lavaStanding(ServerPlayer player) {
 		if (!casting || phase != Phase.CAST) return false;
 		long time = player.level().getGameTime();
@@ -2356,19 +2236,14 @@ public final class ServerBuildController implements ServerController {
 		return new BlockHitResult(aim, hit.getDirection(), source.immutable(), false);
 	}
 
-	/**
-	 * A filled bucket's click that empties into {@code target}: a seen full block beside it whose face toward it the eye
-	 * sees within reach. {@code verify} checks it with the bucket's own ray from the body's eye now.
-	 */
+	/** A filled bucket's click into {@code target} on a seen face beside it; {@code verify} checks it with the bucket's own ray. */
 	private BlockHitResult pourClick(ServerPlayer player, Vec3 eye, BlockPos target, boolean verify) {
 		return pourClick(player, eye, target, verify, null);
 	}
 
 	/**
-	 * Whether the line from {@code eye} to {@code point} passes through {@code cell}. The water poured against lava poured
-	 * first must not come in through the lava's cell: the lava casts as the water lands, and the obsidian then stands
-	 * between the eye and the water, so it cannot be scooped before it spreads (in one cave room, water poured along the
-	 * frame's plane through the cell it cast stood 211 ticks while the body walked round, and ran out of the frame).
+	 * Whether the line from {@code eye} to {@code point} passes through {@code cell}. Water poured through the lava's cell
+	 * ends behind the obsidian it casts, where it cannot be scooped before it spreads.
 	 */
 	static boolean crosses(Vec3 eye, Vec3 point, BlockPos cell) {
 		return cell != null && new AABB(cell).deflate(0.01D).clip(eye, point).isPresent();
@@ -2394,15 +2269,12 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	/**
-	 * Lava for the next cell: the empty bucket at the nearest seen pool source it reaches, walking beside the pool first.
-	 * Each scoop takes a source (the hole fills with flowing lava) and much of a cave pool lies out of sight behind its rim,
-	 * so with nothing seen in reach the body looks round with the eyes lowered, then walks along the shore from where the
-	 * last lava came from (four ways round it) and looks again, as a player does, before handing back.
+	 * Lava for the next cell from the nearest seen pool source in reach. Much of a cave pool lies out of sight behind its
+	 * rim, so with none in reach the body looks round, then walks along the shore and looks again before handing back.
 	 */
 	private TickResult fetchLava(ServerPlayer player, long now) {
 		List<BlockPos> sources = new ArrayList<>(lavaSources(player, portal.at(1, 1), CAST_FETCH_RANGE));
-		// Sight memory fades in 10 s, so the pool is forgotten while the body works at the frame: lava this build saw and
-		// has not since seen gone or taken is still where it was.
+		// Sight memory fades in 10 s: lava this build saw and has not seen gone or taken is still where it was.
 		Set<BlockPos> listed = new HashSet<>(sources);
 		Vec3 here = player.getEyePosition();
 		List<BlockPos> recalled = new ArrayList<>();
@@ -2417,9 +2289,7 @@ public final class ServerBuildController implements ServerController {
 		if (!sources.isEmpty()) {
 			for (BlockPos source : sources.subList(0, Math.min(12, sources.size())))
 				if (scoopClick(player, source) != null) { seekLooks = 0; return pour(player, now, Pour.FILL, source, null); }
-			// One block between the eye and a source in reach: mine it and scoop from here, as a player does (lava-gate-2: the
-			// body stood in a one-wide dig beside the pool with a source a step below it behind one block of tuff, and walked
-			// 16 times toward spots beyond rock it could not see through).
+			// One block between the eye and a source in reach: mine it and scoop from here, as a player does.
 			BlockPos window = fetchWindows < MAX_FETCH_WINDOWS ? scoopWindow(player, sources) : null;
 			if (window != null) {
 				fetchWindows++;
@@ -2433,11 +2303,9 @@ public final class ServerBuildController implements ServerController {
 					uncoverDead.add(window);
 				}
 			}
-			// Two walks toward the shore stopped where the seen way ends, so the spots lie past rock: tunnel toward the lava while
-			// walks are left (lava-gate-2: 16 walks to four spots behind the same rock, NO_STAND_SPOT before the dig was tried).
+			// Two walks stopped where the seen way ends, so the spots lie past rock: tunnel toward the lava.
 			if (frontierFetches >= 2) { TickResult dug = digTowardLava(player, sources, now); if (dug != null) return dug; }
-			// Back to where a scoop last landed while lava it reaches is left: a dry spot it has stood on, by the way it
-			// walked (sight of the shore fades while the body works at the frame, and the frame hides it).
+			// Back to where a scoop last landed while lava it reaches is left: a dry spot it has stood on.
 			for (int k = scoopSpots.size() - 1; k >= 0 && walks < MAX_WALKS - 1; k--) {
 				BlockPos spot = scoopSpots.get(k);
 				if (spot.equals(player.blockPosition()) || triedSpots.contains(spot)) continue;
@@ -2476,9 +2344,8 @@ public final class ServerBuildController implements ServerController {
 			BlockPos spot = nearestStand(player, toward, 5);
 			if (spot != null) { seekLooks = 0; triedSources.clear(); return walkTo(player, spot, now); }
 		}
-		// One walk that failed rules out the spots round its target (see the walk's failure), which on a narrow shore is
-		// every dry spot by the pool (away-pair-7: 8 sources in view, BUILD_SHORT after one failed walk in 4 of 10 runs on
-		// main, 10 of 10 on this branch): with lava still seen, forget them once and try the shore again.
+		// A failed walk rules out the spots round its target, on a narrow shore every dry spot: with lava still seen,
+		// forget them once and try the shore again.
 		if (!sources.isEmpty() && !triedSpots.isEmpty() && fetchRetries < 2 && walks < MAX_WALKS - 1) {
 			fetchRetries++;
 			triedSpots.clear();
@@ -2487,8 +2354,7 @@ public final class ServerBuildController implements ServerController {
 			seekWalks = 0;
 			return running();
 		}
-		// Lava known close across with no dry spot by it in sight (kit-gate-5: the cast site was carved where the body stood,
-		// 7 blocks of rock from a lava lake walled in on every side; 6 of 6 fetches gave up here): a player tunnels to it.
+		// Lava known close across with no dry spot by it in sight: a player tunnels to it.
 		TickResult dug = digTowardLava(player, sources.isEmpty() ? remembered : sources, now);
 		if (dug != null) return dug;
 		return fail(player, "BUILD_SHORT", "Short of material: no lava source in reach after " + castIndex + " of 10 cells (" + sources.size() + " seen within "
@@ -2496,10 +2362,7 @@ public final class ServerBuildController implements ServerController {
 				+ "; find more lava and build again" + lastWalk());
 	}
 
-	/**
-	 * A seen dry standing spot within bucket reach of an open-topped source (the pool's surface, not a source under
-	 * another), nearest the body and the frame, off the frame and mould.
-	 */
+	/** A seen dry standing spot within bucket reach of an open-topped source, nearest the body and the frame. */
 	private BlockPos poolSpot(ServerPlayer player, List<BlockPos> sources) {
 		ServerLevel level = (ServerLevel) player.level();
 		triedSpots.add(player.blockPosition().immutable());
@@ -2526,7 +2389,6 @@ public final class ServerBuildController implements ServerController {
 				double dy = (at.getY() + eyeHeight) - topY;
 				double dz = (at.getZ() + 0.5D) - topZ;
 				if (dx * dx + dy * dy + dz * dz > reachSqr) continue;
-				// Cost depends only on the spot, not which source reached it; each reachable spot needs one evaluation.
 				if (!checkedSpots.add(at.asLong())) continue;
 				double pdx = (at.getX() + 0.5D) - playerPos.x;
 				double pdy = at.getY() - playerPos.y;
@@ -2548,10 +2410,7 @@ public final class ServerBuildController implements ServerController {
 		return best;
 	}
 
-	/**
-	 * A source a bucket can take from above: open-topped, or under the flowing lava that runs into a scooped hole (a bucket's
-	 * ray passes flowing lava); a remembered source's top is as it was when seen.
-	 */
+	/** A source a bucket can take from above: open-topped, or under flowing lava (a bucket's ray passes it). */
 	private boolean surface(ServerPlayer player, BlockPos source) {
 		BlockState over = known(player, source.above());
 		return over == null ? poolMemory.contains(source) : over.isAir() || TravelBuilder.lava(over) && !over.getFluidState().isSource();
@@ -2603,10 +2462,7 @@ public final class ServerBuildController implements ServerController {
 		return portal != null && (portal.reserved(at) || mould.contains(at));
 	}
 
-	/**
-	 * Blocks a pillar can use from the hotbar and pack (the slots it selects from, not the offhand): {@code item} plus every
-	 * other {@link #pillarFiller}.
-	 */
+	/** Blocks a pillar can use from the hotbar and pack (not the offhand): {@code item} plus every other {@link #pillarFiller}. */
 	private static int pillarBlocks(ServerPlayer player, String item) {
 		int count = 0;
 		for (int slot = 0; slot < 36; slot++) {
@@ -2713,8 +2569,7 @@ public final class ServerBuildController implements ServerController {
 		GridPosition feet = ServerTravelController.feet(player);
 		if (lineStart == null) lineStart = feet;
 		if (player.onGround()) cells = Math.max(cells, lineCells(lineStart, feet, line));
-		// Between moves the body stands still and crouched: a step's walking keys never carry it on, and on magma one
-		// upright tick burns.
+		// Between moves the body stands still and crouched: on magma one upright tick burns.
 		if (lease != null || BrinkGuard.onMagma(player)) apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), true, now);
 		double dx = requested.getX() + 0.5D - player.getX(), dz = requested.getZ() + 0.5D - player.getZ();
 		double along = dx * line.getStepX() + dz * line.getStepZ();
@@ -2784,9 +2639,8 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	/**
-	 * Whether a bridge step is walked crouched (travel_to's step rule): over magma, on a level step, and whenever the cell
-	 * past the goal is no ground to stand on (not standable and no wall to stop against) or holds a hazard, so a jump up
-	 * a ledge with a drop behind it lands crouched and vanilla holds the body at the lip.
+	 * Whether a bridge step is walked crouched (travel_to's rule): over magma, on a level step, and when the cell past the
+	 * goal is no ground or a hazard, so a jump up a ledge with a drop behind lands crouched and vanilla holds it at the lip.
 	 */
 	static boolean stepCrouch(TravelBuilder.Kind kind, int rise, boolean pastStandable, boolean wallRunout, boolean pastExposed) {
 		return kind == TravelBuilder.Kind.CROSS || rise == 0 || !pastStandable && !wallRunout || pastExposed;
@@ -2803,12 +2657,9 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	/**
-	 * travel_to's step: one cell along the line, crouched over magma (vanilla magma never burns a sneaking body), on a
-	 * level step, and whenever the cell past the goal is no ground to stand on (travel's runout rule: a jump up a ledge
-	 * with a drop behind it lands crouched and stays on it); a step down goes through navigation, which owns the guarded
-	 * drop. The goal is stamped as the commanded destination every tick, so the brink guard judges a jump's landing before
-	 * take-off and refuses one over a lethal or unseen-bottom drop. A step that does not arrive hands back to the model
-	 * with why, instead of being counted and retried.
+	 * travel_to's step: one cell along the line, crouched by {@link #stepCrouch}; a step down goes through navigation. The
+	 * goal is stamped as the commanded destination every tick, so the brink guard judges a jump's landing before take-off.
+	 * A step that does not arrive hands back with why.
 	 */
 	private TickResult stepMove(ServerPlayer player, long now) {
 		Direction direction = move.direction();
@@ -2944,10 +2795,8 @@ public final class ServerBuildController implements ServerController {
 
 
 	/**
-	 * The one block hiding a seen (or remembered) lava source in reach from the eye: every other cell on the line to the
-	 * source's surface is known open, the block is seen, breakable in time and seen dry on its sides and top (the break
-	 * itself refuses one with lava seen or heard behind it), and the source
-	 * lies below both the block and the feet, so the opening cannot let it flow toward the body. Null when there is none.
+	 * The one seen, dry, quickly broken block hiding a known lava source in reach, with the source below both it and the
+	 * feet so the opening cannot let it flow toward the body; null when there is none.
 	 */
 	private BlockPos scoopWindow(ServerPlayer player, List<BlockPos> sources) {
 		ServerLevel level = (ServerLevel) player.level();
@@ -2980,11 +2829,9 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	/**
-	 * One step of a 1x2 way dug toward the nearest known source a little below the feet: mine the next cell (feet, then
-	 * head) through the break's own fluid rules, then step in. With lava heard at that level the step goes one block up
-	 * instead (kit-gate-5: lava heard 2 blocks beside the first cell), where lava cannot flow in, as a player digs over a
-	 * pool to scoop it from above. The scoop, or the one-block window, takes over once the source is in reach. Never
-	 * through the frame, its footprint or the mould, never onto an open drop or lava floor. Null when no step is left.
+	 * One step of a 1x2 way dug toward the nearest known source a little below the feet, then step in. With lava heard at
+	 * that level the step goes one block up, as a player digs over a pool to scoop it from above. Never through the frame
+	 * or mould, onto an open drop or a lava floor. Null when no step is left.
 	 */
 	private TickResult digTowardLava(ServerPlayer player, List<BlockPos> sources, long now) {
 		// A cell is only mined to be stepped into: with no walk left to step, nothing is dug.
@@ -3012,8 +2859,7 @@ public final class ServerBuildController implements ServerController {
 				// Up a block: the cell over the head opens too, for the jump onto the step.
 				BlockPos[] cells = rise == 0 ? new BlockPos[] { stand, stand.above() } : new BlockPos[] { feet.above(2), stand, stand.above() };
 				for (BlockPos cell : cells) if (inFootprint(cell) || mould.contains(cell)) continue rises;
-				// Up a block stands on the cell ahead at the feet: only while it is still known solid rock, never after it was
-				// mined out or lava flowed in.
+				// Up a block stands on the cell ahead at the feet: only while it is still known solid rock.
 				if (rise == 1) {
 					BlockState ahead = known(player, next);
 					if (ahead == null || ahead.isAir() || !ahead.getFluidState().isEmpty()) continue;
@@ -3064,7 +2910,7 @@ public final class ServerBuildController implements ServerController {
 		return null;
 	}
 
-	/** Turn to look at a cell not in sight memory, once; null once it was looked at (still unknown: not seen from here). */
+	/** Turn to look at a cell not in sight memory, once; null once it was looked at. */
 	private TickResult lookOnce(ServerPlayer player, BlockPos cell) {
 		if (fetchDigLooked.contains(cell)) return null;
 		releaseInput();
@@ -3094,8 +2940,8 @@ public final class ServerBuildController implements ServerController {
 		triedSpots.add(spot);
 		walkTarget = spot;
 		moveForClick = false;
-		// Any phase of a cast (clearing, casting, lighting): the frame and mould hide the way round from travel's planner.
-		// Not a step back from an inflow or a walk to open the pool: those go the short way travel finds.
+		// During a cast the frame and mould hide the way round from travel's planner; a step back or an uncover walk goes
+		// the short way travel finds.
 		List<BlockPos> way = casting && phase != Phase.PLUG && phase != Phase.UNCOVER ? wayWalked(player, spot) : null;
 		LOGGER.info("[build] {} walk {} to {} in {} ({})", player.getGameProfile().name(), walks, xyz(spot), phase, way != null && way.size() > 3 ? way.size() + " steps walked before" : "travel");
 		if (way != null && way.size() > 3) {
@@ -3233,10 +3079,7 @@ public final class ServerBuildController implements ServerController {
 		return walkTo(player, spot, now);
 	}
 
-	/**
-	 * The nearest cell this build stood on, reached from here by steps it took, whose eye is within reach of {@code cell}
-	 * and which lies off the mould's side of the frame (the mould hides the frame from behind); null when none.
-	 */
+	/** The nearest cell this build stood on, by steps it took, within reach of {@code cell} and off the mould's side; null when none. */
 	private BlockPos stoodSpotFor(ServerPlayer player, BlockPos cell) {
 		BlockPos from = player.blockPosition();
 		if (!stepsWalked.containsKey(from)) return null;
@@ -3368,9 +3211,8 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	/**
-	 * Why an explicitly named material may not build a pillar or bridge, or null: the same rule travel_to applies to its
-	 * own bridge and pillar blocks ({@link TravelBuilder#buildingBlock}). Sand under a bridge falls away once walked on;
-	 * planks over lava catch fire under the body.
+	 * Why a named material may not build a pillar or bridge, or null, by travel_to's rule ({@link TravelBuilder#buildingBlock}):
+	 * sand under a bridge falls away, planks over lava catch fire.
 	 */
 	public static String materialRefusal(String itemId) {
 		Item item = BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(itemId));
@@ -3461,7 +3303,6 @@ public final class ServerBuildController implements ServerController {
 	}
 
 
-	/** Water or lava known on a side of the cell or over it. */
 	private boolean fluidBeside(ServerPlayer player, BlockPos cell) {
 		for (Direction side : Direction.values()) {
 			if (side == Direction.DOWN) continue;
@@ -3477,17 +3318,16 @@ public final class ServerBuildController implements ServerController {
 
 	private BlockState known(ServerPlayer player, BlockPos at) {
 		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
-		// Lava the body poured is there though the frame hides its cell from the pouring spot: sight remembers the air it
-		// saw before (lava-gate-7: three pours into one cell, each refetched from the pool, until no empty bucket was left).
+		// Lava the body poured is there though the frame hides its cell: sight remembers the air it saw before.
 		if (ownLava.contains(at)) {
 			if (!seen.seesNow(at.getX(), at.getY(), at.getZ())) return Blocks.LAVA.defaultBlockState();
 			ownLava.remove(at);
 		}
 		BlockState state = seen.known(at.getX(), at.getY(), at.getZ());
-		// Pool lava this build saw stays lava out of sight: a site is never judged next to it as unseen rock.
 		if (state != null) return state;
-		// So does water or lava a carve met behind the rock and plugged.
+		// Pool lava this build saw stays lava out of sight, never unseen rock.
 		if (poolMemory.contains(at)) return Blocks.LAVA.defaultBlockState();
+		// So does water or lava a carve met behind the rock and plugged.
 		if (metFluid.containsKey(at)) return metFluid.get(at);
 		return carveOpened.contains(at) && mould.isEmpty() ? Blocks.AIR.defaultBlockState() : null;
 	}
