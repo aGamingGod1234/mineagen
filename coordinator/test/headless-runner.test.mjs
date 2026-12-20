@@ -79,6 +79,30 @@ async function runNaturalInventoryTimeout(finalInventory, stopResponse = null) {
 	return { report, commands };
 }
 
+test('refuses to summon at a saved spawn whose head block is solid, and releases the spawn chunk', async () => {
+	const scenarioValue = timeoutNaturalScenario();
+	const commands = [];
+	const report = await runHeadlessScenario({
+		scenario: scenarioValue, worldManifest: { ...timeoutNaturalManifest(scenarioValue), savedSpawn: { source: 'level.dat', dimension: 'minecraft:overworld', x: 10, y: 0, z: -4 } },
+		runDirectory: 'C:/runs/natural-buried', now: () => 0, fileSize: async () => 0, readFile: async () => '', writeFile: async () => {}, poll: async () => {},
+		rcon: {
+			command: async (command) => {
+				commands.push(command);
+				if (command === 'seed') return { text: 'Seed: [1]' };
+				if (command === 'difficulty') return { text: 'The difficulty is normal' };
+				if (command.startsWith('gamerule ')) return { text: 'The gamerule is true' };
+				if (command.includes(' if loaded ') || command.includes(' unless block ')) return { text: 'The time is 1' };
+				return { text: 'ok' };
+			},
+			close: async () => {},
+		},
+	});
+	assert.equal(report.classification, 'ERROR');
+	assert.ok(commands.includes('execute in minecraft:overworld positioned 10.5 1 -3.5 unless block ~ ~ ~ #minecraft:replaceable unless block ~ ~ ~ #minecraft:flowers run time query gametime'));
+	assert.equal(commands.some((command) => command.includes('summon-configured')), false);
+	assert.equal(commands.at(-1), 'execute in minecraft:overworld run forceload remove 10 -4');
+});
+
 test('PowerShell wrapper samples a fast-exit tracked runner before completion', WINDOWS_POWERSHELL, () => {
 	const wrapper = path.resolve('../scripts/run-headless-provider-matrix.ps1').replaceAll("'", "''");
 	const script = `

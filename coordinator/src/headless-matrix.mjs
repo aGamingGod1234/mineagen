@@ -370,6 +370,11 @@ export async function runHeadlessScenario({
 			}
 			const loaded = await command(`execute in minecraft:overworld if loaded ${origin.x} 0 ${origin.z} run time query gametime`);
 			if (!/\btime is \d+\b/i.test(loaded.text)) throw new Error('NATURAL_SPAWN_LOADING: spawn chunk is no longer loaded');
+			if (spawn.policy === 'world_spawn') {
+				// The player is summoned at the saved spawn itself, so a head block it cannot stand in would suffocate it at once.
+				const buried = await command(`execute in minecraft:overworld positioned ${origin.x + 0.5} ${origin.y + 1} ${origin.z + 0.5} unless block ~ ~ ~ #minecraft:replaceable unless block ~ ~ ~ #minecraft:flowers run time query gametime`);
+				if (/\btime is \d+\b/i.test(buried.text)) throw new Error(`NATURAL_SPAWN_BURIED: the saved spawn ${origin.x} ${origin.y} ${origin.z} has a solid block at head height`);
+			}
 			const source = `execute in minecraft:overworld positioned ${origin.x + 0.5} ${origin.y} ${origin.z + 0.5}${spawn.policy === 'surface' ? ' positioned over world_surface' : ''} run `;
 			summon = await command(`${source}mineagen summon-configured ${scenario.provider} ${scenario.model} ${scenario.reasoningEffort} ${scenario.serviceTier ?? defaultServiceTier(scenario.provider)} ${gameMode} ${generatedName}`);
 		} else {
