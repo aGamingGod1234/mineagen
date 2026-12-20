@@ -119,10 +119,7 @@ public final class ObservationVisibility {
 					&& isWithinNormalizedViewCone(eye, normalizedView, entity.getBoundingBox().getCenter());
 		}
 
-		/**
-		 * The dragon's visible body is its parts: its root box centre sits inside them, and inside the fountain when it
-		 * perches, so a player looking at its head from beside the fountain still sees the dragon.
-		 */
+		/** The dragon's visible body is its parts: its root box centre sits inside them, and inside the fountain when perched. */
 		private static boolean anyPart(net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon, java.util.function.Predicate<Entity> test) {
 			var parts = dragon.getSubEntities();
 			if (parts != null) for (var part : parts) if (part != null && test.test(part)) return true;
@@ -199,10 +196,7 @@ public final class ObservationVisibility {
 			return visible;
 		}
 
-		/**
-		 * {@link #seesCell} without this frame's memo: for a caller that asks each cell of the frame at most once, so
-		 * the memo would only be written, never read.
-		 */
+		/** {@link #seesCell} without the memo, for a caller that asks each cell at most once. */
 		public boolean seesCellOnce(BlockPos position) {
 			Objects.requireNonNull(position, "position must not be null");
 			return traceCell(position);
@@ -214,10 +208,7 @@ public final class ObservationVisibility {
 		}
 	}
 
-	/**
-	 * {@link EntityHitboxSight#clear} with the visual shape, skipping a ray through a full block an earlier ray of the
-	 * same look already met: any block in the way fails it, so the skipped trace would fail too.
-	 */
+	/** {@link EntityHitboxSight#clear} with the visual shape, skipping a ray through a full block an earlier ray of the same look met. */
 	static boolean clearOfBlocks(BlockGetter level, CollisionContext context, Vec3 eye, Vec3 hit, Blockers blockers) {
 		if (blockers.crosses(eye, hit)) return false;
 		BlockHitResult result = level.clip(EntityHitboxSight.visualClip(eye, hit, context));
@@ -238,10 +229,9 @@ public final class ObservationVisibility {
 	}
 
 	/**
-	 * Whether the eye sees this cell, whatever it holds (open air included): in the view cone, with no block and no lava
-	 * in between. Unlike block rows there is no touch allowance: being close says nothing about the empty cells and
-	 * landings behind the eye. Lava is opaque. For blocks, also test the actual view ray and shared hitbox sight
-	 * samples across their shape, including lower edges. Air still needs evidence of the opening's depth.
+	 * Whether the eye sees this cell, open air included: in the view cone, with no block or lava between. Unlike block
+	 * rows there is no touch allowance, as closeness says nothing about the cells behind the eye. Air needs evidence of
+	 * the opening's depth.
 	 */
 	static boolean seesCell(BlockGetter level, CollisionContext context, Vec3 eye, Vec3 normalizedView, BlockPos position) {
 		double vLenSq = normalizedView.x * normalizedView.x + normalizedView.y * normalizedView.y + normalizedView.z * normalizedView.z;
@@ -250,8 +240,7 @@ public final class ObservationVisibility {
 		double cx = px + 0.5D, cy = py + 0.5D, cz = pz + 0.5D;
 		double dxCenter = cx - eye.x, dyCenter = cy - eye.y, dzCenter = cz - eye.z;
 		double dSqCenter = dxCenter * dxCenter + dyCenter * dyCenter + dzCenter * dzCenter;
-		// Any point in [px, px+1]^3 lies within sqrt(3)/2 (< 0.87) of the centre; if the whole unit cube is outside the
-		// view cone, skip all 9 interior probes and also reject air or full-cube blocks immediately.
+		// Any point in the unit cube lies within sqrt(3)/2 of its centre; a cube wholly outside the cone skips every probe.
 		boolean cubeOutsideCone = dSqCenter > 1.0D && Math.abs(vLenSq - 1.0D) < 1.0E-6D
 				&& (dxCenter * normalizedView.x + dyCenter * normalizedView.y + dzCenter * normalizedView.z)
 						< MINIMUM_VIEW_DOT * Math.sqrt(dSqCenter) - 1.1D;
@@ -276,8 +265,7 @@ public final class ObservationVisibility {
 			if (dot > 0.0D && dot * dot >= MINIMUM_VIEW_DOT_SQUARED * dSqCenter
 					&& seesPoint(level, context, eye, cell, new Vec3(cx, cy, cz), blockers)) return true;
 		}
-		// A nearby opening can be in view at its lower interior while its centre is above the view cone. Checking
-		// only the centre and top left jump headroom unknown even beside a plainly visible one-block bank.
+		// A nearby opening can be in view at its lower interior while its centre is above the view cone.
 		for (double dy : CELL_SAMPLE_HEIGHTS) {
 			double sy = py + dy;
 			for (double dx = 0.15D; dx < 1.0D; dx += 0.7D) {
@@ -313,9 +301,8 @@ public final class ObservationVisibility {
 	}
 
 	private static boolean seesPoint(BlockGetter level, CollisionContext context, Vec3 eye, BlockPos position, Vec3 target, Blockers blockers) {
-		// A ray through the inside of a full block already found in the way stops there, so the trace would only repeat it.
-		// Only for a point inside the target's own cell: the trace then visits the block before the target. A point on a
-		// shape reaching out of the cell (a piston rod) can meet the target first, which counts as seen.
+		// A ray through a full block already in the way stops there. Only for a point inside the target's own cell: a shape
+		// reaching out of it (a piston rod) can meet the target first.
 		if (insideCell(target, position) && blockers.crosses(eye, target)) return false;
 		CellSightClip clip = new CellSightClip(eye, target, context, position);
 		BlockHitResult hit = level.clip(clip);
@@ -342,8 +329,7 @@ public final class ObservationVisibility {
 	}
 
 	/**
-	 * The shape a cell sight ray meets: terrain footing includes the backing surface of a zero-collision snow dusting,
-	 * so the target's own one-layer coating is ignored, never intervening snow, leaves, thicker cover or an opaque block.
+	 * The shape a cell sight ray meets: the target's own one-layer snow dusting is ignored, never intervening cover.
 	 * Without a target cell (entity sight) it is the plain visual shape.
 	 */
 	private static net.minecraft.world.phys.shapes.VoxelShape cellSightShape(
@@ -382,20 +368,11 @@ public final class ObservationVisibility {
 	}
 
 	/**
-	 * Full blocks that already stopped a ray to one target cell during one {@link #seesCell} call, or to one entity
-	 * during one {@link Frame#hasLineOfSight} call, when the world cannot change. A later ray that passes through the
-	 * inside of one (kept a margin clear of its faces, so edge and
-	 * corner grazes never count) is stopped by it or by a block before it: the trace visits every cell whose inside
-	 * the ray crosses, and a full block's shape reports a ray that enters it from outside. A cell ray is only skipped
-	 * when it ends inside the target's own (closed) cell: the trace steps monotonically along each axis, so a block whose
-	 * inside the ray crosses is visited before the target, and the ray would fail; skipping its trace gives the same answer. A ray ending on a shape that reaches out of its cell (a piston
-	 * rod) can meet the target before the block and is traced in full. Entity rays fail on any block.
-	 *
-	 * <p>Not kept: a block the eye is in or touches, since a ray that starts inside a block can leave it unreported.
-	 * Not skipped: a ray shorter than about 1e-3 blocks, since vanilla's shape test misses every ray under its minimum
-	 * length (squared 1e-7); and a ray longer than {@link #MAX_SKIP_DISTANCE}, since the trace's grid stepping drifts with each cell
-	 * and over millions of cells can step past a block corner by more than the margin. At this length the drift stays
-	 * below a millionth of the margin.
+	 * Full blocks that already stopped a ray during one {@link #seesCell} or {@link Frame#hasLineOfSight} call. A later ray
+	 * through the inside of one (a {@link #MARGIN} clear of its faces) would fail too, since the trace visits every cell
+	 * the ray crosses; a cell ray is skipped only when it ends inside the target's own cell.
+	 * <p>Not kept: a block the eye is in or touches. Not skipped: rays under about 1e-3 blocks (vanilla misses very short
+	 * rays) or over {@link #MAX_SKIP_DISTANCE}, where the grid stepping's drift could exceed the margin.
 	 */
 	static final class Blockers {
 		private static final double MARGIN = 1.0E-4D;

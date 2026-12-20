@@ -7,10 +7,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.material.Fluid;
 
-/**
- * Caches canonical registry ID strings so hot perception and reflex loops avoid concatenating
- * {@code Identifier.toString()} on every block, item, entity or fluid read.
- */
+/** Caches registry id strings so hot perception and reflex loops don't rebuild them on every read. */
 public final class RegistryIds {
 	private static final ConcurrentHashMap<Block, String> BLOCKS = new ConcurrentHashMap<>(256);
 	private static final ConcurrentHashMap<Item, String> ITEMS = new ConcurrentHashMap<>(256);

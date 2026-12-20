@@ -4,9 +4,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 
 /**
- * Whether a column is empty from a height down past the world's bottom: the void a player sees over an End island
- * edge (nothing below, not even a far floor). Dimensions with a bedrock floor never have one. Footing facts otherwise
- * stop at the first unseen cell and say "at least N blocks", which reads like a survivable drop.
+ * Whether a column is empty from a height down past the world's bottom, as past an End island edge. Footing facts
+ * otherwise stop at the first unseen cell and say "at least N blocks", which reads like a survivable drop.
  */
 public final class VoidColumn {
 	private VoidColumn() {

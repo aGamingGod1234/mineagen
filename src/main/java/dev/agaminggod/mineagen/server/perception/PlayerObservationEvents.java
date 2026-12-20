@@ -42,11 +42,8 @@ public final class PlayerObservationEvents {
 	private PlayerObservationEvents() { }
 
 	/**
-	 * Broadcasts an agent activity line ("[name] Working on it.") that stays in each agent's events as context but
-	 * never forces an observation: a line reporting another agent's work needs no immediate look, and with every agent
-	 * hearing every other agent's lines, forcing one observation per line per listener grew with the square of the bots.
-	 * Whether the coordinator wakes a model for the line is decided there, from the events. Only the
-	 * packet carrying this exact component is marked; other messages sent during the broadcast keep their attention.
+	 * Broadcasts an agent activity line ("[name] Working on it.") that stays in each agent's events but never forces an
+	 * observation, since every agent hears every other agent's lines. Only the packet carrying this exact component is marked.
 	 */
 	public static void activityLine(Component line, java.util.function.Consumer<Component> broadcast) {
 		Component previous = ACTIVITY_LINE.get();
@@ -201,10 +198,7 @@ public final class PlayerObservationEvents {
 		}
 	}
 
-	/**
-	 * Sequence of the newest attention event: system messages, titles, boss bars and lava sounds. Other sounds only
-	 * reach the model through the heard section, so they wait for the next heartbeat instead of forcing an observation.
-	 */
+	/** Sequence of the newest attention event; other sounds wait for the next heartbeat via the heard section. */
 	public static long attentionSequence(ServerPlayer player) {
 		synchronized (PLAYERS) {
 			Stream current = PLAYERS.get(player);

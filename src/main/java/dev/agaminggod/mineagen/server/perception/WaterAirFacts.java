@@ -59,11 +59,8 @@ public final class WaterAirFacts {
 	}
 
 	/**
-	 * Where to duck out from under a ceiling when no way up is known: a seen open-water (or air) cell beside the eye cell,
-	 * taken only when the cell over the eye is a seen solid block. A player stuck under a ledge swims out beside it and
-	 * looks up; from inside the eye's own capped column no amount of turning shows the way up. A neighbour whose cell
-	 * above is seen open comes first, then one whose cell above is not seen yet; null when the head is not capped or no
-	 * neighbour qualifies. The neighbour must be open just below eye level too, so the body fits through.
+	 * Where to duck out from under a ceiling when no way up is known: a seen open cell beside the eye, taken only when the
+	 * cell over the eye is seen solid, as a player under a ledge swims out and looks up. Null when no neighbour fits.
 	 */
 	public static BlockPos peekCell(ServerPlayer agent) {
 		if (!agent.isUnderWater()) return null;
@@ -76,7 +73,6 @@ public final class WaterAirFacts {
 	/** Ticks one swim may spend ducking out (about 1.5 s): one block across costs well under a second of air. */
 	public static final int PEEK_TICKS = 30;
 
-	/** The yaw from the body toward the middle of {@code peek}, the cell it ducks out into. */
 	public static float peekYaw(ServerPlayer agent, BlockPos peek) {
 		double dx = peek.getX() + 0.5D - agent.getX(), dz = peek.getZ() + 0.5D - agent.getZ();
 		return (float) Math.toDegrees(Math.atan2(-dx, dz));
@@ -133,17 +129,12 @@ public final class WaterAirFacts {
 				|| (above == SwimPlanning.Cell.WATER && view.at(x, y + 2, z) == SwimPlanning.Cell.SOLID);
 	}
 
-	/**
-	 * A wider roof can hide the top of a shaft. Search sideways along it through seen, two-high
-	 * water. Prefer a thin layer of air above a current to a higher column that could still be
-	 * flooded. Return the eye cell itself to stay and rise in place above that current.
-	 */
+	/** A wider roof can hide a shaft's top: search sideways through seen two-high water, preferring thin air over a current. */
 	public static BlockPos ceilingStep(ServerPlayer player) {
 		var seen = SeenTerrain.of(player);
 		return ceilingStep(view(player), BlockPos.containing(player.getEyePosition()), pos -> {
 			var state = seen.known(pos.getX(), pos.getY(), pos.getZ());
-			// A standing player's eyes reach 0.82 under a full block. Flow reaches at most 7/9,
-			// while a source or falling column reaches 8/9.
+			// A standing player's eyes reach 0.82 under a full block; flow reaches at most 7/9, a source or falling column 8/9.
 			if (state == null || state.getFluidState().getAmount() >= 8) return false;
 			var roof = seen.known(pos.getX(), pos.getY() + 1, pos.getZ());
 			return roof != null && roof.getFluidState().isEmpty();
@@ -203,11 +194,8 @@ public final class WaterAirFacts {
 	}
 
 	/**
-	 * The way the eyes swam from their last breath (LastBreath), as a route to that air: a player who has lost sight of the
-	 * air swims back the way they came. The seen-air search reaches 8 blocks across through seen two-high water only, so
-	 * a dive past it, or through a one-high gap under ice or a ledge, knew of no air and the swim rose blind into the
-	 * ceiling until it drowned (5 of 30 Overworld deaths in the 8 fresh-world games of 25 Nov, each a few seconds of
-	 * swimming from its last breath). Null when no way back is kept.
+	 * The way the eyes swam from their last breath ({@link LastBreath}), as a route back to air: the seen-air search misses
+	 * air past 8 blocks or through a one-high gap, and a blind rise drowns against the ceiling. Null when none is kept.
 	 */
 	public static SwimPlanning.Surface wayBack(ServerPlayer agent) {
 		var back = LastBreath.wayBack(agent);

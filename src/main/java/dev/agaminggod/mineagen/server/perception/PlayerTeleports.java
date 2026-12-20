@@ -6,9 +6,8 @@ import java.util.UUID;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * A marker for each agent body's latest server-forced reposition: the position packet a real client receives on a
- * respawn, command or ender-pearl teleport, chorus fruit, end gateway or dimension change. A player sees the screen
- * jump, so the coordinator may know it too; it uses it to stop measuring one journey across the jump.
+ * Each agent body's latest server-forced reposition (respawn, teleport, pearl, gateway, dimension change). A player
+ * sees the screen jump, so the coordinator may know it; it stops measuring one journey across the jump.
  */
 public final class PlayerTeleports {
 	/** Reported for this long after a teleport; a longer gap between two samples is treated as unobserved movement. */
@@ -19,10 +18,7 @@ public final class PlayerTeleports {
 		@Override protected boolean removeEldestEntry(Map.Entry<UUID, Teleport> eldest) { return size() > MAX_PLAYERS; }
 	};
 
-	/**
-	 * tick is when it happened; mark is what the wire reports. The mark is the tick, or one more than the previous mark
-	 * when several teleports share a tick, so every reposition stays distinct and never orders before its own tick.
-	 */
+	/** {@code mark} is the tick, or one more than the previous mark when teleports share a tick, so each stays distinct. */
 	record Teleport(long tick, long mark) {
 		static Teleport next(Teleport previous, long tick) {
 			return new Teleport(tick, previous == null ? tick : Math.max(tick, previous.mark() + 1L));
@@ -36,7 +32,6 @@ public final class PlayerTeleports {
 		synchronized (LATEST) { LATEST.merge(player.getUUID(), Teleport.next(null, tick), (previous, ignored) -> Teleport.next(previous, tick)); }
 	}
 
-	/** The latest teleport's mark when it is recent enough to report, otherwise null. */
 	public static Long recent(ServerPlayer player) {
 		Teleport teleport;
 		synchronized (LATEST) { teleport = LATEST.get(player.getUUID()); }
