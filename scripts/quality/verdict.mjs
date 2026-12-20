@@ -365,12 +365,15 @@ async function main(argv) {
 	if (options.command === 'plan') { console.log(planText(card).text); return 0; }
 	if (!options.source || !options.newArm || !options.oldArm) throw new Error('judge and backtest want SOURCE --new ARM --old ARM');
 	const pairs = await readPairs(options.source, { newArm: options.newArm, oldArm: options.oldArm, metric: card.metric });
-	if (pairs.missingArms?.length) { console.error(`no game for ${pairs.missingArms.join(' or ')} in ${options.source}: check the arm names`); return 4; }
-	if (!pairs.length && !pairs.pending) { console.error('no pairs found'); return 4; }
+	// A verdict once given stands whatever a later reading holds, even one with no scored pair (a rescored batch, an
+	// edited card): the checks below only guard a new verdict.
+	const lock = options.command === 'judge' ? await readLock(options, card) : null;
+	if (!lock && pairs.missingArms?.length) { console.error(`no game for ${pairs.missingArms.join(' or ')} in ${options.source}: check the arm names`); return 4; }
+	if (!lock && !pairs.length && !pairs.pending) { console.error('no pairs found'); return 4; }
 	// A mistyped arm would otherwise read as a batch still playing (exit 3) for ever.
 	// Known, not non-null: on a time card null is a real result (never reached).
 	const seen = { new: pairs.some(pair => pair.newKnown), old: pairs.some(pair => pair.oldKnown) };
-	if (pairs.length && !pairs.pending && (!seen.new || !seen.old)) {
+	if (!lock && pairs.length && !pairs.pending && (!seen.new || !seen.old)) {
 		console.error(`no scored run for ${[!seen.new && `--new ${options.newArm}`, !seen.old && `--old ${options.oldArm}`].filter(Boolean).join(' or ')} in ${options.source}: check the arm names (every pair is unknown)`);
 		return 4;
 	}
@@ -381,7 +384,6 @@ async function main(argv) {
 		return 0;
 	}
 	const rule = makeRule(card);
-	const lock = await readLock(options, card);
 	const result = lock?.result ?? judgeSequence(rule, pairs.map(pair => pair.outcome));
 	if (lock === null && STOPPED.has(result.verdict)) await writeLock(options, card, result, pairs);
 	if (lock?.cardDiffers) console.error(`note: the verdict for ${options.newArm} v ${options.oldArm} on this folder was locked under card ${lock.card ?? '(unknown)'}${lock.question ? ` ("${lock.question}")` : ''}, not this card (${cardHash(card)}); the locked verdict stands`);

@@ -221,8 +221,9 @@ export async function collectRuns(batchDir, planned = null, meta = null) {
 				for (let i = 0; i < missing; i++) runs.push({ ...base, verdict: 'INVALID', reason: invalid ?? 'a planned row was never written', deaths: null, damage: null, seconds: null });
 				continue;
 			}
-			// No rows: a fixture outside finishRun reports by its exit code (judgeExitRun).
-			const judged = await judgeExitRun(path.join(roomsDir, name, arm), { run, killed, log: path.join(roomsDir, name, `${arm}.log`), meta: meta?.[room] });
+			// No rows: a fixture outside finishRun reports by its exit code (judgeExitRun), under its room's own bar (a ROOM-rN
+			// copy plays ROOM's, as the batch merge's roomBar reads it).
+			const judged = await judgeExitRun(path.join(roomsDir, name, arm), { run, killed, log: path.join(roomsDir, name, `${arm}.log`), meta: meta?.[room] ?? meta?.[room.replace(/-r\d+$/, '')] });
 			runs.push({ ...base, ...judged, seconds: run.seconds ?? null, wallSeconds: run.seconds ?? null, cantKeepUp: run.cantKeepUp ?? null, exitOnly: true });
 		}
 	}

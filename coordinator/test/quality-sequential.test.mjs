@@ -452,6 +452,53 @@ test('the verdict locks per folder and arms: an edited card gets the locked verd
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test('a room batch: a ROOM-rN copy is judged under its room\'s own bar, as a ROOM.cN copy is', async () => {
+	for (const style of ['-r', '.c']) {
+		const dir = await mkdtemp(path.join(os.tmpdir(), 'verdict repeat bar '));
+		try {
+			// The benchmark's room list beside the batch: survival rooms (bar none) need a death record to pass.
+			await writeFile(path.join(dir, 'plan.json'), JSON.stringify({ roomDefinitions: [{ room: 'cover', bar: 'none' }] }));
+			const batch = path.join(dir, 'batch');
+			await mkdir(batch);
+			const names = [1, 2].map(n => `cover${style}${n}`);
+			await writeFile(path.join(batch, 'commands.txt'), names.map(name => `@${name} node ${EXIT_FIXTURE} $OUT`).join('\n'));
+			await writeFile(path.join(batch, 'batch.json'), JSON.stringify({ rooms: names }));
+			// Both arms exit 0 with no death record: no result, never a tie of two passes.
+			for (const name of names) await roomHome(batch, name, { new: { exit: 0 }, old: { exit: 0 } });
+			const pairs = await readPairs(batch, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } });
+			assert.deepEqual(pairs.map(pair => [pair.key, pair.newKnown, pair.outcome]), names.map(name => [`${name}#1`, false, null]), style);
+		} finally { await rm(dir, { recursive: true, force: true }); }
+	}
+});
+
+test('judge: a locked verdict stands when a later reading has no scored pair', async () => {
+	const { execFile } = await import('node:child_process');
+	const { fileURLToPath } = await import('node:url');
+	const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'quality', 'verdict.mjs');
+	const run = args => new Promise(resolve => execFile(process.execPath, [cli, ...args], { timeout: 60_000 }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'verdict lock unscored '));
+	try {
+		const batch = path.join(dir, 'batch');
+		await mkdir(batch);
+		const game = (id, fortress, known = true) => ({ id, state: 'done', score: { known, targets: { fortress } } });
+		const games = known => Array.from({ length: 8 }, (_, i) => [game(`sp-r${i + 1}-new`, 5, known), game(`sp-r${i + 1}-old`, false, known)]).flat();
+		await writeFile(path.join(batch, 'summary.json'), JSON.stringify({ games: games(true) }));
+		const first = path.join(dir, 'card.json'), edited = path.join(dir, 'edited.json');
+		await writeFile(first, JSON.stringify(card({ metric: { kind: 'pass', target: 'fortress' } })));
+		assert.deepEqual((await run(['judge', first, batch, '--new', 'new', '--old', 'old'])).code, 0);
+		// The batch rescored so that every game is unknown: the locked PASS stands, not exit 4.
+		await writeFile(path.join(batch, 'summary.json'), JSON.stringify({ games: games(false) }));
+		const rescored = await run(['judge', first, batch, '--new', 'new', '--old', 'old']);
+		assert.deepEqual([rescored.code, rescored.stdout.split(':')[0]], [0, 'PASS'], rescored.stderr);
+		// A card edited to a milestone no game scored: the same locked PASS, with the changed-card note.
+		await writeFile(path.join(batch, 'summary.json'), JSON.stringify({ games: games(true) }));
+		await writeFile(edited, JSON.stringify(card({ metric: { kind: 'pass', target: 'nether' } })));
+		const moved = await run(['judge', edited, batch, '--new', 'new', '--old', 'old']);
+		assert.deepEqual([moved.code, moved.stdout.split(':')[0]], [0, 'PASS'], moved.stderr);
+		assert.match(moved.stderr, /not this card/);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('a count where lower is better: the rule and the plan model a drop from base to base - bar', () => {
 	const deaths = card({ metric: { kind: 'count', field: 'deaths', better: 'lower' }, base: 0.9, bar: 0.25, maxPairs: 40 });
 	const rule = makeRule(deaths);
