@@ -1203,6 +1203,7 @@ function compactToolResult(value, budget = MAX_TOOL_RESULT_BYTES) {
 			...(observation.ownStairs === undefined ? {} : { ownStairs: observation.ownStairs }),
 			...(observation.descent === undefined ? {} : { descent: observation.descent }),
 		...(observation.descent === undefined ? {} : { descent: observation.descent }),
+			...(observation.stoppedOrder === undefined ? {} : { stoppedOrder: observation.stoppedOrder }),
 		},
 		...survivalFacts(value),
 	};
