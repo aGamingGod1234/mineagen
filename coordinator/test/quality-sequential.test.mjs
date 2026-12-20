@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { cardHash, cardProblems, clopperPearsonUpper, correlatedPair, decide, fixedSampleSize, independentPair, isLook, judgeSequence, makeRule, operating, pairOutcome, signTestP, thetaForBar } from '../../scripts/quality/lib/sequential.mjs';
 import { fisher } from '../../scripts/quality/lib/benchmark-score.mjs';
-import { backtest, gamePairs, planText, readPairs, roomPairs, rowPairs, shuffled } from '../../scripts/quality/verdict.mjs';
+import { backtest, commandRooms, gamePairs, planText, readPairs, roomPairs, rowPairs, shuffled } from '../../scripts/quality/verdict.mjs';
 
 const card = (extra = {}) => ({ question: 'Does the bot keep its sword?', stage: 'iron kit', pairing: 'room copy side by side', metric: { kind: 'pass' },
 	base: 0.2, bar: 0.5, maxPairs: 40, minPairs: 6, wave: 3, perRun: { minutes: 4, calls: 0 }, ...extra });
@@ -135,10 +135,18 @@ test('roomPairs: arms of one room copy pair row by row; an invalid row leaves it
 
 test('gamePairs: the arms of one save point repeat, judged on the target; unknown games leave the pair out', () => {
 	const game = (id, fortress, known = true, state = 'done') => ({ id, state, done: 'exit 0 2026-12-21T01:00:00+08:00', score: { known, targets: { fortress } } });
-	// Finished in the other order (repeat 2 first): the pairs still read in planned order, repeat 1 of every save point first.
+	// Finished in the other order (repeat 2 first): the pairs still read in planned order, repeat 1 of every save point
+	// first, save points by name.
 	const games = [game('nether-r2-new', false), game('nether-r2-old', null, false), game('end-r1-new', 3), game('end-r1-old', 4), game('nether-r1-new', 12.5), game('nether-r1-old', false)];
 	const pairs = gamePairs(games, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, target: 'fortress' });
-	assert.deepEqual(pairs.map(p => [p.key, p.outcome]), [['nether-r1', 1], ['end-r1', 0], ['nether-r2', null]]);
+	assert.deepEqual(pairs.map(p => [p.key, p.outcome]), [['end-r1', 0], ['nether-r1', 1], ['nether-r2', null]]);
+	// summary.json moves a requeued game to the front; pairs already read keep their order.
+	const requeued = gamePairs([game('nether-r2-new', null, false, 'queued'), ...games.filter(g => g.id !== 'nether-r2-new')], { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, target: 'fortress' });
+	assert.deepEqual([requeued.map(p => p.key), requeued.pending], [['end-r1', 'nether-r1'], 'nether-r2']);
+	// A repeat with no game for one arm never gets one: unknown, not still playing. An arm with no game is a wrong name.
+	const oneArm = gamePairs([game('a-r1-new', 5), game('a-r1-old', false), game('a-r2-new', 5)], { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, target: 'fortress' });
+	assert.deepEqual([oneArm.map(p => [p.key, p.outcome]), oneArm.pending], [[['a-r1', 1], ['a-r2', null]], undefined]);
+	assert.deepEqual(gamePairs(games, { newArm: 'neww', oldArm: 'old', metric: { kind: 'pass' }, target: 'fortress' }).missingArms, ['neww']);
 	// An arm name holding -rN- is matched as a known suffix.
 	const odd = gamePairs([game('nether-r1-new-r2-candidate', 5), game('nether-r1-old', false)], { newArm: 'new-r2-candidate', oldArm: 'old', metric: { kind: 'pass' }, target: 'fortress' });
 	assert.deepEqual(odd.map(p => [p.key, p.outcome]), [['nether-r1', 1]]);
@@ -250,5 +258,44 @@ test('the CLI runs through a symlink in a folder with a space, and a mistyped ar
 		const bad = await run([cli, 'judge', cardFile, shape, '--new', 'new', '--old', 'old']);
 		assert.equal(bad.code, 4);
 		assert.match(bad.stderr, /a rows file is a list/);
+		// A checkpoint batch: a mistyped arm exits 4, and a verdict once given is locked against later readings.
+		const batch = path.join(dir, 'checkpoint batch');
+		await mkdir(batch);
+		const game = (id, fortress, state = 'done') => ({ id, state, score: { known: true, targets: { fortress } } });
+		const won = Array.from({ length: 8 }, (_, i) => [game(`sp-r${i + 1}-new`, 5), game(`sp-r${i + 1}-old`, false)]).flat();
+		await writeFile(path.join(batch, 'summary.json'), JSON.stringify({ games: won }));
+		const typoGame = await run([cli, 'judge', cardFile, batch, '--new', 'neww', '--old', 'old', '--target', 'fortress']);
+		assert.deepEqual([typoGame.code, /no game for neww/.test(typoGame.stderr)], [4, true]);
+		const given = await run([cli, 'judge', cardFile, batch, '--new', 'new', '--old', 'old', '--target', 'fortress']);
+		assert.match(given.stdout, /^PASS/);
+		// Later games come home as losses and a requeued game reorders summary.json: the verdict stays.
+		const later = [game('sp-r9-new', false), game('sp-r9-old', 5), ...won.reverse()];
+		await writeFile(path.join(batch, 'summary.json'), JSON.stringify({ games: later }));
+		const again = await run([cli, 'judge', cardFile, batch, '--new', 'new', '--old', 'old', '--target', 'fortress']);
+		assert.deepEqual([again.code, again.stdout.split(':')[0], /locked when first given/.test(again.stdout)], [given.code, 'PASS', true]);
 	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('roomPairs: each reading of a live batch extends the one before, whatever comes home later', () => {
+	const plan = (ended) => ({ names: commandRooms(['@A.c1 node r.mjs $OUT', '@B.c1:new node r.mjs $OUT', '@B.c1:old node r.mjs $OUT', ...[2, 3, 4, 5, 6].map(c => `@B.c${c} node r.mjs $OUT`)].join('\n')), ended });
+	const room = (name, newVerdict, oldVerdict) => { const [r, c] = name.split('.c'); return [{ room: r, copy: Number(c), arm: 'new', verdict: newVerdict }, { room: r, copy: Number(c), arm: 'old', verdict: oldVerdict }]; };
+	const read = (runs, ended) => roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, plan: plan(ended) });
+	// The reviewer's case: A.c1 INVALID, B.c1 to B.c5 won; then a top-up A.c2 (a loss) comes home, then B.c6, then the end.
+	const first = [...room('A.c1', 'INVALID', 'INVALID'), ...[1, 2, 3, 4, 5].flatMap(c => room(`B.c${c}`, 'PASS', 'FAIL'))];
+	const readings = [read(first, false), read([...first, ...room('A.c2', 'FAIL', 'PASS')], false),
+		read([...first, ...room('A.c2', 'FAIL', 'PASS'), ...room('B.c6', 'PASS', 'PASS')], false), read([...first, ...room('A.c2', 'FAIL', 'PASS'), ...room('B.c6', 'PASS', 'PASS')], true)];
+	const keys = readings.map(pairs => pairs.map(p => `${p.key}:${p.outcome}`));
+	for (let i = 1; i < keys.length; i++) assert.deepEqual(keys[i].slice(0, keys[i - 1].length), keys[i - 1], `reading ${i + 1} reorders reading ${i}`);
+	assert.deepEqual(keys.at(-1), ['A.c1#1:null', 'B.c1#1:1', 'B.c2#1:1', 'B.c3#1:1', 'B.c4#1:1', 'B.c5#1:1', 'B.c6#1:0', 'A.c2#1:-1']);
+	assert.match(readings[2].pending, /A\.c2 \(not in the plan/);
+	// Per-arm lines name one room; unlabelled lines are c01, c02, ... as room-batch names them.
+	assert.deepEqual(commandRooms('# rooms\n@R.c1:new node a $OUT\n@R.c1:old node a $OUT\nnode b $OUT\n'), ['R.c1', 'c03']);
+});
+
+test('roomPairs: on a time card a fail never reached the goal, and a pass without a time is unknown', () => {
+	const time = (n, o) => roomPairs([{ room: 'r', copy: 1, arm: 'new', ...n }, { room: 'r', copy: 1, arm: 'old', ...o }], { newArm: 'new', oldArm: 'old', metric: { kind: 'time', field: 'seconds' } })[0].outcome;
+	assert.equal(time({ verdict: 'FAIL', seconds: 5 }, { verdict: 'PASS', seconds: 60 }), -1);
+	assert.equal(time({ verdict: 'PASS', seconds: 30 }, { verdict: 'PASS', seconds: null }), null);
+	assert.equal(time({ verdict: 'PASS', seconds: 30 }, { verdict: 'FAIL', seconds: 90 }), 1);
+	assert.equal(time({ verdict: 'PASS', seconds: 30 }, { verdict: 'PASS', seconds: 60 }), 1);
 });

@@ -93,28 +93,45 @@ export async function readPairs(source, { newArm, oldArm, metric, target = null 
 	return pairs;
 }
 
-/** A room batch's planned copies: batch.json's list when the batch ended, else commands.txt's @ROOM lines (still playing). */
+/**
+ * A room batch's plan: the rooms commands.txt names, the same list while it plays and after it ends, so a later reading
+ * only extends an earlier one. ended is true once batch.json exists. Without commands.txt, batch.json's rooms.
+ */
 async function roomPlan(source) {
 	const batch = await readFile(path.join(source, 'batch.json'), 'utf8').then(JSON.parse, () => null);
-	// An ended batch: its rooms, then the top-up copies its outcomes name.
-	if (Array.isArray(batch?.rooms)) return { names: [...new Set([...batch.rooms, ...(batch.outcomes ?? []).filter(Boolean).map(outcome => outcome.room)])], ended: true };
+	const ended = Array.isArray(batch?.rooms);
 	const commands = await readFile(path.join(source, 'commands.txt'), 'utf8').catch(() => null);
-	if (commands === null) return null;
-	const names = [...new Set(commands.split('\n').map(line => /^@(\S+)/.exec(line.trim())?.[1]).filter(Boolean))];
-	return { names, ended: false };
+	if (commands !== null) return { names: commandRooms(commands), ended };
+	return ended ? { names: [...new Set(batch.rooms)], ended } : null;
+}
+
+/** The room names of a commands file, as room-batch names them (parseCommands): @NAME[:ARM] lines, else c01, c02, ... */
+export function commandRooms(text) {
+	const names = [];
+	let index = 0;
+	for (const raw of text.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (!line || line.startsWith('#')) continue;
+		index++;
+		const label = line.startsWith('@') ? line.slice(1).split(/\s+/, 1)[0] : `c${String(index).padStart(2, '0')}`;
+		names.push(label.split(':')[0]);
+	}
+	return [...new Set(names)];
 }
 
 const COPY_NAME = /^(.+)\.c(\d+)$/;
 const instanceOf = name => { const match = COPY_NAME.exec(name); return match ? { room: match[1], copy: Number(match[2]) } : { room: name, copy: 1 }; };
 
 /**
- * Planned order for copies of several rooms: copy 1 of every room, then copy 2, and so on (rooms in the order they are
- * first named), the order a batch under a card plays them (lib/room-card.mjs interleaveCopies).
+ * Planned order for copies of several rooms: copy 1 of every room, then copy 2, and so on. Rooms rank in the order they
+ * are first named, or by name when byName is set. (The room batch that plays copies in this order arrives with the
+ * card wiring; until then a batch plays its file order and a reading may wait longer for its next pair.)
  */
-function plannedOrder(items, roomOf, copyOf) {
+function plannedOrder(items, roomOf, copyOf, { byName = false } = {}) {
 	const first = new Map();
 	items.forEach(item => { if (!first.has(roomOf(item))) first.set(roomOf(item), first.size); });
-	return [...items].sort((x, y) => copyOf(x) - copyOf(y) || first.get(roomOf(x)) - first.get(roomOf(y)));
+	const rank = byName ? (x, y) => (roomOf(x) < roomOf(y) ? -1 : roomOf(x) > roomOf(y) ? 1 : 0) : (x, y) => first.get(roomOf(x)) - first.get(roomOf(y));
+	return [...items].sort((x, y) => copyOf(x) - copyOf(y) || rank(x, y));
 }
 
 /** A pass value: true/false, 1/0, or the verdicts PASS/FAIL. Anything else (INVALID, LOST, a typo) is unknown. */
@@ -126,27 +143,34 @@ function passValue(v) {
 
 /**
  * room-batch runs: the arms of one room copy, row by row. Invalid and lost rows leave their pair unknown. With the
- * batch's plan, copies are read in planned order and a copy not yet home ends the list while the batch plays.
+ * batch's plan, the copies it names are read first in planned order, and one not yet home ends the list while the batch
+ * plays. Copies it does not name (top-ups) come after them by name, read only once the batch ended. So each reading
+ * extends the one before it.
  */
 export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 	if (metric.kind === 'time' && !metric.field) throw new Error('a time card on rooms names the measured row field (metric.field, for example seconds)');
 	const value = run => {
 		if (!run || !['PASS', 'FAIL'].includes(run.verdict)) return undefined;
 		if (metric.kind === 'pass') return run.verdict === 'PASS';
+		// A time to a goal: a fail never reached it (null), whatever time the row took; a pass without a time is unknown.
+		if (metric.kind === 'time') return run.verdict === 'FAIL' ? null : Number.isFinite(run[metric.field]) ? run[metric.field] : undefined;
 		const v = run[metric.field ?? 'deaths'];
-		if (metric.kind === 'time' && v === null) return null;
 		return Number.isFinite(v) ? v : undefined;
 	};
 	const copies = new Map();
-	for (const name of plan?.names ?? []) { const { room, copy } = instanceOf(name); copies.set(`${room}#${copy}`, { room, copy, arms: {}, home: false }); }
+	for (const name of plan?.names ?? []) { const { room, copy } = instanceOf(name); copies.set(`${room}#${copy}`, { room, copy, arms: {}, home: false, planned: true }); }
 	for (const run of runs) {
 		const key = `${run.room}#${run.copy}`;
-		if (!copies.has(key)) copies.set(key, { room: run.room, copy: run.copy, arms: {}, home: false });
+		if (!copies.has(key)) copies.set(key, { room: run.room, copy: run.copy, arms: {}, home: false, planned: plan === null });
 		copies.get(key).home = true;
 		(copies.get(key).arms[run.arm] ??= []).push(run);
 	}
+	const all = [...copies.values()];
+	const order = [...plannedOrder(all.filter(c => c.planned), c => c.room, c => c.copy),
+		...all.filter(c => !c.planned).sort((x, y) => (x.room < y.room ? -1 : x.room > y.room ? 1 : x.copy - y.copy))];
 	const pairs = [];
-	for (const { room, copy, arms, home } of plannedOrder([...copies.values()], c => c.room, c => c.copy)) {
+	for (const { room, copy, arms, home, planned } of order) {
+		if (plan && !plan.ended && !planned) { pairs.pending = `${room}.c${copy} (not in the plan: read once the batch ends)`; break; }
 		// A copy the plan names that has not come home: still playing (the list ends here), or lost once the batch ended.
 		if (!home) { if (plan && !plan.ended) { pairs.pending = `${room}.c${copy}`; break; } pairs.push({ key: `${room}.c${copy}#1`, room, newValue: null, oldValue: null, outcome: null }); continue; }
 		const a = arms[newArm] ?? [], b = arms[oldArm] ?? [];
@@ -171,18 +195,24 @@ export function gamePairs(games, { newArm, oldArm, metric, target }) {
 	};
 	// Game ids are SAVEPOINT-rN-ARM, and an arm name may itself hold -rN-, so the arm is matched as a known suffix.
 	const byRepeat = new Map();
+	const armGames = { [newArm]: 0, [oldArm]: 0 };
 	for (const game of games) {
 		const arm = [newArm, oldArm].find(name => String(game.id).endsWith(`-${name}`));
 		const match = arm ? /^(.*)-r(\d+)$/.exec(game.id.slice(0, -arm.length - 1)) : null;
 		if (!match) continue;
+		armGames[arm] += 1;
 		const key = `${match[1]}-r${match[2]}`;
 		if (!byRepeat.has(key)) byRepeat.set(key, { savepoint: match[1], repeat: Number(match[2]), arms: {} });
 		byRepeat.get(key).arms[arm] = game;
 	}
 	const pairs = [];
-	for (const { savepoint, repeat, arms } of plannedOrder([...byRepeat.values()], r => r.savepoint, r => r.repeat)) {
-		const playing = [arms[newArm], arms[oldArm]].some(game => !game || ['queued', 'running'].includes(game.state));
-		if (playing) { pairs.pending = `${savepoint}-r${repeat}`; break; }
+	// An arm with no game at all is a wrong name, never a batch still playing.
+	const missing = [newArm, oldArm].filter(arm => armGames[arm] === 0);
+	if (missing.length) { pairs.missingArms = missing; return pairs; }
+	// Save points by name: summary.json moves a requeued game to the front, so its order is not stable.
+	for (const { savepoint, repeat, arms } of plannedOrder([...byRepeat.values()], r => r.savepoint, r => r.repeat, { byName: true })) {
+		// Queued or running: the list ends here. A repeat with no game for one arm will never have one: unknown.
+		if ([arms[newArm], arms[oldArm]].some(game => game && ['queued', 'running'].includes(game.state))) { pairs.pending = `${savepoint}-r${repeat}`; break; }
 		const n = value(arms[newArm]), o = value(arms[oldArm]);
 		pairs.push({ key: `${savepoint}-r${repeat}`, newValue: n ?? null, oldValue: o ?? null, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o) });
 	}
@@ -283,6 +313,7 @@ async function main(argv) {
 	if (options.command === 'plan') { console.log(planText(card).text); return 0; }
 	if (!options.source || !options.newArm || !options.oldArm) throw new Error('judge and backtest want SOURCE --new ARM --old ARM');
 	const pairs = await readPairs(options.source, { newArm: options.newArm, oldArm: options.oldArm, metric: card.metric, target: options.target });
+	if (pairs.missingArms?.length) { console.error(`no game for ${pairs.missingArms.join(' or ')} in ${options.source}: check the arm names`); return 4; }
 	if (!pairs.length && !pairs.pending) { console.error('no pairs found'); return 4; }
 	// A mistyped arm would otherwise read as a batch still playing (exit 3) for ever.
 	const seen = { new: pairs.some(pair => pair.newValue !== null), old: pairs.some(pair => pair.oldValue !== null) };
@@ -297,15 +328,37 @@ async function main(argv) {
 		return 0;
 	}
 	const rule = makeRule(card);
-	const result = judgeSequence(rule, pairs.map(pair => pair.outcome));
-	const unknown = pairs.filter(pair => pair.outcome === null).length;
+	const lock = await readLock(options, card);
+	const result = lock?.result ?? judgeSequence(rule, pairs.map(pair => pair.outcome));
+	if (lock === null && STOPPED.has(result.verdict)) await writeLock(options, card, result, pairs);
+	const drift = lock ? lock.read.filter(([key, outcome], i) => pairs[i]?.key !== key || pairs[i]?.outcome !== outcome).length : 0;
+	if (drift) console.error(`note: ${drift} of the ${lock.read.length} pairs read before the verdict locked now read differently; the locked verdict stands`);
+	const unknown = (lock ? pairs.slice(0, result.consumed) : pairs).filter(pair => pair.outcome === null).length;
 	// The cost is every pair played up to the verdict, unknown ones included.
 	const spent = cost(card, result.verdict === 'RUNNING' ? pairs.length : result.consumed);
 	const out = { card: cardHash(card), question: card.question, verdict: result.verdict, why: result.why, pairs: result.pairs, wins: result.wins, losses: result.losses, ties: result.ties, unknownPairs: unknown, signP: result.signP, spent };
 	if (options.json) await writeFile(options.json, JSON.stringify({ ...out, trace: result.trace }, null, 2));
-	const waiting = pairs.pending ? `; reading stops at ${pairs.pending}, still playing` : '';
+	const waiting = lock ? `; locked when first given${drift ? `, ${drift} pairs since changed` : ''}` : pairs.pending ? `; reading stops at ${pairs.pending}, still playing` : '';
 	console.log(`${out.verdict}: ${out.why ?? ''}\n${out.pairs} pairs at the last look (${out.wins} won, ${out.losses} lost, ${out.ties} tied; ${unknown} unknown, not counted${waiting}); sign test p ${out.signP}; card ${out.card}`);
 	return EXIT[out.verdict] ?? (NOT_A_GAIN.has(out.verdict) ? 1 : 4);
+}
+
+// A verdict, once given on a batch folder, is written to verdict-lock.json and given again on every later reading, so
+// pairs that come home later can never turn it into a different one. Keyed by card, arms and target.
+const STOPPED = new Set(['PASS', 'FAIL', 'WORSE', 'HOPELESS', 'INCONCLUSIVE']);
+const lockFile = options => path.join(options.source, 'verdict-lock.json');
+const lockKey = (options, card) => `${cardHash(card)} ${options.newArm} ${options.oldArm} ${options.target ?? ''}`;
+async function readLock(options, card) {
+	if (!(await stat(options.source)).isDirectory()) return null;
+	const locks = await readFile(lockFile(options), 'utf8').then(JSON.parse, () => ({}));
+	return locks[lockKey(options, card)] ?? null;
+}
+async function writeLock(options, card, result, pairs) {
+	if (!(await stat(options.source)).isDirectory()) return;
+	const locks = await readFile(lockFile(options), 'utf8').then(JSON.parse, () => ({}));
+	const read = pairs.slice(0, result.consumed).map(pair => [pair.key, pair.outcome]);
+	locks[lockKey(options, card)] = { at: new Date().toISOString(), result: { ...result, trace: undefined }, read };
+	await writeFile(lockFile(options), `${JSON.stringify(locks, null, 1)}\n`);
 }
 
 // Compared as real paths: on Windows, through a symlink, or under a folder with a space, the URL and argv differ in form.
