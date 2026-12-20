@@ -10,7 +10,7 @@ import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.world.inventory.MenuType;
 
-/** Descriptor of the agent's open screen. An empty {@code menuType} means the player inventory screen. */
+/** An empty {@code menuType} means the player inventory screen. */
 public record PovMenu(int containerId, int stateId, Optional<MenuType<?>> menuType, Component title) {
 	public static final int MAX_TITLE_LENGTH = 256;
 	public static final StreamCodec<RegistryFriendlyByteBuf, PovMenu> CODEC = StreamCodec.composite(

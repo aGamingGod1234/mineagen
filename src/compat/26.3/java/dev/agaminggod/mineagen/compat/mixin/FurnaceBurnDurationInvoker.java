@@ -6,7 +6,7 @@ import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Invoker;
 
-/** 26.3 resolves a fuel's burn ticks through the furnace (its cooking_fuel component); before 26.3 the level's fuel table did. */
+/** The furnace's own burn duration, which smokers and blast furnaces adjust. */
 @Mixin(AbstractFurnaceBlockEntity.class)
 public interface FurnaceBurnDurationInvoker {
 	@Invoker("getBurnDuration")

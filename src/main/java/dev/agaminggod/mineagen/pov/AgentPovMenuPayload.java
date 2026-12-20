@@ -9,10 +9,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 
-/**
- * Contents of the agent's open menu for a client-only mirrored screen. It must never feed vanilla container
- * packets: the agent's inventory menu shares container id 0 with the operator's own inventory.
- */
+/** For a client-only mirrored screen; never feed it to vanilla container packets (container id 0 is shared). */
 public record AgentPovMenuPayload(
 		long sessionId,
 		int containerId,

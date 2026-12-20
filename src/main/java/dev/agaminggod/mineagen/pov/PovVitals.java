@@ -6,7 +6,6 @@ import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.world.level.GameType;
 
-/** HUD numbers of the watched agent, applied to the client's stand-in player. */
 public record PovVitals(
 		float health,
 		float maxHealth,
@@ -21,7 +20,7 @@ public record PovVitals(
 		GameType gameMode
 ) {
 	public static final int MAX_FOOD = 20;
-	/** Vanilla runs the air supply down to -20 while drowning before resetting it, so raw values may be negative. */
+	/** Vanilla runs air down to -20 while drowning before resetting it. */
 	public static final int MIN_AIR = -20;
 	public static final StreamCodec<RegistryFriendlyByteBuf, PovVitals> CODEC = StreamCodec.composite(
 			ByteBufCodecs.FLOAT, PovVitals::health,

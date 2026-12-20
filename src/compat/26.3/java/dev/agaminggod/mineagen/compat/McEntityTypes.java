@@ -1,6 +1,5 @@
 package dev.agaminggod.mineagen.compat;
 
-/** The vanilla entity types the mod names, from EntityTypes on Minecraft 26.3 (26.2 moved them into EntityTypes). */
 public final class McEntityTypes {
 	public static final net.minecraft.world.entity.EntityType<net.minecraft.world.entity.AreaEffectCloud> AREA_EFFECT_CLOUD = net.minecraft.world.entity.EntityTypes.AREA_EFFECT_CLOUD;
 	public static final net.minecraft.world.entity.EntityType<net.minecraft.world.entity.monster.Blaze> BLAZE = net.minecraft.world.entity.EntityTypes.BLAZE;

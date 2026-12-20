@@ -40,7 +40,7 @@ public final class AgentModelNames {
 		return names == null ? readable(key.slug()) : names.shortLabel();
 	}
 
-	/** Model label formatting used by the in-world tag, where the family separator is useful at a glance. */
+	/** For the in-world tag, where the family separator helps at a glance. */
 	public static String tagName(String provider, String slug) {
 		ModelKey key = key(provider, slug);
 		if (key.provider().equals("codex")) {

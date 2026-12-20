@@ -12,10 +12,7 @@ import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/**
- * The ServerLevel effects that pick recipients by their own distance check rather than through PlayerList.broadcast:
- * particles, block-break cracks and explosions. Each is measured from an operator's POV agent.
- */
+/** Particles, break cracks and explosions pick recipients by their own range check; measure it from the POV agent. */
 @Mixin(ServerLevel.class)
 abstract class ServerLevelParticlesPovMixin {
 	// Every public sendParticles overload, targeted or not, ends in this per-player range check.
