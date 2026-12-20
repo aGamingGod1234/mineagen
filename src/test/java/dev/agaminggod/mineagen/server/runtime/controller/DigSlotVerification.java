@@ -113,7 +113,7 @@ public final class DigSlotVerification {
 		check(!dig.restore(inventory, none) && dig.inputSlot(inventory) == BOW, "a build-only choice is forgotten on letting go");
 	}
 
-	/** Gap 1: a pickaxe from the main inventory swapped into the held slot pushes the sword out; it goes back. */
+	/** A pickaxe from the main inventory swapped into the held slot pushes the sword out; it goes back. */
 	private static void verifyBackpackPickaxe(Inventory inventory) {
 		DigSlot dig = new DigSlot();
 		DigSlot.Swap swap = (source, hotbar) -> {
@@ -180,7 +180,7 @@ public final class DigSlotVerification {
 		inventory.clearContent();
 
 		// Something else moved the brought pickaxe out and put a different item into that hotbar slot: it stays, and the
-		// sword stays where it is. (A new stack in the slot once the brought pickaxe is gone counts as picked up: see above.)
+		// sword stays where it is.
 		backpackDig(inventory, dig, swap);
 		inventory.setItem(SPARE_PICK, inventory.getItem(SWORD));
 		inventory.setItem(SWORD, new ItemStack(Items.STONE_PICKAXE));
@@ -196,8 +196,8 @@ public final class DigSlotVerification {
 	}
 
 	/**
-	 * A build move (bridge, fill, pillar) whose blocks come from the main inventory swaps them into a spare hotbar slot,
-	 * not over the held sword, and they stay there for the lava plug and seal. A swap the put-back must not make fails the test.
+	 * A build move whose blocks come from the main inventory swaps them into a spare hotbar slot, not over the held sword,
+	 * and they stay there for the lava plug and seal.
 	 */
 	private static void verifyPlacing(Inventory inventory) {
 		DigSlot dig = new DigSlot();

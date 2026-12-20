@@ -49,16 +49,11 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
- * cast_obsidian: obsidian made in place with buckets, as a player does it. Count mode pours a water bucket at the edge of a
- * seen lava pool so the flow runs over the lava sources (vanilla turns a lava source with water above or beside it into
- * obsidian), waits for the flow, then scoops the water back. Frame mode builds a 4x5 Nether portal frame cell by cell:
- * water poured into a cell beside the frame cell, lava from the pool poured into the frame cell (cast at once by the water
- * beside it), the water scooped back. Every click is a vanilla item use along the body's eased look, within vanilla reach,
- * at a face the eye can see; every lava pour passes the same LAVA_POUR_AT_BODY check use_item applies. Every judgement of
- * the terrain (frame cells done, blocked or still to cast, water and mould cells, standing spots, the result text) reads
- * what the body has seen or remembers ({@link dev.agaminggod.mineagen.server.perception.SeenTerrain}, plus the frame
- * cells it has seen during this call); a frame cell it has not seen is looked at first, walked to if still hidden, and
- * reported as unknown, never read from the live world.
+ * cast_obsidian: obsidian made in place with buckets. Count mode pours water at a seen lava pool's edge, waits for the flow
+ * and scoops it back; frame mode casts a 4x5 portal frame cell by cell (water beside, lava in, water scooped). Every click
+ * is a vanilla item use at a face the eye sees, and every lava pour passes use_item's LAVA_POUR_AT_BODY check. Terrain is
+ * judged only from what the body has seen or remembers ({@link dev.agaminggod.mineagen.server.perception.SeenTerrain});
+ * an unseen frame cell is looked at, walked to, or reported unknown.
  */
 public final class ServerCastObsidianController implements ServerController {
 	static final double HOSTILE_RANGE = ThreatPerception.CAST_MOB_RANGE;
@@ -87,12 +82,11 @@ public final class ServerCastObsidianController implements ServerController {
 
 	enum Kind { FILL_LAVA, POUR_WATER, POUR_LAVA, SCOOP_WATER, PLACE_MOULD }
 
-	/** One click: the item it needs, the aim, and the block/face (or fluid cell) its ray must meet. */
 	record Step(Kind kind, Item item, BlockPos clicked, Direction face, BlockPos cell, Vec3 aim) { }
 
 	private final BlockPos requested;
 	private BlockPos site;
-	/** Cells the chosen frame needs open that hold rock, mined with the carried pickaxe before (or during) the cast. */
+	/** Cells the chosen frame needs open that hold rock, mined before (or during) the cast. */
 	private final List<BlockPos> digs = new ArrayList<>();
 	private BlockPos mining;
 	private int miningTicks, aimTicks, mined, redigs, skips, drainTicks;
@@ -119,7 +113,7 @@ public final class ServerCastObsidianController implements ServerController {
 	private final ElapsedTimeAccumulator elapsed;
 	private Direction.Axis axis;
 	private ResourceKey<Level> dimension;
-	/** Cells the body has known as not obsidian during this call: only these can count as obsidian it made. */
+	/** Cells known as not obsidian during this call: only these can count as obsidian it made. */
 	private final Set<BlockPos> knownOpen = new HashSet<>();
 	private final java.util.Map<BlockPos, Integer> refusals = new java.util.HashMap<>();
 	private final Set<BlockPos> refused = new HashSet<>();
@@ -139,7 +133,6 @@ public final class ServerCastObsidianController implements ServerController {
 	private int waterPours, lavaPours, scoops, fills, moulds;
 	/** Frame cells as last seen during this call (a player remembers the frame being cast). */
 	private final java.util.Map<BlockPos, BlockState> frameRecall = new java.util.HashMap<>();
-	/** New obsidian the body has seen (count mode), and the frame as last read, for progress and the result. */
 	private final Set<BlockPos> madeSeen = new HashSet<>();
 	private FrameRead lastRead;
 	private BlockPos lookCell;
@@ -184,7 +177,7 @@ public final class ServerCastObsidianController implements ServerController {
 			if (moved.state() == State.RUNNING) return TickResult.running(progress(level));
 			walk.cancel(player);
 			walk = null;
-			// A walk that could not arrive leaves that spot tried; the next plan picks another (walks are capped).
+			// A failed walk leaves that spot tried; the next plan picks another.
 			if (moved.state() != State.SUCCEEDED) lastWalkFailure = moved.reasonCode() + " " + moved.message();
 		}
 		if (pause > 0) { pause--; return TickResult.running(progress(level)); }
@@ -216,7 +209,7 @@ public final class ServerCastObsidianController implements ServerController {
 		trackObsidian(obsidianCells(), obsidianView(player, level), knownOpen, madeSeen);
 	}
 
-	/** Observe the named area before ranking it: turning acquires terrain, never a hidden-world baseline. */
+	/** Looks around the named area before ranking sites, so the ranking reads seen terrain. */
 	private TickResult surveySite(ServerPlayer player, ServerLevel level) {
 		if (siteAim == null) {
 			double yaw = Math.toRadians((siteLooks % 6) * 60.0D);
@@ -253,10 +246,7 @@ public final class ServerCastObsidianController implements ServerController {
 		return at -> known(player, at);
 	}
 
-	/**
-	 * What the body knows of the frame: the cells known cast, the cells known not cast, the cells it has not seen, and
-	 * the next cell to work (bottom row first: an unseen cell, or one known not cast that was not given up).
-	 */
+	/** The frame as known: cells cast, not cast and unseen, and the next to work (bottom row first, refused cells skipped). */
 	record FrameRead(BlockPos next, List<BlockPos> missing, List<BlockPos> unknown, int done) {
 		boolean complete() { return missing.isEmpty() && unknown.isEmpty(); }
 	}
@@ -290,10 +280,9 @@ public final class ServerCastObsidianController implements ServerController {
 
 
 	/**
-	 * The model's x,y,z is "a frame near here": the site within {@link #SITE_SEARCH} blocks whose ten frame cells and six
-	 * opening cells are open, castable or already obsidian with the fewest blocks to mine, the given site and axis winning
-	 * ties. A site is refused when a cell to mine holds a block entity, needs more than {@link #MAX_MINE_TICKS} with the
-	 * carried tools, has a loose block above it or has seen lava beside it.
+	 * The model's x,y,z means "a frame near here": picks the site within {@link #SITE_SEARCH} with the fewest blocks to mine,
+	 * the given site and axis winning ties. Cells that are too slow to mine, hold a block entity, carry a falling block or
+	 * touch seen lava refuse a site.
 	 */
 	private void chooseSite(ServerPlayer player, ServerLevel level) {
 		Direction.Axis asked = axis == null ? inferAxis(player, level) : axis;
@@ -396,8 +385,8 @@ public final class ServerCastObsidianController implements ServerController {
 			if (r < 0) return rejectSite(reject, "cell " + xyz(f) + " is not clear or safely minable");
 			if (r == 1) need.add(f);
 		}
-		// Each top-row cell needs a cell beside it out of the plane to take the casting water: the eye below sees a face
-		// there, where a cell above the frame shows one only through the top cell itself. Mined on the body's side.
+		// Each top-row cell needs a cell beside it, out of the plane, for the casting water: the eye below sees a face there,
+		// where a cell above the frame shows one only through the top cell itself.
 		for (int i = 1; i <= 2; i++) {
 			BlockPos top = at(o, a, i, 4);
 			if (openKnown(known, top.relative(normal)) || openKnown(known, top.relative(normal.getOpposite()))) continue;
@@ -449,8 +438,7 @@ public final class ServerCastObsidianController implements ServerController {
 		BlockPos best = null;
 		double bestCost = Double.MAX_VALUE;
 		BlockPos light = along(1, 0);
-		// Two steps out in front of the cell the light hint names walk straight in; one or three steps out are fallbacks.
-		// The spot's eye must see the light cell's up face (pool 20261024: a spot on higher ground had it hidden).
+		// Two steps out in front of the light cell walk straight in; one or three are fallbacks. The eye must see a light face.
 		for (int k : new int[] { 2, -2, 1, -1, 3, -3 }) for (int dy = 0; dy <= 1; dy++) {
 			BlockPos at = light.relative(normal, k).above(dy);
 			if (!standable(knownView(player), level, at)) continue;
@@ -522,7 +510,7 @@ public final class ServerCastObsidianController implements ServerController {
 		return perTick <= 0.0D ? Double.POSITIVE_INFINITY : Math.ceil(1.0D / perTick);
 	}
 
-	/** Mines the next blocking cell as a player does: walk into reach, turn onto it, hold attack until it breaks. */
+	/** Mines the next blocking cell: walk into reach, turn onto it, hold attack until it breaks. */
 	private TickResult digNext(ServerPlayer player, ServerLevel level, long now) {
 		BlockPos cell = digs.get(0);
 		BlockState state = known(player, cell);
@@ -605,10 +593,7 @@ public final class ServerCastObsidianController implements ServerController {
 		input = null;
 	}
 
-	/**
-	 * No lava source in view or memory: look where the pool was last seen, then turn on the spot in 60 degree steps with
-	 * the eyes lowered, as a player looks around, before giving up.
-	 */
+	/** No lava source known: look where the pool was last seen, then around in 60 degree steps, before giving up. */
 	private TickResult lookForLava(ServerPlayer player, ServerLevel level, String why) {
 		if (lookSteps >= 7) {
 			lookSteps = 0;
@@ -698,7 +683,7 @@ public final class ServerCastObsidianController implements ServerController {
 		BlockPos feet = player.blockPosition();
 		var terrain = dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player);
 		for (BlockPos w : BlockPos.betweenClosed(feet.offset(-SEARCH, -3, -SEARCH), feet.offset(SEARCH, 2, SEARCH))) {
-			// Skips only cells that cannot be known as air (neither remembered nor air now); the choice reads known().
+			// A cheap pre-filter; the choice itself reads known().
 			if (occupied(player, w) || terrain.recalled(w.getX(), w.getY(), w.getZ()) == null && !level.getBlockState(w).isAir()) continue;
 			BlockState seen = known(player, w);
 			if (seen == null || !seen.isAir()) continue;
@@ -741,7 +726,6 @@ public final class ServerCastObsidianController implements ServerController {
 	private TickResult planFrame(ServerPlayer player, ServerLevel level, long now) {
 		FrameRead read = readFrame(frameCells(), refused, knownView(player));
 		lastRead = read;
-		// Every plan, as in count mode: a cell seen open now and cast later counts as obsidian the body made.
 		newObsidian(player, level);
 		BlockPos cell = read.next();
 		if (placedWater != null && knownGone(player, placedWater)) placedWater = null;
@@ -758,15 +742,13 @@ public final class ServerCastObsidianController implements ServerController {
 				return stop(player, "LAVA_POUR_AT_BODY", "Frame cell " + xyz(c) + " was not poured: " + lastRefusal);
 			// Scooped water still drains down the frame's faces for a moment; the step into the opening waits for it.
 			if (drainTicks++ < DRAIN_TICKS && drainingAtFrame(player, level)) return TickResult.running(progress(level));
-			// End squarely in front of the opening: move_to stalls on the step up into it from a body pressed against the
-			// frame's side (half-frame trials: 0/7 entered from beside it or one step out, 1/1 from two steps out).
+			// End squarely in front of the opening: move_to stalls on the step up into it from beside the frame.
 			if (!finishWalked) {
 				finishWalked = true;
 				BlockPos front = frontSpot(player, level);
 				if (front != null && !front.equals(player.blockPosition())) return walkTo(player, level, front, now);
 			}
-			// A moved site leads the text: a model lighting origin+1 of its own x,y,z would miss the frame.
-			// The named face is one this eye sees: fire on any inner face of the frame lands in the opening and lights it.
+			// A moved site leads the text: lighting the model's own x,y,z would miss the frame. Fire on any inner face lights it.
 			LightFace light = lightFace(player, level, player.getEyePosition());
 			String face = light == null ? "up face of " + xyz(along(1, 0))
 					: light.face().getName() + " face of " + xyz(light.cell());
@@ -792,7 +774,6 @@ public final class ServerCastObsidianController implements ServerController {
 			return stop(player, "FRAME_CELL_BLOCKED", "Frame cell " + xyz(cell) + " holds " + BuiltInRegistries.BLOCK.getKey(there.getBlock()) + "; break it, then call again");
 		}
 		if (knownLava(player, cell)) {
-			// Lava already in the cell: water beside it casts it.
 			return pourWaterFor(player, level, cell, now);
 		}
 		boolean cooled = cooledKnown(knownView(player), cell);
@@ -809,7 +790,7 @@ public final class ServerCastObsidianController implements ServerController {
 				if (fill != null) { step = fill; return null; }
 			}
 			if (lava.isEmpty()) return lookForLava(player, level, "No lava source seen within " + LAVA_SEARCH + " blocks to fill the bucket");
-			// The nearest seen source may have no spot to stand within reach (cast over, walled off): try the next ones.
+			// The nearest source may have no standing spot in reach: try the next ones.
 			for (int i = 0; i < Math.min(lava.size(), 8); i++) {
 				BlockPos spot = standSpot(player, level, lava.get(i));
 				if (spot != null) return walkTo(player, level, spot, now);
@@ -844,10 +825,7 @@ public final class ServerCastObsidianController implements ServerController {
 				|| !touches(water, cell) || !hasLava && !lavaThere);
 	}
 
-	/**
-	 * A frame cell the body has not seen: it turns to look at it first; still hidden (behind a wall, or out of view from
-	 * here), it walks to a spot in reach of it; with no spot left it hands back naming the cell as unknown.
-	 */
+	/** An unseen frame cell: look at it, then walk to a spot in reach of it, else hand back naming it unknown. */
 	private TickResult observe(ServerPlayer player, ServerLevel level, BlockPos cell, long now) {
 		if (!cell.equals(lookCell)) { lookCell = cell.immutable(); lookTicks = 0; }
 		if (lookTicks++ < LOOK_TICKS) {
@@ -869,13 +847,12 @@ public final class ServerCastObsidianController implements ServerController {
 		return false;
 	}
 
-	/** The body's poured water is known gone (it remembers pouring it until it sees otherwise). */
 	private boolean knownGone(ServerPlayer player, BlockPos water) {
 		return sourceGone(dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player), water);
 	}
 
 	static boolean sourceGone(dev.agaminggod.mineagen.server.perception.SeenTerrain.Reader<BlockState> terrain, BlockPos water) {
-		// Recalled air may predate our own pour. Only new sight/contact can contradict the action we just performed.
+		// Recalled air may predate the body's own pour: only fresh sight can say the source is gone.
 		if (!terrain.seesNow(water.getX(), water.getY(), water.getZ())) return false;
 		BlockState state = terrain.known(water.getX(), water.getY(), water.getZ());
 		return state != null && !(state.getFluidState().isSource() && state.getFluidState().getType().isSame(Fluids.WATER));
@@ -898,8 +875,7 @@ public final class ServerCastObsidianController implements ServerController {
 
 	private Step waterStep(ServerPlayer player, ServerLevel level, BlockPos cell) {
 		List<BlockPos> options = waterOptions(player, level, cell);
-		// First a cell whose flow stays off the pool until it is scooped, then any (a cast pool loses the sources the
-		// next cells need: lava-pool trials cast 24 pool sources for 5 frame cells).
+		// First a cell whose flow stays off the pool until scooped (casting the pool loses the sources later cells need).
 		for (int pass = 0; pass < 2; pass++) for (BlockPos w : options) {
 			BlockState state = known(player, w);
 			if (state == null || frameCells().contains(w) && state.is(Blocks.OBSIDIAN)) continue;
@@ -952,8 +928,7 @@ public final class ServerCastObsidianController implements ServerController {
 		options.add(cell.above());
 		options.add(cell.relative(normal)); options.add(cell.relative(normal.getOpposite()));
 		for (Direction d : COOLING) if (!options.contains(cell.relative(d))) options.add(cell.relative(d));
-		// Water flows about a block every 5 ticks until it is scooped: the cell farthest from the pool keeps its sources
-		// from being cast over (half-frame trials stalled at 8/10 cells with the reachable sources cast away).
+		// The cell farthest from the pool keeps its sources from being cast over before the water is scooped.
 		List<BlockPos> pool = seenLavaSources(player, level, 10);
 		pool.removeIf(l -> frameCells().contains(l));
 		options.sort(Comparator.comparingInt(w -> -Math.min(5, pool.stream().mapToInt(l -> l.distManhattan(w)).min().orElse(5))));
@@ -961,9 +936,8 @@ public final class ServerCastObsidianController implements ServerController {
 	}
 
 	/**
-	 * The next carried block to place so {@code target} gets a face the eye can click: a chain of at most 3 blocks, each
-	 * clicked onto a face the eye sees from where it stands. Never in the frame's interior or its plane (corners
-	 * excepted), never in {@code keepOpen}.
+	 * The next carried block to place so {@code target} gets a clickable face: a chain of at most 3, never in the frame's
+	 * interior or plane (corners excepted) or {@code keepOpen}.
 	 */
 	private Step mouldChain(ServerPlayer player, ServerLevel level, BlockPos target, Set<BlockPos> keepOpen) {
 		Item block = mouldItem(player);
@@ -976,7 +950,6 @@ public final class ServerCastObsidianController implements ServerController {
 			for (BlockPos needs : frontier) for (Direction d : Direction.values()) {
 				BlockPos m = needs.relative(d);
 				if (!visited.add(m) || !mouldAllowed(player, level, m)) continue;
-				// m, once placed, offers its face toward the cell that needs it: the eye must see that face.
 				if (!faceSeen(player, level, m, d.getOpposite())) continue;
 				Step place = clickInto(player, level, m, Kind.PLACE_MOULD, block, null);
 				if (place != null) return place;
@@ -1055,7 +1028,7 @@ public final class ServerCastObsidianController implements ServerController {
 		return points;
 	}
 
-	/** Predict our source and its immediate cooling; unknown terrain still blocks the pickup ray. */
+	/** The scoop aim at the poured water as it will be once nearby lava hardens; unknown terrain blocks the ray. */
 	static Vec3 waterPickupAim(Function<BlockPos, BlockState> known, Vec3 eye, double reach,
 			BlockPos water, BlockPos cast, CollisionContext context) {
 		int radius = (int) Math.ceil(reach) + 1;
@@ -1069,7 +1042,7 @@ public final class ServerCastObsidianController implements ServerController {
 					// Lava touching water beside or above it hardens immediately, including flow into cobblestone.
 					boolean cooled = at.equals(water.below()) || at.getY() == water.getY()
 							&& Math.abs(at.getX() - water.getX()) + Math.abs(at.getZ() - water.getZ()) == 1;
-					// Count mode also retains the conservative preview of sources reached by later water flow.
+					// Count mode also treats sources later flow reaches as cast.
 					if (cooled || cast == null && source) return (source ? Blocks.OBSIDIAN : Blocks.COBBLESTONE).defaultBlockState();
 				}
 				return state;
@@ -1141,7 +1114,7 @@ public final class ServerCastObsidianController implements ServerController {
 			// before its flow (30 ticks a step) could reach the body.
 			if (guard != null && lavaFirst.contains(now.cell()) && BucketUse.lavaReachSecondsAtLook(player) >= LAVA_FIRST_MARGIN_S) guard = null;
 			if (guard != null) {
-				// Lava first was refused (its flow could reach the body before water casts it): this cell gets water first.
+				// Lava first refused: this cell gets water first.
 				if (!BucketUse.cooled(level, now.cell()) && waterFirst.add(now.cell())) return TickResult.running(progress(level));
 				// A pour the guard refuses is never made; three refusals of one cell give it up.
 				if (refusals.merge(now.cell(), 1, Integer::sum) >= 3) refused.add(now.cell());
@@ -1197,7 +1170,7 @@ public final class ServerCastObsidianController implements ServerController {
 		return TickResult.running(progress(level));
 	}
 
-	/** A standing spot not yet tried from which the eye reaches {@code target}, nearest the body (a step out of a frame's plane preferred). */
+	/** The nearest untried standing spot whose eye reaches {@code target} (a step out of the frame's plane preferred). */
 	private BlockPos standSpot(ServerPlayer player, ServerLevel level, BlockPos target) {
 		BlockPos feet = player.blockPosition();
 		triedSpots.add(feet.immutable());
@@ -1220,10 +1193,7 @@ public final class ServerCastObsidianController implements ServerController {
 		return best;
 	}
 
-	/**
-	 * A spot the body knows it can stand in: seen sturdy ground under it, seen open cells for the body, no seen lava
-	 * beside it. A cell it has not seen is not a standing spot. {@code shapes} only gives a known state its shape.
-	 */
+	/** Seen sturdy ground, seen open body cells and no seen lava beside; {@code shapes} only gives known states their shape. */
 	static boolean standable(Function<BlockPos, BlockState> known, net.minecraft.world.level.BlockGetter shapes, BlockPos at) {
 		BlockState below = known.apply(at.below());
 		if (below == null || !below.isFaceSturdy(shapes, at.below(), Direction.UP) || !below.getFluidState().isEmpty()) return false;
@@ -1240,10 +1210,7 @@ public final class ServerCastObsidianController implements ServerController {
 	}
 
 
-	/**
-	 * Lava sources the body knows of (seen now, else remembered) within {@code radius}, nearest first. The cell's known
-	 * state must be a lava source: remembered water or flowing lava is not one, whatever the cell holds now.
-	 */
+	/** Known lava sources within {@code radius}, nearest first; the known state decides, whatever the cell holds now. */
 	private List<BlockPos> seenLavaSources(ServerPlayer player, ServerLevel level, int radius) {
 		var seen = dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player);
 		BlockPos feet = player.blockPosition();
@@ -1259,16 +1226,12 @@ public final class ServerCastObsidianController implements ServerController {
 		return known != null && known.getFluidState().isSource() && known.getFluidState().getType().isSame(Fluids.LAVA);
 	}
 
-	/**
-	 * {@code known} for the cells that could be known as a lava source (remembered as one, or one now), null for the
-	 * rest. The live state only decides which cells skip the sight ray; the answer is always the known state.
-	 */
+	/** {@code known} for cells remembered as or now a lava source, else null: live state only skips the sight ray. */
 	static Function<BlockPos, BlockState> lavaView(Function<BlockPos, BlockState> recalled, Function<BlockPos, BlockState> live,
 			Function<BlockPos, BlockState> known) {
 		return at -> knownLavaSource(recalled.apply(at)) || knownLavaSource(live.apply(at)) ? known.apply(at) : null;
 	}
 
-	/** The cells whose known state is a lava source; an unknown cell (null) is not one. */
 	static List<BlockPos> knownLavaSources(Iterable<BlockPos> cells, Function<BlockPos, BlockState> known) {
 		List<BlockPos> out = new ArrayList<>();
 		for (BlockPos at : cells) if (knownLavaSource(known.apply(at))) out.add(at.immutable());
@@ -1292,9 +1255,8 @@ public final class ServerCastObsidianController implements ServerController {
 	}
 
 	/**
-	 * Folds what the body knows of {@code cells} into {@code knownOpen} (known not obsidian) and {@code made} (known
-	 * obsidian after being known not obsidian in this call). An unknown cell changes neither: obsidian the body never
-	 * saw as anything else is not counted as made, and a made cell stays counted until it is seen otherwise.
+	 * Folds known cells into {@code knownOpen} (not obsidian) and {@code made} (obsidian after being known open this call).
+	 * Unknown cells change neither, so obsidian never seen as anything else is not counted as made.
 	 */
 	static void trackObsidian(Iterable<BlockPos> cells, Function<BlockPos, BlockState> known, Set<BlockPos> knownOpen, Set<BlockPos> made) {
 		for (BlockPos at : cells) {
@@ -1310,7 +1272,6 @@ public final class ServerCastObsidianController implements ServerController {
 		}
 	}
 
-	/** New obsidian the body has seen made (known obsidian now, known as something else earlier in this call). */
 	private int newObsidian(ServerPlayer player, ServerLevel level) {
 		trackObsidian(obsidianCells(), obsidianView(player, level), knownOpen, madeSeen);
 		return madeSeen.size();

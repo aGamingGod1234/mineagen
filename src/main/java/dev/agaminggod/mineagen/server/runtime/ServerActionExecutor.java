@@ -124,11 +124,7 @@ public final class ServerActionExecutor {
 			Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST
 	};
 	private static final long DEFAULT_TIMEOUT_MS = 60_000L;
-	/**
-	 * Longest a reflex may hold a running action paused without a single tick of it (game time). A paused action's own
-	 * timeout is frozen, so without this a reflex that never finishes held it for good with the model's wakes folded under
-	 * the step (playtest: an eat stance at a crafting table kept a bread craft paused for over 5 minutes).
-	 */
+	/** Longest a reflex may hold a running action paused (game time): a paused action's own timeout is frozen. */
 	public static final long REFLEX_HOLD_LIMIT_MS = 120_000L;
 
 	/** The stuck-pause span after one more paused loop: a firing that holds on purpose (a fight, a hazard) restarts it. */
@@ -156,15 +152,11 @@ public final class ServerActionExecutor {
 	private final Map<AgentId, ActiveAction> active = new LinkedHashMap<>();
 	private final Map<AgentId, ActiveAction> quarantinedActions = new LinkedHashMap<>();
 	private final Map<AgentId, CleanupRetry<ServerActionResult>> pendingCompletions = new LinkedHashMap<>();
-	/**
-	 * Shift still held after a cancelled sneaking control frame: a player who stops a crouch-walk lets go of the
-	 * movement key and keeps shift until drift stops, so a body hanging over a bridge edge does not slide off.
-	 */
+	/** Shift kept after a cancelled sneaking frame until drift stops, so a body over a bridge edge does not slide off. */
 	private final Map<AgentId, ShiftHold> shiftHolds = new LinkedHashMap<>();
 
 	private record ShiftHold(ServerPlayer player, InputLease lease, SneakSettling settling) {}
-	// Keyed by the exact action so concurrent chat can neither reuse nor clear a physical action's retained result;
-	// each completing publication keeps the action handle whose cleanup it finishes.
+	// Keyed by the exact action so concurrent chat can neither reuse nor clear a physical action's retained result.
 	private final Map<PublicationKey, TerminalPublication<ServerActionResult>> pendingPublications = new LinkedHashMap<>();
 	private final Map<PublicationKey, ActiveAction> publicationOwners = new HashMap<>();
 	private final Map<AgentId, PendingRespawn> pendingRespawns = new LinkedHashMap<>();
@@ -269,8 +261,7 @@ public final class ServerActionExecutor {
 			player = manager.findAgentPlayer(request.agentId()).orElseThrow(
 					() -> new AgentDomainException("AGENT_PLAYER_MISSING", "Agent player is not loaded")
 			);
-			// Mining validation is deliberately completed before the activity reporter runs.
-			// A rejected target must never be announced as an action that has started.
+			// Mining is validated before the activity reporter runs, so a rejected target is never announced as started.
 			ActiveAction preparedMining = request.type() == ActionType.BREAK_BLOCK
 					? createAction(request, player) : null;
 			AgentChatReporter.acting(manager, manager.registry().require(request.agentId()), request);
@@ -289,10 +280,7 @@ public final class ServerActionExecutor {
 		}
 	}
 
-	/**
-	 * Reserves the agent's action slot; the vanilla body replacement starts on the executor tick, which holds agents
-	 * whose acceptance is not durable yet. Starting it here would replace the body before its acceptance is journaled.
-	 */
+	/** Reserves the action slot; the respawn starts on the executor tick, once the acceptance is journaled. */
 	private void submitVanillaRespawn(ServerActionRequest request) {
 		if (actionInFlight(request.agentId())) {
 			emit(request, ServerActionState.FAILED, "ACTION_ALREADY_ACTIVE", "Agent already has an active action", 0L, false, false);
@@ -409,10 +397,7 @@ public final class ServerActionExecutor {
 		tick(held, Set.of());
 	}
 
-	/**
-	 * As {@link #tick(Set)}; actions of {@code paused} agents (a reflex holds the body) are not ticked either, and the
-	 * time they wait there does not count toward their timeouts or stall limits.
-	 */
+	/** As {@link #tick(Set)}; {@code paused} agents (a reflex holds the body) are not ticked and their wait does not count. */
 	public synchronized void tick(Set<AgentId> held, Set<AgentId> paused) {
 		tick(held, paused, ignored -> null);
 	}
@@ -422,10 +407,7 @@ public final class ServerActionExecutor {
 		tick(held, paused, firingRule, ignored -> false);
 	}
 
-	/**
-	 * As {@link #tick(Set, Set, java.util.function.Function)}; {@code holdsOnPurpose} names agents whose current firing holds
-	 * the body for as long as its danger lasts (a fight, a shield, a hazard floor), which {@link #REFLEX_HOLD_LIMIT_MS} spares.
-	 */
+	/** As {@link #tick(Set, Set, java.util.function.Function)}; {@code holdsOnPurpose} agents are spared {@link #REFLEX_HOLD_LIMIT_MS}. */
 	public synchronized void tick(Set<AgentId> held, Set<AgentId> paused, java.util.function.Function<AgentId, String> firingRule,
 			java.util.function.Predicate<AgentId> holdsOnPurpose) {
 		long now = GameClock.nowMs();
@@ -453,13 +435,11 @@ public final class ServerActionExecutor {
 				if (paused.contains(action.request().agentId())) {
 					action.pausedMs += sinceLastLoop;
 					action.pauseUnder(firingRule.apply(action.request().agentId()));
-					// A fight or hazard floor holds as long as its danger lasts; any other firing that keeps the body this
-					// long is stuck, and the action's result is what brings the model back.
+					// Any firing other than a fight or hazard that holds this long is stuck; the action's result wakes the model.
 					action.pausedSpanMs = stuckPauseSpan(action.pausedSpanMs, sinceLastLoop, holdsOnPurpose.test(action.request().agentId()));
 					if (!hasPendingPublication(action.request().agentId())) {
 						CleanupRetry<ServerActionResult> retained = pendingCompletions.get(action.request().agentId());
-						// A hold-limit end whose cleanup threw is retried here: the firing still holds the body, so the normal
-						// retry below is never reached and the action would be stuck again.
+						// A hold-limit end whose cleanup threw is retried here: the normal retry below is never reached while paused.
 						if (retained != null && action.endedByHoldLimit) finish(action, retained.pending());
 						else if (retained == null && action.pausedSpanMs >= REFLEX_HOLD_LIMIT_MS) {
 							long heldSeconds = action.pausedSpanMs / 1000L;
@@ -488,7 +468,7 @@ public final class ServerActionExecutor {
 						if (action.player != null && action.player.isAlive()) dev.agaminggod.mineagen.server.perception.SeenTerrain.feel(action.player);
 						result = action.tick(now);
 					} catch (RuntimeException exception) {
-						// A non-domain exception is a bug: its stack names the source (an expired input lease had none in the result).
+						// A non-domain exception is a bug: log its stack.
 						if (!(exception instanceof AgentDomainException))
 							LOGGER.warn("Action {} {} failed with ACTION_EXCEPTION", action.request().type().wireName(), action.request().actionId(), exception);
 						result = action.result(ServerActionState.FAILED, failureReason(exception), safeMessage(exception), now)
@@ -510,8 +490,7 @@ public final class ServerActionExecutor {
 	/** Fences coordinator-owned physical work when the authenticated session disappears. */
 	public synchronized void coordinatorDisconnected() {
 		coordinatorGeneration++;
-		// Disconnect transitions cancel goal actions, but an idle or completed agent's lifecycle does not change,
-		// so its detached action must be fenced here: nobody would hear its result or stop it otherwise.
+		// A detached action of an idle or completed agent is fenced here: nobody would hear its result or stop it otherwise.
 		for (ActiveAction action : new ArrayList<>(active.values())) {
 			if (action.isControl()) continue;
 			AgentId agentId = action.request().agentId();
@@ -660,8 +639,7 @@ public final class ServerActionExecutor {
 		PendingRespawn respawn = pendingRespawns.remove(agentId);
 		if (respawn != null) {
 			long elapsedMs = respawn.elapsedTime().advance(GameClock.nowMs());
-			// Lifecycle publication re-enters cancel after the new body and registry have committed,
-			// while the manager still owns its pending attempt. That body must not be rolled back.
+			// Lifecycle publication re-enters cancel after the new body has committed: that body must not be rolled back.
 			ServerActionState outcome = respawn.attempt() == null ? ServerActionState.CANCELLED
 					: settleRespawnCancellation(() -> manager.verifiedRespawnState(respawn.attempt()),
 							() -> manager.cancelVerifiedRespawn(respawn.attempt()));
@@ -690,8 +668,7 @@ public final class ServerActionExecutor {
 			finish(action, pending.pending());
 			return true;
 		}
-		// A menu move or craft that already committed (its linger) reports that work, not a cancel, so the
-		// model never repeats a move whose items already went across.
+		// A committed menu move or craft reports that work, not a cancel, so the model never repeats it.
 		ServerTransactionAdapter.TickResult committed = action.committedTransactionResult();
 		ServerActionResult result = committed != null
 				? action.result(ServerActionState.SUCCEEDED, committed.reasonCode(), committed.message(), GameClock.nowMs())
@@ -801,7 +778,6 @@ public final class ServerActionExecutor {
 		return lastResults.get(agentId);
 	}
 
-	/** Returns the active request for one agent without materializing the full active set. */
 	public synchronized ServerActionRequest activeRequest(AgentId agentId) {
 		Objects.requireNonNull(agentId, "agentId must not be null");
 		ActiveAction action = active.get(agentId);
@@ -909,7 +885,7 @@ public final class ServerActionExecutor {
         JsonObject shaft=new JsonObject();shaft.addProperty("pattern","shaft");shaft.addProperty("y",toY);shaft.addProperty("maxShaftY",toY);for (String option : java.util.List.of("throughCaves", "discard", "sealFluids", "stopWhenSeen")) if (arguments.has(option)) shaft.add(option, arguments.get(option).deepCopy());shaft.addProperty("timeoutMs",arguments.has("timeoutMs")?integer(arguments,"timeoutMs"):300_000L);
         return digController(shaft);
        },GameClock.nowMs()).resumeWith(arguments.toString())
-       // Off (the default): retrace legs keep no fight settings and stop for any hostile, as before.
+       // Off (the default): retrace legs keep no fight settings and stop for any hostile.
        .fights(dev.agaminggod.mineagen.server.Switches.get("travel.retraceFightThrough"),arguments.has("fightThrough") && bool(arguments,"fightThrough"),
         !arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled(),
         arguments.has("fightThrough") && !bool(arguments,"fightThrough")));
@@ -924,7 +900,7 @@ public final class ServerActionExecutor {
 						arguments.has("minHealth") ? (float) number(arguments, "minHealth") : null,
 						(body, cell) -> protection.mayModifyBlock(body, body.level(), cell),
 						GameClock.nowMs()).fightThrough(arguments.has("fightThrough") && bool(arguments, "fightThrough"))
-						// Issue 2 Step 2: an explicit fightThrough:false keeps every stop.
+						// An explicit fightThrough:false keeps every stop.
 						.fightsBeatable(!arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled())
 						.fightThroughOff(arguments.has("fightThrough") && !bool(arguments, "fightThrough"))
 						.keepsKnockbackMargin()
@@ -958,19 +934,16 @@ public final class ServerActionExecutor {
 					integer(arguments, "timeoutMs"), GameClock.nowMs(), escapeEnvironment(request)));
 			case BARTER_UNTIL -> ActiveAction.controller(request, player, new ServerBarterController(
 					string(arguments, "itemId"), integer(arguments, "count"), integer(arguments, "timeoutMs"), GameClock.nowMs(), barterEnvironment(request)));
-			// Turns over a few ticks like a player instead of snapping; finishes on the exact lookAt rotation.
 			case LOOK_AT -> ActiveAction.controller(request, player, new ServerLookController(new Vec3(
 					number(arguments, "x"),
 					number(arguments, "y"),
 					number(arguments, "z")
 			)));
-			// Aim like a player first (eased turn, settled look), then the vanilla hit.
 			case ATTACK -> ActiveAction.aimedAtEntity(request, player,
 					() -> resolveExactObservedTarget(player, string(arguments, "targetId")),
 					() -> attack(player, string(arguments, "targetId")));
 			case FIGHT_TARGET -> ActiveAction.controller(request, player, blazeTargetHold(request, player, arguments) instanceof dev.agaminggod.mineagen.server.runtime.controller.ServerController hold ? hold
 					: openFightTarget(player, arguments));
-			// Model-chosen goal skill (ExamplePlayer, Oct 28): fight one mob type until an item count, each engagement a fight_target or volley.
 			case FIGHT_UNTIL -> ActiveAction.controller(request, player, fightUntil(request, player, arguments));
 			case FLEE_FROM -> ActiveAction.controller(request, player, new ServerFleeController(
 					resolveCombatTarget(player, string(arguments, "targetId")),
@@ -1034,8 +1007,7 @@ public final class ServerActionExecutor {
 				BreakTarget target = validateBreakTarget(player, position, requestedExpectation);
 				// An omitted or tag expectation is resolved to the block actually there; the running action then guards that id.
 				String expectedBlockId = target.blockId();
-				// dig.floorLavaGuard: the floor under the feet is never broken with lava heard or seen at it, whatever
-				// acceptLavaRisk says (g6: the model passed it, dropped 3 blocks into a lava pool and died in 2.5 s).
+				// dig.floorLavaGuard: the floor under the feet is never broken with lava heard or seen at it, whatever acceptLavaRisk says.
 				boolean acceptLava = arguments.has("acceptLavaRisk") && bool(arguments, "acceptLavaRisk");
 				boolean floor = FLOOR_LAVA_GUARD && underFeet(player, position);
 				String lava = acceptLava && !floor ? null : lavaBehind(player, position);
@@ -1470,7 +1442,7 @@ public final class ServerActionExecutor {
 		ArmSwing.attack(player, net.minecraft.world.InteractionHand.MAIN_HAND);
 	}
 
-	/** Retains the named target and aims at an exposed part within this held weapon's vanilla reach. */
+	/** Aims at an exposed part of the target; refused beyond the held weapon's vanilla reach. */
 	private static Vec3 attackAimPoint(ServerPlayer player, Entity target) {
 		if (!player.isWithinAttackRange(player.getMainHandItem(), target.getBoundingBox(), 0.0D)) {
 			throw new AgentDomainException("TARGET_TOO_FAR", "Attack target is out of reach");
@@ -1478,10 +1450,7 @@ public final class ServerActionExecutor {
 		return TargetSightline.entity(player, target, player.getAttackRangeWith(player.getMainHandItem()).effectiveMaxRange(player));
 	}
 
-	/**
-	 * True when the crosshair ray from {@code eye} along {@code look} meets {@code box} (or the eye is inside it), the
-	 * way a player's crosshair turns red on a mob. Reach is not judged here; the vanilla attack still checks it.
-	 */
+	/** The crosshair ray meets {@code box} (or the eye is inside it); reach is left to the vanilla attack. */
 	static boolean crosshairOnBox(Vec3 eye, Vec3 look, net.minecraft.world.phys.AABB box) {
 		if (box.contains(eye)) return true;
 		double length = eye.distanceTo(box.getCenter()) + box.getSize();
@@ -1516,10 +1485,7 @@ public final class ServerActionExecutor {
 				? fight.strikingPart(part) : fight;
 	}
 
-	/**
-	 * Exact UUID like attack, but a reported threat (an enemy targeting, hurting or with sight of the agent within
-	 * 16 blocks) is accepted even outside the view cone: the model must be able to fight or flee what is behind it.
-	 */
+	/** Exact UUID like attack, but a sensed threat is accepted outside the view cone: the model must fight or flee what is behind it. */
 	static Entity resolveCombatTarget(ServerPlayer player, String targetId) {
 		try {
 			return resolveExactObservedTarget(player, targetId);
@@ -1537,7 +1503,6 @@ public final class ServerActionExecutor {
 		}
 	}
 
-	/** Resolves only the exact UUID supplied from the agent's retained observation. */
 	static Entity resolveExactObservedTarget(ServerPlayer player, String targetId) {
 		return ObservedEntityTarget.resolve(player, targetId);
 	}
@@ -1863,12 +1828,8 @@ public final class ServerActionExecutor {
 	}
 
 	/**
-	 * fight_target / use_ranged with untilItem+untilCount: the fight_until engine, the named target fought first and its
-	 * type the mob. fight_target chooses weapons as fight_until's auto does, use_ranged keeps the bow; collect defaults
-	 * to true (false: drops wait until no hostile is within 16 blocks); the run lasts timeoutMs but at least fight_until's default (180 s), at most 600 s (the coordinator's planner
-	 * lease budgets the same: agent-planner.mjs nativeToolLeaseMs). The model's pursue, shield, sneak, desiredRange,
-	 * drawDurationMs, trackTarget, targetPolicy, continueWithAttackers and includePlayers are kept for every engagement
-	 * and retarget (CountFightChoices).
+	 * fight_target / use_ranged with untilItem+untilCount: the fight_until engine, the named target fought first (use_ranged
+	 * keeps the bow). timeoutMs is held within fight_until's default and maximum; the coordinator's lease budgets the same.
 	 */
 	private ActiveAction countFight(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
 		net.minecraft.world.entity.LivingEntity first = combatTarget(player, string(arguments, "targetId"));
@@ -1884,14 +1845,12 @@ public final class ServerActionExecutor {
 		until.addProperty("timeoutMs", Math.min(dev.agaminggod.mineagen.server.runtime.controller.ServerFightUntilController.MAX_TIMEOUT_MS,
 				Math.max(dev.agaminggod.mineagen.server.runtime.controller.ServerFightUntilController.DEFAULT_TIMEOUT_MS, timeout)));
 		if (arguments.has("roof")) until.addProperty("roof", bool(arguments, "roof"));
-		// The model's own fight options apply to every engagement and retarget of the run (pursue, shield, sneak, desiredRange,
-		// targetPolicy, continueWithAttackers, includePlayers; the bow's draw and tracking).
+		// The model's own fight options apply to every engagement and retarget of the run.
 		dev.agaminggod.mineagen.server.runtime.controller.CountFightChoices.copy(arguments, until);
 		return ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerFightUntilController(
 				player, until, protection, GameClock.nowMs(), request.type().wireName(), first, roofing(request)));
 	}
 
-	/** fight_target's ordinary fight (the open fight, or a named dragon part). */
 	/** The model's arguments with fleeAtHealth at most {@code cap} (null keeps them as given). */
 	private static JsonObject fleeCapped(JsonObject arguments, Float cap) {
 		if (cap == null || !arguments.has("fleeAtHealth") || arguments.get("fleeAtHealth").getAsFloat() <= cap) return arguments;
@@ -1900,13 +1859,13 @@ public final class ServerActionExecutor {
 		return capped;
 	}
 
+	/** fight_target's ordinary fight (the open fight, or a named dragon part). */
 	private ServerFightController openFightTarget(ServerPlayer player, JsonObject arguments) {
 		return strikePart(player, string(arguments, "targetId"), new ServerFightController(
 				combatTarget(player, string(arguments, "targetId")),
 				arguments.has("desiredRange") ? number(arguments, "desiredRange") : null,
 				arguments.has("fleeAtHealth") ? (float) number(arguments, "fleeAtHealth") : null,
 				continueWithAttackers(arguments),
-				// The model chooses the policy; the controller only applies it (named by default).
 				dev.agaminggod.mineagen.server.runtime.controller.CombatPlanning.TargetPolicy.parse(
 						nullableString(arguments, "targetPolicy")),
 				// Players are follow-through or policy candidates only when the model opts in.
@@ -1917,23 +1876,20 @@ public final class ServerActionExecutor {
 				integer(arguments, "timeoutMs"), GameClock.nowMs())
 				.modelFight()
 				.collectDrops(arguments.has("collect") && bool(arguments, "collect") ? protection::mayTakeEntity : null)
-				// collect false or unset: the drops are walked to only once no hostile is within 16 blocks (ExamplePlayer, Oct 29).
+				// collect false or unset: the drops are walked to only once no hostile is within 16 blocks.
 				.collectWhenClear(arguments.has("collect") && bool(arguments, "collect") ? null : protection::mayTakeEntity)
 				.makingRoom(protection::mayDropItem)
 				.answeringHits(protection::mayInteractWithEntity));
 	}
 
 	/**
-	 * fight_target on a blaze by a seen fortress spawner, hold on: the fight is held from the spawner hold's roofed cell
-	 * (built, or the one this body held before) and ends when that blaze dies, as a player fights blazes from a nook by
-	 * the spawner instead of chasing them across the deck. Main's blaze spawner rooms: the open fight died in 27 of 30.
-	 * roof:false keeps the open fight. Null when the open fight runs.
+	 * fight_target on a blaze by a seen fortress spawner: fought from the spawner hold's roofed cell until that blaze dies,
+	 * rather than chased across the deck. Null (the open fight) with roof:false.
 	 */
 	private dev.agaminggod.mineagen.server.runtime.controller.ServerController blazeTargetHold(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
 		if (!dev.agaminggod.mineagen.server.runtime.controller.SpawnerHold.ENABLED || player.level().dimension() != net.minecraft.world.level.Level.NETHER) return null;
 		if (arguments.has("roof") && !bool(arguments, "roof")) return null;
-		// sneak:true (crouch on an edge) keeps the ordinary fight: the wall-in does not crouch. pursue:false is honoured
-		// (the open fight keeps it and the wall-in is built where the body stands).
+		// sneak:true (crouch on an edge) keeps the ordinary fight: the wall-in does not crouch.
 		if (arguments.has("sneak") && bool(arguments, "sneak")) return null;
 		net.minecraft.world.entity.LivingEntity target;
 		try { target = combatTarget(player, string(arguments, "targetId")); }
@@ -1947,8 +1903,7 @@ public final class ServerActionExecutor {
 		until.addProperty("untilCount", 64 * 36);
 		if (arguments.has("fleeAtHealth")) until.addProperty("fleeAtHealth", number(arguments, "fleeAtHealth"));
 		if (arguments.has("timeoutMs")) until.addProperty("timeoutMs", integer(arguments, "timeoutMs"));
-		// fight_target's collection choice carries into the hold's own rod trips: collect unset or false walks out for a
-		// drop only with no hostile near, as the ordinary fight_target does.
+		// fight_target's collection choice carries into the hold's own rod trips.
 		until.addProperty("collect", arguments.has("collect") && bool(arguments, "collect"));
 		return new dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController(player, until, protection, spawner,
 				roofing(request), GameClock.nowMs()).untilDead(target, cap -> openFightTarget(player, fleeCapped(arguments, cap)));
@@ -2148,10 +2103,7 @@ public final class ServerActionExecutor {
 				integer(arguments, "timeoutMs"), GameClock.nowMs(), shelterEnvironment(parent, item));
 	}
 
-	/**
-	 * A break through the ordinary gates for shelter and build clearing. {@code lavaBelowOnly}: lava seen or heard under the
-	 * block does not refuse it (lava never flows up; build opens a pool's surface this way), lava beside or above it does.
-	 */
+	/** A break through the ordinary gates for clearing. {@code lavaBelowOnly}: lava under the block does not refuse it (lava never flows up). */
 	private dev.agaminggod.mineagen.server.runtime.controller.ServerController gatedBreak(ServerActionRequest parent, ServerPlayer body, BlockPos at, boolean sneak,
 			long timeoutMs, boolean lavaBelowOnly) {
 		if (!protection.mayModifyBlock(body, body.level(), at) || !body.level().mayInteract(body, at)
@@ -2173,8 +2125,7 @@ public final class ServerActionExecutor {
 				try {
 					result = mine.tick(now);
 				} catch (AgentDomainException refused) {
-					// The break re-checks its block each swing: one gone to air meanwhile (fallen, flowed away) is cleared, not a
-					// failure of the build that asked for it.
+					// A block gone to air meanwhile (fallen, flowed away) counts as cleared.
 					mine.cleanup();
 					BlockState state = player.level().getBlockState(at);
 					return "TARGET_AIR".equals(refused.code()) && state.isAir() ? TickResult.succeeded("TARGET_AIR", refused.getMessage())
@@ -2272,10 +2223,7 @@ public final class ServerActionExecutor {
 		};
 	}
 
-	/**
-	 * One break_block for mine_vein, through break_block's own admission gates (sight, reach, lava behind, an unseen
-	 * drop under the feet, a wasted ore, protection) and its own tool choice. Refusals are thrown to the controller.
-	 */
+	/** One break_block for mine_vein through break_block's admission gates and tool choice; refusals are thrown. */
 	private ServerController veinBreak(ServerActionRequest parent, ServerPlayer body, BlockPos at, long timeoutMs) {
 		if (!protection.mayModifyBlock(body, body.level(), at) || !body.level().mayInteract(body, at)
 				|| body.level().getServer().isUnderSpawnProtection(body.level(), at, body))
@@ -2408,29 +2356,18 @@ public final class ServerActionExecutor {
 		}
 	}
 
-	/**
-	 * What one placement click did: whether the server consumed it, whether a refusal could still clear, and whether
-	 * this click itself changed the destination to the requested block (the action's own placement receipt).
-	 */
+	/** One placement click: consumed, whether a refusal could still clear, and whether this click placed the block. */
 	record PlacementClick(boolean consumed, boolean mayClear, boolean placed, String selection) {
 		PlacementClick(boolean consumed, boolean mayClear, boolean placed) { this(consumed, mayClear, placed, ""); }
 		PlacementClick(boolean consumed, boolean mayClear) { this(consumed, mayClear, false, ""); }
 	}
 
-	/**
-	 * The destination changed during this synchronous vanilla click into the requested state: this action placed it.
-	 * Inventory totals separated by ticks cannot prove that, because a matching pickup can cancel the one-item drop.
-	 */
+	/** The click itself changed the destination into the requested state; inventory totals cannot prove it (a pickup can cancel the drop). */
 	static boolean placedByClick(boolean consumed, BlockState before, BlockState after, DesiredBlockState desired) {
 		return consumed && !before.equals(after) && desired.matches(after);
 	}
 
-	/**
-	 * A refused click may succeed on a later one only when something temporary caused it: another entity standing in
-	 * the space the block needs (it can walk out) or the item's use cooldown. Anything else repeats identically: no
-	 * replaceable target, an unsupported state, a protected area, or the placing body itself in the way (the action
-	 * holds the body still).
-	 */
+	/** A refusal can clear only when temporary: another entity in the block's space, or the item's cooldown. */
 	private static boolean placementRefusalMayClear(ServerPlayer player, BlockHitResult hit, ItemStack stack, BlockState predicted) {
 		if (player.getCooldowns().isOnCooldown(stack)) return true;
 		BlockPos target = new BlockPlaceContext(player, InteractionHand.MAIN_HAND, stack, hit).getClickedPos();
@@ -2531,11 +2468,8 @@ public final class ServerActionExecutor {
 	static final float PLACEMENT_LEVEL_PITCH_DEGREES = 30.0F;
 
 	/**
-	 * The look a player needs so vanilla places {@code desiredBlockState}, as close as possible to {@code aim} (the
-	 * look at the support face): the aim itself, then the aim pulled into each horizontal quadrant, then the leveled
-	 * cardinal looks (pistons and observers take facing from the nearest look direction, so a steep aim at a floor
-	 * would win over the yaw). Returns null when no particular look is required. The player's rotation is only
-	 * changed for same-tick prediction and is always restored. Throws PLACEMENT_STATE_MISMATCH when no look works.
+	 * The look nearest {@code aim} at which vanilla places {@code desiredBlockState}, or null when any look does: pistons and
+	 * observers face the nearest look direction, so a steep aim at a floor would win over the yaw.
 	 */
 	static Look requiredPlacementLook(
 			ServerPlayer player,
@@ -2620,10 +2554,7 @@ public final class ServerActionExecutor {
 		});
 	}
 
-	/**
-	 * A support whose own click does something (opens a menu, toggles a door or lever): a player sneak-clicks it to
-	 * place against it, so the placement holds secondary use for the prediction and the click.
-	 */
+	/** A support whose own click does something (a menu, a door, a lever): placing against it needs a sneak-click. */
 	static boolean interactiveSupport(BlockState state) {
 		net.minecraft.world.level.block.Block block = state.getBlock();
 		return state.hasBlockEntity()
@@ -2663,12 +2594,9 @@ public final class ServerActionExecutor {
 	}
 
 	/**
-	 * The one placement-support rule, shared by placement and by the placeable faces an observation lists: clicking
-	 * {@code face} of the block beside {@code position} places {@code item} into {@code position} for this player now.
-	 * Some point of that face must be the first thing the crosshair meets within reach, the support must have an
-	 * outline (vanilla places against any clicked outline face, so a non-sturdy slab or fence top counts), and the
-	 * item's own placement context at that visible point must fill {@code position}: a slab clicked on a bottom slab
-	 * merges into it, and a support the click replaces (grass, one snow layer, any snow for a snow item) is replaced.
+	 * The one placement-support rule, shared with the observation's placeable faces: some point of {@code face} is first
+	 * on the crosshair within reach, the support has an outline (a slab or fence top counts), and the item's own placement
+	 * context there fills {@code position} (a slab merging into a bottom slab, grass or snow being replaced).
 	 */
 	public static boolean placesAgainst(ServerPlayer player, BlockPos position, Direction face, ItemStack item) {
 		BlockPos support = placementSupport(position, face);
@@ -2680,8 +2608,7 @@ public final class ServerActionExecutor {
 		BlockHitResult hit = new BlockHitResult(aim, face, support, false);
 		if (!placementLandsAt(player, hit, position, item)) return false;
 		if (!(item.getItem() instanceof BlockItem blockItem)) return true;
-		// Support alone is not a placeable face when the resulting shape intersects this player's body.
-		// Predict with the same aimed click as placement; partial blocks must not be rejected as whole cubes.
+		// Not placeable when the predicted shape (partial blocks as they are) intersects this player's body.
 		BlockState predicted = placementPredictionAtAim(player, blockItem, item, hit,
 				new DesiredBlockState(dev.agaminggod.mineagen.server.perception.RegistryIds.blockId(blockItem.getBlock()), java.util.Map.of()));
 		return predicted != null && placementBodyObstruction(player.level(), position, predicted, player.getBoundingBox()).isEmpty();
@@ -2756,10 +2683,7 @@ public final class ServerActionExecutor {
 		return null;
 	}
 
-	/**
-	 * An ore whose drop needs a tier no carried item has (diamond ore with a stone pickaxe): breaking it destroys the
-	 * ore for nothing, so it is not swung. Null when a carried tool harvests it, or for any other block.
-	 */
+	/** An ore no carried item harvests (diamond ore with a stone pickaxe): breaking it would destroy it for nothing. */
 	static String wastedOre(ServerPlayer player, BlockPos position) {
 		if (player.isCreative()) return null;
 		BlockState state = player.level().getBlockState(position);
@@ -2769,10 +2693,7 @@ public final class ServerActionExecutor {
 				+ " and no carried item harvests it: breaking it would drop nothing. Not swung";
 	}
 
-	/**
-	 * Holds the carried tool dig_to would pick for this block (the fastest that harvests it; a held enchanted one stays),
-	 * swapping it from the main inventory when needed. Returns the result note, or null when the hand already fits.
-	 */
+	/** Holds the tool dig_to would pick for this block, swapping it in when needed; null when the hand already fits. */
 	static String selectBreakTool(ServerPlayer player, BlockState state) {
 		if (player.isCreative()) return null;
 		net.minecraft.world.entity.player.Inventory inventory = player.getInventory();
@@ -2796,10 +2717,8 @@ public final class ServerActionExecutor {
 	}
 
 	/**
-	 * Admission gate for a break request, by vanilla's rule: the block must be within interaction range and some point
-	 * of its outline must be the first thing a crosshair ray from the current eye meets within reach (a partly hidden
-	 * block counts). The aim is where the crosshair already sits on it, else that visible point; the action turns there
-	 * at player speed. Coordinates alone are never sufficient to start a mining action.
+	 * Break admission by vanilla's rule: in range, and some point of its outline is first on a crosshair ray from the eye
+	 * (a partly hidden block counts). Coordinates alone never start a mining action.
 	 */
 	private static BreakTarget validateBreakTarget(ServerPlayer player, BlockPos position, String expectedBlockId) {
 		if (!player.isWithinBlockInteractionRange(position, 0.0D)) {
@@ -2871,10 +2790,7 @@ public final class ServerActionExecutor {
 		return blockId(player.level().getBlockState(at)) + " at " + coordinates(at) + " is in the way";
 	}
 
-	/**
-	 * A validation ray may name its hit only when perceived now. Remembered terrain cannot establish that a hidden
-	 * live hit is an obstruction, even when its remembered ID is preserved.
-	 */
+	/** A validation ray names its hit only when it is perceived now; remembered terrain cannot prove an obstruction. */
 	static String seenBlocker(SeenTerrain.Reader<BlockState> seen, BlockPos at) {
 		if (!seen.seesNow(at.getX(), at.getY(), at.getZ())) return null;
 		BlockState known = seen.known(at.getX(), at.getY(), at.getZ());
@@ -2893,11 +2809,7 @@ public final class ServerActionExecutor {
 		return "nothing within reach is under it now";
 	}
 
-	/**
-	 * Why no part of the block is visible, in facts the player has: the block first on the line to its center when the
-	 * current eye ray hits that block, and the nearest standing cell from which the terrain the player has seen shows part
-	 * of the target within reach. Only on failure, never every tick.
-	 */
+	/** Why no part of the block is visible, in facts the player has: what is in the way, and a seen spot that would show it. */
 	static String hiddenBreakTargetMessage(ServerPlayer player, BlockPos target) {
 		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
 		StringBuilder message = new StringBuilder("No part of it is visible within reach from this eye");
@@ -2928,10 +2840,8 @@ public final class ServerActionExecutor {
 	}
 
 	/**
-	 * Decision 11 on a break under the feet: where water evaporates (the Nether, no water clutch), breaking the only
-	 * block the body stands on drops it through a floor whose underside it has not seen, onto what may be lava 20 blocks
-	 * down (lava library h-sol9-dig: break_block twice down through a fortress deck). Null when another block still
-	 * carries the body, water would not evaporate, or the eye has seen a landing within a safe fall under it.
+	 * Where water evaporates (no water clutch), breaking the only block the body stands on may drop it onto unseen lava.
+	 * Null when another block carries the body, water would not evaporate, or a safe landing is seen.
 	 */
 	static String unseenDropUnderFeet(ServerPlayer player, BlockPos target) {
 		if (!player.onGround() || target.getY() != net.minecraft.util.Mth.floor(player.getY() + 1.0E-4D) - 1) return null;
@@ -2986,7 +2896,7 @@ public final class ServerActionExecutor {
 				+ " block(s) away" + fallsNote(side);
 	}
 
-	/** {@link #lavaBehind}, except that lava under the block (seen or heard) is no bar: null, or where the lava beside or above it is. */
+	/** {@link #lavaBehind}, except that lava under the block is no bar. */
 	static String lavaNotBelow(ServerPlayer player, BlockPos target) {
 		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
 		for (Direction side : Direction.values()) {
@@ -3016,8 +2926,7 @@ public final class ServerActionExecutor {
 		for (Direction side : Direction.values()) {
 			BlockPos neighbour = opened.relative(side);
 			if (!player.level().getFluidState(neighbour).is(net.minecraft.tags.FluidTags.LAVA)) continue;
-			// The face it shows the opening (centre and four inset points): lava has no outline, so a clear ray to any of
-			// them means it is in view.
+			// Lava has no outline: a clear ray to any of five points on its face toward the opening means it is in view.
 			Vec3 face = Vec3.atCenterOf(neighbour).subtract(side.getStepX() * 0.499D, side.getStepY() * 0.499D, side.getStepZ() * 0.499D);
 			boolean inView = false;
 			for (double[] offset : new double[][] { { 0, 0 }, { -0.3, -0.3 }, { -0.3, 0.3 }, { 0.3, -0.3 }, { 0.3, 0.3 } }) {
@@ -3171,7 +3080,7 @@ public final class ServerActionExecutor {
 		var agentBodies = manager.records().stream().flatMap(record -> record.entityUuid().stream())
 				.collect(java.util.stream.Collectors.toSet());
 		var listeners = new ArrayList<dev.agaminggod.mineagen.server.voice.VoiceAudienceDelivery.Listener>();
-		// Bodies, the speaker's included, got the old fallback text that PovMessageRelay forwards to an operator.
+		// Bodies, the speaker's included, get the fallback text that PovMessageRelay forwards to an operator.
 		var bodies = new ArrayList<dev.agaminggod.mineagen.server.voice.VoiceAudienceDelivery.Listener>();
 		for (ServerPlayer player : manager.server().getPlayerList().getPlayers()) {
 			var listener = new dev.agaminggod.mineagen.server.voice.VoiceAudienceDelivery.Listener(
@@ -3459,9 +3368,9 @@ public final class ServerActionExecutor {
 		private boolean executionStarted;
 		private boolean physicalAttempted;
 		private final long acceptedAtEpochMs = System.currentTimeMillis();
-		/** Game time (GameClock) this action waited paused under reflex firings, and when the tick loop last saw it. */
+		/** Game time this action waited paused under reflex firings. */
 		private long pausedMs;
-		/** Reflex firings that paused this action (rule id -> times), whether one holds it now, and how often it resumed. */
+		/** Reflex rule id -> times it paused this action. */
 		private final java.util.LinkedHashMap<String, Integer> pausedBy = new java.util.LinkedHashMap<>();
 		private boolean pausedNow;
 		/** Game time paused since the action last ticked; reset on every resume. */
@@ -3562,10 +3471,7 @@ public final class ServerActionExecutor {
 			return action;
 		}
 
-		/**
-		 * A melee swing: the view turns toward the target's exposed hitbox part at player speed and swings once the crosshair
-		 * is on the hitbox for {@link AimGate#ATTACK_SETTLE_TICKS} tick, instead of settling within 3 degrees for {@link AimGate#SETTLE_TICKS} ticks.
-		 */
+		/** A melee swing once the crosshair is on the hitbox for {@link AimGate#ATTACK_SETTLE_TICKS} tick, not a settled 3-degree aim. */
 		static ActiveAction aimedAtEntity(ServerActionRequest request, ServerPlayer player,
 				java.util.function.Supplier<Entity> target, Runnable operation) {
 			ActiveAction action = aimed(request, player, () -> attackAimPoint(player, target.get()), operation);
@@ -3730,7 +3636,7 @@ public final class ServerActionExecutor {
 								+ "; this action stopped and its original outcome is unconfirmed", now);
 			}
 			falls.observe(player);
-			// Ruling 12: a model-commanded move, use, placement or controller is a stance the brink guard may walk back.
+			// A model-commanded move, use, placement or controller is a stance the brink guard may walk back.
 			if (mode == Mode.MOVE || mode == Mode.USE || mode == Mode.PLACE || mode == Mode.CONTROLLER)
 				dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.commandedAction(player);
 			if (brinkSince < 0L) brinkSince = player.level().getGameTime();
@@ -3835,8 +3741,7 @@ public final class ServerActionExecutor {
 				long accepted = Math.max(0L, AgentInputRuntime.controller(player).acceptedUses(request.agentId()) - useAcceptedBaseline);
 				if (useElapsedTicks >= useDurationTicks || useOnce && accepted > 0) {
 					if (!useStartObserved) useFoodRefusal = fullHungerRefusal(player, useHand);
-					// A block or entity in reach takes the click before the held item (a door opens, a villager trades): the
-					// receipt names it, so a throw it took is not read as thrown. Read before the release, which clears it.
+					// A block or entity in reach takes the click before the held item; read it before the release clears it.
 					String takenBy = accepted > 0 ? AgentInputRuntime.controller(player).lastAcceptedUseTarget(request.agentId()) : null;
 					releaseInput();
 					if (bucketRay != null) {
@@ -3948,8 +3853,7 @@ public final class ServerActionExecutor {
 					breakTool = BreakOutcomeEvidence.tool(player, player.level().getBlockState(block));
 					breakInputIssued = true;
 				}
-				// Renew the deadman lease without restarting Carpet's continuous attack.
-				// Slow blocks such as logs take longer than the 40-tick lease window.
+				// Renew the deadman lease: slow blocks such as logs outlast its 40-tick window.
 				applyBreakInput(true);
 				breakTicks++;
 				BlockState currentState = player.level().getBlockState(block);
@@ -3961,7 +3865,6 @@ public final class ServerActionExecutor {
 						&& receipt.confirms(breakReceiptBaseline, block, expectedBlockId, currentState);
 				if (ownedTransition) {
 					lastObservation = breakObservation(now, hit, currentBlockId, 1.0D, true).withRevealedBlocks(receipt.revealedBlocks());
-					// A fact, not a refusal: lava the agent hears beside the opened block can now flow in.
 					String broken = breakNamesBlock ? "Broken " + blockId(receipt.before()) : "Broken";
 					if (receipt.outcome() != null) {
 						// The speed advice already names the held item.
@@ -3971,6 +3874,7 @@ public final class ServerActionExecutor {
 						breakSummary = tally.summary(BreakOutcomeEvidence.itemId(player.getMainHandItem()));
 					}
 					if (breakToolNote != null) broken += "; " + breakToolNote;
+					// A fact, not a refusal: lava seen or heard beside the opened block can now flow in.
 					String opened = lavaOpened(player, block);
 					if (opened != null) broken += "; " + opened;
 					else if (dev.agaminggod.mineagen.server.perception.HearingPerception.lavaHeardNear(player, block, 2.5D)) {
@@ -4071,8 +3975,7 @@ public final class ServerActionExecutor {
 											+ " clicks and nothing in the way can clear"
 									: "Block placement was not confirmed"), now);
 				}
-				// Look at the support face first, like a player, then place with an arm swing. Retries are timed
-				// from the moment the view settled so a slow turn does not use up the attempt budget.
+				// Retries are timed from when the view settled, so a slow turn does not use up the attempt budget.
 				Look faceAim = lookToward(placementAimTarget());
 				if (!aimGate.ready()) placementLook = directionalPlacementLook(faceAim);
 				Look aimLook = placementLook == null ? faceAim : placementLook;
@@ -4160,8 +4063,7 @@ public final class ServerActionExecutor {
 			}
 			if (mode == Mode.TRANSACTION) {
 				if (transactionAimTarget != null) {
-					// Block menus (crafting table, furnace, chest) open only after the agent has turned to face the
-					// block; the look is held while the menu is in use.
+					// Block menus open only after the agent has turned to face the block.
 					AimGate.State aim = aimAt(transactionAimTarget.get());
 					if (aim == AimGate.State.FAILED) {
 						return result(ServerActionState.FAILED, "AIM_NOT_REACHED",
@@ -4191,8 +4093,7 @@ public final class ServerActionExecutor {
 		}
 
 		ServerActionProgress progress(long now) {
-			// Navigation can replan between its tick result and authoritative snapshot.
-			// Publish the snapshot's fraction with that snapshot, not the prior endpoint's.
+			// Navigation can replan after its tick: publish the snapshot's own fraction.
 			double bounded = lastObservation != null && lastObservation.progress() != null
 					? lastObservation.progress().value()
 					: Math.max(0.0D, Math.min(lastObservation == null ? 0.99D : 1.0D, lastProgress));
@@ -4404,14 +4305,8 @@ public final class ServerActionExecutor {
 		}
 
 		/**
-		 * Holds the view while the crosshair is on the block, else takes one player-speed step toward its center;
-		 * the attack key is held only once mining has begun and only while the crosshair is on the block, so a
-		 * re-aim never mines whatever the crosshair crosses on the way.
-		 */
-		/**
-		 * Carpet sets a 5-tick blockHitDelay after every break and spends it before the next attack starts. That is
-		 * vanilla's destroyDelay, which only throttles a held attack key: startDestroyBlock ignores it, so a freshly
-		 * pressed key (every break action presses anew) starts at once. The break time itself is untouched.
+		 * Carpet's 5-tick blockHitDelay after a break is vanilla's destroyDelay, which only throttles a held attack key; a
+		 * freshly pressed key starts at once, as every break action presses anew.
 		 */
 		private void clearPostBreakDelay() {
 			((EntityPlayerActionPackAccessor) (Object) OfflineAgentPlayers.actions(player)).mineagen$setBlockHitDelay(0);
@@ -4455,6 +4350,7 @@ public final class ServerActionExecutor {
 			}
 		}
 
+		/** Attack is held only while the crosshair is on the block, so a re-aim never mines what it crosses. */
 		private void applyBreakInput(boolean attack) {
 			float yaw = player.getYRot();
 			float pitch = player.getXRot();
@@ -4510,7 +4406,6 @@ public final class ServerActionExecutor {
 		private AimGate.State aimAt(Vec3 target) {
 			AgentInputState desired = AgentInputStates.lookingAt(
 					player, target, 0.0F, 0.0F, false, false, false, false, false, InteractionHand.MAIN_HAND);
-			// One eased step per tick from the current view, so spectators see a turn rather than a snap.
 			LeasedServerInputController input = AgentInputRuntime.controller(player);
 			if (inputLease == null) inputLease = input.acquire(request.agentId(), InputOwner.INTERACTION, 300);
 			input.apply(inputLease, new AgentInputState(0.0F, 0.0F, false, false, false, false, false,
@@ -4573,9 +4468,7 @@ public final class ServerActionExecutor {
 					sequenceTurnFrame = step.frameIndex();
 					sequenceTurnTicks = 0;
 				}
-				// The view turns onto each frame's look at player speed first; those ticks hold no movement or clicks
-				// and do not count against the frame, so a pillar or attack frame acts only once it is aimed. Turning is
-				// bounded per frame and, in total, by the sequence budget.
+				// Turning ticks hold no movement or clicks and do not count against the frame; they are capped per frame and in total.
 				ControlTick control = controlTick(player.getYRot(), player.getXRot(), step.input(), step.instantLook(),
 						sequenceTotalTurnTicks >= step.maxTicks() ? MAX_CONTROL_TURN_TICKS : sequenceTurnTicks);
 				if (control.counts()) {
@@ -4604,12 +4497,8 @@ public final class ServerActionExecutor {
 			};
 		}
 
-		/**
-		 * Stops this model action when the body enters lava or walks into fire while it runs, and names the exits
-		 * ({@link HazardEntry}: the same rule fight and flee apply to themselves). Eating and drinking keep running.
-		 */
+		/** Stops this model action when the body enters lava or fire, naming the exits ({@link HazardEntry}). */
 		private ServerActionResult hazardStop(long now) {
-			// Actions that never stop on a hazard skip the contact test; fight and flee run the same rule themselves.
 			if (!stopsOnHazard(mode, controller)) return null;
 			String code = hazardEntry.observe(player);
 			if (code == null) return null;
@@ -4618,9 +4507,8 @@ public final class ServerActionExecutor {
 		}
 
 		/**
-		 * Stops a raw control frame before its held walking input carries the grounded body off an edge into the void
-		 * ({@link dev.agaminggod.mineagen.server.perception.VoidEdge}); a player sees that edge before pressing forward,
-		 * while a frame runs open-loop on facts its author saw seconds earlier. Sneak and jump frames are never stopped.
+		 * Stops a control frame before it walks the body off a void edge ({@link dev.agaminggod.mineagen.server.perception.VoidEdge}):
+		 * a frame runs open-loop on facts seen seconds earlier.
 		 */
 		private ServerActionResult voidEdgeStop(AgentInputState frame, long now) {
 			if (frame == null) return null;
@@ -4633,12 +4521,12 @@ public final class ServerActionExecutor {
 		static boolean stopsOnHazard(Mode mode, ServerController controller) {
 			return switch (mode) {
 				case MOVE, CONTROL, CONTROL_SEQUENCE, BREAK, PLACE, WAIT -> true;
-				// A shaft pours its water bucket on lava it drops into before it hands back (its own IN_LAVA).
 				case CONTROLLER -> !(controller instanceof dev.agaminggod.mineagen.server.runtime.controller.ServerShelterController)
 						&& !(controller instanceof ServerFightController) && !(controller instanceof ServerFleeController)
 						&& !(controller instanceof dev.agaminggod.mineagen.server.runtime.controller.ServerFightUntilController)
 						// The spawner hold steps off or punches out fire and hands back on lava itself, as the fights do.
 						&& !(controller instanceof dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController)
+						// A shaft pours water on lava it drops into and reports its own IN_LAVA.
 						&& !(controller instanceof ServerDigController dig && dig.pattern() == ServerDigController.Pattern.SHAFT);
 				case IMMEDIATE, AIMED, USE, TRANSACTION -> false;
 			};
@@ -4658,11 +4546,7 @@ public final class ServerActionExecutor {
 			);
 		}
 
-		/**
-		 * Applies the control frame. Unless the model asked for an instant look, the view first turns toward the
-		 * frame's yaw and pitch at player speed (see {@link #controlTick}); movement and clicks start once it arrives,
-		 * so the frame moves in the direction the model chose for exactly its ticks and a click lands where it aimed.
-		 */
+		/** Applies the control frame once its look is reached ({@link #controlTick}). */
 		private void applyControlFrame() {
 			ControlTick control = controlTick(player.getYRot(), player.getXRot(), controlState, instantLook || controlLookSettled,
 					controlTurnTicks);
@@ -4682,10 +4566,7 @@ public final class ServerActionExecutor {
 							+ dev.agaminggod.mineagen.server.perception.GroundAhead.describe(player), now);
 		}
 
-		/**
-		 * On a cancel: a sneaking frame still drifting on the ground keeps shift (movement, use and attack released)
-		 * under the executor's {@link ShiftHold}; its lease leaves this action, so the cancel's release skips it.
-		 */
+		/** On a cancel, a sneaking frame still drifting keeps shift under the executor's {@link ShiftHold}, which takes its lease. */
 		ShiftHold detachShiftHold() {
 			if (!isControl() || controlState == null || !controlState.sneak() || inputLease == null || player == null) return null;
 			if (!player.onGround() || player.hurtTime > 0 || player.isInWater() || player.onClimbable()) return null;
@@ -4703,8 +4584,7 @@ public final class ServerActionExecutor {
 
 		private boolean settleControl() {
 			var motion = player.getDeltaMovement();
-			// Preserve only an authored crouch on ordinary completion. Shift descends in water/on ladders;
-			// danger and branch stops must return control to the model immediately.
+			// Shift descends in water and on ladders, and danger must return control to the model at once.
 			if (player.hurtTime > 0 || player.isOnFire() || player.onClimbable() || player.isInWater()) return false;
 			boolean hold = sneakSettling.hold(controlState != null && controlState.sneak(), Math.hypot(motion.x, motion.z));
 			if (hold) {
@@ -4837,11 +4717,8 @@ public final class ServerActionExecutor {
 	}
 
 	/**
-	 * One tick of a control frame from the current view. With an instant look, once the look arrives this tick, or after
-	 * {@code turnTicks} reaches {@link #MAX_CONTROL_TURN_TICKS}, the frame's full input applies and the tick counts.
-	 * Before that the view eases toward the frame's look with movement, jump, sprint and clicks released (sneak and the
-	 * hotbar slot kept, so an edge stays guarded): keys held against a half-turned view would walk the wrong way, so the
-	 * agent turns and then walks, as a player does. Turning ticks do not count, so movement lasts exactly the frame's ticks.
+	 * One control tick: the view eases toward the frame's look with only sneak and the slot held (keys against a half-turned
+	 * view walk the wrong way), then the full frame applies and the tick counts.
 	 */
 	static ControlTick controlTick(float yaw, float pitch, AgentInputState frame, boolean instantLook, int turnTicks) {
 		if (instantLook) return new ControlTick(frame, true);
@@ -4853,10 +4730,7 @@ public final class ServerActionExecutor {
 				eased.yaw(), eased.pitch(), frame.selectedSlot(), frame.hand()), false);
 	}
 
-	/**
-	 * One player-speed view step from ({@code yaw}, {@code pitch}) toward the frame's look, with the frame's keys.
-	 * The arrival step returns the frame's own yaw (not a wrapped equivalent) so callers can test arrival exactly.
-	 */
+	/** One player-speed view step toward the frame's look; arrival returns the frame's own yaw so callers can test it exactly. */
 	static AgentInputState easedControlLook(float yaw, float pitch, AgentInputState frame, boolean keepClicks) {
 		float nextYaw = AgentInputStates.turnYaw(yaw, frame.yaw());
 		if (AgentInputStates.shortestAngleDelta(nextYaw, frame.yaw()) == 0.0F) nextYaw = frame.yaw();
