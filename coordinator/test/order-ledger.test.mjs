@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { GRACE_ORDERS, KEEP_MS, LATER_ORDERS, OrderLedger, sameOrder, stoppedBy } from '../src/order-ledger.mjs';
 
-// The model moves on: n finished steps unrelated to anything stopped.
-const moveOn = (ledger, n, goalRevision = 1) => { for (let i = 0; i < n; i++) ledger.end('a', ledger.begin('a', { goalRevision, verb: 'craft', target: { item: `other_${Math.random()}` }, why: 'x' }), { result: { state: 'SUCCEEDED' } }); };
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { normalizeMinecraftToolCall, toolResultContent } from '../src/native-minecraft-tools.mjs';
+
+// A step the body took (begun and admitted).
+const started = (ledger, order) => { const id = ledger.begin('a', order); if (id !== null) ledger.admit('a', id); return id; };
+// The model moves on: n finished steps unrelated to anything stopped.
+const moveOn = (ledger, n, goalRevision = 1) => { for (let i = 0; i < n; i++) ledger.end('a', started(ledger, { goalRevision, verb: 'craft', target: { item: `other_${Math.random()}` }, why: 'x' }), { result: { state: 'SUCCEEDED' } }); };
 
 // orders.ledger: a step something else stopped is kept and offered back as stoppedOrder until the model names it again.
 // In the 20 Dec from-scratch games 387 plan orders were cut and 80 never picked up again; the stop was echoed once.
@@ -22,6 +25,7 @@ test('who stopped a step, read from its end', () => {
 	assert.equal(stoppedBy({ state: 'FAILED', reasonCode: 'SEARCH_STALLED' }), 'stall_stop');
 	assert.equal(stoppedBy({ state: 'CANCELLED', reasonCode: 'CANCELLED' }), 'coordinator');
 	assert.equal(stoppedBy({ state: 'RUNNING', interruptedBy: 'danger' }), 'danger', 'a blocking step danger handed back early');
+	assert.equal(stoppedBy({ state: 'FAILED', reasonCode: 'AGENT_DEAD' }), 'death', 'the body\'s death result can beat the death dispose');
 	assert.equal(stoppedBy({ state: 'FAILED', reasonCode: 'WATER_AHEAD' }), null, 'a walk refused at water is a route to change, not a stop');
 	assert.equal(stoppedBy({ state: 'FAILED', reasonCode: 'NO_ROUTE' }), null, 'a plain failure is the model\'s to read, not a stop');
 	assert.equal(stoppedBy({ state: 'SUCCEEDED', reasonCode: 'ARRIVED' }), null);
@@ -38,7 +42,7 @@ test('the same order: one item, or a place within a few blocks', () => {
 test('a stopped order is offered back once the model has moved on without it, until it names it again', () => {
 	const time = clock();
 	const ledger = new OrderLedger({ now: time.now });
-	const walk = ledger.begin('a', { goalRevision: 1, verb: 'travel_to', target: { x: 100, y: 64, z: 0 }, why: 'to the drops' });
+	const walk = started(ledger, { goalRevision: 1, verb: 'travel_to', target: { x: 100, y: 64, z: 0 }, why: 'to the drops' });
 	assert.equal(ledger.stoppedOrder('a', 1), null, 'a running order is not offered');
 	assert.equal(ledger.end('a', walk, { result: { state: 'FAILED', reasonCode: 'HOSTILE_NEAR' } }), 'stopped');
 	assert.equal(ledger.stoppedOrder('a', 1), null, 'just stopped: the model usually takes it up itself');
@@ -48,21 +52,21 @@ test('a stopped order is offered back once the model has moved on without it, un
 	time.advance(30_000);
 	assert.deepEqual(ledger.stoppedOrder('a', 1), { verb: 'travel_to', target: { x: 100, y: 64, z: 0 }, why: 'to the drops', stoppedBy: 'danger', reasonCode: 'HOSTILE_NEAR', secondsAgo: 30 });
 	assert.equal(ledger.stoppedOrder('a', 2), null, 'another goal never sees it');
-	ledger.begin('a', { goalRevision: 1, verb: 'travel_to', target: { x: 98, y: 64, z: 3 }, why: 'back to the drops' });
+	started(ledger, { goalRevision: 1, verb: 'travel_to', target: { x: 98, y: 64, z: 3 }, why: 'back to the drops' });
 	assert.equal(ledger.stoppedOrder('a', 1), null, 'named again: taken up');
 	assert.equal(ledger.entries('a')[0].status, 'taken_up');
 });
 
 test('own changes, plain failures, finished work and escapes are never offered', () => {
 	const ledger = new OrderLedger({ now: clock().now });
-	const dig = ledger.begin('a', { goalRevision: 1, verb: 'dig_to', target: { x: 0, y: 12, z: 0 }, why: 'down' });
+	const dig = started(ledger, { goalRevision: 1, verb: 'dig_to', target: { x: 0, y: 12, z: 0 }, why: 'down' });
 	ledger.stopping('a', dig, 'model');
 	assert.equal(ledger.end('a', dig, { result: { state: 'CANCELLED', reasonCode: 'CANCELLED' } }), 'changed');
-	const walk = ledger.begin('a', { goalRevision: 1, verb: 'travel_to', target: { x: 50, y: 64, z: 0 }, why: 'walk' });
+	const walk = started(ledger, { goalRevision: 1, verb: 'travel_to', target: { x: 50, y: 64, z: 0 }, why: 'walk' });
 	assert.equal(ledger.end('a', walk, { result: { state: 'FAILED', reasonCode: 'NO_ROUTE' } }), 'failed');
-	const iron = ledger.begin('a', { goalRevision: 1, verb: 'obtain', target: { item: 'iron_ingot', count: 3 }, why: 'iron' });
+	const iron = started(ledger, { goalRevision: 1, verb: 'obtain', target: { item: 'iron_ingot', count: 3 }, why: 'iron' });
 	assert.equal(ledger.end('a', iron, { result: { state: 'INTERRUPTED', reasonCode: 'DANGER', held: 3, asked: 3 } }), 'finished', 'already held what it asked for');
-	assert.equal(ledger.begin('a', { goalRevision: 1, verb: 'escape', target: {}, why: 'out' }), null);
+	assert.equal(started(ledger, { goalRevision: 1, verb: 'escape', target: {}, why: 'out' }), null);
 	moveOn(ledger, GRACE_ORDERS);
 	assert.equal(ledger.stoppedOrder('a', 1), null);
 });
@@ -70,7 +74,7 @@ test('own changes, plain failures, finished work and escapes are never offered',
 test('an offer ends after KEEP_MS or LATER_ORDERS other steps, and the oldest goes first', () => {
 	const time = clock();
 	const ledger = new OrderLedger({ now: time.now });
-	const stop = (verb, target) => ledger.end('a', ledger.begin('a', { goalRevision: 1, verb, target, why: verb }), { result: { state: 'INTERRUPTED', reasonCode: 'NIGHT', held: 1, asked: 4 } });
+	const stop = (verb, target) => ledger.end('a', started(ledger, { goalRevision: 1, verb, target, why: verb }), { result: { state: 'INTERRUPTED', reasonCode: 'NIGHT', held: 1, asked: 4 } });
 	stop('obtain', { item: 'oak_log', count: 4 });
 	time.advance(1_000);
 	stop('obtain', { item: 'cobblestone', count: 8 });
@@ -85,9 +89,22 @@ test('an offer ends after KEEP_MS or LATER_ORDERS other steps, and the oldest go
 	assert.equal(ledger.stoppedOrder('a', 1), null, 'the model has moved on');
 });
 
+test('a refused or NOT_STARTED call neither takes a stopped order up nor counts as a step begun', () => {
+	const ledger = new OrderLedger({ now: clock().now });
+	const walk = started(ledger, { goalRevision: 1, verb: 'travel_to', target: { x: 100, y: 64, z: 0 }, why: 'to the drops' });
+	ledger.end('a', walk, { result: { state: 'FAILED', reasonCode: 'HOSTILE_NEAR' } });
+	const retry = ledger.begin('a', { goalRevision: 1, verb: 'travel_to', target: { x: 100, y: 64, z: 0 }, why: 'again' });
+	ledger.end('a', retry, { error: Object.assign(new Error('busy'), { code: 'ACTION_BUSY' }) });
+	const queued = ledger.begin('a', { goalRevision: 1, verb: 'obtain', target: { item: 'bread' }, why: 'food' });
+	ledger.end('a', queued, { result: { state: 'NOT_STARTED', reasonCode: 'PREDECESSOR_NOT_SUCCEEDED' } });
+	assert.deepEqual(ledger.entries('a').map(row => [row.verb, row.status, row.laterOrders]), [['travel_to', 'stopped', 0]]);
+	moveOn(ledger, GRACE_ORDERS);
+	assert.equal(ledger.stoppedOrder('a', 1).why, 'to the drops');
+});
+
 test('a death keeps the order for the next life; removal forgets it', () => {
 	const ledger = new OrderLedger({ now: clock().now });
-	const walk = ledger.begin('a', { goalRevision: 1, verb: 'travel_to', target: { x: 5, y: 64, z: 5 }, why: 'home' });
+	const walk = started(ledger, { goalRevision: 1, verb: 'travel_to', target: { x: 5, y: 64, z: 5 }, why: 'home' });
 	ledger.stopping('a', walk, 'death');
 	ledger.end('a', walk, { error: Object.assign(new Error('gone'), { code: 'NATIVE_ACTION_CANCELLED' }) });
 	moveOn(ledger, GRACE_ORDERS);
@@ -174,6 +191,67 @@ test('switch on: a death during a walk keeps it for the next life', async t => {
 	h.runtime.updateObservation(record, sample(), { eventSequence: 60 });
 	await h.moveOn(GRACE_ORDERS);
 	assert.equal(h.view().stoppedOrder?.stoppedBy, 'death');
+});
+
+test('switch on: a walk the model stops itself, by cancel or replace, is never offered; a refused cancel changes nothing', async t => {
+	const h = await harness(t, 'on');
+	const to = (x) => h.run(normalizeMinecraftToolCall('do_step', { verb: 'travel_to', target: { x, y: 64, z: 900 }, why: `to ${x}` }));
+	const first = await to(1_000);
+	const cancelling = h.run({ kind: 'cancel_action', actionId: first.actionId, goalRevision: 1 });
+	await h.end(first.actionId, 'CANCELLED', 'ACTION_CANCELLED');
+	await cancelling;
+	await h.moveOn(GRACE_ORDERS);
+	assert.equal(h.view().stoppedOrder, undefined, 'a cancel is the model\'s own change of plan');
+	const second = await to(2_000);
+	const replacing = h.run({ kind: 'replace_action', actionId: second.actionId, goalRevision: 1, actionType: 'wait', arguments: { durationMs: 1 } });
+	await new Promise(resolve => setTimeout(resolve, 5));
+	await h.end(second.actionId, 'CANCELLED', 'ACTION_CANCELLED');
+	const replacement = h.commands.filter(row => row.type === 'action_command').at(-1).payload.actionId;
+	await h.end(replacement, 'SUCCEEDED', 'WAITED');
+	await replacing;
+	await h.moveOn(GRACE_ORDERS);
+	assert.equal(h.view().stoppedOrder, undefined, 'so is a replace');
+	// A cancel refused for a stale goal revision leaves the walk running; when the body then stops it, it is offered.
+	const third = await to(3_000);
+	await assert.rejects(h.run({ kind: 'cancel_action', actionId: third.actionId, goalRevision: 0 }));
+	await h.end(third.actionId, 'FAILED', 'HOSTILE_NEAR');
+	await h.moveOn(GRACE_ORDERS);
+	assert.equal(h.view().stoppedOrder?.stoppedBy, 'danger');
+});
+
+test('switch on: a call that never started does not count toward the grace', async t => {
+	const h = await harness(t, 'on');
+	const walking = await h.walk();
+	await h.end(walking.actionId, 'FAILED', 'HOSTILE_NEAR');
+	const queued = await h.run(normalizeMinecraftToolCall('do_step', { verb: 'travel_to', target: { x: -900, y: 64, z: 0 }, why: 'after it', after: walking.actionId }));
+	assert.equal(queued.state, 'NOT_STARTED');
+	await h.moveOn(GRACE_ORDERS - 1);
+	assert.equal(h.view().stoppedOrder, undefined, 'one real step since, not two');
+	await h.moveOn(1);
+	assert.equal(h.view().stoppedOrder?.verb, 'travel_to');
+});
+
+test('switch on: an escape that stops a walk files it as stopped by the escape', async t => {
+	const h = await harness(t, 'on');
+	const walking = await h.walk();
+	const escaping = h.run(normalizeMinecraftToolCall('do_step', { verb: 'escape', target: {}, why: 'drowning' }));
+	await new Promise(resolve => setTimeout(resolve, 5));
+	await h.end(walking.actionId, 'CANCELLED', 'ACTION_CANCELLED');
+	const escaped = await escaping;
+	if (typeof escaped?.actionId === 'string' && escaped.actionId !== walking.actionId) await h.end(escaped.actionId, 'SUCCEEDED', 'ESCAPED');
+	await h.moveOn(GRACE_ORDERS);
+	assert.deepEqual([h.view().stoppedOrder?.verb, h.view().stoppedOrder?.stoppedBy], ['travel_to', 'escape']);
+});
+
+test('switch on: a foreground obtain danger interrupts is offered with how far it got, and only within its goal', async t => {
+	const h = await harness(t, 'on');
+	h.runtime.interruptBlockingTool(record.agentId, { armNext: true });
+	const obtained = await h.run(normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item: 'oak_log', count: 4 }, why: 'wood' }));
+	assert.equal(obtained.state, 'INTERRUPTED');
+	await h.moveOn(GRACE_ORDERS);
+	const offered = h.view().stoppedOrder;
+	assert.deepEqual([offered?.verb, offered?.stoppedBy, offered?.reasonCode, offered?.held, offered?.asked], ['obtain', 'danger', 'DANGER', 0, 4]);
+	assert.equal(h.runtime.decorateObservation({ ...record, goalRevision: 2 }, sample(), { deliver: false }).stoppedOrder, undefined, 'a new goal does not see it');
 });
 
 test('an oversized observe result keeps stoppedOrder when it is compacted', () => {

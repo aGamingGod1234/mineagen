@@ -13,10 +13,10 @@ import { FAILURE_CODES } from './failure-codes.mjs';
  * never offered; neither is a plain failure (the model reads that as its lastResult) nor a step that already held what
  * it asked for.
  */
-// Replaying the 20 Dec games through the ledger: an offer from the moment of the stop sat in 26% of the model's views,
+// Replaying the 20 Dec games through the ledger: an offer from the moment of the stop sat in 28% of the model's views,
 // mostly orders it took up again itself within a minute. Waiting until it has begun GRACE_ORDERS other steps without
 // taking the order up keeps all 3 of the hand-read drops a do_step can carry and 45 of the 80 never-picked-up orders,
-// at 10% of views; waiting minutes or turns instead lost drops or barely cut the self-restarts.
+// at 12% of views; waiting minutes or turns instead lost drops or barely cut the self-restarts.
 export const GRACE_ORDERS = 2;
 export const KEEP_MS = 5 * 60_000;
 export const LATER_ORDERS = 3;
@@ -26,7 +26,7 @@ const TARGET_TEXT = 160;
 const UNRECORDED_VERBS = new Set(['escape']);
 // Coordinator and body stops that are not in the failure table's threat category.
 const STOP_CODES = new Map([['NEEDED_ORE_IN_REACH', 'ore_lead'], ['SEARCH_STALLED', 'stall_stop'], ['DANGER', 'danger'], ['HELD_BY_REFLEX', 'reflex'],
-	['NIGHT', 'night'], ['FIND_NIGHT', 'night']]);
+	['NIGHT', 'night'], ['FIND_NIGHT', 'night'], ['AGENT_DEAD', 'death']]);
 // A walk or dig that will not go on into water or lava is a route the model has to change, read as its lastResult.
 const ROUTE_CODES = new Set(['WATER_AHEAD', 'LAVA_AHEAD', 'TUNNEL_FLOODED']);
 const LIFECYCLE_CODES = new Set(['NATIVE_ACTION_CANCELLED', 'STALE_NATIVE_TOOL', 'NATIVE_PROGRAM_CANCELLED']);
@@ -87,18 +87,29 @@ export class OrderLedger {
 		return book;
 	}
 
-	/** A step the model began; a stopped step it names again is taken up. Returns the order's id, or null when unrecorded. */
+	/** A step the model called. Returns the order's id, or null when unrecorded. It counts once admitted. */
 	begin(agentId, { goalRevision, verb, target = null, why = null }) {
 		if (UNRECORDED_VERBS.has(verb)) return null;
 		const book = this.#book(agentId);
-		const order = { id: ++this.#sequence, goalRevision, verb, target: compactTarget(target), why, startedAt: this.#now(), status: 'running', by: null };
+		const order = { id: ++this.#sequence, goalRevision, verb, target: compactTarget(target), why, startedAt: this.#now(), status: 'running', by: null, admitted: false };
+		book.current.set(order.id, order);
+		return order.id;
+	}
+
+	/**
+	 * The step went to the body (not refused, not NOT_STARTED): a stopped step it names again is taken up, and every other
+	 * stopped step of its goal counts one more step begun since.
+	 */
+	admit(agentId, id) {
+		const book = this.#agents.get(agentId);
+		const order = book?.current.get(id);
+		if (order === undefined || order.admitted) return;
+		order.admitted = true;
 		for (const entry of book.entries) {
-			if (entry.status !== 'stopped' || entry.goalRevision !== goalRevision) continue;
+			if (entry.status !== 'stopped' || entry.goalRevision !== order.goalRevision) continue;
 			if (sameOrder(entry, order)) entry.status = 'taken_up';
 			else entry.laterOrders += 1;
 		}
-		book.current.set(order.id, order);
-		return order.id;
 	}
 
 	/** Who is about to stop the running order (a cancel or a replacement): its end is put down to them. */
@@ -119,7 +130,8 @@ export class OrderLedger {
 		else if (order.by === 'model') return 'changed';
 		else by = order.by ?? (error !== null && LIFECYCLE_CODES.has(error?.code) ? 'lifecycle' : stoppedBy(result));
 		if (by === null) return result?.state === 'SUCCEEDED' || result?.held >= result?.asked ? 'finished' : 'failed';
-		book.entries.push({ ...order, status: 'stopped', by, reasonCode, stoppedAt: this.#now(), laterOrders: 0,
+		const { admitted: _admitted, ...kept } = order;
+		book.entries.push({ ...kept, status: 'stopped', by, reasonCode, stoppedAt: this.#now(), laterOrders: 0,
 			...(Number.isFinite(result?.held) && Number.isFinite(result?.asked) ? { held: result.held, asked: result.asked } : {}) });
 		while (book.entries.length > KEPT) book.entries.shift();
 		return 'stopped';
