@@ -3,8 +3,8 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import static dev.agaminggod.mineagen.verification.Verify.check;
 
 /**
- * A retrace leg up the trip's own dug stairs: the body on the step at 6,21,1 jumps to the next footstep 6,22,0, one block
- * up and one across. The waypoint counts as reached only once the body stands on it, never mid-jump over the step below.
+ * A retrace leg up the trip's own dug stairs: the waypoint one block up and one across counts as reached only once the
+ * body stands on it, never mid-jump over the step below.
  */
 public final class RetraceArrivalVerification {
 	public static int verify() {

@@ -4,7 +4,7 @@ import com.google.gson.JsonObject;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 
-/** 1b: the Watcher's kill row and entity_killed's position, gated on killFacts. */
+/** The Watcher's kill row and entity_killed's position, gated on killFacts. */
 public final class KillRowVerification {
 	private KillRowVerification() {
 	}

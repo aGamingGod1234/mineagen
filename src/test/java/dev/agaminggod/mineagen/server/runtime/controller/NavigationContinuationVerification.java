@@ -187,8 +187,8 @@ public final class NavigationContinuationVerification {
 	}
 
 	/**
-	 * pick_up_item walks only a route that reaches its drop over seen cells: a route ending at unseen cells is never
-	 * walked; the body looks toward the drop (the bounded observation replans) and then hands back NO_SEEN_ROUTE.
+	 * pick_up_item walks only a route that reaches its drop over seen cells; otherwise the body looks toward the drop and
+	 * then hands back NO_SEEN_ROUTE.
 	 */
 	private static void verifySeenRouteOnly() throws ReflectiveOperationException {
 		FixturePlayer player = player();

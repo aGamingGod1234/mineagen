@@ -14,8 +14,7 @@ public final class SwimOutVerification {
 
 	public static int verify() {
 		assertions = 0;
-		// Recorded beaches (8 fresh games): the bank cell at y62 is a one-deep shallow; the body bobbed at y62.5-63.1 in
-		// its column with jump held and never landed, so it never counted as out.
+		// A one-deep shallow bank: a body bobbing at y62.5-63.1 in its column with jump held never lands, so never counts as out.
 		check(ServerTravelController.settleOnBank(false, 0.3D, 62, 62.5D), "bobbing over a shallow bank: let go of jump and stand on the bed");
 		check(ServerTravelController.settleOnBank(false, 0.5D, 62, 62.0D), "on the bed of the bank: stay down");
 		check(!ServerTravelController.settleOnBank(false, 0.3D, 63, 62.5D), "a bank a block above the feet is climbed: keep jumping");
@@ -65,7 +64,7 @@ public final class SwimOutVerification {
 		check(ServerTravelController.underWater(50, true, Double.NaN, false, Double.NaN, false) == ServerTravelController.SwimStep.STOP,
 				"at the reserve with nothing found: stop");
 
-		// The last step into a lit portal: walked in from up to 2 above its floor (lava-gate-1 stood 1.2 above, 1 block off).
+		// The last step into a lit portal: walked in from up to 2 above its floor.
 		check(ServerTravelController.nudgesIntoPortal(1.3D * 1.3D + 0.1D * 0.1D, 1.2D), "1.2 above the floor, 1.3 blocks across: walk in");
 		check(ServerTravelController.nudgesIntoPortal(1.0D, -0.5D), "half a block below the floor: walk in, as before");
 		check(!ServerTravelController.nudgesIntoPortal(1.0D, 2.6D), "on the frame's top, 2.6 above: no walk in (a fall onto the frame)");
@@ -119,8 +118,7 @@ public final class SwimOutVerification {
 		WalkabilityView unseen = view(cell -> cell.x() <= 2 ? (cell.y() <= 64 ? WalkabilityView.Cell.WATER : WalkabilityView.Cell.CLEAR) : WalkabilityView.Cell.UNLOADED);
 		check(ServerTravelController.dropAhead(unseen, 1.5D, 64, 0.5D, -90.0F), "unseen terrain ahead is not swum into blind");
 
-		// Across water toward the target (gate B-5's beach): from the sand (x <= 2, feet at y 64) east into the sea, whose
-		// surface is at y 63 one block down from the feet.
+		// Across water toward the target: from the sand (x <= 2, feet at y 64) east into the sea, whose surface is at y 63.
 		WalkabilityView beach = view(cell -> cell.x() <= 2 ? (cell.y() <= 63 ? WalkabilityView.Cell.SAFE_SUPPORT : WalkabilityView.Cell.CLEAR)
 				: cell.y() <= 55 ? WalkabilityView.Cell.SAFE_SUPPORT : cell.y() <= 63 ? WalkabilityView.Cell.WATER : WalkabilityView.Cell.CLEAR);
 		check(ServerTravelController.waterAhead(beach, 1.5D, 64, 0.5D, -90.0F), "the sea a step ahead of the sand: wade in");

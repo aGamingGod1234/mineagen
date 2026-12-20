@@ -366,8 +366,7 @@ public final class SeenNavigationVerification {
 			MinecraftNavigationWorld sweptView = new MinecraftNavigationWorld(swept, new SeenTerrain.Reader<>(new SeenTerrain.Memory<>(), sweptSight, 1L, null));
 			check(sweptView.canJumpUp(new GridPosition(0, 64, 0), new GridPosition(1, 65, 1)) == (Boolean) sweptCase[2], (String) sweptCase[3]);
 		}
-		// D1's retained motion: drop from y58 to y56, jump, hit basalt, then fall to lava at y50.
-		// The route itself was not retained. Reproduce the unchecked gap edge with that six-block lava shaft.
+		// A drop from y58 to y56, a jump into basalt, then a fall to lava at y50: the unchecked gap edge over a six-block lava shaft.
 		World trench = new World();
 		trench.states.put(new BlockPos(1, 63, 0), Blocks.AIR.defaultBlockState());
 		trench.states.put(new BlockPos(1, 57, 0), Blocks.LAVA.defaultBlockState());

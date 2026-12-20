@@ -83,8 +83,7 @@ public final class SeenHazardAdoptionVerification {
 		new SeenTerrain.Reader<>(memory, world, 0L, null).known(2, 65, 0);
 		world.sight = false;
 		world.states.put(pool, Blocks.AIR.defaultBlockState());
-		// (Block tags are not bound in core checks, so the lava class itself is HazardExits.classify's own test; here the
-		// remembered state and the solid/open classes carry the proof.)
+		// Block tags are not bound in core checks, so the lava class itself is HazardExits.classify's own test.
 		SeenTerrain.Reader<BlockState> later = new SeenTerrain.Reader<>(memory, world, 60L, null);
 		HazardExits.Cells hazard = SeenHazardTerrain.over(later, world);
 		check(hazard.at(2, 65, 0) != HazardExits.Cell.UNKNOWN && later.known(2, 65, 0).is(Blocks.LAVA),

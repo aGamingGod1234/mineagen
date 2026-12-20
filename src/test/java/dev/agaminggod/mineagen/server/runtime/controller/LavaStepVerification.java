@@ -16,10 +16,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 /**
- * Nether lava safety. Lava killed 10 agents in 7 of 22 games, 6 with no mob near: same-level
- * walk-ins and floods. Pins the contract's lava rules: the step guard refuses a move whose coast to a stop would touch
- * lava at the body's own level and nothing else; the seal picks a face to place against; navigation routes go round
- * cells lava fills next (a body already in the flow may still walk out); a bridge over a lava sea still plans.
+ * Nether lava safety: the step guard refuses a move whose coast to a stop would touch lava at the body's own level and
+ * nothing else; the seal picks a face to place against; navigation routes go round cells lava fills next (a body already
+ * in the flow may still walk out); a bridge over a lava sea still plans.
  */
 public final class LavaStepVerification {
 	private static int assertions;
@@ -65,7 +64,7 @@ public final class LavaStepVerification {
 		return assertions;
 	}
 
-	/** Floor of netherrack at y 63 everywhere, air above, with the cells set. */
+	/** Floor of netherrack at y 63 everywhere, air above. */
 	private static final class Room {
 		final Map<Long, BlockState> blocks = new HashMap<>();
 
@@ -81,13 +80,12 @@ public final class LavaStepVerification {
 		}
 	}
 
-	/** The player's 0.6 x 1.8 box with its feet centred at (x, 64, z). */
 	private static AABB body(double x, double z) {
 		return new AABB(x - 0.3D, 64.0D, z - 0.3D, x + 0.3D, 65.8D, z + 0.3D);
 	}
 
 	private static void verifyStepGuard() {
-		// A lava source at the feet two cells east of the body's cell, level with the walk.
+		// A lava source two cells east, level with the walk.
 		Room room = new Room().set(2, 64, 0, LAVA);
 		LavaStep.Read read = room::at;
 		double[] east = {1.0D, 0.0D}, north = {0.0D, -1.0D};
@@ -112,8 +110,8 @@ public final class LavaStepVerification {
 		Room thin = new Room().set(2, 64, 0, LAVA.setValue(LiquidBlock.LEVEL, 7));
 		check(LavaStep.refused(thin::at, body(1.5D, 0.5D), WALK, 0.0D, east, ACCELERATION) != null,
 				"a thin flowing edge on the floor is refused");
-		// A sprint jump east from two cells short of a lava strip at the feet comes down in it: refused. A wall over the
-		// way stops the jump first; a jump along the strip lands on the floor.
+		// A sprint jump from two cells short of a lava strip comes down in it: refused. A wall over the way stops the jump
+		// first; a jump along the strip lands on the floor.
 		Room strip = new Room();
 		for (int x = 3; x <= 5; x++) for (int z = -3; z <= 3; z++) strip.set(x, 64, z, LAVA);
 		check(new BlockPos(3, 64, 0).equals(jump(strip::at, body(0.5D, 0.5D), east, true)),
@@ -198,13 +196,12 @@ public final class LavaStepVerification {
 		check(!MinecraftNavigationWorld.lavaContact(read, 0, 32, 0), "nor does lava flow into it");
 	}
 
-	/** Council r1 item 1: a held jump's second grounded take-off is judged like the first. */
+	/** A held jump's second grounded take-off is judged like the first. */
 	private static void verifyHeldJump() {
 		check(BrinkGuard.checksJumpLanding(true, false, true, false), "every grounded take-off with jump held is checked, a held jump's second hop too");
 		check(!BrinkGuard.checksJumpLanding(true, false, false, false), "an airborne tick is no take-off");
 		check(!BrinkGuard.checksJumpLanding(true, false, true, true), "a fire-resistant body is not held");
 		check(!BrinkGuard.checksJumpLanding(false, false, true, false), "no jump, nothing to check");
-		// The first hop landed safely two cells short of the strip; the second take-off from there comes down in it.
 		Room strip = new Room();
 		for (int x = 5; x <= 7; x++) for (int z = -3; z <= 3; z++) strip.set(x, 64, z, LAVA);
 		double[] east = {1.0D, 0.0D};
@@ -213,7 +210,7 @@ public final class LavaStepVerification {
 				"the second take-off of the held jump toward the strip is refused");
 	}
 
-	/** Council r1 item 2: refusal, replan, then a second refusal counts only after the new plan's own keys. */
+	/** Refusal, replan, then a second refusal counts only after the new plan's own keys. */
 	private static void verifySecondRefusal() {
 		int first = 100;
 		check(!ServerNavigationController.secondLavaRefusal(first + 1, -1), "the leased old keys refused on the next tick are no second refusal");
@@ -223,7 +220,7 @@ public final class LavaStepVerification {
 		check(ServerNavigationController.secondLavaRefusal(keys + 1, keys), "the new plan's keys refused at the same cell: the second refusal");
 	}
 
-	/** Council r1 item 3: the lava-fills cache is read again each frame (spread into a dry cell, then plugged). */
+	/** The lava-fills cache is read again each frame (spread into a dry cell, then plugged). */
 	private static void verifyFrameRereadsLava() {
 		SeenNavigationVerification.World world = new SeenNavigationVerification.World();
 		var memory = new dev.agaminggod.mineagen.server.perception.SeenTerrain.Memory<BlockState>();
@@ -238,7 +235,7 @@ public final class LavaStepVerification {
 		check(!view.lavaFillsNext(cell), "a plugged source no longer marks the cell on the frame after");
 	}
 
-	/** Council r1 item 4: a fence post the box only clips the cell of is no wall in front of lava. */
+	/** A fence post the box only clips the cell of is no wall in front of lava. */
 	private static void verifyFencePost() {
 		BlockState fence = Blocks.OAK_FENCE.defaultBlockState();
 		Room room = new Room().set(2, 64, 0, fence).set(2, 64, 1, LAVA);
@@ -250,7 +247,7 @@ public final class LavaStepVerification {
 				"a post straight ahead still stops the body before lava past it");
 	}
 
-	/** Council r1 item 5: keys that brake toward lava the slide reaches anyway are kept. */
+	/** Keys that brake toward lava the slide reaches anyway are kept. */
 	private static void verifyBrakingKeys() {
 		Room room = new Room().set(2, 64, 0, LAVA);
 		double fast = 0.4D;
@@ -262,7 +259,7 @@ public final class LavaStepVerification {
 				"a sideways key that does not brake is still refused");
 	}
 
-	/** Council r1 item 6: a walk places a seal only with its caller's permission; travel_to build:false never does. */
+	/** A walk places a seal only with its caller's permission; travel_to build:false never does. */
 	private static void verifySealPermission() {
 		java.util.function.BiPredicate<net.minecraft.server.level.ServerPlayer, BlockPos> any = (player, cell) -> true;
 		java.util.function.BiPredicate<net.minecraft.server.level.ServerPlayer, BlockPos> none = (player, cell) -> false;
@@ -274,7 +271,7 @@ public final class LavaStepVerification {
 		check(ServerNavigationController.sealPermissionRefusal(any, null, cell) == null, "a permitted cell may be sealed");
 	}
 
-	/** Council r1 item 7: a tunnel plug of lava beside the body backs off when no click lands within 8 ticks. */
+	/** A tunnel plug of lava beside the body backs off when no click lands within 8 ticks. */
 	private static void verifyTunnelPlugBackOff() {
 		int limit = ServerTravelController.PLUG_BESIDE_TICKS;
 		check(!ServerTravelController.plugGivesUp(true, limit, false), "lava beside the body: a few ticks to turn and click");
@@ -283,7 +280,7 @@ public final class LavaStepVerification {
 		check(!ServerTravelController.plugGivesUp(false, limit + 1, false), "lava farther down the tunnel keeps the 2 s plug");
 	}
 
-	/** Council r1 item 8: every usable face in preference order (floor top, sides, ceiling). */
+	/** Every usable seal face in preference order (floor top, sides, ceiling). */
 	private static void verifySealFaceOrder() {
 		BlockPos lava = new BlockPos(2, 64, 0);
 		Predicate<BlockPos> floorAndWest = pos -> pos.getY() <= 63 || pos.equals(new BlockPos(1, 64, 0)) || pos.equals(new BlockPos(2, 65, 0));
@@ -291,7 +288,7 @@ public final class LavaStepVerification {
 		check(faces.equals(java.util.List.of(Direction.UP, Direction.EAST, Direction.DOWN)), "faces in order: floor top, the side, the ceiling: " + faces);
 	}
 
-	/** Council r1 item 9: the exemption is the flow region the body stands in; a wide flow still lets it walk out. */
+	/** The exemption is the flow region the body stands in; a wide flow still lets it walk out. */
 	private static void verifyWideFlowEscape() {
 		Predicate<GridPosition> wide = p -> p.y() == 64 && Math.abs(p.x()) <= 3 && Math.abs(p.z()) <= 12;
 		GridPosition start = new GridPosition(0, 64, 0);
@@ -303,7 +300,7 @@ public final class LavaStepVerification {
 		check(!found(dry) || !crosses(dry, beyond), "a body on dry ground never enters the flow: " + dry.outcome());
 	}
 
-	/** Council r2 item 4: a body sliding along a wall keeps its other component and is refused lava beside the wall. */
+	/** A body sliding along a wall keeps its other component and is refused lava beside the wall. */
 	private static void verifyWallSlide() {
 		Room room = new Room().set(1, 64, 1, LAVA);
 		for (int z = -3; z <= 3; z++) { room.set(2, 64, z, STONE); room.set(2, 65, z, STONE); }
@@ -315,7 +312,7 @@ public final class LavaStepVerification {
 		check(LavaStep.refused(dry::at, body(1.5D, 0.5D), WALK, WALK, southEast, ACCELERATION) == null, "the same slide on dry floor is allowed");
 	}
 
-	/** Council r2 item 5: the jump's whole path counts, under a low ceiling too, and ground ticks of a held jump are judged. */
+	/** The jump's whole path counts, under a low ceiling too, and ground ticks of a held jump are judged. */
 	private static void verifyJumpPath() {
 		double[] east = {1.0D, 0.0D};
 		Room strip = new Room();
@@ -332,7 +329,7 @@ public final class LavaStepVerification {
 		check(!BrinkGuard.stepCheckRuns(true, false, false, false), "airborne ticks are the jump's");
 	}
 
-	/** Council r2 items 1 and 2: plug the nearest lava cell first; end plugged only when every cell around is dry. */
+	/** Plug the nearest lava cell first; end plugged only when every cell around is dry. */
 	private static void verifyTunnelLavaScan() {
 		AABB standing = body(0.5D, 0.5D);
 		BlockPos feet = new BlockPos(0, 64, 0);
@@ -352,7 +349,7 @@ public final class LavaStepVerification {
 		check(!ServerTravelController.lavaBeside(java.util.Set.of(new BlockPos(3, 64, 0))::contains, standing), "lava three cells down the tunnel is not beside");
 	}
 
-	/** Council r2 item 3: a seal or plug clears the same gates as a normal placement, for the lava cell and the support. */
+	/** A seal or plug clears the same gates as a normal placement, for the lava cell and the support. */
 	private static void verifyPlacementGates() {
 		BlockPos target = new BlockPos(2, 64, 0), support = new BlockPos(2, 63, 0);
 		java.util.function.Predicate<BlockPos> yes = cell -> true, no = cell -> false;
@@ -364,7 +361,7 @@ public final class LavaStepVerification {
 		check(LavaStep.placementDenied(yes, no, yes, false, target, support) != null, "a support out of interaction range is refused");
 	}
 
-	/** Council r3 item 1: a jump angled into a wall slides along it and is judged the whole way. */
+	/** A jump angled into a wall slides along it and is judged the whole way. */
 	private static void verifyJumpAlongWall() {
 		// An east-west tunnel one wide and two high at z 0; the body flush against its north wall.
 		Room tunnel = new Room();
@@ -386,7 +383,7 @@ public final class LavaStepVerification {
 		check(jump(new Room()::at, body(1.5D, 0.5D), southEast, true) == null, "the same jump on open floor passes");
 	}
 
-	/** Council r3 item 2: the cells beside the body come from its hitbox (a body on a bottom slab spans three rows). */
+	/** The cells beside the body come from its hitbox (a body on a bottom slab spans three rows). */
 	private static void verifySlabFooting() {
 		AABB onSlab = new AABB(0.2D, 64.5D, 0.2D, 0.8D, 66.3D, 0.8D);
 		BlockPos cutFeet = new BlockPos(0, 64, 0);
@@ -398,24 +395,23 @@ public final class LavaStepVerification {
 				"one still wet: no TUNNEL_LAVA_PLUGGED (the upper head cell is in the scan)");
 	}
 
-	/** Council r3 item 3: the 8-tick beside deadline is not restarted by a new plug target while lava stays beside. */
+	/** The 8-tick beside deadline is not restarted by a new plug target while lava stays beside. */
 	private static void verifyBesideClock() {
 		int ticks = 0;
 		for (int tick = 0; tick < 5; tick++) ticks = ServerTravelController.besideTicks(ticks, true);
-		// The plug retargets here (a new nearest cell); the clock is the body's, not the target's.
+		// A new nearest plug target here; the clock is the body's, not the target's.
 		for (int tick = 0; tick < 4; tick++) ticks = ServerTravelController.besideTicks(ticks, true);
 		check(ServerTravelController.plugGivesUp(true, ticks, false), "5 + 4 ticks beside across a retarget with no block placed: back off");
 		check(ServerTravelController.besideTicks(ticks, false) == 0, "no lava beside: the clock starts over");
 	}
 
-	/** Council r3 item 4: a timeout keeps the pending LAVA_STEP detail. */
 	private static void verifyTimeoutKeepsLavaStep() {
 		String text = ServerTravelController.withLavaStep("The trip's timeoutMs ran out before arrival", "Stopped before stepping into lava at 3,64,0");
 		check(text.contains("LAVA_STEP") && text.contains("3,64,0"), "TRAVEL_TIMEOUT names the lava cell that stopped a leg: " + text);
 		check(ServerTravelController.withLavaStep("ran out", null).equals("ran out"), "no pending stop, no extra text");
 	}
 
-	/** Review: a jump that hits a two-high ceiling stops rising and falls at once, so a thin flow just ahead burns. */
+	/** A jump that hits a two-high ceiling stops rising and falls at once, so a thin flow just ahead burns. */
 	private static void verifyCeilingDrop() {
 		Room room = new Room();
 		for (int x = -3; x <= 8; x++) for (int z = -3; z <= 3; z++) room.set(x, 66, z, STONE);
@@ -424,7 +420,7 @@ public final class LavaStepVerification {
 				"a sprint jump under a two-high ceiling comes down at once and crosses a one-wide level-7 flow at the feet: refused");
 	}
 
-	/** Review: an axis a wall stopped moves again on air control once the body is past the wall. */
+	/** An axis a wall stopped moves again on air control once the body is past the wall. */
 	private static void verifyAirControlPastWall() {
 		// A two-high pillar south-east of the body's corner; lava at head height on a solid ledge past it.
 		Room room = new Room().set(1, 64, 0, STONE).set(1, 65, 0, STONE).set(1, 64, 1, STONE).set(1, 65, 1, LAVA);
@@ -433,7 +429,7 @@ public final class LavaStepVerification {
 				"a sprint jump south-east past the pillar's end drifts east again into the lava: refused");
 	}
 
-	/** Review: a ground slide moves up to a narrow post before its axis stops, and the rest of the slide is judged from there. */
+	/** A ground slide moves up to a narrow post before its axis stops, and the rest of the slide is judged from there. */
 	private static void verifyGroundSlidePastPost() {
 		// An isolated cobblestone wall post (0.25 to 0.75 of its cell) east of the body; lava in the lane south of it.
 		Room room = new Room().set(1, 64, 0, Blocks.COBBLESTONE_WALL.defaultBlockState()).set(1, 64, 1, LAVA);
