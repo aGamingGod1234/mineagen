@@ -47,8 +47,8 @@ test('a count card refuses a plan that stops games once a question is answered, 
 		const problems = gameCardProblems(count(field), plan({ stopWhen: { advancement: 'nether/obtain_blaze_rod' } }), ok);
 		assert.ok(problems.some(p => new RegExp(`save point nether stops a game once its stopWhen advancement question is answered, so the arm that answers sooner plays fewer minutes and its ${field ?? 'deaths'} count is read from a shorter game`).test(p)), String(field));
 		assert.ok(gameCardProblems(count(field), { ...plan({}), stopWhen: { items: { 'minecraft:blaze_rod': 6 } } }, ok).some(p => /stopWhen items question is answered/.test(p)), `${field}: a plan-wide question counts too`);
-		// A stall stop does not score as answered.
-		assert.deepEqual(gameCardProblems(count(field), plan({ stopWhen: { stallMinutes: 30 } }), ok), [], String(field));
+		// A stall stop cuts a stuck arm's game short with fewer deaths, so a count card refuses it too.
+		assert.ok(gameCardProblems(count(field), plan({ stopWhen: { stallMinutes: 30 } }), ok).some(p => new RegExp(`save point nether stops a game after stallMinutes 30 with no progress, so an arm stuck in a loop has its ${field ?? 'deaths'} count read from a shorter game`).test(p)), String(field));
 	}
 });
 

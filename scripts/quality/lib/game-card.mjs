@@ -30,7 +30,11 @@ export function gameCardProblems(card, plan, { newArm, oldArm }) {
 	if (!both.length) problems.push('no save point plays both card arms');
 	for (const [name, point] of both) {
 		if (metric.kind !== 'count' && metric.target && !(point.targets ?? []).includes(metric.target)) problems.push(`save point ${name} does not score ${metric.target}: add it to its targets`);
-		// A stall stop (stallMinutes, startStall) is fine: it does not score as answered.
+		// A stall stop (stallMinutes, startStall) does not score as answered, so it is fine for a milestone. A count card
+		// refuses stallMinutes: a stalled game keeps its known count from a shorter game, so an arm stuck in a death loop
+		// is cut short with fewer deaths and wins pairs against an arm still playing.
+		const stall = (point.stopWhen ?? plan.stopWhen ?? {}).stallMinutes;
+		if (metric.kind === 'count' && stall !== undefined) problems.push(`save point ${name} stops a game after stallMinutes ${stall} with no progress, so an arm stuck in a loop has its ${metric.field ?? 'deaths'} count read from a shorter game and can win pairs while playing worse: drop stallMinutes while a count card is played`);
 		const question = Object.keys(point.stopWhen ?? plan.stopWhen ?? {}).filter(key => ANSWERING_STOPS.includes(key));
 		if (!question.length) continue;
 		const stops = `save point ${name} stops a game once its stopWhen ${question.join(' and ')} question is answered`;
@@ -40,7 +44,7 @@ export function gameCardProblems(card, plan, { newArm, oldArm }) {
 		// A count is read from however long the game played, so the arm that answers sooner plays fewer minutes and scores
 		// fewer deaths and calls whether or not it plays better; even decisionP50Ms then comes from a different stretch of
 		// the game. Every count field is refused rather than reading each one as "on the way to the answer".
-		if (metric.kind === 'count') problems.push(`${stops}, so the arm that answers sooner plays fewer minutes and its ${metric.field ?? 'deaths'} count is read from a shorter game, whether or not it plays better: drop that stopWhen while a count card is played (stallMinutes may stay)`);
+		if (metric.kind === 'count') problems.push(`${stops}, so the arm that answers sooner plays fewer minutes and its ${metric.field ?? 'deaths'} count is read from a shorter game, whether or not it plays better: drop that stopWhen while a count card is played`);
 	}
 	const plannedPairs = both.reduce((total, [, point]) => total + (point.repeats ?? 0), 0);
 	if (Number.isInteger(card.maxPairs) && plannedPairs < card.maxPairs) problems.push(`the plan has ${plannedPairs} pairs, fewer than the card's maxPairs ${card.maxPairs}: add repeats, or lower maxPairs`);
