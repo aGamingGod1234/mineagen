@@ -228,3 +228,23 @@ test('switch on: facts in a result the model never read are sent again in full n
 	assert.doesNotMatch(on.lookText, /"mode":"changes"/);
 	assert.match(on.lookText, /minecraft:stone/);
 });
+
+test('switch on: a turn we end early still has its tokens billed to the next turn', async (t) => {
+	const h = await harness(t, true);
+	const usage = (inputTokens) => h.transport.emit('notification', { method: 'thread/tokenUsage/updated', params: { threadId: 'thread', tokenUsage: { total: { inputTokens } } } });
+	usage(100);
+	const first = await act(h, async () => STARTED);
+	h.transport.call('step', 'do_step', STEP_ARGS);
+	await flush(); await flush();
+	assert.equal(h.transport.interrupts().length, 1);
+	h.transport.complete('interrupted');
+	await first.promise;
+	// The ended turn's counter arrives after it settled, as Codex often sends it.
+	usage(160);
+	const second = await act(h, async () => ({ state: 'SUCCEEDED' }));
+	usage(230);
+	h.transport.complete();
+	const evidence = (await second.promise).nativeTurn;
+	assert.equal(evidence.tokens.input, 130, 'the ended turn (60) and this turn (70) are both counted');
+	assert.equal(evidence.usage.includesInterruptedTurns, 1);
+});
