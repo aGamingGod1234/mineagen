@@ -2077,7 +2077,7 @@ final class ReflexActions {
 		/** The dragon came near during the hold: the water is taken back now instead of left (see {@link #holdInWater}). */
 		private boolean dragonNear;
 		static final double HOLD_ENDERMAN_RANGE = 16.0D;
-		static final double HOLD_CLOSE_RANGE = 6.0D;
+		static final double HOLD_CLOSE_RANGE = ThreatPerception.WATER_HOLD_MOB_CLOSE;
 		static final double HOLD_DRAGON_RANGE = 24.0D;
 		static final int HOLD_TICKS = 200;
 		static final int CALM_TICKS = 10;
