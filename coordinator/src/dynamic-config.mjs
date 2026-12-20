@@ -1,4 +1,4 @@
-// Coordinator config: CLI arguments, config loading and normalization, and the shared config defaults (moved from dynamic-main.mjs).
+// Coordinator config: CLI arguments, config loading and normalization, and the shared config defaults.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,10 +38,9 @@ export function decisionLogRetention(environment = process.env) {
 	return out;
 }
 /**
- * The budget long runs and checkpoint games give the decision log, so one log covers a whole game. A busy game wrote 4 to
- * 6.5 MiB an hour per bot (measured on a 2-hour archived game), so the 12-hour longest window needs about 80 MiB: 16 MiB
- * files with 7 rolls cap one bot's session at 128 MiB, and four sessions at 512 MiB, small beside a game folder's other
- * traces. Values already in the environment win.
+ * The budget long runs and checkpoint games give the decision log, so one log covers a whole game. A busy game writes
+ * 4 to 6.5 MiB an hour per bot, so the 12-hour longest window needs about 80 MiB: 16 MiB files with 7 rolls cap one bot's
+ * session at 128 MiB, and four sessions at 512 MiB. Values already in the environment win.
  */
 export const LONG_RUN_DECISION_LOG_ENV = Object.freeze({ ARENA_DECISION_LOG_FILE_MB: '16', ARENA_DECISION_LOG_ROLLS: '7', ARENA_DECISION_LOG_SESSIONS: '4', ARENA_DECISION_LOG_QUEUE: '256' });
 export const longRunDecisionLogEnv = (environment = process.env) => Object.fromEntries(Object.entries(LONG_RUN_DECISION_LOG_ENV).filter(([name]) => environment[name] === undefined));

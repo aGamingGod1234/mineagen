@@ -1,6 +1,5 @@
 // eyes.pickup: an eye the model throws itself (act or sequence use_item, not find's throws, which find-eyes.mjs recovers)
-// is watched to where it drops and picked up, as a player walks over to a dropped eye. 8 twelve-eyes games: 36 of 45 throws
-// were the model's own, nothing went back for them, and about 22 dropped eyes were left lying.
+// is watched to where it drops and picked up, as a player walks over to a dropped eye.
 import { getSwitch } from './switches.mjs';
 import { eyesHeld, DROP_SEARCH_BLOCKS, EYE_FLIGHT_BLOCKS, EYE_WATCH_BLOCKS, NO_WAY_CODES } from './find-eyes.mjs';
 import { hostileIsDanger } from './find-search.mjs';
@@ -49,8 +48,7 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 	const eyeEntity = () => (o.entities ?? []).find(r => r.type === 'minecraft:eye_of_ender' && point(r)) ?? null;
 	// A use that put an eye in a portal frame also takes one from the hand. One eye fewer with no frame in sight is a throw
 	// even when its flight was never seen: a sequence that throws and then walks off turns the body away before the eye is
-	// watched (eye rooms: 0 of 5 picked up after a throw-then-walk sequence, the eye 20 blocks behind).
-	// Frames come in blocks, landmarks or the body's block memory (as find-eyes reads them); any of them near is a frame fill.
+	// watched. Frames come in blocks, landmarks or the body's block memory (as find-eyes reads them); any of them near is a frame fill.
 	const frameNear = () => [...(o.blocks ?? []), ...(o.sighted?.blocks ?? []), ...(o.landmarks ?? []), ...(body.known?.(o, /^minecraft:end_portal_frame$/)?.blocks ?? [])]
 		.some(r => r?.blockId === 'minecraft:end_portal_frame' && point(r)
 		&& Math.hypot(r.x + 0.5 - o.player.x, r.z + 0.5 - o.player.z) <= 6);
@@ -119,9 +117,8 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		item = visible();
 		if (!item) return done('not_found');
 	}
-	// By its ground position only: an eye just dropped is often still falling (eye rooms: seen 9 blocks up, and a walk to that
-	// height was refused as NO_ROUTE in 10 of 11 eyes left). A walk that falls short still tries the pickup, which plans its
-	// own way onto a dip or a shore.
+	// By its ground position only: an eye just dropped is often still falling, and a walk to that height is refused as
+	// NO_ROUTE. A walk that falls short still tries the pickup, which plans its own way onto a dip or a shore.
 	const tracked = () => (o.items ?? []).find(r => r.stableId === item.stableId && point(r)) ?? null;
 	let walked = null;
 	if (Math.hypot(item.x - o.player.x, item.z - o.player.z) > 2) {
@@ -131,11 +128,9 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		walked = walk.result;
 		item = tracked() ?? item;
 	}
-	// Close by and still more than a block off: step onto the eye's cell once, as a player walks over an item to take it
-	// (eye rooms: the pickups that left the eye ended 1.4-1.8 blocks off it, the ones that took it within 1.2).
+	// Close by and still more than a block off: step onto the eye's cell once, as a player walks over an item to take it.
 	// Only onto where the eye lies now: one last seen still falling drifts 1.5-2.5 blocks before it lands, and a step to that
-	// old spot walked past it and left it behind the body (eye rooms: 3 of 3 such steps lost the eye). Look down at it once to
-	// see where it lies.
+	// old spot walks past it. Look down at it once to see where it lies.
 	let steppedOn = false, lookedDown = false;
 	const lying = () => { const now = tracked(); return now && Math.abs(now.y - o.player.y) <= 2 ? now : null; };
 	const stepOn = async () => {
