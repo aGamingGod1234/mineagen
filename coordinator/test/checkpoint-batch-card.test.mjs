@@ -116,7 +116,7 @@ test('a verdict that only the read after the batch ended reaches is reported as 
 		writeGames(out, { 'nether-r1-main': 'running', ...notStarted(8, 12) });
 		const watch = gameCardWatch({ card: card(), newArm: 'other', oldArm: 'main', out });
 		await watch.update();
-		assert.deepEqual([watch.reached(), watch.report().verdict, watch.report().pairs], [false, 'NO VERDICT', 0]);
+		assert.deepEqual([watch.reached(), watch.report().verdict, watch.report().pairs], [false, 'RUNNING', 0]);
 		// The batch ended (a signal, STOP): r1's game is relabelled not finished, which reads as unknown, not as the end.
 		writeGames(out, { 'nether-r1-main': 'not finished', ...notStarted(8, 12) });
 		await watch.finish();
@@ -138,7 +138,7 @@ test('a batch that ends before the card stops says plainly that it gave no verdi
 		const watch = gameCardWatch({ card: card(), newArm: 'other', oldArm: 'main', out });
 		await watch.finish();
 		const report = watch.report({ notStarted: 18 });
-		assert.deepEqual([report.verdict, report.stoppedEarly, report.reachedAtEnd], ['NO VERDICT', false, false]);
+		assert.deepEqual([report.verdict, report.stoppedEarly, report.reachedAtEnd], ['RUNNING', false, false]);
 		assert.match(gameCardLine(report, card()), new RegExp(escaped('): no verdict: the batch ended before the card\'s next look (invalid, unknown or not-started games use up repeats: deadline, spend meter, sign-in health or STOP); a new batch under the same card starts its count again, so plan more repeats beyond maxPairs (other v main: ')));
 	} finally { rmSync(out, { recursive: true, force: true }); }
 });

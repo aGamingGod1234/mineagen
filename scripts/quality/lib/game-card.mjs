@@ -98,12 +98,12 @@ export function gameCardWatch({ card, newArm, oldArm, out, log = () => {} }) {
 		finish: () => read(true),
 		reached: () => final !== null || refused !== null,
 		refused: () => refused,
-		/** The verdict and how it was reached (early, at the end), the refusal, or where the reading stood without one. */
+		/** The verdict and how it was reached (early, at the end), the refusal, or where the reading stood without one (RUNNING, as room-card.mjs writes it). */
 		report: ({ notStarted = 0 } = {}) => {
 			const base = { rule: rule.rule, cardHash: hash, question: card.question ?? null, newArm, oldArm, gamesNotStarted: notStarted };
 			if (refused) return { ...base, verdict: 'REFUSED', stoppedEarly: false, reachedAtEnd: false, lockedUnder: refused };
 			const at = final ?? latest;
-			return { ...base, verdict: final ? final.verdict : 'NO VERDICT', stoppedEarly: Boolean(final && !final.atEnd), reachedAtEnd: Boolean(final?.atEnd),
+			return { ...base, verdict: final ? final.verdict : 'RUNNING', stoppedEarly: Boolean(final && !final.atEnd), reachedAtEnd: Boolean(final?.atEnd),
 				lockedByJudge: final?.lockedByJudge ?? false, pairs: at?.pairs ?? 0, wins: at?.wins ?? 0, losses: at?.losses ?? 0,
 				ties: (at?.pairs ?? 0) - (at?.wins ?? 0) - (at?.losses ?? 0), why: at?.why ?? null, signP: at?.signP ?? null };
 		},
