@@ -1,4 +1,5 @@
 import { FAILURE_CODES } from './failure-codes.mjs';
+import { getSwitch } from './switches.mjs';
 
 /**
  * The order ledger (memory layer): the model's current step, and every step something else stopped before it finished,
@@ -32,10 +33,14 @@ const ROUTE_CODES = new Set(['WATER_AHEAD', 'LAVA_AHEAD', 'TUNNEL_FLOODED']);
 const LIFECYCLE_CODES = new Set(['NATIVE_ACTION_CANCELLED', 'STALE_NATIVE_TOOL', 'NATIVE_PROGRAM_CANCELLED']);
 const NEAR_BLOCKS = 12;
 const NEAR_Y = 8;
+const DEATH_REASONS = /^(?:goal_dead|goal_respawn|dead_registration_replaced)$/;
 
 /** Who stopped a step that ended with this result, or null when nothing else stopped it. */
 export function stoppedBy(result) {
 	if (result === null || typeof result !== 'object') return null;
+	// A reflex firing or a standing order taking the body names itself on the cancel it sends.
+	const canceller = typeof result.cancelledBy === 'string' ? /^(reflex|standing):/.exec(result.cancelledBy)?.[1] : undefined;
+	if (canceller !== undefined) return canceller;
 	const code = typeof result.reasonCode === 'string' ? result.reasonCode : null;
 	if (code !== null && ROUTE_CODES.has(code)) return null;
 	if (code !== null && STOP_CODES.has(code)) return STOP_CODES.get(code);
@@ -50,18 +55,25 @@ function point(target) {
 	return [target?.x, target?.z].every(Number.isFinite) ? { x: target.x, y: Number.isFinite(target.y) ? target.y : null, z: target.z } : null;
 }
 
+// The thing a step is for, by the fields the do_step verbs use: obtain item, gather and barter itemId, craft recipeId, a
+// furnace load expectedItemId, find and fight mob, and the block, structure or biome a find or mine names.
 function item(target) {
-	const name = target?.item ?? target?.block ?? target?.blockId ?? target?.entity ?? target?.structure ?? target?.biome ?? target?.target ?? null;
+	const name = target?.item ?? target?.itemId ?? target?.recipeId ?? target?.expectedItemId ?? target?.mob ?? target?.block ?? target?.blockId
+		?? target?.entity ?? target?.structure ?? target?.biome ?? target?.target ?? null;
 	return typeof name === 'string' ? name.replace(/^minecraft:/, '') : null;
 }
 
-/** The same verb toward the same thing: one item, block or mob, or a place within a few blocks. */
+/**
+ * The same verb toward the same thing: one item, recipe, block or mob whatever the count or radius, at a place within a
+ * few blocks when both name one (a craft at the same table, a mine at the same vein).
+ */
 export function sameOrder(left, right) {
 	if (left.verb !== right.verb) return false;
 	const a = point(left.target), b = point(right.target);
-	if (a !== null && b !== null) return Math.hypot(a.x - b.x, a.z - b.z) <= NEAR_BLOCKS && (a.y === null || b.y === null || Math.abs(a.y - b.y) <= NEAR_Y);
+	const near = a === null || b === null || Math.hypot(a.x - b.x, a.z - b.z) <= NEAR_BLOCKS && (a.y === null || b.y === null || Math.abs(a.y - b.y) <= NEAR_Y);
 	const x = item(left.target), y = item(right.target);
-	if (x !== null || y !== null) return x === y;
+	if (x !== null || y !== null) return x === y && near;
+	if (a !== null && b !== null) return near;
 	return JSON.stringify(left.target ?? null) === JSON.stringify(right.target ?? null);
 }
 
@@ -91,7 +103,7 @@ export class OrderLedger {
 	begin(agentId, { goalRevision, verb, target = null, why = null }) {
 		if (UNRECORDED_VERBS.has(verb)) return null;
 		const book = this.#book(agentId);
-		const order = { id: ++this.#sequence, goalRevision, verb, target: compactTarget(target), why, startedAt: this.#now(), status: 'running', by: null, admitted: false };
+		const order = { id: ++this.#sequence, goalRevision, verb, target: compactTarget(target), why, startedAt: this.#now(), status: 'running', by: null, cancelBy: null, admitted: false };
 		book.current.set(order.id, order);
 		return order.id;
 	}
@@ -125,12 +137,14 @@ export class OrderLedger {
 		if (order === undefined) return null;
 		book.current.delete(id);
 		const reasonCode = result?.reasonCode ?? error?.code ?? null;
+		// A cancel counts only when the step ended cancelled: one that failed or lost the race to another end left it running.
+		const stopper = order.by ?? (result === null || result.state === 'CANCELLED' ? order.cancelBy : null);
 		let by;
 		if (result?.state === 'SUCCEEDED' || Number.isFinite(result?.held) && Number.isFinite(result?.asked) && result.held >= result.asked) by = null;
-		else if (order.by === 'model') return 'changed';
-		else by = order.by ?? (error !== null && LIFECYCLE_CODES.has(error?.code) ? 'lifecycle' : stoppedBy(result));
+		else if (stopper === 'model') return 'changed';
+		else by = stopper ?? (error !== null && LIFECYCLE_CODES.has(error?.code) ? 'lifecycle' : stoppedBy(result));
 		if (by === null) return result?.state === 'SUCCEEDED' || result?.held >= result?.asked ? 'finished' : 'failed';
-		const { admitted: _admitted, ...kept } = order;
+		const { admitted: _admitted, cancelBy: _cancelBy, ...kept } = order;
 		book.entries.push({ ...kept, status: 'stopped', by, reasonCode, stoppedAt: this.#now(), laterOrders: 0,
 			...(Number.isFinite(result?.held) && Number.isFinite(result?.asked) ? { held: result.held, asked: result.asked } : {}) });
 		while (book.entries.length > KEPT) book.entries.shift();
@@ -157,5 +171,44 @@ export class OrderLedger {
 
 	forget(agentId) {
 		this.#agents.delete(agentId);
+	}
+
+	// The tool runtime's hooks. Each is a no-op for a step begun with the switch off (orderId null).
+
+	/** A step the model called, when orders.ledger is on (read once per step: it is filed when it ends either way). */
+	beginStep(agentId, order) {
+		return getSwitch('orders.ledger').value ? this.begin(agentId, order) : null;
+	}
+
+	/**
+	 * The step's call returned result; returns admitted. A background step the body is running (admitted) ends later;
+	 * any other call ends here. A refused call threw instead, and a NOT_STARTED one never reached the body: neither counts as a step begun.
+	 */
+	called(agentId, id, result, admitted) {
+		if (id === null) return admitted;
+		if (admitted || (result !== null && typeof result === 'object' && result.state !== 'NOT_STARTED')) this.admit(agentId, id);
+		if (!admitted) this.end(agentId, id, { result });
+		return admitted;
+	}
+
+	/**
+	 * A cancel past every refusal is stopping the running step (step, the runtime's entry) whose action is actionId: if
+	 * the step ends cancelled, it is put down to by.
+	 */
+	cancelling(agentId, step, actionId, by) {
+		const order = by === null || step?.orderId == null || step.actionId !== actionId ? undefined : this.#agents.get(agentId)?.current.get(step.orderId);
+		if (order !== undefined && order.cancelBy === null) order.cancelBy = by;
+	}
+
+	/** The agent's lifecycle ends: its running steps end with it, a death keeping them to offer back in the next life. */
+	disposing(agentId, steps, reason, forget) {
+		if (forget) { this.forget(agentId); return; }
+		for (const step of steps) if (step?.orderId != null) this.stopping(agentId, step.orderId, DEATH_REASONS.test(String(reason)) ? 'death' : 'lifecycle');
+	}
+
+	/** The view's stoppedOrder field when orders.ledger is on and an order is worth offering, else nothing. */
+	view(agentId, goalRevision) {
+		const stoppedOrder = getSwitch('orders.ledger').value ? this.stoppedOrder(agentId, goalRevision) : null;
+		return stoppedOrder === null ? {} : { stoppedOrder };
 	}
 }

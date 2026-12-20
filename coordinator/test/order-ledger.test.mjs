@@ -29,6 +29,8 @@ test('who stopped a step, read from its end', () => {
 	assert.equal(stoppedBy({ state: 'FAILED', reasonCode: 'WATER_AHEAD' }), null, 'a walk refused at water is a route to change, not a stop');
 	assert.equal(stoppedBy({ state: 'FAILED', reasonCode: 'NO_ROUTE' }), null, 'a plain failure is the model\'s to read, not a stop');
 	assert.equal(stoppedBy({ state: 'SUCCEEDED', reasonCode: 'ARRIVED' }), null);
+	assert.equal(stoppedBy({ state: 'CANCELLED', reasonCode: 'CANCELLED', cancelledBy: 'reflex:creeper_flee' }), 'reflex', 'a reflex that took the body');
+	assert.equal(stoppedBy({ state: 'CANCELLED', reasonCode: 'CANCELLED', cancelledBy: 'standing:o1' }), 'standing', 'a standing order that took the body');
 });
 
 test('the same order: one item, or a place within a few blocks', () => {
@@ -37,6 +39,29 @@ test('the same order: one item, or a place within a few blocks', () => {
 	assert.ok(sameOrder({ verb: 'travel_to', target: { x: 0, y: 64, z: 0 } }, { verb: 'travel_to', target: { x: 8, y: 66, z: 5 } }));
 	assert.ok(!sameOrder({ verb: 'travel_to', target: { x: 0, y: 64, z: 0 } }, { verb: 'travel_to', target: { x: 40, y: 64, z: 0 } }));
 	assert.ok(!sameOrder({ verb: 'travel_to', target: { x: 0, y: 64, z: 0 } }, { verb: 'dig_to', target: { x: 0, y: 64, z: 0 } }));
+	// The verbs' own fields (the do_step normalizer's): a new count or radius is the same order, a new recipe is not.
+	assert.ok(sameOrder({ verb: 'gather', target: { itemId: 'oak_log', count: 4 } }, { verb: 'gather', target: { itemId: 'minecraft:oak_log', count: 3 } }));
+	assert.ok(!sameOrder({ verb: 'gather', target: { itemId: 'oak_log' } }, { verb: 'gather', target: { itemId: 'birch_log' } }));
+	assert.ok(sameOrder({ verb: 'find', target: { mob: 'minecraft:cow', within: 64 } }, { verb: 'find', target: { mob: 'minecraft:cow', within: 96 } }));
+	assert.ok(!sameOrder({ verb: 'find', target: { mob: 'minecraft:cow' } }, { verb: 'find', target: { mob: 'minecraft:pig' } }));
+	const table = { x: 1, y: 64, z: 2 };
+	assert.ok(!sameOrder({ verb: 'craft', target: { recipeId: 'minecraft:stick', ...table } }, { verb: 'craft', target: { recipeId: 'minecraft:oak_planks', ...table } }), 'another recipe at the same table');
+	assert.ok(sameOrder({ verb: 'craft', target: { recipeId: 'minecraft:stick', count: 1, ...table } }, { verb: 'craft', target: { recipeId: 'minecraft:stick', count: 4, ...table } }));
+	assert.ok(!sameOrder({ verb: 'craft', target: { recipeId: 'minecraft:stick', ...table } }, { verb: 'craft', target: { recipeId: 'minecraft:stick', x: 90, y: 64, z: 2 } }), 'the same recipe at a far table');
+	assert.ok(!sameOrder({ verb: 'smelt', target: { operation: 'load', expectedItemId: 'raw_iron', ...table } }, { verb: 'smelt', target: { operation: 'load', expectedItemId: 'raw_gold', ...table } }));
+});
+
+test('a cancel counts only when the step ends cancelled', () => {
+	const ledger = new OrderLedger({ now: clock().now });
+	const step = { orderId: started(ledger, { goalRevision: 1, verb: 'travel_to', target: { x: 100, y: 64, z: 0 }, why: 'w' }), actionId: 'act-1' };
+	ledger.cancelling('a', step, 'act-other', 'escape');
+	ledger.cancelling('a', step, 'act-1', 'model');
+	assert.equal(ledger.end('a', step.orderId, { result: { state: 'FAILED', reasonCode: 'HOSTILE_NEAR' } }), 'stopped', 'the cancel failed or lost the race: danger stopped it');
+	assert.equal(ledger.entries('a').at(-1).by, 'danger');
+	const cancelled = { orderId: started(ledger, { goalRevision: 1, verb: 'travel_to', target: { x: 300, y: 64, z: 0 }, why: 'w' }), actionId: 'act-2' };
+	ledger.cancelling('a', cancelled, 'act-2', 'model');
+	ledger.cancelling('a', cancelled, 'act-2', 'escape');
+	assert.equal(ledger.end('a', cancelled.orderId, { result: { state: 'CANCELLED', reasonCode: 'CANCELLED' } }), 'changed', 'the first accepted cancel names who stopped it');
 });
 
 test('a stopped order is offered back once the model has moved on without it, until it names it again', () => {
