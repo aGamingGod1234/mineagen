@@ -37,7 +37,7 @@ import { failureChange, failureFacts, isFailureResult, triedText } from './failu
 import { classifyBodyFailure, composeTwoCallView } from './two-call-llm-wrap.mjs';
 import { DugStairs, PlacedWorkstations } from './resource-facts.mjs';
 import { howto, howtoHoldings } from './howto.mjs';
-import { manualTableDrop, recoverTable } from './table-recovery.mjs';
+import { manualTableDrop, recoveredBreak, recoverTable } from './table-recovery.mjs';
 import { getSwitch } from './switches.mjs';
 import { eyePickupEnabled, usesItem, flightKeys, pickUpThrownEye, eyePickupLine, EYE_PICKUP_MS } from './eye-pickup.mjs';
 import { eyesHeld } from './find-eyes.mjs';
@@ -3954,11 +3954,13 @@ export class NativeToolRuntime {
 			&& getSwitch('nether.tableRecovery').value) {
 			const uuid = manualTableDrop(request.tool, sequenceIndex, outcome);
 			if (uuid) {
-				const stopped = () => this.#executionEpoch(record.agentId) !== executionEpoch || blockingRun.interruptedBy !== null;
+				const reset = () => this.#executionEpoch(record.agentId) !== executionEpoch;
+				const stopped = () => reset() || blockingRun.interruptedBy !== null;
 				let step = request.tool.actions?.length ?? 1;
+				let recovery = null;
 				try {
 					request.extendLease?.(8000);
-					const recovery = await recoverTable(uuid, {
+					recovery = await recoverTable(uuid, {
 						stopped,
 						observe: async () => {
 							const facts = await this.#observe(record, { includeMetadata: false, deliver: false, lean: true });
@@ -3967,13 +3969,12 @@ export class NativeToolRuntime {
 						act: (actionType, args) => this.#executeAction(request, record,
 							normalizeMinecraftToolCall('act', { actionType, arguments: args }), step++),
 					});
-					if (recovery?.state === 'RUNNING') return recovery;
-					if (recovery) outcome = { ...outcome, tableRecovery: recovery.reasonCode };
 				} catch (error) {
-					if (stopped()) throw error;
-					this.#trace('native_table_recovery_failed', { agentId: record.agentId, actionId, reasonCode: error?.code ?? 'ACTION_ERROR' });
+					if (reset()) throw error;
+					if (blockingRun.interruptedBy === null) this.#trace('native_table_recovery_failed', { agentId: record.agentId, actionId, reasonCode: error?.code ?? 'ACTION_ERROR' });
 				}
-				if (blockingRun.interruptedBy !== null) return { ...outcome, state: 'INTERRUPTED', interruptedBy: blockingRun.interruptedBy };
+				// The break already succeeded. An interruption stops only the recovery, so report it beside the break.
+				outcome = recoveredBreak(outcome, recovery, blockingRun.interruptedBy);
 			}
 		}
 		// Intermediate turns/moves in an already authored batch need no decision sample.

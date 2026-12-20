@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { manualTableDrop, recoverTable, spareStack } from '../src/table-recovery.mjs';
+import { manualTableDrop, recoveredBreak, recoverTable, spareStack } from '../src/table-recovery.mjs';
 import { getSwitch } from '../src/switches.mjs';
 
 const uuid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -70,4 +70,22 @@ test('one Q-drop then the exact bench, with no retry when the space refills or d
 		if (mode === 'ok') expected.push(['pick_up_item', { targetSelector: uuid, timeoutMs: 5000 }]);
 		assert.deepEqual(actions, expected, mode);
 	}
+});
+
+test('an interruption during recovery keeps the break succeeded and marks only the recovery', () => {
+	const broke = { state: 'SUCCEEDED', reasonCode: 'BLOCK_BROKEN', message: 'broken' };
+	assert.deepEqual(recoveredBreak(broke, null, null), broke);
+	assert.deepEqual(recoveredBreak(broke, { state: 'SUCCEEDED', reasonCode: 'ITEM_PICKED_UP' }, null),
+		{ ...broke, tableRecovery: 'ITEM_PICKED_UP' });
+	assert.deepEqual(recoveredBreak(broke, null, 'danger'), { ...broke, tableRecovery: 'INTERRUPTED', interruptedBy: 'danger' });
+	const dropped = { state: 'SUCCEEDED', reasonCode: 'ITEM_DROPPED' };
+	assert.deepEqual(recoveredBreak(broke, dropped, 'fork'),
+		{ ...broke, tableRecovery: 'INTERRUPTED', interruptedBy: 'fork', tableRecoveryStep: dropped });
+	const running = { state: 'RUNNING', actionId: 'a-7', interruptedBy: 'danger', recoveryHint: 'cancelAction a-7' };
+	const result = recoveredBreak(broke, running, null);
+	assert.equal(result.state, 'SUCCEEDED');
+	assert.equal(result.reasonCode, 'BLOCK_BROKEN');
+	assert.equal(result.tableRecovery, 'INTERRUPTED');
+	assert.equal(result.interruptedBy, 'danger');
+	assert.equal(result.tableRecoveryStep, running);
 });
