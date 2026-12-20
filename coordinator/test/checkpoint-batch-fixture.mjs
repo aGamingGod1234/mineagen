@@ -79,6 +79,9 @@ esac
 export const FAKE_GAME = `#!/bin/bash
 id=$1; dir=$HOME/ck/games/$id; raw=$HOME/ck/arms/runs/$id; rm -rf "$raw"; mkdir -p "$raw/.codex-home" "$raw/server" "$dir/report"; echo world > "$raw/server/level.dat"
 echo "$1 $2 model=$6 effort=$7 auth=$(head -c 40 "$HOME/.codex/auth.json" 2>/dev/null) provider=\${8:-} claude=$(head -c 40 "$HOME/ck/claude-home/auth.json" 2>/dev/null) $(grep -s '^ARENA_BUILD_COMMIT=' "$HOME/ck/arms/$2/env")" >> "$FAKE_BOAT_ROOT/launches.log"
+# A LOCK file is moved into the batch folder as its verdict-lock.json by the first game to start, as when verdict.mjs
+# judge, run on the live folder, locks a verdict there while the batch plays.
+[ -f "$FAKE_BOAT_ROOT/LOCK" ] && mv "$FAKE_BOAT_ROOT/LOCK" "$FAKE_BOAT_ROOT/out/verdict-lock.json" 2>/dev/null
 # A RECORD file gives the game a replay and a world the way a recording server leaves them, and names the run folder at once.
 [ -f "$FAKE_BOAT_ROOT/RECORD" ] && { mkdir -p "$raw/server/recordings/players/agent" "$raw/server/headless-w"; echo replay > "$raw/server/recordings/players/agent/r.zip"; echo world > "$raw/server/headless-w/level.dat"; echo secret > "$raw/server/server.properties"; echo "Running q: $raw" > "$dir/run.log"; }
 # A NODONE file makes each game's first launch end without a done file, as when the launch ssh dropped first.
