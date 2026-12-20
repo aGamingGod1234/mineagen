@@ -92,9 +92,12 @@ function metricText(metric) {
  * Pairs from a source, in planned order: [{ key, outcome, newValue, oldValue }]. A pair whose copy or game is still
  * playing ends the list (pending: true on the result), so a verdict never reads past it. missingArms on the result names
  * an arm with no run or game at all in the source (a wrong name, never a batch still playing). roomRules is a file of
- * room rules for a room batch that froze none (see SOURCE above).
+ * room rules for a room batch that froze none (see SOURCE above). live is a room batch's own reading while it plays
+ * (lib/room-card.mjs): { names, settled, lost }, the copies it plans, the ones it settled (a copy not yet settled ends
+ * the reading, whatever its folder holds) and the ones it settled as lost (one unknown pair each), so it reads the folder
+ * exactly as `judge` does later.
  */
-export async function readPairs(source, { newArm, oldArm, metric, roomRules = null }) {
+export async function readPairs(source, { newArm, oldArm, metric, roomRules = null, live = null }) {
 	const info = await stat(source);
 	let pairs;
 	if (info.isDirectory()) {
@@ -110,7 +113,8 @@ export async function readPairs(source, { newArm, oldArm, metric, roomRules = nu
 			// The room definitions carry each exit-code room's own pass rule (survival, passWhen): the ones the batch froze when
 			// it started, never the reader's checkout, so every reading judges a run the same way.
 			// One pass over rooms/ gives every copy's runs and whether its machine could set it up, so the two always agree.
-			const plan = await roomPlan(source);
+			const found = await roomPlan(source);
+			const plan = live ? { names: live.names, ended: false, settled: new Set(live.settled ?? []), lost: new Set(live.lost ?? []), commands: found?.commands ?? null, code: found?.code ?? null } : found;
 			const rules = await batchRoomRules(source, roomRules);
 			const runs = exitCodeRuns(await collectRuns(source, null, rules ?? {}), plan);
 			const blind = runs.find(run => run.byExitCode);
@@ -154,8 +158,14 @@ async function roomPlan(source) {
 	const ended = Array.isArray(batch?.rooms);
 	const commands = await readFile(path.join(source, 'commands.txt'), 'utf8').catch(() => null);
 	const code = (await readFile(path.join(source, 'code.txt'), 'utf8').catch(() => '')).trim() || batch?.code || null;
-	if (commands !== null) return { names: commandRooms(commands), ended, commands, code };
-	return ended ? { names: [...new Set(batch.rooms)], ended, commands: null, code } : null;
+	// The copies the batch settled lost: the merge counts no rows from them, whatever a partial try left in the folder.
+	// A copy a user's stop cut short (lost, 'batch stopped') is no unknown pair: it ends the reading, so the moment of the
+	// stop cannot choose which copies the verdict reads.
+	const outcomes = Array.isArray(batch?.outcomes) ? batch.outcomes : [];
+	const lost = new Set(outcomes.filter(outcome => outcome?.lost && outcome.reason !== 'batch stopped').map(outcome => outcome.room));
+	const stopped = new Set(outcomes.filter(outcome => outcome?.lost && outcome.reason === 'batch stopped').map(outcome => outcome.room));
+	if (commands !== null) return { names: commandRooms(commands), ended, lost, stopped, commands, code };
+	return ended ? { names: [...new Set(batch.rooms)], ended, lost, stopped, commands: null, code } : null;
 }
 
 /**
@@ -202,7 +212,9 @@ export function commandRooms(text) {
 
 /**
  * Planned order for repeats of several save points or keys: repeat 1 of every one, then repeat 2, and so on. They rank
- * in the order they are first named, or by name when byName is set. Room copies use copyOrder (lib/room-batch-core.mjs).
+ * in the order they are first named, or by name when byName is set. Room copies use copyOrder (lib/room-batch-core.mjs),
+ * the order room-batch.mjs --card plays them in; a batch without a card plays its file order, so a reading may wait
+ * longer for its next pair.
  */
 function plannedOrder(items, roomOf, copyOf, { byName = false } = {}) {
 	const first = new Map();
@@ -249,7 +261,9 @@ export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 	for (const run of runs) {
 		const copy = copyOf(run.folder ?? `${run.room}.c${run.copy}`, plan === null);
 		// A copy that could not be set up goes back in the queue: not home while the batch plays.
-		if (!(run.setupError && plan && !plan.ended)) copy.home = true;
+		// While a batch plays under a card, a copy is home only once the batch settled it: files in its folder may be a try
+		// a retry will replace.
+		if (!(run.setupError && plan && !plan.ended) && !(plan?.settled && copy.planned && !plan.settled.has(copy.name))) copy.home = true;
 		(copy.arms[run.arm] ??= []).push(run);
 	}
 	const all = [...copies.values()];
@@ -263,8 +277,13 @@ export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 	if (runs.length && (!armsSeen.has(newArm) || !armsSeen.has(oldArm))) pairs.missingArms = [newArm, oldArm].filter(arm => !armsSeen.has(arm));
 	for (const { name, arms, home, planned: inPlan } of order) {
 		if (plan && !plan.ended && !inPlan) { pairs.pending = `${name} (not in the plan: read once the batch ends)`; break; }
-		// A copy the plan names that has not come home: still playing (the list ends here), or lost once the batch ended.
-		if (!home) { if (plan && !plan.ended) { pairs.pending = name; break; } pairs.push({ key: `${name}#1`, room: repeatGroup(name), newValue: null, oldValue: null, newKnown: false, oldKnown: false, outcome: null }); continue; }
+		// A copy the batch was stopped under ends the list, whatever a partial try left in its folder.
+		if (plan?.stopped?.has(name)) { pairs.pending = `${name} (cut short when the batch was stopped)`; pairs.cutShort = true; break; }
+		// A copy the plan names that has not come home: still playing (the list ends here), or lost (once the batch ended):
+		// one unknown pair. A copy the batch settled lost is one unknown pair even with files a partial try left behind,
+		// as the merge (mergeArms) counts no rows from it.
+		const lost = plan?.lost?.has(name) ?? false;
+		if (!home || lost) { if (!lost && plan && !plan.ended) { pairs.pending = name; break; } pairs.push({ key: `${name}#1`, room: repeatGroup(name), newValue: null, oldValue: null, newKnown: false, oldKnown: false, outcome: null }); continue; }
 		const a = arms[newArm] ?? [], b = arms[oldArm] ?? [];
 		// A fixture that writes several rows (test-obtain-live's lanes) writes them as its cases finish, so pairing rows by
 		// position would pair different cases and let finishing order pick the verdict. Such a room is refused until rows
@@ -457,12 +476,15 @@ async function main(argv) {
 	// Pairs whose new-arm run had no result, counted at its worst (countedOutcome): read up to the verdict, or as locked.
 	const newUnknown = lock ? lock.newOnlyUnknown ?? null : pairs.slice(0, result.verdict === 'RUNNING' ? pairs.length : result.consumed).filter(pair => pair.newOnlyUnknown).length;
 	// A locked verdict gives the unknown count of the reading it was locked on.
-	const unknown = lock ? lock.unknown ?? lock.read.filter(([, outcome]) => outcome === null).length : pairs.filter(pair => pair.outcome === null).length;
+	// Otherwise the pairs read up to the verdict: copies a stop left unplayed read as lost once the batch ends, and are no
+	// pairs of this test.
+	const unknown = lock ? lock.unknown ?? lock.read.filter(([, outcome]) => outcome === null).length
+		: pairs.slice(0, result.verdict === 'RUNNING' ? pairs.length : result.consumed).filter(pair => pair.outcome === null).length;
 	// The cost is every pair played up to the verdict, unknown ones included.
 	const spent = cost(card, result.verdict === 'RUNNING' ? pairs.length : result.consumed);
 	const out = { card: lock?.card ?? cardHash(card), question: lock?.cardDiffers ? lock.question ?? null : card.question, verdict: result.verdict, why: result.why, pairs: result.pairs, wins: result.wins, losses: result.losses, ties: result.ties, unknownPairs: unknown, newUnknownAsWorst: newUnknown, signP: result.signP, spent };
 	if (options.json) await writeFile(options.json, JSON.stringify({ ...out, trace: result.trace }, null, 2));
-	const waiting = lock ? `; locked when first given${lock.cardDiffers ? ', under another card' : ''}${drift ? `, ${drift} pairs since changed` : ''}` : pairs.pending ? `; reading stops at ${pairs.pending}, still playing` : '';
+	const waiting = lock ? `; locked when first given${lock.cardDiffers ? ', under another card' : ''}${drift ? `, ${drift} pairs since changed` : ''}` : pairs.pending ? `; reading stops at ${pairs.pending}${pairs.cutShort ? '' : ', still playing'}` : '';
 	console.log(`${out.verdict}: ${out.why ?? ''}\n${out.pairs} pairs at the last look (${out.wins} won, ${out.losses} lost, ${out.ties} tied; ${unknown} unknown, not counted${waiting}); sign test p ${out.signP}; card ${out.card}`);
 	if (newUnknown) console.log(`${newUnknown} of the pairs read count the new arm's run as its worst result (${card.metric.kind === 'count' ? 'a loss' : card.metric.kind === 'time' ? 'never reached' : 'a fail'}): it came back unknown (INVALID, lost or unscored) where the old arm's was scored`);
 	return EXIT[out.verdict] ?? (NOT_A_GAIN.has(out.verdict) ? 1 : 4);

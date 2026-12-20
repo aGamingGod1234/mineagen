@@ -48,7 +48,9 @@ export async function roomMeta(out) {
 }
 
 export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeoutMs = 40 * 60_000, pollMs = 0, retryMs = 15_000, lostAfterMs = 5 * 60_000,
-	keepAliveMs = 15 * 60_000, prepareGraceMs = 120_000, replacements = vms, log = console.log, rewrite = (value) => value, signal = null, valid = null, keepWorlds = false, serverMods = [] }) {
+	keepAliveMs = 15 * 60_000, prepareGraceMs = 120_000, replacements = vms, log = console.log, rewrite = (value) => value, signal = null, valid = null, keepWorlds = false, serverMods = [], card = null }) {
+	// Top-ups under a card would be read in the order they settled (room-batch.mjs refuses --valid with --card).
+	if (card && valid) throw new Error('a batch under a test card makes no top-ups: --valid and --card do not go together');
 	await mkdir(path.join(out, 'rooms'), { recursive: true });
 	if ((await readdir(path.join(out, 'rooms'))).length) throw new Error(`${out} already holds rooms: use a fresh output folder`);
 	const began = Date.now(), machines = [], layouts = new Map();
@@ -108,6 +110,9 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 	// --valid N: an INVALID or lost copy is replayed (both arms together) until each arm has N valid runs, at most 2N.
 	const meta = await roomMeta(out);
 	const topUps = valid ? topUp({ rooms, arms: arms.map(arm => arm.name), valid, out, meta, code: batch.code }) : null;
+	// --card: card.watch (lib/room-card.mjs) judges the rooms in play order as they settle; once it stops, no room starts.
+	const settled = new Map();
+	const planned = () => [...rooms, ...(topUps?.added ?? [])];
 	try {
 		// Each machine joins the queue as soon as it is ready; a late one no longer holds the others' rooms back.
 		const arrivals = Array.from({ length: vms }, () => bringUp().catch(error => { log(`a machine did not come up: ${error.message}`); return null; }));
@@ -168,7 +173,8 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 			} catch (error) { await retire(vm, 'copy failed'); return { lost: true, reason: `copy failed: ${error.message}` }; }
 		};
 		const replace = async (lostVm, outcome) => {
-			if (signal?.aborted) return null;
+			// A stopped batch, or one whose card reached its verdict, plays nothing more: no machine comes up for it.
+			if (signal?.aborted || card?.watch.reached()) return null;
 			lostOn.add(lostVm.id);
 			// A cutoff is planned, not a fault: its room always asks for a machine elsewhere (the pool refuses when none is
 			// open), and spends none of the replacement budget.
@@ -178,19 +184,32 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 		};
 		outcomes = await runQueue({ rooms, workers: [], arrivals, attempt, replace, release: vm => retire(vm, 'no rooms left'), log,
 			// A stopped batch plays nothing more, so it makes no top-ups either.
-			more: topUps ? async (room, outcome) => { if (signal?.aborted) return []; const extra = await topUps.more(room, outcome); for (const copy of extra) log(`top-up ${copy.room}: ${copy.topUpOf} is short of ${valid} valid runs`); return extra; } : null,
-			maxTopUps: topUps ? () => (signal?.aborted ? 0 : topUps.maxPotentialMore()) : null });
+			more: topUps || card ? async (room, outcome) => {
+				if (signal?.aborted) return [];
+				settled.set(room.room, outcome);
+				if (card) await card.watch.update(planned(), settled);
+				if (!topUps || card?.watch.reached()) return [];
+				const extra = await topUps.more(room, outcome);
+				for (const copy of extra) log(`top-up ${copy.room}: ${copy.topUpOf} is short of ${valid} valid runs`);
+				return extra;
+			} : null,
+			maxTopUps: topUps || card ? () => (signal?.aborted || card?.watch.reached() || !topUps ? 0 : topUps.maxPotentialMore()) : null,
+			stop: card ? Object.assign(() => card.watch.reached(), { reason: () => 'the test card reached its verdict' }) : null });
 		if (!layouts.size && !signal?.aborted) throw new Error('no machine came up');
-		// A stopped batch leaves its unfinished rooms lost for that reason, not for want of a machine.
-		if (signal?.aborted) outcomes = outcomes.map(outcome => outcome?.lost ? { ...outcome, reason: 'batch stopped' } : outcome);
+		// A stopped batch leaves its unfinished rooms lost for that reason, not for want of a machine. Under a card, a copy
+		// the reading already settled lost (both tries failed before the stop) keeps its own reason: it stays one unknown pair.
+		if (signal?.aborted) outcomes = outcomes.map(outcome => outcome?.lost && !(card && settled.has(outcome.room)) ? { ...outcome, reason: 'batch stopped' } : outcome);
 	} finally {
 		await Promise.all(machines.map(vm => retire(vm, 'batch over')));
 		await Promise.all(machines.filter(vm => !vm.destroyed && !vm.returned).map(vm => destroy(vm, 'retry at batch end')));
 	}
 	const wallSeconds = Math.round((Date.now() - began) / 1000);
 	const armNames = arms.map(arm => arm.name);
-	const played = [...rooms, ...(topUps?.added ?? [])];
-	const merged = await mergeArms({ out, rooms: played, arms: armNames, outcomes, meta, code: batch.code });
+	// Rooms a card's verdict left unplayed are no runs at all: they stay out of the merge and the summary.
+	const all = planned();
+	const played = all.filter((room, i) => !outcomes[i]?.skipped);
+	const playedOutcomes = outcomes.filter(outcome => !outcome?.skipped);
+	const merged = await mergeArms({ out, rooms: played, arms: armNames, outcomes: playedOutcomes, meta, code: batch.code });
 	let text = formatSummary({ batch, merged, arms: armNames, wallSeconds, vms: machines.length, rooms: played });
 	const short = topUps?.report().filter(group => group.short.length) ?? [];
 	const named = groups => groups.map(group => `${group.group} (${Object.entries(group.valid).map(([arm, n]) => `${arm} ${n}`).join(', ')})`).join('; ');
@@ -199,7 +218,18 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 		early.length ? `short with copies left (batch stopped or out of machines): ${named(early)}` : null].filter(Boolean).join('; ') : 'every group reached it'}`;
 	const mods = serverModsLine(outcomes);
 	if (mods) text += `\n${mods}`;
-	return { outcomes, topUps: topUps?.report() ?? null, merged, wallSeconds, text, machines: machines.map(vm => ({ id: vm.id, reused: !!vm.reused, returned: !!vm.returned, destroyed: !!vm.destroyed, destroyError: vm.destroyError ?? null, usage: vm.usage ?? null })) };
+	let verdict = null;
+	if (card) {
+		// The last room's update may still be reading; the verdict waits for it. Copies the queue left lost at its end
+		// (no machine left to retry them) never passed through more(): they settle here, as unknown pairs. A copy a user's
+		// stop cut short ('batch stopped') stays unsettled and ends the reading, as in `verdict.mjs judge`: which copies
+		// were still playing at the stop never chooses a verdict. Copies that came home after the stop settle as played.
+		for (const outcome of outcomes) if (outcome?.room && !outcome.skipped && !settled.has(outcome.room) && !(outcome.lost && outcome.reason === 'batch stopped')) settled.set(outcome.room, outcome);
+		await card.watch.update(all, settled);
+		verdict = card.watch.report({ skipped: outcomes.filter(outcome => outcome?.skipped).length, userStopped: Boolean(signal?.aborted) });
+		text += `\n${card.line(verdict)}`;
+	}
+	return { outcomes, verdict, topUps: topUps?.report() ?? null, merged, wallSeconds, text, machines: machines.map(vm => ({ id: vm.id, reused: !!vm.reused, returned: !!vm.returned, destroyed: !!vm.destroyed, destroyError: vm.destroyError ?? null, usage: vm.usage ?? null })) };
 }
 
 /** Per added server mod (Lithium), in how many arms' server logs it was listed; arms short of it are named. */
