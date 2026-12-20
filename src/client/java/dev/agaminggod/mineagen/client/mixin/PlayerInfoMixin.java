@@ -19,11 +19,7 @@ abstract class PlayerInfoMixin {
 				.ifPresent(name -> callback.setReturnValue(Component.literal(name)));
 	}
 
-	/**
-	 * The tab list face reads PlayerInfo's skin lookup, which is built once when the player is added. An agent
-	 * that joins before the client roster arrives would keep the default face forever, so resolve it per call,
-	 * the same way the in-world body does.
-	 */
+	/** PlayerInfo builds its skin lookup once, so an agent that joined before the roster would keep the default face. */
 	@Inject(method = "getSkin", at = @At("HEAD"), cancellable = true)
 	private void mineagen$agentTabSkin(CallbackInfoReturnable<PlayerSkin> callback) {
 		AgentPlayerSkins.forProfile(((PlayerInfo) (Object) this).getProfile()).ifPresent(callback::setReturnValue);

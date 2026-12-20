@@ -4,11 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Action-wide body evidence. Advancement along an accepted path counts even when a detour moves away from the goal.
- * Each replacement path starts its own distance baseline without earning progress. Only measured movement reducing
- * that distance or the destination distance resets the gain window; closest-position facts remain goal-relative.
- */
+/** Action-wide body evidence: advancing along an accepted path counts even through a detour; a replan earns nothing. */
 final class RouteProgress {
 	/** Coarse goal-distance baseline used to size the no-gain travel allowance. */
 	static final double MATERIAL_GAIN = 0.5D;
@@ -18,7 +14,6 @@ final class RouteProgress {
 	static final long STILL_MS = 8_000L;
 	/** Walking without getting closer: the detour allowance is twice the best remaining distance plus this. */
 	static final double DETOUR_SLACK = 32.0D;
-	/** Breadcrumb spacing along the walked track. */
 	static final double CRUMB_SPACING = 2.0D;
 	/** Back within this horizontal distance (and two blocks of height) of an earlier crumb means the same place. */
 	static final double REVISIT_RADIUS = 1.5D;
@@ -52,16 +47,11 @@ final class RouteProgress {
 		crumbs.add(new double[] {x, y, z, 0.0D});
 	}
 
-	/** Establishes a new route metric without counting the replan itself as body progress. */
 	void beginPlan(double remaining) {
-		// A shorter replacement plan is not body progress. Only subsequent measured advancement counts.
 		plannedBest = remaining;
 	}
 
-	/**
-	 * Moves the stall window's start forward by {@code ms} the body stood still on purpose (a knockback hold), so the
-	 * hold neither counts toward the window nor forgives the stall time before it.
-	 */
+	/** Moves the stall window's start forward by {@code ms} held still on purpose (a knockback hold). */
 	void excuse(long ms) {
 		if (ms > 0L) anchorMs += ms;
 	}
@@ -70,7 +60,6 @@ final class RouteProgress {
 		return observe(x, y, z, remaining, Double.NaN, elapsedMs, breathing);
 	}
 
-	/** Folds a measured body sample into progress; breathing exempts waits for air. */
 	Stop observe(double x, double y, double z, double remaining, double pathRemaining, long elapsedMs, boolean breathing) {
 		if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z) || !Double.isFinite(remaining)) return null;
 		double movement = Math.sqrt((x - lastX) * (x - lastX) + (y - lastY) * (y - lastY) + (z - lastZ) * (z - lastZ));

@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
+import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -55,7 +56,7 @@ final class WarpedForestHunt {
 	 * there goes elsewhere. Rounds 6 and 8 (seed 20261024, a fortress at the forest's edge): after such a stop the next
 	 * walk went a few blocks over, and the bot died to the fortress mobs or in lava fleeing them.
 	 */
-	static final double DANGER_KEEP = 24.0D;
+	static final double DANGER_KEEP = ThreatPerception.WARPED_MOB_KEEP;
 	/** Walks keep this far from where lava stopped one. */
 	static final double LAVA_KEEP = 12.0D;
 	/** A route failure that still moved at least this far counts as arrived where it stopped. */

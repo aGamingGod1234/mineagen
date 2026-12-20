@@ -18,8 +18,7 @@ const MAX_TEXT = 4096;
 const MAX_ASSERTION_ARGS = 8192;
 const MAX_EVIDENCE_BYTES = 16_384;
 const MAX_EVIDENCE_TAIL_BYTES = 262_144;
-// ProviderTurnRecorder bounds a JSONL record to 262143 bytes; protocol records
-// are smaller. An oversized/corrupt line is a coverage gap, never a silent tail.
+// ProviderTurnRecorder bounds a JSONL record to 262143 bytes; an oversized/corrupt line is a coverage gap, never a silent tail.
 const MAX_EVIDENCE_RECORD_BYTES = 262_144;
 const POST_RUN_EVIDENCE_TIMEOUT_MS = 10_000;
 const MAX_SCENARIOS = 24;
@@ -316,8 +315,7 @@ export async function runHeadlessScenario({
 			try {
 				if (now() >= cleanupBoundary) throw headlessTimeout();
 				if (typeof cleanupRconFactory !== 'function') throw new Error('Cleanup requires a fresh RCON connection');
-				// Never reuse the expired stream: late status packets have no safe
-				// command boundary. Authentication spends the existing cleanup budget.
+				// Never reuse the expired stream: late status packets have no safe command boundary.
 				cleanupRcon = cleanupRconFactory();
 				if (!cleanupRcon || cleanupRcon === rcon || typeof cleanupRcon.connect !== 'function' || typeof cleanupRcon.command !== 'function' || typeof cleanupRcon.close !== 'function') throw new TypeError('cleanupRconFactory must return a fresh RCON client');
 				await settledRconOperation(cleanupRcon, () => cleanupRcon.connect(), cleanupBoundary, now);
@@ -371,8 +369,7 @@ export async function runHeadlessScenario({
 			const loaded = await command(`execute in minecraft:overworld if loaded ${origin.x} 0 ${origin.z} run time query gametime`);
 			if (!/\btime is \d+\b/i.test(loaded.text)) throw new Error('NATURAL_SPAWN_LOADING: spawn chunk is no longer loaded');
 			if (spawn.policy === 'world_spawn') {
-				// The player is summoned at the saved spawn itself, so terrain at head height would suffocate it at once. A reply that
-				// is neither empty nor the buried answer (not loaded, unknown tag) fails the start rather than passing unchecked.
+				// Terrain at head height would suffocate the player summoned at the spawn; a reply neither empty nor the buried answer fails the start.
 				for (const terrain of ['#minecraft:base_stone_overworld', '#minecraft:dirt', '#minecraft:sand', 'minecraft:gravel']) {
 					const buried = String((await command(`execute in minecraft:overworld positioned ${origin.x + 0.5} ${origin.y + 1} ${origin.z + 0.5} if block ~ ~ ~ ${terrain} run time query gametime`)).text ?? '').trim();
 					if (/\btime is \d+\b/i.test(buried)) throw new Error(`NATURAL_SPAWN_BURIED: the saved spawn ${origin.x} ${origin.y} ${origin.z} has ${terrain} at head height`);
@@ -526,8 +523,7 @@ export async function runHeadlessScenario({
 			classification = 'PROFILE_MISMATCH';
 			diagnostics = 'Natural evaluation requires an authoritative snapshot with the exact requested model settings';
 		}
-		// Preserve the measured gameplay result even when explicit provider evidence
-		// makes this execution ineligible for the requested-profile comparison.
+		// Preserve the measured gameplay result even when provider evidence makes this execution ineligible for the profile comparison.
 		if (classification === null && !assertionResult.passed) classification = 'ASSERTION_MISMATCH';
 		if (classification === null && scenario.requireFactualSuccess && !factualSuccess) classification = 'FAILED_USER_OBJECTIVE';
 		if (classification === null) classification = 'PASSED';
@@ -1025,8 +1021,7 @@ function makeEvidence({ terminalState, protocolAudit, protocolRows = [], traceRo
 	const chats = [...new Set([
 		...traceRows.filter((row) => row.event === 'chat').map((row) => row.message ?? row.text),
 		...normalizedRows.filter((row) => row.type === 'chat').map((row) => row.payload?.message ?? row.message),
-		// A chat action is delivered evidence only once its joined result succeeded; a requested, failed or still running
-		// chat was not delivered.
+		// A requested, failed or still running chat was not delivered.
 		...actions.filter((row) => row.actionType === 'chat' && row.result?.state === 'SUCCEEDED').map((row) => row.arguments?.message ?? row.args?.message),
 		...extractChatMarkers(serverLog),
 	].filter((value) => typeof value === 'string'))];
@@ -1042,8 +1037,7 @@ async function collectHeadlessEvidence({ directory, readFile, tailReader, protoc
 		if (!allowRconReads || (assertion.type !== 'rcon' && assertion.type !== 'audit') || logicalNow(now, startedAt, 0) >= finalReadDeadline) continue;
 		try { await withinDeadline(() => readOnlyCommand(assertion.command, finalReadDeadline), finalReadDeadline, () => logicalNow(now, startedAt, 0), 'HEADLESS_TIMEOUT'); }
 		catch (error) {
-			// A post-run fact that cannot be read is unknown. The gameplay deadline has already decided the run, so do not turn a
-			// bounded evidence miss into a different classification or reuse an earlier preflight read.
+			// A post-run fact that cannot be read is unknown; the gameplay deadline has already decided the run.
 			if (error?.code !== 'HEADLESS_TIMEOUT' && finalReadDeadline === deadline) throw error;
 		}
 	}
@@ -1341,8 +1335,7 @@ function providerProfileMatches(turn, profile) {
 function evidenceOffset(value) { return typeof value === 'object' ? value?.size ?? 0 : value ?? 0; }
 function fileIdentity(metadata) { return `${metadata.dev}:${metadata.ino}:${metadata.birthtimeMs}`; }
 
-// Scan each retained generation oldest-first, starting at the exact pre-run inode
-// and offset. Never treat an unreadable/missing prefix as a complete usage total.
+// Never treat an unreadable/missing prefix as a complete usage total.
 async function scanEvidenceFile(file, baseline, readFile, accept, shouldStop = () => false) {
 	const reasons = new Set();
 	const expired = () => {
@@ -1437,8 +1430,7 @@ function createProtocolEvidenceCollector(scope) {
 					&& (component.incompleteCapture === true || component.droppedCount > 0 || component.failedOperationCount > 0));
 			}
 			if (isAuthoritativeAgentIdentityRow(row)) {
-				// Keep profile transitions and ambiguous identities, independently of
-				// event volume. One unrelated row preserves fail-closed legacy detection.
+				// Keep profile transitions and ambiguous identities, independently of event volume.
 				const name = row.payload?.name;
 				const relevant = scope?.names.includes(name);
 				if (!relevant) identities.set('unrelated', raw);
@@ -1467,8 +1459,7 @@ function createProtocolEvidenceCollector(scope) {
 					if (!assertion.resultState) witnesses.set(key, [raw]);
 					else if (!rescanActions) {
 						pending.set(`${agentId}:${action.actionId}:${index}`, raw);
-						// Bound the join working set, not evidence coverage. Missing result
-						// records can accumulate indefinitely; recover exact pairs by scans.
+						// Bound the join working set, not evidence coverage: missing result records can accumulate indefinitely.
 						if (pending.size > 256) { pending.clear(); rescanActions = true; }
 					}
 				} else if (assertion.type === 'action' && row.type === 'action_result') {
@@ -1507,14 +1498,12 @@ function createProtocolEvidenceCollector(scope) {
 					if (candidate && row.payload?.state === candidate.state) witnesses.set(candidate.key, [candidate.raw, raw]);
 				}
 			};
-			// Most overflows still fit in the existing diagnostic window. Join it
-			// first without rereading files; older evidence remains recoverable.
+			// Most overflows still fit in the existing diagnostic window, so join it first without rereading files.
 			const window = new Map();
 			const recentRows = recent.toArray();
 			for (const raw of recentRows) matchCommand(raw, (key, value) => window.set(key, value));
 			for (const raw of recentRows) matchResult(raw, window);
-			// Bounded batches preserve complete rotated history while replacing
-			// one full result scan per candidate with one scan per 256 candidates.
+			// One scan per 256 candidates instead of one full result scan per candidate.
 			const batch = new Map();
 			const flush = async () => {
 				if (!batch.size) return;
@@ -1636,8 +1625,7 @@ function performanceMetrics(profile, fileEvidence, protocolAudit, agentId = null
 	const rawRows = [...(fileEvidence.protocolRows ?? []), ...auditRows(protocolAudit)];
 	const envelopes = rawRows.map(unwrapAuditRow).filter(Boolean);
 	const queue = turns.map((turn) => turn.queueWaitMs).filter(Number.isFinite);
-	// Native turn duration includes tool execution. Only an explicitly reported
-	// provider/API duration is inference; a missing value stays unknown.
+	// Native turn duration includes tool execution; only an explicitly reported provider/API duration is inference.
 	const inference = turns.map((turn) => turn.apiDurationMs).filter(Number.isFinite);
 	const nativeTiming = latestNativeDecisionTiming(profile, fileEvidence, protocolAudit, agentId);
 	const unknownInference = turns.filter((turn) => !Number.isFinite(turn.apiDurationMs));
@@ -1666,8 +1654,7 @@ function performanceMetrics(profile, fileEvidence, protocolAudit, agentId = null
 			nativeModelWait: modelWait,
 			observation: latencyPercentiles(observation), result: latencyPercentiles(result),
 		},
-		// A roster aggregate cannot combine percentiles from separate bounded
-		// windows. Preserve each latest per-agent/profile snapshot instead.
+		// A roster aggregate cannot combine percentiles from separate bounded windows.
 		...(agentIds === null || nativeTiming.summaries.length === 0 ? {} : { nativeModelWaitByAgent: nativeTiming.summaries.map(nativeModelWaitMetric) }),
 		...(nativeTiming.summaries.length === 0 ? {} : { nativeDecisionTiming: nativeTiming.summaries }),
 		tokens: observedCounterDelta ? Object.fromEntries(TOKEN_CATEGORIES.map((category) => [category, null])) : recordedTokens,
@@ -1684,10 +1671,7 @@ function performanceMetrics(profile, fileEvidence, protocolAudit, agentId = null
 	};
 }
 
-/**
- * Read the latest bounded native timing snapshot for each exact agent/profile. Its retained count is kept separate
- * from its lifetime count; diagnostic rotation cannot reconstruct missing samples.
- */
+/** Diagnostic rotation cannot reconstruct missing samples, so the retained count is kept separate from the lifetime count. */
 function latestNativeDecisionTiming(profile, fileEvidence, protocolAudit, agentId = null) {
 	const agentIds = Array.isArray(agentId) ? new Set(agentId) : null;
 	const latest = new Map();
@@ -1935,8 +1919,7 @@ function normalizeRunDirectory(value) {
 
 function generatedAgentName(scenario, timestamp, rosterIndex = null) {
 	const rosterSuffix = rosterIndex === null ? '' : `_${String(rosterIndex + 1).padStart(2, '0')}`;
-	// Identity must survive the server's player-name canonicalization. Keep
-	// fractional monotonic time everywhere else, including phase deadlines.
+	// Identity must survive the server's player-name canonicalization.
 	const clockSuffix = Math.floor(Math.abs(Number(timestamp) || 0)).toString(36).slice(-5).padStart(5, '0');
 	const idBudget = Math.max(1, 16 - 3 - 1 - clockSuffix.length - rosterSuffix.length);
 	const id = String(scenario.id ?? 'scenario').replace(/[^A-Za-z0-9_]/g, '_').slice(0, idBudget) || 's';
@@ -1952,10 +1935,7 @@ function resolveAgentAssertions(assertions, generatedName, spawnPosition = null)
 		: assertion);
 }
 
-/**
- * The audit must answer for the measured run: this agent's authoritative id and the latest goal revision its own
- * protocol rows carry. Without either the audit assertion cannot pass.
- */
+/** Without this agent's authoritative id and latest goal revision the audit assertion cannot pass. */
 function bindAuditAssertions(assertions, identity, rows) {
 	const revisions = rows.map(unwrapAuditRow).filter(Boolean).map((row) => row.payload?.goalRevision).filter((value) => Number.isSafeInteger(value) && value >= 0);
 	const goalRevision = revisions.length === 0 ? null : Math.max(...revisions);
@@ -2127,8 +2107,7 @@ if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLTo
 	});
 }
 
-// Closing RCON cancels its pending transport work. Await the operation itself
-// before returning; the launcher still owns server/provider process teardown.
+// Closing RCON cancels its pending transport work, so await the operation itself before returning.
 async function settledRconOperation(rcon, operation, deadline, now, onExpiry = () => {}) {
  if (now() >= deadline) throw Object.assign(new Error('Phase deadline expired'), { code: 'HEADLESS_TIMEOUT' });
  let expired = false;

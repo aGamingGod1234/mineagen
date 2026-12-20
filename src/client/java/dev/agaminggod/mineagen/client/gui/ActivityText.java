@@ -5,10 +5,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Turns the coordinator's live events into lines a player reads: "Mining 3 iron ore", "Walking to 120, 64, -30",
- * "Said: on my way". Tool calls arrive as {@code <tool> <json args>} and are cut at 1200 characters, so arguments are
- * read field by field and a cut-off value is simply missing. Plumbing (provider, planner, status...) is dropped, and
- * an event this class does not know is dropped too rather than shown raw.
+ * Turns the coordinator's live events into lines a player reads ("Mining 3 iron ore"). Tool calls are cut at 1200
+ * characters, so arguments are read field by field; plumbing and unknown events are dropped rather than shown raw.
  */
 final class ActivityText {
 	enum Kind { ACTION, THOUGHT, SAID, LIFE, WARNING, ERROR }
@@ -24,7 +22,7 @@ final class ActivityText {
 	private ActivityText() {
 	}
 
-	/** The line for one event, or null when it is plumbing or unknown. {@code stage} may carry its "live_" prefix. */
+	/** Null for plumbing or unknown events; {@code stage} may carry its "live_" prefix. */
 	static Line of(String stage, String message) {
 		String kind = stage == null ? "" : stage.trim().toLowerCase(Locale.ROOT);
 		if (kind.startsWith("live_")) kind = kind.substring(5);

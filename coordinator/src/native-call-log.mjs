@@ -1,5 +1,4 @@
-// Per-model-call capture for native-tool turns, created only when provider-turn recording is enabled (services hold
-// `null` otherwise). Text is cut here with a marker; ProviderTurnRecorder applies the final row bound.
+// Created only when provider-turn recording is enabled. Text is cut here with a marker; ProviderTurnRecorder applies the final row bound.
 
 const MAX_FIELD_CHARS = 32_768;
 const MAX_TOTAL_CHARS = 2_000_000;
@@ -63,8 +62,7 @@ export class NativeCallLog {
 	#completeText(kind, text, itemId, key) {
 		let id = itemId === null ? null : `${kind}:${itemId}`;
 		let pending = this.#textDeltas.get(id);
-		// Claude can emit one assistant block at a time under the same message ID;
-		// its content array then starts at zero again while stream indices do not.
+		// Claude can emit one assistant block at a time under the same message ID, its content array restarting at zero.
 		if (pending === undefined && key !== null) {
 			const match = [...this.#textDeltas].find(([, entry]) => entry.kind === kind && entry.call.key === key);
 			if (match !== undefined) [id, pending] = match;

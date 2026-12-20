@@ -21,15 +21,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Model-chosen rest: gets through the night the way a player does. In a dimension with nights it sleeps in a bed when one
- * is carried or can be crafted from what is carried (3 wool of one colour and 3 planks, at a crafting table within reach,
- * a carried one, or one made from 4 more planks); sleeping also sets the spawn there. Without a bed, or when sleep is
- * refused, it walls itself in where it stands with carried blocks (build_shelter's sealed cell), or with too few blocks
- * digs a 1x2 hole and roofs it with what it dug. When neither works (no open cell beside it, a mob in the wall, a hole it
- * could not finish) it digs the two blocks under its feet, drops in and roofs over, as a player does on any diggable
- * ground. At morning it opens the walls (or digs stairs back up) and hands back.
- * Underground (more than 4 blocks of ground over its eyes) the night changes nothing, so it hands back at once and the work goes on.
- * It hands back too when stuck (no safe cell, no blocks, attacked inside) and at timeoutMs.
+ * Model-chosen rest through the night, as a player does: sleep in a bed (which sets the spawn), else wall in or dig
+ * down and roof over; open up at morning and hand back. Underground it hands back at once.
  */
 public final class ServerRestController implements ServerController {
 	public interface Environment {
@@ -89,7 +82,6 @@ public final class ServerRestController implements ServerController {
 	private BlockPos shelter;
 	private Direction opening;
 	private boolean pit;
-	/** Whether the body has looked down at the ground on each side of its feet for a hole (once per rest). */
 	private boolean lookedDown;
 	private int surfaceY;
 	private float shelterHealth;
@@ -111,7 +103,6 @@ public final class ServerRestController implements ServerController {
 	private final java.util.Set<BlockPos> refusedSpots = new java.util.HashSet<>();
 	/** What to do when a placement is refused for {@code placeTicks}: plan another spot, or null to stop. */
 	private java.util.function.Supplier<TickResult> placeRetry;
-	/** The dig-down fallback runs at most once a rest. */
 	private boolean dugDown;
 	/** Bed and table spots are searched within this many cells of the feet (a bed this near is in vanilla sleep range). */
 	static final int SPOT_RADIUS = 2;
@@ -125,7 +116,7 @@ public final class ServerRestController implements ServerController {
 	@Override
 	public TickResult tick(ServerPlayer player, long now) {
 		if (!player.isAlive()) return finish(player, TickResult.failed("AGENT_DEAD", "Body died while resting" + facts(player), 0.0D));
-		// Hurt while opening the way out: stop at once and hand back (what is open and what hit it are in the result).
+		// Hurt while opening up: stop at once and hand back.
 		if (openingUp && player.getHealth() < openHealth - 0.5F) {
 			var hitter = player.getLastHurtByMob();
 			return finish(player, TickResult.succeeded("RESTED", String.format(Locale.ROOT, "Morning; hurt while opening the way out (%.1f health lost%s), so stopped at %s",
@@ -173,10 +164,7 @@ public final class ServerRestController implements ServerController {
 		return shelterPlan(player, now, null);
 	}
 
-	/**
-	 * A glance down to each side first, as a player looks around before building: the bed spot, the table spot and the
-	 * walls are judged only from terrain the body has seen.
-	 */
+	/** A glance down to each side first: the bed spot, table spot and walls are judged only from seen terrain. */
 	private TickResult look(ServerPlayer player) {
 		if (looked < 0) looked = 0;
 		if (looked >= SIDES.length) { phase = Phase.PLAN; return TickResult.running(0.05D); }
@@ -198,11 +186,10 @@ public final class ServerRestController implements ServerController {
 			return null;
 		}
 		String recipe = "minecraft:" + color + "_bed";
-		// A bed needs a flat 2-cell spot within reach: with none, the planks are better kept as wall blocks than spent on a
-		// table and a bed that cannot go down.
+		// With no bed spot in reach, planks are better kept as wall blocks than spent on a table and a bed.
 		if (bedSpot(player) == null) {
 			TickResult walk = walkToBedGround(player, now, () -> {
-				// Still no spot (or no table and too few planks) after the walk: walls, as before it.
+				// Still no spot (or no table and too few planks) after the walk: walls.
 				long after = dev.agaminggod.mineagen.server.runtime.GameClock.nowMs();
 				TickResult bed = bedPlan(player, after);
 				return bed != null ? bed : shelterPlan(player, after, null);
@@ -275,15 +262,9 @@ public final class ServerRestController implements ServerController {
 		return TickResult.running(0.3D);
 	}
 
-	/** The notch for a bed is dug once a rest. */
 	private boolean dugNotch;
 
-	/**
-	 * No bed spot near and no flat ground to walk to (a gully on a lake shore, rest-wool-3 24 Nov: 2 of 60 nights walled in
-	 * or dug a hole for want of one): a player digs a two-block notch into the slope at their feet and puts the bed in it.
-	 * Picks the side with ground under the first cell where the two cells at feet level and the two over them are open or
-	 * diggable, the fewest digs first, digs them, then {@code then}; null when no side has one or it was dug already.
-	 */
+	/** No bed spot or flat ground near (a lake-shore gully): dig a two-block notch into the slope, fewest digs first. */
 	private TickResult digBedNotch(ServerPlayer player, java.util.function.Supplier<TickResult> then) {
 		if (dugNotch) return null;
 		BlockPos feet = feet(player);
@@ -324,16 +305,9 @@ public final class ServerRestController implements ServerController {
 	/** How far the body walks for flat ground to put a bed on when none is beside it. */
 	static final int WALK_RADIUS = 8;
 	static final long WALK_MS = 20_000L;
-	/** The walk to bed ground happens once a rest. */
 	private boolean walkedForBed;
 
-	/**
-	 * No flat 2-cell spot beside the body (it stands on a slope, a shore, in shallow water): a player walks a few blocks to
-	 * flat dry ground and puts the bed down there rather than walling in where they stand. Starts the walk to the nearest
-	 * seen dry cell within {@link #WALK_RADIUS} with a flat 2-cell spot running off it, then {@code then}; null when there
-	 * is none, the walk was made already, or this body cannot walk. Rest rooms on seed 20261107: 4 of 20 starts by a lake
-	 * had no spot within 2 blocks, and the walls the plan fell back to ran out of planks or hit water (REST_STUCK).
-	 */
+	/** With no flat spot beside it, a player walks a few blocks to flat dry ground rather than walling in. */
 	private TickResult walkToBedGround(ServerPlayer player, long now, java.util.function.Supplier<TickResult> then) {
 		if (walkedForBed) return null;
 		BlockPos stand = bedGround(player);
@@ -379,10 +353,7 @@ public final class ServerRestController implements ServerController {
 		BlockPos head() { return foot.relative(facing); }
 	}
 
-	/**
-	 * Foot offsets (dx, dz) within {@link #SPOT_RADIUS} whose direction from the body is clearly one side, nearest first: the
-	 * body faces that side when it clicks the foot cell, so the head goes one further that way (vanilla bed placement).
-	 */
+	/** Foot offsets clearly to one side, nearest first: vanilla puts the head one further the way the body faces. */
 	static List<int[]> bedOffsets() {
 		List<int[]> offsets = new ArrayList<>();
 		for (int dx = -SPOT_RADIUS; dx <= SPOT_RADIUS; dx++)
@@ -397,11 +368,7 @@ public final class ServerRestController implements ServerController {
 		return Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? Direction.EAST : Direction.WEST) : (dz > 0 ? Direction.SOUTH : Direction.NORTH);
 	}
 
-	/**
-	 * The nearest flat 2-cell spot the body has seen within {@link #SPOT_RADIUS} (feet level or one step up or down), clear of
-	 * its own body and of refused cells, or null. Only the cells right beside the feet were tried before, so a flower, a
-	 * slope or a trunk on each side left the body without a bed on open ground (rest rooms 23 Nov).
-	 */
+	/** The nearest seen flat 2-cell spot within {@link #SPOT_RADIUS}, a step up or down at most, clear of body and refused cells. */
 	private BedSpot bedSpot(ServerPlayer player) {
 		BlockPos feet = feet(player);
 		Direction preferred = player.getDirection();
@@ -421,11 +388,8 @@ public final class ServerRestController implements ServerController {
 	}
 
 	/**
-	 * Whether a bed fits at {@code spot} as vanilla takes one: the foot on seen solid ground (the placement click lands on
-	 * its top), the head an open cell that needs nothing under it, and no suffocating block over either half, which vanilla
-	 * refuses as obstructed before it sets the spawn. Rest rooms 24 Nov: of 60 rest-wool-3 nights, 3 beds went down and
-	 * refused sleep with the spawn unchanged, and 2 found no spot with ground under both halves on slopes and shores.
-	 * {@code clearOfBody}: the body's own cells are refused (it stands beside the bed it places).
+	 * Vanilla's bed rules: the foot on solid ground (the click lands on its top), the head open with nothing needed under
+	 * it, and no suffocating block over either half, which vanilla refuses before it sets the spawn.
 	 */
 	private boolean bedFits(ServerPlayer player, BedSpot spot, boolean clearOfBody) {
 		BlockPos foot = spot.foot(), head = spot.head();
@@ -456,8 +420,7 @@ public final class ServerRestController implements ServerController {
 			log.add("could not sleep: " + type(monster) + " within " + (int) MONSTER_REST_RANGE + " blocks");
 			return shelterPlan(player, now, bedFacing);
 		}
-		// A click that does not lay the body down is tried again on the other half and on the side facing the body, as a
-		// player clicks another part of a bed that did not answer (rest-wool-3: a top face out of the eye's sight).
+		// A click that does not lay the body down is tried on the other half, as a player clicks another part of a bed.
 		BlockPos[] cells = {bed, bed.relative(bedFacing)};
 		BlockPos cell = cells[sleepClicks / 2 % 2];
 		Direction face = sleepClicks % 2 == 0 ? Direction.UP : Direction.getApproximateNearest(
@@ -511,8 +474,7 @@ public final class ServerRestController implements ServerController {
 		surfaceY = feet.getY();
 		String item = environment.blockItem(player);
 		int blocks = item == null ? 0 : count(player, stack -> BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(item));
-		// The plan builds the side opposite its opening first: open away from the nearest hostile so its side goes up first
-		// (rest fixture: 3 damage from zombies and a skeleton 12-14 blocks off while the far side went up first).
+		// The plan builds the side opposite its opening first: open away from the nearest hostile so its side goes up first.
 		Mob nearest = nearestHostile(player);
 		Direction away = avoid != null ? avoid : nearest != null
 				? Direction.getApproximateNearest(player.getX() - nearest.getX(), 0.0D, player.getZ() - nearest.getZ())
@@ -520,8 +482,7 @@ public final class ServerRestController implements ServerController {
 		if (avoid == null && blocks >= SEAL_BLOCKS) return seal(player, feet, away, item, now);
 		Direction side = holeSide(player, feet, away);
 		// Looking ahead, the ground beside the feet is below the view (about 58 degrees down), so it is unseen and no side
-		// can be judged (night rooms 22 Nov: "no shelter possible" with an empty inventory on dirt). A player glances
-		// down first: look at each side's ground once, then plan again.
+		// can be judged. A player glances down first: look at each side's ground once, then plan again.
 		if (side == null && !lookedDown) {
 			lookedDown = true;
 			Direction last = avoid;
@@ -536,11 +497,7 @@ public final class ServerRestController implements ServerController {
 		return digDown(player, away, "no open cell beside the body to dig a hole in and " + blocks + " plain blocks carried (" + SEAL_BLOCKS + " wall in on open ground)");
 	}
 
-	/**
-	 * The shelter a player always has on diggable ground: dig the block under the feet, drop in, dig the next, drop in,
-	 * and roof over with what was dug. It needs only the ground the body stands on, which it touches, so nothing beside
-	 * it (flowers, a slope, a mob in a wall cell) can block it. Runs once a rest; {@code why} says what failed before it.
-	 */
+	/** The shelter a player always has on diggable ground: dig two down and roof over with what was dug. */
 	private TickResult digDown(ServerPlayer player, Direction away, String why) {
 		if (dugDown) return stuck(player, why);
 		dugDown = true;
@@ -609,9 +566,7 @@ public final class ServerRestController implements ServerController {
 				return runChild(() -> environment.clear(player, second, STEP_MS), dug2 -> {
 					if (dug2.state() != State.SUCCEEDED) return holeFailed(player, away, dug2);
 					return lookThen(floor, () -> {
-						// From beside a 1-wide hole the body's own block hides the hole's floor, so it is nearly always unseen
-						// (from-scratch game 13: rest refused every night hole at 1.3 health with an empty inventory). A player
-						// digs two down and steps in; only a floor known to be open or fluid is a drop.
+						// Beside a 1-wide hole the body's own block hides its floor; only a floor known open or fluid is a drop.
 						boolean unseen = SeenTerrain.of(player).known(floor.getX(), floor.getY(), floor.getZ()) == null;
 						if (!unseen && !solid(player, floor)) return stuck(player, "under the hole at " + second.toShortString() + " is "
 								+ describeBelow(player, floor) + ": not stepping into a drop; wall in with 10 or more plain blocks, or rest on solid ground");
@@ -625,10 +580,7 @@ public final class ServerRestController implements ServerController {
 		});
 	}
 
-	/**
-	 * A refused side-hole dig falls back to digging down where the body stands, except for lava seen behind the cell: the
-	 * body's own column is beside that lava, and from inside a 1-wide hole the eye no longer sees it.
-	 */
+	/** A refused side hole falls back to digging down, except beside seen lava, which the eye loses from inside the hole. */
 	private TickResult holeFailed(ServerPlayer player, Direction away, TickResult dug) {
 		String why = "could not dig the hole: " + dug.reasonCode() + " " + dug.message();
 		if ("LAVA_BEHIND".equals(dug.reasonCode())) return stuck(player, why + "; not digging down beside lava");
@@ -737,11 +689,7 @@ public final class ServerRestController implements ServerController {
 	}
 
 
-	/**
-	 * Starts a step and continues with its result. A step refused at its start or on a tick (a target hidden by leaves,
-	 * a protected plant) is a failed result for the plan to answer, not the end of the rest (rest rooms 23 Nov: a table
-	 * hidden from an eye inside a dark oak canopy ended the rest with TARGET_NOT_VISIBLE and nothing built).
-	 */
+	/** A refused step (a target hidden by leaves, a protected plant) is a failed result for the plan, not the end of the rest. */
 	private TickResult runChild(java.util.function.Supplier<ServerController> start, Function<TickResult, TickResult> then) {
 		ServerController controller;
 		try { controller = start.get(); }
@@ -955,9 +903,8 @@ public final class ServerRestController implements ServerController {
 	}
 
 	/**
-	 * rest.softGround: a hole goes down through mud (its top sits 2 pixels low, so it is not a full block) and through sand
-	 * or gravel. Sand falls only straight down, and every cell the rest digs has open air or the body over it, so nothing
-	 * falls in. Fresh games: a swamp respawn at night failed rest 3 times on mud and sand, then died to a spider at 2.5 health.
+	 * rest.softGround: holes go down through mud and through sand or gravel. Sand falls only straight down, and every
+	 * dug cell has open air or the body over it, so nothing falls in.
 	 */
 	public static boolean softGround = dev.agaminggod.mineagen.server.Switches.get("rest.softGround");
 

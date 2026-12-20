@@ -6,8 +6,7 @@ import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 const keepAlive = setInterval(() => {}, 1000);
 test.after(() => clearInterval(keepAlive));
 
-// The production obtain path (runtime, normalization, obtain-runner): the bridge applies crafts and equips to the
-// inventory, so the kit habit runs on the same body calls a game would make.
+// The bridge applies crafts and equips to the inventory, so the kit habit runs on the same body calls a game would make.
 const RECIPES = {
 	'minecraft:bucket': { iron: 3, planks: 0, slot: 5 },
 	'minecraft:shield': { iron: 1, planks: 6, slot: 6 },
@@ -36,8 +35,7 @@ async function obtainBucket({ kitHabit, iron = 4, health = 20, items = null, sel
 			commands.push({ type, ...p });
 			if (type !== 'action_command') return;
 			const a = p.arguments;
-			// craftRoom: commands past the search's bound left for crafts and equips, so a kit kept after a search that
-			// gave out at the bound can still run.
+			// craftRoom: commands past the search's bound left for crafts and equips.
 			const crafting = ['place_block', 'craft_table', 'craft_inventory', 'equip_item'].includes(p.actionType)
 				|| p.actionType === 'break_block' && observation.blocks.some(block => block.x === a.x && block.y === a.y && block.z === a.z && block.blockId === 'minecraft:crafting_table');
 			assert.ok(commands.length < 80 + (crafting ? craftRoom : 0), 'bounded replay');
@@ -100,8 +98,7 @@ test('iron the route still needs is not spent on armour; spare iron is', async (
 });
 
 async function routeIronOff() {
-	// 11 iron: bucket 3 leaves 8; shield 1 leaves 7; the second bucket (3) and flint and steel (1) are still owed, so 3
-	// spare: too little for any piece.
+	// 11 iron: bucket 3, shield 1, second bucket 3 and flint and steel 1 owed, so 3 spare: too little for any piece.
 	let { result } = await obtainBucket({ kitHabit: true, iron: 11 });
 	assert.deepEqual(result.kit, ['crafted shield', 'wore shield (offhand)']);
 	// 12 iron leaves 4 spare: boots, the only piece that fits.
@@ -154,7 +151,6 @@ test('danger during a kit equip hands back obtain interrupted, with the equip st
 	assert.match(result.message, /^Obtained bucket.*; kit \(\d+ s more\): equip shield stopped \(RUNNING\); stopped for danger after the item was obtained/);
 });
 
-// The kit is kept after a failed obtain that still changed what is held, not after one that changed nothing.
 test('a failed obtain that crafted a bucket before its search gave out still makes the shield from the iron left', async () => {
 	const items = [{ itemId: 'minecraft:iron_pickaxe', slot: 'mainhand', count: 1 }, { itemId: 'minecraft:iron_ingot', slot: 10, count: 4 },
 		{ itemId: 'minecraft:oak_planks', slot: 11, count: 8 }, { itemId: 'minecraft:crafting_table', slot: 1, count: 1 }];

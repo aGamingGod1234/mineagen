@@ -4,16 +4,15 @@ import test from 'node:test';
 import { parse } from 'acorn';
 import * as constants from '../src/constants.mjs';
 
-// The coordinator drops a snapshot whose text is over its bound, and closes the bridge after several in a row. This
-// contract pairs every text field it checks with the place the mod clips it, so a new free-text field cannot ship unclipped.
+// The coordinator drops a snapshot whose text is over its bound, and closes the bridge after several in a row.
+// This contract pairs every text field it checks with the place the mod clips it, so a new free-text field cannot ship unclipped.
 
 const PROTOCOL = new URL('../src/protocol-v2.mjs', import.meta.url);
 const JAVA = new URL('../../src/main/java/dev/agaminggod/mineagen/', import.meta.url);
 const TEXT_CHECKS = new Set(['boundedText', 'boundedCodePointText', 'nullableBoundedText', 'requireText']);
 const ROOTS = ['normalizeObservation', 'normalizeActionProgress'];
 
-// Text the mod takes from the game or composes from game text, keyed by the coordinator validator and field. Each row
-// gives the coordinator's check and bound (both checked against the source) and the Java clips with their limits.
+// Keyed by coordinator validator and field: the coordinator's check and bound (both checked against the source) and the Java clips.
 const UTF16 = 'boundedText';
 const CODE_POINTS = 'boundedCodePointText';
 const FREE_TEXT = {

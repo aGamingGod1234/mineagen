@@ -18,7 +18,7 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import com.mojang.blaze3d.platform.InputConstants;
 
-/** A selectable popup list. The host routes popup input before other controls and draws it last. */
+/** A popup list; the host routes popup input before other controls and draws it last. */
 public final class ConsoleDropdown<T> extends AbstractWidget implements ConsoleFocusTarget {
 	private static final int OPTION_HEIGHT = 20;
 	private final ConsoleMotion hover = new ConsoleMotion();

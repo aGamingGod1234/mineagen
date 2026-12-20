@@ -507,8 +507,7 @@ test('zero-tool native conversation retries visibly under the replacement work e
 		await eventually(() => planner.interruptions.includes('agent-a'));
 		run.bridge.emit('ready', { connectionEpoch: 2, serverInstanceId: 'test', registry: [record()] });
 		await eventually(() => run.bridge.sent.some((message) => message.type === 'agent_ready' && message.connectionEpoch === 2));
-		// Reconciliation resumes unread input without another player message. Hold that real replacement turn so new input
-		// becomes deferred work before its zero-tool completion requests a visible reply.
+		// Hold the real replacement turn so new input becomes deferred work before its zero-tool completion requests a visible reply.
 		await recoveredTurn;
 		assert.match(planner.requests[1].input, /Old pending turn/);
 		assert.doesNotMatch(planner.requests[1].input, /Reply in the replacement session/);
@@ -636,7 +635,6 @@ test('publishes a bootstrap catalog before slower full reconciliation completes'
 			bridge.sent.filter((message) => message.type === 'catalog_snapshot').map(({ payload: { providers, ...payload } }) => payload),
 			[{ refreshedAtEpochMs: 1, models: [{ provider: 'codex', id: 'gpt-5.6-luna' }] }],
 		);
-		// Every catalog carries one discovery row per registered provider, models grouped under their provider.
 		const firstProviders = bridge.sent.find((message) => message.type === 'catalog_snapshot').payload.providers;
 		assert.deepEqual(firstProviders.map((row) => row.id), ['codex', 'claude']);
 		assert.deepEqual(firstProviders.find((row) => row.id === 'codex').models.map((model) => model.id), ['gpt-5.6-luna']);

@@ -184,7 +184,6 @@ test('live-shaped samples are ordered by their own timestamps, also when a merge
 	const forward = parse(buildNativeEventInput(record, mergePlannerRequest(older, newer).nativeEvent));
 	assert.ok(forward.mergedEvents.every((entry) => entry.observation?.inventory === undefined), 'in order, owed events leave the world to the wake');
 	// A program event's sequence (10) lands beside an older observation wake's sample (sequence 5, earlier timestamp).
-	// (the steer-failure requeue: pending holds the newer program decision, the failed delivery is the older wake).
 	const program = { goalRevision: 1, priority: 'urgent', trigger: 'damage', eventSequence: 10, nativeEvent: { event: 'program_attention', programId: 'p-1', goalRevision: 1, eventSequence: 10,
 		status: { engineState: 'PAUSED', decision: { decisionId: 'p-1:d-1', trigger: 'damage' } }, observation: sample(2_000, 'minecraft:iron_pickaxe') } };
 	const delivery = { goalRevision: 1, priority: 'urgent', trigger: 'continuation', eventSequence: 5, nativeEvent: { event: 'observation', trigger: 'continuation', observation: sample(1_000, 'minecraft:oak_log') } };
@@ -262,7 +261,6 @@ test('owed history past 16 KB shortens its oldest non-danger entries first and k
 	assert.equal(owed[0].trigger, 'attention');
 	// 290 mobs no entry shares never fit 16 KB, so every entry is shortened; each still lists its own mobs.
 	assert.equal((owed.at(-1).hud?.threats ?? owed.at(-1).observation?.player?.threats).length, 10, 'the newest entry keeps every mob it listed');
-	// The raw queue is untouched: steering still reads each owed event's full facts.
 	assert.equal(merged.nativeEvent.mergedEvents[0].observation.player.threats.length, 10);
 });
 
@@ -287,7 +285,6 @@ test('a long fight lists each mob once in its shortened owed entries, with sight
 	const shortened = owed.filter((entry) => entry.shortened === true);
 	assert.ok(shortened.length >= 20, `${shortened.length} entries shortened`);
 	const first = shortened.flatMap(listed);
-	// One row per mob is never dropped and sits outside the bound.
 	const bytes = Buffer.byteLength(JSON.stringify(owed));
 	assert.ok(bytes <= 16_384 + Buffer.byteLength(JSON.stringify(first)), `owed history ${bytes} bytes`);
 	assert.deepEqual(first.map((row) => row.uuid).sort(), Array.from({ length: 8 }, (_, index) => blaze(index)), 'each mob is listed once across the shortened entries');
@@ -321,7 +318,6 @@ test('a long fight lists each mob once in its shortened owed entries, with sight
 			if (saved === undefined) delete process.env.ARENA_LEAN_INPUT; else process.env.ARENA_LEAN_INPUT = saved;
 		}
 	}
-	// The raw queue is untouched: steering still reads each owed event's full facts.
 	assert.equal(merged.nativeEvent.mergedEvents.at(-1).observation.player.threats.length, 8);
 });
 

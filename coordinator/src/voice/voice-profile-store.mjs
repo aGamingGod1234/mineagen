@@ -180,8 +180,7 @@ export async function loadPersistentVoiceProfileStore(filePath, dependencies = {
 		const combinedSignal = combineSignals(ownerController.signal, signal, externalSignal);
 		const operation = (async () => {
 			while (persistedRevision < desiredRevision) {
-				// The publish writes the coordinator's latest state, so it covers every revision made before it, not only
-				// the one that started it. Replacing a file written moments earlier can fail on Windows while another process holds it.
+				// The publish covers every revision made before it. Replacing a just-written file can fail on Windows while another process holds it.
 				let publishedRevision = desiredRevision;
 				await persistCoordinator(coordinator, ownerGeneration, io, combinedSignal, () => {
 					publishedRevision = desiredRevision;
@@ -321,7 +320,6 @@ function stableHash(value) {
 }
 
 // OpenAI has thirteen voices for sixteen profiles, so an unused profile whose OpenAI voice is also unused comes first.
-// Every profile has its own Fish voice, so this only reorders new allocations there.
 function selectProfileIndex(agentId, usedProfileIndexes) {
 	const start = stableHash(agentId) % VOICE_PROFILES.length;
 	const usedVoices = new Set([...usedProfileIndexes].map((index) => OPENAI_PROFILE_VOICES[index]));

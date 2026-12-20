@@ -31,8 +31,7 @@ final class BlockPlacementGeometry {
 			BlockHitResult hit = new BlockHitResult(point, face, support, false);
 			if (landsAtDestination.test(hit)) return hit;
 		}
-		// Grass, litter and thin snow have outlines that can hide the neighbour. A real player clicks
-		// the replaceable destination itself; vanilla decides whether this particular item replaces it.
+		// Grass, litter and thin snow can hide the neighbour; a player clicks the replaceable destination itself.
 		BlockState state = world.getBlockState(destination);
 		if (!state.isAir() && state.canBeReplaced()) {
 			point = TargetSightline.block(world, context, eye, destination, reach, face);
@@ -45,10 +44,8 @@ final class BlockPlacementGeometry {
 	}
 
 	/**
-	 * Why a player at {@code eye} cannot click the requested support face, in the terms a player sees: the face is
-	 * turned away (with the plane the eye must pass), beyond reach, or the first block the line to it meets. The
-	 * support's outline is used only when it is seen ({@code supportShape} non-null); otherwise the cell bounds are,
-	 * so an unseen support is never revealed.
+	 * Why a player at {@code eye} cannot click the requested support face: turned away, beyond reach, or blocked. An
+	 * unseen support ({@code supportShape} null) is judged by its cell bounds, so it is never revealed.
 	 */
 	static String requestedFaceView(BlockGetter world, CollisionContext context, Vec3 eye, double reach,
 			BlockPos destination, Direction face, VoxelShape supportShape) {

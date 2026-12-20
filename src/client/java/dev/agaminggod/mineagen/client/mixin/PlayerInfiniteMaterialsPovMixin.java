@@ -9,11 +9,7 @@ import net.minecraft.world.level.GameType;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/**
- * During a takeover the inventory key, the creative screen and its slot packets ask the local player whether it
- * has infinite materials. The body being driven is the agent, so they get the agent's answer: a creative agent gets
- * the creative inventory, a survival agent the survival one, whatever mode the operator's own body is in.
- */
+/** During a takeover infinite-materials checks get the agent's answer, so the inventory follows the agent's mode. */
 @Mixin(Player.class)
 abstract class PlayerInfiniteMaterialsPovMixin {
 	@ModifyReturnValue(method = "hasInfiniteMaterials", at = @At("RETURN"))

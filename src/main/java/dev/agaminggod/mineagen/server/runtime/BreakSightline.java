@@ -17,8 +17,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * Vanilla's mining rule: a player mines a block when the crosshair ray meets its outline first within reach, partly
- * hidden or not, and a player may turn to any such point. Block rays use outline shapes; entity rays follow the caller
- * crosshair or projectile shape. Both ignore fluids and validate the selected point; moving entities still require the live crosshair check.
+ * hidden or not, and may turn to any such point. Rays ignore fluids; moving entities still need the live crosshair check.
  */
 final class BreakSightline {
 	/** Face samples: the face center first, then points 0.15 in from each edge. */
@@ -27,10 +26,7 @@ final class BreakSightline {
 	private BreakSightline() {
 	}
 
-	/**
-	 * Where to aim so the crosshair meets the target first within reach: its center when that ray is clear, else the
-	 * clear outline samples, then ray-validated exposed face regions and their reach boundary, else null.
-	 */
+	/** Where to aim so the crosshair meets the target first within reach: the center, outline samples, then exposed face regions. */
 	static Vec3 visiblePoint(BlockGetter level, CollisionContext context, Vec3 eye, BlockPos target, double reach) {
 		return visiblePoint(level, context, eye, target, reach, null, null);
 	}
@@ -89,9 +85,8 @@ final class BreakSightline {
 	}
 
 	/**
-	 * A fluid cell has no outline, so the crosshair passes through it; what a player aims at is its visible surface.
-	 * Propose surface or inside aims; only the supplied vanilla raycast decides whether the requested cell and face
-	 * are hit. Sources are checked through flowing fluid with the caller's source-only ray.
+	 * A fluid cell has no outline, so the crosshair passes through it: propose surface or inside aims and let the
+	 * supplied vanilla raycast decide whether the requested cell and face are hit.
 	 */
 	static Vec3 visibleFluidPoint(BlockGetter level, Vec3 eye, BlockPos target, double reach, Direction face,
 			java.util.function.Function<Vec3, BlockHitResult> raycast) {
@@ -127,7 +122,6 @@ final class BreakSightline {
 		return level.getFluidState(target).isSource() ? ClipContext.Fluid.SOURCE_ONLY : ClipContext.Fluid.ANY;
 	}
 
-	/** The block the line from the eye to the target's center meets first, when that is not the target. */
 	static BlockHitResult blocker(BlockGetter level, CollisionContext context, Vec3 eye, BlockPos target) {
 		BlockHitResult hit = level.clip(new ClipContext(
 				eye, Vec3.atCenterOf(target), ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, context));
@@ -158,11 +152,7 @@ final class BreakSightline {
 		return obstruction != null && obstruction.getBlockPos().equals(current.getBlockPos()) ? current : null;
 	}
 
-	/**
-	 * The standing cell nearest {@code feet} (other than the current one) whose eye sees part of the target within
-	 * reach, judged only on {@code seen}: a floor with a sturdy top and open feet and head cells, all known, and a
-	 * clear ray through known cells. Unknown cells are neither standable nor see-through. Null when none.
-	 */
+	/** The standing cell nearest {@code feet} whose eye sees part of the target within reach, judged only on known cells. */
 	static BlockPos standingSpot(SeenWorld seen, Vec3 feet, BlockPos target, double reach, double eyeHeight) {
 		// Unknown cells obstruct rays, but cannot supply an invented target outline.
 		if (seen.knownState(target) == null) return null;
@@ -241,9 +231,8 @@ final class BreakSightline {
 	}
 
 	/**
-	 * Fixed samples are a fast success test, not a visibility proof. Subtract the outline shadows of the blocks a
-	 * candidate ray actually hits from this face. Each remaining convex region supplies an interior point within the
-	 * reach circle, so thin exposed strips and small reach intersections are still tested by vanilla's ray.
+	 * Fixed samples are a fast success test, not a visibility proof: subtract the outline shadows of the blocks a ray hits
+	 * from this face, so thin exposed strips are still tested by vanilla's ray.
 	 */
 	private static Vec3 outlineRegion(BlockGetter level, CollisionContext context, Vec3 eye, BlockPos target,
 			double reach, AABB box, Direction.Axis axis, double plane, Vec3 missed, Direction requiredFace) {
@@ -263,8 +252,7 @@ final class BreakSightline {
 			if (eye.distanceToSqr(interior) <= reach * reach) {
 				point = interior;
 			} else {
-				// Halfway along the reachable segment toward the interior: a boundary-only aim can hit a neighbour
-				// after the actual player view rounds yaw and pitch to floats.
+				// Halfway toward the interior: a boundary aim can hit a neighbour once the view rounds yaw and pitch to floats.
 				Vec3 toward = interior.subtract(point), offset = point.subtract(eye);
 				double a = toward.lengthSqr(), b = 2.0D * offset.dot(toward), c = offset.lengthSqr() - reach * reach;
 				double boundary = a == 0.0D ? 0.0D : (-b + Math.sqrt(Math.max(0.0D, b * b - 4.0D * a * c))) / (2.0D * a);
@@ -307,13 +295,12 @@ final class BreakSightline {
 		return null;
 	}
 
-	/** The same exposed-region solver for an observed entity box, using the caller's vanilla ray shape. */
+	/** The same exposed-region solver for an observed entity box. */
 	static Vec3 visibleEntityPoint(BlockGetter level, CollisionContext context, Vec3 eye, AABB box, double reach, ClipContext.Block shape) {
 		var clear = (java.util.function.Predicate<Vec3>) point -> entityPointUsable(level, context, eye, box, point, reach, shape);
 		Vec3 quick = dev.agaminggod.mineagen.server.perception.EntityHitboxSight.point(eye, box, clear);
 		if (quick != null) return quick;
-		// AABB.clip excludes a ray endpoint exactly on its face. Aim just inside the same real box, as the cheap
-		// hitbox samples do, so the first front-surface intersection lies strictly before the endpoint.
+		// AABB.clip excludes a ray endpoint exactly on its face, so aim just inside the box.
 		double inset = Math.min(1.0E-4D, Math.min(box.getXsize(), Math.min(box.getYsize(), box.getZsize())) / 4.0D);
 		AABB surface = box.deflate(inset);
 		for (Direction face : Direction.values()) {
@@ -430,7 +417,6 @@ final class BreakSightline {
 		return inside ? eye : nearest;
 	}
 
-	/** Perspective projection of the part of an outline box between the eye and the target face. */
 	private static List<Point> shadow(AABB box, Vec3 eye, Direction.Axis axis, double plane) {
 		double distance = plane - eye.get(axis);
 		double low = Math.max(1.0E-8D, Math.min((box.min(axis) - eye.get(axis)) / distance, (box.max(axis) - eye.get(axis)) / distance));
@@ -462,7 +448,6 @@ final class BreakSightline {
 		return hull;
 	}
 
-	/** Partition polygon minus a convex shadow into convex pieces. */
 	private static List<List<Point>> subtract(List<Point> polygon, List<Point> shadow) {
 		List<List<Point>> outside = new ArrayList<>();
 		List<Point> inside = polygon;
@@ -493,10 +478,7 @@ final class BreakSightline {
 		return from + (to - from) * fraction;
 	}
 
-	/**
-	 * The world as one player knows it: {@link #knownState} is null for a cell never perceived (or forgotten), and
-	 * rays treat such a cell as solid stone, so nothing is judged visible through terrain the player has not seen.
-	 */
+	/** The world as one player knows it: a cell never perceived is null and blocks rays like stone. */
 	abstract static class SeenWorld implements BlockGetter {
 		private static final BlockState UNKNOWN = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
 		private final int minY;

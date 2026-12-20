@@ -3,13 +3,11 @@ import { carryNativeWakeEvents } from './native-wake-events.mjs';
 
 export const DANGER_STEER_INTERVAL_MS = 2_000;
 const DANGER_STEER_TRIGGERS = new Set(['damage', 'threat', 'fall']);
-// 70% (when eating while safe becomes worthwhile), half health and three hearts: crossing any changes what a
-// sensible choice is. 14 is deliberate: told only at 5 hearts, agents heal far too late.
+// 14 (70%, when eating while safe becomes worthwhile), half health and three hearts; told only at 5 hearts, agents heal far too late.
 const LOW_HEALTH_THRESHOLDS = Object.freeze([14, 10, 6]);
 const MAX_SUMMARY_ATTACKERS = 4;
 const HAZARD_SEVERITY = Object.freeze({ burning: 1, fire: 2, lava: 3 });
-// Signals that mean a known threat just got materially closer to hurting the agent (ETA under 3 s, a creeper
-// within 5 blocks, a lit fuse); each is new information even when that threat type was already delivered.
+// A known threat just got materially closer (ETA under 3 s, a creeper within 5 blocks, a lit fuse): new even when its type was delivered.
 const ESCALATION_SIGNALS = Object.freeze(['imminent', 'creeper_close', 'swelling', 'ranged_aiming']);
 
 function hazardOf(request) {
@@ -19,7 +17,6 @@ function hazardOf(request) {
 		: player.hazard === 'fire' ? 'fire' : player.onFire === true ? 'burning' : null;
 }
 
-/** The danger facts of one steer request, or null when the request is not a danger steer. */
 export function dangerSteerFacts(request) {
 	const event = request?.nativeEvent;
 	const trigger = event?.event === 'program_attention' ? event.status?.decision?.trigger ?? request?.trigger : request?.trigger;
@@ -116,8 +113,7 @@ export class DangerSteerCoalescer {
 
 	#materiallyNew(facts, nowMs) {
 		if (!this.#deliveredTriggers.has(facts.trigger)) return true;
-		// Folded observations also keep a hazard recent. A timer flush with a milder sample must not make the
-		// next surface bob look like new danger. One timestamp per severity bounds the sliding window's storage.
+		// A timer flush with a milder sample must not make the next surface bob look like new danger.
 		let peak = 0;
 		for (const [severity, at] of this.#hazardSeenAt) if (nowMs - at < this.#intervalMs) peak = Math.max(peak, severity);
 		if (facts.hazard !== undefined && facts.hazard !== this.#deliveredHazard

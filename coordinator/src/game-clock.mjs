@@ -1,24 +1,17 @@
-/**
- * The clock the native tool runtime times gameplay with. Production uses wall time (WALL_CLOCK); a fixture that runs
- * the server at a raised tick rate passes gameClockFromObservations(). Traces and latency measurements stay on wall time.
- */
+/** Production uses wall time; a fixture that runs the server at a raised tick rate passes gameClockFromObservations(). */
 
 export const GAME_MS_PER_TICK = 50;
 
 // Bound late to the globals, so a test that mocks timers after a runtime is built still drives it.
 export const WALL_CLOCK = Object.freeze({
 	now: () => Date.now(),
-	// at(sample): when a sample was taken, on this clock's timeline, or null when it carries no time.
 	at: (observation) => (Number.isFinite(observation?.observedAtEpochMs) ? observation.observedAtEpochMs : null),
 	sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
 	setTimeout: (callback, ms, ...args) => setTimeout(callback, ms, ...args),
 	clearTimeout: (handle) => clearTimeout(handle),
 });
 
-/**
- * A clock with all five methods: setTimeout/clearTimeout are built on sleep() when the clock has none, and a clock
- * without at() stamps every sample with its own now() (the time it reached the runtime).
- */
+/** A clock without at() stamps every sample with its own now() (the time it reached the runtime). */
 export function completeClock(clock) {
 	if (clock === WALL_CLOCK) return clock;
 	if (typeof clock?.now !== 'function' || typeof clock?.sleep !== 'function') throw new TypeError('clock must provide now() and sleep(ms)');
@@ -43,11 +36,7 @@ export function completeClock(clock) {
 	});
 }
 
-/**
- * Game time read from observation samples: each sample's world.gameTime (ticks, 50 ms each) against its observedAtEpochMs.
- * Tick counts are per world: a sample from another world or dimension, or a gameTime that went backwards, re-anchors.
- * A timer also fires after its own length in wall time once the clock is starved, so it never waits forever when samples stop.
- */
+/** Tick counts are per world (another world, dimension or a gameTime going backwards re-anchors); a starved clock's timer still fires after its own length in wall time. */
 export function gameClockFromObservations({ tickRate = 20, maxExtrapolateMs = 1_000, maxPollMs = 250, wallNow = () => Date.now() } = {}) {
 	const isSprint = tickRate === 'sprint';
 	const numericRate = isSprint ? 400 : tickRate;

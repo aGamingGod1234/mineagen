@@ -7,20 +7,9 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * Travel's hotbar choices and what it gives back. While travel holds the controls its input carries the slot it chose.
- * When it lets go (the dig run ends, a walk or fight starts, or the trip ends) it forgets that choice, and after a dig or
- * a build move (bridge, fill, pillar) the player gets back what it held, the way a player swaps back to the sword after
- * mining through or bridging across:
- * <ul>
- * <li>an item that a pickaxe from the main inventory pushed out of its hotbar slot is swapped back into that slot,
- * while the slot still holds what travel brought there, or nothing if that pickaxe broke, or, once it broke, only
- * items the dig picked up since (they move to the item's old main-inventory slot);</li>
- * <li>a build move's blocks from the main inventory go to a spare hotbar slot and stay there, since the lava plug and
- * seal take blocks only from the hotbar; what they had to push out when no empty or unneeded plain slot was left (the
- * held item, gear, food, a bucket) is given back, as above, and blocks swapped into a slot a dig emptied count as what travel brought;</li>
- * <li>the selection returns to the slot held before travel's first switch, while it is still travel's own choice.</li>
- * </ul>
- * A fight, a reflex or the model that changed either in between keeps its change.
+ * Travel's hotbar choices and what it gives back when it lets go, as a player swaps back to the sword after mining or
+ * bridging. Build blocks stay on the hotbar (the lava plug and seal take blocks only from there); a fight, a reflex or
+ * the model that changed a slot in between keeps its change.
  */
 final class DigSlot {
 	/** Swaps a main-inventory slot with a hotbar slot; true when the stacks were exchanged. */
@@ -45,10 +34,7 @@ final class DigSlot {
 		}
 	}
 
-	/**
-	 * Travel swapped main-inventory slot {@code source} into hotbar slot {@code hotbar} to dig. The first swap remembers
-	 * the item it pushed out (now at {@code source}); every swap into that hotbar slot remembers what it brought.
-	 */
+	/** Travel swapped {@code source} into hotbar {@code hotbar} to dig; the first swap remembers the item it pushed out. */
 	void swapped(Inventory inventory, int source, int hotbar) {
 		if (held < 0) return;
 		if (home < 0) {
@@ -59,11 +45,8 @@ final class DigSlot {
 	}
 
 	/**
-	 * Travel swapped a block stack from main-inventory slot {@code source} into spare hotbar slot {@code hotbar} to build.
-	 * The blocks stay on the hotbar: an empty slot or an unneeded plain item pushed out is not given back. An item to
-	 * {@code giveBack} (the held item, gear, food, a bucket: when no empty or unneeded plain slot was left) is remembered
-	 * as a dig's swap is, and a swap into the slot an earlier swap emptied (its pickaxe broke) records the blocks as what
-	 * travel brought there.
+	 * Travel swapped blocks from {@code source} into hotbar {@code hotbar} to build. A pushed-out item to
+	 * {@code giveBack} is remembered as a dig's swap is; a swap into a dig's slot records the blocks as travel's.
 	 */
 	void placing(Inventory inventory, int source, int hotbar, boolean giveBack) {
 		if (held < 0) return;
@@ -86,7 +69,7 @@ final class DigSlot {
 		return input >= 0 ? input : inventory.getSelectedSlot();
 	}
 
-	/** Travel lets go: forgets its choice and gives back what a dig or build move took, where nothing else changed it. True if it gave anything back. */
+	/** Travel lets go: gives back what a dig or build took where nothing else changed it; true if it gave anything back. */
 	boolean restore(Inventory inventory, Swap swap) {
 		boolean gave = false;
 		if (home >= 0 && !displaced.isEmpty()) {
@@ -114,11 +97,7 @@ final class DigSlot {
 		return gave;
 	}
 
-	/**
-	 * The slot holds a stack only travel's dig can have put there: the pickaxe it brought is gone from the whole inventory
-	 * (it broke), and every item of that stack is new since the first dig switch (picked up while digging). A stack the
-	 * model or a fight moved there from elsewhere in the inventory was already counted, so it stays.
-	 */
+	/** The pickaxe travel brought broke and every item in the slot is new since the first dig switch. */
 	private boolean pickedUpAfterBreak(Inventory inventory, ItemStack now) {
 		if (brought == null) return false;
 		Map<Item, Integer> current = counts(inventory);

@@ -18,9 +18,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 
 /**
- * What an agent with no task may do to get food, checked against the live world like a player's eyes would: break a
- * fully grown crop or a melon, right-click ripe sweet berries or glow berries (as vanilla harvests them), and pick up a
- * dropped stack that is food. Everything else that touches blocks or items still needs a task.
+ * What an agent with no task may do to get food, checked against the live world: break a ripe crop or a melon, pick
+ * ripe berries, or pick up dropped food. Everything else needs a task.
  */
 public final class DetachedFoodTargets {
 	/** Crops at full age, keyed by block id; melons drop slices whenever broken. */
