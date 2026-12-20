@@ -12,10 +12,7 @@ export const NIGHT_ARMOUR = 15;
 const SHORT_WALK = 8;
 /** A walk ending this far below the body is a way down into a cave, not a walk across the hills. */
 const WAY_DOWN = 8;
-/**
- * ServerRestController.underground: more than this much ground over the eyes and rest returns UNDERGROUND at once, so
- * the gate does not offer it there.
- */
+/** ServerRestController.underground: deeper than this, rest returns UNDERGROUND at once, so the gate does not offer it there. */
 const REST_UNDERGROUND_DEPTH = 4;
 const EYE_HEIGHT = 1.62;
 
@@ -46,10 +43,7 @@ const POCKET_CLIMB = 8;
 /** A climb ending this close under the last open sky the body stood under comes out at the surface. */
 const SKY_MARGIN = 4;
 
-/**
- * A move that takes the body up out of cover: a retrace back toward the open sky it came down from, stairs with no
- * height (they run to the surface), or a climb that rises past a pocket's depth or ends near the known open sky.
- */
+/** A move that takes the body up out of cover; stairs with no height run to the surface. */
 function climbsUp(actionType, args, at, openSky) {
 	if (WALKS.has(actionType) && args?.retrace === true) return true;
 	const up = actionType === 'dig_to' ? args?.pattern === 'stairs_up' || Number.isFinite(args?.y) && at !== null && args.y > at.y + 2 && args.pattern !== 'stairs_down'
@@ -66,10 +60,7 @@ function walkLength(args, at) {
 	return Math.hypot(args.x - at.x, args.z - at.z);
 }
 
-/**
- * Why this errand move waits for morning, or null. Under cover, a climb up is refused from a minute before dusk; on open
- * ground, a walk longer than a step to cover is refused after dark. Going down and out of water are never refused.
- */
+/** Why this errand move waits for morning, or null. Going down and out of water are never refused. */
 export function nightMoveStop(observation, actionType, args = {}, { environment = process.env, openSky = null } = {}) {
 	if (!getSwitch('night.cover', environment).value) return null;
 	const phase = nightFor(observation);
@@ -80,8 +71,7 @@ export function nightMoveStop(observation, actionType, args = {}, { environment 
 	const armour = Number.isFinite(player.armor) ? player.armor : 0;
 	const when = phase === 'dusk' ? 'dusk is a minute away' : 'it is night';
 	if (player.skyOpen === false && climbsUp(actionType, args, at, openSky)) {
-		// Rest only seals a shallow spot: deeper it hands back UNDERGROUND at once, so only what works down here is named.
-		// Depth is estimated from the last open sky the body stood under; with no open sky known it counts as deep.
+		// Rest only seals a shallow spot (deeper it hands back UNDERGROUND at once). Depth is from the last open sky stood under; with none known it counts as deep.
 		const shallow = at !== null && Number.isFinite(openSky?.y) && openSky.y - (at.y + EYE_HEIGHT) <= REST_UNDERGROUND_DEPTH;
 		return shallow
 			? `${when} and armour is ${armour}: staying under cover instead of climbing to the surface. Work down here (smelt, craft, mine), or rest (it seals the way up) and go up at dawn`
@@ -105,10 +95,7 @@ function errandOf(tool) {
 	return !(action.actionType === 'dig_to' && action.arguments?.pattern === 'stairs_down');
 }
 
-/**
- * respawn.restFirst: a body that respawned at night with no armour on open ground rests (a dug, roofed hole) before its
- * first errand, instead of going straight back out beside the mobs that had just killed it.
- */
+/** respawn.restFirst: a body that respawned at night with no armour on open ground rests (a dug, roofed hole) before its first errand. */
 export function restsFirst(observation, tool, { environment = process.env } = {}) {
 	if (!getSwitch('respawn.restFirst', environment).value) return false;
 	if (nightFor(observation) !== 'night' || observation?.player?.skyOpen === false) return false;

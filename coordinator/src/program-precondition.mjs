@@ -24,10 +24,7 @@ export function evaluateProgramPrecondition(precondition, { observation, paramet
 	return evaluatePreconditionFacts(compiled, preconditionFacts(observation), parameters);
 }
 
-/**
- * Adapt one observation once, so several compiled conditions can read the same facts. Passing the previous sample's
- * facts shares every unchanged domain with it, as the program engine does for watchers.
- */
+/** Passing the previous sample's facts shares every unchanged domain with it, as the program engine does for watchers. */
 export function preconditionFacts(observation, previousFacts = null) {
 	const raw = observation && Object.hasOwn(observation, 'ready') && (Object.hasOwn(observation, 'position') || observation.ready === false)
 		? adaptObservation(observation) : observation;
