@@ -71,7 +71,7 @@ A batch played into a folder that already holds a verdict for those arms keeps i
 
 These are `verdict.mjs judge`'s exit codes. `room-batch.mjs` and `checkpoint-batch.mjs` use their own (room-batch: 2 usage, 3 machines not deleted, 4 a sign-in stop); under a card their verdict is in `verdict.json` and the last line of `summary.txt`.
 
-Invalid, lost and unknown runs never count as a pass, and a missing death or damage counter is unknown, never 0. Report in game terms with counts: "died in lava 3 of 10 before, 0 of 10 after; PASS after 11 pairs on card 8d0c3204".
+Invalid, lost and unknown runs never count as a pass, and a missing death or damage counter is unknown, never 0. Under a card, a pair whose new-arm run alone is unknown counts at the new arm's worst (a fail, never reached, or the worst count), so a build that breaks its own runs cannot pass; a pair whose old-arm run alone is unknown is dropped. A room batch freezes its rooms' pass rules in `room-rules.json` when it starts, and `judge` reads that copy; a folder from before then needs `--room-rules FILE`. Report in game terms with counts: "died in lava 3 of 10 before, 0 of 10 after; PASS after 11 pairs on card 8d0c3204".
 
 Without a card, comparisons of many rooms at once use the Fisher noise rule and the pooled tests of `benchmark.mjs` ([practice-room benchmark](#practice-room-benchmark)).
 
