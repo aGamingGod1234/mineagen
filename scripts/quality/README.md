@@ -49,7 +49,7 @@ Pair the arms on the same room copy, save point and loot, or seed, so a hard see
 
 Under a card, a batch plays copy 1 of every room (or repeat 1 of every save point) before copy 2. It judges the pairs only at the card's looks, in that fixed order, so runs that finish early cannot pick the verdict. Once the verdict is in it starts nothing new and gives the machines back. In back-tests on recorded A/Bs it stopped after 10-85% fewer runs (most 54-85%), on clear gains and on changes that did nothing alike, at the same 5% false-PASS limit.
 
-The first verdict is locked in the batch folder. `node scripts/quality/verdict.mjs judge CARD.json SOURCE --new NEW --old OLD` gives it again on any later reading. SOURCE is a room-batch or checkpoint-batch folder, or a rows file.
+The first verdict is locked in the batch folder for those two arms. `node scripts/quality/verdict.mjs judge CARD.json SOURCE --new NEW --old OLD` gives it again on any later reading, also with an edited card, and then says the card differs. SOURCE is a room-batch or checkpoint-batch folder, or a rows file.
 
 ### 5. Read the verdict
 
@@ -72,7 +72,7 @@ Without a card, comparisons of many rooms at once use the Fisher noise rule and 
 ### A practice-room batch
 
 1. Build one jar per arm, such as your branch and main.
-2. Write a commands file ([Room batches](#room-batches-on-boat-and-windows-pcs) gives the format). A room name may appear only once, so give each repeat its own line and name it `ROOM.c1`, `ROOM.c2`, and so on (`@lava-gate.c1`, `@lava-gate.c2`). A card groups copies only by that `.cN` suffix; other names play as separate rooms in file order. Put `FIXTURE_TICK_RATE=60` right after the room name (`@lava-gate.c1 FIXTURE_TICK_RATE=60 BUILD_ONLY=... node ...`) to play it at 3x where [Speed](#speed-which-rooms-play-at-3x) allows.
+2. Write a commands file ([Room batches](#room-batches-on-boat-and-windows-pcs) gives the format). A room name may appear only once, so give each repeat its own line and name it `ROOM.c1`, `ROOM.c2`, and so on (`@lava-gate.c1`, `@lava-gate.c2`). A card groups copies only by that `.cN` suffix (or `-rN`); other names play as separate rooms in file order. Put `FIXTURE_TICK_RATE=60` right after the room name (`@lava-gate.c1 FIXTURE_TICK_RATE=60 BUILD_ONLY=... node ...`) to play it at 3x where [Speed](#speed-which-rooms-play-at-3x) allows.
 3. Check the plan with `--dry-run`, then run it: `node scripts/quality/room-batch.mjs --commands ROOMS.txt --arm new=NEW.jar --arm old=OLD.jar --pool boat --vms N --out FRESH_DIR`. `--snapshot` (or `ROOM_BATCH_SNAPSHOT`) names the room image. `--pool windows` with `ROOM_BATCH_WINDOWS` plays on the Windows PCs instead. Add `--card CARD.json --new new --old old` to play under a card ([How to test a change](#how-to-test-a-change)): the batch then plays copy 1 of every room first, stops starting rooms at the verdict and writes it to `verdict.json` and the end of `summary.txt`. List a few more copies than the card's `maxPairs`, so a lost or invalid copy does not leave the verdict RUNNING; a batch under a card refuses `--valid`, whose replays would land out of order.
 4. Read `OUT/summary.txt`: per arm, pass, fail, invalid and lost rooms, deaths and damage, then one line per room.
 
