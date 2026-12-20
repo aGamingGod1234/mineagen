@@ -173,7 +173,8 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 			} catch (error) { await retire(vm, 'copy failed'); return { lost: true, reason: `copy failed: ${error.message}` }; }
 		};
 		const replace = async (lostVm, outcome) => {
-			if (signal?.aborted) return null;
+			// A stopped batch, or one whose card reached its verdict, plays nothing more: no machine comes up for it.
+			if (signal?.aborted || card?.watch.reached()) return null;
 			lostOn.add(lostVm.id);
 			// A cutoff is planned, not a fault: its room always asks for a machine elsewhere (the pool refuses when none is
 			// open), and spends none of the replacement budget.
@@ -195,8 +196,9 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 			maxTopUps: topUps || card ? () => (signal?.aborted || card?.watch.reached() || !topUps ? 0 : topUps.maxPotentialMore()) : null,
 			stop: card ? Object.assign(() => card.watch.reached(), { reason: () => 'the test card reached its verdict' }) : null });
 		if (!layouts.size && !signal?.aborted) throw new Error('no machine came up');
-		// A stopped batch leaves its unfinished rooms lost for that reason, not for want of a machine.
-		if (signal?.aborted) outcomes = outcomes.map(outcome => outcome?.lost ? { ...outcome, reason: 'batch stopped' } : outcome);
+		// A stopped batch leaves its unfinished rooms lost for that reason, not for want of a machine. Under a card, a copy
+		// the reading already settled lost (both tries failed before the stop) keeps its own reason: it stays one unknown pair.
+		if (signal?.aborted) outcomes = outcomes.map(outcome => outcome?.lost && !(card && settled.has(outcome.room)) ? { ...outcome, reason: 'batch stopped' } : outcome);
 	} finally {
 		await Promise.all(machines.map(vm => retire(vm, 'batch over')));
 		await Promise.all(machines.filter(vm => !vm.destroyed && !vm.returned).map(vm => destroy(vm, 'retry at batch end')));
@@ -219,10 +221,12 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 	let verdict = null;
 	if (card) {
 		// The last room's update may still be reading; the verdict waits for it. Copies the queue left lost at its end
-		// (no machine left to retry them) never passed through more(): they settle here, as unknown pairs.
-		for (const outcome of outcomes) if (outcome?.room && !outcome.skipped && !settled.has(outcome.room)) settled.set(outcome.room, outcome);
+		// (no machine left to retry them) never passed through more(): they settle here, as unknown pairs. A copy a user's
+		// stop cut short ('batch stopped') stays unsettled and ends the reading, as in `verdict.mjs judge`: which copies
+		// were still playing at the stop never chooses a verdict. Copies that came home after the stop settle as played.
+		for (const outcome of outcomes) if (outcome?.room && !outcome.skipped && !settled.has(outcome.room) && !(outcome.lost && outcome.reason === 'batch stopped')) settled.set(outcome.room, outcome);
 		await card.watch.update(all, settled);
-		verdict = card.watch.report({ skipped: outcomes.filter(outcome => outcome?.skipped).length });
+		verdict = card.watch.report({ skipped: outcomes.filter(outcome => outcome?.skipped).length, userStopped: Boolean(signal?.aborted) });
 		text += `\n${card.line(verdict)}`;
 	}
 	return { outcomes, verdict, topUps: topUps?.report() ?? null, merged, wallSeconds, text, machines: machines.map(vm => ({ id: vm.id, reused: !!vm.reused, returned: !!vm.returned, destroyed: !!vm.destroyed, destroyError: vm.destroyError ?? null, usage: vm.usage ?? null })) };

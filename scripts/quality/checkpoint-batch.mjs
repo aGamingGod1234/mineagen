@@ -186,7 +186,8 @@ const keepsWorlds = plan.keepWorld === true || Boolean(recordingKit);
 // prints its cost): every pass judges the games in planned order right after it copies finished ones home and before it
 // starts any, so once the card stops no new game starts.
 // Running games finish and are scored, but not counted. The verdict goes to verdict.json, the end of summary.txt and
-// verdict-lock.json (lib/game-card.mjs).
+// verdict-lock.json (lib/game-card.mjs). A lock a `verdict.mjs judge` run under another card put on the live folder is
+// refused: no new game starts, verdict.json says REFUSED naming both cards, and the batch exits 1.
 let card = null;
 if (plan.card !== undefined) {
 	let json;
@@ -765,6 +766,8 @@ const cardReached = () => cardRun?.reached() ?? false;
 const noMoreGames = () => stopped || cardReached() || existsSync(path.join(out, 'STOP')) || !canStart(Date.now(), plan) || !nextGame(games);
 // plan.drain "delete": every machine is deleted once it has no further game and its sign-in is off (idle machines bill
 // in full). Otherwise only the machines this batch created are deleted, at the end; listed (reused) ones are kept.
+// Once a card stopped (or refused) no game can start again, not even a lost one queued again, so a created machine is
+// deleted as soon as it is free instead of idling until the last running game ends.
 const deletes = vm => plan.drain === 'delete' || vm.created;
 // Its calls carry the abort signal, so a stalled one cannot hold a SIGTERM back from the cleanup, which redoes both steps.
 async function retire(vm) {
@@ -775,7 +778,7 @@ async function retire(vm) {
 		await log(`removed the sign-in from ${vm.id} (no further game for it)`);
 	}
 	if (copiesLeft(vm)) await retryCopies(vm, { timeoutMs: 20 * 60_000, ...live });
-	if (plan.drain === 'delete' && !vm.deleted && !holds(vm)) { await destroyMachine(vm.id, live); vm.deleted = true; await log(`deleted ${vm.id} (no further game for it)`); }
+	if ((plan.drain === 'delete' || (vm.created && cardReached())) && !vm.deleted && !holds(vm)) { await destroyMachine(vm.id, live); vm.deleted = true; await log(`deleted ${vm.id} (no further game for it)`); }
 }
 
 // One machine's turn in a pass: prepare, check its game, copy a finished one home and retire the machine when no game
@@ -1053,11 +1056,14 @@ state.endedAt = new Date().toISOString();
 await save().then(() => writeSummary(out, state)).catch(error => log(`could not write the final state: ${error.message}`));
 if (cardRun) {
 	// The last pass's games are in: read once more unless the card already stopped (a stopped verdict never changes).
-	await cardRun.update().catch(error => log(`card verdict failed: ${error.message}`));
+	// A verdict found here is reported as reached at the end, never as an early stop (lib/game-card.mjs).
+	await cardRun.finish().catch(error => log(`card verdict failed: ${error.message}`));
 	const report = cardRun.report({ notStarted: games.filter(g => g.state === 'not started').length });
 	await writeFile(path.join(out, 'verdict.json'), `${JSON.stringify(report, null, 2)}\n`).catch(error => log(`could not write verdict.json: ${error.message}`));
 	await appendFile(path.join(out, 'summary.txt'), `${gameCardLine(report, card.json)}\n`).catch(() => {});
 	await log(gameCardLine(report, card.json));
+	// A verdict another card locked on this folder is not this card's: the run fails rather than pass it off as one.
+	if (report.verdict === 'REFUSED') process.exitCode = 1;
 }
 await log(`batch ended; machines not deleted: ${machines.filter(m => m.id !== 'none' && !m.deleted).map(m => `${m.id}${m.lost ? ' (lost)' : ''}${m.created ? '' : ' (listed, kept)'}${holds(m) ? ` (kept: copy the recordings and world from the run folder named in run.log of ${[m.heldGame, ...(m.uncopied ?? []), ...(m.heldDirs ?? [])].filter(Boolean).map(d => `~/ck/games/${d}`).join(', ')}, then delete it)` : ''}`).join(' ') || 'none'}`);
 // state.json keeps signInRemoved for every machine; one still holding a sign-in is named here and fails the run.

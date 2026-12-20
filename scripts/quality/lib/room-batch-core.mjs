@@ -93,7 +93,7 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
 	// stop(), when it turns true (a test card reached its verdict), empties the queue: those rooms are reported skipped,
 	// and the rooms already playing finish.
 	const skipped = [];
-	const stopNow = () => { if (stop && queue.length && stop()) for (const item of queue.splice(0)) { skipped.push(item); log(`room ${item.room.room} not played: ${typeof stop.reason === 'function' ? stop.reason() : 'the batch stopped'}`); } };
+	const stopNow = () => { if (stop && queue.length && stop()) for (const item of queue.splice(0)) { skipped.push(item); log(`room ${item.room.room} ${item.tries ? 'not played again' : 'not played'}: ${typeof stop.reason === 'function' ? stop.reason() : 'the batch stopped'}`); } };
 	const all = [...rooms];
 	// more(room, outcome) -> rooms to add (top-ups): they join the queue before this worker looks for its next room.
 	let settling = 0;
@@ -148,6 +148,8 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
 					else { results.set(item.room.room, { lost: true, reason: outcome.reason, room: item.room.room, worker: worker.id, attempts: item.tries }); await settle(item.room, results.get(item.room.room)); }
 				}
 				live.delete(worker);
+				// A card that already stopped empties the queue first: a copy lost after the verdict brings up no machine.
+				stopNow();
 				wake();
 				if (replace && queue.length) {
 					const fresh = await Promise.resolve().then(() => replace(worker, outcome)).catch(error => { log(`no replacement for ${worker.id}: ${error.message}`); return null; });
