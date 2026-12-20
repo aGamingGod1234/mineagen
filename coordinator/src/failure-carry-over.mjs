@@ -65,8 +65,7 @@ export class FailureCarryOver {
 	}
 }
 
-// These are shared facts, not shared action identities. Keep every named receipt
-// and every differing request/effect even when two actions report the same blocker.
+// Shared facts, not shared action identities: keep every named receipt and every differing request/effect.
 export function shareVisibleFailureFields(result, visible) {
 	const copy = structuredClone(presentFailures(result));
 	const sources = [];

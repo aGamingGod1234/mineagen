@@ -76,8 +76,7 @@ export class ProviderTurnRecorder {
 				if (results.some((result) => result.status === 'rejected')) throw new Error('provider audit write failed');
 			});
 		} catch {
-			// Normalization lost a record too. Do not inspect the hostile input/error
-			// again while reporting that capture is incomplete.
+			// Normalization lost a record too: do not inspect the hostile input/error again while reporting that capture is incomplete.
 			this.#queue.reportFailure();
 		}
 		return Promise.resolve();

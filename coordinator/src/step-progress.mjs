@@ -16,18 +16,14 @@ export function noteIntent(state, intent, at) {
  state.intentLog = [...(state.intentLog ?? []), { at, step: intent.step, why: intent.why }].slice(-MAX_INTENTS);
 }
 
-/**
- * Updates the plan's progress clock from the current sample (focus: the intent's step, else the first open step).
- * Returns true when a no-progress fact became due now.
- */
+/** focus: the intent's step, else the first open step. Returns true when a no-progress fact became due now. */
 export function trackProgress(state, focus, at, { noProgressMs = NO_PROGRESS_MS, onGain = null, chain = null } = {}) {
  const steps = state.plan?.steps ?? [];
  if (!steps.length || !focus || !Number.isFinite(at)) { state.progress = null; delete state.alarms?.progress; return false; }
  state.alarms ??= {};
  const o = state.observation;
  const complete = steps.filter(s => s.status === 'complete').map(s => s.id);
- // Steps already true by presence count as reached, so the steps they make moot are not measured.
- // Steps a later completed step made moot (the depth step once a frame is lit) are not measured either.
+ // Steps already true by presence, or made moot by a later completed step (the depth step once a frame is lit), are not measured.
  const early = new Set(state.early ?? []);
  const facts = planProgress({ steps: steps.map(s => early.has(s.id) ? { ...s, status: 'complete' } : s) });
  // Plan order is enough here: open steps are measured as a set after the focus step.
@@ -78,10 +74,7 @@ export function trackProgress(state, focus, at, { noProgressMs = NO_PROGRESS_MS,
  return true;
 }
 
-/**
- * Counts terminal results that changed nothing (a failure, or a shot that missed or was stopped) by action and cause
- * within REPEAT_WINDOW_MS. Each one changed nothing itself, so other plan progress meanwhile does not reset the count.
- */
+/** Each one changed nothing itself, so other plan progress meanwhile does not reset the count. */
 export function noteRepeat(state, receipt, at, focus, { repeatCount = REPEAT_COUNT, onRepeat = null } = {}) {
  const sig = repeatSignature(receipt);
  if (sig === null || !Number.isFinite(at)) return false;
@@ -99,8 +92,7 @@ export function noteRepeat(state, receipt, at, focus, { repeatCount = REPEAT_COU
  return true;
 }
 
-// Three minutes of mostly looking and moving with no plan progress is stated once, with the step's measured ways, in the
-// header; it asks for no wake (the model is taking those turns anyway).
+// Stated once in the header and asks for no wake: the model is taking those turns anyway.
 export const SEARCH_MS = 3 * 60_000;
 export const SEARCH_ACTIONS = 10;
 const LOOKING = new Set(['control', 'look_at']), MOVING = new Set(['navigate_to', 'move_to', 'travel_to']);
