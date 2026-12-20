@@ -1,14 +1,6 @@
 /**
  * Wake filter for a running model action or skill (System 1 runs, System 2 sleeps). While the model's own action runs,
- * ordinary results and facts (a hit absorbed at safe health by a mob kind the model already knows, another threat
- * signal from a known kind, a fire contact a fire rule is handling, items picked up, routine updates) do not wake the
- * model; they are summed into the next wake as `now.whileActing`. The model is woken at once for a finished or failed
- * action (that path never reaches this filter), health at or below the low floor, a new kind of danger (a mob or
- * projectile kind the model was not shown, lava at the body, burning after a fire rule failed or with none armed), and
- * a new discovery (a fortress, portal, stronghold or bastion sighted; an enderman in range while pearls are open).
- *
- * Pure bookkeeping: no clock, no I/O. The caller asks decide() only while the model's own action runs, and calls take()
- * when it builds a wake for the model.
+ * ordinary results and facts do not wake the model; they are summed into the next wake as `now.whileActing`.
  */
 
 // Same floor as the low-health danger context (danger-contexts.mjs: 8, or 40% of max health when lower).
@@ -32,11 +24,8 @@ const FOLDED_LABELS = { resource_discovery: 'resource sighting', structure_sight
 	furnace_ready: 'furnace update', context_entry: 'context entered', no_progress: 'plan-stall note', repeated_result: 'repeated-result note', movement_loop: 'movement loop (the body kept going)',
 	search_danger: 'danger the search answered itself' };
 
-// Issue #349: a running travel_to or dig_to folded the sighting of ore the plan needed, so the model heard of it only
-// when the step ended, by then a line in a long known list far behind. It is woken once per vein for needed ore its
-// pickaxe mines, in reach of a short detour (about 16 blocks, the same dimension: the sample's own view). PR #55's replay
-// of six 19 Nov games woke 14 of 698 dig and travel steps for needed ore within 24 blocks. navigate_to is the blocking
-// moveTo walk; a blocking walk runs inside the model's own call, so the lead ends that call instead (dynamic-main.mjs).
+// A running travel_to or dig_to would fold the sighting of ore the plan needs until the step ends. navigate_to is the
+// blocking moveTo walk; a blocking walk runs inside the model's own call, so the lead ends that call instead (dynamic-main.mjs).
 export const ORE_LEAD_STEPS = new Set(['travel_to', 'dig_to', 'navigate_to']);
 export const ORE_LEAD_REACH = 16;
 // The code a blocking walk's call ends with when needed ore comes in reach; the walk itself runs on.
@@ -74,9 +63,8 @@ export function sameVein(left, right) {
 }
 
 /**
- * The vein a running step's sample should wake the model for, or null: a row in reach (oreLeadRows) that is no vein in
- * `known` (veins in reach already seen during this step), that `needed(blockId)` names a needed resource for, that
- * `harvests(blockId)` (a carried pickaxe mines it) and that is no hazard. Returns { row, resource }.
+ * The vein a running step's sample should wake the model for, or null: a row in reach that is no vein in `known`
+ * (veins in reach already seen during this step), names a needed resource, a carried pickaxe mines and is no hazard.
  */
 export function stepOreLead({ step, observation, known = [], needed, harvests }) {
 	if (!ORE_LEAD_STEPS.has(step) || typeof needed !== 'function' || typeof harvests !== 'function') return null;
@@ -89,9 +77,8 @@ export function stepOreLead({ step, observation, known = [], needed, harvests })
 }
 
 /**
- * Whether this attention is folded into the next wake because a step owns the body. step: the running step's verb
- * (or null), attention: the classified wake { trigger, priority }. A major discovery (decide() wakes for it) is not
- * ordinary news, so the caller asks decide() first.
+ * Whether this attention is folded into the next wake because a step owns the body. A major discovery (decide() wakes
+ * for it) is not ordinary news, so the caller asks decide() first.
  */
 export function stepFolds(step, attention, observation = null) {
 	if (typeof step !== 'string' || step.length === 0) return false;
@@ -105,12 +92,10 @@ export const ESCAPE_FOLDED_TRIGGERS = new Set(['drowning']);
 export const ESCAPE_FOLD_MIN_AIR_S = 4;
 
 // A step's stall notes: the plan clock's no-progress fact and the walk's movement loop. They are folded like other step
-// news, but a search stuck this long is handed back to the model (fresh r5: obtain looked for wood 13.7 min and folded 852
-// loop notes; the model was not woken from 0.8 to 14.6 min). A player checks a search going nowhere after a few minutes.
+// news, but a search stuck this long is handed back to the model. A player checks a search going nowhere after a few minutes.
 export const STEP_STALL_TRIGGERS = new Set(['no_progress', 'movement_loop']);
 export const STEP_STALL_WAKE_MS = 180_000;
-// No stall note for this long: the step is moving again, so the next note starts a new clock (r5's longest quiet gap
-// inside its stalled search was about 1 min).
+// No stall note for this long: the step is moving again, so the next note starts a new clock.
 export const STEP_STALL_QUIET_MS = 120_000;
 // Background steps that search or travel: a stall wakes the model while the step runs on. Fights, rest, casting, building
 // and bartering loop or gain nothing for minutes while working, so they are never judged stalled.
@@ -217,8 +202,7 @@ const ITEM_MOBS = new Map([['minecraft:blaze_rod', 'minecraft:blaze'], ['minecra
 
 /**
  * The kinds a running count skill fights itself (its mob and that mob's shots, as shownKinds names them), or null when
- * the running action is no count skill: fight_until, or fight_target / use_ranged with untilItem. The mob is fight_until's
- * `mob`, else the named target's type in the observation, else the mob untilItem comes from.
+ * the running action is no count skill: fight_until, or fight_target / use_ranged with untilItem.
  */
 export function countSkillKinds(running, observation) {
 	const args = running?.arguments;
@@ -269,7 +253,6 @@ export class WakeFilter {
 	/**
 	 * The verdict for one attention sample while the model's own action runs: 'wake' (wake now, never held), 'hold'
 	 * (absorbed: summed into the next wake, no deadline) or 'default' (the ordinary hold policy decides).
-	 * input: { attention, observation, changedFacts, reflexRules, reflexEvents, goalText }.
 	 */
 	decide(agentId, { attention, observation, changedFacts = [], reflexRules = [], reflexEvents = [], goalText = null, ownKinds = null } = {}) {
 		const agent = this.#agent(agentId);
@@ -342,13 +325,9 @@ export class WakeFilter {
 	}
 
 	/**
-	 * Called for every sample a running step folds. step: the step being judged, or null while it does something other
-	 * than search (the caller passes null for an obtain whose inner find is not driving the body).
-	 * Whether a folded stall note ends the step's patience: { stalledMs, notes, stop } once the running step (a
-	 * STALL_WAKE_STEPS or STALL_STOP_STEPS verb) has gone STEP_STALL_WAKE_MS since its first stall note, not counting
-	 * reflex-held time, with no item gained and no quiet gap; else null. stop: the step is to be stopped (obtain) rather
-	 * than the model woken. A new step, a model wake (take) or a model tool call (resetStall) starts the clock over, and
-	 * so does firing, so a step still stuck is judged again 3 min later.
+	 * Whether a folded stall note ends the step's patience: { stalledMs, notes, stop } once the running step has gone
+	 * STEP_STALL_WAKE_MS since its first stall note, not counting reflex-held time, with no item gained; else null.
+	 * A new step, a model wake (take) or a model tool call (resetStall) starts the clock over, and so does firing.
 	 */
 	stalled(agentId, step, trigger, observation, reflexEvents = []) {
 		const agent = this.#agent(agentId);
