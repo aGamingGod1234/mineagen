@@ -507,6 +507,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'A queued respawn wake keeps its name over a later routine wake of the same priority, as a dimension change does, so the next turn opens with the respawn lead (where the drops lie, their compass heading and the ground round them out of sight). The model presses respawn inside its own turn, so the respawn wake waits for that turn to end; in the 20 Dec games a routine wake replaced it after 8 of 8 such respawns and 0 of 17 respawns showed the lead. The death spot, distance and lost items still arrived through the pending re-read.',
 		readers: ['coordinator/src/observation-facts.mjs mergePlannerRequest (per merge)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Death-recovery rooms with it on against off: walk-backs reaching the drops no lower, and the first turn after a respawn shows the lead; then default on.' } }),
+	// coordinator/src/codex-app-server.mjs resolveCodexLaunch(): once per Codex launch.
+	entry({ name: 'codex.longExecYield', env: 'MINEAGEN_CODEX_LONG_EXEC_YIELD', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+		reason: 'Sol reaches our tools through a Codex exec script, which hands back "Script running" after 30 s and then the model pays a wait call every 10 s until the step ends. On, Codex launches with a yield longer than the longest step limit, so a step result comes back in one reply; a steer still interrupts the script at once. 10 full games of 20 Dec: 826 such hand-backs, after which the model waited 486 times, ended its turn 244 times (the step result was then dropped) and called another tool 2 times; up to 14% of model calls.',
+		readers: ['coordinator/src/codex-app-server.mjs resolveCodexLaunch (per launch)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Paired full games, on against off: model calls per game-minute fall and progress and deaths do not get worse; then default on.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

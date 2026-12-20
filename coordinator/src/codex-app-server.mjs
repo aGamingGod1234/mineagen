@@ -9,6 +9,7 @@ import { JsonlDecoder, encodeJsonLine } from './jsonl.mjs';
 import { createProviderChildEnvironment, environmentValue, findNpmEntrypointBesideShim } from './provider-environment.mjs';
 import { defaultCodexUsageMirror } from './codex-usage-mirror.mjs';
 import { sanitizeDiagnosticErrorCode, sanitizeDiagnosticErrorMessage, sanitizeDiagnosticText } from './diagnostic-sanitizer.mjs';
+import { getSwitch } from './switches.mjs';
 
 const APP_SERVER_MAX_LINE_BYTES = 4 * 1_024 * 1_024;
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
@@ -92,14 +93,20 @@ export function buildCodexArgs(config) {
 		// The skill list names every user and bundled skill on the machine in each call; the Minecraft skill is inlined.
 		'-c', 'skills.include_instructions=false',
 		'-c', 'skills.bundled.enabled=false',
-		// In code mode the model reaches our tools through an exec script. A script still running at the yield
-		// costs the model a `wait` call every 10 s, and an early turn end there drops the step's result.
-		'-c', `features.code_mode.default_exec_yield_time_ms=${CODE_MODE_EXEC_YIELD_MS}`,
 	];
 }
 
-// Well above the longest step seen in games (about 11 minutes), so a step's result comes back in one exec reply.
-export const CODE_MODE_EXEC_YIELD_MS = 1_800_000;
+// The longest step limit (obtain, 30 min) plus the margin the Claude tool timeout uses; a test ties it to every step limit.
+export const CODE_MODE_EXEC_YIELD_MS = 1_860_000;
+
+// In code mode the model reaches our tools through an exec script. A script still running at the 30 s default yield
+// costs the model a `wait` call every 10 s, and an early turn end there drops the step's result. A steer still
+// interrupts the script at once.
+export function codexExecYieldArgs(environment = process.env) {
+	return getSwitch('codex.longExecYield', environment).value
+		? ['-c', `features.code_mode.default_exec_yield_time_ms=${CODE_MODE_EXEC_YIELD_MS}`]
+		: [];
+}
 
 export function resolveCodexLaunch(config, dependencies = {}) {
 	const platform = dependencies.platform ?? process.platform;
@@ -108,7 +115,7 @@ export function resolveCodexLaunch(config, dependencies = {}) {
 		dependencies.env ?? config.environment ?? process.env,
 		config.bridgeSecretEnvironmentVariable,
 	);
-	const args = buildCodexArgs(config);
+	const args = [...buildCodexArgs(config), ...codexExecYieldArgs(dependencies.env ?? config.environment ?? process.env)];
 	// The app-server does not honor CODEX_API_KEY like `codex exec`. Its login RPC is memory-only here.
 	if (environmentValue(environment, 'OPENAI_API_KEY') !== null) args.push('-c', 'cli_auth_credentials_store="ephemeral"');
 	const nodeExecutable = dependencies.execPath ?? process.execPath;
