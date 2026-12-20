@@ -2,9 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.server.runtime.ElapsedTimeAccumulator;
 
-/**
- * Tracks material path progress without depending on Minecraft runtime types.
- */
+/** Tracks material path progress without depending on Minecraft runtime types. */
 public final class WaypointProgress {
 	private static final double MATERIAL_PROGRESS = 0.1D;
 

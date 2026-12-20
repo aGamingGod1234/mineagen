@@ -25,13 +25,8 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * One construction move of travel_to where seen ground ends: what a player does when walking can go no further toward
- * a place. A gap or lava below the next cell is bridged (sneaking backwards to the edge and clicking a held block on
- * the side of the block underfoot), a ledge two or three blocks up is pillared (jump, place under the feet; a taller
- * wall with the way on above it is pillared beside a block at a time until its top is a ledge), and a wall
- * is tunnelled (mine the head cell, then the feet cell, with the best carried tool). Every block is placed or mined
- * through the crosshair the body actually has, from where it actually stands. The move only reads acquired terrain to
- * decide; it never opens a cell beside seen lava.
+ * One construction move of travel_to where seen ground ends: bridge a gap, pillar a ledge, or tunnel a wall, through
+ * the body's real crosshair. It reads acquired terrain only and never opens a cell beside seen lava.
  */
 final class TravelBuilder {
 	enum Kind { STEP, CROSS, BRIDGE, FILL, PILLAR, TUNNEL, CLEAR_UP, EXTINGUISH }
@@ -42,7 +37,7 @@ final class TravelBuilder {
 		boolean possible() { return kind != null; }
 	}
 
-	/** Mining one block may take at most this many ticks with the best carried tool (netherrack by hand takes 30). */
+	/** Mining one block may take at most this many ticks with the best carried tool (netherrack by hand takes 40). */
 	static final int MAX_MINE_TICKS = 100;
 	/** Blocks a bridge or pillar never spends: valuable, interactive, falling or harmful ones. */
 	private static final Set<Block> KEPT_BLOCKS = Set.of(Blocks.OBSIDIAN, Blocks.CRYING_OBSIDIAN, Blocks.ANCIENT_DEBRIS,
@@ -51,17 +46,13 @@ final class TravelBuilder {
 			Blocks.RAW_COPPER_BLOCK, McBlocks.COPPER_BLOCK, Blocks.MAGMA_BLOCK, Blocks.TNT, Blocks.GLOWSTONE, Blocks.SHROOMLIGHT,
 			Blocks.CRAFTING_TABLE, Blocks.FURNACE, Blocks.BEACON, Blocks.BUDDING_AMETHYST, Blocks.RESPAWN_ANCHOR,
 			Blocks.SLIME_BLOCK, Blocks.HONEY_BLOCK, Blocks.ICE, Blocks.PACKED_ICE, Blocks.BLUE_ICE, Blocks.SOUL_SAND);
-	/** Blocks a tunnel never mines. */
 	private static final Set<Block> UNMINED = Set.of(Blocks.BEDROCK, Blocks.OBSIDIAN, Blocks.CRYING_OBSIDIAN, Blocks.BARRIER,
 			Blocks.END_PORTAL_FRAME, Blocks.REINFORCED_DEEPSLATE, Blocks.RESPAWN_ANCHOR, Blocks.ANCIENT_DEBRIS, Blocks.NETHER_PORTAL);
 
 	private TravelBuilder() {
 	}
 
-	/**
-	 * The move toward {@code direction} from the feet cell, judged on acquired terrain. {@code climb} is how far the
-	 * leg wants to rise (target height minus feet), so a tall wall is pillared only when the way on is up there.
-	 */
+	/** {@code climb} is how far the leg wants to rise, so a tall wall is pillared only when the way on is up there. */
 	static Plan decide(WalkabilityView world, java.util.function.Function<GridPosition, BlockState> states, GridPosition feet,
 			Direction direction, boolean haveBlocks, int climb) {
 		GridPosition ahead = feet.offset(direction.getStepX(), 0, direction.getStepZ());
@@ -91,8 +82,7 @@ final class TravelBuilder {
 			return Plan.refuse(direction, "water", "water at " + cell(ahead));
 		}
 		if (world.isStandable(ahead)) {
-			// Never walk the head or feet in beside lava: one jump or push puts the body in it (a course run walked down
-			// to a lava fall's foot and stood with lava beside its head).
+			// Never walk the head or feet in beside lava: one jump or push puts the body in it.
 			if (world.lavaFlowsInto(ahead)) return Plan.refuse(direction, "lava-beside", "lava beside the feet or head at " + cell(ahead));
 			return new Plan(Kind.STEP, direction, 0, null, null);
 		}
@@ -106,7 +96,7 @@ final class TravelBuilder {
 		if (open) {
 			if (floor == WalkabilityView.Cell.BLOCKED) return Plan.refuse(direction, "no-bridge-face", "a partial block under " + cell(ahead) + " takes no bridge block");
 			// Only an open floor cell takes a bridge block (air, lava, water or fire is replaced); magma or another solid
-			// hazard is no gap, and walking onto it burns (a course run stood on magma and took hotFloor damage).
+			// hazard is no gap, and walking onto it burns.
 			BlockState floorState = states.apply(ahead.below());
 			// Magma is crossed crouched, as a player does: vanilla magma never burns a sneaking body.
 			if (floorState != null && floorState.is(Blocks.MAGMA_BLOCK) && !world.lavaFlowsInto(ahead)) return new Plan(Kind.CROSS, direction, 0, null, null);
@@ -140,21 +130,15 @@ final class TravelBuilder {
 			if (!haveBlocks) return Plan.refuse(direction, "out-of-blocks", "a " + ledge + "-block ledge at " + cell(ahead) + " needs blocks to pillar and no plain block is on the hotbar");
 			return new Plan(Kind.PILLAR, direction, ledge - 1, null, null);
 		}
-		// A cliff with no ledge within three and the way on more than three up (an island's raised shore reached by a
-		// level bridge): pillar one block beside it, as a player does, and look again from there; once a ledge is within
-		// three it is climbed above. Tunnelling in at the low level ran into the shore's side and stopped at obsidian.
-		// A face a tunnel may not mine (obsidian) is pillared beside while the way on is above at all: tunnelling it at
-		// three below the top stalled a shore room.
+		// A cliff with the way on more than three up: pillar one block beside it and look again, as a player does.
 		boolean unminedFace = bodyState != null && unmineable(bodyState) != null || headState != null && unmineable(headState) != null;
 		if (ledge < 0 && (climb > 3 || climb > 0 && unminedFace) && haveBlocks && world.isBodyClear(feet.above(2))) return new Plan(Kind.PILLAR, direction, 1, null, null);
 		return new Plan(Kind.TUNNEL, direction, 1, null, null);
 	}
 
 	/**
-	 * The headroom over a remembered shaft a retrace climbs back up: null when the body can pillar now; CLEAR_UP when the
-	 * block over the head is seen, mineable and nothing seen above or beside it could pour or fall in once it is mined;
-	 * otherwise the refusal. A retrace can stand under its own way up, as when a later tunnel passes under the step of
-	 * the stair it came down: one mined block reopens the route.
+	 * Headroom over a remembered shaft: null when the body can pillar now, CLEAR_UP when the block overhead can be mined
+	 * safely, else the refusal.
 	 */
 	static Plan shaftHeadroom(WalkabilityView world, java.util.function.Function<GridPosition, BlockState> states, GridPosition feet) {
 		GridPosition over = feet.above(2), next = feet.above(3);
@@ -166,8 +150,7 @@ final class TravelBuilder {
 		String why = unmineable(overState);
 		if (why != null) return Plan.refuse(Direction.UP, "unmineable", "the headroom at " + cell(over) + " cannot be mined: " + why);
 		BlockState nextState = states.apply(next);
-		// The cell above is usually hidden behind the headroom (the stair's own step); as for a low ceiling over lava, only
-		// what is seen there refuses; once mined, clearUpTick looks up through the opening and waits out a lava spread.
+		// The cell above is usually hidden; only what is seen there refuses, and clearUpTick looks up once it is mined.
 		if (nextState != null && !nextState.getFluidState().isEmpty()) return Plan.refuse(Direction.UP, "hazard", "fluid at " + cell(next) + " would pour in once the headroom is mined");
 		if (nextState != null && nextState.getBlock() instanceof net.minecraft.world.level.block.Fallable) return Plan.refuse(Direction.UP, "falling", "the " + BuiltInRegistries.BLOCK.getKey(nextState.getBlock()).getPath()
 				+ " at " + cell(next) + " would fall onto the head once the headroom is mined");
@@ -191,10 +174,7 @@ final class TravelBuilder {
 	}
 
 	/**
-	 * The inventory slot holding a plain full block to build with, or -1: the selected stack, else the biggest stack, but
-	 * a hotbar stack of the same block before a main-inventory one. Travel's put-back reselects the sword after each build
-	 * run, so without that a full main-inventory stack would beat the part-used one already on the hotbar and every run
-	 * would take another spare hotbar slot.
+	 * A plain full block to build with, or -1: the hotbar stack of the same block first, so a part-used stack is reused.
 	 */
 	static int blockSlot(ServerPlayer player) {
 		int best = -1, bestCount = 0;
@@ -265,8 +245,8 @@ final class TravelBuilder {
 	}
 
 	/**
-	 * Ticks to mine this state with that item, by vanilla's rule without enchantments or effects: speed over hardness, over
-	 * 30 when the item may harvest it and 100 when not.
+	 * Vanilla's rule without enchantments or effects: speed over hardness, over 30 when the item may harvest it and 100
+	 * when not.
 	 */
 	static double mineTicks(ItemStack item, BlockState state, float hardness) {
 		if (hardness <= 0.0F) return hardness == 0.0F ? 1.0D : Double.POSITIVE_INFINITY;
@@ -280,10 +260,7 @@ final class TravelBuilder {
 		return !item.isEmpty();
 	}
 
-	/**
-	 * Only a confirmed missing harvesting tool is typed; a slow but usable tool remains a route refusal. A worn tool is
-	 * not missing: it is spent until it breaks.
-	 */
+	/** Only a confirmed missing harvesting tool is typed; a worn tool is not missing, it is spent until it breaks. */
 	static ToolRefusal toolRefusal(ServerPlayer player, BlockState state) {
 		if (!state.requiresCorrectToolForDrops()) return null;
 		for (int slot = 0; slot < 36; slot++) {
@@ -309,8 +286,8 @@ final class TravelBuilder {
 	}
 
 	/**
-	 * The carried slot that mines this state fastest, including harvest requirements; selected wins ties. A worn tool
-	 * that harvests it goes first ({@link MiningTools#routeSlot}), so it breaks on the route instead of being kept.
+	 * Fastest harvesting slot, selected winning ties; a worn tool goes first ({@link MiningTools#routeSlot}) so it breaks
+	 * on the route.
 	 */
 	static int toolSlot(ServerPlayer player, BlockState state) {
 		int worn = MiningTools.routeSlot(player.getInventory(), state, 36);
@@ -354,12 +331,10 @@ final class TravelBuilder {
 		return !level.getBlockState(placed).equals(before);
 	}
 
-	/** Yaw (degrees) that faces along a horizontal direction. */
 	static float yaw(Direction direction) {
 		return (float) Math.toDegrees(Math.atan2(-direction.getStepX(), direction.getStepZ()));
 	}
 
-	/** Yaw and pitch from the eye toward a point. */
 	/** A point inside the target block at the nearest visible height, avoiding unnecessary head/feet pitch swings. */
 	static Vec3 miningAim(Vec3 eye, BlockPos block) {
 		return new Vec3(block.getX() + 0.5D,

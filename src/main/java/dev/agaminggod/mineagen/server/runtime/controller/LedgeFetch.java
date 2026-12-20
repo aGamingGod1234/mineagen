@@ -23,17 +23,11 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Count mode, between engagements: a drop of the counted item the body saw fall onto a ledge 1-3 blocks above its feet
- * (the platform round a blaze spawner, over the room's floor) lies out of sight from below, and the level-keeping rod
- * pickup never leaves the body's own floor. As a player does, the body goes up for it: it walks there over seen
- * terrain (the platform's stairs), and where no walk gets there it pillars up beside the ledge with a carried block
- * (look down, jump, place under the feet) and walks over from the top; it picks the drop up by walking into it (vanilla
- * collision pickup) and walks back down to the fighting spot. Only what the body saw is used: the drop's last seen
- * position and the terrain it has seen.
+ * Count mode: a counted drop seen landing on a ledge 1-3 blocks up lies out of sight, and the rod pickup never leaves
+ * its floor, so the body walks or pillars up for it and back, as a player does.
  */
 final class LedgeFetch {
 	static final int MAX_LEDGE = 3;
-	/** How far (horizontal blocks) a drop may lie from the body for the trip. */
 	static final double MAX_DISTANCE = 14.0D;
 	/** How far from the drop's column a pillar may stand. */
 	static final int BASE_RADIUS = 8;
@@ -53,7 +47,6 @@ final class LedgeFetch {
 	/** Health lost on a trip that turns it back. */
 	static final float TURN_BACK_LOSS = 6.0F;
 
-	/** The witnessed drop this trip is for, or null for a kill whose drop the body did not see fall. */
 	private final UUID drop;
 	private final Item item;
 	private final BlockPos landing;
@@ -82,7 +75,6 @@ final class LedgeFetch {
 	private boolean climbed;
 	private boolean crouched;
 	private String failureCode;
-	/** Walks re-aimed at the drop once it came into sight somewhere else than its estimated landing. */
 	private int retargets;
 	private int damagedRewalks;
 	private boolean looked;
@@ -111,8 +103,7 @@ final class LedgeFetch {
 	}
 
 	/**
-	 * A trip for the remembered drop when it landed (by the seen column under its last seen position) 1 to
-	 * {@link #MAX_LEDGE} blocks above the feet within {@link #MAX_DISTANCE}; null when it did not.
+	 * A trip when the drop landed 1 to {@link #MAX_LEDGE} blocks above the feet within {@link #MAX_DISTANCE}, else null.
 	 */
 	static LedgeFetch plan(ServerPlayer player, UUID drop, Item item, Vec3 back, BiPredicate<ServerPlayer, BlockPos> mayModify,
 			int held, long now) {
@@ -123,10 +114,7 @@ final class LedgeFetch {
 		return plan(player, drop, seen.position(), item, back, mayModify, held, now);
 	}
 
-	/**
-	 * A trip to look for drops where kills the body saw died over a ledge (a player knows a blaze drops its rod where
-	 * it dies and goes to look), with the same landing rule as a witnessed drop.
-	 */
+	/** A trip to look where a seen kill died over a ledge: a player knows a blaze drops its rod where it dies. */
 	static LedgeFetch plan(ServerPlayer player, UUID drop, Vec3 at, Item item, Vec3 back, BiPredicate<ServerPlayer, BlockPos> mayModify,
 			int held, long now) {
 		waiting = false;
@@ -158,8 +146,7 @@ final class LedgeFetch {
 		refusal = top == Integer.MIN_VALUE ? "no seen landing under " + Mth.floor(at.x) + "," + Mth.floor(at.y) + "," + Mth.floor(at.z) : "landing " + height + " up";
 		if (top == Integer.MIN_VALUE || height < 1 || height > MAX_LEDGE) return null;
 		BlockPos landing = new BlockPos(x, top, z);
-		// Not into a crowd: while a seen hostile hovers near where the drop landed, the fight goes on from below first
-		// (d41 floor fixture: a trip up the steps into three blazes cost 15 health in 7 s).
+		// Not into a crowd: while a seen hostile hovers near where the drop landed, the fight goes on from below first.
 		for (net.minecraft.world.entity.Mob hostile : player.level().getEntitiesOfClass(net.minecraft.world.entity.Mob.class,
 				new net.minecraft.world.phys.AABB(landing).inflate(CROWD_RADIUS, 4.0D, CROWD_RADIUS),
 				e -> e.isAlive() && e instanceof net.minecraft.world.entity.monster.Enemy)) {
@@ -185,10 +172,8 @@ final class LedgeFetch {
 	}
 
 	/**
-	 * The drop's own column is out of sight (the top of a platform seen from its foot): a drop last seen falling above
-	 * a seen ledge edge between it and the body landed on that ledge, as a player watching it drop behind the edge
-	 * knows. The top of the first seen solid block found stepping from the drop toward the body, no higher than where
-	 * the drop was last seen: that column's standing cell on the ledge, or null.
+	 * The drop's column is out of sight: a drop last seen falling above a seen ledge edge landed on it. The standing cell
+	 * there, or null.
 	 */
 	private static BlockPos edgeTop(ServerPlayer player, SeenTerrain.Reader<BlockState> terrain, Vec3 at, int feet) {
 		double dx = player.getX() - at.x, dz = player.getZ() - at.z;
@@ -210,7 +195,6 @@ final class LedgeFetch {
 		return null;
 	}
 
-	/** A seen standing cell on the body's floor with nothing known solid up to a head's room over the pillar's top. */
 	private static boolean pillarable(ServerPlayer player, SeenTerrain.Reader<BlockState> terrain, BlockPos cell, int height) {
 		BlockState floor = terrain.known(cell.getX(), cell.getY() - 1, cell.getZ());
 		if (floor == null || !floor.isCollisionShapeFullBlock(player.level(), cell.below()) || HazardExits.hotFloor(floor)) return false;
@@ -225,7 +209,6 @@ final class LedgeFetch {
 		return true;
 	}
 
-	/** A side neighbour at the pillar's top is ledge: seen solid with its top at the ledge's height. */
 	private static boolean besideLedge(ServerPlayer player, SeenTerrain.Reader<BlockState> terrain, BlockPos cell, int top) {
 		for (Direction direction : Direction.Plane.HORIZONTAL) {
 			BlockPos side = new BlockPos(cell.getX() + direction.getStepX(), top - 1, cell.getZ() + direction.getStepZ());
@@ -256,7 +239,7 @@ final class LedgeFetch {
 		return failureCode;
 	}
 
-	/** Null while the trip runs; what happened once it ended (picked or not, and back or not). */
+	/** Null while the trip runs. */
 	String tick(ServerPlayer player, long now) {
 		if (!player.isAlive()) return finish(player, "the body died");
 		if (Float.isNaN(startHealth)) startHealth = player.getHealth();
@@ -338,8 +321,7 @@ final class LedgeFetch {
 	}
 
 	/**
-	 * The drop being chased while the body sees it; else the nearest counted-item drop the body sees on the ledge (within
-	 * {@link #SWEEP} blocks of where this one landed, at or above the ledge); else the estimated landing.
+	 * The drop while seen, else the nearest counted drop on the ledge within {@link #SWEEP}, else the estimated landing.
 	 */
 	private Vec3 dropPosition(ServerPlayer player) {
 		Entity entity = chasing == null ? null : ((ServerLevel) player.level()).getEntity(chasing);
@@ -411,7 +393,6 @@ final class LedgeFetch {
 		return null;
 	}
 
-	/** Null while walking; the walk's end otherwise (success on arrival). */
 	private ServerController.TickResult walkTo(ServerPlayer player, Vec3 goal, double tolerance, long now, long timeoutMs, int level) {
 		long tick = player.level().getGameTime();
 		if (builtWalk != null) {
@@ -431,8 +412,7 @@ final class LedgeFetch {
 				// Travel gets within one block; the ordinary final walk still touches the item for vanilla pickup.
 			}
 		}
-		// A walk left unticked (the fight's shield guard held the body) has lost its input lease after 2 s: plan it afresh
-		// (d41-big rods floor fixture: StaleInputLeaseException from this walk ended 4 count fights).
+		// A walk left unticked (the fight's shield guard held the body) has lost its input lease after 2 s: plan it afresh.
 		boolean stale = walk != null && tick - lastWalkTick > 1L;
 		lastWalkTick = tick;
 		if (walk == null || stale || goal.distanceToSqr(walkGoal) > 0.25D) {
@@ -460,7 +440,6 @@ final class LedgeFetch {
 		return result;
 	}
 
-	/** Applies this tick's keys; a lease left unrenewed while the fight's shield guard had the body is taken afresh. */
 	private void apply(ServerPlayer player, AgentInputState state) {
 		long tick = player.level().getGameTime();
 		if (tick - lastApplyTick > 1L) input.release();
@@ -474,9 +453,8 @@ final class LedgeFetch {
 	}
 
 	/**
-	 * The fight's shield guard has the body this tick: the walk is put down (an unticked navigation walk's input lease
-	 * expires after 40 ticks and a later tick on it threw "input lease is no longer active") and the keys released. The
-	 * next tick walks on to the same goal with a fresh walk and lease.
+	 * The shield guard has the body: put the walk down (an unticked lease expires after 40 ticks); the next tick walks on
+	 * afresh.
 	 */
 	void suspend(ServerPlayer player) {
 		if (builtWalk != null) { builtWalk.cancel(player); buildPaused = true; }
