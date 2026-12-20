@@ -33,6 +33,7 @@ public final class DigSlotVerification {
 		try {
 			for (Item item : List.of(Items.IRON_SWORD, Items.IRON_PICKAXE, Items.STONE_PICKAXE, Items.NETHERRACK)) bind(item, 1, bindings);
 			bind(Items.COBBLESTONE, 64, bindings);
+			bind(Items.DIRT, 64, bindings);
 			verifySelection(inventory);
 			verifyBackpackPickaxe(inventory);
 			verifyPlacing(inventory);
@@ -214,6 +215,20 @@ public final class DigSlotVerification {
 		inventory.setItem(SWORD, ItemStack.EMPTY);
 		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(BACKPACK_PICK).isEmpty(),
 				"the sword comes back after the blocks ran out");
+
+		// The first stack ran out mid-bridge and travel swapped a second pack stack into the emptied slot: the sword still
+		// comes back, and what is left of the second stack goes to the sword's old main-inventory slot.
+		packBlocks(inventory, dig, swap);
+		inventory.setItem(SWORD, ItemStack.EMPTY);
+		inventory.setItem(SPARE_PICK, new ItemStack(Items.DIRT, 2));
+		dig.switching(inventory);
+		swap.swap(SPARE_PICK, SWORD);
+		dig.swapped(inventory, SPARE_PICK, SWORD);
+		dig.chose(SWORD);
+		inventory.getItem(SWORD).shrink(1);
+		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(BACKPACK_PICK).is(Items.DIRT)
+				&& inventory.getItem(BACKPACK_PICK).getCount() == 1 && inventory.getItem(SPARE_PICK).isEmpty() && inventory.getSelectedSlot() == SWORD,
+				"after a second stack took over the emptied slot the sword still comes back");
 
 		// A fight or the model put the sword back itself before travel let go: nothing more is swapped.
 		packBlocks(inventory, dig, swap);
