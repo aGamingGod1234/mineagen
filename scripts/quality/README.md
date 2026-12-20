@@ -1,21 +1,77 @@
 # Live scenario quality harness
 
-## Which test to run
+<a id="which-test-to-run"></a>
 
-Test a change in four tiers, fastest first. [How testing works](../../docs/goal-progress.md#how-testing-works) says what each tier is for. Set up the checkout with `node scripts/doctor.mjs` first ([AGENTS.md](../../AGENTS.md#set-up-a-checkout)).
+## How to test a change
 
-| Tier | Use it for | Command on main |
+Give every change a verdict you can trust, in the least time and fewest model calls. Write the test down before it runs, run what costs nothing first, start at the stage of the game the change touches, and let the test stop itself once its answer is clear. Set up the checkout with `node scripts/doctor.mjs` first ([AGENTS.md](../../AGENTS.md#set-up-a-checkout)).
+
+### 1. Write the card
+
+A card is a small JSON file that fixes the test before any result comes in. Its hash is printed with every verdict, so the rule cannot change after the runs come home.
+
+```json
+{ "question": "Does the bot keep its sword when it bridges from main-inventory blocks?",
+  "stage": "iron kit, body only", "pairing": "room copy, both arms side by side on one machine",
+  "metric": { "kind": "pass" }, "base": 0.2, "bar": 0.5,
+  "maxPairs": 40, "minPairs": 9, "wave": 6, "perRun": { "minutes": 4, "calls": 0 } }
+```
+
+| Field | What it says |
+|---|---|
+| `question` | One sentence in game terms that the test answers. |
+| `stage`, `pairing` | Where the test starts, and what the two runs of a pair share (a room copy, a save point and its loot salt, a seed). |
+| `metric` | `pass` (the run passed), `count` with `better: lower` or `higher` and a `field` (deaths), or `time` to a milestone (never reached loses). A checkpoint card names its milestone in `target`. |
+| `base`, `bar` | The old arm's expected rate, and the smallest gain worth having (`0.3` is 30 points). |
+| `minPairs`, `wave`, `maxPairs` | The first look, the pairs between looks, and the most pairs it may play. |
+| `perRun`, `budget` | What one run costs (machine minutes, model calls). A card that spends model calls needs `budget.calls` and the OK of whoever owns the model spend. |
+
+`node scripts/quality/verdict.mjs plan CARD.json` checks the card and prints its numbers: the chance of a false PASS when the change does nothing, how many pairs it plays on average, and the worst-case cost. Defaults: 5% false PASS, 80% power.
+
+### 2. Run what costs nothing
+
+- `cd coordinator && npm test` runs the unit tests.
+- `node scripts/decision-eval/view-diff.mjs --base origin/main` checks, with no model calls, whether the change alters anything the model reads at 275 recorded decision moments. On exit 0 the recorded answers still stand, so skip the decision evals. On exit 1 it lists the changed moments; ask only those ([decision evals](../decision-eval/README.md)).
+- For one recorded incident: `node scripts/quality/check.mjs --incident ID` ([Edit loop](#edit-loop)).
+
+### 3. Start at the stage the change touches
+
+| The change touches | Test it with | Cost |
 |---|---|---|
-| 1. Decision tests | every change: checks that one decision comes out right, from the unit tests to recorded moments | `cd coordinator && npm test` runs the unit tests. `npm run eval:decisions -- --baseline main --quick` (from `coordinator/`) replays recorded moments through the real model and a judge on the other provider, with no Minecraft server; it needs `ARENA_PRIVATE_INPUTS`, and without it prints SKIP and gives no verdict ([decision evals](../decision-eval/README.md)). For one recorded incident: `node scripts/quality/check.mjs --incident ID` ([Edit loop](#edit-loop)). `npm run eval:tier1` (from `coordinator/`) gives one score per category against a stored baseline. |
-| 2. Practice rooms | every gameplay change: minutes of staged play, a script in the model's place, the change and main side by side | `room-batch.mjs` on boat machines or the Windows PCs ([below](#a-practice-room-batch)). Rooms played by the real model: `room-batch.mjs --player model` ([AI rooms](#ai-rooms-the-real-model-in-a-practice-room)). Every room 10 times, compared with a saved baseline: `benchmark.mjs` ([practice-room benchmark](#practice-room-benchmark)). |
-| 3. Checkpoint games | several fixes together, and anything that depends on what the model decides; overnight | `run-long.mjs --checkpoint SAVE_POINT.json` plays one real-model game from a save point. Batches of them run on boat machines with `checkpoint-batch.mjs` ([Checkpoint games on boat](#checkpoint-games-on-boat)). |
-| 4. Full games | the scoreboard, not a test of one change | A round of fresh worlds on the fixed seeds, added to the goal page's status table. [Long runs](#long-runs-beat-the-game-on-a-random-seed) plays one fresh-world game. |
+| The body: movement, digging, reflexes, what a skill does | Practice rooms: `room-batch.mjs --card CARD.json --new NEW --old OLD` ([batch](#a-practice-room-batch)) | 0 model calls; minutes a room |
+| What the model sees or decides, where the view diff found changes | Decision evals on the recorded moments: `npm run eval:decisions -- --baseline main --quick` (from `coordinator/`) | about 514 calls; no Minecraft server |
+| A stretch of play only the model can show | Checkpoint games from the nearest save point, with `"card"` in the plan ([checkpoint games](#checkpoint-games-on-boat)) | about 486 calls a game; overnight |
+| The whole run, after many changes | Full games from scratch: the scoreboard, not a test of one change ([long runs](#long-runs-beat-the-game-on-a-random-seed)) | about 650 calls and 3 hours a game |
+
+Pair the arms on the same room copy, save point and loot, or seed, so a hard seed or a slow machine hits both alike.
+
+### 4. Let it stop itself
+
+Under a card, a batch plays copy 1 of every room (or repeat 1 of every save point) before copy 2. It judges the pairs only at the card's looks, in that fixed order, so runs that finish early cannot pick the verdict. Once the verdict is in it starts nothing new and gives the machines back. In back-tests on recorded A/Bs it stopped after 10-85% fewer runs (most 54-85%), on clear gains and on changes that did nothing alike, at the same 5% false-PASS limit.
+
+The first verdict is locked in the batch folder. `node scripts/quality/verdict.mjs judge CARD.json SOURCE --new NEW --old OLD` gives it again on any later reading. SOURCE is a room-batch or checkpoint-batch folder, or a rows file.
+
+### 5. Read the verdict
+
+| Verdict | Exit | Means | Next |
+|---|---|---|---|
+| PASS | 0 | The new arm meets the bar. | Report it; move up a stage if the change needs it. |
+| FAIL | 1 | No gain of the bar's size. | Not a fix as it stands. |
+| WORSE | 1 | The old arm is ahead. | Find out what broke. |
+| HOPELESS | 1 | It cannot reach the bar within `maxPairs`. | Stop spending on it. |
+| INCONCLUSIVE | 2 | `maxPairs` ran out with neither answer: any gain is smaller than the bar. | Decide with a smaller bar on a new card, or drop it. |
+| RUNNING | 3 | Still playing, or the runs ran out between looks. | Wait, or play more under the same card. |
+| (error) | 4 | Bad card, source or arm name. | Fix the input. |
+
+Invalid, lost and unknown runs never count as a pass, and a missing death or damage counter is unknown, never 0. Report in game terms with counts: "died in lava 3 of 10 before, 0 of 10 after; PASS after 11 pairs on card 8d0c3204".
+
+Without a card, comparisons of many rooms at once use the Fisher noise rule and the pooled tests of `benchmark.mjs` ([practice-room benchmark](#practice-room-benchmark)).
 
 ### A practice-room batch
 
 1. Build one jar per arm, such as your branch and main.
 2. Write a commands file ([Room batches](#room-batches-on-boat-and-windows-pcs) gives the format). A room name may appear only once, so give each repeat its own line and name: `@lava-gate-1-1`, `@lava-gate-1-2`, and so on. Put `FIXTURE_TICK_RATE=60` right after the room name (`@lava-gate-1-1 FIXTURE_TICK_RATE=60 BUILD_ONLY=... node ...`) to play it at 3x where [Speed](#speed-which-rooms-play-at-3x) allows.
-3. Check the plan with `--dry-run`, then run it: `node scripts/quality/room-batch.mjs --commands ROOMS.txt --arm new=NEW.jar --arm old=OLD.jar --pool boat --vms N --out FRESH_DIR`. `--snapshot` (or `ROOM_BATCH_SNAPSHOT`) names the room image. `--pool windows` with `ROOM_BATCH_WINDOWS` plays on the Windows PCs instead.
+3. Check the plan with `--dry-run`, then run it: `node scripts/quality/room-batch.mjs --commands ROOMS.txt --arm new=NEW.jar --arm old=OLD.jar --pool boat --vms N --out FRESH_DIR`. `--snapshot` (or `ROOM_BATCH_SNAPSHOT`) names the room image. `--pool windows` with `ROOM_BATCH_WINDOWS` plays on the Windows PCs instead. Add `--card CARD.json --new new --old old` to play under a card ([How to test a change](#how-to-test-a-change)): the batch then plays copy 1 of every room first, stops starting rooms at the verdict and writes it to `verdict.json` and the end of `summary.txt`.
 4. Read `OUT/summary.txt`: per arm, pass, fail, invalid and lost rooms, deaths and damage, then one line per room.
 
 Boat machines:
@@ -40,10 +96,10 @@ A fixture that relies on the runtime's 60 s repeated-failure window, or on the a
 
 ### Reading the result
 
-- Rooms vary from run to run with no code change (mob spawns, timing), so one run per room proves little. Play 10 repeats of each room per arm and report pass rates: "died in lava 3 of 10 before, 0 of 10 after".
+- Rooms vary from run to run with no code change (mob spawns, timing), so one run per room proves little. List enough copies for the card's `maxPairs` and let the card stop the batch; without a card, play 10 repeats of each room per arm. Report pass rates: "died in lava 3 of 10 before, 0 of 10 after".
 - Count only valid rooms. An INVALID or LOST room is a rerun (`room-batch.mjs --valid N` reruns it for you: below), never a pass, and a missing damage or death counter is unknown, never 0 ([Edit loop](#edit-loop) has the verdict rules).
 - A bad start is the room's fault, not the bot's. `scripts/quality/lib/start-check.mjs` checks one: a room declares its spec (`footing` with no leaves or fluid in the feet or head cell and the body on the ground (vanilla `OnGround`), `mobs` of a type within a range and, with the room's own `sight()`, in view, `health`, `inventory`, `time`), `readStart` reads it with commands anchored at the body (`execute at AGENT ...`, never a mob nearest the server origin), and `markStart(row, checkStart(spec, start), start)` sets `notExercised` on a bad start, so the row reads INVALID. Anything the spec asks about that cannot be read fails the start.
-- Noise rule: a difference counts only when Fisher's exact test, two-sided, gives p < 0.05 over valid runs (INVALID, lost and unknown runs never count), with at least 10 runs per side for practice rooms. At 10 a side, 0 of 10 against 5 of 10 counts and 5 of 10 against 8 of 10 does not. When many rooms are compared at once, `benchmark.mjs --baseline` Holm-adjusts each room's p, and its pooled target and guard tests judge a small gain spread over many rooms ([Practice-room benchmark](#practice-room-benchmark)).
+- Noise rule without a card: a difference counts only when Fisher's exact test, two-sided, gives p < 0.05 over valid runs (INVALID, lost and unknown runs never count), with at least 10 runs per side for practice rooms. At 10 a side, 0 of 10 against 5 of 10 counts and 5 of 10 against 8 of 10 does not. When many rooms are compared at once, `benchmark.mjs --baseline` Holm-adjusts each room's p, and its pooled target and guard tests judge a small gain spread over many rooms ([Practice-room benchmark](#practice-room-benchmark)).
 - A script plays the model's part in a room, so a pass shows the body can do it, not that the model will choose to. Decisions belong to tiers 1 and 3.
 
 ## Edit loop
@@ -219,6 +275,7 @@ node scripts/quality/checkpoint-batch.mjs --score FRESH_DIR
 ```
 
 - **Plan.** The header of `checkpoint-batch.mjs` shows the file. Each arm is a checkout root, a commit and a jar, plus the environment switches the arm turns on. Each save point names its file, its repeats and its targets: the long-run milestone ids it should reach, such as `fortress` and `blaze_rod`. Keep the plan outside the checkout, because `codexHome` names the folder that holds the Codex sign-in.
+- **Test card.** `"card": { "file": "/card.json", "new": ARM, "old": ARM }` plays the batch under a card ([How to test a change](#how-to-test-a-change)). The card is checked against the plan before any machine is made: a pass or time card names its milestone in `metric.target`, and every save point that plays both arms must score it. After every pass the games are judged, repeat 1 of every save point first. Once the verdict is in, no new game starts; running games finish and are scored but not counted. The verdict goes to `verdict.json`, the end of `summary.txt` and `verdict-lock.json`.
 - **Early stop.** Without `stopWhen` every game plays its whole window. `"stopWhen"` in the plan, or in one save point (which replaces the plan's), ends a game once its question is answered and gives the machine to the next queued game: `{ "advancement": "nether/obtain_blaze_rod" }`, `{ "items": { "minecraft:ender_pearl": 12 } }` (more than the game started with), `{ "carried": { "dimension": "minecraft:overworld", "items": { "minecraft:blaze_rod": 7 } } }` for items brought into a dimension the game did not start in (rods carried home, not only won), or `{ "stallMinutes": 30 }` for a bot with no new advancement, item kind or dimension for that long. Only play after the goal start counts. The game ends the way the hang timeout ends one: its recording and report are kept. A target that an answered game never reached scores as unobserved, not as a miss. A stalled game scores as a stall, so its misses count. `lib/stop-when.mjs` holds the rules.
 - **Fresh worlds.** A save point `{ "fresh": true, "repeats": N, "targets": [...] }` (no `file`) plays a new world with an empty inventory, as `run-long.mjs` does without `--checkpoint`, so a round of full games runs on boat machines too. The repeat's salt is the world seed, so the arms of a repeat play the same world, and a target counts even when it came in the first 30 s, since a fresh world brings nothing with it. `minutes` goes up to 355: the headless launcher stops any scenario at 6 hours, and a long run adds 5 minutes of setup to its window. `"keepWorld": true` packs each game's final world save into its `game.tgz` as `world-NAME.tgz`; without it the world is dropped; if packing a world fails, the game is not packed and its world stays on the machine.
 - **Recording for replays.** `"recording": "/folder"` records every game with the ServerReplay mod, for re-filming in Flashback. The folder holds `ServerReplay-*.jar`, `fabric-language-kotlin-*.jar` and `server-replay-config.json`; they go into a copy of each machine's template, and the batch refuses an arm whose launcher cannot record the agent. Each `game.tgz` then holds `recordings.tar` beside the world, which recording keeps as `keepWorld` does. A game that ends without its normal copy (its process vanished, its machine was dropped, the batch ended under it) has its replays and world copied to `OUT/salvage/` before the machine can be deleted; a machine whose copy failed at the end is kept and named in the last log line, and its boat deadline still ends it.
