@@ -42,9 +42,11 @@ export function cardWatch({ card, newArm, oldArm, out, log = () => {} }) {
 	const rule = makeRule(card), hash = cardHash(card);
 	let final = null, latest = null, chain = Promise.resolve();
 	const judge = async (planned, settled) => {
-		// A copy settled lost is one unknown pair, as `judge` reads it once the batch ends.
-		const lost = [...settled].filter(([, outcome]) => outcome?.lost).map(([name]) => name);
-		const pairs = await readPairs(out, { newArm, oldArm, metric: card.metric, live: { names: planned.map(room => room.room), lost } });
+		// The settled copies as they stand before the read: one that settles during it waits for the next update. A copy
+		// settled lost is one unknown pair, as `judge` reads it once the batch ends.
+		const done = [...settled];
+		const lost = done.filter(([, outcome]) => outcome?.lost).map(([name]) => name);
+		const pairs = await readPairs(out, { newArm, oldArm, metric: card.metric, live: { names: planned.map(room => room.room), settled: done.map(([name]) => name), lost } });
 		const outcomes = pairs.map(pair => pair.outcome);
 		const result = judgeSequence(rule, outcomes);
 		const decided = outcomes.filter(outcome => outcome !== null && outcome !== undefined).length;

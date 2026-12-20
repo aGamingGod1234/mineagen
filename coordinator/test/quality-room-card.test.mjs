@@ -280,3 +280,44 @@ test('copies that finish after the verdict are counted on their own, and zero-pa
 		assert.match(cardLine(report, CARD), /4 copies already playing finished after it \(4 pairs, not counted\)/);
 	} finally { await rm(out, { recursive: true, force: true }); }
 });
+
+test('a copy whose files are in place but that the batch has not settled ends the live reading', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-card-unsettled-'));
+	try {
+		const names = Array.from({ length: 9 }, (_, i) => `a.c${i + 1}`);
+		await writeFile(path.join(out, 'commands.txt'), lineText(names));
+		const rooms = parseCommands(lineText(names), ['new', 'old']);
+		const watch = cardWatch({ card: { ...CARD, minPairs: 8, wave: 8 }, newArm: 'new', oldArm: 'old', out });
+		// a.c2's try left a loss in its folder, but the batch has not settled it (a retry may replace it, or the copy is
+		// still being taken in): the reading waits at it, whatever the folder holds.
+		for (const room of rooms) await writeRoom(out, room.room, (name, arm) => room.room === 'a.c2' ? arm === 'old' : arm === 'new');
+		const settled = new Map(rooms.filter(room => room.room !== 'a.c2').map(room => [room.room, { lost: false }]));
+		const read = await watch.update(rooms, settled);
+		assert.deepEqual([read.pairsRead, watch.reached()], [1, false]);
+		settled.set('a.c2', { lost: false });
+		const all = await watch.update(rooms, settled);
+		assert.deepEqual([all.pairsRead, all.losses], [9, 1]);
+	} finally { await rm(out, { recursive: true, force: true }); }
+});
+
+test('the live verdict judges an exit-code room by its own pass rule, as the batch merge does', async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'room-card-bar-'));
+	try {
+		// The benchmark's room list beside the batch: a survival room (bar none) needs a death record to pass.
+		await writeFile(path.join(dir, 'plan.json'), JSON.stringify({ roomDefinitions: [{ room: 'cover', bar: 'none' }] }));
+		const out = path.join(dir, 'batch');
+		const names = ['cover-r1', 'cover-r2'];
+		const text = names.map(name => `@${name} node scripts/quality/test-enderman-live.mjs $OUT`).join('\n');
+		await mkdir(out);
+		await writeFile(path.join(out, 'commands.txt'), text);
+		const rooms = parseCommands(text, ['new', 'old']);
+		// Both arms exit 0 with no death record: no result, never a tie of two passes.
+		for (const name of names) {
+			await mkdir(path.join(out, 'rooms', name), { recursive: true });
+			await writeFile(path.join(out, 'rooms', name, 'done.json'), JSON.stringify({ room: name, arms: { new: { exit: 0 }, old: { exit: 0 } } }));
+		}
+		const watch = cardWatch({ card: CARD, newArm: 'new', oldArm: 'old', out });
+		const read = await watch.update(rooms, new Map(names.map(name => [name, { lost: false }])));
+		assert.deepEqual([read.pairsRead, read.pairsDecided, read.unknownPairs], [2, 0, 2]);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});

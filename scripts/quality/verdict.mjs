@@ -77,8 +77,9 @@ function metricText(metric) {
 /**
  * Pairs from a source, in planned order: [{ key, outcome, newValue, oldValue }]. A pair whose copy or game is still
  * playing ends the list (pending: true on the result), so a verdict never reads past it. live is a room batch's own
- * reading while it plays (lib/room-card.mjs): { names, lost }, the copies it plans and the ones it settled as lost
- * (no folder, or a folder whose every try failed to set up), so it reads the folder exactly as `judge` does later.
+ * reading while it plays (lib/room-card.mjs): { names, settled, lost }, the copies it plans, the ones it settled (a copy
+ * not yet settled ends the reading, whatever its folder holds) and the ones it settled as lost (one unknown pair each),
+ * so it reads the folder exactly as `judge` does later.
  */
 export async function readPairs(source, { newArm, oldArm, metric, live = null }) {
 	const info = await stat(source);
@@ -96,7 +97,7 @@ export async function readPairs(source, { newArm, oldArm, metric, live = null })
 			// The room definitions carry each exit-code room's own pass rule (survival, passWhen), as the batch scorer reads them.
 			// One pass over rooms/ gives every copy's runs and whether its machine could set it up, so the two always agree.
 			const found = await roomPlan(source);
-			const plan = live ? { names: live.names, ended: false, lost: new Set(live.lost ?? []), commands: found?.commands ?? null, code: found?.code ?? null } : found;
+			const plan = live ? { names: live.names, ended: false, settled: new Set(live.settled ?? []), lost: new Set(live.lost ?? []), commands: found?.commands ?? null, code: found?.code ?? null } : found;
 			const runs = exitCodeRuns(await collectRuns(source, null, await roomMeta(source)), plan);
 			pairs = Object.assign(roomPairs(runs, { newArm, oldArm, metric, plan }), { kind: 'rooms' });
 		}
@@ -212,7 +213,9 @@ export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 	for (const run of runs) {
 		const copy = copyOf(run.folder ?? `${run.room}.c${run.copy}`, plan === null);
 		// A copy that could not be set up goes back in the queue: not home while the batch plays.
-		if (!(run.setupError && plan && !plan.ended)) copy.home = true;
+		// While a batch plays under a card, a copy is home only once the batch settled it: files in its folder may be a try
+		// a retry will replace.
+		if (!(run.setupError && plan && !plan.ended) && !(plan?.settled && copy.planned && !plan.settled.has(copy.name))) copy.home = true;
 		(copy.arms[run.arm] ??= []).push(run);
 	}
 	const all = [...copies.values()];
