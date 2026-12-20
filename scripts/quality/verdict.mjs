@@ -231,7 +231,7 @@ export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 	for (const { name, arms, home, planned: inPlan } of order) {
 		if (plan && !plan.ended && !inPlan) { pairs.pending = `${name} (not in the plan: read once the batch ends)`; break; }
 		// A copy the batch was stopped under ends the list, whatever a partial try left in its folder.
-		if (plan?.stopped?.has(name)) { pairs.pending = `${name} (cut short when the batch was stopped)`; break; }
+		if (plan?.stopped?.has(name)) { pairs.pending = `${name} (cut short when the batch was stopped)`; pairs.cutShort = true; break; }
 		// A copy the plan names that has not come home: still playing (the list ends here), or lost (once the batch ended):
 		// one unknown pair. A copy the batch settled lost is one unknown pair even with files a partial try left behind,
 		// as the merge (mergeArms) counts no rows from it.
@@ -418,7 +418,7 @@ async function main(argv) {
 	const spent = cost(card, result.verdict === 'RUNNING' ? pairs.length : result.consumed);
 	const out = { card: lock?.card ?? cardHash(card), question: lock?.cardDiffers ? lock.question ?? null : card.question, verdict: result.verdict, why: result.why, pairs: result.pairs, wins: result.wins, losses: result.losses, ties: result.ties, unknownPairs: unknown, signP: result.signP, spent };
 	if (options.json) await writeFile(options.json, JSON.stringify({ ...out, trace: result.trace }, null, 2));
-	const waiting = lock ? `; locked when first given${lock.cardDiffers ? ', under another card' : ''}${drift ? `, ${drift} pairs since changed` : ''}` : pairs.pending ? `; reading stops at ${pairs.pending}, still playing` : '';
+	const waiting = lock ? `; locked when first given${lock.cardDiffers ? ', under another card' : ''}${drift ? `, ${drift} pairs since changed` : ''}` : pairs.pending ? `; reading stops at ${pairs.pending}${pairs.cutShort ? '' : ', still playing'}` : '';
 	console.log(`${out.verdict}: ${out.why ?? ''}\n${out.pairs} pairs at the last look (${out.wins} won, ${out.losses} lost, ${out.ties} tied; ${unknown} unknown, not counted${waiting}); sign test p ${out.signP}; card ${out.card}`);
 	return EXIT[out.verdict] ?? (NOT_A_GAIN.has(out.verdict) ? 1 : 4);
 }

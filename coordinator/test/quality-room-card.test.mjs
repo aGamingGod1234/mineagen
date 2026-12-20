@@ -381,6 +381,7 @@ test('a user stop never locks a verdict chosen by the copies still playing, live
 		const judged = await judgeFolder(out);
 		assert.match(judged.stdout, /^RUNNING/);
 		assert.match(judged.stdout, /reading stops at a\.c1 \(cut short when the batch was stopped\)/);
+		assert.doesNotMatch(judged.stdout, /still playing/);
 		assert.equal(await exists(path.join(out, 'verdict-lock.json')), false, 'judge locked no verdict either');
 	} finally { await rm(out, { recursive: true, force: true }); }
 });
@@ -503,4 +504,19 @@ test('a card reading that throws is logged and the next update still reads', asy
 		const read = await watch.update(rooms, new Map([['a.c1', { lost: false }]]));
 		assert.deepEqual([read?.pairsRead, read?.pairsDecided], [1, 1]);
 	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('without a card, a user stop still reads every unfinished or lost copy as "batch stopped", as before', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-card-valid-stop-'));
+	try {
+		// --valid fills the same settled map a card does: a.c1 is lost on both tries and settled, then the user stops the
+		// batch as a.c2 starts. Without a card the stop's relabel is unchanged.
+		const rooms = commands(['a'], 4);
+		const base = scriptedPool(out, (name, arm) => arm === 'new');
+		const controller = new AbortController();
+		const pool = { ...base.pool, async fetch(vm, roomName, roomsDir) { if (roomName === 'a.c1') throw new Error('archive cut'); return base.pool.fetch(vm, roomName, roomsDir); } };
+		const log = line => { if (/^room a\.c2 -> /.test(line)) controller.abort(); };
+		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 1, replacements: 2, out, pollMs: 1, retryMs: 1, log, signal: controller.signal, valid: 1 });
+		assert.deepEqual(result.outcomes.slice(0, 2).map(outcome => [outcome.room, outcome.lost, outcome.reason, outcome.attempts]), [['a.c1', true, 'batch stopped', 2], ['a.c2', true, 'batch stopped', 1]]);
+	} finally { await rm(out, { recursive: true, force: true }); }
 });

@@ -196,9 +196,9 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 			maxTopUps: topUps || card ? () => (signal?.aborted || card?.watch.reached() || !topUps ? 0 : topUps.maxPotentialMore()) : null,
 			stop: card ? Object.assign(() => card.watch.reached(), { reason: () => 'the test card reached its verdict' }) : null });
 		if (!layouts.size && !signal?.aborted) throw new Error('no machine came up');
-		// A stopped batch leaves its unfinished rooms lost for that reason, not for want of a machine. A copy the card's
-		// reading already settled lost (both tries failed before the stop) keeps its own reason: it stays one unknown pair.
-		if (signal?.aborted) outcomes = outcomes.map(outcome => outcome?.lost && !settled.has(outcome.room) ? { ...outcome, reason: 'batch stopped' } : outcome);
+		// A stopped batch leaves its unfinished rooms lost for that reason, not for want of a machine. Under a card, a copy
+		// the reading already settled lost (both tries failed before the stop) keeps its own reason: it stays one unknown pair.
+		if (signal?.aborted) outcomes = outcomes.map(outcome => outcome?.lost && !(card && settled.has(outcome.room)) ? { ...outcome, reason: 'batch stopped' } : outcome);
 	} finally {
 		await Promise.all(machines.map(vm => retire(vm, 'batch over')));
 		await Promise.all(machines.filter(vm => !vm.destroyed && !vm.returned).map(vm => destroy(vm, 'retry at batch end')));
