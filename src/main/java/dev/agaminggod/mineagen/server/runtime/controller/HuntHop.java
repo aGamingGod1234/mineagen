@@ -14,10 +14,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * fight.huntHop: where a roof-asked enderman hunt outside forest mode would hand back NO_TARGET_SEEN, the body hops to
- * ground it already knows (walked, or seen standable) and hunts from there: toward the last enderman it saw, else the
- * way it last heard one, else to walked ground it has not hunted from. Known cells only: compass headings into unseen
- * ground arrived about 1 in 6 in the forest walks (WarpedForestHunt), so a hop never aims at a cell nobody saw.
+ * fight.huntHop: where a roof-asked enderman hunt would hand back NO_TARGET_SEEN, hop to known ground toward the last
+ * sighting, else the last sound, else unhunted walked ground. Unseen cells are never aimed at: such hops rarely arrive.
  */
 final class HuntHop {
 	enum Kind { SIGHTING, SOUND, WALKED, SEEN }
@@ -56,25 +54,17 @@ final class HuntHop {
 	}
 
 	/**
-	 * The next hop goal from the body at from, or null. known = walked cells and seen standable floors (feet positions).
-	 * (a) a sighting: the known cell nearest it, CLOSER_BY nearer it than the body; (b) a heard sound: the known cell
-	 * SOUND_MIN-SOUND_MAX off within 45 degrees of its direction, farthest along it; (c) a walked cell WALKED_MIN-WALKED_MAX
-	 * off, farthest from the spots already hunted from (8-block bands), then nearest; (d) the same over seen standable
-	 * floors when no walked cell qualifies. Failed goals are skipped.
+	 * The next hop goal, or null: the known cell nearest a sighting, else farthest along a heard sound within 45 degrees,
+	 * else a walked (then seen) cell farthest from spots already hunted from. Failed goals are skipped.
 	 */
 	static Goal pick(Vec3 from, Vec3 sighting, Vec3 heard, List<Vec3> floors, List<Vec3> walked, List<Vec3> huntedFrom, List<Vec3> failed) {
 		return pick(from, sighting, heard, floors, walked, huntedFrom, failed, huntedFrom.isEmpty() ? from.y : huntedFrom.get(0).y);
 	}
 
-	/**
-	 * As above, with the height every goal stays within MAX_DY of given (the first spot hunted from): a retry that treats
-	 * old ground as fair again passes a shorter huntedFrom but keeps the same height.
-	 */
+	/** As above, every goal within MAX_DY of {@code baseY} (the first spot hunted from), so chained hops cannot drift. */
 	static Goal pick(Vec3 from, Vec3 sighting, Vec3 heard, List<Vec3> floors, List<Vec3> walked, List<Vec3> huntedFrom, List<Vec3> failed, double baseY) {
 		List<Vec3> known = new ArrayList<>(walked);
 		known.addAll(floors);
-		// Height is kept against the first spot hunted from too: chained hops (and failed ones hunting where they stopped)
-		// drifted 13 blocks down into magma cubes in a smoke (10 Dec).
 		known.removeIf(cell -> Math.abs(cell.y - from.y) > MAX_DY || Math.abs(cell.y - baseY) > MAX_DY || near(cell, failed, FAILED_APART));
 		if (sighting != null && flat(from, sighting) > ARRIVE) {
 			double toSighting = flat(from, sighting);
@@ -107,10 +97,7 @@ final class HuntHop {
 		return seenGoal == null ? null : new Goal(seenGoal, Kind.SEEN);
 	}
 
-	/**
-	 * Why no new ground was left, for the receipt: the walked and seen cells 12-24 blocks off, then how many of them the
-	 * height limits, the spots already hunted from and the failed goals took out (in that order).
-	 */
+	/** Why no new ground was left: cells 12-24 blocks off, then how many height, hunted spots and failed goals removed. */
 	static String emptyPool(Vec3 from, List<Vec3> floors, List<Vec3> walked, List<Vec3> huntedFrom, List<Vec3> failed, double baseY) {
 		int[] counts = new int[5];
 		for (int list = 0; list < 2; list++) {
@@ -164,10 +151,7 @@ final class HuntHop {
 		return out;
 	}
 
-	/**
-	 * Standing points the body has seen (any direction, from its terrain memory) on rings 4 to 24 blocks out: a seen block
-	 * with a sturdy top and two seen free cells above, away from seen lava.
-	 */
+	/** Seen standing points (sturdy top, two free cells above) 4 to 24 blocks out, away from seen lava. */
 	static List<Vec3> floors(ServerPlayer player) {
 		var seen = SeenTerrain.of(player);
 		BlockPos feet = player.blockPosition();
