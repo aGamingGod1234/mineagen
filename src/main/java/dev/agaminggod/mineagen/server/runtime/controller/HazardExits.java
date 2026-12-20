@@ -65,10 +65,7 @@ public final class HazardExits {
 		}
 	}
 
-	/**
-	 * {@code up}: height from the body's level; {@code lavaCells} and {@code gaps}: lava and floorless cells on the line;
-	 * {@code seenAgoS}: 0 when all is in view now, else the age of the oldest remembered cell.
-	 */
+	/** {@code up}: height from the body's level; {@code seenAgoS}: 0 when all is in view, else the oldest remembered cell's age. */
 	public record Exit(int x, int y, int z, String direction, double distance, int up, int lavaCells, int gaps, boolean unseen, int seenAgoS) {
 		public Exit(int x, int y, int z, String direction, double distance, int up, int lavaCells, int gaps, boolean unseen) {
 			this(x, y, z, direction, distance, up, lavaCells, gaps, unseen, 0);
@@ -106,8 +103,8 @@ public final class HazardExits {
 	}
 
 	/**
-	 * The fire block the body overlaps nearest its feet, or null. With no fire-free cell to step to (a one-cell shelter a
-	 * fireball lit through its window), a player punches the flame out: fire breaks at the first hit (vanilla, hardness 0).
+	 * The fire block the body overlaps nearest its feet, or null. With no fire-free cell to step to, a player punches the
+	 * flame out: fire breaks at the first hit (vanilla, hardness 0).
 	 */
 	public static BlockPos fireTouched(ServerPlayer player) {
 		BlockGetter level = player.level();
@@ -160,7 +157,6 @@ public final class HazardExits {
 		return state.getCollisionShape(level, position).isEmpty() ? Cell.OPEN : Cell.SOLID;
 	}
 
-	/** LAVA, FIRE or HOT for a hazard block, otherwise null. */
 	static Cell hazard(BlockState state) {
 		if (state.getFluidState().is(FluidTags.LAVA)) return Cell.LAVA;
 		if (state.is(BlockTags.FIRE)) return Cell.FIRE;
@@ -180,7 +176,6 @@ public final class HazardExits {
 	 * nearest remembered landing with an unknown route. Floor, feet and head must be known; the path may be partly unseen.
 	 */
 	public static List<Exit> scan(Cells known, Vec3 position, float yaw) {
-		// The oldest remembered cell each candidate reads.
 		int[] age = { 0 };
 		Cells cells = new Cells() {
 			@Override
@@ -224,8 +219,7 @@ public final class HazardExits {
 			}
 			if (!candidates.isEmpty()) break;
 		}
-		// A fall or sinking can put the shore outside the local scan. Recall one nearest known landing without
-		// scanning any new terrain or certifying the way to it. Its remembered floor and headroom may have changed.
+		// A fall or sinking can put the shore outside the local scan: recall the nearest known landing, unverified.
 		if (candidates.isEmpty()) {
 			Exit recalled = recallLanding(known, position, yaw);
 			if (recalled != null) candidates.add(recalled);
@@ -268,10 +262,7 @@ public final class HazardExits {
 		return cells.is(x, y, z, Cell.OPEN) && cells.is(x, y - 1, z, Cell.SOLID) && cells.is(x, y + 1, z, Cell.OPEN);
 	}
 
-	/**
-	 * The straight line to the exit column, swept at body width: null when a known wall or hot block stands in it (one
-	 * block higher for a step up); counts lava and floorless cells on the centre line between the two columns.
-	 */
+	/** The straight line to the exit at body width: null when a known wall or hot block stands in it; counts lava and floorless cells. */
 	static Path path(Cells cells, Vec3 position, int bx, int by, int bz, int tx, int tz, int up) {
 		double ex = tx + 0.5D - position.x, ez = tz + 0.5D - position.z;
 		double length = Math.hypot(ex, ez);
@@ -316,7 +307,7 @@ public final class HazardExits {
 	}
 
 	public static String describe(Exit exit) {
-		// Scans already round to tenths; the general decimal formatter is unnecessary on this hot observation path.
+		// Hot path: format tenths by hand.
 		long tenths = Math.round(exit.distance() * 10.0D);
 		String bearing = tenths == 0 && exit.up() != 0 ? exit.up() > 0 ? "above" : "below" : exit.direction();
 		StringBuilder text = new StringBuilder(bearing).append(' ')
@@ -336,10 +327,7 @@ public final class HazardExits {
 		return String.join("; ", exits.stream().map(HazardExits::describe).toList());
 	}
 
-	/**
-	 * The result message for a model action stopped by lava or fire: what happened, the burn, and the exits. Shared so
-	 * fight and flee can return the same facts.
-	 */
+	/** The result message for an action stopped by lava or fire, shared so fight and flee return the same facts. */
 	public static String stopMessage(ServerPlayer player, boolean lava) {
 		StringBuilder message = new StringBuilder(lava ? "The body entered lava (raw 8 HP/s)" : "The body entered fire")
 				.append("; this action stopped");

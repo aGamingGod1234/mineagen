@@ -12,10 +12,7 @@ public final class ItemPickupProgress {
 		return timedOut ? Decision.TIMED_OUT : Decision.RUNNING;
 	}
 
-	/**
-	 * Success needs a new pickup receipt for the requested drop while it is on the ground; once it is gone, an inventory
-	 * gain counts too, because vanilla item merges carry no receipt.
-	 */
+	/** Needs a new pickup receipt while the drop is on the ground; once it is gone an inventory gain counts, as item merges carry no receipt. */
 	public static Decision evaluate(int initialCount, int currentCount, int initialReceipt, int currentReceipt,
 			boolean itemAlive, boolean timedOut) {
 		if (initialCount < 0 || currentCount < 0) throw new IllegalArgumentException("item counts must not be negative");

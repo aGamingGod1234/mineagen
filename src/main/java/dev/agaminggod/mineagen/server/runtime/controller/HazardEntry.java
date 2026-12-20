@@ -3,9 +3,8 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * The one hazard stop rule for every model action: stop when the body newly enters damaging lava or touches fire
- * ({@link HazardExits#contact}). Burning alone never stops anything; contact present at the start only sets the
- * baseline. A fire-immune body touches nothing, so lava that turns damaging again stops it like a new entry.
+ * The one hazard stop rule for every model action: stop on newly entering damaging lava or touching fire. Burning
+ * alone never stops anything; contact present at the start only sets the baseline.
  */
 public final class HazardEntry {
 	public static final String IN_LAVA = "IN_LAVA";

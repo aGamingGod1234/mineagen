@@ -99,10 +99,7 @@ public final class ThrowPreview {
 		if (mobs.size() > near.size()) result.addProperty("moreMobsNearLanding", mobs.size() - near.size());
 	}
 
-	/**
-	 * The predicted impact against the aim point: blocks below (negative: above) and blocks short of it horizontally
-	 * (negative: past it). A throw that lands low or short needs a higher aim point.
-	 */
+	/** Impact against the aim point: blocks below and short of it (negative: above, past); landing low or short needs a higher aim. */
 	static void addAimOffset(JsonObject result, Vec3 eye, Vec3 aim) {
 		JsonObject cell = result.has("impactCell") ? result.getAsJsonObject("impactCell")
 				: result.has("unknownCell") ? result.getAsJsonObject("unknownCell") : null;

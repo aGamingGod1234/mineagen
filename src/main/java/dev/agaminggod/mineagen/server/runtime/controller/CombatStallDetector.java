@@ -24,10 +24,7 @@ final class CombatStallDetector {
 	record Stall(double metres, int wallTicks, int ceilingBumps) {
 	}
 
-	/**
-	 * One tick. {@code pushing}: forward was wanted, even if a safety check withheld it. {@code grounded}: standing,
-	 * swimming or on a ladder, so its height is a real level. Returns the stall once the window shows no progress.
-	 */
+	/** One tick; {@code pushing} includes forward a safety check withheld, {@code grounded} means a real standing level. */
 	Stall observe(double x, double y, double z, boolean grounded, boolean pushing, boolean wall, boolean ceiling) {
 		if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
 			reset();

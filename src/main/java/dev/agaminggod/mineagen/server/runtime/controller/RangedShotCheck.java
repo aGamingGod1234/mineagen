@@ -25,10 +25,7 @@ public final class RangedShotCheck {
 
 	private RangedShotCheck() { }
 
-	/**
-	 * The block an arrow aimed through {@code aim} meets before {@code target}'s box (moved to {@code lead}), following
-	 * vanilla flight from 0.1 below the eye; null when nothing blocks it.
-	 */
+	/** The block an arrow aimed through {@code aim} meets before {@code target}'s box (moved to {@code lead}), or null. */
 	static BlockHitResult blockBefore(ServerPlayer player, Entity target, Vec3 targetPoint, Vec3 lead, Vec3 aim, double speed) {
 		Vec3 eye = player.getEyePosition();
 		Vec3 position = eye.add(0.0D, -BowBallistics.LAUNCH_DROP, 0.0D);
@@ -55,10 +52,7 @@ public final class RangedShotCheck {
 		return null;
 	}
 
-	/**
-	 * Whether an arrow aimed through {@code aim} enters {@code target}'s box (moved to {@code lead}, grown by the vanilla
-	 * hit margin) before any block, following the same flight as {@link #blockBefore}.
-	 */
+	/** Whether an arrow through {@code aim} enters {@code target}'s box, grown by the vanilla hit margin, before any block. */
 	static boolean arcHits(ServerPlayer player, Entity target, Vec3 targetPoint, Vec3 lead, Vec3 aim, double speed) {
 		Vec3 eye = player.getEyePosition();
 		Vec3 position = eye.add(0.0D, -BowBallistics.LAUNCH_DROP, 0.0D);
@@ -80,10 +74,7 @@ public final class RangedShotCheck {
 		return false;
 	}
 
-	/**
-	 * Of the arcs a player's arrow can leave on (the aim and the four extremes of vanilla scatter), how many reach the
-	 * target before a block: a shot that grazes a spawner or sill edge fails most of its scatter.
-	 */
+	/** How many of the aim and four vanilla scatter extremes reach the target: a shot grazing a spawner or sill edge fails most. */
 	static int scatterHits(ServerPlayer player, Entity target, Vec3 targetPoint, Vec3 lead, Vec3 aim, double speed) {
 		Vec3 eye = player.getEyePosition();
 		Vec3 line = aim.subtract(eye);
@@ -121,10 +112,7 @@ public final class RangedShotCheck {
 		return text + (advice.isEmpty() ? "" : ". " + advice);
 	}
 
-	/**
-	 * What would make a blocked crystal hittable: for a caged one the cage, the bars to break and where to stand; for one
-	 * hidden by its own pillar's top, how far out from the pillar its top edge stops hiding it.
-	 */
+	/** What would make a blocked crystal hittable: a cage's bars and where to stand, or how far out its pillar top stops hiding it. */
 	static String advice(ServerPlayer player, Entity target, BlockPos blocker) {
 		if (!(target instanceof EndCrystal crystal)) return "";
 		BlockPos feet = crystal.blockPosition();
@@ -170,10 +158,7 @@ public final class RangedShotCheck {
 		return pillarEdge(player, crystal, blocker);
 	}
 
-	/**
-	 * The inspect fact for a crystal: whether a full-draw arrow from here reaches it, and if not what stops it and what
-	 * would make it hittable.
-	 */
+	/** The inspect fact for a crystal: whether a full-draw arrow from here reaches it, and if not what stops it and what would help. */
 	public static String fromHere(ServerPlayer player, Entity target) {
 		Vec3 point;
 		try {

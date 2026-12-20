@@ -45,10 +45,7 @@ public final class ServerShelterController implements ServerController {
 	/** What the body has seen at a cell: a full block, replaceable space, something else, or nothing yet. */
 	public enum Seen { SOLID, OPEN, OTHER, UNKNOWN }
 
-	/**
-	 * Support for a ground-level wall or sill cell over open space, as a player pillars up from a lower floor: one or two
-	 * blocks below it, lowest first, or one placement against a seen solid side face. Empty when none is needed or seen.
-	 */
+	/** Support under a wall cell over open space, as a player pillars up: up to two blocks below, or one seen side face. */
 	public static List<Cell> support(BlockPos center, BlockPos at, java.util.function.Function<BlockPos, Seen> seen) {
 		BlockPos below = at.below();
 		if (seen.apply(below) != Seen.OPEN) return List.of();
@@ -202,8 +199,7 @@ public final class ServerShelterController implements ServerController {
 		}
 		Cell cell = cells.get(index);
 		if (cell.jump() && !checkedCeiling) {
-			// The cap is scaffolding for a NEW ceiling, not a repair requirement. Once the ceiling exists,
-			// it hides this cap and prevents jumping; inspect the visible underside instead of rebuilding it.
+			// The cap is scaffolding for a new ceiling; once the ceiling exists it hides the cap, so inspect the underside instead.
 			BlockPos roof = center.above(2);
 			input.release();
 			if (!ServerLookController.turnToward(player, Vec3.atCenterOf(roof))) return TickResult.running(progress());
@@ -216,7 +212,6 @@ public final class ServerShelterController implements ServerController {
 		}
 		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
 		BlockPos at = cell.at();
-		// Only inspect blocks in the body's acquired terrain, never hidden level contents.
 		BlockState known = seen.known(at.getX(), at.getY(), at.getZ());
 		if (known != null && walls(known, player, at)) {
 			index++; cellTicks = 0;

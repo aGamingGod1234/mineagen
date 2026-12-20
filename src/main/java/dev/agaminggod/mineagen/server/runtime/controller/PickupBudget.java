@@ -1,9 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
-/**
- * pick_up_item's own walk budget, tighter than the shared navigation one: a drop is a few blocks away and in view,
- * so a stalled walk gets one replan and the whole walk a limit that grows with the drop's distance.
- */
+/** pick_up_item's own walk budget, tighter than navigation's: a drop is a few blocks away and in view. */
 final class PickupBudget {
 	/** No progress toward the next route cell for this long is a stall (a door opens in 1.5 s, a step up in under 1). */
 	static final long STALL_MS = 3_000L;
@@ -24,10 +21,7 @@ final class PickupBudget {
 		return Math.min(timeoutMs, BASE_MS + Math.round(PER_BLOCK_MS * blocks));
 	}
 
-	/**
-	 * The walk's limit once its first route is planned: the larger of the limit for the route's length and the base
-	 * plus the route's estimated walking time (cobwebs are slow), never below the old limit nor past the timeout.
-	 */
+	/** The limit once a route is planned: from its length and walk time (cobwebs are slow), never below the old limit or past the timeout. */
 	static long routeLimitMs(long limitMs, double routeBlocks, double travelSeconds, long timeoutMs) {
 		long byLength = walkLimitMs(routeBlocks, timeoutMs);
 		long byTime = Double.isFinite(travelSeconds) && travelSeconds > 0.0D ? Math.min(timeoutMs, BASE_MS + Math.round(travelSeconds * 1_000.0D)) : 0L;
@@ -47,15 +41,11 @@ final class PickupBudget {
 		return blocks;
 	}
 
-	/**
-	 * Time held for the knockback margin, which does not count against the walk limit, capped at the room before the
-	 * call's timeout so the pickup hands back ITEM_PICKUP_TIMED_OUT rather than ACTION_TIMEOUT.
-	 */
+	/** Knockback-margin holds do not count against the walk limit, capped so the pickup still ends ITEM_PICKUP_TIMED_OUT, not ACTION_TIMEOUT. */
 	static long heldCreditMs(long heldMs, long walkLimitMs, long timeoutMs) {
 		return Math.max(0L, Math.min(heldMs, timeoutMs - walkLimitMs));
 	}
 
-	/** Replans a new walk may still use after the earlier walks of the same pickup used {@code spent}. */
 	static int replansLeft(int spent) {
 		return Math.max(0, REPLANS - Math.max(0, spent));
 	}

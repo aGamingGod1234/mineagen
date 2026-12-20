@@ -10,10 +10,7 @@ public interface ServerController {
 	default void cancel(ServerPlayer player) {
 	}
 
-	/**
-	 * The action ticks again after a model-armed reflex paused it. Damage, knockback or turns taken meanwhile belong to
-	 * the reflex, so a controller refreshes its baselines and continues from where the body now is.
-	 */
+	/** Resumed after a reflex paused it: damage, knockback and turns meanwhile were the reflex's, so refresh baselines. */
 	default void resumed(ServerPlayer player) {
 	}
 
