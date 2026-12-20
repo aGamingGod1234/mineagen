@@ -132,7 +132,7 @@ public final class Switches {
 		// ServerTravelController.java cutBambooEnabled(): per call; property or env.
 		new Switch("travel.cutBamboo", "MINEAGEN_TRAVEL_CUT_BAMBOO", "mineagen.travel.cutBamboo", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
 		// ServerTravelController.java handPassageEnabled() reads the property or environment on each call.
-		new Switch("travel.handPassage", "MINEAGEN_TRAVEL_HAND_PASSAGE", "mineagen.travel.handPassage", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
+		new Switch("travel.handPassage", "MINEAGEN_TRAVEL_HAND_PASSAGE", "mineagen.travel.handPassage", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
 		// ServerDigController.java heardLavaEnabled(): per call; property or env.
 		new Switch("search.heardLava", "MINEAGEN_SEARCH_HEARD_LAVA", "mineagen.search.heardLava", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
 		// ServerDigController.java heardLavaOpenEnabled(): per call; property or env.

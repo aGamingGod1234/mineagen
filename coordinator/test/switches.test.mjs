@@ -276,8 +276,8 @@ test('every reader reads its switch through the registry, and no switch variable
 			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
 		'travel.cutBamboo': { env: 'MINEAGEN_TRAVEL_CUT_BAMBOO', property: 'mineagen.travel.cutBamboo', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
-		'travel.handPassage': { env: 'MINEAGEN_TRAVEL_HAND_PASSAGE', property: 'mineagen.travel.handPassage', table: [[undefined, false], [' ON ', true], ['true', false]],
-			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
+		'travel.handPassage': { env: 'MINEAGEN_TRAVEL_HAND_PASSAGE', property: 'mineagen.travel.handPassage', table: [[undefined, true], ['off', false], [' ON ', true], ['true', false]],
+			properties: [[undefined, true], ['false', false], ['TRUE', true], [' true', false], ['on', false]] },
 		'search.heardLava': { env: 'MINEAGEN_SEARCH_HEARD_LAVA', property: 'mineagen.search.heardLava', table: [[undefined, true], [' FALSE ', false], ['off', true]],
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'dig.heardLavaOpen': { env: 'MINEAGEN_DIG_HEARD_LAVA_OPEN', property: 'mineagen.dig.heardLavaOpen', table: [[undefined, true], [' FALSE ', false], ['off', true]],
@@ -476,7 +476,9 @@ public class SwitchesParity {
 				"true".equalsIgnoreCase(p.get("mineagen.travel.retraceFightThrough")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH")).trim()),
 				// travel.cutBamboo is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.travel.cutBamboo")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_CUT_BAMBOO")).trim()),
-				"true".equalsIgnoreCase(p.get("mineagen.travel.handPassage")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_HAND_PASSAGE")).trim()),
+				(!p.containsKey("mineagen.travel.handPassage") && !env.containsKey("MINEAGEN_TRAVEL_HAND_PASSAGE"))
+						|| "true".equalsIgnoreCase(p.get("mineagen.travel.handPassage"))
+						|| "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_HAND_PASSAGE")).trim()),
 				// search.heardLava (no old reader; on by default since 19 Dec): on unless env or property says false.
 				heardLava,
 				// dig.heardLavaOpen (no old reader; on by default since 19 Dec): on unless env or property says false.

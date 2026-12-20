@@ -476,9 +476,11 @@ export const SWITCHES = Object.freeze([
 		readers: ['ServerTravelController.java cutBambooEnabled (per call)'],
 		temporary: { retireBy: '2027-01-10', retireTest: 'A save-point check with this on against off shows no drop in progress or rise in deaths; then default on and remove the switch.' } }),
 	// ServerTravelController.java handPassageEnabled() reads the property or environment on each call.
-	entry({ name: 'travel.handPassage', env: 'MINEAGEN_TRAVEL_HAND_PASSAGE', property: 'mineagen.travel.handPassage', side: 'server', default: false, parser: ON_WORD,
-		propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'After losing its last pickaxe in the Nether, the bot can clear a short netherrack or basalt wall by hand to keep travelling.',
+	entry({ name: 'travel.handPassage', env: 'MINEAGEN_TRAVEL_HAND_PASSAGE', property: 'mineagen.travel.handPassage', side: 'server', default: true,
+		// Keep the tested interpretation of every explicit value. Only an absent setting changes.
+		parser: Object.freeze({ ...ON_WORD, unset: true }),
+		propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
+		reason: 'After losing its last pickaxe in the Nether, the bot can clear a short netherrack or basalt wall by hand to keep travelling. No-pick wall rooms (one build, off v on, 10 pairs each): crossed 0/20 off v 20/20 on, deaths 0 v 0.',
 		readers: ['ServerTravelController.java handPassageEnabled (per call)'],
 		temporary: { retireBy: '2027-01-10', retireTest: 'Compare paired Nether trips without a pickaxe. Keep the rule if more trips reach the far side of the wall without increasing lava contact or deaths.' } }),
 	// ServerDigController.java heardLavaEnabled(): per call.
