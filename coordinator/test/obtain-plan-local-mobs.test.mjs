@@ -19,7 +19,6 @@ test('string: spiders, not cats, unless a cat is in view', () => {
 	assert.deepEqual(way('string', ['cave_spider']), ['kill cave_spider']);
 	// A cat in view is a short hunt: it stays a way.
 	assert.deepEqual(way('string', ['cat']), ['kill cat']);
-	// Cobwebs in view with shears held: no kill at all.
 	assert.deepEqual(way('string', ['cobweb'], new Map([['shears', 1]])), ['mine cobweb']);
 });
 
