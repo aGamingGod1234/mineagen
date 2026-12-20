@@ -21,7 +21,7 @@ A card is a small JSON file that fixes the test before any result comes in. Its 
 |---|---|
 | `question` | One sentence in game terms that the test answers. |
 | `stage`, `pairing` | Where the test starts, and what the two runs of a pair share (a room copy, a save point and its loot salt, a seed). |
-| `metric` | `pass` (the run passed), `count` with `better: lower` or `higher` and a `field` (deaths), or `time` to a milestone (never reached loses). A checkpoint card names its milestone in `target`. |
+| `metric` | `pass` (the run passed), `count` with `better: lower` or `higher` and a `field` (deaths), or `time` to a milestone (checkpoint games only; never reached loses). A checkpoint card names its milestone in `target`. |
 | `base`, `bar` | The old arm's expected rate, and the smallest gain worth having (`0.3` is 30 points). |
 | `minPairs`, `wave`, `maxPairs` | The first look, the pairs between looks, and the most pairs it may play. |
 | `perRun`, `budget` | What one run costs (machine minutes, model calls). A card that spends model calls needs `budget.calls` and the OK of whoever owns the model spend. |
@@ -31,7 +31,7 @@ A card is a small JSON file that fixes the test before any result comes in. Its 
 ### 2. Run what costs nothing
 
 - `cd coordinator && npm test` runs the unit tests.
-- `node scripts/decision-eval/view-diff.mjs --base origin/main` checks, with no model calls, whether the change alters anything the model reads at 275 recorded decision moments. On exit 0 the recorded answers still stand, so skip the decision evals. On exit 1 it lists the changed moments; ask only those ([decision evals](../decision-eval/README.md)).
+- `node scripts/decision-eval/view-diff.mjs --base origin/main` checks, with no model calls, whether the change alters anything the model reads at the recorded decision moments (275 in the train set under `ARENA_PRIVATE_INPUTS`; it needs that variable, or `--cases`). Only exit 0 lets you skip the decision evals, and only for the provider, model and effort it compared. Exit 1 prints the moments that changed or could not be compared and an `--ids` line: ask only those. Exits 2 and 3 are no answer: run the decision evals in full ([decision evals](../decision-eval/README.md)).
 - For one recorded incident: `node scripts/quality/check.mjs --incident ID` ([Edit loop](#edit-loop)).
 
 ### 3. Start at the stage the change touches
@@ -39,7 +39,7 @@ A card is a small JSON file that fixes the test before any result comes in. Its 
 | The change touches | Test it with | Cost |
 |---|---|---|
 | The body: movement, digging, reflexes, what a skill does | Practice rooms: `room-batch.mjs --card CARD.json --new NEW --old OLD` ([batch](#a-practice-room-batch)) | 0 model calls; minutes a room |
-| What the model sees or decides, where the view diff found changes | Decision evals on the recorded moments: `npm run eval:decisions -- --baseline main --quick` (from `coordinator/`) | about 514 calls; no Minecraft server |
+| What the model sees or decides, where the view diff found changes | Decision evals on the moments it listed: `npm run eval:decisions -- --baseline main --ids <the printed ids>` (from `coordinator/`; `--quick` would keep only the listed moments in the quick set) | about 514 calls for the quick set, in proportion for listed moments; no Minecraft server |
 | A stretch of play only the model can show | Checkpoint games from the nearest save point, with `"card"` in the plan ([checkpoint games](#checkpoint-games-on-boat)) | about 486 calls a game; overnight |
 | The whole run, after many changes | Full games from scratch: the scoreboard, not a test of one change ([long runs](#long-runs-beat-the-game-on-a-random-seed)) | about 650 calls and 3 hours a game |
 
@@ -53,15 +53,17 @@ The first verdict is locked in the batch folder. `node scripts/quality/verdict.m
 
 ### 5. Read the verdict
 
-| Verdict | Exit | Means | Next |
+| Verdict | `verdict.mjs judge` exit | Means | Next |
 |---|---|---|---|
 | PASS | 0 | The new arm meets the bar. | Report it; move up a stage if the change needs it. |
 | FAIL | 1 | No gain of the bar's size. | Not a fix as it stands. |
 | WORSE | 1 | The old arm is ahead. | Find out what broke. |
-| HOPELESS | 1 | It cannot reach the bar within `maxPairs`. | Stop spending on it. |
-| INCONCLUSIVE | 2 | `maxPairs` ran out with neither answer: any gain is smaller than the bar. | Decide with a smaller bar on a new card, or drop it. |
-| RUNNING | 3 | Still playing, or the runs ran out between looks. | Wait, or play more under the same card. |
+| HOPELESS | 1 | Even at best, the new arm wins fewer than `bar` of the pairs. It can come at the first look. | Stop spending on it; more pairs will not help. |
+| INCONCLUSIVE | 2 | `maxPairs` ran out with neither answer: any gain is probably smaller than the bar, but that is not established. | Plan a new card with a smaller bar or more pairs, or drop it. |
+| RUNNING | 3 | Still playing, or the runs ran out between looks. A finished batch ends here only when runs were invalid or lost. | Still playing: wait. Finished: next time plan spare copies or repeats beyond `maxPairs`. A new batch starts the count again. |
 | (error) | 4 | Bad card, source or arm name. | Fix the input. |
+
+These are `verdict.mjs judge`'s exit codes. `room-batch.mjs` and `checkpoint-batch.mjs` use their own (room-batch: 2 usage, 3 machines not deleted, 4 a sign-in stop); under a card their verdict is in `verdict.json` and the last line of `summary.txt`.
 
 Invalid, lost and unknown runs never count as a pass, and a missing death or damage counter is unknown, never 0. Report in game terms with counts: "died in lava 3 of 10 before, 0 of 10 after; PASS after 11 pairs on card 8d0c3204".
 
@@ -70,8 +72,8 @@ Without a card, comparisons of many rooms at once use the Fisher noise rule and 
 ### A practice-room batch
 
 1. Build one jar per arm, such as your branch and main.
-2. Write a commands file ([Room batches](#room-batches-on-boat-and-windows-pcs) gives the format). A room name may appear only once, so give each repeat its own line and name: `@lava-gate-1-1`, `@lava-gate-1-2`, and so on. Put `FIXTURE_TICK_RATE=60` right after the room name (`@lava-gate-1-1 FIXTURE_TICK_RATE=60 BUILD_ONLY=... node ...`) to play it at 3x where [Speed](#speed-which-rooms-play-at-3x) allows.
-3. Check the plan with `--dry-run`, then run it: `node scripts/quality/room-batch.mjs --commands ROOMS.txt --arm new=NEW.jar --arm old=OLD.jar --pool boat --vms N --out FRESH_DIR`. `--snapshot` (or `ROOM_BATCH_SNAPSHOT`) names the room image. `--pool windows` with `ROOM_BATCH_WINDOWS` plays on the Windows PCs instead. Add `--card CARD.json --new new --old old` to play under a card ([How to test a change](#how-to-test-a-change)): the batch then plays copy 1 of every room first, stops starting rooms at the verdict and writes it to `verdict.json` and the end of `summary.txt`.
+2. Write a commands file ([Room batches](#room-batches-on-boat-and-windows-pcs) gives the format). A room name may appear only once, so give each repeat its own line and name it `ROOM.c1`, `ROOM.c2`, and so on (`@lava-gate.c1`, `@lava-gate.c2`). A card groups copies only by that `.cN` suffix; other names play as separate rooms in file order. Put `FIXTURE_TICK_RATE=60` right after the room name (`@lava-gate.c1 FIXTURE_TICK_RATE=60 BUILD_ONLY=... node ...`) to play it at 3x where [Speed](#speed-which-rooms-play-at-3x) allows.
+3. Check the plan with `--dry-run`, then run it: `node scripts/quality/room-batch.mjs --commands ROOMS.txt --arm new=NEW.jar --arm old=OLD.jar --pool boat --vms N --out FRESH_DIR`. `--snapshot` (or `ROOM_BATCH_SNAPSHOT`) names the room image. `--pool windows` with `ROOM_BATCH_WINDOWS` plays on the Windows PCs instead. Add `--card CARD.json --new new --old old` to play under a card ([How to test a change](#how-to-test-a-change)): the batch then plays copy 1 of every room first, stops starting rooms at the verdict and writes it to `verdict.json` and the end of `summary.txt`. List a few more copies than the card's `maxPairs`, so a lost or invalid copy does not leave the verdict RUNNING; a batch under a card refuses `--valid`, whose replays would land out of order.
 4. Read `OUT/summary.txt`: per arm, pass, fail, invalid and lost rooms, deaths and damage, then one line per room.
 
 Boat machines:
@@ -100,7 +102,7 @@ A fixture that relies on the runtime's 60 s repeated-failure window, or on the a
 - Count only valid rooms. An INVALID or LOST room is a rerun (`room-batch.mjs --valid N` reruns it for you: below), never a pass, and a missing damage or death counter is unknown, never 0 ([Edit loop](#edit-loop) has the verdict rules).
 - A bad start is the room's fault, not the bot's. `scripts/quality/lib/start-check.mjs` checks one: a room declares its spec (`footing` with no leaves or fluid in the feet or head cell and the body on the ground (vanilla `OnGround`), `mobs` of a type within a range and, with the room's own `sight()`, in view, `health`, `inventory`, `time`), `readStart` reads it with commands anchored at the body (`execute at AGENT ...`, never a mob nearest the server origin), and `markStart(row, checkStart(spec, start), start)` sets `notExercised` on a bad start, so the row reads INVALID. Anything the spec asks about that cannot be read fails the start.
 - Noise rule without a card: a difference counts only when Fisher's exact test, two-sided, gives p < 0.05 over valid runs (INVALID, lost and unknown runs never count), with at least 10 runs per side for practice rooms. At 10 a side, 0 of 10 against 5 of 10 counts and 5 of 10 against 8 of 10 does not. When many rooms are compared at once, `benchmark.mjs --baseline` Holm-adjusts each room's p, and its pooled target and guard tests judge a small gain spread over many rooms ([Practice-room benchmark](#practice-room-benchmark)).
-- A script plays the model's part in a room, so a pass shows the body can do it, not that the model will choose to. Decisions belong to tiers 1 and 3.
+- A script plays the model's part in a room, so a pass shows the body can do it, not that the model will choose to. Decisions belong to decision evals and checkpoint games ([How to test a change](#how-to-test-a-change)).
 
 ## Edit loop
 
