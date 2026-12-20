@@ -49,7 +49,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseCommands } from './lib/room-batch-core.mjs';
+import { freezeRoomRules, parseCommands } from './lib/room-batch-core.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
 import { AI_ARM, SCRIPT_ARM, aiRoomCommands, findRefreshedSignIn, selectAiRooms } from './lib/ai-room-lines.mjs';
 import { runBatch } from './lib/room-batch-run.mjs';
@@ -166,6 +166,8 @@ batch.inputs = inputs.map(input => input.name);
 batch.serverMods = serverMods.map(file => path.basename(file));
 await mkdir(out, { recursive: true });
 if ((await readdir(out)).length) fail(`${out} is not empty: use a fresh output folder`);
+// The exit-code rooms' pass rules, as the merge reads them now: a later reading judges by these, not its own checkout's.
+batch.roomRules = await freezeRoomRules(out);
 await writeFile(path.join(out, 'commands.txt'), commandsText);
 // The commit the rooms play, readable while the batch plays (verdict.mjs reads each line's fixture at it).
 await writeFile(path.join(out, 'code.txt'), `${code}\n`);

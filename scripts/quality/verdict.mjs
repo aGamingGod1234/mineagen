@@ -5,16 +5,19 @@
 //   node scripts/quality/verdict.mjs plan CARD.json
 //       Prints the rule in words, its chance of a false pass, and the runs, machine hours and model calls it expects
 //       when the change does nothing and when it meets the bar, beside what a one-time Fisher test of the same power needs.
-//   node scripts/quality/verdict.mjs judge CARD.json SOURCE --new ARM --old ARM [--json OUT]
+//   node scripts/quality/verdict.mjs judge CARD.json SOURCE --new ARM --old ARM [--json OUT] [--room-rules FILE]
 //       The verdict over the pairs so far, read in planned order (copy 1 of every room or save point, then copy 2, ...)
 //       and only at the card's looks; a copy still playing ends the reading. Exit 0 PASS, 1 FAIL/WORSE/HOPELESS,
 //       2 INCONCLUSIVE, 3 still running (no stop yet), 4 a bad card, no pairs, or an arm with no scored run.
-//   node scripts/quality/verdict.mjs backtest CARD.json SOURCE --new ARM --old ARM [--orders K] [--seed S]
+//   node scripts/quality/verdict.mjs backtest CARD.json SOURCE --new ARM --old ARM [--orders K] [--seed S] [--room-rules FILE]
 //       Replays recorded pairs through the rule, in planned order and in K shuffled orders, and says where it would
 //       have stopped and what that saves against playing every recorded run (unknown pairs played before the stop count).
 //
 // SOURCE is one of:
-//   a room-batch output folder (OUT/rooms/...): pairs are the two arms of one room copy, row by row;
+//   a room-batch output folder (OUT/rooms/...): pairs are the two arms of one room copy, row by row. An exit-code
+//     room is judged by the pass rules the batch froze when it started (room-rules.json); a batch from before that has
+//     none, and is read only with --room-rules FILE naming the rules it played under (a benchmark-rooms.json, or the
+//     plan.json of the benchmark it belongs to);
 //   a checkpoint-batch output folder (OUT/summary.json): pairs are the arms of one save point repeat, scored on the
 //     milestone the card names (metric.target)
 //     (minutes when reached, false when not, unknown otherwise);
@@ -22,15 +25,17 @@
 //     file order. Pass: true/false, 1/0 or PASS/FAIL; count: a number; time: minutes, or null for never reached.
 //     Anything else is unknown, never a pass.
 // The card (see `plan`) must name question, stage, pairing, metric, base, bar, maxPairs and perRun before it runs.
+// A new-arm run that is unknown while the old arm's is scored counts as the new arm's worst result: a fail, never
+// reached, or a loss on a count (countedOutcome in lib/sequential.mjs). A pair with only the old arm's run unknown, or
+// both, is not counted.
 
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { collectRuns, fisher } from './lib/benchmark-score.mjs';
-import { copyNumber, copyOrder, exitCodeLine, parseCommands, repeatGroup } from './lib/room-batch-core.mjs';
-import { roomMeta } from './lib/room-batch-run.mjs';
-import { NOT_A_GAIN, cardHash, cardProblems, correlatedPair, cost, fixedSampleSize, goodBase, judgeSequence, makeRule, operating, pairOutcome } from './lib/sequential.mjs';
+import { ROOM_RULES_FILE, copyNumber, copyOrder, exitCodeLine, frozenRoomRules, parseCommands, repeatGroup, roomRulesFrom } from './lib/room-batch-core.mjs';
+import { NOT_A_GAIN, cardHash, cardProblems, correlatedPair, cost, countedOutcome, fixedSampleSize, goodBase, judgeSequence, makeRule, operating, withUnknownRuns } from './lib/sequential.mjs';
 
 const EXIT = { PASS: 0, FAIL: 1, WORSE: 1, HOPELESS: 1, INCONCLUSIVE: 2, RUNNING: 3 };
 
@@ -47,11 +52,16 @@ export function planText(card) {
 	const rho = card.pairCorrelation ?? 0;
 	// The good outcome's rate: for a count where lower is better, runs without the event, so the bar is a drop.
 	const good = goodBase(card), lower = card.metric?.kind === 'count' && card.metric?.better === 'lower';
-	const none = operating(rule, correlatedPair(good, good, rho));
-	const atBar = operating(rule, correlatedPair(good, Math.min(1, good + card.bar), rho));
+	// Unknown runs count as countedOutcome counts them, at the card's unknownShare (none when it gives none).
+	const u = rule.unknownShare;
+	// A new-arm unknown loses where the old arm's run was good, and on a count always (any count beats the worst one).
+	const oldGood = card.metric?.kind === 'count' ? 1 : good;
+	const none = operating(rule, withUnknownRuns(correlatedPair(good, good, rho), u, oldGood));
+	const atBar = operating(rule, withUnknownRuns(correlatedPair(good, Math.min(1, good + card.bar), rho), u, oldGood));
 	// fisher() is two-sided; at twice alpha it is the one-sided test of the same false-pass chance as the card's rule.
 	const fixed = fixedSampleSize(good, Math.min(1, good + card.bar), { alpha: Math.min(0.5, 2 * rule.alpha), power: 1 - rule.beta, fisherTest: fisher, max: 400 });
-	const c = pairs => { const x = cost(card, pairs); return `${x.runs} runs, ${x.machineHours} machine-hours, ${x.calls} model calls`; };
+	// Counted pairs to pairs played: a pair whose old-arm run is unknown is played but not counted.
+	const c = pairs => { const x = cost(card, Math.ceil(pairs / (1 - u))); return `${x.runs} runs, ${x.machineHours} machine-hours, ${x.calls} model calls`; };
 	const lines = [
 		`Card ${cardHash(card)} (${rule.rule})`,
 		`Question: ${card.question}`,
@@ -59,12 +69,14 @@ export function planText(card) {
 		lower ? `Bar: ${pct(card.base)} of runs with the counted event on the old arm down to at most ${pct(Math.max(0, card.base - card.bar))} on the new (-${pct(card.bar)}).`
 			: `Bar: ${pct(card.base)} on the old arm to at least ${pct(Math.min(1, card.base + card.bar))} on the new (+${pct(card.bar)}).`,
 		`Rule: look every ${rule.wave} pair(s) from pair ${rule.minPairs}, at most ${rule.maxPairs} pairs. PASS when the new arm wins enough of the pairs that differ (${pct(rule.theta1)} expected at the bar); FAIL when the evidence says it does not; HOPELESS when it cannot be winning ${pct(card.bar)} of pairs.`,
+		`Unknown runs (INVALID, lost, unscored): a new-arm run that is unknown counts as its worst result (${card.metric?.kind === 'count' ? 'a loss on a count' : card.metric?.kind === 'time' ? 'never reached' : 'a fail'}); a pair whose old-arm run is unknown is played but not counted. ${u ? `The figures below assume ${pct(u)} of each arm's runs come back unknown, apart from their result.` : 'The figures below assume every run is scored (unknownShare on the card models unknown runs).'}`,
 		`If the change does nothing: false PASS ${pct(none.PASS, 1)}, stops by pair ${none.p90Pairs} 9 times in 10, mean ${none.meanPairs} pairs (${c(Math.ceil(none.meanPairs))}); INCONCLUSIVE ${pct(none.INCONCLUSIVE, 1)}.`,
 		`If it meets the bar: PASS ${pct(atBar.PASS, 1)}, mean ${atBar.meanPairs} pairs (${c(Math.ceil(atBar.meanPairs))}); INCONCLUSIVE ${pct(atBar.INCONCLUSIVE, 1)}.`,
-		`Worst case: ${c(rule.maxPairs)}${card.budget?.calls !== undefined ? `; call budget ${card.budget.calls}` : ''}.`,
+		`Worst case: ${c(rule.maxPairs)}${u ? ` (${Math.ceil(rule.maxPairs / (1 - u))} pairs played for ${rule.maxPairs} counted)` : ''}${card.budget?.calls !== undefined ? `; call budget ${card.budget.calls}` : ''}.`,
 		fixed ? `A one-time Fisher test (one-sided, same false-pass chance and power) plays ${fixed} runs an arm (${c(fixed)}).` : 'A one-time Fisher test (one-sided) needs more than 400 runs an arm for this bar.',
 	];
-	if (card.perRun.calls > 0 && card.budget?.calls < cost(card, rule.maxPairs).calls) lines.push(`WARNING: the worst case spends ${cost(card, rule.maxPairs).calls} calls, over the budget of ${card.budget.calls}; lower maxPairs or raise the budget before it runs.`);
+	const worst = cost(card, Math.ceil(rule.maxPairs / (1 - u))).calls;
+	if (card.perRun.calls > 0 && card.budget?.calls < worst) lines.push(`WARNING: the worst case spends ${worst} calls, over the budget of ${card.budget.calls}; lower maxPairs or raise the budget before it runs.`);
 	return { text: lines.join('\n'), rule, none, atBar, fixed };
 }
 
@@ -76,9 +88,11 @@ function metricText(metric) {
 
 /**
  * Pairs from a source, in planned order: [{ key, outcome, newValue, oldValue }]. A pair whose copy or game is still
- * playing ends the list (pending: true on the result), so a verdict never reads past it.
+ * playing ends the list (pending: true on the result), so a verdict never reads past it. missingArms on the result names
+ * an arm with no run or game at all in the source (a wrong name, never a batch still playing). roomRules is a file of
+ * room rules for a room batch that froze none (see SOURCE above).
  */
-export async function readPairs(source, { newArm, oldArm, metric }) {
+export async function readPairs(source, { newArm, oldArm, metric, roomRules = null }) {
 	const info = await stat(source);
 	let pairs;
 	if (info.isDirectory()) {
@@ -91,10 +105,14 @@ export async function readPairs(source, { newArm, oldArm, metric }) {
 			if (metric.kind !== 'count' && !metric.target) throw new Error('a checkpoint batch is judged on the milestone the card names: give the card a metric.target');
 			pairs = Object.assign(gamePairs(summary.games, { newArm, oldArm, metric, target: metric.target ?? null }), { kind: 'games' });
 		} else {
-			// The room definitions carry each exit-code room's own pass rule (survival, passWhen), as the batch scorer reads them.
+			// The room definitions carry each exit-code room's own pass rule (survival, passWhen): the ones the batch froze when
+			// it started, never the reader's checkout, so every reading judges a run the same way.
 			// One pass over rooms/ gives every copy's runs and whether its machine could set it up, so the two always agree.
 			const plan = await roomPlan(source);
-			const runs = exitCodeRuns(await collectRuns(source, null, await roomMeta(source)), plan);
+			const rules = await batchRoomRules(source, roomRules);
+			const runs = exitCodeRuns(await collectRuns(source, null, rules ?? {}), plan);
+			const blind = runs.find(run => run.byExitCode);
+			if (!rules && blind) throw new Error(`${blind.folder ?? blind.room} is judged by its exit code under its room's pass rule, and ${source} has no ${ROOM_RULES_FILE} (it started before room-batch froze the rules). Name the rules it played under with --room-rules FILE: the plan.json of the benchmark it belongs to, or scripts/quality/benchmark-rooms.json as of its commit${plan?.code ? ` (git show ${plan.code.slice(0, 12)}:scripts/quality/benchmark-rooms.json)` : ''}`);
 			pairs = Object.assign(roomPairs(runs, { newArm, oldArm, metric, plan }), { kind: 'rooms' });
 		}
 	} else {
@@ -104,6 +122,21 @@ export async function readPairs(source, { newArm, oldArm, metric }) {
 		pairs = rowPairs(rows, { newArm, oldArm, metric });
 	}
 	return pairs;
+}
+
+/**
+ * The rules a room batch's exit-code rooms are judged by: its frozen room-rules.json, else the file the reader names
+ * (--room-rules), else null. A batch with frozen rules refuses another file, so no reading judges it otherwise.
+ */
+async function batchRoomRules(source, file) {
+	const frozen = await frozenRoomRules(source);
+	if (frozen && file) throw new Error(`${source} froze the rules it played under (${ROOM_RULES_FILE}): drop --room-rules`);
+	if (frozen) return frozen.rooms;
+	if (!file) return null;
+	const rules = roomRulesFrom(JSON.parse(await readFile(file, 'utf8')));
+	if (!rules) throw new Error(`--room-rules ${file}: a benchmark-rooms.json ({ rooms: [...] }) or a benchmark plan.json ({ roomDefinitions: [...] })`);
+	console.error(`note: exit-code rooms judged by the rules in ${file}, named for a batch that froze none`);
+	return rules;
 }
 
 /**
@@ -135,7 +168,7 @@ function exitCodeRuns(runs, plan) {
 		if (!run.exitOnly) return run;
 		// A top-up copy (A.c1 for A, R.c11 for R.c1) plays its group's line.
 		const room = rooms.get(run.folder) ?? byGroup.get(repeatGroup(run.folder ?? run.room));
-		if (room && exitCodeLine(room, run.arm, plan.code)) return run;
+		if (room && exitCodeLine(room, run.arm, plan.code)) return { ...run, byExitCode: true };
 		return { ...run, verdict: 'INVALID', reason: room ? 'a finishRun fixture wrote no rows (it stopped before them)' : 'no commands.txt line to tell an exit-code room from a crash' };
 	});
 }
@@ -214,6 +247,9 @@ export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 	const planned = all.filter(c => c.planned);
 	const order = [...copyOrder(plan === null ? planned.sort(byRoomAndCopy) : planned, c => c.name), ...all.filter(c => !c.planned).sort(byRoomAndCopy)];
 	const pairs = [];
+	// Every home copy has a run for each of the batch's arms (done.json lists them): an arm with none is a wrong name.
+	const armsSeen = new Set(runs.map(run => run.arm));
+	if (runs.length && (!armsSeen.has(newArm) || !armsSeen.has(oldArm))) pairs.missingArms = [newArm, oldArm].filter(arm => !armsSeen.has(arm));
 	for (const { name, arms, home, planned: inPlan } of order) {
 		if (plan && !plan.ended && !inPlan) { pairs.pending = `${name} (not in the plan: read once the batch ends)`; break; }
 		// A copy the plan names that has not come home: still playing (the list ends here), or lost once the batch ended.
@@ -221,7 +257,7 @@ export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 		const a = arms[newArm] ?? [], b = arms[oldArm] ?? [];
 		for (let i = 0; i < Math.max(a.length, b.length, 1); i++) {
 			const n = value(a[i]), o = value(b[i]);
-			pairs.push({ key: `${name}#${i + 1}`, room: repeatGroup(name), newValue: n ?? null, oldValue: o ?? null, newKnown: n !== undefined, oldKnown: o !== undefined, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o) });
+			pairs.push(pairOf(`${name}#${i + 1}`, metric, n, o, { room: repeatGroup(name) }));
 		}
 	}
 	return pairs;
@@ -266,7 +302,7 @@ export function gamePairs(games, { newArm, oldArm, metric, target }) {
 		if (!arms[newArm] || !arms[oldArm]) continue;
 		if ([arms[newArm], arms[oldArm]].some(game => ['queued', 'running'].includes(game.state))) { pairs.pending = `${savepoint}-r${repeat}`; break; }
 		const n = value(arms[newArm]), o = value(arms[oldArm]);
-		pairs.push({ key: `${savepoint}-r${repeat}`, newValue: n ?? null, oldValue: o ?? null, newKnown: n !== undefined, oldKnown: o !== undefined, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o) });
+		pairs.push(pairOf(`${savepoint}-r${repeat}`, metric, n, o));
 	}
 	return pairs;
 }
@@ -292,17 +328,24 @@ export function rowPairs(rows, { newArm, oldArm, metric }) {
 		return Number.isFinite(v) ? v : undefined;
 	};
 	const pairs = [];
+	const armsSeen = new Set(rows.filter(row => row && typeof row === 'object').map(row => row.arm));
+	if (groups.size && (!armsSeen.has(newArm) || !armsSeen.has(oldArm))) pairs.missingArms = [newArm, oldArm].filter(arm => !armsSeen.has(arm));
 	for (const { key, copy, arms } of plannedOrder([...groups.values()], g => g.key, g => g.copy)) {
 		const a = arms[newArm], b = arms[oldArm];
 		for (let i = 0; i < Math.max(a.length, b.length); i++) {
 			const n = value(a[i]), o = value(b[i]);
-			pairs.push({ key: `${key}#${copy}#${i + 1}`, newValue: n ?? null, oldValue: o ?? null, newKnown: n !== undefined, oldKnown: o !== undefined, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o) });
+			pairs.push(pairOf(`${key}#${copy}#${i + 1}`, metric, n, o));
 		}
 	}
 	return pairs;
 }
 
 const pct = (x, digits = 0) => `${(x * 100).toFixed(digits)}%`;
+
+/** One pair from its arms' values (undefined: unknown), counted as countedOutcome counts it: a new-only unknown at its worst. */
+function pairOf(key, metric, n, o, extra = {}) {
+	return { key, ...extra, newValue: n ?? null, oldValue: o ?? null, newKnown: n !== undefined, oldKnown: o !== undefined, newOnlyUnknown: n === undefined && o !== undefined, outcome: countedOutcome(metric, n, o) };
+}
 
 /** A seeded shuffle (mulberry32), so a backtest prints the same numbers every time. */
 export function shuffled(list, seed) {
@@ -330,9 +373,11 @@ export function backtest(card, pairs, { orders = 200, seed = 1 } = {}) {
 	runs.sort((a, b) => a - b);
 	const quantile = q => runs[Math.min(runs.length - 1, Math.floor(q * runs.length))];
 	const wins = counted.filter(pair => pair.outcome > 0).length, losses = counted.filter(pair => pair.outcome < 0).length;
+	// Pairs whose new-arm run alone is unknown are counted, at the new arm's worst result (countedOutcome), as judge counts them.
+	const newOnlyUnknown = pairs.filter(pair => pair.newOnlyUnknown).length;
 	return {
 		card: cardHash(card), rule: rule.rule, recordedPairs: pairs.length, countedPairs: counted.length, unknownPairs: pairs.length - counted.length,
-		allPairs: { wins, losses, ties: counted.length - wins - losses },
+		allPairs: { wins, losses, ties: counted.length - wins - losses, newUnknownAsWorst: newOnlyUnknown },
 		inPlannedOrder: { verdict: recorded.verdict, pairs: recorded.pairs, played: usedPairs, wins: recorded.wins, losses: recorded.losses, why: recorded.why },
 		shuffled: orders ? { orders, verdicts, medianPairs: quantile(0.5), p90Pairs: quantile(0.9), maxPairs: runs[runs.length - 1] } : null,
 		saved: { recordedRuns: 2 * pairs.length, usedRuns: 2 * usedPairs, share: pairs.length ? Math.round(100 * (1 - usedPairs / pairs.length)) : null },
@@ -351,6 +396,7 @@ function parseArgs(argv) {
 		else if (flag === '--json') options.json = take();
 		else if (flag === '--orders') options.orders = Number(take());
 		else if (flag === '--seed') options.seed = Number(take());
+		else if (flag === '--room-rules') options.roomRules = take();
 		else throw new Error(`unknown option ${flag}`);
 	}
 	return options;
@@ -359,22 +405,25 @@ function parseArgs(argv) {
 async function main(argv) {
 	const options = parseArgs(argv);
 	if (!['plan', 'judge', 'backtest'].includes(options.command) || !options.cardFile) {
-		console.log('usage: verdict.mjs plan CARD.json | judge CARD.json SOURCE --new ARM --old ARM | backtest CARD.json SOURCE --new ARM --old ARM [--orders K]');
+		console.log('usage: verdict.mjs plan CARD.json | judge CARD.json SOURCE --new ARM --old ARM [--room-rules FILE] | backtest CARD.json SOURCE --new ARM --old ARM [--orders K] [--room-rules FILE]');
 		return 4;
 	}
 	const card = await loadCard(options.cardFile);
 	if (options.command === 'plan') { console.log(planText(card).text); return 0; }
 	if (!options.source || !options.newArm || !options.oldArm) throw new Error('judge and backtest want SOURCE --new ARM --old ARM');
-	const pairs = await readPairs(options.source, { newArm: options.newArm, oldArm: options.oldArm, metric: card.metric });
 	// A verdict once given stands whatever a later reading holds, even one with no scored pair (a rescored batch, an
-	// edited card): the checks below only guard a new verdict.
+	// edited card) or one that cannot be made (room rules a batch no longer has): the checks below only guard a new verdict.
 	const lock = options.command === 'judge' ? await readLock(options, card) : null;
-	if (!lock && pairs.missingArms?.length) { console.error(`no game for ${pairs.missingArms.join(' or ')} in ${options.source}: check the arm names`); return 4; }
+	let pairs;
+	try { pairs = await readPairs(options.source, { newArm: options.newArm, oldArm: options.oldArm, metric: card.metric, roomRules: options.roomRules ?? null }); }
+	catch (error) { if (!lock) throw error; console.error(`note: this reading could not be made (${error.message}); the locked verdict stands`); pairs = Object.assign([], { unread: true }); }
+	// Checked while the batch plays too: a new-arm run that is unknown counts as its worst result, so a wrong --new
+	// would otherwise read as a string of fails.
+	if (!lock && pairs.missingArms?.length) { console.error(pairs.kind === 'games' ? `no game for ${pairs.missingArms.join(' or ')} in ${options.source}: check the arm names` : `no scored run for ${pairs.missingArms.map(arm => (arm === options.newArm ? `--new ${arm}` : `--old ${arm}`)).join(' or ')} in ${options.source}: check the arm names (no run of that arm at all)`); return 4; }
 	if (!lock && !pairs.length && !pairs.pending) { console.error('no pairs found'); return 4; }
-	// A mistyped arm would otherwise read as a batch still playing (exit 3) for ever.
 	// Known, not non-null: on a time card null is a real result (never reached).
 	const seen = { new: pairs.some(pair => pair.newKnown), old: pairs.some(pair => pair.oldKnown) };
-	if (!lock && pairs.length && !pairs.pending && (!seen.new || !seen.old)) {
+	if (!lock && pairs.length && !pairs.pending && (!seen.new || !seen.old) && pairs.every(pair => pair.outcome === null)) {
 		console.error(`no scored run for ${[!seen.new && `--new ${options.newArm}`, !seen.old && `--old ${options.oldArm}`].filter(Boolean).join(' or ')} in ${options.source}: check the arm names (every pair is unknown)`);
 		return 4;
 	}
@@ -388,16 +437,19 @@ async function main(argv) {
 	const result = lock?.result ?? judgeSequence(rule, pairs.map(pair => pair.outcome));
 	if (lock === null && STOPPED.has(result.verdict)) await writeLock(options, card, result, pairs);
 	if (lock?.cardDiffers) console.error(`note: the verdict for ${options.newArm} v ${options.oldArm} on this folder was locked under card ${lock.card ?? '(unknown)'}${lock.question ? ` ("${lock.question}")` : ''}, not this card (${cardHash(card)}); the locked verdict stands`);
-	const drift = lock ? lock.read.filter(([key, outcome], i) => pairs[i]?.key !== key || pairs[i]?.outcome !== outcome).length : 0;
+	const drift = lock && !pairs.unread ? lock.read.filter(([key, outcome], i) => pairs[i]?.key !== key || pairs[i]?.outcome !== outcome).length : 0;
 	if (drift) console.error(`note: ${drift} of the ${lock.read.length} pairs read before the verdict locked now read differently; the locked verdict stands`);
+	// Pairs whose new-arm run had no result, counted at its worst (countedOutcome): read up to the verdict, or as locked.
+	const newUnknown = lock ? lock.newOnlyUnknown ?? null : pairs.slice(0, result.verdict === 'RUNNING' ? pairs.length : result.consumed).filter(pair => pair.newOnlyUnknown).length;
 	// A locked verdict gives the unknown count of the reading it was locked on.
 	const unknown = lock ? lock.unknown ?? lock.read.filter(([, outcome]) => outcome === null).length : pairs.filter(pair => pair.outcome === null).length;
 	// The cost is every pair played up to the verdict, unknown ones included.
 	const spent = cost(card, result.verdict === 'RUNNING' ? pairs.length : result.consumed);
-	const out = { card: lock?.card ?? cardHash(card), question: lock?.cardDiffers ? lock.question ?? null : card.question, verdict: result.verdict, why: result.why, pairs: result.pairs, wins: result.wins, losses: result.losses, ties: result.ties, unknownPairs: unknown, signP: result.signP, spent };
+	const out = { card: lock?.card ?? cardHash(card), question: lock?.cardDiffers ? lock.question ?? null : card.question, verdict: result.verdict, why: result.why, pairs: result.pairs, wins: result.wins, losses: result.losses, ties: result.ties, unknownPairs: unknown, newUnknownAsWorst: newUnknown, signP: result.signP, spent };
 	if (options.json) await writeFile(options.json, JSON.stringify({ ...out, trace: result.trace }, null, 2));
 	const waiting = lock ? `; locked when first given${lock.cardDiffers ? ', under another card' : ''}${drift ? `, ${drift} pairs since changed` : ''}` : pairs.pending ? `; reading stops at ${pairs.pending}, still playing` : '';
 	console.log(`${out.verdict}: ${out.why ?? ''}\n${out.pairs} pairs at the last look (${out.wins} won, ${out.losses} lost, ${out.ties} tied; ${unknown} unknown, not counted${waiting}); sign test p ${out.signP}; card ${out.card}`);
+	if (newUnknown) console.log(`${newUnknown} of the pairs read count the new arm's run as its worst result (${card.metric.kind === 'count' ? 'a loss' : card.metric.kind === 'time' ? 'never reached' : 'a fail'}): it came back unknown (INVALID, lost or unscored) where the old arm's was scored`);
 	return EXIT[out.verdict] ?? (NOT_A_GAIN.has(out.verdict) ? 1 : 4);
 }
 
@@ -430,7 +482,8 @@ export async function writeLock(options, card, result, pairs) {
 	const locks = await readFile(lockFile(options), 'utf8').then(JSON.parse, () => ({}));
 	const read = pairs.slice(0, result.consumed).map(pair => [pair.key, pair.outcome]);
 	const unknown = read.filter(([, outcome]) => outcome === null).length;
-	locks[lockKey(options)] = { card: cardHash(card), question: card.question ?? null, at: new Date().toISOString(), result: { ...result, trace: undefined }, read, unknown };
+	const newOnlyUnknown = pairs.slice(0, result.consumed).filter(pair => pair.newOnlyUnknown).length;
+	locks[lockKey(options)] = { card: cardHash(card), question: card.question ?? null, at: new Date().toISOString(), result: { ...result, trace: undefined }, read, unknown, newOnlyUnknown };
 	await writeFile(lockFile(options), `${JSON.stringify(locks, null, 1)}\n`);
 	return null;
 }

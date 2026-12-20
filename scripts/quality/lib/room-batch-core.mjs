@@ -1,8 +1,9 @@
 // Pure parts of room-batch.mjs: the commands file, the shared room queue with one re-queue after a lost machine, and
 // the per-arm merge through finishRun. No machine, network or boat call happens here, so all of it is unit-tested.
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { judgeExitRun } from './benchmark-score.mjs';
@@ -418,6 +419,49 @@ export function copyOrder(items, nameOf = item => item) {
 	const lists = [...groups.values()], order = [];
 	for (let i = 0; order.length < items.length; i++) for (const list of lists) if (i < list.length) order.push(list[i]);
 	return order;
+}
+
+/**
+ * The pass rules a batch's exit-code rooms are judged by (a room's bar "none" or its passWhen), frozen into the batch
+ * folder when it starts, so every later reading judges the runs by the rules the batch played under, whatever checkout
+ * reads them. ROOM_RULES_FILE holds { sha256, from, rooms }: rooms by name, as the batch merge reads them (roomMeta in
+ * lib/room-batch-run.mjs: the benchmark's plan.json beside the batch folder, else scripts/quality/benchmark-rooms.json),
+ * and sha256 of rooms with sorted keys. room-batch.mjs also puts sha256 into batch.json as roomRules.
+ */
+export const ROOM_RULES_FILE = 'room-rules.json';
+const canonicalJson = value => JSON.stringify((function sort(v) {
+	return Array.isArray(v) ? v.map(sort) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(key => [key, sort(v[key])])) : v;
+})(value));
+export const roomRulesHash = rooms => createHash('sha256').update(canonicalJson(rooms)).digest('hex');
+/** Room definitions by name from a parsed benchmark-rooms.json ({ rooms: [...] }) or benchmark plan.json ({ roomDefinitions: [...] }). */
+export function roomRulesFrom(json) {
+	const list = Array.isArray(json?.roomDefinitions) ? json.roomDefinitions : Array.isArray(json?.rooms) ? json.rooms : null;
+	if (!list) return null;
+	return Object.fromEntries(list.filter(room => room && typeof room.room === 'string').map(room => [room.room, room]));
+}
+/** Writes OUT/room-rules.json from the rules the batch merge reads at its start; returns their sha256. */
+export async function freezeRoomRules(out) {
+	const read = file => readFile(file, 'utf8').then(JSON.parse).catch(() => null);
+	const beside = await read(path.join(out, '..', 'plan.json'));
+	const plan = Array.isArray(beside?.roomDefinitions) ? roomRulesFrom(beside) : null;
+	const rooms = plan ?? roomRulesFrom(await read(path.join(REPO, 'scripts', 'quality', 'benchmark-rooms.json'))) ?? {};
+	const sha256 = roomRulesHash(rooms);
+	await writeFile(path.join(out, ROOM_RULES_FILE), `${JSON.stringify({ sha256, from: plan ? 'plan.json beside the batch folder' : 'scripts/quality/benchmark-rooms.json', rooms }, null, 1)}\n`);
+	return sha256;
+}
+/**
+ * A batch's frozen room rules: { rooms, sha256 }, or null when the batch has none (it started before room-batch froze
+ * them). Throws when the file is unreadable, its rooms do not match its sha256, or batch.json names other rules.
+ */
+export async function frozenRoomRules(out) {
+	const text = await readFile(path.join(out, ROOM_RULES_FILE), 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+	if (text === null) return null;
+	let frozen;
+	try { frozen = JSON.parse(text); } catch { throw new Error(`${ROOM_RULES_FILE} in ${out} is not readable JSON: the rules the batch played under are unknown`); }
+	if (!frozen?.rooms || typeof frozen.rooms !== 'object' || roomRulesHash(frozen.rooms) !== frozen.sha256) throw new Error(`${ROOM_RULES_FILE} in ${out} does not match its own sha256: it was changed after the batch started`);
+	const batch = await readFile(path.join(out, 'batch.json'), 'utf8').then(JSON.parse, () => null);
+	if (batch?.roomRules && batch.roomRules !== frozen.sha256) throw new Error(`${ROOM_RULES_FILE} in ${out} is not the one batch.json names (${String(batch.roomRules).slice(0, 12)}): it was changed after the batch started`);
+	return { rooms: frozen.rooms, sha256: frozen.sha256 };
 }
 
 /**
