@@ -5,8 +5,7 @@ import { blockContradictionEvidence, observedBlocks } from './seen-resource-fact
 
 /**
  * Where a fact came from. seen: the player's own direct observation. did: the agent's own confirmed action receipt.
- * inferred: derived from other facts (a death's lost inventory from the last live one). told: written by a model or
- * another agent; only its author retires it.
+ * inferred: derived from other facts. told: written by a model or another agent; only its author retires it.
  */
 export const SOURCES = Object.freeze(['seen', 'did', 'inferred', 'told']);
 
@@ -55,8 +54,7 @@ export function evidenceClock(row, observation) {
 
 /**
  * When a body sample says the body was in that state: the sample's clocks, and for death details no later than the
- * recorded death time. Body lifecycle facts are ordered by these clocks: a living sample older than the newest death
- * describes the previous body, and a death sample older than the newest living sample describes an earlier death.
+ * recorded death time. A living sample older than the newest death describes the previous body.
  */
 export function bodyClock(observation) {
 	const clock = evidenceClock(null, observation);
@@ -86,12 +84,8 @@ export function createLifecycleBook() { return { active: null, activeSinceMs: nu
 
 /**
  * The body lifecycle entry ({ epochStartMs, deathClock, liveClock }) that orders this sample, or null when the sample
- * belongs to a retired world or producer epoch and must not change body facts.
- * - A sample from another world switches the active world only when it is not older (wall time) than the switch to the
- *   current one; each world keeps its own fence, so returning to it later still honours its deaths.
- * - In one world, a sample with a lower game tick but a later wall time than everything seen is a producer rollback
- *   (a restored or replaced save): it starts a new epoch whose tick clocks start afresh. Samples older than that epoch's
- *   start are retired. A sample lower on every clock is only delayed and is ordered by the fences as usual.
+ * belongs to a retired world or producer epoch and must not change body facts. A lower game tick with a later wall
+ * time than everything seen is a producer rollback (a restored or replaced save): it starts a new epoch.
  */
 export function lifecycleFor(book, worldId, clock) {
 	const wall = clock?.observedAtEpochMs;
@@ -118,8 +112,7 @@ export function lifecycleFor(book, worldId, clock) {
 
 /**
  * The evidence rule: only a cell this sample shows directly can change or remove a remembered block. Rows come from
- * sections the sample observed now (not remembered copies), visible and not perceived by sound; the crosshair's hit cell
- * also counts, and a row for the same cell takes precedence over it. Returns cell key -> { x, y, z, blockId, via }.
+ * sections the sample observed now, visible and not perceived by sound; the crosshair's hit cell also counts.
  */
 export function directBlockEvidence(observation) {
 	const cells = new Map(observedBlocks(observation).map(block => [cellKey(block), { ...block, via: 'row' }]));
@@ -222,10 +215,8 @@ const PROCESS_SESSION = `${process.pid}:${Date.now()}`;
  * restarts (a restored record from another run). Stores hold one per agent and invalidate through LIFECYCLE_BINDINGS.
  */
 export class FactLifecycle {
-	// Deaths are counted per origin: each lifecycle object is one origin numbering its own deaths 1, 2, 3... A saved
-	// record carries the highest number it knows for every origin, and merging keeps the highest per origin. So adopting
-	// any copy of the same history (world A -> B -> A -> B, a second writer) adds nothing, independent histories add up,
-	// and no compaction limit can break that.
+	// Deaths are counted per origin: each lifecycle object is one origin numbering its own deaths. A saved record carries the
+	// highest number it knows for every origin and merging keeps the highest, so adopting a copy of one history adds nothing.
 	#origins = new Map(); #origin = randomUUID(); #dead = false; #dimension = null; #worldId = null; #session; #restarted = false; #samples = 0;
 
 	constructor(session = PROCESS_SESSION) { this.#session = session; }
@@ -238,8 +229,7 @@ export class FactLifecycle {
 
 	/**
 	 * Folds in a record saved by toJSON, in place, so holders of this object keep a current reference. Deaths it already
-	 * knows change nothing. When this object has seen no sample yet, the saved life boundary (dead or alive), dimension
-	 * and world hold. A record from another coordinator run makes the next sample report `restarted`.
+	 * knows change nothing. A record from another coordinator run makes the next sample report `restarted`.
 	 */
 	adopt(saved) {
 		if (saved === null || typeof saved !== 'object') return this;
@@ -301,8 +291,7 @@ export class FactLifecycle {
 }
 
 // A record from before origins keeps its deduplication: each itemised death id is an origin of one death, so overlapping
-// copies saved by different runs still share it. Deaths it no longer itemised (or a record with only a total) are
-// merged by their highest count under one key, since copies of one history share those earliest deaths.
+// copies saved by different runs still share it.
 function legacyOrigins(saved) {
 	const ids = Array.isArray(saved.deathIds) ? [...new Set(saved.deathIds.filter(id => typeof id === 'string' && id.length > 0 && id.length <= 64))] : [];
 	const rest = Number.isSafeInteger(saved.deaths) ? saved.deaths - ids.length : 0;

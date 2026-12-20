@@ -383,9 +383,8 @@ function scanValue() {
 	skipLiteral();
 }
 
-// JSON.parse deliberately accepts duplicate names by retaining the last one. The
-// bridge treats those as ambiguous identities, so scan the already-valid JSON
-// grammar before materialising the object.
+// JSON.parse deliberately accepts duplicate names by retaining the last one. The bridge treats those as ambiguous
+// identities, so scan the already-valid JSON grammar before materialising the object.
 function assertNoDuplicateKeys(text) {
 	scanText = text;
 	scanLength = text.length;

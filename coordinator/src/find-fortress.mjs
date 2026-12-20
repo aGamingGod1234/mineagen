@@ -1,9 +1,8 @@
 // The Nether fortress legs of a find search (searchFor in find-search.mjs): the walk along seen fortress floor toward a
-// spawner, and the gate that says when the surface legs are a Nether crossing. find-search.mjs owns the search and its
-// legs; it hands this file the live search (current observation, leg, look, settle, hand-back and limits).
+// spawner, and the gate that says when the surface legs are a Nether crossing.
 import { corridorFloor, witherOnLeg, withersSeen } from './fortress-approach.mjs';
 
-// c8861: masonry alone sent compass building legs through rock and away from the fortress.
+// Masonry alone would send compass building legs through rock and away from the fortress.
 // A visible top face is a destination to try, not proof of reachable floor; walking navigation owns that check.
 export const fortressSpawnerSearch = (profile, observation) => profile.kind === 'block' && profile.ids.has('minecraft:spawner')
 	&& observation?.world?.dimension === 'minecraft:the_nether'
@@ -27,8 +26,7 @@ export const netherCrossing = (profile, observation) => observation?.world?.dime
 	&& !(profile.kind === 'block' && profile.ids.has('minecraft:spawner'));
 
 // A walkway seen at a distance (the far rays of a look round) is a leg of its own up to this far; floor in arm's
-// reach keeps the shorter building leg. Base1 games (25 Nov): the floor walk read only the few blocks next to the body
-// and handed back FIND_BLOCKED within 0-12 s 17 times in 4 games while far rays showed fortress brick 7-62 blocks away.
+// reach keeps the shorter building leg, so the walk does not hand back while far rays show fortress brick.
 export const FAR_FLOOR_LEG = 48;
 const BRICK = 'minecraft:nether_bricks';
 const BLAZE = 'minecraft:blaze';
@@ -53,9 +51,8 @@ export async function walkFortressFloor(search) {
 	const platformsTried = [];
 	while (left() >= minLegMs) {
 		const at = bodyAt(observation());
-		// A seen spawner platform is where a player heads: the spawner on top shows only from the platform's own level.
-		// A platform row's cell is whichever of its blocks the sight line hit, so it moves with the viewpoint: a sighting
-		// within PLATFORM_SPAN of a tried one is the same platform. The floor walk's wither guard holds for it too.
+		// A seen spawner platform is where a player heads: the spawner on top shows only from the platform's own level. A
+		// platform row's cell moves with the viewpoint, so a sighting within PLATFORM_SPAN of a tried one is the same platform.
 		const platformWithers = withersSeen(observation());
 		const platform = platformsSeen(observation()).find((row) => insideBoundary(row)
 			&& platformsTried.every((tried) => Math.hypot(row.x - tried.x, row.y - tried.y, row.z - tried.z) > PLATFORM_SPAN)
@@ -83,7 +80,7 @@ export async function walkFortressFloor(search) {
 			.filter(row => row !== null && insideBoundary(row) && !attempted.has(`${row.x},${row.y},${row.z}`)
 				&& Math.hypot(row.x - at.x, row.y - at.y, row.z - at.z) <= reach(row)
 				&& visited.every(spot => Math.hypot(row.x - spot.x, row.y - spot.y, row.z - spot.z) > 2));
-		// Wall breaker rods (b): no floor leg past a seen wither skeleton (they killed most on open walkways).
+		// No floor leg past a seen wither skeleton (they kill on open walkways).
 		const withers = withersSeen(observation());
 		// Toward the blazes when any were seen or heard (the floor nearest one first), else the farthest new floor.
 		const blazes = blazesSeen(observation(), sweepHostiles());
