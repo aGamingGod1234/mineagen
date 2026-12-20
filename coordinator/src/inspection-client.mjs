@@ -8,7 +8,7 @@ export class InspectionClient {
 	constructor(bridge) { this.#bridge = bridge; }
 	/**
 	 * A paused single-player server answers no inspection until it resumes: no request times out while paused, and on
-	 * resume each gets the time it had left (a find or obtain step observing as Esc opened failed after 10 s otherwise).
+	 * resume each gets the time it had left.
 	 */
 	serverPaused(paused) {
 		if (paused === (this.#pausedAt !== null)) return false;

@@ -2,11 +2,8 @@ import { FAILURE_CODES } from './failure-codes.mjs';
 
 /**
  * One failure format for every tool, action, program step, navigation, fight and script call:
- * failure: { tried?, changed?, blockedBy, validWhen?, repeat? }. No changed means the body changed nothing (the
- * native instructions say so); an unknown change is stated as "unknown".
- * blockedBy is the concrete fact the producer reported (the player-visible block, item, rule or threat);
- * validWhen is the condition under which the same request is valid, from the code catalogue. Both are
- * facts; neither names an action for the model.
+ * failure: { tried?, changed?, blockedBy, validWhen?, repeat? }. blockedBy is the concrete fact the producer reported;
+ * validWhen is the condition under which the same request is valid. Both are facts; neither names an action for the model.
  */
 export const FAILURE_STATES = new Set(['FAILED', 'TIMED_OUT', 'REJECTED', 'CANCELLED']);
 const MAX_BLOCKED_BY = 2_048;
@@ -27,10 +24,7 @@ export function isFailureResult(value) {
 		&& typeof value.reasonCode === 'string' && value.reasonCode.length > 0 && failureCode(value.reasonCode)?.[0] !== 'ok';
 }
 
-/**
- * Builds the failure object from facts the caller already holds. Exported for every producer,
- * including stall reports: failureFacts({ code, tried, changed, blockedBy, repeat }).
- */
+/** Builds the failure object from facts the caller already holds; every producer uses it, stall reports included. */
 export function failureFacts({ code, tried, changed, blockedBy, repeat } = {}) {
 	// A repeat names the same failure from the same block within the last minute, which already carried this condition.
 	const hasRepeat = typeof repeat === 'string' && repeat.length > 0;
@@ -74,7 +68,6 @@ export function failureChange({ executionStarted, physicalAttempted, from, fromA
 /**
  * Model-facing guarantee: a failed result always carries `failure`. The producer's message becomes
  * failure.blockedBy, and the execution flags become failure.changed, so the fact is not sent twice.
- * Results that are not failures are returned unchanged.
  */
 export function withFailureSchema(result, context = {}) {
 	if (!isFailureResult(result)) return result;

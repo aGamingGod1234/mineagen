@@ -29,17 +29,12 @@ const LINK_LIMIT = 4096;
 // A restart reads action links back from every kept earlier session, newest file first, up to this many bytes in all
 // (the default retention keeps at most 3 sessions x 3 files x 4 MiB per bot).
 const RESTORE_BUDGET_BYTES = 64 * MiB;
-// Today's budget: per bot and session an active file and two rolls of 4 MiB, and the four newest sessions in the folder.
 export const DEFAULT_DECISION_LOG_RETENTION = Object.freeze({ maxFileBytes: 4 * MiB, retainedGenerations: 2, keepSessions: 4, maxPending: 64 });
 const SESSION_FILE = /^decision-\d+-[a-zA-Z0-9-]+--[a-zA-Z0-9_-]+\.jsonl(?:\.\d+)?$/;
 
 /**
- * Local diagnostics. No writes are on the provider/action critical path.
- * Every loss is written into the log itself, so a reader can tell each gap's cause: session_start names the sessions
- * pruned at startup (repeated in each rotated and coverage row, since the first file can rotate away), rotated (first row of each new file) the rows the dropped oldest roll held, gap the rows a full
- * queue dropped or a failed write lost before it, and coverage (at close) the totals. Live action-to-decision links are
- * kept in memory; action_link and tool_result rows carry them on disk. A new session (a coordinator restart) first reads
- * the kept earlier sessions' links back, so a result of an action an old coordinator started still names its decision.
+ * Local diagnostics, off the provider/action critical path. Every loss is written into the log itself (session_start,
+ * rotated, gap and coverage rows), so a reader can tell each gap's cause.
  */
 export class DecisionLog {
  #directory; #session; #enabled; #now; #rotation; #keepSessions; #queue; #sinks = new Map(); #latest = new Map();
