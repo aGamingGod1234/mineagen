@@ -28,24 +28,4 @@ Offline smoke uses the separately prepared `runtime/server-offline-smoke` direct
 
 ## Summonable NPC mode
 
-The summonable NPC architecture runs inside the server rather than consuming a licensed account per agent. Use either isolated Fabric client installation to join the server, then start:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\start-test-server.ps1
-powershell -ExecutionPolicy Bypass -File .\scripts\start-dynamic-coordinator.ps1
-```
-
-Both scripts use `runtime\bridge-secret.txt`. `start-test-server.ps1` starts only the prepared Fabric server. `start-dynamic-coordinator.ps1` starts the manual development coordinator and requires the Codex CLI to be authenticated. The packaged launcher profile uses the bundled coordinator supervisor and must not run this second coordinator. Keep the secret file local and never attach it to evidence.
-
-The Fabric mod must be present on both the server and joining client to provide the agent controls and client rendering. All summoned NPCs share one authenticated server bridge. Each provider uses a stable per-agent directory under `runtime/agent-workspaces`. Codex keeps separate threads, and Claude keeps one Claude Code process per NPC in the shared Minecraft agent workspace. Removed providers are rejected rather than started. Provider credentials remain in their normal CLI locations.
-
-## Evidence classes
-
-Keep these categories distinct in `runtime/evidence/live-test-summary.json`:
-
-1. Automated Java/Node/fake-bridge verification.
-2. Sequential single-client authenticated testing for each model profile.
-3. Offline two-client smoke, if used.
-4. Simultaneous authenticated two-player testing, which requires two licensed accounts and distinct UUIDs.
-
-If only one account is available, record `BLOCKED_SECOND_LICENSED_ACCOUNT` for category 4 without weakening online mode.
+[DEVELOPMENT.md](../DEVELOPMENT.md#run-summonable-npc-mode-from-source) gives the start commands. Both scripts use `runtime\bridge-secret.txt`; keep it local and never attach it to evidence. Each agent gets a stable directory under `runtime/agent-workspaces`. Provider credentials stay in their normal CLI locations.

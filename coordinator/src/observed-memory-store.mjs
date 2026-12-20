@@ -71,9 +71,8 @@ export class AtomicAgentStore {
 	}
 	write(agentId, value, { dirtyParts = null } = {}) {
 		if (this.#directory === null) return Promise.resolve();
-		// Capture every owner record before yielding, preserving snapshot/ACK fences.
-		// When the caller names the mutated partition keys and no prior write is in flight, skip re-serializing
-		// and re-hashing unchanged partitions that are already durably on disk.
+		// Capture every owner record before yielding, preserving snapshot/ACK fences. When the caller names the mutated
+		// partition keys and no prior write is in flight, skip re-serializing unchanged partitions already on disk.
 		const skipClean = dirtyParts !== null && !this.#writes.has(agentId);
 		const split = this.#partition?.split(value);
 		const encoded = JSON.stringify(split?.manifest ?? value);
@@ -95,8 +94,8 @@ export class AtomicAgentStore {
 				await this.#writeRecord(key, bytes);
 				this.#persistedParts.set(key, fingerprint);
 			}
-			// Publish new owners only after their files. Legacy manifests remain intact
-			// on migration failure; existing owners are independently atomic records.
+			// Publish new owners only after their files: a failure leaves the previous manifest intact, and existing owners are
+			// independently atomic records.
 			await this.#writeRecord(agentId, encoded);
 		});
 		this.#writes.set(agentId, pending);
@@ -125,10 +124,8 @@ const FLUIDS = new Set(['minecraft:lava', 'minecraft:water']);
 const BUCKET_USE = /bucket ray met (minecraft:(?:lava|water)) source at (-?\d+),(-?\d+),(-?\d+) face [a-z]+ \([0-9.]+ m\); hand minecraft:bucket -> (minecraft:(?:lava|water))_bucket(?:;|$)/;
 
 /**
- * The fluid source cell a successful empty-bucket use took, or null. interact_block with an empty bucket succeeds only
- * when the bucket's source-only ray met exactly the requested cell, so its arguments name the cell; it counts only where
- * memory already holds that cell as a fluid (a remembered block or a lava sighting). use_item names the cell and the
- * hand change in its receipt; both must agree.
+ * The fluid source cell a successful empty-bucket use took, or null. interact_block counts only where memory already
+ * holds that cell as a fluid; use_item names the cell and the hand change in its receipt, and both must agree.
  */
 function bucketFill({ actionType, args, state, reasonCode, message }, scope) {
 	if (state !== 'SUCCEEDED') return null;
@@ -207,9 +204,8 @@ export class ObservedMemoryStore {
 		let scope = agent.scopes.get(key);
 		const tick = Number.isSafeInteger(observation?.world?.gameTime) && observation.world.gameTime >= 0 ? observation.world.gameTime : (scope?.tick ?? 0) + 1;
 		const wall = Number.isFinite(observation?.observedAtEpochMs) ? observation.observedAtEpochMs : null;
-		// `admitted`: the caller already ordered this sample by the producer's authoritative event sequence (the native
-		// runtime rejects older ones), so a lower tick can only be a real rollback; wall clocks may be skewed and are not
-		// consulted. Without that ordering, a lower tick with an older (or equal) wall time is taken as a delayed sample.
+		// `admitted`: the caller already ordered this sample by the producer's authoritative event sequence, so a lower tick can
+		// only be a real rollback. Without that ordering, a lower tick with an older (or equal) wall time is a delayed sample.
 		if (!admitted && scope && tick < scope.tick && wall !== null && Number.isFinite(scope.sampleWallMs) && wall <= scope.sampleWallMs) {
 			return snapshot ? this.query(agentId, { worldId, dimension }) : undefined;
 		}
@@ -370,8 +366,7 @@ export class ObservedMemoryStore {
 			contradictSightings(scope.search, (x, y, z) => x === args.x && y === args.y && z === args.z ? { blockId: 'minecraft:air', tick: scope.tick } : undefined);
 		}
 		// A mined vein is gone: its start cell, and when the receipt says no seen block of it is left, the same ore beside
-		// it. Air is never a sampled row, so nothing else withdraws it (4-seed check B-2: find dug back up 38 blocks into an
-		// aquifer toward an iron vein obtain had mined).
+		// it. Air is never a sampled row, so nothing else withdraws it.
 		if (actionType === 'mine_vein' && state === 'SUCCEEDED' && reasonCode === 'VEIN_MINED' && args && [args.x, args.y, args.z].every(Number.isSafeInteger)) {
 			const named = /mined: \d+ (minecraft:[a-z0-9_]+)/.exec(String(message ?? ''))?.[1];
 			const ore = named ?? scope.blocks.get(`${args.x},${args.y},${args.z}`)?.blockId;
@@ -422,8 +417,7 @@ export class ObservedMemoryStore {
 	}
 	/**
 	 * Remembered sources in the observation's world and dimension: every kept sighting, remembered blocks whose id
-	 * matches blockPattern, and where the player recently stood (trail). Rows are copies with their last-seen tick; they
-	 * may have changed since.
+	 * matches blockPattern, and where the player recently stood (trail). Rows are copies; they may have changed since.
 	 */
 	knownSources(agentId, observation, blockPattern = null) {
 		const scope = this.#agents.get(agentId)?.scopes.get(scopeKey(observationWorldId(observation), observationDimension(observation)));

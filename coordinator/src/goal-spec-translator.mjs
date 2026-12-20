@@ -35,7 +35,7 @@ export function fallbackCompiledDragonGoal(requestValue) {
 }
 
 /**
- * What the coordinator knew when the request arrived, for a request that refers back (#327): the current goal, its check
+ * What the coordinator knew when the request arrived, for a request that refers back: the current goal, its check
  * and the last few conversation lines, newest kept when the whole exceeds MAX_GOAL_SPEC_CONTEXT. Null when there is none.
  */
 export function goalSpecContext({ goal = null, goalSpec = null, conversation = [] } = {}) {
@@ -190,8 +190,7 @@ function normalizeStructuredPredicate(value) {
 	return normalized;
 }
 
-// MINEAGEN_END_CLOSE_WAIT=off keeps the 10-15 block kill-step advice (switch end.closeWait).
-// portal.door keeps the Nether iron and shield check, so the plan names that set and no food quota instead of the old line.
+// With portal.door and kit.netherEntry on, the plan names the Nether iron and shield set and no food quota.
 function doorKitAdvice(text, environment) {
 	if (!getSwitch('portal.door', environment).value || !getSwitch('kit.netherEntry', environment).value) return text;
 	return text.replace('Shield or armour may help as available, without gating progression on a full set.',
