@@ -1,11 +1,8 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 /**
- * How long one action may stand still for the knockback margin (issue 2, K9): at most {@link #APPROACH_TICKS} for one
- * mob's approach, so the mob passes or default-defend takes the body and answers it, and at most {@link #WALK_TICKS} over
- * the whole action, so a mob hovering at the edge of knockback range cannot chain holds into a stall stop. One instance
- * spans every walk of the action (travel_to's legs, pick_up_item's walks after the drop moves), so a fresh walk does not
- * reset the bounds.
+ * Bounds standing still for the knockback margin: {@link #APPROACH_TICKS} per mob approach and {@link #WALK_TICKS}
+ * over the whole action (all its walks), so a mob hovering at the edge cannot chain holds into a stall.
  */
 public final class KnockbackHolds {
 	/** Longest hold for one approach: a mob within knockback range, until none is. */
@@ -17,7 +14,7 @@ public final class KnockbackHolds {
 	private int holds;
 	private CombatPlanning.Refusal lastRefusal;
 
-	/** Whether the action may still hold now (both bounds have room). */
+	/** Whether both bounds still have room. */
 	boolean mayHold() {
 		return approachTicks < APPROACH_TICKS && walkTicks < WALK_TICKS;
 	}
@@ -46,9 +43,8 @@ public final class KnockbackHolds {
 	}
 
 	/**
-	 * One tick a held body spends in the air after a hit, still braking until it lands. It counts toward the reported
-	 * hold time and the pickup credit, and toward the action's total so airborne time cannot stretch the bound; the
-	 * landing decision itself is not limited by it.
+	 * One tick a held body spends braking in the air after a hit. It counts toward the action's total so airborne time
+	 * cannot stretch the bound; the landing decision itself is not limited by it.
 	 */
 	void heldAirborne() {
 		walkTicks++;

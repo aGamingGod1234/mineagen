@@ -4,11 +4,9 @@ import net.minecraft.world.item.BowItem;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The bow shot a practised player makes at a target that holds still: vanilla arrow flight (AbstractArrow.tick moves by
- * its velocity, then keeps 0.99 of it and loses 0.05 downward each tick; it leaves 0.1 below the eye at three times the
- * draw power) solved for the low arc through the aim point, led by the target's observed motion over the flight as a
- * practised archer leads a moving mob. Random spread is not modelled: vanilla Projectile.getMovementToShoot adds up to
- * {@link #SPREAD} radians each way per axis (triangular) to every player arrow.
+ * A practised archer's shot: vanilla arrow flight (AbstractArrow.tick: move, keep 0.99 of velocity, lose 0.05 down; it
+ * leaves 0.1 below the eye at three times the draw power) solved for the low arc, led by the target's observed motion.
+ * Random spread ({@link #SPREAD}) is not modelled.
  */
 public final class BowBallistics {
 	static final double GRAVITY = 0.05D;
@@ -75,9 +73,8 @@ public final class BowBallistics {
 	}
 
 	/**
-	 * Where to put the crosshair from {@code eye} so a released arrow at {@code speed} passes through {@code target}: the
-	 * point of the launch line straight above (or below) the target, so "N blocks above the target" means the same as a
-	 * hand-chosen aim point N blocks over it. Null when the target is beyond the bow's reach.
+	 * The crosshair point straight above (or below) {@code target} on the launch line that carries an arrow through it,
+	 * so "N blocks above the target" means a hand-chosen aim N blocks over it. Null beyond the bow's reach.
 	 */
 	public static Vec3 aimPoint(Vec3 eye, Vec3 target, double speed) {
 		double dx = target.x - eye.x, dz = target.z - eye.z;

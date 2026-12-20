@@ -38,9 +38,8 @@ final class TravelCheckpoints {
 	}
 
 	/**
-	 * As above, also weighing {@code sighted} cells: the open cells above block tops the eye's sight lines landed on
-	 * (see ServerTravelController#sightedSpots). Sparse columns miss a one-wide ridge, ledge or fortress bridge that a
-	 * player looking along it picks at once.
+	 * As above, also weighing {@code sighted} cells (open cells above block tops the eye's sight lines landed on): sparse
+	 * columns miss a one-wide ridge, ledge or fortress bridge that a player looking along it picks at once.
 	 */
 	static Checkpoint pick(WalkabilityView world, double bodyX, double bodyY, double bodyZ, double targetX, double targetY,
 			double targetZ, double reach, Predicate<GridPosition> refused, java.util.List<GridPosition> sighted) {
@@ -50,9 +49,8 @@ final class TravelCheckpoints {
 			// The target itself is within one leg: stand as near it as seen ground allows.
 			int preferred = Double.isFinite(targetY) ? (int) Math.floor(targetY) : feetY;
 			GridPosition at = standing(world, (int) Math.floor(targetX), preferred, (int) Math.floor(targetZ), refused);
-			// Never the cave floor under a stair step overhead: a spot well below the body while the target is above it
-			// (or well above while the target is below) is no approach, and pillaring back up under the step digs out
-			// the stair it was on. A target level with the body keeps its seen ground lower down.
+			// Never the cave floor under a stair step overhead: a spot well below the body while the target is above (or
+			// the reverse) is no approach, and pillaring back up under the step digs out the stair it was on.
 			boolean awayFromTarget = Double.isFinite(targetY) && at != null
 					&& (targetY >= feetY + 1 && at.y() < feetY - 1 || targetY <= feetY - 1 && at.y() > feetY + 1);
 			if (at != null && !awayFromTarget) return new Checkpoint(at, left(at, targetX, targetY, targetZ), true);

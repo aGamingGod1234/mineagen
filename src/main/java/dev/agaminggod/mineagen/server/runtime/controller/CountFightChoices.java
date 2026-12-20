@@ -4,10 +4,8 @@ import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 
 /**
- * The model's explicit fight_target / use_ranged options carried into count mode (untilItem + untilCount), where the
- * fight_until engine runs every engagement. A field the model did not give is null and the engine keeps its default:
- * pursue on, the shield raised in melee only against blazes, no crouch, the default fight range, a 1 s draw, tracking,
- * the named target first and then the nearest mob of its type (attackers first), no other mob types, no players.
+ * The model's explicit fight_target / use_ranged options carried into count mode (untilItem + untilCount). A field
+ * the model did not give is null and the engine keeps its default.
  */
 public record CountFightChoices(Boolean pursue, Boolean shield, boolean sneak, Double desiredRange, Integer drawDurationMs, Boolean trackTarget,
 		CombatPlanning.TargetPolicy targetPolicy, Boolean continueWithAttackers, boolean includePlayers) {
@@ -87,9 +85,8 @@ public record CountFightChoices(Boolean pursue, Boolean shield, boolean sneak, D
 	}
 
 	/**
-	 * Whether the engine may fight this entity (after fight_target's gates). The mob type the call counts drops from is
-	 * always a candidate; another type only while it attacks the body and the model opted into follow-through, as
-	 * fight_target follows through. Players (another of the named player's type included) only with includePlayers.
+	 * Whether the engine may fight this entity: the counted mob type always; another type only while it attacks the body
+	 * with follow-through on; players only with includePlayers.
 	 */
 	boolean candidate(boolean ofMobType, boolean attacking, boolean player) {
 		if (player && !CombatPlanning.switchableKind(true, includePlayers)) return false;

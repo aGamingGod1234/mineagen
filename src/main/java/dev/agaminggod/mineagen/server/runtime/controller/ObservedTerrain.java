@@ -20,16 +20,9 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * Terrain as the player knows it ({@link SeenTerrain}: seen now, touched, or remembered from the last 10 s as it looked
- * then), for fight and flee. A cell nobody knows reads as unknown ({@link Cell#UNLOADED}, which every rule refuses), so
- * hidden ramps, floors and drops never shape a route or a refusal. One view keeps the value each cell first read as,
- * so a check that spans ticks judges one consistent picture. A read that puts an unknown cell beside a known open one
- * (air, water, a ladder) marks where a route could continue out of sight: a search that ran into one cannot claim the
- * target is unreachable. A view made for a check also notes the facts known when it began, so the check can tell
- * whether what the player knows of the cells it read has changed since (never whether the hidden world has).
- * Traversal follows navigation's rules ({@link MinecraftNavigationWorld}: no jump from honey or cobweb, slow ground,
- * lava beside a cell, fire a gap jump clears, magma safe for a protected body) read from the known block states; a
- * rule that needs a cell nobody knows keeps the plain default, never the hidden value.
+ * Terrain as the player knows it ({@link SeenTerrain}), for fight and flee. An unknown cell reads as
+ * {@link Cell#UNLOADED}, which every rule refuses, so hidden ground never shapes a route or a refusal. One view keeps
+ * each cell's first read, so a check spanning ticks judges one consistent picture.
  */
 final class ObservedTerrain implements WalkabilityView {
 	private static final int[][] FACES = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
@@ -503,9 +496,8 @@ final class ObservedTerrain implements WalkabilityView {
 	}
 
 	/**
-	 * Before a check reads on (after {@link #rebind}): notes whether the player learned something new, since the last
-	 * {@link #endSlice}, about a cell this view read: seen or touched since, it now reads otherwise (newly seen, or seen
-	 * changed). Only facts acquired in between are compared, not every cell read; changes nobody perceived never count.
+	 * Before a check reads on: notes whether the player learned something new about a cell this view read since the last
+	 * {@link #endSlice}. Only facts acquired in between count; changes nobody perceived never do.
 	 */
 	void beginSlice() {
 		if (facts == null || stale) return;

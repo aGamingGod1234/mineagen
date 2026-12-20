@@ -26,9 +26,8 @@ public final class RangedShotCheck {
 	private RangedShotCheck() { }
 
 	/**
-	 * The block a released arrow aimed through {@code aim} meets before it reaches {@code target}'s box (moved to
-	 * {@code lead} when the bow leads a moving target), following vanilla flight from 0.1 below the eye; null when the arc
-	 * reaches the box or passes it without meeting a block on the way.
+	 * The block an arrow aimed through {@code aim} meets before {@code target}'s box (moved to {@code lead}), following
+	 * vanilla flight from 0.1 below the eye; null when nothing blocks it.
 	 */
 	static BlockHitResult blockBefore(ServerPlayer player, Entity target, Vec3 targetPoint, Vec3 lead, Vec3 aim, double speed) {
 		Vec3 eye = player.getEyePosition();

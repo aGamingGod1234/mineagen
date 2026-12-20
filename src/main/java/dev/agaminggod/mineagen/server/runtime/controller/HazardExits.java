@@ -17,8 +17,7 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * The nearest cells a body in lava or fire could stand on, read only from terrain the player has seen
- * ({@link SeenHazardTerrain}); an exit built on remembered cells says how long ago they were seen. Hazard observations
- * scan nearby cells, then recall a landing when stranded. Facts only: the model chooses whether and where to go.
+ * ({@link SeenHazardTerrain}). Facts only: the model chooses whether and where to go.
  */
 public final class HazardExits {
 	public static final int RADIUS = 3;
@@ -67,9 +66,8 @@ public final class HazardExits {
 	}
 
 	/**
-	 * {@code up} is the height from the body's block level; {@code lavaCells} counts lava crossed on the
-	 * straight line, {@code gaps} cells on it with no floor, and {@code unseen} says part of it was not seen.
-	 * {@code seenAgoS} is 0 when every cell it rests on is in view now, otherwise the age of the oldest remembered one.
+	 * {@code up}: height from the body's level; {@code lavaCells} and {@code gaps}: lava and floorless cells on the line;
+	 * {@code seenAgoS}: 0 when all is in view now, else the age of the oldest remembered cell.
 	 */
 	public record Exit(int x, int y, int z, String direction, double distance, int up, int lavaCells, int gaps, boolean unseen, int seenAgoS) {
 		public Exit(int x, int y, int z, String direction, double distance, int up, int lavaCells, int gaps, boolean unseen) {
@@ -178,9 +176,8 @@ public final class HazardExits {
 	}
 
 	/**
-	 * Up to {@link #MAX_EXITS} landings within {@link #RADIUS} horizontal blocks, at most three above, cheapest first
-	 * and at most one per direction. If none is near, one nearest remembered landing, with an unknown route. An exit's
-	 * floor, feet and head cells must be known; its path may be partly unseen (said so). Empty when none is known.
+	 * Up to {@link #MAX_EXITS} landings within {@link #RADIUS}, cheapest first, one per direction; if none is near, the
+	 * nearest remembered landing with an unknown route. Floor, feet and head must be known; the path may be partly unseen.
 	 */
 	public static List<Exit> scan(Cells known, Vec3 position, float yaw) {
 		// The oldest remembered cell each candidate reads.
@@ -272,9 +269,8 @@ public final class HazardExits {
 	}
 
 	/**
-	 * The straight line from the body to the exit column, swept at body width: null when a known wall or hot block
-	 * stands in it at body height (one block higher for a step up, whose foot-level blocks are the step). Counts lava and
-	 * floorless cells on the centre line. The start and exit columns do not count.
+	 * The straight line to the exit column, swept at body width: null when a known wall or hot block stands in it (one
+	 * block higher for a step up); counts lava and floorless cells on the centre line between the two columns.
 	 */
 	static Path path(Cells cells, Vec3 position, int bx, int by, int bz, int tx, int tz, int up) {
 		double ex = tx + 0.5D - position.x, ez = tz + 0.5D - position.z;

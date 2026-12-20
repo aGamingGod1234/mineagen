@@ -31,11 +31,9 @@ public final class SafeStep {
 	}
 
 	/**
-	 * The first heading of {@code offsets} around {@code awayYaw} that keeps safe footing, or null. Headings that keep
-	 * the knockback margin win; when the margin refuses them all (the body stands on an edge with the threat inland),
-	 * a heading with plain safe footing (along the edge) is taken instead, since standing still there takes the hit anyway.
-	 * {@code previous}, the heading already being run, is kept while it stays within the offsets' spread of
-	 * {@code awayYaw} and safe: re-picking every tick among threats on several sides swung the view and the body never ran.
+	 * The first heading of {@code offsets} around {@code awayYaw} with safe footing, or null; knockback-margin headings
+	 * win, else plain safe footing (standing still takes the hit anyway). {@code previous} is kept while still in spread
+	 * and safe, so threats on several sides do not swing the view every tick.
 	 */
 	public static Float heading(ServerPlayer player, float awayYaw, float[] offsets, Float previous) {
 		return heading(player, awayYaw, offsets, previous, yaw -> false);
@@ -43,7 +41,7 @@ public final class SafeStep {
 
 	/**
 	 * As above, preferring headings that {@code avoid} does not refuse (such as a run into a harmful cloud); when every
-	 * safe heading is refused, the plain safe heading is taken, as before.
+	 * safe heading is refused, the plain safe heading is taken.
 	 */
 	public static Float heading(ServerPlayer player, float awayYaw, float[] offsets, Float previous, java.util.function.Predicate<Float> avoid) {
 		return heading(player, awayYaw, offsets, previous, List.of(avoid));
@@ -106,9 +104,8 @@ public final class SafeStep {
 	}
 
 	/**
-	 * Why walking along {@code yaw} has no safe footing (no knockback margin), or null when it has. Unseen cells read
-	 * as UNSEEN rather than as a wall or a drop, so a caller can look before it gives up; a drop names how far the body
-	 * would fall onto known ground, VOID when nothing is below, HAZARD for lava or fire at the bottom.
+	 * Why walking along {@code yaw} has no safe footing (without the knockback margin), or null. Unseen cells read UNSEEN
+	 * so a caller can look first; a drop names its fall depth, VOID when nothing is below, HAZARD for lava or fire.
 	 */
 	public static Blocked blocked(ServerPlayer player, float yaw) {
 		WalkabilityView world = ObservedTerrain.of(player);
@@ -223,12 +220,6 @@ public final class SafeStep {
 	/** Cells an airborne body may sit above the footing it will land on and still count as standing there. */
 	private static final int LANDING_CELLS = 2;
 
-	/**
-	 * The cell the body stands in, or the one it lands in while airborne. Knocked up by a hit or mid-hop down a step, the
-	 * feet cell (floor of y + 0.2) is a cell above the footing, and every probe from there met the step's ceiling: live
-	 * run d19-iron-b, a zombie in a dug staircase, "no safe heading away: wall E, SE, NE, S, N, SW, NW" with the stairs
-	 * down free behind the body, and no known-ground path either (the search started from a cell with no floor).
-	 */
 	/** Whether lava or a damaging drop lies within {@code cells} along {@code yaw}, on the line or beside it (seen terrain). */
 	public static boolean edgeWithin(ServerPlayer player, float yaw, int cells) {
 		return CombatPlanning.edgeWithin(ObservedTerrain.of(player), standing(player), yaw, cells);
@@ -244,6 +235,10 @@ public final class SafeStep {
 		return CombatPlanning.shortOfEdge(ObservedTerrain.of(player), standing(player), path, cells);
 	}
 
+	/**
+	 * The cell the body stands in, or the one it lands in while airborne: knocked up or mid-hop down a step, the feet
+	 * cell is above the footing and every probe from there would meet the step's ceiling.
+	 */
 	public static GridPosition standing(ServerPlayer player) {
 		return standing(ObservedTerrain.of(player), CombatMoveText.feet(player), player.onGround() || player.isInWater() || player.onClimbable());
 	}
@@ -260,9 +255,8 @@ public final class SafeStep {
 	}
 
 	/**
-	 * How far the body would fall stepping into the cell at feet level {@code cell}, from terrain the player has seen:
-	 * 0 for footing there or a wall, otherwise the open cells below it (up to {@link #MAX_COUNTED_DROP}; the void and
-	 * unseen depths count as the most). Falling into water counts as no drop; a hazard below counts as the most.
+	 * How far the body would fall stepping into {@code cell}: 0 for footing or a wall, else the open cells below (up to
+	 * {@link #MAX_COUNTED_DROP}, which void, unseen depths and hazards also count as). Water below is no drop.
 	 */
 	public static int dropDepth(ServerPlayer player, GridPosition cell) {
 		return dropDepth(player, ObservedTerrain.of(player), cell);
@@ -288,9 +282,8 @@ public final class SafeStep {
 	}
 
 	/**
-	 * Cells the body can walk to from its feet in at most {@code maxSteps} cardinal steps over seen terrain, using the
-	 * flee probe's footing rules (walk, swim or climb; a one-block step up; a damage-free drop). Breadth first, so the
-	 * map is ordered by path length and each cell maps to the cell it is reached from (the feet map to null).
+	 * Cells reachable in at most {@code maxSteps} cardinal steps over seen terrain by the flee probe's footing rules,
+	 * breadth first: each maps to the cell it is reached from (the feet to null).
 	 */
 	public static Map<GridPosition, GridPosition> reachable(ServerPlayer player, int maxSteps, int maxCells) {
 		return reachable(ObservedTerrain.of(player), standing(player), maxSteps, maxCells);
@@ -326,11 +319,9 @@ public final class SafeStep {
 	}
 
 	/**
-	 * A way away from a threat at ({@code threatX}, {@code threatZ}) along cells the player knows it can walk (seen now,
-	 * remembered, or walked in the last 30 s), as a player in a tunnel backs along the way it came: the path to the
-	 * reachable cell farthest from the threat, at least {@code minGain} blocks farther than the feet, that never passes
-	 * nearer the threat than the feet are (half a block of slack for a bend) and has no cell {@code refuse} rejects.
-	 * Null when there is none.
+	 * A way back from a threat along cells the player knows it can walk, as a player backs down a tunnel: the path to the
+	 * reachable cell farthest from the threat, at least {@code minGain} farther than the feet, never nearer the threat
+	 * than the feet (half a block of slack); null when there is none.
 	 */
 	public static List<GridPosition> awayPath(WalkabilityView world, GridPosition feet, double threatX, double threatZ, int maxSteps,
 			int maxCells, double minGain, java.util.function.Predicate<GridPosition> refuse) {

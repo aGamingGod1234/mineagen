@@ -100,9 +100,8 @@ public final class ThrowPreview {
 	}
 
 	/**
-	 * Where the predicted impact lies against the chosen aim point, as a thrower sees the item fall short: blocks below
-	 * (negative: above) and blocks short of it horizontally (negative: past it). A throw that lands low or short needs a
-	 * higher aim point.
+	 * The predicted impact against the aim point: blocks below (negative: above) and blocks short of it horizontally
+	 * (negative: past it). A throw that lands low or short needs a higher aim point.
 	 */
 	static void addAimOffset(JsonObject result, Vec3 eye, Vec3 aim) {
 		JsonObject cell = result.has("impactCell") ? result.getAsJsonObject("impactCell")

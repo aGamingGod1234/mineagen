@@ -12,9 +12,8 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Pure decisions behind the model-chosen fight_target and flee_from actions. Nothing here reads the
- * world directly, so weapon choice, melee pacing, flee completion and flee steering verify without a server.
- * The model decides whether to fight or flee; these rules only make the chosen action effective.
+ * Pure decisions behind the model-chosen fight_target and flee_from actions, testable without a server. The model
+ * decides whether to fight or flee; these rules only make the chosen action effective.
  */
 public final class CombatPlanning {
 	/** Vanilla deals full melee damage near a full attack-strength charge; earlier clicks waste the swing. */
@@ -152,12 +151,9 @@ public final class CombatPlanning {
 	public static final long TARGET_HITTING_TICKS = 40L;
 
 	/**
-	 * Whether a fight turns at once to the mob that just hurt the body, without waiting for a policy's half-second check
-	 * and dwell: a player swings at what is hitting them. Only a mob already inside sword reach and in view, so the turn
-	 * never walks off the footing the fight holds or toward a shooter; a creeper or a player never (the model or a
-	 * back-off answers those). While the fight's own target is in reach and still hitting, the fight stays on it: the
-	 * turn would only trade one attacker's hits for the other's (pearls rooms, 25 Nov: piglins took 201 health while the
-	 * body fought an enderman that was out of its reach).
+	 * Whether a fight turns at once to the mob that just hurt the body, as a player swings at what is hitting them. Only
+	 * a mob in sword reach and in view, never a creeper or a player; while the fight's own target is in reach and still
+	 * hitting, the fight stays on it rather than trade one attacker's hits for the other's.
 	 */
 	public static boolean answerHit(boolean hitFresh, boolean attackerInReach, boolean attackerSeen, boolean attackerExcluded,
 			boolean targetInReach, boolean targetHitting) {
@@ -169,10 +165,8 @@ public final class CombatPlanning {
 	}
 
 	/**
-	 * The model's fight_target continues (unless it opted out) to the nearest hostile that is targeting or just
-	 * hurt the agent. Only mobs already attacking the agent qualify, so follow-through never starts a new fight.
-	 * Creepers are never chased into melee; they are reported back so the model chooses fight or flee itself.
-	 * Returns the candidate index, or -1 when nobody else is attacking.
+	 * The nearest hostile targeting or just hurting the agent, for fight_target's follow-through, so it never starts a
+	 * new fight. Creepers are never chased into melee (the model chooses). -1 when nobody else is attacking.
 	 */
 	public static int nextAttacker(List<AttackerCandidate> candidates) {
 		Objects.requireNonNull(candidates, "candidates must not be null");
@@ -187,10 +181,9 @@ public final class CombatPlanning {
 	}
 
 	/**
-	 * Model-chosen fight_target targeting policy. The model picks it; the controller only applies it live.
-	 * named: fight the given target (then follow-through, if enabled). highest_risk: keep switching to the attacker
-	 * with the highest risk score. nearest_attacker: keep switching to the nearest attacker. Only mobs or players
-	 * already attacking the agent qualify and creepers are never chosen, so a policy never starts a new fight.
+	 * Model-chosen fight_target targeting policy. named: the given target (then follow-through, if enabled);
+	 * highest_risk / nearest_attacker: keep switching to that attacker. Only attackers qualify and never creepers, so a
+	 * policy never starts a new fight.
 	 */
 	public enum TargetPolicy {
 		NAMED("named"), HIGHEST_RISK("highest_risk"), NEAREST_ATTACKER("nearest_attacker");
@@ -212,16 +205,15 @@ public final class CombatPlanning {
 		}
 	}
 
-	/** Policies are re-evaluated twice a second. */
 	/**
-	 * Whether a fight goes on to another attacker once its named target is dead or gone: only on the model's opt-in,
-	 * continueWithAttackers:true or a targetPolicy (its own rule for choosing among attackers). An explicit
-	 * continueWithAttackers always wins; omitted with no policy, the fight ends with its target.
+	 * Whether a fight goes on to another attacker once its target is gone: an explicit continueWithAttackers wins;
+	 * otherwise only with a targetPolicy.
 	 */
 	public static boolean followThrough(Boolean continueWithAttackers, TargetPolicy policy) {
 		return continueWithAttackers != null ? continueWithAttackers : policy != TargetPolicy.NAMED;
 	}
 
+	/** Policies are re-evaluated twice a second. */
 	public static final int POLICY_INTERVAL_TICKS = 10;
 	/** Hysteresis: stay on a target at least 1.5 s before a policy may switch away from it. */
 	public static final int POLICY_MIN_DWELL_TICKS = 30;
@@ -388,9 +380,8 @@ public final class CombatPlanning {
 	}
 
 	/**
-	 * Picks a flee heading: straight away from the target when the next two cells are walkable, otherwise
-	 * the nearest detour (30 degree steps), never into hazards or drops deeper than three blocks (no fall damage). The previous
-	 * heading wins while it is still walkable and within 45 degrees of "away", which stops left/right dithering.
+	 * A flee heading: straight away when the next two cells are walkable, else the nearest 30-degree detour, never into
+	 * hazards or damaging drops. The previous heading wins while walkable and within 45 degrees of away (no dithering).
 	 */
 	public static Heading fleeHeading(WalkabilityView world, GridPosition feet, float awayYaw, Float previousYaw) {
 		Objects.requireNonNull(world, "world must not be null");
@@ -400,9 +391,8 @@ public final class CombatPlanning {
 
 	/**
 	 * As {@link #fleeHeading(WalkabilityView, GridPosition, float, Float)} with deep water costed, not blocked: each
-	 * candidate costs its offset from "away" plus {@code waterPenaltyDegrees} when the next two cells cross deep water,
-	 * so a land escape wins whenever one exists nearby and the flee only swims when water is clearly the best way out.
-	 * Once already swimming every heading is water and the cheapest (straightest, or a shore) wins.
+	 * heading costs its offset from "away" plus {@code waterPenaltyDegrees} when it crosses deep water, so a land escape
+	 * nearby always wins.
 	 */
 	public static Heading fleeHeading(WalkabilityView world, GridPosition feet, float awayYaw, Float previousYaw,
 			float waterPenaltyDegrees) {
@@ -468,9 +458,8 @@ public final class CombatPlanning {
 	}
 
 	/**
-	 * A player sees a bridge's end or a tunnel's back wall before running into it: the 2-cell heading probe does not.
-	 * Searches the seen ground the flee could reach (level, one block up, damage-free drops) away from {@code threats}
-	 * (x, z pairs) for the most separation it can gain.
+	 * A player sees a bridge's end or a tunnel's back wall before running into it, which the 2-cell heading probe does
+	 * not: searches the seen ground the flee could reach away from {@code threats} for the most separation it can gain.
 	 */
 	static RunRoom runRoom(WalkabilityView world, GridPosition feet, List<double[]> threats) {
 		Objects.requireNonNull(world, "world must not be null");
@@ -545,9 +534,8 @@ public final class CombatPlanning {
 	}
 
 	/**
-	 * The yaw that walks the body from ({@code x}, {@code z}) along {@code headingYaw} through the cells the flee probe
-	 * checked: toward the centre of the second cell ahead of {@code feet}, so a body standing off-centre drifts back to
-	 * the cell line instead of brushing the next column. Falls back to the heading when that centre is the feet cell.
+	 * The yaw toward the centre of the second cell ahead along {@code headingYaw}, so an off-centre body drifts back to
+	 * the cell line the flee probe checked; the heading itself when that centre is the feet cell.
 	 */
 	public static float fleeSteerYaw(double x, double z, GridPosition feet, float headingYaw) {
 		Objects.requireNonNull(feet, "feet must not be null");
@@ -571,9 +559,8 @@ public final class CombatPlanning {
 	}
 
 	/**
-	 * Land a swimmer could climb onto, nearest first: standable (walk) cells within {@code radius} columns at the feet
-	 * level, one to two above (a bank) or one below, at most {@code max} of them and at least 4 blocks apart so they
-	 * name different banks. Facts for the model's choice of where to swim; empty when only water is in reach.
+	 * Land a swimmer could climb onto, nearest first: walk cells within {@code radius} from one below to two above the
+	 * feet, at most {@code max}, at least 4 blocks apart so they name different banks. Empty when only water is in reach.
 	 */
 	public static List<GridPosition> shoreCandidates(WalkabilityView world, GridPosition feet, int radius, int max) {
 		Objects.requireNonNull(world, "world must not be null");
@@ -618,11 +605,9 @@ public final class CombatPlanning {
 	}
 
 	/**
-	 * Knockback margin. While a mob that can hit the body is within 3 blocks, one hit can push it about a block
-	 * sideways or off the edge it stands on: the run that died chased a magma cube off a pocket edge, slid off a block
-	 * edge and fell down a shaft into lava. Active, the probe also refuses a heading that brings lava or a damaging drop
-	 * beside the next cell, or that moves toward a column the body's box already overhangs (its support edge) when that
-	 * column is lava or a damaging drop. {@code overhung} holds those columns at feet level, without the feet column.
+	 * Knockback margin: while a mob that can hit the body is within 3 blocks, one hit can push it about a block. Active,
+	 * the probe also refuses headings with lava or a damaging drop beside the next cell, or toward an {@code overhung}
+	 * column (one the body's box already hangs over, at feet level) that is lava or a damaging drop.
 	 */
 	public record Margin(boolean active, Set<GridPosition> overhung) {
 		public static final Margin NONE = new Margin(false, Set.of());
@@ -675,10 +660,9 @@ public final class CombatPlanning {
 	}
 
 	/**
-	 * The knockback margin for one step of a planned route toward {@code next} (a cardinal neighbour of the feet, or
-	 * the landing beyond a one-block gap): refuses moving toward an overhung unsafe column and lava or a damaging drop
-	 * beside the next cell, across the heading. A planned gap jump keeps its legal open gap; only lava in the gap
-	 * is refused there. Null when the step keeps the margin or none is needed.
+	 * The knockback margin for one route step toward {@code next} (a neighbour, or the landing past a one-block gap):
+	 * refuses moving toward an overhung unsafe column, or lava or a damaging drop beside the next cell. A planned gap
+	 * jump keeps its open gap; only lava in it is refused. Null when the step keeps the margin or none is needed.
 	 */
 	public static Refusal routeMarginRefusal(WalkabilityView world, GridPosition feet, GridPosition next, TraversalType traversal,
 			Margin margin) {
@@ -710,9 +694,8 @@ public final class CombatPlanning {
 	}
 
 	/**
-	 * Whether the floor straight along {@code yaw} from {@code feet} runs out within {@code cells} before any wall, as the
-	 * player knows it: lava, a damaging drop, or seen air over ground the eye has not seen to a floor (a dark drop). A run that way
-	 * ends at a dead end over it, as at a bridge's or a ledge's end. A seen step down onto floor within a safe drop is floor.
+	 * Whether the floor along {@code yaw} runs out within {@code cells} before any wall, as the player knows it: lava, a
+	 * damaging drop, or seen air over unseen ground (a dark drop). A seen safe step down is floor.
 	 */
 	public static boolean edgeAhead(WalkabilityView world, GridPosition feet, float yaw, int cells) {
 		double radians = Math.toRadians(yaw);
@@ -732,9 +715,8 @@ public final class CombatPlanning {
 	}
 
 	/**
-	 * {@code path} from {@code start} cut back while its last step heads straight at an edge ({@link #edgeAhead}) within
-	 * {@code cells}: a walk away along known ground that would end at a dead end over lava ends that much short of it.
-	 * Null when nothing of the path is left.
+	 * {@code path} cut back while its last step heads straight at an edge ({@link #edgeAhead}) within {@code cells}, so a
+	 * walk away ends short of a dead end over lava; null when nothing is left.
 	 */
 	public static List<GridPosition> shortOfEdge(WalkabilityView world, GridPosition start, List<GridPosition> path, int cells) {
 		int keep = path.size();
@@ -749,7 +731,6 @@ public final class CombatPlanning {
 		return keep == 0 ? null : keep == path.size() ? path : List.copyOf(path.subList(0, keep));
 	}
 
-	/** Lava, fire or another hazard at or under this cell, or a drop deeper than a damage-free one; null when safe. */
 	/**
 	 * Whether lava or a damaging drop lies within {@code cells} along {@code yaw} from {@code feet}, on the line or beside
 	 * it, at feet level: a run that far ends on or beside an edge a hit can knock the body over.
@@ -770,6 +751,7 @@ public final class CombatPlanning {
 		return false;
 	}
 
+	/** Lava, fire or another hazard at or under this cell, or a drop deeper than a damage-free one; null when safe. */
 	static Refusal unsafeColumn(WalkabilityView world, GridPosition cell) {
 		if (walkable(world, cell)) return null;
 		if (world.cellAt(cell) == WalkabilityView.Cell.HAZARD) return new Refusal(RefusalKind.HAZARD, cell, 0);
@@ -865,8 +847,7 @@ public final class CombatPlanning {
 			// Deep water (not one-deep standing water, which the world reports as clear footing) means swimming.
 			if (world.cellAt(reached) == WalkabilityView.Cell.WATER) water = true;
 			// Seen lava beside the feet or head of a cell ahead flows into it next: a player does not run into a flow it
-			// can see (d22-nether: flee_from ran beside a lava fall and the body burned). Already in a flow's way, the
-			// body may cross such cells to get out; the flee prefers headings that leave it.
+			// can see. Already in a flow's way, the body may cross such cells to get out; the flee prefers headings that leave it.
 			if (world.lavaFlowsInto(reached)) {
 				if (!inFlow) return new Probe(false, false);
 				lava = true;
@@ -877,10 +858,8 @@ public final class CombatPlanning {
 	}
 
 	/**
-	 * A diagonal step from {@code from} to column (x, z) sweeps the body's 0.6-wide box through both cardinal corner
-	 * columns: fire or lava there at feet or head height burns the body even though the centre line misses it.
-	 * Returns the first such hazard cell, or null for a straight step or clear corners. Walls at a corner only make
-	 * the body slide, so they are not refused here.
+	 * A diagonal step sweeps the 0.6-wide body through both corner columns: fire or lava there at feet or head height
+	 * burns it although the centre line misses. The first such cell, or null; corner walls only make the body slide.
 	 */
 	static GridPosition diagonalCornerHazard(WalkabilityView world, GridPosition from, int x, int z) {
 		if (from.x() == x || from.z() == z) return null;

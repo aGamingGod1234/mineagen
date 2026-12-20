@@ -4,10 +4,8 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 
 /**
- * Detects a fight approach or flee that keeps pressing forward without getting anywhere: jumping against a wall,
- * bumping a low ceiling, circling in a corner or held by a refused step. Unlike {@link BlockedMoveDetector} a pending
- * jump does not reset it, because jumping into a wall over and over is exactly the stall it must catch. Net ground
- * covered over the window is what counts, so circling in place is a stall too.
+ * Detects a fight approach or flee pressing forward without net ground (jumping at a wall, bumping a ceiling,
+ * circling). Unlike {@link BlockedMoveDetector}, a pending jump does not reset it.
  */
 final class CombatStallDetector {
 	/** Two seconds of pressing forward. */
@@ -27,9 +25,8 @@ final class CombatStallDetector {
 	}
 
 	/**
-	 * One tick. {@code pushing}: the controller wanted to move forward (even if a safety check withheld the input).
-	 * {@code grounded}: standing, swimming or on a ladder, so its height is a real level (mid-jump heights are not).
-	 * Returns the stall once the window is full and shows no progress, otherwise null.
+	 * One tick. {@code pushing}: forward was wanted, even if a safety check withheld it. {@code grounded}: standing,
+	 * swimming or on a ladder, so its height is a real level. Returns the stall once the window shows no progress.
 	 */
 	Stall observe(double x, double y, double z, boolean grounded, boolean pushing, boolean wall, boolean ceiling) {
 		if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {

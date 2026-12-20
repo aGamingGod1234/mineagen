@@ -1,9 +1,8 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 /**
- * pick_up_item's own walk budget. With the shared navigation budget (4 s stalls, three replans) a walk that could not
- * reach its drop used about 18 s before it handed back; a drop is a few blocks away and in view, so a stalled walk gets
- * one replan, the whole walk a limit that grows with the drop's distance, and only a route over seen cells is walked.
+ * pick_up_item's own walk budget, tighter than the shared navigation one: a drop is a few blocks away and in view,
+ * so a stalled walk gets one replan and the whole walk a limit that grows with the drop's distance.
  */
 final class PickupBudget {
 	/** No progress toward the next route cell for this long is a stall (a door opens in 1.5 s, a step up in under 1). */
@@ -26,10 +25,8 @@ final class PickupBudget {
 	}
 
 	/**
-	 * The walk's limit once its first route is planned: the limit for the route's length when that is longer than the
-	 * straight line (a ledge drop 8 blocks off but 30 blocks round by the stairs), or the base plus the route's estimated
-	 * walking time over its ground when that is longer still (cobwebs: under a block a second), never shorter than the
-	 * limit it had and never past the call's own timeout.
+	 * The walk's limit once its first route is planned: the larger of the limit for the route's length and the base
+	 * plus the route's estimated walking time (cobwebs are slow), never below the old limit nor past the timeout.
 	 */
 	static long routeLimitMs(long limitMs, double routeBlocks, double travelSeconds, long timeoutMs) {
 		long byLength = walkLimitMs(routeBlocks, timeoutMs);
@@ -51,9 +48,8 @@ final class PickupBudget {
 	}
 
 	/**
-	 * Time the walks stood still for the knockback margin, which does not count against the walk limit, but never more
-	 * than the room between the limit and the call's timeout: past that the walk's own navigation would time out first
-	 * and the pickup would hand back ACTION_TIMEOUT instead of ITEM_PICKUP_TIMED_OUT.
+	 * Time held for the knockback margin, which does not count against the walk limit, capped at the room before the
+	 * call's timeout so the pickup hands back ITEM_PICKUP_TIMED_OUT rather than ACTION_TIMEOUT.
 	 */
 	static long heldCreditMs(long heldMs, long walkLimitMs, long timeoutMs) {
 		return Math.max(0L, Math.min(heldMs, timeoutMs - walkLimitMs));
