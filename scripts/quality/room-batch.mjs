@@ -55,7 +55,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseCommands } from './lib/room-batch-core.mjs';
+import { freezeRoomRules, parseCommands } from './lib/room-batch-core.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
 import { AI_ARM, SCRIPT_ARM, aiRoomCommands, findRefreshedSignIn, selectAiRooms } from './lib/ai-room-lines.mjs';
 import { runBatch } from './lib/room-batch-run.mjs';
@@ -138,7 +138,7 @@ const roomTimeoutMs = Number(flags.roomTimeout ?? 40) * 60_000;
 const valid = flags.valid === undefined ? null : Number(flags.valid);
 if (valid !== null && (!Number.isInteger(valid) || valid < 1)) fail('--valid wants a whole number of 1 or more');
 // Replays would be read in the order machines happened to settle them, so timing could choose the pairs after the plan.
-if (valid !== null && flags.card !== undefined) fail('--valid and --card do not go together: under a card an INVALID copy counts as no pair, so list enough copies for the card\'s maxPairs instead of topping up');
+if (valid !== null && flags.card !== undefined) fail('--valid and --card do not go together: under a card the copies are read in a fixed order and a replay would land out of place, so list enough copies for the card\'s maxPairs instead of topping up');
 const idleTtlMinutes = Number(flags.idleTtl ?? process.env.ROOM_BATCH_IDLE_TTL_MIN ?? 60);
 if (!Number.isFinite(idleTtlMinutes) || idleTtlMinutes < 5 || idleTtlMinutes > 30 * 24 * 60) fail('--idle-ttl wants 5 to 43200 minutes');
 const startsPerMinute = Number(process.env.ROOM_BATCH_STARTS_PER_MINUTE ?? 20);
@@ -189,6 +189,8 @@ batch.inputs = inputs.map(input => input.name);
 batch.serverMods = serverMods.map(file => path.basename(file));
 await mkdir(out, { recursive: true });
 if ((await readdir(out)).length) fail(`${out} is not empty: use a fresh output folder`);
+// The exit-code rooms' pass rules, as the merge reads them now: a later reading judges by these, not its own checkout's.
+batch.roomRules = await freezeRoomRules(out);
 await writeFile(path.join(out, 'commands.txt'), commandsText);
 // The commit the rooms play, readable while the batch plays (verdict.mjs reads each line's fixture at it).
 await writeFile(path.join(out, 'code.txt'), `${code}\n`);

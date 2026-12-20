@@ -53,6 +53,7 @@ export function makeRule(card = {}) {
 	if (!(card.bar > 0 && card.bar < 1)) throw new Error('card.bar: the smallest gain worth having, as a share of runs (0.25 = 25 points)');
 	if (!(card.base >= 0 && card.base <= 1)) throw new Error('card.base: the pass rate (or rate of the counted event) expected on the old arm, 0 to 1');
 	if (!Number.isInteger(card.maxPairs) || card.maxPairs < 1) throw new Error('card.maxPairs: the most pairs the test may play');
+	if (card.unknownShare !== undefined && !(Number.isFinite(card.unknownShare) && card.unknownShare >= 0 && card.unknownShare < 1)) throw new Error(`card.unknownShare: the share of each arm's runs expected to come back unknown (INVALID, lost, unscored), 0 or more and below 1, got ${card.unknownShare}`);
 	const theta1 = card.theta1 ?? thetaForBar(goodBase(card), card.bar);
 	const minPairs = Math.min(card.maxPairs, card.minPairs ?? DEFAULTS.minPairs);
 	return {
@@ -60,7 +61,7 @@ export function makeRule(card = {}) {
 		upper: Math.log((1 - beta) / alpha), lower: Math.log(beta / (1 - alpha)),
 		win: Math.log(theta1 / 0.5), loss: Math.log((1 - theta1) / 0.5),
 		minPairs, maxPairs: card.maxPairs, wave: Math.max(1, card.wave ?? DEFAULTS.wave),
-		hopelessAlpha,
+		hopelessAlpha, unknownShare: card.unknownShare ?? 0,
 	};
 }
 
@@ -76,7 +77,7 @@ export function decide(rule, { pairs, wins, losses }) {
 	if (pairs >= rule.minPairs) {
 		if (llr >= rule.upper) return { ...base, verdict: 'PASS', why: `the new arm won ${wins} of the ${wins + losses} pairs that differed: evidence for the bar reached ${round(Math.exp(llr), 1)} to 1 (needs ${round(Math.exp(rule.upper), 1)})` };
 		const worse = wins * rule.loss + losses * rule.win;
-		if (worse >= rule.upper) return { ...base, verdict: 'WORSE', why: `the old arm won ${losses} of the ${wins + losses} pairs that differed` };
+		if (worse >= rule.upper) return { ...base, verdict: 'WORSE', why: `the new arm lost ${losses} of the ${wins + losses} pairs that differed` };
 		if (llr <= rule.lower) return { ...base, verdict: 'FAIL', why: `the new arm won ${wins} of the ${wins + losses} pairs that differed: no gain of the bar's size (evidence ${round(Math.exp(-llr), 1)} to 1 against it)` };
 		const most = clopperPearsonUpper(wins, pairs, rule.hopelessAlpha);
 		if (most < rule.bar) return { ...base, verdict: 'HOPELESS', why: `the new arm won ${wins} of ${pairs} pairs: at most ${pct(most)} of pairs, under the bar of ${pct(rule.bar)}` };
@@ -206,7 +207,8 @@ export function signTestP(wins, losses) {
 
 /**
  * One pair's outcome from the two arms' values: 1 the new arm did better, -1 worse, 0 a tie, null when either side is
- * unknown (an invalid, lost or unscored run is never a pass and never a tie: the pair does not count).
+ * unknown (an invalid, lost or unscored run is never a pass and never a tie). The verdict counts pairs with
+ * countedOutcome, which counts a new arm's unknown run as its worst result.
  * metric.kind: 'pass' (true/1 better), 'count' (metric.better 'lower' or 'higher'), 'time' (earlier is better; null
  * means never reached in the window, which loses to any time).
  */
@@ -222,6 +224,40 @@ export function pairOutcome(metric, newValue, oldValue) {
 	const better = metric.better === 'lower' ? -1 : 1;
 	return Math.sign((newValue - oldValue) * better);
 }
+
+/**
+ * The outcome a pair counts as under the card's rule, unknown runs included. undefined is an unknown run (INVALID, lost,
+ * unscored); on a time card null is a real result (never reached).
+ *
+ * When only the new arm's run is unknown, it counts as the worst result the metric has: a fail, never reached, or (on a
+ * count) worse than any count. So the pair is a loss, or a tie where the old arm did no better (it failed too, or never
+ * reached the goal either). Dropping the pair instead would let a build choose its own pairs: one that hangs, crashes or
+ * goes unexercised on the hard cases makes exactly those runs unknown, and the rule would judge only the cases it got
+ * through (40 of 46 runs INVALID and the other 6 won read as PASS).
+ * Why this keeps the false-pass rate: the worst result is never better than the result the run would have had, so every
+ * counted pair is at most what it would be with that run scored, and the rule (which passes only on wins and stops on
+ * losses) passes no more often than it would on the scored runs. A build no better than the old one still passes at most
+ * at the card's rate, whichever of its runs it loses; a limit on the share of unknown runs would not hold that below the
+ * limit. It costs less power than counting every such pair as a loss: on a pass card where the old arm fails most runs,
+ * an unknown new run is mostly a tie.
+ * When only the old arm's run is unknown the pair is not counted: its best result would make an unknown run a pass for
+ * the new arm (the old arm is the build already in use, whose unknown runs are flakes, not a choice of the change). A pair
+ * with both runs unknown is not counted either.
+ */
+export function countedOutcome(metric, newValue, oldValue) {
+	if (newValue === undefined && oldValue !== undefined) return pairOutcome(metric, worstValue(metric), oldValue);
+	return pairOutcome(metric, newValue, oldValue);
+}
+/** The worst result a metric has: a fail, never reached, or a count beyond any real one. */
+export const worstValue = metric => metric.kind === 'pass' ? false : metric.kind === 'time' ? null : metric.better === 'lower' ? Infinity : -Infinity;
+
+/**
+ * Win and loss chances per counted pair when each arm's run is unknown with chance u, apart from its result, and the
+ * unknown runs count as countedOutcome counts them: a pair counts unless the old arm's run is unknown (share 1 - u); of
+ * those, a new-only unknown is a loss where the old arm's run was good (oldGood: its pass or reach rate; 1 on a count,
+ * where any count beats the worst one) and a tie otherwise.
+ */
+export const withUnknownRuns = ({ pWin, pLoss }, u = 0, oldGood = 1) => (u > 0 ? { pWin: (1 - u) * pWin, pLoss: (1 - u) * pLoss + u * oldGood } : { pWin, pLoss });
 
 /**
  * Runs the rule over pair outcomes in their planned order (copy or repeat number, never the order they finished, which
