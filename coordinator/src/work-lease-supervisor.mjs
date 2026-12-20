@@ -124,7 +124,7 @@ export class WorkLeaseSupervisor {
 	/**
 	 * The Minecraft server is paused (a single-player Esc) or running again. While paused no work lease expires and no goal
 	 * reads as stuck; on resume every deadline and progress mark moves out by the time paused, so a step resumes where it
-	 * was instead of being cancelled (playtest: a 13 s pause cancelled the bot's running obtain).
+	 * was instead of being cancelled.
 	 */
 	serverPaused(paused) {
 		if (this.#closed || paused === (this.#pausedAt !== null)) return false;

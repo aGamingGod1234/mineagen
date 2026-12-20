@@ -1,10 +1,9 @@
 /**
- * Wall breaker rods (c): a running blaze fight_until in the Nether is the body's spawner hold (the mod builds a roofed cell
- * by the spawner and fights from it until the rod count). The model cancelled 26 of 65 staged blaze fights itself; its
- * first cancel or replace of a hold is refused with what the hold is doing and when it stops by itself, and the same call
- * repeated within CONFIRM_MS goes through, so a stop is a decision the model makes twice, not a reflex. (A reason field
- * would cost tool-schema bytes the pinned budget does not have.) Only the model's own cancelAction and replaceAction are
- * gated: the coordinator's internal cancels (danger, leg chains, programs) never are.
+ * A running blaze fight_until in the Nether is the body's spawner hold (the mod builds a roofed cell by the spawner
+ * and fights from it until the rod count). The model's first cancel or replace of a hold is refused with what the hold is
+ * doing and when it stops by itself, and the same call repeated within CONFIRM_MS goes through, so a stop is a decision
+ * the model makes twice, not a reflex. Only the model's own cancelAction and replaceAction are gated: the coordinator's
+ * internal cancels (danger, leg chains, programs) never are.
  */
 export const CONFIRM_MS = 60_000;
 

@@ -1,4 +1,4 @@
-// "How do I get X": one requested requirement from the index generated out of Minecraft 26.1's own registries and
+// "How do I get X": one requested requirement from the index generated out of Minecraft's own registries and
 // datapack (config/howto-index.json, rebuilt by `gradlew exportHowtoIndex`). Sources are what the game allows, never
 // evidence that something exists in this world. The model chooses: sources keep a stable game-data order, a node
 // expands on its own only when it has exactly one source, and `<item>/<n>` expands the option the model picked.
@@ -376,7 +376,6 @@ class Query {
 		return new Map([...this.holdings.items].map(([id, row]) => [id, row.held + row.worn]));
 	}
 
-	/** Takes `need` of an item or of any members of a tag or list from the pool; members that burn least go first. */
 	/** What the pool still offers of an item or any member of a tag or list. */
 	available(pool, id) {
 		return memberIds(id, this.index).reduce((sum, member) => sum + (pool.get(member) ?? 0), 0);
@@ -389,6 +388,7 @@ class Query {
 		return { total: free, text: have.text ? `${have.text}, ${reserved}` : reserved };
 	}
 
+	/** Takes `need` of an item or of any members of a tag or list from the pool; members that burn least go first. */
 	reserve(pool, id, need) {
 		if (id.startsWith('potion:')) return false;
 		const fuels = this.index.fuels;
@@ -764,7 +764,7 @@ function mineText(route, holdings, index, visited) {
 	const place = generated ? worldgenPlace(index.worldgen[generated], visited) : '';
 	const seen = route.blocks.map(block => holdings.stations.get(block)).filter(row => row?.kind === 'visible' && row.distance !== null).sort((a, b) => a.distance - b.distance)[0];
 	// An Overworld ore is first taken where it shows (cave walls, ravines, cliffs) and only then dug for at its band: the
-	// band alone read as "dig to y16" (19 Nov round: the plan line arrived 0.1-0.2 min before each blind dig_to y16).
+	// band alone read as "dig to y16".
 	const approach = generated && /_ore$/.test(generated) && index.worldgen[generated].d.includes('overworld') && place ? ' exposed/cave first, else' : '';
 	// Keep alternative generation bands: the first band is data order, not a ranking of the fastest source.
 	return `mine ${blocks.slice(0, 2).join('|')}${tool && !tool.met ? ` needs ${tool.id}+` : ''}${approach}${place}${seen ? ` seen ${seen.distance}m` : ''}`;
