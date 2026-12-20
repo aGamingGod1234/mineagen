@@ -1,8 +1,5 @@
 // obtain: what still has to be gathered and crafted to hold N of an item, worked out from the game's own data
-// (config/howto-index.json: recipes, tags, block drops, harvest tools, mob drops, world generation). The plan is netted
-// against what the body holds and re-made from a fresh inventory before every move, so it never runs a stale list.
-// Choices between ways are by a rough cost in body time: a log is cheap, an ore found by digging is dear, a tool not yet
-// held adds its own cost, a block in view is cheaper than one to search for.
+// (config/howto-index.json); re-made from a fresh inventory before every move, so it never runs a stale list.
 import { howtoIndex, resolveHowtoTopic } from './howto.mjs';
 import { chestYield, lootYields } from './loot-sources.mjs';
 import { getSwitch } from './switches.mjs';
@@ -37,29 +34,22 @@ const AWAY_KILLS = new Set(['blaze', 'enderman']);
 // Kills per item for a mob's rare drop (zombie iron, carrots and potatoes, drowned copper): about 1 in 40 in vanilla.
 const RARE_DROP_KILLS = 40;
 const RARE_VARIANT = { sheep: (id) => id.endsWith('_wool') && id !== 'white_wool' };
-// Mobs that live only in a few biomes or structures (cats in villages and swamp huts, parrots in jungles, cave spiders at
-// mineshaft spawners) or hardly
-// spawn at all (zombie horses): out of view, finding one is a long search, so they cost this many times a common mob.
-// Priced like the rest, an unseen cat (12) beat a spider (36) for string and a parrot (4) a chicken (12) for feathers,
-// so obtain bow and obtain arrow searched for a cat or a parrot with spiders and chickens in view, and with none near
-// ended NO_SOURCE. One in view is priced as usual.
+// Mobs that live only in a few biomes or structures or hardly spawn at all: out of view, finding one is a long search,
+// so they cost this many times a common mob. One in view is priced as usual.
 const LOCAL_MOBS = new Set(['cat', 'parrot', 'cave_spider', 'ocelot', 'panda', 'mooshroom', 'polar_bear', 'llama', 'fox', 'goat', 'frog', 'axolotl', 'camel',
 	'armadillo', 'turtle', 'sniffer', 'zombie_horse', 'skeleton_horse']);
 const LOCAL_MOB_SEARCH = 10;
-// A seen source costs the work there (a fraction of an unseen source's cost, which includes finding it) plus the way to it:
-// a walk (WALK_BLOCKS per unit) to a source seen along a clear line of sight, a dig (DIG_STEP per staircase step, the
-// larger of the drop and the distance across) to one known but enclosed. The way is paid once for the source's members
-// (up to SHARE_CAP of a cluster). Never dearer than not having seen it: the search way stays open.
+// A seen source costs the work there plus the way to it: a walk (WALK_BLOCKS per unit) along a clear line of sight, a dig
+// (DIG_STEP per staircase step) to one known but enclosed. Never dearer than not having seen it.
 const SEEN_FACTOR = 0.4;
 const DIG_STEP = 0.4;
 const SHARE_CAP = 4;
-// ServerDigController.WORN_USES (2) plus one: the last use before the body refuses the tool.
+// MiningTools.WORN_USES (2) plus one: the last use before the body refuses the tool.
 const WORN_USES = 3;
 const SPARE_STICKS = 8;
 const STATION_COST = { crafting_table: 1.5, furnace: 9 };
-// Loot (loot-sources.mjs): a cost unit is about 5 s of body time (a log is 1, an unseen iron ore 8). A walk covers about
-// 20 blocks in that time; opening a chest and taking from it is about 3 s; finding a chest not yet seen inside a
-// structure (looking into its houses or rooms) about 10 s. A visit's cost spreads over the mean count it yields.
+// A cost unit is about 5 s of body time (a log is 1, an unseen iron ore 8). A walk covers about 20 blocks in that time;
+// opening a chest and taking from it is about 3 s; finding a chest not yet seen inside a structure about 10 s.
 const WALK_BLOCKS = 20;
 const OPEN_COST = 0.6;
 const FIND_CHEST_COST = 2;
@@ -73,14 +63,11 @@ const CHEST_FOODS = ['bread', 'apple', 'carrot', 'potato', 'baked_potato', 'beet
 
 /**
  * The way to one known place of a source: { distance (3D, blocks), across (horizontal), drop (body y minus its y),
- * enclosed (known but not seen along a clear line: dug to) }. A walk prices the distance across and the climb; a dig
- * prices staircase steps.
+ * enclosed (known but not seen along a clear line: dug to) }.
  */
 /**
  * Cost units (about 5 s of body time each) of getting one block of a source: searchCost is the price with no place
- * known (it includes finding one), seenRowCost the price of a known row (Early's seen-resource shape: x, y, z, count,
- * enclosed?) from the body in observation: the work there plus the walk or dig to it, shared over up to 4 members.
- * A known row is worth going back to while seenRowCost < searchCost. Same model obtain's planner uses.
+ * known (it includes finding one). A known row is worth going back to while seenRowCost < searchCost.
  */
 export function searchCost(blockId) {
 	const block = short(blockId);
@@ -141,8 +128,7 @@ export function keepPickaxeMakings(held, ids = [], index = howtoIndex(), environ
 	if (ids.length > 0 && ids.every(pickaxe)) return held;
 	if (![...held].some(([id, n]) => pickaxe(id) && n > 0)) return held;
 	// kit.shieldPlanks: a shield keeps back one pickaxe's sticks, and none while a spare pickaxe that mines iron is held.
-	// Eight sticks' worth kept 1 of 2 logs in game 4 of 6 Dec (kit-gap-17): 5 planks against the shield's 7, 14 raw
-	// iron and three sound stone pickaxes held, and the kit habit never made the shield.
+	// Eight sticks' worth could keep back the planks the shield itself needs.
 	const shield = ids.length > 0 && ids.every((id) => short(id) === 'shield') && getSwitch('kit.shieldPlanks', environment).value;
 	if (shield && [...held].reduce((sum, [id, n]) => sum + (/^(stone|copper|iron|golden|diamond|netherite)_pickaxe$/.test(id) ? n : 0), 0) >= 2) return held;
 	const spare = shield ? 2 : SPARE_STICKS;
@@ -244,8 +230,7 @@ class Costs {
 			consider({ kind: 'kill', mobs: [mob] }, cost);
 		}
 		// Chests the body knows of or a structure whose chests it can look for: the walk and the opening, over the mean
-		// count of this item one chest holds. Another way stays in the plan's reach: a chest that lacks it is opened once,
-		// then no longer a source, and the next plan mines.
+		// count of this item one chest holds. A chest that lacks it is opened once, then no longer a source.
 		const looted = [];
 		for (const source of this.loot) {
 			const per = chestYield(source.tables, id, this.yields ?? lootYields());
@@ -293,14 +278,12 @@ class Costs {
 /**
  * The plan to hold `count` of any of `ids`: needs (raw items to mine or kill for, with the tool each needs first) and
  * ops (crafts and smelts in an order where every op's inputs come before it), netted against what is held.
- *   also: more targets [{ ids, count }] planned in the same pool, after the first (a whole kit: one iron need for the
- *   pickaxe, shield, buckets and flint and steel together, sharing stations, tools and fuel).
+ *   also: more targets [{ ids, count }] planned in the same pool, after the first (a whole kit: one iron need).
  *   held: Map short id -> count. seen: Set of short block/mob ids in view or remembered nearby.
  *   stations: { crafting_table: boolean, furnace: boolean } for one placed within walking reach.
  *   loot: sources from loot-sources.mjs lootSources (chests known, structures to search), nearest first.
  *   gear: { armor (points worn), weapon (best sword or axe tier index held, -1 none) } for built-mob fights.
- *   places: Map short id -> [{ distance, across, drop, enclosed, count }] for seen ids (seenPlaces in obtain-runner);
- *   without it a seen id costs a flat share of an unseen one.
+ *   places: Map short id -> [{ distance, across, drop, enclosed, count }] for seen ids (seenPlaces in obtain-runner).
  *   food: food items the trip still lacks, which a chest visit's price counts (lootVisit).
  * Returns { ops, needs, fuel, unreachable }: unreachable lists ids with no way the body can do.
  */
@@ -418,8 +401,7 @@ export function planObtain({ ids, count, also = [] }, { held = new Map(), seen =
 	}
 	resolveStations();
 	// A partial held input can make a recipe look cheap while its remainder, fuel or station is unavailable.
-	// Retry pricing without consumable discounts; actual held materials still satisfy demand. Keep harvest tools
-	// and stations in the cost context, since they are reusable rather than recipe inputs.
+	// Retry pricing without consumable discounts; actual held materials still satisfy demand.
 	const alternativeCosts = new Map([...held].filter(([id]) => EQUIPMENT.test(id) || STATIONS.has(id)));
 	if (unreachable.size > 0 && costHeld === held && alternativeCosts.size < held.size) {
 		return planObtain({ ids, count, also }, { held, seen, stations, index, coalFirst, dimension, costHeld: alternativeCosts, loot, gear, yields, places, food });
@@ -434,12 +416,8 @@ export function planObtain({ ids, count, also = [] }, { held = new Map(), seen =
 }
 
 /**
- * One chest visit priced against everything this plan still needs from it: the mean count of each wanted item one
- * chest holds (at most the count wanted) times what that item costs the other way, stations taken as built (the plan
- * builds them either way). A visit whose saving beats its walk and opening comes first, even when no single item would
- * pay for it alone (a village chest: a little iron, sometimes a pickaxe). food: food items the trip still lacks (the
- * caller's stock target less what is held); chest food counts at what the cheapest other food costs here, so a village
- * is looted for bread before the trip down rather than climbed back to. Returns a loot need or null.
+ * One chest visit priced against everything this plan still needs from it. A visit whose saving beats its walk and
+ * opening comes first, even when no single item would pay for it alone. Returns a loot need or null.
  */
 function lootVisit(plan, ctx) {
 	const { loot } = ctx;
@@ -458,8 +436,7 @@ function lootVisit(plan, ctx) {
 
 /**
  * What a container would save this plan, for any yield: perItem(id) is the mean count of an item the container holds.
- * Returns (perItem) => { saving, items }: each wanted item at most the count still wanted, times what it costs the
- * other way (stations taken as built), and the trip's missing food at the cheapest other food's cost.
+ * Returns (perItem) => { saving, items }.
  */
 export function lootValuer(plan, { ids, count, also = [], held, seen, index, dimension, costHeld, gear, yields, places, food = 0 }) {
 	const built = new Map(costHeld);
