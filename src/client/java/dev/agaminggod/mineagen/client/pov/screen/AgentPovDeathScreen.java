@@ -9,7 +9,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-/** Vanilla-looking death screen for the viewed agent; it closes when a state arrives without a death. */
+/** Vanilla-looking death screen for the viewed agent; closes when a state arrives without a death. */
 public final class AgentPovDeathScreen extends Screen {
 	private static final int BUTTON_DELAY_TICKS = 20;
 	private static final int RETRY_TICKS = 60;
@@ -93,7 +93,7 @@ public final class AgentPovDeathScreen extends Screen {
 	}
 
 	private void respawn() {
-		// Routed through the server's verified respawn path, never a raw respawn packet for the agent.
+		// Routed through the server's verified respawn path, never a raw respawn packet.
 		OperatorInputSender.sendAction(OperatorAction.RESPAWN, 0, 0, 0);
 		respawnCooldown = RETRY_TICKS;
 		updateButtons();

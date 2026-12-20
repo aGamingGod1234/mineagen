@@ -37,13 +37,10 @@ import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/**
- * Independent, read-only desktop views of the selected bot, drawn in the Minecraft style (game font, dirt
- * background, bevelled panels) and laid out to fit the window without scrollbars. Swing owns its widgets.
- */
+/** Read-only desktop views of the selected bot in the Minecraft style, laid out to fit without scrollbars. */
 public final class LiveAgentWindows {
 	private static final Logger LOGGER = LoggerFactory.getLogger(LiveAgentWindows.class);
-	/** Screen pixels per Minecraft GUI pixel, like the game's GUI scale 2. */
+	/** Screen pixels per Minecraft GUI pixel, like GUI scale 2. */
 	private static final int SCALE = 2;
 	private static final Color CARD = new Color(0, 0, 0, 150), CARD_DONE = new Color(20, 60, 25, 190),
 			CARD_ACTIVE = new Color(70, 60, 10, 190), SELECTED = new Color(0xFFFFFF);
@@ -70,10 +67,10 @@ public final class LiveAgentWindows {
 	private static volatile ParsedView parsedView;
 	private static volatile JsonObject liveDecision;
 	private static volatile String liveDecisionAgent = "";
-	/** The latest validated live view and its agent, for the control center's Now card (any thread). */
+	/** For the control center's Now card (any thread). */
 	private static volatile JsonObject liveView;
 	private static volatile long liveViewAt;
-	/** When the control center last drew: while it is open the live view is fetched even with no desktop window. */
+	/** While the control center is open the live view is fetched even with no desktop window. */
 	private static volatile long watchedAt;
 	private static final long WATCH_GRACE_MS = 2_000L;
 	private static final long LIVE_VIEW_FRESH_MS = 10_000L;
@@ -82,12 +79,12 @@ public final class LiveAgentWindows {
 		return agent != null && agent.agentId().equals(liveDecisionAgent) ? liveDecision : null;
 	}
 
-	/** Called each frame the control center is open, so the selected agent's live view keeps coming. */
+	/** Called each frame the control center is open. */
 	public static void watch() {
 		watchedAt = System.currentTimeMillis();
 	}
 
-	/** The selected agent's live view if one arrived in the last few seconds, else null. */
+	/** Null unless one arrived in the last few seconds. */
 	public static JsonObject liveView(AgentControlAgent agent) {
 		JsonObject view = liveView;
 		return agent != null && agent.agentId().equals(liveDecisionAgent) && view != null
@@ -158,7 +155,7 @@ public final class LiveAgentWindows {
 		if (agent != null) select(agent);
 	}
 
-	/** Display names for the cards; replaceable so the offscreen render check runs without a Minecraft client. */
+	/** Replaceable so the offscreen render check runs without a Minecraft client. */
 	static java.util.function.Function<String, String> names = agentId -> AgentControlClient.snapshot()
 			.flatMap(snapshot -> snapshot.agents().stream().filter(a -> a.agentId().equals(agentId)).findFirst())
 			.map(AgentControlAgent::displayName).orElse(agentId.equals(selected) ? displayName : "");
@@ -220,9 +217,8 @@ public final class LiveAgentWindows {
 
 	public static void accept(LiveTaskViewPayload.Snapshot packet) {
 		if (!packet.agentId().toString().equals(selected)) return;
-		// Cached replay still carries immediate online/offline status. Reuse only an
-		// identical, previously validated full body; events/usage/freshness are included.
-		// Keep validation of changed bodies off the Swing event thread.
+		// Reuse only an identical, already validated body (events, usage and freshness included);
+		// validate changed bodies off the Swing event thread.
 		ParsedView cached = parsedView;
 		final JsonObject parsed;
 		if (cached != null && packet.json().equals(cached.json())) parsed = cached.value();
@@ -234,11 +230,9 @@ public final class LiveAgentWindows {
 			return;
 		}
 		liveDecision = parsed.has("decision") && parsed.get("decision").isJsonObject() ? parsed.getAsJsonObject("decision") : null;
-		// The server replays its cached view while the coordinator is away: only a changed view from an online
-		// coordinator is fresh, as the desktop window judges it, so the Now card never shows an old step as current.
+		// The server replays its cached view while the coordinator is away, so only a changed view from an online
+		// coordinator is fresh; the Now card never shows an old step as current.
 		boolean sameAgent = packet.agentId().toString().equals(liveDecisionAgent);
-		// The first view after a switch is the server's cache, possibly minutes old: fresh only once the coordinator
-		// sends a changed one.
 		if (!packet.online() || !sameAgent) liveViewAt = 0L;
 		else if (!parsed.equals(liveView)) liveViewAt = System.currentTimeMillis();
 		liveView = parsed;
@@ -249,7 +243,7 @@ public final class LiveAgentWindows {
 				long revision = parsed.get("goalRevision").getAsLong(), current = latest.get("goalRevision").getAsLong();
 				if (revision < current || revision == current && parsed.get("generatedAt").getAsLong() < latest.get("generatedAt").getAsLong()) return;
 			}
-			// The server replays its cache while awaiting the coordinator; replay is not fresh coordinator data.
+			// Replay is not fresh coordinator data.
 			if (lastSnapshot == null || !parsed.equals(latest)) receivedAt = System.currentTimeMillis();
 			waitingStatus = "Waiting for live task data";
 			if (parsed.has("roster") && parsed.get("roster").isJsonObject()) roster = parsed.getAsJsonObject("roster");
@@ -432,7 +426,7 @@ public final class LiveAgentWindows {
 		return McUi.GRAY;
 	}
 
-	/** Provider name colour as discovery reports it, so a newly found provider gets its own colour too. */
+	/** As discovery reports it, so a newly found provider gets its own colour too. */
 	private static Color providerColor() {
 		return new Color(dev.agaminggod.mineagen.control.AgentControlCatalog.providerColor(provider));
 	}
@@ -491,7 +485,6 @@ public final class LiveAgentWindows {
 			Graphics2D g = prepare(graphics);
 			int w = getWidth(), h = getHeight(), s = SCALE;
 			McUi.dirtBackground(g, w, h, .25f);
-			// Header bar like a vanilla screen title strip.
 			g.setColor(new Color(0, 0, 0, 120));
 			g.fillRect(0, 0, w, HEADER * s);
 			g.setColor(new Color(255, 255, 255, 40));
@@ -528,7 +521,7 @@ public final class LiveAgentWindows {
 		}
 	}
 
-	/** Step map: laid out by dependency depth and scaled to fit its bounds, so it never needs scrolling. */
+	/** Laid out by dependency depth and scaled to fit, so it never scrolls. */
 	private static final class Graph extends JPanel {
 		private static final int CARD_W = 120, CARD_H = 46, GAP_X = 24, GAP_Y = 14, BAND_GAP = 26; // GUI pixels
 		private static final double MAX_FIT = 2.5;
@@ -711,7 +704,7 @@ public final class LiveAgentWindows {
 		}
 	}
 
-	/** Chat-style event log: newest at the bottom, wraps to the window, wheel scrolls back without a scrollbar. */
+	/** Chat-style log: newest at the bottom, wheel scrolls back without a scrollbar. */
 	private static final class TerminalView extends JPanel {
 		private static final int HEADER = 30, PAD = 6, LINE = 10; // GUI pixels
 		private static final int MIN_LOG_LINES = 6;
@@ -720,7 +713,7 @@ public final class LiveAgentWindows {
 
 		TerminalView() {
 			addMouseWheelListener((MouseWheelEvent e) -> {
-				// Over the card strip the wheel scrolls the cards when they overflow; elsewhere it scrolls the log.
+				// Over an overflowing card strip the wheel scrolls the cards; elsewhere the log.
 				if (e.getY() >= footerTopPx && stripOverflow > 0) stripScroll = Math.max(0, Math.min(stripOverflow, stripScroll + e.getWheelRotation() * UsageCards.LINE * 2));
 				else scrollBack = Math.max(0, scrollBack - e.getWheelRotation() * 3);
 				repaint();
@@ -750,11 +743,11 @@ public final class LiveAgentWindows {
 			McUi.text(g, McUi.ellipsize(displayName, w - PAD * 2), PAD * s, 6 * s, providerColor(), s);
 			String state = state();
 			McUi.text(g, McUi.ellipsize(state + " · " + McUi.ellipsize(string(latest, "goal", "No task"), 400), w - PAD * 2), PAD * s, 18 * s, stateColor(state), s);
-			// Footer: one usage card per agent (click to follow it), then one line per account. Older coordinators
-			// without a roster fall back to the selected agent's token lines.
+			// One usage card per agent (click to follow it), then one line per account;
+			// coordinators without a roster fall back to the selected agent's token lines.
 			int footerY;
 			if (roster != null) {
-				// Full-scale cards; the log shrinks to make room down to MIN_LOG_LINES, then the strip scrolls.
+				// The log shrinks down to MIN_LOG_LINES, then the strip scrolls.
 				int stripW = w - PAD * 2, stripH = UsageCards.height(roster, stripW, false) + 4;
 				int maxFooter = Math.max(LINE * 3, h - HEADER - PAD * 3 - MIN_LOG_LINES * LINE - 8);
 				int footerH = Math.min(stripH, maxFooter);
@@ -769,7 +762,7 @@ public final class LiveAgentWindows {
 				List<UsageCards.Hit> drawn = UsageCards.paint(strip, roster, selected, LiveAgentWindows::agentName, PAD, footerY + 2 - stripScroll, stripW, s, false);
 				strip.dispose();
 				Rectangle visible = new Rectangle(0, footerY * s, getWidth(), footerH * s);
-				// Hits keep only their visible part, so a click on the log above never selects a scrolled-off card.
+				// Hits keep only their visible part, so a click on the log never selects a scrolled-off card.
 				terminalHits = drawn.stream().filter(hit -> hit.bounds().intersects(visible))
 						.map(hit -> new UsageCards.Hit(hit.agentId(), hit.bounds().intersection(visible))).toList();
 				if (stripOverflow > 0) {

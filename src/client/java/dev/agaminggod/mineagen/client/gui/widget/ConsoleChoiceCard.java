@@ -16,10 +16,7 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import com.mojang.blaze3d.platform.InputConstants;
 
-/**
- * A selectable card for one model tool: a colored mark, its name, and one status line (ready or why not, how it
- * signs in, version). The tool's sign-in shows where you pick it, so there is no separate "found" table.
- */
+/** A selectable card for one model tool: its mark, name and one status line; sign-in shows where you pick it. */
 public final class ConsoleChoiceCard extends AbstractWidget implements ConsoleFocusTarget {
 	private final Font font;
 	private final String title;
@@ -47,21 +44,18 @@ public final class ConsoleChoiceCard extends AbstractWidget implements ConsoleFo
 		this.onPress = Objects.requireNonNull(onPress, "onPress must not be null");
 	}
 
-	/**
-	 * Starts the selection accent from nothing. The screen rebuilds its widgets when a tool is picked, so the new
-	 * card fades its accent in and the choice visibly lands; cards rebuilt for other reasons start settled.
-	 */
 	public ConsoleChoiceCard withMark(ConsoleDraw.Icon icon) {
 		this.markIcon = icon;
 		return this;
 	}
 
-	/** Draws the owner's bare logo instead of the tinted glyph square; a mark that is not shipped keeps the glyph. */
+	/** A mark that is not shipped keeps the tinted glyph square. */
 	public ConsoleChoiceCard withBrand(dev.agaminggod.mineagen.client.gui.BrandMarks.Mark brand) {
 		this.brand = brand;
 		return this;
 	}
 
+	/** Starts the accent from nothing so a just-picked card visibly lands; cards rebuilt otherwise start settled. */
 	public ConsoleChoiceCard animateSelection() {
 		pick.toward(0F, 0);
 		return this;

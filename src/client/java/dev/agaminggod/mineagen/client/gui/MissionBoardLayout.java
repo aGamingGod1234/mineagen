@@ -1,10 +1,8 @@
 package dev.agaminggod.mineagen.client.gui;
 
 /**
- * Regions of the control center's one-screen mission board: the agent list on the left, the selected agent's live
- * view across the rest and the task row along the bottom. Where agents run and how they sign in live in a drawer
- * that opens from the header's compute pill over the live view's right side, so the live view keeps the full width
- * at every GUI scale. The header comes from {@link AgentControlLayout}.
+ * Regions of the one-screen mission board: agent list left, live view across the rest, task row along the bottom.
+ * The compute drawer opens over the live view's right side, so the live view keeps the full width at every GUI scale.
  */
 public record MissionBoardLayout(
 		AgentControlLayout shell,
@@ -19,7 +17,7 @@ public record MissionBoardLayout(
 	public static final int DRAWER_MINIMUM = 196;
 	public static final int DRAWER_MAXIMUM = 236;
 	public static final int ROW = 20;
-	/** Below this content width the list shows each agent as its head only: a 1080p screen at GUI scale 4 (480x270). */
+	/** Below this content width the list shows heads only (a 1080p screen at GUI scale 4 is 480x270). */
 	public static final int LIST_COMPACT_BREAKPOINT = 520;
 	public static final int LIST_COMPACT = 30;
 
@@ -27,7 +25,7 @@ public record MissionBoardLayout(
 		return calculate(width, height, 0);
 	}
 
-	/** Never throws: on GUIs below the design minimum every region shrinks but stays ordered and inside the panel. */
+	/** Never throws: below the design minimum every region shrinks but stays ordered and inside the panel. */
 	public static MissionBoardLayout calculate(int width, int height, int bannerInset) {
 		AgentControlLayout shell = AgentControlLayout.calculateBoard(width, height, bannerInset);
 		int left = shell.contentLeft();
@@ -38,7 +36,7 @@ public record MissionBoardLayout(
 		int gap = shell.panelWidth() < 400 ? 10 : 16;
 		boolean compact = contentWidth < LIST_COMPACT_BREAKPOINT;
 		int listWidth = compact ? LIST_COMPACT : Math.min(Math.max(LIST_MINIMUM, contentWidth * 18 / 100), LIST_MAXIMUM);
-		// On a GUI too small for both columns the list keeps a third and the centre the rest.
+		// Too small for both columns: the list keeps a third and the centre the rest.
 		if (contentWidth - listWidth - gap < 120) listWidth = Math.max(0, Math.min(listWidth, contentWidth / 3));
 		int listRight = Math.min(right, left + listWidth);
 		int centreLeft = Math.min(right, listRight + gap);
@@ -54,12 +52,11 @@ public record MissionBoardLayout(
 		return new MissionBoardLayout(shell, list, centre, drawer, task, compact);
 	}
 
-	/** Height the live view takes: the whole column, or its natural height when that is taller and the column scrolls. */
+	/** The whole column, or the natural height when taller (the column then scrolls). */
 	public int liveHeight(int naturalHeight) {
 		return Math.max(centre.height(), naturalHeight);
 	}
 
-	/** How far the centre column scrolls for a live view {@code naturalHeight} tall; 0 when it fits. */
 	public int centreScrollMaximum(int naturalHeight) {
 		return Math.max(0, naturalHeight - centre.height());
 	}

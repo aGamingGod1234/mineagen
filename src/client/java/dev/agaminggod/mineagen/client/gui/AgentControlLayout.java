@@ -3,11 +3,7 @@ package dev.agaminggod.mineagen.client.gui;
 import dev.agaminggod.mineagen.control.AgentRosterFilter;
 import java.util.Objects;
 
-/**
- * Regions of the control center panel. A header row (mark, breadcrumb, link status) sits above one content area
- * and a footer row of actions; wide panels add a context rail beside the content. There is no navigation column:
- * the control center has one section, so the breadcrumb carries where you are.
- */
+/** Regions of the control center panel: header, one content area, footer actions, and a context rail on wide panels. */
 public record AgentControlLayout(
 		int panelLeft,
 		int panelTop,
@@ -38,26 +34,20 @@ public record AgentControlLayout(
 	private static final int REGION_GAP = 16;
 	private static final int ROSTER_FILTER_HEIGHT = 30;
 	private static final int WORKSPACE_ACTION_GAP = 6;
-	/** Content taller than this shows page titles and field labels; shorter panels drop them to fit. */
+	/** Shorter content drops page titles and field labels to fit. */
 	private static final int ROOMY_CONTENT_HEIGHT = 250;
 
-	/**
-	 * Never throws: below the 320x240 design minimum (a 1280x720 window at scale 3 with Force Unicode Font becomes
-	 * scale 4, 320x180) every region shrinks but stays ordered, and pages scroll or drop decoration to fit.
-	 */
+	/** Never throws: below the 320x240 design minimum every region shrinks but stays ordered. */
 	public static AgentControlLayout calculate(int requestedWidth, int requestedHeight) {
 		return calculate(requestedWidth, requestedHeight, 0);
 	}
 
-	/**
-	 * As {@link #calculate(int, int)}, with the content pushed down by {@code bannerInset} so a status banner drawn
-	 * just below the header (from {@code headerBottom + 4}) never overlaps a page's controls or its Now card.
-	 */
+	/** Content pushed down by {@code bannerInset} so a status banner below the header never overlaps it. */
 	public static AgentControlLayout calculate(int requestedWidth, int requestedHeight, int bannerInset) {
 		return calculate(requestedWidth, requestedHeight, bannerInset, MAXIMUM_PANEL_WIDTH, MAXIMUM_PANEL_HEIGHT);
 	}
 
-	/** The mission board's shell: it shows a whole agent at once, so its panel may grow past the forms' reading width. */
+	/** The board shows a whole agent at once, so its panel may grow past the forms' reading width. */
 	public static final int BOARD_PANEL_WIDTH = 920;
 	public static final int BOARD_PANEL_HEIGHT = 500;
 
@@ -73,7 +63,7 @@ public record AgentControlLayout(
 		int panelWidth = Math.max(1, Math.min(maximumWidth, screenWidth - horizontalMargin * 2));
 		int panelLeft = (screenWidth - panelWidth) / 2;
 		int verticalMargin = screenHeight <= 280 ? 4 : OUTER_MARGIN;
-		// On tall GUIs the panel stops growing and centers, so a short form doesn't float above a tall empty sheet.
+		// On tall GUIs the panel stops growing and centers, so a short form doesn't float above an empty sheet.
 		int panelHeight = Math.max(1, Math.min(maximumHeight, screenHeight - verticalMargin * 2));
 		int panelTop = (screenHeight - panelHeight) / 2;
 		int panelRight = panelLeft + panelWidth;
@@ -97,7 +87,7 @@ public record AgentControlLayout(
 		);
 	}
 
-	/** Forms use the whole content width; the panel's own width cap keeps lines a readable length. */
+	/** The panel's own width cap keeps lines a readable length. */
 	public int formWidth() {
 		return contentWidth();
 	}

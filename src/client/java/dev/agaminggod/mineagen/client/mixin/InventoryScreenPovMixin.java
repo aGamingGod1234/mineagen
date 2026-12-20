@@ -11,17 +11,14 @@ import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/**
- * The mirrored agent inventory follows the agent's game mode (never the operator's) and shows the agent's body, not the
- * operator's.
- */
+/** The mirrored inventory follows the agent's game mode and shows the agent's body. */
 @Mixin(InventoryScreen.class)
 abstract class InventoryScreenPovMixin {
 	@WrapOperation(method = {"init", "containerTick"}, at = @At(value = "INVOKE",
 			target = "Lnet/minecraft/client/player/LocalPlayer;hasInfiniteMaterials()Z"))
 	private boolean mineagen$keepMirrorSurvivalLayout(LocalPlayer player, Operation<Boolean> original) {
-		// A spectator's read-only mirror keeps the survival layout. In a takeover the player mixin already answers with
-		// the driven agent's own mode, so a creative agent's inventory opens as its creative inventory.
+		// A spectator's read-only mirror keeps the survival layout; in a takeover the player mixin answers
+		// with the agent's own mode.
 		if (PovScreens.isPovScreen((Screen) (Object) this) && !dev.agaminggod.mineagen.client.pov.PovClient.isTakeover()) {
 			return false;
 		}
