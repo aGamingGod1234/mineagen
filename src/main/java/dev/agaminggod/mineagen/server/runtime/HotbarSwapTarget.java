@@ -30,7 +30,7 @@ public final class HotbarSwapTarget {
 		return spare(inventory.getSelectedSlot(), kinds);
 	}
 
-	static int kind(ItemStack stack) {
+	public static int kind(ItemStack stack) {
 		if (stack.isEmpty()) return EMPTY;
 		if (stack.is(Items.WATER_BUCKET)) return WATER_BUCKET;
 		if (stack.isDamageableItem() || stack.has(DataComponents.TOOL) || stack.has(DataComponents.WEAPON)) return TOOL;

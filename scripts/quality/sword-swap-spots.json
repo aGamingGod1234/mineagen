@@ -296,11 +296,11 @@
 			},
 			{
 				"index": 4,
-				"match": "^Test passed"
+				"match": "^Test failed"
 			},
 			{
 				"index": 5,
-				"match": "^Test failed"
+				"match": "^Test passed"
 			},
 			{
 				"index": 6,
@@ -403,11 +403,11 @@
 			},
 			{
 				"index": 4,
-				"match": "^Test passed"
+				"match": "^Test failed"
 			},
 			{
 				"index": 5,
-				"match": "^Test failed"
+				"match": "^Test passed"
 			},
 			{
 				"index": 6,
@@ -511,11 +511,11 @@
 			},
 			{
 				"index": 4,
-				"match": "^Test passed"
+				"match": "^Test failed"
 			},
 			{
 				"index": 5,
-				"match": "^Test failed"
+				"match": "^Test passed"
 			},
 			{
 				"index": 6,
@@ -615,11 +615,11 @@
 			},
 			{
 				"index": 4,
-				"match": "^Test passed"
+				"match": "^Test failed"
 			},
 			{
 				"index": 5,
-				"match": "^Test failed"
+				"match": "^Test passed"
 			},
 			{
 				"index": 6,
@@ -633,5 +633,116 @@
 				"reasonCode": "ARRIVED"
 			}
 		]
+	},
+	{
+		"name": "sword-bridge-then-lava-plug",
+		"seed": "20261018",
+		"monsters": false,
+		"inventory": [
+			{
+				"item": "minecraft:iron_sword",
+				"count": 1
+			},
+			{
+				"item": "minecraft:iron_pickaxe",
+				"count": 1
+			}
+		],
+		"setup": [
+			"execute in minecraft:the_nether run forceload add 0 0 31 15"
+		],
+		"after": {
+			"ms": 3000,
+			"commands": [
+				"execute in minecraft:the_nether run fill 1 70 5 20 84 11 minecraft:bedrock",
+				"execute in minecraft:the_nether run fill 2 80 8 18 81 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 6 72 8 8 79 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 11 80 8 12 81 8 minecraft:glowstone",
+				"execute in minecraft:the_nether run fill 13 80 8 13 81 8 minecraft:lava",
+				"item replace entity Probe inventory.0 with minecraft:cobblestone 32",
+				"execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+			]
+		},
+		"probe": [
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air run time query gametime",
+			"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+			"execute if items entity Probe inventory.0 minecraft:cobblestone",
+			"data get entity Probe SelectedItemSlot",
+			"execute in minecraft:the_nether if block 13 81 8 minecraft:lava"
+		],
+		"budgetMs": 80000,
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 10.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 60000
+					}
+				}
+			},
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 16.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 20000
+					}
+				}
+			}
+		],
+		"watch": {
+			"ms": 250,
+			"commands": [
+				"data get entity Probe SelectedItemSlot",
+				"execute if items entity Probe weapon.mainhand minecraft:iron_sword",
+				"execute if items entity Probe weapon.mainhand minecraft:cobblestone",
+				"execute if items entity Probe hotbar.* minecraft:cobblestone",
+				"execute in minecraft:the_nether if block 12 81 8 minecraft:lava",
+				"execute in minecraft:the_nether if block 11 81 8 minecraft:air"
+			]
+		},
+		"finalProbe": [
+			"execute if items entity Probe hotbar.* minecraft:iron_sword",
+			"execute if items entity Probe hotbar.* minecraft:cobblestone",
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air",
+			"execute in minecraft:the_nether if block 12 81 8 minecraft:lava",
+			"execute in minecraft:the_nether if block 11 80 8 minecraft:lava"
+		],
+		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "^Test passed"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed. Count: (1?[0-9]|2[0-8])$"
+			},
+			{
+				"index": 2,
+				"match": "^Test failed"
+			}
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		],
+		"note": "After #457 review: a bridge from main-inventory blocks, then a second trip tunnels through glowstone (it drops dust, not a block) into lava behind it. Pass: no damage, the bridge is built, the sword is on the hotbar, and the lava was plugged with cobblestone from the hotbar (fewer than the 29 left after the bridge)."
 	}
 ]

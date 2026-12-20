@@ -12,7 +12,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-/** Travel gives back what it took to dig, by pickaxe or by hand, unless something else changed it, and forgets its own choice. */
+/** Travel gives back what it took to dig or build, unless something else changed it, keeps build blocks on the hotbar, and forgets its own choice. */
 public final class DigSlotVerification {
 	private static final int SWORD = 0, BOW = 1, PLAIN = 2, PICKAXE = 3, COBBLESTONE = 5, BACKPACK_PICK = 20, SPARE_PICK = 27;
 	private static int assertions;
@@ -191,8 +191,8 @@ public final class DigSlotVerification {
 	}
 
 	/**
-	 * A build move (bridge, fill, pillar) whose blocks come from the main inventory swaps them over the held sword, the same
-	 * way a dig swaps a pickaxe in; letting go gives the sword back. A swap the put-back must not make fails the test.
+	 * A build move (bridge, fill, pillar) whose blocks come from the main inventory swaps them into a spare hotbar slot,
+	 * not over the held sword, and they stay there for the lava plug and seal. A swap the put-back must not make fails the test.
 	 */
 	private static void verifyPlacing(Inventory inventory) {
 		DigSlot dig = new DigSlot();
@@ -204,60 +204,74 @@ public final class DigSlotVerification {
 		};
 		DigSlot.Swap untouched = (source, hotbar) -> { throw new AssertionError("a slot that must stay was swapped"); };
 
-		// Blocks from the pack swapped over the sword, some of them placed: the sword comes back, the rest go to the pack.
+		// Blocks from the pack go to an empty hotbar slot and some are placed: the sword never moved, the selection
+		// returns to it, and the blocks stay on the hotbar.
 		packBlocks(inventory, dig, swap);
-		inventory.getItem(SWORD).shrink(3);
-		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(BACKPACK_PICK).is(Items.COBBLESTONE)
-				&& inventory.getItem(BACKPACK_PICK).getCount() == 29 && inventory.getSelectedSlot() == SWORD, "the sword comes back after a bridge from pack blocks");
+		check(inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(PLAIN).is(Items.COBBLESTONE), "build blocks went to the empty slot, not over the sword");
+		inventory.getItem(PLAIN).shrink(3);
+		check(dig.restore(inventory, untouched) && inventory.getSelectedSlot() == SWORD && inventory.getItem(PLAIN).getCount() == 29
+				&& inventory.getItem(BACKPACK_PICK).isEmpty(), "after a bridge the selection returns to the sword and the blocks stay on the hotbar");
 
-		// Every block placed, the slot empty: the sword still comes back.
+		// The first stack ran out and a second pack stack took the emptied slot: it stays on the hotbar too.
 		packBlocks(inventory, dig, swap);
-		inventory.setItem(SWORD, ItemStack.EMPTY);
-		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(BACKPACK_PICK).isEmpty(),
-				"the sword comes back after the blocks ran out");
-
-		// The first stack ran out mid-bridge and travel swapped a second pack stack into the emptied slot: the sword still
-		// comes back, and what is left of the second stack goes to the sword's old main-inventory slot.
-		packBlocks(inventory, dig, swap);
-		inventory.setItem(SWORD, ItemStack.EMPTY);
+		inventory.setItem(PLAIN, ItemStack.EMPTY);
 		inventory.setItem(SPARE_PICK, new ItemStack(Items.DIRT, 2));
-		dig.switching(inventory);
-		swap.swap(SPARE_PICK, SWORD);
-		dig.swapped(inventory, SPARE_PICK, SWORD);
-		dig.chose(SWORD);
-		inventory.getItem(SWORD).shrink(1);
-		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(BACKPACK_PICK).is(Items.DIRT)
-				&& inventory.getItem(BACKPACK_PICK).getCount() == 1 && inventory.getItem(SPARE_PICK).isEmpty() && inventory.getSelectedSlot() == SWORD,
-				"after a second stack took over the emptied slot the sword still comes back");
+		build(inventory, dig, swap, SPARE_PICK, PLAIN);
+		inventory.getItem(PLAIN).shrink(1);
+		check(dig.restore(inventory, untouched) && inventory.getSelectedSlot() == SWORD && inventory.getItem(PLAIN).is(Items.DIRT)
+				&& inventory.getItem(SWORD).is(Items.IRON_SWORD), "after a second stack took over the slot it stays on the hotbar");
 
-		// A fight or the model put the sword back itself before travel let go: nothing more is swapped.
-		packBlocks(inventory, dig, swap);
-		swap.swap(BACKPACK_PICK, SWORD);
-		check(!dig.restore(inventory, untouched) && inventory.getItem(SWORD).is(Items.IRON_SWORD), "a sword already back is left alone");
-
-		// Blocks already on the hotbar: only the selection moved, and it returns to the sword with no swap.
+		// No empty slot, so the blocks pushed out a plain item: the blocks stay, the plain item stays in the pack.
 		inventory.clearContent();
 		inventory.setItem(SWORD, new ItemStack(Items.IRON_SWORD));
-		inventory.setItem(COBBLESTONE, new ItemStack(Items.COBBLESTONE, 32));
+		inventory.setItem(PLAIN, new ItemStack(Items.NETHERRACK));
+		inventory.setItem(BACKPACK_PICK, new ItemStack(Items.COBBLESTONE, 32));
 		inventory.setSelectedSlot(SWORD);
-		dig.switching(inventory);
-		dig.chose(COBBLESTONE);
-		inventory.setSelectedSlot(COBBLESTONE);
-		check(dig.restore(inventory, untouched) && inventory.getSelectedSlot() == SWORD && inventory.getItem(COBBLESTONE).is(Items.COBBLESTONE),
-				"after building from hotbar blocks the selection returns to the sword");
+		build(inventory, dig, swap, BACKPACK_PICK, PLAIN);
+		check(dig.restore(inventory, untouched) && inventory.getItem(PLAIN).is(Items.COBBLESTONE) && inventory.getItem(BACKPACK_PICK).is(Items.NETHERRACK)
+				&& inventory.getSelectedSlot() == SWORD, "blocks over a plain item stay on the hotbar");
+
+		// Only gear on the hotbar, so the blocks had to go over the sword: the sword comes back as after a dig.
+		inventory.clearContent();
+		inventory.setItem(SWORD, new ItemStack(Items.IRON_SWORD));
+		inventory.setItem(BACKPACK_PICK, new ItemStack(Items.COBBLESTONE, 32));
+		inventory.setSelectedSlot(SWORD);
+		build(inventory, dig, swap, BACKPACK_PICK, SWORD, true);
+		inventory.getItem(SWORD).shrink(3);
+		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(BACKPACK_PICK).getCount() == 29,
+				"blocks that had to go over the sword give it back");
+
+		// A dig's pickaxe from the pack broke, and the build then filled that emptied slot with blocks: the sword comes back.
+		backpackDig(inventory, dig, swap);
+		inventory.setItem(SWORD, ItemStack.EMPTY);
+		inventory.setItem(SPARE_PICK, new ItemStack(Items.COBBLESTONE, 32));
+		build(inventory, dig, swap, SPARE_PICK, SWORD);
+		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(BACKPACK_PICK).is(Items.COBBLESTONE),
+				"blocks in a slot a broken pickaxe emptied give the sword back");
 		inventory.clearContent();
 	}
 
-	/** Sword held in hotbar slot 0, cobblestone only in the main inventory: a build move swaps it in and selects it. */
+	/** Sword held in hotbar slot 0, cobblestone only in the main inventory: a build move swaps it into an empty hotbar slot. */
 	private static void packBlocks(Inventory inventory, DigSlot dig, DigSlot.Swap swap) {
 		inventory.clearContent();
 		inventory.setItem(SWORD, new ItemStack(Items.IRON_SWORD));
 		inventory.setItem(BACKPACK_PICK, new ItemStack(Items.COBBLESTONE, 32));
 		inventory.setSelectedSlot(SWORD);
+		build(inventory, dig, swap, BACKPACK_PICK, PLAIN);
+	}
+
+	/** Travel's build move swaps main-inventory slot {@code source} into hotbar slot {@code hotbar} and selects it. */
+	private static void build(Inventory inventory, DigSlot dig, DigSlot.Swap swap, int source, int hotbar) {
+		build(inventory, dig, swap, source, hotbar, false);
+	}
+
+	/** As above; {@code gear}: the hotbar slot held a weapon or tool before the swap. */
+	private static void build(Inventory inventory, DigSlot dig, DigSlot.Swap swap, int source, int hotbar, boolean gear) {
 		dig.switching(inventory);
-		swap.swap(BACKPACK_PICK, SWORD);
-		dig.swapped(inventory, BACKPACK_PICK, SWORD);
-		dig.chose(SWORD);
+		swap.swap(source, hotbar);
+		dig.placing(inventory, source, hotbar, gear);
+		dig.chose(hotbar);
+		inventory.setSelectedSlot(hotbar);
 	}
 
 	/** Sword held in hotbar slot 0, a pickaxe in the main inventory: travel swaps it in and selects it. */
