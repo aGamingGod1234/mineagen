@@ -6,7 +6,8 @@ import test from 'node:test';
 import { parseCommands, runQueue } from '../../scripts/quality/lib/room-batch-core.mjs';
 import { runBatch } from '../../scripts/quality/lib/room-batch-run.mjs';
 import { cardLine, cardWatch, interleaveCopies, roomCardProblems } from '../../scripts/quality/lib/room-card.mjs';
-import { judgeSequence, makeRule } from '../../scripts/quality/lib/sequential.mjs';
+import { cardHash, judgeSequence, makeRule } from '../../scripts/quality/lib/sequential.mjs';
+import { readPairs, writeLock } from '../../scripts/quality/verdict.mjs';
 
 const LINE = 'node scripts/quality/test-build-live.mjs scripts/quality/carve-hidden-fluid-spots.json $OUT $JAR --descriptive';
 const CARD = { question: 'Does the new arm pass the room more often?', stage: 'test room', pairing: 'room copy', metric: { kind: 'pass' },
@@ -139,7 +140,7 @@ test('a change that ties every pair stops without a PASS, and a batch too short 
 		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 1, out: short, pollMs: 1, log: () => {},
 			card: { watch: cardWatch({ card: CARD, newArm: 'new', oldArm: 'old', out: short }), line: report => cardLine(report, CARD) } });
 		assert.equal(result.verdict.verdict, 'RUNNING');
-		assert.match(result.text, /ran out of copies before a verdict/);
+		assert.match(result.text, /no verdict: the batch ran out of copies before the card's next look \(invalid or lost copies use up pairs\); a new batch under the same card starts its count again, so list more spare copies beyond maxPairs/);
 	} finally { await rm(short, { recursive: true, force: true }); }
 });
 
@@ -350,4 +351,156 @@ test('copies the queue leaves lost at the end, never settled, count in the final
 		assert.deepEqual([result.verdict.unknownPairs, result.verdict.losses], [1, 0]);
 		assert.ok(result.verdict.wins >= 8, JSON.stringify(result.verdict));
 	} finally { await rm(out, { recursive: true, force: true }); }
+});
+
+// The pairs an all-win reading needs for CARD's PASS.
+const passAt = () => judgeSequence(makeRule(CARD), Array(30).fill(1)).pairs;
+const exists = file => readFile(file).then(() => true, () => false);
+
+test('a user stop never locks a verdict chosen by the copies still playing, live and in verdict.mjs judge alike', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-card-stop-'));
+	try {
+		// The reviewer's case: 10 copies on 2 machines, the new arm wins every copy, a.c1 (first in plan order) still
+		// playing when the user stops the batch after the other 9 are home.
+		const names = Array.from({ length: 10 }, (_, i) => `a.c${i + 1}`);
+		await writeFile(path.join(out, 'commands.txt'), lineText(names));
+		const rooms = parseCommands(lineText(names), ['new', 'old']);
+		const base = scriptedPool(out, (name, arm) => arm === 'new');
+		const controller = new AbortController();
+		const pool = { ...base.pool, async poll(vm, roomName) { return roomName === 'a.c1' ? 'running' : 'done'; } };
+		const inner = cardWatch({ card: CARD, newArm: 'new', oldArm: 'old', out });
+		const watch = { ...inner, update: async (planned, settled) => { const read = await inner.update(planned, settled); if (settled.size === 9) controller.abort(); return read; } };
+		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 2, out, pollMs: 1, retryMs: 1, log: () => {}, signal: controller.signal,
+			card: { watch, line: report => cardLine(report, CARD) } });
+		assert.deepEqual(result.outcomes.filter(outcome => outcome.room === 'a.c1').map(outcome => [outcome.lost, outcome.reason]), [[true, 'batch stopped']]);
+		assert.deepEqual([result.verdict.verdict, result.verdict.pairs, result.verdict.userStopped], ['RUNNING', 0, true], JSON.stringify(result.verdict));
+		assert.match(result.text, /no verdict: the batch was stopped before the card's next look, and a stop locks none/);
+		assert.equal(await exists(path.join(out, 'verdict-lock.json')), false, 'the stop locked no verdict');
+		// verdict.mjs judge on the folder, as room-batch.mjs leaves it after the stop, reads to a.c1 and stops there too.
+		await writeFile(path.join(out, 'batch.json'), JSON.stringify({ rooms: names, outcomes: result.outcomes }));
+		const judged = await judgeFolder(out);
+		assert.match(judged.stdout, /^RUNNING/);
+		assert.match(judged.stdout, /reading stops at a\.c1 \(cut short when the batch was stopped\)/);
+		assert.equal(await exists(path.join(out, 'verdict-lock.json')), false, 'judge locked no verdict either');
+	} finally { await rm(out, { recursive: true, force: true }); }
+});
+
+test('a stop after the verdict keeps it, and a copy lost on both tries before the stop stays one unknown pair in verdict.mjs judge', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-card-stop-after-'));
+	try {
+		const names = Array.from({ length: 20 }, (_, i) => `a.c${i + 1}`);
+		await writeFile(path.join(out, 'commands.txt'), lineText(names));
+		const rooms = parseCommands(lineText(names), ['new', 'old']);
+		const base = scriptedPool(out, (name, arm) => arm === 'new');
+		const controller = new AbortController();
+		// a.c2's copy fails on both tries; every other copy is a win. The user stops the batch as the verdict lands.
+		const pool = { ...base.pool, async fetch(vm, roomName, roomsDir) { if (roomName === 'a.c2') throw new Error('archive cut'); return base.pool.fetch(vm, roomName, roomsDir); } };
+		const inner = cardWatch({ card: CARD, newArm: 'new', oldArm: 'old', out });
+		const watch = { ...inner, update: async (planned, settled) => { const read = await inner.update(planned, settled); if (inner.reached()) controller.abort(); return read; } };
+		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 2, out, pollMs: 1, retryMs: 1, log: () => {}, signal: controller.signal,
+			card: { watch, line: report => cardLine(report, CARD) } });
+		assert.deepEqual([result.verdict.verdict, result.verdict.unknownPairs, result.verdict.userStopped], ['PASS', 1, false]);
+		assert.deepEqual(result.outcomes.filter(outcome => outcome.room === 'a.c2').map(outcome => [outcome.lost, outcome.reason]), [[true, 'copy failed: archive cut']]);
+		await writeFile(path.join(out, 'batch.json'), JSON.stringify({ rooms: names, outcomes: result.outcomes }));
+		const unlocked = await judgeFolder(out, { lock: false });
+		assert.match(unlocked.stdout, new RegExp(`^PASS: .*\\n${result.verdict.pairs} pairs at the last look \\(${result.verdict.wins} won, 0 lost, 0 tied; 1 unknown, not counted\\)`));
+	} finally { await rm(out, { recursive: true, force: true }); }
+});
+
+test('a copy lost after the verdict brings up no replacement machine', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-card-no-replace-'));
+	try {
+		const rooms = commands(['a'], 30);
+		const at = passAt();
+		const late = `a.c${at + 1}`, last = `a.c${at}`;
+		const base = scriptedPool(out, (name, arm) => arm === 'new');
+		let created = 0, createdAfter = 0, failed = false;
+		const inner = cardWatch({ card: CARD, newArm: 'new', oldArm: 'old', out });
+		// The copy just past the verdict is playing when the verdict lands, then its fetch fails once.
+		const pool = { ...base.pool,
+			async create() { created++; if (inner.reached()) createdAfter++; return base.pool.create(); },
+			async poll(vm, roomName) {
+				if (roomName === last && !base.started.includes(late)) return 'running';
+				if (roomName === late && !inner.reached()) return 'running';
+				return 'done';
+			},
+			async fetch(vm, roomName, roomsDir) { if (roomName === late && !failed) { failed = true; throw new Error('archive cut'); } return base.pool.fetch(vm, roomName, roomsDir); } };
+		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 2, out, pollMs: 1, retryMs: 1, log: () => {},
+			card: { watch: inner, line: report => cardLine(report, CARD) } });
+		assert.deepEqual([result.verdict.verdict, result.verdict.pairs, failed], ['PASS', at, true]);
+		assert.equal(created, 2);
+		assert.equal(createdAfter, 0, 'no machine is created after the verdict');
+		assert.deepEqual(result.outcomes.filter(outcome => outcome.room === late).map(outcome => [Boolean(outcome.skipped), outcome.attempts]), [[true, 1]]);
+	} finally { await rm(out, { recursive: true, force: true }); }
+});
+
+test('the verdict\'s unknown count is the pairs it read, not lost copies past it in the same reading', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-card-unknown-'));
+	try {
+		const at = passAt();
+		const names = Array.from({ length: 25 }, (_, i) => `a.c${i + 1}`);
+		await writeFile(path.join(out, 'commands.txt'), lineText(names));
+		const rooms = parseCommands(lineText(names), ['new', 'old']);
+		// The bot's case: the winning copies and four lost copies after them settle before one reading.
+		const settled = new Map();
+		for (const room of rooms.slice(0, at)) { await writeRoom(out, room.room, (name, arm) => arm === 'new'); settled.set(room.room, { lost: false }); }
+		for (const room of rooms.slice(at, at + 4)) settled.set(room.room, { lost: true, reason: 'machine gone' });
+		const watch = cardWatch({ card: CARD, newArm: 'new', oldArm: 'old', out });
+		await watch.update(rooms, settled);
+		const report = watch.report({ skipped: 25 - settled.size });
+		assert.deepEqual([report.verdict, report.pairs, report.unknownPairs], ['PASS', at, 0]);
+		const lock = Object.values(JSON.parse(await readFile(path.join(out, 'verdict-lock.json'), 'utf8')))[0];
+		assert.equal(lock.unknown, report.unknownPairs, 'the summary and the lock count the same unknown pairs');
+	} finally { await rm(out, { recursive: true, force: true }); }
+});
+
+test('a verdict already locked on the folder stands: the batch reports it under its own card, as verdict.mjs judge does', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-card-held-'));
+	try {
+		const names = Array.from({ length: 25 }, (_, i) => `a.c${i + 1}`);
+		await writeFile(path.join(out, 'commands.txt'), lineText(names));
+		const rooms = parseCommands(lineText(names), ['new', 'old']);
+		// A reader with another card locked INCONCLUSIVE on one pair while the batch played.
+		const other = { ...CARD, question: 'One look only', maxPairs: 1, minPairs: 1, wave: 1 };
+		await writeRoom(out, 'a.c1', (name, arm) => arm === 'new');
+		const early = await readPairs(out, { newArm: 'new', oldArm: 'old', metric: CARD.metric, live: { names, settled: ['a.c1'], lost: [] } });
+		const heldResult = { verdict: 'INCONCLUSIVE', why: 'one look only', pairs: 1, wins: 1, losses: 0, ties: 0, consumed: 1, signP: 1 };
+		assert.equal(await writeLock({ source: out, newArm: 'new', oldArm: 'old' }, other, heldResult, early), null);
+		const before = await readFile(path.join(out, 'verdict-lock.json'), 'utf8');
+		const logs = [];
+		const watch = cardWatch({ card: CARD, newArm: 'new', oldArm: 'old', out, log: line => logs.push(line) });
+		const settled = new Map();
+		for (const room of rooms) {
+			await writeRoom(out, room.room, (name, arm) => arm === 'new');
+			settled.set(room.room, { lost: false });
+			await watch.update(rooms, settled);
+			if (watch.reached()) break;
+		}
+		const report = watch.report({ skipped: 25 - settled.size });
+		assert.deepEqual([report.verdict, report.pairs, report.wins, report.lockedEarlier, report.lockedCard, report.lockedCardDiffers], ['INCONCLUSIVE', 1, 1, true, cardHash(other), true]);
+		assert.equal(settled.size, passAt(), 'the batch stops where its own card stopped');
+		assert.match(cardLine(report, CARD), new RegExp(`INCONCLUSIVE on new v old after 1 pairs .*; this folder already held this verdict, locked under card ${cardHash(other)}, and it stands`));
+		assert.ok(logs.some(line => /already holds a verdict/.test(line)), logs.join('\n'));
+		assert.equal(await readFile(path.join(out, 'verdict-lock.json'), 'utf8'), before, 'the lock is never rewritten');
+		const judged = await judgeFolder(out);
+		assert.match(judged.stdout, /^INCONCLUSIVE/);
+	} finally { await rm(out, { recursive: true, force: true }); }
+});
+
+test('a card reading that throws is logged and the next update still reads', async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'room-card-chain-'));
+	try {
+		const out = path.join(dir, 'batch');
+		const rooms = commands(['a'], 2);
+		const logs = [];
+		const watch = cardWatch({ card: CARD, newArm: 'new', oldArm: 'old', out, log: line => logs.push(line) });
+		// The folder is not there yet: this reading throws, and the update still resolves.
+		const failed = await watch.update(rooms, new Map());
+		assert.equal(failed, null);
+		assert.match(logs.join('\n'), /card verdict failed/);
+		await mkdir(out);
+		await writeRoom(out, 'a.c1', (name, arm) => arm === 'new');
+		const read = await watch.update(rooms, new Map([['a.c1', { lost: false }]]));
+		assert.deepEqual([read?.pairsRead, read?.pairsDecided], [1, 1]);
+	} finally { await rm(dir, { recursive: true, force: true }); }
 });
