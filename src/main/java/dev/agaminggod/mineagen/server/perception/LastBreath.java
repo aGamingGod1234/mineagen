@@ -9,12 +9,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Where the eyes last breathed and the eye cells the body has swum through under water since: a diver's way back to
- * air. The seen-air search reaches 8 blocks across and seen cells fade, so a body that swam further along a flooded
- * tunnel into a sealed pocket knows of no air at all, though it came from some; a player swims back the way they came.
- * The trail is the body's own movement, so it needs no sight: it starts again at each breath, cuts a loop when the
- * body swims back over its own track, and is dropped when the body jumps further than one tick's swim (a teleport),
- * dies, changes dimension, or has swum further than any breath lasts.
+ * Where the eyes last breathed and the eye cells swum through under water since: a diver's way back to air, which
+ * needs no sight. The trail restarts at each breath, cuts loops, and is dropped on a teleport, death, dimension change
+ * or a swim longer than any breath lasts.
  */
 public final class LastBreath {
 	/** Eye cells kept since the breath: past this the way back is longer than a full breath and no help. */
@@ -36,20 +33,14 @@ public final class LastBreath {
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> PLAYERS.clear());
 	}
 
-	/**
-	 * The eye cells from the eye's own cell back to the cell it last breathed in (that cell last), or an empty list when
-	 * the eyes are in air or the way back is not known.
-	 */
+	/** Eye cells from the eye's cell back to where it last breathed (that cell last); empty when in air or unknown. */
 	public static List<BlockPos> wayBack(ServerPlayer player) {
 		LastBreath memory = PLAYERS.get(player.getUUID());
 		if (memory == null || !player.isUnderWater()) return List.of();
 		return memory.wayBack(BlockPos.containing(player.getEyePosition()), player.level().dimension().identifier().toString());
 	}
 
-	/**
-	 * Drops the way back until the next breath: a swim back that stalled (gravel fell into the passage, a mob blocks it)
-	 * would only be chosen again by the next firing, while the duck-out or the rise beside the ceiling is never tried.
-	 */
+	/** Drops the way back until the next breath, so a stalled swim back is not chosen again over ducking out or rising. */
 	public static void forget(ServerPlayer player) {
 		LastBreath memory = PLAYERS.get(player.getUUID());
 		if (memory != null) memory.forget();
@@ -65,12 +56,10 @@ public final class LastBreath {
 		step(BlockPos.containing(player.getEyePosition()), player.isUnderWater(), player.level().dimension().identifier().toString());
 	}
 
-	/** One tick's sample: the eye cell, whether the eyes are under water, and the dimension. */
 	void step(BlockPos eye, boolean underWater, String dimensionId) {
 		if (!dimensionId.equals(dimension)) { forget(); dimension = dimensionId; }
 		if (!underWater) {
-			// The underwater flag can lag one cell at a dry doorway. Retain the last adjacent
-			// breath in case this sample is already on the flooded side of the threshold.
+			// The underwater flag can lag one cell at a dry doorway; keep the last adjacent breath.
 			BlockPos last = trail.size() == 1 ? trail.getFirst() : null;
 			if (!eye.equals(last)) previousBreath = last != null && last.getY() == eye.getY()
 					&& last.distManhattan(eye) == 1 ? last : null;

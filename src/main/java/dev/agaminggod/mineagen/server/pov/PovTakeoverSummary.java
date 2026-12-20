@@ -78,11 +78,7 @@ public final class PovTakeoverSummary {
 		);
 	}
 
-	/**
-	 * Plain-language report for the model, at most {@value #MAX_LENGTH} characters. Unchanged parts are omitted.
-	 * Item changes list gains before losses, each largest first. Duration, movement, vitals and deaths always fit;
-	 * items and events share the rest, events keeping up to two fifths of it, and are shortened with "and N more".
-	 */
+	/** Duration, movement, vitals and deaths always fit; items and events share the rest of {@value #MAX_LENGTH}. */
 	public static String describe(
 			Snapshot start,
 			Snapshot end,
@@ -195,10 +191,7 @@ public final class PovTakeoverSummary {
 		return events;
 	}
 
-	/**
-	 * Joins as many whole entries as fit in budget, ending with "and N more" when some had to be dropped. When not
-	 * even one fits, the first entry is shortened instead so a long single event is not lost entirely.
-	 */
+	/** Whole entries plus "and N more"; when none fits, the first is shortened so a long event is not lost. */
 	private static String fit(String label, String separator, List<String> entries, int budget) {
 		if (entries.isEmpty()) return "";
 		int limit = Math.min(entries.size(), MAX_LIST_ENTRIES);

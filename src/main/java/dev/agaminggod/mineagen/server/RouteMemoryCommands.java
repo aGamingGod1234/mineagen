@@ -15,9 +15,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Save-point setup: {@code mineagen route remember <player> <the_nether> <x y z;x y z;...>} adds footsteps the player
- * walked, in order, and {@code mineagen route portal <player> <dimension> <x> <y> <z>} the portal it came through. A save
- * point's world is regenerated from the seed, so these commands are how it carries the walked way home.
+ * Save-point setup: {@code mineagen route remember} adds walked footsteps and {@code mineagen route portal} the portal
+ * the player came through. A save point's world is regenerated from the seed, so this is how it keeps the way home.
  */
 final class RouteMemoryCommands {
 	/** Footsteps per command: a command line holds at most 32,500 characters. */

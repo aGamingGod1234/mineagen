@@ -101,7 +101,6 @@ const REVISION_GUARDED_OUTBOUND_TYPES = new Set(['agent_ready', 'planning_state'
 const TERMINAL_ACTION_STATES = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
 // Snapshots that the next message of the same type supersedes. Once ready, a payload of one of these that fails validation
 // is dropped and reported instead of closing the session: a reconnect cannot cure an emitter and schema that disagree.
-// It still closes after MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS of that agent's snapshots of that type fail in a row.
 const SUPERSEDED_INBOUND_TYPES = new Set(['observation', 'action_progress']);
 const MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS = 8;
 // Only these errors supply a repair that removes schema drift from a private validation copy.
@@ -113,8 +112,7 @@ const MAX_TRACKED_TERMINAL_ACTION_IDS = 4_096;
 const DEFAULT_INBOUND_DISPATCH_BATCH = 32;
 const INSPECTION_OUTBOUND_TYPES = new Set(['inspection_request', 'request_observation']);
 const RESERVED_OUTBOUND_TYPES = new Set(['agent_ready', 'goal_completed', 'conversation_wake_ack', 'action_command', 'action_cancel', 'action_result_ack', 'agent_error', 'heartbeat']);
-// Keep the existing ordinary capacity, plus bounded room for readiness, command,
-// cancellation and acknowledgement even when inspections occupy every ordinary slot.
+// Bounded room for readiness, command, cancellation and acknowledgement even when inspections occupy every ordinary slot.
 const AGENT_CONTROL_RESERVE = 4;
 const CONNECTION_CONTROL_RESERVE = 64;
 const OUTBOUND_CONTROL_BURST = 4;
@@ -143,10 +141,7 @@ function waitingValue(value) {
 	return value;
 }
 
-/**
- * The display-safe form of a step status, clipped to STEP_STATUS_MAX_LENGTH UTF-16 units without ending on a high
- * surrogate. '' means no status. MultiplexedServerBridge.sanitizeStepStatus mirrors this loop exactly.
- */
+/** Clipped without ending on a high surrogate; MultiplexedServerBridge.sanitizeStepStatus mirrors this loop exactly. */
 export function sanitizeStepStatus(value) {
 	const raw = typeof value === 'string' ? value : value == null ? '' : String(value);
 	let out = '';
@@ -574,8 +569,7 @@ function normalizeProtocolV2Payload(type, value) {
 			};
 		}
 		case 'reflex_update': {
-			// The model's complete reflex rule set for one agent; reflexes.mjs validated each rule. Not revision guarded:
-			// rules outlive goal revisions.
+			// reflexes.mjs validated each rule. Not revision guarded: rules outlive goal revisions.
 			exactKeys(value, ['revision', 'rules', 'yield'], ['revision', 'rules', 'yield'], type);
 			const rules = boundedArray(value.rules, 'rules', MAX_REFLEX_RULES);
 			if (!rules.every(isPlainObject) || Buffer.byteLength(JSON.stringify(rules)) > 16_384) throw new ProtocolV2Error('INVALID_PAYLOAD', 'Invalid reflex rules');
@@ -885,8 +879,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 						this.#drainInbound();
 						if (this.#inboundEntries.size >= this.#inboundConnectionQueueCap
 								|| (this.#inboundQueuedByAgent.get(value?.agentId) ?? 0) >= this.#inboundAgentQueueCap) {
-							// A TCP chunk is not a work batch. Let already-resolved waitUntil
-							// work finish while reads are paused before applying the hard cap.
+							// Let already-resolved waitUntil work finish while reads are paused before applying the hard cap.
 							socket.pause?.();
 							this.#inboundReadPaused = true;
 							await new Promise((resolve) => setImmediate(resolve));
@@ -918,8 +911,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 			if (!SUPERSEDED_INBOUND_TYPES.has(header.type)) throw error;
 			payloadError = error;
 			if (SCHEMA_DRIFT_REPAIRS.has(error)) {
-				// Revalidate a private copy after discarding only explicitly classified drift. This copy is never
-				// delivered: the whole snapshot is rejected below.
+				// This copy is never delivered: the whole snapshot is rejected below.
 				const payload = structuredClone(value.payload);
 				for (;;) {
 					try {
@@ -934,8 +926,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 				}
 			}
 			if (envelope === undefined) {
-				// A malformed or oversized known fact. The guards below still need a valid goal revision, which
-				// they read straight from the raw payload, so a missing or bad revision stays fatal.
+				// The guards below still need a valid goal revision, so a missing or bad revision stays fatal.
 				corruptSnapshot = true;
 				envelope = { ...header, payload: { goalRevision: value.payload.goalRevision } };
 			}
@@ -997,8 +988,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 				this.#snapshotRejectionStreaks.delete(streak);
 				if (this.#snapshotRejectionStreaks.size >= MAX_TRACKED_PAYLOAD_REJECTIONS) this.#snapshotRejectionStreaks.delete(this.#snapshotRejectionStreaks.keys().next().value);
 				this.#snapshotRejectionStreaks.set(streak, inARow);
-				// The server counted the dropped observation as delivered, so a wake it carried (a creeper starting to swell)
-				// would never come again. Ask it to announce every current threat again: once now, and once more after the fault clears.
+				// The server counted the dropped observation as delivered, so a wake it carried (a creeper starting to swell) would never come again.
 				if (envelope.type === 'observation') {
 					const pending = this.#resyncRequested.get(envelope.agentId);
 					if (pending === undefined) {
@@ -2338,8 +2328,7 @@ function normalizeObservation(value) {
 function reflexStatusObservation(value) {
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'reflexes must be an object');
 	exactKeys(value, ['revision', 'firing', 'rules', 'events', 'error'], ['revision', 'rules', 'events'], 'reflexes');
-	// Reflex free text only describes (why a rule sleeps, what a firing did): an over-long one is trimmed, not a reason to
-	// refuse the whole observation.
+	// Reflex free text only describes: an over-long one is trimmed, not a reason to refuse the whole observation.
 	const text = (row, key, maximum) => row[key] === undefined ? {} : { [key]: boundedText(clipText(row[key], maximum), `reflexes.${key}`, maximum, 0) };
 	const result = {
 		revision: nonnegativeInteger(value.revision, 'reflexes.revision'),

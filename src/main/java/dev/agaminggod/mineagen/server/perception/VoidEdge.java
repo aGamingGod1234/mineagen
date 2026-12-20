@@ -16,10 +16,7 @@ public final class VoidEdge {
 		boolean voidAt(int x, int z);
 	}
 
-	/**
-	 * The feet cell over the void the body would walk into with this input before released input could stop it, or
-	 * null. {@code forward}/{@code strafe} and {@code yaw} are the held movement.
-	 */
+	/** The feet cell over the void the body would walk into with this held input before released input could stop it, or null. */
 	public static BlockPos ahead(ServerPlayer player, float forward, float strafe, float yaw, boolean jump, boolean sneak) {
 		if (!player.onGround() || jump || sneak || player.isPassenger() || player.getAbilities().flying || player.isInWater()) return null;
 		var level = player.level();
@@ -31,9 +28,8 @@ public final class VoidEdge {
 	}
 
 	/**
-	 * The first point along the movement where the body's box has only void columns under it, within the distance it
-	 * covers before released input stops it (vanilla ground friction: each tick keeps 0.546 of the motion, so it
-	 * slides about 2.2 times its current per-tick motion), plus a margin; null when the way stays over ground.
+	 * The first point where the body's box has only void columns under it, within the distance it slides after release
+	 * (ground friction keeps 0.546 of the motion each tick) plus a margin; null when the way stays over ground.
 	 */
 	static double[] scan(double x, double z, float forward, float strafe, float yaw, double speed, Columns columns) {
 		double length = Math.hypot(forward, strafe);

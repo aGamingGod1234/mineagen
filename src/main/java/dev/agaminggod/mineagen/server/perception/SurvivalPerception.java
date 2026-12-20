@@ -18,16 +18,10 @@ import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * Healing facts for the model: whether the agent is hurt, safe and able to eat right now, and its best food. Two
- * debounced signals raise attention; neither eats or flees by itself, the model decides:
- * <ul>
- * <li>{@link #HEAL_OPPORTUNITY} (ordinary): at or below 70% health or missing 6+ HP, no active threat within 16
- * blocks, and something edible now (hunger below 20, or always-edible food). Players heal long before 4 hearts.</li>
- * <li>{@link #LOW_HEALTH_NO_FOOD} (urgent): at or below half health while threatened with nothing edible, so the
- * model can weigh a retreat before it is too late.</li>
- * </ul>
- * A reported signal stays while its condition holds (plus {@link #HOLD_TICKS} against flicker); once it clears it
- * cannot be raised again for {@link #COOLDOWN_TICKS}, so regeneration around the threshold never nags.
+ * Healing facts for the model; neither debounced signal eats or flees by itself. {@link #HEAL_OPPORTUNITY}: hurt
+ * (70% or 6+ HP missing), no threat within 16 blocks and something edible now. {@link #LOW_HEALTH_NO_FOOD} (urgent):
+ * half health while threatened with nothing edible. A signal holds {@link #HOLD_TICKS} against flicker and, once
+ * cleared, waits {@link #COOLDOWN_TICKS} before it can rise again.
  */
 public final class SurvivalPerception {
 	public static final String HEAL_OPPORTUNITY = "heal_opportunity";
@@ -110,11 +104,7 @@ public final class SurvivalPerception {
 		return food != null && (foodLevel < MAX_FOOD_LEVEL || food.alwaysEdible());
 	}
 
-	/**
-	 * Raw (undebounced) signals. Pure so the thresholds verify without a server. {@code food} is the best food carried
-	 * regardless of hunger, so low_health_no_food means truly none carried; a heal opportunity needs {@code healFood},
-	 * the best safe food edible now (an always-edible golden apple still heals at full hunger when steak cannot).
-	 */
+	/** Raw signals; {@code food} is the best food carried regardless of hunger, {@code healFood} the best safe food edible now. */
 	static List<String> rawSignalsAtHunger(double health, double maxHealth, int foodLevel, Food food, boolean threatened, boolean safe) {
 		return rawSignals(health, maxHealth, food, canEat(food, foodLevel) ? food : null, threatened, safe);
 	}
@@ -175,10 +165,7 @@ public final class SurvivalPerception {
 		}
 	}
 
-	/**
-	 * Best-food ranking stays independent of hunger; eatability counts every food, including risky alternatives.
-	 * {@code healFood} ranks only safe food edible at this hunger level.
-	 */
+	/** Best food ranks regardless of hunger; {@code healFood} ranks only safe food edible at this hunger. */
 	record CarriedFood(Food bestFood, boolean canEat, Food healFood) {
 	}
 
@@ -202,7 +189,7 @@ public final class SurvivalPerception {
 		return new CarriedFood(best, edible, heal);
 	}
 
-	/** Observation section, or null when the agent is at full health and no signal is reported. */
+	/** Null when the agent is at full health and no signal is reported. */
 	public static JsonObject toJson(Snapshot snapshot) {
 		if (!snapshot.hurt() && snapshot.safe() && snapshot.signals().isEmpty()) return null;
 		JsonObject json = new JsonObject();

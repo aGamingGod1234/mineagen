@@ -196,7 +196,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private final int port;
 	private final ServerSocketFactory serverSockets;
 	private final LongSupplier nanoTime;
-	/** When the server thread last began a tick (System.nanoTime; fixtures may allocate the bridge without its clock); 0 before the first. */
+	/** System.nanoTime of the last tick start; 0 before the first. */
 	private volatile long lastTickNanos;
 	private final GoalVerificationDedupe goalVerifications;
 	private final BoundedServerTaskQueue serverTasks = new BoundedServerTaskQueue(
@@ -232,7 +232,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private volatile Runnable handshakeSnapshotHook = () -> { };
 	private volatile Runnable observationEnqueueHook = () -> { };
 	private volatile java.util.function.Consumer<AutoCloseable> handshakeCommittedHook = ignored -> { };
-	/** Builds an agent's plan_facts snapshot, or returns null while its body is not loaded. */
+	/** Returns null while the agent's body is not loaded. */
 	private volatile java.util.function.Function<AgentRecord, JsonObject> progressSnapshotSource = this::knownProgressPayload;
 	private boolean disconnectInProgress;
 	private long coordinatorLifecycleGeneration;
@@ -443,10 +443,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
-	/**
-	 * Admits coordinator work and applies action input at the start of the Minecraft tick.
-	 * Every callback in this method must run on the server thread.
-	 */
+	/** Admits coordinator work and applies action input at tick start; server thread only. */
 	public void startTick() {
 		lastTickNanos = System.nanoTime();
 		admissionTicks++;
@@ -457,8 +454,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	public void endTick() {
 		publicationTicks++;
 		flushPublicChat();
-		// Native hand-use and vanilla physics run after startTick returns. Keep inspection
-		// collection here so urgent input is physically applied before expensive world reads.
+		// Physics run after startTick returns, so urgent input is applied before these expensive world reads.
 		serverTasks.drainInspections(SERVER_INSPECTION_TASKS_PER_TICK, this::runServerTask);
 		publishPendingDisconnects();
 		publishCatalogDiscoveryRetry();
@@ -475,13 +471,11 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				observationPublication.markAttention(agentId);
 				queueUrgentObservation(agentId);
 			} else if (change.sampleNow()) {
-				// Collected now and published as sampleOnly: authored orders and watchers see the drop ahead change, and the
-				// coordinator schedules no model turn for it.
+				// Published as sampleOnly: orders and watchers see the drop ahead change, but no model turn is scheduled.
 				observationPublication.markSample(agentId);
 				queueUrgentObservation(agentId);
 			} else {
-				// Keep quiet samples on the normal queue so safe-air churn cannot
-				// continually displace a due heartbeat.
+				// On the normal queue, so safe-air churn cannot keep displacing a due heartbeat.
 				queueObservation(agentId);
 			}
 		}
@@ -503,13 +497,12 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	}
 
 	/**
-	 * Forces admitted actions before they run, then forces again so a result that finishes in the executor leaves in the
-	 * same tick. While the journal cannot write, only agents whose acceptance is still staged wait; the rest keep running.
+	 * Forces the journal before and after the executor so a finished result leaves the same tick. While the journal
+	 * cannot write, only agents with a staged acceptance wait.
 	 */
 	private void executeAcceptedInput() {
 		boolean durable = flushActionJournalGroup();
-		// Reflexes run first: an agent whose rule fires this tick has its action paused (not ticked) under the firing.
-		// Verification fixtures may allocate the bridge without its constructor; they have no reflexes.
+		// Reflexes run first: a firing pauses the agent's action this tick. Fixtures may build the bridge without reflexes.
 		Set<AgentId> paused = reflexes == null ? Set.of() : reflexes.tick(reflexBody);
 		Set<AgentId> held = durable ? Set.of() : agentsWithStagedAcceptances();
 		actionExecutor.tick(held, paused, agentId -> reflexes == null ? null : reflexes.firingRule(agentId),
@@ -826,8 +819,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			if (transition.before().state() == AgentLifecycleState.DEAD
 					&& transition.after().state() == AgentLifecycleState.DEAD
 					&& transition.after().goalRevision() > transition.before().goalRevision()) {
-				// Stop/steer changed intent, not physical life. Publish the authoritative
-				// revised DEAD record; a goal_control stop/steer would falsely revive it.
+				// Stop/steer changed intent, not life: publish the revised DEAD record, as a goal_control would revive it.
 				// The coordinator drops its stored inventory on every agent_registered, so the next observation goes in full.
 				forgetDeliveredInventory(transition.after().agentId());
 				send("agent_registered", transition.after().agentId().toString(), registeredPayload(transition.after()));
@@ -955,7 +947,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
-	/** Rebinding runs on the server thread, so finish the old session's state transition before replacement. */
 	public synchronized void closeAndDrainDisconnect() {
 		try {
 			closeTransport();
@@ -1021,11 +1012,9 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		if (!serverInstanceId.equals(envelope.serverInstanceId())) {
 			throw new BridgeProtocolException("SERVER_INSTANCE_MISMATCH", "Authenticated session changed serverInstanceId");
 		}
-		// A ticking server answers in order on its own thread, after the messages before it (tests and replays use the
-		// reply as that barrier). A paused one, or one not ticking for HEARTBEAT_DIRECT_AFTER_MS, is answered here on the
-		// reader thread instead: queued, a paused single-player game sent no reply, the coordinator called the link dead
-		// after 15 s and cancelled the bot's step (playtest: Esc for 13 s). The reply says how long ago the server ticked
-		// and whether it is paused, so a hung server still reads as dead to a coordinator that announced tickClock.
+		// A ticking server answers in order on its own thread (tests use the reply as a barrier). A paused or stalled one
+		// is answered here on the reader thread, or the coordinator would call the link dead; the reply carries the tick
+		// age and pause flag, so a hung server still reads as dead to a coordinator that announced tickClock.
 		if ("heartbeat".equals(envelope.type()) && answersHeartbeatOffThread()) {
 			synchronized (publicationLock) {
 				if (session == source && source.open.get() && source.authenticated.get())
@@ -1033,8 +1022,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			}
 			return;
 		}
-		// coordinator_status is replaceable (the latest state wins), so only the newest waits for the server thread. One
-		// queued per second, a single-player pause long enough (about 77 min) filled the queue and closed the link.
+		// coordinator_status is replaceable, so only the newest waits for the server thread; queuing each one would fill
+		// the queue during a long single-player pause and close the link.
 		if ("coordinator_status".equals(envelope.type())) {
 			if (source.pendingStatus.getAndSet(envelope) != null) return;
 			if (!serverTasks.offer(inboundLane(envelope.type()), () -> {
@@ -1059,15 +1048,12 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
-	/** How often the pause watcher reads the server's pause state. */
 	static final long PAUSE_WATCH_INTERVAL_MS = 250L;
-	/** The pause state last told to the coordinator on the current session; false for a new one. */
 	private volatile boolean pauseAnnounced;
 
 	/**
-	 * Tells the coordinator the moment a single-player pause starts or ends, as an unprompted heartbeat with tickClock's
-	 * fields. Learned only from the next heartbeat reply (up to its 5 s probe), a program with a second or two left would
-	 * time out before the coordinator held its deadline.
+	 * Announces a single-player pause start or end at once as an unprompted heartbeat; waiting for the next heartbeat
+	 * reply would let a program with seconds left time out before the coordinator held its deadline.
 	 */
 	private void pauseWatchLoop() {
 		while (running.get()) {
@@ -1082,7 +1068,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
-	/** Sends the heartbeat fields when {@code paused} differs from what the current tickClock session was last told. */
 	void announcePause(boolean paused) {
 		synchronized (publicationLock) {
 			Session active = session;
@@ -1102,7 +1087,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		return server != null && server.isPaused() || (System.nanoTime() - last) / 1_000_000L >= HEARTBEAT_DIRECT_AFTER_MS;
 	}
 
-	/** How long ago the server thread last began a tick, and whether the server is paused (a single-player pause). */
 	JsonObject heartbeatPayload() {
 		net.minecraft.server.MinecraftServer server = manager == null ? null : manager.server();
 		return heartbeatPayload(server != null && server.isPaused());
@@ -1119,8 +1103,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 
 	static BoundedServerTaskQueue.Lane inboundLane(String type) {
 		return switch (Objects.requireNonNull(type, "type must not be null")) {
-			// Lifecycle state, action admission, and cancellation share one FIFO. In particular,
-			// an action_cancel can never overtake its preceding action_command.
+			// One FIFO, so an action_cancel can never overtake its action_command.
 			case "agent_ready", "planning_state", "goal_completed", "action_command", "action_cancel",
 					"action_result_ack", "reflex_update" -> BoundedServerTaskQueue.Lane.URGENT;
 			case "coordinator_status", "conversation_wake_ack", "goal_spec_proposal", "task_request",
@@ -1156,10 +1139,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	}
 
 	/**
-	 * Observation tags are listed once per block type only for a coordinator that announced {@code blockTags}; an older
-	 * one (the installer can keep a last-known-good coordinator) rejects the dictionary, so its rows keep their tags.
-	 * The same strict key lists reject the player's teleport tick unless the coordinator announced {@code bodyFacts}, and
-	 * the approach-drop fact (whose attention path follows from it) unless it announced {@code dropAheadFacts}.
+	 * Strips what the coordinator did not announce: an older one (the installer can keep a last-known-good coordinator)
+	 * rejects the block-tag dictionary, the teleport tick ({@code bodyFacts}) and the drop ahead ({@code dropAheadFacts}).
 	 */
 	static JsonObject forSession(JsonObject observation, boolean blockTags, boolean bodyFacts) {
 		return forSession(observation, blockTags, bodyFacts, false);
@@ -1227,8 +1208,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			if (source.actionIssuer) payload.addProperty("actionIssuer", true);
 			JsonArray registry = new JsonArray();
 			Set<AgentId> handshakeKnownAgentIds = new HashSet<>();
-			// Preflight one immutable record at a time before committing the session. The
-			// negotiated writer retains record references, never a cloned whole JSON registry.
+			// Preflight one record at a time; the writer keeps record references, never a cloned registry.
 			long legacyRegistryBytes = 0;
 			for (AgentRecord record : visibleRecords) {
 				JsonObject entry = registeredPayload(record);
@@ -1398,10 +1378,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
-	/**
-	 * The journal retains the whole group and retries every tick. A persistent outage must not stall silently:
-	 * warn, and after a bounded number of failures hand the not-yet-durable acceptances back to the model.
-	 */
+	/** The journal retries every tick; after a bounded number of failures, non-durable acceptances go back to the model. */
 	private void recordJournalFailure(AgentDomainException exception) {
 		consecutiveJournalFailures++;
 		long now = System.nanoTime();
@@ -1510,11 +1487,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
-	/**
-	 * The model chose takeTask for a player's request. Minecraft applies its normal start or resume
-	 * (publishing goal_control first), stages the usual translation draft, or explains the refusal;
-	 * every identifiable request is answered so the model can tell the player.
-	 */
+	/** Starts, resumes, drafts or refuses a player's request; every identifiable request is answered. */
 	private void acceptTaskRequest(BridgeEnvelope envelope) {
 		AgentId agentId = AgentId.parse(envelope.agentId());
 		ModelTaskRequestHandler.handle(
@@ -1600,8 +1573,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		if (requiredLong(payload, "goalRevision") != record.goalRevision()) {
 			throw new AgentDomainException("STALE_REVISION", "Coordinator observation request revision is stale");
 		}
-		// The coordinator dropped an observation it could not validate, which this side counted as delivered: announce every
-		// current threat again, or a wake the dropped one carried (a creeper starting to swell) would be lost.
+		// The coordinator dropped an observation this side counted as delivered: announce every threat again, or a wake
+		// it carried (a creeper starting to swell) would be lost.
 		if (payload.has("resync") && requiredBoolean(payload, "resync")) {
 			observationPublication.forgetDelivered(id, payload.has("acceptedEventSequence") ? requiredLong(payload, "acceptedEventSequence") : null);
 		}
@@ -1904,10 +1877,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		AgentChatReporter.failed(manager, transition.after(), code, message);
 	}
 
-	/**
-	 * Launch-time notices (for example a missing or signed-out provider CLI) carry no goal
-	 * revision: the agent is usually still idle, so unlike agent_error they are never dropped.
-	 */
+	/** Launch notices (a signed-out provider CLI) carry no goal revision, so unlike agent_error they are never dropped. */
 	private void acceptAgentNotice(BridgeEnvelope envelope) {
 		AgentId agentId = AgentId.parse(envelope.agentId());
 		AgentNotice notice = decodeAgentNotice(envelope.payload());
@@ -1922,7 +1892,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		agentNoticeHook.accept(new AcceptedAgentNotice(agentId, record != null, notice));
 	}
 
-	/** Replays the latest notice of every still-registered agent to a player who joined after it was broadcast. */
 	public void replayAgentNotices(ServerPlayer player) {
 		Objects.requireNonNull(player, "player must not be null");
 		for (net.minecraft.network.chat.Component line : pendingAgentNoticeLines()) {
@@ -2470,7 +2439,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				&& record.currentGoal().isPresent()) {
 			manager.registry().rearmAfterCoordinatorRecovery(id.value(), revision, System.currentTimeMillis());
 		}
-		// A step-status update (UI-STATUS-3) is display only; the coordinator's own planning_state never carries the fields.
+		// A step-status update is display only; the coordinator's own planning_state never carries the fields.
 		boolean statusOnly = !agentReady && (envelope.payload().has(STEP_STATUS_FIELD) || envelope.payload().has(WAITING_FIELD));
 		if (!recoveryReady && !statusOnly && record.state() == AgentLifecycleState.STARTING) {
 			router.plannerStarted(id);
@@ -2481,20 +2450,13 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
-	/**
-	 * What the coordinator last said the agent's current step is doing (planning_state.stepStatus), sanitised and at most
-	 * STEP_STATUS_MAX_LENGTH characters, or null when it sent none for the agent's current goal revision or the agent
-	 * has no current goal.
-	 */
+	/** The sanitised planning_state.stepStatus for the current goal revision, or null. */
 	public String stepStatus(AgentId agentId) {
 		StepStatus status = currentStepStatus(agentId);
 		return status == null || status.text().isEmpty() ? null : status.text();
 	}
 
-	/**
-	 * What the coordinator last said the agent waits on for its current goal revision (planning_state.waiting, such as
-	 * WAITING_OPERATOR_CONFIRMATION), or "" when it is not waiting.
-	 */
+	/** planning_state.waiting for the current goal revision, or "" when not waiting. */
 	public String waiting(AgentId agentId) {
 		StepStatus status = currentStepStatus(agentId);
 		return status == null ? "" : status.waiting();
@@ -2535,11 +2497,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString() ? value.getAsString() : null;
 	}
 
-	/**
-	 * The same loop as sanitizeStepStatus in coordinator/src/protocol-v2.mjs: control characters and line separators
-	 * become one space, the section sign (formatting code) is dropped, spaces collapse, ends are trimmed, and the text is
-	 * clipped to STEP_STATUS_MAX_LENGTH UTF-16 units without ending on a high surrogate. An empty result means no status.
-	 */
+	/** Must match sanitizeStepStatus in coordinator/src/protocol-v2.mjs; an empty result means no status. */
 	static String sanitizeStepStatus(String raw) {
 		if (raw == null) return "";
 		StringBuilder out = new StringBuilder(Math.min(raw.length(), STEP_STATUS_MAX_LENGTH + 1));
@@ -2604,10 +2562,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
-	/**
-	 * The audit tap's accepted command, only once admission returned: a command rejected during admission (already active,
-	 * quarantined, journal rolled back) never reaches the danger log as a response.
-	 */
+	/** Only after admission returned, so a command rejected during admission never counts as a response. */
 	private static void tapAccepted(ServerActionRequest request, BridgeEnvelope envelope) {
 		BridgeTap.accepted(request.agentId(), request.actionId(), request.type().wireName(), request.provenance().programId(),
 				request.provenance().sourceStepId(), actionIssuer(envelope.payload()));
@@ -2620,8 +2575,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		long goalRevision = requiredLong(payload, "goalRevision");
 		String actionId = requiredString(payload, "actionId");
 		if (!actionExecutor.cancel(agentId, goalRevision, actionId, "Cancelled by explicit model decision")) {
-			// Completion can win the race with cancellation. Replay its retained authoritative
-			// result; never invent a cancellation receipt or cancel another action's identity.
+			// Completion won the race: its retained result is replayed; never invent a cancellation receipt.
 			LOGGER.debug("ACTION_NOT_ACTIVE: cancellation arrived after action completion for {} revision {}", agentId, goalRevision);
 			replayPendingTerminalResults();
 		}
@@ -2758,9 +2712,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	}
 
 	/**
-	 * With no active task (idle, or its task completed or awaiting nothing more) the model may still use its body at
-	 * the same revision: fight, flee, eat, equip, move. The action changes no goal lifecycle (see
-	 * {@link dev.agaminggod.mineagen.agent.AgentLifecycleReducer#isDetachedActionState}). Paused goals stay paused while self-preservation actions run. Dead and disconnected agents stay blocked.
+	 * With no active task the model may still fight, flee, eat, equip or move at the same revision, changing no goal
+	 * lifecycle; paused goals stay paused, dead and disconnected agents stay blocked.
 	 */
 	static boolean isDetachedBodyAction(AgentRecord record, ServerActionRequest request) {
 		return request.goalRevision() == record.goalRevision()
@@ -2797,10 +2750,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		return value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean() || value.getAsBoolean();
 	}
 
-	/**
-	 * A detached action never bypasses a /mineagen takeover reservation: a takeover of an idle or
-	 * completed agent does not change its revision, so the reservation itself must refuse the model's action.
-	 */
+	/** A takeover of an idle agent keeps its revision, so the reservation itself must refuse a detached action. */
 	public static void requireDetachedBodyActionAllowed(net.minecraft.server.MinecraftServer server, AgentRecord record,
 			ServerActionRequest request) {
 		if (isDetachedBodyAction(record, request)) {
@@ -2970,10 +2920,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
-	/**
-	 * Returns false only when the agent's queue or the connection is full, which the caller retries. A closed session
-	 * needs no retry: the next session's agent_ready sends a fresh snapshot under its own generation.
-	 */
+	/** False only when a queue is full; a closed session needs no retry, as the next agent_ready sends a fresh snapshot. */
 	private boolean publishPlanFacts(AgentId id, String type, JsonObject payload) {
 		Session active = session;
 		if (active == null || !active.planFacts || !active.open.get() || !active.authenticated.get() || !protocolKnownAgentIds.contains(id)) return true;
@@ -3211,9 +3158,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		payload.addProperty("observedAtEpochMs", result.observedAtEpochMs());
 		payload.addProperty("executionStarted", result.executionStarted());
 		payload.addProperty("physicalAttempted", result.physicalAttempted());
-		// An older coordinator rejects unknown action_result keys and would leave the action unresolved, and the
-		// bundled coordinator can lag the jar (rollback to last-known-good, external package roots), so only a
-		// coordinator that announced actionTiming in its hello receives the clocks.
+		// An older coordinator rejects unknown action_result keys, so only one that announced actionTiming gets the clocks.
 		ActionTimelines.Timeline timeline = target.actionTiming ? ActionTimelines.recall(result.agentId(), result.actionId()) : null;
 		if (timeline != null) {
 			JsonObject timing = new JsonObject();
@@ -3541,8 +3486,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			active.enqueue(new BridgeEnvelope(2, serverInstanceId, agentId, type,
 					"server-" + messageIds.incrementAndGet(), payload));
 		} catch (RuntimeException exception) {
-			// Registry transitions commit before their sink runs. Reconnect makes the
-			// authoritative snapshot visible instead of leaving a live stale coordinator.
+			// The transition already committed; reconnecting shows the coordinator the authoritative snapshot.
 			if ("goal_control".equals(type)) active.close();
 			throw exception;
 		}
@@ -3879,7 +3823,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		return value;
 	}
 
-	/** The expected block of a break request when it is a plain string, otherwise null. */
 	private static String expectedBlockId(JsonObject arguments) {
 		JsonElement value = arguments == null ? null : arguments.get("expectedBlockId");
 		return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString() ? value.getAsString() : null;
@@ -4034,8 +3977,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				int heartbeatMinimumIntervalTicks,
 				java.util.function.BiFunction<AgentId, JsonObject, ServerObservationWireBudget.Fitted> fitter
 		) {
-			// Production shares the session publication monitor: enqueue and baseline commit
-			// must finish together before teardown can clear either session's observation state.
+			// Shared with the session, so enqueue and baseline commit finish before teardown clears either.
 			this.lifecycleLock = Objects.requireNonNull(lifecycleLock, "lifecycle lock must not be null");
 			if (heartbeatMinimumIntervalTicks < 1) {
 				throw new IllegalArgumentException("heartbeat minimum interval must be positive");
@@ -4235,9 +4177,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 
 		/**
-		 * As {@link #publish}, for a freshly collected tree nothing else holds: the publication annotates, fits, sends and
-		 * keeps it as the delivered baseline without a single copy. The writer must not mutate or retain the payload, and
-		 * the fitter may return, trim or mutate the tree it is given. The caller must not touch the tree afterwards.
+		 * As {@link #publish} without a copy: the tree becomes the delivered baseline. The writer must not mutate or retain
+		 * it, the fitter may, and the caller must not touch it afterwards.
 		 */
 		Result publishOwned(AgentId agentId, Object sourceSession, JsonObject observation, Writer writer, boolean allowUnchanged,
 				java.util.function.BiFunction<AgentId, JsonObject, ServerObservationWireBudget.Fitted> deliveryFitter) {
@@ -4245,9 +4186,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 
 		/**
-		 * As {@link #publishOwned}, with the full latched threat signal set ("uuid:signal") the observation was collected
-		 * with. It stays server-side: threat attention compares it with the set last delivered, and the eight serialized
-		 * rows only carry details. Null keeps the row comparison.
+		 * With the full latched threat signal set, which stays server-side: attention compares it with the set last
+		 * delivered, so the serialized rows carry only details. Null keeps the row comparison.
 		 */
 		Result publishOwned(AgentId agentId, Object sourceSession, JsonObject observation, Writer writer, boolean allowUnchanged,
 				java.util.function.BiFunction<AgentId, JsonObject, ServerObservationWireBudget.Fitted> deliveryFitter,
@@ -4261,8 +4201,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				long eventSequence = sequences.incrementAndGet();
 				long observedAtEpochMs = observation.get("observedAtEpochMs").getAsLong();
 				AttentionFactDelta delta = outgoingDelta(agentId, observation, eventSequence, observedAtEpochMs, threatSignalKeys);
-				// A sample published only for the drop ahead (requested by the raw sampler, or a delta whose only change is
-				// the drop): never a heartbeat or a first delivery, and skipped when the delivered drop is identical.
+				// A drop-ahead-only sample: never a heartbeat or first delivery, skipped when the delivered drop is identical.
 				boolean sampleOnly = !allowUnchanged && published.hasDelivered(agentId) && !delta.attention()
 						&& observation.has("ready") && observation.get("ready").getAsBoolean()
 						&& (published.sampleRequested(agentId) || onlyDropAheadChanged(agentId, observation, eventSequence, observedAtEpochMs, threatSignalKeys))
@@ -4316,11 +4255,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			else observation.remove("sampleOnly");
 		}
 
-		/**
-		 * The delta the coordinator receives. A known edge ahead is about a second away at walking speed, faster than any
-		 * model round, so the drop alone never sets attention: it stays in the sample for authored orders and watchers.
-		 * Forced attention and every other changed fact keep their meaning.
-		 */
+		/** A known edge is about a second away, faster than any model round, so the drop alone never sets attention. */
 		private AttentionFactDelta outgoingDelta(AgentId agentId, JsonObject observation, long eventSequence, long observedAtEpochMs,
 				Set<String> threatSignalKeys) {
 			AttentionFactDelta delta = published.delta(agentId, observation, eventSequence, observedAtEpochMs, threatSignalKeys);
@@ -4359,7 +4294,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		private final int retryCapacity;
 		private final Map<AgentId, JsonObject> delivered = new HashMap<>();
 		private final Map<AgentId, FootingBaseline> deliveredFooting = new HashMap<>();
-		// Full latched threat signals ("uuid.signal") of each delivered baseline; absent when it was delivered without them.
+		// Full latched threat signals of each delivered baseline; absent when delivered without them.
 		private final Map<AgentId, Set<String>> deliveredThreatSignals = new HashMap<>();
 		private final Set<AgentId> threatRepublish = new HashSet<>();
 		private final Set<AgentId> dirty = new HashSet<>();
@@ -4383,10 +4318,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			return delta(agentId, current, eventSequence, observedAtEpochMs, null);
 		}
 
-		/**
-		 * Threat edges come from the full latched set ("uuid:signal") against the signals last delivered, so a row re-entering
-		 * the eight serialized entries is detail, not attention. Each side without a full set uses its serialized rows.
-		 */
+		/** Threat edges compare full latched sets, so a row re-entering the serialized entries is detail, not attention. */
 		public synchronized AttentionFactDelta delta(AgentId agentId, JsonObject current, long eventSequence, long observedAtEpochMs,
 				Set<String> threatSignalKeys) {
 			Objects.requireNonNull(agentId, "agentId must not be null");
@@ -4402,16 +4334,12 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			commitOwned(agentId, deliveredObservation.deepCopy());
 		}
 
-		/** As {@link #commit}, keeping the tree itself as the baseline: the caller never touches it again. */
+		/** Keeps the tree itself as the baseline: the caller never touches it again. */
 		synchronized void commitOwned(AgentId agentId, JsonObject deliveredObservation) {
 			commitOwned(agentId, deliveredObservation, null);
 		}
 
-		/**
-		 * As {@link #commitOwned(AgentId, JsonObject)}, keeping the threat signals now delivered as the threat baseline: those
-		 * already known, and new ones only if this delivery reported them as changed facts. A new signal left out (no row, or
-		 * over the fact cap) stays owed to a later publication. The first delivery of a session is the whole current state.
-		 */
+		/** New threat signals join the baseline only if this delivery reported them; one left out stays owed. */
 		synchronized void commitOwned(AgentId agentId, JsonObject deliveredObservation, Set<String> threatSignalKeys) {
 			Set<String> before = threatBaseline(agentId);
 			boolean first = !delivered.containsKey(agentId);
@@ -4456,7 +4384,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			sampleRequests.remove(agentId);
 		}
 
-		/** The threat signals last delivered: the full set when known, otherwise those in the delivered rows; null before any. */
+		/** The full set when known, otherwise the delivered rows' signals; null before any delivery. */
 		public synchronized Set<String> threatBaseline(AgentId agentId) {
 			Set<String> full = deliveredThreatSignals.get(agentId);
 			if (full != null) return full;
@@ -4601,10 +4529,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 
 		/**
-		 * After the coordinator dropped a delivery. The next changes are counted from the delivery it last accepted, when that
-		 * one is still known, so every danger edge it missed (low air, fire, a swelling creeper) is announced again. Otherwise
-		 * every threat signal now latched is announced again (an empty threat baseline, not a missing one, which a first
-		 * delivery would absorb silently). Footing is sent again either way.
+		 * After the coordinator dropped a delivery: count changes from the one it last accepted, so missed danger edges
+		 * are announced again; failing that, use an empty threat baseline (a missing one would absorb them silently).
 		 */
 		public synchronized void forgetDelivered(AgentId agentId, Long acceptedEventSequence) {
 			Objects.requireNonNull(agentId, "agentId must not be null");
@@ -4629,7 +4555,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			return true;
 		}
 
-		/** Requests that the next publication goes out even without an attention delta, as a sample for orders and watchers. */
+		/** The next publication goes out even without an attention delta, as a sample for orders and watchers. */
 		public synchronized boolean markSample(AgentId agentId) {
 			Objects.requireNonNull(agentId, "agentId must not be null");
 			if (sampleRequests.contains(agentId)) return true;
@@ -4817,8 +4743,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		private void checkQueuedBytes(long addition) { checkQueuedBytes(addition, false); }
 
 		private void checkQueuedBytes(long addition, boolean singleEntry) {
-			// A legal large entry can travel alone; subsequent publications backpressure
-			// until it drains, rather than multiplying its size by the queue count.
+			// A large entry travels alone; later publications wait until it drains.
 			if (singleEntry && queuedBytes == 0 && addition <= BridgeEnvelopeCodec.MAX_REGISTRY_ENTRY_BYTES + BridgeEnvelopeCodec.MAX_LINE_BYTES) return;
 			if (addition > MAX_QUEUED_BYTES - queuedBytes) throw new BridgeProtocolException("CONNECTION_BACKPRESSURE", "Outbound byte capacity exceeded");
 		}

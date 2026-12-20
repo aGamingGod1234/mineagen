@@ -16,10 +16,7 @@ import net.minecraft.world.inventory.AbstractFurnaceMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 
-/**
- * Remembers used furnaces without loading chunks. World reads run in transaction ticks and bridge endTick;
- * synchronization also protects the memory and cache when synthetic sources are sampled concurrently.
- */
+/** Remembers used furnaces without loading chunks; synchronized because synthetic sources may sample concurrently. */
 public final class FurnaceMemory {
 	private final Map<UUID, LinkedHashMap<Key, Entry>> players = new HashMap<>();
 	// Shared across memory instances so replacing an executor cannot reuse an attention identity.

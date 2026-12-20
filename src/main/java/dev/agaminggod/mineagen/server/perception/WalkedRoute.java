@@ -26,16 +26,13 @@ public final class WalkedRoute {
 	/** join: how far the body stood off the remembered route where it joined it (0 when it stood on it). */
 	public record Path(List<Point> points, double length, Set<String> hazards, double join) {}
 
-	/**
-	 * Off the route, how far the body may stand from a remembered footstep it joins: a short seen-terrain leg, a few blocks
-	 * across and up to three floors up or down (a respawn bed beside the old tunnel, a drop, a cave floor below it).
-	 */
+	/** Off the route, how far the body may stand from a footstep it joins: a short seen-terrain leg, up to three floors. */
 	public static final double JOIN_REACH = 8.0D;
 	public static final int JOIN_FLOORS = 3;
-	/** A join leg costs far more than walking the same length of remembered route: its footing is unseen and the rock
-	 * between may have no way through, while the nearest footstep is the one most likely joined by an opening. A room test
-	 * (a bed pocket joined to its corridor by a step) found a 1.5 weight aimed the leg at a footstep further along, behind
-	 * rock; each floor is a climb or drop. */
+	/**
+	 * A join leg costs far more than walking the route: its footing is unseen and the rock between may have no way
+	 * through, while the nearest footstep is the one most likely joined by an opening; each floor is a climb or drop.
+	 */
 	static final double JOIN_WEIGHT = 4.0D, JOIN_FLOOR_COST = 3.0D;
 
 	private static final int INITIAL_NODES = 32;
@@ -86,10 +83,7 @@ public final class WalkedRoute {
 
 	public void disconnect() { prevId = -1; portal = false; }
 
-	/**
-	 * Save-point setup: footsteps walked in order, linked as if walked now. A walk too long for one command arrives in
-	 * chunks; a chunk that starts within a step of the last one's end continues it instead of starting a separate piece.
-	 */
+	/** Save-point setup: footsteps walked in order; a chunk starting within a step of the last one's end continues it. */
 	public void appendWalk(List<Point> walk) {
 		disconnect();
 		if (walk.isEmpty()) return;
@@ -258,7 +252,6 @@ public final class WalkedRoute {
 		return extraHazards.computeIfAbsent(id, k -> new LinkedHashSet<>()).add(hazard);
 	}
 
-	/** True when the hazard is new at this footstep. */
 	public boolean mark(Point at, String hazard) {
 		int dId = dimId(at.dimension, true);
 		int id = findNode(dId, at.x, at.y, at.z);
@@ -283,10 +276,8 @@ public final class WalkedRoute {
 	public record Proven(Set<Point> floors, Set<Point> open) {}
 
 	/**
-	 * What the body's own steps within radius of at prove about the ground there: each footstep's floor held and its feet
-	 * and head cells were open, and a step between two footsteps side by side and one block apart in height passed the
-	 * lower one's column at the upper one's height (the headroom a dug staircase's way back up jumps through). A climbed
-	 * footstep proves no floor.
+	 * What the body's own steps within radius prove: each footstep's floor held and its feet and head cells were open, and
+	 * a step between side-by-side footsteps one block apart passed the lower column at the upper height. A climbed footstep proves no floor.
 	 */
 	public Proven provenAround(Point at, double radius) {
 		Set<Point> floors = new HashSet<>(), open = new HashSet<>();
@@ -622,20 +613,14 @@ public final class WalkedRoute {
 		return joinCost(from.x, from.y, from.z, entry.x, entry.y, entry.z, join);
 	}
 
-	/**
-	 * The route as saved with the world: the newest maxFootsteps footsteps (oldest first) as flat [dimension, x, y, z]
-	 * rows, the links between kept footsteps as index pairs, and their hazards. dims collects the dimension names.
-	 */
+	/** The route as saved: the newest maxFootsteps footsteps as flat [dimension, x, y, z] rows, links as index pairs, and hazards. */
 	JsonObject write(int maxFootsteps, List<String> dimsOut) {
 		StringBuilder text = new StringBuilder("{");
 		writeTo(text, maxFootsteps, dimsOut);
 		return com.google.gson.JsonParser.parseString(text.append('}').toString()).getAsJsonObject();
 	}
 
-	/**
-	 * Appends the saved route (see write) as the "footsteps", "links" and "hazards" members of an open JSON object. A
-	 * full route is about 300,000 numbers; appended as text they cost no boxed tree on the server thread.
-	 */
+	/** Appends the saved route (see write) as JSON members; text avoids a boxed tree of ~300,000 numbers on the server thread. */
 	void writeTo(StringBuilder out, int maxFootsteps, List<String> dimsOut) {
 		int keptCount = Math.min(nodeCount, maxFootsteps);
 		int[] keptIds = new int[keptCount];
@@ -738,7 +723,7 @@ public final class WalkedRoute {
 		version++;
 	}
 
-	/** Appends a point as its 4 numbers [dimension, x, y, z], without brackets; dims collects the dimension names. */
+	/** Appends a point as [dimension, x, y, z] numbers without brackets. */
 	static StringBuilder writePoint(StringBuilder out, Point p, List<String> dims) {
 		int d = dims.indexOf(p.dimension);
 		if (d < 0) { d = dims.size(); dims.add(p.dimension); }
@@ -755,9 +740,8 @@ public final class WalkedRoute {
 	}
 
 	/**
-	 * Remembered footsteps straight above from (same column, at most maxRise higher) whose walked way on to the target is
-	 * shorter than from's by more than the climb to them plus margin: the stair seen overhead through a gap a later tunnel
-	 * opened, reached by pillaring instead of walking the loop round to it. Best saving first; skip lists points to leave out.
+	 * Remembered footsteps straight above from (at most maxRise higher) whose walked way to the target saves more than the
+	 * climb plus margin: a stair seen overhead, reached by pillaring instead of walking round. Best saving first.
 	 */
 	public List<Point> columnShortcuts(Point from, Point target, int maxRise, double margin, Set<Point> skip) {
 		int fromDim = dimId(from.dimension, false);

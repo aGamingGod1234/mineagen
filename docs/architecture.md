@@ -1,6 +1,6 @@
 # Architecture: how the agent plays
 
-Mineagen connects an ordinary model to a real Minecraft player body. The model chooses work; the coordinator supplies tools, memory and route suggestions; Java controllers and reflexes operate the body while the world continues ticking.
+Mineagen connects an ordinary model to a real Minecraft player body. It works in five layers, described for coders in [ARCHITECTURE.md](../ARCHITECTURE.md#the-five-layers). The body (Java controllers) moves the player. The reflexes and System 1 sense danger and answer it fast. The coordinator is the plumbing between the parts. System 2, the model, sets the plan and owns every order. Memory and plan keep what must outlast a turn. The world keeps ticking the whole time.
 
 The Ender Dragon kill from a fresh spawn is the end-to-end test. It has not been achieved in a fresh game yet. A prepared-save result does not establish a fresh-game win. Historical run records and recordings live outside this tree under `ARENA_PRIVATE_INPUTS`; the current implementation is mapped below, followed by the dated run results.
 
@@ -39,6 +39,22 @@ Paths below are relative to the repository root. Java paths beginning with `serv
 | Memory | `coordinator/src/fact-ledger.mjs` retains bounded facts; `conversation-memory.mjs` retains chat; `context-carry-over.mjs` carries tool digests into a replacement session. `task-memory-store.mjs` persists task evidence scoped by world, dimension and agent. This is memory infrastructure, not proof of learning across games. |
 
 In the coordinator rows, subsequent bare filenames share the `coordinator/src/` prefix. In the Java rows, `server/` is the package directory below the Java root above.
+
+## The five layers in play
+
+Three moments show who should decide what. Each says what happens today and what the layers are meant to do. The counts come from the ten from-scratch games of 20 Dec 2026.
+
+**A mob comes near during a walk.**
+- Today: the walk's own controller judges the mob, with its own range (travel stops at 6 blocks, build at 10, dig at 12), and ends the walk with `HOSTILE_NEAR`. The reflexes then answer the mob, and the model has to notice the walk ended and order it again. This happened to 143 body actions in 10 games.
+- Meant to: the body holds the walk. The one danger sense decides the mob matters, a reflex fights or retreats, and the walk carries on. The model is woken only if the reflexes cannot handle it.
+
+**The bot dies and respawns.**
+- Today: the model is woken within seconds and given the death spot, the distance, the lost items and the walked route back. But the opening line that says where the drops lie and which way was missing (0 of 17 respawns showed it). The model presses respawn inside its own turn, so the respawn wake waits in the queue, and a later routine wake replaces it there. Walk-backs to the drops arrived 3 of 9 times.
+- Meant to: the respawn wake leads with the drops and the heading. The order the bot was on when it died is kept in memory and offered back once the drops are safe.
+
+**The model's call fails, or a turn is cut short.**
+- Today: a failed call disposes the session, and that cancels the body's running walk or dig (only a running program is spared). Not seen in these games, but during a model outage the body would stand still. An order stopped by danger is mentioned once and then forgotten: of 387 orders cut short, 80 were never picked up again, and about 21 were truly lost.
+- Meant to: a failed call resets the session, not the body. A stopped order stays in memory until the model takes it up again or drops it on purpose.
 
 ## A body action through the server
 

@@ -55,10 +55,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Server side of /mineagen spectate and /mineagen takeover. Sessions are keyed by operator; takeovers additionally
- * hold an {@link AgentControlReservations} entry for the agent. Ticked once per server tick after
- * the bridge and before agent input arbitration, so operator input wins the same tick it arrives.
- * The view is published from {@link #endTick}, after physics, so it shows the tick the input produced.
+ * Server side of /mineagen spectate and /mineagen takeover, keyed by operator. Ticked after the bridge and before input
+ * arbitration, so operator input wins the tick it arrives; the view is published after physics ({@link #endTick}).
  */
 public final class PovSessionRuntime {
 	private static final Logger LOGGER = LoggerFactory.getLogger(PovSessionRuntime.class);
@@ -89,7 +87,6 @@ public final class PovSessionRuntime {
 		private final Map<AgentId, Long> respawnResumes = new LinkedHashMap<>();
 	}
 
-	/** Pure outcome of a start request, evaluated before anything changes. */
 	enum StartDecision {
 		START,
 		REPLACE,
@@ -97,7 +94,6 @@ public final class PovSessionRuntime {
 		REJECT_RESERVED
 	}
 
-	/** What a session does with the operator's body this tick so its view can keep showing the agent. */
 	enum BodyMove {
 		STAY,
 		/** Into the agent's level (or over the agent again), invulnerable and flying high above it. */
@@ -107,8 +103,8 @@ public final class PovSessionRuntime {
 	}
 
 	/**
-	 * The view streams through the body's own connection, which only ever carries the body's level, so a spectator's
-	 * body goes where the agent is (#343). A takeover never moves the body; it still ends on a dimension change.
+	 * The view streams through the body's own connection, which carries only the body's level, so a spectator's body
+	 * goes where the agent is. A takeover never moves the body; it ends on a dimension change.
 	 */
 	static BodyMove planBodyMove(PovMode mode, boolean agentPresent, boolean sameLevel, boolean agentInHomeLevel,
 			boolean following, double horizontalBlocksFromAgent) {
@@ -125,10 +121,7 @@ public final class PovSessionRuntime {
 		}
 	}
 
-	/**
-	 * A new session replaces the operator's current one; asking for the same view again is a no-op.
-	 * Takeovers are exclusive per agent.
-	 */
+	/** A new session replaces the operator's current one; the same view again is a no-op; takeovers are exclusive. */
 	static StartDecision planStart(UUID operatorId, AgentId agentId, PovMode mode, Optional<ActiveView> current,
 			Optional<UUID> takeoverOwner) {
 		Objects.requireNonNull(operatorId, "operatorId must not be null");
@@ -252,7 +245,6 @@ public final class PovSessionRuntime {
 		}
 	}
 
-	/** Ends the operator's session, if any. */
 	public static boolean exit(ServerPlayer operator, PovExitReason reason) {
 		Objects.requireNonNull(operator, "operator must not be null");
 		MinecraftServer server = operator.level().getServer();
@@ -324,10 +316,7 @@ public final class PovSessionRuntime {
 		}
 	}
 
-	/**
-	 * The respawn-resume ledger lives only in memory; shutdown moves each still-valid entry onto the
-	 * durable record so the restarted agent respawns into its goal instead of waiting paused.
-	 */
+	/** Moves the in-memory respawn resumes onto the durable record, so a restarted agent respawns into its goal. */
 	static int persistRespawnResumes(AgentRegistry registry, Map<AgentId, Long> resumes, long nowEpochMs) {
 		int persisted = 0;
 		for (Map.Entry<AgentId, Long> entry : resumes.entrySet()) {
@@ -423,10 +412,7 @@ public final class PovSessionRuntime {
 		if (session.takeover()) session.controller().tick();
 	}
 
-	/**
-	 * Publishes every session's view after the tick's physics. Publishing at the start of the tick (as the session
-	 * tick used to) showed the operator the previous tick's position, one tick behind its own input.
-	 */
+	/** Publishes after the tick's physics; at tick start the view would lag the operator's input by one tick. */
 	public static void endTick(MinecraftServer server) {
 		PovMessageRelay.flush(server);
 		State state = STATES.get(server);
@@ -470,9 +456,8 @@ public final class PovSessionRuntime {
 	}
 
 	/**
-	 * Moves a spectator's body so its connection carries the agent's level. In the agent's level the body waits
-	 * invulnerable and flying above the build limit over the agent: no mob targets an invulnerable player, nothing
-	 * there can reach it, and its loaded area is the agent's own. Returns false when the teleport failed.
+	 * Moves a spectator's body into the agent's level, invulnerable and flying above the build limit over the agent:
+	 * nothing targets or reaches it there, and its loaded area is the agent's own.
 	 */
 	private static boolean moveBody(MinecraftServer server, PovSession session, ServerPlayer operator, ServerPlayer agent,
 			BodyMove move) {
@@ -525,9 +510,8 @@ public final class PovSessionRuntime {
 	}
 
 	/**
-	 * A parked entry still present at login means the server stopped without the session taking the body home (a
-	 * crash). The body is restored only while it is still where the session left it: away from its home level and
-	 * above the build limit. Otherwise the entry is stale (a clean exit whose clear never reached disk) and is dropped.
+	 * A parked entry at login means a crash left the body away. It is restored only if still where the session left it
+	 * (away from home, above the build limit); otherwise the entry is stale and dropped.
 	 */
 	static boolean restoresOnJoin(boolean alive, boolean inHomeLevel, double y, int levelMaxY) {
 		return alive && !inHomeLevel && y >= levelMaxY;
@@ -606,10 +590,7 @@ public final class PovSessionRuntime {
 		return counts;
 	}
 
-	/**
-	 * Exit order follows the design: release the body, restore the lifecycle, report to the model,
-	 * then hand the operator's view back. Each step runs even if an earlier one fails.
-	 */
+	/** Release the body, restore the lifecycle, report, hand the view back; each step runs even if an earlier one fails. */
 	private static void end(MinecraftServer server, State state, PovSession session, PovExitReason reason,
 			String detail, ServerPlayer operator) {
 		if (!state.sessions.remove(session.operatorId(), session)) return;
@@ -682,10 +663,7 @@ public final class PovSessionRuntime {
 		}
 	}
 
-	/**
-	 * Resumes agents whose takeover ended while they were dead, once they respawn paused. A changed
-	 * goal revision means someone else stopped, steered or replaced the goal, so the intent is dropped.
-	 */
+	/** Resumes agents whose takeover ended while dead, once they respawn; a changed goal revision drops the intent. */
 	private static void tickRespawnResumes(MinecraftServer server, State state) {
 		AgentManager manager = AgentManager.get(server);
 		for (Map.Entry<AgentId, Long> entry : List.copyOf(state.respawnResumes.entrySet())) {
@@ -814,7 +792,6 @@ public final class PovSessionRuntime {
 		return GoalControl.mayControl(operator.createCommandSourceStack()) ? session : null;
 	}
 
-	/** Registers the operator body-damage listeners once. */
 	public static synchronized void registerEvents() {
 		if (eventsRegistered) return;
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {

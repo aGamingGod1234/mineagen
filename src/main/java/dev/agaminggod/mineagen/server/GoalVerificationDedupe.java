@@ -9,10 +9,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.server.MinecraftServer;
 
-/**
- * Announces each goal-verification outcome once. The runtime and the bridge share one instance
- * per server so a proactive verification and a completion request do not both reach chat.
- */
+/** Announces each goal-verification outcome once per server, though both the runtime and the bridge report it. */
 public final class GoalVerificationDedupe {
 	private static final Map<MinecraftServer, GoalVerificationDedupe> SERVER_STATES = new ConcurrentHashMap<>();
 

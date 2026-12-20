@@ -36,22 +36,11 @@ import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 
 /**
- * What the agent hears, as a player with sound on would. Facts only: nothing here acts or wakes anything by itself.
- * <p>
- * Two sources. (1) Sound packets the server addresses to this player's connection (mob ambient/hurt/step sounds,
- * explosions, doors, other players' block breaks, fuses, arrows...), captured by PlayerObservationEventsMixin.
- * (2) Client-only ambience the server never sends: a real client's {@code ClientLevel.animateTick} rolls 667
- * samples per tick at triangular offsets (radius 16 and 32) around the player's block and calls each block's
- * {@code animateTick}, whose vanilla chance plays lava pops, flowing water, bubble columns, fire, campfires, portals
- * and dripstone drips; {@code BiomeAmbientSoundsHandler} plays cave mood in the dark. We compute each block's
- * expected sounds per tick from those exact rules and emit a sound whenever the accumulated expectation reaches one,
- * so the agent hears lava as often as a player does on average, deterministically and without per-tick work.
- * (3) Client-only entity sounds played with {@code playLocalSound} (the ender dragon's wing flaps and growls), raised
- * by EnderDragonHearingMixin at the server tick where the client's identical rule plays them.
- * <p>
- * Entries keep the source position privately and report only what a listener perceives: direction relative to the
- * current facing, elevation, rounded distance and a repeat count, merged per source and kept 5 s (lava 30 s: a player
- * remembers hearing lava nearby).
+ * What the agent hears, as a player with sound on would; facts only. Sources: sound packets addressed to this player
+ * (PlayerObservationEventsMixin); client-only block ambience (lava pops, water, fire, portals, drips, cave mood),
+ * emulated from vanilla's {@code animateTick} chances as expected sounds per tick; and client-only entity sounds such
+ * as the dragon's wings (EnderDragonHearingMixin). Entries report only direction, elevation, rounded distance and a
+ * repeat count, kept 5 s (lava 30 s).
  */
 public final class HearingPerception {
 	public static final int WINDOW_TICKS = 100;
@@ -95,9 +84,8 @@ public final class HearingPerception {
 	}
 
 	/**
-	 * A sound vanilla plays only on the client ({@code Level.playLocalSound} behind {@code isClientSide}), such as the
-	 * ender dragon's wing flaps and growls: every player in the level hears it as their own client would, with the
-	 * sound's volume-derived range and linear attenuation. Called on the server thread at the moment the client would play it.
+	 * A sound vanilla plays only on the client ({@code Level.playLocalSound}), such as the dragon's wing flaps: every
+	 * player in the level hears it with the sound's range and linear attenuation, at the tick the client would play it.
 	 */
 	public static void clientLocalSound(Entity source, SoundEvent sound, float volume) {
 		if (!(source.level() instanceof ServerLevel level) || level.players().isEmpty()) return;
@@ -109,7 +97,6 @@ public final class HearingPerception {
 		}
 	}
 
-	/** Records a sound at a source position for a listener at the given eyes, when it is within the sound's range. */
 	static boolean heard(Listener listener, double listenerX, double listenerEyeY, double listenerZ, String key, String soundId,
 			String category, String sourceType, double x, double y, double z, float volume, double range, long tick) {
 		double dx = x - listenerX;
@@ -121,7 +108,7 @@ public final class HearingPerception {
 		return true;
 	}
 
-	/** Brings the ambient emulation up to date and returns the most salient heard sounds (empty when silent). */
+	/** Brings the ambient emulation up to date and returns the most salient heard sounds. */
 	public static JsonArray observe(ServerPlayer player) {
 		Listener listener = update(player);
 		return listener.top(player.getX(), player.getEyeY(), player.getZ(), player.getYRot(), player.level().getGameTime(), MAX_REPORTED);
@@ -145,19 +132,15 @@ public final class HearingPerception {
 				player.level().getGameTime());
 	}
 
-	/**
-	 * Where this agent last heard a sound made by an entity of the given type (e.g. "minecraft:enderman"), within the
-	 * hearing window, or null. Reads what was heard without advancing the ambient emulation.
-	 */
+	/** Where this agent last heard a sound from an entity of this type within the hearing window, or null; never advances the emulation. */
 	public static net.minecraft.world.phys.Vec3 lastHeardFrom(ServerPlayer player, String entityType) {
 		double[] point = listener(player).lastHeardFrom(entityType, null, 0.0D, player.level().getGameTime());
 		return point == null ? null : new net.minecraft.world.phys.Vec3(point[0], point[1], point[2]);
 	}
 
 	/**
-	 * As above, also matching the sound's own id: a mob's sounds mostly reach the player as positioned sounds with no
-	 * entity attached (no source type), so "minecraft:enderman" also matches "minecraft:entity.enderman.*". Hurt and death
-	 * sounds (a fight's own) and sounds within minDistance of the player are left out.
+	 * As above, also matching the sound's id, since mob sounds mostly arrive with no entity attached. Hurt and death
+	 * sounds and sounds within minDistance are left out.
 	 */
 	public static net.minecraft.world.phys.Vec3 lastHeardFrom(ServerPlayer player, String entityType, double minDistance) {
 		int colon = entityType.indexOf(':');
@@ -267,10 +250,7 @@ public final class HearingPerception {
 		}
 	}
 
-	/**
-	 * PointedDripstoneBlock.animateTick: a stalactite tip drips (12% of samples) when lava or water sits above its root
-	 * within 11 blocks, else 2% with the dimension's dry drip; the drip sounds where the drop lands.
-	 */
+	/** PointedDripstoneBlock.animateTick: a tip drips (12%) with fluid above its root within 11 blocks, else 2% dry; it sounds where the drop lands. */
 	private static void dripstone(int x, int y, int z, StateLookup lookup, boolean dryDripLava, boolean mudEvaporates,
 			List<AmbientSource> out) {
 		int rootY = y;
@@ -327,10 +307,7 @@ public final class HearingPerception {
 	}
 
 
-	/**
-	 * Expected client animateTick samples per tick landing on a block at this offset from the listener's block:
-	 * per pass, offset = nextInt(r) - nextInt(r) on each axis, so P(d) = (r - |d|) / r^2; 667 passes at r=16 and r=32.
-	 */
+	/** Expected client animateTick samples per tick on a block at this offset: P(d) = (r - |d|) / r^2 per axis, 667 passes at r=16 and r=32. */
 	static double sampleRate(int dx, int dy, int dz) {
 		return 667.0D * (triangle(dx, 16) * triangle(dy, 16) * triangle(dz, 16) + triangle(dx, 32) * triangle(dy, 32) * triangle(dz, 32));
 	}
@@ -382,7 +359,6 @@ public final class HearingPerception {
 		return soundId.startsWith("minecraft:") ? soundId.substring("minecraft:".length()) : soundId;
 	}
 
-	/** Per-player hearing state: merged recent sounds plus the ambient emulation cache and accumulators. */
 	static final class Listener {
 		private final LinkedHashMap<String, Heard> heard = new LinkedHashMap<>();
 		private final Map<String, Double> accumulators = new HashMap<>();
@@ -445,11 +421,10 @@ public final class HearingPerception {
 			return source.sound() + "@" + (source.x() >> 2) + "," + (source.y() >> 2) + "," + (source.z() >> 2);
 		}
 
-		/**
-		 * Adds the expected sounds since the last update (capped at the window). Each whole expected sound across all
-		 * audible emitters is heard, attributed to the cell owed the most (deficit round-robin), so the total matches
-		 * the client's rate even when lava is spread thinly over many cells.
-		 */
+	/**
+	 * Adds the expected sounds since the last update (capped at the window), each whole sound attributed to the cell owed
+	 * the most, so the total matches the client's rate even for lava spread thinly over many cells.
+	 */
 		void accumulate(long tick, double listenerX, double listenerEyeY, double listenerZ) {
 			long elapsed = accumulatedTick == Long.MIN_VALUE || tick < accumulatedTick ? 0 : Math.min(WINDOW_TICKS, tick - accumulatedTick);
 			accumulatedTick = tick;
@@ -536,10 +511,7 @@ public final class HearingPerception {
 			return isLava(sound) ? LAVA_MEMORY_TICKS : WINDOW_TICKS;
 		}
 
-		/**
-		 * Only where remembered lava sounds came from: other emitters sharing an ambient group were never heard, so
-		 * they reveal nothing.
-		 */
+		/** Only where remembered lava sounds came from: other emitters in an ambient group were never heard. */
 		boolean lavaHeardNear(double x, double y, double z, double radius, long tick) {
 			for (Heard value : heard.values()) {
 				if (isLava(value.sound) && tick - value.tick <= LAVA_MEMORY_TICKS && near(value.x, value.y, value.z, x, y, z, radius)) return true;

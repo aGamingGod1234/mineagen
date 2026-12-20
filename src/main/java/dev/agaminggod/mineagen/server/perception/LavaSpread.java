@@ -21,12 +21,9 @@ import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 
 /**
- * Where seen lava flows next and when, by vanilla's spread rules over the cells the player knows: a lava cell falls into
- * an open cell below it, and one that cannot fall spreads to the open cells beside it nearest a drop, losing the
- * dimension's drop-off (1 in the Nether, 2 elsewhere) each cell, one cell per spread delay (0.5 s in the Nether, 1.5 s
- * elsewhere). Unknown cells hold the flow: only what the player knows is predicted.
- * d22-nether2 (a tunnel dug into a hidden lava pocket) and d22-lava2 (a lava fall running down a slope onto an idle body)
- * both gave a player seconds of warning that this turns into a fact, a reflex condition and the escape's exit choice.
+ * Where seen lava flows next and when, by vanilla's spread rules over the cells the player knows: it falls into an open
+ * cell below, else spreads toward the nearest drop, losing the drop-off (1 in the Nether, 2 elsewhere) per cell, one
+ * cell per delay (0.5 s in the Nether, 1.5 s elsewhere). Unknown cells hold the flow.
  */
 public final class LavaSpread {
 	/** How far ahead the prediction looks. */
@@ -50,10 +47,7 @@ public final class LavaSpread {
 		BlockState at(int x, int y, int z);
 	}
 
-	/**
-	 * Seen lava reaching a cell: the reached cell, the lava cell it spreads from, the cell it enters from (lava now or
-	 * next to flow; where a block placed stops it) and about when.
-	 */
+	/** Seen lava reaching a cell: the lava cell it spreads from, the cell it enters by (where a block stops it) and about when. */
 	public record Arrival(BlockPos cell, BlockPos from, BlockPos via, double seconds) {
 		public String describe() {
 			return String.format(java.util.Locale.ROOT, "lava from %d,%d,%d reaches %d,%d,%d in about %.1f s",
@@ -61,7 +55,6 @@ public final class LavaSpread {
 		}
 	}
 
-	/** Cells the seen lava reaches within the horizon, each with its spread steps and the lava cell it came from. */
 	public static final class Prediction {
 		static final Prediction NONE = new Prediction(new Long2IntOpenHashMap(0), new Long2LongOpenHashMap(0), new Long2LongOpenHashMap(0), 0.5D);
 		private final Long2IntOpenHashMap steps;
@@ -224,11 +217,9 @@ public final class LavaSpread {
 	}
 
 	/**
-	 * The spread from the given lava cells (packed positions whose known state is lava) for at most {@code maxSteps}
-	 * spread delays of {@code stepSeconds} each, as vanilla's FlowingFluid spreads: lava over an open cell falls into it
-	 * and spreads no further; lava that cannot fall spreads, losing {@code dropOff}, only toward the sides nearest a drop
-	 * within {@code slopeFind} cells (all open sides when none is that near, or when {@code slopeFind} is 0). Breadth
-	 * first by delay; a cell is entered again only with more lava.
+	 * The spread from the given lava cells for at most {@code maxSteps} delays of {@code stepSeconds}, as vanilla's
+	 * FlowingFluid: lava over an open cell falls and spreads no further; otherwise it spreads toward the sides nearest a
+	 * drop within {@code slopeFind} (all open sides when none is near, or {@code slopeFind} is 0).
 	 */
 	public static Prediction predict(Read read, LongArrayList seeds, int dropOff, int slopeFind, double stepSeconds, int maxSteps) {
 		if (seeds.isEmpty()) return Prediction.NONE;
@@ -258,7 +249,6 @@ public final class LavaSpread {
 		Long2LongOpenHashMap parent = new Long2LongOpenHashMap(64);
 		Long2IntOpenHashMap amounts = new Long2IntOpenHashMap(64);
 
-		// Primitive ring queue (eliminates per-cell long[4] allocations).
 		int qCap = Math.max(64, Integer.highestOneBit(seeds.size() * 4) << 1);
 		long[] qKey = new long[qCap];
 		long[] qOrigin = new long[qCap];
@@ -420,11 +410,7 @@ public final class LavaSpread {
 	/** No drop within the slope-find distance: every open side is as near as any other. */
 	private static final int NO_DROP = 1000;
 
-	/**
-	 * Shortest distance (1..slopeFind) over open cells from (sx, y, sz) without immediately stepping back to (originX, originZ)
-	 * to an open cell that has an open cell below it. Exact mathematical equivalent of vanilla's DFS getSlopeDistance,
-	 * computed via BFS in O(area) instead of O(3^slopeFind).
-	 */
+	/** Vanilla's getSlopeDistance (no stepping straight back to the origin), as an O(area) BFS instead of its O(3^slopeFind) DFS. */
 	private static int slopeDistanceBfs(LocalGrid grid, int originX, int y, int originZ,
 			int sx, int sz, int slopeFind, int radius, int side, int[] qx, int[] qz, int[] qd, int[] seen, int gen, int startIdx) {
 		seen[radius * side + radius] = gen;
@@ -456,8 +442,7 @@ public final class LavaSpread {
 				}
 			}
 		}
-		// If origin wasn't blocking any path (origin itself is not CELL_OPEN since it holds lava), no drop exists
-		// within slopeFind from (sx, y, sz) in ANY direction — safe to cache for all other callers!
+		// The origin blocked no path, so no drop lies within slopeFind in any direction: safe to cache for other callers.
 		if (startIdx >= 0 && !blockedByOrigin && grid.get(originX, y, originZ) != CELL_OPEN) {
 			grid.noDrop[startIdx] = 1;
 		}
@@ -477,19 +462,14 @@ public final class LavaSpread {
 	private static final Map<ServerPlayer, CachedPlayer> CACHE = new WeakHashMap<>();
 
 	/**
-	 * The prediction for this player's known lava around the body this tick (cached per tick), as vanilla spreads it now.
-	 * Lava cells are found in the world but kept only when the player knows them as lava (seen, touched or remembered):
-	 * {@link SeenTerrain}. Cells with no open cell below or beside are skipped first, so a still lake costs nothing.
+	 * The prediction for this player's known lava around the body, cached per tick. Lava counts only when the player knows
+	 * it ({@link SeenTerrain}); cells with nothing open below or beside are skipped, so a still lake costs nothing.
 	 */
 	public static Prediction of(ServerPlayer player) {
 		return cached(player, false);
 	}
 
-	/**
-	 * The wider reach for choosing a way out: every open side, not only the one nearest a drop. Vanilla re-picks its
-	 * sides as the drops below a flow fill, so a cell the present spread misses is not safe for long (d23 replay of
-	 * d22-lava2: an exit upslope beside the flow filled 3.5 s after the body reached it).
-	 */
+	/** Every open side, not only the one nearest a drop: vanilla re-picks sides as drops fill, so a missed cell is not safe for long. */
 	public static Prediction reach(ServerPlayer player) {
 		return cached(player, true);
 	}

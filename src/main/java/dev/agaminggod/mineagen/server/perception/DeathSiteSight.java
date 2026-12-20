@@ -17,12 +17,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
- * Ground round the last death spot that the eye cannot see from where it stands, whichever way it turns: the cells a
- * dropped item could lie on (open, on a sturdy floor) within {@link #RADIUS} blocks of the death cell, and of those the
- * ones behind a block from here, each with the block in the way. A player back at their death spot knows their gear
- * scattered round it and that some of it may lie behind cover; drops are shown only in sight, so without this the body
- * stood at the spot, saw nothing more, and called a shield in a nook behind a stone block 4 blocks away gone
- * (issue 334: in no valid failure of 40 practice games did the body walk round the block or see the shield).
+ * Ground within {@link #RADIUS} of the last death cell where a dropped item could rest but the eye cannot see from here,
+ * each with the block in the way. Drops show only in sight, so without this a shield in a nook behind a block reads as gone.
  */
 public final class DeathSiteSight {
 	private DeathSiteSight() {
@@ -39,7 +35,7 @@ public final class DeathSiteSight {
 	record Hidden(BlockPos cell, String cover) {
 	}
 
-	/** The fact for routeMemory.death, or null when the body is elsewhere or the spot is not loaded. */
+	/** The fact for routeMemory.death; null when the body is elsewhere or the spot is not loaded. */
 	public static JsonObject facts(ServerPlayer player, String dimension, int dx, int dy, int dz) {
 		if (!player.level().dimension().identifier().toString().equals(dimension)) return null;
 		if (Math.max(Math.abs(player.getBlockX() - dx), Math.abs(player.getBlockZ() - dz)) > NEAR) return null;

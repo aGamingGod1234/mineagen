@@ -20,17 +20,10 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * End crystals a player on the island saw blow up. A crystal's end is a power-6 explosion with a flash and a boom heard
- * across the island, so a player knows which pillar went dark even when the pillar's own rim hides its top from below.
- * The bot only learned of a broken crystal from its own shot's result, so a crystal that went another way (the shot
- * cancelled while the arrow flew, a neighbour's blast) stayed "standing" in its memory: in 8 of 16 End games that broke
- * all ten, the fact claimed 1-3 standing for the rest of the game (5-29 min) and the bot climbed after them.
- * <p>
- * Each End observation scans the crystals near the agent and keeps the live ones. A crystal counts as gone when it is
- * later found removed as killed (not unloaded with its chunk), or when the agent has a clear view of the spot where it
- * stood, that spot's entities are loaded, and no crystal with its id is there. A gone crystal is reported for
- * {@link #REPORT_TICKS} as an entity row with {@code alive:false} to agents within {@link #WITNESS_RANGE} of where it
- * stood.
+ * End crystals a player on the island saw blow up: a power-6 blast seen and heard island-wide, so a player knows which
+ * pillar went dark even when its rim hides the top. A crystal counts as gone once removed as killed, or when the agent
+ * has a clear, loaded view of its spot and it is not there; it is reported as an {@code alive:false} row for
+ * {@link #REPORT_TICKS} to agents within {@link #WITNESS_RANGE}.
  */
 public final class EndCrystalWatch {
 	/** A crystal blast is seen and heard from anywhere on the main island (its pillars stand within 43 of the centre). */
@@ -54,7 +47,7 @@ public final class EndCrystalWatch {
 
 	private EndCrystalWatch() { }
 
-	/** Scans for this agent and returns the crystals it saw destroyed within the report window, nearest first. */
+	/** Crystals this agent saw destroyed within the report window, nearest first. */
 	static synchronized List<Gone> witnessed(ServerLevel level, ServerPlayer agent, ObservationVisibility.Frame visibility) {
 		if (level.dimension() != Level.END) return List.of();
 		State state = STATES.computeIfAbsent(level, key -> new State());
@@ -91,7 +84,6 @@ public final class EndCrystalWatch {
 		state.gone.putIfAbsent(id, new Gone(id, position, tick));
 	}
 
-	/** The agent can see the spot the crystal stood in, its entities are loaded, and the crystal is not there. */
 	private static boolean seenEmpty(ServerLevel level, ServerPlayer agent, ObservationVisibility.Frame visibility, UUID id, Vec3 position) {
 		if (visibility == null || position.distanceTo(agent.position()) > WITNESS_RANGE) return false;
 		BlockPos cell = BlockPos.containing(position);
@@ -101,7 +93,7 @@ public final class EndCrystalWatch {
 		return visibility.seesCellOnce(cell) || visibility.seesCellOnce(cell.above());
 	}
 
-	/** Adds the destroyed crystals as {@code alive:false} rows, skipping ids already present and staying within {@code limit}. */
+	/** Adds the destroyed crystals as {@code alive:false} rows, skipping ids already present, up to {@code limit}. */
 	static JsonArray rows(List<Gone> witnessed, ServerPlayer agent, int limit) {
 		JsonArray rows = new JsonArray();
 		for (Gone gone : witnessed) {

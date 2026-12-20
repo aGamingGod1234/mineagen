@@ -168,20 +168,12 @@ final class AgentFeedPolicy {
 		return agent.activity + (agent.count > 0 ? " ×" + agent.count : "");
 	}
 
-	/**
-	 * The action bar line for an active agent: the running action, else "Thinking... 40 s" while it plans, followed by
-	 * the coordinator's step line (planning_state.stepStatus, already sanitised and bounded) when there is one. The
-	 * step line stays for its whole goal revision, so a long action never leaves the bar blank.
-	 */
+	/** The action bar line: the running action, else "Thinking... 40 s" while it plans, then the coordinator's step line. */
 	String line(String id, String stepStatus, boolean planning, long now) {
 		return line(id, stepStatus, planning, false, now);
 	}
 
-	/**
-	 * As {@link #line(String, String, boolean, long)}, but an agent whose finished goal waits for the operator's
-	 * confirmation (planning_state.waiting) leads with {@link #WAITING_FOR_CONFIRMATION} instead of a thinking timer:
-	 * the model is not deciding anything then. A running action (defending, eating) still leads while it runs.
-	 */
+	/** A finished goal awaiting the operator's confirmation leads with {@link #WAITING_FOR_CONFIRMATION}, not a thinking timer. */
 	String line(String id, String stepStatus, boolean planning, boolean awaitingConfirmation, long now) {
 		Agent agent = agent(id);
 		if (!planning || awaitingConfirmation) agent.planningSince = -1;

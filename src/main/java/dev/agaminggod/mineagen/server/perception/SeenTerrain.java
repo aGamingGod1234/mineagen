@@ -18,34 +18,22 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The one definition of "seen terrain" for every server-side judgement made on the player's behalf (fight and flee
- * steering and reachability, hazard exits, navigation): a cell is known as it is now while the eye sees it (view cone and line of
- * sight, lava opaque: {@link ObservationVisibility.Frame#seesCell}) or the body touches it (the cells the body is in
- * and, on the ground, the cells right under the foot surface). A cell perceived recently and hidden now reads as it was
- * when last perceived, never as it is now: for 10 s after it was last seen, for 30 s after the body last stood on or
- * in it. Anything else is unknown. The memory belongs to one body in one dimension: a new body (respawn) or another
- * dimension starts empty, and a body leaving the world is forgotten.
- *
- * <p>Cost: {@link #of} hands every consumer in a tick the same {@link Reader} for that eye pose, so a cell is classified
- * and ray-tested at most once per tick and pose. A cell whose remembered value equals its current value is answered
- * without a sight ray (seen or hidden, the answer is that value); once a second (on one tick of the second per
- * observer) such a cell is checked again so its last-seen tick follows actual sightings. Cells not seen from an unchanged pose stay unknown without a new ray for up
- * to a second. Expired cells are dropped once a second.
+ * The one definition of "seen terrain" for server-side judgements made for the player (fight and flee steering,
+ * hazard exits, navigation): a cell is known as it is now while the eye sees it ({@link ObservationVisibility.Frame#seesCell})
+ * or the body touches it; a hidden cell reads as last perceived for {@link #MEMORY_TICKS} after it was seen, or
+ * {@link #WALKED_MEMORY_TICKS} after it was stood on. Anything else is unknown. Memory is per body and dimension.
+ * <p>{@link #of} gives every consumer in a tick the same {@link Reader}, so a cell is ray-tested at most once per tick
+ * and pose; an unchanged remembered cell is re-checked only once a second.
  */
 public final class SeenTerrain {
-	/** How long a seen cell is remembered once out of sight (10 s). */
+	/** 10 s. */
 	public static final long MEMORY_TICKS = 200L;
-	/**
-	 * How long a cell the body stood on or in is remembered after leaving it (30 s). The body bore its weight, so it is
-	 * surer than a glance, and stepping back along the way just walked (a fight's backstep, a retreat) is the commonest
-	 * use: a melee exchange easily outlasts 10 s. It still reads as it was, so a change made out of sight stays unseen.
-	 */
+	/** 30 s: the body bore its weight, and a fight's backstep or a retreat easily outlasts 10 s. Still reads as it was. */
 	public static final long WALKED_MEMORY_TICKS = 600L;
 	/** A pose held this long re-tests cells it could not see; a remembered cell is re-checked this often. */
 	static final long RECHECK_TICKS = 20L;
 	private static final Object UNKNOWN = new Object();
-	// Server thread only. A value holds its body (the reader's sight source), so an entry is removed as soon as the
-	// body leaves the world (respawn, dimension change, logout) and nothing keeps a departed body alive.
+	// Server thread only. A value holds its body, so an entry goes as soon as the body leaves the world.
 	private static final Map<ServerPlayer, PlayerMemory> PLAYERS = new IdentityHashMap<>();
 	private static long sweptAt;
 	private static boolean registered;
@@ -63,10 +51,7 @@ public final class SeenTerrain {
 		registered = true;
 	}
 
-	/**
-	 * What this body knows of a cell right now (seen or remembered), or null when unknown, without any sight ray or
-	 * memory change: for read-only audits that must not alter what the body perceives. Server thread only.
-	 */
+	/** What this body knows of a cell now, or null, without any sight ray or memory change: for read-only audits. Server thread only. */
 	public static BlockState remembered(ServerPlayer player, int x, int y, int z) {
 		PlayerMemory state = PLAYERS.get(player);
 		if (state == null || state.level != player.level()) return null;
@@ -78,7 +63,6 @@ public final class SeenTerrain {
 		CloudDanger.forget(player);
 	}
 
-	/** What one read needs from the world: the current value and whether the player perceives the cell now. */
 	public interface Source<V> {
 		/** The cell's current value, or null when it cannot be known at all (unloaded, outside the world). */
 		V live(int x, int y, int z);
@@ -101,11 +85,7 @@ public final class SeenTerrain {
 	public record Stamp(Memory<?> memory, long version) {
 	}
 
-	/**
-	 * Remembered cells of one observer: the value as last perceived, the tick it was last perceived and the tick it is
-	 * forgotten. Also a log of the cells whose known value was acquired or changed, so a judgement built on what was
-	 * known can tell whether that knowledge has moved on since.
-	 */
+	/** Remembered cells of one observer (value, last perceived, forget tick), plus a log of acquired or changed facts for {@link Memory#changedSince}. */
 	public static final class Memory<V> {
 		private static final int INITIAL_CAP = 32;
 		private static final long LIFE_MASK = 0x3FFL; // up to 1023 ticks (max lifetime is 600)
@@ -130,8 +110,7 @@ public final class SeenTerrain {
 		private long changesBase;
 		private boolean pruned;
 		private long prunedAt;
-		// The tick of each second on which this observer re-checks unchanged cells: one sight frame a second, not one
-		// a tick, and observers spread over the second.
+		// The tick of each second on which this observer re-checks unchanged cells, spreading observers over the second.
 		private final int recheckPhase = Math.floorMod(System.identityHashCode(this), (int) RECHECK_TICKS);
 
 		public int size() {
@@ -143,10 +122,7 @@ public final class SeenTerrain {
 			return new Stamp(this, changesBase + changeSize);
 		}
 
-		/**
-		 * Whether a cell whose fact was acquired or changed after {@code stamp} passes {@code differs} (a cell the caller
-		 * read, now known otherwise). A stamp from another memory, or older than the log keeps, counts as changed.
-		 */
+		/** Whether a cell whose fact changed after {@code stamp} passes {@code differs}; a foreign or too-old stamp counts as changed. */
 		public boolean changedSince(Stamp stamp, LongPredicate differs) {
 			if (stamp.memory() != this || stamp.version() < changesBase) return true;
 			int start = (int) (stamp.version() - changesBase);
@@ -399,10 +375,7 @@ public final class SeenTerrain {
 		}
 	}
 
-	/**
-	 * Reads cells as one observer knows them at one tick: {@link #known} gives the value or null when unknown. Values
-	 * read are cached, so every consumer this tick agrees and pays once.
-	 */
+	/** Cells as one observer knows them at one tick; values are cached so every consumer this tick agrees and pays once. */
 	public static final class Reader<V> {
 		private final Memory<V> memory;
 		private final Source<V> source;
@@ -424,10 +397,7 @@ public final class SeenTerrain {
 			return tick;
 		}
 
-		/**
-		 * Acquires the cells along a requested inspection ray, including its target. Each cell still passes the shared
-		 * sight/contact gate; traversing a line never grants knowledge of hidden cells. Action time only.
-		 */
+		/** Acquires the cells along an inspection ray; each still passes the sight/contact gate. Action time only. */
 		public void acquireSightline(Vec3 eye, Vec3 target) {
 			net.minecraft.world.level.BlockGetter.traverseBlocks(eye, target, this, (reader, cell) -> {
 				reader.known(cell.getX(), cell.getY(), cell.getZ());
@@ -435,7 +405,6 @@ public final class SeenTerrain {
 			}, reader -> null);
 		}
 
-		/** The facts known so far, for {@link #changedSince}. */
 		public Stamp stamp() {
 			return memory.stamp();
 		}
@@ -459,10 +428,7 @@ public final class SeenTerrain {
 			return value;
 		}
 
-		/**
-		 * Whether a fact about the cell is remembered now, without reading the world or casting a ray. A caller that
-		 * only needs "is it known as X" can skip {@link #known} for a cell that is neither remembered nor X now.
-		 */
+		/** Whether a fact about the cell is remembered now, without reading the world or casting a ray. */
 		public boolean remembers(int x, int y, int z) {
 			return memory.freshValue(BlockPos.asLong(x, y, z), tick) != null;
 		}
@@ -493,8 +459,7 @@ public final class SeenTerrain {
 			V live = source.live(x, y, z);
 			if (live == null) return rememberedValue;
 			if (rememberedValue != null && rememberedValue.equals(live)) {
-				// Seen or hidden, the answer is the same value: no ray, except a once-a-second check that keeps the
-				// last-seen tick on the last actual sighting.
+				// Seen or hidden, the answer is the same value: no ray, except a once-a-second check of the last-seen tick.
 				if (tick - rememberedTick >= RECHECK_TICKS && Math.floorMod(tick, RECHECK_TICKS) == memory.recheckPhase) {
 					perceive(key, x, y, z, live);
 				}
@@ -538,10 +503,7 @@ public final class SeenTerrain {
 			return true;
 		}
 
-		/**
-		 * Whether the eye itself sees the cell now (body contact excluded): for wording that says "seen". Remembers the
-		 * cell when it does.
-		 */
+		/** Whether the eye itself sees the cell now (contact excluded), for wording that says "seen"; remembers it if so. */
 		public boolean eyeSeesNow(int x, int y, int z) {
 			long key = BlockPos.asLong(x, y, z);
 			refreshEye(key, x, y, z);
@@ -614,8 +576,7 @@ public final class SeenTerrain {
 	private static PlayerMemory state(ServerPlayer player, ServerLevel level, long tick) {
 		if (tick - sweptAt >= RECHECK_TICKS || tick < sweptAt) {
 			sweptAt = tick;
-			// Backstop for a removal no event reported: never keep a body that left the world. A body that has stopped
-			// acting is pruned here too, so its expired cells go even though nothing reads them.
+			// Backstop for a removal no event reported, also pruning bodies that stopped acting.
 			PLAYERS.keySet().removeIf(body -> body != player && body.isRemoved());
 			for (PlayerMemory remembered : PLAYERS.values()) remembered.memory.prune(tick);
 		}
@@ -627,10 +588,7 @@ public final class SeenTerrain {
 		return state;
 	}
 
-	/**
-	 * Remembers the cells the body touches now, so the ground it walked stays known behind it. Cheap when the body has
-	 * not moved to new cells: one comparison, and a refresh once a second. Server thread only.
-	 */
+	/** Remembers the cells the body touches now, so walked ground stays known behind it. Server thread only. */
 	public static void feel(ServerPlayer player) {
 		Objects.requireNonNull(player, "player must not be null");
 		ServerLevel level = player.level();
@@ -653,10 +611,7 @@ public final class SeenTerrain {
 		}
 	}
 
-	/**
-	 * This player's terrain knowledge for the current tick: the same reader for every consumer while the world, tick
-	 * and eye pose hold. Server thread only.
-	 */
+	/** This player's terrain knowledge for the current tick, one reader while the world, tick and eye pose hold. Server thread only. */
 	public static Reader<BlockState> of(ServerPlayer player) {
 		Objects.requireNonNull(player, "player must not be null");
 		ServerLevel level = player.level();

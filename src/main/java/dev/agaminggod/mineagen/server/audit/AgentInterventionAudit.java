@@ -11,10 +11,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Server-lifetime intervention audit. Any non-allowlisted command, function, command block or takeover anywhere on
- * the server is an intervention for every agent: the audit never tries to decide whom it helped. A run is autonomous
- * only when this server started on a freshly created world, created the agent itself, and saw no intervention before
- * the measured goal ended. A goal's report is frozen when it ends.
+ * Server-lifetime intervention audit: any non-allowlisted command, function or takeover counts against every agent. A
+ * run is autonomous only on a fresh world, with an agent this server created and no intervention before the goal ended.
  */
 public final class AgentInterventionAudit {
 	public static final int MAX_RETAINED = 32;
@@ -59,12 +57,10 @@ public final class AgentInterventionAudit {
 		return agents.isEmpty();
 	}
 
-	/** Mods, data packs and generation found at server start that are not the certified baseline. */
 	public synchronized void baseline(List<String> gaps) {
 		baselineGaps = List.copyOf(gaps);
 	}
 
-	/** True once any goal has been observed: the single permitted goal start has been used. */
 	public synchronized boolean goalStarted() {
 		return goalStarted;
 	}
@@ -95,10 +91,7 @@ public final class AgentInterventionAudit {
 		if (retained.size() < MAX_RETAINED) retained.add(intervention);
 	}
 
-	/**
-	 * Called for every agent before any audit event: creation time, goal revision, current goal (or null), whether that
-	 * goal has ended, and whether anyone steered it. A second agent, a second goal or any steering is an intervention.
-	 */
+	/** Called for every agent before any audit event; a second agent, a second goal or any steering is an intervention. */
 	public synchronized void observeAgent(UUID agentId, long createdAtEpochMs, long goalRevision, UUID goalId, boolean goalEnded, boolean steered) {
 		if (!agents.containsKey(agentId) && !agents.isEmpty()) intervention(new Intervention(System.currentTimeMillis(), "audit", "additional agent " + agentId));
 		AgentState state = agents.computeIfAbsent(agentId, ignored -> new AgentState(createdAtEpochMs >= startedAtEpochMs));

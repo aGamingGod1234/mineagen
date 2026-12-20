@@ -62,8 +62,7 @@ public final class AgentServerRuntime {
 	private static final long PLANNING_UPDATE_INTERVAL_MS = 30_000L;
 	private static final long COORDINATOR_STATUS_MAXIMUM_AGE_MS = 2_500L;
 	static final long MISSING_SECRET_RECHECK_NANOS = 250_000_000L;
-	// Metadata alone misses a rotation that keeps the size and modification time (cp -p, robocopy), so the content is
-	// re-read at least this often. The window bounds how long a same-size, same-time rotation goes unnoticed.
+	// Re-read the content at least this often: metadata misses a rotation that keeps size and mtime (cp -p, robocopy).
 	static final long EXPLICIT_SECRET_REHASH_INTERVAL_MS = 1_000L;
 	static final long EXPLICIT_SECRET_REHASH_NANOS = EXPLICIT_SECRET_REHASH_INTERVAL_MS * 1_000_000L;
 	private static final int MIN_EXPLICIT_SECRET_CHARACTERS = 32;
@@ -136,12 +135,10 @@ public final class AgentServerRuntime {
 		ServerLifecycleEvents.SERVER_STOPPING.register(AgentServerRuntime::stop);
 		ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resourceManager, success) ->
 				ServerObservationCollector.clearTagCache());
-		// Who hurt which player: turns a player's potential risk into an active threat for 30 s after a hit.
+		// Whatever hurts a player counts as an active threat until 30 s pass without another hit.
 		dev.agaminggod.mineagen.server.perception.AggressionLedger.register();
-		// Terrain a body saw or walked is forgotten when the body leaves its world.
 		dev.agaminggod.mineagen.server.perception.SeenTerrain.register();
 		dev.agaminggod.mineagen.server.perception.RouteMemory.register();
-		// Where each body last breathed and the way it swam since, for the escape job's way back to air.
 		dev.agaminggod.mineagen.server.perception.LastBreath.register();
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
 			// A watcher left parked over an agent by a crash comes home before its body ticks.
@@ -673,7 +670,7 @@ public final class AgentServerRuntime {
 			}
 			String type = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
 			runtime.recordKill(record.agentId(), type);
-			// 1b: the position goes on the wire only for a kill the body saw (the Watcher writes its own kill row).
+			// The position goes on the wire only for a kill the body saw.
 			net.minecraft.core.BlockPos seenAt = dev.agaminggod.mineagen.server.perception.KillSighting.seenAt(responsible, entity);
 			publishVerifiedKill(server, record.agentId(), type,
 					dev.agaminggod.mineagen.server.perception.KillSighting.enabled() ? seenAt : null);
@@ -829,7 +826,7 @@ public final class AgentServerRuntime {
 		return active != null && active.requestTaskView(agentId);
 	}
 
-	/** The coordinator's latest step line for the agent (planning_state.stepStatus), or null when there is none. */
+	/** The coordinator's latest step line for the agent (planning_state.stepStatus). */
 	static String stepStatus(MinecraftServer server, dev.agaminggod.mineagen.agent.AgentId agentId) {
 		MultiplexedServerBridge bridge = bridge(server);
 		return bridge == null ? null : bridge.stepStatus(agentId);

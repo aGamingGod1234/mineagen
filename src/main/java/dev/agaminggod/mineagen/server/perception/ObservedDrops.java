@@ -36,17 +36,12 @@ public final class ObservedDrops {
 		evict(drops, now, id -> !(level.getEntity(id) instanceof ItemEntity live) || !live.isAlive());
 	}
 
-	/** The source a sighting stores: a known kill or break keeps its own; an OTHER sighting takes a kill or break source. */
 	static Source keptSource(Source known, Source given) {
 		if (known != null && (given == null || known != Source.OTHER)) return known;
 		return given == null ? Source.OTHER : given;
 	}
 
-	/**
-	 * Over capacity: first every sighting that expired or whose drop is gone (picked up, burnt, merged, despawned), then
-	 * the oldest drop that is not a kill's, so a dig never pushes out the loot a fight left, and old kill entries never
-	 * crowd out a new break drop.
-	 */
+	/** Over capacity: first expired or gone drops, then the oldest non-kill drop, so digging never evicts a fight's loot. */
 	static <K> void evict(Map<K, Drop> drops, long now, java.util.function.Predicate<K> gone) {
 		if (drops.size() <= CAPACITY) return;
 		drops.entrySet().removeIf(entry -> now < entry.getValue().tick() || now - entry.getValue().tick() > KEEP_TICKS || gone.test(entry.getKey()));
@@ -72,7 +67,7 @@ public final class ObservedDrops {
 		return drop;
 	}
 
-	/** The ids of every drop still remembered (last sight not expired), oldest first. */
+	/** Ids of every drop still remembered, oldest first. */
 	public static java.util.List<UUID> remembered(ServerPlayer player) {
 		Map<UUID, Drop> drops = MEMORY.get(player);
 		if (drops == null) return java.util.List.of();
@@ -81,10 +76,10 @@ public final class ObservedDrops {
 		return ids;
 	}
 
-	/** Kill drops the owed pass already went for, per player: each is tried once, whatever came of it (D8). */
+	/** Kill drops the owed pass already went for, per player: each is tried once, whatever came of it. */
 	private static final Map<ServerPlayer, java.util.Set<UUID>> TRIED = new WeakHashMap<>();
 
-	/** The owed-drops rule (1b): a kill's drop, not tried yet, remembered in this dimension, last seen within reach. */
+	/** The owed-drops rule: a kill's drop, not tried yet, remembered in this dimension, last seen within reach. */
 	public static boolean owed(Drop drop, boolean tried, String dimension, double distance, double within) {
 		return drop != null && drop.source() == Source.KILL && !tried && drop.dimension().equals(dimension) && distance <= within;
 	}

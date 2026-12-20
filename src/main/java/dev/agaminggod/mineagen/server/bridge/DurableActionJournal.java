@@ -52,11 +52,10 @@ final class DurableActionJournal implements AutoCloseable {
 	private final int compactionEventLimit;
 	private final ForceHook forceHook;
 	private LinkedHashMap<ActionKey, Entry> entries;
-	// O(1) secondary indices maintained incrementally with `entries`.
 	private final Map<ProvenanceKey, ActionKey> provenanceIndex = new HashMap<>();
 	private final LinkedHashSet<ActionKey> acknowledgedKeys = new LinkedHashSet<>();
 	private final Map<AgentId, LinkedHashSet<ActionKey>> keysByAgent = new HashMap<>();
-	// Delta-only staging for pending tick mutations (O(delta) instead of copying all 4,096 entries per tick).
+	// Only this tick's changes are staged, never a copy of every entry.
 	private LinkedHashMap<ActionKey, Object> stagedOverrides;
 	private Map<ProvenanceKey, ActionKey> stagedProvenanceAdded;
 	private Set<ProvenanceKey> stagedProvenanceRemoved;
@@ -152,7 +151,7 @@ final class DurableActionJournal implements AutoCloseable {
 		persist(mutation);
 	}
 
-	/** Stages server-thread acceptance for the next journal group; actions remain gated until that group is forced. */
+	/** Actions stay gated until the next journal group is forced. */
 	synchronized void acceptForTick(ServerActionRequest request, UUID logicalGoalId) {
 		Mutation mutation = acceptanceMutation(request, logicalGoalId, true);
 		stageTickMutation(mutation);
@@ -198,7 +197,7 @@ final class DurableActionJournal implements AutoCloseable {
 		return true;
 	}
 
-	/** Stages a terminal result to be forced at the next tick boundary before it can be published. */
+	/** Forced at the next tick boundary before it can be published. */
 	synchronized boolean terminalIfAcceptedForTick(ServerActionResult result) {
 		Objects.requireNonNull(result, "result must not be null");
 		ActionKey key = ActionKey.from(result);
@@ -238,7 +237,7 @@ final class DurableActionJournal implements AutoCloseable {
 		return true;
 	}
 
-	/** Stages an authenticated terminal ACK; no durable or replay state changes yet. */
+	/** No durable or replay state changes yet. */
 	synchronized boolean queueAcknowledgement(AgentId agentId, long goalRevision, String actionId) {
 		ActionKey key = new ActionKey(agentId, goalRevision, actionId);
 		Entry entry = entries.get(key);
@@ -252,7 +251,6 @@ final class DurableActionJournal implements AutoCloseable {
 		return flushTickGroup();
 	}
 
-	/** Requests accepted this tick whose acceptance is not durable yet and which have not finished. */
 	synchronized List<ServerActionRequest> stagedAcceptances() {
 		if (stagedOverrides == null) return List.of();
 		List<ServerActionRequest> staged = new ArrayList<>();
@@ -1033,7 +1031,7 @@ final class DurableActionJournal implements AutoCloseable {
 	}
 
 	private static void forceIfDurable(FileChannel channel) throws IOException {
-		// In the test-only warm fixture host, worlds are ephemeral and discarded after each room, so skip fsync stalls on the server thread.
+		// Warm fixture worlds are discarded after each room, so they skip the fsync stall.
 		if (!dev.agaminggod.mineagen.server.fixture.FixtureHostState.isActive()) channel.force(true);
 	}
 
@@ -1150,7 +1148,6 @@ final class DurableActionJournal implements AutoCloseable {
 		return encoded;
 	}
 
-	/** The wire and journal form of the reflex firings that paused an action. */
 	public static JsonObject encodePausedBy(ServerActionResult.PausedBy pausedBy) {
 		JsonObject encoded = new JsonObject();
 		com.google.gson.JsonArray rules = new com.google.gson.JsonArray();
@@ -1185,7 +1182,7 @@ final class DurableActionJournal implements AutoCloseable {
 		return pausedBy;
 	}
 
-	/** The wire and journal form of a result's structured break evidence; an empty hand has no held item. */
+	/** An empty hand has no held item. */
 	public static JsonObject encodeBreakOutcome(dev.agaminggod.mineagen.server.runtime.BreakOutcomeEvidence.Summary outcome) {
 		JsonObject encoded = new JsonObject();
 		encoded.addProperty("blocks", outcome.blocks());
@@ -1221,7 +1218,7 @@ final class DurableActionJournal implements AutoCloseable {
 			outcome = new dev.agaminggod.mineagen.server.runtime.BreakOutcomeEvidence.Summary(requiredInt(encoded, "blocks"),
 					encoded.has("held") ? requiredString(encoded, "held") : null,
 					requiredBoolean(encoded, "correctTool"), requiredBoolean(encoded, "noDropsSeen"),
-					// Round-2 records predate handChanged; they decode as unknown and re-encode unchanged.
+					// Older records lack handChanged; they decode as unknown and re-encode unchanged.
 					encoded.has("handChanged") ? requiredBoolean(encoded, "handChanged") : null);
 		} catch (IllegalArgumentException invalid) {
 			throw corrupt("breakOutcome is invalid", invalid);
@@ -1232,9 +1229,8 @@ final class DurableActionJournal implements AutoCloseable {
 
 	private static ServerActionObservation decodeObservation(JsonObject encoded) {
 		ServerActionObservation observation = OBSERVATION_CODEC.fromJson(encoded, ServerActionObservation.class);
-		// Gson invokes the record constructors for semantic validation. Re-encoding also
-		// rejects missing fields, primitive defaults, and type coercion in a damaged snapshot.
-		// Snapshots written before optional body and break-exposure facts existed omit them; they decode as absent facts.
+		// Re-encoding rejects missing fields, primitive defaults and type coercion in a damaged snapshot; optional facts
+		// an older snapshot omits decode as absent.
 		JsonObject expected = encoded.deepCopy();
 		for (String added : new String[] { "onGround", "teleportTick", "revealedBlocks" }) if (!expected.has(added)) expected.add(added, JsonNull.INSTANCE);
 		if (!OBSERVATION_CODEC.toJsonTree(observation).equals(expected)) {
