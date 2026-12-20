@@ -96,7 +96,7 @@ test('the screen flags f3 and confirmation with almost all required samples miss
 		assert.equal(screen.code, 3, screen.stderr);
 		const flagged = await report(root, 'screen');
 		assert.deepEqual(flagged.rerun.families, ['f3']);
-		// Sol's reproduction: ten f3 cases re-asked, but only one case answered once per arm; 58 of 60 samples errored.
+		// Ten f3 cases re-asked, but only one case answered once per arm; 58 of 60 samples errored.
 		const confirmRows = (arm) => Array.from({ length: PER_FAMILY }, (_, c) => [3, 4, 5].map((s) => row(id(3, c), s, { error: !(c === 0 && s === 3) }))).flat()
 			.map((sample) => arm === 'candidate' ? sample : { ...sample });
 		// The confirmation files declare samples 3-5 for the ten flagged cases.
@@ -305,8 +305,7 @@ test('Sol r5: an empty JSONL file never disables plan validation; undeclared row
 });
 
 // Property: random mixes of declared native files, undeclared rows, empty JSONL and planless files, with or without a
-// manifest. compare may PASS or FAIL only when every supplied row is a declared identity of its arm and the plan is
-// known; it refuses undeclared rows; and a decided verdict always rests on the declared denominator.
+// manifest; a decided verdict always rests on the declared denominator.
 test('random mixes of declared, undeclared and empty inputs never PASS or FAIL unless every row is declared and the plan is known', async () => {
 	await withFiles(async ({ root, write }) => {
 		const casesFile = await write('one.json', [synthCase({ id: 'a0', family: 'fa' })]);
@@ -517,9 +516,7 @@ test('Sol r6 P1-2: confirmation inputs pass the same plan validation; unplanned 
 	});
 });
 
-// Property: random confirmation inputs on the borderline screen. Refused whenever a confirmation row or declaration
-// names a case outside the corpus, repeats, is undeclared, or reuses a screen identity; INCONCLUSIVE whenever the
-// confirmation plan is unknown; and a decided confirmation rests on its declared denominator.
+// Property: random confirmation inputs on the borderline screen; a decided confirmation rests on its declared denominator.
 test('random confirmation inputs never decide unless every row is declared, in the corpus and fresh, and the plan is known', async () => {
 	await withFiles(async ({ root, write, casesFile }) => {
 		const screen = await borderline(write);
