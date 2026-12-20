@@ -59,7 +59,8 @@ test('a room card names two batch arms, judges pass or a count, and plans at lea
 		...['new', 'old'].map(arm => `@a.c${i + 1}:${arm} BUILD_ONLY=${compared} ${LINE}`)]).flat().join('\n'), ['base', 'new', 'old']);
 	const three = { arms: ['base', 'new', 'old'], newArm: 'new', oldArm: 'old' };
 	assert.match(roomCardProblems(CARD, { ...three, rooms: perArm('w,x,y,z', 'w') }).join(), /plans 5 pairs, fewer than the card's maxPairs 20/);
-	assert.deepEqual(roomCardProblems(CARD, { ...three, rooms: perArm('w', 'w,x,y,z') }), []);
+	// A compared arm planning several rows a run is refused before anything plays: its rows cannot be paired yet.
+	assert.match(roomCardProblems(CARD, { ...three, rooms: perArm('w', 'w,x,y,z') }).join(), /^a gives more than one result row a run on a compared arm: a card cannot judge such a room yet/);
 });
 
 test('once stop() turns true the queue starts no room: the rest are reported skipped and the room playing finishes', async () => {

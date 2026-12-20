@@ -305,7 +305,13 @@ export function cardProblems(card) {
 	if (card.metric?.kind === 'count' && !['lower', 'higher'].includes(card.metric?.better)) problems.push("metric.better: 'lower' or 'higher' for a count");
 	if (!String(card.pairing ?? '').trim()) problems.push('pairing: what the two runs of a pair share (room copy side by side, save point and loot salt, seed)');
 	if (!String(card.stage ?? '').trim()) problems.push('stage: where in the game the test starts (the stage the change touches)');
-	try { makeRule(card); } catch (error) { problems.push(error.message); }
+	try {
+		const rule = makeRule(card);
+		// The Wald stops meet alpha only roughly; with a wide beta, few pairs a look or a small minPairs they can pass two
+		// identical arms more often. The worst case over how often a pair differs (no ties is the most) is checked exactly.
+		const falsePass = Math.max(...[0.1, 0.25, 0.5, 0.75, 1].map(d => operating(rule, { pWin: d / 2, pLoss: d / 2 }).PASS));
+		if (falsePass > rule.alpha) problems.push(`this card's rule passes two identical arms ${round(100 * falsePass, 1)}% of the time at worst, above its alpha ${round(100 * rule.alpha, 1)}%: lower beta`);
+	} catch (error) { problems.push(error.message); }
 	if (!card.perRun || !Number.isFinite(card.perRun.minutes) || !Number.isFinite(card.perRun.calls)) problems.push('perRun: { minutes, calls } one run costs (machine minutes; model calls, 0 for a body-only room)');
 	if (card.perRun?.calls > 0 && !Number.isFinite(card.budget?.calls)) problems.push('budget.calls: the most model calls the test may spend (it needs the OK of whoever owns the model spend)');
 	return problems;

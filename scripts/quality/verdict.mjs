@@ -276,6 +276,10 @@ export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 		const lost = plan?.lost?.has(name) ?? false;
 		if (!home || lost) { if (!lost && plan && !plan.ended) { pairs.pending = name; break; } pairs.push({ key: `${name}#1`, room: repeatGroup(name), newValue: null, oldValue: null, newKnown: false, oldKnown: false, outcome: null }); continue; }
 		const a = arms[newArm] ?? [], b = arms[oldArm] ?? [];
+		// A fixture that writes several rows (test-obtain-live's lanes) writes them as its cases finish, so pairing rows by
+		// position would pair different cases and let finishing order pick the verdict. Such a room is refused until rows
+		// are paired by case.
+		if (a.length > 1 || b.length > 1) throw new Error(`${name} gave ${Math.max(a.length, b.length)} result rows on one arm: a room with more than one result row cannot be judged yet, since its rows come in the order its cases finished and would be paired by position (pairing by case is next work); play it without a card`);
 		for (let i = 0; i < Math.max(a.length, b.length, 1); i++) {
 			const n = value(a[i]), o = value(b[i]);
 			pairs.push(pairOf(`${name}#${i + 1}`, metric, n, o, { room: repeatGroup(name) }));
