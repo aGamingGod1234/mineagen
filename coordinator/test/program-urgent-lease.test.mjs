@@ -6,10 +6,8 @@ import { decodeModelFacts } from '../src/model-fact-encoding.mjs';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// CRIT-LEASE-1. Through the production coordinator: a 1 s program, an urgent decision 0.6 s in, answered 1.3 s in (past
-// the program's own 1 s timeout). The executor holds the step for the answer and credits the 0.7 s wait, so the step
-// ends at about 1.7 s on the program's own deadline. Before the fix the coordinator's work lease (1 s, never moved out
-// for an urgent wait) ended the step at 1 s while the answer was on its way.
+// Through the production coordinator: a 1 s program, an urgent decision 0.6 s in, answered 1.3 s in. The executor
+// holds the step for the answer and credits the 0.7 s wait, so the step ends at about 1.7 s on the program's own deadline.
 test('an urgent answer that lands after the program timeout keeps the step: the program deadline ends it, not the work lease', async (t) => {
 	const registry = new AgentRegistry(), planner = new FakePlanner(registry), completions = [], traces = [];
 	let startedAt = null;
@@ -58,9 +56,8 @@ test('an urgent answer that lands after the program timeout keeps the step: the 
 	await eventually(cancelled, 3_000);
 	// When the cancel was sent, not when the poll saw it (a loaded runner polls late).
 	const endedAt = cancelSentAt - startedAt;
-	// The executor's own deadline is start + 1 s + the wait. startedAt is taken before the tool call, the wait opens
-	// between urgentAt and openedAt (when the lease was paid for it; a loaded runner may take the urgent sample late) and
-	// ends between answeredAt and answerDoneAt, so the deadline lies between these bounds.
+	// The executor's own deadline is start + 1 s + the wait; the wait opens between urgentAt and openedAt and ends between
+	// answeredAt and answerDoneAt, so the deadline lies between these bounds.
 	const openedAt = traces.find((row) => row.event === 'urgent_wait_lease_credited')?.at;
 	assert.ok(openedAt >= urgentAt, 'the lease was paid for the hold as the urgent wait opened');
 	// The executor started before its first command went out, so the latest bound is taken from that send (a cold,

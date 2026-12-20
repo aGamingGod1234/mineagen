@@ -7,8 +7,6 @@ import { routeIronShort } from '../src/kit-habit.mjs';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 
-// Issue #349: needed ore passed during a travel or dig step was folded away, and remembered ore leads had no radius.
-
 const item = (id, count = 1, slot) => ({ itemId: `minecraft:${id}`, count, ...(slot ? { slot } : {}) });
 const STONE_PICK = [item('stone_pickaxe', 1, 'mainhand')];
 const view = ({ veins = [], blocks = [], items = STONE_PICK, y = 64 } = {}) => ({ world: { dimension: 'minecraft:overworld' }, player: { x: 0, y, z: 0 },

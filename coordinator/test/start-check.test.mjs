@@ -7,7 +7,7 @@ const distance = (a, b) => Math.hypot(...a.map((value, i) => value - b[i]));
 
 test('recorded bad start (iron-kit room, seed 31005 lane 1): spruce leaves in the head cell read INVALID, not a bot failure', () => {
 	// The start the room recorded: spot 184,110, body at 184.5 76 110.5, summoned over motion_blocking_no_leaves under a
-	// spruce. Every search then ended FIND_BLOCKED ("No part of spruce_leaves ... is in reach and view"), 11 times.
+	// spruce. Every search then ended FIND_BLOCKED ("No part of spruce_leaves ... is in reach and view").
 	const SPEC = { footing: { notIn: ['leaves', 'fluid'], solidBelow: true } };
 	const start = { body: [184.5, 76, 110.5], feet: { leaves: false, fluid: false }, head: { leaves: 'minecraft:spruce_leaves', fluid: false }, below: { solid: true } };
 	const result = checkStart(SPEC, start);
@@ -23,8 +23,8 @@ test('recorded bad start (iron-kit room, seed 31005 lane 1): spruce leaves in th
 });
 
 test('recorded skeleton-escape starts: the skeleton the room judged was 82 to 127 blocks from the body, never in range', () => {
-	// Two recorded starts of the skeleton room (10-a-side A/B on 23 Nov): one the room marked "no skeleton in sight at the
-	// start", one it counted as exposed. Its check took the skeleton nearest the command's origin, not the body.
+	// Two recorded starts of the skeleton room: one the room marked "no skeleton in sight at the start", one it counted as
+	// exposed. Its check took the skeleton nearest the command's origin, not the body.
 	const wall = { x0: 197, x1: 198, y0: 150, y1: 153, z0: 199, z1: 202 };
 	const recorded = [{ body: [199.34, 150.96, 200.54], skeleton: [117.5, 71, 159.5], exposed: false, wall }, { body: [200.5, 150, 200.5], skeleton: [203.5, 69, 188.5], exposed: true, wall }];
 	const SPEC = { mobs: [{ type: 'minecraft:skeleton', min: 1, within: 16, inSight: true }] };

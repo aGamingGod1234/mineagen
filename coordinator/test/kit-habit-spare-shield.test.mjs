@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { nextKitStep } from '../src/kit-habit.mjs';
 
-// COMBAT-2: the shield after a death, after it breaks, and a spare before the Nether. Decisions only (nextKitStep is
+// The shield after a death, after it breaks, and a spare before the Nether. Decisions only (nextKitStep is
 // pure: it reads one observation and names one step).
 
 const body = (items, { dimension = 'minecraft:overworld', health = 20 } = {}) => ({ world: { dimension }, player: { health },

@@ -10,9 +10,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('server pause program', { concurrency: 6 }, () => {
 
-// Playtest: a single-player pause cancelled the bot's running step. Through the production coordinator, a program whose
-// 300 ms deadline falls inside a 900 ms pause is still running when the game resumes, then times out on its own
-// remaining time.
+// Through the production coordinator: a program whose 300 ms deadline falls inside a 900 ms pause.
 test('a running program keeps its deadline through a single-player pause and times out only after the resume', async (t) => {
 	const path = await mkdtemp(join(bulkTempRoot, 'server-pause-program-'));
 	t.after(() => rm(path, { recursive: true, force: true }));
@@ -156,10 +154,8 @@ test('a program started while the game is already paused gets only the part of t
 	}
 });
 
-// The model can answer an urgent decision while the game is paused. Through the production coordinator: a 1 s program,
-// an urgent decision ~0.1 s before a 1.5 s pause, answered 1 s into the pause. The step is not ended during the pause,
-// and after the resume it runs on for the time it had left at the pause plus the unpaused urgent wait. The program's
-// own deadline ends it: the work lease moved out when the urgent wait opened (CRIT-LEASE-1).
+// Through the production coordinator: a 1 s program, an urgent decision ~0.1 s before a 1.5 s pause, answered 1 s
+// into the pause. The program's own deadline ends it: the work lease moved out when the urgent wait opened.
 test('an urgent decision answered during a pause past the deadline does not end the step in the pause; after the resume it gets its remaining time', async (t) => {
 	const { start: startDynamic, FakePlanner: DynamicPlanner, eventually: until, resolveNativeSteerInput } = await import('./fixtures/dynamic-main-fixture.mjs');
 	const { AgentRegistry: Registry } = await import('../src/agent-registry.mjs');
@@ -210,8 +206,7 @@ test('an urgent decision answered during a pause past the deadline does not end 
 	const resumedAt = Date.now();
 	await until(cancelled);
 	// Left at the pause, plus the urgent wait before the pause (credited when answered). startedAt is taken before the
-	// tool call, so the true deadline is at or after this, less timer slack. The wait opened when the lease was paid for
-	// it, and the step ended when the cancel was sent (a loaded runner takes samples and polls late).
+	// tool call, so the true deadline is at or after this, less timer slack.
 	const openedAt = traces.find((row) => row.event === 'urgent_wait_lease_credited').at;
 	const after = cancelSentAt - resumedAt, left = 400 - (pausedAt - startedAt) + (pausedAt - openedAt);
 	assert.ok(after >= left - 50, `the step keeps the ${left} ms it had left at the pause (cancelled ${after} ms after the resume)`);

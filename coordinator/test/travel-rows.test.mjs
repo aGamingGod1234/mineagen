@@ -61,14 +61,14 @@ test('a room batch merges travel courses as passes and fails, where the old resu
 	try {
 		const rooms = parseCommands(`@courses ${LINE}\n@legacy ${LINE}`, ['new']);
 		const runs = [course('ssv-867'), course('entry9-fortress', { arrived: false, endDistance: 120 })];
-		// What test-travel-live.mjs now writes: its own report beside finishRun's rows and summary.
+		// What test-travel-live.mjs writes: its own report beside finishRun's rows and summary.
 		const dir = path.join(out, 'rooms', 'courses', 'new');
 		await mkdir(dir, { recursive: true });
 		await writeFile(path.join(dir, 'results.json'), JSON.stringify({ mode: 'travel', jar: 'x.jar', results: runs }));
 		const summary = await finishRun(runs.map(run => travelRow(run)), { file: path.join(dir, 'result.json'), planned: 2, setExitCode: false });
 		assert.equal(summary.exitCode, 1, 'strict: one course missed');
 		assert.equal(summary.notStarted, 0);
-		// What it wrote before: results.json only.
+		// A legacy course folder: results.json only.
 		const legacy = path.join(out, 'rooms', 'legacy', 'new');
 		await mkdir(legacy, { recursive: true });
 		await writeFile(path.join(legacy, 'results.json'), JSON.stringify({ mode: 'travel', jar: 'x.jar', results: runs }));

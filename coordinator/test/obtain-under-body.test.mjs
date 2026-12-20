@@ -1,5 +1,4 @@
-// Playtest 22 Nov: the bot stood on an iron ore at the end of a tunnel, mine_vein refused the block under its feet, and
-// obtain wrote the ore off as unreachable; the next iron trip saw it 2.9 blocks away and tunnelled past it.
+// An ore under the body's own feet, which mine_vein refuses.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkedObtainBody, runObtain } from './helpers/checked-body.mjs';
