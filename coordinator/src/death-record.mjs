@@ -1,7 +1,6 @@
 /**
  * The agent_death trace row: one per death, so the scorer can name its cause and the bot's last seconds without a replay.
- * It joins the server's death receipt (vanilla message, damage type, attacker, hunger, armour) with the last 10 s the
- * coordinator observed: health and position, the running action and the firing reflex, plus the plan step.
+ * It joins the server's death receipt with the last 10 s the coordinator observed.
  */
 export const DEATH_TRAIL_MS = 10_000;
 // At most one trail point per half second: an observation burst cannot grow the row.
@@ -63,7 +62,7 @@ export class DeathRecorder {
 			saturation: finite(death?.saturation) ? round(death.saturation) : last?.saturation ?? null,
 			armor: finite(death?.armor) ? death.armor : last?.armor ?? null,
 			action: last?.action ?? null, reflex: last?.reflex ?? null, step: text(step), doing: text(doing),
-			// The edge guard's newest saved fact in the last 10 s and how many seconds before the death it happened (issue #329).
+			// The edge guard's newest saved fact in the last 10 s and how many seconds before the death it happened.
 			brinkSaved: lastBrink(trail, diedAt),
 			// Seconds before death (negative), health, hunger, position and what was running at each point.
 			trail: trail.map(({ atMs, health, foodLevel, x, y, z, action, reflex }) => ({ s: round((atMs - diedAt) / 1000), health, foodLevel, x, y, z,

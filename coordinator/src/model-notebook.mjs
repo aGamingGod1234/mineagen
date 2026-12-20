@@ -173,8 +173,7 @@ export class ModelNotebook {
 	}
 	/**
 	 * An ambiguous append (failed rollback or close after a synced write) may have committed a revision the
-	 * cache lacks. Replay and re-sync the journal before anything else uses or reuses that revision. If the
-	 * journal cannot be validated, the owner stays poisoned and every mutation remains refused.
+	 * cache lacks. Replay and re-sync the journal before anything else uses or reuses that revision.
 	 */
 	#requiresReload(agentId) { return this.#disk.requiresReload(agentId) || this.#ambiguous.has(agentId); }
 	async #reload(agentId) {
@@ -226,9 +225,8 @@ export class ModelNotebook {
 			// History retention must never erase an obligation to reconcile a send.
 			if (unresolved(receipt)) state.recovery.push(receipt);
 		};
-		// Recovery holds unresolved entries pushed out of the receipt history, all older than what remains there.
-		// Past a bound the oldest matching one is forgotten and counted instead of refusing every later action:
-		// its outcome stays unknown (never treated as not having happened), and the count stays visible.
+		// Recovery holds unresolved entries pushed out of the receipt history. Past a bound the oldest matching one is
+		// forgotten and counted instead of refusing every later action: its outcome stays unknown.
 		const evictOldestRecovery = (matches = () => true) => {
 			let oldest = -1;
 			for (let index = 0; index < state.recovery.length; index++) {
@@ -256,7 +254,6 @@ export class ModelNotebook {
 		}
 		// Admission and notes cannot consume the reconciliation slot. One slot
 		// suffices: mutations are serialized and older terminal history is evictable.
-		// Pending dispatches (including legacy states at exactly 4 MB) are never dropped for size.
 		const maximumBytes = MAX_NOTEBOOK_BYTES + (retained === null || resolved(retained) ? TERMINAL_RESERVE_BYTES : 0);
 		while (serializedBytes(state, true) > maximumBytes) {
 			const receipt = state.receipts.find(entry => entry !== retained && resolved(entry));
