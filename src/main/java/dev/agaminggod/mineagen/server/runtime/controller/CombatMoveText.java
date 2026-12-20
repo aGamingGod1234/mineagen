@@ -22,11 +22,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Facts a player would see when a fight approach or flee does not get anywhere: how high the target is, the refused
- * step, the block in the way, the headroom, and what ranged weapons both sides hold. Shared by fight_target and
- * flee_from so their results explain a stall in the same words. Only formats facts; it decides nothing. Blocks are
- * named as the player knows them ({@link SeenTerrain}): a remembered block says how long ago it was seen, and a block
- * the player does not know is not named, so a hidden change never shows up here.
+ * Facts a player would see when a fight approach or flee gets nowhere; blocks are named only as the player knows them
+ * ({@link SeenTerrain}).
  */
 final class CombatMoveText {
 	private CombatMoveText() {
@@ -46,18 +43,14 @@ final class CombatMoveText {
 	}
 
 	/**
-	 * The knockback margin for this tick: active while a mob that can hit the body (any active threat) is within
-	 * {@link CombatPlanning.Margin#KNOCKBACK_RANGE}, with the support columns the body's box overhangs. One small entity
-	 * query, made only when a controller consults the probe.
+	 * Active while any threat is within {@link CombatPlanning.Margin#KNOCKBACK_RANGE}; one small entity query, only when
+	 * consulted.
 	 */
 	static CombatPlanning.Margin knockbackMargin(ServerPlayer player) {
 		return knockbackMargin(player, false);
 	}
 
-	/**
-	 * As above; {@code underFire}, a shot is coming at the body, keeps the margin from any range: an arrow knocks the body
-	 * back as a blow does (archers-zombie: dodge steps along the platform rim, then a hit knocked it off, 3 of 10 dead).
-	 */
+	/** {@code underFire} keeps the margin from any range: an arrow knocks the body back as a blow does. */
 	static CombatPlanning.Margin knockbackMargin(ServerPlayer player, boolean underFire) {
 		double range = CombatPlanning.Margin.KNOCKBACK_RANGE;
 		boolean near = !player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(range),
@@ -75,10 +68,7 @@ final class CombatMoveText {
 		return new CombatPlanning.Margin(true, overhung);
 	}
 
-	/**
-	 * The result for a fight or flee stopped because the body entered lava or a fire block (see {@link HazardEntry}).
-	 * Lists the same exits a stopped model action gets ({@link HazardExits#stopMessage}).
-	 */
+	/** Lists the same exits a stopped model action gets ({@link HazardExits#stopMessage}). */
 	static String hazardStop(String code, ServerPlayer player, String action) {
 		GridPosition feet = feet(player);
 		String where = feet.x() + "," + feet.y() + "," + feet.z();
@@ -134,10 +124,7 @@ final class CombatMoveText {
 		return hand.getItem() instanceof BowItem && (arrows > 0 || creative);
 	}
 
-	/**
-	 * "moved 0.3 m in 2 s; wall minecraft:netherrack at 381,85,-220; headroom 2". {@code held} is a route step the
-	 * knockback margin refused (named as such), or null to probe the heading.
-	 */
+	/** {@code held} is a route step the knockback margin refused, or null to probe the heading. */
 	static String stall(ServerPlayer player, WalkabilityView world, float moveYaw, CombatStallDetector.Stall stall,
 			CombatPlanning.Margin margin, CombatPlanning.Refusal held) {
 		StringBuilder text = new StringBuilder(String.format(Locale.ROOT, "moved %.1f m in %d s", stall.metres(),
@@ -184,10 +171,7 @@ final class CombatMoveText {
 		return "an obstacle ahead";
 	}
 
-	/**
-	 * Known blocks without collision from the feet up, up to 3 (2 is a normal standing gap); fluids and fire count as
-	 * room. Counting stops at a block the player does not know.
-	 */
+	/** Known room from the feet up, at most 3; fluids and fire count as room, and counting stops at an unknown block. */
 	static int headroom(ServerPlayer player, GridPosition feet) {
 		return headroom(SeenTerrain.of(player), player.level(), feet);
 	}

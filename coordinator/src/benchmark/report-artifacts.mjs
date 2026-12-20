@@ -34,8 +34,7 @@ const isDetail = (value, key) => isLongString(value) || Array.isArray(value) && 
 export async function writeArtifactReport(file, value, { write = writeFile, makeDirectory = mkdir } = {}) {
 	const directory = path.dirname(path.resolve(file));
 	await makeDirectory(directory, { recursive: true });
-	// Content addressing makes repeated details (identical runs) one file. Artifact writes are batched in parallel because
-	// small details can mean hundreds of files; every artifact is on disk before the summary that references it.
+	// Content addressing makes repeated details one file; every artifact is on disk before the summary that references it.
 	const written = new Set();
 	let pending = [], artifactDirectory = null;
 	const flush = async () => {

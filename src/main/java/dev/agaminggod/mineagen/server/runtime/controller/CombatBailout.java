@@ -27,12 +27,7 @@ final class CombatBailout implements ServerController {
 		this.code = code;
 	}
 
-	/**
-	 * The perched Ender Dragon whose part was the target has stopped perching: it lifts off over the portal, where its wings
-	 * throw and its head and neck hurt anything near. A player stops swinging and steps clear. Dragon room A/B: 10 of 12
-	 * deaths with the crystals fix came during or right after a perch melee, the large hits while the dragon was already
-	 * airborne over the body.
-	 */
+	/** The perched dragon lifted off: its wings throw and its head hurts, so a player stops swinging and steps clear. */
 	static CombatBailout dragonTakeoff(ServerPlayer player, Entity dragon, boolean mayMove, long remainingMs, long now) {
 		String trigger = "The dragon stopped perching and is lifting off (its wings throw and its head hurts anything near)";
 		if (!mayMove) return new CombatBailout(null, trigger + "; hold-ground choice forbids movement; no retreat attempted", "DRAGON_TOOK_OFF");
@@ -40,12 +35,7 @@ final class CombatBailout implements ServerController {
 		return new CombatBailout(new ServerFleeController(dragon, SEPARATION, budget(remainingMs), now).retreatOnly(), trigger, "DRAGON_TOOK_OFF");
 	}
 
-	/**
-	 * The model's own hold-ground fight_target (pursue:false) that bails out at low health still backs away on open ground outside the End. Fresh
-	 * games: a bot that stopped at low health with no retreat stood still in reach until the next model turn. The retreat
-	 * steers around lava and deep drops, so a pillar top or roof stays put only where every heading is unsafe; the End keeps
-	 * the old stand-still (pillars over the void).
-	 */
+	/** A hold-ground fight_target bailing at low health backs away on the ground, except in the End (pillars over void). */
 	static boolean holdRetreat = dev.agaminggod.mineagen.server.Switches.get("fight.holdBailRetreat");
 
 	static boolean retreatsFromHold(boolean enabled, boolean onGround, boolean inEnd) {

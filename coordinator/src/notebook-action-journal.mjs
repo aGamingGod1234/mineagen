@@ -56,8 +56,7 @@ export class NotebookActionJournal {
 	}
 	/** True after an append whose outcome on disk is uncertain; the owner must replay the log before mutating again. */
 	requiresReload(agentId) { return this.#logs.get(agentId)?.poisoned === true; }
-	// Notes/explicit clear remain infrequent full checkpoints. Old log records are
-	// harmless: replay skips revisions covered by this atomically published file.
+	// Old log records are harmless: replay skips revisions covered by this atomically published file.
 	checkpoint(agentId, state) { return this.#disk.write(agentId, persistentSnapshot(state)); }
 	async append(agentId, previous, state, { onWritten = null, timing = {} } = {}) {
 		if (this.#directory === null) { onWritten?.(); return; }

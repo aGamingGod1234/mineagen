@@ -56,8 +56,7 @@ export class BestEffortDiagnosticQueue {
 		this.#cancel = cancel;
 		this.#dispatch = dispatch;
 		this.#now = now;
-		// Setup owns no row slot or operation deadline. Admitted work remains in
-		// this bounded queue, and close still bounds an unresolved setup barrier.
+		// Setup owns no row slot or operation deadline; close still bounds an unresolved setup barrier.
 		if (ready !== null) {
 			this.#waitingForReady = true;
 			Promise.resolve(ready).then(() => this.#finishSetup(), () => {
@@ -206,8 +205,7 @@ export class BestEffortDiagnosticQueue {
 			const timeOut = () => {
 				if (settled || operationSettled) return;
 				timedOut = true;
-				// Filesystem writes cannot be cancelled. Keep the slot until settlement so
-				// later batches do not race the same sink and fail in a cascade.
+				// Filesystem writes cannot be cancelled: keep the slot until settlement so later batches do not race the same sink.
 				if (this.#retainTimedOutOperation) { this.#recordFailure('DIAGNOSTIC_SINK_TIMEOUT'); return; }
 				this.#detachedOperations += 1;
 				finish('timeout');

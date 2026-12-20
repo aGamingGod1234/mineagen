@@ -655,8 +655,7 @@ test('planning-ahead does not replace a real hazard decision and stale version t
 	const decision = executor.status(record).decision;
 	assert.equal(decision.trigger, 'health_changed');
 	executor.respond(record, { programId: 'planning-ahead-test', decisionId: decision.decisionId, directive: 'replace', source: `${prefix} await player.wait(3);` });
-	// The timer was armed for version 1. Replaying it after replacement must
-	// not send an advisory carrying stale program-version authority.
+	// Replaying the version-1 timer after replacement must not send an advisory carrying stale program-version authority.
 	due.callback();
 	assert.equal(advisories.length, 0);
 	release({ state: 'CANCELLED', reasonCode: 'INPUT_RELEASED' });
@@ -754,7 +753,7 @@ test('a full receipt history pays for the sparse message column within the prefi
 			event: 'program_exhausted', observation: observation(), program: { result: { receipts } },
 		})}`));
 		const withoutMessages = result.receipts.map(({ message, ...receipt }) => receipt);
-		// The measured always-sent saving is 547 bytes; include the encoder's null cells, not only the text.
+		// The always-sent saving is 547 bytes, counting the encoder's null cells, not only the text.
 		assert.ok(wakeBytes(result.receipts) - wakeBytes(withoutMessages) <= 547);
 	}
 });
@@ -1264,10 +1263,7 @@ test('an urgent answer that arrives during a pause counts the wait only up to th
 	await pending;
 });
 
-/**
- * Plays one program through a timeline of [atMs, event] steps on a fake clock: 'start', 'urgent', 'answer', 'pause' /
- * 'resume', 'deadline'. Returns the ms the live deadline timer was armed with, the time it was armed at, and the result.
- */
+/** Plays one program through a timeline of [atMs, event] steps on a fake clock. */
 async function urgentPauseTimeline(steps, { timeoutMs = 10_000 } = {}) {
 	const timers = [];
 	let now = 0, release, pending = null;
@@ -1372,8 +1368,7 @@ test('an urgent answer during a pause leaves the reflex-hold allowance for later
 	assert.equal((await result.finish()).reasonCode, 'PROGRAM_DEADLINE');
 });
 
-// The work lease lasts the program's timeoutMs, but the executor holds the routine up to 2 x timeoutMs while an urgent
-// answer is owed, so the lease must move out when the wait opens, not when the answer lands.
+// The executor holds the routine up to 2 x timeoutMs while an urgent answer is owed, past the lease's timeoutMs.
 test('an urgent wait pays the work lease the whole hold the moment it opens, once', async () => {
 	const result = await urgentPauseTimeline([[600, 'urgent']], { timeoutMs: 1_000 });
 	assert.deepEqual(result.leases, [{ at: 600, ms: 1_000 }], 'the lease moves out by the second timeoutMs as the wait opens');

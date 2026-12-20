@@ -16,10 +16,7 @@ public final class BlockPlacementAttemptPolicy {
 	);
 	static final long RETRY_INTERVAL_MS = 250L;
 	static final int MAX_ATTEMPTS = 8;
-	/**
-	 * Consecutive refusals with no temporary cause (see ServerActionExecutor.placementRefusalMayClear) after which
-	 * more clicks only repeat the same answer. One repeat is kept in case the first saw a stale view of the world.
-	 */
+	/** Consecutive refusals with no temporary cause after which more clicks only repeat; one repeat allows for a stale view. */
 	static final int FINAL_REFUSAL_LIMIT = 2;
 
 	private BlockPlacementAttemptPolicy() {

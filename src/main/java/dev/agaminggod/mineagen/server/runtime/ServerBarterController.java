@@ -58,7 +58,7 @@ public final class ServerBarterController implements ServerController {
 	static final double SEEK_RANGE = 32.0D;
 	static final double TABLE_REACH = 4.5D;
 	/** A piglin with a seen hoglin, zoglin or brute this close is passed over: walking up to it walks into that mob. */
-	static final double DANGER_NEAR_PIGLIN = 8.0D;
+	static final double DANGER_NEAR_PIGLIN = ThreatPerception.BARTER_PIGLIN_DANGER;
 	/**
 	 * Barter returns a player leaves on the ground: building rubble that fills the bags (20 barter-room runs picked up
 	 * stacks of gravel and blackstone until the gold blocks could no longer be crafted into ingots).
@@ -67,8 +67,8 @@ public final class ServerBarterController implements ServerController {
 	static final long CRAFT_TIMEOUT_MS = 20_000L;
 	static final double THROW_RANGE = 2.6D;
 	static final double DROP_RANGE = 8.0D;
-	static final double HOSTILE_RANGE = 12.0D;
-	static final float LOW_HEALTH = 8.0F;
+	static final double HOSTILE_RANGE = ThreatPerception.BARTER_MOB_RANGE;
+	static final float LOW_HEALTH = ThreatPerception.BARTER_LOW_HEALTH;
 	/** A thrown ingot the piglin has not taken in this time frees it for another throw. */
 	static final long THROW_WAIT_MS = 4_000L;
 	/** A piglin examines an ingot about 6 s before it throws its return. */

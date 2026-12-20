@@ -7,9 +7,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 /**
- * The same-level lava step (Nether lava safety). Lava killed 10 agents in 7 of 22 games; 6 had no mob near, and
- * those were walk-ins and floods at the body's own level, 20 HP to dead in about 2 s. The brink guard already refuses a
- * step over lava below (an unsupported box over a burning column); this is the other half: a supported step whose box
+ * The same-level lava step. The brink guard refuses a step over lava below; this refuses a supported step whose box
  * would overlap lava at the feet or head (a flow across the floor, a pool level with the walk, lava pouring in).
  */
 public final class LavaStep {
@@ -34,9 +32,8 @@ public final class LavaStep {
 	}
 
 	/**
-	 * The first lava cell the box overlaps at the body's own height (the cells from its feet to its head), or null. A cell
-	 * counts when the box enters the fluid's surface: vanilla's lava contact is the box against the fluid height, and lava
-	 * with lava over it is full height.
+	 * The first lava cell the box enters from feet to head, or null: vanilla's contact is the box against the fluid's
+	 * height, and lava with lava over it is full height.
 	 */
 	public static BlockPos touched(Read read, AABB box) {
 		AABB body = box.deflate(1.0E-3D);
@@ -54,18 +51,14 @@ public final class LavaStep {
 	}
 
 	/**
-	 * A lava cell the move would touch that the body does not touch already: the step to refuse, or null. Vanilla ground
-	 * motion: the keys held one more tick add {@code acceleration} along {@code heading}, the body moves, then every tick
-	 * with the keys released it moves again and loses to friction (0.6 block slipperiness times 0.91 drag). If that path
-	 * meets lava, the keys must stop now. A body already overlapping lava is the hazard floor's to get out (the guard
-	 * never holds a body in lava).
+	 * A lava cell the move would newly touch, or null: one more tick of keys, then coasting under friction. A body already
+	 * in lava is never held (the hazard floor gets it out).
 	 */
 	public static BlockPos refused(Read read, AABB box, double motionX, double motionZ, double[] heading, double acceleration) {
 		if (touched(read, box) != null) return null;
 		BlockPos cell = coast(read, box, motionX + heading[0] * acceleration, motionZ + heading[1] * acceleration);
 		if (cell == null) return null;
-		// Keys that brake: when the body would reach the lava coasting with no keys at all, keys that take speed off
-		// toward it are kept, since zeroing them would only lengthen the slide in.
+		// Braking keys stay when the body would coast into the lava anyway: zeroing them only lengthens the slide.
 		if (heading[0] * motionX + heading[1] * motionZ < 0.0D && coast(read, box, motionX, motionZ) != null) return null;
 		return cell;
 	}
@@ -74,8 +67,7 @@ public final class LavaStep {
 	private static BlockPos coast(Read read, AABB box, double vx, double vz) {
 		double x = 0.0D, z = 0.0D;
 		for (int tick = 0; tick < COAST_TICKS && (tick == 0 || vx * vx + vz * vz > 1.0E-6D); tick++) {
-			// A wall stops motion on its own axis only, as vanilla's collide does (the larger axis first): the body moves
-			// up to it, then keeps its other component, which may carry it into lava beside the wall.
+			// A wall stops only its own axis, as vanilla's collide (larger axis first): the other may carry the body into lava.
 			boolean zFirst = Math.abs(vx) < Math.abs(vz);
 			for (int axis = 0; axis < 2; axis++) {
 				if ((axis == 0) != zFirst) {
@@ -99,11 +91,7 @@ public final class LavaStep {
 		return null;
 	}
 
-	/**
-	 * Whether the box would run into a block it cannot step up onto: a part of a collision shape that the box overlaps
-	 * and whose top is over a step above the feet. The real shape counts, not its cell: a fence post in a corner of a
-	 * cell the box only clips is no wall.
-	 */
+	/** Whether the box overlaps a shape part it cannot step onto; a fence post the box only clips is no wall. */
 	static boolean blocked(Read read, AABB box) {
 		AABB body = box.deflate(1.0E-3D);
 		for (int y = Mth.floor(body.minY); y <= Mth.floor(body.maxY); y++) {
@@ -126,12 +114,8 @@ public final class LavaStep {
 	private static final double STEP_HEIGHT = 0.6D;
 
 	/**
-	 * A lava cell a jump would touch on its way, or null when its whole path is clear. Vanilla jump motion, tick by tick:
-	 * the body leaves the ground at {@code (vx, vz)} and 0.42 up, then each tick it moves (up or down first, then the
-	 * larger horizontal axis, as vanilla's collide does), and its velocity takes air drag 0.91 plus {@code air} along
-	 * {@code heading} and gravity. A block in the way stops motion on its axis for that tick only, as vanilla zeroes it:
-	 * a head that hits a low ceiling starts falling at once, and air control moves the body along an axis again once it
-	 * is past the wall that stopped it. The feet never go below take-off height (a drop is the brink guard's fall check).
+	 * A lava cell a jump would touch on its way, or null, simulating vanilla jump motion and collision tick by tick. The
+	 * feet never go below take-off height (a drop is the brink guard's fall check).
 	 */
 	public static BlockPos jumpPath(Read read, AABB box, double vx, double vz, double[] heading, double air, int ticks) {
 		if (touched(read, box) != null) return null;
@@ -167,10 +151,7 @@ public final class LavaStep {
 		return null;
 	}
 
-	/**
-	 * How far the box at (x, y, z) moves along {@code axis} (0 x, 1 y, 2 z) of a wanted move {@code v}: all of it when
-	 * clear, else up to the block in the way, kept a thousandth short so the box rests against it as vanilla's does.
-	 */
+	/** Movement along {@code axis} (0 x, 1 y, 2 z) up to the block in the way, kept 0.001 short as vanilla rests. */
 	private static double clip(Read read, AABB box, double x, double y, double z, int axis, double v) {
 		if (!blocked(read, shifted(box, x, y, z, axis, v))) return v;
 		double clear = 0.0D, stop = 1.0D;
@@ -191,11 +172,7 @@ public final class LavaStep {
 	private static final double VERTICAL_DRAG = 0.98D;
 	static final double AIR_DRAG = 0.91D;
 
-	/**
-	 * Why a seal or plug may not place a block into {@code target} against {@code support}, or null: the same gates as
-	 * a normal placement (ServerActionExecutor.requirePlacementGates): the caller's block policy for both cells, spawn
-	 * protection, vanilla interaction rights, and the support within interaction range.
-	 */
+	/** Why a seal or plug may not place into {@code target} against {@code support}: a normal placement's gates. */
 	public static String placementDenied(java.util.function.Predicate<BlockPos> policy, java.util.function.Predicate<BlockPos> spawnProtected,
 			java.util.function.Predicate<BlockPos> mayInteract, boolean supportInReach, BlockPos target, BlockPos support) {
 		if (!policy.test(target) || !policy.test(support)) return "protection denies the lava cell or its support";
@@ -217,11 +194,7 @@ public final class LavaStep {
 	/** Ticks of coasting followed (motion falls under a thousandth of a block a tick within about 8). */
 	static final int COAST_TICKS = 10;
 
-	/**
-	 * The face a block placed into a lava cell goes on: the top of a solid floor under it first (a flow across the floor),
-	 * then a solid side beside it. Null when no neighbour holds a placement. {@code solid} says whether a cell is a full
-	 * placement support.
-	 */
+	/** The preferred seal face: a solid floor, then a side, then a ceiling; null when no neighbour holds a placement. */
 	public static Direction sealFace(BlockPos lava, java.util.function.Predicate<BlockPos> solid) {
 		java.util.List<Direction> faces = sealFaces(lava, solid);
 		return faces.isEmpty() ? null : faces.get(0);

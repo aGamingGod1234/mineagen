@@ -6,10 +6,7 @@ import java.util.WeakHashMap;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 
-/**
- * The action call a hand passage counts against. One call can tick several travel controllers (retrace legs, escape
- * and rest walks), and all of them share its single hand-dug column. Outside a call, each controller keeps its own.
- */
+/** Every travel controller one action call ticks shares one hand-dug column; outside a call each keeps its own. */
 public final class HandPassageCall {
 	private static final ThreadLocal<Object> CURRENT = new ThreadLocal<>();
 	private static final Map<Object, BlockPos> COLUMNS = Collections.synchronizedMap(new WeakHashMap<>());

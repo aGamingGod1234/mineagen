@@ -7,8 +7,7 @@ import { AgentRegistry } from '../src/agent-registry.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { FakePlanner, factToWireObservation, eventually, start, DEATH } from './fixtures/dynamic-main-fixture.mjs';
 
-// Production coordinator, lifecycle admission, tool runtime and memory with a faked provider: a death in one game
-// reaches the respawn wake as a lesson, and the next game's first wake in the same situation. No Minecraft or model.
+// Production coordinator, lifecycle admission, tool runtime and memory with a faked provider; no Minecraft or model.
 const ZOMBIE = { uuid: '00000000-0000-4000-8000-0000000000aa', type: 'minecraft:zombie', name: 'Zombie', distance: 5, position: { x: 4.5, y: 64, z: 0.5 }, hostile: true };
 
 function wire(worldId, at, sequence, { health = 6, zombie = true } = {}) {
@@ -102,7 +101,6 @@ async function fleeDeath({ between = async () => {}, after = async () => {} } = 
 			await eventually(() => run.bridge.sent.some((m) => m.type === 'action_command' && m.payload.actionType === 'flee_from'));
 			const flee = run.bridge.sent.find((m) => m.type === 'action_command' && m.payload.actionType === 'flee_from');
 			await between(run, flee, t0);
-			// The skeleton kills the agent before the flee reports a result.
 			const death = { ...DEATH, cause: 'Probe was shot by Skeleton', gameMode: 'survival', diedAtEpochMs: Date.now() + 1 };
 			run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'dead', goalRevision: 1, updatedAtEpochMs: death.diedAtEpochMs, death } });
 			await eventually(() => events.some((e) => e.event === 'experience_death_reviewed'));
@@ -164,7 +162,6 @@ test('a flee that succeeded just before the death is not counted as running at i
 			observation.entities = [...observation.entities, SKELETON];
 			run.bridge.emit('observation', { agentId: 'agent-a', payload: observation });
 			await eventually(() => run.bridge.sent.some((m) => m.type === 'action_command' && m.payload.actionType === 'flee_from'));
-			// The flee succeeds, and the skeleton kills the agent right after: the death clears the live dispatch.
 			const flee = run.bridge.sent.find((m) => m.type === 'action_command' && m.payload.actionType === 'flee_from');
 			const doneAt = Date.now();
 			run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: flee.payload.actionId, commandId: flee.payload.actionId, actionType: 'flee_from', state: 'SUCCEEDED', reasonCode: 'ESCAPED', message: 'escaped', elapsedMs: 1, executionStarted: true, observedAtEpochMs: doneAt, eventSequence: 2 } });

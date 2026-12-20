@@ -10,10 +10,8 @@ import java.util.function.Predicate;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Where the body last saw each enderman during one count fight, and which ones it has given up walking to. A walk goes
- * only to a sighting inside the model's area (radius around its center); one outside is kept as a fact for the result.
- * An enderman whose walk ended with no seen route, or whose walks ended without a fight twice, is left for the rest of
- * the skill: seeing it again does not start another walk, so a visible enderman with no route cannot keep the skill busy.
+ * Where the body last saw each enderman in one count fight; one with no seen route, or two walks without a fight, is
+ * left so it cannot keep the skill busy.
  */
 final class EndermanHuntLeads {
 	static final int MAX_WALKS = 2;
@@ -42,15 +40,11 @@ final class EndermanHuntLeads {
 		if (!left.contains(id)) sightings.put(id, new Sighting(at, nowMs));
 	}
 
-	/** Killed or otherwise done with. */
 	void forget(UUID id) {
 		sightings.remove(id);
 	}
 
-	/**
-	 * The nearest live sighting inside the area that is farther than arrive from the body, or null. Sightings the body
-	 * already stands at are dropped (it is there and sees no enderman).
-	 */
+	/** The nearest live sighting in the area farther than {@code arrive}; ones the body stands at are dropped. */
 	Lead next(Vec3 from, long nowMs, double arrive, Predicate<UUID> skip) {
 		sightings.values().removeIf(s -> nowMs - s.seenMs() > lifetimeMs);
 		while (true) {

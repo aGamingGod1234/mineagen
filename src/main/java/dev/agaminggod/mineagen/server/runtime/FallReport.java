@@ -6,9 +6,8 @@ import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
 
 /**
- * The worst fall the body took while one action ran, as the player feels it: the height from the ground it left to
- * where it landed, and the action's total health lost to fall damage. Reported on the action's result only when the
- * drop could hurt (4 blocks or more: vanilla fall damage is floor(distance - 3)) or fall damage was taken, so an ordinary step or jump adds nothing.
+ * The worst fall the body took during one action and its total fall damage, reported only when the drop could hurt
+ * (4 blocks or more: vanilla fall damage is floor(distance - 3)) or damage was taken.
  */
 final class FallReport {
 	private static final double HURTFUL_DROP = 4.0D - 1.0E-3D;

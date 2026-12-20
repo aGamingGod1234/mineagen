@@ -137,7 +137,6 @@ test('startStall timeoutShare stops a game whose actions finish but whose model 
 	const twoNeeded = parseStopWhen({ startStall: { minutes: 12, actions: 15, timeoutShare: 0.2, timeouts: 2 } });
 	const lone = feed(freshState(), [goalRow(goalAt), ...actions(goalAt, 40)], twoNeeded); feedTurns(lone, turns(goalAt, [[60, true], [120, false]]), twoNeeded);
 	assert.equal(verdict(lone, twoNeeded, goalAt + 12 * 60_000), null, 'timeouts sets the least count');
-	// The action rule still comes first, with its message unchanged.
 	const idle = feed(freshState(), [goalRow(goalAt)], spec); feedTurns(idle, turns(goalAt, [[60, true]]), spec);
 	assert.equal(verdict(idle, spec, goalAt + 12 * 60_000), 'STALLED_START: 0 actions finished in the first 12 min (fewer than 15)');
 });

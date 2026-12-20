@@ -225,7 +225,6 @@ class Query {
 		}
 	}
 
-	/** One page of numbered rows under the root; `offset` continues where nextOffset points. */
 	page(rows, offset, render) {
 		rows.slice(offset, offset + HOWTO_OPTION_PAGE).forEach((row, i) => this.push(1, render(row, offset + i + 1)));
 		if (offset + HOWTO_OPTION_PAGE < rows.length) this.nextOffset = offset + HOWTO_OPTION_PAGE;
@@ -373,7 +372,6 @@ class Query {
 		return new Map([...this.holdings.items].map(([id, row]) => [id, row.held + row.worn]));
 	}
 
-	/** What the pool still offers of an item or any member of a tag or list. */
 	available(pool, id) {
 		return memberIds(id, this.index).reduce((sum, member) => sum + (pool.get(member) ?? 0), 0);
 	}
@@ -537,7 +535,6 @@ function worldgenPlace(row, visited) {
 	return `${dimensions.length ? ` ${dimensions.map(d => unvisited(d, visited)).join('|')}` : ''}${bands.length ? ` y${bands.join(',')}` : ''}`;
 }
 
-/** Marks a dimension the player has never been in, when the caller knows which it has visited. */
 function unvisited(place, visited) {
 	if (!visited) return place;
 	const dimension = place.split(' ')[0];
@@ -752,8 +749,7 @@ function mineText(route, holdings, index, visited) {
 	const generated = route.blocks.find(block => index.worldgen[block]);
 	const place = generated ? worldgenPlace(index.worldgen[generated], visited) : '';
 	const seen = route.blocks.map(block => holdings.stations.get(block)).filter(row => row?.kind === 'visible' && row.distance !== null).sort((a, b) => a.distance - b.distance)[0];
-	// An Overworld ore is first taken where it shows (cave walls, ravines, cliffs) and only then dug for at its band: the
-	// band alone read as "dig to y16".
+	// An Overworld ore is first taken where it shows (cave walls, ravines, cliffs) and only then dug for at its band.
 	const approach = generated && /_ore$/.test(generated) && index.worldgen[generated].d.includes('overworld') && place ? ' exposed/cave first, else' : '';
 	// Keep alternative generation bands: the first band is data order, not a ranking of the fastest source.
 	return `mine ${blocks.slice(0, 2).join('|')}${tool && !tool.met ? ` needs ${tool.id}+` : ''}${approach}${place}${seen ? ` seen ${seen.distance}m` : ''}`;
@@ -796,7 +792,6 @@ function singleton(id, index) {
 	return members.length === 1 ? members[0] : id;
 }
 
-/** Every member of a grouped source with its conditions, for paging the chosen option. */
 function groupRows(option, index) {
 	if (option.type === 'mine') return option.blocks.map(block => `${block}${flagText(option.flags)}${worldgenText([block], index)}`);
 	if (option.type === 'kill') return option.mobs.map(([mob, flags]) => `${mob}${flagText(flags)}${spawnText(mob, index)}`);
