@@ -650,6 +650,19 @@ test('a room batch: an exit-code room is judged by the pass rules the batch froz
 		await writeFile(path.join(dir, 'rules.json'), JSON.stringify({ rooms: [current] }));
 		const other = await run(['judge', cardFile, older, '--new', 'new', '--old', 'old', '--room-rules', path.join(dir, 'rules.json')]);
 		assert.deepEqual([other.code, /drop --room-rules/.test(other.stderr)], [4, true], other.stderr);
+		// With its room-rules.json gone, the batch whose rules make it HOPELESS takes no other rules (here survival alone,
+		// which would read PASS); only a file holding the very rules batch.json names judges it.
+		const lost = path.join(batch, 'room-rules.json');
+		const own = JSON.parse(await readFile(lost, 'utf8'));
+		await unlink(lost);
+		await rm(path.join(batch, 'verdict-lock.json'));
+		await writeFile(path.join(dir, 'survival.json'), JSON.stringify({ rooms: [{ ...current, passWhen: undefined }] }));
+		const survival = await run(['judge', cardFile, batch, '--new', 'new', '--old', 'old', '--room-rules', path.join(dir, 'survival.json')]);
+		assert.deepEqual([survival.code, /holds other rules/.test(survival.stderr)], [4, true], survival.stderr);
+		await assert.rejects(stat(path.join(batch, 'verdict-lock.json')), 'a refused reading locks nothing');
+		await writeFile(path.join(dir, 'own.json'), JSON.stringify({ rooms: Object.values(own.rooms) }));
+		const same = await run(['judge', cardFile, batch, '--new', 'new', '--old', 'old', '--room-rules', path.join(dir, 'own.json')]);
+		assert.deepEqual([same.code, same.stdout.split(':')[0]], [1, 'HOPELESS'], same.stderr);
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 

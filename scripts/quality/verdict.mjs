@@ -36,7 +36,7 @@ import path from 'node:path';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { collectRuns, fisher } from './lib/benchmark-score.mjs';
-import { ROOM_RULES_FILE, copyNumber, copyOrder, exitCodeLine, frozenRoomRules, parseCommands, repeatGroup, roomRulesFrom } from './lib/room-batch-core.mjs';
+import { ROOM_RULES_FILE, copyNumber, copyOrder, exitCodeLine, frozenRoomRules, parseCommands, repeatGroup, roomRulesFrom, roomRulesHash } from './lib/room-batch-core.mjs';
 import { NOT_A_GAIN, cardHash, cardProblems, correlatedPair, cost, countedOutcome, fixedSampleSize, goodBase, judgeSequence, makeRule, operating, withUnknownRuns } from './lib/sequential.mjs';
 
 const EXIT = { PASS: 0, FAIL: 1, WORSE: 1, HOPELESS: 1, INCONCLUSIVE: 2, RUNNING: 3 };
@@ -137,6 +137,9 @@ async function batchRoomRules(source, file) {
 	if (!file) return null;
 	const rules = roomRulesFrom(JSON.parse(await readFile(file, 'utf8')));
 	if (!rules) throw new Error(`--room-rules ${file}: a benchmark-rooms.json ({ rooms: [...] }) or a benchmark plan.json ({ roomDefinitions: [...] })`);
+	// A batch that froze its rules names their hash in batch.json: with its room-rules.json gone, only those same rules judge it.
+	const named = (await readFile(path.join(source, 'batch.json'), 'utf8').then(JSON.parse, () => null))?.roomRules;
+	if (named && roomRulesHash(rules) !== named) throw new Error(`${source} froze its rules (batch.json names ${String(named).slice(0, 12)}) and its ${ROOM_RULES_FILE} is gone: --room-rules ${file} holds other rules, so it cannot judge this batch`);
 	console.error(`note: exit-code rooms judged by the rules in ${file}, named for a batch that froze none`);
 	return rules;
 }
