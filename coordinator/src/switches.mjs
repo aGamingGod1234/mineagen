@@ -266,6 +266,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'turns.paceEmpty', env: 'MINEAGEN_PACE_EMPTY_TURNS', side: 'coordinator', default: false, parser: ON_EXACT, status: 'default-off',
 		reason: 'Repeated silence near lava used hundreds of idle turns. Check for delayed orders before enabling slower retries.',
 		readers: ['coordinator/src/dynamic-main.mjs createDynamicCoordinator (at startup)'] }),
+	// coordinator/src/step-start-turn-end.mjs endTurnAtStepStart(): once per Codex agent, when the agent is created.
+	entry({ name: 'codex.endTurnAtStepStart', env: 'MINEAGEN_CODEX_END_TURN_AT_STEP_START', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+		reason: 'After a step starts, the result tells the model to end its turn, and in Codex code mode that costs one more model call with nothing in it. On, the coordinator interrupts the turn right after sending a plain started-step result (no steer on it, none queued, no other tool running), so that call is not made. 10 full games of 20 Dec: 1,167 such plain results; the model then ended its turn 1,105 times and called another tool 62 times (52 of them a step queued after the running one, which waits for the next wake when on). The next turn sees the exec call as aborted instead of RUNNING: a decision test on 20 recorded wakes (Sol, low) re-issued the running step 0 of 20 times either way and made the same kind of first move in 18 of 20.',
+		readers: ['coordinator/src/step-start-turn-end.mjs endTurnAtStepStart (once per Codex agent)'] }),
 	// coordinator/src/experience-store.mjs experienceSettings(environment): at startup; an unknown value refuses to start.
 	entry({ name: 'experience', env: 'MINEAGEN_EXPERIENCE', side: 'coordinator', default: 'off', parser: oneOf(['off', 'lessons'], 'off'), status: 'experimental',
 		reason: 'Lessons from earlier games and this game\'s death review (issue #2 Step 4, #17).',

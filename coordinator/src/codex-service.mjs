@@ -10,6 +10,7 @@ import { parseDecision } from './decision-parser.mjs';
 import { ModelCatalogCache } from './model-catalog-cache.mjs';
 import { parseCodexAccount, parseCodexRateLimits } from './provider-discovery.mjs';
 import { MAX_TOOL_RESULT_BYTES, NATIVE_AGENT_INSTRUCTIONS, annotateAdjustments, normalizeMinecraftToolCall, offeredMinecraftTools, toolAdjustments, toolResultContent } from './native-minecraft-tools.mjs';
+import { endTurnAtStepStart, shouldEndTurnAtStepStart } from './step-start-turn-end.mjs';
 import { encodeModelFacts, encodeNativeEventInput, ModelObservationViews, presentHeardSounds, roundModelNumbers } from './model-fact-encoding.mjs';
 import { presentToolWear } from './resource-facts.mjs';
 import { PLANNER_OUTPUT_SCHEMA, PLANNER_SYSTEM_PROMPT } from './prompts.mjs';
@@ -536,6 +537,7 @@ export class SharedCodexAgent {
 	#invalidationError = null;
 	#observationViews;
 	#paceEmptyTurns;
+	#endTurnAtStepStart;
 	#nativeUsageTotal = null;
 	#nativeUsagePreviousEnd = null;
 	// Interrupted turns whose counters never arrived; the baseline stays at their start so the next delta includes them.
@@ -564,6 +566,7 @@ export class SharedCodexAgent {
 
 	constructor(profile, threadId, transport, dependencies = {}) {
 		this.#paceEmptyTurns = dependencies.paceEmptyTurns === true;
+		this.#endTurnAtStepStart = dependencies.endTurnAtStepStart ?? endTurnAtStepStart();
 		this.#observationViews = new ModelObservationViews({ session: dependencies.observationViewSession ?? null });
 		this.#profile = structuredClone(profile);
 		this.#threadId = threadId;
@@ -849,6 +852,7 @@ export class SharedCodexAgent {
 			let created;
 			created = createNativeTurnCollector({
 				paceEmptyTurns: this.#paceEmptyTurns,
+				endTurnAtStepStart: this.#endTurnAtStepStart,
 				callLog,
 				transport: this.#transport,
 				threadId,
@@ -1490,7 +1494,7 @@ function appendNativeSteer(response, text) {
 	}] };
 }
 
-function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = null, transport, threadId, agentId, goalRevision, executeTool, onVerbose, usageStart = null, usagePreviousEnd = null, interruptedTurns = 0, onUsageTotal = () => {}, observationViews = new ModelObservationViews(), isRouteCurrent = () => true, onInputObserved = () => {}, onAgentMessage = () => {}, onProviderActivity = () => {}, onToolResult = async () => false, onToolExecutionStart = () => {}, onToolExecutionEnd = () => {}, onToolTiming = () => {} }) {
+function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurnAtStart = false, callLog: initialCallLog = null, transport, threadId, agentId, goalRevision, executeTool, onVerbose, usageStart = null, usagePreviousEnd = null, interruptedTurns = 0, onUsageTotal = () => {}, observationViews = new ModelObservationViews(), isRouteCurrent = () => true, onInputObserved = () => {}, onAgentMessage = () => {}, onProviderActivity = () => {}, onToolResult = async () => false, onToolExecutionStart = () => {}, onToolExecutionEnd = () => {}, onToolTiming = () => {} }) {
 	const liveMessages = new Map();
 	let expectedTurnId = null;
 	let bufferedEvents = [];
@@ -1689,6 +1693,8 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 					if (settled) return;
 					if (steered !== null) response = appendNativeSteer(response, steered.text);
 					else if (toolControl !== null) toolControl.responseStarted = true;
+					// The model never reads a result whose turn ends here, so its views stay uncommitted.
+					const endTurn = endTurnAtStart && shouldEndTurnAtStepStart({ result: resultForMetadata, steered, otherToolsUnfinished: unfinishedTools, steerQueued: deferredModelSteer !== null || midCallSteered });
 					try { await respond(id, response, measurementMetadata(resultForMetadata)); }
 					catch (error) {
 						for (const waiter of steered?.waiters ?? []) waiter.reject(error);
@@ -1697,7 +1703,10 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 					providerEvent('native_provider_tool_result_sent', { callId: params.callId });
 					midCallSteered = false;
 					published = true;
-					if (!settled) commitPresented();
+					if (endTurn) {
+						providerEvent('native_turn_ended_at_step_start', { callId: params.callId });
+						void transport.request('turn/interrupt', { threadId, turnId: expectedTurnId }).catch(() => {});
+					} else if (!settled) commitPresented();
 					if (steered !== null) {
 						steered.commit?.();
 						for (const waiter of steered.waiters) waiter.resolve({ turnId: expectedTurnId });
