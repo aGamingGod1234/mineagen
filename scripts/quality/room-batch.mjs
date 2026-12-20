@@ -154,7 +154,7 @@ if (flags.card !== undefined) {
 	const problems = roomCardProblems(cardJson, { arms: flags.arms.map(arm => arm.name), newArm: flags.new, oldArm: flags.old, rooms: parsedRooms });
 	if (problems.length) fail(`--card ${flags.card}:\n  ${problems.join('\n  ')}`);
 	card = { json: cardJson, newArm: flags.new, oldArm: flags.old };
-	console.log(planText(cardJson));
+	console.log(planText(cardJson).text);
 } else if (flags.new !== undefined || flags.old !== undefined) fail('--new and --old go with --card');
 const rooms = card ? interleaveCopies(parsedRooms) : parsedRooms;
 
