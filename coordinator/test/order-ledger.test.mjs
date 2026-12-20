@@ -49,6 +49,21 @@ test('the same order: one item, or a place within a few blocks', () => {
 	assert.ok(sameOrder({ verb: 'craft', target: { recipeId: 'minecraft:stick', count: 1, ...table } }, { verb: 'craft', target: { recipeId: 'minecraft:stick', count: 4, ...table } }));
 	assert.ok(!sameOrder({ verb: 'craft', target: { recipeId: 'minecraft:stick', ...table } }, { verb: 'craft', target: { recipeId: 'minecraft:stick', x: 90, y: 64, z: 2 } }), 'the same recipe at a far table');
 	assert.ok(!sameOrder({ verb: 'smelt', target: { operation: 'load', expectedItemId: 'raw_iron', ...table } }, { verb: 'smelt', target: { operation: 'load', expectedItemId: 'raw_gold', ...table } }));
+	assert.ok(sameOrder({ verb: 'dig_to', target: { y: 11, maxBlocks: 64, timeoutMs: 1 } }, { verb: 'dig_to', target: { y: 12, maxBlocks: 96, timeoutMs: 2 } }), 'a dig straight down, by its depth');
+	assert.ok(!sameOrder({ verb: 'dig_to', target: { y: 11 } }, { verb: 'dig_to', target: { y: -40 } }));
+});
+
+test('a long target is matched whole and shown compacted', () => {
+	const time = clock();
+	const ledger = new OrderLedger({ now: time.now });
+	const logs = (count) => ({ itemId: 'minecraft:oak_log', count, blockIds: ['minecraft:oak_log', 'minecraft:birch_log', 'minecraft:spruce_log', 'minecraft:dark_oak_log'], radius: 48, timeoutMs: 300000 });
+	assert.ok(JSON.stringify(logs(4)).length > 160);
+	const gather = started(ledger, { goalRevision: 1, verb: 'gather', target: logs(4), why: 'logs' });
+	ledger.end('a', gather, { result: { state: 'FAILED', reasonCode: 'HOSTILE_NEAR' } });
+	moveOn(ledger, GRACE_ORDERS);
+	assert.deepEqual(Object.keys(ledger.stoppedOrder('a', 1).target), ['summary'], 'the view gets the compacted copy');
+	started(ledger, { goalRevision: 1, verb: 'gather', target: logs(3), why: 'logs' });
+	assert.equal(ledger.entries('a').find(row => row.id === gather).status, 'taken_up', 'gathering the same logs again takes it up');
 });
 
 test('a cancel counts only when the step ends cancelled', () => {
@@ -62,6 +77,10 @@ test('a cancel counts only when the step ends cancelled', () => {
 	ledger.cancelling('a', cancelled, 'act-2', 'model');
 	ledger.cancelling('a', cancelled, 'act-2', 'escape');
 	assert.equal(ledger.end('a', cancelled.orderId, { result: { state: 'CANCELLED', reasonCode: 'CANCELLED' } }), 'changed', 'the first accepted cancel names who stopped it');
+	const reflexed = { orderId: started(ledger, { goalRevision: 1, verb: 'travel_to', target: { x: 600, y: 64, z: 0 }, why: 'w' }), actionId: 'act-3' };
+	ledger.cancelling('a', reflexed, 'act-3', 'model');
+	assert.equal(ledger.end('a', reflexed.orderId, { result: { state: 'CANCELLED', reasonCode: 'CANCELLED', cancelledBy: 'reflex:creeper_flee' } }), 'stopped', 'the model\'s cancel failed; a reflex cancelled it');
+	assert.equal(ledger.entries('a').at(-1).by, 'reflex');
 });
 
 test('a stopped order is offered back once the model has moved on without it, until it names it again', () => {

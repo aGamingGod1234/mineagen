@@ -14,10 +14,10 @@ import { getSwitch } from './switches.mjs';
  * never offered; neither is a plain failure (the model reads that as its lastResult) nor a step that already held what
  * it asked for.
  */
-// Replaying the 20 Dec games through the ledger: an offer from the moment of the stop sat in 28% of the model's views,
+// Replaying the 20 Dec games through the ledger: an offer from the moment of the stop sat in 27% of the model's views,
 // mostly orders it took up again itself within a minute. Waiting until it has begun GRACE_ORDERS other steps without
 // taking the order up keeps all 3 of the hand-read drops a do_step can carry and 45 of the 80 never-picked-up orders,
-// at 12% of views; waiting minutes or turns instead lost drops or barely cut the self-restarts.
+// at 11% of views; waiting minutes or turns instead lost drops or barely cut the self-restarts.
 export const GRACE_ORDERS = 2;
 export const KEEP_MS = 5 * 60_000;
 export const LATER_ORDERS = 3;
@@ -74,6 +74,8 @@ export function sameOrder(left, right) {
 	const x = item(left.target), y = item(right.target);
 	if (x !== null || y !== null) return x === y && near;
 	if (a !== null && b !== null) return near;
+	// A dig straight down names only its depth.
+	if (a === null && b === null && Number.isFinite(left.target?.y) && Number.isFinite(right.target?.y)) return Math.abs(left.target.y - right.target.y) <= NEAR_Y;
 	return JSON.stringify(left.target ?? null) === JSON.stringify(right.target ?? null);
 }
 
@@ -103,7 +105,8 @@ export class OrderLedger {
 	begin(agentId, { goalRevision, verb, target = null, why = null }) {
 		if (UNRECORDED_VERBS.has(verb)) return null;
 		const book = this.#book(agentId);
-		const order = { id: ++this.#sequence, goalRevision, verb, target: compactTarget(target), why, startedAt: this.#now(), status: 'running', by: null, cancelBy: null, admitted: false };
+		// The whole target is kept for matching; only the view gets the compacted copy.
+		const order = { id: ++this.#sequence, goalRevision, verb, target: target !== null && typeof target === 'object' ? structuredClone(target) : null, why, startedAt: this.#now(), status: 'running', by: null, cancelBy: null, admitted: false };
 		book.current.set(order.id, order);
 		return order.id;
 	}
@@ -138,7 +141,9 @@ export class OrderLedger {
 		book.current.delete(id);
 		const reasonCode = result?.reasonCode ?? error?.code ?? null;
 		// A cancel counts only when the step ended cancelled: one that failed or lost the race to another end left it running.
-		const stopper = order.by ?? (result === null || result.state === 'CANCELLED' ? order.cancelBy : null);
+		// A reflex or standing order that sent the cancel the step ended with names itself, ahead of an earlier cancel.
+		const named = result?.state === 'CANCELLED' && /^(?:reflex|standing):/.test(result.cancelledBy ?? '');
+		const stopper = order.by ?? (named ? null : result === null || result.state === 'CANCELLED' ? order.cancelBy : null);
 		let by;
 		if (result?.state === 'SUCCEEDED' || Number.isFinite(result?.held) && Number.isFinite(result?.asked) && result.held >= result.asked) by = null;
 		else if (stopper === 'model') return 'changed';
@@ -157,7 +162,7 @@ export class OrderLedger {
 		const entry = this.#agents.get(agentId)?.entries.find(row => row.status === 'stopped' && row.goalRevision === goalRevision
 			&& now - row.stoppedAt <= KEEP_MS && row.laterOrders >= GRACE_ORDERS && row.laterOrders < LATER_ORDERS);
 		if (entry === undefined) return null;
-		return { verb: entry.verb, ...(entry.target === null ? {} : { target: structuredClone(entry.target) }), ...(entry.why === null ? {} : { why: entry.why }),
+		return { verb: entry.verb, ...(entry.target === null ? {} : { target: compactTarget(entry.target) }), ...(entry.why === null ? {} : { why: entry.why }),
 			stoppedBy: entry.by, ...(entry.reasonCode === null ? {} : { reasonCode: entry.reasonCode }),
 			...(entry.held === undefined ? {} : { held: entry.held, asked: entry.asked }),
 			secondsAgo: Math.max(0, Math.round((now - entry.stoppedAt) / 1000)) };
