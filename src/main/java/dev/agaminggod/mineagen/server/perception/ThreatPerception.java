@@ -104,9 +104,9 @@ public final class ThreatPerception {
 	public static final float BARTER_LOW_HEALTH = 8.0F;
 	/** A piglin with a seen hoglin, zoglin or brute this close is passed over. */
 	public static final double BARTER_PIGLIN_DANGER = 8.0D;
-	/** A cornered flee stands its ground at or below this health (more with more threats near). */
+	/** A cornered flee stands its ground at or below this health. */
 	public static final float CORNERED_LOW_HEALTH = 10.0F;
-	/** Health each near threat adds to that level. */
+	/** With more threats, the level is this much health per threat, if that is higher. */
 	public static final float CORNERED_HEALTH_PER_THREAT = 4.0F;
 
 	public record Entry(String uuid, String type, double distance, double bearing, boolean targeting,
