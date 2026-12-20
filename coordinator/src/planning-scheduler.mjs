@@ -35,10 +35,7 @@ export const ADAPTIVE_CONCURRENCY = Object.freeze({
 	tickPressureWindow: TICK_PRESSURE_WINDOW,
 });
 
-/**
- * Small deterministic state machine that changes only future scheduler admission.
- * It intentionally has no provider or agent-selection responsibilities.
- */
+/** Changes only future scheduler admission; it has no provider or agent-selection responsibilities. */
 export class AdaptiveAdmissionController {
 	#mode;
 	#configuredTarget;
@@ -96,8 +93,7 @@ export class AdaptiveAdmissionController {
 		const operation = typeof value.operation === 'string' ? value.operation : '';
 		const errorCode = normalizeErrorCode(value.errorCode ?? value.error?.code ?? null);
 		const pressureReason = value.rateLimited === true ? 'provider_rate_limit' : PRESSURE_REASONS.get(errorCode);
-		// Native turns include game/tool waits. Admission uses outcomes and queued
-		// demand only, never their elapsed duration as provider latency.
+		// Native turns include game/tool waits: admission never treats their duration as provider latency.
 		if (operation !== 'decide' && operation !== 'native_turn') return this.snapshot();
 		if (pressureReason !== undefined) {
 			this.#healthyCompletions = 0;

@@ -101,8 +101,7 @@ export function visibleObservation(observation) {
 	return result;
 }
 
-// An open screen named by the field every menu action takes, so a click or close can copy it as observed. The player's own
-// inventory menu is always present and keeps its established shape.
+// Named by the field every menu action takes, so a click or close can copy it as observed.
 export function visibleMenu(menu) {
 	if (menu === null || typeof menu !== 'object' || typeof menu.type !== 'string' || !('containerId' in menu) || menu.type === 'minecraft:inventory') return menu;
 	const { type, ...rest } = menu;
@@ -122,7 +121,6 @@ export function visibleToolResult(value) {
 		}
 	}
 	if (result.target?.kind === 'position') {
-		// Movement receipts use the same milliblock/degree presentation as ordinary observations.
 		// Runtime navigation and its threshold decisions retain the original full-precision sample.
 		const rounded = number => Number.isFinite(number) ? Math.round(number * 1000) / 1000 : number;
 		for (const field of ['position', 'velocity']) {

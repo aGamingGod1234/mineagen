@@ -57,8 +57,7 @@ test('legacy v1 checkpoints migrate lazily and bounded compaction survives a cra
 	const newLog = await readFile(path);
 	assert.equal(newLog.toString().trim().split('\n').length, 1);
 	assert.equal((await disk.read('a')).revision, 130);
-	// Recreate the crash window: new checkpoint exists, old pre-checkpoint log
-	// records are still present. Recovery must skip them, not reapply evictions.
+	// Recreate the crash window: recovery must skip the old pre-checkpoint log records, not reapply evictions.
 	await writeFile(path, Buffer.concat([oldLog, newLog]));
 	const restored = new ModelNotebook({ directory, maximumReceipts: 4 });
 	assert.deepEqual(await restored.query('a', query), await notebook.query('a', query));

@@ -139,8 +139,7 @@ class ServerPeer extends EventEmitter {
  */
 export function coordinatorSession({ sessionRoot, coordinatorRoot, log, spawnProcess = spawn, send = () => {}, mirrorIntervalMs = null, signInCheckIntervalMs = 5_000 }) {
 	let child = null, sent = new Map(), startedAt = null, mirrors = [], mirrorTimer = null, pushed = new Map();
-	// Files the PC wants copied back as they grow (the coordinator's audit and trace logs), sent as
-	// "file:<name>:<base64 bytes>" text frames to the control socket.
+	// Files the PC wants copied back as they grow, sent as "file:<name>:<base64 bytes>" text frames to the control socket.
 	let pumping = Promise.resolve();
 	const pump = () => (pumping = pumping.then(pumpMirrorsOnce).catch(() => {}));
 	// A provider that refreshes its sign-in on the machine rotates the refresh token, which makes the player's own
@@ -165,8 +164,7 @@ export function coordinatorSession({ sessionRoot, coordinatorRoot, log, spawnPro
 			try {
 				const { ino, size } = await handle.stat();
 				if (mirror.ino !== undefined && ino !== mirror.ino) {
-					// The writer rotated (RotatingJsonlSink renames the file to "<file>.1" and starts a new one): finish
-					// the old generation from where the mirror stopped, then follow the new file from its start.
+					// The writer rotated (RotatingJsonlSink renames the file to "<file>.1"): finish the old generation, then follow the new file.
 					const old = await open(`${mirror.file}.1`, 'r').catch(() => null);
 					let drained = true;
 					if (old) {
@@ -181,8 +179,7 @@ export function coordinatorSession({ sessionRoot, coordinatorRoot, log, spawnPro
 			} finally { await handle.close(); }
 		}
 	};
-	// Sends a file's bytes past mirror.offset. Advances only past bytes handed to a connected PC: while the control socket
-	// is down the output waits on the machine and is sent after it reconnects. Returns whether it reached the end.
+	// Advances only past bytes handed to a connected PC: while the control socket is down the output waits on the machine.
 	const mirrorFrom = async (handle, mirror) => {
 		for (;;) {
 			const chunk = Buffer.allocUnsafe(256 * 1024);

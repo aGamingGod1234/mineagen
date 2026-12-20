@@ -32,12 +32,11 @@ function doomed(o, cell) {
 
 test('K6: no cell offered for a station is one no seen support face can be clicked into; a plant cell stays', () => {
 	const o = scene();
-	// ensureStation tries the first 8 cells. Metric: offered cells that would fail NO_PLACEMENT_SUPPORT. Pass bar: 0.
+	// ensureStation tries the first 8 cells.
 	const offered = placementCells(o, new Set(), { trail: ['-1,64,0', '1,64,0'] }).slice(0, 8);
 	assert.equal(offered.length, 8);
 	const failing = offered.filter((cell) => doomed(o, cell));
 	assert.deepEqual(failing.map(key), [], 'cells offered that the server would refuse');
-	// Every cell offered names a face its support lists.
 	const at = new Map(o.blocks.map((row) => [key(row), row]));
 	for (const cell of offered) {
 		if (at.get(key(cell))?.replaceable === true) continue;
