@@ -40,6 +40,11 @@ case $cmd in
         dec=\${dec//"[c]k/game.sh "/"$F/$id/[c]k/game.sh "}
         dec=\${dec//"pgrep -f 'ck/game.sh "/"pgrep -f '$F/$id/ck/game.sh "}
       fi
+      # A WAVE file makes every game check wait until no game of this batch is still running, so every game started in
+      # one pass is seen done in the same later pass: a whole wave comes home together, as games that play their window do.
+      if [ -f "$F/WAVE" ] && [[ "$dec" == *'then echo RUNNING; elif test -f'* ]]; then
+        for i in $(seq 1 3000); do pgrep -f "$F/bx_[^/]*/[c]k/game.sh " >/dev/null || break; sleep 0.02; done
+      fi
       o=$(cd "$F/$id" && HOME="$F/$id" bash /dev/fd/3 3<<< "$dec"); rc=$?
     else
       o=$(cd "$F/$id" && HOME="$F/$id" bash -c "$c"); rc=$?
@@ -74,6 +79,9 @@ esac
 export const FAKE_GAME = `#!/bin/bash
 id=$1; dir=$HOME/ck/games/$id; raw=$HOME/ck/arms/runs/$id; rm -rf "$raw"; mkdir -p "$raw/.codex-home" "$raw/server" "$dir/report"; echo world > "$raw/server/level.dat"
 echo "$1 $2 model=$6 effort=$7 auth=$(head -c 40 "$HOME/.codex/auth.json" 2>/dev/null) provider=\${8:-} claude=$(head -c 40 "$HOME/ck/claude-home/auth.json" 2>/dev/null) $(grep -s '^ARENA_BUILD_COMMIT=' "$HOME/ck/arms/$2/env")" >> "$FAKE_BOAT_ROOT/launches.log"
+# A LOCK file is moved into the batch folder as its verdict-lock.json by the first game to start, as when verdict.mjs
+# judge, run on the live folder, locks a verdict there while the batch plays.
+[ -f "$FAKE_BOAT_ROOT/LOCK" ] && mv "$FAKE_BOAT_ROOT/LOCK" "$FAKE_BOAT_ROOT/out/verdict-lock.json" 2>/dev/null
 # A RECORD file gives the game a replay and a world the way a recording server leaves them, and names the run folder at once.
 [ -f "$FAKE_BOAT_ROOT/RECORD" ] && { mkdir -p "$raw/server/recordings/players/agent" "$raw/server/headless-w"; echo replay > "$raw/server/recordings/players/agent/r.zip"; echo world > "$raw/server/headless-w/level.dat"; echo secret > "$raw/server/server.properties"; echo "Running q: $raw" > "$dir/run.log"; }
 # A NODONE file makes each game's first launch end without a done file, as when the launch ssh dropped first.
@@ -123,7 +131,9 @@ if [ -f "$FAKE_BOAT_ROOT/EARLY" ]; then
   echo "{\\"measurementStatus\\":\\"INCOMPLETE\\",\\"operatorStop\\":$stop,\\"timeline\\":{\\"startedAt\\":1795290758148,\\"playedMs\\":60000,\\"stopReason\\":\\"ENDED_EARLY:INTERRUPTED_SIGTERM\\",\\"milestones\\":[{\\"id\\":\\"fortress\\",\\"reached\\":true,\\"elapsedMs\\":120000}],\\"deaths\\":[]}}" > "$dir/report/long-run.json"
   echo "exit 0 $(date -Is)" > "$dir/done"; exit 0
 fi
-echo '{"measurementStatus":"INCOMPLETE","timeline":{"startedAt":1795290758148,"playedMs":60000,"stopReason":"WALL_CLOCK_BUDGET","milestones":[{"id":"fortress","reached":true,"elapsedMs":120000}],"deaths":[{"cause":"lava"}]}}' > "$dir/report/long-run.json"
+# A MISS-ARM file makes every game of that arm end without reaching the fortress.
+reached=true; [ -f "$FAKE_BOAT_ROOT/MISS-$2" ] && reached=false
+echo '{"measurementStatus":"INCOMPLETE","timeline":{"startedAt":1795290758148,"playedMs":60000,"stopReason":"WALL_CLOCK_BUDGET","milestones":[{"id":"fortress","reached":'$reached',"elapsedMs":120000}],"deaths":[{"cause":"lava"}]}}' > "$dir/report/long-run.json"
 echo "exit 0 $(date -Is)" > "$dir/done"
 `;
 
