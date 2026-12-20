@@ -8,10 +8,8 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Turns the agent's view toward a point over a few ticks, the way a player flicks the mouse, instead of
- * writing the final rotation in one tick (which spectators see as a camera snap). The last step is
- * Carpet's exact lookAt, so the action finishes with the same rotation the immediate write produced and
- * a following mine still sees the exact crosshair target.
+ * Turns the view toward a point over a few ticks, like a mouse flick, instead of a one-tick camera snap. The last step
+ * is Carpet's exact lookAt, so a following mine sees the exact crosshair target.
  */
 public final class ServerLookController implements ServerController {
 	/** A 180 degree turn settles in about 6 ticks; this only guards against something fighting the turn. */
@@ -52,10 +50,7 @@ public final class ServerLookController implements ServerController {
 		return TickResult.running(Math.min(0.99D, (double) ticks / 8.0D));
 	}
 
-	/**
-	 * One eased view step toward {@code point} outside a look_at action (bow aim); the arrival step is Carpet's
-	 * exact lookAt. Returns true once the view is on the point.
-	 */
+	/** One eased view step toward {@code point} outside look_at (bow aim); true once the view is on the point. */
 	public static boolean turnToward(ServerPlayer player, Vec3 point) {
 		Angles goal = anglesTo(player.getEyePosition(), point);
 		Angles next = guarded(player, new Angles(player.getYRot(), player.getXRot()), goal, point);
@@ -67,10 +62,7 @@ public final class ServerLookController implements ServerController {
 		return false;
 	}
 
-	/**
-	 * The eased step, its sweep kept off calm endermen's eyes (a turn across the End horizon brushed three in run
-	 * d9-end-b): mid-turn the pitch bends away; once the yaw has arrived the view goes straight to the goal pitch.
-	 */
+	/** The eased step, its sweep kept off calm endermen's eyes until the yaw arrives, then straight to the goal pitch. */
 	static Angles guarded(ServerPlayer player, Angles current, Angles goal, Vec3 onPurpose) {
 		Angles next = step(current, goal);
 		if (next.equals(goal) || EndermanGaze.staredAt(player, next.yaw(), next.pitch(), onPurpose) == null) return next;
