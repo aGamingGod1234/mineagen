@@ -31,16 +31,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Drives an agent's Carpet body from a human operator during a POV takeover.
- *
- * <p>Held keys ride the shared input lease system at {@link #OPERATOR_PRIORITY}, so model leases lose
- * arbitration without being cancelled and the 40-tick deadman still neutralises the body if frames stop.
- * The use key is not sent through the sink: vanilla tries the main hand then the off hand and repeats every
- * four ticks, which the sink's single-hand use driver cannot express, so {@link OperatorActionDispatcher}
- * runs that loop directly. Entity melee arrives only as explicit clicks; a held attack only mines.
- *
- * <p>The agent player is resolved by id on every call. The weak reference below is only an identity probe to
- * notice a respawned body (vanilla keeps the entity id across respawn); it is never used to act.
+ * Drives an agent's Carpet body from a human operator during a POV takeover. Held keys ride the shared input leases at
+ * {@link #OPERATOR_PRIORITY}, so model leases lose without being cancelled and the deadman still applies. The use key
+ * bypasses the sink: vanilla's main-then-off-hand repeat loop runs in {@link OperatorActionDispatcher}.
+ * The weak reference only notices a respawned body (vanilla keeps the entity id); it is never used to act.
  */
 public final class CarpetOperatorBodyController implements OperatorBodyController {
 	public static final int OPERATOR_PRIORITY = 1000;
@@ -138,9 +132,7 @@ public final class CarpetOperatorBodyController implements OperatorBodyControlle
 	public void tick() {
 		if (!active) return;
 		guarded("tick", () -> {
-			// The frame ages on every active tick, with or without a body: a frame cached across a death or a removed body
-			// must not replay when a body returns. Expired: release every held key and abort item use once a living body
-			// is bound; only a newly received frame rearms control.
+			// The frame ages with or without a body, so a frame cached across a death never replays; only a new frame rearms.
 			if (frame != null && frameStale(++ticksSinceFrame)) {
 				frame = null;
 				keys.reset();
@@ -193,7 +185,6 @@ public final class CarpetOperatorBodyController implements OperatorBodyControlle
 		return lastInputSequence;
 	}
 
-	/** Resolves the living body, preparing a new body (respawn) and dropping input while there is none. */
 	private ServerPlayer bind() {
 		ServerPlayer agent = livingAgent();
 		if (agent == null) {
@@ -281,7 +272,6 @@ public final class CarpetOperatorBodyController implements OperatorBodyControlle
 		}
 	}
 
-	/** One operator input frame after sanitising; pure so it can be verified without a server. */
 	record Frame(
 			float forward,
 			float strafe,
@@ -304,7 +294,6 @@ public final class CarpetOperatorBodyController implements OperatorBodyControlle
 					payload.heldFlags(), payload.selectedSlot(), previous);
 		}
 
-		/** Defensive even if the payload record already bounds its fields: bad values never reach the body. */
 		static Frame decode(float forward, float strafe, float yaw, float pitch, int flags, int selectedSlot, Frame previous) {
 			return new Frame(
 					axis(forward),
@@ -321,9 +310,8 @@ public final class CarpetOperatorBodyController implements OperatorBodyControlle
 		}
 
 		/**
-		 * Held keys for the shared sink. Use is always released here: the dispatcher's use-key loop owns it.
-		 * {@code sprinting} is the latched decision from {@link Keys#sprinting}, not the sprint key; sneak still
-		 * wins because Carpet's sneak setter ends sprint. Using an item pauses mining.
+		 * Use is always released here: the dispatcher's use-key loop owns it. {@code sprinting} is the latched decision,
+		 * not the sprint key; sneak still wins because Carpet's sneak setter ends sprint.
 		 */
 		AgentInputState toInputState(Keys keys, boolean usingItem, boolean sprinting) {
 			boolean sprint = sprinting && !sneak;
@@ -332,7 +320,7 @@ public final class CarpetOperatorBodyController implements OperatorBodyControlle
 					yaw, pitch, keys.slot(this), InteractionHand.MAIN_HAND);
 		}
 
-		/** All keys released with the look and hotbar slot kept, sent once when the takeover ends. */
+		/** Sent once when the takeover ends; look and hotbar slot are kept. */
 		AgentInputState releasedState(Keys keys) {
 			return AgentInputState.idle(yaw, pitch, keys.slot(this));
 		}
@@ -354,7 +342,7 @@ public final class CarpetOperatorBodyController implements OperatorBodyControlle
 		}
 	}
 
-	/** What LocalPlayer's sprint checks read from the body; plain so the rules can be verified without a server. */
+	/** What LocalPlayer's sprint checks read from the body. */
 	record SprintBody(
 			boolean sprinting,
 			boolean blind,
@@ -381,9 +369,8 @@ public final class CarpetOperatorBodyController implements OperatorBodyControlle
 		}
 
 		/**
-		 * LocalPlayer.isHorizontalCollisionMinor, which the server never runs (its default is always false, so
-		 * any graze would stop sprint). The body's motion after a collided move keeps the collided direction,
-		 * so it stands in for the move vector vanilla passes.
+		 * LocalPlayer.isHorizontalCollisionMinor, which the server never runs (so any graze would stop sprint). The motion
+		 * after a collided move stands in for the move vector vanilla passes.
 		 */
 		static boolean minorCollision(float yaw, float forward, float strafe, double motionX, double motionZ) {
 			double radians = yaw * (Math.PI / 180.0);
@@ -435,16 +422,13 @@ public final class CarpetOperatorBodyController implements OperatorBodyControlle
 			if (!next.attack()) missTicks = 0;
 			// The client caught up with (or moved away from) a server-chosen slot.
 			if (slotOverride >= 0 && next.selectedSlot() != staleFrameSlot) slotOverride = -1;
-			// The sprint flag is the sprint key or a one-frame double-tap of forward. Several frames can land in
-			// one server tick, so a request is kept until the tick has evaluated it.
+			// Several frames can land in one tick, so a sprint request is kept until the tick evaluates it.
 			if (next.sprint()) sprintRequest = true;
 		}
 
 		/**
-		 * Vanilla LocalPlayer.aiStep sprint rules. Sprint is a latch, not a held key: a request (sprint key or
-		 * double-tap) only starts it, and it lasts until forward is released, the body hits a wall head-on,
-		 * hunger or blindness forbid it, or sneak is held. The body's own sprint flag is the latch, so a
-		 * server-side stop (sprint-knockback hit) needs a fresh request just like on a vanilla client.
+		 * Vanilla LocalPlayer.aiStep sprint rules: sprint is a latch a request only starts. The body's own sprint flag is
+		 * the latch, so a server-side stop (sprint-knockback hit) needs a fresh request, as on a vanilla client.
 		 */
 		boolean sprinting(Frame frame, SprintBody body) {
 			boolean forward = frame.forward() > 1.0E-5F;
@@ -472,10 +456,7 @@ public final class CarpetOperatorBodyController implements OperatorBodyControlle
 			sprintRequest = frame.sprint();
 		}
 
-		/**
-		 * A jump press while the body may fly. Returns true when it toggles flight: the first press opens the window,
-		 * a second one inside it toggles, as long as the body is not swimming or riding something it cannot jump.
-		 */
+		/** True when this jump press is the second inside the window and toggles flight. */
 		boolean flightTogglePress(boolean canToggleNow) {
 			if (jumpTriggerTime == 0) {
 				jumpTriggerTime = FLIGHT_TOGGLE_TICKS;

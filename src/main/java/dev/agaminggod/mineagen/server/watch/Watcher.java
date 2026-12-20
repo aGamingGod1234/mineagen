@@ -55,18 +55,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The server-side Watcher: per agent, tracks real dangers every tick ({@link TruthScan}), records each dangerous
- * episode ({@link EpisodeTracker}) with what the agent's observation, reflexes, body and model knew, labels which part
- * of the system failed ({@link Diagnosis}), and forecasts hazards on body actions as they start ({@link Forecasts}).
- *
- * <p>It never acts and nothing it learns reaches the model: it only reads the world and the runtime, and writes
- * {@code arena-watch/<agentId>-episodes.jsonl}, {@code -forecasts.jsonl}, {@code -progress.jsonl} (progress truth for
- * the time audit, {@link ProgressWatch}) and {@code -danger.jsonl} (per-hit damage, onsets, threat clears and reflex
- * firings, {@link DangerLog}) under the server's working directory.
- *
- * <p>Off by default: it scans the world for every agent every few ticks and writes on the server thread, which a
- * player's server should not pay for. Enable it with {@code -Dmineagen.watch=true}; the quality harness launchers
- * whose reports read these files ({@code scripts/run-headless-provider-matrix.*}, {@code test-progress-live.mjs}) do.
+ * Server-side diagnostics per agent: tracks real dangers ({@link TruthScan}), records each dangerous episode with what
+ * the agent knew ({@link EpisodeTracker}), labels the failing part ({@link Diagnosis}) and forecasts hazards on body
+ * actions ({@link Forecasts}). It never acts and nothing reaches the model; it only writes {@code arena-watch/*.jsonl}.
+ * Off by default because it scans and writes on the server thread; {@code -Dmineagen.watch=true} turns it on.
  */
 public final class Watcher {
 	private static final Logger LOGGER = LoggerFactory.getLogger(Watcher.class);
@@ -90,12 +82,9 @@ public final class Watcher {
 			Map<String, Long> heardTypes) {
 	}
 
-	/**
-	 * Entity types a sound identifies without a uuid: one per fight, so a heard sound names the episode's source. The
-	 * dragon is also left out of threat rows by design (ThreatPerception); its rows feed the coordinator's dragon facts.
-	 */
 	/** Terrain hazard kinds (not body states). */
 	static final Set<String> TERRAIN = Set.of("lava", "lava_hidden", "fire", "drop", "void");
+	/** One per fight, so a heard sound names the episode's source without a uuid. */
 	static final Set<String> UNIQUE_HEARD_TYPES = Set.of("minecraft:ender_dragon", "minecraft:wither");
 	/** A sound event this recent still tells the agent where the source is. */
 	static final long HEARD_FRESH_MS = 5_000L;
@@ -156,7 +145,6 @@ public final class Watcher {
 		this.directory = server.getServerDirectory().resolve(DIRECTORY);
 	}
 
-	/** Property that opts a server into the Watcher; anything but {@code true} leaves it off. */
 	public static final String ENABLE_PROPERTY = "mineagen.watch";
 
 	public static boolean enabled() {
@@ -165,8 +153,7 @@ public final class Watcher {
 
 	public static synchronized void register() {
 		if (registered) return;
-		// In the warm fixture host, individual runs toggle mineagen.watch dynamically after mod init, so install
-		// the listeners once up front and gate every tick/tap callback on enabled().
+		// Warm fixture runs toggle mineagen.watch after mod init: install once, gate each callback on enabled().
 		boolean fixtureHost = dev.agaminggod.mineagen.server.fixture.FixtureHostState.isActive()
 				|| System.getProperty("mineagen.fixtureHostPort") != null;
 		if (!enabled() && !fixtureHost) return;
@@ -253,7 +240,6 @@ public final class Watcher {
 	}
 
 
-	/** The last delivery's summary for this agent, or null. */
 	static Delivered deliveredTo(AgentId agentId) {
 		return DELIVERED.get(agentId);
 	}
@@ -274,10 +260,7 @@ public final class Watcher {
 		if (attention != null && attention.isJsonPrimitive() && attention.getAsBoolean()) LAST_ATTENTION.put(agentId, epochMs);
 	}
 
-	/**
-	 * Latest time per entity type named by a delivered sound ({@code minecraft:entity.<type>.<sound>}): sound packets in
-	 * perception events, and the heard rows, which alone carry client-only sounds such as the dragon's wing flaps.
-	 */
+	/** Latest time per entity type named by a delivered sound; only the heard rows carry client-only sounds (wing flaps). */
 	static Map<String, Long> heardTypes(JsonObject delivery) {
 		Map<String, Long> heard = new HashMap<>();
 		JsonElement perception = delivery.get("perception");
@@ -739,10 +722,7 @@ public final class Watcher {
 		if (watch != null) watch.danger.beforeDamage(server.getTickCount(), player.getHealth(), player.getAbsorptionAmount(), amount, guard(player));
 	}
 
-	/**
-	 * The hand holding a shield and whether a shield is raised now. A raised shield names the hand in use; otherwise the
-	 * off hand first, as the reflexes raise it.
-	 */
+	/** A raised shield names the hand in use; otherwise the off hand first, as the reflexes raise it. */
 	private static DangerLog.Guard guard(ServerPlayer player) {
 		boolean blocking = player.isBlocking();
 		String hand = blocking ? player.getUsedItemHand() == InteractionHand.MAIN_HAND ? "main" : "off"
@@ -751,9 +731,8 @@ public final class Watcher {
 	}
 
 	/**
-	 * Where a hit came from and how lit the body stood. The facing error is measured to the direct source (the arrow, not
-	 * the archer) in the horizontal plane, as a shield's block check reads it; the distance is to the attacker (the archer).
-	 * Light is block light at the feet cell (torches, lava, fire), not sky light.
+	 * Facing error is to the direct source (the arrow) in the horizontal plane, as a shield's block check reads it;
+	 * distance is to the attacker (the archer). Light is block light at the feet, not sky light.
 	 */
 	private static DangerLog.Exposure exposure(ServerPlayer player, DamageSource source) {
 		Entity cause = source.getEntity() == player ? null : source.getEntity();
@@ -795,10 +774,7 @@ public final class Watcher {
 		writeDanger(watch);
 	}
 
-	/**
-	 * The action running when a hit lands. The danger log's own copy is refreshed at a tick's end, so a command started
-	 * or replaced in this tick would be missed. Its issuer may still sit in the accepted queue, not yet polled.
-	 */
+	/** Reads the live action: the danger log's copy refreshes only at tick end, and the issuer may still be queued. */
 	private DangerLog.Command runningAtHit(AgentWatch watch) {
 		ServerActionExecutor executor = BridgeTap.executor(server);
 		ServerActionRequest active = executor == null ? null : executor.activeRequest(watch.id);
@@ -820,10 +796,7 @@ public final class Watcher {
 		for (Episode episode : watch.tracker.takeOpened()) opened(watch, episode, player, reflexes, active, epochMs);
 	}
 
-	/**
-	 * A kill row for the agent's danger file (1b): whether the body saw the mob die and the drops at the corpse it could
-	 * and could not see. The loot is already in the world here (vanilla drops it in die() before AFTER_DEATH fires).
-	 */
+	/** A kill row: whether the body saw the mob die and which drops it could see; vanilla drops loot before AFTER_DEATH. */
 	private void killed(net.minecraft.world.entity.LivingEntity entity, DamageSource source) {
 		ServerPlayer player = dev.agaminggod.mineagen.server.runtime.BlockUseAttribution.responsible(source);
 		if (player == null || player.level() != entity.level()) return;
@@ -911,10 +884,7 @@ public final class Watcher {
 		appendRaw(watch.idText + "-danger.jsonl", lines.toString());
 	}
 
-	/**
-	 * Creates an agent's danger file, empty, when the watch starts observing it, so a watched run with no danger rows reads
-	 * as clean, not as missing instrumentation. Appends nothing: rows already there (a rejoin, a restart) are kept.
-	 */
+	/** Creates an empty danger file so a run with no rows reads as clean, not missing; existing rows are kept. */
 	static void startDanger(Path directory, String idText) {
 		appendRaw(directory, idText + "-danger.jsonl", "");
 	}

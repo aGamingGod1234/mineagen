@@ -15,19 +15,16 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelResource;
 
-/**
- * Memories belong to the player's UUID across bodies and dimensions. They are saved with the world, one file per player
- * in the world's data folder, so a server restart keeps the walked way home; a save point can seed the same file.
- */
+/** Memories belong to the player's UUID across bodies and dimensions, saved with the world one file per player. */
 public final class RouteMemory {
 	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(RouteMemory.class);
 	private static final String[] RESOURCE_KINDS = { "wood", "planks", "crafting table", "chest" };
 	private static final Map<UUID, RouteMemory> PLAYERS = new HashMap<>();
 	private static MinecraftServer server;
 	static final int FILE_FORMAT = 1;
-	/** Saved footsteps: the newest this many. The longest game measured walked 17,539 in 355 minutes. */
+	/** Saved footsteps: the newest this many, about twice what a long game walks. */
 	static final int MAX_SAVED_FOOTSTEPS = 32_768;
-	/** Saved remembered resource blocks per dimension, newest first kept. */
+	/** Per dimension, newest kept. */
 	static final int MAX_SAVED_RESOURCES = 1_024;
 	/** A file larger than this is not read: a full route is about 1.5 MB. */
 	static final long MAX_FILE_BYTES = 8L << 20;
@@ -49,11 +46,11 @@ public final class RouteMemory {
 	private JsonObject wayUp;
 	private long wayUpAt;
 	private int skyVersion;
-	/** wayUp searches at most this often per bot: on a long game's route (18,000 footsteps) one search took 3.7 ms, 6.2 ms when nothing connects. */
+	/** wayUp searches at most this often per bot: one search on a long route takes milliseconds. */
 	static final long WAY_UP_EVERY_NANOS = 1_000_000_000L;
 	private JsonObject deathSight;
 	private long deathSightAt;
-	/** The out-of-sight ground round the death spot is looked again at most this often: up to 324 cells, each a few rays. */
+	/** The out-of-sight ground round the death spot is looked at again at most this often (up to 324 cells, a few rays each). */
 	static final long DEATH_SIGHT_EVERY_NANOS = 1_000_000_000L;
 
 	private record ResourceEntry(int x, int y, int z, byte kindIndex, String blockId) {
@@ -68,7 +65,6 @@ public final class RouteMemory {
 			return r;
 		}
 
-		/** The same object as toJson, appended to a saved file's text. */
 		void writeTo(StringBuilder out, String dimension) {
 			WalkedRoute.jsonString(out.append("{\"blockId\":"), blockId).append(",\"x\":").append(x).append(",\"y\":").append(y).append(",\"z\":").append(z);
 			WalkedRoute.jsonString(WalkedRoute.jsonString(out.append(",\"kind\":"), RESOURCE_KINDS[kindIndex]).append(",\"dimension\":"), dimension).append('}');
@@ -91,17 +87,13 @@ public final class RouteMemory {
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(ticking -> {
 			for (ServerPlayer p : ticking.getPlayerList().getPlayers()) of(p).observe(p);
 		});
-		// With every world save (autosave, /save-all, shutdown): a crash loses at most the footsteps since the last one.
-		// A flushing save (save-all flush, shutdown) returns only once the files are on disk: fixtures copy the world next.
+		// With every world save, so a crash loses at most the footsteps since the last one; a flushing save waits for the
+		// files on disk, as fixtures copy the world next.
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.AFTER_SAVE.register((saved, flush, force) -> { saveAll(saved); if (flush) awaitWrites(); });
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(stopping -> { saveAll(stopping); finishWrites(); PLAYERS.clear(); server = null; });
 	}
 
-	/**
-	 * Save-point setup only: footsteps the player walked in order in one dimension, linked as if walked now, and the
-	 * portal it came through. A save point regenerates its world from the seed, so this is how it carries the walked way
-	 * home; returns the remembered footstep count.
-	 */
+	/** Save-point setup only: a regenerated world carries the walked way home this way. Returns the remembered footstep count. */
 	public static int remember(UUID id, String dimension, List<int[]> footsteps) {
 		RouteMemory m = memory(id);
 		List<WalkedRoute.Point> walk = new ArrayList<>(footsteps.size());
@@ -134,11 +126,7 @@ public final class RouteMemory {
 		return m;
 	}
 
-	/**
-	 * Takes each changed memory's file text on the server thread, then writes it on one background thread, in order, so
-	 * no tick waits on the disk. A full-cap route took 12.2 ms and 24 MB of garbage per bot to save on the tick before
-	 * (tree build and print), plus 1.6-2.4 ms (up to 9 ms) to write; the text now takes about 4.4 ms and 5.5 MB.
-	 */
+	/** Takes each changed memory's file text on the server thread, then writes it on one background thread, in order, so no tick waits on the disk. */
 	private static void saveAll(MinecraftServer s) {
 		for (Map.Entry<UUID, RouteMemory> e : PLAYERS.entrySet()) {
 			RouteMemory m = e.getValue();
@@ -172,7 +160,6 @@ public final class RouteMemory {
 		return writer;
 	}
 
-	/** Waits for the route files queued so far. */
 	private static void awaitWrites() {
 		java.util.concurrent.ExecutorService pending;
 		synchronized (RouteMemory.class) { pending = writer; }
@@ -201,13 +188,10 @@ public final class RouteMemory {
 
 	String stamp() { return route.version() + "/" + skyVersion + "/" + changes; }
 
-	/** The saved file as a JSON tree; the server writes its text instead (text()). */
+	/** The saved file as a JSON tree; the server writes {@link #text()} instead. */
 	JsonObject write() { return JsonParser.parseString(text()).getAsJsonObject(); }
 
-	/**
-	 * The saved file's text: the same JSON, byte for byte, that printing a tree of it gave (#373), so every saved file
-	 * still loads. A full route held about 300,000 boxed tree values per bot on each autosave; as text it holds none.
-	 */
+	/** The saved file's text: byte for byte the JSON a printed tree gives, built without a boxed tree. */
 	String text() {
 		List<String> dims = new ArrayList<>();
 		StringBuilder out = new StringBuilder(64 + 40 * route.size()).append('{');
@@ -275,8 +259,7 @@ public final class RouteMemory {
 
 	public static WalkedRoute.Point point(ServerPlayer p) {
 		BlockPos b = p.blockPosition(); int y = (int) Math.floor(p.getY() + 0.5D);
-		// At a bridge or portal lip the centre can hang over air while the body still stands on the neighbouring rim.
-		// Match travel's footing anchor, so history never turns that overhanging centre into a standing waypoint.
+		// At a bridge or portal lip the centre can hang over air while the body stands on the rim: match travel's footing anchor.
 		BlockPos under = new BlockPos(b.getX(), y - 1, b.getZ());
 		if (p.onGround() && p.level().getBlockState(under).getCollisionShape(p.level(), under).isEmpty()) {
 			BlockPos support = p.getOnPos();
@@ -316,9 +299,8 @@ public final class RouteMemory {
 	/** A footstep under open sky becomes the newest sky spot. */
 	void stoodUnderSky(WalkedRoute.Point at) {
 		if (!sky.isEmpty() && sky.getLast().equals(at)) return;
-		// Walked again, it only moves to the newest end: the way up is the same, but the saved order (which spot the cap
-		// drops first) changed, so the next world save writes it. A footstep new to the set changes which sky spots exist
-		// (and, once full, evicts the oldest): the way up is stale.
+		// Walked again, it only moves to the newest end; the save order changed, so the next world save writes it. A new
+		// footstep changes which sky spots exist, so the way up is stale.
 		if (sky.remove(at)) changes++;
 		else skyVersion++;
 		sky.add(at);
@@ -339,7 +321,6 @@ public final class RouteMemory {
 		return route.path(point(p), new WalkedRoute.Point(dimension, (int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z)), avoid);
 	}
 
-	/** Remembered footsteps around a waypoint (see WalkedRoute.around). */
 	public Set<WalkedRoute.Point> around(WalkedRoute.Point at, double radius) { return route.around(at, radius); }
 	/** Whether a footstep was remembered in this cell: the block under it held the body then. */
 	public boolean stood(WalkedRoute.Point at) { return route.contains(at); }
@@ -383,11 +364,9 @@ public final class RouteMemory {
 	}
 
 	/**
-	 * The open-sky footstep the walked route reaches from here by the shortest walk, with connected false when none does.
-	 * The status line offers a retrace up only on this fact: a remembered sky spot the route cannot reach (one from before a
-	 * death, above a fall) made retrace refuse with NO_ROUTE again and again. Null where the status line never shows it
-	 * (outside the Overworld, under open sky); otherwise searched again when the body or the route changed, at most once
-	 * a second, since every new footstep changes the route.
+	 * The open-sky footstep the walked route reaches by the shortest walk, with connected false when none does, so retrace
+	 * is offered only toward a reachable one. Null outside the Overworld or under open sky; searched again when the body
+	 * or route changed, at most once a second.
 	 */
 	private JsonObject wayUp(ServerPlayer p) {
 		WalkedRoute.Point from = point(p);

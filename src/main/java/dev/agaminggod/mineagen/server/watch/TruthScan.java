@@ -37,10 +37,8 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Ground truth around one agent: every danger the world really holds, read straight from the server (no player
- * gating; this never reaches the model). Bounded: mobs, projectiles and clouds within {@link #ENTITY_RADIUS} (ghasts
- * {@link #GHAST_RADIUS}, the dragon anywhere in its fight), terrain within {@link #BLOCK_RADIUS} of the feet.
- * Read-only: nothing here changes the world or any agent memory.
+ * Ground truth around one agent: every real danger, read straight from the server without player gating. Read-only:
+ * it never changes the world or agent memory and never reaches the model.
  */
 final class TruthScan {
 	static final double ENTITY_RADIUS = 24.0D;
@@ -76,7 +74,6 @@ final class TruthScan {
 		return Math.max(0.0D, distance - MELEE_REACH) / speed;
 	}
 
-	/** Hostile mobs (and their attack state), projectiles on course and dragon breath clouds. */
 	static void entities(ServerPlayer player, List<Danger> out) {
 		ServerLevel level = player.level();
 		AABB box = player.getBoundingBox().inflate(ENTITY_RADIUS);
@@ -200,10 +197,7 @@ final class TruthScan {
 		return new int[] {cell.getX(), cell.getY(), cell.getZ()};
 	}
 
-	/**
-	 * Lava and fire the body can reach (an open side within reach), lava one block behind or under the block the body
-	 * is breaking ({@code breaking}), and the drops beside or ahead of the feet. One danger per kind: the nearest.
-	 */
+	/** Reachable lava and fire, lava behind the block being broken, and nearby drops; the nearest one per kind. */
 	static void blocks(ServerPlayer player, BlockPos breaking, List<Danger> out) {
 		ServerLevel level = player.level();
 		AABB body = player.getBoundingBox();
@@ -341,7 +335,6 @@ final class TruthScan {
 		out.add(new Danger(kind, kind, voidBelow ? "void" : "fall", null, array(feet.below(remaining)), eta, remaining));
 	}
 
-	/** Body state: burning, air running out, low health. */
 	static void body(ServerPlayer player, List<Danger> out) {
 		if (player.isOnFire() && !player.fireImmune() && !player.hasEffect(MobEffects.FIRE_RESISTANCE)) {
 			out.add(new Danger("burning", "burning", "fire", null, null, 0.0D, 0.0D));

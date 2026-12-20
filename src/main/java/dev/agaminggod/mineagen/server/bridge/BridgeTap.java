@@ -6,11 +6,7 @@ import dev.agaminggod.mineagen.server.runtime.ServerActionExecutor;
 import java.util.Map;
 import java.util.WeakHashMap;
 
-/**
- * One-way taps out of the bridge for server-side audits: what was delivered to the coordinator and when the model
- * last sent work. Data only flows out; nothing a listener does can reach an observation, wake or tool result, and the
- * bridge does not know who listens.
- */
+/** One-way taps out of the bridge for server-side audits; nothing a listener does can reach the model. */
 public final class BridgeTap {
 	public interface Listener {
 		/** An observation the coordinator accepted; the tree must only be read, never kept or changed. */
@@ -21,7 +17,7 @@ public final class BridgeTap {
 		default void actionResult(AgentId agentId, String actionType, String state, String reasonCode) {
 		}
 
-		/** An action command the bridge admitted (never one rejected during admission); {@code issuer} is the coordinator's explicit field, null from one that predates it. */
+		/** Never one rejected during admission; {@code issuer} is null from a coordinator that predates it. */
 		default void actionAccepted(AgentId agentId, String actionId, String actionType, String programId, String sourceStepId, String issuer) {
 		}
 	}

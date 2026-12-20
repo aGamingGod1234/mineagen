@@ -12,14 +12,9 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Rows of {@code arena-watch/<agentId>-danger.jsonl} for one agent, without a server: per-hit damage, onsets ({@code
- * targeted}, {@code aimed}, {@code hit}) with their first response and latency, a {@code clear} row when the last onset
- * closes (threat time), and one row per reflex scheduler event ({@code firing} for a real firing, {@code reflex_event} for
- * held-back, disabled and idle-expiry events). The Watcher feeds it; nothing here reaches the model.
- *
- * <p>Rules version {@link #RULES}; changing an onset, close or response rule moves the gate's denominator, so bump it.
- * Times are game time (ticks) plus epoch ms; scheduler ticks (server tick count) are converted with the offset the caller
- * read at the Watcher tick that saw them.
+ * Rows of one agent's {@code -danger.jsonl}: hits, onsets with their first response and latency, threat clears and
+ * reflex scheduler events. Changing an onset, close or response rule moves the gate's denominator, so bump {@link #RULES}.
+ * Times are game ticks plus epoch ms; scheduler (server) ticks are converted with the caller's offset.
  */
 public final class DangerLog {
 	public static final int SCHEMA = 2;
@@ -34,34 +29,25 @@ public final class DangerLog {
 	static final Set<String> NOT_BODY = Set.of("chat", "complete_goal");
 	private static final Pattern STEM_SUFFIX = Pattern.compile("(-leg\\d+|:\\d+)$");
 
-	/** A command the bridge accepted for this agent; {@code issuer} is the coordinator's explicit field, or null from an older one. */
+	/** {@code issuer} is null from a coordinator that predates the field. */
 	public record Command(String actionId, String actionType, String programId, String sourceStepId, String issuer) {
 	}
 
-	/** The firing running now, its start converted to game time, and the condition types its rule fires on. */
 	public record FiringNow(String ruleId, long startGameTime, Set<String> when) {
 	}
 
 	/**
-	 * The body's guard just before a hit (ALLOW_DAMAGE): which hand holds a shield ({@code "main"}, {@code "off"} or null)
-	 * and whether it is raised. It is read before the hit, because a hit that disables the shield lowers it before
-	 * AFTER_DAMAGE and a death empties the hands before its event.
+	 * The shield hand ({@code "main"}, {@code "off"} or null) read at ALLOW_DAMAGE: a shield-disabling hit lowers it
+	 * before AFTER_DAMAGE, and a death empties the hands before its event.
 	 */
 	public record Guard(String shieldHand, boolean blocking) {
 	}
 
-	/**
-	 * Where a hit came from and how lit the body stood, read when it lands; null where unknown. {@code facingErrorDeg} is
-	 * the horizontal angle between the look direction and the direction to the hit's source, {@code attackerDistance} the
-	 * blocks to the attacker, {@code light} the block light at the body's feet.
-	 */
+	/** Read when a hit lands; null where unknown. {@code light} is block light at the feet. */
 	public record Exposure(Double facingErrorDeg, Double attackerDistance, Integer light) {
 	}
 
-	/**
-	 * One hit: health and absorption before (ALLOW_DAMAGE) and after (AFTER_DAMAGE, or 0 health on a lethal hit), the
-	 * action and firing running when it landed, and the guard (null when unpaired) and exposure (null when not read).
-	 */
+	/** Before is read at ALLOW_DAMAGE, after at AFTER_DAMAGE (0 health on a lethal hit); null guard means unpaired. */
 	public record Hit(String kind, String damageType, String attacker, String attackerId, String sourceKey, Float amount, Float taken,
 			boolean blocked, Float healthBefore, Float absorptionBefore, float healthAfter, float absorptionAfter, boolean lethal,
 			Command action, String firingRule, Guard guard, Exposure exposure) {
@@ -123,14 +109,12 @@ public final class DangerLog {
 		this.agentId = agentId;
 	}
 
-	/** Rows written since the last call, in order. */
 	public List<JsonObject> take() {
 		List<JsonObject> taken = List.copyOf(rows);
 		rows.clear();
 		return taken;
 	}
 
-	/** One Watcher tick: dangers the scan found, the firing running now (or null) and the action running now (or null). */
 	public void observe(List<Danger> dangers, long gameTime, long epochMs, FiringNow firing, Command running) {
 		active = running;
 		for (Danger danger : dangers) {
@@ -149,10 +133,7 @@ public final class DangerLog {
 		expire(gameTime, epochMs);
 	}
 
-	/**
-	 * The bridge accepted a command. Only the first command of each step stem under a program is a response, and only a
-	 * command that moves the body: a chat line or a goal report is routed beside the running action.
-	 */
+	/** Only the first body-moving command of each program step stem counts as a response. */
 	public void command(Command command, long gameTime) {
 		if (NOT_BODY.contains(command.actionType())) return;
 		active = command;
@@ -191,8 +172,8 @@ public final class DangerLog {
 	}
 
 	/**
-	 * AFTER_DAMAGE, or a lethal hit from the death event (which AFTER_DAMAGE never reports; {@code amount} is then null and
-	 * comes from the paired ALLOW_DAMAGE). {@code amount} is before armour, {@code taken} after armour and shield.
+	 * AFTER_DAMAGE, or the death event for the lethal hit AFTER_DAMAGE never reports ({@code amount} then comes from the
+	 * paired ALLOW_DAMAGE). {@code amount} is before armour, {@code taken} after armour and shield.
 	 */
 	public void damage(long serverTick, String kind, String damageType, String attacker, String attackerId, String sourceKey, Float amount, Float taken,
 			boolean blocked, float healthAfter, float absorptionAfter, boolean lethal, long gameTime, long epochMs, FiringNow firing) {
@@ -200,17 +181,13 @@ public final class DangerLog {
 				epochMs, firing, null);
 	}
 
-	/** {@link #damage} with the hit's exposure (null: not read, written as unknown). */
 	public void damage(long serverTick, String kind, String damageType, String attacker, String attackerId, String sourceKey, Float amount, Float taken,
 			boolean blocked, float healthAfter, float absorptionAfter, boolean lethal, long gameTime, long epochMs, FiringNow firing, Exposure exposure) {
 		damage(serverTick, kind, damageType, attacker, attackerId, sourceKey, amount, taken, blocked, healthAfter, absorptionAfter, lethal, gameTime,
 				epochMs, firing, exposure, false, null);
 	}
 
-	/**
-	 * {@link #damage} with the action running when the hit landed, read by the caller at the hit ({@code actionRead}:
-	 * null then means nothing ran). Without that read the row names the action this log last saw at a tick's end.
-	 */
+	/** With {@code actionRead}, a null action means nothing ran; without it the row names the action last seen at tick end. */
 	public void damage(long serverTick, String kind, String damageType, String attacker, String attackerId, String sourceKey, Float amount, Float taken,
 			boolean blocked, float healthAfter, float absorptionAfter, boolean lethal, long gameTime, long epochMs, FiringNow firing, Exposure exposure,
 			boolean actionRead, Command actionAtHit) {
@@ -233,7 +210,6 @@ public final class DangerLog {
 		if (!known) open(new Onset("hit", key, kind, attacker == null ? damageType : attacker, attackerId, 0.0D, gameTime, epochMs, active), firing);
 	}
 
-	/** A mob the agent killed (1b): whether the body saw it die, and the drops at the corpse it could and could not see. */
 	public void kill(String entityType, boolean seen, int dropsSeen, int dropsUnseen, long gameTime, long epochMs) {
 		rows.add(killRow(entityType, seen, dropsSeen, dropsUnseen, gameTime, epochMs));
 	}
@@ -250,15 +226,11 @@ public final class DangerLog {
 		closeAll(gameTime, epochMs, "death");
 	}
 
-	/** The agent left or the server stops. */
 	public void stop(long gameTime, long epochMs) {
 		closeAll(gameTime, epochMs, "stop");
 	}
 
-	/**
-	 * New events of the scheduler {@code generation} names (a replaced scheduler numbers from 1 again; see {@link
-	 * EventCursor}). {@code tickOffset} is game time minus server tick.
-	 */
+	/** A replaced scheduler numbers from 1 again, hence {@code generation}; {@code tickOffset} is game minus server tick. */
 	public void events(List<ReflexScheduler.Event> events, long generation, long tickOffset, long gameTime, long epochMs) {
 		for (ReflexScheduler.Event event : eventCursor.fresh(generation, events))
 			rows.add(event.firing() ? firingRow(event, tickOffset, gameTime, epochMs) : eventRow(event, gameTime, epochMs));
@@ -416,9 +388,7 @@ public final class DangerLog {
 		row.addProperty("absorbed", paired ? round(Math.max(0.0D, hit.absorptionBefore() - hit.absorptionAfter())) : null);
 		row.addProperty("healthDrop", paired ? round(Math.max(0.0D, hit.healthBefore() - hit.healthAfter())) : null);
 		row.addProperty("lethal", hit.lethal());
-		// Schema 2: what the body was doing and how it stood when hit. The action is the one running when the hit landed (or,
-		// without that read, the last one this log saw); a null action means none ran. Null guard and exposure fields are
-		// unknown, never "none".
+		// Null guard and exposure fields mean unknown, never "none".
 		Command action = hit.action();
 		row.addProperty("action", action == null ? null : action.actionType());
 		row.addProperty("actionId", action == null ? null : action.actionId());
@@ -437,10 +407,8 @@ public final class DangerLog {
 	}
 
 	/**
-	 * Horizontal angle in degrees (0 to 180) between a look direction and the offset to a hit's source, the plane a
-	 * shield's block check uses ({@code ProjectilePerception.shieldBlocks}: a raised shield stops a hit under 90). The
-	 * Watcher passes the look direction from the body's yaw. Null when either has no horizontal length (a source straight
-	 * above or below).
+	 * Horizontal angle 0 to 180, the plane a shield's block check uses (a raised shield stops a hit under 90). Null when
+	 * either vector has no horizontal length.
 	 */
 	static Double facingErrorDeg(double lookX, double lookZ, double offsetX, double offsetZ) {
 		double look = Math.hypot(lookX, lookZ), offset = Math.hypot(offsetX, offsetZ);

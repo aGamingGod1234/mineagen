@@ -167,9 +167,8 @@ public final class OfflineAgentPlayers {
 	}
 
 	/**
-	 * Also accepts the body saved on the agent record. A collision rename changes the readable handle that a
-	 * profile derives, so the saved entity UUID is the only durable link to that body. A historical UUID does not
-	 * prove current ownership, so a body another registered agent owns ({@code otherAgentUuids}) is never accepted.
+	 * Also accepts the body saved on the agent record (a collision rename changes the handle, so its UUID is the durable
+	 * link), but never a body another registered agent owns ({@code otherAgentUuids}).
 	 */
 	public static Optional<ServerPlayer> findLegacyPlayer(
 			MinecraftServer server,
@@ -196,10 +195,7 @@ public final class OfflineAgentPlayers {
 		return matches.stream().findFirst();
 	}
 
-	/**
-	 * Saves exact UUID-owned progress before the canonical profile is constructed. The legacy body remains connected
-	 * and authoritative until {@link #completeConnectedLegacyMigration(LegacyBodyMigration, ServerPlayer)} succeeds.
-	 */
+	/** The legacy body stays connected and authoritative until {@link #completeConnectedLegacyMigration} succeeds. */
 	public static Optional<LegacyBodyMigration> stageConnectedLegacyMigration(
 			MinecraftServer server,
 			AgentId agentId,
@@ -271,7 +267,6 @@ public final class OfflineAgentPlayers {
 		copyIdentityFile(advancementsDirectory, oldUuid, newUuid);
 	}
 
-	/** Compatibility helper for callers that only migrate the JSON identity stores. */
 	static void copyLegacyIdentityFiles(Path statsDirectory, Path advancementsDirectory, UUID oldUuid, UUID newUuid) {
 		Objects.requireNonNull(statsDirectory, "statsDirectory must not be null");
 		Objects.requireNonNull(advancementsDirectory, "advancementsDirectory must not be null");
@@ -391,10 +386,6 @@ public final class OfflineAgentPlayers {
 		);
 	}
 
-	/**
-	 * A saved body is a legacy candidate only if it is a managed offline fake player with the saved UUID, its name
-	 * carries one of this agent's deployed handle suffixes, and it is not already the canonical body.
-	 */
 	static boolean matchesSavedLegacyIdentity(
 			boolean fakePlayer,
 			UUID actualUuid,

@@ -33,27 +33,19 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Things a player recognises at a glance in its current view: dark open spaces (caves) and ore veins from what the sight
- * rays and the local scan see, plus the far-sight rows ({@link FarSight}: structures, points of interest, biomes,
- * possibly player-built clusters, lava and notable blocks). Nothing outside the agent's line of sight is ever reported.
+ * Things a player recognises at a glance in the current view: caves and ore veins from the sight rays and local scan,
+ * plus far-sight rows ({@link FarSight}). Nothing outside the agent's line of sight is reported.
  */
 public final class SightedFeatures {
 	static final int MAX_STRUCTURES = 4;
 	static final int MAX_CAVES = 3;
 	static final int MAX_VEINS = 4;
-	/**
-	 * Roofed air connected to a seen open cell inside a 5x5x5 box around it; a dug 1x2 tunnel holds about 10 cells, a
-	 * cave far more. Air behind a wall is not connected, so it never counts.
-	 */
+	/** Roofed air connected to a seen open cell inside a 5x5x5 box: a dug 1x2 tunnel holds about 10 cells, a cave far more. */
 	static final int CAVE_BOX_RADIUS = 2;
 	static final int CAVE_MIN_AIR = 30;
 	/** Share of the walls and roof around that air that must be natural terrain, so house interiors are not caves. */
 	static final double CAVE_MIN_NATURAL_SHARE = 0.6D;
-	/**
-	 * Air filling this share of its own bounding box, with walls inside the box, is a dug shape (a 3x3 tunnel, a
-	 * rectangular room): players dig straight faces, caves are irregular. A space wider than the box in every
-	 * direction cannot be judged by shape and stays a cave.
-	 */
+	/** Air filling this share of its bounding box is a dug shape (players dig straight faces, caves are irregular). */
 	static final double CAVE_MAX_REGULAR_FILL = 0.9D;
 	static final int CAVE_SEPARATION = 8;
 	/** Sky light 11 or less: about four blocks under cover, so a shallow ledge on a lit hillside does not count. */
@@ -66,10 +58,7 @@ public final class SightedFeatures {
 	static final int MAX_VEIN_VISIBILITY_CHECKS = 48;
 	/** A structure seen again within a minute is not new; one seen after that is announced again. */
 	static final long NEW_STRUCTURE_TICKS = 1_200L;
-	/**
-	 * Passive updates carry a far-sight row only for 30 s after it is announced: long enough to survive a model turn that
-	 * coalesces several updates, short enough that the same village is not re-told on every update.
-	 */
+	/** Passive updates carry a far-sight row this long after it is announced, so the same village is not re-told every update. */
 	static final long RECENT_TICKS = 600L;
 	static final int MAX_REMEMBERED_STRUCTURES = 128;
 	/** Passive rows per far-sight section; a survey can ask for up to {@link FarSight#MAX_ROWS}. */
@@ -142,7 +131,7 @@ public final class SightedFeatures {
 		}
 	}
 
-	/** Rows computed once per cached view; bearings are added when the rows are rendered. */
+	/** Rows computed once per cached view; bearings are added at render. */
 	public record Sample(List<FarSight.Row> far, List<Sighting> caves, List<Sighting> veins) {
 		public static final Sample EMPTY = new Sample(List.of(), List.of(), List.of());
 
@@ -164,10 +153,7 @@ public final class SightedFeatures {
 		return blockId.replace(":deepslate_", ":");
 	}
 
-	/**
-	 * Groups seen ore into connected veins (26-neighbour, same ore family) and counts the members the agent
-	 * can see. Hidden members only connect seen ones; they are never counted.
-	 */
+	/** Groups seen ore into connected veins (26-neighbour, same family); hidden members only connect seen ones, never count. */
 	static List<Sighting> veins(
 			List<Cell> seenOre,
 			Function<Cell, String> blockIdAt,
@@ -251,8 +237,7 @@ public final class SightedFeatures {
 			if (skip) continue;
 			probed.add(cell);
 			if (!air.test(cell) || !roofed.test(cell) || !shaded.test(cell)) continue;
-			// The open space in front of the seen face: air connected to it inside the box. Air behind a wall is not
-			// part of what the agent looks into, so it never counts.
+			// The open space in front of the seen face: air connected to it inside the box, never air behind a wall.
 			Arrays.fill(marks, (byte) 0);
 			int ox = cell.x() - CAVE_BOX_RADIUS;
 			int oy = cell.y() - CAVE_BOX_RADIUS;
@@ -314,10 +299,7 @@ public final class SightedFeatures {
 		return Math.max(Math.abs(left.x() - right.x()), Math.max(Math.abs(left.y() - right.y()), Math.abs(left.z() - right.z())));
 	}
 
-	/**
-	 * When each far-sight key was announced and last seen, per agent. A key is announced when first seen, or seen again
-	 * after a minute out of sight; it stays in passive updates for {@link #RECENT_TICKS} after that.
-	 */
+	/** When each far-sight key was announced and last seen, per agent: announced when first seen or after a minute out of sight. */
 	static final class Announcements {
 		private final Map<String, long[]> keys = new LinkedHashMap<>();
 
@@ -334,10 +316,7 @@ public final class SightedFeatures {
 			return times[0];
 		}
 
-		/**
-		 * A survey showed the model this key: it counts as known (not announced again, no wake) without starting the
-		 * passive window, so surveyed rows do not reappear in the next 30 s of updates. Returns whether it was unknown.
-		 */
+		/** A survey showed the model this key: known now, without starting the passive window. Returns whether it was unknown. */
 		synchronized boolean acknowledge(String key, long gameTime) {
 			long[] times = keys.get(key);
 			boolean unknown = times == null || gameTime - times[1] > NEW_STRUCTURE_TICKS || gameTime < times[1];
@@ -363,10 +342,8 @@ public final class SightedFeatures {
 	}
 
 	/**
-	 * Whether the first block above an open cell that a player could not walk through is terrain. Air under a tree
-	 * canopy or a huge mushroom cap (a dark forest floor) is shaded and roofed but is not a cave: its roof is plants.
-	 * Hanging plants, vines, snow layers and fluids are looked past; reaching {@code topY} (the roof height or the scan
-	 * limit) counts as terrain.
+	 * Whether the first solid block above an open cell is terrain: air under a canopy or a huge mushroom cap is roofed by
+	 * plants, not a cave. Hanging plants, snow layers and fluids are looked past; reaching {@code topY} counts as terrain.
 	 */
 	static boolean terrainRoof(int fromY, int topY, java.util.function.IntFunction<BlockState> stateAtY) {
 		for (int y = fromY + 1; y < topY; y++) {
@@ -411,10 +388,7 @@ public final class SightedFeatures {
 		return result;
 	}
 
-	/**
-	 * The name a player would give a structure (village, desert temple, ocean monument...), or null for one that is
-	 * never seen as such (buried treasure lies under sand). Unknown datapack structures read as their id path.
-	 */
+	/** The name a player gives a structure, or null for one never seen as such (buried treasure); unknown ones read as their id path. */
 	static String structureLabel(String structureId) {
 		if (structureId == null) return null;
 		String path = structureId.substring(structureId.indexOf(':') + 1);
@@ -425,11 +399,7 @@ public final class SightedFeatures {
 		return label != null ? label : path.replace('_', ' ');
 	}
 
-	/**
-	 * Whether a seen block shows building: only built blocks identify a structure, so natural terrain inside a piece's
-	 * box (a desert temple's sandstone seen from a cave) never does. Ruined portals are known by their obsidian frame
-	 * and igloos by their snow dome, both small boxes with nothing else inside.
-	 */
+	/** Whether a seen block shows building: natural terrain inside a structure's box never identifies it. */
 	static boolean built(BlockState state, String structureLabel) {
 		if (state.isAir() || !state.getFluidState().isEmpty() && !state.hasProperty(
 				net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED)) return false;
@@ -449,11 +419,7 @@ public final class SightedFeatures {
 		return result;
 	}
 
-	/**
-	 * Computes the rows for one view. {@code seenHits} are blocks the sight rays hit; {@code openings} are the open
-	 * cells in front of those hits; {@code seenOre} are ore blocks (local cube and far sight) that passed visibility;
-	 * {@code far} are the far-sight rows of the same view.
-	 */
+	/** Rows for one view, from the blocks the sight rays hit, the open cells in front of them, seen ore and far-sight rows. */
 	static Sample sample(
 			ServerLevel level,
 			Vec3 eye,
@@ -522,20 +488,15 @@ public final class SightedFeatures {
 		return new Sample(far, caves, veins);
 	}
 
-	/**
-	 * Renders rows with bearings for the current view. Far-sight rows appear only while recently announced (see
-	 * {@link Announcements}), and carry {@code new} on the update that announces them; caves and veins describe the current
-	 * view on every update.
-	 */
+	/** Rows with bearings for the current view; far-sight rows only while recently announced (see {@link Announcements}). */
 	static JsonObject toJson(Sample sample, Vec3 eye, float yaw, Announcements announcements, long gameTime) {
 		JsonObject sighted = render(sample, eye, yaw, announcements, gameTime, true, PASSIVE_ROWS, EnumSet.allOf(FarSight.Section.class));
 		return sighted.size() == 0 ? null : sighted;
 	}
 
 	/**
-	 * Rows by section. Passive rendering keeps far-sight rows only while recently announced and marks the announcing
-	 * update {@code new}. A survey shows every row of the requested sections with an {@code id}, marks rows the model did
-	 * not know {@code new}, and records them as known without starting the passive window.
+	 * Passive rendering keeps far-sight rows only while recently announced and marks the announcing update {@code new}.
+	 * A survey shows every row of the requested sections, marks unknown ones {@code new} and records them as known.
 	 */
 	static JsonObject render(Sample sample, Vec3 eye, float yaw, Announcements announcements, long gameTime, boolean passive,
 			Map<FarSight.Section, Integer> limits, Set<FarSight.Section> sections) {

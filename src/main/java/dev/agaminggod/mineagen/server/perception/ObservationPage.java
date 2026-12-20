@@ -42,8 +42,7 @@ final class ObservationPage {
 			entries.remove(entries.size() - 1);
 			JsonObject omitted = null;
 			if (entries.isEmpty()) {
-				// One entry cannot fit even on its own. Report unknown content explicitly
-				// and advance once; a synthetic entry could be mistaken for a real fact.
+				// One entry cannot fit alone: report unknown content and advance; a synthetic entry could pass for a fact.
 				omitted = new JsonObject();
 				omitted.addProperty("offset", index);
 				omitted.addProperty("reason", "entry_exceeds_page_budget");

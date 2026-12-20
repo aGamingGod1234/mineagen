@@ -14,12 +14,8 @@ import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 
 /**
- * World-scoped persistence for agent voice settings. Unknown legacy script fields are ignored.
- * A stored speed is an explicit override (1.0 included); no stored speed inherits automatic-assignment pacing
- * for voice.auto.v1. Other selected IDs keep the worker's default pace.
- * Saves written before this distinction omitted speed when it was 1.0, so those records load as inherited:
- * the command filled in 1.0 when no speed was typed, which is the common case. A typed 1.0 in an old save
- * cannot be told apart and also loads as inherited. Nondefault old speeds were always written and stay explicit.
+ * World-scoped persistence for agent voice settings. A stored speed is an explicit override (1.0 included); a missing
+ * one inherits the profile's pacing. Older saves omitted speed 1.0, so those load as inherited.
  */
 public final class VoiceDirectorSavedData extends SavedData {
 	private static final Codec<VoiceProfile> PROFILE_CODEC = RecordCodecBuilder.create(instance -> instance.group(

@@ -78,8 +78,7 @@ public final class AgentDeathCapture {
 	}
 
 	/**
-	 * Fabric's ALLOW_DEATH fires at the isDeadOrDying check, before vanilla's
-	 * LivingEntity.checkTotemDeathProtection. Mirrors that check: damage that bypasses
+	 * ALLOW_DEATH fires before vanilla's checkTotemDeathProtection, so this mirrors it: damage that bypasses
 	 * invulnerability is never stopped, otherwise any hand item with DEATH_PROTECTION saves.
 	 */
 	public static boolean totemWillSave(LivingEntity entity, DamageSource source) {

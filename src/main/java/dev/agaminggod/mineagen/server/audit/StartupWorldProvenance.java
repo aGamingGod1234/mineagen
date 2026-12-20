@@ -10,10 +10,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Whether the dedicated server's world directory held any saved state when this mod initialized. Fabric runs mod
- * initializers from its patch at the start of Minecraft's server Main, before Main opens the level storage
- * (validateAndCreateAccess), discovers packs and saves level.dat for a new world. That earlier observation, not
- * the files present at SERVER_STARTING, decides whether this server is creating the world.
+ * Whether the world directory held saved state when this mod initialized, which Fabric runs before Main opens the level
+ * storage. That observation, not the files at SERVER_STARTING, decides whether this server is creating the world.
  */
 public final class StartupWorldProvenance {
 	private static final Logger LOGGER = LoggerFactory.getLogger(StartupWorldProvenance.class);
@@ -46,10 +44,7 @@ public final class StartupWorldProvenance {
 		observed = observation;
 	}
 
-	/**
-	 * The audit's world verdict at SERVER_STARTING: the early observation must exist, name this server's world
-	 * directory and have found no saved state; the directory may since hold only what Main writes for a new world.
-	 */
+	/** Fresh only if the early observation names this world and found no state, and only Main's new-world files appeared. */
 	public static AgentInterventionAudit.World decide(Observation early, Path root, java.util.List<String> filesNow, boolean initialized) {
 		if (early == null || !early.dir().equals(root)) return AgentInterventionAudit.World.UNKNOWN;
 		if (!early.fresh()) return AgentInterventionAudit.World.EXISTING;

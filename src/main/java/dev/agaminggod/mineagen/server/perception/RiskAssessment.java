@@ -18,11 +18,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Risk of one creature or player to one agent, split into potential and active. Every hostile mob, neutral mob and
- * other player carries a potential risk (what it could do); it only becomes an active risk while it actually engages
- * the agent: a mob targeting it, a creeper swelling or closing in, a ranged mob with a clear shot inside 16 blocks, or
- * anyone who hurt the agent in the last 30 seconds ({@link AggressionLedger}). A player is never active just for
- * being near or armed. These are facts for the model; the mod never picks a target or retreats from them itself.
+ * Risk of one creature or player to one agent, split into potential (what it could do) and active (engaging the agent
+ * now, or it hurt the agent in the last 30 seconds per {@link AggressionLedger}). Facts only; the mod never acts on them.
  */
 public final class RiskAssessment {
 	public record Assessment(double risk, boolean active, RiskModel.Result model, ThreatDamage.Estimate hit) {
@@ -37,7 +34,7 @@ public final class RiskAssessment {
 	private RiskAssessment() {
 	}
 
-	/** True for creatures and players that carry a (potential) risk at all; passive animals and items do not. */
+	/** Passive animals and items carry no risk at all. */
 	public static boolean carriesRisk(ServerPlayer agent, Entity entity) {
 		if (!(entity instanceof LivingEntity living) || entity == agent || !living.isAlive()) return false;
 		if (entity instanceof Player player) return !player.isCreative() && !player.isSpectator();
@@ -45,10 +42,7 @@ public final class RiskAssessment {
 		return attackedRecently(agent, living);
 	}
 
-	/**
-	 * Engaging the agent right now. Calm neutral mobs and players stay potential until they attack; hostile mobs
-	 * turn active when they target the agent, swell, close in as a creeper or line up a ranged shot.
-	 */
+	/** Engaging the agent now: calm neutral mobs and players stay potential until they attack. */
 	public static boolean isActive(ServerPlayer agent, LivingEntity entity) {
 		if (!entity.isAlive() || entity == agent) return false;
 		if (attackedRecently(agent, entity)) return true;
@@ -66,10 +60,7 @@ public final class RiskAssessment {
 		return !ThreatPerception.signals(false, false, creeper, swelling, ranged, sight, distance).isEmpty();
 	}
 
-	/**
-	 * Whether {@code entity} hurt the agent within the last {@code ticks} game ticks (the server's own record of hits,
-	 * projectiles credited to their shooter).
-	 */
+	/** Whether {@code entity} hurt the agent within the last {@code ticks} (projectiles credited to their shooter). */
 	public static boolean hitWithin(ServerPlayer agent, LivingEntity entity, long ticks) {
 		if (agent == null || entity == null) return false;
 		long now = agent.level().getGameTime();
@@ -83,7 +74,6 @@ public final class RiskAssessment {
 				&& AggressionLedger.server().attackedRecently(agent.getUUID(), entity.getUUID(), agent.level().getGameTime());
 	}
 
-	/** False only for creative or spectator players; every other entity passes. */
 	public static boolean isRiskablePlayer(LivingEntity entity) {
 		return !(entity instanceof Player player) || (!player.isCreative() && !player.isSpectator());
 	}
@@ -121,11 +111,7 @@ public final class RiskAssessment {
 		return new Assessment(result.risk(), active, result, hit);
 	}
 
-	/**
-	 * The risk the same opponent carries once it reaches {@code contactRange} while still hunting (not yet swelling).
-	 * Risk is dominated by distance, so a creeper closing in from 16 blocks reads about 4 yet about 145 at 3 blocks;
-	 * this tells the model what is coming, not what is here. Only the distance and, for a creeper, the blast change.
-	 */
+	/** The risk once this opponent reaches {@code contactRange} still hunting: risk is dominated by distance, so this tells what is coming. */
 	public static double contactRisk(ServerPlayer agent, LivingEntity entity, double contactRange) {
 		Assessment now = assess(agent, entity);
 		double hit = entity instanceof Creeper creeper ? ThreatDamage.creeperBlastAt(creeper, agent, contactRange) : now.hit().damage();
