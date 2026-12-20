@@ -101,7 +101,6 @@ for (const providerEnd of ['failure', 'lease-expired', 'expiry']) {
 }
 
 test('stopping a native routine suppresses its pending planning reminder', async (t) => {
-	// Keep the one-millisecond reminder pending until the stop is delivered.
 	// A real timer can legitimately fire while eventually() yields on a busy host.
 	t.mock.timers.enable({ apis: ['setTimeout'] });
 	const registry = new AgentRegistry();

@@ -1,5 +1,4 @@
-// Every fake body a helper test drives must check its moves against the real tool (test/helpers/checked-body.mjs):
-// a fake that accepts anything lets a refused move pass its tests.
+// A fake body that accepts anything lets a refused move pass its tests, so each must check its moves (test/helpers/checked-body.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
@@ -10,11 +9,10 @@ import { checkedObtainBody, checkedSearchBody } from './helpers/checked-body.mjs
 const root = fileURLToPath(new URL('../', import.meta.url));
 // The helpers that take a body and send it moves, by the module a test imports them from.
 const BODY_MODULES = ['find-search', 'obtain-runner', 'kit-habit', 'loot-step', 'find-eyes', 'find-portal-room', 'inventory-repair', 'eye-pickup'];
-// Test files that drive a body helper without a checked fake, each with the reason it needs none.
 const EXEMPT = new Map([
 	['test/inventory-repair.test.mjs', 'drives repair through the real NativeToolRuntime with a fake bridge, so production normalization runs; its one direct runInventoryRepair fake must refuse before any move (act is assert.fail)'],
 ]);
-// The helpers' entry points that take a body; tests import them from the helper, which wraps the body on every call.
+// Tests import entry points from the helper, which wraps the body on every call.
 const ENTRY_POINTS = ['searchFor', 'runObtain', 'keepKit', 'lootChest', 'followEyes', 'findPortalRoom', 'pickUpThrownEye'];
 const HELPER_IMPORT = /from '\.\/helpers\/checked-body\.mjs'/;
 // A fake's act: a key, a method, a local function, or shorthand on a body object.

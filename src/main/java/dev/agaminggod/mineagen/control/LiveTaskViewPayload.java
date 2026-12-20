@@ -8,9 +8,8 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
-/** Selected-agent view data travels separately from the roster snapshot. */
 public final class LiveTaskViewPayload {
- /** Matches the coordinator's TASK_VIEW_MAX_BYTES: the selected agent's plan and events plus every agent's usage. */
+ /** Matches the coordinator's TASK_VIEW_MAX_BYTES. */
  public static final int MAX_BYTES = 49_152;
  private LiveTaskViewPayload() { }
  public record Request(UUID agentId) implements CustomPacketPayload {

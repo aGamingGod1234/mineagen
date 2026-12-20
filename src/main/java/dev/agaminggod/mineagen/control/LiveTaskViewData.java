@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Set;
 
-/** Validate display data before it crosses into the desktop window thread. */
 public final class LiveTaskViewData {
  private LiveTaskViewData() { }
  public static JsonObject parse(String text) {

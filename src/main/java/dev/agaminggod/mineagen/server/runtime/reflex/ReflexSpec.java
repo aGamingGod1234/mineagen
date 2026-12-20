@@ -15,17 +15,11 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Model-authored reflex rules in their canonical wire form (the coordinator normalizes the model's input into this).
- * Pure data and validation, no Minecraft state, so the rules verify without a server. The condition and action
- * vocabularies are tables: a new condition or action registers its parameters here and its behaviour in
- * {@link ReflexSensors} / {@link ReflexActions}.
+ * Model-authored reflex rules in their canonical wire form: pure data and validation, no Minecraft state. A new
+ * condition or action registers its parameters here and its behaviour in {@link ReflexSensors} / {@link ReflexActions}.
  */
 public final class ReflexSpec {
-	/**
-	 * The model's own 12 rules plus the coordinator's 16 default rules (15 survival rules and the owed-drops habit) and the
-	 * 6 it arms only in the End (breath, the dragon's throw, the gaze guard, water against an angry enderman, the run
-	 * to a perched dragon's head and the water catch of a fall, reflexes.mjs DIMENSION_REFLEXES).
-	 */
+	/** The model's own 12 rules, the coordinator's 16 defaults and the 6 it arms only in the End (reflexes.mjs). */
 	public static final int MAX_RULES = 34;
 	/** Ids the coordinator's default survival rules carry (reflexes.mjs DEFAULT_REFLEXES). */
 	public static final String DEFAULT_RULE_PREFIX = "default-";
@@ -107,12 +101,11 @@ public final class ReflexSpec {
 		// The body overlaps a fire block (flames at the feet), which re-ignites it every tick; on_fire alone also holds after.
 		condition("in_fire", false);
 		condition("on_hot_floor", false);
-		// Work interruptions: the inventory grid, items lying in view, the durability bar, the fall, the hunger bar's
-		// jitter (saturation gone), the sky, and the hotbar slot that just emptied.
+		// Work interruptions.
 		condition("inventory_full", false);
 		condition("item_nearby", true, new Param("within", ParamKind.NUMBER, 1.0D, 8.0D, false),
 				new Param("items", ParamKind.IDS, 0, 0, false));
-		// A kill's drop the body left behind (1b): idle, area clear, not sheltered; see ReflexSensors.dropsOwed.
+		// A kill's drop the body left behind: idle, area clear, not sheltered; see ReflexSensors.dropsOwed.
 		condition("drops_owed", true);
 		condition("tool_low", false, new Param("uses", ParamKind.NUMBER, 1.0D, 256.0D, true),
 				new Param("tool", ParamKind.TOOL_KIND, 0, 0, false));
@@ -120,7 +113,7 @@ public final class ReflexSpec {
 		condition("saturation_empty", false);
 		condition("night", false);
 		condition("stack_used_up", false, new Param("item", ParamKind.ITEM_ID, 0, 0, false));
-		// Combat and hazard senses (rx-combat).
+		// Combat and hazard senses.
 		condition("fireball_incoming", true, new Param("withinS", ParamKind.NUMBER, 0.05D, 3.0D, false), Param.flag("deflectable"));
 		condition("creeper_fusing", true, new Param("within", ParamKind.NUMBER, 1.0D, 16.0D, false));
 		condition("enderman_gaze", true, new Param("within", ParamKind.NUMBER, 1.0D, 64.0D, false));
@@ -132,13 +125,13 @@ public final class ReflexSpec {
 		condition("lava_flowing", true, new Param("withinS", ParamKind.NUMBER, 0.5D, 6.0D, false));
 		condition("attacked_from_behind", true, new Param("within", ParamKind.NUMBER, 1.0D, 8.0D, false));
 		condition("exposed", true, new Param("within", ParamKind.NUMBER, 1.0D, 48.0D, true), new Param("mobs", ParamKind.IDS, 0, 0, false));
-		// End hazards (endgame): a dragon breath cloud you stand in or next to.
+		// A dragon breath cloud the body stands in or next to.
 		condition("cloud_near", true, new Param("within", ParamKind.NUMBER, 0.0D, 4.0D, false));
 		// The dragon seen flying at the body (its flight line passes within about 10 blocks in the next 3 s).
 		condition("dragon_charging", true, new Param("within", ParamKind.NUMBER, 8.0D, 96.0D, false));
 		// The dragon seen sitting on the exit fountain within range, the body on the ground near its height.
 		condition("dragon_perched", true, new Param("within", ParamKind.NUMBER, 4.0D, 32.0D, false));
-		// Digging (midgame): the head inside a solid block, as falling sand or gravel lands on it.
+		// The head inside a solid block, as when falling sand or gravel lands on it.
 		condition("suffocating", false);
 		// A mob hurt the body within withinS seconds (the hurt flash and its direction), or a hostile's shot is about to land.
 		condition("attacked", true, new Param("withinS", ParamKind.NUMBER, 1.0D, 10.0D, false));

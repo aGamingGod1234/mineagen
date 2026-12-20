@@ -40,7 +40,7 @@ public sealed interface GoalPredicate permits
 		}
 	}
 
-	/** Any held placeable block item qualifies; the agent chooses its source. */
+	/** Any held placeable block item counts. */
 	record InventoryContainsBlock(int count) implements GoalPredicate {
 		public InventoryContainsBlock {
 			if (count <= 0) throw invalid("Inventory block count must be positive");

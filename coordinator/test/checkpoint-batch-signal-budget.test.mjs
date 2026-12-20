@@ -32,7 +32,6 @@ test('checkpoint batch keeps the first cleanup pass inside the signal\'s budget 
 		const log = readFileSync(path.join(root, 'out/batch.log'), 'utf8');
 		assert.match(log, /could not end the game sessions on bx_aaaaaaaa/);
 		assert.match(log, /could not end the game sessions on bx_bbbbbbbb/);
-		// The stalled steps left the deletion its share of the budget: both machines are gone, sign-ins with them.
 		assert.deepEqual(readFileSync(path.join(root, 'deleted.log'), 'utf8').trim().split('\n').sort(), ['bx_aaaaaaaa', 'bx_bbbbbbbb']);
 	} finally {
 		child.kill('SIGKILL');

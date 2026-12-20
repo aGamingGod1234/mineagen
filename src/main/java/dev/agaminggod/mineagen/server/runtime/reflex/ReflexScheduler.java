@@ -10,24 +10,15 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * One agent's reflex rules and their firing state, advanced once per server tick. Pure: the engine supplies each rule's
- * condition truth and the running action's status, and applies the returned decision to the body.
+ * One agent's reflex rules and their firing state, advanced once per server tick; the engine supplies condition truths
+ * and action status, and applies the decision.
  * <ul>
- * <li>A trigger fires once on a rising edge of its condition (latched briefly while a higher rule holds the body).</li>
- * <li>A stance fires while its condition holds and releases when it stops holding.</li>
- * <li>Only one rule fires at a time; a higher priority rule that becomes ready preempts a lower one.</li>
- * <li>Every firing is bounded by the rule's maxMs, followed by its cooldown (debounce).</li>
- * <li>Loop protection: four firings in a row without progress, or more than forty in a minute, disable the rule (a meal
- * a dragon head strike and the coordinator's other defaults rest and are armed again, see {@link #rearmTicks}).
- * A stance that hits maxS while the body loses health is not making progress either, and wakes the model at once; a
- * stance held for three maxS spans in a row without its condition clearing wakes the model once (it may need to flee
- * instead of holding). A stance whose action finishes (eat) that runs out of maxS has failed, like a trigger.</li>
- * <li>Rules expire after ttlMs, when an until condition holds, or after maxFirings.</li>
- * <li>The hazard floor ({@link #floor}): a coordinator default for lava, fire, air, suffocation or dragon breath fires while
- * its condition holds, not only on its edge; a model command does not end its firing while the hazard holds and it has not
- * settled; and at the loop limits it stays armed and wakes the model once per crossing instead of being disabled. A breath
- * floor that failed {@link #MAX_FAILURES_IN_A_ROW} times in a row in the cloud is cornered: the model's command then takes
- * the body (a pearl, a potion, a way the run could not see), and the floor fires again once the body is out.</li>
+ * <li>A trigger fires on its condition's rising edge; a stance fires while it holds. One rule fires at a time, and a
+ * higher ready rule preempts a lower one.</li>
+ * <li>Each firing is bounded by maxMs, then its cooldown. Four firings in a row without progress, or forty in a minute,
+ * disable a rule; coordinator defaults rest and re-arm ({@link #rearmTicks}).</li>
+ * <li>Rules expire after ttlMs, on their until condition, or after maxFirings.</li>
+ * <li>Floor rules ({@link #floor}) fire while their hazard holds, outlast model commands and are never disabled.</li>
  * </ul>
  */
 public final class ReflexScheduler {
@@ -39,24 +30,17 @@ public final class ReflexScheduler {
 	public static final int MAX_EVENTS = 16;
 	/** Consecutive maxS spans a stance may hold, its condition never clearing, before the model is told. */
 	public static final int HELD_SPANS_BEFORE_WAKE = 3;
-	/**
-	 * Conditions whose coordinator default is the hazard floor: the body must leave them whatever it was told. A fusing
-	 * creeper is one: a command that took the body from the run left it standing in the blast (COMBAT-9).
-	 */
+	/** Conditions whose coordinator default is the hazard floor: the body leaves them whatever it was told. */
 	public static final Set<String> FLOOR_HAZARDS = Set.of("in_lava", "in_fire", "air_below", "suffocating", "cloud_near", "creeper_fusing");
 	/** Floor hazards whose firing gives way to a model command once it is cornered (see {@link State#cornered}). */
 	public static final Set<String> CORNERED_RELEASE = Set.of("cloud_near");
 	/**
-	 * Floor hazards whose run keeps a waiting command until the run ends, not only until the condition clears: the body is
-	 * past the condition's line before it is safe. A breath run clears the cloud's reach; a creeper run (sense line 5 blocks)
-	 * runs on to 6+ blocks with the fuse out, as a blast reaches about 6 blocks (one released at 5 still takes about 4 HP).
+	 * Floor hazards whose run keeps a waiting command until the run ends, not when the condition clears: a breath run must
+	 * clear the cloud's reach, a creeper run the 6-block blast.
 	 */
 	public static final Set<String> RUN_KEEPS_COMMAND = Set.of("cloud_near", "creeper_fusing");
 
-	/**
-	 * A hazard-floor rule: a coordinator default with a non-negated lava, fire, air or suffocation condition. A model-written
-	 * rule never is, even one that replaces a default by id. (The falling clutch is the engine's own exception to yield.)
-	 */
+	/** A coordinator default with a non-negated {@link #FLOOR_HAZARDS} condition; a model-written rule never is. */
 	public static boolean floor(ReflexSpec.Rule rule) {
 		if (!rule.coordinatorDefault()) return false;
 		for (ReflexSpec.Condition condition : rule.when()) if (!condition.negated() && FLOOR_HAZARDS.contains(condition.type())) return true;
@@ -74,8 +58,8 @@ public final class ReflexScheduler {
 	}
 
 	/**
-	 * One scheduler event. {@code endTick} is the server tick it happened at; {@code firing} is true only when a real firing
-	 * ended (then {@code endTick - durationTicks} is its start), false for held-back, disabled and idle expiry events.
+	 * One scheduler event at server tick {@code endTick}. {@code firing} is true only when a real firing ended (it
+	 * started {@code durationTicks} earlier).
 	 */
 	public record Event(long sequence, String ruleId, Outcome outcome, long durationTicks, String detail, boolean wake, long endTick, boolean firing) {
 	}
@@ -104,10 +88,7 @@ public final class ReflexScheduler {
 		final ReflexSpec.Rule rule;
 		/** Start of the rule's lifetime: its install, or the coordinator's resend after an outage ({@link #replace}). */
 		long installedTick;
-		/**
-		 * A coordinator default kept through a coordinator outage ({@link #keepDefaults}). Its lifetime does not run out while
-		 * no coordinator can renew it: the body keeps its survival floor however long the outage lasts.
-		 */
+		/** A default kept through a coordinator outage ({@link #keepDefaults}): its lifetime waits for a coordinator. */
 		boolean orphaned;
 		final boolean floor;
 		/** A floor rule is over the firings-a-minute limit; it wakes the model again only after dropping back under it. */
@@ -164,10 +145,7 @@ public final class ReflexScheduler {
 			return releasesCornered && cornerFailures >= MAX_FAILURES_IN_A_ROW;
 		}
 
-		/**
-		 * The same rule with new numbers (an automatic stance flip): {@code rule} stays final, so a new state takes over
-		 * every counter, cooldown, edge and limit of the old one.
-		 */
+		/** The same rule with new numbers (an automatic stance flip): a new state takes over every counter of the old one. */
 		State carriedTo(ReflexSpec.Rule next) {
 			State state = new State(next, installedTick);
 			state.orphaned = orphaned;
@@ -225,18 +203,14 @@ public final class ReflexScheduler {
 	/** Whether the running firing has met its goal and only holds on (set each step by the engine; see {@link #settled}). */
 	private boolean settledHold;
 	/**
-	 * The floor rule whose firing a model command's yield was kept through: it yields in {@link #step} once out of its hazard
-	 * or settled. Kept per rule while the hazard holds, so a firing that hits its maxS, fails or is preempted in the hazard
-	 * and fires again (another rule may hold the body between) still owes the waiting command its yield.
+	 * The floor rule a model command's yield was kept through; it yields in {@link #step} once out of its hazard or
+	 * settled, even if it fired again in between.
 	 */
 	private String deferredYield;
 	/** The last step ended a firing for a deferred yield (read by the engine, which then follows the command). */
 	private boolean deferredYielded;
 
-	/**
-	 * Installs a complete rule set. A rule whose definition is unchanged keeps its state (cooldown, counters, edges);
-	 * a changed or new rule starts fresh, and a firing whose rule changed or disappeared ends as REMOVED.
-	 */
+	/** Installs a complete rule set: unchanged rules keep their state; a firing whose rule changed or went ends REMOVED. */
 	public Decision replace(List<ReflexSpec.Rule> rules, long now) {
 		Objects.requireNonNull(rules, "rules must not be null");
 		if (rules.size() > ReflexSpec.MAX_RULES) throw new IllegalArgumentException("too many reflex rules");
@@ -276,9 +250,8 @@ public final class ReflexScheduler {
 	}
 
 	/**
-	 * Whether {@code next} is {@code previous} with only condition numbers changed, both coordinator defaults: the
-	 * coordinator's automatic stance moves a default's health or hunger line this way (issue 2 Step 2). The running
-	 * behaviour keeps its action's numbers (the action is unchanged); sensing reads the new conditions from the next tick.
+	 * Whether {@code next} is {@code previous} with only condition numbers changed, both defaults (the automatic stance
+	 * moving a health or hunger line); sensing reads the new numbers from the next tick.
 	 */
 	static boolean numbersOnly(ReflexSpec.Rule previous, ReflexSpec.Rule next) {
 		if (!previous.coordinatorDefault() || !next.coordinatorDefault() || !previous.id().equals(next.id()) || previous.kind() != next.kind()
@@ -329,9 +302,8 @@ public final class ReflexScheduler {
 	}
 
 	/**
-	 * Advances one tick. {@code status} and {@code detail} describe the running firing's action (ignored when nothing
-	 * fires); {@code holdsWhileTrue} marks actions such as a raised shield that end when their condition clears even
-	 * for a trigger.
+	 * Advances one tick with the running action's status. {@code holdsWhileTrue} marks actions (a raised shield) that end
+	 * when their condition clears, even for a trigger.
 	 */
 	public Decision step(long now, Map<String, Sense> senses, ActionStatus status, String detail, boolean holdsWhileTrue) {
 		return step(now, senses, status, detail, holdsWhileTrue, false);
@@ -342,20 +314,15 @@ public final class ReflexScheduler {
 		return step(now, senses, status, detail, holdsWhileTrue, harmed, 0L);
 	}
 
-	/**
-	 * As above; a held action ends only after its condition has been false for {@code releaseGraceTicks} (a shield stays
-	 * up through the rest of a volley instead of dropping between shots).
-	 */
+	/** As above; a held action ends after {@code releaseGraceTicks} of its condition false (a shield lasts a volley). */
 	public Decision step(long now, Map<String, Sense> senses, ActionStatus status, String detail, boolean holdsWhileTrue, boolean harmed,
 			long releaseGraceTicks) {
 		return step(now, senses, status, detail, holdsWhileTrue, harmed, releaseGraceTicks, Map.of());
 	}
 
 	/**
-	 * As above; {@code heldBack} names rules that must not hold the body this tick, with why (a melee rule while the body
-	 * is short of air: a player stops fighting to breathe). A held-back firing ends as YIELDED with that reason, neither
-	 * progress nor failure; a held-back rule does not start, and a trigger whose condition still holds fires once it is
-	 * released. A rule held back before it fired is reported once per hold.
+	 * As above; {@code heldBack} names rules that must not hold the body this tick (melee while short of air). A held-back
+	 * firing ends YIELDED, neither progress nor failure; a held trigger fires once released.
 	 */
 	public Decision step(long now, Map<String, Sense> senses, ActionStatus status, String detail, boolean holdsWhileTrue, boolean harmed,
 			long releaseGraceTicks, Map<String, String> heldBack) {
@@ -410,8 +377,7 @@ public final class ReflexScheduler {
 				state.suppressed = false;
 				state.yieldedTrigger = false;
 				state.cornerFailures = 0;
-				// A breath edge queued behind another firing goes with the cloud: fired late, the run would start from a safe
-				// body with no cloud point and sprint from an unrelated mob or the body's facing.
+				// A queued breath edge goes with the cloud: fired late, the run would have no cloud to run from.
 				if (state.releasesCornered) state.pendingUntil = -1L;
 				state.heldSpans = 0;
 				if (state.lastTruth || state.falseSince == Long.MIN_VALUE) state.falseSince = now;
@@ -441,8 +407,7 @@ public final class ReflexScheduler {
 			Outcome outcome = null;
 			String reason = detail == null ? "" : detail;
 			String held = heldBack.get(current.ruleId());
-			// A breath floor keeps a waiting command until its run ends, not the first tick out: released 1 block clear, the
-			// command sprinted straight back into the cloud before the reflex could turn the body (live breath room).
+			// A breath floor keeps a waiting command until its run ends: released 1 block clear, it would sprint back in.
 			if (current.ruleId().equals(deferredYield) && (!state.lastTruth && !state.keepsCommandToRunEnd || settledHold) && status == ActionStatus.RUNNING) {
 				outcome = Outcome.YIELDED;
 				reason = "model command";
@@ -460,7 +425,7 @@ public final class ReflexScheduler {
 					&& (!holdsWhileTrue || now - state.falseSince >= releaseGraceTicks)) outcome = Outcome.DONE;
 			else if (now - current.startTick() >= current.maxTicks()) outcome = Outcome.TIMEOUT;
 			else {
-				// A firing that only holds on after its goal (decision 13: a burn running out) yields to any ready rule.
+				// A firing that only holds on after its goal (a burn running out) yields to any ready rule.
 				State challenger = best(now, settledHold ? Integer.MIN_VALUE : rank(state.rule));
 				if (challenger != null) {
 					outcome = Outcome.PREEMPTED;
@@ -519,10 +484,7 @@ public final class ReflexScheduler {
 		}
 	}
 
-	/**
-	 * Marks the running firing as settled for the next {@link #step}: its goal is met and it only holds on (out of lava,
-	 * the burn running out), so any ready rule the model armed may take the body, whatever its priority.
-	 */
+	/** The running firing met its goal and only holds on: any ready rule may take the body at the next {@link #step}. */
 	public void settled(boolean settled) {
 		settledHold = settled;
 	}
@@ -547,8 +509,7 @@ public final class ReflexScheduler {
 		if (current == null) return Decision.NONE;
 		Firing ended = current;
 		State state = states.get(ended.ruleId());
-		// A breath run keeps a new command waiting until the run ends, also once the body is just out of the cloud and still
-		// sprinting: released then, the command walked straight back in (council R3).
+		// A breath run keeps a new command waiting until it ends, even just out of the cloud, or the command walks back in.
 		if (state.floor && (state.lastTruth || state.keepsCommandToRunEnd) && !settledHold && !state.cornered()) {
 			deferredYield = current.ruleId();
 			return Decision.NONE;
@@ -563,10 +524,8 @@ public final class ReflexScheduler {
 	}
 
 	/**
-	 * A command kept waiting until a safety run ended now takes the body with no firing left to end: the rules that would
-	 * take it straight back (defend still under attack, a retreat still low) wait as a yield leaves them, until their
-	 * condition clears once or the command ends. Floor rules still fire. A queued trigger edge stays queued (cover after a
-	 * retreat).
+	 * A command kept waiting for a safety run now takes the body; rules that would take it straight back wait (floor rules
+	 * excepted) until their condition clears once or the command ends.
 	 */
 	public void yieldAfterRun() {
 		for (State state : states.values()) {
@@ -576,28 +535,21 @@ public final class ReflexScheduler {
 		}
 	}
 
-	/**
-	 * A command asked for the body a floor firing held, so the stances that would take it now (default-defend under attack)
-	 * yield to it too, as they would have had they held the body when it came. Floor rules still fire.
-	 */
+	/** A command took the body from a floor firing: the stances that would take it now yield to it too. */
 	private void yieldStancesTo(State floor) {
 		for (State other : states.values()) {
 			if (other != floor && !other.floor && other.rule.kind() == ReflexSpec.Kind.STANCE && other.lastTruth) other.suppressed = true;
 		}
 	}
 
-	/**
-	 * A breath floor ({@link #CORNERED_RELEASE}) still in its hazard owes the next run: a command, however it arrived, waits in
-	 * the gap between two of its firings. Other floors (lava) keep main's behaviour: a waiting command runs in their cooldown.
-	 */
+	/** A breath floor in its hazard keeps a waiting command between firings; other floors let it run in the cooldown. */
 	public boolean holdsWaitingCommand() {
 		return holdsWaitingCommand(null);
 	}
 
 	/**
-	 * As {@link #holdsWaitingCommand()}, reading the breath condition from this tick's {@code senses} where they have it (null:
-	 * the last step's). The engine ticks a running firing before {@link #step}: the tick the cloud comes, the last step's
-	 * reading would still let a shield pass the command's forward input toward it.
+	 * As {@link #holdsWaitingCommand()}, reading breath from this tick's {@code senses} (null: the last step's), since the
+	 * engine ticks a running firing before {@link #step}.
 	 */
 	public boolean holdsWaitingCommand(Map<String, Sense> senses) {
 		for (State state : states.values()) {
@@ -613,9 +565,8 @@ public final class ReflexScheduler {
 	private java.util.function.Predicate<ReflexSpec.Rule> blocked;
 
 	/**
-	 * Rules matching {@code rule} (null: none) must not fire from now on: their queued edges are dropped and they are left out
-	 * of selection until it changes (the End's defaults the tick the body leaves the End, before the coordinator removes them).
-	 * Called every tick: it allocates nothing.
+	 * Rules matching {@code rule} (null: none) do not fire from now on and their queued edges drop (the End's defaults once
+	 * the body leaves the End). Called every tick; allocates nothing.
 	 */
 	public void blockWhere(java.util.function.Predicate<ReflexSpec.Rule> rule) {
 		blocked = rule;
@@ -672,11 +623,8 @@ public final class ReflexScheduler {
 	}
 
 	/**
-	 * The coordinator is gone: keep only its default rules (the body's survival floor), each with its own state, and drop the
-	 * model's rules with the plans they served. A running firing ends without a cooldown, so a default whose
-	 * hazard still holds starts again on the next step, and yields owed to a model command (cancelled with the coordinator) are
-	 * forgotten. The kept rules do not expire until the coordinator resends them: their lifetime is for a coordinator to renew,
-	 * and a long outage must not leave the body with no fire, fall or creeper reflexes.
+	 * The coordinator is gone: keep only its defaults and drop the model's rules. A running firing ends without a cooldown,
+	 * owed yields are forgotten, and the kept rules do not expire until a coordinator resends them.
 	 */
 	public Decision keepDefaults(long now) {
 		lastTick = Math.max(lastTick, now);
@@ -724,11 +672,7 @@ public final class ReflexScheduler {
 		return best;
 	}
 
-	/**
-	 * Priority, with a fall catch first among equals: in the air nothing else a rule does helps, and the catch has about a
-	 * second. Guards the End's water catch against a running breath hold of the same priority; in the knock-off room the
-	 * breath run ended as the body dropped out of the cloud, so the catch fired in time without it as well.
-	 */
+	/** Priority, a fall catch first among equals: in the air nothing else helps, and the catch has about a second. */
 	static int rank(ReflexSpec.Rule rule) {
 		boolean catchesFall = false;
 		for (ReflexSpec.Condition condition : rule.when()) catchesFall |= !condition.negated() && condition.type().equals("falling");
@@ -747,10 +691,8 @@ public final class ReflexScheduler {
 	}
 
 	/**
-	 * reflex.eatThrough: the coordinator's eat stance is not put down by a model command. Suppressed for the whole of each
-	 * command, it slept through long errands while hunger sat at 12-17 (health regrows only at 18+): in the 8 fresh games on
-	 * main 069e471 about 19 of 31 deaths read had no food eaten, several with food carried. It still waits for a hostile to be
-	 * out of reach, its cooldown and every higher rule, and the command resumes once the meal is down.
+	 * reflex.eatThrough: a model command does not put down the eat stance, or long errands leave hunger under 18, where
+	 * health stops regrowing. It still waits for hostiles out of reach, its cooldown and higher rules.
 	 */
 	static boolean eatThrough = dev.agaminggod.mineagen.server.Switches.get("reflex.eatThrough");
 
@@ -767,9 +709,8 @@ public final class ReflexScheduler {
 		// (the paused command runs meanwhile) and counts toward the loop limit. A holding stance (defend, brace) is progress.
 		boolean stance = state.rule.kind() == ReflexSpec.Kind.STANCE && !finishes(state.rule);
 		state.cooldownUntil = stance && outcome == Outcome.TIMEOUT && state.lastTruth ? now : now + Math.max(1L, state.rule.cooldownMs() / 50L);
-		// A breath floor that times out or ends done still in reach of the cloud runs again in the same tick: in its cooldown
-		// the paused command resumed and walked back into the cloud (live breath room, a run timed out at a small island's
-		// rim). A failed run waits the rule's own cooldown (the engine keeps a waiting command paused through it).
+		// A breath floor that ends still in reach of the cloud runs again this tick, or the paused command walks back in. A
+		// failed run waits its own cooldown.
 		if (state.keepsCommandToRunEnd && state.lastTruth && outcome != Outcome.YIELDED && outcome != Outcome.FAILED) state.cooldownUntil = now;
 		boolean harmedHold = stance && outcome == Outcome.TIMEOUT && harmed;
 		boolean failure = outcome == Outcome.FAILED || outcome == Outcome.TIMEOUT && !stance || harmedHold;
@@ -830,18 +771,9 @@ public final class ReflexScheduler {
 	public static final Set<String> FINISHING_STANCE_ACTIONS = Set.of("eat");
 	/** A finishing stance the loop limits disabled is armed again after this long, so a blocked meal never means starving. */
 	public static final long FINISHING_REARM_TICKS = 60L * TICKS_PER_SECOND;
-	/**
-	 * A head strike the loop limits disabled is armed again after this long. Its failures are instant (no seen route to the
-	 * head: median 50 ms), so four of them spent a landing's tries in about 4 s, and the rule then stayed off for the rest of
-	 * the game: 10 of 20 End games lost it (3 from the start), and the bot stood 9-11 blocks from 40-50 s perches doing no
-	 * damage. A player who could not reach the head tries again once the dragon turns, and on the next landing.
-	 */
+	/** A head strike rests this long: its failures are instant, and a player tries again once the dragon turns. */
 	public static final long STRIKE_REARM_TICKS = 10L * TICKS_PER_SECOND;
-	/**
-	 * Any other coordinator default the loop limits disabled is armed again after this long. Four failures in one spot
-	 * (a charge the step-away could not dodge, a cave with no safe heading) used to switch the reflex off for the rest of
-	 * the game: the End's edge step-away was lost in 14 of 24 End games. The model's own rules stay off; it can rewrite them.
-	 */
+	/** Any other default rests this long, so failures in one spot do not end it for the game; model rules stay off. */
 	public static final long DEFAULT_REARM_TICKS = 60L * TICKS_PER_SECOND;
 
 	/** How long a rule the loop limits disabled rests before it is armed again; 0 keeps it off. */
@@ -890,7 +822,7 @@ public final class ReflexScheduler {
 		return List.copyOf(rows);
 	}
 
-	/** Ids whose condition must still be sensed (all non-disabled rules), for engines that cache per-type sampling. */
+	/** Every installed rule's id, disabled ones included. */
 	public Set<String> ids() {
 		return Set.copyOf(states.keySet());
 	}

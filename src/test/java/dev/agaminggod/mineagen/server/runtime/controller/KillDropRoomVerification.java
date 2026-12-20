@@ -1,6 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
-/** 1b make room: which junk stack a collector throws away so a kill drop fits; and the kill's drop-age window. */
+/** Which junk stack a collector throws away so a kill drop fits, and the kill's drop-age window. */
 public final class KillDropRoomVerification {
 	private KillDropRoomVerification() {
 	}
@@ -25,7 +25,7 @@ public final class KillDropRoomVerification {
 		checks += check(-1, KillDropCollector.junkSlot(ids, counts, bone), "armour and offhand slots are neither thrown nor counted toward the floor");
 		checks += check(2, KillDropCollector.ROOM_STACKS, "two stacks a run at most");
 		checks += verifyDigRoom();
-		// The drop-age window after a reflex pause (1b diagnosis): the kill's own loot is not filtered as old.
+		// After a reflex pause the kill's own loot is not filtered as old.
 		checks += check(ServerFightController.DROP_AGE_TICKS, ServerFightController.dropAgeLimit(100L, 100L), "a death seen at once keeps 5 ticks");
 		checks += check(ServerFightController.DROP_AGE_TICKS + 30, ServerFightController.dropAgeLimit(130L, 100L), "a 30-tick pause widens the window by 30");
 		checks += check(60, ServerFightController.dropAgeLimit(10_000L, 100L), "capped at 3 s");
@@ -33,10 +33,7 @@ public final class KillDropRoomVerification {
 		return checks;
 	}
 
-	/**
-	 * dig_to's make-room with a full inventory (issue #335): on main a search dig threw the first discard-listed stack,
-	 * a whole 64 of cobblestone, to take one cobblestone from the next block.
-	 */
+	/** dig_to's make-room with a full inventory must not throw a whole 64 of cobblestone to take one cobblestone. */
 	private static int verifyDigRoom() {
 		int checks = 0;
 		java.util.Set<String> discard = java.util.Set.of("minecraft:cobblestone", "minecraft:cobbled_deepslate", "minecraft:diorite",

@@ -8,10 +8,7 @@ public final class AgentControlPresentation {
 	private AgentControlPresentation() {
 	}
 
-	/**
-	 * The state line for {@code agent}: a deciding agent (PLANNING, or STARTING between actions) whose finished goal waits
-	 * for the operator's confirmation is not thinking, so it says what it waits for. Every roster and panel line uses this.
-	 */
+	/** A deciding agent whose finished goal waits for the operator's confirmation says what it waits for. */
 	public static String stateLabel(AgentControlAgent agent) {
 		Objects.requireNonNull(agent, "agent must not be null");
 		return awaitingConfirmation(agent.state(), agent.awaitingConfirmation())
@@ -38,13 +35,9 @@ public final class AgentControlPresentation {
 		};
 	}
 
-	/** The colour family a state is drawn in. */
 	public enum StateTone { POSITIVE, ACTIVE, PROBLEM, NEUTRAL }
 
-	/**
-	 * How a lifecycle state reads at a glance, chosen from the raw state (never from its label text), so the roster tile
-	 * and the selected-agent panel always agree.
-	 */
+	/** Chosen from the raw state, never its label text, so the roster tile and the agent panel always agree. */
 	public enum StateCue {
 		READY(StateTone.POSITIVE),
 		STARTING(StateTone.ACTIVE),

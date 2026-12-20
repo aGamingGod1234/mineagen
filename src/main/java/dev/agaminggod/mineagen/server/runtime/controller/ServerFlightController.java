@@ -3,9 +3,8 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * set_flight(true). Like vanilla's double-tap, flight starts with a jump when the body is on the ground; if the body
- * cannot rise (a ceiling right above it) it is still on the ground after the next tick, landing ends flight there,
- * and the action reports that instead of a success that already undid itself.
+ * set_flight(true). Like vanilla's double-tap, flight starts with a jump; a body that cannot rise (low ceiling) lands
+ * on the next tick, which ends flight, so that is reported as a failure.
  */
 public final class ServerFlightController implements ServerController {
 	private boolean started;

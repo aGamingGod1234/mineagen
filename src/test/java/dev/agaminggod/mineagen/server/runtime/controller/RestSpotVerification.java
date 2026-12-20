@@ -15,7 +15,6 @@ public final class RestSpotVerification {
 	public static int verify() {
 		int assertions = 0;
 		List<int[]> offsets = ServerRestController.bedOffsets();
-		// Radius 2 without the centre and the diagonals: 4 cells beside the feet, 4 two out, 8 at (2, 1).
 		check(offsets.size() == 16, "bed foot offsets: 4 adjacent, 4 two out, 8 at (2, 1) = 16, got " + offsets.size());
 		assertions++;
 		int[] first = offsets.get(0);

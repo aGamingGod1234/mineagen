@@ -66,9 +66,8 @@ final class VoiceAudienceDeliveryVerification {
 					: outcome.equals("disconnected") ? List.of(text, voice) : List.of(text);
 			check(delivered.equals(expected), "bodies get text only on whole-line fallback, once, minus relayed operators: " + outcome);
 		}
-		// Changed on purpose: with no audio audience an operator outside the radius, driving a body inside it, got neither
-		// audio nor text. Driven bodies in range now get the text; undriven bodies already have the line as their own
-		// conversation event, and a body whose operator already has the line is skipped.
+		// With no audio audience, driven bodies in range get the text even when their operator is outside the radius; undriven
+		// bodies already have the line as their own conversation event, and a body whose operator has the line is skipped.
 		UUID remote = UUID.randomUUID();
 		List<VoiceAudienceDelivery.Listener> withRemote = new ArrayList<>(listeners);
 		withRemote.add(new VoiceAudienceDelivery.Listener(remote, true, 48 * 48 + 1));

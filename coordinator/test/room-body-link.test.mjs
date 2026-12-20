@@ -6,8 +6,7 @@ import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { goalSpecFingerprint } from '../src/goal-spec.mjs';
 import { followGoalRevision, inspectionObserve, respawnBody } from '../../scripts/quality/room-body-link.mjs';
 
-// A server stand-in that answers inspections as MultiplexedServerBridge.acceptInspectionRequest does: a sample taken for
-// the request at the body's current revision, or a STALE_REVISION error when the request's revision is behind.
+// Answers inspections as MultiplexedServerBridge.acceptInspectionRequest does, with STALE_REVISION when the request's revision is behind.
 function fakeServer({ revision = 3 } = {}) {
 	const server = { revision, sequence: 10, sent: [] };
 	const inspections = new InspectionClient({ send: async (type, agentId, payload) => {

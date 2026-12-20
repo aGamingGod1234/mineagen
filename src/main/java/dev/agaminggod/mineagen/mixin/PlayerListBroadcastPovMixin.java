@@ -8,10 +8,7 @@ import net.minecraft.server.players.PlayerList;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/**
- * Point broadcasts (sounds, level events, block events) reach an operator in a POV session when they are near its
- * agent, not its body, so it hears what the agent hears. The listener is a loop local, hence the wraps.
- */
+/** Point broadcasts reach a POV operator near its agent, not its body; the listener is a loop local, so wrap. */
 @Mixin(PlayerList.class)
 abstract class PlayerListBroadcastPovMixin {
 	@WrapOperation(method = "broadcast(Lnet/minecraft/world/entity/player/Player;DDDDLnet/minecraft/resources/ResourceKey;Lnet/minecraft/network/protocol/Packet;)V",

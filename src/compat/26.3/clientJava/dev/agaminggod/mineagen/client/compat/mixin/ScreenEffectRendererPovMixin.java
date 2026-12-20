@@ -23,14 +23,10 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * The in-block, underwater and fire overlays read the operator's own body. During an agent view the camera is
- * the agent, so an operator standing inside a wall blacked out the whole view. Read the agent instead, and draw
- * nothing while the agent is unavailable (signal lost or dead). Since 26.3 the overlays draw from the player state
- * that LevelExtractor fills, so the reads are answered there. The extracted avatar is the agent's too: its spectator
- * flag gates the fluid and fire overlays (as the old isSpectator wrap did), and the first-person arm takes its skin,
- * sleeves, swing and map tilt from it (as the old arm draw did from the agent). The agent's body comes straight from the
- * entity render dispatcher: a culling mod hooking LevelExtractor.extractEntity could hand back a plain state for an
- * agent it thinks is hidden, and vanilla's avatar check then crashed the client.
+ * During an agent view the in-block, underwater and fire overlays read the agent and draw nothing without one.
+ * Since 26.3 they draw from the player state LevelExtractor fills; the extracted avatar is the agent's, so it also drives
+ * the spectator overlay gate and the first-person arm. The body comes straight from the entity render dispatcher, since a
+ * culling mod hooking extractEntity can return a plain state and vanilla's avatar check then crashes.
  */
 @Mixin(LevelExtractor.class)
 abstract class ScreenEffectRendererPovMixin {

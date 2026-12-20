@@ -9,10 +9,7 @@ import net.minecraft.world.entity.player.Inventory;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/**
- * The recipe book counts what can be crafted from the local player's inventory. In a mirrored takeover screen the
- * items are the agent's, held by the mirror's stand-in inventory, so the book counts those instead.
- */
+/** In a mirrored takeover screen the recipe book counts the agent's items, held by the mirror's stand-in inventory. */
 @Mixin(RecipeBookComponent.class)
 abstract class RecipeBookComponentPovMixin {
 	@WrapOperation(method = "*", at = @At(value = "INVOKE",

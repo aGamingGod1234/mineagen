@@ -220,12 +220,10 @@ test('hostFingerprint invalidates when server template contents change in place'
 	await writeFile(jar, 'mineagen-jar-v1');
 
 	const before = await hostFingerprint({ template: tpl, jar, env: {} });
-	// Adding a mod (e.g. Lithium) in place to the same template path must change the key.
 	await writeFile(path.join(mods, 'lithium.jar'), 'lithium-v1');
 	const afterAdd = await hostFingerprint({ template: tpl, jar, env: {} });
 	assert.notEqual(before, afterAdd);
 
-	// Modifying an existing template mod in place must also change the key.
 	await writeFile(path.join(mods, 'lithium.jar'), 'lithium-v2-updated');
 	const afterEdit = await hostFingerprint({ template: tpl, jar, env: {} });
 	assert.notEqual(afterAdd, afterEdit);
@@ -305,7 +303,6 @@ test('acquireFixtureHost never hands an occupied in-process host to an overlappi
 		// While `first` holds the lease, an overlapping acquire must NOT return `first`'s occupied host.
 		const overlap = await acquireFixtureHost({ template: tpl, jar, env }).catch(() => null);
 		assert.equal(overlap, null, 'overlapping caller did not steal the busy host');
-		// Once released, the next caller reuses the idle host cleanly.
 		first.release();
 		const second = await acquireFixtureHost({ template: tpl, jar, env });
 		assert.ok(second, 'reused host after release');

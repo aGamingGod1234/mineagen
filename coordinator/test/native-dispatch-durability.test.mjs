@@ -19,8 +19,7 @@ async function directory(t) {
 	return path;
 }
 
-// Write-ahead must reach the filesystem before send. fsync may overlap server execution;
-// terminal ACK eligibility still requires durable persistence of the whole revision chain.
+// fsync may overlap server execution; terminal ACK eligibility still requires durable persistence of the whole revision chain.
 test('the dispatch record is on disk before the command reaches the bridge', async (t) => {
 	const path = await directory(t);
 	const seenAtSend = [];

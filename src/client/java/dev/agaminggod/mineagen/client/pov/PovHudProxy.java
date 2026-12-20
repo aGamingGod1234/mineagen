@@ -21,12 +21,9 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 
-/**
- * Stand-in player that the vanilla HUD reads instead of the operator. It is never added to a level,
- * so the operator's own player, inventory and packets are never touched and exit needs no resync.
- */
+/** Stand-in player the vanilla HUD reads instead of the operator; never added to a level, so exit needs no resync. */
 public final class PovHudProxy {
-	// Inventory slots 36 to 39 hold boots, leggings, chestplate and helmet, the PovInventory order.
+	// Slots 36 to 39 hold boots, leggings, chestplate and helmet, the PovInventory order.
 	private static final int ARMOR_SLOT_START = Inventory.INVENTORY_SIZE;
 	private static final int ARMOR_SLOTS = 4;
 	private static final int HURT_BLINK_TICKS = 20;
@@ -37,13 +34,13 @@ public final class PovHudProxy {
 	private PovHudProxy() {
 	}
 
-	/** The stand-in for the current level, or null when the vanilla HUD should read the operator. */
+	/** Null when the vanilla HUD should read the operator. */
 	public static RemotePlayer current() {
 		RemotePlayer value = proxy;
 		return value != null && value.level() == Minecraft.getInstance().level ? value : null;
 	}
 
-	/** The agent's game mode for HUD gates, present exactly when {@link #current()} is. */
+	/** Present exactly when {@link #current()} is. */
 	public static GameType gameMode() {
 		AgentPovStatePayload value = state;
 		return value == null || current() == null ? null : value.vitals().gameMode();
@@ -66,11 +63,7 @@ public final class PovHudProxy {
 		if (agent != null) target.snapTo(agent.getX(), agent.getY(), agent.getZ(), agent.getYRot(), agent.getXRot());
 	}
 
-	/**
-	 * Shows a hotbar selection the operator just made without waiting for the server's state echo, the same way
-	 * vanilla moves its own highlight at once. The input capture decides which slot that is, including when the
-	 * server rejected a choice.
-	 */
+	/** Shows the operator's hotbar pick at once, as vanilla does, without waiting for the server's echo. */
 	public static void showSelectedSlot(int slot) {
 		RemotePlayer target = current();
 		if (target != null && slot >= 0 && slot < Inventory.SELECTION_SIZE) target.getInventory().setSelectedSlot(slot);
@@ -119,7 +112,7 @@ public final class PovHudProxy {
 		items.setSelectedSlot(Math.clamp(inventory.selectedSlot(), 0, Inventory.SELECTION_SIZE - 1));
 		items.setItem(Inventory.SLOT_OFFHAND, dev.agaminggod.mineagen.pov.PovBundleSelection.keep(items.getItem(Inventory.SLOT_OFFHAND), copy(inventory.offhand())));
 		for (int slot = 0; slot < ARMOR_SLOTS; slot++) items.setItem(ARMOR_SLOT_START + slot, copy(inventory.armor(), slot));
-		// The map is written directly: removeAllEffects is a no-op client-side and addEffect has side effects.
+		// Written directly: removeAllEffects is a no-op client-side and addEffect has side effects.
 		target.getActiveEffectsMap().clear();
 		for (MobEffectInstance effect : value.effects()) target.getActiveEffectsMap().put(effect.getEffect(), new MobEffectInstance(effect));
 	}

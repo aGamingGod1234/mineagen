@@ -76,7 +76,7 @@ public record ServerActionResult(
 				elapsedMs, observedAtEpochMs, executionStarted, physicalAttempted, actionObservation, breakOutcome, cause, value);
 	}
 
-	/** Preserve callers without a placement cause. */
+	/** For callers without a placement cause. */
 	public ServerActionResult(AgentId agentId, long goalRevision, String actionId, ActionType actionType, String traceId,
 			ServerActionState state, String reasonCode, String message, long elapsedMs, long observedAtEpochMs,
 			boolean executionStarted, boolean physicalAttempted, ServerActionObservation actionObservation,

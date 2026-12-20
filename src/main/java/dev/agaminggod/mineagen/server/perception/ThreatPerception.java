@@ -38,18 +38,9 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Server-sensed threats for the model: hostile mobs that target the agent, creepers that swell or come
- * within 5 blocks, and ranged mobs with a clear shot. These are awareness facts (a player hears and turns
- * toward them), so unlike the entity list they do not require the mob to be inside the view cone.
- * Signals are latched by {@link ThreatSignalLatch}; a new latched signal raises one urgent attention edge.
- * Players and calm creatures appear only after they hurt the agent ({@link #ATTACKED}, see {@link AggressionLedger}).
- * Each entry carries an open-ended {@link RiskModel} score with its factors and the expected hit after the agent's
- * defenses; entries are reported highest risk first. Risk is a snapshot dominated by distance, so each entry also
- * carries its trend: closing speed, whether it approaches, seconds until it reaches contact range (melee reach, or the
- * 3 blocks at which a creeper lights its fuse) and the risk it will carry there. A hunter that will arrive within
- * {@link #IMMINENT_SECONDS} raises {@link #IMMINENT}, one more urgent edge between first sighting and contact. It is raised
- * when contact is within that window, including a hunter first seen already close.
- * The model chooses what to do with them.
+ * Server-sensed threats for the model: mobs that target the agent, swelling or close creepers, ranged mobs with a clear
+ * shot, and anyone who hurt it. Awareness facts (heard, felt), so they need no view cone. Signals latch in
+ * {@link ThreatSignalLatch}; rows are highest {@link RiskModel} risk first, each with its closing trend.
  */
 public final class ThreatPerception {
 	public static final double RANGE = 16.0D;
@@ -63,7 +54,7 @@ public final class ThreatPerception {
 	public static final String RANGED_SIGHT = "ranged_sight";
 	/** A targeting ranged mob in sight that is drawing its bow or loading its crossbow at the agent. */
 	public static final String RANGED_AIMING = "ranged_aiming";
-	/** Anyone (player, neutral or hostile mob) that hurt the agent within {@link AggressionLedger#ACTIVE_TICKS}. */
+	/** A player or a neutral or passive creature that hurt the agent within {@link AggressionLedger#ACTIVE_TICKS}. */
 	public static final String ATTACKED = "attacked";
 	/** A melee hunter or a creeper that will reach contact range within {@link #IMMINENT_SECONDS} at its closing speed. */
 	public static final String IMMINENT = "imminent";
@@ -77,6 +68,41 @@ public final class ThreatPerception {
 	/** About where a hunting melee mob starts landing hits on a player. */
 	public static final double MELEE_CONTACT = 2.0D;
 	private static final double TICKS_PER_SECOND = 20.0D;
+
+	// Each body controller's stop range and low-health or low-food level; one entry per controller so each tunes alone.
+	/** travel_to watches hostiles this far off. */
+	public static final double TRAVEL_MOB_RANGE = RANGE;
+	/** A hostile already in range when a walk starts stops it only this close. */
+	public static final double TRAVEL_MOB_CLOSE = 6.0D;
+	/** A hostile this close always stops a walk ({@code TravelStops}). */
+	public static final double TRAVEL_STOP_CLOSE = 6.0D;
+	/** travel_to's default minHealth. */
+	public static final float TRAVEL_LOW_HEALTH = 8.0F;
+	/** Vanilla sprinting needs food above 6; a walk stops when food falls to it. */
+	public static final int TRAVEL_LOW_FOOD = 6;
+	public static final double DIG_MOB_RANGE = 12.0D;
+	/** Any hostile this close stops a dig; farther off, only one after the body. */
+	public static final double DIG_MOB_CLOSE = 4.0D;
+	public static final float DIG_LOW_HEALTH = 8.0F;
+	public static final int DIG_LOW_FOOD = 6;
+	public static final double VEIN_MOB_RANGE = 12.0D;
+	public static final double BUILD_MOB_RANGE = 10.0D;
+	public static final double CAST_MOB_RANGE = 12.0D;
+	public static final float CAST_LOW_HEALTH = 8.0F;
+	public static final double BARTER_MOB_RANGE = 12.0D;
+	public static final float BARTER_LOW_HEALTH = 8.0F;
+	/** A piglin with a seen hoglin, zoglin or brute this close is passed over. */
+	public static final double BARTER_PIGLIN_DANGER = 8.0D;
+	/** A cornered flee stands its ground at or below this health. */
+	public static final float CORNERED_LOW_HEALTH = 10.0F;
+	/** With more threats, the level is this much health per threat, if that is higher. */
+	public static final float CORNERED_HEALTH_PER_THREAT = 4.0F;
+	/** The owed-drops habit waits under this health before walking out for loot. */
+	public static final float OWED_LOW_HEALTH = 10.0F;
+	/** A water hold keeps its pour while an angry enderman is this close, whatever it targets. */
+	public static final double WATER_HOLD_MOB_CLOSE = 6.0D;
+	/** Warped forest walks keep this far from where a hostile or a hit stopped one. */
+	public static final double WARPED_MOB_KEEP = 24.0D;
 
 	public record Entry(String uuid, String type, double distance, double bearing, boolean targeting,
 			boolean swelling, boolean lineOfSight, List<String> signals, double risk, Map<String, Double> riskFactors,
@@ -114,11 +140,7 @@ public final class ThreatPerception {
 		}
 	}
 
-	/**
-	 * How a threat moves relative to the agent. closingSpeed is blocks per second along the line between them
-	 * (positive approaches, negative recedes); etaSeconds is NaN unless it approaches toward a contact range
-	 * (ranged attackers have none because their attacks keep distance).
-	 */
+	/** etaSeconds is 0 at contact range and NaN unless approaching it; ranged attackers have no contact range. */
 	public record Trend(double closingSpeed, boolean approaching, double contactRange, double etaSeconds) {
 		public static final Trend NONE = new Trend(0.0D, false, Double.NaN, Double.NaN);
 	}
@@ -157,10 +179,7 @@ public final class ThreatPerception {
 		announced.keySet().retainAll(agents);
 	}
 
-	/**
-	 * Records which signals ("uuid.signal") the last delivered observation announced, or null for none known. A threat
-	 * with a signal not yet announced takes a row so its attention fact always names a threat the model can see.
-	 */
+	/** The signals ("uuid.signal") the coordinator has been told of, or null when unknown; unannounced ones get a row. */
 	public synchronized void acknowledge(AgentId agentId, Set<String> delivered) {
 		if (delivered == null) announced.remove(agentId);
 		else announced.put(agentId, Set.copyOf(delivered));
@@ -175,10 +194,7 @@ public final class ThreatPerception {
 		return mob.getTarget() == agent || agent.getLastHurtByMob() == mob || mob.getSensing().hasLineOfSight(agent);
 	}
 
-	/**
-	 * An active threat for fight follow-through, flee steering and target policies: a hostile mob by the existing
-	 * rule, or anyone (players included) that hurt the agent within the last 30 seconds.
-	 */
+	/** A hostile mob, or anyone (players included) that hurt the agent within the last 30 seconds. */
 	public static boolean isActiveThreat(ServerPlayer agent, LivingEntity entity) {
 		if (!entity.isAlive() || entity.isDeadOrDying() || entity == agent) return false;
 		if (!RiskAssessment.isRiskablePlayer(entity)) return false;
@@ -186,10 +202,7 @@ public final class ThreatPerception {
 		return RiskAssessment.attackedRecently(agent, entity);
 	}
 
-	/**
-	 * Neutral mobs (endermen, zombified piglins, piglins that tolerate gold armour, wolves, bees...) only count
-	 * as hostile once they target this agent; attacking a calm one would start a fight the model did not want.
-	 */
+	/** Neutral mobs count as hostile only once they target this agent; hitting a calm one starts an unwanted fight. */
 	public static boolean isNeutral(Mob mob) {
 		return mob instanceof NeutralMob || mob instanceof AbstractPiglin;
 	}
@@ -198,26 +211,19 @@ public final class ThreatPerception {
 		return mob instanceof Enemy && (!isNeutral(mob) || mob.getTarget() == agent);
 	}
 
-	/**
-	 * The signals one mob raises right now. Pure so the rules verify without a server: neutral mobs signal only
-	 * while targeting the agent, and a close creeper counts only when it can see or is hunting the agent
-	 * (one behind a wall cannot reach it).
-	 */
+	/** Neutral mobs signal only while targeting; a close creeper counts only when it sees or hunts the agent. */
 	static List<String> signals(boolean neutral, boolean targeting, boolean creeper, boolean swelling, boolean ranged,
 			boolean sight, double distance) {
 		return signals(neutral, targeting, creeper, swelling, ranged, sight, distance, false);
 	}
 
-	/** As above, plus {@link #ATTACKED} for anyone that hurt the agent recently (the only signal a player raises). */
+	/** Adds {@link #ATTACKED} for anyone that hurt the agent recently (the only signal a player raises). */
 	static List<String> signals(boolean neutral, boolean targeting, boolean creeper, boolean swelling, boolean ranged,
 			boolean sight, double distance, boolean attacked) {
 		return signals(neutral, targeting, creeper, swelling, ranged, sight, distance, attacked, Double.NaN);
 	}
 
-	/**
-	 * As above, plus {@link #IMMINENT} for a melee hunter (or a creeper that sees the agent) due at contact range
-	 * within {@link #IMMINENT_SECONDS}; {@code etaSeconds} is NaN when it is not approaching.
-	 */
+	/** Adds {@link #IMMINENT} for a melee hunter or seeing creeper due at contact within {@link #IMMINENT_SECONDS}. */
 	static List<String> signals(boolean neutral, boolean targeting, boolean creeper, boolean swelling, boolean ranged,
 			boolean sight, double distance, boolean attacked, double etaSeconds) {
 		return signals(neutral, targeting, creeper, swelling, ranged, sight, distance, attacked, etaSeconds, false);
@@ -240,11 +246,7 @@ public final class ThreatPerception {
 		return signals;
 	}
 
-	/**
-	 * Horizontal closing speed in blocks per second from both velocities (blocks per tick), projected on the line from
-	 * the threat to the agent. Pure so it verifies without a server; vertical motion is left out because gravity's
-	 * constant pull on grounded bodies would read as motion.
-	 */
+	/** Horizontal closing speed in blocks per second; vertical is left out because gravity's pull would read as motion. */
 	static double closingSpeed(double agentX, double agentZ, double agentVelX, double agentVelZ,
 			double threatX, double threatZ, double threatVelX, double threatVelZ) {
 		double dx = agentX - threatX;
@@ -255,7 +257,7 @@ public final class ThreatPerception {
 		return Double.isFinite(closingPerTick) ? closingPerTick * TICKS_PER_SECOND : 0.0D;
 	}
 
-	/** Trend facts for one threat; see {@link Trend}. A body already at contact range has an ETA of 0. */
+	/** A body already at contact range has an ETA of 0. */
 	static Trend trend(double distance, double closingSpeed, boolean creeper, boolean ranged) {
 		double speed = Double.isFinite(closingSpeed) ? closingSpeed : 0.0D;
 		boolean approaching = speed >= APPROACH_SPEED;
@@ -268,9 +270,7 @@ public final class ThreatPerception {
 	}
 
 	private Snapshot scan(AgentId agentId, ServerPlayer agent, long tick) {
-		// Hostile mobs, neutral mobs already targeting the agent (a provoked wolf, bee or golem before its first hit),
-		// plus any creature or player that hurt the agent recently. Players are otherwise only potential risks
-		// (entity rows) and never appear here just for being near or armed.
+		// Hostiles, neutrals already targeting the agent, and anyone who hurt it; never a player just for being near or armed.
 		boolean anyAttackers = AggressionLedger.server().hasAttackers(agent.getUUID(), tick);
 		ThreatSignalLatch held = latches.get(agentId);
 		List<LivingEntity> candidates = agent.level().getEntitiesOfClass(LivingEntity.class, agent.getBoundingBox().inflate(RELEASE_RANGE),
@@ -326,11 +326,8 @@ public final class ThreatPerception {
 			firstSeen.merge(ThreatSignalLatch.threatId(key), latch.firstSeen(key), Math::min);
 		}
 		if (signals.isEmpty()) return Snapshot.EMPTY;
-		// With more than 8 threats, report the most urgent first (a swelling creeper, an imminent hit), then the 8
-		// latched first. A distance cut would reshuffle as mobs move and every reshuffle would look like a new signal;
-		// this order only changes when a threat clears or its latched urgency changes. Urgency is read from the latched
-		// signals, so a creeper that stops swelling keeps its rank for the hold window and then yields to a live one.
-		// Risk is assessed only for the kept threats, after the cut, to keep the per-tick cost bounded.
+		// Over 8 threats, keep the most urgent, then the first latched: a distance cut would reshuffle as mobs move, and
+		// each reshuffle would look like a new signal. Risk is assessed only for the kept ones, to bound the per-tick cost.
 		Map<String, Integer> urgencies = new HashMap<>();
 		for (Map.Entry<String, List<String>> entry : signals.entrySet()) urgencies.put(entry.getKey(), urgency(entry.getValue()));
 		Set<String> known = announced.get(agentId);
@@ -345,8 +342,7 @@ public final class ThreatPerception {
 			LivingEntity entity = byId.get(id);
 			double[] where = geometry.get(id);
 			boolean[] state = flags.get(id);
-			// Height and held weapon are things the eye sees: only for a threat in the observer's view now. Distance and
-			// bearing stay (heard, felt); visibility uses the observer's eye, not the mob's own line of sight.
+			// Height and held weapon only for a threat in view now; distance and bearing stay (heard, felt).
 			if (view == null) view = ObservationVisibility.frame(agent.level(), agent);
 			boolean seen = view.canSeeEntity(entity);
 			RiskAssessment.Assessment assessment = RiskAssessment.assess(agent, entity);
@@ -369,9 +365,8 @@ public final class ThreatPerception {
 	}
 
 	/**
-	 * Whether a player could see a line for a shot at a seen threat: "clear" when a straight line from the eye reaches its
-	 * middle, the top of its box or its eye without crossing a block's collision shape (what stops an arrow), as a player
-	 * aims at whatever part shows over a fence or slab; otherwise the id of the first block on the line to its middle.
+	 * "clear" when the eye has a line to the threat's middle, box top or eye past every collision shape (what stops an
+	 * arrow); otherwise the id of the first block on the line to its middle.
 	 */
 	static String shotLine(ServerPlayer agent, Entity entity) {
 		Vec3 eye = agent.getEyePosition();
@@ -382,7 +377,6 @@ public final class ThreatPerception {
 		});
 	}
 
-	/** The shot verdict over the aim points (middle first); {@code firstBlockTo} names the first block on the eye line to a point, or "clear". */
 	static String shotLine(AABB box, Vec3 mobEye, Function<Vec3, String> firstBlockTo) {
 		Vec3 middle = box.getCenter();
 		String blocked = firstBlockTo.apply(middle);
@@ -396,16 +390,12 @@ public final class ThreatPerception {
 		return enemy || targetingAgent || attackedRecently;
 	}
 
-	/** The at most {@link #MAX_ENTRIES} threat ids to report: most urgent first, then first latched, then id. */
+	/** The at most {@link #MAX_ENTRIES} threat ids: most urgent first, then first latched, then id. */
 	static List<String> selectThreatIds(Map<String, Integer> urgencies, Map<String, Long> firstSeen) {
 		return selectThreatIds(urgencies, firstSeen, Set.of());
 	}
 
-	/**
-	 * As {@link #selectThreatIds(Map, Map)}, then each unreported threat carrying a signal not yet announced (most urgent
-	 * first) replaces the least urgent kept row whose signals are all announced. The order changes only for new signals,
-	 * which are attention anyway; once announced, the threat ranks as before.
-	 */
+	/** As above, then each unreported threat with an unannounced signal replaces the least urgent fully announced row. */
 	static List<String> selectThreatIds(Map<String, Integer> urgencies, Map<String, Long> firstSeen, Set<String> unannounced) {
 		List<String> ranked = new ArrayList<>(urgencies.keySet());
 		ranked.sort(Comparator.<String>comparingInt(id -> -urgencies.get(id))
@@ -480,7 +470,7 @@ public final class ThreatPerception {
 		return Math.round(value * 10.0D) / 10.0D;
 	}
 
-	/** Observation section, or null when nothing is threatening the agent (the field is then omitted). */
+	/** Null when nothing threatens the agent, so the field is omitted. */
 	public static JsonObject toJson(Snapshot snapshot) {
 		if (snapshot.entries().isEmpty()) return null;
 		JsonObject json = new JsonObject();
@@ -491,10 +481,9 @@ public final class ThreatPerception {
 			value.addProperty("type", entry.type());
 			value.addProperty("distance", entry.distance());
 			value.addProperty("bearing", entry.bearing());
-			// Height above (+) or below (-) the agent's feet, and a held ranged weapon: melee reach and cover depend on both.
+			// Height above (+) or below (-) the feet, and a held ranged weapon: melee reach and cover depend on both.
 			if (Double.isFinite(entry.dy())) value.addProperty("dy", entry.dy());
 			if (entry.holding() != null) value.addProperty("holding", entry.holding());
-			// Seen threats only: "clear", or the first block a straight line from the eye to the threat's middle meets.
 			if (entry.shot() != null) value.addProperty("shot", entry.shot());
 			value.addProperty("targeting", entry.targeting());
 			value.addProperty("swelling", entry.swelling());
@@ -506,7 +495,7 @@ public final class ThreatPerception {
 			JsonArray signals = new JsonArray();
 			entry.signals().stream().sorted().forEach(signals::add);
 			value.add("signals", signals);
-			// riskFactors stay server-side: about 90 bytes per row that no reader used.
+			// riskFactors stay server-side: no reader used them.
 			value.addProperty("risk", entry.risk());
 			value.addProperty("expectedHitDamage", entry.expectedHitDamage());
 			value.addProperty("closingSpeed", entry.trend().closingSpeed());

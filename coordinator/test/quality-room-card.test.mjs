@@ -53,6 +53,9 @@ test('a room card names two batch arms, judges pass or a count, and plans at lea
 	assert.match(roomCardProblems(CARD, { arms: ['new', 'old'], newArm: 'new', oldArm: 'new', rooms }).join(), /same arm/);
 	assert.match(roomCardProblems(CARD, { arms: ['new', 'old'], rooms }).join(), /--new ARM and --old ARM/);
 	assert.match(roomCardProblems({ ...CARD, metric: { kind: 'time' } }, { arms: ['new', 'old'], newArm: 'new', oldArm: 'old', rooms }).join(), /time to a milestone/);
+	// A count on a field the room loader does not keep is refused before play; deaths and damage are kept.
+	assert.match(roomCardProblems({ ...CARD, metric: { kind: 'count', field: 'rodsHeld', better: 'higher' } }, { arms: ['new', 'old'], newArm: 'new', oldArm: 'old', rooms }).join(), /can count only deaths, damage, seconds \(metric.field rodsHeld\)/);
+	for (const field of [undefined, 'damage']) assert.deepEqual(roomCardProblems({ ...CARD, metric: { kind: 'count', field, better: 'lower' } }, { arms: ['new', 'old'], newArm: 'new', oldArm: 'old', rooms }).filter(problem => /can count only/.test(problem)), []);
 	assert.match(roomCardProblems(CARD, { arms: ['new', 'old'], newArm: 'new', oldArm: 'old', rooms: commands(['a'], 5) }).join(), /plans 5 pairs, fewer than the card's maxPairs 20/);
 	// Planned pairs come from the two compared arms' own lines, not from the batch's first arm.
 	const perArm = (base, compared) => parseCommands(Array.from({ length: 5 }, (_, i) => [`@a.c${i + 1}:base BUILD_ONLY=${base} ${LINE}`,

@@ -50,8 +50,7 @@ export function adaptObservation(value) {
 	if (Object.hasOwn(playerSource, 'effects')) player.effects = effectFacts(playerSource.effects);
 	if (Object.hasOwn(playerSource, 'lastAttacker')) player.lastAttacker = attackerFacts(playerSource.lastAttacker);
 	for (const field of ['swimming', 'gliding', 'sprinting', 'crouching', 'onClimbable', 'inLava', 'horizontalCollision', 'verticalCollision', 'passenger']) copyBoolean(playerSource, player, field);
-	// Hazard facts, each present only while it applies: the hazard block touched (lava, fire, hot_floor), burn ticks left,
-	// seen standable exits, what last hurt the body, lava seen within 4 blocks in the last 30 s, and a seen lava flow.
+	// Each present only while it applies; lavaSeen is lava seen within 4 blocks in the last 30 s.
 	copyExtensions(playerSource, player, ['pose', 'vehicle', 'hazard', 'fireTicks', 'exits', 'hurtBy', 'lavaSeen', 'lavaFlow']);
 	Object.assign(player, threatFacts(source.threats, reachBody(source, playerSource)));
 	Object.assign(player, survivalFacts(source.survival));
@@ -165,10 +164,7 @@ export function heardFacts(value) {
 
 const THREAT_URGENCY = Object.freeze({ swelling: 3, creeper_close: 2, attacked: 2, imminent: 2, ranged_aiming: 2, targeting: 1, ranged_sight: 1 });
 
-/**
- * Healing facts as player facts: canHealNow (hurt, safe and able to eat), canEat, healFood, bestFood, safe, and the
- * debounced signals healOpportunity / lowHealthNoFood. Always present so conditions never fail.
- */
+/** Healing facts as player facts, always present so conditions never fail. */
 export function survivalFacts(value) {
 	if (value === undefined) return { canHealNow: false, bestFood: null, healOpportunity: false, lowHealthNoFood: false };
 	const source = ownDataRecord(value, 'wire observation.survival');
@@ -189,10 +185,7 @@ export function survivalFacts(value) {
 	};
 }
 
-/**
- * Server-sensed threats as player facts so watcher conditions can read them directly (threats highest risk first,
- * threat, highestRiskThreat, bestWeapon). Always present, so conditions never hit a missing member.
- */
+/** Server-sensed threats as player facts so watcher conditions can read them directly; always present. */
 export function threatFacts(value, body = null) {
 	if (value === undefined) return { threats: [], threat: null, highestRiskThreat: null, bestWeapon: null };
 	const source = ownDataRecord(value, 'wire observation.threats');
@@ -251,11 +244,7 @@ function reachBody(source, playerSource) {
 	return { feet, eyeY: feet.y + (EYE_HEIGHT[pose] ?? EYE_HEIGHT.standing), bounds };
 }
 
-/**
- * Whether a seen threat is inside vanilla melee reach: the eye within 3 blocks of its box, as the client's attack check.
- * Out of reach names how far up and across it is from the feet, so the choice of weapon or position does not wait for
- * a failed swing. No box seen, no claim.
- */
+/** Whether a seen threat is inside vanilla melee reach: the eye within 3 blocks of its box; no box seen, no claim. */
 function meleeReach(body, uuid) {
 	const box = body?.bounds.get(uuid);
 	if (!box) return {};
@@ -650,7 +639,6 @@ function boundedDataArray(value, label, maximum) {
 		return value;
 	}
 	// A plain array with exactly its indices and `length` as own keys needs one descriptor check per element.
-	// Anything else takes the exhaustive path below, which also names the failure.
 	if (Array.isArray(value) && !nodeTypes.isProxy(value) && Object.getPrototypeOf(value) === Array.prototype) {
 		const length = value.length;
 		if (length <= maximum && Reflect.ownKeys(value).length === length + 1) {

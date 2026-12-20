@@ -93,8 +93,8 @@ public final class DefaultEatRearmingVerification {
 		for (long tick = 34; tick <= 1000; tick++) {
 			check(scheduler.step(tick, Map.of("own-eat", sense(true)), RUNNING, "", false).started() == null, "generic trigger remains one-shot");
 		}
-		// Playtest: every press went to the crafting table in front of the body, so no meal ever started. A meal that runs out
-		// of maxS has failed: it waits its cooldown (the paused craft runs) instead of refiring the same tick forever.
+		// With every press going to a crafting table in front of the body, no meal starts. A meal that runs out of maxS has
+		// failed: it waits its cooldown (the paused craft runs) instead of refiring the same tick forever.
 		scheduler = new ReflexScheduler();
 		scheduler.replace(rules, 0L);
 		long maxTicks = eat.maxMs() / 50L;

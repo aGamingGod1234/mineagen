@@ -11,10 +11,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Shows the watched agent's risk view above creatures (players are decorated in {@link AvatarRendererMixin},
- * whose name tag logic runs after this). Presentation only.
- */
+/** Shows the watched agent's risk view above creatures; players are decorated in {@link AvatarRendererMixin}. */
 @Mixin(EntityRenderer.class)
 abstract class EntityRendererRiskMixin {
 	@Inject(method = "extractRenderState(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/client/renderer/entity/state/EntityRenderState;F)V",

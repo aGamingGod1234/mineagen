@@ -8,9 +8,8 @@ import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.world.entity.Entity;
 
 /**
- * The 26.3 first-person view extracts a body that vanilla requires to be an avatar. Checks the agent's body is used
- * when it is one, and that a plain state (what EntityCulling returns for an entity it thinks is hidden) or a missing
- * agent falls back to the operator's own body instead of reaching vanilla's crash.
+ * 26.3 vanilla requires the first-person body to be an avatar: use the agent's body when it is one, and fall back to
+ * the operator's own for a plain state (EntityCulling's hidden entity) or a missing agent instead of crashing.
  */
 public final class PovAvatarCompatVerification {
 	private static int checks;

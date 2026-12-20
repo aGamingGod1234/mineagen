@@ -154,8 +154,7 @@ public final class AgentLifecycleReducer {
 	}
 
 	public static AgentTransition beginAction(AgentRecord current, long revision, long nowEpochMs) {
-		// Parked goal (idle, completed, paused or error): the model still owns its body, like a player. A body
-		// action runs detached from any goal, so the lifecycle and revision stay exactly as they are.
+		// A parked goal's body still belongs to the model: a body action runs detached, so lifecycle and revision stay put.
 		if (isDetachedActionState(current.state())) {
 			requireRevision(current, revision);
 			return transition(current, current, false, false);
@@ -421,18 +420,15 @@ public final class AgentLifecycleReducer {
 		}
 	}
 
-	/** States without an active task in which the model may still defend itself (fight, flee, eat, equip...). */
+	/** States without a task in which the model may still defend itself. */
 	public static boolean isDetachedActionState(AgentLifecycleState state) {
 		return state == AgentLifecycleState.IDLE || state == AgentLifecycleState.COMPLETED
 				|| state == AgentLifecycleState.PAUSED || state == AgentLifecycleState.ERROR;
 	}
 
 	/**
-	 * Self-preservation actions an agent without a task may take: fight or flee, eat or drink, raise a shield or
-	 * totem, equip armor and weapons, move away and look, and pick up food after a hunt. Breaking is allowed only for
-	 * food plants (see {@link #isFoodHarvest}); the bridge also limits control frames (no attack or use) and checks the
-	 * live food target. Placing, crafting, containers, chat and other work still need a task the model adopted
-	 * (takeTask), so nobody can steer the body around it.
+	 * Self-preservation an agent without a task may take: fight, flee, eat, shield, equip, move, and break food plants
+	 * only (see {@link #isFoodHarvest}). Placing, crafting, containers and chat need an adopted task.
 	 */
 	public static boolean isSelfPreservationAction(dev.agaminggod.mineagen.protocol.ActionType type) {
 		return switch (type) {
@@ -443,7 +439,7 @@ public final class AgentLifecycleReducer {
 		};
 	}
 
-	/** Blocks that are food when broken (crops, melons). Berries are picked by right-click instead, as in vanilla. */
+	/** Food when broken; berries are picked by right-click instead, as in vanilla. */
 	public static final java.util.Set<String> FOOD_PLANT_BLOCKS = java.util.Set.of("minecraft:wheat", "minecraft:carrots",
 			"minecraft:potatoes", "minecraft:beetroots", "minecraft:melon");
 

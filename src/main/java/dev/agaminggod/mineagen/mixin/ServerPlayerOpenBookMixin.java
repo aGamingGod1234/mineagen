@@ -9,10 +9,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** A taken-over agent opening a book opens the editor or reader on the operator's client, as on its own client. */
+/** A taken-over agent opening a book opens the editor or reader on the operator's client. */
 @Mixin(ServerPlayer.class)
 abstract class ServerPlayerOpenBookMixin {
-	// TAIL: a written book's components are resolved by then, as the reader expects.
+	// TAIL: a written book's components are resolved by then.
 	@Inject(method = "openItemGui", at = @At("TAIL"))
 	private void mineagen$showOperatorBook(ItemStack book, InteractionHand hand, CallbackInfo callback) {
 		PovUiForwarder.bookOpened((ServerPlayer) (Object) this, book, hand);

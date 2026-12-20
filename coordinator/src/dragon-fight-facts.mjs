@@ -62,7 +62,6 @@ const MELEE_DAMAGE = Object.freeze({ netherite_sword: 8, netherite_axe: 10, diam
 // fight_target picks a sword before an axe; the facts name the weapon it would swing.
 const meleeRank = id => (id.endsWith('_sword') ? 100 : 0) + MELEE_DAMAGE[id];
 
-/** The carried weapon a head hit would use and its damage, or null when none is carried. */
 function carriedMelee(observation) {
 	if (observation?.continuity?.rememberedSections?.includes('inventory')) return null;
 	const ids = (Array.isArray(observation?.inventory?.items) ? observation.inventory.items : [])
@@ -173,8 +172,7 @@ function crystalEntry(row, player) {
 
 // The End island's surface stays below this; feet above it stand on something built, most often a shooting column.
 export const END_HIGH_FEET_Y = 75;
-// Measured on a 47-block 1x1 cobblestone column (y104 to y57, iron pickaxe). With the water catch armed, descents that
-// poured the bucket on the column top fell with it empty.
+// Measured on a 47-block 1x1 cobblestone column (y104 to y57, iron pickaxe).
 export const HIGH_DESCENT_FACTS = 'High above the island on a column you built: come down by mining it under you. First have a water_bucket in hotbar or offhand (inventory slots 9-35 do not count: move one there with select_tool); without one, shaft digs two columns wide, which a 1x1 column does not have, so throw an ender pearl down to the island floor instead. With the bucket in reach, use dig_to {"pattern":"shaft","y":G,"maxShaftY":G}, where G is the ground feet y at the column foot (a 47-block cobblestone column took 51 s with a pickaxe and no damage). A maxShaftY above y turns the dig sideways into the open air beside the column. Never pour the water bucket on your own column top or at your feet up there: the water pushes you off the edge and leaves the bucket empty, so the fall catch has no water to place (from y105-111, 3 of 3 such pours fell to death).';
 
 // MINEAGEN_END_HIGH_DESCENT=off leaves the high-column descent advice out (switch end.highDescent).

@@ -36,7 +36,7 @@ import path from 'node:path';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { collectRuns, fisher } from './lib/benchmark-score.mjs';
-import { ROOM_RULES_FILE, copyNumber, copyOrder, exitCodeLine, frozenRoomRules, parseCommands, repeatGroup, roomRulesFrom } from './lib/room-batch-core.mjs';
+import { ROOM_RULES_FILE, copyNumber, copyOrder, exitCodeLine, frozenRoomRules, parseCommands, repeatGroup, roomRulesFrom, roomRulesHash } from './lib/room-batch-core.mjs';
 import { NOT_A_GAIN, cardHash, cardProblems, correlatedPair, cost, countedOutcome, fixedSampleSize, goodBase, judgeSequence, makeRule, operating, withUnknownRuns } from './lib/sequential.mjs';
 
 const EXIT = { PASS: 0, FAIL: 1, WORSE: 1, HOPELESS: 1, INCONCLUSIVE: 2, RUNNING: 3 };
@@ -141,6 +141,9 @@ async function batchRoomRules(source, file) {
 	if (!file) return null;
 	const rules = roomRulesFrom(JSON.parse(await readFile(file, 'utf8')));
 	if (!rules) throw new Error(`--room-rules ${file}: a benchmark-rooms.json ({ rooms: [...] }) or a benchmark plan.json ({ roomDefinitions: [...] })`);
+	// A batch that froze its rules names their hash in batch.json: with its room-rules.json gone, only those same rules judge it.
+	const named = (await readFile(path.join(source, 'batch.json'), 'utf8').then(JSON.parse, () => null))?.roomRules;
+	if (named && roomRulesHash(rules) !== named) throw new Error(`${source} froze its rules (batch.json names ${String(named).slice(0, 12)}) and its ${ROOM_RULES_FILE} is gone: --room-rules ${file} holds other rules, so it cannot judge this batch`);
 	console.error(`note: exit-code rooms judged by the rules in ${file}, named for a batch that froze none`);
 	return rules;
 }
@@ -236,8 +239,14 @@ function passValue(v) {
  * come after every planned copy, by room and copy number, read only once the batch ended. So each reading extends the
  * one before it.
  */
+/** The run fields a room card can judge: the ones collectRuns keeps. */
+export const ROOM_FIELDS = ['deaths', 'damage', 'seconds'];
+
 export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 	if (metric.kind === 'time' && !metric.field) throw new Error('a time card on rooms names the measured row field (metric.field, for example seconds)');
+	// The room loader (collectRuns) keeps only these fields of a run; any other would read every pair unknown.
+	const field = metric.kind === 'pass' ? null : metric.field ?? 'deaths';
+	if (field && !ROOM_FIELDS.includes(field)) throw new Error(`a room card can judge only ${ROOM_FIELDS.join(', ')} (metric.field ${field}): room runs carry no other field yet (keeping a fixture's own fields is next work); judge it from a rows file instead`);
 	const value = run => {
 		if (!run || !['PASS', 'FAIL'].includes(run.verdict)) return undefined;
 		if (metric.kind === 'pass') return run.verdict === 'PASS';

@@ -119,7 +119,6 @@ test('the view asks only for the food row on the surface with a stone pickaxe, a
 	await views.observe(r, at(3000, [it('stone_pickaxe'), it('cooked_beef', 2)]));
 	assert.match(views.continuity(r).route, /^usual next step: look for .* before going down/);
 	assert.equal(views.descentStock(r)?.item, 'cooked_beef');
-	// A hunt that came back short with nothing in view releases the row, and the gate with it.
 	assert.equal(views.noteFoodHandback(r, { kind: 'obtain', arguments: { item: 'cooked_beef', count: stock.count } }, { state: 'TIMED_OUT', reasonCode: 'OBTAIN_TIMEOUT' }), true);
 	await views.observe(r, at(4000, [it('stone_pickaxe'), it('cooked_beef', 2)]));
 	assert.equal(views.descentStock(r), null);

@@ -380,7 +380,6 @@ export class ArenaScriptInterpreter {
 			this.#yield = null;
 			this.#terminal = true;
 			this.#lifecycle = 'PAUSED';
-			// The model reads only the message, so it names what failed and where (line:column, as compiler diagnostics do).
 			const location = this.#lastNode === null ? null : this.#compiled.stepLocations.get(stepIdFor(this.#lastNode)) ?? null;
 			if (error instanceof ArenaScriptError) throw locatedError(error, location);
 			const detail = boundedDiagnosticText(typeof error?.message === 'string' && error.message.length > 0 ? error.message : 'execution failed', 240);
@@ -555,8 +554,7 @@ export class ArenaScriptInterpreter {
 		// A function value is opaque: its closure record is interpreter state, not data.
 		if (isArenaFunction(object) || object === TRY_RESULT_FUNCTION) throw this.#error('UNKNOWN_MEMBER', `ArenaScript UNKNOWN_MEMBER: functions have no member ${name}`, node);
 		if (Object.hasOwn(object, name)) return this.#values.push(object[name]);
-		// A key this record lacks reads null, as JavaScript reads undefined: optional facts (hazard, fire, lavaFlow)
-		// appear only while they apply, so a guard over them must not end the program on a quiet sample.
+		// A key this record lacks reads null: optional facts (hazard, fire, lavaFlow) appear only while they apply.
 		this.#values.push(null);
 	}
 
@@ -816,11 +814,9 @@ export class ArenaScriptInterpreter {
 	}
 
 	#trackDeterministicFailure(waiting, result, evidence = null) {
-		// Waiting does not establish a new approach. Keep a failed action's streak
-		// so a wait/retry loop yields to the selected model after another failure.
+		// Waiting does not establish a new approach: a wait/retry loop yields to the selected model after another failure.
 		if (waiting.primitive === 'wait' && result.state === 'SUCCEEDED') return null;
-		// Any run of failures with no success in between is a loop making no progress,
-		// even when it alternates targets or codes (e.g. mining two cleared blocks in turn).
+		// Any run of failures with no success in between is a loop making no progress, even when it alternates targets or codes.
 		if (result.state === 'SUCCEEDED') this.#failureStreak = 0;
 		else if (result.state === 'FAILED' || result.state === 'TIMED_OUT') this.#failureStreak += 1;
 		if (this.#failureStreak >= NO_PROGRESS_FAILURE_LIMIT) {
@@ -1337,7 +1333,6 @@ export function breakOutcomeScriptEvidence(result) {
 		...(outcome.blocks > 0 && typeof outcome.noDropsSeen === 'boolean' ? { noDropsSeen: outcome.noDropsSeen } : {}) };
 }
 
-/** Optional body evidence for authored failure handling and existing failure-limit decisions. */
 function actionResultEvidence(result) {
 	if (result === null || typeof result !== 'object') return null;
 	const { noEffect, pose, detail, correctTool, noDropsSeen, held } = result;
@@ -1508,8 +1503,7 @@ function canonicalize(value, { errorCode, invalidCode, label, maxBytes, requireN
 	return root.value;
 }
 
-// Labels only appear in error messages, so nodes carry their parent and key and the
-// dotted path is materialised on a throwing path instead of once per visited key.
+// Labels only appear in error messages, so the dotted path is materialised on a throwing path, not once per visited key.
 function canonicalLabel(node, key) {
 	const suffix = key === undefined ? '' : `.${key}`;
 	return node.parent === null ? `${node.key}${suffix}` : `${canonicalLabel(node.parent, node.key)}${suffix}`;
@@ -1538,8 +1532,7 @@ function createCanonicalNode(value, parent, key, depth, state, options) {
 	return { value: target, source: value, target, parent, key, depth, array: false, container: true };
 }
 
-// Mirrors ownDataEntries for the canonicalisation walk, returning parallel key and value
-// arrays so records visited by the walk do not allocate an entry pair per key.
+// Mirrors ownDataEntries, returning parallel key and value arrays so the walk allocates no entry pair per key.
 function recordDataValues(node, requireNullPrototype, errorCode) {
 	const value = node.source;
 	const prototype = Object.getPrototypeOf(value);
@@ -1558,8 +1551,7 @@ function recordDataValues(node, requireNullPrototype, errorCode) {
 	return { keys, values };
 }
 
-// Every element is validated before any of them is accounted for, so an unsafe array is
-// still reported as unsafe rather than as whichever limit its earlier elements exhausted.
+// Every element is validated first, so an unsafe array is reported as unsafe rather than as an exhausted limit.
 function arrayDataValues(node, errorCode) {
 	const value = node.source;
 	if (nodeTypes.isProxy(value) || value.length > CANONICAL_LIMITS.arrayLength) throw executionError(errorCode, `ArenaScript ${errorCode}: unsafe ${canonicalLabel(node)}`);
@@ -1584,8 +1576,7 @@ function addCanonicalBytes(value, state, maxBytes, errorCode) {
 	if (state.bytes > maxBytes) throw limitError(errorCode, 'bytes');
 }
 
-// An array index key contributes exactly its decimal digits, so accounting for it never
-// has to materialise the key as a string.
+// An array index key contributes exactly its decimal digits.
 function addCanonicalIndexBytes(index, state, maxBytes, errorCode) {
 	state.bytes += index < 10 ? 1 : index < 100 ? 2 : index < 1000 ? 3 : String(index).length;
 	if (state.bytes > maxBytes) throw limitError(errorCode, 'bytes');

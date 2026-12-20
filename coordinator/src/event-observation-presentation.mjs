@@ -5,8 +5,7 @@ const DEAD_PLAYER_FIELDS = ['dead', 'health', 'maxHealth', 'x', 'y', 'z', 'yaw',
 // What the adapter fills in when the server sent no survival section (full health, nothing to report).
 const SURVIVAL_UNOBSERVED = { canHealNow: false, bestFood: null, healOpportunity: false, lowHealthNoFood: false };
 
-// safe, canHealNow and healOpportunity are verdicts computed from facts the wake already shows (health, burning,
-// lava, threats, carried food); a player sees those facts, not a label, and a stale label can contradict them.
+// A player sees the facts these verdicts come from, not a label, and a stale label can contradict them.
 const VERDICT_LABELS = ['safe', 'canHealNow', 'healOpportunity'];
 
 /** Wake healing facts without the verdict labels; scripts and observe keep them. */
@@ -51,8 +50,7 @@ export function presentEventObservation(observation, { inventoryLimit = 32 } = {
  }
  const result = { ...observation, player, ...(interaction === undefined ? {} : { interaction }) };
  if (dead) {
-  // Omit the historical inventory only when recovery supplies all of its stack counts.
-  // Sounds the body heard before dying are stale too.
+  // Omit the historical inventory only when recovery supplies all of its stack counts; sounds heard before dying are stale too.
   const lost = observation.recovery?.lastLostInventory;
   const counts = rows => {
    const totals = new Map();

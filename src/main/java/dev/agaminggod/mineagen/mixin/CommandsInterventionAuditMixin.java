@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Console, RCON, player and command-block commands all dispatch here; the audit classifies their parsed node path. */
+/** Console, RCON, player and command-block commands all dispatch here. */
 @Mixin(Commands.class)
 abstract class CommandsInterventionAuditMixin {
 	@Inject(method = "performCommand", at = @At("HEAD"))

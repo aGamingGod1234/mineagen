@@ -112,8 +112,7 @@ async function runWindowsAclRepair({ target, directory, sid, script }) {
 	const argumentsText = [target, sid, directory ? 'directory' : 'file']
 		.map((value) => `'${value.replaceAll("'", "''")}'`).join(' ');
 	const encoded = Buffer.from(`& {\n${script}\n} ${argumentsText}`, 'utf16le').toString('base64');
-	// Resolve Windows PowerShell from the system directory, never through PATH: a restricted or hostile PATH must not
-	// decide which program sets a credential's ACL (the coordinator may run with a provider-only PATH).
+	// Resolve Windows PowerShell from the system directory, never through PATH: a hostile PATH must not decide which program sets a credential's ACL.
 	const systemRoot = process.env.SystemRoot ?? process.env.windir ?? 'C:\\Windows';
 	const powershell = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 	const { stdout } = await execFile(powershell, [
@@ -133,7 +132,6 @@ function windowsAclRepairScript() {
 		'$security = if ($Kind -eq "directory") { New-Object System.Security.AccessControl.DirectorySecurity } else { New-Object System.Security.AccessControl.FileSecurity }',
 		'$security.SetSecurityDescriptorSddlForm("D:P(A;$inheritance;FA;;;$Sid)", $section)',
 		'if ($Kind -eq "directory") { [System.IO.Directory]::SetAccessControl($Target, $security) } else { [System.IO.File]::SetAccessControl($Target, $security) }',
-		// A pwsh parent can expose modules incompatible with Windows PowerShell.
 		// Read back through the same .NET API family used to write the DACL.
 		'$verified = if ($Kind -eq "directory") { [System.IO.Directory]::GetAccessControl($Target, $section) } else { [System.IO.File]::GetAccessControl($Target, $section) }',
 		'$rules = @($verified.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object {',

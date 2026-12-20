@@ -660,7 +660,6 @@ public final class ProtocolCodec {
 		if (present(command, "stopWhenSeen")) requireIdentifier(command, "stopWhenSeen");
 		if (present(command, "minHealth")) requireFiniteRange(command, "minHealth", 0.0D, 20.0D);
 		if (present(command, "fightThrough")) requireBoolean(command, "fightThrough");
-		// travel.retraceFightThrough (default off) lets the walking legs of a retrace fight through.
 		if (present(command, "fightThrough") && command.get("fightThrough").getAsBoolean() && present(command, "retrace") && command.get("retrace").getAsBoolean()
 				&& !dev.agaminggod.mineagen.server.Switches.get("travel.retraceFightThrough")) {
 			throw invalidField("fightThrough does not apply to retrace:true");
@@ -827,12 +826,12 @@ public final class ProtocolCodec {
 		requireUuid(arguments, FIELD_TARGET_ID);
 		requireDuration(arguments, FIELD_DRAW_DURATION_MS);
 		boolean untilDead = arguments.has("untilDead") && requireBoolean(arguments, "untilDead");
-		// untilItem+untilCount runs the fight_until engine with the bow; its timeout is the skill's (default 180 s, max 600 s).
+		// untilItem+untilCount runs fight_until with the bow; its timeout is the skill's (default 180 s, max 600 s).
 		if (validateUntilCount(arguments)) {
 			if (arguments.has(FIELD_TIMEOUT_MS)) requireDuration(arguments, FIELD_TIMEOUT_MS);
 			if (arguments.has(FIELD_FLEE_AT_HEALTH)) requireFiniteRange(arguments, FIELD_FLEE_AT_HEALTH, 0.0D, 2048.0D);
 			if (arguments.has("collect")) requireBoolean(arguments, "collect");
-		// untilDead keeps shooting one target; its timeout defaults to 20 s and is capped at 60 s.
+		// untilDead keeps shooting one target; its timeout defaults to 20 s, capped at 60 s.
 		} else if (untilDead) {
 			if (arguments.has(FIELD_TIMEOUT_MS)) requireIntegralRange(arguments, FIELD_TIMEOUT_MS, ProtocolConstants.MIN_DURATION_MS, 60_000L);
 			if (arguments.has(FIELD_FLEE_AT_HEALTH)) requireFiniteRange(arguments, FIELD_FLEE_AT_HEALTH, 0.0D, 2048.0D);
@@ -869,7 +868,7 @@ public final class ProtocolCodec {
 		if (item != count) throw invalidField("untilItem and untilCount go together");
 		if (present(command, "roof")) {
 			requireBoolean(command, "roof");
-			// roof:false on a single-target fight keeps the open fight (no spawner hold wall-in for a blaze at a spawner).
+			// roof:false on a single-target fight keeps the open fight (no spawner wall-in).
 			if (!item && command.get("roof").getAsBoolean()) throw invalidField("Field 'roof':true applies only with untilItem and untilCount");
 		}
 		if (!item) return false;
@@ -902,7 +901,6 @@ public final class ProtocolCodec {
 		if (present(command, FIELD_TIMEOUT_MS)) requireDuration(command, FIELD_TIMEOUT_MS);
 	}
 
-	/** Item IDs select the same weapon families as the short names. */
 	public static String fightUntilWeapon(String weapon) {
 		if ("minecraft:bow".equals(weapon)) return "bow";
 		if ("axe".equals(weapon) || weapon.matches("(?:minecraft:)?(?:wooden|stone|copper|iron|golden|diamond|netherite)_(?:sword|axe)"))

@@ -50,7 +50,6 @@ public final class CoordinatorVoiceEndpointVerification {
 			action.run();
 			throw new AssertionError(label + ": expected IllegalArgumentException");
 		} catch (IllegalArgumentException expected) {
-			// Expected.
 		}
 	}
 

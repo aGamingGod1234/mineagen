@@ -1,5 +1,5 @@
 // One definition, shared by every fact store, of where a remembered fact came from, which evidence may change it, and
-// which lifecycle changes end it. Stores keep their own data and bounds; they ask here instead of deciding again.
+// which lifecycle changes end it.
 import { randomUUID } from 'node:crypto';
 import { blockContradictionEvidence, observedBlocks } from './seen-resource-facts.mjs';
 
@@ -9,7 +9,7 @@ import { blockContradictionEvidence, observedBlocks } from './seen-resource-fact
  */
 export const SOURCES = Object.freeze(['seen', 'did', 'inferred', 'told']);
 
-/** A sample of a dead body: death, a dead phase, zero health or a dead status. Nothing in it describes a live body. */
+/** A sample of a dead body: death, a dead phase, zero health or a dead status. */
 export function deadSample(observation) {
 	const player = currentSection(observation, 'player') ? observation?.player ?? {} : {};
 	return player.dead === true || (Number.isFinite(player.health) && player.health <= 0) || observation?.continuity?.phase === 'dead' || observation?.status === 'PLAYER_DEAD';
@@ -124,7 +124,6 @@ export function directBlockEvidence(observation) {
 	return cells;
 }
 
-/** The directly observed block that disproves a remembered `blockId` at `cell`, or null. */
 export function disprovingBlock(cells, cell, blockId, same = (left, right) => left === right) {
 	const seen = cells.get(cellKey(cell));
 	return seen !== undefined && !same(seen.blockId, blockId) ? seen : null;
@@ -274,7 +273,6 @@ export class FactLifecycle {
 	get deaths() { let total = 0; for (const count of this.#origins.values()) total += count; return total; }
 	get dimension() { return this.#dimension; }
 
-	/** A point to compare later state against, for facts written now (the working intent, for example). */
 	mark() { return { deaths: this.deaths, ...(this.#dimension === null ? {} : { dimension: this.#dimension }), session: this.#session }; }
 
 	/** What happened since `mark`: deaths since, the dimension then and now, and whether the coordinator restarted. */

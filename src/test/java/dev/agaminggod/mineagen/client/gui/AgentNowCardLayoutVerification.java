@@ -1,10 +1,7 @@
 package dev.agaminggod.mineagen.client.gui;
 
 import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
-/**
- * The control center's Now card has a place on every layout: the context rail when it is wide, a strip under the
- * roster when it is narrow (1080p at GUI scale 3 is 640x360, at scale 4 480x270), and the Manage page.
- */
+/** The Now card has a place on every layout: the context rail when wide, a strip under the roster when narrow, and Manage. */
 public final class AgentNowCardLayoutVerification {
 	private AgentNowCardLayoutVerification() {
 	}

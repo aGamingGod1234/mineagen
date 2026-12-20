@@ -104,8 +104,7 @@ public final class EscapeVerification {
 				"a ceiling over part of the body's box still blocks the takeoff");
 		// Already as high as the step needs: nothing to check.
 		check(ServerEscapeController.takeoffClear(0.2, 0.8, 0.2, 0.8, 66.9, 65, at -> true), "a body already high enough needs no headroom check");
-		// The water-exit climb (test-water-exit-live, 23 Nov): a ledge top up to 0.875 over the water's top face climbed from
-		// every start; 0.9375 never did.
+		// The water-exit climb: a ledge top up to 0.875 over the water's top face is climbed; 0.9375 never is.
 		check(SwimPlanning.climbsOut(64.875, 64), "a ledge 0.875 over the water is climbed (measured)");
 		check(!SwimPlanning.climbsOut(64.9375, 64), "a ledge 0.9375 over the water is not (measured)");
 		check(SwimPlanning.climbsOut(64, 64) && SwimPlanning.climbsOut(63.5, 64), "a bank level with or under the water's top is climbed");

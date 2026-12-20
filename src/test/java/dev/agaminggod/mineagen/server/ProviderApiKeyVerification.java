@@ -37,7 +37,7 @@ public final class ProviderApiKeyVerification {
 			catch (ProviderApiKeyStore.LocalOnlyException wrongOrder) { throw new AssertionError("operator permission must be checked before locality"); }
 			catch (IllegalArgumentException denied) { check(denied.getMessage().contains("Operator"), "operator check comes first"); }
 
-			// A. Local only: a non-host or non-memory sender is refused before validation and before any file access.
+			// Local only: a non-host or non-memory sender is refused before validation and before any file access.
 			check(ProviderApiKeyStore.localHost(false, true, true), "integrated host over memory connection is local");
 			check(!ProviderApiKeyStore.localHost(true, true, true), "dedicated server is never local");
 			check(!ProviderApiKeyStore.localHost(false, false, true), "LAN guest is not the host");
@@ -91,7 +91,7 @@ public final class ProviderApiKeyVerification {
 			check(row.apiKeyLabel().equals("API key ····1234"), "stored key label is masked");
 			check(!new ProviderApiKeyPayload("codex", key).toString().contains(key), "payload diagnostics never echo key");
 
-			// B. Versioned protected format round-trips through an injected protector.
+			// The versioned protected format round-trips through an injected protector.
 			FakeProtector fake = new FakeProtector("test", key);
 			ProviderApiKeyStore.protector = fake;
 			check(ProviderApiKeyStore.suffix(root, "codex").equals("1234"), "an old plain file still loads with a protector active");

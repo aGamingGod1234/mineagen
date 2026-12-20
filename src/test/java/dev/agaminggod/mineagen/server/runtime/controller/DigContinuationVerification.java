@@ -40,8 +40,7 @@ public final class DigContinuationVerification {
 			check(ServerDigController.sealFluidsOption(JsonParser.parseString("{\"y\":-55}").getAsJsonObject()), "sealFluids defaults on when the call leaves it out"); n++;
 			check(!ServerDigController.sealFluidsOption(JsonParser.parseString("{\"y\":-55,\"sealFluids\":false}").getAsJsonObject()), "explicit sealFluids:false opts out"); n++;
 			net.minecraft.world.level.block.state.BlockState stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
-			// Tool tags are not bound here, so vanilla's numbers stand in: a wooden pickaxe mines stone in ceil(1.5*30/2) = 23
-			// ticks; by hand it takes 150 (stone) or 40 (netherrack, checked in TravelVerification).
+			// Tool tags are not bound here, so vanilla's numbers stand in: a wooden pickaxe mines stone in 23 ticks, a hand in 150.
 			check(TravelBuilder.maximumTunnelMineTicks(stone) >= 23, "travel_to tunnels stone with a wooden pickaxe (23 ticks)"); n++;
 			check(TravelBuilder.mineTicks(net.minecraft.world.item.ItemStack.EMPTY, stone, 1.5F) > TravelBuilder.maximumTunnelMineTicks(stone),
 					"travel_to does not tunnel stone by hand"); n++;

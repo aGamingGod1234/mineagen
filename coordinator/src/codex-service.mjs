@@ -55,8 +55,7 @@ export class CodexService {
 	#startupSchedule;
 	#startupCancelSchedule;
 	#observationViewSession;
-	// Account failover: the sign-in homes this service may run on, the one in use, and when each blocked one is worth
-	// trying again. Every switch starts a new source generation; each agent remembers the generation it was created on.
+	// Account failover: every switch starts a new source generation; each agent remembers the generation it was created on.
 	#failoverHomes;
 	#sourceIndex = 0;
 	#sourceGeneration = 0;
@@ -71,7 +70,7 @@ export class CodexService {
 		this.#startupSchedule = dependencies.startupSchedule ?? setTimeout;
 		this.#startupCancelSchedule = dependencies.startupCancelSchedule ?? clearTimeout;
 		if (typeof this.#startupSchedule !== 'function' || typeof this.#startupCancelSchedule !== 'function') throw new TypeError('Codex startup timeout dependencies must be functions');
-		this.#transport = dependencies.transport ?? new CodexStdioTransport(this.#config.launchProfile);
+		this.#transport = dependencies.transport ?? (dependencies.transportFactory ?? ((profile) => new CodexStdioTransport(profile)))(this.#config.launchProfile);
 		if (typeof this.#transport.on === 'function') {
 			this.#transport.on('diagnostic', (message) => {
 				try { console.error(`[codex-app-server] ${sanitizeDiagnosticText(message, { maxBytes: 4_096 })}`); } catch { /* diagnostics cannot interrupt provider work */ }
@@ -362,8 +361,7 @@ export class CodexService {
 	}
 
 	async #startOnce(attempt) {
-		// Preparation belongs to the same bounded attempt as transport startup.
-		// Its late continuation must not rewrite a successor's launch environment.
+		// Preparation's late continuation must not rewrite a successor's launch environment.
 		const transportStart = Promise.resolve().then(async () => {
 			// The app-server of the sign-in just switched away from finishes stopping before this one starts.
 			await this.#switchStopping;
@@ -439,11 +437,8 @@ export class CodexService {
 	}
 
 	/**
-	 * Account failover after RATE_LIMITED or PROVIDER_NOT_AUTHENTICATED: the sign-in in use is blocked until retryAtEpochMs and
-	 * the service moves to the next unblocked one. A failure from a session created before the latest switch only reports it
-	 * (two bots failing together switch once). The switch ends every session and stops the app-server synchronously, so two
-	 * failures handled back to back never both switch. With every sign-in blocked nothing switches; retryAtEpochMs says when
-	 * the first is worth trying again. Sign-ins are numbered from 1, never named.
+	 * Account failover after RATE_LIMITED or PROVIDER_NOT_AUTHENTICATED. A failure from a session created before the latest switch only
+	 * reports it (two bots failing together switch once). Sign-ins are numbered from 1, never named.
 	 */
 	failover({ agentId = null, code, retryAtEpochMs = null, now = Date.now() } = {}) {
 		const sources = this.credentialSourceCount;
@@ -501,10 +496,7 @@ export class CodexService {
 		return listCodexModels(this.#transport, { signal });
 	}
 
-	/**
-	 * The signed-in account (email, plan) and its current rate-limit windows and credits, read through the running
-	 * app-server. Read-only; null until the app-server has started.
-	 */
+	/** Read-only; null until the app-server has started. */
 	async readAccount({ timeoutMs = 10_000 } = {}) {
 		if (!this.#started) return null;
 		const [account, limits] = await Promise.allSettled([
@@ -597,11 +589,9 @@ export class SharedCodexAgent {
 			this.#midTurnRotation = true;
 		}
 		if (this.#controlProtocol === 'native_tools') {
-			// Keep the latest observed counter even between turns. An absent baseline
-			// stays unknown; a newly attached session does not imply a zero bill.
+			// An absent baseline stays unknown; a newly attached session does not imply a zero bill.
 			this.#onNativeNotification = ({ method, params }) => {
-				// Context may compact while no turn collector is attached. Fence pending
-				// deliveries immediately for the entire thread lifetime.
+				// Context may compact while no turn collector is attached.
 				if (params?.threadId === this.#threadId && isContextCompaction(method, params)) this.#observationViews.reset();
 				if (this.#active === null && this.#interruptedTurnsCarried === 0 && method === 'thread/tokenUsage/updated' && params?.threadId === this.#threadId) {
 					this.#nativeUsageTotal = codexTokenUsage(params?.tokenUsage?.total);
@@ -1069,8 +1059,7 @@ export class SharedCodexAgent {
 			return result;
 		} catch (error) {
 			if (['PLANNING_TIMEOUT', 'PROVIDER_SETTINGS_MISMATCH', 'TURN_NOTIFICATION_OVERFLOW', 'TOOL_RESPONSE_DELIVERY_FAILED'].includes(error?.code)) {
-				// Overflow abandons collection, not the provider turn. Retire its
-				// accepted ID (or fence the late start) before releasing ownership.
+				// Overflow abandons collection, not the provider turn.
 				try { await this.interrupt(); } catch {}
 			}
 			if (!active.modelObserved) this.#observationViews.forgetEventView();
@@ -1080,8 +1069,7 @@ export class SharedCodexAgent {
 		} finally {
 			signal?.removeEventListener('abort', abort);
 			silenceDeadline.dispose();
-			// A turn with no counter evidence creates a gap. Do not charge its
-			// unobserved usage to the next turn by retaining an older baseline.
+			// Do not charge a turn's unobserved usage to the next turn by retaining an older baseline.
 			const evidence = active.collector.snapshot();
 			// A counter after collector settlement cannot repair this turn's missing
 			// attribution, but it is a valid baseline for the next observed interval.
@@ -1411,8 +1399,7 @@ function boundedFactCandidate(value, depth = 0, budget = { nodes: 32_768 }) {
 export function presentNativeToolResult(value, tool, views = new ModelObservationViews()) {
 	const adjusted = toolAdjustments(tool);
 	if (adjusted === undefined) return presentNativeToolResultText(value, tool, views, 0);
-	// Tell the model which of its arguments were bounded, so the next call is right. The note's bytes are
-	// reserved before compaction so the final text stays within the result limit.
+	// The note's bytes are reserved before compaction so the final text stays within the result limit.
 	const reserve = Buffer.byteLength(annotateAdjustments('{}', adjusted), 'utf8');
 	const presented = presentNativeToolResultText(value, tool, views, reserve);
 	const [first, ...rest] = presented.response.contentItems;
@@ -1545,8 +1532,7 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 	const providerEvent = (event, fields) => safeVerbose(onVerbose, 'provider_event', JSON.stringify({ event, ...fields }));
 	const respond = async (id, response, metadata) => {
 		let measurement = null;
-		// Capture the exact presented response, excluding its RPC envelope. A lost
-		// diagnostic must never be mistaken for a rejected transport delivery.
+		// A lost diagnostic must never be mistaken for a rejected transport delivery.
 		if (metadata !== null) {
 			try {
 				measurement = toolResponses.begin({ ...metadata, success: response.success, serializedResponse: JSON.stringify(response) });
@@ -1625,7 +1611,7 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 		if (isNativeBodyTool(tool)) queuedBodyTools.add(bodyToken);
 		const timing = { callId: params.callId, toolName: params.tool, schedulingClass, requestArrivedAt };
 		// Instrumentation is read-only and cannot reject execution or delivery.
-		const reportTiming = metadata => { try { Promise.resolve(onToolTiming({ ...timing, ...metadata })).catch(() => {}); } catch { /* diagnostics only */ } };
+		const reportTiming = metadata => { try { Promise.resolve(onToolTiming({ ...timing, ...metadata })).catch(() => {}); } catch { } };
 		reportTiming({ phase: 'tool_queued' });
 		unfinishedTools += 1;
 		let counted = true;

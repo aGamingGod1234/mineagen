@@ -206,7 +206,6 @@ export class SpendLedger {
 			catch (error) {
 				if (error.code !== 'EEXIST') throw error;
 				// Never reclaim by age or PID: either can mistake a live owner for a dead one.
-				// An abandoned lock requires an operator to establish ownership before removing it.
 				if (performance.now() >= deadline) throw new Error(`Spend ledger ${this.#file} stayed locked for ${this.#lockTimeoutMs} ms`);
 				await new Promise(resolve => setTimeout(resolve, 25));
 				continue;

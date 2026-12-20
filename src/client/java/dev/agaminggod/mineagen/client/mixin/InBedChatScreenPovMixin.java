@@ -9,10 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Leave Bed (and Escape) send STOP_SLEEPING for the local player. During a takeover the sleeping body is the agent,
- * so the request goes to the server as the operator action that relays the same packet into the agent's connection.
- */
+/** During a takeover Leave Bed (and Escape) go to the server as an operator action that wakes the agent instead. */
 @Mixin(InBedChatScreen.class)
 abstract class InBedChatScreenPovMixin {
 	@Inject(method = "sendWakeUp", at = @At("HEAD"), cancellable = true)

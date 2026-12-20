@@ -13,11 +13,7 @@ import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 
-/**
- * Wave-2 drop-ahead: a control result names the seen edge along the view heading. In final-3 the agents scanned four
- * headings with control turns at a basalt-deltas start, got only "Control segment completed", then walked off a
- * 9-block rim, the largest source of fall damage there. Only what the player knows is measured.
- */
+/** A control result names the seen edge along the view heading, measured only from what the player knows. */
 public final class DropAheadVerification {
 	private static int assertions;
 

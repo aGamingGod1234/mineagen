@@ -6,8 +6,8 @@ import java.util.Map;
 
 /**
  * reflex.lavaCutStep's hold: a model order that arrives while the lava escape runs waits until the run ends, also on the
- * ticks a swimming body bobs clear of the lava (in the recorded portal-pool deaths that one-tick bob let the order take the
- * body back into the pool). With the switch off (its A/B arm) the bob still hands the order the body, as on main before it.
+ * ticks a swimming body bobs clear of the lava (that one-tick bob would let the order take the body back into the pool).
+ * With the switch off the bob still hands the order the body.
  */
 public final class LavaCutStepHoldVerification {
 	private static final ReflexScheduler.ActionStatus RUNNING = ReflexScheduler.ActionStatus.RUNNING;
@@ -42,7 +42,7 @@ public final class LavaCutStepHoldVerification {
 		return assertions;
 	}
 
-	/** Main's behaviour: the body bobs clear for a tick and an order arriving then takes it. */
+	/** Switch off: the body bobs clear for a tick and an order arriving then takes it. */
 	private static void bobHandsTheOrderTheBodyWithTheSwitchOff() {
 		ReflexScheduler scheduler = lavaScheduler();
 		check(LAVA.equals(step(scheduler, 1L, true, RUNNING).started()), "off: the lava escape fires");

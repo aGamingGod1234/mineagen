@@ -10,8 +10,7 @@ const KINDS = new Set(['place', 'route', 'progress', 'lesson']);
 const MAX_ENTRIES = 256;
 const MAX_TRAIL = 128;
 
-// A world retains shared lookup semantics, but an agent's recovery history and authored capacity belong in its own
-// atomic record. The small manifest publishes new owners after their writes.
+// The small manifest publishes new owners after their writes.
 const taskPartitions = {
 	split(state) {
 		const parts = new Map();
@@ -41,8 +40,7 @@ const taskPartitions = {
 			state.entries.push(...part.entries);
 		}
 		state.entries.sort((a, b) => a.order - b.order);
-		// An interrupted manifest replacement may leave an existing owner's newer
-		// atomic file. Keep update ordering monotonic when that record is recovered.
+		// An interrupted manifest replacement may leave an existing owner's newer atomic file.
 		state.revision = state.entries.reduce((revision, entry) => Math.max(revision, entry.updatedRevision), state.revision);
 		return state;
 	},
@@ -54,8 +52,7 @@ export class TaskMemoryStore {
 	// Where each agent last died this session, so a respawn in another dimension still sees that death in its summary.
 	#lastDeathScopes = new Map();
 	#livePositions = new Map(); #portals = new Map();
-	// Each agent's body lifecycle book (per world: newest death and living clocks, producer epoch), shared by every
-	// dimension partition and saved in its own record so a fence survives reload whichever partition it came from.
+	// Each agent's lifecycle book is saved in its own record so a fence survives reload whichever partition it came from.
 	#lifecycleDisk; #books = new Map(); #bookLoads = new Map(); #bookWrites = new Map(); #bookDirty = new Set(); #bookUrgent = new Set(); #bookErrors = new Map();
 	// Each agent's latest sample clock: the "now" that summary ages are measured against.
 	#clocks = new Map();
@@ -111,8 +108,7 @@ export class TaskMemoryStore {
 			const pending = this.#disk.read(key).then((saved) => {
 				if (saved !== null) validateSavedState(saved, scope);
 				const state = saved ?? { version: 1, revision: 0, worldId: scope.worldId, dimension: scope.dimension, agents: {}, entries: [], assets: [] };
-				// Legacy records used insertion order. Preserve it for pagination while
-				// giving replacements a separate durable summary-selection revision.
+				// Legacy records used insertion order. Preserve it for pagination.
 				state.entries.forEach((entry, index) => { entry.order ??= index; entry.updatedRevision ??= 0; });
 				this.#worlds.set(key, state); return state;
 			}).finally(() => { if (this.#loads.get(key) === pending) this.#loads.delete(key); });
@@ -135,8 +131,7 @@ export class TaskMemoryStore {
 				this.#dirty.delete(key);
 				const dirtyParts = this.#dirtyOwners.get(key) ?? new Set();
 				this.#dirtyOwners.delete(key);
-				// AtomicAgentStore captures state synchronously at write(). Only these
-				// exact authored values depend on this snapshot's outcome.
+				// AtomicAgentStore captures state synchronously at write(); only these exact authored values depend on this snapshot's outcome.
 				const authored = state.entries.filter((value) => this.#authored.has(value));
 				const receipts = this.#receipts.get(key) ?? [];
 				this.#receipts.delete(key);
@@ -157,8 +152,7 @@ export class TaskMemoryStore {
 			})
 				.finally(() => {
 					this.#writes.delete(key);
-					// Mutations arriving after the disk snapshot must persist without
-					// relying on another observation or an orderly shutdown.
+					// Mutations arriving after the disk snapshot must persist without relying on another observation or an orderly shutdown.
 					if (this.#dirty.has(key)) this.#save(scope, state);
 				});
 			this.#writes.set(key, write);
@@ -166,11 +160,9 @@ export class TaskMemoryStore {
 	}
 	async flush() {
 		await Promise.all([...this.#loads.values(), ...this.#bookLoads.values()]);
-		// Everything dirty when flush was called is written, through a successor if a write is already in flight. A heartbeat arriving
-		// after this point waits for the next flush, so a steady observation stream cannot keep flush from returning.
+		// A heartbeat arriving after this point waits for the next flush, so a steady observation stream cannot keep flush from returning.
 		for (const agentId of [...this.#bookDirty]) this.#saveBook(agentId, true);
-		// Lifecycle and partition writes drain together: a boundary admitted while partitions are written starts its own
-		// urgent write, which this flush must also wait for and report.
+		// A boundary admitted while partitions are written starts its own urgent write, which this flush must also wait for.
 		while (this.#bookWrites.size > 0 || this.#writes.size > 0) {
 			await Promise.all([...this.#bookWrites.values(), ...this.#writes.values()]);
 		}
@@ -188,7 +180,6 @@ export class TaskMemoryStore {
 		const recoveryKey = JSON.stringify([scope.worldId, scope.agentId]);
 		if (Number.isFinite(at) || Number.isFinite(tick)) this.#clocks.set(scope.agentId, { observedAtEpochMs: at, tick });
 		let changed = false;
-		// The body crosses dimensions, so its lifecycle does too: one book per agent, per world inside it.
 		// Synchronous once loaded, so ingestion keeps its ordering against concurrent writes.
 		const book = this.#books.get(scope.agentId) ?? await this.#book(scope.agentId);
 		const priorActive = book.active;
@@ -237,8 +228,7 @@ export class TaskMemoryStore {
 					reverseVerified: false, availability: 'unverified', source: 'observed_death' });
 				if (agent.deaths.length > 32) agent.deaths.splice(0, agent.deaths.length - 32);
 				agent.trail = []; agent.omittedWaypoints = 0; agent.lastLive = null; delete agent.diedIn; delete agent.deathInventory; changed = true;
-				// The active trail belongs to the body, not the dimension: end this body's trails in every loaded dimension
-				// so a later death's outbound route never starts on a route walked before this death.
+				// End this body's trails in every loaded dimension so a later death's outbound route never starts on a route walked before this death.
 				for (const other of this.#worlds.values()) {
 					const otherAgent = other === state || other.worldId !== scope.worldId ? null : other.agents[scope.agentId];
 					if (!otherAgent?.trail.length) continue;
@@ -251,14 +241,12 @@ export class TaskMemoryStore {
 				existing.lostInventory = stacks(observation.lastLiveInventory); changed = true;
 			}
 		}
-		// Carried facts end with the body (LIFECYCLE_BINDINGS.carried) whatever shape the death sample has; the last live inventory
-		// moves to a private loss record. Runs after the death record, which reads that loss record.
+		// The last live inventory moves to a private loss record; runs after the death record, which reads that loss record.
 		if (died && !earlierDeath && agent.lastLive && agent.lastLive.dead !== true) {
 			agent.deathInventory = { items: agent.lastLive.inventory ?? [], revivedAt: null };
 			agent.lastLive = { ...agent.lastLive, inventory: [], dead: true }; changed = true;
 		}
-		// Possession and position are ordered against the newest death, so a delayed pre-death sample cannot hand the lost
-		// inventory back to the next body. A body remembered from before a producer rollback is no clock reference for the new epoch.
+		// Possession and position are ordered against the newest death, so a delayed pre-death sample cannot hand the lost inventory back.
 		const lastLiveClock = !agent.lastLive || (Number.isFinite(lifecycle.epochStartMs) && !(agent.lastLive.observedAtEpochMs >= lifecycle.epochStartMs))
 			? null : { lastSeenTick: agent.lastLive.tick, observedAtEpochMs: agent.lastLive.observedAtEpochMs };
 		if (!died && observation.ready !== false && position && !clockPrecedes(lifecycle.deathClock, clock) && freshEvidence(lastLiveClock, { lastSeenTick: tick, observedAtEpochMs: at })) {
@@ -372,8 +360,7 @@ export class TaskMemoryStore {
 			const retired = index < 0 && full
 				? state.entries.findIndex((e) => e.agentId === scope.agentId && e.status === 'retired') : -1;
 			if (index < 0 && full && retired < 0) throw new Error('TASK_MEMORY_FULL: replace or retire an existing entry');
-			// Do not overwrite (or evict) an authored version before its snapshot
-			// settles. Recheck after waiting: another same-key caller may go first.
+			// Do not overwrite (or evict) an authored version before its snapshot settles; another same-key caller may go first.
 			const previous = this.#authored.get(state.entries[index < 0 ? retired : index]);
 			if (previous) { await previous.promise.catch(() => {}); continue; }
 			value.order = index < 0 ? state.entries.reduce((maximum, entry) => Math.max(maximum, entry.order), -1) + 1 : state.entries[index].order;
@@ -390,8 +377,7 @@ export class TaskMemoryStore {
 	}
 	async query(scope, { kind = 'all', text = '', offset = 0, limit = 20, dimension = scope.dimension } = {}) {
 		requireAgent(scope);
-		// A mental lookup may recall another dimension in this same world. It
-		// grants no observation or travel, and never writes outside the live scope.
+		// A mental lookup may recall another dimension in this same world; it grants no observation or travel.
 		scope = { ...scope, dimension };
 		if (!['all', 'deaths', 'assets', 'trail', ...KINDS].includes(kind) || typeof text !== 'string' || codePointLength(text) > 256 || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 64) throw new TypeError('Invalid task memory query');
 		const state = await this.#world(scope);
@@ -417,15 +403,13 @@ export class TaskMemoryStore {
 		const rankedAssets = assets.map(asset => ({ asset, relevance: relevance(asset, own?.lastLive) }))
 			.sort((a, b) => a.relevance - b.relevance || verification(b.asset) - verification(a.asset) || a.asset.key.localeCompare(b.asset.key));
 		const deaths = own?.deaths ?? [];
-		// Keep earlier equipment losses alongside the latest death, rather than
-		// letting repeated empty-handed deaths hide the first useful recovery site.
+		// Keep earlier equipment losses, so repeated empty-handed deaths do not hide the first useful recovery site.
 		const duplicatesRecovery = (d, dimension) => recoveryDeath !== null && recoveryDeath.dimensionId === dimension
 			&& recoveryDeath.diedAtEpochMs === d.diedAtEpochMs && recoveryDeath.cause === d.cause
 			&& ['x', 'y', 'z'].every((axis) => recoveryDeath[axis] === d.position[axis]);
 		const selectedDeaths = [...new Map([...deaths.filter((d) => d.lostInventory.length).slice(-3), ...deaths.slice(-2)].map((d) => [d.key, d])).values()]
 			.filter((d) => !duplicatesRecovery(d, scope.dimension));
-		// A player who died in the Nether and woke at the Overworld spawn still knows where they died. Records stay in
-		// the death's own dimension; the latest one is read across so the summary names it with its dimension.
+		// Records stay in the death's own dimension; the latest one is read across so the summary names it with its dimension.
 		const elsewhere = this.#lastDeathScopes.get(JSON.stringify([scope.worldId, scope.agentId]))
 			?? (typeof own?.diedIn === 'string' && own.diedIn.length <= 128 ? { worldId: scope.worldId, dimension: own.diedIn } : undefined);
 		let recalledDeathCount = 0;

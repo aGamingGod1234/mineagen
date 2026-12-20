@@ -218,7 +218,6 @@ export const FAILURE_CODES = Object.freeze({
 	MENU_INPUT_PARTIAL: ['menu', null],
 	MENU_MISMATCH: ['menu', 'menuId and containerId match the open menu', ['actualMenuId.equals(expectedMenuId)', 'menu.containerId != integer']],
 	MENU_NO_LONGER_VALID: ['menu', null],
-	// native-tool-runtime #endBucketFirst: its own guard step, traced and never returned to the model.
 	MENU_NOT_INVENTORY: ['internal', 'an End bucket move step; traced, not returned'],
 	MENU_OPEN_REJECTED: ['menu', null],
 	MENU_STATE_CHANGED: ['menu', 'stateId matches the menu\'s current stateId', ['menu.getStateId()']],
@@ -254,8 +253,7 @@ export const FAILURE_CODES = Object.freeze({
 	FALLING_BLOCKS: ['threat', null],
 	// A bailout latches the threshold before retreat; its terminal receipt need not reflect the current health.
 	LOW_HEALTH_BAILOUT: ['threat', null],
-	// A melee on a perched dragon's part ended because it stopped perching (CombatBailout.dragonTakeoff): the dragon's own
-	// phase, not a request the model can change.
+	// The dragon's own phase (CombatBailout.dragonTakeoff), not a request the model can change.
 	DRAGON_TOOK_OFF: ['entity', null],
 	ON_FIRE: ['threat', 'no new damaging fire contact during the action', ['inFire && !fire', 'HazardExits.fireResistant(player)', 'if (player.isOnFire())']],
 	SHIELD_USE_INTERRUPTED: ['threat', null],

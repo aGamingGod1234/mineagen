@@ -67,7 +67,6 @@ public final class BoatAccountVerification {
 			BoatAccount.tokenEndpoint = URI.create(base + "/token");
 			BoatAccount.revokeEndpoint = URI.create(base + "/revoke");
 
-			// Runs on this PC by default: no runner variables.
 			Map<String, String> environment = new TreeMap<>();
 			check(!BoatAccount.configureEnvironment(root, environment) && environment.isEmpty(), "local by default");
 			check(BoatAccount.status(root).phase().equals("signed_out"), "signed out before sign-in");

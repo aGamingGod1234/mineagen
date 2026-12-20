@@ -19,57 +19,39 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * "Get me out of here safely": one body job for the moments the model used to answer with raw keys (jump pulses, single
- * placements, single breaks). Each time it has nothing running it looks at where the body is and picks the move a
- * player would make, then looks again once that move ends:
- * <ul>
- * <li>eyes under water with little air, or no dry footing in reach: swim to the nearest seen air (the swim-up reflex's move);</li>
- * <li>in water with dry footing in reach: travel_to the nearest bank cell (travel swims, breathes and steps out); after
- * two failed tries at one bank, dig a sealed staircase up to it (a flooded staircase re-cut dry);</li>
- * <li>in a confined flooded shaft with no bank (a shaft into a flooded cave): fill the water column under the body from
- * the bottom up with carried blocks, then climb out of the dry shaft that is left;</li>
- * <li>on the floor of a hole whose walls need climbing: pillar up to the rim with carried blocks when the sky over it is
- * open, else dig stairs up to it, then step out onto the rim;</li>
- * <li>a shooter in sight on open ground: walk into cover, the shield blocking shots on the way (the cover reflex's move).</li>
- * </ul>
- * It hands back once the body has stood safe for a second (footing, eyes in air, no hole to climb, no shooter in sight),
- * and at once when it has no way out, naming what is missing. Sub-second reactions stay with the reflexes, which pause
- * this job and hand the body back to it; it then looks again.
+ * "Get me out of here safely": one body job that, each time nothing is running, looks at where the body is and picks the
+ * move a player would make: swim to air, travel to a bank or cut stairs up to it, fill a flooded shaft, climb out of a
+ * hole by pillar or stairs, or walk into cover from a shooter. It hands back once the body has stood safe for a second,
+ * or at once when it has no way out. Reflexes may pause it; it then looks again.
  */
 public final class ServerEscapeController implements ServerController {
 	public interface Environment {
-		/** travel_to the cell (feet), building steps where needed. */
 		ServerController travel(ServerPlayer body, BlockPos to, long timeoutMs);
-		/** build pillar: {@code size} blocks up under the feet. */
 		ServerController pillar(ServerPlayer body, int size, long timeoutMs);
-		/** dig_to stairs_up to feet level {@code y}, heading {@code heading}, sealing fluids it opens. */
+		/** dig_to stairs_up to feet level {@code y}, sealing fluids it opens. */
 		ServerController stairsUp(ServerPlayer body, int y, Direction heading, long timeoutMs);
-		/** Where to look to place {@code itemId} into cell {@code at} against the block on its {@code face} side's opposite. */
+		/** Where to look to place {@code itemId} into {@code at} against the block opposite its {@code face} side. */
 		net.minecraft.world.phys.Vec3 aim(ServerPlayer body, BlockPos at, Direction face, String itemId);
-		/** Places it with the ordinary placement gates; null when placed, else why not. */
+		/** Null when placed, else why not. */
 		String place(ServerPlayer body, BlockPos at, Direction face, String itemId);
 	}
 
 	public static final long DEFAULT_TIMEOUT_MS = 60_000L;
 	public static final long MAX_TIMEOUT_MS = 180_000L;
-	/** How far a bank cell is looked for around the body, and how far above and below its feet. */
 	static final int SHORE_RADIUS = 16;
 	static final int SHORE_BELOW = 3;
 	static final int SHORE_ABOVE = 12;
-	/** Air (ticks of 300) under which the body swims to air before anything else: about 7.5 s. */
+	/** Air (of 300) under which the body swims to air before anything else: about 7.5 s. */
 	static final int SWIM_FIRST_AIR = 150;
-	/** Steps a walk out of a hole is searched; reaching this far, or this far from the start, is out of the hole. */
+	/** Steps a walk out of a hole is searched; reaching this far, or PIT_OPEN from the start, is out of the hole. */
 	static final int PIT_STEPS = 8;
 	static final int PIT_OPEN = 5;
 	static final int PIT_CELLS = 256;
-	/** The highest rim a climb out of a hole looks for. */
 	static final int RIM_SEARCH = 24;
-	/** A shooter this near and in sight keeps the body from counting as safe. */
 	static final double SHOOTER_RANGE = 16.0D;
 	static final int COVER_WITHIN = 8;
-	/** How far a run from a shooter goes: past the 16 blocks it counts as a threat from. */
+	/** Past the 16 blocks a shooter counts as a threat from. */
 	static final double RUN_BLOCKS = 20.0D;
-	/** Ticks the body must stay safe before the job hands back. */
 	static final int SAFE_TICKS = 20;
 	static final int MAX_TRIES = 3;
 	static final long CHILD_MS = 45_000L;
@@ -87,16 +69,15 @@ public final class ServerEscapeController implements ServerController {
 	private String moveLabel;
 	private int safeTicks;
 	private int swims;
-	/** Pushes onto a bank from the body's own column, and across one open water column: each kind has its own tries. */
+	/** Pushes onto a bank from the body's own column, and across one open water column: each has its own tries. */
 	private int climbs, farClimbs;
 	/** Ticks waited for the seen-air search before choosing between the way back and a bank (a full search is about 20). */
 	static final int SEARCH_WAIT_TICKS = 25;
 	private int searchWaits;
-	/** Gives back the running move's attempt when a reflex interrupts it (see {@link #resumed}). */
+	/** Gives back the running move's attempt when a reflex interrupts it. */
 	private Runnable refund;
 	private int fills, steps, wades;
 	private int covers;
-	/** Runs out of a shooter's range when no cover is in reach. */
 	private int runs;
 	private boolean runInterrupted;
 	private int pits;
@@ -128,9 +109,8 @@ public final class ServerEscapeController implements ServerController {
 				yield finish(player, TickResult.succeeded("ESCAPED", (log.isEmpty() ? "Already safe: footing, eyes in air, no hole to climb, no shooter in sight"
 						: "Safe: footing, eyes in air, no hole to climb, no shooter in sight") + done() + facts(player)));
 			}
-			// Lava belongs to the lava reflex, which outranks this job; the job waits for the body back.
+			// Lava belongs to the lava reflex, which outranks this job.
 			case LAVA -> { input.release(); yield TickResult.running(0.1D); }
-			// Mid-jump or falling: no footing to call safe yet, and nothing to choose until it lands.
 			case AIRBORNE -> { input.release(); yield TickResult.running(0.5D); }
 			case WATER -> water(player, now);
 			case PIT -> pit(player, now);
@@ -140,37 +120,26 @@ public final class ServerEscapeController implements ServerController {
 
 	static Situation situation(ServerPlayer player) {
 		if (player.isInLava()) return Situation.LAVA;
-		// Feet in water count too (a wet stair, a shallow edge): safe means dry footing.
+		// Feet in water count too: safe means dry footing.
 		if (player.isUnderWater() || player.isInWater()) return Situation.WATER;
 		if (player.onGround() && trapped(player) != null) return Situation.PIT;
 		if (shooterNear(player) != null) return Situation.SHOOTERS;
 		return player.onGround() || player.onClimbable() ? Situation.SAFE : Situation.AIRBORNE;
 	}
 
-	/** The way out of water: swim to air, travel to a bank, cut stairs up to it, or stop with no way / no shore. */
 	enum WaterMove { SWIM, TRAVEL, STAIRS, FILL, STEP, NO_WAY, NO_SHORE }
 
-	/**
-	 * {@code tries} counts this pick of the bank too. Little air, or no bank in reach, swims first (at most
-	 * {@link #MAX_TRIES} swims); a bank tried twice and above the floor the body stands on, breathing, gets stairs once.
-	 */
+	/** Little air, or no bank in reach, swims first; a bank tried twice and above the floor, breathing, gets stairs once. */
 	static WaterMove waterMove(boolean underwater, int air, boolean bank, int tries, boolean onGround, boolean bankAbove, boolean staired, int swims) {
 		return waterMove(underwater, air, bank, tries, onGround, bankAbove, staired, swims, false);
 	}
 
-	/**
-	 * {@code canFill}: no bank, a confined flooded shaft (fillColumn) and enough plain blocks carried. A player there fills the
-	 * water under them from the bottom up until standing dry, and then climbs out of the hole that is left.
-	 */
+	/** {@code canFill}: no bank, a confined flooded shaft and enough plain blocks: fill the water from the bottom up. */
 	static WaterMove waterMove(boolean underwater, int air, boolean bank, int tries, boolean onGround, boolean bankAbove, boolean staired, int swims, boolean canFill) {
 		return waterMove(underwater, air, bank, tries, onGround, bankAbove, staired, swims, canFill, false);
 	}
 
-	/**
-	 * {@code canStep}: no bank and no confined shaft to fill, but a water cell beside the body has solid ground under it and
-	 * two open cells over it (stepCell), and a plain block is carried. One block placed there is a bank, as a player in
-	 * a flooded hole whose rim is out of reach puts a block down beside them and climbs onto it.
-	 */
+	/** {@code canStep}: a water cell beside the body where one placed block makes a bank to climb onto. */
 	static WaterMove waterMove(boolean underwater, int air, boolean bank, int tries, boolean onGround, boolean bankAbove, boolean staired, int swims,
 			boolean canFill, boolean canStep) {
 		if (underwater && (!bank || air < SWIM_FIRST_AIR) && swims < MAX_TRIES && !(canFill && air >= SWIM_FIRST_AIR) && !(canStep && air >= SWIM_FIRST_AIR)) return WaterMove.SWIM;
@@ -181,22 +150,16 @@ public final class ServerEscapeController implements ServerController {
 		return WaterMove.TRAVEL;
 	}
 
-	/**
-	 * Push onto a bank in reach before anything else, also with the eyes under water, unless the air is low: then the
-	 * swim to air comes first, as for every other move.
-	 */
 	static boolean climbFirst(boolean besideBank, int climbs, boolean underwater, int air) {
 		return besideBank && climbs < MAX_TRIES && (!underwater || air >= SWIM_FIRST_AIR);
 	}
 
 	private TickResult water(ServerPlayer player, long now) {
 		BlockPos bank = bank(player, bankTries);
-		// travel_to counts a stop within a block of the bank as arrived, often still treading water at its edge: a player
-		// holds forward and jump against the bank there. Whether it is in reach is the bank's height against the water
-		// (SwimPlanning.climbsOut), not where the eyes are: a body with its eyes under, beside a bank at or below its feet,
-		// rises and climbs out the same way (a travel there only arrives again, still in the water).
+		// travel_to arrives within a block of the bank, often still treading water: a player holds forward and jump there.
+		// Reach is the bank's height against the water, not where the eyes are.
 		boolean beside = bank != null && besideBank(player, bank);
-		// Failed pushes across a water column never spend the tries of a push from the body's own column, nor the reverse.
+		// Pushes across a water column and pushes from the body's own column spend separate tries.
 		boolean adjacent = bank != null && adjacentBank(player, bank);
 		int pushes = adjacent ? climbs : farClimbs;
 		if (climbFirst(beside, pushes, player.isUnderWater(), player.getAirSupply())) {
@@ -204,9 +167,8 @@ public final class ServerEscapeController implements ServerController {
 			else { farClimbs++; refund = () -> farClimbs--; }
 			return startMove(player, climbOut(bank, adjacent ? 60 : 100), "climb out onto the bank at " + bank.toShortString());
 		}
-		// No bank within one push, but a flooded step beside the body whose floor is within the climb from where it floats
-		// (a flooded stair): a player wades up onto it, as each step up brings the next one, and the bank, in reach. A
-		// block placed there instead raises the ledge out of reach of a body afloat (6006/0: 4 of 4 climbs failed).
+		// A flooded step within the climb: a player wades up it, as each step brings the next and the bank in reach. A block
+		// placed there instead raises the ledge out of reach of a body afloat.
 		BlockPos ledge = !climbFirst(beside, pushes, player.isUnderWater(), player.getAirSupply()) && wades < WADE_LIMIT && (!player.isUnderWater() || player.getAirSupply() >= SWIM_FIRST_AIR)
 				? wadeCell(player.level(), player, connectedWater(player.level(), player.blockPosition())) : null;
 		if (ledge != null) {
@@ -214,9 +176,8 @@ public final class ServerEscapeController implements ServerController {
 			refund = () -> wades--;
 			return startMove(player, wadeUp(ledge.immutable()), "wade up onto the flooded step at " + ledge.toShortString());
 		}
-		// Eyes under water with no seen air, and the way it swam from its last breath known and within the breath left (a
-		// sealed pocket past the air search's reach): a player swims back the way they came. A bank seen from there is no
-		// way out (travel stops BREATH_NOT_COVERED with no seen way up: sealed-pocket room, every try until the timeout).
+		// A sealed pocket past the air search's reach: a player swims back the way they came. A bank seen from there is no way
+		// out (travel stops BREATH_NOT_COVERED with no seen way up).
 		if (player.isUnderWater() && swims < MAX_TRIES && searchWaits < SEARCH_WAIT_TICKS && EscapeMoves.awaitsAirSearch(player)) {
 			searchWaits++;
 			input.release();
@@ -243,13 +204,13 @@ public final class ServerEscapeController implements ServerController {
 				refund = () -> swims--;
 				yield startMove(player, EscapeMoves.swimUp(), "swim to air");
 			}
-			// Afloat and breathing with nowhere dry in reach: a safe stop, the way on is the model's choice.
+			// Afloat and breathing with nowhere dry in reach: a safe stop; the way on is the model's choice.
 			case NO_SHORE -> finish(player, TickResult.failed("ESCAPE_NO_SHORE", "Afloat with air, but no dry footing within " + SHORE_RADIUS
 					+ " blocks; choose a direction or build (released input sinks)" + done() + facts(player), 0.4D));
 			case NO_WAY -> finish(player, TickResult.failed("ESCAPE_NO_WAY", (bank == null
 					? "Under water with no breathable air reached after " + swims + " swims and no dry footing within " + SHORE_RADIUS + " blocks"
 					: "Could not reach the bank at " + bank.toShortString() + " after " + (tries - 1) + " tries") + done() + facts(player), 0.3D));
-			// Two failed walks to one bank (a current, a flooded stair the swim cannot climb): cut a sealed staircase up to it.
+			// Two failed walks to one bank (a current, a flooded stair): cut a sealed staircase up to it.
 			case STAIRS -> {
 				stairedBanks.add(bank.immutable());
 				Direction heading = toward(player, bank);
@@ -273,12 +234,11 @@ public final class ServerEscapeController implements ServerController {
 		};
 	}
 
-	/** At most this many wades up flooded steps in one escape: a flooded stair is climbed one step per wade. */
+	/** A flooded stair is climbed one step per wade. */
 	static final int WADE_LIMIT = 16;
 	/**
-	 * A water cell beside the body, in its own water, over a sturdy dry floor higher than the floor under the body and
-	 * within the climb from where it is ({@link SwimPlanning#climbsOut}), with room for the
-	 * body over it (water or air, nothing solid): the highest such step, or null.
+	 * The highest water cell beside the body over a sturdy floor higher than its own and within the climb
+	 * ({@link SwimPlanning#climbsOut}), with room for the body over it; or null.
 	 */
 	static BlockPos wadeCell(Level level, ServerPlayer player, Set<BlockPos> pool) {
 		BlockPos feet = player.blockPosition();
@@ -309,15 +269,9 @@ public final class ServerEscapeController implements ServerController {
 		return best;
 	}
 
-	/** A standing player's height: the body has to fit it over the step before it is on it. */
 	static final double STANDING_HEIGHT = 1.8D;
 
-	/**
-	 * Whether the body can rise in its own column until its feet are level with a step's top at {@code stepTop}: every
-	 * cell over the columns its box covers, from its head ({@code boxTop}) up to the step top plus a standing height, is
-	 * free. A ceiling lower than that (a flooded passage two high with a step up beside it) blocks the jump however long
-	 * the body pushes, so the step is no way out from here.
-	 */
+	/** Every cell over the body's columns from its head up to the step top plus a standing height is free. */
 	static boolean takeoffClear(double minX, double maxX, double minZ, double maxZ, double boxTop, int stepTop,
 			java.util.function.Predicate<BlockPos> solid) {
 		double top = stepTop + STANDING_HEIGHT;
@@ -333,10 +287,8 @@ public final class ServerEscapeController implements ServerController {
 	}
 
 	/**
-	 * Standing on the flooded step at {@code cell}, the way goes on: beside it, level with it or one up, dry footing (the
-	 * bank) or the next flooded step one up, as on a flooded stair. A lone step in open water (B-1's aquifer, beside the
-	 * flooded hole) leads nowhere: the body stands there in the water with nothing left to climb (ESCAPE_NO_SHORE, 0 of
-	 * 10), where a block placed into it (STEP) is a bank of its own.
+	 * Standing on the flooded step, the way goes on: dry footing or the next flooded step beside it, level or one up. A lone
+	 * step in open water leads nowhere, where a placed block (STEP) is a bank of its own.
 	 */
 	static boolean leadsOn(Level level, BlockPos cell) {
 		for (Direction side : Direction.Plane.HORIZONTAL) {
@@ -350,17 +302,13 @@ public final class ServerEscapeController implements ServerController {
 		return false;
 	}
 
-	/** A cell the body fits in over a step: air or water, nothing solid, no hazard. */
 	private static boolean roomOver(Level level, BlockPos cell) {
 		BlockState state = level.getBlockState(cell);
 		return (state.getFluidState().isEmpty() || state.getFluidState().is(net.minecraft.tags.FluidTags.WATER))
 				&& state.getCollisionShape(level, cell).isEmpty() && !hazard(state);
 	}
 
-	/**
-	 * Face the flooded step and hold forward and jump: done standing in its column (not on its lip from the column below,
-	 * where the next pick would measure the same lower floor again), failed after 3 s.
-	 */
+	/** Done standing in the step's column, not on its lip, where the next pick would misjudge the floor; fails after 3 s. */
 	static EscapeMoves.Move wadeUp(BlockPos cell) {
 		int[] ticks = {0};
 		return (player, input) -> {
@@ -377,22 +325,18 @@ public final class ServerEscapeController implements ServerController {
 		};
 	}
 
-	/** Within a block and a half of the bank: the push climbs from the body's own column. */
 	static boolean adjacentBank(ServerPlayer player, BlockPos bank) {
 		double dx = bank.getX() + 0.5D - player.getX(), dz = bank.getZ() + 0.5D - player.getZ();
 		return dx * dx + dz * dz <= 2.25D;
 	}
 
-	/** How far over the feet a bank one swim column away may be: the body rises in that column before it climbs. */
+	/** How far over the feet a bank one swim column away may be: the body rises in that column first. */
 	static final int REACH_RISE = 3;
 
 	/**
-	 * A bank one push of forward and jump gets the body onto, with the water-exit climb (SwimPlanning.climbsOut) from the
-	 * column it climbs from and room to rise there:
-	 * - beside it (within a block and a half), not more than a block below its floor, climbing from its own column; or
-	 * - two cells off in a straight line over one open column of water (nothing solid from the feet up past the head and
-	 *   past the bank's floor), climbing from that column: a body under a low ceiling swims into the open column beside it and climbs
-	 *   from there, as a player does (floodlow: a travel there asked for a tunnel and never got out, 0/10).
+	 * A bank one push of forward and jump gets onto: beside it (within a block and a half, at most a block below its floor),
+	 * or two cells off over one open water column, climbing from that column, as a player under a low ceiling swims into
+	 * the open column and climbs from there.
 	 */
 	static boolean besideBank(ServerPlayer player, BlockPos bank) {
 		Level level = player.level();
@@ -407,17 +351,13 @@ public final class ServerEscapeController implements ServerController {
 		if (!(Math.abs(ox) == 2 && oz == 0 || Math.abs(oz) == 2 && ox == 0) || bank.getY() - feet.getY() > REACH_RISE) return false;
 		BlockPos mid = feet.offset(ox / 2, 0, oz / 2);
 		if (!level.getFluidState(mid).is(net.minecraft.tags.FluidTags.WATER)) return false;
-		// Room for the body to pass at its own height and to rise to the bank's floor: from the feet up past the head and
-		// past the bank's floor plus a standing height.
+		// Room to pass at its own height and to rise to the bank's floor plus a standing height.
 		int top = Math.max(bank.getY() + 1, net.minecraft.util.Mth.floor(player.getBoundingBox().maxY));
 		for (int y = feet.getY(); y <= top; y++) if (solid(level, new BlockPos(mid.getX(), y, mid.getZ()))) return false;
 		return SwimPlanning.climbsOut(bank.getY(), waterTopAt(level, mid));
 	}
 
-	/**
-	 * The top face of the water the body is in: up its own column from the feet cell (or the cell under the feet, afloat
-	 * with the feet just over that face). With no water there, the feet's block.
-	 */
+	/** The top face of the water up the body's column from the feet (or the cell under them, afloat), else the feet's. */
 	static int waterTopAt(Level level, BlockPos feet) {
 		java.util.function.IntPredicate water = y -> level.getFluidState(new BlockPos(feet.getX(), y, feet.getZ())).is(net.minecraft.tags.FluidTags.WATER);
 		int top = SwimPlanning.waterTop(feet.getY(), water);
@@ -425,7 +365,7 @@ public final class ServerEscapeController implements ServerController {
 		return top == Integer.MIN_VALUE ? feet.getY() : top;
 	}
 
-	/** Face the bank and hold forward and jump, as a player climbs out of water; done on dry footing, failed after 3 s. */
+	/** As a player climbs out of water; done on dry footing, failed after 3 s. */
 	static EscapeMoves.Move climbOut(BlockPos bank, int limitTicks) {
 		int[] ticks = {0};
 		return (player, input) -> {
@@ -442,12 +382,8 @@ public final class ServerEscapeController implements ServerController {
 	}
 
 	/**
-	 * A water cell beside the body (at its feet or one above), connected to its water, with a sturdy block under it, two
-	 * open cells over it (so the step tops out at the water's surface, never deep under it), and a top a swimmer in water
-	 * topping at {@code waterTop} climbs onto
-	 * (SwimPlanning.climbsOut): a block placed there is a step beside the body. The higher one comes first (when both are
-	 * in reach the lower one's top is still under water). A step whose top is out of that climb only raises the way out
-	 * (iron-kit seed 6006: a step whose top was a block over the water, 4 of 4 climbs failed). Null when none.
+	 * A water cell beside the body (feet or one above), in its water, over a sturdy block with two open cells over it, whose
+	 * top a swimmer climbs onto: a block there is a step. The higher first; a step out of that climb only raises the way out.
 	 */
 	static BlockPos stepCell(Level level, BlockPos feet, Set<BlockPos> pool, int waterTop) {
 		for (int dy = 1; dy >= 0; dy--) {
@@ -462,11 +398,7 @@ public final class ServerEscapeController implements ServerController {
 		return null;
 	}
 
-	/**
-	 * Place one block into {@code cell} against the top of the block under it, afloat, then climb onto it (forward and
-	 * jump toward it): done standing on it, or once it is placed if the body could not get onto it in 3 s, so the next
-	 * pick starts from wherever the body is.
-	 */
+	/** Done standing on it, or once placed if the body could not get onto it in 3 s, so the next pick starts from there. */
 	EscapeMoves.Move placeStep(String item, BlockPos cell) {
 		int[] ticks = {0};
 		int[] climb = {0};
@@ -499,19 +431,15 @@ public final class ServerEscapeController implements ServerController {
 		};
 	}
 
-	/** How deep a water column under the body is filled at most. */
 	static final int FILL_DEPTH = 10;
 
-	/** The water cells under the body: the lowest one (resting on a block that holds a placement) and the top one. */
 	record Column(BlockPos lowest, BlockPos top) {
 		int depth() { return top.getY() - lowest.getY() + 1; }
 	}
 
 	/**
-	 * The water column under the feet (or under the cell the feet float over) when filling it ends in air: the cell over
-	 * its top is open, so standing on the fill is dry footing (a flooded shaft, or a shaft into a flooded cave whose water
-	 * around the column cannot flow into placed blocks). Null when the column is deeper than {@link #FILL_DEPTH}, rests on
-	 * nothing solid, or ends under a roof.
+	 * The water column under the feet when filling it ends in air, so standing on the fill is dry footing. Null when deeper
+	 * than {@link #FILL_DEPTH}, on nothing solid, or under a roof.
 	 */
 	static Column fillColumn(Level level, BlockPos feet) {
 		BlockPos top = level.getFluidState(feet).is(net.minecraft.tags.FluidTags.WATER) ? feet
@@ -519,8 +447,7 @@ public final class ServerEscapeController implements ServerController {
 		if (top == null) return null;
 		while (level.getFluidState(top.above()).is(net.minecraft.tags.FluidTags.WATER)) top = top.above();
 		if (!clear(level, top.above())) return null;
-		// Only a confined shaft: walls round the air over the water, so the fill ends in a hole the body can climb out of,
-		// never a post in an open lake that a bank-less body would build for nothing.
+		// Only a confined shaft: an open lake would get a post the body built for nothing.
 		for (Direction side : Direction.Plane.HORIZONTAL) if (!solid(level, top.above().relative(side))) return null;
 		BlockPos lowest = top;
 		for (int depth = 1; ; depth++) {
@@ -535,10 +462,8 @@ public final class ServerEscapeController implements ServerController {
 	}
 
 	/**
-	 * Fill the water under the body from the bottom up, as a player in a flooded shaft does: look down at the top of the
-	 * block under the lowest water cell and place a block there, staying afloat with jump while in reach and letting the
-	 * body sink while the cell is too deep to reach. Done standing on the fill with the eyes in air; failed when no
-	 * placement lands for 3 s, the blocks run out, or after 15 s.
+	 * Place blocks from the bottom up, afloat with jump while in reach and sinking while the cell is too deep. Done standing
+	 * dry on the fill; failed when nothing lands for 3 s, the blocks run out, or after 15 s.
 	 */
 	EscapeMoves.Move fillUnder(String item, int x, int z) {
 		int[] ticks = {0, 0, 0};
@@ -557,9 +482,8 @@ public final class ServerEscapeController implements ServerController {
 			catch (RuntimeException refused) { aim = net.minecraft.world.phys.Vec3.atCenterOf(target).add(0.0D, -0.499D, 0.0D); }
 			boolean inCell = player.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(target));
 			double reach = player.blockInteractionRange() - 0.25D;
-			// Afloat (jump) while the cell is in reach or the body stands in it; sinking (no jump) toward a cell too deep.
 			boolean jump = inCell || player.getEyePosition().distanceTo(aim) <= reach;
-			// Stay over the column: in an open flooded cave the sinking body drifts, and the aim is the column's centre.
+			// In an open flooded cave the sinking body drifts; the aim is the column's centre.
 			double off = Math.hypot(x + 0.5D - player.getX(), z + 0.5D - player.getZ());
 			float forward = off > 0.25D ? 0.3F : 0.0F;
 			var look = dev.agaminggod.mineagen.server.runtime.input.AgentInputStates.lookingAt(player, aim, 0, 0, jump, false, false, false, false, net.minecraft.world.InteractionHand.MAIN_HAND);
@@ -569,7 +493,7 @@ public final class ServerEscapeController implements ServerController {
 					player.getInventory().getSelectedSlot(), net.minecraft.world.InteractionHand.MAIN_HAND));
 			ticks[1]++;
 			if (inCell || !jump) return new EscapeMoves.Result(EscapeMoves.Status.RUNNING, inCell ? "rising out of " + target.toShortString() : "sinking toward " + target.toShortString());
-			// A click only straight over the column: drifted over a neighbour, the block would land in the wrong cell.
+			// Drifted over a neighbour, the block would land in the wrong cell.
 			if (off > 0.3D) return new EscapeMoves.Result(EscapeMoves.Status.RUNNING, "moving back over the column at " + x + "," + z);
 			if (Math.abs(dev.agaminggod.mineagen.server.runtime.input.AgentInputStates.shortestAngleDelta(yaw, look.yaw())) > 1.0F || Math.abs(pitch - look.pitch()) > 1.0F)
 				return new EscapeMoves.Result(EscapeMoves.Status.RUNNING, "looking down at " + target.toShortString());
@@ -580,7 +504,6 @@ public final class ServerEscapeController implements ServerController {
 		};
 	}
 
-	/** The way out of a hole {@code climb} blocks deep: step out (level with the rim), pillar, dig stairs, or none. */
 	enum PitMove { STEP_OUT, PILLAR, STAIRS, NO_WAY }
 
 	/** A pillar needs the blocks and open cells over the head up to the rim; else stairs when the wall can be dug. */
@@ -600,7 +523,6 @@ public final class ServerEscapeController implements ServerController {
 		int blocks = block == null ? 0 : ServerBuildController.carried(player, block);
 		Direction heading = toward(player, rim.feet());
 		return switch (pitMove(climb, blocks, headroom(player, rim.feet().getY() + 1), canDig(player, heading))) {
-			// On top of a climb that ended level with the rim: step across onto it.
 			case STEP_OUT -> startChild(player, environment.travel(player, rim.feet(), childMs(now)), "step out onto the rim at " + rim.feet().toShortString());
 			case PILLAR -> startChild(player, environment.pillar(player, climb, childMs(now)), "pillar " + climb + " up to the rim at y" + rim.feet().getY());
 			case STAIRS -> startChild(player, environment.stairsUp(player, rim.feet().getY(), heading, childMs(now)),
@@ -642,9 +564,7 @@ public final class ServerEscapeController implements ServerController {
 		input.release();
 		move = null;
 		refund = null;
-		// No cover in reach and no blocks to build it: a player runs out of bow range instead of standing in the open (a
-		// practice room: standing exposed, the defend reflex traded hits with the skeleton until the body died). Only when
-		// running did not help either does the choice go back.
+		// No cover in reach and no blocks to build it: a player runs out of bow range rather than trade hits in the open.
 		if (result.status() == EscapeMoves.Status.FAILED && moveLabel.startsWith("cover") && situation(player) == Situation.SHOOTERS) {
 			Mob shooter = shooterNear(player);
 			if (runs < MAX_TRIES) return runFromShooter(player, shooter);
@@ -668,23 +588,19 @@ public final class ServerEscapeController implements ServerController {
 			result = TickResult.failed("ESCAPE_STEP_REFUSED", String.valueOf(refused.getMessage()), 0.0D);
 		}
 		if (result.state() == State.RUNNING) return TickResult.running(0.5D);
-		// A child that failed, timed out or threw may still hold keys under its own lease: release them before moving on.
+		// A failed child may still hold keys under its own lease.
 		if (result.state() != State.SUCCEEDED) child.cancel(player);
 		note(childLabel + (result.state() == State.SUCCEEDED ? ": " : " (" + result.reasonCode() + "): ") + shortMessage(result.message()));
-		// A hostile stopped the step (a pillar or stairs refuses with a mob beside the body): it is the threat, not an
-		// obstacle to climb past. Retrying left the body in a hole beside a skeleton for 3 refused pillars, the fighting
-		// reflex yielded to this command throughout (playtest 22 Nov: shot point-blank at 7 health). The body goes back to
-		// the agent's rules (CommandFollower hands an escape that ends on HOSTILE_NEAR to them), which answer the mob.
+		// A hostile stopped the step: it is the threat, not an obstacle. Retrying leaves the body in a hole beside a skeleton,
+		// so the agent's rules answer the mob (CommandFollower hands an escape ending on HOSTILE_NEAR to them).
 		if (result.state() != State.SUCCEEDED && "HOSTILE_NEAR".equals(result.reasonCode())) {
 			child = null;
 			travelBank = null;
-			// A mob near enough to fight, with the way out refused because of it (a hole, a pillar beside a skeleton):
-			// running is not open, so the body stands its ground as a cornered flee does, then goes on getting out.
+			// A mob near enough to fight, with the way out refused because of it: the body stands its ground, then goes on.
 			LivingEntity near = nearestHostile(player, STAND_RANGE);
 			if (near != null && stands < MAX_TRIES) {
 				stands++;
-				// The climb did not fail on the way out, a mob stopped it: that attempt is given back, so a fight that
-				// takes more than one bounded stand still leaves climbs to get out (bounded by MAX_TRIES stands).
+				// A mob stopped the climb, so that attempt is given back (stands are bounded by MAX_TRIES).
 				pits = climbsAfterStand(pits, childLabel);
 				stand = new CorneredStand(near, null, player, now);
 				standUntil = now + STAND_MS;
@@ -694,31 +610,28 @@ public final class ServerEscapeController implements ServerController {
 			return finish(player, TickResult.failed("HOSTILE_NEAR", "Stopped getting out for a hostile: " + shortMessage(result.message())
 					+ done() + facts(player), 0.2D));
 		}
-		// travel stopping to breathe is progress, not a missed bank: the swim to air comes next and the walk goes on.
+		// travel stopping to breathe is progress, not a missed bank.
 		if (travelBank != null && ("AIR_RESERVE_REACHED".equals(result.reasonCode()) || "BREATH_NOT_COVERED".equals(result.reasonCode()))) bankTries.merge(travelBank, -1, Integer::sum);
 		travelBank = null;
 		child = null;
 		return TickResult.running(0.5D);
 	}
 
-	/** A hostile this near when a step is refused for it is fought where the body stands, not climbed past. */
 	static final double STAND_RANGE = 6.0D;
 	private CorneredStand stand;
 	private long standUntil;
-	/** A stand inside an escape lasts at most this long before the escape goes back to getting out. */
 	static final long STAND_MS = 10_000L;
 	private String standLabel;
 	private int stands;
 
-	/** Climbs counted after a stand that a pit step's HOSTILE_NEAR started: that step's climb is not spent. */
+	/** That step's climb is not spent when a stand it started ends. */
 	static int climbsAfterStand(int pits, String stoppedStep) {
 		boolean pitStep = stoppedStep != null && (stoppedStep.startsWith("pillar") || stoppedStep.startsWith("dig stairs") || stoppedStep.startsWith("step out"));
 		return pitStep ? Math.max(0, pits - 1) : pits;
 	}
 
 	private TickResult standTick(ServerPlayer player, long now) {
-		// Bounded: a mob the stand cannot reach (on a rim above the hole) is guarded against, never fought, and would
-		// otherwise hold the body there until the escape's deadline instead of climbing on.
+		// A mob the stand cannot reach (on a rim above the hole) would otherwise hold the body there until the deadline.
 		if (now >= standUntil) {
 			stand.cancel(player);
 			stand = null;
@@ -736,8 +649,7 @@ public final class ServerEscapeController implements ServerController {
 
 	private static LivingEntity nearestHostile(ServerPlayer player, double within) {
 		LivingEntity best = null;
-		// A creeper is not stood against (the stand does not fight creepers): the creeper reflex and the agent's rules
-		// answer it once the escape hands back.
+		// The stand does not fight creepers; the creeper reflex and the agent's rules answer one once the escape hands back.
 		for (Mob mob : player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(within),
 				mob -> mob.isAlive() && !(mob instanceof net.minecraft.world.entity.monster.Creeper)
 						&& dev.agaminggod.mineagen.server.perception.ThreatPerception.isHostileTo(mob, player) && player.distanceTo(mob) <= within)) {
@@ -762,8 +674,7 @@ public final class ServerEscapeController implements ServerController {
 
 	@Override
 	public void resumed(ServerPlayer player) {
-		// A reflex held the body (a raised shield, a swim up): the old move's picture is stale, so look again. The move did
-		// not fail, so its attempt is given back: steady arrow fire pausing cover for the shield must not use up the tries.
+		// A reflex held the body: look again. The move did not fail, so steady arrow fire pausing cover must not use up tries.
 		if (child != null) child.resumed(player);
 		if (move != null && refund != null) refund.run();
 		refund = null;
@@ -782,13 +693,12 @@ public final class ServerEscapeController implements ServerController {
 		return result;
 	}
 
-	/** The rim of the hole the body stands in, or null when it can walk out (or cannot tell yet). */
+	/** Null when the body can walk out (or cannot tell yet). */
 	record Rim(BlockPos feet) { }
 
 	static Rim trapped(ServerPlayer player) {
 		Level level = player.level();
-		// Water is no way out of a hole: standing dry on a fill at the foot of a shaft into a flooded cave, the lake beside
-		// the feet leads nowhere dry, so the shaft is still the hole to climb.
+		// Water is no way out of a hole: a lake beside a filled shaft's foot leads nowhere dry.
 		ObservedTerrain seen = ObservedTerrain.of(player);
 		dev.agaminggod.mineagen.client.navigation.WalkabilityView dry = new dev.agaminggod.mineagen.client.navigation.WalkabilityView() {
 			public Cell cellAt(GridPosition cell) {
@@ -808,17 +718,14 @@ public final class ServerEscapeController implements ServerController {
 		return rim == null ? null : new Rim(rim);
 	}
 
-	/** What the hole test reads of the world: a cell that blocks the body, and a cell a body can stand in. */
 	interface Cells {
 		boolean solid(BlockPos cell);
 		boolean standable(BlockPos feet);
 	}
 
 	/**
-	 * The lowest standable cell on top of the walls of a hole, or null when the walk out is open: a walk ({@code reach},
-	 * from {@code start}) that gets {@link #PIT_OPEN} blocks away, fills {@link #PIT_CELLS}, or meets a side that is open
-	 * (a drop, a ledge, a cell not yet seen) is out of the hole or cannot tell. Only walls two blocks high or more, all
-	 * round, make a hole.
+	 * The lowest standable cell on top of a hole's walls, or null when the walk out gets {@link #PIT_OPEN} away, fills
+	 * {@link #PIT_CELLS}, or meets an open side (a drop, a ledge, an unseen cell). Only walls two high all round make a hole.
 	 */
 	static BlockPos rim(Map<GridPosition, GridPosition> reach, GridPosition start, Cells cells) {
 		if (reach.size() >= PIT_CELLS) return null;
@@ -832,7 +739,6 @@ public final class ServerEscapeController implements ServerController {
 				BlockPos feet = new BlockPos(next.x(), next.y(), next.z());
 				boolean head = cells.solid(feet.above());
 				if (!head && !cells.solid(feet)) return null;
-				// A one-block step the walk refused (a fluid or a low ceiling above it) is no wall to climb either.
 				if (!head && !cells.solid(feet.above(2))) return null;
 				if (walls.add(BlockPos.asLong(next.x(), 0, next.z()))) boundary.add(next);
 			}
@@ -849,12 +755,12 @@ public final class ServerEscapeController implements ServerController {
 			}
 		}
 		if (best == null) return null;
-		// A hole is open over the body up to the rim: a roof there (a shelter, a cave room) makes it no pit to climb out of.
+		// A roof over the body below the rim (a shelter, a cave room) makes it no pit to climb out of.
 		for (int y = start.y() + 2; y <= best.getY() + 1; y++) if (cells.solid(new BlockPos(start.x(), y, start.z()))) return null;
 		return best;
 	}
 
-	/** The nearest dry cell beside the water to stand on, skipping banks tried too often; null when none is in reach. */
+	/** The nearest dry cell beside the water, skipping banks tried too often. */
 	static BlockPos bank(ServerPlayer player, Map<BlockPos, Integer> tries) {
 		Level level = player.level();
 		BlockPos at = player.blockPosition();
@@ -898,7 +804,7 @@ public final class ServerEscapeController implements ServerController {
 		return !level.getBlockState(cell).getCollisionShape(level, cell).isEmpty();
 	}
 
-	/** A dry cell whose side touches the body's own water (at its feet or a block below): a bank that water leads to. */
+	/** A dry cell whose side touches the body's own water (at its feet or a block below). */
 	static boolean besideWater(Set<BlockPos> pool, BlockPos feet) {
 		for (Direction side : Direction.Plane.HORIZONTAL) {
 			for (int dy = -1; dy <= 0; dy++) if (pool.contains(feet.relative(side).above(dy))) return true;
@@ -908,7 +814,7 @@ public final class ServerEscapeController implements ServerController {
 
 	static final int POOL_CELLS = 8192;
 
-	/** The water the body is in, joined face to face within the bank search box: a pool across a wall is another one. */
+	/** The body's water, joined face to face within the bank search box: a pool across a wall is another one. */
 	static Set<BlockPos> connectedWater(Level level, BlockPos at) {
 		Set<BlockPos> pool = new HashSet<>();
 		java.util.ArrayDeque<BlockPos> queue = new java.util.ArrayDeque<>();
@@ -921,7 +827,7 @@ public final class ServerEscapeController implements ServerController {
 				BlockPos next = cell.relative(side);
 				if (Math.abs(next.getX() - at.getX()) > SHORE_RADIUS + 1 || Math.abs(next.getZ() - at.getZ()) > SHORE_RADIUS + 1
 						|| next.getY() < at.getY() - SHORE_BELOW - 1 || next.getY() > at.getY() + SHORE_ABOVE + 1) continue;
-				// Water the body can swim through: a waterlogged slab, stair or fence holds water but blocks the body.
+				// A waterlogged slab, stair or fence holds water but blocks the body.
 				if (!pool.contains(next) && level.isLoaded(next) && level.getFluidState(next).is(net.minecraft.tags.FluidTags.WATER)
 						&& level.getBlockState(next).getCollisionShape(level, next).isEmpty()) {
 					pool.add(next);
@@ -932,7 +838,6 @@ public final class ServerEscapeController implements ServerController {
 		return pool;
 	}
 
-	/** Open cells over the head up to feet level {@code toY} + 1: a pillar there meets no ceiling. */
 	private static boolean headroom(ServerPlayer player, int toY) {
 		BlockPos feet = player.blockPosition();
 		for (int y = feet.getY() + 2; y <= toY + 1; y++) {
@@ -941,7 +846,7 @@ public final class ServerEscapeController implements ServerController {
 		return true;
 	}
 
-	/** A carried tool digs the wall toward the rim, or the wall breaks by hand (dirt, sand, gravel). */
+	/** A carried tool digs the wall toward the rim, or it breaks by hand (dirt, sand, gravel). */
 	private static boolean canDig(ServerPlayer player, Direction heading) {
 		BlockPos wall = player.blockPosition().relative(heading).above();
 		BlockState state = player.level().getBlockState(wall);

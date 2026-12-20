@@ -15,8 +15,7 @@ public final class WorldMutationRevisions {
 
 	public synchronized long revision(int centerX, int centerZ, int radius) {
 		if (radius < 0 || radius >= MAXIMUM_RADIUS) throw new IllegalArgumentException("invalid observation radius");
-		// Navigation samples a chunk plus neighboring collision reach (radius 9).
-		// Keep wide perception queries coarse without invalidating local searches for distant writes.
+		// Navigation samples a chunk plus collision reach (radius 9); wide queries stay coarse so distant writes spare it.
 		int shift = radius < (1 << CHUNK_SHIFT) ? CHUNK_SHIFT : REGION_SHIFT;
 		LruTable index;
 		if (shift == CHUNK_SHIFT) {

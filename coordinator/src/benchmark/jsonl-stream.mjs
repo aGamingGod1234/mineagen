@@ -10,7 +10,6 @@ const gunzipAsync = promisify(gunzip);
 
 export const isGzipPath = file => typeof file === 'string' && file.endsWith('.gz');
 
-/** Resolve a JSONL path transparently to either its uncompressed form or its `.gz` companion. */
 export function resolveJsonlPath(file) {
 	if (!file) return null;
 	if (existsSync(file)) return file;
@@ -23,7 +22,7 @@ function missingError(file) {
 	return Object.assign(new Error(`ENOENT: no such file or directory, open '${file}'`), { code: 'ENOENT', path: file });
 }
 
-/** Open a UTF-8 readable stream for a `.jsonl` or `.jsonl.gz` file. Call `close()` in a `finally` block. */
+/** Call `close()` in a `finally` block. */
 export function openJsonlStream(file) {
 	const resolved = resolveJsonlPath(file);
 	if (!resolved) throw missingError(file);
@@ -70,10 +69,7 @@ export function readJsonlTextSync(file) {
 	return gunzipSync(readFileSync(resolved)).toString('utf8');
 }
 
-/**
- * Synchronous line-by-line scan for `.jsonl` and `.jsonl.gz` files. Avoids converting large captures into one string
- * so files past V8's string limit still scan without allocation errors. Returns false if the file does not exist.
- */
+/** Avoids converting large captures into one string, so files past V8's string limit still scan. Returns false if the file does not exist. */
 export function forEachJsonlLineSync(file, accept) {
 	const resolved = resolveJsonlPath(file);
 	if (!resolved) return false;

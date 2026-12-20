@@ -10,9 +10,7 @@ import java.util.Objects;
 
 public final class AgentControlSnapshotCodec {
 	private static final Gson GSON = new Gson();
-	// A complete schema-8 aggregate must fit, including Gson's worst-case six-byte
-	// JSON escapes per UTF-16 unit. Fixed allowances cover keys, punctuation and
-	// numeric/boolean fields. This is below the clientbound custom payload's 1 MiB.
+	// A complete snapshot must fit, with Gson's worst-case six-byte escape per UTF-16 unit, below the 1 MiB payload limit.
 	private static final int AGENT_TEXT_UNITS = 36 + AgentConstants.SHORT_ID_LENGTH
 			+ AgentControlAgent.MAX_DISPLAY_NAME_LENGTH + AgentConstants.MAX_USER_NAME_LENGTH
 			+ 2 * AgentConstants.MAX_REASONING_LENGTH + AgentConstants.MAX_MODEL_LENGTH + 16

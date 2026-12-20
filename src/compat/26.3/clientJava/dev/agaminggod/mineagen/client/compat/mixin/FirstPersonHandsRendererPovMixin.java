@@ -13,11 +13,7 @@ import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/**
- * During an agent view the two arm draws are skipped while the agent entity is unavailable (signal lost, dead) and
- * while spectate free look hides the hands (PovClient.handsHidden). Everything else about the hands is the agent's
- * (ItemInHandRendererPovMixin, ScreenEffectRendererPovMixin).
- */
+/** Skips the arm draws while the agent is unavailable or free look hides the hands; the rest is the agent's elsewhere. */
 @Mixin(FirstPersonHandsAndItemsRenderer.class)
 abstract class FirstPersonHandsRendererPovMixin {
 	@WrapOperation(method = "submitHandsWithItems", at = @At(value = "INVOKE",

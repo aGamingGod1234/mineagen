@@ -13,9 +13,8 @@ import java.util.UUID;
 import net.minecraft.world.Difficulty;
 
 /**
- * Verifies the risk facts and model-chosen combat options: the open-ended risk score and its factors, expected hit
- * damage rules, the potential/active split for players, risk ordering, target-policy hysteresis and the debounced
- * healing signals. None of these choose an action; they inform the model or apply a policy the model picked.
+ * Risk facts and model-chosen combat options: risk score, hit damage, risk ordering, target hysteresis and healing
+ * signals. None choose an action; they inform the model or apply a policy the model picked.
  */
 public final class CombatRiskVerification {
 	private static int assertions;

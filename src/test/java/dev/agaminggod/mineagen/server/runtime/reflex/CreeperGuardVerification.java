@@ -31,12 +31,9 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Issue #347: cornered by a lit creeper (sprint_away found no safe heading), the run's guard turns a shield to it or hits
- * it back. Drives the real {@link ReflexActions.SprintAway#tick} once the run has fallen back to its guard, with an
- * Unsafe-allocated player, creeper and level (no live server, as FightWeaponBreakVerification). The input sink applies the
- * chosen hotbar slot between ticks, as the client does. Every case checks the issued input, apart from any damage: before
- * the fix the hotbar-shield and no-shield guards built an input with no hand, which threw, and the engine ended the reflex
- * as a "reflex error" with the body standing still.
+ * Cornered by a lit creeper (sprint_away found no safe heading), the run's guard turns a shield to it or hits it back.
+ * Drives the real {@link ReflexActions.SprintAway#tick} with an Unsafe-allocated player, creeper and level. The input sink
+ * applies the chosen hotbar slot between ticks, as the client does; an input with no hand throws, a "reflex error".
  */
 public final class CreeperGuardVerification {
 	private static final ReflexScheduler.ActionStatus RUNNING = ReflexScheduler.ActionStatus.RUNNING;
@@ -88,7 +85,6 @@ public final class CreeperGuardVerification {
 		}
 	}
 
-	/** A shield already held raises at once with the hand that holds it. */
 	private static void shieldInEitherHandIsRaised() throws Exception {
 		Fixture offhand = Fixture.create(2.0D);
 		offhand.player.getInventory().setItem(Inventory.SLOT_OFFHAND, new ItemStack(Items.SHIELD));
@@ -109,8 +105,8 @@ public final class CreeperGuardVerification {
 	}
 
 	/**
-	 * With no shield the guard hits the creeper in its crosshair once recharged, and waits while recharging. The hit
-	 * itself is checked: a held attack key on the input landed no hit in game (10 dead-end rooms).
+	 * With no shield the guard hits the creeper in its crosshair once recharged, and waits while recharging. The hit itself
+	 * is checked: a held attack key on the input lands no hit in game.
 	 */
 	private static void noShieldSwingsWhenCharged() throws Exception {
 		Fixture fixture = Fixture.create(2.0D);
@@ -147,7 +143,6 @@ public final class CreeperGuardVerification {
 		check(far.only().hand() == InteractionHand.MAIN_HAND, "the far guard still aims with the main hand");
 	}
 
-	/** The guard ends once the creeper has blown or its fuse went out. */
 	private static void guardEndsWhenTheDangerGoes() throws Exception {
 		Fixture fuseOut = Fixture.create(2.0D);
 		ReflexActions.SprintAway run = fuseOut.cornered();

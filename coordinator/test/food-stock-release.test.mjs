@@ -61,9 +61,7 @@ test('down a mine the stock step gives way, and food is hunted only once none is
 	assert.doesNotMatch(route(deep(TOOLS, { entities: [COW] })), /cooked meat|cooked_beef count 8/);
 	// Hungry with food in the pack: the eat reflex eats it there; no hunt (a climb) is named.
 	assert.doesNotMatch(route(deep([...TOOLS, item('cooked_beef', 3)], { foodLevel: 10 })), /obtain cooked_beef/);
-	// Out of food and hungry: the hunt is named.
 	assert.match(route(deep(TOOLS, { foodLevel: 10 })), /low hunger\/health, food 0 held: obtain cooked_beef on the way/);
-	// On the surface the low-food suffix still names a hunt while under 10 food.
 	assert.match(route(sample([...TOOLS, item('cooked_beef', 8)], { foodLevel: 10 })), /low hunger\/health, food 8 held: obtain cooked_beef on the way/);
 });
 

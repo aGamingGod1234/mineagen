@@ -46,9 +46,7 @@ import java.util.Objects;
 import java.util.Set;
 import net.minecraft.util.Mth;
 
-/**
- * Acquired terrain used by navigation: unknown cells stay unknown, and remembered cells keep their last seen value.
- */
+/** Acquired terrain for navigation: unknown cells stay unknown, remembered cells keep their last seen value. */
 public final class MinecraftNavigationWorld implements WalkabilityView {
 	private static final double[] FOOTPRINT_SAMPLES = {0.2D, 0.5D, 0.8D};
 	private static final Direction[] HORIZONTAL_DIRECTIONS = {Direction.WEST, Direction.EAST, Direction.NORTH, Direction.SOUTH};
@@ -164,10 +162,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		return opensDoors;
 	}
 
-	/**
-	 * A closed door or fence gate a player opens by hand (not iron): a walker that right-clicks it passes. Trapdoors are
-	 * left out; one in a floor or ceiling is no doorway.
-	 */
+	/** A closed door or fence gate a hand opens (not iron); a trapdoor in a floor or ceiling is no doorway. */
 	static boolean closedHandDoor(BlockState state) {
 		if (state == null || !state.hasProperty(BlockStateProperties.OPEN) || state.getValue(BlockStateProperties.OPEN)) return false;
 		Block block = state.getBlock();
@@ -182,7 +177,6 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		return frost != null && EnchantmentHelper.getItemEnchantmentLevel(frost, player.getItemBySlot(EquipmentSlot.FEET)) > 0;
 	}
 
-	/** Soul Speed level of this body's boots. */
 	static int soulSpeedLevel(ServerPlayer player) {
 		var soulSpeed = player.level().registryAccess().lookupOrThrow(Registries.ENCHANTMENT).get(Enchantments.SOUL_SPEED).orElse(null);
 		return soulSpeed == null ? 0 : EnchantmentHelper.getItemEnchantmentLevel(soulSpeed, player.getItemBySlot(EquipmentSlot.FEET));
@@ -277,9 +271,8 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	@Override
 	public boolean canJumpUp(int fx, int fy, int fz, int tx, int ty, int tz) {
 		if (!canJumpFrom(fx, fy, fz)) return false;
-		// The body jumps from the highest point it can stand on and must clear the landing cell's near face, the row of
-		// footprint samples it crosses first: a stair whose low tread faces the approach is reachable, then a normal
-		// step-up; one whose tall half faces it is not, whatever its far tread. Cell centres alone get both wrong.
+		// The body jumps from its highest standing point and must clear the landing cell's near face: a stair whose low
+		// tread faces the approach is reachable, one whose tall half faces it is not. Cell centres alone get both wrong.
 		double takeoff = footprintHeight(fx, fy, fz, true);
 		if (!jumpRiseFeasible(takeoff, nearFaceHeight(fx, fy, fz, tx, ty, tz), maxJumpRise)) return false;
 		Boolean swept = sweptJump(fx, fy, fz, tx, ty, tz);
@@ -296,12 +289,10 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	public boolean canJumpGap(int fx, int fy, int fz, int tx, int ty, int tz) {
 		// Endpoint clearance alone misses a ceiling above the empty trench: the jump hits it and falls.
 		if (!(canJumpFrom(fx, fy, fz) && Boolean.TRUE.equals(sweptJump(fx, fy, fz, tx, ty, tz)))) return false;
-		// A drop-collecting pickup never jumps a gap whose fall it cannot prove lava-free; the planner routes round it,
-		// or the drop is left (L16 lava-moat, 6 Dec: the mine_vein pickup walk jumped a one-wide lava moat in 3 of 5 trials).
+		// A drop-collecting pickup never jumps a gap whose fall it cannot prove lava-free.
 		return !refuseLavaGapJumps || gapProvenLavaFree(fx, fy, fz, tx, ty, tz);
 	}
 
-	/** Set by {@link #refusesLavaGapJumps}: a gap jump the body cannot prove lava-free is refused at edge generation. */
 	private boolean refuseLavaGapJumps;
 
 	/** Refuses gap jumps the body cannot prove lava-free, so a route never crosses lava: the drop-collecting pickup turns this on. */
@@ -311,13 +302,8 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	}
 
 	/**
-	 * The one-wide gap a jump from {@code from} to {@code to} clears holds no lava a slip could drop into: the whole fall
-	 * under the gap, read from the rim down to where it stops, is seen and lava-free. The scan ends at the first cell that
-	 * halts a fall ({@link Cell#SAFE_SUPPORT}, {@link Cell#BLOCKED} or {@link Cell#WATER}) with no lava seen above it:
-	 * proven safe. Lava seen anywhere in the fall, a cell the body has not seen before the fall stops (it cannot rule lava
-	 * out there), or a fall that reaches the world floor without ever stopping is not proven safe. Read lava-specific
-	 * ({@link #isLava}, not {@link Cell#HAZARD}, which also covers fire a gap jump may legally clear): a non-lava hazard in
-	 * the fall only keeps the scan going, so it can never let lava through.
+	 * The whole fall under the gap, down to the first cell that halts it, is seen and lava-free. Reads {@link #isLava}: a
+	 * gap jump may legally clear fire.
 	 */
 	private boolean gapProvenLavaFree(int fx, int fy, int fz, int tx, int ty, int tz) {
 		int gx = (fx + tx) / 2;
@@ -461,10 +447,8 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	}
 
 	/**
-	 * The common jump needs no trajectory: takeoff and landing blocks each with one flat top over the whole cell (a full
-	 * block or slab), no side support above the takeoff feet on a diagonal, and nothing with collision anywhere else the
-	 * body can be, from the takeoff feet cell up to the head at the top of the jump (three cells above it). The rise was already checked, so the body
-	 * clears the landing's top and lands on it. JUMP_BLOCKED here means only "simulate"; undecided when a cell is unknown.
+	 * The common jump needs no trajectory: flat full tops at takeoff and landing and no collision up to the jump's top.
+	 * JUMP_BLOCKED here means only "simulate"; undecided when a cell is unknown.
 	 */
 	private byte openJump(int fx, int fy, int fz, int tx, int ty, int tz) {
 		if (Math.abs(tx - fx) > 1 || Math.abs(tz - fz) > 1) return JUMP_BLOCKED;
@@ -527,7 +511,6 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 			Vec3 centre = body.getCenter();
 			if (Math.abs(centre.x - targetX) <= margin + 1.0E-7D && Math.abs(centre.z - targetZ) <= margin + 1.0E-7D
 					&& body.minY >= landing - 1.0E-7D) reached = true;
-			// Standing in the landing cell, the jump is done.
 			if (reached && grounded && tick > 0) return body.minY >= landing - 1.0E-7D;
 			Vec3 horizontal;
 			if (reached) {
@@ -580,10 +563,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		}
 	}
 
-	/**
-	 * Entity.collideWithShapes: each axis in vanilla's step order against the shapes. Like vanilla's collision query, only
-	 * shapes whose bounds meet the box swept by the whole move are consulted (others cannot change any axis).
-	 */
+	/** Entity.collideWithShapes: each axis in vanilla's step order, against shapes the whole move's sweep meets. */
 	static Vec3 collide(Vec3 movement, AABB box, Obstacles shapes) {
 		AABB swept = box.expandTowards(movement).inflate(1.0E-6D);
 		java.util.List<VoxelShape> near = new java.util.ArrayList<>(4);
@@ -598,10 +578,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		return result;
 	}
 
-	/**
-	 * Entity's step-up on the ground: among the shapes the move sweeps, try each top up to 0.6 above the feet (vanilla's
-	 * candidate heights, lowest first) and keep the first that goes farther than the plain move; null when none does.
-	 */
+	/** Entity's ground step-up: try each swept top up to 0.6 above the feet, lowest first; the first going farther wins. */
 	private static Vec3 stepUp(Vec3 desired, AABB base, Obstacles shapes, float movedY, boolean landed, Vec3 moved) {
 		AABB swept = base.expandTowards(desired.x, 0.6F, desired.z);
 		if (!landed) swept = swept.expandTowards(0.0D, -(double) 1.0E-5F, 0.0D);
@@ -639,12 +616,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	/** How far into each side cell, from the shared corner, a 0.6-wide body cutting a diagonal corner reaches. */
 	private static final double CORNER_SWEEP = 0.28D;
 
-	/**
-	 * A diagonal jump passes the corner shared by the two side cells. It is planned only when at least one side column
-	 * is open for the whole body: its foot-level block stays under what the jump clears where the body sweeps, and the
-	 * body- and head-height cells above have no collision. Otherwise vanilla collision can stop the body at the corner
-	 * (blocks, slabs, posts, overhangs); the planner then takes the cardinal steps instead.
-	 */
+	/** A diagonal jump needs a side column open for the whole body cutting the corner, or vanilla collision stops it. */
 	private boolean diagonalCornerBlocked(int fx, int fy, int fz, int tx, int ty, int tz, double takeoff) {
 		int stepX = Integer.signum(tx - fx);
 		int stepZ = Integer.signum(tz - fz);
@@ -668,10 +640,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		return true;
 	}
 
-	/**
-	 * Highest support over the landing samples nearest the takeoff cell: the near row on a cardinal step, the near corner
-	 * on a diagonal (the body lands on a low tread that corner reaches, then steps up; vanilla collision agrees).
-	 */
+	/** Highest support over the landing samples nearest the takeoff: the near row, or the near corner on a diagonal. */
 	private double nearFaceHeight(int fx, int fy, int fz, int tx, int ty, int tz) {
 		int stepX = Integer.signum(tx - fx);
 		int stepZ = Integer.signum(tz - fz);
@@ -808,12 +777,8 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	}
 
 	/**
-	 * A cell beside an open edge whose drop, as the player knows the column under it, burns (lava or fire), falls
-	 * {@link #EDGE_DROP_BLOCKS} or more (the void and the lava sea far below included), or is seen open
-	 * {@link #EDGE_DARK_BLOCKS} or more down to a bottom it has not seen: one slip, a hit's shove or a jump's drift there
-	 * goes over (the fortress search's walk drifted off a block above the lava sea, 5 blocks down, in every recorded death
-	 * on that spot). A cost, not a refusal: a bridge deck or a ledge that is the only way stays a route, but a way a step
-	 * inland wins. The column is read only {@code EDGE_DROP_BLOCKS + 1} deep: open that far is already such a drop.
+	 * A cell beside an open edge whose drop burns, falls {@link #EDGE_DROP_BLOCKS} or more, or is dark past
+	 * {@link #EDGE_DARK_BLOCKS}: a cost, not a refusal, so a step inland wins where the ground allows.
 	 */
 	@Override
 	public int edgeDropCost(GridPosition position) {
@@ -863,7 +828,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 
 	/** About one and a half blocks of walking: a route keeps a step in from such an edge where the ground allows it. */
 	static final int EDGE_DROP_COST = 15;
-	/** A drop of this many blocks costs about 7 hearts (vanilla: distance minus 3). */
+	/** A drop of this many blocks costs 7 health, 3.5 hearts (vanilla: distance minus 3). */
 	static final int EDGE_DROP_BLOCKS = 10;
 	/** An unseen bottom counts once this much of the drop is seen open: below that it is a ditch the view has not reached. */
 	static final int EDGE_DARK_BLOCKS = 3;
@@ -918,7 +883,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		return fills;
 	}
 
-	/** Navigation routes (move_to, pick_up_item, travel legs) go round cells lava fills next (Nether lava safety). */
+	/** Navigation routes (move_to, pick_up_item, travel legs) go round cells lava fills next. */
 	@Override
 	public boolean refusesLavaFlowCells() {
 		return refusesLavaFlowCells;
@@ -942,11 +907,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		BlockState at(int x, int y, int z);
 	}
 
-	/**
-	 * Lava a body standing with its feet in this cell can touch without choosing to: beside the support, feet or head
-	 * (a jump or a push), one step down beside an open support (a misstep), or directly above the head, where any lava
-	 * flows down into the open head cell and a jump or pillar puts the head in it (d14-iron-e: a pit under a lava fall).
-	 */
+	/** Lava a body with its feet here can touch without choosing to: beside it, one step down, or above the head. */
 	static boolean lavaExposure(StateRead read, int x, int y, int z) {
 		if (isLava(read.at(x, y + 2, z))) return true;
 		for (Direction direction : HORIZONTAL_DIRECTIONS) {
@@ -959,11 +920,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		return false;
 	}
 
-	/**
-	 * Lava that spreads into an open cell with its feet here: lava keeps flowing sideways over a floor and down into any
-	 * open cell, so lava level with the feet or head beside the cell, or straight above the head, reaches the body there
-	 * (d22-lava: a flow coming down a Nether slope met the route two cells ahead and the walk carried on into it).
-	 */
+	/** Lava level with the feet or head beside this open cell, or straight above the head, flows in and reaches the body. */
 	static boolean lavaContact(StateRead read, int x, int y, int z) {
 		// Lava already in the cell (a body standing in it) is in the flow too: its way out may cross cells the flow reaches.
 		if (isLava(read.at(x, y, z)) || isLava(read.at(x, y + 1, z)) || isLava(read.at(x, y + 2, z))) return true;
@@ -976,10 +933,8 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	}
 
 	/**
-	 * Lava that vanilla's spread puts into this open cell next: lava already in it or pouring over the head, lava beside
-	 * the feet or head that can still spread sideways ({@link #spreadsSideways}), or lava at head height beside over an
-	 * open cell with a floor (it lands beside the feet and spreads in). Navigation refuses to enter such a cell
-	 * (d22-nether2); {@link #lavaContact} stays the wider rule for costs and replans.
+	 * Lava vanilla's spread puts into this open cell next. Navigation refuses such a cell; {@link #lavaContact} stays the
+	 * wider rule for costs and replans.
 	 */
 	static boolean lavaFills(StateRead read, int x, int y, int z) {
 		if (isLava(read.at(x, y, z)) || isLava(read.at(x, y + 1, z)) || isLava(read.at(x, y + 2, z))) return true;
@@ -999,9 +954,8 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	}
 
 	/**
-	 * Lava here that can still spread to the cells beside it, as vanilla's FlowingFluid spreads: lava over an open cell
-	 * falls into it instead (a source too), lava resting on lava spreads only as a source, and flowing lava needs more
-	 * than the last level (amount 1 spreads nowhere). A flow's settled edge beside a path is not a flow coming at it.
+	 * Lava here can still spread sideways, as FlowingFluid does: lava over an open cell falls instead, lava on lava spreads
+	 * only as a source, and flowing lava at amount 1 spreads nowhere.
 	 */
 	static boolean spreadsSideways(StateRead read, int x, int y, int z) {
 		BlockState state = read.at(x, y, z);
@@ -1031,10 +985,8 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	}
 
 	/**
-	 * As {@link #isCurrent(SeenTerrain.Reader)}. With {@code refresh} false only expiry and the memory's change log are
-	 * checked, and later reads go through {@code now}: a search still pending between ticks uses this, and refreshes every
-	 * consulted fact once, when it finishes. Re-reading every consulted cell on every pending tick cost each planning bot
-	 * its whole consulted set per tick, which with many bots planning at once took a seventh of the server tick.
+	 * With {@code refresh} false only expiry and the change log are checked; a pending search refreshes every consulted
+	 * fact once when it finishes, since re-reading them each tick is costly with many bots.
 	 */
 	boolean isCurrent(SeenTerrain.Reader<BlockState> now, boolean refresh) {
 		if (now.tick() > knownUntil) return false;
@@ -1118,10 +1070,8 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	static final int MAX_PORTAL_CELLS = 441;
 
 	/**
-	 * The seen portal a move to {@code destination} targets, as the cells a player steps into: the End portal (or
-	 * Nether portal) block at the destination cell or under it, and the blocks of the same portal joined to it. Of a
-	 * Nether portal only cells the body stands in count (its lowest row); every cell of an End pool takes the body on
-	 * contact. Empty when the destination is no portal.
+	 * The seen portal a move to {@code destination} targets, as the cells a player steps into: a Nether portal's lowest row,
+	 * or every cell of an End pool. Empty when the destination is no portal.
 	 */
 	Set<GridPosition> targetedPortal(Vec3 destination) {
 		GridPosition cell = new GridPosition(Mth.floor(destination.x), Mth.floor(destination.y), Mth.floor(destination.z));
@@ -1409,10 +1359,9 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		return true;
 	}
 
-	/** The swept swimming body may cross known water or air, including ordinary upward player movement.
-	 * The sweep uses the real hitbox: a side margin rejected a body already pressed against a one-wide shaft wall,
-	 * and both Oct 17 long-run drownings stopped surfacing 1-3 blocks below air on that check. A diagonal that clips
-	 * a corner still counts when an axis-aligned leg pair is clear, because collision slides the body along it.
+	/**
+	 * The swept swimming body crosses only known water or air, with no side margin so a body against a shaft wall can
+	 * surface. A diagonal clipping a corner counts when an axis-aligned leg pair is clear (collision slides it).
 	 */
 	boolean knownSwimLine(Vec3 from, Vec3 to, AABB body) {
 		if (knownSweep(from, to, body)) return true;

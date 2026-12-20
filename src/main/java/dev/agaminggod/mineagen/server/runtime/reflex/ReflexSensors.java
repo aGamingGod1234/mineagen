@@ -41,12 +41,11 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Condition sensing from what the player perceives: visible projectiles, mobs in line of sight, the HUD (health, air,
- * hunger, fire) and the break of the held tool (its sound and the empty hand). A new condition adds a case here and
- * registers its parameters in {@link ReflexSpec}.
+ * Reflex conditions read from what the player perceives (seen mobs and projectiles, the HUD, a tool breaking). A new
+ * condition adds a case here and registers its parameters in {@link ReflexSpec}.
  */
 public final class ReflexSensors {
-	/** How far a mob counts as "in reach" candidates are searched; real reach is the held item's attack range. */
+	/** Search radius for target_in_reach; real reach is the held item's attack range. */
 	private static final double REACH_SEARCH = 6.0D;
 
 	private ReflexSensors() {
@@ -61,7 +60,6 @@ public final class ReflexSensors {
 		}
 	}
 
-	/** Per-agent memory for edge facts that need the previous tick (the held tool before it broke). */
 	/** Seconds of air a player keeps beyond the swim to air before it stops fighting to breathe. */
 	static final double BREATH_MARGIN_S = 3.0D;
 	/** The swim to air assumed when no breathable cell has been seen. */
@@ -85,6 +83,7 @@ public final class ReflexSensors {
 				(Math.max(0, air) + 29) / 30, (maxAir + 29) / 30, swimSeconds);
 	}
 
+	/** Per-agent memory for edge facts that need the previous tick (the held tool before it broke). */
 	static final class Memory {
 		private int slot = -1;
 		private Item held;
@@ -132,7 +131,7 @@ public final class ReflexSensors {
 		}
 
 		BlockPos recentSpawner(int tick) {
-			// As with ground the body just walked, remember the way the pack came from across reflex firings.
+			// Kept 30 s across reflex firings, like the ground just walked.
 			return tick >= seenSpawnerAt && tick - seenSpawnerAt <= 30 * 20 ? seenSpawner : null;
 		}
 
@@ -263,8 +262,8 @@ public final class ReflexSensors {
 			case "cloud_near" -> cloud(player, condition.number("within", 1.0D));
 			case "dragon_charging" -> dragonCharging(player, condition.number("within", DRAGON_CHARGE_RANGE), frame);
 			case "dragon_perched" -> dragonPerched(player, condition.number("within", DRAGON_PERCH_RANGE), frame);
-			// The in-wall view (the block's texture fills the screen) and its damage every half second.
 			case "attacked" -> attacked(player, condition.number("withinS", 4.0D));
+			// The in-wall view (the block's texture fills the screen) and its damage every half second.
 			case "suffocating" -> flag(!ReflexActions.DigOut.stuckCells(player).isEmpty());
 			default -> Reading.FALSE;
 		};
@@ -291,22 +290,16 @@ public final class ReflexSensors {
 		return time >= 12_000L && time < 23_000L;
 	}
 
-	/** The nearest dropped item in view within range that the inventory has room for; it is the focus a pickup walks to. */
-	/** How far from the body a left drop's last sighting may be for the owed-drops habit (fight_target's clear range). */
+	/** Owed-drops range from the body (fight_target's clear range). */
 	static final double OWED_WITHIN = 16.0D;
 	/** The owed pass waits under this health: a player heals before walking out for loot. */
-	static final float OWED_MIN_HEALTH = 10.0F;
-	/**
-	 * Idle ticks before the owed pass may take the body: between steps the body waits on the model a median 3.0 s, p90
-	 * 6.9 s (rounds 4-6), so the pass waits 7 s rather than start while the next command is being chosen from here; a
-	 * command that arrives mid-pass ends it, and its drops stay tried.
-	 */
+	static final float OWED_MIN_HEALTH = ThreatPerception.OWED_LOW_HEALTH;
+	/** Idle ticks before the owed pass starts, so it does not start while the model is still choosing its next command. */
 	static final int OWED_IDLE_TICKS = 140;
 
 	/**
-	 * A kill's drop the body left behind (1b) and may walk to now: no action of the agent's runs, health at least
-	 * {@link #OWED_MIN_HEALTH} and not burning, not sheltered or on a pillar (built on purpose), and no hostile within 16
-	 * blocks in sight or one that hurt the body in the last 3 s (fight_target's own blocker). The focus is the oldest such drop.
+	 * A kill's drop left behind that the idle, healthy, unburnt body may walk to now, unless it sheltered or pillared on
+	 * purpose or a hostile is near (fight_target's blocker). The focus is the oldest such drop.
 	 */
 	private static Reading dropsOwed(ServerPlayer player, double within, Memory memory) {
 		if (memory.actionActive() || memory.idleTicks() < OWED_IDLE_TICKS || player.getHealth() < OWED_MIN_HEALTH || player.isOnFire()) return Reading.FALSE;
@@ -336,6 +329,7 @@ public final class ReflexSensors {
 		return roof && walledSides >= 3 || openSides >= 3;
 	}
 
+	/** The nearest dropped item in view within range that the inventory has room for; it is the focus a pickup walks to. */
 	private static Reading itemNearby(ServerPlayer player, Set<String> types, double within, ObservationVisibility.Frame frame) {
 		ItemEntity nearest = null;
 		double best = Double.POSITIVE_INFINITY;
@@ -391,10 +385,7 @@ public final class ReflexSensors {
 		return projectile.isAlive() && ProjectilePerception.flying(grounded, projectile.getDeltaMovement());
 	}
 
-	/**
-	 * Seconds until this projectile hits the body along a clear flight, or NaN: what incoming_projectile and shots read.
-	 * A projectile that already struck this body or its shield ({@link StruckShots}) is no shot.
-	 */
+	/** Seconds until this projectile hits the body along a clear flight, or NaN; one that already struck it ({@link StruckShots}) is no shot. */
 	private static double shotSeconds(ServerPlayer player, Projectile projectile, boolean fireball) {
 		return shotSeconds(StruckShots.struck(projectile, player.getUUID()), player.getBoundingBox(), projectile.position(),
 				projectile.getDeltaMovement(), player.getDeltaMovement(), fireball,
@@ -410,27 +401,21 @@ public final class ReflexSensors {
 	}
 
 	/**
-	 * Ticks into a bow draw at which {@code drawn} reads true. Bow mobs release at 20 (vanilla RangedBowAttackGoal), and a
-	 * shield blocks only 5 ticks after it is raised, plus up to 5 to turn. In CP2r the median skeleton shot came from about
-	 * 4 blocks and the arrow reflex started 2 ticks before impact, so waiting for the arrow left 28 of 36 hits unblocked
-	 * with a shield in hand.
+	 * Ticks into a bow draw at which {@code drawn} reads true: bow mobs release at 20, and a shield blocks only 5 ticks after
+	 * it is raised, plus up to 5 to turn. Waiting for the arrow itself is too late at close range.
 	 */
 	static final int DRAW_RAISE_TICKS = 8;
 	/** How far a drawn bow is noticed: about a skeleton's 15-block shooting range, with room for one closing in. */
 	static final double DRAW_RANGE = 24.0D;
 	/**
-	 * How near a loaded crossbow is read: a piglin fires only inside its crossbow's range (vanilla CrossbowAttack, 8 blocks),
-	 * and one that cannot close in still points its loaded crossbow at the body; read from further, the shield would hold up
-	 * to its maxMs, again and again, until the arrow rule switched off. A pillager past 8 still fires: its arrow is met in flight.
+	 * A piglin fires only within its crossbow's 8 blocks but aims a loaded one from further; read from there, the shield would
+	 * time out again and again. A pillager past 8 still fires: its arrow is met in flight.
 	 */
 	static final double CROSSBOW_RANGE = 8.0D;
 	/** How far off its head points from the body and still reads as aimed at it (horizontal: a long shot aims high). */
 	static final double DRAW_AIM_DEGREES = 30.0D;
 
-	/**
-	 * The nearest visible mob about to shoot the body, its head turned to it: a bow drawn {@link #DRAW_RAISE_TICKS}+ ticks,
-	 * or a loaded crossbow held, within {@link #CROSSBOW_RANGE}, by a crossbow mob whose target is this body ({@link #aims}).
-	 */
+	/** The nearest visible mob about to shoot the body ({@link #aims}), its head turned to it. */
 	static Mob drawnAt(ServerPlayer player, ObservationVisibility.Frame frame) {
 		Vec3 body = player.getBoundingBox().getCenter();
 		Mob nearest = null;
@@ -450,22 +435,15 @@ public final class ReflexSensors {
 	}
 
 	/**
-	 * Whether a ranged mob's hands say a shot is coming: a bow drawn {@link #DRAW_RAISE_TICKS}+ ticks, or a loaded crossbow
-	 * while it targets the body. Vanilla crossbow mobs (piglins, pillagers) load for 25 ticks, then hold the loaded crossbow
-	 * 20-39 ticks before they fire, so a loaded one leaves the shield its 5 ticks to rise and about 5 to turn with room to
-	 * spare. A crossbow still loading is not counted: it adds no blocking time, and read through every reload it would hold
-	 * the shield up from shot to shot past the rule's maxMs, whose timeouts switch the arrow shield off. A piglin keeps a
-	 * loaded crossbow after its attack stops and stares at a player it barters beside, hence the target.
+	 * A bow drawn {@link #DRAW_RAISE_TICKS}+ ticks, or a loaded crossbow while it targets the body. Crossbow mobs hold a loaded
+	 * crossbow 20-39 ticks before firing, time enough to raise the shield; one still loading would keep the shield up from
+	 * shot to shot. A calm piglin beside a barter also holds a loaded crossbow, hence the target.
 	 */
 	static boolean aims(boolean drawingBow, int ticksDrawing, boolean loadedCrossbow, boolean targetsBody) {
 		return drawingBow ? ticksDrawing >= DRAW_RAISE_TICKS : loadedCrossbow && targetsBody;
 	}
 
-	/**
-	 * Whether {@code mob}'s hands say it is about to shoot {@code player}: a bow being drawn (any time drawn), or a loaded
-	 * crossbow within {@link #CROSSBOW_RANGE} while it targets the body, as {@link #drawnAt} reads it without its sight and
-	 * head tests. A crossbow still loading is not a shot coming.
-	 */
+	/** {@link #drawnAt}'s hand test without sight or head: a bow being drawn, or a loaded crossbow in range aimed at the body. */
 	static boolean shotComing(Mob mob, ServerPlayer player) {
 		if (mob.isUsingItem() && mob.getUseItem().getItem() instanceof BowItem) return true;
 		return mob instanceof CrossbowAttackMob && mob.getTarget() == player && player.distanceTo(mob) < CROSSBOW_RANGE
@@ -555,10 +533,8 @@ public final class ReflexSensors {
 	}
 
 	/**
-	 * Where a raised shield faces to stop this shot while it flies: toward the point where it will touch the body. Vanilla
-	 * blocks a hit by the angle from the body to that point, not to the shooter, so an arrow off line by half a block
-	 * that grazes the body's side counts as a side hit (live drawn-bow room: facing the skeleton 3 degrees off, hit at
-	 * 103). Falls back to the line it flies in from when the flight misses or strikes square on.
+	 * Where a raised shield faces to stop this shot: toward where it will touch the body, since vanilla blocks by the angle to
+	 * that point, not to the shooter. Falls back to the line it flies in from.
 	 */
 	static Vec3 strikeFacing(ServerPlayer player, Entity shot) {
 		Vec3 eye = player.getEyePosition();
@@ -575,11 +551,8 @@ public final class ReflexSensors {
 	}
 
 	/**
-	 * Where an arrow at {@code at} flying {@code velocity}, {@code age} ticks old, first touches {@code body} (moving with
-	 * {@code bodyVelocity}), or null when it misses within 2 s: vanilla's flight (move, then 0.99 drag and 0.05 gravity)
-	 * against the body box grown by vanilla's hit margin, which widens from 0 to 0.3 over the arrow's first 8 ticks. The
-	 * point is on the body as it stands now: the body's travel until the hit is taken back out, so the facing it gives is
-	 * from the body to the hit, not from where the body was (a bot walking behind its shield turned to the wrong side).
+	 * Where an arrow first touches the moving body, or null when it misses within 2 s: vanilla flight (0.99 drag, 0.05
+	 * gravity) against the hit margin that widens 0 to 0.3 over 8 ticks. The point is on the body as it stands now.
 	 */
 	static Vec3 strikePoint(net.minecraft.world.phys.AABB body, Vec3 at, Vec3 velocity, Vec3 bodyVelocity, int age) {
 		Vec3 drift = new Vec3(bodyVelocity.x, 0.0D, bodyVelocity.z);
@@ -603,10 +576,7 @@ public final class ReflexSensors {
 		return aimPoint(shot);
 	}
 
-	/**
-	 * The soonest perceived projectile of any kind {@code incoming_projectile} senses (dragon fireballs too) that hits the
-	 * body within {@code withinS}: what a fight side-steps.
-	 */
+	/** The soonest perceived projectile (dragon fireballs too) hitting the body within {@code withinS}: what a fight side-steps. */
 	public static Projectile incomingProjectile(ServerPlayer player, double withinS) {
 		return incoming(player, withinS, false);
 	}
@@ -641,11 +611,7 @@ public final class ReflexSensors {
 	/** How far ahead its flight line is followed. */
 	static final double DRAGON_LOOKAHEAD_TICKS = 60.0D;
 
-	/**
-	 * The dragon seen flying (not perched) within {@code within} whose flight, followed in a straight line for up to 3 s,
-	 * passes within {@link #DRAGON_PASS_BLOCKS} of the body: the swoop whose body throws a player 5-15 blocks. What a
-	 * player sees: where it is and which way it flies.
-	 */
+	/** The seen flying dragon whose straight flight passes within {@link #DRAGON_PASS_BLOCKS} of the body in 3 s: a swoop that throws. */
 	private static Reading dragonCharging(ServerPlayer player, double within, ObservationVisibility.Frame frame) {
 		for (net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon : player.level().getEntitiesOfClass(
 				net.minecraft.world.entity.boss.enderdragon.EnderDragon.class, player.getBoundingBox().inflate(within),
@@ -664,17 +630,10 @@ public final class ReflexSensors {
 
 	/** Default range of {@code dragon_perched}: a perched dragon stays while a player is within 20 blocks of it. */
 	static final double DRAGON_PERCH_RANGE = 24.0D;
-	/**
-	 * How far below and above the perched dragon's feet the body may stand: it sits about 3-5 blocks over the island floor
-	 * round the fountain (12 End games: the dragon at y 66.8-67.8 perched, bodies near it 2-8 below). On a pillar, a tower
-	 * or down a pit the run to the head is not this one.
-	 */
+	/** How far below and above the perched dragon's feet the body may stand: it sits about 3-5 blocks over the island floor. */
 	static final double DRAGON_PERCH_BELOW = 8.0D, DRAGON_PERCH_ABOVE = 3.0D;
 
-	/**
-	 * The dragon seen sitting on the exit fountain within {@code within} of the body, the body on the ground within
-	 * {@link #DRAGON_PERCH_BELOW} below to {@link #DRAGON_PERCH_ABOVE} above its height. The focus is its head (the part a player swings at), else the dragon.
-	 */
+	/** The dragon seen perched on the fountain, the body on the ground about level with it; the focus is its head. */
 	private static Reading dragonPerched(ServerPlayer player, double within, ObservationVisibility.Frame frame) {
 		if (!player.onGround() && !inStep(player.getDeltaMovement().y, player.fallDistance)) return Reading.FALSE;
 		for (net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon : player.level().getEntitiesOfClass(
@@ -697,10 +656,7 @@ public final class ReflexSensors {
 	/** Fallen this far is a fall, not a step down. */
 	static final double STEP_DROP = 3.0D;
 
-	/**
-	 * Off the ground in a step of its own walk (a jump up a block, a short drop) rather than thrown or falling. Requiring
-	 * the ground outright ended the head run mid-step on the approach's own step-ups (review on #273).
-	 */
+	/** Off the ground in a step of its own walk (a jump up a block, a short drop) rather than thrown or falling. */
 	static boolean inStep(double riseY, double fallDistance) {
 		return riseY < STEP_RISE && fallDistance < STEP_DROP;
 	}
@@ -761,10 +717,8 @@ public final class ReflexSensors {
 	private static final double GAZE_TOLERANCE = 0.05D;
 
 	/**
-	 * {@code gaze}: the crosshair is on (or about to reach) a calm enderman's head, the stare that provokes it (unless a
-	 * carved pumpkin is worn). One already after this player stays angry whatever it is looked at, so it never reads
-	 * as a gaze; looking away from it would only spoil the defence. Otherwise: an enderman is provoked (jaw open,
-	 * shaking, screaming) within range.
+	 * {@code gaze}: the crosshair is on a calm enderman's head (no pumpkin worn); one already after this player never reads
+	 * as a gaze, as looking away would only spoil the defence. Otherwise: a provoked enderman within range.
 	 */
 	private static Reading enderman(ServerPlayer player, double within, ObservationVisibility.Frame frame, boolean gaze, boolean targeting) {
 		if (gaze && !LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM.test(player)) return Reading.FALSE;
@@ -782,10 +736,7 @@ public final class ReflexSensors {
 		return nearest == null ? Reading.FALSE : new Reading(true, nearest);
 	}
 
-	/**
-	 * A fall of at least {@code drop} blocks (or the void) within {@code within} blocks in a direction relative to the
-	 * body, judged from terrain the player has seen. The point is the edge cell.
-	 */
+	/** A seen fall of at least {@code drop} blocks within {@code within} in a direction; the point is the edge cell. */
 	private static Reading edge(ServerPlayer player, double within, String direction, double drop) {
 		String mode = direction == null ? "moving" : direction;
 		List<Vec3> headings = new ArrayList<>(8);
@@ -811,8 +762,7 @@ public final class ReflexSensors {
 		}
 		Vec3 from = player.position();
 		int feetY = SafeStep.feet(player).y();
-		// One seen-terrain view for every probe (up to 48 with "any"): probes overlap on the same cells. Built at the
-		// first probe, where each probe used to build its own, so the bot's terrain memory is first read at the same point.
+		// One seen-terrain view shared by every probe (up to 48 with "any"), built at the first probe.
 		dev.agaminggod.mineagen.client.navigation.WalkabilityView terrain = null;
 		for (Vec3 heading : headings) {
 			for (double distance = 0.4D; distance <= within + 1.0E-6D; distance += 0.3D) {
@@ -827,17 +777,14 @@ public final class ReflexSensors {
 		return Reading.FALSE;
 	}
 
-	/** Lava within {@code within} blocks of the feet, at feet level or just below/above: seen, or felt beside the body. */
-	/**
-	 * Known lava flowing at the body: its predicted spread reaches the feet or head within withinS. The point is the cell
-	 * the flow enters the body's cells from, so step_back backs away from it and place_block dams it.
-	 */
+	/** Known lava whose spread reaches the body within withinS; the point is where it enters, for step_back and place_block. */
 	private static Reading lavaFlowing(ServerPlayer player, double withinS) {
 		dev.agaminggod.mineagen.server.perception.LavaSpread.Arrival arrival = dev.agaminggod.mineagen.server.perception.LavaSpread.towardBody(player);
 		if (arrival == null || arrival.seconds() > withinS + 1.0E-6D) return Reading.FALSE;
 		return new Reading(true, null, Vec3.atCenterOf(arrival.via()));
 	}
 
+	/** Lava within {@code within} blocks of the feet, at feet level or just below/above: seen, or felt beside the body. */
 	private static Reading lava(ServerPlayer player, double within, ObservationVisibility.Frame frame) {
 		int radius = Mth.ceil(within);
 		BlockPos feet = player.blockPosition();
@@ -861,31 +808,14 @@ public final class ReflexSensors {
 		return nearest == null ? Reading.FALSE : new Reading(true, null, nearest);
 	}
 
-	/**
-	 * A mob behind the player (outside the view) that just hit it (the hurt and the knockback are felt) or that is
-	 * closing in on it (heard), within range.
-	 */
-	/**
-	 * A living mob hurt the body within {@code withinS} seconds and is still alive near it (a player sees the hurt flash and
-	 * turns to where it came from; a blaze's fireball names the blaze), or a shot a raised shield stops lands within 1 s.
-	 * The focus is the attacker, else the shot.
-	 */
-	/**
-	 * defend's plain "attacked" before the first melee hit: a melee mob after the idle body about to reach it
-	 * ({@link ReflexActions#closingMelee}) and coming at it ({@link ReflexActions#comingAt}). Any other condition, or a
-	 * negated one, reads false here.
-	 */
+	/** Defend's plain "attacked" before the first melee hit: a melee mob about to reach the idle body ({@link ReflexActions#closingMelee}). */
 	static Reading meleeAboutToLand(ServerPlayer player, ReflexSpec.Condition condition) {
 		if (!"attacked".equals(condition.type()) || condition.negated()) return Reading.FALSE;
 		Mob mob = ReflexActions.closingMelee(player, true);
 		return mob == null ? Reading.FALSE : new Reading(true, mob);
 	}
 
-	/**
-	 * Defend's plain "attacked" from a ranged mob beyond reach that drew at the body within withinS, hit or not: a body
-	 * that sprints off each arrow takes no hit, and defend, waiting for one, never walled in from the skeleton (cover room:
-	 * cover reached in 7 of 15 runs with the sprinting dodge, 12 of 15 when an arrow landed and started defend).
-	 */
+	/** Defend's plain "attacked" from a ranged mob beyond reach that drew at the body within withinS, hit or not: a dodged arrow lands no hit. */
 	static Reading drewAt(ServerPlayer player, ReflexSpec.Condition condition, Memory memory) {
 		if (!"attacked".equals(condition.type()) || condition.negated() || memory == null) return Reading.FALSE;
 		// The nearest drawing at this body: a skeleton shooting a golem or another player while it sees this one is not a
@@ -901,6 +831,7 @@ public final class ReflexSensors {
 		return drew == null ? Reading.FALSE : new Reading(true, drew);
 	}
 
+	/** A mob that hurt the body within {@code withinS} and is still near, else a blockable shot landing within 1 s. */
 	private static Reading attacked(ServerPlayer player, double withinS) {
 		LivingEntity attacker = player.getLastHurtByMob();
 		if (attacker != null && attacker.isAlive() && attacker.level() == player.level() && player.distanceTo(attacker) <= 32.0D
@@ -909,6 +840,7 @@ public final class ReflexSensors {
 		return shot == null ? Reading.FALSE : new Reading(true, shot);
 	}
 
+	/** A mob outside the view that just hit the player (felt) or is closing in on it (heard). */
 	private static Reading behind(ServerPlayer player, double within, ObservationVisibility.Frame frame) {
 		LivingEntity attacker = player.getLastHurtByMob();
 		if (attacker != null && attacker.isAlive() && player.tickCount - player.getLastHurtByMobTimestamp() <= 20
@@ -927,10 +859,7 @@ public final class ReflexSensors {
 		return nearest == null ? Reading.FALSE : new Reading(true, nearest);
 	}
 
-	/**
-	 * A listed (or, unlisted, hostile) mob within range with a clear line of sight to the player: one that can shoot or
-	 * see it. Negated, this is the cover state.
-	 */
+	/** A listed (or, unlisted, hostile) mob within range with line of sight to the player; negated, this is cover. */
 	private static Reading exposed(ServerPlayer player, Set<String> types, double within) {
 		LivingEntity nearest = null;
 		double best = Double.POSITIVE_INFINITY;

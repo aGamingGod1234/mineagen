@@ -11,7 +11,7 @@ const INTERPRETER_FACTS = new WeakSet();
 const FACT_STATS = new WeakMap();
 const FACT_CLOCKS = new WeakMap();
 // The deepest container copyFactData reached since trackedDepth last read it, and the deepest absolute depth so far in
-// the fact tree being built. createInterpreterFacts places each copied subtree at a known depth in that tree.
+// the fact tree being built.
 let deepestCopy = -1;
 let deepestFact = -1;
 // Per trusted fact tree: the validated input each domain was projected from, and the context it was projected in.
@@ -163,8 +163,8 @@ function projectFactTree(data, previousFacts) {
 }
 
 /**
- * projectValidatedData over the whole tree, one domain at a time. A domain whose validated input and context are the
- * previous facts' keeps that projection; the world state changes with every sample's clock, so it is always projected.
+ * A domain whose validated input and context are the previous facts' keeps that projection; the world state changes with
+ * every sample's clock, so it is always projected.
  */
 function projectDomains(data, memo, rootReduced) {
 	const world = { reduced: rootReduced || data.world.state?.reducedDebugInfo === true, player: data.player, inventory: data.inventory };
@@ -231,7 +231,6 @@ function projectValidatedData(value, context, kind = '') {
 	const inventoryContext = value.inventory ?? context.inventory;
 	const entryContext = reduced === context.reduced && playerContext === context.player && inventoryContext === context.inventory
 		? context : { reduced, player: playerContext, inventory: inventoryContext };
-	// Built in key order without the hidden clock fields.
 	const built = Object.create(null);
 	for (const key of Object.keys(value)) {
 		if (HIDDEN_CLOCK_FIELDS.has(key)) continue;

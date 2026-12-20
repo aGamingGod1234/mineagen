@@ -10,7 +10,7 @@ public record AgentRosterEntry(
 		String unavailableReason,
 		String lifecycleState
 ) {
-	/** An entry whose raw lifecycle state is unknown: its state cue reads as unknown, never as a guess from the label. */
+	/** An unknown raw state reads as unknown, never as a guess from the label. */
 	public AgentRosterEntry(String id, String name, String provider, String modelLabel, String state, boolean selectable, String unavailableReason) {
 		this(id, name, provider, modelLabel, state, selectable, unavailableReason, "");
 	}

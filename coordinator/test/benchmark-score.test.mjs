@@ -130,7 +130,6 @@ test('the pooled exact test: known values, and a small gain in every room adds u
 	assert.equal(all.pBetter, 0.0101);
 	assert.equal(all.pWorse, 0.9935);
 	assert.deepEqual([all.before, all.after], [{ pass: 150, valid: 300 }, { pass: 180, valid: 300 }]);
-	// The same set the other way round is worse at the same p.
 	assert.equal(pooledTest(compareScores(after, before)).pWorse, 0.0101);
 });
 
@@ -167,7 +166,6 @@ test('targets and guards: the target rooms are tested for a gain, every other ro
 	const exact = compareScores({ rooms: { e: tally(0, 2) } }, { rooms: { e: tally(12, 2) } });
 	assert.equal(exact[0].change, 'within noise');
 	assert.equal(exact[0].p, 0.05);
-	// Without targets the one pooled line covers every room.
 	assert.match(formatComparison(rows), /^all rooms: 17\/40 -> 22\/40 over 4 rooms/m);
 });
 

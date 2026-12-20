@@ -17,7 +17,7 @@ public final class BreakOutcomeEvidenceVerification {
 				BreakOutcomeEvidence.note(new BreakOutcomeEvidence.Outcome(hand, false), true));
 		check("with stone_pickaxe; drops seen", BreakOutcomeEvidence.note(new BreakOutcomeEvidence.Outcome(pick, true), false));
 		check("drops seen", BreakOutcomeEvidence.note(new BreakOutcomeEvidence.Outcome(pick, true), true));
-		// K10: a break names its new drops by uuid, three at most.
+		// A break names its new drops by uuid, three at most.
 		UUID a = UUID.fromString("00000000-0000-0000-0000-00000000000a"), b = UUID.fromString("00000000-0000-0000-0000-00000000000b");
 		var one = new BreakOutcomeEvidence.SeenDrop(a, "minecraft:cobblestone", 1);
 		check("drops seen: 1x minecraft:cobblestone uuid=" + a, BreakOutcomeEvidence.note(new BreakOutcomeEvidence.Outcome(pick, true, java.util.List.of(), java.util.List.of(one)), true));
@@ -120,9 +120,8 @@ public final class BreakOutcomeEvidenceVerification {
 		check("No inventory room for oak_log: no empty slot and no oak_log stack with room; the drop stays on the ground",
 				InventoryRoom.noRoomMessage("oak_log"));
 
-		// Vanilla Inventory#add parity: a stack with room (held or offhand slot included) or an empty main slot takes the
-		// pickup; a creative player (infinite materials) always does and the drop is consumed; only a full survival
-		// inventory leaves it on the ground.
+		// Vanilla Inventory#add parity: a stack with room (offhand included) or an empty main slot takes the pickup, a
+		// creative player always does; only a full survival inventory leaves it on the ground.
 		java.util.function.IntSupplier none = () -> -1;
 		check(false, InventoryRoom.canTake(false, none, none), "full survival inventory leaves the drop");
 		check(true, InventoryRoom.canTake(false, () -> 40, none), "a partial offhand stack takes the pickup");

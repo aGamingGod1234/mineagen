@@ -4,9 +4,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 
 /**
- * The blaze spawner hold (wall breaker "rods"), server-free: one check per hand-back rule of the safety contract (H1-H10),
- * the site, collect and eat gates, and the size fact the shelter rests on (a 2.4-tall wither skeleton is kept out by a
- * two-high doorway, a 1.8-tall blaze is not).
+ * The blaze spawner hold, server-free: one check per hand-back rule of the safety contract (H1-H10), the site, collect
+ * and eat gates, and the size fact the shelter rests on (a two-high doorway keeps out a 2.4-tall wither skeleton, not a 1.8-tall blaze).
  */
 public final class SpawnerHoldVerification {
 	private static int assertions;
@@ -239,8 +238,8 @@ public final class SpawnerHoldVerification {
 	}
 
 	/**
-	 * Issue 333: the rod count says done only out of the spawner range. In the cell (2 blocks), at the doorway, or one
-	 * step short of the range the hand-back is RODS_HELD_UNSAFE; with no spawner known it is clear.
+	 * The rod count says done only out of the spawner range: in the cell, at the doorway, or one step short of the range the
+	 * hand-back is RODS_HELD_UNSAFE; with no spawner known it is clear.
 	 */
 	private static void verifyRodsHeldSafety() {
 		check(!ServerFightUntilController.clearOfSpawner(2.0D), "sealed in the cell beside the spawner is not clear");

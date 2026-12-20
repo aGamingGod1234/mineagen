@@ -22,7 +22,6 @@ test('item 1: launches reserve first, so three concurrent workers cannot push co
 	assert.deepEqual(launched, [false, false, false]);
 	const fresh = new SpendLedger({ capUsd: 12 });
 	assert.deepEqual(await boundedMap([1, 2, 3], 3, async n => fresh.reserve(`run-${n}`, 5)), [true, true, false]);
-	// Settling replaces the reservation with the actual charge and frees the difference.
 	const after = await fresh.settle('run-1', 1.25);
 	close(after.committedUsd, 1.25); close(after.reservedUsd, 5);
 	assert.equal(await fresh.reserve('run-3', 5), true);

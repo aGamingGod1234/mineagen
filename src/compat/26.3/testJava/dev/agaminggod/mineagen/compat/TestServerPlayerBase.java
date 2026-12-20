@@ -10,10 +10,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 
-/**
- * A ServerPlayer fixture whose version-specific overrides (the arm swing, the drop and the drop's entity) are routed to
- * hooks with one signature on every target, so a verification overrides the hook instead of a changing vanilla method.
- */
+/** A ServerPlayer fixture whose version-specific overrides (swing, drop) route to hooks with one signature on every target. */
 public abstract class TestServerPlayerBase extends ServerPlayer {
 	protected TestServerPlayerBase(MinecraftServer server, ServerLevel level, GameProfile profile, ClientInformation information) {
 		super(server, level, profile, information);

@@ -9,11 +9,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 
-/**
- * The taken-over agent opened a book. A vanilla client opens the editor (writable book) or the reader (written book)
- * from the item in its own hand, but the operator's hand holds something else, so the server sends the agent's
- * stack and the inventory slot a ServerboundEditBookPacket must name.
- */
+/** A vanilla client opens a book from its own hand, which holds something else, so this sends the agent's stack. */
 public record AgentPovBookPayload(long sessionId, InteractionHand hand, int slot, ItemStack book) implements CustomPacketPayload {
 	public static final Type<AgentPovBookPayload> TYPE = new Type<>(
 			Identifier.fromNamespaceAndPath("mineagen", "agent_pov_book")

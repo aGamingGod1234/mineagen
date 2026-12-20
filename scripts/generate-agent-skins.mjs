@@ -44,7 +44,7 @@ const OUTPUT_DIRECTORY = path.join(
 );
 
 // Deterministic, nearest-neighbour pixel interpretations of each official mark. The body colour stays dominant so the
-// identity reads at Minecraft's normal camera distance; the provider keys remain the source of truth for filenames.
+// identity reads at Minecraft's normal camera distance.
 const BRAND_PALETTES = Object.freeze({
 	openai: Object.freeze({
 		base: Object.freeze([16, 163, 127, 255]),

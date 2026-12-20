@@ -126,7 +126,7 @@ public record AgentRosterGridLayout(
 		int usedWidth = columns * tileWidth + (columns - 1) * TILE_GAP;
 		int usedHeight = rows * tileHeight + (rows - 1) * TILE_GAP;
 		int gridLeft = left + (regionWidth - usedWidth) / 2;
-		// Tiles start right under the page title, like a list, instead of floating in the middle of the region.
+		// Tiles start right under the page title instead of floating mid-region.
 		int gridTop = top;
 		Bounds gridBounds = new Bounds(gridLeft, gridTop, gridLeft + usedWidth, gridTop + usedHeight);
 		if (hasPager) {
@@ -187,7 +187,7 @@ public record AgentRosterGridLayout(
 		return new Bounds(left, top, left + tileWidth, top + tileHeight);
 	}
 
-	/** Integer rectangle with inclusive left/top and exclusive right/bottom edges. */
+	/** Inclusive left/top, exclusive right/bottom. */
 	public record Bounds(int left, int top, int right, int bottom) {
 		public Bounds {
 			long measuredWidth = (long) right - left;
