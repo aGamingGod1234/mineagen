@@ -3676,6 +3676,8 @@ export class NativeToolRuntime {
 				? this.#observations.get(record.agentId).eventSequence : 0;
 			const results = [];
 			let failedAt;
+			let stoppedAt;
+			let notStarted = [];
 			let lastResult = null;
 			let hasPostActionFacts = false;
 			for (let index = 0; index < request.tool.actions.length; index += 1) {
@@ -3692,14 +3694,25 @@ export class NativeToolRuntime {
 					sequence: blockingRun.sequence, ...(results.length === 0 ? {} : { results }) };
 				results.push({ actionType: action.actionType, ...lastResult });
 				if (lastResult.state !== 'SUCCEEDED') { failedAt = index; break; }
+				// A Nether table break can succeed while danger stops its pickup: later steps wait for the model, and a
+				// pickup still running is returned as the call's running action so it can be replaced or cancelled.
+				if (lastResult.tableRecovery === 'INTERRUPTED') {
+					notStarted = request.tool.actions.slice(index + 1).map(step => ({ actionType: step.actionType, state: 'NOT_STARTED', reasonCode: 'AFTER_INTERRUPTED' }));
+					const running = lastResult.tableRecoveryStep?.state === 'RUNNING' ? lastResult.tableRecoveryStep : null;
+					if (running !== null) return { ...running, interruptedBy: running.interruptedBy ?? lastResult.interruptedBy,
+						sequence: { runningStep: index + 1, completedSteps: results.length, remainingSteps: notStarted.length }, results, notStarted };
+					stoppedAt = index;
+					break;
+				}
 			}
-			const outcome = { state: failedAt === undefined ? 'SUCCEEDED' : results.at(-1).state, completed: results.length, ...(failedAt === undefined ? {} : { failedAt }), results };
+			const stopped = stoppedAt === undefined ? {} : { stoppedAt, interruptedBy: results.at(-1).interruptedBy, notStarted };
+			const outcome = { state: failedAt !== undefined ? results.at(-1).state : stoppedAt !== undefined ? 'INTERRUPTED' : 'SUCCEEDED', completed: results.length, ...(failedAt === undefined ? {} : { failedAt }), ...stopped, results };
 			if (finishToken === null) return hasPostActionFacts
 				? this.#withPostAction(record, outcome, executionEpoch, lastResult) : outcome;
 
-			if (failedAt !== undefined) {
+			if (failedAt !== undefined || stoppedAt !== undefined) {
 				const withFacts = hasPostActionFacts ? await this.#withPostAction(record, outcome, executionEpoch, lastResult) : outcome;
-				return { ...withFacts, finish: { state: 'SKIPPED', reasonCode: 'ACTION_FAILED' } };
+				return { ...withFacts, finish: { state: 'SKIPPED', reasonCode: failedAt === undefined ? 'INTERRUPTED' : 'ACTION_FAILED' } };
 			}
 
 			const withFreshFacts = await this.#withPostAction(record, outcome, executionEpoch, lastResult);
