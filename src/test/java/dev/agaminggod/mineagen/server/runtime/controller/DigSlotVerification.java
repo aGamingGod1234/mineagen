@@ -1,5 +1,10 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.KEPT;
+import static dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.OTHER;
+import static dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.TOOL;
+
+import dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,7 +17,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-/** Travel gives back what it took to dig, by pickaxe or by hand, unless something else changed it, and forgets its own choice. */
+/** Travel gives back what it took to dig or build, unless something else changed it, keeps build blocks on the hotbar, and forgets its own choice. */
 public final class DigSlotVerification {
 	private static final int SWORD = 0, BOW = 1, PLAIN = 2, PICKAXE = 3, COBBLESTONE = 5, BACKPACK_PICK = 20, SPARE_PICK = 27;
 	private static int assertions;
@@ -31,9 +36,12 @@ public final class DigSlotVerification {
 		Inventory inventory = inventory();
 		Map<Holder.Reference<Item>, DataComponentMap> bindings = new LinkedHashMap<>();
 		try {
-			for (Item item : List.of(Items.IRON_SWORD, Items.IRON_PICKAXE, Items.STONE_PICKAXE, Items.NETHERRACK)) bind(item, bindings);
+			for (Item item : List.of(Items.IRON_SWORD, Items.IRON_PICKAXE, Items.STONE_PICKAXE, Items.NETHERRACK)) bind(item, 1, bindings);
+			bind(Items.COBBLESTONE, 64, bindings);
+			bind(Items.DIRT, 64, bindings);
 			verifySelection(inventory);
 			verifyBackpackPickaxe(inventory);
+			verifyPlacing(inventory);
 		} finally {
 			for (var entry : bindings.entrySet()) {
 				try {
@@ -187,6 +195,123 @@ public final class DigSlotVerification {
 		inventory.clearContent();
 	}
 
+	/**
+	 * A build move (bridge, fill, pillar) whose blocks come from the main inventory swaps them into a spare hotbar slot,
+	 * not over the held sword, and they stay there for the lava plug and seal. A swap the put-back must not make fails the test.
+	 */
+	private static void verifyPlacing(Inventory inventory) {
+		DigSlot dig = new DigSlot();
+		DigSlot.Swap swap = (source, hotbar) -> {
+			ItemStack moving = inventory.getItem(source);
+			inventory.setItem(source, inventory.getItem(hotbar));
+			inventory.setItem(hotbar, moving);
+			return true;
+		};
+		DigSlot.Swap untouched = (source, hotbar) -> { throw new AssertionError("a slot that must stay was swapped"); };
+
+		// Blocks from the pack go to an empty hotbar slot and some are placed: the sword never moved, the selection
+		// returns to it, and the blocks stay on the hotbar.
+		packBlocks(inventory, dig, swap);
+		check(inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(PLAIN).is(Items.COBBLESTONE), "build blocks went to the empty slot, not over the sword");
+		inventory.getItem(PLAIN).shrink(3);
+		check(dig.restore(inventory, untouched) && inventory.getSelectedSlot() == SWORD && inventory.getItem(PLAIN).getCount() == 29
+				&& inventory.getItem(BACKPACK_PICK).isEmpty(), "after a bridge the selection returns to the sword and the blocks stay on the hotbar");
+
+		// The first stack ran out and a second pack stack took the emptied slot: it stays on the hotbar too.
+		packBlocks(inventory, dig, swap);
+		inventory.setItem(PLAIN, ItemStack.EMPTY);
+		inventory.setItem(SPARE_PICK, new ItemStack(Items.DIRT, 2));
+		build(inventory, dig, swap, SPARE_PICK, PLAIN);
+		inventory.getItem(PLAIN).shrink(1);
+		check(dig.restore(inventory, untouched) && inventory.getSelectedSlot() == SWORD && inventory.getItem(PLAIN).is(Items.DIRT)
+				&& inventory.getItem(SWORD).is(Items.IRON_SWORD), "after a second stack took over the slot it stays on the hotbar");
+
+		// No empty slot, so the blocks pushed out a plain item: the blocks stay, the plain item stays in the pack.
+		inventory.clearContent();
+		inventory.setItem(SWORD, new ItemStack(Items.IRON_SWORD));
+		inventory.setItem(PLAIN, new ItemStack(Items.NETHERRACK));
+		inventory.setItem(BACKPACK_PICK, new ItemStack(Items.COBBLESTONE, 32));
+		inventory.setSelectedSlot(SWORD);
+		build(inventory, dig, swap, BACKPACK_PICK, PLAIN);
+		check(dig.restore(inventory, untouched) && inventory.getItem(PLAIN).is(Items.COBBLESTONE) && inventory.getItem(BACKPACK_PICK).is(Items.NETHERRACK)
+				&& inventory.getSelectedSlot() == SWORD, "blocks over a plain item stay on the hotbar");
+
+		// A full hotbar of gear (the unit fixture cannot tell gear from plain items, so the kinds are given): the picker
+		// sends the blocks over the held sword, which is given back once the blocks are done.
+		inventory.clearContent();
+		for (int slot = 0; slot < 9; slot++) inventory.setItem(slot, new ItemStack(Items.IRON_SWORD));
+		inventory.setItem(BACKPACK_PICK, new ItemStack(Items.COBBLESTONE, 32));
+		inventory.setSelectedSlot(SWORD);
+		int[] gear = {TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL};
+		pick(inventory, dig, swap, gear, SWORD);
+		inventory.getItem(SWORD).shrink(3);
+		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(BACKPACK_PICK).getCount() == 29,
+				"blocks that had to go over the sword give it back");
+
+		// A held plain item (an empty bucket, here netherrack) with another plain item on slot 8: the blocks take slot 8,
+		// the held item never moves, and the slot-8 item stays in the main inventory.
+		inventory.clearContent();
+		inventory.setItem(SWORD, new ItemStack(Items.NETHERRACK));
+		for (int slot = 1; slot < 8; slot++) inventory.setItem(slot, new ItemStack(Items.IRON_SWORD));
+		inventory.setItem(8, new ItemStack(Items.DIRT, 1));
+		inventory.setItem(BACKPACK_PICK, new ItemStack(Items.COBBLESTONE, 32));
+		inventory.setSelectedSlot(SWORD);
+		pick(inventory, dig, swap, new int[] {OTHER, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, OTHER}, 8);
+		check(dig.restore(inventory, untouched) && inventory.getItem(SWORD).is(Items.NETHERRACK) && inventory.getItem(8).is(Items.COBBLESTONE)
+				&& inventory.getItem(BACKPACK_PICK).is(Items.DIRT) && inventory.getSelectedSlot() == SWORD, "a held plain item is skipped for another plain slot");
+
+		// A held plain item (bread) and gear everywhere else: the blocks go over the held item, which comes back.
+		inventory.setItem(8, new ItemStack(Items.IRON_SWORD));
+		inventory.setItem(BACKPACK_PICK, new ItemStack(Items.COBBLESTONE, 32));
+		pick(inventory, dig, swap, new int[] {KEPT, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL}, SWORD);
+		inventory.getItem(SWORD).shrink(3);
+		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.NETHERRACK) && inventory.getItem(BACKPACK_PICK).getCount() == 29
+				&& inventory.getSelectedSlot() == SWORD, "a held plain item the blocks had to cover comes back");
+
+		// A dig's pickaxe from the pack broke, and the build then filled that emptied slot with blocks: the sword comes back.
+		backpackDig(inventory, dig, swap);
+		inventory.setItem(SWORD, ItemStack.EMPTY);
+		inventory.setItem(SPARE_PICK, new ItemStack(Items.COBBLESTONE, 32));
+		build(inventory, dig, swap, SPARE_PICK, SWORD);
+		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(BACKPACK_PICK).is(Items.COBBLESTONE),
+				"blocks in a slot a broken pickaxe emptied give the sword back");
+		inventory.clearContent();
+	}
+
+	/** Sword held in hotbar slot 0, cobblestone only in the main inventory: a build move swaps it into an empty hotbar slot. */
+	private static void packBlocks(Inventory inventory, DigSlot dig, DigSlot.Swap swap) {
+		inventory.clearContent();
+		inventory.setItem(SWORD, new ItemStack(Items.IRON_SWORD));
+		inventory.setItem(BACKPACK_PICK, new ItemStack(Items.COBBLESTONE, 32));
+		inventory.setSelectedSlot(SWORD);
+		build(inventory, dig, swap, BACKPACK_PICK, PLAIN);
+	}
+
+	/** Travel's build move swaps main-inventory slot {@code source} into hotbar slot {@code hotbar} and selects it. */
+	private static void build(Inventory inventory, DigSlot dig, DigSlot.Swap swap, int source, int hotbar) {
+		build(inventory, dig, swap, source, hotbar, false);
+	}
+
+	/** As above; {@code giveBack}: what the swap pushes out of the hotbar slot is given back afterwards. */
+	private static void build(Inventory inventory, DigSlot dig, DigSlot.Swap swap, int source, int hotbar, boolean giveBack) {
+		dig.switching(inventory);
+		swap.swap(source, hotbar);
+		dig.placing(inventory, source, hotbar, giveBack);
+		dig.chose(hotbar);
+		inventory.setSelectedSlot(hotbar);
+	}
+
+	/**
+	 * Travel's build move with the real slot choice: {@code kinds} stand in for the hotbar's items, the picked slot must be
+	 * {@code expected}, and the give-back flag comes from {@link HotbarSwapTarget#givesBack}.
+	 */
+	private static void pick(Inventory inventory, DigSlot dig, DigSlot.Swap swap, int[] kinds, int expected) {
+		dig.switching(inventory);
+		int hotbar = HotbarSwapTarget.blocks(dig.held(), kinds);
+		check(hotbar == expected, "the build picker chose slot " + hotbar + ", expected " + expected);
+		build(inventory, dig, swap, BACKPACK_PICK, hotbar, HotbarSwapTarget.givesBack(kinds[hotbar], hotbar, dig.held()));
+	}
+
 	/** Sword held in hotbar slot 0, a pickaxe in the main inventory: travel swaps it in and selects it. */
 	private static void backpackDig(Inventory inventory, DigSlot dig, DigSlot.Swap swap) {
 		inventory.clearContent();
@@ -207,10 +332,10 @@ public final class DigSlotVerification {
 	}
 
 	/** Unit bootstrap leaves item components unbound; bind a stack size so stacks of these items can exist. */
-	private static void bind(Item item, Map<Holder.Reference<Item>, DataComponentMap> bindings) {
+	private static void bind(Item item, int stackSize, Map<Holder.Reference<Item>, DataComponentMap> bindings) {
 		var holder = item.builtInRegistryHolder();
 		if (!bindings.containsKey(holder)) bindings.put(holder, holder.areComponentsBound() ? holder.components() : null);
-		holder.bindComponents(DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE, 1).build());
+		holder.bindComponents(DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE, stackSize).build());
 	}
 
 	private static Inventory inventory() {

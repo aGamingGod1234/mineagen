@@ -190,7 +190,12 @@ final class TravelBuilder {
 		return position.x() + "," + position.y() + "," + position.z();
 	}
 
-	/** The inventory slot holding a plain full block to build with, or -1. */
+	/**
+	 * The inventory slot holding a plain full block to build with, or -1: the selected stack, else the biggest stack, but
+	 * a hotbar stack of the same block before a main-inventory one. Travel's put-back reselects the sword after each build
+	 * run, so without that a full main-inventory stack would beat the part-used one already on the hotbar and every run
+	 * would take another spare hotbar slot.
+	 */
 	static int blockSlot(ServerPlayer player) {
 		int best = -1, bestCount = 0;
 		for (int slot = 0; slot < 36; slot++) {
@@ -199,7 +204,13 @@ final class TravelBuilder {
 			if (slot == player.getInventory().getSelectedSlot()) return slot;
 			if (stack.getCount() > bestCount) { best = slot; bestCount = stack.getCount(); }
 		}
-		return best;
+		if (best < 9) return best;
+		int hotbar = -1, hotbarCount = 0;
+		for (int slot = 0; slot < 9; slot++) {
+			ItemStack stack = player.getInventory().getItem(slot);
+			if (stack.is(player.getInventory().getItem(best).getItem()) && stack.getCount() > hotbarCount) { hotbar = slot; hotbarCount = stack.getCount(); }
+		}
+		return hotbar >= 0 ? hotbar : best;
 	}
 
 	/** Plain building blocks carried outside the hotbar (the model can swap them in with select_tool). */

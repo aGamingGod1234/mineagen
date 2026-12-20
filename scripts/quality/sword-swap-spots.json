@@ -210,5 +210,1073 @@
 				"match": "^Test failed"
 			}
 		]
+	},
+	{
+		"name": "sword-pack-blocks-bridge",
+		"seed": "20261018",
+		"monsters": false,
+		"inventory": [
+			{
+				"item": "minecraft:iron_sword",
+				"count": 1
+			}
+		],
+		"setup": [
+			"execute in minecraft:the_nether run forceload add 0 0 15 15"
+		],
+		"after": {
+			"ms": 3000,
+			"commands": [
+				"execute in minecraft:the_nether run fill 1 70 5 14 84 11 minecraft:bedrock",
+				"execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 6 72 8 8 79 8 minecraft:air",
+				"item replace entity Probe inventory.0 with minecraft:cobblestone 32",
+				"execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+			]
+		},
+		"probe": [
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air run time query gametime",
+			"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+			"execute if items entity Probe inventory.0 minecraft:cobblestone",
+			"data get entity Probe SelectedItemSlot"
+		],
+		"budgetMs": 80000,
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 11.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 60000
+					}
+				}
+			}
+		],
+		"watch": {
+			"ms": 250,
+			"commands": [
+				"data get entity Probe SelectedItemSlot",
+				"execute if items entity Probe weapon.mainhand minecraft:iron_sword",
+				"execute if items entity Probe weapon.mainhand minecraft:cobblestone",
+				"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+				"execute if items entity Probe inventory.* minecraft:cobblestone",
+				"execute if items entity Probe hotbar.* minecraft:cobblestone",
+				"execute in minecraft:the_nether if block 7 79 8 minecraft:air"
+			]
+		},
+		"finalProbe": [
+			"data get entity Probe SelectedItemSlot",
+			"execute if items entity Probe weapon.mainhand minecraft:iron_sword",
+			"execute if items entity Probe weapon.mainhand minecraft:cobblestone",
+			"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+			"execute if items entity Probe inventory.* minecraft:cobblestone",
+			"execute if items entity Probe hotbar.* minecraft:cobblestone",
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air"
+		],
+		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "entity data: 0$"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed"
+			},
+			{
+				"index": 3,
+				"match": "^Test passed"
+			},
+			{
+				"index": 4,
+				"match": "^Test failed"
+			},
+			{
+				"index": 5,
+				"match": "^Test passed"
+			},
+			{
+				"index": 6,
+				"match": "^Test failed"
+			}
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		]
+	},
+	{
+		"name": "sword-pack-blocks-run-out",
+		"seed": "20261018",
+		"monsters": false,
+		"inventory": [
+			{
+				"item": "minecraft:iron_sword",
+				"count": 1
+			}
+		],
+		"setup": [
+			"execute in minecraft:the_nether run forceload add 0 0 15 15"
+		],
+		"after": {
+			"ms": 3000,
+			"commands": [
+				"execute in minecraft:the_nether run fill 1 70 5 14 84 11 minecraft:bedrock",
+				"execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 6 72 8 8 79 8 minecraft:air",
+				"item replace entity Probe inventory.0 with minecraft:cobblestone 2",
+				"item replace entity Probe inventory.1 with minecraft:dirt 2",
+				"execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+			]
+		},
+		"probe": [
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air run time query gametime",
+			"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+			"execute if items entity Probe inventory.0 minecraft:cobblestone",
+			"data get entity Probe SelectedItemSlot"
+		],
+		"budgetMs": 80000,
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 11.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 60000
+					}
+				}
+			}
+		],
+		"watch": {
+			"ms": 250,
+			"commands": [
+				"data get entity Probe SelectedItemSlot",
+				"execute if items entity Probe weapon.mainhand minecraft:iron_sword",
+				"execute if items entity Probe weapon.mainhand minecraft:dirt",
+				"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+				"execute if items entity Probe inventory.* minecraft:dirt",
+				"execute if items entity Probe hotbar.* minecraft:dirt",
+				"execute in minecraft:the_nether if block 7 79 8 minecraft:air",
+				"execute if items entity Probe container.* minecraft:cobblestone"
+			]
+		},
+		"finalProbe": [
+			"data get entity Probe SelectedItemSlot",
+			"execute if items entity Probe weapon.mainhand minecraft:iron_sword",
+			"execute if items entity Probe weapon.mainhand minecraft:dirt",
+			"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+			"execute if items entity Probe inventory.* minecraft:dirt",
+			"execute if items entity Probe hotbar.* minecraft:dirt",
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air",
+			"execute if items entity Probe container.* minecraft:cobblestone"
+		],
+		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "entity data: 0$"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed"
+			},
+			{
+				"index": 3,
+				"match": "^Test passed"
+			},
+			{
+				"index": 4,
+				"match": "^Test failed"
+			},
+			{
+				"index": 5,
+				"match": "^Test passed"
+			},
+			{
+				"index": 6,
+				"match": "^Test failed"
+			},
+			{
+				"index": 7,
+				"match": "^Test failed"
+			}
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		]
+	},
+	{
+		"name": "bucket-pack-blocks-bridge",
+		"seed": "20261018",
+		"monsters": false,
+		"inventory": [
+			{
+				"item": "minecraft:bucket",
+				"count": 1
+			}
+		],
+		"setup": [
+			"execute in minecraft:the_nether run forceload add 0 0 15 15"
+		],
+		"after": {
+			"ms": 3000,
+			"commands": [
+				"execute in minecraft:the_nether run fill 1 70 5 14 84 11 minecraft:bedrock",
+				"execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 6 72 8 8 79 8 minecraft:air",
+				"item replace entity Probe inventory.0 with minecraft:cobblestone 32",
+				"execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+			]
+		},
+		"probe": [
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air run time query gametime",
+			"execute if items entity Probe hotbar.0 minecraft:bucket",
+			"execute if items entity Probe inventory.0 minecraft:cobblestone",
+			"data get entity Probe SelectedItemSlot"
+		],
+		"budgetMs": 80000,
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 11.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 60000
+					}
+				}
+			}
+		],
+		"watch": {
+			"ms": 250,
+			"commands": [
+				"data get entity Probe SelectedItemSlot",
+				"execute if items entity Probe weapon.mainhand minecraft:bucket",
+				"execute if items entity Probe weapon.mainhand minecraft:cobblestone",
+				"execute if items entity Probe hotbar.0 minecraft:bucket",
+				"execute if items entity Probe inventory.* minecraft:cobblestone",
+				"execute if items entity Probe hotbar.* minecraft:cobblestone",
+				"execute in minecraft:the_nether if block 7 79 8 minecraft:air"
+			]
+		},
+		"finalProbe": [
+			"data get entity Probe SelectedItemSlot",
+			"execute if items entity Probe weapon.mainhand minecraft:bucket",
+			"execute if items entity Probe weapon.mainhand minecraft:cobblestone",
+			"execute if items entity Probe hotbar.0 minecraft:bucket",
+			"execute if items entity Probe inventory.* minecraft:cobblestone",
+			"execute if items entity Probe hotbar.* minecraft:cobblestone",
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air"
+		],
+		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "entity data: 0$"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed"
+			},
+			{
+				"index": 3,
+				"match": "^Test passed"
+			},
+			{
+				"index": 4,
+				"match": "^Test failed"
+			},
+			{
+				"index": 5,
+				"match": "^Test passed"
+			},
+			{
+				"index": 6,
+				"match": "^Test failed"
+			}
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		]
+	},
+	{
+		"name": "pickaxe-pack-blocks-bridge",
+		"seed": "20261018",
+		"monsters": false,
+		"inventory": [
+			{
+				"item": "minecraft:iron_pickaxe",
+				"count": 1
+			}
+		],
+		"setup": [
+			"execute in minecraft:the_nether run forceload add 0 0 15 15"
+		],
+		"after": {
+			"ms": 3000,
+			"commands": [
+				"execute in minecraft:the_nether run fill 1 70 5 14 84 11 minecraft:bedrock",
+				"execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 6 72 8 8 79 8 minecraft:air",
+				"item replace entity Probe inventory.0 with minecraft:cobblestone 32",
+				"execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+			]
+		},
+		"probe": [
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air run time query gametime",
+			"execute if items entity Probe hotbar.0 minecraft:iron_pickaxe",
+			"execute if items entity Probe inventory.0 minecraft:cobblestone",
+			"data get entity Probe SelectedItemSlot"
+		],
+		"budgetMs": 80000,
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 11.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 60000
+					}
+				}
+			}
+		],
+		"watch": {
+			"ms": 250,
+			"commands": [
+				"data get entity Probe SelectedItemSlot",
+				"execute if items entity Probe weapon.mainhand minecraft:iron_pickaxe",
+				"execute if items entity Probe weapon.mainhand minecraft:cobblestone",
+				"execute if items entity Probe hotbar.0 minecraft:iron_pickaxe",
+				"execute if items entity Probe inventory.* minecraft:cobblestone",
+				"execute if items entity Probe hotbar.* minecraft:cobblestone",
+				"execute in minecraft:the_nether if block 7 79 8 minecraft:air"
+			]
+		},
+		"finalProbe": [
+			"data get entity Probe SelectedItemSlot",
+			"execute if items entity Probe weapon.mainhand minecraft:iron_pickaxe",
+			"execute if items entity Probe weapon.mainhand minecraft:cobblestone",
+			"execute if items entity Probe hotbar.0 minecraft:iron_pickaxe",
+			"execute if items entity Probe inventory.* minecraft:cobblestone",
+			"execute if items entity Probe hotbar.* minecraft:cobblestone",
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air"
+		],
+		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "entity data: 0$"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed"
+			},
+			{
+				"index": 3,
+				"match": "^Test passed"
+			},
+			{
+				"index": 4,
+				"match": "^Test failed"
+			},
+			{
+				"index": 5,
+				"match": "^Test passed"
+			},
+			{
+				"index": 6,
+				"match": "^Test failed"
+			}
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		]
+	},
+	{
+		"name": "sword-bridge-then-lava-plug",
+		"seed": "20261018",
+		"monsters": false,
+		"inventory": [
+			{
+				"item": "minecraft:iron_sword",
+				"count": 1
+			},
+			{
+				"item": "minecraft:iron_pickaxe",
+				"count": 1
+			}
+		],
+		"setup": [
+			"execute in minecraft:the_nether run forceload add 0 0 31 15"
+		],
+		"after": {
+			"ms": 3000,
+			"commands": [
+				"execute in minecraft:the_nether run fill 1 70 5 20 84 11 minecraft:bedrock",
+				"execute in minecraft:the_nether run fill 2 80 8 18 81 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 6 72 8 8 79 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 11 80 8 12 81 8 minecraft:glowstone",
+				"execute in minecraft:the_nether run fill 13 80 8 13 81 8 minecraft:lava",
+				"item replace entity Probe inventory.0 with minecraft:cobblestone 32",
+				"execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+			]
+		},
+		"probe": [
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air run time query gametime",
+			"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+			"execute if items entity Probe inventory.0 minecraft:cobblestone",
+			"data get entity Probe SelectedItemSlot",
+			"execute in minecraft:the_nether if block 13 81 8 minecraft:lava"
+		],
+		"budgetMs": 80000,
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 10.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 60000
+					}
+				}
+			},
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 16.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 20000
+					}
+				}
+			}
+		],
+		"watch": {
+			"ms": 250,
+			"commands": [
+				"data get entity Probe SelectedItemSlot",
+				"execute if items entity Probe weapon.mainhand minecraft:iron_sword",
+				"execute if items entity Probe weapon.mainhand minecraft:cobblestone",
+				"execute if items entity Probe hotbar.* minecraft:cobblestone",
+				"execute in minecraft:the_nether if block 12 81 8 minecraft:lava",
+				"execute in minecraft:the_nether if block 11 81 8 minecraft:air"
+			]
+		},
+		"finalProbe": [
+			"execute if items entity Probe hotbar.* minecraft:iron_sword",
+			"execute if items entity Probe hotbar.* minecraft:cobblestone",
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air",
+			"execute in minecraft:the_nether if block 12 81 8 minecraft:lava",
+			"execute in minecraft:the_nether if block 11 80 8 minecraft:lava"
+		],
+		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "^Test passed"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed. Count: (1?[0-9]|2[0-8])$"
+			},
+			{
+				"index": 2,
+				"match": "^Test failed"
+			}
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		],
+		"note": "After #457 review: a bridge from main-inventory blocks, then a second trip tunnels through glowstone (it drops dust, not a block) into lava behind it. Pass: no damage, the bridge is built, the sword is on the hotbar, and the lava was plugged with cobblestone from the hotbar (fewer than the 29 left after the bridge)."
+	},
+	{
+		"name": "food-bucket-full-hotbar-bridges",
+		"note": "Full hotbar: sword held, bread and an empty bucket in low slots, a torch the only other plain item, three full cobblestone stacks in the main inventory, four pits crossed by four separate travel calls (12 build moves). The blocks may push out the torch, never the bread or bucket, and later runs build from the hotbar stack.",
+		"seed": "20261018",
+		"monsters": false,
+		"inventory": [
+			{
+				"item": "minecraft:iron_sword",
+				"count": 1
+			}
+		],
+		"setup": [
+			"execute in minecraft:the_nether run forceload add 0 0 31 15"
+		],
+		"after": {
+			"ms": 3000,
+			"commands": [
+				"execute in minecraft:the_nether run fill 1 70 5 30 84 11 minecraft:bedrock",
+				"execute in minecraft:the_nether run fill 2 80 8 29 81 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 6 72 8 8 79 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 12 72 8 14 79 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 18 72 8 20 79 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 24 72 8 26 79 8 minecraft:air",
+				"item replace entity Probe hotbar.0 with minecraft:iron_sword",
+				"item replace entity Probe hotbar.1 with minecraft:bread 8",
+				"item replace entity Probe hotbar.2 with minecraft:bucket",
+				"item replace entity Probe hotbar.3 with minecraft:iron_pickaxe",
+				"item replace entity Probe hotbar.4 with minecraft:iron_axe",
+				"item replace entity Probe hotbar.5 with minecraft:iron_shovel",
+				"item replace entity Probe hotbar.6 with minecraft:iron_hoe",
+				"item replace entity Probe hotbar.7 with minecraft:shears",
+				"item replace entity Probe hotbar.8 with minecraft:torch 16",
+				"item replace entity Probe inventory.0 with minecraft:cobblestone 64",
+				"item replace entity Probe inventory.1 with minecraft:cobblestone 64",
+				"item replace entity Probe inventory.2 with minecraft:cobblestone 64",
+				"item replace entity Probe weapon.offhand with minecraft:air",
+				"execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+			]
+		},
+		"probe": [
+			"data get entity Probe SelectedItemSlot",
+			"data get entity Probe Inventory"
+		],
+		"budgetMs": 140000,
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 10.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 30000
+					}
+				}
+			},
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 16.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 30000
+					}
+				}
+			},
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 22.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 30000
+					}
+				}
+			},
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 28.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 30000
+					}
+				}
+			}
+		],
+		"watch": {
+			"ms": 500,
+			"commands": [
+				"data get entity Probe SelectedItemSlot",
+				"execute if items entity Probe hotbar.* minecraft:cobblestone",
+				"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+				"execute if items entity Probe hotbar.1 minecraft:bread",
+				"execute if items entity Probe hotbar.2 minecraft:bucket"
+			]
+		},
+		"finalProbe": [
+			"data get entity Probe SelectedItemSlot",
+			"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+			"execute if items entity Probe hotbar.1 minecraft:bread",
+			"execute if items entity Probe hotbar.2 minecraft:bucket",
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air",
+			"execute in minecraft:the_nether if block 13 79 8 minecraft:air",
+			"execute in minecraft:the_nether if block 19 79 8 minecraft:air",
+			"execute in minecraft:the_nether if block 25 79 8 minecraft:air",
+			"execute if items entity Probe hotbar.* minecraft:cobblestone"
+		],
+		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "entity data: 0$"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed"
+			},
+			{
+				"index": 2,
+				"match": "^Test passed"
+			},
+			{
+				"index": 3,
+				"match": "^Test passed"
+			},
+			{
+				"index": 4,
+				"match": "^Test failed"
+			},
+			{
+				"index": 5,
+				"match": "^Test failed"
+			},
+			{
+				"index": 6,
+				"match": "^Test failed"
+			},
+			{
+				"index": 7,
+				"match": "^Test failed"
+			}
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		]
+	},
+	{
+		"name": "food-before-empty-slots-bridges",
+		"note": "Two empty hotbar slots after the bread and bucket, three full cobblestone stacks in the main inventory, four pits crossed by four separate travel calls. Once the first run puts a stack on the hotbar, later runs build from it rather than filling more spare slots until the bread is pushed out.",
+		"seed": "20261018",
+		"monsters": false,
+		"inventory": [
+			{
+				"item": "minecraft:iron_sword",
+				"count": 1
+			}
+		],
+		"setup": [
+			"execute in minecraft:the_nether run forceload add 0 0 31 15"
+		],
+		"after": {
+			"ms": 3000,
+			"commands": [
+				"execute in minecraft:the_nether run fill 1 70 5 30 84 11 minecraft:bedrock",
+				"execute in minecraft:the_nether run fill 2 80 8 29 81 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 6 72 8 8 79 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 12 72 8 14 79 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 18 72 8 20 79 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 24 72 8 26 79 8 minecraft:air",
+				"item replace entity Probe hotbar.0 with minecraft:iron_sword",
+				"item replace entity Probe hotbar.1 with minecraft:bread 8",
+				"item replace entity Probe hotbar.2 with minecraft:bucket",
+				"item replace entity Probe hotbar.3 with minecraft:iron_pickaxe",
+				"item replace entity Probe hotbar.4 with minecraft:iron_axe",
+				"item replace entity Probe hotbar.5 with minecraft:iron_shovel",
+				"item replace entity Probe hotbar.6 with minecraft:torch 16",
+				"item replace entity Probe hotbar.7 with minecraft:air",
+				"item replace entity Probe hotbar.8 with minecraft:air",
+				"item replace entity Probe inventory.0 with minecraft:cobblestone 64",
+				"item replace entity Probe inventory.1 with minecraft:cobblestone 64",
+				"item replace entity Probe inventory.2 with minecraft:cobblestone 64",
+				"item replace entity Probe weapon.offhand with minecraft:air",
+				"execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+			]
+		},
+		"probe": [
+			"data get entity Probe SelectedItemSlot",
+			"data get entity Probe Inventory"
+		],
+		"budgetMs": 140000,
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 10.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 30000
+					}
+				}
+			},
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 16.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 30000
+					}
+				}
+			},
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 22.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 30000
+					}
+				}
+			},
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 28.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 30000
+					}
+				}
+			}
+		],
+		"watch": {
+			"ms": 500,
+			"commands": [
+				"data get entity Probe SelectedItemSlot",
+				"execute if items entity Probe hotbar.* minecraft:cobblestone",
+				"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+				"execute if items entity Probe hotbar.1 minecraft:bread",
+				"execute if items entity Probe hotbar.2 minecraft:bucket",
+				"execute if items entity Probe hotbar.6 minecraft:torch"
+			]
+		},
+		"finalProbe": [
+			"data get entity Probe SelectedItemSlot",
+			"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+			"execute if items entity Probe hotbar.1 minecraft:bread",
+			"execute if items entity Probe hotbar.2 minecraft:bucket",
+			"execute if items entity Probe hotbar.6 minecraft:torch",
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air",
+			"execute in minecraft:the_nether if block 13 79 8 minecraft:air",
+			"execute in minecraft:the_nether if block 19 79 8 minecraft:air",
+			"execute in minecraft:the_nether if block 25 79 8 minecraft:air",
+			"execute if items entity Probe hotbar.* minecraft:cobblestone"
+		],
+		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "entity data: 0$"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed"
+			},
+			{
+				"index": 2,
+				"match": "^Test passed"
+			},
+			{
+				"index": 3,
+				"match": "^Test passed"
+			},
+			{
+				"index": 4,
+				"match": "^Test passed"
+			},
+			{
+				"index": 5,
+				"match": "^Test failed"
+			},
+			{
+				"index": 6,
+				"match": "^Test failed"
+			},
+			{
+				"index": 7,
+				"match": "^Test failed"
+			},
+			{
+				"index": 8,
+				"match": "^Test failed"
+			}
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		]
+	},
+	{
+		"name": "bucket-held-full-hotbar",
+		"note": "An empty bucket held in slot 0, gear in slots 1-7 and a torch in slot 8, no empty hotbar slot. The blocks take the torch's slot, not the held bucket's.",
+		"seed": "20261018",
+		"monsters": false,
+		"inventory": [
+			{
+				"item": "minecraft:iron_sword",
+				"count": 1
+			}
+		],
+		"setup": [
+			"execute in minecraft:the_nether run forceload add 0 0 31 15"
+		],
+		"after": {
+			"ms": 3000,
+			"commands": [
+				"execute in minecraft:the_nether run fill 1 70 5 12 84 11 minecraft:bedrock",
+				"execute in minecraft:the_nether run fill 2 80 8 11 81 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 6 72 8 8 79 8 minecraft:air",
+				"item replace entity Probe hotbar.0 with minecraft:bucket",
+				"item replace entity Probe hotbar.1 with minecraft:iron_pickaxe",
+				"item replace entity Probe hotbar.2 with minecraft:iron_axe",
+				"item replace entity Probe hotbar.3 with minecraft:iron_shovel",
+				"item replace entity Probe hotbar.4 with minecraft:iron_hoe",
+				"item replace entity Probe hotbar.5 with minecraft:shears",
+				"item replace entity Probe hotbar.6 with minecraft:flint_and_steel",
+				"item replace entity Probe hotbar.7 with minecraft:bow",
+				"item replace entity Probe hotbar.8 with minecraft:torch 16",
+				"item replace entity Probe inventory.0 with minecraft:cobblestone 64",
+				"item replace entity Probe inventory.1 with minecraft:cobblestone 64",
+				"item replace entity Probe inventory.2 with minecraft:cobblestone 64",
+				"item replace entity Probe weapon.offhand with minecraft:air",
+				"execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+			]
+		},
+		"probe": [
+			"data get entity Probe SelectedItemSlot",
+			"data get entity Probe Inventory"
+		],
+		"budgetMs": 50000,
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 10.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 30000
+					}
+				}
+			}
+		],
+		"watch": {
+			"ms": 500,
+			"commands": [
+				"data get entity Probe SelectedItemSlot",
+				"execute if items entity Probe hotbar.* minecraft:cobblestone",
+				"execute if items entity Probe hotbar.0 minecraft:bucket"
+			]
+		},
+		"finalProbe": [
+			"data get entity Probe SelectedItemSlot",
+			"execute if items entity Probe hotbar.0 minecraft:bucket",
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air",
+			"execute if items entity Probe hotbar.* minecraft:cobblestone"
+		],
+		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "entity data: 0$"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed"
+			},
+			{
+				"index": 2,
+				"match": "^Test failed"
+			}
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		]
+	},
+	{
+		"name": "bread-held-gear-hotbar",
+		"note": "Bread held in slot 0 and gear in every other hotbar slot. The blocks can only go over the held bread, which comes back once the bridge is done.",
+		"seed": "20261018",
+		"monsters": false,
+		"inventory": [
+			{
+				"item": "minecraft:iron_sword",
+				"count": 1
+			}
+		],
+		"setup": [
+			"execute in minecraft:the_nether run forceload add 0 0 31 15"
+		],
+		"after": {
+			"ms": 3000,
+			"commands": [
+				"execute in minecraft:the_nether run fill 1 70 5 12 84 11 minecraft:bedrock",
+				"execute in minecraft:the_nether run fill 2 80 8 11 81 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 6 72 8 8 79 8 minecraft:air",
+				"item replace entity Probe hotbar.0 with minecraft:bread 8",
+				"item replace entity Probe hotbar.1 with minecraft:iron_pickaxe",
+				"item replace entity Probe hotbar.2 with minecraft:iron_axe",
+				"item replace entity Probe hotbar.3 with minecraft:iron_shovel",
+				"item replace entity Probe hotbar.4 with minecraft:iron_hoe",
+				"item replace entity Probe hotbar.5 with minecraft:shears",
+				"item replace entity Probe hotbar.6 with minecraft:flint_and_steel",
+				"item replace entity Probe hotbar.7 with minecraft:bow",
+				"item replace entity Probe hotbar.8 with minecraft:iron_sword",
+				"item replace entity Probe inventory.0 with minecraft:cobblestone 64",
+				"item replace entity Probe inventory.1 with minecraft:cobblestone 64",
+				"item replace entity Probe inventory.2 with minecraft:cobblestone 64",
+				"item replace entity Probe weapon.offhand with minecraft:air",
+				"execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+			]
+		},
+		"probe": [
+			"data get entity Probe SelectedItemSlot",
+			"data get entity Probe Inventory"
+		],
+		"budgetMs": 50000,
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 10.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 30000
+					}
+				}
+			}
+		],
+		"watch": {
+			"ms": 500,
+			"commands": [
+				"data get entity Probe SelectedItemSlot",
+				"execute if items entity Probe hotbar.* minecraft:cobblestone",
+				"execute if items entity Probe hotbar.0 minecraft:bread"
+			]
+		},
+		"finalProbe": [
+			"data get entity Probe SelectedItemSlot",
+			"execute if items entity Probe hotbar.0 minecraft:bread",
+			"execute in minecraft:the_nether if block 7 79 8 minecraft:air",
+			"execute if items entity Probe hotbar.* minecraft:cobblestone"
+		],
+		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "entity data: 0$"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed"
+			},
+			{
+				"index": 2,
+				"match": "^Test failed"
+			}
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		]
 	}
 ]
