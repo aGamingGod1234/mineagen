@@ -195,8 +195,9 @@ public final class ThreatPerception {
 	}
 
 	/**
-	 * Records which signals ("uuid.signal") the last delivered observation announced, or null for none known. A threat
-	 * with a signal not yet announced takes a row so its attention fact always names a threat the model can see.
+	 * Records which signals ("uuid.signal") the coordinator has been told of so far (the delivered baseline), or null when
+	 * that is unknown, so no threat counts as unannounced. A threat with a signal not yet announced takes a row so its
+	 * attention fact always names a threat the model can see.
 	 */
 	public synchronized void acknowledge(AgentId agentId, Set<String> delivered) {
 		if (delivered == null) announced.remove(agentId);
