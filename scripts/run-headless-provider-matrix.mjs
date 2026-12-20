@@ -8,7 +8,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { normalizeHeadlessMatrix } from '../coordinator/src/headless-matrix.mjs';
-import { parseSavedWorldSpawn, prepareSpawnChunk } from '../coordinator/src/headless-world-spawn.mjs';
+import { prepareSpawnChunk, readSavedWorldSpawn } from '../coordinator/src/headless-world-spawn.mjs';
 import { HeadlessRconClient } from '../coordinator/src/headless-rcon.mjs';
 import { requestCaptureShutdown } from '../coordinator/src/capture-shutdown.mjs';
 import { readArtifactReport, writeArtifactReport } from '../coordinator/src/benchmark/report-artifacts.mjs';
@@ -206,15 +206,18 @@ export async function runMatrix(options) {
 				const env = { ARENA_AGENT_BRIDGE_SECRET: secret, ARENA_HEADLESS_RUN_ID: runId, ARENA_HEADLESS_SCENARIO_ID: scenario.id, ARENA_PROTOCOL_AUDIT_PATH: protocol, ARENA_PROVIDER_TURNS_PATH: turns, ARENA_HEADLESS_TRACE_PATH: path.join(directory, 'coordinator.jsonl'), ARENA_HEADLESS_PRIVATE_TRACE_PATH: path.join(directory, 'coordinator-private.jsonl'), ARENA_CAPTURE_SHUTDOWN_PATH: capture, ARENA_QUALITY_CAPTURE: scenario.qualitySetup ? '1' : '0', ARENA_HEADLESS_BRIDGE_PORT: String(ports.bridge), ARENA_HEADLESS_RCON_PORT: String(ports.rcon), ARENA_HEADLESS_MINECRAFT_PORT: String(ports.minecraft) };
 				coordinator = start(process.execPath, [path.join(coordinatorRoot, 'coordinator/src/dynamic-main.mjs'), '--config', configFile], path.join(coordinatorRoot, 'coordinator'), path.join(directory, 'traces/dynamic'), env);
 				const prepareSpawn = async () => {
-					const levelDat = path.join(serverDirectory, worldId, 'level.dat');
-					let bytes = null;
-					await waitFor(async () => {
-						try { bytes = await readFile(levelDat); return true; }
-						catch (e) { if (e.code === 'ENOENT') return false; throw e; }
-					}, startupMs, 'World level.dat', server);
-					world.savedSpawn = parseSavedWorldSpawn(bytes);
-					const rcon = new HeadlessRconClient({ port: ports.rcon, password: secret });
-					try { await rcon.connect(); world.spawnLoading = await prepareSpawnChunk({ rcon, spawn: scenario.world.spawn.policy === 'surface' ? scenario.world.spawn : world.savedSpawn }); } finally { await rcon.close(); }
+					// The spawn is read only after the server saves: level.dat holds the blank spawn (0, 0, 0) until just after "Done".
+					// RCON opens just after "Done": retry a refused connection for a few seconds rather than fail the start.
+					let rcon;
+					for (const deadline = Date.now() + 15_000; ; await sleep(250)) {
+						rcon = new HeadlessRconClient({ port: ports.rcon, password: secret });
+						try { await rcon.connect(); break; }
+						catch (e) { await rcon.close().catch(() => {}); if (!/ECONNREFUSED/.test(e.message) || Date.now() > deadline) throw e; }
+					}
+					try {
+						world.savedSpawn = await readSavedWorldSpawn({ rcon, levelDat: path.join(serverDirectory, worldId, 'level.dat') });
+						world.spawnLoading = await prepareSpawnChunk({ rcon, spawn: scenario.world.spawn.policy === 'surface' ? scenario.world.spawn : world.savedSpawn });
+					} finally { await rcon.close(); }
 				};
 				await Promise.all([
 					waitFor(async () => coordinatorReady(await text(protocol), scenario), startupMs, 'Coordinator readiness', coordinator),

@@ -60,6 +60,23 @@ export function parseSavedWorldSpawn(compressed) {
 	return Object.freeze({ source: 'level.dat', dimension, x: position[0], y: position[1], z: position[2] });
 }
 
+/**
+ * Saves the running world, then reads its spawn from level.dat. A new 26.x server first writes level.dat with the blank
+ * spawn (0, 0, 0) and rewrites it with the real spawn only just after its "Done" line, so reading the file without a
+ * save first can put the player at y 0 inside stone (4 of 10 fresh games on 20 Dec). The reply comes after the server
+ * has rewritten level.dat, so the file then holds the spawn the server is using. No "flush": that also forces every new
+ * chunk to disk, which took 51 s on a game machine's disk against the 10 s RCON command limit.
+ */
+export async function readSavedWorldSpawn({ rcon, levelDat, read = readFile }) {
+	const reply = await rcon.command('save-all');
+	if (!/\bSaved the game\b/i.test(String(reply?.text ?? reply))) throw new Error('NATURAL_SPAWN_EVIDENCE: the server did not confirm saving the world before the spawn read');
+	const spawn = parseSavedWorldSpawn(await read(levelDat));
+	// (0, 0, 0) is the blank spawn, inside stone in any normal world: the save did not reach the file (a failed disk write
+	// still answers "Saved the game"), so refuse it rather than start the player buried.
+	if (spawn.x === 0 && spawn.y === 0 && spawn.z === 0) throw new Error('NATURAL_SPAWN_EVIDENCE: level.dat still holds the blank spawn 0 0 0 after the save');
+	return spawn;
+}
+
 export async function prepareSpawnChunk({ rcon, spawn, timeoutMs = 120_000, now = Date.now, poll = () => new Promise((resolve) => setTimeout(resolve, 50)) }) {
 	if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) throw new TypeError('Spawn loading timeout must be within 1..120000ms');
 	for (const axis of ['x', 'z']) if (!Number.isSafeInteger(spawn?.[axis]) || Math.abs(spawn[axis]) > 29_999_984) throw new TypeError('Spawn chunk requires bounded coordinates');
@@ -100,13 +117,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 			if (!['--rcon-port', '--password-file', '--timeout-ms', '--surface-x', '--surface-z'].includes(args[index]) || Object.hasOwn(options, args[index])) throw new Error('Invalid spawn metadata option');
 			options[args[index]] = args[index + 1];
 		}
-		const savedSpawn = parseSavedWorldSpawn(await readFile(levelDat));
-		let spawnLoading;
-		if (args.length > 0) {
+		let savedSpawn, spawnLoading;
+		// Without RCON the file is read as it is: only safe for a stopped world, since a live new world may still hold the blank spawn.
+		if (args.length === 0) savedSpawn = parseSavedWorldSpawn(await readFile(levelDat));
+		else {
 			if (!options['--password-file'] || !options['--rcon-port']) throw new Error('Spawn readiness requires the isolated RCON connection');
 			const password = (await readFile(options['--password-file'], 'utf8')).trim();
 			rcon = new HeadlessRconClient({ port: Number(options['--rcon-port']), password });
 			await rcon.connect();
+			savedSpawn = await readSavedWorldSpawn({ rcon, levelDat });
 			const surface = Object.hasOwn(options, '--surface-x') || Object.hasOwn(options, '--surface-z');
 			const spawn = surface ? { x: Number(options['--surface-x']), z: Number(options['--surface-z']) } : savedSpawn;
 			spawnLoading = await prepareSpawnChunk({ rcon, spawn, timeoutMs: Number(options['--timeout-ms'] ?? 120_000) });

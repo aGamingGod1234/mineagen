@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { parseSavedWorldSpawn, prepareSpawnChunk } from '../src/headless-world-spawn.mjs';
+import { parseSavedWorldSpawn, prepareSpawnChunk, readSavedWorldSpawn } from '../src/headless-world-spawn.mjs';
 
 const int = (value) => { const bytes = Buffer.alloc(4); bytes.writeInt32BE(value); return bytes; };
 const text = (value) => { const bytes = Buffer.from(value); const size = Buffer.alloc(2); size.writeUInt16BE(bytes.length); return Buffer.concat([size, bytes]); };
@@ -54,4 +54,25 @@ test('spawn loader times out and releases only its ticket for unloaded and hung 
 		assert.equal(commands.at(-1), 'execute in minecraft:overworld run forceload remove -48 112');
 		assert.equal(commands.some((command) => /\b(fill|setblock|give|clear|teleport)\b/.test(command)), false);
 	}
+});
+
+test('spawn read saves the world first, because a new world holds the blank spawn until just after Done', async () => {
+	const steps = [];
+	const spawn = await readSavedWorldSpawn({ levelDat: 'w/level.dat',
+		rcon: { command: async (command) => { steps.push(command); return { text: 'Saving the game (this may take a moment!)Saved the game' }; } },
+		read: async (file) => { steps.push(`read ${file}`); return saved([modern()]); } });
+	assert.deepEqual(steps, ['save-all', 'read w/level.dat']);
+	assert.deepEqual(spawn, { source: 'level.dat', dimension: 'minecraft:overworld', x: -48, y: 77, z: 112 });
+});
+
+test('spawn read refuses a save the server did not confirm and never reads the file', async () => {
+	let reads = 0;
+	await assert.rejects(() => readSavedWorldSpawn({ levelDat: 'w/level.dat', rcon: { command: async () => ({ text: 'Unknown or incomplete command' }) },
+		read: async () => { reads++; return saved([modern()]); } }), /did not confirm saving/);
+	assert.equal(reads, 0);
+});
+
+test('spawn read refuses the blank spawn 0 0 0 even after a confirmed save', async () => {
+	await assert.rejects(() => readSavedWorldSpawn({ levelDat: 'w/level.dat', rcon: { command: async () => ({ text: 'Saved the game' }) },
+		read: async () => saved([tag(3, 'SpawnX', int(0)), tag(3, 'SpawnY', int(0)), tag(3, 'SpawnZ', int(0))]) }), /blank spawn 0 0 0/);
 });

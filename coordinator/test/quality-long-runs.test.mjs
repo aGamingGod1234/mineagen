@@ -315,6 +315,7 @@ async function clockFixture({ continueAfterDeath = true, emitStart = true, playW
 				if (command === 'seed') return { text: 'Seed: [1]' };
 				if (command === 'difficulty') return { text: 'The difficulty is normal' };
 				if (command.includes(' if loaded ')) return { text: 'The time is 1' };
+				if (command.includes(' if block ')) return { text: '' };
 				if (command.includes('summon-configured')) { const name = command.split(' ').at(-1); if (!dropRegistration) audit.push({ ...p('agent_registered', now, { agentId: 'a', name, ...profile }), agentId: 'a' }); if (rotatedAudit && !dropRegistration) await appendFile(protocolPath, JSON.stringify(audit.at(-1)) + '\n'); return { text: `Created ${name}. It is ready for a task.` }; }
 				if (command.startsWith('mineagen start ')) { now += 120000; goalAt = now; if (emitStart) { audit.push({ ...p('goal_control', now, { operation: 'start', updatedAtEpochMs: now, goal: scenario.task }), agentId: 'a' }); if (rotatedAudit) { await rename(protocolPath, `${protocolPath}.1`); await writeFile(protocolPath, JSON.stringify(audit.at(-1)) + '\n'); } } }
 				if (command.startsWith('mineagen status ')) { attempt++; if (complete && attempt === 3) return { text: 'state=COMPLETED' }; return { text: attempt === 2 ? 'state=DEAD' : 'state=RUNNING' }; }
