@@ -9,8 +9,8 @@
 // checks one and prints its cost). It prints the card's plan, plays copies interleaved across rooms (A.c1, B.c1, A.c2, ...),
 // judges the pairs in that order as rooms come home (lib/room-card.mjs), and once the card stops (PASS, FAIL, WORSE,
 // HOPELESS, or INCONCLUSIVE at its most pairs) starts no more rooms, so idle machines go back at once. Rooms already
-// playing finish and are reported apart. OUT/verdict.json and the last line of summary.txt hold the verdict. With
-// --valid N as well, INVALID copies are replayed until the verdict.
+// playing finish and are reported apart. OUT/verdict.json and the last line of summary.txt hold the verdict. --card does
+// not go with --valid: an INVALID copy is already no pair, and the card's planned copies must cover its most pairs.
 // ROOMS.txt, one line per room (see parseCommands in lib/room-batch-core.mjs):
 //   @carve-hidden-lava BUILD_ONLY=carve-hidden-lava node scripts/quality/test-build-live.mjs scripts/quality/carve-hidden-fluid-spots.json $OUT $JAR --descriptive
 // The code is the commit REF (default HEAD) as git archive of the paths fixtures use (BUNDLE_PATHS in lib/boat-pool.mjs)
@@ -137,6 +137,8 @@ const type = flags.type ?? process.env.ROOM_BATCH_TYPE ?? 'default';
 const roomTimeoutMs = Number(flags.roomTimeout ?? 40) * 60_000;
 const valid = flags.valid === undefined ? null : Number(flags.valid);
 if (valid !== null && (!Number.isInteger(valid) || valid < 1)) fail('--valid wants a whole number of 1 or more');
+// Replays would be read in the order machines happened to settle them, so timing could choose the pairs after the plan.
+if (valid !== null && flags.card !== undefined) fail('--valid and --card do not go together: under a card an INVALID copy counts as no pair, so list enough copies for the card\'s maxPairs instead of topping up');
 const idleTtlMinutes = Number(flags.idleTtl ?? process.env.ROOM_BATCH_IDLE_TTL_MIN ?? 60);
 if (!Number.isFinite(idleTtlMinutes) || idleTtlMinutes < 5 || idleTtlMinutes > 30 * 24 * 60) fail('--idle-ttl wants 5 to 43200 minutes');
 const startsPerMinute = Number(process.env.ROOM_BATCH_STARTS_PER_MINUTE ?? 20);
@@ -188,6 +190,8 @@ batch.serverMods = serverMods.map(file => path.basename(file));
 await mkdir(out, { recursive: true });
 if ((await readdir(out)).length) fail(`${out} is not empty: use a fresh output folder`);
 await writeFile(path.join(out, 'commands.txt'), commandsText);
+// The commit the rooms play, readable while the batch plays (verdict.mjs reads each line's fixture at it).
+await writeFile(path.join(out, 'code.txt'), `${code}\n`);
 if (card) await writeFile(path.join(out, 'card.json'), `${JSON.stringify(card.json, null, 1)}\n`);
 
 const work = await mkdtemp(path.join(os.tmpdir(), 'room-batch-'));

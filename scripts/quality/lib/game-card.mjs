@@ -58,9 +58,10 @@ export function gameCardWatch({ card, newArm, oldArm, out, log = () => {} }) {
 		const result = judgeSequence(rule, pairs.map(pair => pair.outcome));
 		latest = { ...result, pending: pairs.pending ?? null, pairsRead: pairs.length };
 		if (stopped(result.verdict) && !result.ranOut) {
-			await writeLock({ source: out, newArm, oldArm }, card, result, pairs);
-			final = { ...latest, at: new Date().toISOString() };
-			await log(`card ${hash}: ${result.verdict} after ${result.pairs} pairs (${result.wins} won, ${result.losses} lost); starting no new game`);
+			// A `judge` run on the live folder between the read above and this write locks first: its verdict stands.
+			const held = await writeLock({ source: out, newArm, oldArm }, card, result, pairs);
+			final = held ? { ...held.result, at: held.at } : { ...latest, at: new Date().toISOString() };
+			await log(`card ${hash}: ${final.verdict} after ${final.pairs} pairs (${final.wins} won, ${final.losses} lost)${held ? ', locked by verdict.mjs judge' : ''}; starting no new game`);
 		}
 		return latest;
 	};
