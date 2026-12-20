@@ -72,8 +72,8 @@ public final class ReflexVerification {
 	}
 
 	/**
-	 * Every event carries the tick it happened at; for a real firing, endTick minus its duration is the firing's start,
-	 * whichever way it ended. Held-back and disabled events are not firings. The observation's event rows stay unchanged.
+	 * Every event carries the tick it happened at; for a real firing, endTick minus its duration is the firing's start.
+	 * Held-back and disabled events are not firings.
 	 */
 	private static void eventEndTicks() {
 		String trigger = "[{\"id\":\"swap\",\"when\":{\"type\":\"tool_broke\"},\"do\":{\"type\":\"select\",\"tool\":\"any\"},\"maxMs\":1000}]";
@@ -167,12 +167,12 @@ public final class ReflexVerification {
 		List<ReflexSpec.Rule> lava = rules("""
 				[{"id":"lava","priority":9,"when":{"type":"in_lava"},"do":{"type":"leave_lava"},"maxMs":4000}]""");
 		check(lava.size() == 1 && "leave_lava".equals(lava.get(0).action().type()), "in_lava -> leave_lava parses");
-		// The coordinator's default edge rule (ruling 16): a stance whose brace never takes the body.
+		// The coordinator's default edge rule: a stance whose brace never takes the body.
 		List<ReflexSpec.Rule> brace = rules("""
 				[{"id":"default-edge","kind":"stance","priority":7,"when":[{"type":"edge_near","within":2,"direction":"any","drop":4}],"do":{"type":"brace"},"ttlMs":3600000}]""");
 		check(brace.size() == 1 && "brace".equals(brace.get(0).action().type()), "edge_near -> brace parses");
 		rejects("[{\"id\":\"a\",\"when\":{\"type\":\"edge_near\"},\"do\":{\"type\":\"brace\",\"blocks\":2}}]", "blocks");
-		// d41-big rods: the default opening guard, a stance fired only while no action runs.
+		// The default opening guard, a stance fired only while no action runs.
 		List<ReflexSpec.Rule> defend = rules("""
 				[{"id":"default-defend","kind":"stance","priority":5,"when":[{"type":"attacked","withinS":4}],"do":{"type":"defend"},"ttlMs":3600000}]""");
 		check(defend.size() == 1 && "defend".equals(defend.get(0).action().type()), "attacked -> defend parses");
@@ -189,8 +189,8 @@ public final class ReflexVerification {
 		var stall = new dev.agaminggod.mineagen.server.runtime.ElapsedTimeAccumulator(7_000L);
 		check(timeout.advance(7_500L) == 1_500L && stall.advance(7_500L) == 500L, "accumulators made after the pause keep counting run time");
 		dev.agaminggod.mineagen.server.runtime.ElapsedTimeAccumulator.pausedFor(restore);
-		// Playtest: a meal at a crafting table kept a bread craft paused for minutes. Any firing but a fight, shield, brace or
-		// hazard floor that keeps an action paused for REFLEX_HOLD_LIMIT_MS ends it, so its result reaches the model.
+		// A meal at a crafting table must not keep a craft paused for minutes: any firing but a fight, shield, brace or hazard
+		// floor that keeps an action paused for REFLEX_HOLD_LIMIT_MS ends it, so its result reaches the model.
 		long span = 0L;
 		for (int loop = 0; loop < 2_400; loop++) span = dev.agaminggod.mineagen.server.runtime.ServerActionExecutor.stuckPauseSpan(span, 50L, false);
 		check(span >= dev.agaminggod.mineagen.server.runtime.ServerActionExecutor.REFLEX_HOLD_LIMIT_MS, "2 minutes held by a meal reaches the limit");
@@ -321,7 +321,7 @@ public final class ReflexVerification {
 		check(plain.step(2, sense("breath", true, "other", true), RUNNING, "", false).ended() == null, "other equal-priority rules still wait");
 	}
 
-	/** Decision 13: a lava rule holding on through the afterburn yields to any ready rule and ends done at its maxS. */
+	/** A lava rule holding on through the afterburn yields to any ready rule and ends done at its maxS. */
 	private static void settledHoldYieldsAndEndsDone() {
 		ReflexScheduler.ActionStatus DONE = ReflexScheduler.ActionStatus.DONE;
 		check(ReflexScheduler.settledStatus(RUNNING, true, 100, 100) == DONE, "a settled hold at its maxS ends done");
@@ -413,7 +413,7 @@ public final class ReflexVerification {
 
 	/**
 	 * reflex.holdRun: a command kept waiting until a retreat, cover or defend run ends takes the body then, and the rules
-	 * that would take it straight back wait as a mid-run yield leaves them. Floors still fire; a queued trigger edge stays.
+	 * that would take it straight back wait as after a mid-run yield. Floors still fire.
 	 */
 	private static void runHoldHandsBackAfterTheRun() {
 		check(ReflexEngine.owedPaid(false, true, true, true), "a run hold's yield is paid once the run is over");
@@ -465,9 +465,8 @@ public final class ReflexVerification {
 	}
 
 	/**
-	 * Issue 2 Step 2: the coordinator's automatic stance moves a default's health line (default-retreat 7 to 4, steady to
-	 * fight). The running retreat keeps running, and its state (fired count) carries into a new State holding the new rule.
-	 * A changed action, or the same number change on a model rule, still ends the firing REMOVED.
+	 * The coordinator's automatic stance moves a default's health line: the running retreat keeps running with its state
+	 * carried into the new rule. A changed action, or the same change on a model rule, still ends the firing REMOVED.
 	 */
 	private static void stanceFlipKeepsTheFiring() {
 		java.util.function.IntFunction<String> retreat = health -> "{\"id\":\"default-retreat\",\"priority\":7,\"when\":[{\"type\":\"health_below\",\"value\":" + health
@@ -494,7 +493,7 @@ public final class ReflexVerification {
 				"an action change is not a number change");
 	}
 
-	/** Issue 2 Step 2: default-retreat stands aside only for a melee chaser the body's run would not leave behind. */
+	/** default-retreat stands aside only for a melee chaser the body's run would not leave behind. */
 	private static void retreatPaceCheck() {
 		double sprint = 0.13D, walk = 0.1D;
 		check(!ReflexEngine.retreatOutpaced(sprint, List.of()), "nothing chasing: the retreat runs");
@@ -507,10 +506,7 @@ public final class ReflexVerification {
 		check(ReflexEngine.PACE_RANGE == 6.0D, "the check counts mobs within default-retreat's 6 blocks");
 	}
 
-	/**
-	 * A retreat edge queued while a higher-priority firing holds the body must not start once the pace check holds the
-	 * retreat back (a baby zombie came in range meanwhile): the gate drops the queued start, as the shield gate does.
-	 */
+	/** A retreat edge queued under a higher-priority firing is dropped if the pace check holds the retreat back meanwhile. */
 	private static void paceCheckDropsAQueuedRetreat() {
 		List<ReflexSpec.Rule> set = rules("""
 				[{"id":"default-fire","priority":9,"when":{"type":"on_fire"},"do":{"type":"eat"},"coordinatorDefault":true},
@@ -853,7 +849,7 @@ public final class ReflexVerification {
 		check(controller.currentState(agent).orElseThrow().use(), "while the shield lease wins");
 	}
 
-	/** A reflex detail over the protocol's 240 characters made the coordinator reject the observation and drop the bridge. */
+	/** A reflex detail over the protocol's 240 characters makes the coordinator reject the observation and drop the bridge. */
 	private static void wireDetailFitsTheProtocol() {
 		check(ReflexEngine.wireDetail("short").equals("short"), "a short detail is sent as it is");
 		String exact = "x".repeat(ReflexEngine.WIRE_DETAIL_CHARS);

@@ -23,11 +23,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextColor;
 
-/**
- * Verifies the launch-time provider CLI notice path: the strict agent_notice wire contract,
- * the chat presentation it selects, that the bridge delivers the message to the reporter for
- * idle and unknown agents without dropping the session, and that late joiners get a replay.
- */
+/** The provider CLI notice: its agent_notice contract and chat form, delivery to idle and unknown agents, and replay to late joiners. */
 public final class AgentNoticeVerification {
 	private static final String MESSAGE =
 			"Claude Code CLI is not installed on the server machine (no 'claude' found on PATH). "

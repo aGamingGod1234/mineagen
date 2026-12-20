@@ -37,13 +37,9 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * travel_to: one model call for a whole trip toward a known place or heading, run at body speed. The body picks a
- * standing spot it has seen up to a leg ahead toward the target ({@link TravelCheckpoints}), sprints there with the
- * ordinary navigation (every navigate_to safety rule applies to each leg), and picks the next as new terrain comes into
- * view. Where no seen leg gets closer it builds its way on in a straight line toward the target ({@link TravelBuilder}):
- * bridges a gap or lava, pillars a ledge, tunnels a wall. It stops and hands back to the model on arrival, damage, a
- * hostile coming into range, low health or food, a needed block it does not have, no way on, or the chosen block
- * coming into view; the result says where and why. The model chooses when to travel and where; this never picks a goal.
+ * travel_to: one model call for a whole trip toward a known place or heading. The body sprints from one seen standing
+ * spot to the next ({@link TravelCheckpoints}) under every navigate_to safety rule, and where no seen leg gets closer it
+ * builds its way on ({@link TravelBuilder}). It hands back on arrival or any stop; it never picks a goal.
  */
 public final class ServerTravelController implements ServerController {
 	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(ServerTravelController.class);
@@ -53,14 +49,12 @@ public final class ServerTravelController implements ServerController {
 	static final double LEG_TOLERANCE = 1.0D;
 	/** How close to an intermediate checkpoint the next leg is picked, without stopping (blocks). */
 	static final double LEG_HANDOFF = 3.0D;
-	/** A leg that takes the body this much farther from the target than where it started is backtracking (blocks). */
+	/** A leg ending this much farther from the target than it started is backtracking (blocks). */
 	static final double BACKTRACK = 3.0D;
 	static final long LEG_TIMEOUT_MS = 20_000L;
 	/**
-	 * A trip whose target is a seen portal ends by crossing it, as a player steps in: arrival within the tolerance is
-	 * followed by a step into its nearest standing cell, then standing still there until vanilla moves the body (80 ticks
-	 * for a Nether portal; the crossing ends the action with DIMENSION_TRANSITION). Scripted gate chain (cast-gate-5): travel_to the cell the lit build named stopped 3 blocks
-	 * short, ARRIVED, and the body never crossed.
+	 * A trip to a seen portal ends by crossing it: after arrival it steps into the nearest standing cell and stands there
+	 * until vanilla moves the body (80 ticks for a Nether portal), ending with DIMENSION_TRANSITION.
 	 */
 	static final double PORTAL_STEP_TOLERANCE = 0.3D;
 	static final int PORTAL_WAIT_TICKS = 120;
@@ -68,7 +62,6 @@ public final class ServerTravelController implements ServerController {
 	/** Legs in a row that end no closer before the body builds its way on, and before it gives up. */
 	static final int FAILED_LEGS_BEFORE_BUILD = 3;
 	static final int MAX_FAILED_LEGS = 6;
-	/** Progress that counts as getting closer (blocks). */
 	static final double PROGRESS_STEP = 2.0D;
 	/** An arrived leg that gains less than this toward the target counts as a failed one. */
 	static final double NO_GAIN = 0.5D;
@@ -79,10 +72,8 @@ public final class ServerTravelController implements ServerController {
 	static final double DEFAULT_TOLERANCE = 3.0D;
 	public static final long DEFAULT_TIMEOUT_MS = 600_000L;
 	static final float DEFAULT_MIN_HEALTH = ThreatPerception.TRAVEL_LOW_HEALTH;
-	/** Vanilla sprinting needs food above 6. */
 	static final int SPRINT_FOOD = ThreatPerception.TRAVEL_LOW_FOOD;
 	static final double HOSTILE_RANGE = ThreatPerception.TRAVEL_MOB_RANGE;
-	/** A hostile already in range at the start stops the trip only once this close. */
 	static final double HOSTILE_CLOSE = ThreatPerception.TRAVEL_MOB_CLOSE;
 	/** A mob targeting the body stops the trip from this far (a ghast aims from up to 64). */
 	static final double TARGETING_RANGE = 48.0D;
@@ -92,12 +83,11 @@ public final class ServerTravelController implements ServerController {
 
 	private enum Phase { PLAN, LOOK, LEG, BUILD, WATCH, FIGHT, DIG, SWIM, CUT }
 
-	/** A dig_to staircase toward a target below: the executor's own dig controller (every dig_to stop applies). */
+	/** A dig_to staircase toward a target below, run by the executor's own dig controller. */
 	public interface Descent {
 		ServerController dig(int y, int x, int z, long timeoutMs);
 	}
 
-	/** Staircases a trip digs at most before it hands back. */
 	static final int MAX_DIGS = 3;
 	/** Staircase-up stops that mean the rock ahead cannot be mined with what is carried; the trip builds on instead. */
 	static final java.util.Set<String> UNMINEABLE_STOPS = java.util.Set.of("NO_TOOL", "UNBREAKABLE");
@@ -112,17 +102,14 @@ public final class ServerTravelController implements ServerController {
 		return surfacedAt != null && Math.hypot(player.getX() - surfacedAt.x, player.getZ() - surfacedAt.z) < 1.5D && Math.abs(player.getY() - surfacedAt.y) < 1.0D;
 	}
 
-	/** Longest single fight a fightThrough trip runs before the fight itself times out (the trip's own deadline still rules). */
+	/** One fight's limit on a fightThrough trip (the trip's own deadline still rules). */
 	static final long FIGHT_TIMEOUT_MS = 30_000L;
-	/**
-	 * Fight results a trip may pass once (the mob got away or out of reach); every other failed ending (the model's
-	 * health floor, death, lava, fire, a dimension change) hands the trip back at once with the fight's reason.
-	 */
+	/** Fight results a trip may pass (the mob got away or out of reach); any other failure hands the trip back. */
 	static final Set<String> FIGHT_PASSABLE = Set.of("TARGET_ESCAPED", "TARGET_UNREACHABLE", "APPROACH_BLOCKED", "NO_SEEN_ROUTE", "FIGHT_TIMED_OUT");
-	/** Failed fights (target escaped, unreachable, timed out) a trip passes before it hands back on the next one. */
+	/** Failed fights a trip passes before it hands back on the next one. */
 	static final int MAX_FIGHT_FAILURES = 2;
 
-	/** The model's fightThrough:true: a hostile that closes in or hits on the route is fought (fight_target rules), then the trip goes on. */
+	/** fightThrough:true: a hostile that closes in or hits on the route is fought, then the trip goes on. */
 	private boolean fightThrough;
 	private ServerFightController fight;
 	private UUID fightTarget;
@@ -133,9 +120,8 @@ public final class ServerTravelController implements ServerController {
 
 	private final double targetX, targetZ, targetY;
 	private boolean routeLeg;
-	/** A route leg's own trail near the body, as ground its legs may use (see {@link #trailGround}). */
 	private java.util.Map<BlockPos, BlockState> ownTrail = java.util.Map.of();
-	/** travel_to's own trip keeps the knockback margin on its forward legs (issue 2, K9); null on every other trip. */
+	/** travel_to's own trip keeps the knockback margin on its forward legs; null on every other trip. */
 	private KnockbackHolds knockbackHolds;
 	private final double tolerance;
 	private final long timeoutMs;
@@ -155,21 +141,20 @@ public final class ServerTravelController implements ServerController {
 	private final Set<UUID> knownHostiles = new HashSet<>();
 	/** Each hostile's distance at its last sample, to tell one closing in from one falling behind. */
 	private final java.util.Map<UUID, Double> hostileDistances = new java.util.HashMap<>();
-	/** Hostiles in range that were passed because they were neither close nor coming for the body. */
 	private final Set<UUID> passedHostiles = new HashSet<>();
-	/** Terrain damage shrugged off on this trip (a berry bush, a cactus, a short drop), and how. */
+	/** Terrain damage shrugged off on this trip (a berry bush, a cactus, a short drop). */
 	private float shrugged;
 	private final java.util.List<String> shrugNotes = new java.util.ArrayList<>();
 	private final Set<GridPosition> refused = new HashSet<>();
 	private ServerNavigationController leg;
-	/** The portal cells this trip's target names (null until arrival first checks; empty: no portal there). */
+	/** Null until arrival first checks; empty when the target is no portal. */
 	private Set<GridPosition> portalCells;
 	private GridPosition portalCell;
 	private boolean portalLeg;
-	/** The stall watchdog, and the count it reads as work: blocks placed and ticks spent mining. */
+	/** The stall watchdog; {@code work} is blocks placed and ticks spent mining. */
 	private final TravelStallWatch stallWatch = new TravelStallWatch();
 	private long work;
-	/** Where the first stall turned the trip to building (one turn per spot), or null. */
+	/** Where the first stall turned the trip to building (one turn per spot). */
 	private Vec3 stallBuildAt;
 	private int portalTicks;
 	/** Ticks spent walking straight into the opening after the step in ended short of it. */
@@ -181,17 +166,16 @@ public final class ServerTravelController implements ServerController {
 	private boolean legFinal;
 	private int legTicks;
 	private int failedLegs, legs, looks, bridged, pillared, tunnelled, ticks, dugDown;
-	/** travel.cutBamboo: the stalks on the path still to break, ticks spent on the first, and stalks tried this trip. */
+	/** travel.cutBamboo: the stalks on the path still to break. */
 	private final java.util.ArrayDeque<BlockPos> bambooPath = new java.util.ArrayDeque<>();
 	private int cutTicks, bambooTried;
 	private double legAllowedBacktrack = BACKTRACK;
 	private String lastLegFailure, buildRefusal, buildRefusalCode;
 	private float lookYaw, lookPitch;
 	private boolean glanced;
-	/** Mined shaft headroom: ticks spent watching the cell above it before pillaring into it, or -1. */
+	/** Ticks spent watching a mined shaft's headroom cell before pillaring into it, or -1. */
 	private int shaftSettle = -1;
 	private int lookTicks;
-	// Build moves.
 	private TravelBuilder.Plan move;
 	private Direction buildDirection;
 	private int buildRun, moveTicks, moveStage, pillarDone;
@@ -201,11 +185,11 @@ public final class ServerTravelController implements ServerController {
 	private int stepSpan = 1;
 	private int tunnelWatch, tunnelReach;
 	private BlockPos handPassageBase;
-	// A basalt block takes 125 ticks by hand. Reject slower conditions such as mining in midair.
+	// A basalt block takes 125 ticks by hand; slower conditions (mining in midair) are refused.
 	private static final int HAND_PASSAGE_TICKS = 130;
 	private final Set<GridPosition> tunnelDug = new HashSet<>();
 	private GridPosition retreatFrom;
-	/** The standing cells walked, oldest first, for backing out the way the body came (a march turns; a tunnel bends). */
+	/** The standing cells walked, oldest first, for backing out the way the body came. */
 	private final java.util.ArrayDeque<GridPosition> trail = new java.util.ArrayDeque<>();
 	static final int TRAIL_CELLS = 48;
 	private String retreatCode, retreatWhy;
@@ -215,48 +199,36 @@ public final class ServerTravelController implements ServerController {
 	/** Ticks spent looking into a freshly opened tunnel cell before judging it (a Nether lava spread step is 10). */
 	static final int TUNNEL_WATCH_TICKS = 12;
 	private TravelBuilder.Kind lastKind;
-	/** How close to the cell's middle the body stands before a build move (blocks). */
 	static final double CENTRED = 0.12D;
 	/** A level step starting within this of its line's centre walks without sneaking (blocks). */
 	static final double STEP_LINE = 0.15D;
 	private GridPosition moveFeet;
 	private InputLease lease;
 	private LeasedServerInputController input;
-	/** The whole swim, afloat time included; time with the eyes under water is bounded by the air left (underWater). */
+	/** The whole swim, afloat time included; time under water is bounded by the air left. */
 	static final long SWIM_TIMEOUT_MS = 30_000L;
 	static final int SHORE_RADIUS = 10;
-	/** Swimming out of water before a trip can plan from footing: when it began, the shore it heads for, how far it looked round. */
 	private long swimStartedAt;
 	private GridPosition shore;
 	private float swimTurned;
-	/** Ticks spent ducking out from under a ceiling this swim (SwimStep.PEEK), capped at PEEK_TICKS. */
+	/** Ticks spent ducking out from under a ceiling this swim, capped at PEEK_TICKS. */
 	private int peekTicks;
 	private static final int PEEK_TICKS = dev.agaminggod.mineagen.server.perception.WaterAirFacts.PEEK_TICKS;
-	/** Banks it reached but could not climb onto (4 s within reach), never chosen again this trip. */
+	/** Banks reached but not climbed onto in 4 s, never chosen again this trip. */
 	private final Set<GridPosition> refusedShores = new HashSet<>();
 	private long nearShoreSince;
 	static final int MAX_CROSSINGS = 2;
 	/**
-	 * With build on, sideways walks round rock (a seen spot 5-8 blocks off the bearing, no closer, at most BACKTRACK
-	 * farther) tried in a row before the body builds or tunnels; getting closer than where the walks began, or a build or
-	 * dig, resets the count. A target this close horizontally is a way down or up, not round. 19 Nov round: travel dug
-	 * 1,590 blocks, 75% of Nether pickaxe wear, because it built as soon as no seen spot was 2 blocks closer.
+	 * With build on, sideways walks round rock (a seen spot 5-8 blocks off the bearing) tried in a row before the body builds
+	 * or tunnels; getting closer than where they began, a build or a dig resets the count.
 	 */
 	static final int MAX_WALK_AROUNDS = 2;
-	/**
-	 * Off unless -Dmineagen.travel.walkAround=true or MINEAGEN_TRAVEL_WALK_AROUND=on. Practice rooms 21 Nov (Nether courses,
-	 * 10 repeats per jar): pickaxe uses per 100 blocks gained 69.8 with it against 60.2 without (50 runs each), and 148.6
-	 * against 141.8 (34 each); a 5-8 block sidestep does not get round a netherrack hill.
-	 */
+	/** Off by default: a 5-8 block sidestep does not get round a netherrack hill, and it wore the pickaxe more. */
 	static boolean walkAroundEnabled() {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.walkAround");
 	}
 	static final double WALK_AROUND_MIN_LEFT = 8.0D;
-	/**
-	 * Off unless -Dmineagen.travel.cutBamboo=true or MINEAGEN_TRAVEL_CUT_BAMBOO=on. A walk whose feet have not moved for
-	 * the stall window, with bamboo stalks in the way, breaks those stalks one swing at a time and walks on, as a player
-	 * does: eye room e2-g4 (10 Dec) stood still at a bamboo grove and handed back STALLED_IN_PLACE with 0 legs.
-	 */
+	/** Off by default: a walk stalled by bamboo breaks the stalks in the way one swing at a time and walks on. */
 	static boolean cutBambooEnabled() {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.cutBamboo");
 	}
@@ -265,15 +237,12 @@ public final class ServerTravelController implements ServerController {
 		return !eyesUnder && offBank < 0.6D && bankFeetY <= bodyY + 0.01D;
 	}
 
-	/**
-	 * On unless -Dmineagen.travel.shallowShore=false or MINEAGEN_TRAVEL_SHALLOW_SHORE=false: a swimmer over a shallow
-	 * bank stops treading water and stands on the bed (swimTick). Off keeps the old held jump.
-	 */
+	/** A swimmer over a shallow bank stops treading water and stands on the bed. */
 	static boolean shallowShoreEnabled() {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.shallowShore");
 	}
 	private int walkArounds, walkedAround;
-	/** How far from the target the body was when this run of walks round began: only getting past it resets the count. */
+	/** How far from the target the current run of walks round began: only getting past it resets the count. */
 	private double aroundFromLeft = Double.NaN;
 	static final long WADE_MS = 3_000L;
 	static final long CROSS_TIMEOUT_MS = 60_000L;
@@ -308,22 +277,19 @@ public final class ServerTravelController implements ServerController {
 	/** Backing away from lava, watching after that, or fighting: a caller must let this finish rather than cut the leg. */
 	boolean inSafetyRecovery() { return retreatCode != null || phase == Phase.FIGHT || phase == Phase.WATCH; }
 
-	/** One set of knockback holds for the whole trip, spent only by its forward legs (see {@link #startForwardLeg}). */
+	/** One set of knockback holds for the whole trip, spent only by its forward legs. */
 	public ServerTravelController keepsKnockbackMargin() {
 		this.knockbackHolds = new KnockbackHolds();
 		return this;
 	}
 
-	/** Lets the trip dig a dig_to staircase when the target is below or above and no seen way there gets closer. */
+	/** Lets the trip dig a staircase when the target is below or above and no seen way there gets closer. */
 	public ServerTravelController descend(Descent descent) {
 		this.descent = descent;
 		return this;
 	}
 
-	/**
-	 * The dig_to arguments of a trip's staircase toward a target's level: up or down from the body, carrying the trip's own
-	 * continuation choices (throughCaves, discard, sealFluids) as the retrace shaft does, so an explicit opt-out holds.
-	 */
+	/** Carries the trip's own continuation choices (throughCaves, discard, sealFluids), so an explicit opt-out holds. */
 	public static com.google.gson.JsonObject staircase(com.google.gson.JsonObject trip, int y, int x, int z, long timeoutMs, int feetY) {
 		com.google.gson.JsonObject stairs = new com.google.gson.JsonObject();
 		stairs.addProperty("pattern", y > feetY ? "stairs_up" : "stairs_down");
@@ -336,9 +302,8 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	/**
-	 * Whether a target this far below the feet needs a staircase down: past the arrival band, plus a block for the loose
-	 * band (3 or more) and for a remembered route leg (0.6), where a step down is walked. A trip aimed at a cell (band 1-2) digs once
-	 * the target is past its own band, or a tolerance-1 trip to a target 2 below could neither arrive nor dig.
+	 * Past the arrival band, plus a block for the loose band (3 or more) and a route leg (0.6), where a step down is walked.
+	 * A trip aimed at a cell (band 1-2) digs once past its own band, or it could neither arrive nor dig.
 	 */
 	static boolean digsDown(double feetY, double targetY, double heightTolerance) {
 		return Double.isFinite(targetY) && feetY - targetY > heightTolerance + (heightTolerance >= 1.0D && heightTolerance < 3.0D ? 0.0D : 1.0D);
@@ -348,13 +313,12 @@ public final class ServerTravelController implements ServerController {
 		return Double.isFinite(targetY) && targetY - feetY > heightTolerance;
 	}
 
-	/** The model chose to fight hostiles on the route instead of stopping for them. */
 	public ServerTravelController fightThrough(boolean enabled) {
 		this.fightThrough = enabled;
 		return this;
 	}
 
-	/** The model's explicit fightThrough:false: every stop is kept, an angry enderman too. */
+	/** fightThrough:false: every stop is kept, an angry enderman too. */
 	private boolean fightThroughOff;
 
 	public ServerTravelController fightThroughOff(boolean off) {
@@ -362,7 +326,7 @@ public final class ServerTravelController implements ServerController {
 		return this;
 	}
 
-	/** Instincts arm with fightThrough unset: a lone beatable melee mob ({@link TravelStops#beatable}) is fought, not a stop. */
+	/** Instincts arm with fightThrough unset: a lone beatable melee mob is fought, not a stop. */
 	private boolean fightsBeatable;
 
 	public ServerTravelController fightsBeatable(boolean enabled) {
@@ -377,7 +341,7 @@ public final class ServerTravelController implements ServerController {
 				player.getHealth() + player.getAbsorptionAmount(), minHealth, hit);
 	}
 
-	/** travel.endermanFight: an angry enderman that hits or closes on the body is fought, not a stop to stand through. */
+	/** An angry enderman that hits or closes on the body is fought, not a stop to stand through. */
 	static final boolean ENDERMAN_FIGHT = dev.agaminggod.mineagen.server.Switches.get("travel.endermanFight");
 
 	private boolean fightsEndermanNow(ServerPlayer player, Mob mob) {
@@ -397,10 +361,8 @@ public final class ServerTravelController implements ServerController {
  private double heightTolerance() {return heightTolerance(routeLeg, tolerance);}
 
 	/**
-	 * How far off the target y a trip may end: a remembered route leg 0.6; a caller aiming at a cell (tolerance 2 or less)
-	 * its own tolerance, at least a block (beside, on or just under the block); a looser trip 3 or its tolerance. Lane 3's
-	 * smoke logs, 22 Nov: with the 3-block band for every trip, 17 of 19 tolerance-1 arrivals ended 1-3 blocks off height
-	 * and a walk to a seen ore "arrived" 3 above it, so the pick-up after found no route.
+	 * How far off the target y a trip may end: a route leg 0.6; a trip aimed at a cell (tolerance 2 or less) its own, at
+	 * least a block; a looser trip 3 or its tolerance. A 3-block band for cell trips "arrived" beside the wrong level.
 	 */
 	static double heightTolerance(boolean routeLeg, double tolerance) {
 		if (routeLeg) return 0.6D;
@@ -508,20 +470,12 @@ public final class ServerTravelController implements ServerController {
 		for (Mob mob : hostiles(player)) knownHostiles.add(mob.getUUID());
 	}
 
-	/**
-	 * Distance still to go: horizontal, plus the height past the arrival band when a y was given, so a target below the
-	 * body (a cave floor, lava seen down a cave) counts the descent toward it as progress.
-	 */
+	/** Horizontal distance, plus the height past the arrival band, so descending toward a target below counts as progress. */
 	private double left(Vec3 position) {
 		return TravelCheckpoints.left(position.x, position.y, position.z, targetX, targetY, targetZ, heightTolerance());
 	}
 
-	/**
-	 * Whether a body this near a lit portal walks the last step in itself: within 2 blocks across, from at most 1 below its
-	 * floor cell to 2 above it, as a player steps or drops into the opening. lava-gate-1: the body stood 1.2 above the
-	 * floor on the ground cleared beside a cast frame, 1 block from the opening, and the trip failed PORTAL_NOT_REACHED
-	 * in 3 s (2 of 3 runs that lit the portal).
-	 */
+	/** Within 2 blocks across and from 1 below the portal floor to 2 above it, the body walks the last step in itself. */
 	static boolean nudgesIntoPortal(double horizontalSquared, double aboveFloor) {
 		return horizontalSquared <= 4.0D && aboveFloor >= -1.0D && aboveFloor <= 2.0D;
 	}
@@ -531,10 +485,7 @@ public final class ServerTravelController implements ServerController {
 		return horizontalSquared <= 6.25D && aboveFloor < -1.0D && aboveFloor >= -2.6D;
 	}
 
-	/**
-	 * At a target that is a seen portal: step into its nearest standing cell, then stand there until the crossing. Null
-	 * when the target is no portal, or while the step in runs (the leg phase ticks it).
-	 */
+	/** At a seen portal: step into its nearest standing cell and stand there until the crossing; null when no portal. */
 	private TickResult enterPortal(ServerPlayer player, long nowEpochMs) {
 		if (portalCells == null) {
 			portalCells = Double.isFinite(targetY) ? new MinecraftNavigationWorld(player.level(), player).targetedPortal(new Vec3(targetX, targetY, targetZ)) : Set.of();
@@ -545,28 +496,25 @@ public final class ServerTravelController implements ServerController {
 		if (insidePortal(player)) {
 			if (leg != null) { leg.cancel(player); leg = null; }
 			releaseInput(player);
-			// Standing in the portal is still the trip: a hit, low health or a hostile closing in hands it back as on every
-			// other tick. Without this a zombie behind the body or the burn from a pour had the 4 s of vanilla's wait.
+			// Standing in the portal is still the trip: a hit, low health or a closing hostile hands it back as on any tick.
 			TickResult stop = stopOrTimeout(player, nowEpochMs);
 			if (stop != null) return stop;
 			if (++portalTicks > PORTAL_WAIT_TICKS) return fail(player, "PORTAL_NOT_CROSSED", "Stood in the portal at " + cell(portalCell) + " for " + PORTAL_WAIT_TICKS / 20 + " s and it did not take the body");
 			return TickResult.running(progress(player));
 		}
 		if (portalLeg && !(phase == Phase.LEG && leg != null)) {
-			// The step block under the feet is being placed: the build phase ticks it.
 			if (phase == Phase.BUILD && move != null) return null;
 			double dx = portalCell.x() + 0.5D - player.getX(), dz = portalCell.z() + 0.5D - player.getZ();
 			double above = player.getY() - portalCell.y();
 			if (portalNudge++ < PORTAL_NUDGE_TICKS && nudgesIntoPortal(dx * dx + dz * dz, above)) {
 				TickResult stop = stopOrTimeout(player, nowEpochMs);
 				if (stop != null) return stop;
-				// A jump where the frame's bottom row stands a block over the feet, as a player hops into the opening.
+				// A hop where the frame's bottom row stands a block over the feet.
 				apply(player, new AgentInputStates.MotorTarget(Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(-dx, dz))), 0.0F, true, player.horizontalCollision, false), false, false, false, nowEpochMs);
 				return TickResult.running(progress(player));
 			}
-			// The frame stands on a ledge 2 over the ground in front (lava-gate-1: 8 of 9 lit portals not entered): one
-			// carried block under the feet, then the step in from a block below the floor. Never on a build:false walk,
-			// which promises to place and mine nothing.
+			// A frame on a ledge 2 over the ground in front: one carried block under the feet, then the step in. Never on a
+			// build:false walk, which promises to place and mine nothing.
 			if (build && !portalStepped && stepsUpToPortal(dx * dx + dz * dz, above) && player.onGround() && TravelBuilder.blockSlot(player) >= 0) {
 				portalStepped = true;
 				portalNudge = 0;
@@ -610,7 +558,6 @@ public final class ServerTravelController implements ServerController {
 		return player.onGround() || player.isInWater();
 	}
 
-	/** The stops of {@link #stopCheck}, then the trip's own timeout. */
 	private TickResult stopOrTimeout(ServerPlayer player, long nowEpochMs) {
 		TickResult stop = stopCheck(player, nowEpochMs);
 		if (stop != null) return stop;
@@ -618,7 +565,6 @@ public final class ServerTravelController implements ServerController {
 		return null;
 	}
 
-	/** Everything that hands the trip back to the model before arrival. */
 	private TickResult stopCheck(ServerPlayer player, long nowEpochMs) {
 		float health = player.getHealth();
 		if (health < lastHealth - 1.0E-3F) {
@@ -634,7 +580,6 @@ public final class ServerTravelController implements ServerController {
 			float lost = lastHealth - health;
 			if (!TravelStops.shrugsOff(source == null ? null : source.getMsgId(), source != null && source.getEntity() != null, lost, shrugged, health, minHealth))
 				return fail(player, "TRAVEL_DAMAGED", String.format(Locale.ROOT, "Took %.1f damage (%s); health %.1f", lost, cause, health));
-			// A scratch from the terrain itself: a player keeps going.
 			shrugged += lost;
 			shrugNotes.add(String.format(Locale.ROOT, "%.1f (%s)", lost, cause));
 		}
@@ -642,9 +587,7 @@ public final class ServerTravelController implements ServerController {
 		if (health <= minHealth && startHealth > minHealth) return fail(player, "LOW_HEALTH", "Health fell to " + format(health) + " (minHealth " + format(minHealth) + ")");
 		int food = player.getFoodData().getFoodLevel();
 		if (food <= SPRINT_FOOD && startFood > SPRINT_FOOD) return fail(player, "LOW_FOOD", "Food fell to " + food + "; sprinting needs more than " + SPRINT_FOOD);
-		// While the trip digs its own staircase, the staircase's mob rule decides (every dig_to stop applies): a climb out
-		// goes on past a mob not yet within reach (#101), where this walking rule stopped it for a new archer targeting the
-		// body at any range or any hostile within 6, halfway up the stair.
+		// While the trip digs its own staircase, the staircase's mob rule decides: a climb goes on past a mob out of reach.
 		if (ticks % 5 == 0 && phase != Phase.DIG) {
 			List<Mob> seen = hostiles(player);
 			for (Mob mob : seen) {
@@ -652,20 +595,18 @@ public final class ServerTravelController implements ServerController {
 				boolean targeting = mob.getTarget() == player;
 				boolean known = knownHostiles.contains(mob.getUUID());
 				Double previous = hostileDistances.put(mob.getUUID(), distance);
-				// One the model already had in view when it chose to travel stops the trip only up close (or by a hit).
+				// One already in view when the trip began stops it only up close (or by a hit).
 				if (known && distance > HOSTILE_CLOSE) continue;
-				// One that cannot get to the body (a zombie on the cave floor under the ledge) is passed, as a player walks on.
+				// One that cannot get to the body (a zombie under the ledge) is passed.
 				if (!fightThrough && TravelStops.cannotReach(player, mob)) { passedHostiles.add(mob.getUUID()); continue; }
-				// A new one stops it only when it is coming for the body: close, targeting and closing in, or a ranged
-				// mob targeting it. One that is not after the body, or falls behind the sprint, is passed.
+				// A new one stops it only when coming for the body: close, targeting and closing in, or a targeting ranged mob.
 				if (!fightThrough && !TravelStops.stopsFor(false, distance, previous, targeting,
 						BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString())) {
 					passedHostiles.add(mob.getUUID());
 					continue;
 				}
 				if (fightThrough || fightsBeatable && beatableNow(player, mob, seen) || fightsEndermanNow(player, mob)) {
-					// Fought once it closes in or hits; until then it is only in view, as for one seen at the start. One that
-					// is only beatable is judged again each sample, so it still stops the trip once it is not (a pack).
+					// Fought once it closes in or hits. One only beatable is judged again each sample, so a pack still stops the trip.
 					if (distance > HOSTILE_CLOSE) { if (fightThrough) knownHostiles.add(mob.getUUID()); continue; }
 					return engage(player, mob, String.format(Locale.ROOT, "%.1f blocks away%s", distance, targeting ? ", targeting you" : ""), nowEpochMs);
 				}
@@ -682,7 +623,7 @@ public final class ServerTravelController implements ServerController {
 		return null;
 	}
 
-	/** Visible hostiles in range and mobs targeting the body from further (see {@link ThreatPerception#isHostileTo}). */
+	/** Visible hostiles in range and mobs targeting the body from further. */
 	private static java.util.List<Mob> hostiles(ServerPlayer player) {
 		AABB box = player.getBoundingBox().inflate(TARGETING_RANGE);
 		return player.level().getEntitiesOfClass(Mob.class, box, mob -> mob.isAlive()
@@ -691,10 +632,7 @@ public final class ServerTravelController implements ServerController {
 				&& ObservationVisibility.canSeeEntity(player, mob));
 	}
 
-	/**
-	 * The open cells above the block tops the eye's sight lines land on, toward the target: what a player looking that
-	 * way picks as the next spot. Only candidates; each still has to be a seen standing cell (the planner's own rule).
-	 */
+	/** Open cells over the block tops the eye's sight lines land on toward the target; each must still be a standing cell. */
 	List<GridPosition> sightedSpots(ServerPlayer player) {
 		Vec3 eye = player.getEyePosition();
 		float bearing = (float) Math.toDegrees(Math.atan2(-(targetX - player.getX()), targetZ - player.getZ()));
@@ -714,7 +652,7 @@ public final class ServerTravelController implements ServerController {
 
 	static final float SPOT_YAW_SPAN = 66.0F, SPOT_YAW_STEP = 6.0F, SPOT_PITCH_STEP = 5.0F;
 
-	/** A block of the named kind the eye sees now: a fan of sight lines across the view (lava stops them). */
+	/** A block of the named kind the eye sees now, by a fan of sight lines across the view (lava stops them). */
 	static BlockPos sees(ServerPlayer player, String blockId) {
 		return sees(player, blockId, false);
 	}
@@ -736,18 +674,18 @@ public final class ServerTravelController implements ServerController {
 				if (hit.getType() != HitResult.Type.BLOCK) continue;
 				BlockState state = player.level().getBlockState(hit.getBlockPos());
 				if (!BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString().equals(blockId)) continue;
-				// A lava search stops only at a pool that feeds a cast (CastLava): a pocket too small for the frame is passed.
+				// A lava search stops only at a pool that feeds a cast: a pocket too small for the frame is passed.
 				if (!sourceOnly || state.getFluidState().isSource()) { if (!sourceOnly || CastLava.usable(player, hit.getBlockPos())) return hit.getBlockPos(); continue; }
 				if (!state.getFluidState().isEmpty()) spill = state.getFluidState().getType();
 			}
 		}
-		// Only its flow in sight: a source an empty bucket reaches through that flow counts (BucketReach).
+		// Only its flow in sight: a source an empty bucket reaches through that flow counts.
 		BlockPos reached = spill == null ? null : dev.agaminggod.mineagen.server.perception.BucketReach.nearest(player.level(),
 				net.minecraft.world.phys.shapes.CollisionContext.of(player), eye, player.blockInteractionRange(), spill);
 		return reached != null && CastLava.usable(player, reached) ? reached : null;
 	}
 
-	/** Afloat or under water, with no footing where the feet are: no leg can start from here. */
+	/** Afloat or under water, with no footing: no leg can start from here. */
 	private static boolean inDeepWater(ServerPlayer player) {
 		if (!player.isInWater()) return false;
 		if (player.isUnderWater()) return true;
@@ -755,16 +693,13 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	/**
-	 * Out of the water as a player gets out: rise to air along the seen route to the surface while the eyes are under,
-	 * then swim to the nearest dry standing spot it has seen (a shore, a step), climbing out at the edge, and plan the
-	 * trip from there. With no shore seen it looks round once, then swims toward the target. Before this a trip that
-	 * started in water had no leg, no build and no dig from its feet and reported NO_ROUTE while the body sank.
+	 * Out of the water as a player gets out: rise to air along the seen route while the eyes are under, then swim to the
+	 * nearest seen dry standing spot and climb out, and plan from there. With no shore seen, look round once, then swim on.
 	 */
 	private TickResult swimTick(ServerPlayer player, long nowEpochMs) {
 		boolean inWater = player.isInWater(), eyesUnder = player.isUnderWater();
 		MinecraftNavigationWorld world = new MinecraftNavigationWorld(player.level(), player);
 		if (wading) {
-			// Into the water along the bearing; the swim itself starts once afloat.
 			if (inWater) wading = false;
 			else if (nowEpochMs - swimStartedAt >= WADE_MS || dropAhead(world, player.getX(), Mth.floor(player.getY()), player.getZ(), wadeYaw)) {
 				wading = false;
@@ -793,7 +728,7 @@ public final class ServerTravelController implements ServerController {
 		int air = player.getAirSupply();
 		double shoreDistance = shore == null ? Double.NaN
 				: Math.sqrt(player.distanceToSqr(shore.x() + 0.5D, shore.y(), shore.z() + 0.5D));
-		// A route to the true surface in the body's own column, every cell open water or air: open water straight up.
+		// Open water straight up the body's own column to the true surface.
 		boolean straightUp = surface != null && !surface.breathOnly() && openColumnUp(surface.path(), Mth.floor(player.getX()), Mth.floor(player.getZ()),
 				cell -> openWaterOrAir(player.level(), cell));
 		BlockPos peek = eyesUnder && surface == null && peekTicks < PEEK_TICKS ? dev.agaminggod.mineagen.server.perception.WaterAirFacts.peekCell(player) : null;
@@ -806,8 +741,7 @@ public final class ServerTravelController implements ServerController {
 					shore == null ? "no bank seen" : String.format(Locale.ROOT, "bank at %s %.0f blocks away", cell(shore), shoreDistance)));
 		}
 		if (under == SwimStep.AIR || under == SwimStep.WAIT) {
-			// Up to air first, along the acquired route (straight up in open water, along the steps of a flooded stair);
-			// while the route is still being found, rise where it is.
+			// Up to air first along the acquired route; while it is still being found, rise where it is.
 			var path = surface == null ? null : surface.path();
 			if (path != null && path.size() > 1) {
 				BlockPos next = path.get(1);
@@ -817,9 +751,8 @@ public final class ServerTravelController implements ServerController {
 			}
 			pitch = SwimPlanning.SURFACING_PITCH;
 		} else if (under == SwimStep.PEEK) {
-			// Under a seen ceiling with no way up known: swim out into the open cell beside it, looking up, so the column
-			// above that cell comes into view and the route up is acquired there. Not sprinting: a sprint-swim follows the
-			// view, which here points up into the ceiling.
+			// Under a seen ceiling with no way up known: swim out into the open cell beside it looking up, so the route up shows.
+			// Not sprinting: a sprint-swim follows the view, which points into the ceiling.
 			peekTicks++;
 			yaw = dev.agaminggod.mineagen.server.perception.WaterAirFacts.peekYaw(player, peek);
 			forward = true;
@@ -828,7 +761,7 @@ public final class ServerTravelController implements ServerController {
 			apply(player, new AgentInputStates.MotorTarget(net.minecraft.util.Mth.wrapDegrees(yaw), pitch, forward, jump, false), false, false, false, nowEpochMs);
 			return TickResult.running(progress(player));
 		} else if (under == SwimStep.LOOK) {
-			// No way up and no bank seen yet: look round once while rising, as a player turns to find the way up.
+			// No way up and no bank seen yet: look round once while rising.
 			yaw = player.getYRot() + 9.0F;
 			swimTurned += 9.0F;
 			pitch = SwimPlanning.SURFACING_PITCH;
@@ -842,20 +775,17 @@ public final class ServerTravelController implements ServerController {
 			} else nearShoreSince = 0L;
 			if (off > 0.05D) yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
 			forward = off > 0.35D;
-			// Over a bank whose floor is at or under the feet (a one-deep shallow, read as standing room over its bed):
-			// stop treading water and let the body sink onto the bed, as a player lets go of jump. Held jump kept it
-			// bobbing at the surface, never on the ground, so it never counted as out: 40 of 47 water timeouts in
-			// 8 fresh games ended over such a bank ("shore at x,62,z not reached" with the body in that column).
-			// The 4 s rejection above may have just cleared the shore.
+			// Over a shallow bank whose floor is at or under the feet: let go of jump and sink onto the bed. Held jump bobs at the
+			// surface and never counts as out.
 			settle = shore != null && shallowShoreEnabled() && settleOnBank(eyesUnder, off, shore.y(), player.getY());
 			if (settle) forward = false;
 			pitch = eyesUnder ? SwimPlanning.SURFACING_PITCH : 0.0F;
-			// A bank whose way leads out of the water over a drop the walking code would not take is not swum to.
+			// A bank whose way out of the water goes over a drop the walking code would not take is not swum to.
 			if (forward && dropAhead(world, player.getX(), Mth.floor(player.getY()), player.getZ(), yaw)) {
 				refusedShores.add(shore); shore = null; nearShoreSince = 0L; forward = false;
 			}
 		} else if (swimTurned < 360.0F) {
-			// Nothing dry seen yet: look round once, afloat, as a player turns to find the bank.
+			// Nothing dry seen yet: look round once, afloat.
 			yaw = player.getYRot() + 9.0F;
 			swimTurned += 9.0F;
 			pitch = eyesUnder ? SwimPlanning.SURFACING_PITCH : 10.0F;
@@ -875,10 +805,7 @@ public final class ServerTravelController implements ServerController {
 		return TickResult.running(progress(player));
 	}
 
-	/**
-	 * Open water straight up: every cell of the route to air in the body's own column (no detour round an overhead block
-	 * through a neighbouring column) and each one open water or air. Anything else goes through the breath-reserve rule.
-	 */
+	/** Every cell of the route to air is in the body's own column and open; anything else goes through the breath reserve. */
 	static boolean openColumnUp(List<BlockPos> path, int x, int z, java.util.function.Predicate<BlockPos> open) {
 		if (path == null || path.isEmpty()) return false;
 		for (BlockPos step : path) if (step.getX() != x || step.getZ() != z || !open.test(step)) return false;
@@ -891,29 +818,23 @@ public final class ServerTravelController implements ServerController {
 		return state.getFluidState().getType().isSame(net.minecraft.world.level.material.Fluids.WATER) && state.getCollisionShape(level, cell).isEmpty();
 	}
 
-	/** What a swimmer whose eyes are under water does next. */
 	enum SwimStep { AIR, SHORE, PEEK, WAIT, LOOK, STOP }
 
-	/** The view while ducking out from under a ceiling (WaterAirFacts.PEEK_PITCH), shared with the swim-up reflex. */
+	/** The view while ducking out from under a ceiling, shared with the swim-up reflex. */
 	static final float PEEK_PITCH = dev.agaminggod.mineagen.server.perception.WaterAirFacts.PEEK_PITCH;
 
 	/**
-	 * Air first, as a player does: under water the body rises along the seen route to air whenever its breath covers the
-	 * route (a breathable target may spend the reserve), and always when the route goes straight up its own column through
-	 * open water (openColumnUp: no ceiling, so stopping there only drowns it). A bank is swum to under water only when no air route is taken and the
-	 * bank is within the breath left with the reserve kept. With neither, above the reserve, it rises in place while the
-	 * route to air is still being found, then looks round once (the way up may be out of sight); after that, or at the
-	 * reserve, it stops with its air: it never swims under a ceiling farther than its air allows.
+	 * Air first: rise along the seen route whenever breath covers it, and always when it goes straight up through open
+	 * water. A bank is swum to under water only within the breath left above the reserve. Else rise in place while the
+	 * route is found, look round once, then stop with its air: never swim under a ceiling farther than the air allows.
 	 */
 	static SwimStep underWater(int air, boolean searching, double airRoute, boolean straightUp, double shoreDistance, boolean lookedRound) {
 		return underWater(air, searching, airRoute, straightUp, shoreDistance, lookedRound, false);
 	}
 
 	/**
-	 * {@code peek}: the eye's own column is capped by a seen block and a seen open cell beside it may lead up
-	 * (WaterAirFacts.peekCell). With no route to air known that comes before the reserve stop and the look-round: a stop
-	 * under a ceiling only drowns the body before the model can answer, and turning in place never shows the column
-	 * beside it. One block across costs well under a second of air.
+	 * {@code peek}: the eye's column is capped and an open cell beside it may lead up. With no route known, that comes
+	 * before the reserve stop: a stop under a ceiling only drowns the body, and one block across costs little air.
 	 */
 	static SwimStep underWater(int air, boolean searching, double airRoute, boolean straightUp, double shoreDistance, boolean lookedRound,
 			boolean peek) {
@@ -926,11 +847,8 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	/**
-	 * The walking code's floor and drop check on the way a swimmer goes: within two blocks along yaw, an open cell (or
-	 * water spilling over an edge onto open air) with no floor or water within {@link LocalPathfinder#MAX_DROP_BLOCKS}
-	 * below it, or an unseen or hazard cell, is a drop it does not swim off. Water ahead, a wall or a bank face is not,
-	 * and, as for walking, water below breaks a fall: a waterfall's full column is a landing (live: a 25-block fall
-	 * down one, 0 damage in 3 of 3).
+	 * Within two blocks along yaw, an open cell with no floor or water within {@link LocalPathfinder#MAX_DROP_BLOCKS} below,
+	 * or an unseen or hazard cell, is a drop a swimmer does not swim off. Water below breaks a fall, as for walking.
 	 */
 	static boolean dropAhead(WalkabilityView world, double x, int feetY, double z, float yaw) {
 		double dx = -Math.sin(Math.toRadians(yaw)), dz = Math.cos(Math.toRadians(yaw));
@@ -947,9 +865,8 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	/**
-	 * The seen dry standing cell a swimmer can climb out onto (bordersWater: within the water-exit climb of water beside
-	 * it) that leaves the least trip, the swim itself counting half. A bank behind
-	 * the body loses to one across the water toward the target when both are seen.
+	 * The seen dry standing cell a swimmer can climb out onto that leaves the least trip, the swim counting half; a bank
+	 * across the water toward the target beats one behind the body.
 	 */
 	private GridPosition nearestShore(ServerPlayer player, MinecraftNavigationWorld world) {
 		GridPosition at = feet(player);
@@ -971,15 +888,11 @@ public final class ServerTravelController implements ServerController {
 		return best;
 	}
 
-	/** Whether a bank leaving {@code leftThere} of the trip is worth swimming to on a crossing begun with {@code fromLeft} left. */
 	static boolean crossingGains(double fromLeft, double leftThere) {
 		return !Double.isFinite(fromLeft) || leftThere <= fromLeft - CROSS_GAIN;
 	}
 
-	/**
-	 * Water a walker can wade into along {@code yaw}: open water at the feet' level or one below within two blocks, with no
-	 * drop the walking code would refuse on the way (dropAhead), and nothing solid in between.
-	 */
+	/** Open water at the feet' level or one below within two blocks along {@code yaw}, with no refused drop or solid between. */
 	static boolean waterAhead(WalkabilityView world, double x, int feetY, double z, float yaw) {
 		if (dropAhead(world, x, feetY, z, yaw)) return false;
 		double dx = -Math.sin(Math.toRadians(yaw)), dz = Math.cos(Math.toRadians(yaw));
@@ -992,10 +905,7 @@ public final class ServerTravelController implements ServerController {
 		return false;
 	}
 
-	/**
-	 * A dry bank across the water along {@code yaw} within {@code reach}: past at least one water column, a standable cell
-	 * that is not water within three blocks of the feet' level. Unloaded terrain on the way ends the look.
-	 */
+	/** Past at least one water column, a standable dry cell within three blocks of the feet' level; unloaded cells end it. */
 	static boolean bankAcross(WalkabilityView world, double x, int feetY, double z, float yaw, int reach) {
 		double dx = -Math.sin(Math.toRadians(yaw)), dz = Math.cos(Math.toRadians(yaw));
 		boolean water = false;
@@ -1019,14 +929,10 @@ public final class ServerTravelController implements ServerController {
 		return false;
 	}
 
-	/**
-	 * A bank a swimmer reaches: water beside it whose top is within the water-exit climb of the bank's floor
-	 * (SwimPlanning.climbsOut, shared with escape). On whole blocks that is water at the bank's own level or one below.
-	 */
+	/** Water beside the bank whose top is within the water-exit climb of its floor (shared with escape). */
 	private static boolean bordersWater(MinecraftNavigationWorld world, GridPosition cell) {
 		int[][] sides = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 		for (int[] side : sides) for (int down = 0; down <= 2; down++) {
-			// Water in the cell `down` below the bank's floor level tops out at least at that cell's top face.
 			if (world.cellAt(new GridPosition(cell.x() + side[0], cell.y() - down, cell.z() + side[1])) == WalkabilityView.Cell.WATER
 					&& SwimPlanning.climbsOut(cell.y(), cell.y() - down + 1)) return true;
 		}
@@ -1037,11 +943,8 @@ public final class ServerTravelController implements ServerController {
 	static final double TRAIL_REACH = 24.0D;
 
 	/**
-	 * The ground the body's own trail within {@code radius} proves (see WalkedRoute#provenAround), as a player walking back
-	 * along a way they came knows its steps without looking round at each: the stale stone or the gap memory holds over a
-	 * dug staircase's headroom (the cell above the head at its foot, outside the view while walking back) made the way
-	 * back up look shut. A cell goes in only while the world still matches what the step proved, so a floor since broken
-	 * or a gap since filled stays as the eye last saw it.
+	 * The ground the body's own trail proves, as a player walking back knows its steps: stale memory over a dug staircase's
+	 * headroom made the way back up look shut. A cell counts only while the world still matches what the step proved.
 	 */
 	static java.util.Map<BlockPos, BlockState> trailGround(ServerPlayer player, double radius) {
 		dev.agaminggod.mineagen.server.perception.WalkedRoute.Proven proven = dev.agaminggod.mineagen.server.perception.RouteMemory.of(player)
@@ -1067,7 +970,7 @@ public final class ServerTravelController implements ServerController {
 		if (onMagma(player)) apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), true, false, false, nowEpochMs);
 		else releaseInput(player);
 		if (!player.onGround() && !player.isInWater()) return TickResult.running(progress(player));
-		// Legs, building and digging all start from footing. A body afloat or under water swims out first.
+		// A body afloat or under water swims out first: legs, building and digging all start from footing.
 		if (inDeepWater(player)) {
 			phase = Phase.SWIM;
 			swimStartedAt = nowEpochMs;
@@ -1078,7 +981,7 @@ public final class ServerTravelController implements ServerController {
 			return swimTick(player, nowEpochMs);
 		}
 		MinecraftNavigationWorld world = new MinecraftNavigationWorld(player.level(), player);
-		// Legs are walked by navigation, which opens wooden doors and gates: seen ground behind one is a leg's reach.
+		// Navigation opens wooden doors and gates: seen ground behind one is in a leg's reach.
 		MinecraftNavigationWorld legs = new MinecraftNavigationWorld(player.level(), player).opensDoors();
 		if (routeLeg) legs.withWalkedGround(ownTrail = trailGround(player, TRAIL_REACH));
   // The ordinary checkpoint picker accepts a height band; it would keep choosing this shaft's own floor forever.
@@ -1112,7 +1015,7 @@ public final class ServerTravelController implements ServerController {
 			legAllowedBacktrack += next.backtrack();
 			return leg(player, nowEpochMs);
 		}
-		// Nothing seen gets closer: look along the bearing and either side before building (a player glances round).
+		// Nothing seen gets closer: look along the bearing and either side before building.
 		float bearing = (float) Math.toDegrees(Math.atan2(-(targetX - player.getX()), targetZ - player.getZ()));
 		if (looks < 3 && !buildNow) {
 			lookYaw = bearing + (looks == 0 ? 0.0F : looks == 1 ? 50.0F : -50.0F);
@@ -1167,7 +1070,7 @@ public final class ServerTravelController implements ServerController {
 		return startBuild(player, world, nowEpochMs);
 	}
 
-	/** Toward a target below or above: a stairs dig_to toward its x/z to its y, then walking legs again from there. */
+	/** A stairs dig_to toward the target's x/z and y, then walking legs again from there. */
 	private TickResult startDig(ServerPlayer player, long nowEpochMs) {
 		releaseInput(player);
 		try {
@@ -1185,11 +1088,9 @@ public final class ServerTravelController implements ServerController {
 		if (result.state() == State.RUNNING) return TickResult.running(progress(player));
 		dig = null;
 		dugDown++;
-		// Out under open sky: walked or built on from here, never another staircase up started on this spot (it would end at
-		// once); once the body has moved (to a wall or a slope) a staircase may dig up from there.
+		// Out under open sky: no staircase up starts again on this spot (it would end at once).
 		if (ServerDigController.OPEN_SKY_REACHED.equals(result.reasonCode())) surfacedAt = player.position();
-		// A staircase up refused at its first steps by rock the carried pickaxes cannot mine (an obsidian-faced shore):
-		// no more staircases this trip, and building (a pillar beside the wall) takes over, as a player would climb it.
+		// A staircase up refused by rock the carried pickaxes cannot mine: no more staircases this trip, and a pillar takes over.
 		if (result.state() != State.SUCCEEDED && targetY > player.getY() && UNMINEABLE_STOPS.contains(result.reasonCode())) {
 			digs = MAX_DIGS;
 			stairsRefused = result.reasonCode();
@@ -1197,7 +1098,6 @@ public final class ServerTravelController implements ServerController {
 			return TickResult.running(progress(player));
 		}
 		if (result.state() != State.SUCCEEDED) return fail(player, result.reasonCode(), "Digging down toward y " + (int) Math.floor(targetY) + ": " + result.message());
-		// At the target's level: walk or build the rest from here.
 		failedLegs = 0;
 		walkArounds = 0;
 		looks = 0;
@@ -1222,8 +1122,8 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	/**
-	 * A leg toward a picked checkpoint or detour: the only legs that keep the trip's knockback margin. A lava retreat
-	 * must not stand still with the flow coming, and a build step's drop leg is already at its lip.
+	 * The only legs that keep the trip's knockback margin: a lava retreat must not stand still with the flow coming, and a
+	 * build step's drop leg is already at its lip.
 	 */
 	private void startForwardLeg(ServerPlayer player, GridPosition feet, long nowEpochMs) {
 		startLeg(player, feet, nowEpochMs, LEG_TOLERANCE);
@@ -1257,8 +1157,7 @@ public final class ServerTravelController implements ServerController {
 		TickResult result = leg.tick(player, nowEpochMs);
 		legTicks++;
 		if (result.state() == ServerController.State.RUNNING) {
-			// Near a checkpoint on the way, pick the next one while still running, as a player does: a leg's own arrival
-			// stops the body and waits for it to stand still before the next leg could start.
+			// Near a checkpoint, pick the next one while still running: a leg's own arrival stops the body and waits.
 			double dx = legTarget.x() + 0.5D - player.getX(), dz = legTarget.z() + 0.5D - player.getZ();
 			if (!legFinal && legTicks >= 10 && player.onGround() && leg.walking() && dx * dx + dz * dz <= LEG_HANDOFF * LEG_HANDOFF
 					&& Math.abs(player.getY() - legTarget.y()) <= 1.0D
@@ -1275,8 +1174,7 @@ public final class ServerTravelController implements ServerController {
 				return plan(player, nowEpochMs);
 			}
 			if (retreatCode == null && legStartLeft - left(player.position()) < -legAllowedBacktrack && player.onGround()) {
-				// A verified route may initially go around a cliff. Only cancel beyond its known maximum retreat
-				// plus the normal margin; a fixed three-block cap repeatedly cancelled these valid routes.
+				// A verified route may go round a cliff first: cancel only beyond its known maximum retreat plus the margin.
 				leg.cancel(player);
 				leg = null;
 				legs++;
@@ -1293,8 +1191,7 @@ public final class ServerTravelController implements ServerController {
 		legs++;
 		if (retreatCode != null) return startWatch(player);
 		String code = result.reasonCode();
-		// The step into a portal: standing in it waits for the crossing (enterPortal). The crossing itself ends every
-		// action with DIMENSION_TRANSITION (ServerActionExecutor), before this controller ticks again.
+		// Standing in the portal waits for the crossing, which ends every action with DIMENSION_TRANSITION.
 		if (portalLeg && !code.equals("AGENT_DEAD")) {
 			lastLegFailure = "the step in: " + code + " " + firstClause(result.message());
 			return TickResult.running(progress(player));
@@ -1304,8 +1201,7 @@ public final class ServerTravelController implements ServerController {
 			case "DISPLACED", "NAVIGATION_DAMAGED", "BREATH_LOW", "SURFACE_NOT_FOUND" -> { return fail(player, code, "Leg to " + cell(legTarget) + " stopped: " + result.message()); }
 			default -> { }
 		}
-		// A leg stopped at lava it could not plug: kept for the travel's own failure text until a later leg arrives, so a
-		// travel that ends after it still names the lava cell (a replan round it is fine).
+		// Kept for the failure text until a later leg arrives, so a travel that ends after it still names the lava cell.
 		if (code.equals("LAVA_STEP")) lavaStepDetail = firstClause(result.message());
 		else if (result.state() == ServerController.State.SUCCEEDED) lavaStepDetail = null;
 		double gained = legStartLeft - left(player.position());
@@ -1348,8 +1244,7 @@ public final class ServerTravelController implements ServerController {
     return look(player,nowEpochMs);
    }
    if(failedLegs>=MAX_FAILED_LEGS) return fail(player,"NO_ROUTE","Remembered shaft could not be climbed"+(buildRefusal==null?"":": "+buildRefusal));
-   // Blocked headroom under the route's own way up (a later tunnel under the stair's step, a drop it fell) is mined
-   // out first when nothing seen can pour or fall in, as a player digs up into the passage it came down.
+   // Blocked headroom under the route's own way up is mined first when nothing seen can pour or fall in.
    TravelBuilder.Plan headroom=TravelBuilder.shaftHeadroom(world,states(world),feet);
    if(headroom!=null && !headroom.possible()) return fail(player,"NO_ROUTE","Remembered shaft has blocked or unseen headroom above: "+headroom.refusal()+"; no new tunnel chosen");
    if(!haveBlocks) return fail(player,"OUT_OF_BLOCKS","Remembered shaft needs a plain carried block per level to pillar up"+offHotbarText(player));
@@ -1375,7 +1270,7 @@ public final class ServerTravelController implements ServerController {
 			if (!plan.possible() && firstRefusal == null) firstRefusal = plan;
 		}
 		if (best == null && firstRefusal != null && "unseen".equals(firstRefusal.refusalCode()) && !glanced) {
-			// Look down at the cells ahead before judging them, as a player glances at the ground before stepping on.
+			// Glance down at the cells ahead before judging them.
 			glanced = true;
 			lookYaw = TravelBuilder.yaw(firstRefusal.direction());
 			lookPitch = 40.0F;
@@ -1385,7 +1280,7 @@ public final class ServerTravelController implements ServerController {
 		}
 		glanced = false;
 		if (best == null) {
-			// Both candidate headings were considered. This is a local tool stop, not global unreachability.
+			// A local tool stop, not global unreachability: both candidate headings were considered.
 			if (toolRefusal != null) return fail(player, toolRefusal.code(), "A tunnel heading needs a usable tool: " + toolRefusal.message());
 			// Building is blocked here: other seen legs may still lead on, so try those before stopping.
 			buildRefusalCode = firstRefusal != null && "out-of-blocks".equals(firstRefusal.refusalCode()) ? "OUT_OF_BLOCKS" : "NO_ROUTE";
@@ -1408,7 +1303,7 @@ public final class ServerTravelController implements ServerController {
 		return buildTick(player, nowEpochMs);
 	}
 
-	/** The two horizontal directions closest to the bearing to the target, nearest first (the second within 90 degrees). */
+	/** The two horizontal directions closest to the bearing, nearest first (the second within 90 degrees). */
 	private Direction[] directionsToward(ServerPlayer player) {
 		double dx = targetX - player.getX(), dz = targetZ - player.getZ();
 		Direction first = Math.abs(dx) >= Math.abs(dz) ? (dx >= 0 ? Direction.EAST : Direction.WEST) : (dz >= 0 ? Direction.SOUTH : Direction.NORTH);
@@ -1424,9 +1319,8 @@ public final class ServerTravelController implements ServerController {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.handPassage");
 	}
 
-	// Without a pick the player can still remove common Nether rock, losing its drop. Spend at most
-	// one two-high column per action call, across every travel controller it ticks. Keep ores, shafts,
-	// hazards and later walls on the usual path.
+	// Without a pick, netherrack or basalt still breaks by hand (no drop): at most one two-high column per action call,
+	// across every travel controller it ticks.
 	private int handPassageSlot(ServerPlayer player, BlockState state, BlockPos base) {
 		Object call = HandPassageCall.current();
 		BlockPos used = call == null ? handPassageBase : HandPassageCall.column(call);
@@ -1434,8 +1328,7 @@ public final class ServerTravelController implements ServerController {
 				|| !(state.is(Blocks.NETHERRACK) || state.is(Blocks.BASALT))
 				|| used != null && !used.equals(base)
 				|| TravelBuilder.toolRefusal(player, state) == null) return -1;
-		// Use an empty hand or a plain item, the held one first so the hand changes only when it must.
-		// Never spend sword or armour durability clearing the passage.
+		// An empty hand or a plain item, the held one first; never spend sword or armour durability on the passage.
 		int held = player.getInventory().getSelectedSlot();
 		if (held >= 0 && held < 9 && !player.getInventory().getItem(held).isDamageableItem()) return held;
 		for (int slot = 0; slot < 9; slot++) {
@@ -1507,15 +1400,14 @@ public final class ServerTravelController implements ServerController {
 		return TickResult.running(progress(player));
 	}
 
-	/** After a move: march on in the same line while the run lasts, then try seen legs again. */
+	/** March on in the same line while the run lasts, then try seen legs again. */
 	private TickResult moveDone(ServerPlayer player, long nowEpochMs) {
 		if (retreatCode != null) return startWatch(player);
 		// The keys stay held between chained moves: releasing them for a tick lifts the crouch at an edge.
 		buildRun += marchedCells(moveFeet, feet(player));
 		lastKind = move == null ? null : move.kind();
 		move = null;
-		// A run goes on only while its next cell is nearer the target: past the target's line it replans (playtest 22 Nov:
-		// a run west toward iron 3 blocks away stepped and tunnelled on to 8 blocks past it before turning back).
+		// A run goes on only while its next cell is nearer the target; past the target's line it replans.
 		if (!routeLeg && buildRun < BUILD_RUN && buildDirection != null && left(player.position().add(buildDirection.getStepX(), 0.0D, buildDirection.getStepZ())) < left(player.position())) {
 			MinecraftNavigationWorld world = new MinecraftNavigationWorld(player.level(), player);
 			TravelBuilder.Plan next = TravelBuilder.decide(world, states(world), feet(player), buildDirection, TravelBuilder.blockSlot(player) >= 0,
@@ -1532,7 +1424,6 @@ public final class ServerTravelController implements ServerController {
 				return null;
 			}
 			if (next != null && next.possible()) {
-				// A bridge chained on in the same line is already on its centreline.
 				boolean chained = next.kind() == TravelBuilder.Kind.BRIDGE && move == null && lastKind == TravelBuilder.Kind.BRIDGE;
 				move = next;
 				moveFeet = feet(player);
@@ -1543,16 +1434,14 @@ public final class ServerTravelController implements ServerController {
 				return null;
 			}
 		}
-		// Replanning must keep crouch held while magma still touches the feet. Releasing it for even
-		// one tick dealt hotFloor damage every tenth construction step and ended otherwise valid trips.
+		// Keep crouch held while magma touches the feet: releasing it for one tick lets the magma burn.
 		if (onMagma(player)) apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), true, false, false, nowEpochMs);
 		else releaseInput(player);
 		buildRun = 0;
 		buildDirection = null;
 		failedLegs = 0;
 		walkArounds = 0;
-		// Looks are not repeated after a build run: where nothing seen got closer before, the march itself shows more.
-		// Refused legs stay refused: a leg back to where the march began was picked again after every run.
+		// No looks after a build run (the march itself shows more), and refused legs stay refused.
 		buildRefusal = null;
 		phase = Phase.PLAN;
 		return null;
@@ -1570,9 +1459,8 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	/**
-	 * When seen lava will flow into the body's own cell next, step out of its way at once (the way the body came if
-	 * that is clear) and hand the trip back; the navigation refuses to step into such a cell, but a body already standing
-	 * still where a flow is arriving (a tunnel just opened into hidden lava) needs to leave it.
+	 * When seen lava will flow into the body's own cell next, step out of its way (back the way it came if clear) and hand
+	 * the trip back: a body already standing where a flow arrives must leave it.
 	 */
 	private TickResult lavaGuard(ServerPlayer player, long nowEpochMs) {
 		if (retreatCode != null && phase != Phase.WATCH || !player.onGround()) return null;
@@ -1581,7 +1469,6 @@ public final class ServerTravelController implements ServerController {
 		if (!world.lavaFillsNext(here)) return null;
 		if (leg != null) { leg.cancel(player); leg = null; }
 		if (retreatCode != null) {
-			// Still coming after a retreat: back off again, a few times at most.
 			if (++retreats > MAX_RETREATS) return fail(player, retreatCode, retreatWhy + "; the lava kept coming after " + MAX_RETREATS + " retreats");
 			return retreat(player, nowEpochMs, retreatCode, retreatWhy);
 		}
@@ -1603,9 +1490,8 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	/**
-	 * Back away from lava coming at the body: up to eight cells back the way the march came (Nether lava runs seven blocks
-	 * along a tunnel or bridge, about two a second, slower than a walk), else the clear neighbouring cell, through the
-	 * ordinary navigation; then the trip ends with {@code code}, naming where the body backed out to.
+	 * Back up to eight cells the way the march came (Nether lava runs seven blocks, slower than a walk), else to a clear
+	 * neighbouring cell; then the trip ends with {@code code}.
 	 */
 	private TickResult retreat(ServerPlayer player, long nowEpochMs, String code, String why) {
 		MinecraftNavigationWorld world = new MinecraftNavigationWorld(player.level(), player);
@@ -1636,16 +1522,12 @@ public final class ServerTravelController implements ServerController {
 		return retreatToNeighbour(player, world, here, nowEpochMs);
 	}
 
-	/**
-	 * Prefer a dry standing cell up to {@link #RETREAT_CELLS} cells back; use older dry ground when that
-	 * section borders lava. Return null when the trail offers none at least two cells back.
-	 */
+	/** A dry standing cell up to {@link #RETREAT_CELLS} back, or older dry ground when those border lava; null if none. */
 	private GridPosition trailBack(MinecraftNavigationWorld world, GridPosition here) {
 		return retreatAlong(new java.util.ArrayList<>(trail), here,
 				cell -> world.isStandable(cell) && !world.lavaFillsNext(cell) && world.exposureCost(cell) == 0);
 	}
 
-	/** Keep the normal eight-cell retreat, but continue back to older dry ground when those cells border lava. */
 	static GridPosition retreatAlong(java.util.List<GridPosition> walked, GridPosition here,
 			java.util.function.Predicate<GridPosition> safe) {
 		int from = walked.lastIndexOf(here);
@@ -1694,9 +1576,8 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	/**
-	 * Walk one cell along the line (a step up is jumped). A level step that starts off the line's centre beside a drop
-	 * sneaks, so an edge never takes the body; one that starts on the centreline walks straight along the axis at full
-	 * pace (sneaking every step of a one-wide bridge made a march 1.3 blocks/s instead of 4.3).
+	 * Walk one cell along the line (a step up is jumped). A level step starting off-centre beside a drop sneaks; one on the
+	 * centreline walks at full pace, since sneaking every step of a one-wide bridge is three times slower.
 	 */
 	private TickResult stepTick(ServerPlayer player, Direction direction, long nowEpochMs) {
 		if (moveTicks == 1) {
@@ -1708,8 +1589,7 @@ public final class ServerTravelController implements ServerController {
 					if (!seen.isStandable(at) || seen.exposureCost(at) > 0 || edgeBeside(seen, at)) break;
 					stepSpan = span;
 				}
-				// Stop the march level with the target: past it the plan turns back and the body paces to and fro
-				// under a drop it should pillar up instead of ever standing below it.
+				// Stop level with the target: past it the plan turns back and the body paces under a drop it should pillar up.
 				int axisLeft = direction.getStepX() != 0
 					? (Mth.floor(targetX) - moveFeet.x()) * direction.getStepX()
 					: (Mth.floor(targetZ) - moveFeet.z()) * direction.getStepZ();
@@ -1721,15 +1601,13 @@ public final class ServerTravelController implements ServerController {
 		}
 		GridPosition goal = moveFeet.offset(direction.getStepX() * stepSpan, move.count(), direction.getStepZ() * stepSpan);
 		if (move.count() < 0) {
-			// Sneaking at a down-step lip can never leave the old support. Ordinary navigation already owns
-			// the guarded drop and its runout brake, so use it instead of repeatedly completing a false step.
+			// Sneaking at a down-step lip never leaves the old support; ordinary navigation owns the guarded drop instead.
 			legFinal = true;
 			startLeg(player, goal, nowEpochMs);
 			return leg(player, nowEpochMs);
 		}
 		double dx = goal.x() + 0.5D - player.getX(), dz = goal.z() + 0.5D - player.getZ();
-		// Done on the goal's column within a block of its height: soul sand, slabs or a stale cell can put the feet a level
-		// off the plan, and waiting for the exact height left the step stuck; the next move is judged from where it stands.
+		// Done on the goal's column within a block of its height: soul sand, slabs or a stale cell can put the feet a level off.
 		if (stepArrived(player.position(), feet(player), goal, player.onGround())) return moveDone(player, nowEpochMs);
 		if (moveTicks > 80) return moveFailed(player, "Could not step onto " + cell(goal));
 		if (moveTicks == 1) {
@@ -1742,14 +1620,13 @@ public final class ServerTravelController implements ServerController {
 					|| move.count() == 0 && Math.abs(lateral) > STEP_LINE && (edgeBeside(world, moveFeet) || edgeBeside(world, goal))
 					|| !world.isStandable(past) && !wallRunout || world.exposureCost(past) > 0;
 		}
-		// Steer along the axis toward the goal's centre: a level step keeps to its line.
 		float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
 		boolean jump = goal.y() > moveFeet.y() && player.onGround() && dx * dx + dz * dz < 1.44D && feet(player).y() < goal.y();
 		apply(player, new AgentInputStates.MotorTarget(yaw, 30.0F, true, jump, stepSpan >= 4 && dx * dx + dz * dz > 4.0D && !stepSneak && player.getFoodData().getFoodLevel() > SPRINT_FOOD), stepSneak, false, false, nowEpochMs);
 		return null;
 	}
 
-	/** A batched step spends its actual cells, while a stationary mining or fire-clearing move spends none. */
+	/** A batched step spends its actual cells; a stationary mining or fire-clearing move spends none. */
 	static int marchedCells(GridPosition from, GridPosition to) {
 		return Math.max(Math.abs(to.x() - from.x()), Math.max(Math.abs(to.y() - from.y()), Math.abs(to.z() - from.z())));
 	}
@@ -1760,7 +1637,7 @@ public final class ServerTravelController implements ServerController {
 				&& Math.abs(support.y() - goal.y()) <= 1 && dx * dx + dz * dz < 0.09D;
 	}
 
-	/** Whether an open cell with no seen support (a drop, or unseen ground) is beside this standing cell. */
+	/** An open cell with no seen support (a drop, or unseen ground) beside this standing cell. */
 	static boolean edgeBeside(WalkabilityView world, GridPosition cell) {
 		for (Direction side : Direction.Plane.HORIZONTAL) {
 			GridPosition next = cell.offset(side.getStepX(), 0, side.getStepZ());
@@ -1771,9 +1648,8 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	/**
-	 * Sneak-bridging: face back along the bridge, back to the edge of the block underfoot (sneak stops the body at the
-	 * lip), and click the held block on that block's outer side face once the crosshair is on it; then step back onto the
-	 * new block. Stage 0 selects the block, 1 backs to the edge and places, 2 steps onto it.
+	 * Sneak-bridging: face back along the bridge, back to the lip (sneak holds the body), click the block onto the outer
+	 * face, then step onto it. Stage 0 selects the block, 1 backs to the edge and places, 2 steps onto it.
 	 */
 	private TickResult bridgeTick(ServerPlayer player, Direction direction, long nowEpochMs) {
 		BlockPos support = new BlockPos(moveFeet.x(), moveFeet.y() - 1, moveFeet.z());
@@ -1816,8 +1692,7 @@ public final class ServerTravelController implements ServerController {
 				apply(player, new AgentInputStates.MotorTarget(back, bridgePitch(), false, false, false), true, false, false, nowEpochMs);
 				return null;
 			}
-			// Back toward the middle of the gap cell (which also corrects sideways drift), view down onto the edge;
-			// sneak holds the body on the block.
+			// Back toward the middle of the gap cell (which corrects sideways drift), view down onto the edge.
 			double gx = moveFeet.x() + 0.5D + direction.getStepX() - player.getX(), gz = moveFeet.z() + 0.5D + direction.getStepZ() - player.getZ();
 			double alongSupport = (player.getX() - moveFeet.x() - 0.5D) * direction.getStepX()
 					+ (player.getZ() - moveFeet.z() - 0.5D) * direction.getStepZ();
@@ -1825,8 +1700,7 @@ public final class ServerTravelController implements ServerController {
 			apply(player, new AgentInputStates.MotorTarget(back, bridgePitch(), true, false, false, (float) Math.toDegrees(Math.atan2(-gx, gz))), alongSupport >= 0.25D, false, false, nowEpochMs);
 			return null;
 		}
-		// Stage 2 walks onto the placed block up to its centre. Only an overshoot needs sneak; the far edge is
-		// still half a block away when this move hands off to the next placement (which sneaks before its lip).
+		// Walk onto the placed block's centre; only an overshoot needs sneak (the next placement sneaks before its lip).
 		GridPosition onto = moveFeet.offset(direction.getStepX(), 0, direction.getStepZ());
 		double dx = onto.x() + 0.5D - player.getX(), dz = onto.z() + 0.5D - player.getZ();
 		double along = -(dx * direction.getStepX() + dz * direction.getStepZ());
@@ -1860,10 +1734,7 @@ public final class ServerTravelController implements ServerController {
 		return best;
 	}
 
-	/**
-	 * Fill a one-deep hole ahead: stand back from it (crouched), look down at its floor and click a block onto it, then
-	 * step onto the filled cell. Stage 0 selects the block, 1 places, 2 steps on.
-	 */
+	/** Fill a one-deep hole ahead from its edge, crouched, then step on. Stage 0 selects the block, 1 places, 2 steps on. */
 	private TickResult fillTick(ServerPlayer player, Direction direction, long nowEpochMs) {
 		BlockPos hole = new BlockPos(moveFeet.x() + direction.getStepX(), moveFeet.y() - 1, moveFeet.z() + direction.getStepZ());
 		if (moveStage == 0) {
@@ -1900,7 +1771,7 @@ public final class ServerTravelController implements ServerController {
 		return 81.0F;
 	}
 
-	/** Pillar up {@code count} blocks: look straight down, jump, and place under the feet at the top of the jump. */
+	/** Look straight down, jump, and place under the feet at the top of the jump. */
 	private TickResult pillarTick(ServerPlayer player, long nowEpochMs) {
 		GridPosition current = feet(player);
 		if (moveStage == 0) {
@@ -1919,14 +1790,12 @@ public final class ServerTravelController implements ServerController {
 		BlockPos cellBelow = new BlockPos(moveFeet.x(), moveFeet.y(), moveFeet.z());
 		if (solid(player, cellBelow) && player.onGround() && current.y() > moveFeet.y()) {
 			pillared++;
-			// Done climbing once the ledge is a step up.
 			if (++pillarDone >= move.count()) return moveDone(player, nowEpochMs);
 			moveStage = 0;
 			return null;
 		}
 		if (player.onGround() && current.y() == moveFeet.y()) {
-			// Jump only with the centre over the block underfoot: the brink guard lets the body's own jump run, and a jump
-			// from a lip lands on nothing.
+			// Jump only with the centre over the block underfoot: a jump from a lip lands on nothing.
 			BlockPos under = BlockPos.containing(player.getX(), moveFeet.y() - 1, player.getZ());
 			if (player.level().getBlockState(under).getCollisionShape(player.level(), under).isEmpty()) {
 				double dx = moveFeet.x() + 0.5D - player.getX(), dz = moveFeet.z() + 0.5D - player.getZ();
@@ -1952,8 +1821,7 @@ public final class ServerTravelController implements ServerController {
 		BlockPos target = null;
 		GridPosition diggingCell = moveFeet.offset(direction.getStepX(), 0, direction.getStepZ());
 		MinecraftNavigationWorld world = new MinecraftNavigationWorld(player.level(), player);
-		// Clear the head row first, then the feet row near to far: this keeps the crosshair near one height
-		// instead of swinging between head and feet for every block. Each ray still stops at an occluding block.
+		// Head row first, then the feet row near to far, so the crosshair stays near one height.
 		int headReach = 0, handSlot = -1;
 		tunnelReach = 0;
 		choose: for (int row : new int[] {1, 0}) {
@@ -1962,11 +1830,9 @@ public final class ServerTravelController implements ServerController {
 				BlockState known = world.stateAt(cell);
 				if (known == null) break;
 				if (!player.level().getBlockState(cell).getFluidState().isEmpty()) {
-					// Nether lava safety: lava pouring into the cut is plugged with a block, as a player does, before
-					// backing off; two of six lava deaths with no mob near followed TUNNEL_FLOODED.
+					// Lava pouring into the cut is plugged with a block, as a player does, before backing off.
 					if (LavaStep.lava(player.level().getBlockState(cell))) {
-						// The nearest lava around the body or in the cut is plugged first; the travel ends plugged only when
-						// every one of those cells is dry, otherwise it backs off.
+						// The nearest lava cell is plugged first; the travel ends plugged only when every one of those cells is dry.
 						java.util.function.Predicate<BlockPos> isLava = at -> LavaStep.lava(player.level().getBlockState(at));
 						BlockPos cutFeet = new BlockPos(moveFeet.x(), moveFeet.y(), moveFeet.z());
 						BlockPos nearest = lavaToPlug(isLava, player.getBoundingBox(), cutFeet, direction);
@@ -1993,8 +1859,7 @@ public final class ServerTravelController implements ServerController {
 			}
 		}
 		if (target == null) {
-			// The full d35 observation window follows the LAST mining input in the batch. No freshly mined
-			// cell is entered while this runs, including cells farther down the same visible opening.
+			// The watch window follows the last mining input in the batch; no freshly mined cell is entered while it runs.
 			if (tunnelWatch++ < TUNNEL_WATCH_TICKS) {
 				BlockPos end = body.relative(direction, Math.max(0, tunnelReach - 1));
 				float[] into = TravelBuilder.lookAt(player.getEyePosition(), Vec3.atCenterOf(end).add(direction.getStepX() * 0.5D, 0, direction.getStepZ() * 0.5D));
@@ -2039,16 +1904,14 @@ public final class ServerTravelController implements ServerController {
 		return null;
 	}
 
-	/** travel.cutBamboo (after a stall: feet moved under a block in the window): stalks broken per trip, ticks per stalk, reach ahead. */
+	/** travel.cutBamboo after a stall: stalks broken per trip, ticks per stalk, reach ahead. */
 	static final int MAX_BAMBOO_CUTS = 24;
 	static final int CUT_TICKS_PER_STALK = 60;
 	static final double BAMBOO_REACH = 3.0D;
 
 	/**
-	 * Bamboo stalks the body would walk into next: the feet and head rows along the bearing to the leg's or the trip's
-	 * target, up to {@link #BAMBOO_REACH} blocks ahead and a body's width either side, one cell per stalk: its lowest
-	 * piece in reach, so the whole stalk drops and no stub is left for the planner to read as a partial block. Only cells
-	 * the body may change and can reach.
+	 * Bamboo stalks the body would walk into next, up to {@link #BAMBOO_REACH} ahead and a body's width either side: each
+	 * stalk's lowest piece in reach, so the whole stalk drops and no stub is left for the planner.
 	 */
 	private List<BlockPos> bambooInWay(ServerPlayer player) {
 		Vec3 at = player.position();
@@ -2076,11 +1939,7 @@ public final class ServerTravelController implements ServerController {
 		return new java.util.ArrayList<>(stalks.values());
 	}
 
-	/**
-	 * Breaks the stalks on the path one at a time with the best carried tool, aiming at the stalk itself: a stalk stands
-	 * off the middle of its block, and the tunnel's aim at the block's middle passed beside it with no swing (eye room
-	 * e2-g4, 10 Dec). Then plans again from here.
-	 */
+	/** Aims at the stalk itself, which stands off its block's middle (a tunnel's aim passes beside it); then plans again. */
 	private TickResult cutTick(ServerPlayer player, long nowEpochMs) {
 		while (!bambooPath.isEmpty() && (!player.level().getBlockState(bambooPath.peekFirst()).is(Blocks.BAMBOO) || cutTicks > CUT_TICKS_PER_STALK)) {
 			bambooPath.removeFirst();
@@ -2124,13 +1983,11 @@ public final class ServerTravelController implements ServerController {
 		// Only once the headroom is open: before that the solid block shields the body and hides the column above it.
 		if (shaftSettle >= 0 && state.getCollisionShape(player.level(), over).isEmpty() && !player.level().getEntitiesOfClass(net.minecraft.world.entity.item.FallingBlockEntity.class,
 				new AABB(over.below(2)).expandTowards(0.0D, 6.0D, 0.0D).inflate(0.2D, 0.0D, 0.2D)).isEmpty()) {
-			// Sand or gravel the mined headroom held up is coming down the column: step out from under it, as a digger does,
-			// before the climb ends, or the stack fills the feet and head cells.
+			// Sand or gravel the mined headroom held up is coming down: step out from under it before it fills the feet and head.
 			return retreat(player, nowEpochMs, "NO_ROUTE", "Falling blocks came down the shaft above the mined headroom at " + cell(over) + "; backed out from under them");
 		}
 		if (shaftSettle >= 0 && (LavaStep.lava(state) || state.getCollisionShape(player.level(), over).isEmpty() && LavaStep.lava(player.level().getBlockState(over.above())))) {
-			// Lava the mined shaft headroom let in, or showed right above the opening once mined: as the tunnel does, plug it with a
-			// block (the opening first, once lava is in it) before ending; when it cannot be plugged, back out from under it.
+			// Lava the mined headroom let in or showed above: plug it (the opening first), or back out from under it.
 			BlockPos lava = LavaStep.lava(state) ? over : over.above();
 			Boolean plugged = plugLava(player, lava, nowEpochMs);
 			if (plugged == null) return null;
@@ -2143,9 +2000,8 @@ public final class ServerTravelController implements ServerController {
 		if (state.getCollisionShape(player.level(), over).isEmpty()) {
 			if (!state.getFluidState().isEmpty()) return fail(player, "TUNNEL_FLOODED", "Fluid flowed in above the head at " + cell(over));
 			if (shaftSettle >= 0) {
-				// The mined shaft headroom hid the cell above it. Looking up through the opening, the body now sees that cell:
-				// fluid or a falling block there refuses the climb, and it watches long enough (lava spreads every 30 ticks in
-				// the Overworld, 10 in the Nether) for anything beside the opening to pour in before it pillars into it.
+				// Looking up through the opening, the body now sees the next cell: fluid or a falling block refuses the climb, and it
+				// watches long enough for lava to spread (every 30 ticks in the Overworld, 10 in the Nether) before pillaring in.
 				BlockPos next = over.above();
 				BlockState above = player.level().getBlockState(next);
 				// Lava there is plugged above; water only wets the climb, which ends here.
@@ -2198,24 +2054,19 @@ public final class ServerTravelController implements ServerController {
 		return cell -> world.stateAt(new BlockPos(cell.x(), cell.y(), cell.z()));
 	}
 
-	/** One placing click; a block that appears counts as work for the stall watchdog. */
+	/** A block that appears counts as work for the stall watchdog. */
 	private boolean click(ServerPlayer player, BlockHitResult hit) {
 		boolean placed = TravelBuilder.click(player, hit);
 		if (placed) work++;
 		return placed;
 	}
 
-	/**
-	 * Place a hotbar building block into a lava cell the tunnel let in: null while turning, selecting and clicking, true
-	 * once the cell holds a block, false when it cannot be done (no block on the hotbar, no solid face beside it in
-	 * reach, protection, or 2 s spent).
-	 */
+	/** Null while turning, selecting and clicking; true once the cell holds a block; false when it cannot (or 2 s pass). */
 	private Boolean plugLava(ServerPlayer player, BlockPos cell, long nowEpochMs) {
 		if (!cell.equals(plugCell)) { plugCell = cell.immutable(); plugTicks = 0; plugClicked = false; }
 		if (!LavaStep.lava(player.level().getBlockState(cell))) return true;
 		if (++plugTicks > 40) return false;
-		// Lava in any feet or head cell beside the body: standing still to aim is only worth it while a block lands soon.
-		// The beside clock runs across plug targets, so retargeting never restarts it while lava stays beside the body.
+		// Standing still to aim is only worth it while a block lands soon; the beside clock runs across plug targets.
 		boolean beside = lavaBeside(at -> LavaStep.lava(player.level().getBlockState(at)), player.getBoundingBox());
 		besideTicks = besideTicks(besideTicks, beside);
 		if (plugGivesUp(beside, besideTicks, plugClicked)) return false;
@@ -2223,7 +2074,6 @@ public final class ServerTravelController implements ServerController {
 		for (int hotbar = 0; hotbar < 9 && slot < 0; hotbar++) if (TravelBuilder.buildingBlock(player.getInventory().getItem(hotbar))) slot = hotbar;
 		if (slot < 0 || !mayModify.test(player, cell)) return false;
 		var level = player.level();
-		// The first face in preference order that is in reach.
 		Direction face = null;
 		Vec3 aim = null;
 		for (Direction option : LavaStep.sealFaces(cell, at -> level.getBlockState(at).isCollisionShapeFullBlock(level, at))) {
@@ -2238,17 +2088,14 @@ public final class ServerTravelController implements ServerController {
 		apply(player, new AgentInputStates.MotorTarget(look[0], look[1], false, false, false), true, false, false, nowEpochMs);
 		BlockHitResult hit = TravelBuilder.crosshair(player);
 		if (hit != null && hit.getBlockPos().equals(support) && hit.getDirection() == face) {
-			// The same gates as a normal placement, for the lava cell and its support, right before the click.
+			// The same gates as a normal placement, right before the click.
 			if (LavaStep.placementDenied(player, cell, support, mayModify) != null) return false;
 			if (click(player, hit)) plugClicked = true;
 		}
 		return LavaStep.lava(player.level().getBlockState(cell)) ? null : true;
 	}
 
-	/**
-	 * The cells beside the body: every cell one block out from its hitbox, at every height the hitbox spans (a body on a
-	 * slab reaches three rows), minus the cells the hitbox itself is in.
-	 */
+	/** Every cell one block out from the hitbox at each height it spans (three rows on a slab), minus its own cells. */
 	private static java.util.List<BlockPos> besideCells(AABB body) {
 		AABB box = body.deflate(1.0E-3D);
 		java.util.List<BlockPos> cells = new java.util.ArrayList<>();
@@ -2277,13 +2124,12 @@ public final class ServerTravelController implements ServerController {
 		return nearest;
 	}
 
-	/** Whether lava is in any cell beside the body's hitbox. */
 	static boolean lavaBeside(java.util.function.Predicate<BlockPos> lava, AABB body) {
 		for (BlockPos cell : besideCells(body)) if (lava.test(cell)) return true;
 		return false;
 	}
 
-	/** The beside clock: ticks in a row with lava beside the body, across plug targets; 0 once none is beside. */
+	/** Ticks in a row with lava beside the body, across plug targets; 0 once none is beside. */
 	static int besideTicks(int previous, boolean beside) {
 		return beside ? previous + 1 : 0;
 	}
@@ -2293,7 +2139,6 @@ public final class ServerTravelController implements ServerController {
 	/** Ticks a plug of lava beside the body may take before a click lands; past them the travel backs off instead. */
 	static final int PLUG_BESIDE_TICKS = 8;
 
-	/** Whether a tunnel plug gives up and backs off: lava beside the body and no block placed within {@link #PLUG_BESIDE_TICKS}. */
 	static boolean plugGivesUp(boolean beside, int ticks, boolean clicked) {
 		return beside && !clicked && ticks > PLUG_BESIDE_TICKS;
 	}
@@ -2315,17 +2160,14 @@ public final class ServerTravelController implements ServerController {
 
 	private final DigSlot digSlot = new DigSlot();
 
-	/** Selects a hotbar slot, crouched and still: every build move holds sneak so its pauses never slide off an edge. */
+	/** Crouched and still: every build move holds sneak so its pauses never slide off an edge. */
 	private int select(ServerPlayer player, int slot, long nowEpochMs) {
 		return select(player, slot, nowEpochMs, false);
 	}
 
 	/**
-	 * As {@link #select(ServerPlayer, int, long)}; a build move's ({@code blocks}) stack from the main inventory goes to a
-	 * spare hotbar slot (an empty one, then a plain item other than the held one; food, buckets and other kept items
-	 * last) rather than over the held item, so the blocks stay on the hotbar for the lava plug and seal, which take blocks
-	 * only from there, and the sword stays in its slot. What they push out is given back afterwards unless it was nothing
-	 * or an unneeded plain item.
+	 * A build move's blocks from the main inventory go to a spare hotbar slot rather than over the held item, so the lava
+	 * plug and seal (hotbar only) find them and the sword stays put; what they push out is given back afterwards.
 	 */
 	private int select(ServerPlayer player, int slot, long nowEpochMs, boolean blocks) {
 		if (slot >= 9) {
@@ -2345,7 +2187,7 @@ public final class ServerTravelController implements ServerController {
 		return slot;
 	}
 
-	/** travel.gazeGuard: travel's own looks (scans, peeks, bridging) keep the view off calm endermen's eyes, as its walking legs do. */
+	/** travel's own looks (scans, peeks, bridging) keep the view off calm endermen's eyes, as its walking legs do. */
 	static final boolean GAZE_GUARD = dev.agaminggod.mineagen.server.Switches.get("travel.gazeGuard");
 
 	private void apply(ServerPlayer player, AgentInputStates.MotorTarget target, boolean sneak, boolean attack, boolean use, long nowEpochMs) {
@@ -2357,7 +2199,7 @@ public final class ServerTravelController implements ServerController {
 		AgentInputStates.MotorStep step = AgentInputStates.stepMotor(motor, target, nowEpochMs);
 		motor = step.state();
 		int slot = digSlot.inputSlot(player.getInventory());
-		// Crouched on magma, as a player steps carefully across it: vanilla magma does not burn a sneaking body.
+		// Crouched on magma: vanilla magma does not burn a sneaking body.
 		boolean onMagma = onMagma(player);
 		MinecraftNavigationWorld seen = new MinecraftNavigationWorld(player.level(), player);
 		boolean brake = ServerNavigationController.fireAhead(seen, player.getBoundingBox(), player.getDeltaMovement())
@@ -2373,7 +2215,7 @@ public final class ServerTravelController implements ServerController {
 		return BrinkGuard.onMagma(player);
 	}
 
-	/** Lets go of the controls: travel forgets its slot choice, and gives back what a dig took where nothing else changed it (see DigSlot). */
+	/** Travel forgets its slot choice and gives back what a dig took where nothing else changed it. */
 	private void releaseInput(ServerPlayer player) {
 		digSlot.restore(player.getInventory(), (source, hotbar) ->
 				dev.agaminggod.mineagen.server.runtime.AdvancedInteractionService.swapIntoHotbar(player, source, hotbar) == null);
@@ -2400,9 +2242,8 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	/**
-	 * A model-armed reflex held the body: health it lost and ground it was pushed over belong to that firing, so the trip
-	 * takes the new health as its baseline and plans the next leg from where the body stands (a leg or build move
-	 * half done before the firing no longer matches the body). A hostile still close stops it as before.
+	 * A model-armed reflex held the body: health lost and ground pushed over belong to that firing, so the trip takes the
+	 * new health as its baseline and plans from where the body stands. A hostile still close stops it as before.
 	 */
 	@Override
 	public void resumed(ServerPlayer player) {
@@ -2453,7 +2294,7 @@ public final class ServerTravelController implements ServerController {
 				return fail(player, code, "Fighting through " + fightLabel + " stopped the trip"
 						+ (passable ? " (failed fight " + fightFailures + ")" : "") + ": " + result.message());
 			}
-			// A first failed fight (escaped, out of reach) lets the trip go on; that mob stops or is fought again only up close.
+			// A first failed fight lets the trip go on; that mob stops or is fought again only up close.
 			knownHostiles.add(fightTarget);
 		}
 		lastHealth = player.getHealth();
@@ -2499,7 +2340,7 @@ public final class ServerTravelController implements ServerController {
 				+ underTarget(at);
 	}
 
-	/** Beside or under the target but below its height band: how far below, said plainly (a bridge that reached a raised shore's side). */
+	/** Beside or under the target but below its height band: how far below, said plainly. */
 	private String underTarget(Vec3 at) {
 		if (!Double.isFinite(targetY) || Math.hypot(targetX - at.x, targetZ - at.z) > Math.max(4.0D, tolerance + 1.0D)) return "";
 		double below = targetY - at.y;
@@ -2525,10 +2366,7 @@ public final class ServerTravelController implements ServerController {
 		return cut > 0 ? message.substring(0, cut) : message.length() > 200 ? message.substring(0, 200) : message;
 	}
 
-	/**
-	 * The open cell the feet stand in, with its support below it: on soul sand (top 0.875) or a bottom slab (top 0.5)
-	 * the feet are inside the support block's own cell, so rounding (not flooring) the height names the open cell.
-	 */
+	/** On soul sand or a bottom slab the feet are inside the support's cell, so the height is rounded, not floored. */
 	static GridPosition feet(ServerPlayer player) {
 		GridPosition centre = new GridPosition((int) Math.floor(player.getX()), standingCellY(player.getY()), (int) Math.floor(player.getZ()));
 		if (!player.onGround()) return centre;

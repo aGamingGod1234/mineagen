@@ -135,10 +135,7 @@ public final class AttentionHazardVerification {
 		return 12 + verifyRoutineStateWaitsForHeartbeat();
 	}
 
-	/**
-	 * Only edges AttentionSignalPolicy raises as a fact force an observation; everything else rides the idle heartbeat.
-	 * Each case also checks the policy side, so the two cannot drift apart.
-	 */
+	/** Only edges AttentionSignalPolicy raises as a fact force an observation; each case checks the policy side too. */
 	private static int verifyRoutineStateWaitsForHeartbeat() {
 		var rest = raw(20, 20, 5, false, false, 300, false, true, 0.0D, null, 0L);
 		assertFalse(raw(20, 20, 5, false, false, 300, false, false, 0.0D, null, 0L).requiresForcedAttention(rest, false),

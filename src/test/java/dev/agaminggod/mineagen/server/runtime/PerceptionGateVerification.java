@@ -105,7 +105,7 @@ public final class PerceptionGateVerification {
 		check(!ServerCastObsidianController.standable(seen::get, EmptyBlockGetter.INSTANCE, at), "seen lava beside the spot rules it out");
 	}
 
-	/** MUST 3: the obsidian baseline is what the body knows at the start; a cell it never saw as anything else is not made. */
+	/** The obsidian baseline is what the body knows at the start; a cell it never saw as anything else is not made. */
 	private static void verifyHiddenCellBaseline() {
 		BlockState obsidian = Blocks.OBSIDIAN.defaultBlockState();
 		BlockState lava = Blocks.LAVA.defaultBlockState();
@@ -129,7 +129,7 @@ public final class PerceptionGateVerification {
 		check(made.isEmpty(), "a made cell seen broken no longer counts");
 	}
 
-	/** MUST 3: remembered water that turned to lava behind a wall is not a seen lava source; remembered lava is. */
+	/** Remembered water that turned to lava behind a wall is not a seen lava source; remembered lava is. */
 	private static void verifyRememberedWaterNowLavaBehindWall() {
 		BlockPos behindWall = new BlockPos(5, 63, 0), flowing = new BlockPos(6, 63, 0), goneLava = new BlockPos(7, 63, 0);
 		List<BlockPos> cells = List.of(behindWall, flowing, goneLava);

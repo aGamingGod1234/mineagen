@@ -7,11 +7,9 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * pick_up_item's walk budget (issue #2 K3), server-free. Metric: worst-case seconds a doomed pickup walk runs before it
- * hands back. A walk that stalls, gains a little after each replan and stalls again ran four 4 s stall windows on the
- * shared budget (16 s, recorded PATH_BLOCKED p50 17.8 s); pass bar 7 s or less. A walk that keeps creeping without
- * arriving is capped by distance (was the call's 30 s); pass bar 10 s or less for a drop within 10 blocks. A route over
- * slow ground (cobwebs) gets at least its estimated walking time plus the base, within the call's timeout.
+ * pick_up_item's walk budget, server-free: the worst-case seconds a doomed pickup walk runs before it hands back. A walk
+ * that stalls and replans hands back within 7 s; one that creeps without arriving is capped by distance (10 s within
+ * 10 blocks); a route over slow ground (cobwebs) gets at least its walking time plus the base, within the call's timeout.
  */
 public final class PickupBudgetVerification {
 	private static final long TICK_MS = 50L;
@@ -52,7 +50,7 @@ public final class PickupBudgetVerification {
 		check(PickupBudget.replansLeft(5) == 0, "never negative");
 	}
 
-	/** The metric: the stall budget a doomed walk spends, with a small gain after every replan as recorded walks had. */
+	/** The stall budget a doomed walk spends, with a small gain after every replan. */
 	private static void verifyStalledWalk() {
 		double shared = stalledWalkSeconds(4_000L, 3);
 		double pickup = stalledWalkSeconds(PickupBudget.STALL_MS, PickupBudget.REPLANS);
@@ -64,10 +62,7 @@ public final class PickupBudgetVerification {
 		check(creeping <= 10.0D, "a creeping walk to a drop 8 blocks away ends within 10 s: " + creeping);
 	}
 
-	/**
-	 * A drop on a ledge 8 blocks off whose only way up is a stair 12 blocks along and back: about 30 blocks of walk. The
-	 * straight line gave 8.8 s; the planned route's length gives the walk its time.
-	 */
+	/** A drop on a ledge whose only way up is a stair 12 blocks along and back: the planned route's length gives the walk its time. */
 	private static void verifyRouteLimit() {
 		List<GridPosition> straight = new ArrayList<>();
 		for (int x = 1; x <= 8; x++) straight.add(new GridPosition(x, 64, 0));

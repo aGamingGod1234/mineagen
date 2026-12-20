@@ -585,11 +585,7 @@ public final class MultiplexedServerBridgeVerification {
 		)), "idle conversation cannot cross a lifecycle revision");
 	}
 
-	/**
-	 * A terminal result may be queued when the coordinator disappears. The disconnect tick
-	 * advances the lifecycle revision, but it must not fence a result belonging to the same
-	 * logical goal before a replacement handshake can replay and acknowledge it.
-	 */
+	/** The disconnect tick must not fence a queued result of the same goal before a replacement handshake replays it. */
 	private static void verifyConcurrentChatRoute(AgentRecord record) {
 		ActionProvenance provenance = new ActionProvenance(
 			record.profile().provider(), record.profile().model(), record.profile().reasoning(),
@@ -653,9 +649,7 @@ public final class MultiplexedServerBridgeVerification {
 			MultiplexedServerBridge activeBridge = bridge;
 			awaitCondition(() -> !activeBridge.observationPublicationForVerification().hasActiveSession(),
 					"closed coordinator session releases terminal result delivery ownership");
-			// Drive the same registry transition the bridge's disconnect tick would perform. The
-			// lifecycle-only fixture has no Minecraft server for the chat reporter, so publishing
-			// it directly keeps this race check focused on bridge fencing and replay.
+			// The fixture has no server for the chat reporter, so drive the disconnect tick's registry transition directly.
 			manager.registry().disconnect(active.agentId(), 2_502L);
 			bridge.tick();
 			AgentRecord disconnected = manager.registry().require(active.agentId());
@@ -897,7 +891,7 @@ public final class MultiplexedServerBridgeVerification {
 		AgentTransition resumed = registry.resume(idle.agentId(), now + 9L);
 		assertEquals("resume", invokeGoalOperation(resumed), "same logical goal resumes");
 		assertTrue(!invokeGoalControlPayload(resumed, "resume").has("goal"), "a plain resume carries no goal text");
-		// #328: a steer while paused or disconnected resumes the goal and must carry the steered goal text.
+		// A steer while paused or disconnected resumes the goal and must carry the steered goal text.
 		registry.stop(idle.agentId(), now + 10L);
 		AgentTransition pausedSteer = registry.steer(idle.agentId(), "Bring it to the chest", now + 10L);
 		assertEquals("steer", invokeGoalOperation(pausedSteer), "a steer while paused is sent as a steer, not a resume");
@@ -1769,7 +1763,7 @@ public final class MultiplexedServerBridgeVerification {
 			invokePlannerReady(bridge, new BridgeEnvelope(2, "coordinator", started.agentId().toString(), "planning_state", "step-status-6", again));
 			assertEquals("Doing: smelt iron", bridge.stepStatus(started.agentId()), "a new step status is stored after a clear");
 
-			// planning_state.waiting (#340): the confirmation wait rides with the step line and is display only.
+			// planning_state.waiting: the confirmation wait rides with the step line and is display only.
 			assertEquals("", bridge.waiting(started.agentId()), "not waiting until the coordinator says so");
 			JsonObject waiting = withoutStatus.deepCopy();
 			waiting.addProperty("stepStatus", "");
@@ -1890,10 +1884,8 @@ public final class MultiplexedServerBridgeVerification {
 	}
 
 	/**
-	 * Playtest: a single-player pause stops server ticks, the heartbeat reply waited for one, and the coordinator dropped
-	 * the link after 15 s, cancelling the bot's step. A server not ticking for HEARTBEAT_DIRECT_AFTER_MS (or paused) now
-	 * answers from the bridge's reader thread; a coordinator that announced tickClock also gets the tick age and pause
-	 * state, an older one the empty reply its strict schema accepts.
+	 * A single-player pause stops server ticks, so a server not ticking for HEARTBEAT_DIRECT_AFTER_MS (or paused) answers
+	 * heartbeats from the reader thread; tick age and pause state go only to a coordinator that announced tickClock.
 	 */
 	private static void verifyHeartbeatAnsweredWithoutTicks() {
 		for (boolean tickClock : List.of(false, true)) {
@@ -1930,8 +1922,7 @@ public final class MultiplexedServerBridgeVerification {
 					} else {
 						assertTrue(reply.payload().size() == 0, "an older coordinator gets the empty heartbeat its schema accepts");
 					}
-					// Status updates every second through a long pause: only the newest waits for the server thread, so the
-					// bounded queue cannot fill and close the link (about 77 minutes of them once did).
+					// Only the newest status update waits for the server thread, so a long pause cannot fill the queue and close the link.
 					java.lang.reflect.Field tasksField = MultiplexedServerBridge.class.getDeclaredField("serverTasks");
 					tasksField.setAccessible(true);
 					Object tasks = tasksField.get(bridge);
@@ -2014,10 +2005,7 @@ public final class MultiplexedServerBridgeVerification {
 		}
 	}
 
-	/**
-	 * A full agent queue during an advancement or kill once threw out of Minecraft's tick and crashed the server. The receipts
-	 * must not throw; once the queue drains, one plan_facts snapshot replaces them.
-	 */
+	/** Receipts for an advancement or kill must not throw out of the tick on a full queue; one plan_facts snapshot replaces them. */
 	private static void verifyPlanFactsBackpressureSnapshot() {
 		MultiplexedServerBridge bridge = null;
 		Path secretFile = null;

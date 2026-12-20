@@ -36,11 +36,7 @@ public final class AgentServerRuntimeVoiceStartVerification {
 		System.out.println("PASS: " + verify() + " runtime voice start assertions");
 	}
 
-	/**
-	 * The fixture rewrites runtime/bridge-secret.txt and runtime/voice-secret.txt relative to its working directory to
-	 * exercise default secret resolution, so it runs in a child JVM whose working directory is a fresh temporary
-	 * directory. The checkout's own runtime secrets are never touched, even if the fixture is killed mid-write.
-	 */
+	/** Runs in a child JVM in a fresh temporary directory, since it rewrites runtime secrets relative to its working directory. */
 	public static int verify() throws Exception {
 		Path checkoutBridgeSecret = Path.of("runtime", "bridge-secret.txt").toAbsolutePath();
 		Path checkoutVoiceSecret = Path.of("runtime", "voice-secret.txt").toAbsolutePath();

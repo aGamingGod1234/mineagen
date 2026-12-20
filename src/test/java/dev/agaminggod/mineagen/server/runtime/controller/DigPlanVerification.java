@@ -57,7 +57,7 @@ public final class DigPlanVerification {
 		check(ServerDigController.Pattern.parse("shaft").down() && !ServerDigController.Pattern.STAIRS_UP.down(), "the shaft digs down");
 		assertions++;
 		check(ServerDigController.DEFAULT_MAX_SHAFT_Y == -20, "a shaft goes on as steep_down from y-20 down by default");
-		// The rooms' kit (an iron and a stone pickaxe, about 380 uses) at y71 heading for y-54: the shaft, not stairs.
+		// An iron and a stone pickaxe (about 380 uses) at y71 heading for y-54: the shaft, not stairs.
 		check(!ServerDigController.stairsAffordable(380, 125), "a lava search short of pickaxe uses keeps the one-wide shaft");
 		check(ServerDigController.stairsAffordable(380, 70), "a lava search whose pickaxes cover stairs and the reserve checks each floor");
 		check(ServerDigController.stairsAffordable(Long.MAX_VALUE / 2, 300), "an unbreakable pickaxe always affords the stairs");
@@ -183,10 +183,7 @@ public final class DigPlanVerification {
 		return assertions;
 	}
 
-	/**
-	 * Stairs 19 down toward a column 6 east (the travel trip whose retrace stopped at the foot of its own stairs): no
-	 * step ever cuts the floor a step before it stood on, for stairs down, steep stairs and stairs up.
-	 */
+	/** Stairs 19 down toward a column 6 east: no step cuts the floor an earlier step stood on, for all three stair shapes. */
 	private static int spiralAssertions() {
 		check(ServerDigController.stairHeading(Direction.EAST, Direction.EAST, Direction.EAST) == Direction.EAST, "short of the column the stairs head for it");
 		check(ServerDigController.stairHeading(null, Direction.EAST, Direction.EAST) == Direction.SOUTH, "at the column the stairs turn a corner, not on past it");
@@ -213,9 +210,8 @@ public final class DigPlanVerification {
 	}
 
 	/**
-	 * End game, 6 Dec: a pillar at z-33 from the island up to a top block at y111, then a bridge built ten blocks south
-	 * at the same level. dig_to shaft from the bridge's end saw 50 blocks of open air under it and was refused; the model
-	 * poured water off the bridge and fell. The shaft now walks back along the bridge and digs down the pillar.
+	 * A pillar at z-33 up to y111, then a bridge ten blocks south: a shaft from the bridge's end over open air walks back
+	 * along the bridge and digs down the pillar.
 	 */
 	private static int solidColumnAssertions() {
 		java.util.Map<BlockPos, ServerDigController.Ground> seen = new java.util.HashMap<>();

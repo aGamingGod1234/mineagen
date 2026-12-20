@@ -13,9 +13,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * d22-nether: flee_from ran the body beside a lava fall (lava level with its head one cell over) and it burned. Every
- * movement chooser shares the step probe, the short-path search and the route recheck; each must keep out of a seen
- * lava flow's way, and still let a body already in it walk out.
+ * Every movement chooser shares the step probe, the short-path search and the route recheck; each must keep out of a
+ * seen lava flow's way (lava level with the head one cell over burns), and still let a body already in it walk out.
  */
 public final class LavaFlowMovementVerification {
 	private static int assertions;

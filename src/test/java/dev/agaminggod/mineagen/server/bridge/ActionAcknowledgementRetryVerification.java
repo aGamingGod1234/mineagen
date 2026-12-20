@@ -107,7 +107,6 @@ public final class ActionAcknowledgementRetryVerification {
 			initial.accept(request, goal);
 			initial.terminal(result(request));
 		}
-		// Load the committed prefix from disk, including the original request and goal identity.
 		try (var journal = DurableActionJournal.open(path, 4, compact ? 2 : 128)) {
 			var committedEntry = journal.snapshot().getFirst();
 			journal.queueAcknowledgement(request.agentId(), 1L, request.actionId());

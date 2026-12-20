@@ -17,13 +17,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 
 /**
- * The mine_vein ore collect never jumps a one-wide lava gap for a drop (L16 lava-moat, 6 Dec: the pickup walk jumped a
- * lava moat to a raw-iron drop in 3 of 5 trials). The guard lives at edge generation in
- * {@link MinecraftNavigationWorld#canJumpGap}, turned on by the drop-collecting pickup walk, so the planner routes round
- * the lava when a dry way exists and leaves the drop when none does. Dry gap jumps are untouched.
+ * The mine_vein ore collect never jumps a one-wide lava gap for a drop ({@link MinecraftNavigationWorld#canJumpGap}): it
+ * routes round the lava when a dry way exists and leaves the drop when none does. Dry gap jumps are untouched.
  *
- * <p>Plans run through the real {@link LocalPathfinder} over a {@link MinecraftNavigationWorld} built on a synthetic block
- * world: a stone deck at y 63 with a one-block moat across it at x 2, the body at x 0 and the drop at x 4.
+ * <p>Plans run through the real {@link LocalPathfinder} on a synthetic stone deck at y 63 with a one-block moat at x 2,
+ * the body at x 0 and the drop at x 4.
  */
 public final class VeinPickupLavaGapVerification {
 	private static int assertions;
@@ -89,11 +87,8 @@ public final class VeinPickupLavaGapVerification {
 	}
 
 	/**
-	 * A gap the body would clear whose fall it has not mapped and that hides lava below the rim. The gap floor itself is
-	 * seen clear, so the swept-jump arc is decided and the unguarded walk jumps the gap (the fall only charges exposure
-	 * cost). With the guard, a fall the body cannot read to the bottom as lava-free is refused, so the drop over the
-	 * unmapped shaft is left rather than risked. This is the case the swept-jump check does not already cover (it reads
-	 * only the rim, {@code from.y()-1}), and the one that would fail open if the guard only refused lava it had seen.
+	 * A gap whose rim is seen clear but whose unmapped fall hides lava: the unguarded walk jumps it; the guard refuses a fall
+	 * it cannot read to the bottom as lava-free, which the swept-jump check (rim only) does not cover.
 	 */
 	private static void verifyUnseenFallLavaRefusedWithGuard() {
 		PathPlan unguarded = plan(deepGapHidingLava());
@@ -105,11 +100,7 @@ public final class VeinPickupLavaGapVerification {
 		check(guarded.nodes().isEmpty(), "a refused unmapped-fall plan carries no route");
 	}
 
-	/**
-	 * A gap the body would clear whose fall drops onto seen lava six blocks down, past a short slip's reach. The rim is
-	 * seen clear so the unguarded walk jumps it; the guard reads the fall to the lava and refuses, leaving the drop. This
-	 * is the case a guard that looked only a few blocks under the rim would miss.
-	 */
+	/** A gap over seen lava six blocks down: the guard reads the whole fall and refuses, where a short-sighted one would jump. */
 	private static void verifyDeepSeenLavaRefusedWithGuard() {
 		PathPlan unguarded = plan(deepLavaPit());
 		check(unguarded.outcome() == PathOutcome.FOUND, "with no guard a route over the deep-lava pit is found: " + unguarded.outcome());
@@ -147,10 +138,7 @@ public final class VeinPickupLavaGapVerification {
 		return build(world);
 	}
 
-	/**
-	 * The deck at y 63 from x 0..4 with a one-block gap at x 2. The gap rim (y 63) is seen clear so the body will jump,
-	 * but the shaft below is unmapped (unseen) and hides lava two blocks down, within a slip's reach.
-	 */
+	/** The deck with a one-block gap at x 2 whose rim is seen clear but whose unseen shaft hides lava two blocks down. */
 	private static MinecraftNavigationWorld deepGapHidingLava() {
 		World world = new World();
 		for (int x = 0; x <= 4; x++) if (x != 2) world.set(x, 63, 0, STONE);
@@ -159,10 +147,7 @@ public final class VeinPickupLavaGapVerification {
 		return build(world);
 	}
 
-	/**
-	 * The deck at y 63 from x 0..4 with a one-block gap at x 2; the whole fall is seen, dry down to lava six blocks below
-	 * the body (y 58), well past the few blocks under the rim a short-sighted guard would read.
-	 */
+	/** The deck with a one-block gap at x 2, seen dry down to lava six blocks below the body (y 58). */
 	private static MinecraftNavigationWorld deepLavaPit() {
 		World world = new World();
 		for (int x = 0; x <= 4; x++) if (x != 2) world.set(x, 63, 0, STONE);

@@ -261,7 +261,7 @@ public final class CarpetInputStateVerification {
 	private static FixturePlayer player() throws ReflectiveOperationException {
 		sun.misc.Unsafe unsafe = (sun.misc.Unsafe) field(sun.misc.Unsafe.class, "theUnsafe").get(null);
 		FixturePlayer player = (FixturePlayer) unsafe.allocateInstance(FixturePlayer.class);
-		player.setId(1012); // 26.3 assigns entity IDs in the constructor, which Unsafe allocation skips.
+		player.setId(1012);
 		player.inRange = true;
 		player.pack = new EntityPlayerActionPack(player) {
 			@Override public void setSlot(int slot) { } // Packet/inventory transport is unrelated to these key transitions.

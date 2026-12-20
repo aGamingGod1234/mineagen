@@ -16,10 +16,9 @@ import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * d22-nether2 and d22-lava2: Nether lava reached an idle or just-arrived body within 1-2 s of coming into view. The spread
- * prediction must place a flow where vanilla sends it (down first, then sideways losing the drop-off), name when and from
- * where, and stop at unknown cells; navigation must refuse a route into the cell a flow fills next, and a flow's settled
- * edge must not count as a flow coming at a cell.
+ * Nether lava can reach a body within 1-2 s of coming into view. The spread prediction must place a flow where vanilla
+ * sends it (down first, then sideways toward the drop-off), name when and from where, and stop at unknown cells;
+ * navigation must refuse a route into the cell a flow fills next, and a flow's settled edge is not a flow coming at a cell.
  */
 public final class LavaSpreadVerification {
 	private static int assertions;
@@ -90,10 +89,7 @@ public final class LavaSpreadVerification {
 		check(overworld.secondsUntil(0, 69, 4) == Double.POSITIVE_INFINITY, "Overworld lava runs three cells along a floor");
 	}
 
-	/**
-	 * d22-lava2: a lava fall on a Nether slope ran down onto the body, and the pit beside it that leave_lava jumped into
-	 * was where the flow went next. Falling lava goes down first; landed, it spreads sideways, and drops into any pit.
-	 */
+	/** Falling lava goes down first; landed, it spreads sideways and drops into any pit, such as the one beside the body. */
 	private static void verifySlopeFallIntoPit() {
 		World world = new World();
 		for (int x = 0; x <= 4; x++) for (int y = 64; y <= 67; y++) world.set(x, y, 0, AIR);
@@ -108,7 +104,7 @@ public final class LavaSpreadVerification {
 		check(flow.standing(4, 64, 0) == null || flow.standing(4, 64, 0).seconds() >= 3.0D, "past the pit the flow arrives late or not at all");
 	}
 
-	/** d22-lava2's lingering fact: settled lava beside an open cell spreads only toward the nearest drop, as vanilla does. */
+	/** Settled lava beside an open cell spreads only toward the nearest drop, as vanilla does. */
 	private static void verifySlopePreference() {
 		World world = new World();
 		// A floor at y 63 with open cells x -3..3 at y 64; a hole at 2,63,0. A source at 0,64,0 spreads toward the hole only.
@@ -185,7 +181,7 @@ public final class LavaSpreadVerification {
 		}
 	}
 
-	/** d22-nether2: the one-cell move into the tunnel cell beside freshly opened lava is refused before moving. */
+	/** The one-cell move into the tunnel cell beside freshly opened lava is refused before moving. */
 	private static void verifyRouteRefusal() {
 		Floor world = new Floor();
 		List<PathNode> route = List.of(new PathNode(new GridPosition(0, 64, 2), TraversalType.WALK), new PathNode(new GridPosition(0, 64, 1), TraversalType.WALK));

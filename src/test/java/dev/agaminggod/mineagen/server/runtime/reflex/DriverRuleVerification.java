@@ -6,10 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Who drives the body (issue 2, step 1a-i), without a server: default defend covers every action but the body's own fight
- * or flight and lets go the tick one starts.
- */
+/** Who drives the body, without a server: default defend covers every action but the body's own fight or flight. */
 public final class DriverRuleVerification {
 	private static final ReflexScheduler.ActionStatus RUNNING = ReflexScheduler.ActionStatus.RUNNING;
 	private static final String DEFEND = "{\"id\":\"default-defend\",\"kind\":\"stance\",\"priority\":5,\"when\":{\"type\":\"attacked\",\"withinS\":4},"
@@ -25,8 +22,8 @@ public final class DriverRuleVerification {
 
 	public static int verify() {
 		assertions = 0;
-		// These cases pin the lava floor's hand-off with reflex.lavaCutStep off (its A/B off arm): a waiting command takes the
-		// body the first tick out. With the switch on (the default) the command waits for the run's end: LavaCutStepHoldVerification.
+		// Pins the lava hand-off with reflex.lavaCutStep off: a waiting command takes the body the first tick out.
+		// With it on (the default) the command waits for the run's end: LavaCutStepHoldVerification.
 		String cutStep = System.getProperty("mineagen.reflex.lavaCutStep");
 		System.setProperty("mineagen.reflex.lavaCutStep", "false");
 		try {
@@ -122,10 +119,8 @@ public final class DriverRuleVerification {
 	}
 
 	/**
-	 * replace_action's yield arrives while the old action still runs; the cancel then leaves the body idle until the replacement
-	 * starts. The action being replaced is not the command: a yielded defend stays down through the cancel and an idle gap of
-	 * up to CommandFollower.REPLACEMENT_WAIT_TICKS, so the replacement (here build_shelter, which defend would otherwise pause)
-	 * starts with the body; with no command by then, defend guards the idle body again.
+	 * replace_action's cancel leaves the body idle until the replacement starts: a yielded defend stays down through an
+	 * idle gap of up to CommandFollower.REPLACEMENT_WAIT_TICKS, then guards the idle body again if no command came.
 	 */
 	private static void replacementGapKeepsDefendDown() {
 		long wait = CommandFollower.REPLACEMENT_WAIT_TICKS;
@@ -150,7 +145,6 @@ public final class DriverRuleVerification {
 			boolean defendBack = scheduler.current() != null || defendTick(scheduler, tick, true, ActionType.BUILD_SHELTER).started() != null;
 			check(defendBack == (gap > wait), "a " + gap + "-tick gap " + (defendBack ? "lets defend back before" : "leaves the body to") + " the replacement");
 			if (defendBack) continue;
-			// The replacement is the command: once it ends, defend comes back after the usual idle wait.
 			for (tick++; tick < 60L; tick++) {
 				follower.observe(scheduler, false, "new", ActionType.BUILD_SHELTER, null, null, tick);
 				check(defendTick(scheduler, tick, true, ActionType.BUILD_SHELTER).started() == null, "down while the replacement runs");
@@ -174,10 +168,7 @@ public final class DriverRuleVerification {
 		return rules.stream().filter(rule -> rule.id().equals(id)).findFirst().orElseThrow();
 	}
 
-	/**
-	 * The floor is exactly default-lava, default-fire, default-air, default-suffocate and default-creeper (COMBAT-9: a command
-	 * that ended the creeper run left the body in the blast); the model's own rules never are.
-	 */
+	/** The floor is exactly the lava, fire, air, suffocate and creeper defaults; the model's own rules never are. */
 	private static void floorIsTheFourHazardDefaults(List<ReflexSpec.Rule> defaults) {
 		Set<String> floor = new java.util.TreeSet<>();
 		for (ReflexSpec.Rule rule : defaults) if (ReflexScheduler.floor(rule)) floor.add(rule.id());
@@ -194,10 +185,7 @@ public final class DriverRuleVerification {
 				+ "{\"type\":\"on_fire\"}],\"do\":{\"type\":\"eat\"}}")), "a negated hazard condition is not floor");
 	}
 
-	/**
-	 * A direct command (an action, or replace_action's yield) does not end a floor firing while its hazard holds and it has not
-	 * settled; once out (condition clear) or settled (holding on after its goal), the same yield ends it.
-	 */
+	/** Once out (condition clear) or settled (holding on after its goal), a floor firing ends on a command's yield. */
 	private static void floorFiringOutlastsACommandWhileTheHazardHolds(List<ReflexSpec.Rule> defaults) {
 		for (String id : List.of("default-lava", "default-fire", "default-air", "default-suffocate")) {
 			ReflexScheduler scheduler = new ReflexScheduler();
@@ -207,7 +195,6 @@ public final class DriverRuleVerification {
 				check(scheduler.yield(tick).ended() == null && scheduler.current() != null, id + " keeps the body through a command while in its hazard");
 				check(!step(scheduler, tick, id, true, RUNNING).changed(), id + " keeps running");
 			}
-			// The command's one yield is remembered: the firing yields to it on the first tick out, with no second yield.
 			ReflexScheduler.Decision out = step(scheduler, 6L, id, false, RUNNING);
 			check(out.endOutcome() == ReflexScheduler.Outcome.YIELDED && scheduler.deferredYielded()
 					&& scheduler.events().getLast().detail().equals("model command"), id + " yields to the waiting command once out of its hazard");
@@ -246,10 +233,6 @@ public final class DriverRuleVerification {
 		check(model.yield(2L).endOutcome() == ReflexScheduler.Outcome.YIELDED, "the model's own lava rule still yields to its command");
 	}
 
-	/**
-	 * A kept floor firing that hits its maxS (or fails) still in its hazard ends and fires again; the command's one yield
-	 * carries over to the new firing, which yields to it on the first tick out.
-	 */
 	private static void keptYieldOutlastsARefireInTheHazard(List<ReflexSpec.Rule> defaults) {
 		for (ReflexScheduler.ActionStatus ending : List.of(RUNNING, ReflexScheduler.ActionStatus.FAILED)) {
 			ReflexSpec.Rule lava = named(defaults, "default-lava");
@@ -317,7 +300,6 @@ public final class DriverRuleVerification {
 		for (long tick = 9L; tick < 200L; tick++) check(step(fire, tick, "default-fire", false, RUNNING).started() == null, "and stays down under it");
 	}
 
-	/** A settled floor firing that yielded fires again only once the hazard clears and returns (or the command ends). */
 	private static void settledFloorYieldWaitsForAFreshHazard(List<ReflexSpec.Rule> defaults) {
 		ReflexScheduler scheduler = new ReflexScheduler();
 		scheduler.replace(List.of(named(defaults, "default-air")), 0L);
@@ -331,9 +313,8 @@ public final class DriverRuleVerification {
 	}
 
 	/**
-	 * The engine's settled flag describes the firing it was set for. When that firing is replaced (a settled fire afterburn
-	 * preempted by suffocation), the new firing is unsettled until the engine says otherwise: a command arriving before the
-	 * engine's next tick waits under the suffocation escape instead of ending it.
+	 * When a settled firing is replaced (fire afterburn preempted by suffocation), the new firing is unsettled: a command
+	 * arriving before the engine's next tick waits instead of ending it.
 	 */
 	private static void replacedSettledFiringIsUnsettled(List<ReflexSpec.Rule> defaults) {
 		ReflexScheduler scheduler = new ReflexScheduler();
@@ -421,7 +402,6 @@ public final class DriverRuleVerification {
 		check(model.events().getLast().outcome() == ReflexScheduler.Outcome.DISABLED, "a model rule is still disabled at the limit");
 	}
 
-	/** Wake rows among the scheduler's last 16 events (enough for the failure-limit scenario). */
 	private static long wakes(ReflexScheduler scheduler) {
 		return scheduler.events().stream().filter(ReflexScheduler.Event::wake).count();
 	}
@@ -440,9 +420,8 @@ public final class DriverRuleVerification {
 	}
 
 	/**
-	 * COMBAT-9: over all checkpoint games, 7 of 65 creeper runs a model command took over were followed by a blast within 3 s,
-	 * against 4 of 128 runs that finished. A command now waits under the run, and past the 5-block sense line too: the run
-	 * goes on to 6+ blocks with the fuse out (a blast reaches about 6), and the command takes the body when the run ends.
+	 * A command waits under a creeper run, also past the 5-block sense line: the run goes on to 6+ blocks with the fuse
+	 * out (a blast reaches about 6), and the command takes the body when the run ends.
 	 */
 	private static void creeperRunKeepsACommandUntilItEnds(List<ReflexSpec.Rule> defaults) {
 		String id = "default-creeper";
@@ -505,11 +484,7 @@ public final class DriverRuleVerification {
 		}
 	}
 
-	/**
-	 * The engine's defend gates, played against the scheduler: defend fires while travel_to, pick_up_item or dig_to runs;
-	 * it ends DONE on the first tick of a fight or flee (despite its 200-tick chased release grace) and stays down while
-	 * that runs, so it neither pauses the flee nor re-fires into the 40-firings limit; it covers the body again after.
-	 */
+	/** Defend ends DONE on a fight or flee's first tick despite its release grace, so it neither pauses the flee nor re-fires. */
 	private static void defendCoversWorkAndExitsForFightOrFlee() {
 		for (ActionType work : List.of(ActionType.TRAVEL_TO, ActionType.PICK_UP_ITEM, ActionType.DIG_TO)) {
 			for (ActionType takeover : List.of(ActionType.FIGHT_TARGET, ActionType.FIGHT_UNTIL, ActionType.USE_RANGED, ActionType.FLEE_FROM)) {
@@ -534,7 +509,7 @@ public final class DriverRuleVerification {
 		}
 	}
 
-	/** One engine tick for a defend rule: its gated truth and, while it fires, its own exit (ReflexEngine.tickAgent's helpers). */
+	/** One engine tick for a defend rule: its gated truth and, while it fires, its own exit. */
 	private static ReflexScheduler.Decision defendTick(ReflexScheduler scheduler, long now, boolean attacked, ActionType active) {
 		ReflexSpec.Rule rule = scheduler.rule("default-defend");
 		boolean truth = ReflexEngine.gatedTruth(rule, attacked, active);
@@ -567,10 +542,6 @@ public final class DriverRuleVerification {
 				&& ReflexEngine.gatedTruth(leave, true, ActionType.ESCAPE, true), "defend stands aside for an escape from a shooter in sight, not for one from a hole or a melee hit");
 	}
 
-	/**
-	 * The engine's hand-off: when a kept floor firing yields once out of its hazard, the command follower takes over as for a
-	 * direct yield, so the yielded rule comes back once the command has ended.
-	 */
 	private static void deferredYieldHandsTheCommandItsYield(List<ReflexSpec.Rule> defaults) {
 		ReflexScheduler scheduler = new ReflexScheduler();
 		scheduler.replace(List.of(named(defaults, "default-lava")), 0L);
@@ -588,11 +559,7 @@ public final class DriverRuleVerification {
 		check(!scheduler.anySuppressed(), "the follower brings the rule back once the command has ended");
 	}
 
-	/**
-	 * A non-fight command (build_shelter) asked for the body while lava held it and the body was attacked: when lava yields
-	 * to it, default-defend stays down for that command too, as it would had it held the body when the command came. Another
-	 * floor hazard still fires; defend comes back once the command ends, or after the replacement wait if it never starts.
-	 */
+	/** Another floor hazard still fires; defend comes back once the command ends, or after the replacement wait. */
 	private static void deferredYieldHoldsDefendForTheCommand(List<ReflexSpec.Rule> defaults) {
 		for (boolean commandStarts : new boolean[] {true, false}) {
 			ReflexScheduler scheduler = new ReflexScheduler();
@@ -637,11 +604,6 @@ public final class DriverRuleVerification {
 		}
 	}
 
-	/**
-	 * A lava firing that has settled (out of lava, holding on) yields to a non-fight command (build_shelter) at once, under
-	 * attack: default-defend stays down for that command too, as on the kept-yield path. Another floor hazard still takes the
-	 * body; defend comes back once the command ends, or after the replacement wait if it never starts.
-	 */
 	private static void settledFloorYieldHoldsDefendForTheCommand(List<ReflexSpec.Rule> defaults) {
 		for (boolean commandStarts : new boolean[] {true, false}) {
 			ReflexScheduler scheduler = new ReflexScheduler();
@@ -658,7 +620,6 @@ public final class DriverRuleVerification {
 			if (commandStarts) {
 				for (; tick < 60L; tick++) {
 					follower.observe(scheduler, false, commandId, command, null, null, tick);
-					// The fire firing puts the flames out the tick after it starts.
 					ReflexScheduler.Decision decision = hazardTick(scheduler, tick, false, tick == 10L, true, command, tick == 11L ? ReflexScheduler.ActionStatus.DONE : RUNNING);
 					if (tick == 10L) check("default-fire".equals(decision.started()), "another floor hazard still takes the body");
 					else check(decision.started() == null, "defend stays down while the command runs (tick " + tick + ")");

@@ -35,10 +35,7 @@ public final class TravelVerification {
 		return assertions;
 	}
 
-	/**
-	 * A target below with nothing seen that gets closer: before, travel_to only bridged, pillared or tunnelled level and
-	 * then handed back NO_ROUTE, and the model had to call dig_to itself; now the trip digs a dig_to staircase down.
-	 */
+	/** A target below with nothing seen that gets closer: the trip digs a dig_to staircase down. */
 	private static void verifyDescent() {
 		check(ServerTravelController.digsDown(70.0D, -40.0D, 3.0D), "a target 110 blocks below digs down");
 		check(ServerTravelController.digsDown(70.0D, 65.9D, 3.0D), "a target four blocks below the band digs down");
@@ -308,7 +305,7 @@ public final class TravelVerification {
 		wall.seenUpTo = 30;
 		for (int y = 64; y <= 70; y++) wall.solid.add(new GridPosition(1, y, 0));
 		check(TravelBuilder.decide(wall, states::get, feet, Direction.EAST, true, 0).kind() == TravelBuilder.Kind.TUNNEL, "a tall wall is tunnelled");
-		// #331: a raised shore reached by a level bridge, its top 7 up and the way on 9 up: pillar beside it, never tunnel in low.
+		// A raised shore reached by a level bridge, its top 7 up and the way on 9 up: pillar beside it, never tunnel in low.
 		TravelBuilder.Plan shore = TravelBuilder.decide(wall, states::get, feet, Direction.EAST, true, 9);
 		check(shore.kind() == TravelBuilder.Kind.PILLAR && shore.count() == 1, "a cliff with the way on above it is pillared beside a block at a time");
 		check(TravelBuilder.decide(wall, states::get, feet, Direction.EAST, true, 3).kind() == TravelBuilder.Kind.TUNNEL, "the way on within three up still tunnels in");
@@ -365,8 +362,8 @@ public final class TravelVerification {
 				"centred but still moving along the wall: line up (stop the drift) before jumping");
 		check(!ServerNavigationController.turningIntoNotch(notch, nodes, 1, -85.0F), "facing the notch: jump");
 		check(ServerNavigationController.turningIntoNotch(notch, nodes, 1, -40.0F), "mid-turn into a notch: hold the jump");
-		// water-3-y-54: after a pillar the body stood below a notch's step facing yaw -126, the notch due east (-90); the
-		// jump waited for the view, which never turned. On the ground below the step the view faces the notch.
+		// After a pillar the body stood below a notch's step facing away from it, and the jump waited for a view that never
+		// turned. On the ground below the step the view faces the notch.
 		float notchView = ServerNavigationController.notchViewYaw(notch, nodes, 1, 64.0D, true);
 		check(Math.abs(net.minecraft.util.Mth.wrapDegrees(notchView + 90.0F)) < 1.0E-3F
 				&& !ServerNavigationController.turningIntoNotch(notch, nodes, 1, notchView), "below a notch's step: the view faces the notch, so the jump is pressed");

@@ -16,8 +16,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 
 /**
- * EV-LAVA-SEA-3: a route cell beside an open edge over lava, the void, a drop of ten or more or an unseen bottom costs
- * more, so a walk keeps a step in from the lip where the ground allows it, and a deck that is the only way still plans.
+ * A route cell beside an open edge over lava, the void, a drop of ten or more or an unseen bottom costs more, so a walk
+ * keeps a step in from the lip where the ground allows it, and a deck that is the only way still plans.
  */
 public final class EdgeDropCostVerification {
 	private static int assertions;
@@ -57,7 +57,7 @@ public final class EdgeDropCostVerification {
 		BlockState lava = Blocks.LAVA.defaultBlockState(), stone = Blocks.STONE.defaultBlockState();
 		GridPosition at = new GridPosition(0, 64, 0);
 		check(view(new World()).edgeDropCost(at) == 0, "flat floor all round: no edge");
-		// The fortress-search death on its fixed start: a block beside a hole 5 down to the lava sea.
+		// A block beside a hole 5 down to the lava sea.
 		check(view(new World().pit(1, 0, 59, lava)).edgeDropCost(at) == MinecraftNavigationWorld.EDGE_DROP_COST,
 				"lava 5 below the open cell beside is an edge, though the fall alone would not kill");
 		check(view(new World().pit(1, 0, 60, stone)).edgeDropCost(at) == 0, "a seen 3-block drop onto stone is a step down, no edge");

@@ -52,14 +52,12 @@ import org.objectweb.asm.Opcodes;
 
 /**
  * The -Dmineagen.fight.skipUnreachable switch ({@link UnreachableTargets}): pure rules first, then the real
- * {@link ServerFightUntilController} ticked on an Unsafe-allocated level and Carpet-fake body (as the forest hunt tick
- * tests), with each sword engagement's ending scripted through {@link ServerFightUntilController#scriptedMelee}. Every
- * controller case runs with the switch off (today's behaviour, pinned) and on.
+ * {@link ServerFightUntilController} on an Unsafe-allocated level and Carpet-fake body, with each sword engagement's
+ * ending scripted through {@link ServerFightUntilController#scriptedMelee}. Every controller case runs with the switch off and on.
  */
 public final class SkipUnreachableVerification {
 	private static final java.util.List<Vec3> drawGoals = new java.util.ArrayList<>();
 
-	/** A walk that ends the tick it starts (no terrain in the fixture level). */
 	private static ServerController endedWalk() {
 		return new ServerController() {
 			@Override public TickResult tick(net.minecraft.server.level.ServerPlayer body, long nowEpochMs) { return TickResult.failed("NO_ROUTE", "fixture: no terrain", 0.0D); }
@@ -161,9 +159,8 @@ public final class SkipUnreachableVerification {
 	}
 
 	/**
-	 * An angry enderman on a pillar (nearer, so picked first) whose approach finds no route, and an angry one on open
-	 * ground. Off: the pillar one is kept on as an attacker, engagement after engagement. On: the next engagement is
-	 * the reachable one.
+	 * An angry enderman on an unroutable pillar (nearer, so picked first) and one on open ground. Off: the pillar one is
+	 * kept on, engagement after engagement. On: the next engagement is the reachable one.
 	 */
 	private static void verifyPicksReachable(boolean on) throws Exception {
 		try (Fixture fixture = Fixture.create(on)) {
@@ -184,9 +181,8 @@ public final class SkipUnreachableVerification {
 	}
 
 	/**
-	 * Two angry endermen on pillars, both unreachable, nothing else. Off: the hunt stays pinned on them to its time cap.
-	 * On: the quiet spell starts once both failed and the hunt hands back NO_TARGET_SEEN about 30 s later (not
-	 * NO_SEEN_ROUTE: out-of-reach attackers are not failures in a row).
+	 * Two angry endermen on pillars, both unreachable. Off: the hunt stays pinned on them to its time cap. On: the hunt hands
+	 * back NO_TARGET_SEEN about 30 s after both failed (not NO_SEEN_ROUTE: out-of-reach attackers are not failures in a row).
 	 */
 	private static void verifyQuietWithOnlyUnreachableInView(boolean on) throws Exception {
 		drawGoals.clear();
@@ -195,8 +191,8 @@ public final class SkipUnreachableVerification {
 			FixtureEnderman right = fixture.enderman(new Vec3(2.5D, 68.0D, 4.5D), fixture.player);
 			fixture.script(left, 3, UNREACHABLE);
 			fixture.script(right, 3, UNREACHABLE);
-			// On, the body first backs off from them (at most MAX_DRAW_OVERS times, holding DRAW_HOLD_MS after each) for
-			// one to teleport across; the fixture's endermen never move, so the quiet spell follows.
+			// On, the body first backs off (at most MAX_DRAW_OVERS times, holding DRAW_HOLD_MS after each) for one to teleport
+			// across; the fixture's endermen never move, so the quiet spell follows.
 			ServerFightUntilController hunt = fixture.hunt(hunt(on ? 120_000L : 60_000L));
 			ServerController.TickResult end = fixture.run(hunt, on ? 2_400 : 1_400);
 			if (on) {
@@ -220,10 +216,8 @@ public final class SkipUnreachableVerification {
 	}
 
 	/**
-	 * Model spot (the cleared-area look applies after a kill): an angry enderman on open ground is killed, then a calm
-	 * one on a pillar is stared at, walked in to and found unreachable. Off: it holds off the quiet spell while passed
-	 * over (15 s), then is tried again and the call ends on two NO_SEEN_ROUTE in a row. On: the look around ends
-	 * AREA_CLEARED a few seconds after its failure.
+	 * After a kill, a calm enderman on a pillar is stared at, walked in to and found unreachable. Off: it holds off the
+	 * quiet spell while passed over, is tried again and the call ends on two NO_SEEN_ROUTE in a row. On: AREA_CLEARED soon after.
 	 */
 	private static void verifyAreaClearedPastUnreachable(boolean on) throws Exception {
 		try (Fixture fixture = Fixture.create(on)) {
@@ -250,10 +244,7 @@ public final class SkipUnreachableVerification {
 		}
 	}
 
-	/**
-	 * fight_target count mode names the pillar enderman as the first target (4 of the 5 pinned live calls came this way).
-	 * Off: the named one is re-engaged without end. On: tried once, then the reachable one.
-	 */
+	/** fight_target names the pillar enderman first. Off: it is re-engaged without end. On: tried once, then the reachable one. */
 	private static void verifyNamedTargetUnreachable(boolean on) throws Exception {
 		try (Fixture fixture = Fixture.create(on)) {
 			FixtureEnderman ground = fixture.enderman(new Vec3(-2.5D, 64.0D, 3.5D), fixture.player);
@@ -290,8 +281,8 @@ public final class SkipUnreachableVerification {
 	}
 
 	/**
-	 * On: the passed-over enderman drops out of view and the body moves 3 blocks or more from where the approach failed.
-	 * Its remembered sighting is a walk target again; the mob need not be seen first to let it back in.
+	 * On: once the passed-over enderman is out of view and the body moves 3+ blocks from where the approach failed, its
+	 * remembered sighting is a walk target again without being seen first.
 	 */
 	private static void verifyRememberedSightingAfterBodyMoves() throws Exception {
 		try (Fixture fixture = Fixture.create(true)) {
@@ -303,7 +294,6 @@ public final class SkipUnreachableVerification {
 			Field huntId = ServerFightUntilController.class.getDeclaredField("huntId");
 			huntId.setAccessible(true);
 			check(huntId.get(hunt) == null, "under 3 blocks from where it failed, its sighting is not walked to");
-			// The body now stands 4 blocks on, past the pillar, facing away from it: the enderman is out of view.
 			fixture.move(fixture.player, new Vec3(0.5D, 64.0D, 8.5D));
 			fixture.run(hunt, 20);
 			check(pillar.getUUID().equals(huntId.get(hunt)), "4 blocks on, the body walks back to its remembered sighting: " + huntId.get(hunt));
@@ -413,7 +403,7 @@ public final class SkipUnreachableVerification {
 			return new ServerFightUntilController(player, args, ServerProtectionPolicy.TRUSTED_LOCAL_OPERATOR, now, "fight_until", null, null);
 		}
 
-		/** The engaged endermen by entity id, for labels (an entity's own toString needs a real level). */
+		/** The engaged endermen by entity id (an entity's own toString needs a real level). */
 		List<Integer> names() {
 			return engaged.stream().map(Entity::getId).toList();
 		}

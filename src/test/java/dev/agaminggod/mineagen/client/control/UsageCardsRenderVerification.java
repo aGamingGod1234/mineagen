@@ -10,10 +10,7 @@ import java.util.List;
 import javax.imageio.ImageIO;
 import javax.swing.JPanel;
 
-/**
- * Renders the real terminal and plan windows (layout B: one usage card per agent, account lines, agent switcher)
- * offscreen with 1 and 4 agents and writes the PNGs to build/reports/usage-cards.
- */
+/** Renders the terminal and plan windows offscreen with 1 and 4 agents to build/reports/usage-cards. */
 public final class UsageCardsRenderVerification {
 	private UsageCardsRenderVerification() {
 	}

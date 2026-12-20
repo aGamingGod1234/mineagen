@@ -77,7 +77,7 @@ public final class ServerActionExecutorVerification {
 				"a hidden ray hit cannot turn remembered grass into a current blocker");
 	}
 
-	/** Sol's reproduction: remembered air must not name either air or an unseen replacement as an obstruction. */
+	/** Remembered air must not name either air or an unseen replacement as an obstruction. */
 	static void verifyRememberedAirIsNotBlocker() {
 		BlockPos cell = new BlockPos(4, 65, 0);
 		var memory = new dev.agaminggod.mineagen.server.perception.SeenTerrain.Memory<net.minecraft.world.level.block.state.BlockState>();
@@ -472,9 +472,8 @@ public final class ServerActionExecutorVerification {
 	}
 
 	/**
-	 * A control frame's look is reached at player speed: the play-test lookAround and control frames wrote yaw in
-	 * one tick (a 180 degree camera snap). Keys stay held while turning, clicks wait for the aim, and the final step
-	 * lands on the frame's exact yaw so arrival is testable.
+	 * A control frame's look is reached at player speed, not a one-tick camera snap. Keys stay held while turning, clicks
+	 * wait for the aim, and the final step lands on the frame's exact yaw so arrival is testable.
 	 */
 	private static int verifyControlLookEasing() {
 		AgentInputState frame = new AgentInputState(1.0F, 0.0F, true, false, true, true, true,
@@ -636,9 +635,9 @@ public final class ServerActionExecutorVerification {
 			var dragon = (net.minecraft.world.entity.boss.enderdragon.EnderDragon) unsafe.allocateInstance(net.minecraft.world.entity.boss.enderdragon.EnderDragon.class);
 			dragon.setId(1009); // 26.3 assigns entity IDs in the constructor, which Unsafe allocation skips.
 			var head = (net.minecraft.world.entity.boss.enderdragon.EnderDragonPart) unsafe.allocateInstance(net.minecraft.world.entity.boss.enderdragon.EnderDragonPart.class);
-			head.setId(1010); // 26.3 assigns entity IDs in the constructor, which Unsafe allocation skips.
+			head.setId(1010);
 			var neck = (net.minecraft.world.entity.boss.enderdragon.EnderDragonPart) unsafe.allocateInstance(net.minecraft.world.entity.boss.enderdragon.EnderDragonPart.class);
-			neck.setId(1011); // 26.3 assigns entity IDs in the constructor, which Unsafe allocation skips.
+			neck.setId(1011);
 			Field parent = head.getClass().getDeclaredField("parentMob");
 			unsafe.putObject(head, unsafe.objectFieldOffset(parent), dragon);
 			unsafe.putObject(neck, unsafe.objectFieldOffset(parent), dragon);
@@ -1155,8 +1154,7 @@ public final class ServerActionExecutorVerification {
 					"waitFor", ServerActionRequest.class, net.minecraft.server.level.ServerPlayer.class, long.class);
 			waitFor.setAccessible(true);
 			Object action = waitFor.invoke(null, request, null, 1000L);
-			// Replanning can change the endpoint after tick() returns its fraction;
-			// authoritativeState() then observes a different, valid distance fraction.
+			// Replanning can change the endpoint after tick() returns its fraction, so authoritativeState() sees a different valid one.
 			Field priorProgress = actionClass.getDeclaredField("lastProgress");
 			priorProgress.setAccessible(true);
 			priorProgress.setDouble(action, 0.5D);
