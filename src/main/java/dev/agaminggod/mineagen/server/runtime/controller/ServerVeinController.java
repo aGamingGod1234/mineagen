@@ -48,7 +48,7 @@ public final class ServerVeinController implements ServerController {
 		ServerController breakBlock(ServerPlayer body, BlockPos at, long timeoutMs);
 	}
 
-	static final double HOSTILE_RANGE = 12.0D;
+	static final double HOSTILE_RANGE = ThreatPerception.VEIN_MOB_RANGE;
 	static final long BLOCK_TIMEOUT_MS = 15_000L;
 	static final int ENTER_TICKS = 40;
 	/** Stances a vein may step to for blocks under the body; each needs a new block broken since the last. */

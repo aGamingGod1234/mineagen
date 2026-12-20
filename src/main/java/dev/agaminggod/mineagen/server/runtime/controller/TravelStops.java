@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import java.util.Set;
 
 /**
@@ -14,7 +15,7 @@ public final class TravelStops {
 	}
 
 	/** A hostile this close always stops the trip (blocks). */
-	public static final double CLOSE = 6.0D;
+	public static final double CLOSE = ThreatPerception.TRAVEL_STOP_CLOSE;
 	/** How much nearer a targeting mob must get between two samples (a quarter second apart) to count as closing in. */
 	public static final double CLOSING_STEP = 0.25D;
 	/** Most environmental damage one hit may do and still be shrugged off. */

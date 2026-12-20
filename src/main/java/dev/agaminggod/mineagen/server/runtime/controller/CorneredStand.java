@@ -24,12 +24,12 @@ import net.minecraft.world.phys.Vec3;
 public final class CorneredStand {
 	/** Bodies whose flee is standing its ground this moment (read by the reflex engine on the server thread). */
 	private static final Set<UUID> STANDING = java.util.concurrent.ConcurrentHashMap.newKeySet();
-	static final float LOW_HEALTH = 10.0F;
+	static final float LOW_HEALTH = ThreatPerception.CORNERED_LOW_HEALTH;
 	static float lowFor(long near) {
 		return Math.max(LOW_HEALTH, HEALTH_PER_THREAT * near);
 	}
 
-	static final float HEALTH_PER_THREAT = 4.0F;
+	static final float HEALTH_PER_THREAT = ThreatPerception.CORNERED_HEALTH_PER_THREAT;
 
 	/** Two or more threats this near is outnumbered. */
 	static final double NEAR = 8.0D;

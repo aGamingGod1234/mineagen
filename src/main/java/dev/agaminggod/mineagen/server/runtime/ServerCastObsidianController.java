@@ -61,8 +61,8 @@ import net.minecraft.world.phys.shapes.CollisionContext;
  * reported as unknown, never read from the live world.
  */
 public final class ServerCastObsidianController implements ServerController {
-	static final double HOSTILE_RANGE = 12.0D;
-	static final float LOW_HEALTH = 8.0F;
+	static final double HOSTILE_RANGE = ThreatPerception.CAST_MOB_RANGE;
+	static final float LOW_HEALTH = ThreatPerception.CAST_LOW_HEALTH;
 	/** Flowing water crosses its 7 cells at 5 ticks a cell. */
 	static final int WATER_FLOW_TICKS = 40;
 	/** Ticks between two clicks: a hotbar swap and a click. */
