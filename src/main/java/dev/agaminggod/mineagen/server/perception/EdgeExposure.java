@@ -10,13 +10,9 @@ import net.minecraft.world.level.material.LavaFluid;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Bounded footing probe, called only while building danger facts or terminal move results. Reads the cells beside and
- * below the body as the player knows them ({@link SeenTerrain}: seen now or remembered, lava opaque). Below an edge
- * whose top is known open, a bottom the eye has not seen is the one a glance over that edge shows: the first
- * non-air cell straight down (within {@link #GLANCE_DEPTH}), as {@link VoidColumn} already reads an empty column. A
- * player on a bridge knows the fall beside it; "at least 1" over a 20-block drop reads like a step. A deeper or
- * unloaded bottom keeps the known lower bound. With no drop beside the feet, the nearest one across open floor within
- * knockback reach is reported with its distance.
+ * Footing probe beside and below the body, from the terrain the player knows ({@link SeenTerrain}). Under an edge known
+ * to open, an unseen bottom is what a glance over shows (first non-air cell within {@link #GLANCE_DEPTH}), so a 20-block
+ * drop beside a bridge doesn't read "at least 1". With no drop at the feet, the nearest within knockback reach is given.
  */
 public final class EdgeExposure {
 	private EdgeExposure() {}
@@ -88,10 +84,7 @@ public final class EdgeExposure {
 		return Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(-(x - player.getX()), z - player.getZ())));
 	}
 
-	/**
-	 * The fall into one column beside or near the body, measured from the feet; null when its cell at body height is
-	 * unknown or blocked (the body cannot be pushed there).
-	 */
+	/** The fall into one column beside or near the body; null when its cell at body height is unknown or blocked. */
 	private static Column column(ServerPlayer player, SeenTerrain.Reader<BlockState> seen, BlockPos feet, int cx, int cz) {
 		var level = player.level();
 		double x = cx + 0.5D, z = cz + 0.5D;
@@ -162,10 +155,8 @@ public final class EdgeExposure {
 	private static final int[][] SIDE_STEPS = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
 
 	/**
-	 * What a player standing here sees by glancing left, right, ahead and behind: on each side, the first drop of 4 or
-	 * more within {@link #SIDE_REACH} cells of floor (cells of floor before it, depth, and what is below: lava, water or
-	 * void), the floor width between two opposite drops (a bridge), and the nearest known lava the body could step or be
-	 * knocked into. Read from {@link SeenTerrain} like {@link #facts}; null on open ground with none of these.
+	 * What a player sees glancing each way: the first drop of 4+ within {@link #SIDE_REACH} cells, the floor width between
+	 * opposite drops (a bridge), and the nearest known lava within a step or a shove. Null on open ground.
 	 */
 	public static JsonObject sides(ServerPlayer player) {
 		if (!player.onGround()) return null;
@@ -230,9 +221,8 @@ public final class EdgeExposure {
 	}
 
 	/**
-	 * Known lava the stopped body can touch without choosing to, as navigation counts it (beside the support, feet or
-	 * head, one step down past an open support, or straight above the head, where it pours into the head cell and a
-	 * jump or pillar meets it). Empty when none is known. The body's feet cell is the one its support top rises into.
+	 * Known lava the stopped body can touch without choosing to, as navigation counts it: beside the support, feet or head,
+	 * one step down past an open support, or straight above the head. Empty when none is known.
 	 */
 	public static String lavaNote(ServerPlayer player) {
 		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);

@@ -17,7 +17,7 @@ public record AttentionFactDelta(long eventSequence, boolean attention, List<Str
 		return between(previous, current, null, null, eventSequence, observedAtEpochMs);
 	}
 
-	/** Threat edges from the full latched sets ("uuid.signal") when both are known; otherwise from the serialized rows. */
+	/** Threat edges from the full latched sets ("uuid:signal") when both are known; otherwise from the serialized rows. */
 	public static AttentionFactDelta between(JsonObject previous, JsonObject current, java.util.Set<String> threatsBefore,
 			java.util.Set<String> threatsAfter, long eventSequence, long observedAtEpochMs) {
 		Objects.requireNonNull(current, "current must not be null");

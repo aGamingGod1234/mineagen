@@ -12,9 +12,8 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 
 /**
- * Who actually hurt each player, and when. A player or creature only turns from potential risk into an active threat
- * once it has hurt the agent (or, for hostile mobs, engages it some other way); being near or armed never counts.
- * Active status decays back to potential after {@link #ACTIVE_TICKS} without another hit.
+ * Who actually hurt each player, and when. A creature or player turns from potential risk into an active threat only
+ * once it hurts the agent (or a hostile mob engages it); this decays after {@link #ACTIVE_TICKS} without another hit.
  */
 public final class AggressionLedger {
 	/** 30 seconds of calm without another hit before an attacker counts as potential again. */
@@ -34,8 +33,7 @@ public final class AggressionLedger {
 				SERVER.record(victim.getUUID(), attacker.getUUID(), victim.level().getGameTime());
 			}
 		});
-		// Nothing outlives the server (or an integrated-server world switch), and a departed player is forgotten
-		// both as a victim and as an attacker.
+		// Nothing outlives the server, and a departed player is forgotten as victim and as attacker.
 		ServerLifecycleEvents.SERVER_STOPPING.register(server -> SERVER.clear());
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> SERVER.forgetEverywhere(handler.getPlayer().getUUID()));
 		registered = true;
@@ -67,7 +65,7 @@ public final class AggressionLedger {
 		return true;
 	}
 
-	/** The game tick of the attacker's last hit on the victim within the active window, or {@link Long#MIN_VALUE}. */
+	/** The tick of the attacker's last hit on the victim within the active window, or {@link Long#MIN_VALUE}. */
 	public synchronized long lastHit(UUID victim, UUID attacker, long gameTime) {
 		Map<UUID, Long> attackers = hits.get(victim);
 		Long tick = attackers == null ? null : attackers.get(attacker);

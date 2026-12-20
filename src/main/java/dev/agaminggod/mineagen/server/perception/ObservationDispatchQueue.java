@@ -38,7 +38,6 @@ public final class ObservationDispatchQueue<T> {
 		pending.clear();
 	}
 
-	/** Removes and returns the oldest pending identity, or {@code null} when empty. */
 	public synchronized T poll() {
 		Iterator<T> iterator = pending.iterator();
 		if (!iterator.hasNext()) return null;
