@@ -8,15 +8,18 @@ import { FAILURE_CODES } from './failure-codes.mjs';
  * death does not wipe it; only removing the agent does.
  *
  * What is offered back (stoppedOrder): the oldest stopped step of the current goal that the model has not taken up
- * again, at most KEEP_MS old and with fewer than LATER_ORDERS steps begun since. A step the model cancelled or replaced
- * itself is its own change of plan and is never offered; neither is a plain failure (the model reads that as its
- * lastResult) nor a step that already held what it asked for.
+ * again, once GRACE_ORDERS other steps have begun since it stopped, while it is at most KEEP_MS old and fewer than
+ * LATER_ORDERS steps have begun since. A step the model cancelled or replaced itself is its own change of plan and is
+ * never offered; neither is a plain failure (the model reads that as its lastResult) nor a step that already held what
+ * it asked for.
  */
-// Replaying the 20 Dec games through the ledger: 10 min and 5 steps put an offer in 56% of the model's views, most of
-// them orders it took up again by another verb; 3 min and 2 steps (and no route stops) kept the same 55 of the 80
-// never-picked-up orders and the same hand-read drops, at 26% of views.
-export const KEEP_MS = 3 * 60_000;
-export const LATER_ORDERS = 2;
+// Replaying the 20 Dec games through the ledger: an offer from the moment of the stop sat in 26% of the model's views,
+// mostly orders it took up again itself within a minute. Waiting until it has begun GRACE_ORDERS other steps without
+// taking the order up keeps all 3 of the hand-read drops a do_step can carry and 45 of the 80 never-picked-up orders,
+// at 10% of views; waiting minutes or turns instead lost drops or barely cut the self-restarts.
+export const GRACE_ORDERS = 2;
+export const KEEP_MS = 5 * 60_000;
+export const LATER_ORDERS = 3;
 const KEPT = 16;
 const TARGET_TEXT = 160;
 // Steps that are not plan work: escape is the answer to the stop, never an order to offer back.
@@ -126,7 +129,7 @@ export class OrderLedger {
 	stoppedOrder(agentId, goalRevision) {
 		const now = this.#now();
 		const entry = this.#agents.get(agentId)?.entries.find(row => row.status === 'stopped' && row.goalRevision === goalRevision
-			&& now - row.stoppedAt <= KEEP_MS && row.laterOrders < LATER_ORDERS);
+			&& now - row.stoppedAt <= KEEP_MS && row.laterOrders >= GRACE_ORDERS && row.laterOrders < LATER_ORDERS);
 		if (entry === undefined) return null;
 		return { verb: entry.verb, ...(entry.target === null ? {} : { target: structuredClone(entry.target) }), ...(entry.why === null ? {} : { why: entry.why }),
 			stoppedBy: entry.by, ...(entry.reasonCode === null ? {} : { reasonCode: entry.reasonCode }),
