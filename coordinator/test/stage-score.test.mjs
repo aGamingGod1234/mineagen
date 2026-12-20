@@ -213,7 +213,6 @@ test('a death seen only in the samples takes its cause from the coordinator\'s d
 		assert.equal(alone.observedDeaths, 1);
 		assert.deepEqual(alone.deathCauses, { lava: 1 }, 'the coordinator row alone names it');
 		await mkdir(path.join(dir, 'arena-watch'));
-		// The same death's lethal hit too: still one death.
 		await writeFile(path.join(dir, 'arena-watch', 'a-danger.jsonl'), JSON.stringify({ type: 'damage', agentId: 'a', atMs: 1990, damageType: 'minecraft:lava', attacker: null, lethal: true }) + '\n');
 		const both = await scoreStageRun(dir);
 		assert.equal(both.observedDeaths, 1);
@@ -278,7 +277,6 @@ test('a long run\'s death whose only row is in the quality-usage journal is name
 		const journal = await scoreStageRun(dir);
 		assert.equal(journal.observedDeaths, 1);
 		assert.deepEqual(journal.deathCauses, { lava: 1 }, 'the journal row names the death');
-		// Both files keep the row while the trace has not rotated yet: still one death.
 		await writeFile(path.join(dir, 'coordinator.jsonl'), JSON.stringify(died) + '\n');
 		const both = await scoreStageRun(dir);
 		assert.equal(both.observedDeaths, 1);
@@ -356,7 +354,6 @@ test('game facts: milestones, a fall into lava with what ran at its top, the res
 		assert.deepEqual({ calls: game.modelUse.calls, inputTokens: game.modelUse.inputTokens }, { calls: 4, inputTokens: 4000 });
 		assert.deepEqual(game.modelUse.byMilestone.nether, { calls: 2, inputTokens: 2000, cachedInputTokens: 1200 });
 		assert.deepEqual(game.modelUse.byMilestone.end, { calls: 3, inputTokens: 3000, cachedInputTokens: 1800 });
-		// Summed over games, a repeat death and a short drop land in their own columns.
 		const table = mechanismTable([...game.deaths, { ...death, repeat: true, fall: { ...death.fall, blocks: 2 } }]);
 		assert.deepEqual({ deaths: table[0].deaths, first: table[0].first, repeat: table[0].repeat, measured: table[0].measuredFall, fell4: table[0].fell4 }, { deaths: 2, first: 1, repeat: 1, measured: 2, fell4: 1 });
 	} finally { await rm(dir, { recursive: true, force: true }); }
@@ -416,7 +413,6 @@ test('portal lit is the earlier of the PORTAL_LIT receipt and the first lit port
 		({ game } = await scoreStageRun(dir));
 		assert.equal(game.milestones.portal_lit?.minute, 6, 'the first sighting inside the final window');
 		await rm(path.join(dir, 'long-run.json'));
-		// Observations read, none lit, no decision log: measured as not reached.
 		await protocol([start, look(2, over, ['minecraft:obsidian'])]);
 		({ game } = await scoreStageRun(dir));
 		assert.equal(game.milestones.portal_lit, null, 'read and never seen: not reached');

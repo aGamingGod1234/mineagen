@@ -8,10 +8,7 @@ import dev.agaminggod.mineagen.server.runtime.input.InputOwner;
 import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController;
 import net.minecraft.server.level.ServerPlayer;
 
-/**
- * The input lease shared by fight_target and flee_from. COMBAT sits above navigation (100) and below
- * interaction (300); an operator takeover (1000) always wins arbitration without cancelling the action.
- */
+/** Above navigation (100), below interaction (300); an operator takeover (1000) wins without cancelling the action. */
 final class CombatInputLease {
 	static final int PRIORITY = 200;
 

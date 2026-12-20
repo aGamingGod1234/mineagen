@@ -71,7 +71,6 @@ function swordHits(observation) {
 	return ` Your ${best[0].replace('_', ' ')} kills one in ${Math.ceil(20 / best[1])} hits (${Math.ceil(20 / (best[1] * 1.5))} falling crits).`;
 }
 
-/** The nearest bastion in sight now (sighted.structures), as distance and position; null when none. */
 function bastionSeen(observation) {
 	const rows = (Array.isArray(observation.sighted?.structures) ? observation.sighted.structures : [])
 		.filter((row) => /^bastion/.test(row?.structure ?? '') && [row.x, row.y, row.z].every(Number.isFinite)).sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));

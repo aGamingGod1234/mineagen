@@ -3,12 +3,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 
-/**
- * The model's explicit fight_target / use_ranged options carried into count mode (untilItem + untilCount), where the
- * fight_until engine runs every engagement. A field the model did not give is null and the engine keeps its default:
- * pursue on, the shield raised in melee only against blazes, no crouch, the default fight range, a 1 s draw, tracking,
- * the named target first and then the nearest mob of its type (attackers first), no other mob types, no players.
- */
+/** The model's explicit fight_target / use_ranged options carried into count mode; a null field keeps the engine default. */
 public record CountFightChoices(Boolean pursue, Boolean shield, boolean sneak, Double desiredRange, Integer drawDurationMs, Boolean trackTarget,
 		CombatPlanning.TargetPolicy targetPolicy, Boolean continueWithAttackers, boolean includePlayers) {
 	static final CountFightChoices NONE = new CountFightChoices(null, null, false, null, null, null, CombatPlanning.TargetPolicy.NAMED, null, false);
@@ -38,18 +33,12 @@ public record CountFightChoices(Boolean pursue, Boolean shield, boolean sneak, D
 				until.has("includePlayers") && until.get("includePlayers").getAsBoolean());
 	}
 
-	/**
-	 * pursue:false fights in place: no closing in, no cover moves, no backing off to heal, no ledge trips, no fire-exit
-	 * steps and no pillar; where safety needs one of those the engine hands back instead.
-	 */
+	/** pursue:false fights in place; where safety needs a move, the engine hands back instead. */
 	boolean mayMove() {
 		return pursue == null || pursue;
 	}
 
-	/**
-	 * The engine's own repositioning walks (backing off to cover, cover steps) run on navigation, which walks upright:
-	 * with sneak:true the body keeps its crouch and stays where it is instead.
-	 */
+	/** Repositioning walks run on navigation, which walks upright, so sneak:true keeps the crouch and stays put. */
 	boolean mayReposition() {
 		return mayMove() && !sneak;
 	}
@@ -86,20 +75,13 @@ public record CountFightChoices(Boolean pursue, Boolean shield, boolean sneak, D
 		return CombatPlanning.followThrough(continueWithAttackers, targetPolicy);
 	}
 
-	/**
-	 * Whether the engine may fight this entity (after fight_target's gates). The mob type the call counts drops from is
-	 * always a candidate; another type only while it attacks the body and the model opted into follow-through, as
-	 * fight_target follows through. Players (another of the named player's type included) only with includePlayers.
-	 */
+	/** Other types only while they attack with follow-through on; players only with includePlayers. */
 	boolean candidate(boolean ofMobType, boolean attacking, boolean player) {
 		if (player && !CombatPlanning.switchableKind(true, includePlayers)) return false;
 		return ofMobType || attacking && followThrough();
 	}
 
-	/**
-	 * Whether a bow is put down for an attacker in sword reach: one of the mob type always; another type unless the
-	 * model said continueWithAttackers:false (fight only the target's kind). Players are never turned to here.
-	 */
+	/** A bow is put down for the mob type in sword reach, others unless continueWithAttackers:false; never for players. */
 	boolean reachTurn(boolean ofMobType) {
 		return ofMobType || continueWithAttackers == null || continueWithAttackers;
 	}

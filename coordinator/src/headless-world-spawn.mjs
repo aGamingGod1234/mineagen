@@ -61,16 +61,14 @@ export function parseSavedWorldSpawn(compressed) {
 }
 
 /**
- * Saves the running world, then reads its spawn from level.dat. A new 26.x server rewrites level.dat with the real spawn
- * only just after its "Done" line, so reading the file without a save first can put the player at y 0 inside stone.
- * No "flush": that also forces every new chunk to disk, which can outlast the 10 s RCON command limit.
+ * A new 26.x server rewrites level.dat with the real spawn only just after its "Done" line: without a save first the
+ * player can start at y 0 inside stone. No "flush": it can outlast the 10 s RCON command limit.
  */
 export async function readSavedWorldSpawn({ rcon, levelDat, read = readFile }) {
 	const reply = await rcon.command('save-all');
 	if (!/\bSaved the game\b/i.test(String(reply?.text ?? reply))) throw new Error('NATURAL_SPAWN_EVIDENCE: the server did not confirm saving the world before the spawn read');
 	const spawn = parseSavedWorldSpawn(await read(levelDat));
-	// (0, 0, 0) is the blank spawn, inside stone in any normal world: the save did not reach the file (a failed disk write
-	// still answers "Saved the game"), so refuse it rather than start the player buried.
+	// (0, 0, 0) is the blank spawn: the save did not reach the file (a failed disk write still answers "Saved the game").
 	if (spawn.x === 0 && spawn.y === 0 && spawn.z === 0) throw new Error('NATURAL_SPAWN_EVIDENCE: level.dat still holds the blank spawn 0 0 0 after the save');
 	return spawn;
 }

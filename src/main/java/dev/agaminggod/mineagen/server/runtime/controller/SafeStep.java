@@ -30,29 +30,17 @@ public final class SafeStep {
 		return CombatPlanning.canStep(ObservedTerrain.of(player), standing(player), yaw, CombatMoveText.knockbackMargin(player, underFire));
 	}
 
-	/**
-	 * The first heading of {@code offsets} around {@code awayYaw} that keeps safe footing, or null. Headings that keep
-	 * the knockback margin win; when the margin refuses them all (the body stands on an edge with the threat inland),
-	 * a heading with plain safe footing (along the edge) is taken instead, since standing still there takes the hit anyway.
-	 * {@code previous}, the heading already being run, is kept while it stays within the offsets' spread of
-	 * {@code awayYaw} and safe: re-picking every tick among threats on several sides swung the view and the body never ran.
-	 */
+	/** The first safe heading around {@code awayYaw}, margin-keeping ones first; {@code previous} is kept while still safe so the view does not swing every tick. */
 	public static Float heading(ServerPlayer player, float awayYaw, float[] offsets, Float previous) {
 		return heading(player, awayYaw, offsets, previous, yaw -> false);
 	}
 
-	/**
-	 * As above, preferring headings that {@code avoid} does not refuse (such as a run into a harmful cloud); when every
-	 * safe heading is refused, the plain safe heading is taken, as before.
-	 */
+	/** As above, preferring headings {@code avoid} does not refuse (a harmful cloud), else the plain safe heading. */
 	public static Float heading(ServerPlayer player, float awayYaw, float[] offsets, Float previous, java.util.function.Predicate<Float> avoid) {
 		return heading(player, awayYaw, offsets, previous, List.of(avoid));
 	}
 
-	/**
-	 * As above with preferences in order: the first safe heading that the first predicate does not refuse, else the
-	 * first that the second does not refuse, and so on, else the plain safe heading.
-	 */
+	/** As above with preferences in order, else the plain safe heading. */
 	public static Float heading(ServerPlayer player, float awayYaw, float[] offsets, Float previous,
 			List<java.util.function.Predicate<Float>> preferences) {
 		return heading(player, awayYaw, offsets, previous, preferences, Integer.MAX_VALUE);
@@ -94,10 +82,8 @@ public final class SafeStep {
 		return null;
 	}
 
-	/** What keeps a heading from safe footing, as the player knows the terrain. */
 	public enum Barrier { UNSEEN, WALL, DROP, VOID, HAZARD }
 
-	/** Why one heading is refused: the barrier, the cell where it starts, and for a DROP the known fall depth. */
 	public record Blocked(float yaw, Barrier barrier, GridPosition at, int drop) {
 		/** Vanilla fall damage for this drop (blocks fallen minus 3), before armour enchantments. */
 		public int fallDamage() {
@@ -105,11 +91,7 @@ public final class SafeStep {
 		}
 	}
 
-	/**
-	 * Why walking along {@code yaw} has no safe footing (no knockback margin), or null when it has. Unseen cells read
-	 * as UNSEEN rather than as a wall or a drop, so a caller can look before it gives up; a drop names how far the body
-	 * would fall onto known ground, VOID when nothing is below, HAZARD for lava or fire at the bottom.
-	 */
+	/** Why {@code yaw} has no safe footing (ignoring the knockback margin), or null; unseen cells read UNSEEN so a caller can look first. */
 	public static Blocked blocked(ServerPlayer player, float yaw) {
 		WalkabilityView world = ObservedTerrain.of(player);
 		GridPosition feet = standing(player);
@@ -153,7 +135,6 @@ public final class SafeStep {
 		int y = net.minecraft.util.Mth.floor(player.getY() + 1.0E-4D);
 		double x = player.getX(), z = player.getZ();
 		int cx = net.minecraft.util.Mth.floor(x), cz = net.minecraft.util.Mth.floor(z);
-		// The footing cell nearest the centre among those the 0.6-wide body overlaps.
 		GridPosition support = null;
 		double best = Double.POSITIVE_INFINITY;
 		for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
@@ -167,7 +148,6 @@ public final class SafeStep {
 		boolean brink = support.x() != cx || support.z() != cz;
 		for (int[] step : CARDINALS) {
 			if (brink) break;
-			// Distance from the centre to the face shared with this neighbour.
 			double toFace = step[0] > 0 ? support.x() + 1 - x : step[0] < 0 ? x - support.x() : step[1] > 0 ? support.z() + 1 - z : z - support.z();
 			if (toFace >= BRINK_MARGIN) continue;
 			GridPosition beside = new GridPosition(support.x() + step[0], y, support.z() + step[1]);
@@ -193,7 +173,6 @@ public final class SafeStep {
 		return true;
 	}
 
-	/** Whether a cell beside {@code cells} (at feet or footing level) is one the player has not seen. */
 	public static boolean unseenBeside(ServerPlayer player, java.util.Collection<GridPosition> cells) {
 		WalkabilityView world = ObservedTerrain.of(player);
 		for (GridPosition cell : cells) {
@@ -211,7 +190,6 @@ public final class SafeStep {
 		return names[Math.floorMod(Math.round(net.minecraft.util.Mth.wrapDegrees(yaw) / 45.0F), 8)];
 	}
 
-	/** Whether the first cell along {@code yaw} is a step up the body must jump onto. */
 	public static boolean jumpAhead(ServerPlayer player, float yaw) {
 		return CombatPlanning.probe(ObservedTerrain.of(player), standing(player), yaw).jump();
 	}
@@ -223,32 +201,25 @@ public final class SafeStep {
 	/** Cells an airborne body may sit above the footing it will land on and still count as standing there. */
 	private static final int LANDING_CELLS = 2;
 
-	/**
-	 * The cell the body stands in, or the one it lands in while airborne. Knocked up by a hit or mid-hop down a step, the
-	 * feet cell (floor of y + 0.2) is a cell above the footing, and every probe from there met the step's ceiling: live
-	 * run d19-iron-b, a zombie in a dug staircase, "no safe heading away: wall E, SE, NE, S, N, SW, NW" with the stairs
-	 * down free behind the body, and no known-ground path either (the search started from a cell with no floor).
-	 */
-	/** Whether lava or a damaging drop lies within {@code cells} along {@code yaw}, on the line or beside it (seen terrain). */
+	/** Lava or a damaging drop within {@code cells} along {@code yaw}, on the line or beside it. */
 	public static boolean edgeWithin(ServerPlayer player, float yaw, int cells) {
 		return CombatPlanning.edgeWithin(ObservedTerrain.of(player), standing(player), yaw, cells);
 	}
 
-	/** Whether lava or a damaging drop lies within {@code cells} straight along {@code yaw}, before any wall (seen terrain). */
+	/** Lava or a damaging drop within {@code cells} straight along {@code yaw}, before any wall. */
 	public static boolean edgeAhead(ServerPlayer player, float yaw, int cells) {
 		return CombatPlanning.edgeAhead(ObservedTerrain.of(player), standing(player), yaw, cells);
 	}
 
-	/** As {@link CombatPlanning#shortOfEdge}, from where the body stands, on the terrain as it knows it. */
 	public static List<GridPosition> shortOfEdge(ServerPlayer player, List<GridPosition> path, int cells) {
 		return CombatPlanning.shortOfEdge(ObservedTerrain.of(player), standing(player), path, cells);
 	}
 
+	/** The cell the body stands in, or lands in while airborne: knocked up, the feet cell is above the footing and every probe meets a ceiling. */
 	public static GridPosition standing(ServerPlayer player) {
 		return standing(ObservedTerrain.of(player), CombatMoveText.feet(player), player.onGround() || player.isInWater() || player.onClimbable());
 	}
 
-	/** As above over a view of the terrain: {@code supported} says the body is on the ground, swimming or climbing. */
 	public static GridPosition standing(WalkabilityView world, GridPosition feet, boolean supported) {
 		if (supported || CombatPlanning.walkable(world, feet)) return feet;
 		GridPosition cell = feet;
@@ -259,21 +230,16 @@ public final class SafeStep {
 		return feet;
 	}
 
-	/**
-	 * How far the body would fall stepping into the cell at feet level {@code cell}, from terrain the player has seen:
-	 * 0 for footing there or a wall, otherwise the open cells below it (up to {@link #MAX_COUNTED_DROP}; the void and
-	 * unseen depths count as the most). Falling into water counts as no drop; a hazard below counts as the most.
-	 */
+	/** Blocks the body would fall stepping into {@code cell} (up to {@link #MAX_COUNTED_DROP}; void, unseen and hazards count as that); water is no drop. */
 	public static int dropDepth(ServerPlayer player, GridPosition cell) {
 		return dropDepth(player, ObservedTerrain.of(player), cell);
 	}
 
-	/** The player's seen-terrain view, for a caller that probes several cells in one call with {@link #dropDepth(ServerPlayer, WalkabilityView, GridPosition)}. */
+	/** The seen-terrain view, kept across probes of several cells. */
 	public static WalkabilityView knownTerrain(ServerPlayer player) {
 		return ObservedTerrain.of(player);
 	}
 
-	/** {@link #dropDepth(ServerPlayer, GridPosition)} on a view from {@link #knownTerrain}, which keeps its cell answers between probes. */
 	public static int dropDepth(ServerPlayer player, WalkabilityView world, GridPosition cell) {
 		if (CombatPlanning.walkable(world, cell) || !CombatPlanning.open(world, cell)) return 0;
 		for (int depth = 1; depth <= MAX_COUNTED_DROP; depth++) {
@@ -287,21 +253,15 @@ public final class SafeStep {
 		return MAX_COUNTED_DROP;
 	}
 
-	/**
-	 * Cells the body can walk to from its feet in at most {@code maxSteps} cardinal steps over seen terrain, using the
-	 * flee probe's footing rules (walk, swim or climb; a one-block step up; a damage-free drop). Breadth first, so the
-	 * map is ordered by path length and each cell maps to the cell it is reached from (the feet map to null).
-	 */
+	/** Cells reachable in {@code maxSteps} cardinal steps over seen terrain, breadth first, each mapped to its parent (the feet to null). */
 	public static Map<GridPosition, GridPosition> reachable(ServerPlayer player, int maxSteps, int maxCells) {
 		return reachable(ObservedTerrain.of(player), standing(player), maxSteps, maxCells);
 	}
 
-	/** As above, over a given view of the terrain from {@code start}. */
 	public static Map<GridPosition, GridPosition> reachable(WalkabilityView world, GridPosition start, int maxSteps, int maxCells) {
 		return reachable(world, start, maxSteps, maxCells, Integer.MAX_VALUE);
 	}
 
-	/** As above, with no single drop deeper than {@code maxDrop} blocks. */
 	public static Map<GridPosition, GridPosition> reachable(WalkabilityView world, GridPosition start, int maxSteps, int maxCells, int maxDrop) {
 		Map<GridPosition, GridPosition> parents = new LinkedHashMap<>();
 		Map<GridPosition, Integer> depth = new LinkedHashMap<>();
@@ -325,19 +285,12 @@ public final class SafeStep {
 		return parents;
 	}
 
-	/**
-	 * A way away from a threat at ({@code threatX}, {@code threatZ}) along cells the player knows it can walk (seen now,
-	 * remembered, or walked in the last 30 s), as a player in a tunnel backs along the way it came: the path to the
-	 * reachable cell farthest from the threat, at least {@code minGain} blocks farther than the feet, that never passes
-	 * nearer the threat than the feet are (half a block of slack for a bend) and has no cell {@code refuse} rejects.
-	 * Null when there is none.
-	 */
+	/** The path to the known-walkable cell farthest from the threat (at least {@code minGain} farther, never nearer than the feet), as a player backs down a tunnel. */
 	public static List<GridPosition> awayPath(WalkabilityView world, GridPosition feet, double threatX, double threatZ, int maxSteps,
 			int maxCells, double minGain, java.util.function.Predicate<GridPosition> refuse) {
 		return awayPath(world, feet, threatX, threatZ, maxSteps, maxCells, minGain, refuse, Integer.MAX_VALUE);
 	}
 
-	/** As above, with no single drop on the way deeper than {@code maxDrop} blocks. */
 	public static List<GridPosition> awayPath(WalkabilityView world, GridPosition feet, double threatX, double threatZ, int maxSteps,
 			int maxCells, double minGain, java.util.function.Predicate<GridPosition> refuse, int maxDrop) {
 		return awayPath(world, feet, threatX, threatZ, maxSteps, maxCells, minGain, refuse, maxDrop, List.of());
@@ -376,7 +329,6 @@ public final class SafeStep {
 		return Math.hypot(cell.x() + 0.5D - x, cell.z() + 0.5D - z);
 	}
 
-	/** {@link #awayPath} over this player's knowledge of the terrain, from its feet. */
 	public static List<GridPosition> awayPath(ServerPlayer player, double threatX, double threatZ, int maxSteps, int maxCells, double minGain,
 			java.util.function.Predicate<GridPosition> refuse, int maxDrop) {
 		return awayPath(ObservedTerrain.of(player), standing(player), threatX, threatZ, maxSteps, maxCells, minGain, refuse, maxDrop);
@@ -388,7 +340,6 @@ public final class SafeStep {
 		return awayPath(ObservedTerrain.of(player), standing(player), threatX, threatZ, maxSteps, maxCells, minGain, refuse, maxDrop, walked);
 	}
 
-	/** The path from the feet to {@code goal} (excluding the feet), or null when it is not in {@code parents}. */
 	public static List<GridPosition> pathTo(Map<GridPosition, GridPosition> parents, GridPosition goal) {
 		if (!parents.containsKey(goal)) return null;
 		List<GridPosition> path = new ArrayList<>();
@@ -397,7 +348,6 @@ public final class SafeStep {
 		return path;
 	}
 
-	/** The cell one cardinal step from {@code from} reaches, or null when the step is not safe. */
 	private static GridPosition next(WalkabilityView world, GridPosition from, int dx, int dz) {
 		GridPosition reached = step(world, from, dx, dz);
 		// Never from outside a seen lava flow's way into it (as the flee probe); inside it, cells on the way out stay open.

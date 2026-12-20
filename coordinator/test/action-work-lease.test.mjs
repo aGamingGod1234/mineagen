@@ -21,7 +21,6 @@ class LeaseClock {
 		return handle;
 	};
 	cancel = (handle) => { this.#timers.delete(handle?.id); };
-	/** Moves to {@code at} and fires the timers due by then, in due order. */
 	async advanceTo(at) {
 		this.now = at;
 		for (;;) {

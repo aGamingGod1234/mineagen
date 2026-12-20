@@ -13,7 +13,7 @@ const bare = (value) => String(value).replace(/^minecraft:/, '');
 
 /**
  * A body on flat grass with trees, stone under it, iron, cows and sheep: every act changes a counted inventory by the
- * game data's own recipes. Records the calls so tests can check the order of work.
+ * game data's own recipes.
  */
 function simulatedBody({ start = {}, iron = true } = {}) {
 	const inv = new Map(Object.entries(start));
@@ -332,7 +332,6 @@ test('review P1: every life-safety stop hands back, and a skeleton aiming from 1
 	assert.ok(!isDanger({ reasonCode: 'WATER_AHEAD' }));
 	// A dig that stops for lava ends obtain at once instead of counting as a failed search and digging on.
 	const body = simulatedBody({ iron: false, start: { stone_pickaxe: 1, furnace: 1, crafting_table: 1, stick: 2, oak_planks: 6 } });
-	// find stopped for lava: obtain hands back at once instead of counting a failed search and searching on.
 	let searches = 0;
 	body.search = async () => { searches += 1; return { state: 'FAILED', reasonCode: 'FIND_DANGER', message: 'Stopped for danger: IN_LAVA' }; };
 	const result = await runObtain({ item: 'iron_pickaxe', count: 1 }, body, { now: (() => { let t = 0; return () => (t += 100); })() });
@@ -539,7 +538,6 @@ test('round-2 P2 5: a failed retrace that ends near the origin altitude under co
 test('round-2 P2 4: every pickup carries a timeout, inside what is left of obtain', async () => {
 	const call = normalizeMinecraftToolCall('act', { actionType: 'pick_up_item', arguments: { targetSelector: '1b0a0e00-9fc5-44f6-8c29-abfefb6df538', timeoutMs: 5_000 } });
 	assert.ok(JSON.stringify(call).includes('"timeoutMs":5000'), JSON.stringify(call));
-	// A station broken in cleanup drops beside it: obtain picks the drop up with a bounded timeout.
 	const body = simulatedBody();
 	let broke = null;
 	const observe = body.observe;
@@ -725,7 +723,6 @@ test('a whole kit plans as one: one iron need for every item, one table and the 
 	assert.equal(iron.length, 1);
 	assert.equal(iron[0].count, 11);
 	assert.equal(kit.fuel.smelts, 11);
-	// The table carried serves every craft; none is made.
 	assert.equal(kit.ops.some((op) => op.outputs.includes('crafting_table')), false);
 	// One item at a time, the same kit is four plans that each count only their own iron.
 	const alone = planObtain({ ids: ['bucket'], count: 2 }, { held, seen: new Set() });
@@ -1360,7 +1357,6 @@ test('review of #227: a near-bank fill that fails marks the far sighting the wal
 	const result = await runObtain({ item: 'water_bucket', count: 1, timeoutMs: 120_000 }, body, { index, now });
 	assert.notEqual(result.state, 'SUCCEEDED');
 	assert.ok(state.missed.some((row) => row.x === 80 && row.y === 62 && row.z === 0), JSON.stringify(state.missed));
-	// The far sighting is not walked to again after the near bank failed.
 	assert.equal(state.legs, 2);
 });
 
@@ -1949,7 +1945,7 @@ for (const scenario of ['ore', 'approach', 'moveOff', 'no junk', 'rejected', 'st
 	test(`materials capacity recovery: ${scenario}`, async () => {
 		const body = simulatedBody({ start: { stone_pickaxe: 1, cobblestone: 16, coal: 4, oak_planks: 8, dirt: 12, granite: 5 } });
 		if (['no junk', 'approach blocked', 'moveOff blocked'].includes(scenario)) { body.inv.delete('dirt'); body.inv.delete('granite'); }
-		// Fill every slot with non-junk valuables. Slot order is refreshed before each drop.
+		// Slot order is refreshed before each drop.
 		for (let n = body.inv.size; n < 36; n++) body.inv.set(`valuable_${n}`, 1);
 		let rows, full = true, stopped = false, time = 0, digs = 0, mines = 0, searches = 0;
 		const at = { x: 0.5, y: 20, z: 0.5 }, where = { x: scenario.startsWith('approach') ? 12 : 2, y: 20, z: 0, blockId: 'minecraft:iron_ore' };
@@ -2139,7 +2135,6 @@ for (const scenario of ['reserve', 'spare first', 'capacity', 'cancel after load
 	});
 }
 
-// Exercise runObtain with real locate and deterministic simulated drops.
 function carriedGravelBody(start = { gravel: 1 }) {
 	const body = simulatedBody({ start });
 	const observe = body.observe;

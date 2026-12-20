@@ -20,7 +20,6 @@ function segmentDistance(p, a, b) {
 	return Math.hypot(p.x - a.x - t * ab[0], p.y - a.y - t * ab[1], p.z - a.z - t * ab[2]);
 }
 
-/** The nearest seen wither skeleton to a floor leg from `from` to `floor`, or null when the leg is clear of them. */
 export function witherOnLeg(from, floor, withers) {
 	let worst = null;
 	for (const wither of withers) {

@@ -18,10 +18,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
- * Adds the concrete blocker to a failure, by failure family, where terminal results are built: the
- * distance against reach, the block in the way when the player's current crosshair is on it, or the
- * distance still left to a chosen destination. Each is something the player sees or knows; none picks
- * an action. Producer text is kept; only sentences listed in GENERIC, which restate the code, are replaced.
+ * Adds the concrete blocker the player sees or knows to a failure: distance against reach, the block in the crosshair,
+ * or the distance left. Producer text is kept except the GENERIC sentences.
  */
 public final class FailureBlocker {
 	private static final Set<String> REACH = Set.of("TARGET_TOO_FAR", "TARGET_OUT_OF_RANGE", "SIGN_NOT_REACHABLE");
@@ -74,11 +72,7 @@ public final class FailureBlocker {
 		return "";
 	}
 
-	/**
-	 * The block between the eye and the target, only when the player perceives it now: the current crosshair is on
-	 * that same block, its chunk is loaded, and no lava lies between the eye and the point the crosshair meets.
-	 * A block behind the player, outside the view or seen only through lava is never named.
-	 */
+	/** The block between eye and target, only when the crosshair is on it now, its chunk is loaded and no lava is in between. */
 	static BlockPos sightBlocker(BlockGetter level, CollisionContext context, Vec3 eye, BlockPos target, HitResult crosshair, Predicate<BlockPos> loaded) {
 		BlockHitResult seen = BreakSightline.visibleBlocker(level, context, eye, target, crosshair);
 		if (seen == null || !loaded.test(seen.getBlockPos())) return null;

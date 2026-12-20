@@ -18,7 +18,6 @@ const point = p => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k]));
 const flights = o => (o?.perception?.events ?? []).filter(e => e?.type === 'eye_of_ender_flight' && point(e.from));
 export const flightKeys = o => flights(o).map(e => e.flightId ?? e.sequence);
 
-/** Whether a call the model made may throw an eye: an act or sequence with a use_item step. */
 export function usesItem(tool) {
 	if (tool?.kind === 'action') return tool.actionType === 'use_item';
 	if (tool?.kind === 'sequence') return (tool.actions ?? []).some(a => a?.actionType === 'use_item');
@@ -35,10 +34,7 @@ function unsafe(o) {
 	return threats && hostileIsDanger(o) ? 'HOSTILE_NEAR' : null;
 }
 
-/**
- * After a call that held an eye and used it: watch the flight, then walk to a dropped eye within DROP_SEARCH_BLOCKS and pick
- * it up. Never bridges or pillars (travel build:false). Returns a summary, or null when no eye was thrown.
- */
+/** Never bridges or pillars (travel build:false). Returns a summary, or null when no eye was thrown. */
 export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 	const started = body.now(), deadline = started + EYE_PICKUP_MS;
 	const left = () => deadline - body.now();
@@ -117,7 +113,7 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		if (!item) return done('not_found');
 	}
 	// By its ground position only: an eye just dropped is often still falling, and a walk to that height is refused as
-	// NO_ROUTE. A walk that falls short still tries the pickup, which plans its own way onto a dip or a shore.
+	// NO_ROUTE.
 	const tracked = () => (o.items ?? []).find(r => r.stableId === item.stableId && point(r)) ?? null;
 	let walked = null;
 	if (Math.hypot(item.x - o.player.x, item.z - o.player.z) > 2) {
@@ -171,7 +167,6 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 	return done(NO_WAY_CODES.has(reasonCode) ? 'not_reached' : 'not_picked_up', { reasonCode });
 }
 
-/** One line for the call's message: what became of the thrown eye. */
 export function eyePickupLine(summary) {
 	const what = {
 		picked_up: 'picked the dropped eye back up', shattered: 'the eye shattered', too_far: `the eye dropped ${summary.blocks} blocks off, too far to fetch`,

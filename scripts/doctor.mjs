@@ -39,7 +39,6 @@ export function doctorContext(overrides = {}) {
 	};
 }
 
-/** Version and java.home of one java executable, as the JVM itself reports them. */
 function javaInfo(ctx, java) {
 	const result = ctx.run(java, ['-XshowSettings:properties', '-version']);
 	if (result.error) return { version: null };
@@ -72,7 +71,6 @@ export function libsState(root) {
 		}));
 }
 
-/** The coordinator's dependencies as installed: problems, or an empty list. */
 export function nodeModulesProblems(root) {
 	const dir = path.join(root, 'coordinator/node_modules');
 	let info;
