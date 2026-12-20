@@ -6,8 +6,8 @@ import { representativeRecord, representativeProgramWake } from '../src/benchmar
 import { ModelObservationViews, encodeNativeEventInput, decodeModelFacts } from '../src/model-fact-encoding.mjs';
 
 const baseline = JSON.parse(await readFile(new URL('./fixtures/eye-flight-twelve-throws-baseline.json', import.meta.url), 'utf8'));
-// Sol's advancing tape has one wake per throw, 35 seconds apart. Previous
-// flight evidence expires between throws; no quiet wakes amortize the cost.
+// One wake per throw, 35 seconds apart. Previous flight evidence expires between throws;
+// no quiet wakes amortize the cost.
 function throwWake(i, variant) {
   const wake = representativeProgramWake(i + 1);
   if (variant === 'new-decisions') wake.status.decision.decisionId = `native-program-fixture-12:decision-${i + 3}`;

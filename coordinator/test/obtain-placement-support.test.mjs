@@ -4,15 +4,13 @@ import { placementCells } from '../src/obtain-runner.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
 
-// K6 (issue #2): obtain's station cells. Each seen block row lists the faces the body can click now to place into the
-// cell beside it (placeableFaces). 453 of 646 NO_PLACEMENT_SUPPORT failures placed a crafting table in a cell none of
-// whose seen supports could be clicked into.
+// Obtain's station cells. Each seen block row lists the faces the body can click now to place into the cell beside it
+// (placeableFaces).
 const FACES = [['up', 0, -1, 0], ['down', 0, 1, 0], ['north', 0, 0, 1], ['south', 0, 0, -1], ['west', 1, 0, 0], ['east', -1, 0, 0]];
 const key = (cell) => `${cell.x},${cell.y},${cell.z}`;
 
-// A body on a stone floor. The floor's top faces west of it (x < 0) and the wall north of it are hidden from the eye:
-// the server lists no face for them. A tall grass plant stands on a hidden floor block.
-// The faces are judged for cobblestone standing in for a full block (the hand holds no block item).
+// A body on a stone floor. The floor's top faces west of it (x < 0) and the wall north of it are hidden from the eye; a
+// tall grass plant stands on a hidden floor block. Faces are judged for cobblestone standing in for a full block.
 const STAND_IN = { sections: { blocks: { placeableFacesFor: 'minecraft:cobblestone', placeableFacesStandIn: true } } };
 function scene({ withFaces = true, coverage = STAND_IN } = {}) {
 	const blocks = [];

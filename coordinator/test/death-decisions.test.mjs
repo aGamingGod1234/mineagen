@@ -90,7 +90,7 @@ test('danger lines name an open drop beside the body and what a hit does there',
 		/incoming small_fireball hits in 0.6s, bearing 80\. Open drop 22 blocks beside you at yaw 90, a fall costs ~19 HP of your 20\. A hit knocks you about 3 blocks away from the hitter, airborne, so sneaking does not hold the edge; a solid block on that side stops the push\./);
 	assert.match(edgeNote({ footing: { drop: 31, into: 'lava', yaw: -4 } }), /^ Open drop 31 blocks beside you at yaw -4 into lava\. A hit knocks/);
 	assert.match(edgeNote({ health: 12, footing: { drop: 9, atLeast: true, yaw: 0 } }), /Open drop 9\+ blocks .*~6\+ HP of your 12/);
-	// Runs d9-nether-d/d10-nether-b: knocked off fortress bridges whose edge was two cells away, not beside the feet.
+	// Knocked off fortress bridges whose edge was two cells away, not beside the feet.
 	assert.match(edgeNote({ health: 9, footing: { drop: 19, yaw: 106, distance: 1.4 } }), /^ Open drop 19 blocks 1\.4 blocks from you at yaw 106, a fall costs ~16 HP of your 9\. A hit knocks you about 3 blocks/);
 	assert.match(edgeNote({ footing: { drop: 60, into: 'void', yaw: 10, distance: 2 } }), /^ Void edge 2 blocks from you at yaw 10\.$/);
 	assert.equal(edgeNote({ footing: { drop: 3, atLeast: true, yaw: 0 } }), '');

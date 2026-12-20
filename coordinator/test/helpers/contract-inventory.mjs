@@ -11,8 +11,7 @@ export const AGENT_FILE = 'config/minecraft-agent/AGENTS.md';
 const root = new URL('../../', import.meta.url);
 const lineAt = (source, offset) => source.slice(0, offset).split('\n').length;
 
-// Inventory comes from the actual exported tools, including interpolated text
-// and imported schemas. Keeping discovery separate from reviewed predicates
+// Inventory comes from the actual exported tools. Keeping discovery separate from reviewed predicates
 // makes a newly advertised field or paragraph fail closed in npm test.
 export function discoverContracts({ sources = {}, tools = MINECRAFT_DYNAMIC_TOOLS } = {}) {
 	const read = file => (sources[file] ?? readFileSync(new URL(file, root), 'utf8')).replace(/\r\n/g, '\n');

@@ -1,5 +1,4 @@
-// How the body spent the last minutes: acting, or standing still while the model decided. A player feels the time
-// their own thinking takes; the model does not. Fed by the coordinator's own timing traces:
+// How the body spent the last minutes: acting, or standing still while the model decided. Fed by the coordinator's own timing traces:
 // native_decision_timing segments (provider generating) and native_tool_dispatch_started/native_tool_action_completed.
 
 export const PACE_WINDOW_MS = 10 * 60_000;

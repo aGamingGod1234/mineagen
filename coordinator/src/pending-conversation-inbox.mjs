@@ -26,9 +26,8 @@ function validIndex(saved) {
 			&& (saved.garbage.generation !== saved.generation || saved.garbage.tail <= saved.head));
 }
 
-/** Single-owner paged mailbox. One bounded message per page; no backlog-sized index.
- * AtomicAgentStore syncs files before replacement, but does not sync directories.
- * This is restart recovery, not a guarantee against filesystem/power loss.
+/**
+ * Single-owner paged mailbox. One bounded message per page; no backlog-sized index.
  * A null directory uses isolated temporary disk pages, deleted on close and written without sync.
  */
 export class PendingConversationInbox {

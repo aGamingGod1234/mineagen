@@ -985,7 +985,6 @@ test('review of e247fdec: a near-broken pickaxe earlier in the inventory never r
 	assert.deepEqual(await selects(3, [stone(0, 6), { itemId: 'minecraft:wooden_pickaxe', count: 1, slot: 3, damage: 1, maxDamage: 59 }]), [], 'a sound wooden one over a stone one about to break');
 });
 
-// Gate games gate2B-1, -3, -6 and -8: obtain water_bucket answered NO_SUCH_ITEM (no recipe or drop gives one).
 test('water_bucket: an empty bucket first, then filled at water the search found', async () => {
 	const body = simulatedBody({ start: { iron_ingot: 3, crafting_table: 1 } });
 	const water = { x: 10, y: 63, z: 10 };
@@ -1060,8 +1059,6 @@ test('scripted chain gate seed 1: health lost while waiting on a smelt ends obta
 	assert.equal(body.calls.filter(([type]) => type === 'wait').length, 1, 'no further waits after the hit');
 });
 
-// Review of the smelt wait: an arrow during the wait ended obtain with the raw iron in the furnace; the next call planned
-// from the inventory (no iron, no ingots) and dug for the ore again while the ingots sat in the furnace it placed.
 test('a smelt danger cut short leaves its load for the next call, which takes the output before planning', async () => {
 	const body = simulatedBody({ start: { raw_iron: 3, furnace: 1, oak_planks: 8, stick: 2, crafting_table: 1 } });
 	let hurting = true, hit = false;
@@ -1082,7 +1079,6 @@ test('a smelt danger cut short leaves its load for the next call, which takes th
 	assert.equal(loads.length, 0);
 });
 
-// Review of the water fill: a walk back out that failed was ignored, and obtain answered a clean OBTAINED from the water.
 function wetFill(body, { startWet = false, seen = { x: 10, y: 63, z: 10 }, searchEndsIn = false, walkOut = false, drains = false, puddle = false } = {}) {
 	let wet = startWet, drained = false;
 	const search = body.search, act = body.act, observe = body.observe;
@@ -1137,9 +1133,7 @@ test('water_bucket filled from the water with no dry ground stood on: no walk ou
 	assert.ok(!body.calls.slice(filled).some(([type]) => type === 'travel_to'), 'no walk to a made-up dry spot after the fill');
 });
 
-// Review of the 32-block cap on the walk out: the last dry spot is refreshed only by obtain's own observes, so after a
-// walk of more than 32 blocks to the water it was where that walk began, and the cap left the body in the lake (the
-// kit-chain case of gate seed 4, a 50-block walk). The walk's own start is always a way back.
+// The last dry spot is refreshed only by obtain's own observes; the walk's own start is always a way back.
 test('water_bucket filled after a walk of more than 32 blocks to the water: the body walks back to where that walk began', async () => {
 	const body = wetFill(simulatedBody({ start: { bucket: 1 } }), { seen: { x: 40, y: 63, z: 40 }, walkOut: true });
 	const result = await runObtain({ item: 'water_bucket', count: 1 }, body, { index });
@@ -1167,8 +1161,6 @@ test('water_bucket filled on a second try from the water after a long walk: stil
 	assert.ok(!body.calls.some(([type]) => type === 'search'), 'no search');
 });
 
-// Review runs of gate seed 4 (farm water4-b, water4-c): the body stood in, or floated over, the very source it emptied,
-// so the sample just after the fill showed it dry; obtain skipped the walk out, and the lake flowed back round it.
 test('water_bucket filled from the source the body stood in: the lake beside it flows back, so it still walks out', async () => {
 	const body = wetFill(simulatedBody({ start: { bucket: 1 } }), { seen: { x: 40, y: 63, z: 40 }, walkOut: true, drains: true });
 	body.blocksNear = async () => [{ blockId: 'minecraft:water', x: 41, y: 63, z: 40, state: { level: '1' } }];
@@ -1199,8 +1191,6 @@ test('water_bucket filled where a find search ended in the water: no walk back t
 	assert.ok(filled !== -1 && !body.calls.slice(filled).some(([type]) => type === 'travel_to'), 'no 60 s walk to a dry spot from before the search');
 });
 
-// Lane: water from underground. Farm runs 628183eb and fb2bfeb3 (gate seeds 4 and 7): climbs met aquifers with the body
-// standing in the water, and every fill aimed at a source beside it was TARGET_OBSTRUCTED (19 calls).
 test('water_bucket from inside an aquifer: the cell the body stands in is scooped first, with no search', async () => {
 	const body = simulatedBody({ start: { bucket: 1 } });
 	const act = body.act, observe = body.observe;
@@ -1219,8 +1209,6 @@ test('water_bucket from inside an aquifer: the cell the body stands in is scoope
 	assert.ok(!body.calls.some(([type]) => type === 'search'), 'no search');
 });
 
-// Local scripted seed 7 from y56 (main 0c689437): six clicks at two sources, each on one named face, all
-// TARGET_OBSTRUCTED, across rounds with a search between them.
 test('water_bucket with sources in reach: each is tried in one round, the next after one the ray cannot meet', async () => {
 	const body = simulatedBody({ start: { bucket: 1 } });
 	body.blocksNear = async () => [{ blockId: 'minecraft:water', x: 2, y: 64, z: 0, state: { level: '0' } }, { blockId: 'minecraft:water', x: 2, y: 64, z: 1, state: { level: '0' } },
@@ -1318,7 +1306,7 @@ test('room water-8-y-54: a walk to the far bank of a lake goes in legs and fills
 	assert.deepEqual(aims(body), ['42.5,62.5,0.5']);
 });
 
-// Review of #227: the legs keep the walker's stuck check, carry on through nightfall, and drop the far sighting when the
+// The legs keep the walker's stuck check, carry on through nightfall, and drop the far sighting when the
 // near bank they stopped at does not fill.
 function lakeWalk({ start = 0.5, step = 20, nearFrom = 40, night = null, fills = true } = {}) {
 	const body = simulatedBody({ start: { bucket: 1 } });
@@ -1376,8 +1364,8 @@ test('review of #227: a near-bank fill that fails marks the far sighting the wal
 	assert.equal(state.legs, 2);
 });
 
-// Batch 4 water step: fills aimed at flowing water (a find sighting, or the cells of a body standing in a stream) met the
-// rock behind it, and find kept stopping at the same cell. A body ARRIVED 3 above a lake was never in reach.
+// Fills aimed at flowing water (a find sighting, or the cells of a body standing in a stream) met the rock behind it.
+// A body ARRIVED 3 above a lake was never in reach.
 function waterSighting(seen, { flowing = [], wet = false, arrivedAbove = 0, miss = false } = {}) {
 	const body = simulatedBody({ start: { bucket: 1 } });
 	const missed = [];
@@ -1467,7 +1455,6 @@ test('fresh low air returns the scoop action still owned by the model', async ()
 	assert.equal(body.calls.filter(([type]) => type === 'use_item').length, 1);
 });
 
-// Script-first heal spot run 3: the beef obtain at health 5-6 ended LOW_HEALTH before the hunt, so the body never ate.
 const lowHealth = (body, health = 5) => { const observe = body.observe; body.observe = async () => { const o = await observe(); return { ...o, player: { ...o.player, health } }; }; return body; };
 const clock = () => { let t = 0; return () => (t += 100); };
 
@@ -1480,9 +1467,8 @@ test('food at health 5: the low-health line does not stop the obtain, and the hu
 });
 
 /**
- * simulatedBody with the survival facts obtain's recovery reads: health, food bar and saturation, canHealNow and
- * bestFood from the carried food (foodSlot moves it to that slot), the regeneration gamerule, and eating and
- * regeneration as the game does them in outline: use_item on held food fills the bar, a wait at food 18+ heals 1 a second.
+ * simulatedBody with the survival facts obtain's recovery reads: use_item on held food fills the bar, a wait at
+ * food 18+ heals 1 a second.
  */
 const FOOD_NUTRITION = { bread: 5, cooked_beef: 8, apple: 4, golden_apple: 4 };
 function survivalBody({ start = {}, health = 5, foodLevel = 10, saturation = 0, foodSlot = null, regen = true, threats = [], usingItem = false, waitHurts = 0, noHeal = false, fail = null } = {}) {
@@ -1755,8 +1741,7 @@ test('the food hunt flee line is set once: a lower health on a later hunt round 
 	assert.ok(lines.every((line) => line === 4), JSON.stringify(lines));
 });
 
-// Round 4, seed 2: obtain flint_and_steel re-broke gravel 24 times in a cave beside a skeleton, each round paused by the
-// defend reflex, and handed back LOW_HEALTH only at 1.67 health. The re-break loop now checks the body before each round.
+// The re-break loop checks the body before each round.
 for (const [name, harm, reasonCode, said] of [
 	['a skeleton shooting at the body', (o) => ({ ...o, player: { ...o.player, threats: [{ uuid: 's', type: 'minecraft:skeleton', distance: 12, targeting: true, signals: ['targeting'] }] } }), 'DANGER', /skeleton 12 blocks away/],
 	// obtain's low-health stop keeps its own code through end(): low health alone is not danger.
@@ -1788,7 +1773,7 @@ test('script-first r2 seed 8: gravel gather could not take goes out of find\'s g
 
 test('kit.shieldPlanks: a shield keeps one pickaxe\'s sticks, none with a spare iron-mining pickaxe (kit-gap-17)', () => {
 	const on = { MINEAGEN_KIT_SHIELD_PLANKS: 'on' };
-	// Game 4 of 6 Dec: three sound stone pickaxes, 2 sticks, 1 plank and 2 oak logs held; eight sticks' worth left 5 planks.
+	// Three sound stone pickaxes, 2 sticks, 1 plank and 2 oak logs held; eight sticks' worth left 5 planks.
 	const gap = new Map([['stone_pickaxe', 3], ['wooden_pickaxe', 1], ['stick', 2], ['dark_oak_planks', 1], ['oak_log', 2], ['raw_iron', 14]]);
 	assert.equal(keepPickaxeMakings(gap, ['shield'], index, on), gap, 'a spare pickaxe that mines iron: nothing held back');
 	assert.deepEqual([keepPickaxeMakings(gap, ['shield'], index, { MINEAGEN_KIT_SHIELD_PLANKS: 'off' }).get('oak_log')], [1], 'off: one log kept as before');
@@ -2154,7 +2139,7 @@ for (const scenario of ['reserve', 'spare first', 'capacity', 'cancel after load
 	});
 }
 
-// Batch23 time lane: exercise runObtain with real locate and deterministic simulated drops.
+// Exercise runObtain with real locate and deterministic simulated drops.
 function carriedGravelBody(start = { gravel: 1 }) {
 	const body = simulatedBody({ start });
 	const observe = body.observe;
@@ -2332,8 +2317,6 @@ test('review of #117: at night on open ground with no armour obtain does not gat
 	assert.equal(light.state, 'SUCCEEDED', light.message);
 });
 
-// Review of 47cdd2cb, finding 7: an iron pickaxe's trip took on the kit's other 8 iron, but a vein that covered the
-// pickaxe ended the call. With more iron ore at hand, the trip mines it before handing back.
 test('an iron pickaxe trip mines the next vein at hand for the kit once its own vein covered the pickaxe', async () => {
 	const body = simulatedBody({ start: { stone_pickaxe: 1, furnace: 1, crafting_table: 1, stick: 2, oak_planks: 10 } });
 	const observe = body.observe;

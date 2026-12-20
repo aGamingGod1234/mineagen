@@ -79,7 +79,6 @@ for (const code of ['LAVA_AHEAD', 'VOID_EDGE', 'LOW_HEALTH', 'TRAVEL_DAMAGED', '
 	});
 }
 
-// Wall breaker rods (b): no floor leg past a seen wither skeleton.
 test('rods (b): a wither skeleton by the only visible floor stops the search with WITHER_ON_DECK and no leg', async () => {
 	const { result, moves } = await replay(1, 'NO_ROUTE', (observation) => {
 		observation.entities = [{ type: 'minecraft:wither_skeleton', stableId: 'w1', x: 9.5, y: 67, z: 110.5, distance: 12, alive: true, perceivedBy: 'sight' }];

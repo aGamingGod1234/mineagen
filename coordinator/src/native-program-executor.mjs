@@ -15,7 +15,6 @@ import { defaultServiceTier } from './constants.mjs';
 const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
 // Server-lag credit stops at this many program timeouts: a program keeps its game time on a server down to 5 TPS.
 const LAG_CREDIT_TIMEOUTS = 3;
-// Session trace: ordinary sightings re-woke the model every ~3 s while a program ran (305 of 358 turns ended with no tool call).
 export const ORDINARY_ATTENTION_INTERVAL_MS = 30_000;
 export const DECISION_REMINDER_INTERVAL_MS = 2_000;
 /** A planning notice with less body time than a model response left still fires when this much remains. */
@@ -220,8 +219,7 @@ export class NativeProgramExecutor {
 
 	/**
 	 * The work-lease time owed for a reflex credit just granted by {@link extendDeadline} or an urgent wait (the coordinator
-	 * lease must not end the step before this deadline would). Returns the milliseconds to move the lease out, and counts
-	 * them as paid.
+	 * lease must not end the step before this deadline would). Counts the returned milliseconds as paid.
 	 */
 	takeLeaseCredit(agentId, programId) {
 		const run = this.#runs.get(agentId);
@@ -231,9 +229,8 @@ export class NativeProgramExecutor {
 
 	/**
 	 * While an urgent answer is owed the routine may run to startedAt + 2 x timeoutMs (see #deadline), so the lease needs
-	 * the whole second timeoutMs at once: it began before the program and would otherwise end the step before the hold
-	 * starts. Otherwise it needs the credit granted so far. Paid at most once, so the lease never passes the 2 x bound; an
-	 * answer that came quickly leaves it later than the program's own deadline, which still ends the step first.
+	 * the whole second timeoutMs at once; otherwise it needs the credit granted so far. Paid at most once, so the lease
+	 * never passes the 2 x bound.
 	 */
 	#takeLeaseCredit(run) {
 		const owed = (run.decision?.priority === 'urgent' && run.urgentWaitSince !== null ? run.timeoutMs : run.creditMs) - run.leaseCreditMs;
@@ -244,8 +241,7 @@ export class NativeProgramExecutor {
 
 	/**
 	 * Moves the program's deadline out by wall time a lagging server fell behind the game clock (the body's time limits
-	 * count game ticks). A budget of its own, LAG_CREDIT_TIMEOUTS times the program's timeoutMs, apart from the reflex
-	 * and urgent-wait credit. Returns the credited milliseconds.
+	 * count game ticks). Its own budget, LAG_CREDIT_TIMEOUTS times timeoutMs, apart from the reflex and urgent-wait credit.
 	 */
 	extendDeadlineForLag(agentId, programId, ms) {
 		const run = this.#runs.get(agentId);
@@ -295,9 +291,8 @@ export class NativeProgramExecutor {
 	}
 
 	/**
-	 * The program's deadline. While the model owes an answer to an urgent decision the routine is held for that answer,
-	 * so the wait is credited like a reflex hold (same timeoutMs bound); otherwise the model's defence would arrive to a
-	 * program that timed out while it was replying.
+	 * The program's deadline. While the model owes an answer to an urgent decision the wait is credited like a reflex hold
+	 * (same timeoutMs bound); otherwise the model's defence would arrive to a program that timed out while it was replying.
 	 */
 	#deadline(run) {
 		if (run.settled || run.stopping !== null || this.#pausedAt !== null) return;
@@ -412,10 +407,8 @@ export class NativeProgramExecutor {
 	}
 
 	/**
-	 * Wakes the model for the pending decision. Ordinary attention on a routine that keeps running
-	 * (nothing is paused, no action failed) is not urgent: one notification per window carries the
-	 * latest facts, instead of a fresh model call for every sighting while the authored work continues.
-	 * Urgent, failed or paused decisions always notify at once.
+	 * Wakes the model for the pending decision. Ordinary attention on a routine that keeps running gets one notification
+	 * per window with the latest facts; urgent, failed or paused decisions always notify at once.
 	 */
 	#notifyDecision(run, notificationPriority, { reminder = false } = {}) {
 		if (run.settled || run.decision === null) return;
@@ -477,9 +470,8 @@ export class NativeProgramExecutor {
 	#deferrableOrdinary(run, notificationPriority) {
 		if (notificationPriority === 'urgent' || run.decision?.priority === 'urgent' || run.decision?.actionFailure !== undefined) return false;
 		const snapshot = run.engine.snapshot();
-		// The window covers the routine's whole run, including the gap between one action's result and the next
-		// dispatch. A routine whose source ran out holds the body until the model answers the pending decision, so
-		// that wait must not also sit out the window.
+		// The window covers the routine's whole run, including the gap between one action's result and the next dispatch.
+		// A routine whose source ran out holds the body until the model answers, so that wait must not also sit out the window.
 		return snapshot.status === 'ACTIVE' && (snapshot.activeActionId !== null || snapshot.activeQueryId !== null || run.bodyPending || !snapshot.sourceExhausted);
 	}
 
@@ -599,9 +591,8 @@ export class NativeProgramExecutor {
 		run.decision = null;
 		this.#settleUrgentWait(run);
 		if (directive === 'replace') {
-			// Replacements may wait for the current body action to acknowledge before
-			// installing their next engine version. Fence the old advisory now so a
-			// queued deadline callback cannot notify against obsolete authority.
+			// Replacements may wait for the current body action to acknowledge before installing their next engine version.
+			// Fence the old advisory now so a queued deadline callback cannot notify against obsolete authority.
 			run.planningDueNotified = true;
 			this.#clearPlanningDue(run);
 		}
@@ -770,7 +761,6 @@ export class NativeProgramExecutor {
 		if (run.stopping === null && run.decision !== null) {
 			const request = run.engine.refreshDirectiveRequest();
 			// The shared engine coalesces failures behind an outstanding model request.
-			// Publish that changed decision without treating ordinary progress as one.
 			// A different ordinary trigger is new facts for the same decision, not a new handle.
 			if (this.#escalates(run, request)) this.#requestDecision(run, request);
 			else if (request && request.trigger !== run.decision.trigger) this.#foldOrdinary(run, request);
@@ -943,11 +933,8 @@ function urgentFactChanges(notified, decision, run, { continueOnly = false } = {
 	if (newHazards.length > 0) facts.newHazards = newHazards;
 	if (before.dimension !== after.dimension) facts.dimension = { notified: before.dimension, current: after.dimension };
 	if (before.ready !== after.ready || before.status !== after.status) facts.playerStatus = { notified: before.status, current: after.status, ready: after.ready };
-	// A replacement is the model's own answer to the danger it was shown. The same harm getting worse while it
-	// replied (air or health falling, drowning turning into drowning damage) is what that answer addresses; only a
-	// danger it was not shown makes it stale. Otherwise a reply slower than one second of drowning never lands.
-	// The threat it was shown closing in or landing its hit is that same danger, and a mob that appeared far off and is
-	// not after the player is not one the reply had to answer: in a fortress both happen within any reply's latency.
+	// A replacement is the model's own answer to the danger it was shown. Only a danger it was not shown makes it stale,
+	// and a mob that appeared far off and is not after the player is not one.
 	const newAttacker = before.lastAttacker?.uuid !== after.lastAttacker?.uuid && after.lastAttacker !== null;
 	const shownFireShooter = before.threats.some((threat) => FIRE_SHOOTER_TYPE.test(threat.type ?? ''));
 	const newDanger = healthUnknownChanged || airUnknownChanged || (newFire && !shownFireShooter)
@@ -968,9 +955,8 @@ function urgentFactChanges(notified, decision, run, { continueOnly = false } = {
 }
 
 /**
- * The model wrote the routine from the facts it had at launch, so its own progress joins the window from launch. A
- * resource first seen after launch is not among those facts: until the model is told, it waits only behind an earlier
- * wake's window, even if routine attention folds in after it.
+ * The model wrote the routine from the facts it had at launch, so its own progress joins the window from launch.
+ * A resource first seen after launch is not among those facts: until the model is told, it waits behind an earlier wake's window.
  */
 function ordinaryWindowStart(run) {
 	if (run.unseenDiscovery) return run.lastOrdinaryNotificationAt;
@@ -1117,8 +1103,7 @@ function validateRecord(record) {
 }
 function integer(value, field, minimum, maximum) { if (!Number.isSafeInteger(value) || value < minimum || value > maximum) throw new TypeError(`${field} must be ${minimum}..${maximum}`); }
 // A failed or drop-less step keeps the body's own explanation (blocker, required tool, carried slot), as a single
-// tool call shows it; ordinary successes stay byte-free. The cap counts JSON-encoded bytes, escapes included, so one
-// message adds at most MAX_RECEIPT_MESSAGE_BYTES plus its key to a wake.
+// tool call shows it; ordinary successes stay byte-free. The cap counts JSON-encoded bytes, escapes included.
 export const MAX_RECEIPT_MESSAGE_BYTES = 160;
 function receiptMessage(result, evidence) {
 	if (typeof result.message !== 'string' || result.message.length === 0) return {};
@@ -1150,7 +1135,7 @@ function partialCraftEvidence(result, explanation) {
 }
 
 function boundedReason(value, fallback) { return typeof value === 'string' && /^[A-Z0-9_]{1,128}$/.test(value) ? value : fallback; }
-// The producer's text becomes failure.blockedBy at presentation (A11 F1: INVALID_FIELD faceMode read "not reported").
+// The producer's text becomes failure.blockedBy at presentation.
 function failure(error, fallback) {
 	const message = typeof error?.message === 'string' && error.message.length > 0 ? error.message.slice(0, 512) : undefined;
 	return { state: 'FAILED', reasonCode: boundedReason(error?.code, fallback), ...(message === undefined ? {} : { message }) };

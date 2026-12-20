@@ -3,8 +3,7 @@ import { LESSON_RULES, MOBS, deathLessons, failureLessons, lessonEntry, situatio
 import { actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
 
 // The coordinator's own review of deaths and failures, and the read path back into the model's task memory summary.
-// No model call: the review reads a short recent history kept from observations and action results the coordinator
-// already receives, matches it against a fixed set of lesson rules, and records the matches for this player profile.
+// No model call: the review matches a short recent history against a fixed set of lesson rules.
 
 const HISTORY_MS = 60_000;
 // History keeps at most one sample per SAMPLE_SPACING_MS, so fast observation rates still cover the rules' 10 s lookback.
@@ -164,9 +163,8 @@ export class ExperienceRuntime {
 	}
 
 	/**
-	 * A body progress event for a dispatched action: evidence that the body started it. The body sends progress only
-	 * after its first tick has set executionStarted. An observed currentAction is not enough: an accepted action can
-	 * still end before that tick (a death, a hazard stop) and report executionStarted false.
+	 * A body progress event for a dispatched action: evidence that the body started it. An observed currentAction is not
+	 * enough: an accepted action can still end before its first tick (a death, a hazard stop) and report executionStarted false.
 	 */
 	noteProgress(agentId, { actionId } = {}) {
 		try { const entry = typeof actionId === 'string' ? this.#agents.get(agentId)?.running.get(actionId) : undefined; if (entry) entry.started = true; } catch (error) { this.#fail('progress', error); }

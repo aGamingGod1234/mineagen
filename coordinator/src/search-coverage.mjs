@@ -15,8 +15,7 @@ const TRANSIENT = new Set(['cave', 'vein', 'lava', 'mob']);
 const SOURCE_MOBS = new Set(['minecraft:blaze', 'minecraft:enderman']);
 const SPAWNER = 'minecraft:spawner';
 // Biomes a need goes back to, from a survey row or the biome the body stands in: endermen are the warped forest's usual
-// mob (pearls). Seven-rods scouts lost a forest once it left the 96-block Nether view. One row per 32-block cell (as structures), at
-// most MAX_BIOME_SIGHTINGS (the oldest goes first), so a long walk through a forest cannot push out a fortress.
+// mob (pearls). One row per 32-block cell, at most MAX_BIOME_SIGHTINGS, so a long walk cannot push out a fortress.
 export const REMEMBERED_BIOMES = new Set(['minecraft:warped_forest']);
 const MAX_BIOME_SIGHTINGS = 4;
 // Points of interest villages generate: a bell, beds and villager workstations. One alone is no village (a player
@@ -31,8 +30,7 @@ const EYE_HEIGHT = 1.62;
 // ObservationVisibility puts a direction in view when its dot product with the view vector is at least 0.25.
 const VIEW_DOT = 0.25;
 // What a body moves by itself between two samples, per tick: sprint-jumping on ice stays under 1 horizontally, a
-// jump rises 1.25 and stairs about 0.3 a tick, terminal falling speed is 3.92. Faster gaps need riding, gliding,
-// a fluid current or a launch (knockback, explosion) to explain them, and even those stay under 5 a tick.
+// jump rises 1.25 and stairs about 0.3 a tick, terminal falling speed is 3.92.
 const WALK = Object.freeze({ horizontal: 1, riseOnce: 1, rise: 0.6, fall: 4 });
 const CARRIED = Object.freeze({ horizontal: 5, vertical: 4 });
 // Velocity (blocks a tick) at either end of a gap that shows the body was launched rather than walking.
@@ -89,8 +87,7 @@ function carriedBy(body, velocity) {
 
 /**
  * Classifies one sample against the last one without changing anything. continuity is 'same' (one motion), 'break'
- * (death, or a teleport the player saw), or 'gap' (movement the samples cannot explain: uncertain, so never counted as
- * travel or climb). groundY is the block Y it stands on, null without positive grounding evidence.
+ * (death, or a teleport the player saw), or 'gap' (movement the samples cannot explain: never counted as travel or climb).
  */
 export function classifySample(search, observation, position, tick) {
 	if (lifecycleBreak(observation)) return { continuity: 'break', ended: true, groundY: null, standing: false, feetY: position.y, tick };
@@ -214,8 +211,7 @@ export function recordLook(search, { x, y, z, yaw, pitch, range, tick }) {
 
 /**
  * Keeps what passive sightings and survey rows showed, with position: structures, portals, bells, beds and villager
- * workstations, possibly player-built clusters, roomy caves, exposed ore veins and lava. Biomes and other
- * notable blocks stay in their own results.
+ * workstations, possibly player-built clusters, roomy caves, exposed ore veins and lava.
  */
 export function recordSightings(search, sighted, tick, blockAt = () => undefined, seen = {}) {
 	const rows = (kind) => Array.isArray(sighted[kind]) ? sighted[kind].filter((row) => row !== null && typeof row === 'object') : [];
@@ -314,8 +310,7 @@ const SAME_BLOCK = Object.freeze({ vein: (row, blockId) => blockId.replace(':dee
 
 /**
  * Withdraws vein, lava, point-of-interest and portal sightings whose own block a direct observation or a break at
- * least as new shows as something else. blockAt(x, y, z) returns { blockId, tick } or undefined. A vein's other members
- * are announced again by the next row that sees them.
+ * least as new shows as something else. blockAt(x, y, z) returns { blockId, tick } or undefined.
  */
 export function contradictSightings(search, blockAt) {
 	for (const [key, row] of search.sightings) {
@@ -342,9 +337,7 @@ export function recordPlacement(search, { x, y, z, blockId }, placed = true) {
 
 /**
  * Whether a sighted row shows only what the agent placed: a point of interest at a placed cell of the same block, or a
- * built cluster whose seen cell is (within a block, height included) a placed cell, whose every listed block id the
- * agent placed within its extent, and with at least as many such placed blocks as the extent is wide. Anything less
- * certain stays a sighting. placed is a Map or array of { x, y, z, blockId }.
+ * built cluster whose seen cell, listed blocks and extent the agent placed. Anything less certain stays a sighting.
  */
 export function ownSighting(kind, row, placed) {
 	const rows = placed instanceof Map ? [...placed.values()] : placed ?? [];
@@ -522,8 +515,7 @@ export function finishTravel(travel, search, terminal = null) {
 
 /**
  * Reconciles an authoritative terminal sample taken in the same tick as the last ingested one: its position replaces
- * that sample's, its grounding too when it states one. The last sample's ground change is undone first, so it is not
- * counted twice. Without a grounding fact of its own, the terminal keeps the last sample's only at the same position.
+ * that sample's, and the last sample's ground change is undone first, so it is not counted twice.
  */
 function sameTickTerminal(travel, terminal) {
 	const previous = travel.before?.sample;

@@ -1,8 +1,8 @@
 export const CONTEXT_PRICE_USD = Object.freeze({ input: 2e-6, cacheRead: 0.2e-6, cacheWrite: 8e-6, output: 20e-6 });
 
-/** Rent before buying: fund elective replacement writes from already billed context reads.
- * A replacement's actual first-call write settles its quote. Unexpected write growth becomes
- * debt, so it cannot finance another reset. This bounds overhead; it does not promise neutrality.
+/**
+ * Rent before buying: fund elective replacement writes from already billed context reads.
+ * Unexpected write growth becomes debt, so it cannot finance another reset.
  */
 export class HandoffBudget {
 	#credit = 0;
@@ -39,9 +39,8 @@ export class HandoffBudget {
 	}
 
 	quote(payloadBytes) {
-		// The previous measured first write includes actual prefix reuse and provider overhead.
-		// Charge positive payload growth at one token per UTF-8 byte; do not assume shrinking
-		// text or a new process will improve cache reuse. Any remaining miss is settled as debt.
+		// The previous measured first write includes actual prefix reuse and provider overhead. Charge positive payload
+		// growth at one token per UTF-8 byte; any remaining miss is settled as debt.
 		const estimatedWriteUsd = this.#measurement === null ? Infinity : this.#measurement.writeUsd
 			+ Math.max(0, payloadBytes - this.#measurement.payloadBytes) * CONTEXT_PRICE_USD.cacheWrite;
 		return { estimatedWriteUsd, creditUsd: this.#credit,

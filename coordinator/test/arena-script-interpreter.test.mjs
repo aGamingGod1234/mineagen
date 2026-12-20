@@ -482,7 +482,7 @@ test('resets per-slice loop budget after each valid command result while retaini
 });
 
 test('a loop alternating failed mines on cleared blocks yields to the model', () => {
-	// Seen live: a program mined (-3,17,-8) and (-3,16,-8) in turn after both were air,
+	// A program mined (-3,17,-8) and (-3,16,-8) in turn after both were air,
 	// several times a second, and nothing stopped it.
 	const vm = interpreter(`
 		program.onUnhandledAttention("continue_and_notify");

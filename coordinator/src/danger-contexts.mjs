@@ -5,9 +5,8 @@ const bare = (id) => (typeof id === 'string' ? id.replace(/^minecraft:/, '') : '
 const DAY_TICKS = 24_000;
 
 /**
- * Danger kinds. `senses` are reflex condition types that react to it whatever their mob/projectile filter (a filter, when
- * present, must name one of the danger's mobs or projectiles); `filtered` count only with such a filter.
- * `actions` are the reflex actions a player-speed answer to it could use.
+ * Danger kinds. `senses`: reflex condition types that react to it whatever their mob/projectile filter; `filtered`: only
+ * with a filter naming one of its mobs or projectiles. `actions`: reflex actions a player-speed answer to it could use.
  */
 export const DANGERS = Object.freeze({
 	melee: { label: 'melee hits', senses: ['target_in_reach', 'hostile_near', 'attacked_from_behind'], filtered: ['exposed'], actions: ['attack', 'step_back', 'shield', 'take_cover', 'sprint_away'] },
@@ -16,7 +15,7 @@ export const DANGERS = Object.freeze({
 	fireballs: { label: 'fireballs', senses: ['fireball_incoming', 'incoming_projectile'], filtered: ['hostile_near', 'exposed'], actions: ['deflect', 'shield', 'sprint_away', 'take_cover'], projectiles: ['fireball', 'small_fireball', 'dragon_fireball'] },
 	lava: { label: 'lava contact', senses: ['in_lava', 'lava_near', 'lava_flowing'], filtered: [], actions: ['leave_lava', 'place_block', 'step_back', 'stop'] },
 	// Its own entry so an in_lava rule does not read as covering it: lava kills in about 2.5 s after contact, and only
-	// lava_flowing fires before contact (d24: Sol armed in_lava alone at a pool and died to a flow it saw 3 s ahead).
+	// lava_flowing fires before contact.
 	flow: { label: 'lava flow before contact', senses: ['lava_flowing'], filtered: [], actions: ['leave_lava', 'place_block'] },
 	burning: { label: 'burning', senses: ['on_fire', 'in_fire'], filtered: [], actions: ['leave_fire', 'place'] },
 	falls: { label: 'falls and knockback off edges', senses: ['falling', 'edge_near'], filtered: [], actions: ['place', 'sneak', 'step_back', 'away_from_edge'] },

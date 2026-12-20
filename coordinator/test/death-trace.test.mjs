@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { AgentRegistry } from '../src/agent-registry.mjs';
 import { FakePlanner, factToWireObservation, eventually, start, DEATH } from './fixtures/dynamic-main-fixture.mjs';
 
-// Production coordinator with a fake bridge and planner: a goal_control dead receipt writes one agent_death trace row
-// joining the server's cause facts with the last observed health, position and hunger.
+// Production coordinator with a fake bridge and planner.
 test('a death writes an agent_death trace row with its cause and the last seconds observed', async () => {
 	const rows = [], registry = new AgentRegistry();
 	const traceWriter = { write: (event, fields) => { rows.push({ event, ...fields }); } };

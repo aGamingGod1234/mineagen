@@ -5,8 +5,8 @@ import { goalSpecFingerprint } from '../src/goal-spec.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { countSkillDurationMs } from '../src/plan-count.mjs';
 
-// d41-big rods review: a held count fight outlived the planner's tool lease (timeoutMs + 5 s) and the turn failed
-// PLANNING_LEASE_EXPIRED 20-25 s in. The lease now mirrors the body's 180-600 s clamp; a plan-count conversion extends it.
+// A held count fight can outlive the planner's tool lease (timeoutMs + 5 s): the lease mirrors the body's 180-600 s
+// clamp, and a plan-count conversion extends it.
 const BLAZE = '33333333-3333-3333-3333-333333333333';
 const fields = { originalRequest: 'get 6 blaze rods', predicate: { type: 'inventory_contains', itemId: 'minecraft:blaze_rod', count: 6 }, createdAtTick: 10 };
 const record = () => ({ agentId: 'agent-a', provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', serviceTier: 'default',

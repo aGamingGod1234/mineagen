@@ -117,9 +117,8 @@ export class MinecraftAgentWorkspace {
 		const signal = this.#preparationSignal;
 		signal?.throwIfAborted();
 		const pending = this.fs[method](...args);
-		// Reads and recursive creation of these fixed directories can finish late
-		// without overwriting a successor. Keep file mutations serialized until
-		// the OS operation settles; aborting a Promise does not cancel a rename.
+		// Reads and recursive creation of these fixed directories can finish late without overwriting a successor. Keep file
+		// mutations serialized until the OS operation settles; aborting a Promise does not cancel a rename.
 		const result = signal && ['readFile', 'readdir', 'mkdir'].includes(method)
 			? await abandonablePreparationRead(pending, signal)
 			: await pending;
@@ -266,9 +265,8 @@ export class MinecraftAgentWorkspace {
 	async #commitSourceAuthHash(hash, mutate = async () => {}) {
 		const signal = this.#preparationSignal;
 		signal?.throwIfAborted();
-		// prepare's queue owns this bounded auth/ownership commit. Once it starts,
-		// finish both durable and in-memory bookkeeping before surfacing cancellation;
-		// otherwise a successful auth rename looks like an independent login on retry.
+		// prepare's queue owns this bounded auth/ownership commit. Once it starts, finish both durable and in-memory bookkeeping
+		// before surfacing cancellation; otherwise a successful auth rename looks like an independent login on retry.
 		this.#preparationSignal = null;
 		try {
 			await mutate();
