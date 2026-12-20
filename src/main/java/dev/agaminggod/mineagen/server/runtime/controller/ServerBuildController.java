@@ -130,7 +130,7 @@ public final class ServerBuildController implements ServerController {
 	static final int SURVEY_LOOKS = 12;
 	static final int MAX_WALKS = 16;
 	static final int CELL_TICKS = 80;
-	static final double HOSTILE_RANGE = 10.0D;
+	static final double HOSTILE_RANGE = ThreatPerception.BUILD_MOB_RANGE;
 	static final int DEFAULT_PILLAR = 4;
 	static final int DEFAULT_BRIDGE = 32;
 	static final int MAX_RELOCATIONS = 3;
