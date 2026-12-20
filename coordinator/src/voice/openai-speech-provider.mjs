@@ -91,8 +91,7 @@ class SpeechClient {
 				: response.status === 429 ? `${prefix}_RATE_LIMITED` : `${prefix}_PROVIDER_ERROR`;
 			const error = failure(code, `OpenAI speech failed with HTTP ${response.status}`);
 			error.retryAfter = response.headers?.get?.('retry-after');
-			// No caller reads this body. Release it without waiting for a remote drain, which can stall past the timeout
-			// or replace the typed error, as the Fish and Deepgram providers do.
+			// No caller reads this body: release it without waiting for a remote drain, which can stall past the timeout.
 			try { Promise.resolve(response.body?.cancel?.()).catch(() => {}); } catch { /* preserve the HTTP error */ }
 			controller.abort(error);
 			throw error;

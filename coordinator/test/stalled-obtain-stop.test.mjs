@@ -88,7 +88,6 @@ test('an obtain whose walk loops for 3 min of game time hands back SEARCH_STALLE
 		assert.equal(settled.stoppedLeg.actionId, cancels[0].payload.actionId);
 		assert.equal(settled.stoppedLeg.cancel, 'CANCELLED');
 		assert.ok(traces.some(({ event, state }) => event === 'native_stalled_leg_cancelled' && state === 'CANCELLED'));
-		// Called again as the message says, obtain starts a fresh search: the body is free.
 		const before = run.bridge.sent.length;
 		let second = null;
 		again().then((value) => { second = value; }, (error) => { second = { error: String(error?.code ?? error) }; });

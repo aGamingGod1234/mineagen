@@ -78,7 +78,6 @@ test('the 220-byte route preserves UTF-8 ellipsis and fortress progress when cli
 });
 
 // Scout-shaped inventory variant: a shield and ample plain blocks do not count as worn gold.
-// This is a constructed route case, not a replay or a survival claim about the recorded scout.
 const scoutInventory = [item('diamond_pickaxe', 1, 0), item('iron_pickaxe', 1, 1), item('shield', 1, 'offhand'), item('cobblestone', 990, 2)];
 for (const [name, observation, expected] of [
 	['no gold', sample(), optional],

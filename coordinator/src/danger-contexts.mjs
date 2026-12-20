@@ -243,7 +243,6 @@ export class ContextEntryTracker {
 		for (const context of contexts) {
 			const spec = CONTEXTS[context];
 			// A respawn lists what the place holds now (time of day, mobs present), since the body starts over there.
-			// Low health lists the mobs present too; other contexts list what they hold, mobs in view or not.
 			const dangers = context === 'respawn' ? currentDangers(observation, active)
 				: context === 'low_health' ? currentDangers(observation, new Set([context]))
 				: currentDangers({ ...observation, player: { ...observation?.player, threats: [] }, entities: [] }, new Set([context]));

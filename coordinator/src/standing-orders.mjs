@@ -37,7 +37,7 @@ export class StandingOrderBook {
 		).join('; ') || null;
 	}
 
-	/** Install or replace one order. Compiles the condition first so a bad order never replaces a good one. */
+	/** Compiles the condition first so a bad order never replaces a good one. */
 	set(agentId, { id, template, when, source, parameters, maxActions, timeoutMs, guard = false, ttlS = DEFAULT_STANDING_TTL_S, goalRevision, goalText }) {
 		const compiled = compileProgramPrecondition(when);
 		const evaluate = preconditionEvaluator(compiled, parameters);

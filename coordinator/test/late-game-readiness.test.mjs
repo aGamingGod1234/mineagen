@@ -6,7 +6,6 @@ import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { endKit, endKitNote } from '../src/end-readiness.mjs';
 import { immutableGoalSpec } from './fixtures/dynamic-main-fixture.mjs';
 
-// The late-game contract, part B: the End readiness note.
 const item = (id, count = 1, slot) => ({ itemId: `minecraft:${id}`, count, ...(slot === undefined ? {} : { slot }) });
 const FULL = [item('bow'), item('arrow', 40), item('iron_chestplate', 1, 'chest'), item('iron_boots', 1, 'feet'), item('cooked_beef', 20),
 	item('cobblestone', 64), item('water_bucket'), item('white_bed'), item('iron_pickaxe'), item('ender_eye', 3)];
@@ -26,17 +25,14 @@ test('the head stays "enter the End portal" whatever is missing (non-gating)', (
 	for (const items of [[], [item('bow')], FULL.filter(i => i.itemId !== 'minecraft:water_bucket'), [item('string', 3), item('stick', 3), item('bucket')]]) {
 		assert.match(route(sample(items)), /^usual next step: enter the End portal[ ;(]/);
 	}
-	// And at the frames with eyes in hand, setting them stays first.
 	const frames = Array.from({ length: 12 }, (_, x) => ({ blockId: 'minecraft:end_portal_frame', x, y: 30, z: 0, state: { eye: 'false' } }));
 	assert.match(route(sample([item('ender_eye', 12)], { blocks: frames })), /^usual next step: set the ender_eyes in the empty End portal frames/);
 });
 
 test('names only in-reach fixes; anything else is only counted as missing', () => {
-	// No inputs held or in view: nothing to do about it here, so no fix.
 	const bare = endKit(sample([item('iron_pickaxe')], { blocks: [PORTAL] }));
 	assert.deepEqual(bare.fixes, []);
 	assert.ok(bare.missing.some(m => /^bow/.test(m)) && bare.missing.includes('water bucket') && bare.missing.includes('bed'));
-	// Inputs held or in view: the fix is named.
 	const reach = endKit(sample([item('bow'), item('arrow', 4), item('flint', 8), item('feather', 8), item('stick', 4), item('bucket'), item('red_wool', 3),
 		item('porkchop', 6), item('iron_pickaxe'), item('iron_ingot', 8)], { blocks: [PORTAL, { blockId: 'minecraft:water', x: 3, y: 30, z: 0 }, { blockId: 'minecraft:stone_bricks', x: 2, y: 30, z: 0 }] }));
 	assert.deepEqual(reach.fixes, ['obtain arrow count 35', 'obtain iron_chestplate, then equip_item it', 'obtain cooked_porkchop count 6', 'obtain cobblestone count 32', 'obtain water_bucket', 'obtain red_bed']);
@@ -89,7 +85,6 @@ test('a water bucket only in the backpack is no fall catch: the kit names it and
 	const kit = endKit(sample(stored));
 	assert.deepEqual(kit.missing, ['water bucket on the hotbar (it is in inventory slot 20, where the fall catch cannot use it)']);
 	assert.deepEqual(kit.fixes, ['select_tool sourceSlot 20 hotbarSlot 0 for the water_bucket']);
-	// On the hotbar, in the offhand or held: nothing to say.
 	for (const slot of [3, 'offhand', 'mainhand']) assert.deepEqual(endKit(sample(FULL.map(i => i.itemId === 'minecraft:water_bucket' ? { ...i, slot } : i))).missing, []);
 	const o = inv => ({ ready: true, inventory: inv });
 	assert.equal(waterBucketPlace(o({ items: [item('bucket'), item('stick', 1, 2)] })).place, 'empty');

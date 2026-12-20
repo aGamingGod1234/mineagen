@@ -291,7 +291,7 @@ function resolved(entry) { return entry.source === 'server_action_result' || ent
 function unresolved(entry) { return entry.kind === 'receipt' && !resolved(entry); }
 /**
  * Older builds journaled actions that never reached the bridge as unknown outcomes. They are settled: rewrite them
- * as not-sent history, and drop the ones that had already aged out of history into recovery. True when any changed.
+ * as not-sent history.
  */
 function resolveLegacyNotSent(state) {
 	const legacy = (entry) => entry.source === 'coordinator_uncertain' && NOT_SENT_STATES.has(entry.reasonCode);

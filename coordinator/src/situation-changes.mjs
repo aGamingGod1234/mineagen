@@ -1,5 +1,5 @@
 // One compact line of what materially changed since the last wake the model actually received, built only from facts
-// a player sees (F3, the HUD, their own inventory, what is in view). It names changes and never suggests a response.
+// a player sees. It names changes and never suggests a response.
 
 import { dayPhase } from './situation-facts.mjs';
 
@@ -11,8 +11,7 @@ export const STRATEGY_POINTER_FIELD = 'strategy';
 const REPEAT_COOLDOWN_MS = 60_000;
 // About three hearts, or three food points: a drop a player notices on the HUD at once.
 const LARGE_DROP = 6;
-// Food thresholds from the game's own rules: healing from food needs 18+, sprinting needs more than 6. Both hold whatever
-// the gamerules say: below 18 food never heals, so the line needs no hidden setting.
+// Healing from food needs 18+, sprinting needs more than 6, whatever the gamerules say.
 const HEALING_FOOD = 18;
 const SPRINT_FOOD = 7;
 const MAX_LOST_LISTED = 6;
@@ -54,8 +53,7 @@ function nightSide(dayTime) {
 export function situationSnapshot(observation) {
 	const world = observation?.world, player = observation?.player;
 	if (typeof world?.dimension !== 'string' || player === null || typeof player !== 'object' || player.dead === true || observation.ready === false) return null;
-	// Only what the HUD and screen show: the sky's phase only under open sky (no clock), the biome only where F3 shows it,
-	// and hearts rounded up the way the HUD draws them.
+	// Only what the HUD and screen show: the sky's phase only under open sky (no clock), hearts rounded up the way the HUD draws them.
 	const skyVisible = world.dimension === 'minecraft:overworld' && player.skyOpen === true;
 	const biome = typeof world.biome === 'string' && world.reducedDebugInfo !== true ? world.biome : null;
 	const hearts = (value) => (Number.isFinite(value) ? Math.ceil(value) : null);
@@ -94,10 +92,7 @@ function itemList(ids) {
 	return named.length <= MAX_LOST_LISTED ? named.join(', ') : `${named.slice(0, MAX_LOST_LISTED).join(', ')} +${named.length - MAX_LOST_LISTED} more`;
 }
 
-/**
- * Changes between two snapshots, in a fixed order, never what to do about them. died marks a death since the baseline
- * (a full health bar and an empty inventory); hpReported, healingReported and lavaReported skip what the wake reports itself.
- */
+/** died marks a death since the baseline; hpReported, healingReported and lavaReported skip what the wake reports itself. */
 export function situationChanges(before, after, { died = false, hpReported = false, healingReported = false, lavaReported = false, uncoveredReported = false } = {}) {
 	const changes = [];
 	const add = (kind, text) => changes.push({ kind, text });

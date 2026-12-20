@@ -427,7 +427,6 @@ export class ObservedMemoryStore {
 		return { sightings: [...scope.search.sightings.values()].map((row) => ({ ...row })), blocks, placed: [...scope.search.placed.values()],
 			trail: [...scope.search.trail.values()].map(({ x, z }) => ({ x, z })), tick: scope.tick };
 	}
-	/** Blocks the agent placed in the observation's world and dimension, as { x, y, z, blockId }. */
 	ownPlacements(agentId, observation) {
 		const scope = this.#agents.get(agentId)?.scopes.get(scopeKey(observationWorldId(observation), observationDimension(observation)));
 		return scope ? [...scope.search.placed.values()] : [];
@@ -439,7 +438,6 @@ export class ObservedMemoryStore {
 		const scope = agent?.scopes.get(scopeKey(worldId ?? current?.worldId, dimension ?? current?.dimension));
 		return scope ? footings(scope.search, blockLookup(scope)) : [];
 	}
-	/** Records one completed survey attempt at the pose and range the server reported, and the structures it returned. */
 	recordSurvey(agentId, observation, { attempt = null, survey = null } = {}) {
 		const agent = this.#agents.get(agentId);
 		const scope = agent?.scopes.get(scopeKey(observationWorldId(observation), observationDimension(observation)));

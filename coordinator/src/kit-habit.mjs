@@ -92,12 +92,12 @@ export function ironReserved(items, { environment = process.env, fullTrip = fals
 		+ Math.max(0, wanted - buckets) * 3 + (reentry || has(/^minecraft:flint_and_steel$/) ? 0 : 1);
 }
 
-/** MINEAGEN_REKIT=off turns the re-kit changes off (an A/B round's off arm); they are on otherwise. */
+/** MINEAGEN_REKIT=off turns the re-kit changes off; they are on otherwise. */
 export function rekitEnabled(environment = process.env) {
 	return getSwitch('kit.rekit', environment).value;
 }
 
-/** MINEAGEN_IRON_TRIP_ARMOUR=off turns the iron trip's chestplate top-up off (an A/B round's off arm); it is on otherwise. */
+/** MINEAGEN_IRON_TRIP_ARMOUR=off turns the iron trip's chestplate top-up off; it is on otherwise. */
 export function ironTripArmourEnabled(environment = process.env) {
 	return getSwitch('kit.ironTripArmour', environment).value;
 }
@@ -242,7 +242,7 @@ export function nextKitStep(o, { reserved = null, topUp = false, triedIronLevel 
 	return null;
 }
 
-/** MINEAGEN_KIT_HABIT=off turns the habit off (an A/B round's off arm); it is on otherwise. */
+/** MINEAGEN_KIT_HABIT=off turns the habit off; it is on otherwise. */
 export function kitHabitEnabled(environment = {}) {
 	return getSwitch('kit.habit', environment).value;
 }
