@@ -146,6 +146,15 @@ test('a refused or NOT_STARTED call neither takes a stopped order up nor counts 
 	assert.equal(ledger.stoppedOrder('a', 1).why, 'to the drops');
 });
 
+test('a hand-back that names no stopper is filed at once, not when its action ends', () => {
+	const ledger = new OrderLedger({ now: clock().now });
+	const craft = ledger.begin('a', { goalRevision: 1, verb: 'craft', target: { recipeId: 'minecraft:stick' }, why: 'x' });
+	const running = { actionId: 'act-1', result: new Promise(() => {}) };
+	ledger.called('a', craft, { state: 'RUNNING', actionId: 'act-1', interruptedBy: 'fork' }, false, running);
+	assert.equal(ledger.end('a', craft, { result: { state: 'CANCELLED', reasonCode: 'ACTION_CANCELLED' } }), null, 'already filed as a plain failure');
+	assert.deepEqual(ledger.entries('a'), []);
+});
+
 test('a death keeps the order for the next life; removal forgets it', () => {
 	const ledger = new OrderLedger({ now: clock().now });
 	const walk = started(ledger, { goalRevision: 1, verb: 'travel_to', target: { x: 5, y: 64, z: 5 }, why: 'home' });
@@ -316,7 +325,20 @@ test('switch on: a foreground craft danger hands back is filed by how its action
 	await cancelling;
 	await h.moveOn(GRACE_ORDERS);
 	const offered = h.view().stoppedOrder;
-	assert.deepEqual([offered?.verb, offered?.target?.recipeId, offered?.stoppedBy], ['craft', 'minecraft:wooden_pickaxe', 'danger'], 'the finished craft is not offered; the one stopped to deal with danger is');
+	assert.deepEqual([offered?.verb, offered?.target?.recipeId, offered?.stoppedBy, offered?.reasonCode], ['craft', 'minecraft:wooden_pickaxe', 'danger', undefined],
+		'the one stopped to deal with danger is offered, under the hand-back (which has no code), not the ACTION_CANCELLED its action ended with');
+});
+
+test('switch on: a find danger hands back is offered even when the leg it handed back then finishes', async t => {
+	const h = await harness(t, 'on');
+	h.runtime.interruptBlockingTool(record.agentId, { armNext: true });
+	const handed = await h.run(normalizeMinecraftToolCall('do_step', { verb: 'find', target: { block: 'iron_ore' }, why: 'iron' }));
+	assert.deepEqual([handed.state, handed.reasonCode, handed.interruptedBy], ['RUNNING', 'FIND_DANGER', 'danger'], 'one leg of the search runs on');
+	await h.end(handed.actionId, 'SUCCEEDED', 'ARRIVED');
+	await h.moveOn(GRACE_ORDERS);
+	const offered = h.view().stoppedOrder;
+	assert.deepEqual([offered?.verb, offered?.target?.block, offered?.stoppedBy, offered?.reasonCode], ['find', 'minecraft:iron_ore', 'danger', 'FIND_DANGER'],
+		'the leg arriving is not the block found');
 });
 
 test('an oversized observe result keeps stoppedOrder when it is compacted', () => {

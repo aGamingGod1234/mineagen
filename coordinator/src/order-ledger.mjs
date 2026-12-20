@@ -130,9 +130,9 @@ export class OrderLedger {
 	}
 
 	/** Who is about to stop the running order (a cancel or a replacement): its end is put down to them. */
-	stopping(agentId, id, by) {
+	stopping(agentId, id, by, reasonCode = undefined) {
 		const order = this.#agents.get(agentId)?.current.get(id);
-		if (order !== undefined && order.by === null) order.by = by;
+		if (order !== undefined && order.by === null) Object.assign(order, { by }, reasonCode === undefined ? {} : { byCode: reasonCode });
 	}
 
 	/** The order ended with result (a terminal receipt), or with error when its call threw. Returns how it was filed. */
@@ -141,7 +141,8 @@ export class OrderLedger {
 		const order = book?.current.get(id);
 		if (order === undefined) return null;
 		book.current.delete(id);
-		const reasonCode = result?.reasonCode ?? error?.code ?? null;
+		// A hand-back that put the order down names it, even with no code: not the ACTION_CANCELLED its action ended with.
+		const reasonCode = order.byCode !== undefined ? order.byCode : result?.reasonCode ?? error?.code ?? null;
 		// A cancel counts only when the step ended cancelled: one that failed or lost the race to another end left it running.
 		// A reflex or standing order that sent the cancel the step ended with names itself, ahead of an earlier cancel.
 		const named = result?.state === 'CANCELLED' && /^(?:reflex|standing):/.test(result.cancelledBy ?? '');
@@ -151,7 +152,7 @@ export class OrderLedger {
 		else if (stopper === 'model') return 'changed';
 		else by = stopper ?? (error !== null && LIFECYCLE_CODES.has(error?.code) ? 'lifecycle' : stoppedBy(result));
 		if (by === null) return result?.state === 'SUCCEEDED' || result?.held >= result?.asked ? 'finished' : 'failed';
-		const { admitted: _admitted, cancelBy: _cancelBy, ...kept } = order;
+		const { admitted: _admitted, cancelBy: _cancelBy, byCode: _byCode, ...kept } = order;
 		book.entries.push({ ...kept, status: 'stopped', by, reasonCode, stoppedAt: this.#now(), laterOrders: 0,
 			...(Number.isFinite(result?.held) && Number.isFinite(result?.asked) ? { held: result.held, asked: result.asked } : {}) });
 		while (book.entries.length > KEPT) book.entries.shift();
@@ -189,9 +190,10 @@ export class OrderLedger {
 
 	/**
 	 * The step's call returned result; returns admitted. A background step the body is running (admitted) ends later. A
-	 * foreground step handed back while its action runs on (danger, an ore lead; active is the runtime's running action)
-	 * is put down to what handed it back and filed when that action ends, so a craft that then finishes is not offered.
-	 * Any other call ends here. A refused call threw instead; a NOT_STARTED one never reached the body, so it is dropped:
+	 * foreground step that is one body action (craft, smelt: active is the runtime's running action, null for any other
+	 * step) handed back by a stop while that action runs on (danger, an ore lead) is put down to that stop, with its code,
+	 * and filed when the action ends, so a craft that then finishes is not offered. A find, gather, obtain or repair hands
+	 * back one leg of a larger step, which ends here like any other call: the leg finishing does not finish the step. A refused call threw instead; a NOT_STARTED one never reached the body, so it is dropped:
 	 * it is not a step begun and not an order to offer back.
 	 */
 	called(agentId, id, result, admitted, active = null) {
@@ -200,9 +202,9 @@ export class OrderLedger {
 		if (answered && result.state === 'NOT_STARTED') { this.#agents.get(agentId)?.current.delete(id); return admitted; }
 		if (admitted || answered) this.admit(agentId, id);
 		if (admitted) return admitted;
-		if (answered && RUNNING_STATES.has(result.state) && typeof result.actionId === 'string' && active?.actionId === result.actionId && typeof active.result?.then === 'function') {
-			const by = stoppedBy(result);
-			if (by !== null) this.stopping(agentId, id, by);
+		const by = answered ? stoppedBy(result) : null;
+		if (by !== null && RUNNING_STATES.has(result.state) && typeof result.actionId === 'string' && active?.actionId === result.actionId && typeof active.result?.then === 'function') {
+			this.stopping(agentId, id, by, typeof result.reasonCode === 'string' ? result.reasonCode : null);
 			active.result.then((ended) => this.end(agentId, id, { result: ended }), (error) => this.end(agentId, id, { error }));
 			return admitted;
 		}
