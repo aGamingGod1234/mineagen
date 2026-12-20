@@ -8,7 +8,7 @@ import { countSkillDurationMs } from '../src/plan-count.mjs';
 import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 import { CONFIRM_MS, blazeHold, holdCancelRefusal } from '../src/spawner-hold.mjs';
 
-// Wall breaker rods, contract H11-H12: the model's own cancel or replace of a blaze spawner hold is confirmed by repeating it.
+// The model's own cancel or replace of a blaze spawner hold is confirmed by repeating it.
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const hold = { actionId: 'a1', actionType: 'fight_until', arguments: { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 7 }, dimension: 'minecraft:the_nether' };
 

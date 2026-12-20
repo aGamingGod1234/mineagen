@@ -8,7 +8,7 @@ import { PREPARATION_ALLOWANCE_USD } from './spend-gate.mjs';
 
 /** Provider rows whose usage counters could not attribute tokens to the call (for example a cut-off Codex turn). */
 export const UNMETERED_USAGE_STATUSES = new Set(['missing', 'baseline_unknown', 'counter_reset']);
-/** Held for both judgments until play ends: two Codex Sol judge attempts at their reserved bound. */
+/** Held for both judgments until play ends: two judge attempts at their reserved bound. */
 export const JUDGE_ALLOWANCE_USD = 2;
 export const DEFAULT_JUDGE_ATTEMPT_RESERVE_USD = 0.25;
 /** The gate refuses a call whose worst case does not fit, so the last few dollars of a run's budget are headroom, not play. */
@@ -86,10 +86,7 @@ export function runSpendUsd(run, { reserveUsd, judgeAttemptReserveUsd = DEFAULT_
 
 /**
  * Provider turns whose usage was never metered. Only thread-counter providers (Codex) meter through these rows; Claude
- * meters every call in the trace and reports its turn rows as counter-missing, so they are not unmetered calls.
- * A cut-off turn (a death cancels it before any usage update) is metered after all once its thread's cumulative counter
- * is read again: that reading, and so the thread total, already holds whatever the turn spent. Only a counter reset
- * can lose spend without a later reading showing it.
+ * meters every call in the trace. Only a counter reset can lose spend without a later reading showing it.
  */
 export function unmeteredProviderCalls(traceRows, providerRows) {
 	if (traceRows.some(r => r.event === 'native_model_call' && providerCallTokens(r))) return 0;
@@ -127,9 +124,8 @@ export function liveSpendUsd({ traceRows = [], providerRows = [], profile, reser
 }
 
 /**
- * Budget ledger: a launch reserves its allowance first and settles to the actual charge afterwards.
- * With a file, the ledger is shared by every invocation that names it, so train and held-out runs share one cap.
- * Reservations left by a crashed invocation stay charged until someone settles them.
+ * Budget ledger: a launch reserves its allowance first and settles to the actual charge afterwards. With a file, every
+ * invocation that names it shares one cap. Reservations left by a crashed invocation stay charged until someone settles them.
  */
 export class SpendLedger {
 	#file; #entries = {}; #lockTimeoutMs; #seed;

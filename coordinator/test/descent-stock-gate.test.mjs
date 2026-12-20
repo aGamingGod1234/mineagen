@@ -5,10 +5,7 @@ import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { immutableGoalSpec } from './fixtures/dynamic-main-fixture.mjs';
 
-// stock.descentGate: in 6 of 7 fresh games of 27 Nov the route said "obtain cooked meat ... before going down" on the
-// surface and the model went down anyway (one game with its kit held at 63 of 320 points: obtain iron_pickaxe; another
-// for the kit's iron at 3 points: obtain iron_ingot), built the portal underground where stock.portalGate is off, and
-// entered the Nether with 1 to 8 food. A call that goes down now runs the food obtain first, twice per life at most.
+// stock.descentGate: a call that goes down runs the food obtain first, twice per life at most.
 
 const record = { agentId: 'descent-gate', provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', goalRevision: 1 };
 const sample = (extra = {}) => ({ ready: true, observedAtEpochMs: Date.now(), world: { worldId: 'w', dimension: 'minecraft:overworld' },

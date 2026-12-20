@@ -205,7 +205,6 @@ test('older failed receipts of an owed result are capped at 8 beside its newest 
 });
 
 test('86 owed danger wakes from a long step stay in order and the wake stays bounded', () => {
-	// Fresh r5: a 13.7 min obtain kept the model's turn open; 86 owed wakes reached the model at its end in one 1 MB wake.
 	const world = (sequence) => ({ blocks: Array.from({ length: 120 }, (_, x) => ({ x: x + sequence, y: 64, z: sequence, blockId: 'minecraft:stone' })),
 		entities: Array.from({ length: 12 }, (_, index) => ({ uuid: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, type: 'minecraft:zombie', x: index + sequence, y: 64, z: 0, distance: 8 + index })),
 		inventory: { items: Array.from({ length: 30 }, (_, slot) => ({ slot, itemId: 'minecraft:cobblestone', count: 64 - slot })) } });
@@ -227,7 +226,6 @@ test('86 owed danger wakes from a long step stay in order and the wake stays bou
 });
 
 test('owed history past 16 KB shortens its oldest non-danger entries first and keeps every threat row and failure', () => {
-	// Decision logs from 24 Nov on: 49 of 334 wakes carrying owed history held over 16 KB of it, up to 155 KB.
 	const watched = (sequence) => Array.from({ length: 10 }, (_, index) => ({ uuid: `00000000-0000-4000-8000-${String(sequence * 100 + index).padStart(12, '0')}`,
 		type: 'minecraft:blaze', distance: 12 + index, bearing: index * 10, signals: ['ranged_sight'], lineOfSight: true, risk: 65.4, expectedHitDamage: 6 }));
 	const attention = (sequence) => ({ goalRevision: 1, priority: 'urgent', trigger: 'attention', nativeEvent: { event: 'observation', trigger: 'attention', eventSequence: sequence,
@@ -269,8 +267,6 @@ test('owed history past 16 KB shortens its oldest non-danger entries first and k
 });
 
 test('a long fight lists each mob once in its shortened owed entries, with sightings, latest distance and the hits it landed', () => {
-	// Decision logs from 24 Nov on: after shortening, threat rows were the largest part of 23 of 48 owed lists still over
-	// 16 KB, the same few mobs repeated in every entry.
 	const blaze = (index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
 	const rows = (sequence) => Array.from({ length: 8 }, (_, index) => ({ uuid: blaze(index), type: 'minecraft:blaze', distance: 20 - (sequence % 7) - index,
 		bearing: index * 40, signals: index === 0 && sequence > 20 ? ['ranged_sight', 'targeting'] : ['ranged_sight'], targeting: index === 0 && sequence > 20,

@@ -5,8 +5,7 @@ import { checkedObtainBody, keepKit } from './helpers/checked-body.mjs';
 
 process.env.MINEAGEN_NETHER_KIT = 'off';
 
-// kit.ironTripArmour: in 10 fresh games of 27 Nov the model mined the iron itself and called obtain only to craft, the
-// trip ended with 0-7 iron left (raw, unsmelted, in 6), and 7 games never wore an iron piece.
+// kit.ironTripArmour: the model mines the iron itself and calls obtain only to craft.
 const item = (itemId, slot, count = 1, extra = {}) => ({ itemId: `minecraft:${itemId}`, slot, count, ...extra });
 const down = (items, { y = 20, skyOpen = false, dimension = 'minecraft:overworld', health = 20 } = {}) =>
 	({ player: { health, skyOpen, y }, position: { x: 0, y, z: 0 }, world: { dimension }, inventory: { items, selectedSlot: 0 } });
@@ -62,7 +61,7 @@ test('raw iron counts for the chestplate, and its craft gets the furnace time it
 	assert.deepEqual(nextKitStep(down([...kit, item('raw_iron', 9, 8)])), { kind: 'craft', itemId: 'minecraft:iron_chestplate', timeoutMs: KIT_CRAFT_TIMEOUT_MS + 8 * KIT_SMELT_MS });
 	// 5 ingots and 3 raw: 3 smelts.
 	assert.deepEqual(nextKitStep(down([...kit, item('iron_ingot', 9, 5), item('raw_iron', 10, 3)])), { kind: 'craft', itemId: 'minecraft:iron_chestplate', timeoutMs: KIT_CRAFT_TIMEOUT_MS + 3 * KIT_SMELT_MS });
-	// Ingots alone craft as before.
+	// Ingots alone craft.
 	assert.deepEqual(nextKitStep(down([...kit, item('iron_ingot', 9, 8)])), { kind: 'craft', itemId: 'minecraft:iron_chestplate' });
 	// obtain raw_iron 8 hands back its 8: they are kept.
 	assert.equal(nextKitStep(down([...kit, item('raw_iron', 9, 8)]), { reserved: { ids: ['raw_iron'], count: 8 } }), null);
@@ -118,7 +117,6 @@ test('only the iron kit\'s obtains open a top-up', () => {
 });
 
 test('v2: the chestplate\'s iron held with no fuel: its obtain gathers the fuel, as a top-up, down a mine only', () => {
-	// A/B game freshd1 (fix arm) ended with 10 raw iron, a table and a furnace and nothing to burn.
 	const noFuel = [item('iron_pickaxe', 'mainhand'), item('bucket', 3, 2), item('flint_and_steel', 4), item('shield', 'offhand'),
 		item('crafting_table', 5), item('furnace', 6), item('raw_iron', 9, 10)];
 	assert.deepEqual(nextKitStep(down(noFuel), { topUp: true }), { kind: 'craft', itemId: 'minecraft:iron_chestplate', timeoutMs: IRON_TOPUP_MS + 8 * KIT_SMELT_MS, topUp: true });
@@ -128,7 +126,6 @@ test('v2: the chestplate\'s iron held with no fuel: its obtain gathers the fuel,
 
 test('v2: with no chestplate, leggings wait for it; boots do not', () => {
 	const kit = [item('iron_pickaxe', 'mainhand'), item('bucket', 3, 2), item('flint_and_steel', 4), item('shield', 'offhand'), ...stations];
-	// A/B game freshrb (fix arm): 7 spare became leggings and the chestplate never came.
 	assert.deepEqual(nextKitStep(down([...kit, item('iron_ingot', 9, 7)])), { kind: 'craft', itemId: 'minecraft:iron_boots' });
 	assert.deepEqual(nextKitStep(down([...kit, item('iron_chestplate', 'chest'), item('iron_ingot', 9, 7)])), { kind: 'craft', itemId: 'minecraft:iron_leggings' });
 });
@@ -174,7 +171,7 @@ test('after an obtain of something a smelt could burn (coal, planks), raw iron i
 	const kit = [item('iron_pickaxe', 'mainhand'), item('bucket', 3), item('flint_and_steel', 4), item('shield', 'offhand'), ...stations];
 	assert.equal(nextKitStep(down([...kit, item('raw_iron', 9, 8)]), { reserved: { ids: ['minecraft:coal'], count: 8 } }), null);
 	assert.equal(nextKitStep(down([...kit, item('raw_iron', 9, 8)]), { reserved: { ids: ['minecraft:oak_planks'], count: 16 } }), null);
-	// Ingots alone still craft, as before the switch.
+	// Ingots alone still craft.
 	assert.deepEqual(nextKitStep(down([...kit, item('iron_ingot', 9, 8)]), { reserved: { ids: ['minecraft:coal'], count: 8 } }), { kind: 'craft', itemId: 'minecraft:iron_chestplate' });
 	// And no top-up or fuel gather opens after one.
 	assert.equal(nextKitStep(down([...afterPickaxe, item('shield', 'offhand'), item('raw_iron', 9, 1)]), { topUp: true, reserved: { ids: ['minecraft:coal'], count: 8 } }), null);

@@ -4,8 +4,7 @@ import { MINECRAFT_DYNAMIC_TOOLS, NATIVE_AGENT_INSTRUCTIONS, minecraftCapabiliti
 
 /**
  * Offline token-budget model for one native agent. Byte sizes come from the real builders and
- * encoders; tokens use the rough 4 bytes/token ratio of JSON-heavy English. Call counts come from a
- * measured 58-minute Claude Opus 5.5 (low effort) session so before/after estimates share one workload.
+ * encoders; tokens use the rough 4 bytes/token ratio of JSON-heavy English.
  */
 export const BYTES_PER_TOKEN = 4;
 
@@ -159,10 +158,8 @@ const BLOCK_TAGS = {
 };
 
 /**
- * A wake with the section mix of recorded wakes (684 decision-test wakes replayed through the production builder: median
- * 12.6 KB encoded, 5.4 KB with ARENA_LEAN_INPUT): a now header with plan, route and options, carried gear with its item
- * tags, fewer and tagged blocks, rather than the many plain blocks of representativeProgramWake. Every field is one the
- * wire observation or the continuity header really carries.
+ * A wake with the section mix of recorded wakes: a now header with plan, route and options, carried gear with its item
+ * tags, fewer and tagged blocks, rather than the many plain blocks of representativeProgramWake.
  */
 export function representativeRecordedWake(sequence = 1) {
 	const wake = representativeProgramWake(sequence);
@@ -243,9 +240,7 @@ export function estimateHourlyTokens({ calls, turns, prefixTokens, eventTokens, 
 
 /**
  * Replays a recorded per-call context series under context rotation: after a finished turn whose last call reached
- * `thresholdTokens` (and at least `minTurns` turns on the current thread), the next call starts from the fixed prefix
- * plus a carry-over. Each call keeps its recorded growth (the new event and tool results). The first call on a fresh
- * thread is counted as wholly uncached; later calls keep their recorded uncached share.
+ * `thresholdTokens` (and at least `minTurns` turns on the current thread), the next call starts from the prefix plus a carry-over.
  */
 export function replayContextRotation({ calls, turnEnds, prefixTokens, carryOverTokens = 1_200, thresholdTokens = 64_000, minTurns = 3 }) {
 	const ends = new Set(turnEnds);

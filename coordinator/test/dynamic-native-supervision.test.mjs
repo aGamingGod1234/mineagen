@@ -4,7 +4,7 @@ import { AgentRegistry, DynamicAgentState } from '../src/agent-registry.mjs';
 import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 import { FakePlanner, RecordingGoalSupervisor, record, factToWireObservation, DEATH, eventually, start, NativeLifecycleClock, resolveNativeSteerInput } from './fixtures/dynamic-main-fixture.mjs';
 
-// PLANNING_LEASE_EXPIRED is the native-turn budget ending a long provider turn mid-preparation (f734-g1-claude).
+// PLANNING_LEASE_EXPIRED is the native-turn budget ending a long provider turn mid-preparation.
 for (const providerEnd of ['failure', 'lease-expired', 'expiry']) {
 	for (const startsSuccessor of [false, true]) {
 		const body = startsSuccessor ? 'a started successor' : 'the original routine';

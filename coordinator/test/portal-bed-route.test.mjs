@@ -6,7 +6,7 @@ import { portalBedSource, quickBedSource } from '../src/survival-advice.mjs';
 // These cases are the stock.foodFloor off arm (the route before the food floor); food-floor-route.test.mjs has the on arm.
 process.env.MINEAGEN_FOOD_FLOOR = 'off';
 
-// C33: a respawn bed by the Overworld portal before the first Nether entry, only from what is in reach right now.
+// A respawn bed by the Overworld portal before the first Nether entry, only from what is in reach right now.
 
 const KIT = [['iron_pickaxe', 1], ['water_bucket', 1], ['bucket', 1], ['shield', 1, 'offhand'], ['iron_chestplate', 1, 'chest'], ['iron_boots', 1, 'feet'], ['iron_helmet', 1, 'head'], ['iron_leggings', 1, 'legs'], ['flint_and_steel', 1], ['cooked_beef', 10], ['cobblestone', 30]];
 const sample = (items = [], extra = {}) => ({ ready: true, observedAtEpochMs: 1, position: { x: 0, y: 64, z: 0 }, player: { health: 20, foodLevel: 20 },
