@@ -147,8 +147,8 @@ const instanceOf = name => { const match = COPY_NAME.exec(name); return match ? 
 
 /**
  * Planned order for copies of several rooms: copy 1 of every room, then copy 2, and so on. Rooms rank in the order they
- * are first named, or by name when byName is set. (The room batch that plays copies in this order arrives with the
- * card wiring; until then a batch plays its file order and a reading may wait longer for its next pair.)
+ * are first named, or by name when byName is set. room-batch.mjs --card plays copies in this order (interleaveCopies in
+ * lib/room-card.mjs); a batch without a card plays its file order, so a reading may wait longer for its next pair.
  */
 function plannedOrder(items, roomOf, copyOf, { byName = false } = {}) {
 	const first = new Map();
@@ -387,7 +387,7 @@ async function readLock(options, card) {
 	const locks = await readFile(lockFile(options), 'utf8').then(JSON.parse, () => ({}));
 	return locks[lockKey(options, card)] ?? null;
 }
-async function writeLock(options, card, result, pairs) {
+export async function writeLock(options, card, result, pairs) {
 	if (!(await stat(options.source)).isDirectory()) return;
 	const locks = await readFile(lockFile(options), 'utf8').then(JSON.parse, () => ({}));
 	const read = pairs.slice(0, result.consumed).map(pair => [pair.key, pair.outcome]);

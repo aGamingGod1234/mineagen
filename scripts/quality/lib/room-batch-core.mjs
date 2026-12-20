@@ -88,8 +88,12 @@ export function plannedOf(env) {
  * workers still coming up (null for one that never did): each starts pulling rooms the moment it resolves, so no room
  * waits for the slowest machine.
  */
-export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAttempts = 2, replace = null, release = null, more = null, maxTopUps = null, log = () => {} }) {
+export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAttempts = 2, replace = null, release = null, more = null, maxTopUps = null, stop = null, log = () => {} }) {
 	const queue = rooms.map(room => ({ room, tries: 0, triedOn: new Set() }));
+	// stop(), when it turns true (a test card reached its verdict), empties the queue: those rooms are reported skipped,
+	// and the rooms already playing finish.
+	const skipped = [];
+	const stopNow = () => { if (stop && queue.length && stop()) for (const item of queue.splice(0)) { skipped.push(item); log(`room ${item.room.room} not played: ${typeof stop.reason === 'function' ? stop.reason() : 'the batch stopped'}`); } };
 	const all = [...rooms];
 	// more(room, outcome) -> rooms to add (top-ups): they join the queue before this worker looks for its next room.
 	let settling = 0;
@@ -99,6 +103,7 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
 		try {
 			const extra = await Promise.resolve().then(() => more(room, outcome)).catch(error => { log(`top-up after ${room.room} failed: ${error.message}`); return []; });
 			for (const added of extra ?? []) { all.push(added); queue.push({ room: added, tries: 0, triedOn: new Set() }); }
+			stopNow();
 		} finally { settling--; wake(); }
 	};
 	// With top-ups on, keep at most maxTopUps() idle workers on standby while another worker is still playing or settling.
@@ -111,6 +116,7 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
 	let waiting = [];
 	const wake = () => { const list = waiting; waiting = []; for (const done of list) done(); };
 	const take = worker => {
+		stopNow();
 		const at = queue.findIndex(item => !item.triedOn.has(worker.id));
 		return at < 0 ? null : queue.splice(at, 1)[0];
 	};
@@ -154,6 +160,7 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
 	for (const worker of workers) running.push(loop(worker));
 	for (const arrival of arrivals) running.push(Promise.resolve(arrival).then(worker => { if (worker) running.push(loop(worker)); }, () => {}));
 	for (let i = 0; i < running.length; i++) await running[i];
+	for (const item of skipped) results.set(item.room.room, { skipped: true, lost: false, reason: typeof stop?.reason === 'function' ? stop.reason() : 'the batch stopped', room: item.room.room, attempts: item.tries });
 	// Rooms no worker could take (every machine that could was lost) are reported lost, never silently dropped.
 	for (const item of queue) results.set(item.room.room, { lost: true, reason: item.tries ? 'no other machine left' : 'no machine left', room: item.room.room, attempts: item.tries });
 	return all.map(room => results.get(room.room));
