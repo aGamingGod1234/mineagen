@@ -31,10 +31,6 @@ A card is a small JSON file that fixes the test before any result comes in. Its 
 ### 2. Run what costs nothing
 
 - `cd coordinator && npm test` runs the unit tests.
-- `node scripts/decision-eval/view-diff.mjs --base origin/main --provider codex --model gpt-6.1-sol` checks, with no model calls, whether the change alters anything the model reads at the recorded decision moments: the train set under `ARENA_PRIVATE_INPUTS` (275 moments; it needs that variable, or `--cases`). It replays the calls that model made at each moment, read from the decision-eval sample cache (`--recorded DIR`; the default folder is named when it is missing), through both builds. It compares the instructions, tools, the wake, every tool result and rejection, and what the model's process is started with. It counts only the provider, model and effort you name, and the report gives every profile's coverage of the moments in your cache: name the profile the change will be played on, or the best-covered one.
-  - Exit 0: nothing the model reads changed. Skip the decision evals, but only for that profile.
-  - Exit 1: it prints the moments that changed or could not be compared (no recorded call on that profile), and an `--ids` line: ask only those. When the instructions, tools or rejections changed, it says to run the whole set instead.
-  - Exits 2 and 3 are no answer (a failed render or probe; bad arguments, or no recorded calls for that profile): run the decision evals in full.
 - A decision eval that prints `SKIP` tested nothing: it could not find the recorded moments. Set `ARENA_PRIVATE_INPUTS` and run it again; a `SKIP` is never a pass.
 - For one recorded incident: `node scripts/quality/check.mjs --incident ID` ([Edit loop](#edit-loop)).
 
@@ -43,7 +39,7 @@ A card is a small JSON file that fixes the test before any result comes in. Its 
 | The change touches | Test it with | Cost |
 |---|---|---|
 | The body: movement, digging, reflexes, what a skill does | Practice rooms: `room-batch.mjs --card CARD.json --new NEW --old OLD` ([batch](#a-practice-room-batch)) | 0 model calls; minutes a room |
-| What the model sees or decides, where the view diff found changes | Decision evals on the moments it listed, on the same profile the view diff compared: `npm run eval:decisions -- --baseline main --provider codex --model gpt-6.1-sol --ids <the printed ids>` (from `coordinator/`; with no `--provider` it asks Claude, whose recorded answers the view diff did not check). With no answer from the view diff, or when it says to run the whole set: `npm run eval:decisions -- --baseline main --quick` for the PR gate's 63 moments, or with no `--quick` for all 275 | 514 calls measured for the quick set; about 3 calls per listed moment; about 1,300 for all 275 (estimated: 3 samples each, the baseline from the cache); no Minecraft server |
+| What the model sees or decides | Decision evals (from `coordinator/`): `npm run eval:decisions -- --baseline main --quick` for the PR gate's 63 moments, or with no `--quick` for all 275; `--ids ID,...` asks only the moments you name | 514 calls measured for the quick set; about 5 calls a moment otherwise (3 samples each, the baseline from the cache), so about 1,300 for all 275 (estimated from that measured rate); no Minecraft server |
 | A stretch of play only the model can show | Checkpoint games from the nearest save point, with `"card"` in the plan ([checkpoint games](#checkpoint-games-on-boat)) | about 486 calls a game; overnight |
 | The whole run, after many changes | Full games from scratch: the scoreboard, not a test of one change ([long runs](#long-runs-beat-the-game-on-a-random-seed)) | about 650 calls and 3 hours a game |
 
