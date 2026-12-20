@@ -49,15 +49,12 @@ const DEFAULT_STDOUT_LINE_LIMIT_BYTES = 4 * 1_024 * 1_024;
 const DEFAULT_STDERR_LIMIT_BYTES = 64 * 1_024;
 const MAX_PUBLIC_AGENT_MESSAGE_CHARS = 1_280;
 // Claude Code cuts any MCP call that runs past MCP_TOOL_TIMEOUT and tells the model it failed while the body is still
-// working. The coordinator's own deadlines must end every call first: the native turn budget (the scheduler's
-// maxLeaseDurationMs) ends any turn, a sequence or an extended obtain included, and no call may declare longer than
-// obtain's 30-minute ceiling. The CLI's limit sits a margin above the longer of the two.
+// working, so the CLI's limit sits a margin above every deadline one call can have.
 const MCP_TOOL_TIMEOUT_MARGIN_MS = 60_000;
 export const CLAUDE_MCP_TOOL_TIMEOUT_MS = Math.max(DEFAULT_NATIVE_TURN_BUDGET_MS, OBTAIN_MAX_TIMEOUT_MS, MAX_DURATION_MS, MAX_PROGRAM_TIMEOUT_MS,
 	MAX_FIND_TIMEOUT_MS) + MCP_TOOL_TIMEOUT_MARGIN_MS;
-// Every model call re-reads the whole conversation. Near this threshold, warm a fresh session and hand the
-// active turn over at its next tool boundary; the same prompt and tools preserve prefix reuse.
-// A replacement must earn its write cost through paid context reads. The original size threshold
+// Every model call re-reads the whole conversation. Near this threshold, warm a fresh session and hand the active turn
+// over at its next tool boundary. A replacement must earn its write cost through paid context reads; the size threshold
 // and growth guard also apply, so a large handoff cannot thrash.
 const MIN_TURNS_BETWEEN_ROTATIONS = 3;
 const MIN_ROTATION_GROWTH_SHARE = 0.25;
@@ -73,8 +70,7 @@ const DEFAULT_STANDBY_IDLE_TIMEOUT_MS = 3_000;
 const CARRY_OVER_TOOL_CALLS = 6;
 const MAX_TRACED_TOOLS = 8;
 const CARRY_OVER_CONVERSATION = 6;
-// USD per token implied by Claude Code's own costUsd (exact fit over six traced turns); uncached input is a 0.1x-read
-// style estimate and tiny in practice. Used only for calls whose process ends before it reports a result line.
+// USD per token implied by Claude Code's own costUsd; used only for calls whose process ends before it reports a result line.
 export const CALL_PRICE_USD = CONTEXT_PRICE_USD;
 // Streamed token events renew liveness at most this often.
 const STREAM_PROGRESS_INTERVAL_MS = 1_000;
@@ -82,9 +78,8 @@ const STREAM_PROGRESS_INTERVAL_MS = 1_000;
 const PARTIAL_MESSAGES_UNSUPPORTED = new Set();
 
 /**
- * Tool names, instructions, and the dedicated Minecraft workspace are the same ones
- * Codex receives. Claude Code namespaces MCP tools, so the bare names used by the
- * shared instructions are mapped once here.
+ * Claude Code namespaces MCP tools, so the bare names used by the shared instructions (the same ones Codex receives)
+ * are mapped once here.
  */
 const CLAUDE_TOOL_NOTE = `Claude Code exposes the Minecraft tools as ${'`'}mcp__${MCP_SERVER_NAME}__<name>${'`'}; every tool name in these instructions refers to that tool (for example observe is mcp__${MCP_SERVER_NAME}__observe). A tool result may end with newer coordinator events for the same body; treat them exactly like the turn input.`;
 
@@ -199,12 +194,9 @@ export class ClaudeProviderService {
 		}
 	}
 
-	// Each Claude Code process gets its MCP bearer token through a file in the agent's runtime directory, so that
-	// directory must be owner-only. The private-artifact helper starts whoami and Windows PowerShell for the directory
-	// and again for its anchor file, which takes seconds on a cold Windows host. It therefore runs once per agent
-	// directory, here at agent creation, and never on a process start, where standby warm-ups have a 250 ms
-	// deadline. Files created in the directory afterwards inherit its owner-only access (a protected, inheritable
-	// owner ACE on Windows, mode 0700 on POSIX). A directory recreated since is a new identity and is secured again.
+	// Each Claude Code process gets its MCP bearer token through a file in the agent's runtime directory, so that directory
+	// must be owner-only. Securing it takes seconds on a cold Windows host, so it runs once per agent directory, never on a
+	// process start (standby warm-ups have a 250 ms deadline); files created afterwards inherit its owner-only access.
 	async #privateAgentRoot(agentRoot, anchorFile) {
 		const identity = await this.#dependencies.fs.lstat(agentRoot);
 		const key = `${agentRoot}\0${identity.dev}:${identity.ino}:${identity.birthtimeMs}`;
@@ -367,9 +359,8 @@ class ClaudeCatalog {
 }
 
 /**
- * One Claude Code process per native agent keeps the conversation warm across
- * turns, mirroring a Codex app-server thread. Turns are user messages on the
- * stream-json input, and each `result` line closes the current turn.
+ * One Claude Code process per native agent keeps the conversation warm across turns, mirroring a Codex app-server
+ * thread; each `result` line closes the current turn.
  */
 class ClaudeAgent {
 	#profile;
@@ -800,10 +791,8 @@ ${encoded}`);
 		const toolsListed = { promise: new Promise((resolve, reject) => { resolveListed = resolve; rejectListed = reject; }), resolve: () => resolveListed(), reject: (error) => rejectListed(error) };
 		void toolsListed.promise.catch(() => {});
 		const routeEpoch = ++this.#routeEpochSequence;
-		// The MCP config carries this body's bearer token, the only auth on the loopback tool server. Argv is readable
-		// by any local process (/proc/<pid>/cmdline, process listings, Windows command-line auditing), so Claude Code
-		// gets a path to an owner-only file in the private agent directory instead, removed as soon as it has
-		// connected or the process ends.
+		// The MCP config carries this body's bearer token, the only auth on the loopback tool server. Argv is readable by any
+		// local process, so Claude Code gets a path to an owner-only file instead, removed once it has connected or the process ends.
 		const mcpConfigFile = path.join(path.dirname(this.#systemPromptFile), `mcp-config-${this.#sessionGeneration}-${routeEpoch}.json`);
 		const forgetMcpConfig = () => { try { rmSync(mcpConfigFile, { force: true }); } catch { /* best effort; the token dies with its route */ } };
 		const route = await this.#toolServer.register({
@@ -1428,8 +1417,8 @@ ${encoded}`);
 		if (!this.#handoffBudget.reserve(Buffer.byteLength(carryOver, 'utf8'))) return;
 		const standby = this.#standbyProcess;
 		if (standby === null || standby.exited || this.#standbyStart !== null) {
-			// No usable standby (warmup failed, timed out or is still hanging, or the standby cap was full): restart the
-			// way a completed turn always did, so a missing standby can never switch rotation off.
+			// No usable standby (warmup failed, timed out or is still hanging, or the standby cap was full): restart anyway,
+			// so a missing standby can never switch rotation off.
 			if (standby !== null) void this.#stopStandbyProcess();
 			// The carry-over is armed before the stop so a racing turn cannot start without it.
 			this.#pendingCarryOver = this.#carryOver('Session refreshed to keep context small');
@@ -1449,11 +1438,9 @@ ${encoded}`);
 		} finally { this.#finishHandoff(transaction); }
 	}
 
-	/** The replacement session's whole view of an active turn: carry-over, newest turn input, this turn's calls, the unseen result. */
-	/** Fences new control admissions and waits for running ones, so one continuation carries every outcome. */
 	/**
-	 * Waits for running controls other than the caller. Interruption or the planning deadline ends the
-	 * wait, so a control that never finishes cannot hold the body; returns whether every control settled.
+	 * Fences new control admissions and waits for running ones other than the caller. Interruption or the planning deadline
+	 * ends the wait, so a control that never finishes cannot hold the body; returns whether every control settled.
 	 */
 	async #joinControlCalls(active, transaction, self) {
 		active.handoffFence ??= { refused: [] };
@@ -1874,11 +1861,8 @@ ${encoded}`);
 }
 
 /**
- * Resolves how the Claude Code CLI is started, mirroring resolveCodexLaunch: an explicit
- * configured path wins, then a native claude.exe on PATH, then the npm package entrypoint
- * run through this Node (npm's claude.cmd shim cannot be spawned without a shell), then
- * the native installer location, and finally the bare name for the OS to resolve.
- * `args` carries the arguments that must precede the CLI's own arguments.
+ * Resolves how the Claude Code CLI is started, mirroring resolveCodexLaunch. npm's claude.cmd shim cannot be spawned
+ * without a shell, so the npm package entrypoint runs through this Node; `args` precede the CLI's own arguments.
  */
 const CLAUDE_NPM_ENTRYPOINT = Object.freeze(['@anthropic-ai', 'claude-code', 'cli.js']);
 
@@ -1910,9 +1894,8 @@ export function resolveClaudeLaunch(config, dependencies = {}) {
 	return { command: configured, args: [], environment, source: 'bare' };
 }
 
-// Creates the MCP config fresh inside the agent's private runtime directory: mode 0600 on POSIX, the directory's
-// inherited owner-only ACE on Windows. The directory is never created here, so a removed directory fails the
-// launch instead of being recreated without its protection.
+// Creates the MCP config fresh in the agent's private runtime directory (mode 0600 on POSIX, inherited owner-only ACE on
+// Windows). The directory is never created here, so a removed directory fails the launch instead of losing its protection.
 function writeMcpConfigFile(file, config) {
 	rmSync(file, { force: true });
 	const descriptor = openSync(file, 'wx', 0o600);
@@ -2171,10 +2154,8 @@ function normalizeRecoverySummary(value) {
 function profilesMatch(left, right) { return ['agentId', 'provider', 'model', 'reasoningEffort', 'serviceTier'].every((key) => left[key] === right[key]); }
 function readableModel(value) { return value.split('-').map((part) => part.length === 0 ? '' : part[0].toUpperCase() + part.slice(1)).filter(Boolean).join(' '); }
 /**
- * True only when Claude Code confirms a model that is not the selected one. A context-window suffix such
- * as [1m] is not part of the model. Only a -latest alias or an undated legacy ID (before the 4.6
- * generation, when undated IDs were aliases of dated snapshots) may be confirmed as a dated snapshot.
- * Dated IDs and modern dateless IDs are fixed snapshots and must be confirmed exactly.
+ * True only when Claude Code confirms a model that is not the selected one; a context-window suffix such as [1m] is not part
+ * of the model. Only a -latest alias or an undated legacy ID (before the 4.6 generation) may be confirmed as a dated snapshot.
  */
 function reportsOtherModel(selected, reported) {
 	if (typeof reported !== 'string' || reported.length === 0 || reported.length > 256) return false;
