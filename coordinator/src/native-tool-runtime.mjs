@@ -76,13 +76,10 @@ const EXPIRED = Symbol('expired');
 // escape is the emergency step: like fight and flee it may borrow the body from a program paused for a danger decision.
 const PAUSED_PROGRAM_DANGER_ACTIONS = new Set(['fight_target', 'flee_from', 'escape']);
 const GUARD_DEFENSIVE_ACTIONS = new Set(['fight_target', 'flee_from', 'block_with_shield', 'use_item', 'respawn']);
-/** A night's wait in a hole: about 575 s from dusk to dawn at 20 ticks a second. */
 const GUARD_OVERRIDE_KINDS = new Set(['action', 'start_action', 'run_program', 'sequence', 'lookAround', 'gather', 'find', 'obtain', 'repair_inventory', 'finish']);
 // A direct model body command takes the body from a firing reflex. Starting a program does not: the program pauses under it.
 // replace_action is one too; it yields in its own branch, once the replacement is accepted and before the old action is cancelled.
 const REFLEX_YIELD_KINDS = new Set(['action', 'start_action', 'sequence', 'lookAround', 'gather', 'find', 'obtain', 'repair_inventory']);
-// end.bucketHotbar: body calls that may wait for the End bucket move first, the inventory actions that never do, and
-// the most moves that do not succeed per goal before it stops trying.
 const STOOD_STILL_KINDS = new Set(['action', 'start_action', 'run_program', 'sequence', 'lookAround', 'gather', 'find', 'obtain', 'repair_inventory']);
 const BODY_SEEN_VERBS = new Set(['travel_to', 'dig_to']);
 const STEP_RUNNING_NOTE = 'End your turn: the step runs on its own and you are woken when it ends or the body stops it, or for danger your reflexes did not handle, chat or death.';
