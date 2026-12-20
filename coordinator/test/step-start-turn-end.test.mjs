@@ -248,3 +248,139 @@ test('switch on: a turn we end early still has its tokens billed to the next tur
 	assert.equal(evidence.tokens.input, 130, 'the ended turn (60) and this turn (70) are both counted');
 	assert.equal(evidence.usage.includesInterruptedTurns, 1);
 });
+
+const LOOK_RESULT = { state: 'SUCCEEDED', postAction: facts() };
+const modelSamples = (h) => h.transport.emit('notification', { method: 'item/started', params: { threadId: 'thread', turnId: `turn-${h.transport.sequence}`, item: { type: 'reasoning', id: `r-${Math.random()}` } } });
+
+test('switch on: a tool the same cell calls after the turn-ending step is refused, not run', async (t) => {
+	const h = await harness(t, true);
+	const ran = [];
+	const { promise } = await act(h, async (request) => { ran.push(request.callId); return STARTED; });
+	h.transport.call('step', 'do_step', STEP_ARGS);
+	await flush(); await flush();
+	assert.equal(h.transport.interrupts().length, 1);
+	// The exec cell goes on before Codex handles our interrupt.
+	h.transport.call('late', 'do_step', BLOCKING_ARGS);
+	await flush(); await flush();
+	assert.deepEqual(ran, ['step'], 'the late step never reaches the game');
+	assert.match(h.transport.text('late'), /TURN_ENDED/);
+	assert.equal(h.transport.interrupts().length, 1);
+	await assert.rejects(h.agent.steer('urgent event: a zombie is 3 blocks away', { goalRevision: 1 }), notActive);
+	assert.equal(h.transport.steers().length, 0);
+	h.transport.complete('interrupted');
+	await promise;
+});
+
+test('switch on: a steer the model has not sampled since keeps the turn open, until the model samples again', async (t) => {
+	const h = await harness(t, true);
+	const { promise } = await act(h, async (request) => (request.callId === 'look' ? LOOK_RESULT : STARTED));
+	await h.agent.steer('urgent event: a zombie is 3 blocks away', { goalRevision: 1 });
+	// A result published in the same cell goes back to the script, not to the model.
+	h.transport.call('look', 'wait', { durationMs: 1 });
+	await flush(); await flush();
+	h.transport.call('step', 'do_step', STEP_ARGS);
+	await flush(); await flush();
+	assert.deepEqual(h.transport.interrupts(), [], 'the acked steer is still waiting for the model');
+	modelSamples(h);
+	h.transport.call('step2', 'do_step', STEP_ARGS);
+	await flush(); await flush();
+	assert.equal(h.transport.interrupts().length, 1, 'after the model sampled, a started step ends the turn');
+	h.transport.complete('interrupted');
+	await promise;
+});
+
+// Turn 1 reads facts and then starts a step in the same cell; turn 2 looks at the same facts.
+async function lookThenStep(t, switchOn) {
+	const h = await harness(t, switchOn);
+	const first = await act(h, async (request) => (request.callId === 'look' ? LOOK_RESULT : STARTED));
+	h.transport.call('look', 'wait', { durationMs: 1 });
+	await flush(); await flush();
+	h.transport.call('step', 'do_step', STEP_ARGS);
+	await flush(); await flush();
+	h.transport.complete(switchOn ? 'interrupted' : 'completed');
+	await first.promise;
+	const second = await act(h, async () => LOOK_RESULT);
+	h.transport.call('look2', 'wait', { durationMs: 1 });
+	await flush(); await flush();
+	h.transport.complete();
+	await second.promise;
+	return { h, lookText: h.transport.text('look2') };
+}
+
+test('switch on: facts read earlier in a cell that ends early are sent again in full', async (t) => {
+	const off = await lookThenStep(t, false);
+	const on = await lookThenStep(t, true);
+	assert.match(off.lookText, /"mode":"changes"/);
+	assert.equal(on.h.transport.interrupts().length, 1);
+	assert.doesNotMatch(on.lookText, /"mode":"changes"/);
+	assert.match(on.lookText, /minecraft:stone/);
+});
+
+test('switch on: if the interrupt fails, the turn takes steers again', async (t) => {
+	const h = await harness(t, true);
+	const request = h.transport.request.bind(h.transport);
+	h.transport.request = async (method, params) => {
+		if (method === 'turn/interrupt') { h.transport.requests.push({ method, params }); throw new Error('interrupt refused'); }
+		return request(method, params);
+	};
+	const { promise } = await act(h, async () => STARTED);
+	h.transport.call('step', 'do_step', STEP_ARGS);
+	await flush(); await flush();
+	assert.equal(h.transport.interrupts().length, 1);
+	await h.agent.steer('urgent event: a zombie is 3 blocks away', { goalRevision: 1 });
+	assert.equal(h.transport.steers().length, 1);
+	h.transport.complete();
+	await promise;
+});
+
+test('switch on: a steer built while the turn ended is refused and drops the view baselines its input moved', async (t) => {
+	const h = await harness(t, true);
+	const first = await act(h, async () => LOOK_RESULT);
+	h.transport.call('look', 'wait', { durationMs: 1 });
+	await flush(); await flush();
+	h.transport.complete();
+	await first.promise;
+	const built = gate();
+	t.after(() => built.resolve());
+	const second = await act(h, async () => STARTED);
+	const steer = h.agent.steer(async () => { await built.promise; return 'urgent event: a zombie is 3 blocks away'; }, { goalRevision: 1 });
+	void steer.catch(() => {});
+	await flush();
+	h.transport.call('step', 'do_step', STEP_ARGS);
+	await flush(); await flush();
+	assert.equal(h.transport.interrupts().length, 1);
+	built.resolve();
+	await assert.rejects(steer, notActive);
+	h.transport.complete('interrupted');
+	await second.promise;
+	const third = await act(h, async () => LOOK_RESULT);
+	h.transport.call('look3', 'wait', { durationMs: 1 });
+	await flush(); await flush();
+	h.transport.complete();
+	await third.promise;
+	assert.doesNotMatch(h.transport.text('look3'), /"mode":"changes"/);
+});
+
+test('switch on: a steer that rode an earlier result in the same cell keeps the turn open', async (t) => {
+	const h = await harness(t, true);
+	const obtain = gate();
+	t.after(() => obtain.resolve());
+	const { promise } = await act(h, async (request) => {
+		if (request.callId === 'obtain') { await obtain.promise; return { state: 'SUCCEEDED' }; }
+		return STARTED;
+	});
+	h.transport.call('obtain', 'do_step', BLOCKING_ARGS);
+	await flush();
+	const steer = h.agent.steer('urgent event: a zombie is 3 blocks away', { goalRevision: 1 });
+	await flush();
+	obtain.resolve();
+	await steer;
+	await flush(); await flush();
+	assert.match(h.transport.text('obtain'), /a zombie is 3 blocks away/);
+	// The script read the steer; the model has not. An aborted cell would hide it until the next wake.
+	h.transport.call('step', 'do_step', STEP_ARGS);
+	await flush(); await flush();
+	assert.deepEqual(h.transport.interrupts(), []);
+	h.transport.complete();
+	await promise;
+});

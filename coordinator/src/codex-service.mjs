@@ -1572,6 +1572,10 @@ function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurn
 	let deferredModelSteer = null;
 	// Set once the coordinator decides to end this turn itself: a steer arriving after that would be acked and never read.
 	let turnEnding = false;
+	// Since the model last produced output, a steer reached the cell or a result fed view baselines. An aborted cell shows the
+	// model none of its output, so ending the turn then would hide the steer until the next wake or diff against unseen facts.
+	let steeredSinceSample = false;
+	let viewsCommittedSinceSample = false;
 	const steerWaiters = new Set();
 	const takeSteer = (control) => {
 		const pending = deferredModelSteer;
@@ -1605,6 +1609,12 @@ function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurn
 		if (settled || completionStatus !== null) return;
 		const { id, params } = request;
 		if (params?.threadId !== threadId || params?.turnId !== expectedTurnId) return;
+		// The same exec cell can call on before our interrupt lands; nothing runs in a turn the model will never read.
+		if (turnEnding) {
+			providerEvent('native_tool_refused_turn_ending', { callId: params.callId, toolName: params.tool });
+			void respond(id, toolResultContent({ state: 'FAILED', reasonCode: 'TURN_ENDED', message: 'Not run: this turn ended after the step started. Call it again next turn.' }, false), null).catch(() => {});
+			return;
+		}
 		toolCalls += 1;
 		callLog?.toolCall({ callId: params.callId, name: params.tool, arguments: params.arguments });
 		const executor = toolExecutor;
@@ -1697,7 +1707,7 @@ function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurn
 					if (steered !== null) response = appendNativeSteer(response, steered.text);
 					else if (toolControl !== null) toolControl.responseStarted = true;
 					// The model never reads a result whose turn ends here, so its views stay uncommitted.
-					const endTurn = endTurnAtStart && shouldEndTurnAtStepStart({ result: resultForMetadata, steered, otherToolsUnfinished: unfinishedTools, steerQueued: deferredModelSteer !== null || midCallSteered });
+					const endTurn = endTurnAtStart && shouldEndTurnAtStepStart({ result: resultForMetadata, steered, otherToolsUnfinished: unfinishedTools, steerQueued: deferredModelSteer !== null || midCallSteered || steeredSinceSample });
 					if (endTurn) turnEnding = true;
 					try { await respond(id, response, measurementMetadata(resultForMetadata)); }
 					catch (error) {
@@ -1707,11 +1717,21 @@ function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurn
 					providerEvent('native_provider_tool_result_sent', { callId: params.callId });
 					midCallSteered = false;
 					published = true;
+					if (steered !== null) steeredSinceSample = true;
 					if (endTurn && !settled) {
 						onTurnEndedEarly();
+						// Earlier results in this cell set view baselines, but the aborted cell shows the model none of them.
+						if (viewsCommittedSinceSample) observationViews.forgetEventView();
 						providerEvent('native_turn_ended_at_step_start', { callId: params.callId });
-						void transport.request('turn/interrupt', { threadId, turnId: expectedTurnId }).catch(() => {});
-					} else if (!endTurn && !settled) commitPresented();
+						void transport.request('turn/interrupt', { threadId, turnId: expectedTurnId }).catch((error) => {
+							// The turn goes on, and the model ends it itself; steers must reach it again.
+							turnEnding = false;
+							providerEvent('native_turn_end_failed', { callId: params.callId, reason: String(error?.message ?? error).slice(0, 256) });
+						});
+					} else if (!endTurn && !settled) {
+						commitPresented();
+						viewsCommittedSinceSample = true;
+					}
 					if (steered !== null) {
 						steered.commit?.();
 						for (const waiter of steered.waiters) waiter.resolve({ turnId: expectedTurnId });
@@ -1812,6 +1832,11 @@ function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurn
 		}
 		if (params?.threadId !== threadId || expectedTurnId === null || notificationTurnId(params) !== expectedTurnId) return;
 		onProviderActivity();
+		// Reasoning or a message is the model sampling again, after everything sent before it.
+		if (method === 'item/started' && ['reasoning', 'agentMessage'].includes(params?.item?.type)) {
+			steeredSinceSample = false;
+			viewsCommittedSinceSample = false;
+		}
 		if (['item/agentMessage/delta', 'item/reasoning/summaryTextDelta'].includes(method) && typeof params.delta === 'string') {
 			if (method === 'item/agentMessage/delta') {
 				onInputObserved();
@@ -1880,6 +1905,7 @@ function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurn
 		noteMidCallSteer() {
 			if (turnEnding) throw new CodexProtocolError('TURN_NOT_ACTIVE', 'Codex turn is ending after a started step');
 			midCallSteered = true;
+			steeredSinceSample = true;
 		},
 		rejectMidCallSteer() { midCallSteered = false; },
 		setTurnId(value) {
