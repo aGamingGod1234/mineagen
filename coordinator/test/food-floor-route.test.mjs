@@ -4,8 +4,7 @@ import { FOOD_FLOOR_DESCENT, FOOD_FLOOR_PORTAL, PORTAL_ENTRY_NEXT, ROUTE_BYTES, 
 import { emptyKnown, evaluatePlanCheck } from '../src/plan-checks.mjs';
 
 // stock.foodFloor on (the default): food is a points minimum over every food type, held before the first descent and
-// before the Overworld portal, re-armed after a death, and raised to every animal in view. The off arm keeps the old
-// 8-cooked-meat hint (surface-food-route.test.mjs and the other route tests pin it).
+// before the Overworld portal, re-armed after a death, and raised to every animal in view.
 
 const ON = {};
 const OFF = { MINEAGEN_FOOD_FLOOR: 'off', MINEAGEN_NETHER_KIT: 'off' };
@@ -30,7 +29,7 @@ test('the floors come from the measured damage rates and are minimums, not caps'
 
 test('half a stock no longer lets the bot go down while healthy with nothing in view', () => {
 	const half = sample([...TOOLS, item('cooked_beef', 4)]);
-	// Before: 4 cooked meat, healthy, no animal in view released the stock and the route moved on to the trip.
+	// Off: 4 cooked meat, healthy, no animal in view releases the stock and the route moves on to the trip.
 	assert.doesNotMatch(line(half, { environment: OFF }), /cooked/);
 	const text = line(half);
 	assert.match(text, /look for cows\/pigs\/sheep\/chickens nearby/); assert.match(text, /food 63\/320 points/);
@@ -51,7 +50,7 @@ test('the count reaches the floor, and a herd in view is taken whole', () => {
 	assert.match(line(sample([...TOOLS, item('cooked_beef', 19)], { entities: [1, 2, 3, 4, 5].map(n => cow(n)) })), /obtain cooked_beef count 24 /);
 	// Raw meat held is cooked first, all of it, and counts at its cooked value: 20 steaks are 316 points, one short of 320.
 	assert.match(line(sample([...TOOLS, item('beef', 20)])), /obtain cooked_beef count 21 .*raw meat held/);
-	// Room ai-stock-portal, 26 Nov: 14 raw beef held at a lit portal asked for 14 steaks (221 points), short of 256.
+	// 14 raw beef held at a lit portal is 14 steaks (221 points), short of 256.
 	assert.match(line(sample([item('iron_pickaxe'), item('beef', 14), item('oak_log', 15)]), { known: litFrame() }), /obtain cooked_beef count 17 .*before entering the portal/);
 	// Hidden, baby, far and heard-only animals are not in view.
 	const unseen = [{ ...cow(1), visible: false }, { ...cow(2), baby: true }, cow(3, 100), { ...cow(4), perceivedBy: 'sound' }];
@@ -79,7 +78,7 @@ test('a lit portal waits for the floor and the wood before the entry', () => {
 	assert.match(line(sample([item('iron_pickaxe'), item('cooked_beef', 17)]), { known }), /obtain log count 15 before entering the portal/);
 	const go = line(sample(fed), { known });
 	assert.ok(go.startsWith(`usual next step: ${PORTAL_ENTRY_NEXT}`), go); assert.match(go, /food 269\/256 points held/);
-	// #336: after a death past the portal (the re-kit done) the walk back asks for the Nether kit's 128 points, the
+	// After a death past the portal (the re-kit done) the walk back asks for the Nether kit's 128 points, the
 	// amount the kit check passes at; the first trip keeps 256, and without the kit check so does the walk back.
 	const kit = [item('iron_pickaxe'), item('stone_sword'), item('furnace'), item('shield', 1, 'offhand'), item('oak_log', 15),
 		item('iron_helmet', 1, 'head'), item('iron_chestplate', 1, 'chest'), item('iron_leggings', 1, 'legs'), item('iron_boots', 1, 'feet')];
@@ -88,7 +87,7 @@ test('a lit portal waits for the floor and the wood before the entry', () => {
 	assert.match(line(sample([...kit, item('cooked_beef', 2)], { entities: [cow(1)] }), { known, diedSincePortal: true, environment: NO_KIT }), /\(food 32\/256/);
 	const back = line(sample([...kit, item('cooked_beef', 9)]), { known, diedSincePortal: true });
 	assert.ok(back.startsWith(`usual next step: ${PORTAL_ENTRY_NEXT}`), back); assert.match(back, /food 142\/128 points held/);
-	// Before: the entry came at once with no food, and called food optional.
+	// Off: the entry comes at once with no food, and calls food optional.
 	assert.match(line(sample([item('iron_pickaxe')]), { known, environment: OFF }), /food stocks are optional/);
 });
 
@@ -106,8 +105,7 @@ test('a portal cast underground is entered with what is carried: no climb back u
 });
 
 test('a death past the portal stage re-arms the stock at the Nether kit amount', () => {
-	// #336: the re-kit asked for 256 points (17 steaks) after every death past the portal, twice what the kit check at
-	// the portal passes at. It now asks for the kit's 128 points or 16 cooked food, one number for the whole way back.
+	// The re-kit asks for the kit's 128 points or 16 cooked food, one number for the whole way back.
 	const after = line(sample([item('wooden_pickaxe')]), { known: visited(), diedSincePortal: true });
 	assert.match(after, /food 0\/128 points .*re-kit after a death/);
 	assert.match(line(sample([item('wooden_pickaxe'), item('cooked_porkchop', 8)]), { known: visited(), diedSincePortal: true }), /food 126\/128 points .*re-kit after a death/);
@@ -117,7 +115,7 @@ test('a death past the portal stage re-arms the stock at the Nether kit amount',
 	// Without the kit check the re-kit keeps the 256-point portal floor.
 	assert.match(line(sample([item('wooden_pickaxe'), item('cooked_porkchop', 9)]), { known: visited(), diedSincePortal: true, environment: NO_KIT }), /food 142\/256 points .*re-kit after a death/);
 	assert.match(line(sample([item('wooden_pickaxe'), item('cooked_porkchop', 17)]), { known: visited(), diedSincePortal: true }), /obtain stone_pickaxe/);
-	// Before: a re-kit never stocked food at full hunger.
+	// Off: a re-kit never stocks food at full hunger.
 	assert.doesNotMatch(line(sample([item('wooden_pickaxe')]), { known: visited(), diedSincePortal: true, environment: OFF }), /food|cooked/);
 });
 

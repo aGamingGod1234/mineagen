@@ -6,8 +6,8 @@ import { NO_TASK_HEAL_INSTRUCTION, healingFacts, isSelfPreservationTool, lowHeal
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { FakeBridge, FakePlanner, immutableGoalSpec, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
-// Play-test: with no task, the agent escaped summoned creepers at one heart and then just stood there. Low health
-// now gives the model a no-task turn in which it may eat or get food; it still decides, and other work needs takeTask.
+// Low health gives the model a no-task turn in which it may eat or get food; it still decides, and other work needs
+// takeTask.
 const NATIVE_CONFIG = {
 	bridge: { port: 25570, secret: 's'.repeat(32) },
 	codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },

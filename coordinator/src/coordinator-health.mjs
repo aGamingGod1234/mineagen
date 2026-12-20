@@ -5,11 +5,8 @@ import v8 from 'node:v8';
 export const HEALTH_INTERVAL_MS = 30_000;
 
 /**
- * One `coordinator_health` trace row per window: enough to tell why the coordinator fell behind. On a Windows test
- * machine on battery the event loop ran flat out for up to 226 s while the Minecraft server on the same machine was
- * only 2 s behind, and nothing recorded whether the process burned CPU, was starved by the OS, or was collecting
- * garbage. cpuShare well below eluShare means the OS withheld the CPU; both near 1 means our own work; heap near its
- * limit means garbage collection.
+ * One `coordinator_health` trace row per window: enough to tell why the coordinator fell behind. cpuShare well below
+ * eluShare means the OS withheld the CPU; both near 1 means our own work; heap near its limit means garbage collection.
  */
 export function createHealthSampler(dependencies = {}) {
 	const now = dependencies.now ?? (() => performance.now());

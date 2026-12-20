@@ -13,9 +13,8 @@ import { leftSignIns, posixOnly, runAsync, setup } from './checkpoint-batch-fixt
 // The sign-in probe (lib/signin-health.mjs, routeGame) and the timed-out-turn start stall (lib/stop-when.mjs). Every model
 // endpoint here is a local stub: no test sends a request to a real model.
 
-// A stub of the streamed responses endpoint. Each bearer token picks a behaviour: "fast" answers at once, "slow" sends
-// its first token after `slowMs`, "overloaded" answers HTTP 200 and then fails every other response in the stream
-// (server_is_overloaded, the 6 Dec shape), "refused" is HTTP 401.
+// A stub of the streamed responses endpoint. Each bearer token picks a behaviour: "fast", "slow" (first token after
+// `slowMs`), "overloaded" (HTTP 200, then server_is_overloaded on every other response) and "refused" (HTTP 401).
 const STUB = `
 const http = require('node:http');
 const hits = {}; let n = 0;
@@ -108,7 +107,7 @@ test('a game on a slow sign-in moves to one that is not slow and has room, healt
 	assert.equal(routeGame(own, [own, ...busy], ['healthy', 'healthy']), 1, 'all healthy: as planned, no cap');
 });
 
-// Turns of a slow sign-in, from the 6 Dec batch's shape: few turns in the first minutes, most of them timed out.
+// Turns of a slow sign-in: few turns in the first minutes, most of them timed out.
 const turns = (goalAt, list) => list.map(([sec, timeout]) => ({ outcome: timeout ? 'error' : 'success', ...(timeout ? { error: { code: 'PLANNING_TIMEOUT', category: 'timeout' } } : {}), observedAtMs: goalAt + sec * 1000 }));
 const goalRow = at => ({ envelope: { type: 'goal_control', agentId: 'a', payload: { operation: 'start', updatedAtEpochMs: at } } });
 const actions = (at, n) => Array.from({ length: n }, (_, i) => ({ envelope: { type: 'action_result', agentId: 'a', payload: { actionId: `act-${i}`, state: 'SUCCEEDED' } }, observedAtMs: at + 1000 * (i + 1) }));

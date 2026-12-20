@@ -270,7 +270,7 @@ test('clearing the plan to an empty step list is accepted, not a crash', async (
 
 test('death drops in another dimension stay a lead with that dimension and a paused clock', async () => {
 	const { deathDropsLead } = await import('../src/live-task-view.mjs');
-	// Run d9-nether-e: slain at the fortress with full iron and a blaze rod, respawned in the Overworld.
+	// Slain at the fortress with full iron and a blaze rod, respawned in the Overworld.
 	const recovery = {
 		lastDeath: { dimensionId: 'minecraft:the_nether', x: 77.07, y: 67, z: 91.4 },
 		lastLostInventory: [{ itemId: 'minecraft:iron_chestplate', count: 1 }, { itemId: 'minecraft:iron_sword', count: 1 }, { itemId: 'minecraft:blaze_rod', count: 1 }, { itemId: 'minecraft:oak_planks', count: 32 }],
@@ -284,7 +284,7 @@ test('death drops in another dimension stay a lead with that dimension and a pau
 test('death drops at the death spot name the ground near it that is out of sight from here', async () => {
 	const { deathDropsLead } = await import('../src/live-task-view.mjs');
 	const { respawnLead, deathSiteSight } = await import('../src/respawn-recovery.mjs');
-	// Issue 334 room: the shield lies in a one-block nook behind a stone block 4 blocks west of the death cell 0,200,0.
+	// The shield lies in a one-block nook behind a stone block 4 blocks west of the death cell 0,200,0.
 	const recovery = {
 		lastDeath: { dimensionId: 'minecraft:overworld', x: 0.5, y: 200, z: 0.5 },
 		lastLostInventory: [{ itemId: 'minecraft:shield', count: 1 }, { itemId: 'minecraft:iron_leggings', count: 1 }],

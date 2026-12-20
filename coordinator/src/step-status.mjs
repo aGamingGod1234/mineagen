@@ -6,9 +6,8 @@ export const STEP_STATUS_MIN_INTERVAL_MS = 1_000;
 const MIN_OBJECTIVE_CHARS = 30;
 
 /**
- * The player's short form of LiveTaskViews.doingLine: without the "Doing: " prefix and without the "last: ..." part
- * (the action bar already names the running action). When the line is too long, the objective is shortened first so
- * the route or heading still shows. Returns sanitised text, '' when there is nothing to show.
+ * The player's short form of LiveTaskViews.doingLine: without the "Doing: " prefix and the "last: ..." part (the action
+ * bar already names the running action). When the line is too long, the objective is shortened first so the route or heading still shows.
  */
 export function stepStatusLine(doingLine) {
 	if (typeof doingLine !== 'string') return '';
@@ -23,11 +22,9 @@ export function stepStatusLine(doingLine) {
 }
 
 /**
- * Sends the step line to Minecraft as planning_state.stepStatus. It sends nothing for a connection epoch and goal
- * revision until the coordinator's own planning_state for them went out (arm), because on older servers any
- * planning_state moves a STARTING agent to PLANNING. A record back in STARTING (a respawn keeps its revision) disarms it
- * until the next own planning_state. Repeats of the same (epoch, revision, text) are dropped; a changed line inside the
- * rate window waits for the next update. Delivery is display only: a failed send is swallowed and retried on a later update.
+ * Sends the step line to Minecraft as planning_state.stepStatus, only after the coordinator's own planning_state for that
+ * connection epoch and goal revision went out (arm): on older servers any planning_state moves a STARTING agent to PLANNING.
+ * A record back in STARTING (a respawn keeps its revision) disarms it until the next own planning_state.
  */
 export class StepStatusPublisher {
 	#send;

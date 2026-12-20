@@ -6,7 +6,7 @@ import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { endKit, endKitNote } from '../src/end-readiness.mjs';
 import { immutableGoalSpec } from './fixtures/dynamic-main-fixture.mjs';
 
-// The late-game contract, part B: the End readiness note (wall-breakers late-game-contract.md).
+// The late-game contract, part B: the End readiness note.
 const item = (id, count = 1, slot) => ({ itemId: `minecraft:${id}`, count, ...(slot === undefined ? {} : { slot }) });
 const FULL = [item('bow'), item('arrow', 40), item('iron_chestplate', 1, 'chest'), item('iron_boots', 1, 'feet'), item('cooked_beef', 20),
 	item('cobblestone', 64), item('water_bucket'), item('white_bed'), item('iron_pickaxe'), item('ender_eye', 3)];

@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openOrder } from '../src/live-task-view.mjs';
 
-// The eyes-to-dragon plan from a 26 Nov chain game: the eyes fell below 12, so the lava-depth, pearl, rod and eye steps
-// reopened ahead of the stronghold.
+// An eyes-to-dragon plan with the eyes below 12: the lava-depth, pearl, rod and eye steps reopened ahead of the stronghold.
 const plan = { steps: [
 	{ id: 'depth', check: 'y<=-45', dependsOn: ['iron'] },
 	{ id: 'pearls', check: 'has:minecraft:ender_pearl|minecraft:ender_eye*12', dependsOn: ['iron'] },

@@ -103,7 +103,6 @@ test('real coordinator process reconnects to a restored loopback bridge without 
 		assert.equal(signal, null);
 		// The child holds no unreferenced handle, so exiting on its own means it closed its bridge socket. This side reads
 		// that close and the close of the child's output as separate events that can land after 'exit', so wait for them.
-		// 'close' also fires for a pipe destroyed without 'end', so neither wait can outlive its stream.
 		await Promise.all([
 			...[child.stdout, child.stderr].filter((stream) => !stream.closed).map((stream) => once(stream, 'close')),
 			...[...sockets].map((socket) => once(socket, 'close')),

@@ -1,13 +1,11 @@
 // Every model call re-reads the whole provider conversation. Past this many context tokens a provider session is
-// replaced by a fresh one (same instructions and tools) that starts with this short carry-over; each event already
-// restates the goal, task memory, facts and program state.
+// replaced by a fresh one that starts with this short carry-over.
 export const DEFAULT_CONTEXT_ROTATION_TOKENS = 64_000;
 // The event's now header carries intent, the unresolved failure and the last effect; older calls repeat it.
 const CARRY_OVER_TOOL_CALLS = 6;
 const CARRY_OVER_CONVERSATION = 6;
-// A fresh context has lost every manual topic read before it: in 16 recorded games 22 of 26 manual rereads came right
-// after a rotation. Each topic's own Fields line is restated, newest first, within this many bytes (heading included).
-// Replayed over those games this adds about 1 KB per rotation (max 1.9 KB) and carries the topic of 20 of the 22.
+// A fresh context has lost every manual topic read before it. Each topic's own Fields line is restated, newest first,
+// within this many bytes (heading included).
 export const CARRY_OVER_MANUAL_BYTES = 2_000;
 const CARRY_OVER_MANUAL_TOPICS = 32;
 const TERMINAL_RESULT_STATES = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);

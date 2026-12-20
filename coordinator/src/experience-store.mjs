@@ -8,12 +8,7 @@ import { lessonId, validLesson } from './experience-lessons.mjs';
 import { getSwitch } from './switches.mjs';
 
 // Experience that outlives one world: one player profile's lessons, written by the coordinator's own review of
-// deaths and failures (never by the model), and read back in later games by situation.
-//
-// Layout: <directory>/profile-<hash>/game-<hash>.json, one file per game. A game writes only its own file, so
-// parallel games on one profile never contend, and a frozen snapshot is the set of files read at load.
-// Nothing stored names a world, a player, a seed or a coordinate: games and seeds are salted hashes, and a lesson is
-// a rule id plus a few vocabulary slots (a mob id, an action type, a dimension).
+// deaths and failures (never by the model), and read back in later games by situation. One file per game.
 
 export const EXPERIENCE_MODES = Object.freeze(['off', 'lessons']);
 const VERSION = 1;
@@ -26,7 +21,6 @@ const HASH_SALT = 'mineagen-experience-v1';
 const SLOT = /^[a-z0-9_:.-]{1,64}$/;
 const SEED_HASH = /^s1-[0-9a-f]{16}$/;
 
-/** The checkout that holds this coordinator (coordinator/src/../..). */
 export const CHECKOUT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 /**
@@ -213,8 +207,7 @@ export class ExperienceStore {
 
 	/**
 	 * Lessons available in this game: earlier games' lessons and this game's own, each with its evidence counts.
-	 * Carry needs both seeds known: a game with no seed hash neither receives carried lessons nor lends its own, so a
-	 * lesson can never load on its origin seed or an excluded seed unnoticed. Side-effect free.
+	 * Carry needs both seeds known, so a lesson can never load on its origin seed or an excluded seed unnoticed.
 	 */
 	candidates(gameHash) {
 		requireHash(gameHash);

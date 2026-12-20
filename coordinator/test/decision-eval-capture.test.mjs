@@ -213,7 +213,7 @@ test('deathContext keeps the last live sample and the dead and respawn controls 
 	assert.deepEqual(respawn.state.previousObservations[0].inventory.items, [pick]);
 	assert.deepEqual(respawn.state.lifecycle.map((c) => [c.beforeObservation, c.payload.operation]), [[1, 'dead'], [1, 'respawn']]);
 	assert.deepEqual(respawn.state.lifecycle[0].payload.death, death);
-	// Off by default: the life starts clean, as before.
+	// Off by default: the life starts clean.
 	const plain = new MomentCapture({ trace: 't' });
 	for (const r of [start('beat the game'), row('observation', observation(1000)), row('goal_control', { operation: 'dead', goalRevision: 1, death }), row('observation', observation(3000))]) plain.ingest(r);
 	const moment = plain.moments.find((m) => m.trigger === 'respawn');

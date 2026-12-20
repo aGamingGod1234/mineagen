@@ -1497,9 +1497,8 @@ test('bridge probes an authenticated peer and reconnects when heartbeat silence 
 });
 
 test('a heartbeat deadline that runs late after a coordinator stall probes again instead of reconnecting', async (t) => {
-	// A Windows test machine on battery starved this process's timers for minutes; when they ran again the overdue
-	// deadline fired before any probe went out or any buffered reply was read, and the bridge reconnected (18 times in
-	// one game, failing the model's turn each time). Lateness is the coordinator's silence, not the server's.
+	// Timers starved for minutes, then the overdue deadline fired before any probe went out or any buffered reply was read.
+	// Lateness is the coordinator's silence, not the server's.
 	const socket = new FakeSocket();
 	const deadlines = new ManualTimerQueue();
 	let now = 0;
@@ -1602,8 +1601,7 @@ async function tickClockBridge(t) {
 }
 
 test('a paused single-player server keeps the link: its heartbeats renew the deadline and announce the pause', async (t) => {
-	// Playtest: Esc for 13 s stopped the server thread that answered heartbeats; the link dropped and the bot's step was
-	// cancelled. Answered off that thread, the reply says the game is paused, however long ago it last ticked.
+	// Answered off the paused server thread, the reply says the game is paused, however long ago it last ticked.
 	const { socket, deadlines, bridge, errors, pauses, beat } = await tickClockBridge(t);
 	const initial = deadlines.pendingId(29);
 	beat('server-paused-1', { tickAgeMs: 60_000, paused: true });
@@ -3579,7 +3577,7 @@ test('break outcome evidence is an optional typed action_result field behind its
 	const attempt = { blocks: 0, held: 'minecraft:wooden_pickaxe', correctTool: false, noDropsSeen: false, handChanged: false };
 	assert.deepEqual(validateProtocolV2Payload('action_result', { ...result, breakOutcome: attempt }).breakOutcome, attempt);
 	assert.equal(validateProtocolV2Payload('action_result', result).breakOutcome, undefined);
-	// A round-2 server sends no handChanged: still valid, and the fact stays absent rather than assumed.
+	// An older server sends no handChanged: still valid, and the fact stays absent rather than assumed.
 	const roundTwo = { blocks: 1, held: 'minecraft:stick', correctTool: false, noDropsSeen: true };
 	assert.deepEqual(validateProtocolV2Payload('action_result', { ...result, breakOutcome: roundTwo }).breakOutcome, roundTwo);
 	for (const breakOutcome of [{ ...bare, blocks: -1 }, { ...bare, blocks: 0 }, { ...bare, correctTool: 'no' }, { ...bare, handChanged: 'yes' }, { blocks: 1, correctTool: true, handChanged: false }, { ...bare, hidden: true }]) {
@@ -3808,8 +3806,6 @@ test('entity_killed carries an optional strict at behind the killFacts hello cap
 	assert.equal(JSON.parse(socket.writes[0]).payload.killFacts, true, 'our hello announces killFacts');
 });
 
-// Iron-kit room: a reflex detail over 240 characters made the coordinator refuse the observation and drop the bridge,
-// stranding both agents of the server. The free text is trimmed; the observation and the bridge stay.
 test('an over-long reflex detail is trimmed instead of refusing the observation', () => {
 	const observation = readyServerObservation();
 	const long = `fled the creeper ${'and kept running '.repeat(30)}`;

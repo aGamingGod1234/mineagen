@@ -3,7 +3,7 @@ import test from 'node:test';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 
-// PR #108 review: the runtime's seen-resource memory must not carry one world's village into a replacement world, and a
+// The runtime's seen-resource memory must not carry one world's village into a replacement world, and a
 // block the agent broke must stop being a source (no sample lists the air it leaves).
 const record = { agentId: 'agent-res', provider: 'codex', model: 'test-model', reasoningEffort: 'low', serviceTier: 'fast', goalRevision: 2, currentGoal: 'stone' };
 const observation = (worldId, resources = []) => ({ player: { x: 0.5, y: 64, z: 0.5, health: 20 }, world: { worldId, dimension: 'minecraft:overworld' },

@@ -9,8 +9,7 @@ import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
 // The program deadline and the outer lease run on this clock, so a deadline fires only when the test advances it, after
-// the program's first move. On wall time a slow runner could pass the 200 ms deadline before the program started its
-// wait: no action_command ever went out and the test timed out (Coordinator (Windows), run 45072640395).
+// the program's first move; on wall time a slow runner could pass the 200 ms deadline before the program started its wait.
 function manualClock() {
  let now = 0, ids = 0;
  const timers = new Map();
