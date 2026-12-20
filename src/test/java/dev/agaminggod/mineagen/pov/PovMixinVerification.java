@@ -9,18 +9,11 @@ import java.util.List;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.loader.impl.launch.knot.Knot;
 
-/**
- * Proves that every POV mixin applies under Fabric by loading each target class through Knot.
- * A mis-targeted injector fails here (defaultRequire is 1) instead of at first game launch.
- * Minecraft's main is never invoked; classes are loaded without initialization.
- */
+/** Loads each POV mixin target through Knot without initializing it, so a mis-targeted injector fails here, not at launch. */
 public final class PovMixinVerification {
 	private static final String TARGETS_RESOURCE = "pov-mixin-targets.txt";
 	private static final String COMPAT_TARGETS_RESOURCE = "pov-mixin-targets-compat.txt";
-	/**
-	 * Handlers whose absence would silently fall back to the operator's own state, listed per target in the compat
-	 * resource as "class: handler, handler".
-	 */
+	/** Handlers whose absence silently falls back to the operator's own state ("class: handler, handler" per target). */
 	private static final java.util.Map<String, List<String>> REQUIRED_HANDLERS = new java.util.HashMap<>();
 
 	private PovMixinVerification() {

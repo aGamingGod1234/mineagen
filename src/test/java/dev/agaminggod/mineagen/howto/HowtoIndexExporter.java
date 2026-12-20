@@ -33,9 +33,8 @@ import net.minecraft.world.item.component.Tool;
 import net.minecraft.world.level.block.Block;
 
 /**
- * Emits the compact "how do I get X" index from Minecraft's own data: the shipped vanilla datapack (recipes,
- * tags, loot tables, villager trades, worldgen) plus the facts that exist only in code after bootstrap
- * (which blocks need the correct tool for drops, each tool's drop rules, brewing mixes).
+ * Emits the "how do I get X" index from the vanilla datapack (recipes, tags, loot, trades, worldgen) plus facts that
+ * exist only in code after bootstrap (correct-tool drops, tool drop rules).
  */
 public final class HowtoIndexExporter {
 	private static final String MINECRAFT_VERSION = "26.3";
@@ -280,10 +279,7 @@ public final class HowtoIndexExporter {
 		return tag;
 	}
 
-	/**
-	 * Brewing mixes are datapack recipes since 26.3 (one per container). A potion-to-potion recipe is a potion mix;
-	 * a recipe that changes the container is a container mix, listed once per container pair as the code table was.
-	 */
+	/** 26.3 brewing recipes: a potion-to-potion recipe is a potion mix; one that changes the container is a container mix. */
 	private void readBrewing() throws IOException {
 		Set<String> containerMixes = new HashSet<>();
 		for (Path file : jsonFiles(data.resolve("recipe/brewing"))) {
@@ -309,7 +305,6 @@ public final class HowtoIndexExporter {
 		}
 	}
 
-	/** PotionBrewing.Mix is a package-private record, so its public accessors still need access granted. */
 	private static Object component(Object mix, String name) throws ReflectiveOperationException {
 		java.lang.reflect.Method accessor = mix.getClass().getDeclaredMethod(name);
 		accessor.setAccessible(true);
