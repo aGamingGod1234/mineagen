@@ -5,11 +5,8 @@ import test from 'node:test';
 import { ArenaScriptInterpreter } from '../src/arena-script/interpreter.mjs';
 import { parseArenaScript } from '../src/arena-script/parser.mjs';
 
-// Pins the outcome of fact canonicalisation - accepted trees, rejection codes, rejection
-// messages and the dotted label each rejection reports - so changes to the canonicalisation
-// walk cannot quietly widen what the interpreter accepts or change which limit a hostile
-// fact tree trips first. Regenerate ACCEPTED/RANDOM_DIGEST only alongside a deliberate,
-// documented change to the fact contract.
+// Pins the outcome of fact canonicalisation, so changes to the canonicalisation walk cannot quietly widen what the
+// interpreter accepts. Regenerate ACCEPTED/RANDOM_DIGEST only alongside a deliberate change to the fact contract.
 const SOURCE = `
 	program.onUnhandledAttention("continue_and_notify");
 	program.watch(() => player.state().health < 5, { mode: "boundary" }, async () => { await player.wait(1); });

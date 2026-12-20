@@ -9,16 +9,15 @@ const HEARD_THERE = 4;
 // A tunnel toward a sound heard behind a wall aims this many blocks past the estimate: the estimate is coarse (eighth of a
 // turn, rounded distance) and the pool sits at the near edge of the room.
 const PAST_SOUND = 4;
-// A tunnel into a room behind lava plugs each source it opens (3 in the g4 room): 20 s ran out at the wall.
+// A tunnel into a room behind lava plugs each source it opens.
 const TUNNEL_MS = 60_000;
 /**
  * Where the nearest lava the body hears lies, from its direction, height word and distance (the room's pool, or a decoy
  * cave pool): { x, y, z } or null. Lava above the feet is skipped; the room's pool lies at or below a passage floor.
  */
 /**
- * After a tunnel toward heard lava stops on seeing the frame from the room's wall, the pool's channel usually lies between
- * (the walk will not cross it unbuilt): the body tunnels on toward the frame it sees, plugging what it opens, until it stands
- * near it. Returns the tunnel's result or null when no frame is in the rows.
+ * After a tunnel toward heard lava stops on seeing the frame, the pool's channel usually lies between (the walk will not
+ * cross it unbuilt), so the body tunnels on toward the frame, plugging what it opens; null when no frame is in the rows.
  */
 async function tunnelToFrame(body, frame, left, nearFrame, timeoutMs, bound) {
 	if (!frame || left() <= 5000) return null;
@@ -64,7 +63,6 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 	let o = observation, survey = null;
 	const eyes = body.eyeSearchState ??= {};
 	const s = eyes.portal ??= { origin: { x: o.player.x, y: o.player.y, z: o.player.z }, visited: [], pending: [], walked: 0 };
-	// A twelve-eyes game handed back the same few unreachable spots 3-5 times each for 87 min, 40 blocks short of the room.
 	const skip = skipFailed();
 	const steer = heardLavaSteer();
 	s.failed ??= [];
@@ -135,7 +133,7 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 		if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
 		collect();
 		// find.heardLava: the room's pool pops; spots nearest the lava heard go first, and with none left the walk heads
-		// for the sound itself. A source reached with no frame in view is given up (decoy pools were heard 27-51 min).
+		// for the sound itself. A source reached with no frame in view is given up (a decoy pool).
 		let heard = steer ? heardLavaPoint(o.player, s.heardDropped) : null;
 		if (heard && Math.hypot(heard.x - o.player.x, heard.z - o.player.z) <= HEARD_THERE) {
 			s.heardDropped.push(heard);
@@ -155,9 +153,8 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 		if (dropped) s.heardDropped.push(dropped);
 		// A dig toward the sound that stops for danger has not used the sound up: a resumed search heads for it again.
 		const danger = why => { s.heardDropped = s.heardDropped.filter(d => d !== dropped); return finish('FIND_DANGER', why); };
-		// The walk got next to the sound but a wall stands between (the g4 room's north wall, 2 blocks from where the walk
-		// stopped): as a player who hears the pool right behind the stone, the body tunnels on through toward it, past it by
-		// a few blocks, until the frame shows. Lava the tunnel opens is plugged by the dig's own guard.
+		// The walk got next to the sound but a wall stands between: as a player who hears the pool right behind the stone, the
+		// body tunnels on through toward it, past it by a few blocks, until the frame shows.
 		const near = Math.hypot(dest.x - o.player.x, dest.z - o.player.z);
 		if (dest.heard && near <= HEARD_THERE + 1 && left() > 5000 && !arrival()) {
 			const from = { ...o.player };
@@ -176,8 +173,7 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 			if (distance(from, o.player) >= 0.5) continue;
 		}
 		// The room lies below a drop the walk will not take unseen (its stairs, or a corridor floor 3-6 blocks over it): as a
-		// player who hears the pool below, the body digs stairs down toward the sound until the frame comes into view, from
-		// wherever the walk stopped short of it.
+		// player who hears the pool below, the body digs stairs down toward the sound until the frame comes into view.
 		if (dest.heard && result?.state !== 'SUCCEEDED' && left() > 5000 && Math.floor(dest.y) < Math.floor(o.player.y)) {
 			const from = { ...o.player };
 			const dig = await body.act('dig_to', { pattern: 'stairs_down', x: Math.floor(dest.x), y: Math.floor(dest.y) - 3, z: Math.floor(dest.z),

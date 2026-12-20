@@ -79,6 +79,6 @@ test('PORTAL-LAVA-8: deep underground at night the gate names what works there, 
 	// rest's own cut: 4 blocks of ground over the eyes still seals, any more is underground.
 	assert.match(nightMoveStop(at(15_000, { y: 64.38, skyOpen: false }), 'dig_to', { pattern: 'stairs_up' }, sky), /rest \(it seals/);
 	assert.doesNotMatch(nightMoveStop(at(15_000, { y: 64.3, skyOpen: false }), 'dig_to', { pattern: 'stairs_up' }, sky), /\brest\b/);
-	// The open-ground line is unchanged: rest is what works there.
+	// On open ground the line names rest: it is what works there.
 	assert.match(nightMoveStop(at(14_000), 'travel_to', { x: 84, y: 62, z: -122 }), /rest \(bed, walls or a dug hole\)/);
 });

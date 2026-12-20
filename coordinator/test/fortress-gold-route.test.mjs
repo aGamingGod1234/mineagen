@@ -5,7 +5,7 @@ import { emptyKnown, evaluatePlanCheck } from '../src/plan-checks.mjs';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { buildNativeEventInput } from '../src/dynamic-main.mjs';
 import { decodeModelFacts, encodeNativeEventInput, ModelObservationViews } from '../src/model-fact-encoding.mjs';
-// These cases are the stock.foodFloor off arm (the route before the food floor); food-floor-route.test.mjs has the on arm.
+// These cases are stock.foodFloor off; food-floor-route.test.mjs has it on.
 process.env.MINEAGEN_FOOD_FLOOR = 'off';
 
 const NETHER = 'minecraft:the_nether';

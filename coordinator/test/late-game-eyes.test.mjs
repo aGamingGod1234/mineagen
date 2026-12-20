@@ -7,7 +7,7 @@ import { routeLine } from '../src/skill-fits.mjs';
 import { emptyKnown, evaluatePlanCheck } from '../src/plan-checks.mjs';
 import { checkedSearchBody, searchFor } from './helpers/checked-body.mjs';
 
-// The late-game contract, part A: eye margin, eye pickup and stop-throwing (wall-breakers late-game-contract.md).
+// The late-game contract, part A: eye margin, eye pickup and stop-throwing.
 const STRONGHOLD = { x: 300, z: 120 };
 const yawTo = (from, to) => Math.atan2(-(to.x - from.x), to.z - from.z) * 180 / Math.PI;
 const EYE_ID = '00000000-0000-4000-8000-0000000000e1';

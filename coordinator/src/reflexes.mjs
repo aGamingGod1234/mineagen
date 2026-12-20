@@ -17,8 +17,7 @@ export const DEFAULT_REFLEXES = Object.freeze([
 	{ id: 'default-creeper', kind: 'trigger', priority: 9, when: [{ type: 'creeper_fusing', within: 5 }], do: { type: 'sprint_away', blocks: 8 }, ttlMs: 3_600_000 },
 	{ id: 'default-suffocate', kind: 'trigger', priority: 9, when: [{ type: 'suffocating' }], do: { type: 'dig_out' }, ttlMs: 3_600_000 },
 	{ id: 'default-fireball', kind: 'trigger', priority: 8, when: [{ type: 'fireball_incoming', withinS: 1.5, deflectable: true }], do: { type: 'deflect' }, ttlMs: 3_600_000 },
-	// Item-dependent defaults sleep while the item is missing (ReflexEngine), so they never fire empty-handed.
-	// drawn: also a bow drawn at you, as the arrow alone comes too late to raise a shield.
+	// Item-dependent defaults sleep while the item is missing (ReflexEngine). drawn: a bow drawn at you, as the arrow alone comes too late for a shield.
 	// 10 s, not the 4 s default: two skeletons drawing in turn hold the condition true, and four timed-out firings switch the rule off.
 	{ id: 'default-arrow', kind: 'trigger', priority: 7, when: [{ type: 'incoming_projectile', withinS: 0.6, drawn: true }], do: { type: 'shield' }, maxMs: 10_000, ttlMs: 3_600_000 },
 	// The same drawn bow with no shield in either hand: step across the shot's line. Priority 6 sits under default-retreat
@@ -41,25 +40,20 @@ export const DEFAULT_REFLEXES = Object.freeze([
 ].map((rule) => Object.freeze(rule)));
 /**
  * Defaults armed only in one dimension: on entering it (as at spawn or respawn) and removed on leaving.
- * default-breath is a hazard floor in the mod (ReflexScheduler.FLOOR_HAZARDS): a model command waits under it until the
- * run ends out of the cloud, and the loop limits never switch it off. default-end-throw steps inland when the dragon
- * swoops at a body standing near a deep drop.
+ * default-breath is a hazard floor in the mod (ReflexScheduler.FLOOR_HAZARDS): a model command waits under it, and the loop limits never switch it off.
  */
 export const DIMENSION_REFLEXES = Object.freeze({
 	'minecraft:the_end': Object.freeze([
 		{ id: 'default-breath', kind: 'trigger', priority: 9, when: [{ type: 'cloud_near', within: 2 }], do: { type: 'sprint_away', blocks: 10 }, maxMs: 6_000, ttlMs: 3_600_000 },
 		{ id: 'default-end-throw', kind: 'trigger', priority: 8, when: [{ type: 'dragon_charging', within: 48 }, { type: 'edge_near', within: 3, direction: 'any', drop: 16 }], do: { type: 'away_from_edge', blocks: 6 }, maxMs: 6_000, cooldownMs: 3_000, ttlMs: 3_600_000 },
-		// A body standing between commands keeps a level view, and calm endermen in it turn hostile on eye contact: the guard
-		// turns the view off a calm one's eyes. Priority 8 never preempts breath (9) or end-throw (8), whose runs already keep the
-		// view off enderman eyes (EndermanGaze.clearPitch).
+		// A body standing between commands keeps a level view, and calm endermen in it turn hostile on eye contact: the guard turns the view off a calm one's eyes.
+		// Priority 8 never preempts breath (9) or end-throw (8), whose runs already keep the view off enderman eyes (EndermanGaze.clearPitch).
 		{ id: 'default-gaze', kind: 'trigger', priority: 8, when: [{ type: 'enderman_gaze', within: 64 }], do: { type: 'look_away' }, maxMs: 2_000, ttlMs: 3_600_000 },
 		// An angry enderman teleports beside the body faster than it can run or build: pour the water bucket at the feet, and
-		// the water hurts and teleports any enderman that steps in. The pour holds the body in its water while an angry enderman
-		// is within 16 and scoops it back once none is, so the bucket is ready for the next one.
+		// the water hurts and teleports any enderman that steps in.
 		{ id: 'default-ender-water', kind: 'trigger', priority: 8, when: [{ type: 'enderman_provoked', within: 8 }], do: { type: 'place', item: 'minecraft:water_bucket', where: 'feet' }, maxMs: 12_000, cooldownMs: 10_000, ttlMs: 3_600_000 },
 		// The dragon perched on the fountain near the body: run in and swing at its head until it lifts off, since the model's
-		// reply outlasts a landing. A stance, not a trigger, so it comes back after the breath run while the dragon still sits;
-		// at 10 health or less it stays out.
+		// reply outlasts a landing. A stance, not a trigger, so it comes back after the breath run while the dragon still sits.
 		{ id: 'default-perch-strike', kind: 'stance', priority: 6, when: [{ type: 'dragon_perched', within: 24 }, { type: 'health_below', value: 10, not: true }], do: { type: 'strike_head' }, maxMs: 20_000, cooldownMs: 1_000, ttlMs: 3_600_000 },
 		// The dragon's charge knocks a body off the cage column and the fall kills: empty the bucket under the body once the
 		// ground is in reach and scoop it back after landing. The engine lets this run through a yield (clutching).
@@ -73,8 +67,7 @@ export function dimensionReflexes(environment = process.env) {
 }
 /**
  * The last breath (reflex.airLastBreath): when the model switches the air reflex off (or replaces it with its own rule),
- * this one stays in its place and rises only at the last bubble, as a player finishes a job and still comes up before
- * drowning. The model cannot remove it; it leaves as soon as the default air reflex is back.
+ * this one stays in its place and rises only at the last bubble. The model cannot remove it.
  */
 export const AIR_LAST_BREATH = Object.freeze({ id: 'default-air-last', kind: 'trigger', priority: 8, when: [{ type: 'air_below', bubbles: 1 }], do: { type: 'swim_up' }, ttlMs: 3_600_000 });
 const MOST_DIMENSION_REFLEXES = Math.max(0, ...Object.values(DIMENSION_REFLEXES).map((rules) => rules.length));
@@ -527,7 +520,6 @@ export class ReflexBook {
 	/**
 	 * Arms the default rules that are missing: on the first live sample (spawn), after a respawn and at a dimension change
 	 * (which also end the model's switch-offs), and on any later sample for a default that expired or the mod dropped.
-	 * Returns whether the set changed.
 	 */
 	#armDefaults(agentId, observation) {
 		// With no defaults the book opens only when the model installs rules (its first mod report then counts as new).
@@ -693,9 +685,8 @@ export class ReflexBook {
 		return { events, wake: events.some((event) => event.wake === true), resend };
 	}
 
-	// A place firing of a water bucket reports its cell ("placed minecraft:water_bucket at feet X,Y,Z"), at its end however it
-	// ended and while it holds the body in the water; the source stays there until scooped. The bot's block rows are the
-	// cells nearest its feet, so a few blocks off they show only the flow.
+	// A place firing of a water bucket reports its cell ("placed minecraft:water_bucket at feet X,Y,Z"); the source stays there until scooped.
+	// The bot's block rows are the cells nearest its feet, so a few blocks off they show only the flow.
 	#notePour(agentId, detail) {
 		const cell = /placed minecraft:water_bucket at (?:feet )?(-?\d+),(-?\d+),(-?\d+)/.exec(detail ?? '');
 		if (!cell) return;
@@ -718,8 +709,7 @@ export class ReflexBook {
 	}
 
 	// A scooped source turns to air, and the observation lists no air rows, so a scoop is read from the inventory: one more
-	// water bucket than the last sample, with a remembered pour within a bucket's reach that is not still listed as a
-	// source, forgets the nearest such pour.
+	// water bucket than the last sample forgets the nearest remembered pour within a bucket's reach.
 	#forgetScoopedPour(agentId, before, after) {
 		const pours = this.#pours.get(agentId);
 		// Both samples must carry the inventory: one without it would read as zero buckets and the next as a scoop.

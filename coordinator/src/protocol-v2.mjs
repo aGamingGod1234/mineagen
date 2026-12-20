@@ -99,13 +99,9 @@ const SERVER_TYPES = new Set(SERVER_TO_COORDINATOR_TYPES);
 const REVISION_GUARDED_INBOUND_TYPES = new Set(['plan_facts', 'advancement_granted', 'entity_killed', 'observation', 'inspection_result', 'conversation_event', 'action_progress', 'action_result', 'goal_completion_result']);
 const REVISION_GUARDED_OUTBOUND_TYPES = new Set(['agent_ready', 'planning_state', 'goal_completed', 'conversation_wake_ack', 'request_observation', 'inspection_request', 'action_command', 'action_cancel', 'agent_error', 'verbose_event']);
 const TERMINAL_ACTION_STATES = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
-// Snapshots that the next message of the same type supersedes. Once the session is ready, a payload of one of these that
-// fails validation is dropped and reported instead of closing the session: a reconnect cannot cure an emitter and schema
-// that disagree, it replays the same message while in-flight actions are lost. Containment runs after the same guards a
-// valid message passes (envelope header, duplicate ID, server instance, fragment ordering, agent identity, goal revision),
-// so a bad envelope or revision still closes the connection. Unknown fields (SCHEMA_DRIFT_REPAIRS) are dropped for as long
-// as they last; a malformed or oversized known fact closes the connection only after
-// MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS of that agent's snapshots of that type in a row failed.
+// Snapshots that the next message of the same type supersedes. Once ready, a payload of one of these that fails validation
+// is dropped and reported instead of closing the session: a reconnect cannot cure an emitter and schema that disagree.
+// It still closes after MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS of that agent's snapshots of that type fail in a row.
 const SUPERSEDED_INBOUND_TYPES = new Set(['observation', 'action_progress']);
 const MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS = 8;
 // Only these errors supply a repair that removes schema drift from a private validation copy.
@@ -137,8 +133,7 @@ export const STEP_STATUS_FIELD = 'stepStatus';
 export const STEP_STATUS_MAX_LENGTH = 80;
 /**
  * planning_state.waiting and task_view.waiting: what the agent is waiting on instead of thinking, display only. '' is
- * not waiting. Minecraft (MultiplexedServerBridge.WAITING_FIELD) shows "Waiting for your confirmation" for
- * operator_confirmation and ignores values it does not know.
+ * not waiting. Minecraft (MultiplexedServerBridge.WAITING_FIELD) ignores values it does not know.
  */
 export const WAITING_FIELD = 'waiting';
 export const WAITING_VALUES = Object.freeze(['', 'operator_confirmation']);
@@ -149,10 +144,8 @@ function waitingValue(value) {
 }
 
 /**
- * The display-safe form of a step status: control characters and line separators become one space, the section sign
- * (Minecraft's formatting code) is dropped, runs of spaces collapse, ends are trimmed, and the text is clipped to
- * STEP_STATUS_MAX_LENGTH UTF-16 units without ending on a high surrogate. '' means no status.
- * MultiplexedServerBridge.sanitizeStepStatus mirrors this loop exactly.
+ * The display-safe form of a step status, clipped to STEP_STATUS_MAX_LENGTH UTF-16 units without ending on a high
+ * surrogate. '' means no status. MultiplexedServerBridge.sanitizeStepStatus mirrors this loop exactly.
  */
 export function sanitizeStepStatus(value) {
 	const raw = typeof value === 'string' ? value : value == null ? '' : String(value);
@@ -443,8 +436,7 @@ function normalizeProtocolV2Payload(type, value) {
 				? { goalRevision: revision(value.goalRevision, 'goalRevision') }
 				: { goalRevision: revision(value.goalRevision, 'goalRevision'), reconciled: boolean(value.reconciled, 'reconciled') };
 		case 'planning_state': {
-			// stepStatus is optional: absent leaves Minecraft's stored status unchanged, '' clears it. Servers that predate it
-			// ignore the key (plannerReady reads only goalRevision), so no capability gate is needed.
+			// stepStatus is optional: absent leaves Minecraft's stored status unchanged, '' clears it.
 			// waiting rides only with stepStatus: a planning_state without stepStatus is not display only (it moves STARTING on).
 			exactKeys(value, ['goalRevision', 'state', STEP_STATUS_FIELD, WAITING_FIELD], ['goalRevision', 'state'], type);
 			const normalized = { goalRevision: revision(value.goalRevision, 'goalRevision'), state: boundedText(value.state, 'state', MAX_REASON_CODE_LENGTH) };
@@ -536,8 +528,7 @@ function normalizeProtocolV2Payload(type, value) {
 			};
 		case 'request_observation':
 			// fullInventory goes only to a server that sent an inventory marker; an older server rejects the key.
-			// resync: the coordinator dropped an observation, so the server announces again what it missed, counting from
-			// acceptedEventSequence (its last accepted observation) when given.
+			// resync: the server announces again what it missed, counting from acceptedEventSequence (its last accepted observation) when given.
 			exactKeys(value, ['goalRevision', 'fullInventory', 'resync', 'acceptedEventSequence'], ['goalRevision'], type);
 			if (value.resync !== undefined && value.resync !== true) throw new ProtocolV2Error('INVALID_PAYLOAD', 'request_observation resync is only true');
 			if (value.acceptedEventSequence !== undefined && value.resync !== true) throw new ProtocolV2Error('INVALID_PAYLOAD', 'request_observation acceptedEventSequence needs resync');
@@ -1007,8 +998,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 				if (this.#snapshotRejectionStreaks.size >= MAX_TRACKED_PAYLOAD_REJECTIONS) this.#snapshotRejectionStreaks.delete(this.#snapshotRejectionStreaks.keys().next().value);
 				this.#snapshotRejectionStreaks.set(streak, inARow);
 				// The server counted the dropped observation as delivered, so a wake it carried (a creeper starting to swell)
-				// would never come again. Ask it to announce every current threat again: once now, and once more after the
-				// fault clears if the answer was dropped too, so a fault lasting a few seconds is ridden out at the normal rate.
+				// would never come again. Ask it to announce every current threat again: once now, and once more after the fault clears.
 				if (envelope.type === 'observation') {
 					const pending = this.#resyncRequested.get(envelope.agentId);
 					if (pending === undefined) {
@@ -1102,10 +1092,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 	}
 
 	/**
-	 * Runs on the raw message before #accept, so validation, audit and delivery all see the full inventory the server
-	 * would have sent. The full one is kept before validation: an observation dropped for another reason still leaves
-	 * later markers resolvable. False drops the message: a marker whose inventory this connection never received is
-	 * never delivered stale or empty. The server is asked for a fresh observation, which carries the inventory in full.
+	 * Runs on the raw message before #accept, so validation, audit and delivery all see the full inventory. False drops the
+	 * message: a marker whose inventory this connection never received is never delivered stale or empty.
 	 */
 	#expandInventoryMarker(value, connectionEpoch) {
 		if (!this.#ready || !isPlainObject(value) || typeof value.agentId !== 'string') return true;
@@ -1270,9 +1258,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 
 	#enqueueInbound(event, socket, connectionEpoch) {
 		if (event.type === 'observation' && event.payload.ready === true) {
-			// Only replace an adjacent quiet snapshot. Attention and unavailable
-			// observations carry evidence that a later snapshot cannot reconstruct;
-			// intervening results/lifecycle events must keep their wire position.
+			// Only replace an adjacent quiet snapshot. Attention and unavailable observations carry evidence that a later
+			// snapshot cannot reconstruct; intervening results/lifecycle events must keep their wire position.
 			const queued = this.#inboundQueue.at(-1);
 			if (queued !== undefined && !queued.dispatched
 				&& queued.event.type === 'observation'
@@ -1567,10 +1554,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 	}
 
 	#takeNextOutbound() {
-		// Within an agent, only unwritten inspections can be overtaken. Other messages retain
-		// per-agent FIFO order, including readiness, command-before-cancel and ACKs.
-		// Round-robin agents in each lane; yield after a bounded control burst so
-		// fresh inspections also make progress under sustained control traffic.
+		// Within an agent, only unwritten inspections can be overtaken; other messages retain per-agent FIFO order.
+		// Yield after a bounded control burst so fresh inspections also make progress under sustained control traffic.
 		const lane = this.#outboundAgentOrder[1].length > 0
 			&& (this.#outboundAgentOrder[0].length === 0 || this.#outboundControlBurst >= OUTBOUND_CONTROL_BURST) ? 1 : 0;
 		const agents = this.#outboundAgentOrder[lane];
@@ -1727,9 +1712,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 	get inboundQueued() { return this.#inboundEntries.size; }
 
 	/**
-	 * A heartbeat keeps the link alive, unless it says the server has stopped ticking without being paused: the reply comes
-	 * from the server's network thread, so a hung game would otherwise look alive forever. A paused single-player game is
-	 * alive; its pause and resume are announced (serverPause) so work deadlines can wait for it. False when the link failed.
+	 * A heartbeat keeps the link alive unless it says the server has stopped ticking without being paused: the reply comes
+	 * from the server's network thread, so a hung game would otherwise look alive forever. False when the link failed.
 	 */
 	#acceptHeartbeat(value, socket, connectionEpoch) {
 		const paused = value?.paused === true;
@@ -1758,10 +1742,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 		this.#heartbeatDeadlineHandle = this.#scheduleDeadline(() => {
 			if (token !== this.#heartbeatDeadlineToken || !this.#ready || !this.#isCurrentConnection(socket, connectionEpoch)) return;
 			const lateMs = Math.round(this.#monotonicNow() - scheduledAt - this.#heartbeatTimeoutMs);
-			// A deadline that runs a probe interval late means this process stalled (a throttled host starved timers for up
-			// to 226 s): no probe went out and buffered replies are still unread, so the silence is ours. Probe now and give
-			// the server one full window. That window grants no second grace: a bridge silent through it fails even if its
-			// deadline runs late too, so repeated stalls cannot keep a dead bridge marked ready.
+			// A deadline that runs a probe interval late means this process stalled, so the silence is ours. Probe now and give the
+			// server one full window, with no second grace, so repeated stalls cannot keep a dead bridge marked ready.
 			if (allowLateGrace && lateMs > this.#heartbeatIntervalMs) {
 				this.#refreshHeartbeatDeadline(socket, connectionEpoch, { allowLateGrace: false });
 				void this.send('heartbeat', 'server', {}, { connectionEpoch }).catch(() => {});
@@ -2357,7 +2339,7 @@ function reflexStatusObservation(value) {
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'reflexes must be an object');
 	exactKeys(value, ['revision', 'firing', 'rules', 'events', 'error'], ['revision', 'rules', 'events'], 'reflexes');
 	// Reflex free text only describes (why a rule sleeps, what a firing did): an over-long one is trimmed, not a reason to
-	// refuse the whole observation. Refusing it dropped the bridge and stranded both agents of a server (iron-kit room).
+	// refuse the whole observation.
 	const text = (row, key, maximum) => row[key] === undefined ? {} : { [key]: boundedText(clipText(row[key], maximum), `reflexes.${key}`, maximum, 0) };
 	const result = {
 		revision: nonnegativeInteger(value.revision, 'reflexes.revision'),
@@ -3117,10 +3099,8 @@ function isInventoryMarker(value) {
 }
 
 /**
- * Expands an observation's {unchanged: hash} inventory from the last full one kept for the agent, and keeps a full
- * inventory sent with inventoryHash. Returns the payload to validate (a copy when anything changed), or null when the
- * marker names an inventory not kept. A payload without either is returned as is. Malformed values pass through so the
- * strict observation schema rejects them.
+ * Expands an observation's {unchanged: hash} inventory from the last full one kept for the agent. Returns null when the
+ * marker names an inventory not kept; malformed values pass through so the strict observation schema rejects them.
  */
 export function expandInventoryMarker(baselines, agentId, payload) {
 	if (Object.hasOwn(payload, 'inventoryHash')) {

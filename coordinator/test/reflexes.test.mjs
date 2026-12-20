@@ -95,12 +95,12 @@ test('protocol carries reflex_update and the observation reflex status', () => {
 	const payload = validateProtocolV2Payload('reflex_update', { revision: 2, rules: normalizeReflexEntries([SHIELD]), yield: false });
 	assert.equal(payload.rules[0].id, 'blaze-shield');
 	assert.throws(() => validateProtocolV2Payload('reflex_update', { revision: 2, rules: [], yield: false, extra: 1 }));
-	// A full set: every rule the model may arm plus the defaults. The wire once capped this at 12 and refused it.
+	// A full set: every rule the model may arm plus the defaults.
 	const full = normalizeReflexEntries(Array.from({ length: MAX_REFLEXES }, (_, index) => ({ ...SHIELD, id: `rule-${index}` }))).concat(DEFAULT_REFLEXES);
 	assert.equal(validateProtocolV2Payload('reflex_update', { revision: 3, rules: full, yield: false }).rules.length, MAX_REFLEXES + DEFAULT_REFLEXES.length);
 	assert.match(readFileSync(new URL('../../src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexSpec.java', import.meta.url), 'utf8'),
 		new RegExp(`MAX_RULES = ${MAX_REFLEX_RULES};`), 'the mod accepts the same full set');
-	// C24: both wire bounds cap at the mod's 33, one more rule is refused, and the full set (with the End's own defaults) fits.
+	// Both wire bounds cap at the mod's 33, one more rule is refused, and the full set (with the End's own defaults) fits.
 	assert.equal(MAX_REFLEX_RULES, 34);
 	assert.ok(MAX_REFLEXES + DEFAULT_REFLEXES.length + DIMENSION_REFLEXES['minecraft:the_end'].length <= MAX_REFLEX_RULES);
 	const over = Array.from({ length: MAX_REFLEX_RULES + 1 }, (_, index) => ({ ...full[0], id: `rule-${index}` }));
@@ -362,8 +362,6 @@ test('a replace_action whose yield fails to send still cancels the old action an
 	await runtime.dispose('agent-a', 'goal_revised');
 });
 
-// Before, the yield went out first and its own await let a cancel of the same action in: the replace then failed
-// CANCELLATION_IN_PROGRESS after it had ended the firing. Now the yield starts past the cancel's own check.
 test('replace_action yields only once past every refusal: a cancel racing the yield is the call refused, not the replace', async () => {
 	const sent = [];
 	let sequence = 1, handle = null, runtime = null, raced = null;
@@ -490,7 +488,7 @@ test('MINEAGEN_END_FALL_CATCH=off drops only the End fall catch from the dimensi
 });
 
 test('a mod that kept only its defaults through a coordinator outage reports revision 0 and gets the full set re-sent', () => {
-	// Issue 326: on a coordinator disconnect the mod keeps the default rules, drops the model's and resets its revision to 0.
+	// On a coordinator disconnect the mod keeps the default rules, drops the model's and resets its revision to 0.
 	let now = 0;
 	const book = new ReflexBook({ now: () => now, defaults: [] });
 	book.apply('a', normalizeReflexEntries([SHIELD]));

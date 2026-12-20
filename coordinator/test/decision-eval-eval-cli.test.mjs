@@ -110,5 +110,5 @@ test('a confirmation the remaining budget cannot fund is skipped with that reaso
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 
-// Sol r7: an output directory reused from an earlier invocation must never lend its report to a run whose own
+// An output directory reused from an earlier invocation must never lend its report to a run whose own
 // comparison failed. Repeating --cases makes the runner write duplicate rows, which compare refuses (exit 2).

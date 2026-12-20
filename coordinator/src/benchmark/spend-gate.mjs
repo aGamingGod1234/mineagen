@@ -4,7 +4,7 @@ import { TOKEN_PRICES_PER_MILLION, estimateTokenCostUsd } from '../call-cost.mjs
 
 /** Observer-mode preparation estimate only; the Codex translator has no enforced spend limit. Strict owners refuse it. */
 export const PREPARATION_ALLOWANCE_USD = 0.25;
-/** Observer-mode token estimates, not enforced Codex limits. The historical BOUND name does not imply a provider bound. */
+/** Observer-mode token estimates, not enforced Codex limits; the BOUND name does not imply a provider bound. */
 export const CODEX_JUDGE_INPUT_OVERHEAD_TOKENS = 40000;
 export const CODEX_JUDGE_OUTPUT_BOUND_TOKENS = 32000;
 export const MIN_CLAMPED_OUTPUT_TOKENS = 4096;
@@ -24,8 +24,7 @@ export function worstCallUsd({ inputTokens, outputTokens, profile }) {
 
 /**
  * One run's budget authority. A call is admitted only if its worst case fits beside everything already committed
- * and every admitted call still in flight; it then settles to its metered charge, or keeps its worst case when the
- * charge is unknown. Closing the gate refuses every later call.
+ * and every admitted call still in flight; it then settles to its metered charge, or keeps its worst case when unknown.
  */
 export class SpendGate {
 	#entries = new Map(); #onDeny;
@@ -156,9 +155,7 @@ export function anthropicResponseUsage(text, streamed) {
 
 /**
  * Local Anthropic gateway for Claude Code (ANTHROPIC_BASE_URL). Every Messages request reserves its worst case in
- * the gate before it is forwarded. When the full worst case does not fit, max_tokens is lowered to what does fit,
- * or the request is refused. Strict mode refuses every other route and input that could expand into billed
- * server work or nontext tokens. Legacy observer mode retains passthrough for compatibility.
+ * the gate before it is forwarded; when it does not fit, max_tokens is lowered to what does fit, or the request is refused.
  */
 export async function startAnthropicGateway({ gate: initialGate, profileFor, upstream = 'https://api.anthropic.com', fetchImpl = fetch, host = '127.0.0.1', port = 0, log = null, onOutbound = null, strict = false }) {
 	const calls = [];
@@ -239,7 +236,7 @@ export async function startAnthropicGateway({ gate: initialGate, profileFor, ups
 	return handle;
 }
 
-/** Historical name: this is only an observer-mode judge estimate, never a worst-case bound or strict admission authority. */
+/** Only an observer-mode judge estimate, never a worst-case bound or strict admission authority. */
 export function codexJudgeWorstUsd(prompt, profile) {
 	return worstCallUsd({ inputTokens: Buffer.byteLength(prompt) + CODEX_JUDGE_INPUT_OVERHEAD_TOKENS, outputTokens: CODEX_JUDGE_OUTPUT_BOUND_TOKENS, profile });
 }

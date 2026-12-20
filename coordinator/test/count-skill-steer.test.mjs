@@ -4,8 +4,7 @@ import { AgentRegistry } from '../src/agent-registry.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { FakePlanner, immutableGoalSpec, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
-// d41-big rods: the model mid-turn waiting on its own count fight was steered by every blaze shot and hit, and cancelled
-// 114 of 124 count fights 13-20 s in. The skill's own mob no longer steers; another kind still does.
+// The skill's own mob does not steer the model waiting on its own count fight; another kind still does.
 const NATIVE_CONFIG = {
 	bridge: { port: 25570, secret: 's'.repeat(32) },
 	codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
