@@ -15,8 +15,6 @@ test('gather normalizes to a body tool with defaults, carried reflexes and bare 
 	assert.throws(() => normalizeMinecraftToolCall('gather', { itemId: 'oak_log', count: 6, x: 1 }));
 });
 
-// Scripted gate seed 1: with its wooden pickaxe worn out, gather punched 22 stone blocks by hand, 8 s each, for no
-// cobblestone. A break that drops nothing for want of the right tool ends gather NO_TOOL at once.
 test('gather stops NO_TOOL when a break drops nothing for want of the right tool', async () => {
 	const { NativeToolRuntime } = await import('../src/native-tool-runtime.mjs');
 	const { goalSpecFingerprint } = await import('../src/goal-spec.mjs');
@@ -46,9 +44,7 @@ test('gather stops NO_TOOL when a break drops nothing for want of the right tool
 	assert.equal(commands.filter((type) => type === 'break_block').length, 1, 'one break, not a block punched after block');
 });
 
-// Audit of #108/#109: obtain chose a remembered village cobblestone cell, but gather knew only block ids. Out of reach
-// with cobblestone and stone on its list, its one far-sight search named stone (bulk terrain), the server refused the
-// whole search, and gather ended NO_TARGET. Gather now walks to the remembered placed cell and never searches terrain.
+// A far-sight search that names stone (bulk terrain) is refused whole by the server.
 test('gather walks to a remembered placed block and never sends bulk terrain to the far-sight search', async () => {
 	const { NativeToolRuntime } = await import('../src/native-tool-runtime.mjs');
 	const record = () => ({ agentId: 'agent-v', provider: 'codex', model: 'test-model', reasoningEffort: 'low', serviceTier: 'fast', goalRevision: 3, currentGoal: 'get cobblestone' });
@@ -81,9 +77,7 @@ test('gather walks to a remembered placed block and never sends bulk terrain to 
 	assert.ok(actions.indexOf('break_block') > 0 && actions.slice(0, actions.indexOf('break_block')).some((type) => /move|navigate|travel/.test(type)), actions.join(','));
 });
 
-// Wave 6 speed lane, 32 bots: 481 of 593 coordinator observation requests reached the server 1-2 ticks after that bot's
-// last collect. The server already publishes a sample in each action result's tick; gather's look after each break
-// ignored it and asked for another collect.
+// The server already publishes a sample in each action result's tick.
 test('gather looks at the sample the server publishes with each break instead of asking for another collect', async () => {
 	const { NativeToolRuntime } = await import('../src/native-tool-runtime.mjs');
 	const record = () => ({ agentId: 'agent-g', provider: 'codex', model: 'test-model', reasoningEffort: 'low', serviceTier: 'fast', goalRevision: 3, currentGoal: 'get logs' });
@@ -115,6 +109,6 @@ test('gather looks at the sample the server publishes with each break instead of
 	const result = await runtime.execute({ agentId: 'agent-g', goalRevision: 3, turnId: 'turn-1', callId: 'call-1', tool }, record());
 	assert.equal(result.reasonCode ?? result.result?.reasonCode, 'GATHER_DONE', JSON.stringify(result).slice(0, 600));
 	assert.equal(breaks, 5);
-	// Before: one request per break plus the first look (6 for 5 breaks). After: only the first look, which follows no break.
+	// Only the first look, which follows no break.
 	assert.equal(requests, 1, `${requests} observation requests for ${breaks} breaks`);
 });

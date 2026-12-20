@@ -43,10 +43,8 @@ const OUTPUT_DIRECTORY = path.join(
 	'entity',
 );
 
-// These are deterministic, nearest-neighbour pixel interpretations of each official
-// mark. Keep the body colour dominant so the identity reads clearly at Minecraft's
-// normal camera distance. The existing provider keys remain the source of truth for
-// filenames.
+// Deterministic, nearest-neighbour pixel interpretations of each official mark. The body colour stays dominant so the
+// identity reads at Minecraft's normal camera distance; the provider keys remain the source of truth for filenames.
 const BRAND_PALETTES = Object.freeze({
 	openai: Object.freeze({
 		base: Object.freeze([16, 163, 127, 255]),
@@ -62,10 +60,8 @@ const BRAND_PALETTES = Object.freeze({
 	}),
 });
 
-// These are compressed RGBA rasterizations of the referenced brand marks rather
-// than runtime downloads, so generation remains deterministic and the mod has
-// no network dependency. Each mark uses a 56px raster inside the 64px face UV
-// square.
+// Compressed RGBA rasterizations of the brand marks rather than runtime downloads, so generation stays deterministic
+// and the mod has no network dependency. Each mark uses a 56px raster inside the 64px face UV square.
 const BRAND_LOGO_RASTER_SIZE = 56;
 const BRAND_LOGO_RASTERS = Object.freeze({
 	openai: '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',

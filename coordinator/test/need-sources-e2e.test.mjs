@@ -3,7 +3,7 @@ import test from 'node:test';
 import { AgentRegistry } from '../src/agent-registry.mjs';
 import { FakePlanner, RecordingGoalSupervisor, eventually, factToWireObservation, start } from './fixtures/dynamic-main-fixture.mjs';
 
-// Acceptance for live run 2: wire observations and action results through the real coordinator reach the model input
+// Wire observations and action results through the real coordinator reach the model input
 // with remembered sources, iron options and the mining yield, though the model never wrote a plan.
 
 const CONFIG = { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } };

@@ -30,8 +30,8 @@ const VOICE_PROFILES = Object.freeze([
 ]);
 const OPENAI_PROFILE_VOICES = Object.freeze(VOICE_PROFILES.map(({ voiceId }) => openAiVoiceForProfile(voiceId)));
 
-// Fish Official AI-designed voices. Names, gender and tags verified on their public
-// pages at https://fish.audio/app/m/<voiceId>/ on 2026-09-08.
+// Fish Official AI-designed voices. Names, gender and tags as on their public pages at
+// https://fish.audio/app/m/<voiceId>/.
 const DIRECTOR_VOICE_PROFILES = Object.freeze([
     directorProfile('laura', 'e3cd384158934cc9a01029cd7d278634', 'Laura - deep and warm, female', ['deep', 'warm', 'clear']),
     directorProfile('adrian', 'bf322df2096a46f18c579d0baa36f41d', 'Adrian - deep and measured, male', ['deep', 'measured', 'serious']),
@@ -91,7 +91,7 @@ export class VoiceProfileStore {
 		return VOICE_PROFILES[index];
 	}
 
-	/** Resolves an explicit explicitly selected voice profile without changing automatic assignments. */
+	/** Resolves an explicitly selected voice profile without changing automatic assignments. */
 	resolveRequested(agentId, profileId) {
 		if (profileId === 'voice.auto.v1') return this.resolve(agentId);
 		if (!isUuid(agentId)) throw new TypeError('agentId must be a UUID');

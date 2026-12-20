@@ -1,9 +1,6 @@
 /**
- * Named standing-guard templates the model can install in one call. A template is text the model selects: its
- * condition and source read only facts the observation already reports (breathable target, reported exits, cloud
- * exits, incoming projectiles, the drop ahead, the urgent threat, food) plus the model's own parameters. Every branch
- * can be switched off or tuned through parameters, and the only positions it ever moves to besides reported cells are
- * the model's own escape/water parameters. Nothing here installs a guard.
+ * Named standing-guard templates the model can install in one call. Their condition and source read only facts the
+ * observation already reports plus the model's own parameters. Nothing here installs a guard.
  */
 const S = 'player.state()';
 const C = 'program.parameters()';

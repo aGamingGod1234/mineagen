@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 
-// K5 (issue #2): a watched search leg's sighting watcher sleeps between samples. The leg's end must wake that sleep, so
-// the next body action starts at once instead of after the rest of a 2 s step (about 1.5 s after every failed leg).
+// A watched search leg's sighting watcher sleeps between samples. The leg's end must wake that sleep, so the next
+// body action starts at once instead of after the rest of a 2 s step.
 const saved = JSON.parse(readFileSync(new URL('./fixtures/fortress-spawner/c8861.json', import.meta.url)));
 
 test('K5: the next action after a watched find leg starts with no fake time passing', async (t) => {
@@ -46,7 +46,7 @@ test('K5: the next action after a watched find leg starts with no fake time pass
 	assert.ok(leg >= 0, 'the search walks one floor leg');
 	const next = sent[leg + 1];
 	assert.ok(next !== undefined, `an action follows the leg (${result.reasonCode})`);
-	// Metric: fake ms between the leg's result and the next action command. Pass bar: 0 (it was up to 2000).
+	// Metric: fake ms between the leg's result and the next action command. Pass bar: 0.
 	assert.equal(next.at - sent[leg].endedAt, 0, `the next action waited ${next.at - sent[leg].endedAt} ms of the watcher's sleep`);
 });
 

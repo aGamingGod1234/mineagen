@@ -14,7 +14,6 @@ export const NAMED_MILESTONES = {
 };
 
 // Item compounds in any key order: older drops print `{components: {...}, count, Slot, id}`, 26.3 prints `{Slot, id, count, components: {...}}`.
-// Each entry is read with its components block cut out, so an id or count nested inside components is never taken for the item's own.
 // A quoted SNBT string ("..." or '...') may hold braces, the other quote and backslash escapes; none of them count.
 function skipString(text, i) {
 	const quote = text[i];
@@ -119,11 +118,8 @@ const bedFixture = (ow, [x, y, z]) => ({
 });
 
 /**
- * A prepared player's respawn: a bed placed and used in the Overworld, its foot at {@code foot} and its head one block
- * east. The cells round it are cleared to air over a stone floor so the bed stands and the body can stand up beside it;
- * the spawn is set by a vanilla bed interaction during preparation, without a forced spawn. A bed the
- * save point already had is taken away (a player has one spawn). With {@code item}, a spare bed goes in the bag.
- * Mutates and returns the checkpoint.
+ * A prepared player's respawn: a bed placed and used in the Overworld, its foot at x,y,z and its head one block east.
+ * The spawn is set by a vanilla bed interaction, without a forced spawn. With {@code item}, a spare bed goes in the bag.
  */
 export function withBedSpawn(checkpoint, [x, y, z], { item = false } = {}) {
 	const setup = checkpoint.setup, ow = DIMS.overworld;
@@ -168,9 +164,8 @@ export const ROUTE_BREAK_BLOCKS = 16;
 const ROUTE_COMMAND_CHARS = 1200;
 
 /**
- * Start on the standing ground nearest the saved height, not on the highest ground of the cave scan. A carried walk ends
- * where the body stood, so retrace can join it from there; the no-route side of a way-home pair gets the same start so the
- * pair differs only by the route.
+ * Start on the standing ground nearest the saved height, not on the highest ground of the cave scan.
+ * A carried walk ends where the body stood, so retrace can join it from there.
  */
 export function withSavedFloorStart(checkpoint) {
 	checkpoint.setup.startNearSavedY = true;
@@ -178,10 +173,8 @@ export function withSavedFloorStart(checkpoint) {
 }
 
 /**
- * The walked way home a save point carries: the body's sampled positions in the save point's dimension, from the portal
- * it came through to the milestone, filled in between samples (about a second apart) so consecutive footsteps join, as
- * mineagen route commands that run once the body exists. The portal it came through is remembered as well. Blocks it dug
- * or placed on the way are not rebuilt: a footstep through a tunnel the regenerated world lacks is still remembered.
+ * The walked way home a save point carries: the body's sampled positions from the portal it came through to the milestone,
+ * filled in between samples so consecutive footsteps join, as mineagen route commands that run once the body exists.
  */
 export function withRoute(checkpoint, samples, { maxFootsteps = 4096 } = {}) {
 	const index = checkpoint.sampleIndex, dimension = samples[index]?.dimension;
@@ -244,8 +237,7 @@ export function buildCheckpoint(samples, { milestone, seed, source = null }) {
 	const setup = { dimension: s.dimension, position: pos, generality: true, commands: [], inventory, armour, effects: [], mobs: [], freezeUntilGoalStart: true,
 		time: Number.isFinite(s.gameTime) ? s.gameTime % 24000 : 1000 };
 	// Start on natural ground near the saved spot: a tunnel the agent dug does not exist in the regenerated world.
-	// The player's earlier advancements come back too: the route reads a past Nether visit from story/enter_the_nether, and
-	// without it a save point holding eyes was sent to build a Nether portal (recipe unlocks are left out).
+	// The player's earlier advancements come back too: the route reads a past Nether visit from story/enter_the_nether.
 	setup.advancements = (s.advancements ?? []).filter(a => typeof a === 'string' && /^[a-z0-9_]+\/[a-z0-9_\/]+$/.test(a) && !a.startsWith('recipes/')).slice(0, 128);
 	if (s.dimension === DIMS.overworld || s.dimension === DIMS.end) setup.groundBelowCanopy = true;
 	else Object.assign(setup, { naturalCave: true, caveMaxY: Math.min(120, Math.floor(pos[1]) + 12), caveMinY: Math.max(5, Math.floor(pos[1]) - 12) });

@@ -26,10 +26,7 @@ export const UP_LINE_BYTES = 160;
 
 /**
  * Under cover in the Overworld, more than 3 blocks below a spot it stood on under open sky: where that is and whether
- * retrace walks the body's own route back there. Playtest 22 Nov: the model dug a new staircase up "to reach daylight"
- * beside its own way down, with nothing in its facts naming the way back. The mod's routeMemory.wayUp says which
- * open-sky footstep the walked route actually reaches (#332: a sky spot from before a death or above a fall made
- * retrace refuse with NO_ROUTE again and again); without it (an older mod) the coordinator's last sky spot is named.
+ * retrace walks the body's own route back there, so the model need not dig a new way up beside its own way down.
  */
 export function upLine(observation, openSky) {
 	const o = observation, p = o?.position ?? o?.player?.position ?? o?.player;
@@ -144,9 +141,8 @@ export function sleepLine(o) {
 
 
 /**
- * By day, where the next death respawns and the bed that would move it here: a held bed, one craftable from held wool
- * and planks, or the sheep in view. Sol never set a bed in 10 random-seed games (3 held one), so every death sent it to
- * the world spawn with nothing. Overworld only; null once a set respawn is known or nothing bed-related is at hand.
+ * By day, where the next death respawns and the bed that would move it here (Overworld only). Without a set bed every
+ * death sends it to the world spawn with nothing. Null once a set respawn is known or nothing bed-related is at hand.
  */
 export function spawnLine(o, spawn = null) {
 	if (!live(o) || o.world?.dimension !== 'minecraft:overworld' || spawn?.kind === 'set'

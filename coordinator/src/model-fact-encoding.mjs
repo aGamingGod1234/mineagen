@@ -56,9 +56,8 @@ const observationIdentity = observation => typeof observation?.world?.worldId ==
  ? JSON.stringify([observation.world.worldId, observation.world.dimension, observation.player?.dead === true, observation.continuity?.phase ?? null]) : null;
 
 /**
- * Raw float noise in measured readings ("distance":6.716937249955465, velocity -0.0784000015258789) is about 4% of an
- * event. These measured keys are shown to 3 decimals when they carry five or more; requested endpoints, tolerances,
- * progress and every other number stay exact.
+ * Raw float noise in measured readings is about 4% of an event. These measured keys are shown to 3 decimals when they
+ * carry five or more; requested endpoints, tolerances, progress and every other number stay exact.
  */
 const ROUNDED_MEASUREMENTS = new Set(['distance', 'bearing', 'elevation', 'attackCooldown']);
 const roundMeasurement = value => {
@@ -431,9 +430,8 @@ export class ModelObservationViews {
   const id = `observation-${this.#session}-${sequence}`;
   const identity = observationIdentity(observation);
   const eligible = identity !== null && snapshot.freshness?.fresh === true && observation.player?.dead !== true && observation.continuity?.phase !== 'dead';
-  // An action or sequence that names no view gets changes against the newest view delivered in this provider
-  // context, which the model has just read; the chain returns to a full snapshot every few replies so no section
-  // has to be looked up far back. observe and view:"full" stay complete.
+  // An action or sequence that names no view gets changes against the newest view delivered in this provider context;
+  // the chain returns to a full snapshot every few replies. observe and view:"full" stay complete.
   const defaultChanges = nested && tool.view === undefined && tool.afterObservationId === undefined;
   const baseId = defaultChanges ? this.#latestViewId : tool.afterObservationId;
   const previous = this.#history.get(baseId) ?? null;
@@ -537,9 +535,7 @@ const ITEM_TAGS_NOTE = 'sum items[].count for each tag in itemTags[items[].itemI
 
 /**
  * Item tags belong to the item type, like blockTags for blocks: list each itemId's tags once in observation.itemTags
- * instead of on every inventory and ground-item row. As its own section, itemTags stays out of a changes view while the
- * carried and nearby item types are unchanged, so a count change no longer resends every stack's tag list. Rows whose
- * itemId has differing tag lists keep their own tags.
+ * instead of on every inventory and ground-item row. Rows whose itemId has differing tag lists keep their own tags.
  */
 export function presentItemTags(observation) {
  if (!record(observation) || Object.hasOwn(observation, 'itemTags')) return observation;
@@ -569,10 +565,8 @@ const INVENTORY_MENU = 'minecraft:inventory';
 const EMPTY_ITEM = 'minecraft:air';
 
 /**
- * Routine observations leave out two identity details a player reads only when handling a stack: each item's stack
- * fingerprint (expectedFingerprint for edit_book/menu_click) and the slot rows of the player's own inventory menu,
- * which repeat inventory.items under menu slot numbers. Both stay one inspect call away (item/inventory/menu pages
- * carry them), and a note in place says so. Container menus, a carried cursor stack and the menu identity are kept.
+ * Routine observations leave out each item's stack fingerprint and the slot rows of the player's own inventory menu,
+ * which repeat inventory.items under menu slot numbers. Both stay one inspect call away, and a note in place says so.
  */
 export function presentRequestableInventoryDetail(observation) {
  if (!record(observation)) return observation;
@@ -686,8 +680,7 @@ export function encodeNativeEventInput(input, views = null) {
   // Both fresh facts and changed sections must lead work and menu details, not merely the unencoded input.
   const { observation, observationView, doing, goalNow, skillFits, danger, ...metadata } = eventView;
   // The goal counts and the danger glance are the wake's first lines, ahead of the fresh facts they summarise.
-  // A danger wake (dynamic-main omittedForDanger) puts the decision summary ahead of the facts: the danger line, then the
-  // threat, healing and intent lines, then what the body is doing, then the observation; goal counts and bookkeeping follow.
+  // A danger wake (dynamic-main omittedForDanger) puts the decision summary ahead of the facts.
   const presented = typeof observation?.omittedForDanger === 'string' ? {
    ...(danger === undefined ? {} : { danger }),
    ...Object.fromEntries(DANGER_LEAD_FIELDS.filter(key => Object.hasOwn(metadata, key)).map(key => [key, metadata[key]])),
@@ -712,8 +705,7 @@ export function encodeNativeEventInput(input, views = null) {
  } catch { return input; }
 }
 
-// Each historical envelope has its own private receipt identity. Keep it in provider
-// bookkeeping, never model text. Raw q6 receipts already contain their canonical failure;
+// Each historical envelope has its own private receipt identity. Keep it in provider bookkeeping, never model text;
 // remove duplicate transport fields using the same schema as ordinary tool replies.
 function presentEventReceipts(value) {
  if (!record(value)) return value;

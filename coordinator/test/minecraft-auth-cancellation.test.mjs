@@ -7,7 +7,7 @@ import test from 'node:test';
 import { MinecraftAgentWorkspace } from '../src/minecraft-agent-workspace.mjs';
 import { CodexService } from '../src/codex-service.mjs';
 
-// Adapted from the F04 verifier: real temporary files and synthetic accounts,
+// Real temporary files and synthetic accounts,
 // with only OS operation promise settlement controlled at the dependency seam.
 const auth = (account, refresh = '2026-10-01T00:00:00Z') => `${JSON.stringify({
   auth_mode: 'chatgpt', tokens: { account_id: account, access_token: 'synthetic-only' }, last_refresh: refresh,

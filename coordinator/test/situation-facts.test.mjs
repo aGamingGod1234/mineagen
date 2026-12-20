@@ -20,7 +20,7 @@ const observation = ({ world = OVERWORLD, player = { health: 20, skyOpen: true }
 const wireOf = ({ player = {}, inventory = { items: [], selectedItem: 'minecraft:air' } } = {}) => ({ ready: true, position: { x: 0, y: 64, z: 0 }, view: { yaw: 0, pitch: 0 }, player: { health: 20, ...player },
 	inventory, entities: [], blocks: [], items: [], world: OVERWORLD });
 
-// Every weapon and armour item id in the installed Minecraft 26.1.2 Items class (javap of minecraft-common-deobf-26.1.2.jar).
+// Every weapon and armour item id in the Minecraft 26.1.2 Items class.
 const INSTALLED_TIERED_WEAPONS = ['wooden_sword', 'stone_sword', 'copper_sword', 'iron_sword', 'golden_sword', 'diamond_sword', 'netherite_sword',
 	'wooden_axe', 'stone_axe', 'copper_axe', 'iron_axe', 'golden_axe', 'diamond_axe', 'netherite_axe',
 	'wooden_spear', 'stone_spear', 'copper_spear', 'iron_spear', 'golden_spear', 'diamond_spear', 'netherite_spear'];
@@ -120,8 +120,8 @@ test('situation keeps every fact for a complete kit within 350 bytes and is byte
 	assert.equal(situationFacts({ ...kit, inventory: { ...kit.inventory, items: [...kit.inventory.items].reverse() } }), line);
 });
 
-// A Nether series shaped like the owner's run (05:09:54-05:13:27 UTC): carried diamond armour equipped over the first
-// wakes, steak eaten after a fall, netherrack terrain, piglins, one biome change, about 220 ticks between wakes.
+// A Nether series shaped like the owner's run: carried diamond armour equipped over the first wakes, steak eaten after
+// a fall, netherrack terrain, piglins, one biome change, about 220 ticks between wakes.
 function netherWire(index) {
 	const worn = Math.min(4, index);
 	const pieces = ['helmet', 'chestplate', 'leggings', 'boots'];
@@ -159,7 +159,7 @@ function forestWire(index) {
 		world: { ...wire.world, dimension: 'minecraft:overworld', biome: 'minecraft:forest', gameTime: 1_000 + index * 220, dayTime: 1_000 + index * 220 } };
 }
 
-/** The review's worst route: overworld at night, in and out from under a roof on every wake. */
+/** The worst route: overworld at night, in and out from under a roof on every wake. */
 function nightRoofWire(index) {
 	const wire = forestWire(index);
 	return { ...wire, player: { ...wire.player, skyOpen: index % 2 === 0 }, world: { ...wire.world, gameTime: 14_000 + index * 220, dayTime: 14_000 + index * 220 } };
@@ -194,7 +194,7 @@ test('situation follows trigger, is retained when unchanged and the model-facing
 	const repeat = decodeModelFacts(JSON.parse(encodeNativeEventInput(eventInput(6), views).split('\n')[1]));
 	assert.equal(Object.hasOwn(repeat, 'situation'), false);
 	assert.ok(repeat.sameAsPreviousEvent.includes('situation'));
-	// An unchanged world section is no longer re-sent in a wake's change view.
+	// An unchanged world section is not re-sent in a wake's change view.
 	assert.equal(Object.hasOwn(repeat.observationView.replace, 'world'), false);
 	const changed = decodeModelFacts(JSON.parse(encodeNativeEventInput(eventInput(12), views).split('\n')[1]));
 	assert.match(changed.situation, /biome soul_sand_valley/);

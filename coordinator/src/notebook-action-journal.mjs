@@ -11,9 +11,9 @@ const COLLECTIONS = ['notes', 'receipts', 'recovery'];
 const persistent = entry => !entry.worldId.startsWith('session:');
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
-/** Single notebook owner, serialized by ModelNotebook. No shared-store semantics change.
- * A synced newline commits one checksummed delta. Checkpoint publication precedes
- * log truncation, so either side of a crash replays the same committed revisions.
+/**
+ * Single notebook owner, serialized by ModelNotebook. A synced newline commits one checksummed delta.
+ * Checkpoint publication precedes log truncation, so either side of a crash replays the same committed revisions.
  */
 export class NotebookActionJournal {
 	#directory; #disk; #logs = new Map(); #directoryReady = false;
@@ -91,11 +91,8 @@ export class NotebookActionJournal {
 			if (onWritten !== null) { released = true; onWritten(); }
 			await measure('syncWaitMs', () => file.sync());
 		} catch (error) {
-			// Roll back a partial write before another operation can reuse its revision.
-			// If rollback itself fails, fail closed until a new owner reloads the log.
-			// Windows append handles cannot truncate; use a separate r+ handle.
-			// Once a send was released, never erase its intent on sync failure. Recovery replays
-			// and re-syncs it before another mutation; the server retains unacknowledged results.
+			// Roll back a partial write before another operation can reuse its revision; if rollback fails, fail closed until a reload.
+			// Once a send was released, never erase its intent on sync failure. Recovery replays and re-syncs it before another mutation.
 			if (released) log.poisoned = true;
 			else {
 				try { await this.#truncate(agentId, log.bytes); }

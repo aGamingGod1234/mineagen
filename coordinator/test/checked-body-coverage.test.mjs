@@ -1,5 +1,5 @@
 // Every fake body a helper test drives must check its moves against the real tool (test/helpers/checked-body.mjs):
-// a fake that accepts anything let a refused move pass its tests and fail in the game twice on 22 Nov.
+// a fake that accepts anything lets a refused move pass its tests.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
@@ -23,9 +23,8 @@ const DEFINES_ACT = /\bact\s*:|\basync\s+act\s*\(|\b(?:const|let)\s+act\s*=|[{,]
 const IMPORTS_BODY_MODULE = new RegExp(`(?:from |import\\()[^;]*['"]\\.\\./src/(?:${BODY_MODULES.join('|')})\\.mjs['"]`);
 const MODULE = `['"]\\.\\./src/(?:${BODY_MODULES.join('|')})\\.mjs['"]`;
 const STATIC_ENTRY_IMPORT = new RegExp(`^import \\{([^}]*)\\} from ${MODULE}`, 'gm');
-// A dynamic import that destructures an entry point, a namespace (import * as, or a dynamic import kept whole) whose
-// entry point the file uses, or a dynamic import's entry point not handed straight to checkedSearchFor or
-// checkedRunObtain (how a test runs another checkout's source).
+// A dynamic import that destructures an entry point, a namespace whose entry point the file uses, or a dynamic
+// import's entry point not handed straight to checkedSearchFor or checkedRunObtain.
 const DYNAMIC_DESTRUCTURE = new RegExp(`\\{([^}]*)\\}\\s*=\\s*await import\\([^;]*${MODULE}`, 'g');
 const NAMESPACE = new RegExp(`import \\* as (\\w+) from ${MODULE}|(?:const|let) (\\w+)\\s*=\\s*await import\\([^;]*${MODULE}\\)`, 'g');
 const DYNAMIC_MEMBER = new RegExp(`(.{0,40})\\(await import\\([^;]*${MODULE}\\)\\)\\.(\\w+)`, 'g');

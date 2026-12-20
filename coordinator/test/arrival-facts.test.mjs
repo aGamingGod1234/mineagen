@@ -7,7 +7,7 @@ import { protectedNativeWake } from '../src/native-wake-events.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
 
 const NETHER = { dimension: 'minecraft:the_nether', worldId: 'w', gameTime: 100, dayTime: 1_000, raining: false, thundering: false };
-// d14-iron-e's arrival spot beside its portal (9,37,24), with the lava sea and a piglin as the run later saw them.
+// An arrival spot beside its portal (9,37,24), with the lava sea and a piglin as the run later saw them.
 const arrivalWire = ({ blocks = [], landmarks = [], entities = [], player = {} } = {}) => ({ ready: true, position: { x: 9.4, y: 37, z: 24.5 }, view: { yaw: 0, pitch: 0 },
 	player: { health: 20, ...player }, inventory: { items: [], selectedItem: 'minecraft:air' }, entities, items: [], world: NETHER,
 	blocks: [{ blockId: 'minecraft:nether_portal', x: 9, y: 37, z: 24 }, ...blocks], landmarks });

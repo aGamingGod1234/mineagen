@@ -3,7 +3,7 @@ import test from 'node:test';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 
-// end.bucketHotbar (#337): the End fall catch places only from the hotbar or offhand. In the End, a body command from an
+// end.bucketHotbar: the End fall catch places only from the hotbar or offhand. In the End, a body command from an
 // idle body first swaps a water bucket stored in slots 9-35 onto the hotbar, with the held item unchanged.
 
 const record = { agentId: 'end-bucket', provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', goalRevision: 1 };

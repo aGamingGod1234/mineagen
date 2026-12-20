@@ -34,8 +34,8 @@ export function redactCredentialText(value) {
 }
 
 /**
- * Redacts the credentials already remembered, without rescanning the environment. For a caller that scanned it once
- * for a whole structured value: scanning per string cost 0.3 s for each 60 KB observation in the protocol audit.
+ * Redacts the credentials already remembered, without rescanning the environment, for a caller that scanned it once for a
+ * whole structured value: scanning per string cost 0.3 s for each 60 KB observation.
  */
 export function redactRememberedCredentials(value) {
 	let text = String(value ?? '');

@@ -1,17 +1,10 @@
 /**
- * A running blaze fight_until in the Nether is the body's spawner hold (the mod builds a roofed cell by the spawner
- * and fights from it until the rod count). The model's first cancel or replace of a hold is refused with what the hold is
- * doing and when it stops by itself, and the same call repeated within CONFIRM_MS goes through, so a stop is a decision
- * the model makes twice, not a reflex. Only the model's own cancelAction and replaceAction are gated: the coordinator's
- * internal cancels (danger, leg chains, programs) never are.
+ * A running blaze fight_until in the Nether is the body's spawner hold. The model's first cancel or replace of a hold is refused,
+ * and the same call repeated within CONFIRM_MS goes through. Only the model's own cancelAction and replaceAction are gated.
  */
 export const CONFIRM_MS = 60_000;
 
-/**
- * True for a blaze fight_until the mod may run as a spawner hold. An explicit bow or roof:false uses the ordinary
- * fight; pursue:false and sneak:true match fighting cautiously from the covered kill box. Coordinates can identify a
- * seen spawner; the body decides if one is there.
- */
+/** True for a blaze fight_until the mod may run as a spawner hold. An explicit bow or roof:false uses the ordinary fight. */
 export function blazeHold(active) {
 	const args = active?.arguments ?? {};
 	return active?.actionType === 'fight_until' && /^(?:minecraft:)?blaze$/.test(args.mob)
@@ -19,10 +12,7 @@ export function blazeHold(active) {
 		&& (active.dimension == null || active.dimension === 'minecraft:the_nether');
 }
 
-/**
- * Null when the model may cancel or replace the running action, else the refusal { code, message }. `refused` is the
- * earlier refusal for this agent ({ actionId, at }) or null; `now` is the wall clock in ms.
- */
+/** Null when the model may cancel or replace the running action, else the refusal { code, message }. */
 export function holdCancelRefusal(active, tool, refused, now) {
 	if (!blazeHold(active)) return null;
 	// Running from danger is never delayed: the gate also matches open-ground blaze fights the mod did not hold.

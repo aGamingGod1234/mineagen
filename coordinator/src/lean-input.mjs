@@ -1,14 +1,7 @@
 /**
- * Lean input sends the model the facts it decides on and leaves the rest one observe or inspect call away. It is on in
- * normal play and in harness games: the mod's coordinator supervisor and scripts/quality/run-scenarios.mjs both set
- * ARENA_LEAN_INPUT=1 unless the environment sets it (ARENA_LEAN_INPUT=0 turns it off). A coordinator started some other
- * way without the variable runs on the full input.
- *
- * Kept: goal counts and next step (goalNow, skillFits, now.plan/failure/guard), the danger line, threats in range,
- * the newest action results, body state, carried items, nearby non-terrain blocks, and close entities. Dropped or
- * summarised: item/block tag tables, coverage and perception bookkeeping, distant landmarks and entities, terrain
- * block rows (counted by type), static mechanics prose (combat-facts lean variant) and long option paragraphs.
- * Explicit observe replies stay full, so the model can always ask for the complete snapshot.
+ * Lean input sends the model the facts it decides on and leaves the rest one observe or inspect call away.
+ * The mod's coordinator supervisor and scripts/quality/run-scenarios.mjs set ARENA_LEAN_INPUT=1 unless the environment
+ * sets it; a coordinator started some other way without the variable runs on the full input.
  */
 export const LEAN_INPUT_ENV = 'ARENA_LEAN_INPUT';
 export const LEAN_INPUT_NOTE = 'lean: terrainCounts and *Omitted count rows left out; observe for all rows and tags';
@@ -142,11 +135,9 @@ function clip(text, limit) {
 	return `${cut.slice(0, boundary > limit / 2 ? boundary : limit).trimEnd()} ... (trimmed)`;
 }
 
-// Options hold one segment per need ("ender_pearl: 12 more needed (...), est. options: ...", "(step nether) blaze_rod: ...")
-// and the current state ("now: ..."), joined by " | " with route alternatives between them. Every need and the
-// current state stay, without long parenthetical asides; route alternatives are left out. The fortress search segments
-// (the region grid facts, regions a seen bastion rules out, the nearest unseen regions with coordinates) and the golden
-// helmet line for held gold stay whole: they are where-to-go facts the model cannot read elsewhere.
+// Options hold one segment per need and the current state ("now: ..."), joined by " | " with route alternatives
+// between them. Every need and the current state stay, without long parenthetical asides; route alternatives are left out.
+// The fortress search segments and the golden helmet line stay whole: the model cannot read those facts elsewhere.
 const OPTION_HEAD = /^(\([^)]*\) )?[a-z0-9_]+: /;
 const OPTION_WHOLE = /^(Fortress search, your choice: |bastion seen, so no fortress in: |regions with nothing seen yet|option golden helmet now: )/;
 const MIN_ASIDE_CHARS = 80;

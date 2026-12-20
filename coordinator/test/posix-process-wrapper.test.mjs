@@ -96,7 +96,6 @@ test("POSIX wrapper owns a child spawned in the former snapshot gap", {
     assert.equal(processGroupOf(providerPid), groupId, "the late provider belongs to the owned group");
     // The provider ignores SIGTERM, so the wrapper waits its 2 s grace, sends SIGKILL and waits up to 2 s more, and every
     // check reads the process table with ps, which may take up to 1 s on a loaded runner. Its own bound is over 5 s.
-    // A wrapper that gives up on cleanup stays alive and says why on stderr, so a timeout reports that and the group.
     let cleanupTimer;
     const exit = await Promise.race([
       exited,

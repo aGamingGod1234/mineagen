@@ -1,5 +1,5 @@
 // The provider-free practice rooms (scripts/quality) must never report a verdict that a hand count of their own records
-// contradicts. Each test below is one case from the gameplay friction logs where the summary disagreed with the rows.
+// contradicts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
