@@ -20,8 +20,7 @@ public final class AgentKillLedger {
 	private final Map<KillKey, OrderedLongSeries> killSequencesByAgentAndType = new HashMap<>();
 	private final Map<ProgressKey, Progress> progress = new HashMap<>();
 	private final Map<KillKey, List<ProgressKey>> progressByAgentAndType = new HashMap<>();
-	// The ledger sequence when each active goal became active: plan receipts count only later kills,
-	// which a millisecond timestamp cannot tell apart from a kill just before activation.
+	// Ledger sequence at each goal's activation: a millisecond timestamp cannot tell a kill just before it from one after.
 	private final Map<ActivationKey, Activation> activations = new HashMap<>();
 	private boolean legacyActivationMigration;
 	private final Runnable mutationListener;
@@ -139,8 +138,8 @@ public final class AgentKillLedger {
 	}
 
 	/**
-	 * Also fences every active goal, kill leaves or not, at its first synchronization (its activation): advisory plan
-	 * steps may name a kill. Reconnects and resumes keep the existing fence. {@code activeGoals} null leaves fences alone.
+	 * Fences every active goal at its first synchronization, kill leaves or not, since plan steps may name a kill;
+	 * reconnects keep the fence, and a null {@code activeGoals} leaves fences alone.
 	 */
 	public synchronized void synchronizeProgress(List<KillProgressRequirement> requirements, List<GoalActivation> activeGoals) {
 		Objects.requireNonNull(requirements, "requirements must not be null");

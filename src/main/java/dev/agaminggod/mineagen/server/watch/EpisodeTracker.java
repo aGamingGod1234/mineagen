@@ -8,10 +8,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The episode state machine for one agent, without a server. A danger opens an episode when its time-to-harm drops
- * below {@link #OPEN_ETA_S}; the same source keeps the same episode; an episode closes after {@link #GRACE_TICKS} with
- * no active danger from its source, or at once on death. Damage and death come from real damage events and are
- * attributed to the matching open episode (same source, or a compatible hazard kind), or open their own.
+ * The episode state machine for one agent: a danger opens an episode below {@link #OPEN_ETA_S}, which closes after
+ * {@link #GRACE_TICKS} without it or at once on death. Damage joins the matching open episode or opens its own.
  */
 public final class EpisodeTracker {
 	public static final double OPEN_ETA_S = 3.0D;
@@ -96,10 +94,6 @@ public final class EpisodeTracker {
 		return closed;
 	}
 
-	/**
-	 * Real damage taken. {@code sourceKey} is the attacker's or projectile owner's key when there is one; {@code
-	 * damageKind} the hazard kind the damage type names. Returns the episode it was attributed to.
-	 */
 	public Episode damage(String sourceKey, String damageKind, String sourceType, String entityId, int[] block, float amount,
 			float healthAfter, long gameTime, long epochMs) {
 		Episode episode = attribute(sourceKey, damageKind, sourceType, entityId, block, gameTime, epochMs);
@@ -160,7 +154,7 @@ public final class EpisodeTracker {
 		episode.outcome = outcome(episode);
 	}
 
-	/** death | damage | close_call (got within a second, health fell to 6 or less, or burned) | avoided. */
+	/** death | damage | close_call | avoided. */
 	static String outcome(Episode episode) {
 		if (episode.died) return "death";
 		if (episode.damage > 0.0F) return "damage";

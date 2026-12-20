@@ -17,11 +17,7 @@ import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/**
- * Streams one agent's POV to one operator. End-tick publications share the common agent snapshot, with separate
- * menu visibility and sent baselines per operator. Poses are sent every tick; state and menus only when changed.
- * Server thread only.
- */
+/** Streams one agent's POV to one operator: poses every tick, state and menus only when changed. Server thread only. */
 public final class PovStatePublisher {
 	private static final Logger LOGGER = LoggerFactory.getLogger(PovStatePublisher.class);
 
@@ -68,12 +64,8 @@ public final class PovStatePublisher {
 	}
 
 	/**
-	 * Called at the end of every server tick, after physics, so the pose carries the position that tick produced.
-	 * Sends AgentPovPosePayload every call when the agent is present; sends
-	 * AgentPovStatePayload only when vitals/inventory/effects/menu/death/identity changed (revision increments);
-	 * sends AgentPovMenuPayload when the agent's open menu contents, carried stack or data slots changed. agent may
-	 * be null (dead and removed / not spawned): then a state payload with the last known inventory and a FLAG_DEAD
-	 * pose is sent once (again only if death or lookResetSeq change).
+	 * Runs after physics so the pose carries the position that tick produced. A null agent (dead or not spawned) gets
+	 * the last known inventory and a FLAG_DEAD pose once.
 	 */
 	public void tick(ServerPlayer operator, ServerPlayer agent, Optional<PovDeath> death, int lookResetSeq,
 			int inputSequence) {
@@ -85,17 +77,12 @@ public final class PovStatePublisher {
 		publish(operator, agent, death, lookResetSeq, inputSequence, false, frame);
 	}
 
-	/** Sends the current full state and menu immediately, e.g. on session start. */
 	public void sendFull(ServerPlayer operator, ServerPlayer agent, Optional<PovDeath> death, int lookResetSeq,
 			int inputSequence) {
 		publish(operator, agent, death, lookResetSeq, inputSequence, true, new PovAgentSnapshot.Frame());
 	}
 
-	/**
-	 * Mirrors the agent's player inventory (container id 0) to the operator: the state payload carries a menu with an
-	 * empty type and the menu payload carries the inventory menu slots. Opening a real container clears the flag,
-	 * as vanilla replaces the inventory screen.
-	 */
+	/** Mirrors container 0 to the operator; opening a real container clears the flag, as vanilla replaces the screen. */
 	public void setInventoryOpen(boolean open) {
 		inventoryOpen = open;
 	}

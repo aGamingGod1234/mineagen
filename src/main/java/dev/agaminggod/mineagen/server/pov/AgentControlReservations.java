@@ -12,9 +12,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.server.MinecraftServer;
 
 /**
- * Transient exclusive control of an agent's body by one operator (takeover). Normal control paths
- * (start, steer, resume, queue, conversation wake) consult this gate; the POV runtime itself
- * bypasses it by calling the registry directly. Nothing here is persisted: a crash simply drops it.
+ * One operator's exclusive takeover of an agent's body. Normal control paths consult this gate; the POV runtime calls
+ * the registry directly. Not persisted.
  */
 public final class AgentControlReservations {
 	public static final String RESERVED_CODE = "AGENT_RESERVED";
@@ -54,7 +53,6 @@ public final class AgentControlReservations {
 		TABLES.remove(server);
 	}
 
-	/** Pure reservation rules, kept free of server state so they can be verified directly. */
 	static final class Table {
 		private final Map<AgentId, UUID> owners = new HashMap<>();
 

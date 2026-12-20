@@ -5,15 +5,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Which reflex scheduler events a reader has already taken. A replaced scheduler ({@code ReflexEngine.clearAll} or
- * {@code forget}) numbers its events from 1 again, so the cursor follows the scheduler's generation, not only its
- * sequence: a new scheduler that already reached the old sequence before the next read would otherwise lose its events.
+ * Which reflex scheduler events a reader has taken. A replaced scheduler numbers its events from 1 again, so the cursor
+ * follows the generation too, or a new scheduler that passed the old sequence before the next read would lose events.
  */
 final class EventCursor {
 	private long generation;
 	private long sequence;
 
-	/** The events not yet taken, in order; moves the cursor past them. */
+	/** Moves the cursor past the returned events. */
 	List<ReflexScheduler.Event> fresh(long generation, List<ReflexScheduler.Event> events) {
 		if (events.isEmpty()) return List.of();
 		if (generation != this.generation) {

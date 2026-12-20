@@ -5,9 +5,8 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
- * Bounded multi-lane handoff from bridge IO threads to the Minecraft server thread.
- * Action commands and cancellations use the same urgent FIFO, so priority never
- * allows a cancellation to overtake the command that established its identity.
+ * Bounded handoff from bridge IO threads to the server thread. Commands and cancellations share the urgent FIFO, so a
+ * cancellation never overtakes its command.
  */
 final class BoundedServerTaskQueue {
 	enum Lane { URGENT, CONTROL, BULK, INSPECTION }

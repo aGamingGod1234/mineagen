@@ -107,8 +107,7 @@ public final class GoalInventoryCapacity {
 			Item item = itemRegistry.getValue(id);
 			if (!(item instanceof BlockItem)) continue;
 			result.add(id.toString());
-			// Bootstrap-only registries may not yet have loaded item components. Their
-			// generic blocks retain the optimistic stack bound until live data is available.
+			// Bootstrap registries may lack item components; they keep the optimistic stack bound.
 			ItemCapacity capacity = item.builtInRegistryHolder().areComponentsBound()
 					? resolveCapacity(id.toString(), itemRegistry) : new ItemCapacity(64, 64, null, 0);
 			maxStackSize = Math.max(maxStackSize, capacity.maxStackSize());

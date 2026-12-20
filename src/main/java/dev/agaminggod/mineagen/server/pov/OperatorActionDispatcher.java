@@ -70,10 +70,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * One-shot operator actions run against the agent's own body. Where vanilla has a server handler, the
- * action is relayed into the agent's own connection so vanilla validation runs against the agent; clicks
- * whose outcome decides the next step (attack, use) call the same game-mode methods those handlers use.
- * Movement, chat and commands are never relayed.
+ * One-shot operator actions on the agent's body, relayed through the agent's own connection so vanilla validation
+ * runs; attack and use call the handlers' game-mode methods directly. Movement, chat and commands are never relayed.
  */
 public final class OperatorActionDispatcher {
 	private static final Logger LOGGER = LoggerFactory.getLogger(OperatorActionDispatcher.class);
@@ -83,7 +81,6 @@ public final class OperatorActionDispatcher {
 		MENU_OPENED, MENU_CLOSED, MENU_CLICKED
 	}
 
-	/** A validated container click: slot, mouse button and vanilla click type. */
 	record MenuClick(short slot, byte button, ContainerInput input) {
 	}
 
@@ -137,11 +134,7 @@ public final class OperatorActionDispatcher {
 		};
 	}
 
-	/**
-	 * Text typed into a vanilla screen for the agent, rebuilt into the vanilla packet and handled by the agent's own
-	 * connection: AnvilMenu, SignBlockEntity and the book handler apply their own checks (open menu, allowed sign
-	 * editor and distance, hotbar or off-hand slot, text filtering and length).
-	 */
+	/** Rebuilt into the vanilla packet so the anvil, sign and book handlers apply their own checks. */
 	static Outcome text(ServerPlayer agent, OperatorTextPayload text) {
 		List<String> lines = text.lines();
 		return switch (text.kind()) {
@@ -184,9 +177,8 @@ public final class OperatorActionDispatcher {
 	}
 
 	/**
-	 * Makes relayed packets reach vanilla's handlers. Fake players report a client that is still loading for
-	 * about 60 ticks after spawn or respawn (handlers drop actions until then), and Carpet never acknowledges
-	 * teleports, which leaves vanilla's pending-teleport position set and rejects use-on-block forever.
+	 * Fake players report a still-loading client for ~60 ticks after spawn (handlers drop actions), and Carpet never
+	 * acknowledges teleports, which makes vanilla reject use-on-block forever; this clears both.
 	 */
 	static void prepareBody(ServerPlayer agent) {
 		ServerGamePacketListenerImpl listener = agent.connection;
@@ -207,9 +199,8 @@ public final class OperatorActionDispatcher {
 	}
 
 	/**
-	 * LocalPlayer.aiStep: a fresh jump press in the air with a glider equipped asks the server to start gliding. The
-	 * held jump key only reaches Carpet's jump action, which never does this, so elytra could not open in a takeover.
-	 * The relayed handler runs vanilla's own tryToStartFallFlying checks (airborne, not riding, no levitation, glider).
+	 * LocalPlayer.aiStep: a fresh jump press in the air asks the server to start gliding, which Carpet's jump action
+	 * never does; the relayed handler runs vanilla's own checks.
 	 */
 	static Outcome jumpPressed(ServerPlayer agent) {
 		if (agent.onGround() || agent.isFallFlying() || agent.onClimbable() || agent.getAbilities().flying
@@ -265,10 +256,8 @@ public final class OperatorActionDispatcher {
 		}
 		if (hit instanceof BlockHitResult blockHit && hit.getType() == HitResult.Type.BLOCK
 				&& !agent.level().getBlockState(blockHit.getBlockPos()).isAir()) {
-			// Mining belongs to the held attack; the pulse keeps a sub-tick click held long enough to start it.
-			// Carpet's 5-tick blockHitDelay after a break is vanilla's destroyDelay, which only throttles a held
-			// key: vanilla startDestroyBlock ignores it, so every click may start (or creative-break) at once.
-			// Left in place, a 2-tick pulse only counts the delay down and fast clicks were lost.
+			// Carpet's blockHitDelay is vanilla's destroyDelay, which throttles only a held key: every click may start
+			// a break at once, and a short click pulse would otherwise only count the delay down.
 			((EntityPlayerActionPackAccessor) OfflineAgentPlayers.actions(agent)).mineagen$setBlockHitDelay(0);
 			keys.blockClicked();
 			return Outcome.BLOCK_TARGETED;
@@ -360,10 +349,7 @@ public final class OperatorActionDispatcher {
 		return Outcome.RELAYED;
 	}
 
-	/**
-	 * The player inventory screen is client-only, so there is nothing to do for it here. While riding a
-	 * vehicle with its own inventory (horse, chest boat) vanilla asks the server to open that instead.
-	 */
+	/** The inventory screen is client-only; only a ridden vehicle's inventory (horse, chest boat) opens server-side. */
 	static Outcome openVehicleInventory(ServerPlayer agent) {
 		if (!(agent.getVehicle() instanceof HasCustomInventoryScreen vehicle)) return Outcome.IGNORED;
 		agent.resetLastActionTime();
@@ -371,10 +357,7 @@ public final class OperatorActionDispatcher {
 		return Outcome.MENU_OPENED;
 	}
 
-	/**
-	 * Vanilla InBedChatScreen sends STOP_SLEEPING; relayed so the handler's own checks run. The handler then waits for
-	 * the client to confirm its position, which a Carpet body never does, so that wait is cleared again.
-	 */
+	/** Relayed STOP_SLEEPING; its wait for a client position confirm is cleared, as a Carpet body never sends one. */
 	static Outcome leaveBed(ServerPlayer agent) {
 		if (!agent.isSleeping()) return Outcome.IGNORED;
 		prepareBody(agent);
@@ -435,10 +418,7 @@ public final class OperatorActionDispatcher {
 		return value != 0;
 	}
 
-	/**
-	 * Server copy of vanilla LocalPlayer.raycastHitResult for the agent's current look: the held item's
-	 * attack range first, then blocks within block reach and entities within entity reach.
-	 */
+	/** Server copy of vanilla LocalPlayer.raycastHitResult for the agent's current look. */
 	static HitResult pick(ServerPlayer agent) {
 		float partialTick = 1.0F;
 		double blockRange = agent.blockInteractionRange();

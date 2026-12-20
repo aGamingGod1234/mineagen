@@ -11,7 +11,7 @@ public final class WatchJson {
 	public static final int VERSION = 1;
 	private static final Gson GSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
 
-	/** A forecast: a body action whose path or target meets a real hazard. */
+	/** A body action whose path or target meets a real hazard. */
 	public record Forecast(String id, String agentId, long atMs, String action, String kind, int[] block, double distance, String detail) {
 	}
 
