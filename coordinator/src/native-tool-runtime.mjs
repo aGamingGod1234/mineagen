@@ -1363,7 +1363,7 @@ export class NativeToolRuntime {
 		try { result = await this.#executeTool({ ...request, tool }, record, lifecycleGeneration); }
 		catch (error) { this.#orders.end(record.agentId, entry.orderId, { error }); throw reflexes === null ? error : Object.assign(error, { reflexes }); }
 		finally { if (this.#steps.get(record.agentId) === entry) this.#steps.delete(record.agentId); }
-		const admitted = this.#orders.called(record.agentId, entry.orderId, result, background && RUNNING_ACTION_STATES.has(result?.state) && typeof result?.actionId === 'string');
+		const admitted = this.#orders.called(record.agentId, entry.orderId, result, background && RUNNING_ACTION_STATES.has(result?.state) && typeof result?.actionId === 'string', this.#actions.get(record.agentId));
 		if (result === null || typeof result !== 'object') return result;
 		if (admitted) await this.#beginStep(record, entry, result.actionId, step);
 		const { seen: _seen, ...shown } = step;

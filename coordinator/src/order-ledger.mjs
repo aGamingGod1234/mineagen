@@ -33,6 +33,8 @@ const ROUTE_CODES = new Set(['WATER_AHEAD', 'LAVA_AHEAD', 'TUNNEL_FLOODED']);
 const LIFECYCLE_CODES = new Set(['NATIVE_ACTION_CANCELLED', 'STALE_NATIVE_TOOL', 'NATIVE_PROGRAM_CANCELLED']);
 const NEAR_BLOCKS = 12;
 const NEAR_Y = 8;
+// An action the body is still running (the tool runtime's running states).
+const RUNNING_STATES = new Set(['RUNNING', 'PREPARING', 'CANCELLING', 'CANCELLATION_UNCONFIRMED']);
 const DEATH_REASONS = /^(?:goal_dead|goal_respawn|dead_registration_replaced)$/;
 
 /** Who stopped a step that ended with this result, or null when nothing else stopped it. */
@@ -186,13 +188,25 @@ export class OrderLedger {
 	}
 
 	/**
-	 * The step's call returned result; returns admitted. A background step the body is running (admitted) ends later;
-	 * any other call ends here. A refused call threw instead, and a NOT_STARTED one never reached the body: neither counts as a step begun.
+	 * The step's call returned result; returns admitted. A background step the body is running (admitted) ends later. A
+	 * foreground step handed back while its action runs on (danger, an ore lead; active is the runtime's running action)
+	 * is put down to what handed it back and filed when that action ends, so a craft that then finishes is not offered.
+	 * Any other call ends here. A refused call threw instead; a NOT_STARTED one never reached the body, so it is dropped:
+	 * it is not a step begun and not an order to offer back.
 	 */
-	called(agentId, id, result, admitted) {
+	called(agentId, id, result, admitted, active = null) {
 		if (id === null) return admitted;
-		if (admitted || (result !== null && typeof result === 'object' && result.state !== 'NOT_STARTED')) this.admit(agentId, id);
-		if (!admitted) this.end(agentId, id, { result });
+		const answered = result !== null && typeof result === 'object';
+		if (answered && result.state === 'NOT_STARTED') { this.#agents.get(agentId)?.current.delete(id); return admitted; }
+		if (admitted || answered) this.admit(agentId, id);
+		if (admitted) return admitted;
+		if (answered && RUNNING_STATES.has(result.state) && typeof result.actionId === 'string' && active?.actionId === result.actionId && typeof active.result?.then === 'function') {
+			const by = stoppedBy(result);
+			if (by !== null) this.stopping(agentId, id, by);
+			active.result.then((ended) => this.end(agentId, id, { result: ended }), (error) => this.end(agentId, id, { error }));
+			return admitted;
+		}
+		this.end(agentId, id, { result });
 		return admitted;
 	}
 

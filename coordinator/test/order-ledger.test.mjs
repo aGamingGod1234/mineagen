@@ -140,8 +140,8 @@ test('a refused or NOT_STARTED call neither takes a stopped order up nor counts 
 	const retry = ledger.begin('a', { goalRevision: 1, verb: 'travel_to', target: { x: 100, y: 64, z: 0 }, why: 'again' });
 	ledger.end('a', retry, { error: Object.assign(new Error('busy'), { code: 'ACTION_BUSY' }) });
 	const queued = ledger.begin('a', { goalRevision: 1, verb: 'obtain', target: { item: 'bread' }, why: 'food' });
-	ledger.end('a', queued, { result: { state: 'NOT_STARTED', reasonCode: 'PREDECESSOR_NOT_SUCCEEDED' } });
-	assert.deepEqual(ledger.entries('a').map(row => [row.verb, row.status, row.laterOrders]), [['travel_to', 'stopped', 0]]);
+	ledger.called('a', queued, { state: 'NOT_STARTED', reasonCode: 'AFTER_INTERRUPTED', interruptedBy: 'danger' }, false);
+	assert.deepEqual(ledger.entries('a').map(row => [row.verb, row.status, row.laterOrders]), [['travel_to', 'stopped', 0]], 'a queued step danger kept from starting is dropped');
 	moveOn(ledger, GRACE_ORDERS);
 	assert.equal(ledger.stoppedOrder('a', 1).why, 'to the drops');
 });
@@ -296,6 +296,26 @@ test('switch on: a foreground obtain danger interrupts is offered with how far i
 	const offered = h.view().stoppedOrder;
 	assert.deepEqual([offered?.verb, offered?.stoppedBy, offered?.reasonCode, offered?.held, offered?.asked], ['obtain', 'danger', 'DANGER', 0, 4]);
 	assert.equal(h.runtime.decorateObservation({ ...record, goalRevision: 2 }, sample(), { deliver: false }).stoppedOrder, undefined, 'a new goal does not see it');
+});
+
+test('switch on: a foreground craft danger hands back is filed by how its action ends', async t => {
+	const h = await harness(t, 'on');
+	const craft = async (recipeId) => {
+		h.runtime.interruptBlockingTool(record.agentId, { armNext: true });
+		const handed = await h.run(normalizeMinecraftToolCall('do_step', { verb: 'craft', target: { recipeId, count: 1 }, why: 'tools' }));
+		assert.deepEqual([handed.state, handed.interruptedBy], ['RUNNING', 'danger'], 'the craft runs on under the danger turn');
+		return handed;
+	};
+	const finished = await craft('minecraft:stick');
+	await h.end(finished.actionId, 'SUCCEEDED', 'CRAFTED');
+	await h.moveOn(GRACE_ORDERS);
+	assert.equal(h.view().stoppedOrder, undefined, 'the craft that finished under the danger turn is not offered');
+	const cancelled = await craft('minecraft:wooden_pickaxe');
+	await h.run({ kind: 'cancel_action', actionId: cancelled.actionId, goalRevision: 1 }).catch(() => null);
+	await h.end(cancelled.actionId, 'CANCELLED', 'ACTION_CANCELLED');
+	await h.moveOn(GRACE_ORDERS);
+	const offered = h.view().stoppedOrder;
+	assert.deepEqual([offered?.verb, offered?.target?.recipeId, offered?.stoppedBy], ['craft', 'minecraft:wooden_pickaxe', 'danger'], 'the finished craft is not offered; the one stopped to deal with danger is');
 });
 
 test('an oversized observe result keeps stoppedOrder when it is compacted', () => {
