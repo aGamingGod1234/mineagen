@@ -110,6 +110,7 @@ test('builds an isolated app-server process command with exact model profile', (
 		'-c', 'features.sleep_tool=false',
 		'-c', 'skills.include_instructions=false',
 		'-c', 'skills.bundled.enabled=false',
+		'-c', 'features.code_mode.default_exec_yield_time_ms=1800000',
 	]);
 });
 

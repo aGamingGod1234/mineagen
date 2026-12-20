@@ -92,8 +92,14 @@ export function buildCodexArgs(config) {
 		// The skill list names every user and bundled skill on the machine in each call; the Minecraft skill is inlined.
 		'-c', 'skills.include_instructions=false',
 		'-c', 'skills.bundled.enabled=false',
+		// In code mode the model reaches our tools through an exec script. A script still running at the yield
+		// costs the model a `wait` call every 10 s, and an early turn end there drops the step's result.
+		'-c', `features.code_mode.default_exec_yield_time_ms=${CODE_MODE_EXEC_YIELD_MS}`,
 	];
 }
+
+// Well above the longest step seen in games (about 11 minutes), so a step's result comes back in one exec reply.
+export const CODE_MODE_EXEC_YIELD_MS = 1_800_000;
 
 export function resolveCodexLaunch(config, dependencies = {}) {
 	const platform = dependencies.platform ?? process.platform;
