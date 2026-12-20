@@ -1,4 +1,4 @@
-// Proximity voice: the voice supervisor and the speech worker with its provider fallbacks (moved from dynamic-main.mjs).
+// Proximity voice: the voice supervisor and the speech worker with its provider fallbacks.
 import { strictSpendRuntime } from './strict-spend-runtime.mjs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -12,7 +12,7 @@ import { VoiceSupervisor } from './voice/voice-supervisor.mjs';
 import { loadPersistentVoiceProfileStore, VoiceProfileStore } from './voice/voice-profile-store.mjs';
 import { WindowsTtsProvider } from './voice/windows-tts-provider.mjs';
 import { codedRuntimeError, DEFAULT_DEEPGRAM_API_KEY_ENVIRONMENT_VARIABLE, DEFAULT_FISH_API_KEY_ENVIRONMENT_VARIABLE, DEFAULT_LOCAL_SPEECH_TIMEOUT_MS, DEFAULT_VOICE_MAX_CONCURRENT, DEFAULT_VOICE_PORT, DEFAULT_VOICE_PROFILE_ASSIGNMENTS_PATH, firstNonBlank, optionalInteractiveTtsTimeoutMs, PROJECT_DIRECTORY, SOURCE_DIRECTORY } from './dynamic-config.mjs';
-// Three times the slowest of ten measured gpt-4o-mini-tts calls (4,114 ms, 17 Nov 2026), rounded up to a whole second.
+// Three times the slowest measured gpt-4o-mini-tts call (about 4.1 s), rounded up to a whole second.
 const DEFAULT_OPENAI_INTERACTIVE_TTS_TIMEOUT_MS = 13_000;
 const DEFAULT_FISH_FALLBACK_BASE_DELAY_MS = 30_000;
 const DEFAULT_FISH_FALLBACK_MAX_DELAY_MS = 300_000;

@@ -24,9 +24,7 @@ const MAX_TRACE_ROW_BYTES = MAX_TRACE_BYTES - 1;
 
 /**
  * Append-only bounded traces. Public rows never contain source text or credentials.
- * Every row is stamped with `at` (epoch ms, comparable with Java-side timestamps) and `mono` (monotonic ms,
- * 0.1 ms resolution, for exact durations inside one coordinator process) when it is written, so stage latency can be
- * rebuilt from the file. A caller-supplied `at` or `mono` is kept.
+ * Every row is stamped with `at` (epoch ms, comparable with Java-side timestamps) and `mono` (monotonic ms); a caller-supplied `at` or `mono` is kept.
  */
 export class TraceWriter {
 	#filePath;

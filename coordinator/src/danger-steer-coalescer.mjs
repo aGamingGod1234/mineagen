@@ -4,7 +4,7 @@ import { carryNativeWakeEvents } from './native-wake-events.mjs';
 export const DANGER_STEER_INTERVAL_MS = 2_000;
 const DANGER_STEER_TRIGGERS = new Set(['damage', 'threat', 'fall']);
 // 70% (when eating while safe becomes worthwhile), half health and three hearts: crossing any changes what a
-// sensible choice is. 14 is deliberate: waiting to be told at 5 hearts taught agents to heal far too late.
+// sensible choice is. 14 is deliberate: told only at 5 hearts, agents heal far too late.
 const LOW_HEALTH_THRESHOLDS = Object.freeze([14, 10, 6]);
 const MAX_SUMMARY_ATTACKERS = 4;
 const HAZARD_SEVERITY = Object.freeze({ burning: 1, fire: 2, lava: 3 });
