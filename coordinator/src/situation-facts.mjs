@@ -1,7 +1,6 @@
-// One compact line of the stable facts a player knows at a glance (F3, the HUD, their own inventory): where they are
-// and what they carry. Pure and byte-stable, so an unchanged line is retained between events instead of re-sent.
-// Health, food level, threats and Y are left out: the event already shows them prominently. So is the sky above
-// (player.skyOpen), which flips as the player walks under cover and must not re-send the rest of this line.
+// One compact line of the stable facts a player knows at a glance (F3, the HUD, their own inventory). Pure and byte-stable,
+// so an unchanged line is retained between events instead of re-sent. Health, food level, threats and Y are left out (the event
+// shows them), and so is player.skyOpen, which flips under cover and would re-send the whole line.
 
 const ARMOR_TIERS = ['leather', 'golden', 'chainmail', 'turtle', 'copper', 'iron', 'diamond', 'netherite'];
 const TOOL_TIERS = ['wooden', 'golden', 'stone', 'copper', 'iron', 'diamond', 'netherite'];

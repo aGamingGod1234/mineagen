@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 
-// The full prior skill stays byte-for-byte available; only the always-loaded
-// pointer/behavioral core is shorter. Topics expose reference, never gameplay.
+// The full control reference stays byte-for-byte available here. Topics expose reference, never gameplay.
 const CONTROL_REFERENCE = readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/control-reference.md', import.meta.url), 'utf8');
 const TOPICS = new Map([['all', { title: 'Complete Minecraft control reference', text: CONTROL_REFERENCE }]]);
 const headings = [...CONTROL_REFERENCE.matchAll(/^(#{1,3}) ([^\r\n]+)\r?$/gm)]
@@ -46,7 +45,7 @@ export function minecraftControlReference({ topic, offset = 0 } = {}) {
 	const characters = Array.from(entry.text);
 	if (offset > characters.length) throw new TypeError('Control reference offset exceeds this topic');
 	// Unicode code-point offsets reconstruct the original exactly. Bound the
-	// complete JSON result, including escaping, below the existing 16 KiB limit.
+	// complete JSON result, including escaping, below the 16 KiB limit.
 	let count = Math.min(characters.length - offset, 12_000);
 	for (;;) {
 		const nextOffset = offset + count;

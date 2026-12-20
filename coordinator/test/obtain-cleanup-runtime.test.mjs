@@ -5,10 +5,10 @@ import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { checkedObtainBody, runObtain } from './helpers/checked-body.mjs';
 
 const keepAlive = setInterval(() => {}, 1000);
-// A stop the coordinator makes for a fork, not for danger (Step 3: fork stops keep their own codes).
+// A stop the coordinator makes for a fork, not for danger (fork stops keep their own codes).
 const FORK = { reasonCode: 'LOW_HEALTH', message: 'Health 7: recover first' };
 test.after(() => clearInterval(keepAlive));
-// Independent review's production setup: real normalization, runtime and station placement;
+// Production setup: real normalization, runtime and station placement;
 // inert bridge inventory effects establish terminal completion, not Minecraft physics.
 async function replay(scenario) {
 	const record = { agentId: 'cleanup-agent', goalRevision: 1, provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'high', serviceTier: 'default' };

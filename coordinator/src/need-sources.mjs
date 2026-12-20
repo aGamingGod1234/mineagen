@@ -16,8 +16,7 @@ export const KNOWN_BYTES = 300;
 // SightedFeatures counts a cave's air inside a 5x5x5 box around the seen opening, so 125 is the most a row can say.
 const CAVE_BOX_AIR = 125;
 const KNOWN_ROWS = 3;
-// Remembered ore farther than this (horizontally) is no lead: the seen-resource memory's own keep radius. A film of
-// issue #349 showed two diamond leads listed from ~700 blocks away.
+// Remembered ore farther than this (horizontally) is no lead: the seen-resource memory's own keep radius.
 export const ORE_LEAD_RADIUS = RESOURCE_KEEP_RADIUS;
 const oreRow = (row) => ['vein', 'block'].includes(row?.kind);
 const withinLeadRadius = (row, position) => Math.hypot(row.x - position.x, row.z - position.z) <= ORE_LEAD_RADIUS;
@@ -100,11 +99,6 @@ const ACQUIRE = /^(need|needs|needed|get|gets|getting|mine|mines|mining|collect|
 const NEGATION = /^(not|no|never|without|avoid|avoiding|skip|ignore|stop|don|dont|won|cannot|can)$/;
 
 /**
- * Base resources free text (a step's label and detail, an intent) asks to acquire, in order: a resource word in a clause
- * with an acquisition verb, unless a negation precedes that verb or the word ("avoid iron golems", "do not mine any more
- * iron" and "inspect server logs" name none). Namespaced ids ("minecraft:iron_ingot") stay whole.
- */
-/**
  * For base resources still needed (needResources names), the name of the one an ore block supplies (iron for
  * iron_ore or deepslate_iron_ore), or null when it supplies none of them.
  */
@@ -113,7 +107,6 @@ export function oreNeeded(names) {
 	return (blockId) => rows.find((row) => /_ore$/.test(blockId ?? '') && row.blocks.test(blockId))?.name ?? null;
 }
 
-/** The vanilla ways to get a named resource (iron, flint...), or null. */
 export function resourceWays(name) {
 	return RESOURCES.find((row) => row.name === name)?.ways ?? null;
 }
@@ -124,6 +117,10 @@ export function namedResources(text) {
 	return RESOURCES.filter((row) => words.has(row.name)).map((row) => row.name);
 }
 
+/**
+ * Base resources free text (a step's label and detail, an intent) asks to acquire, in order: a resource word in a clause
+ * with an acquisition verb, unless a negation precedes that verb or the word. Namespaced ids stay whole.
+ */
 export function textResources(text) {
 	const names = [];
 	// A colon ends a clause only when it is not inside a namespaced id.
@@ -180,8 +177,7 @@ export function pickaxeTier(items) {
 /**
  * Items the requirement chain text (howtoChain) still has to acquire: short entries ("id have/need way") that are not a
  * recipe waiting on its own inputs ("<-", or alternative recipes in brackets), ready to process ("ready") or held inputs
- * waiting on a station ("@station").
- * Alternatives ("a|b") stay together.
+ * waiting on a station ("@station"). Alternatives ("a|b") stay together.
  */
 export function chainLeaves(chainKey) {
 	const text = String(chainKey);
@@ -210,8 +206,7 @@ export function needResources(ids, chainKey = null) {
 
 /**
  * Villages from remembered points of interest, per 64-block area: a bell, or at least two kinds of villager point of
- * interest (beds count as one kind). Points the agent placed itself are not evidence. A named village structure row is
- * already a sighting of its own.
+ * interest (beds count as one kind). Points the agent placed itself are not evidence.
  */
 function villages(sightings, placed) {
 	// A bed fills two cells and the row may name either: a placed bed beside a bed row on the same level counts as it.
@@ -298,7 +293,6 @@ function knownRows(resource, known, position, placed) {
 	// (a spawner of unseen mob, then caves and structures).
 	const direct = (row) => ['vein', 'block', 'mob'].includes(row.kind) || row.kind === 'spawner' && row.mob !== undefined ? 0
 		: row.kind === 'spawner' || row.kind === 'structure' && row.what === SPAWNER_PLATFORM ? 1 : 2;
-	// Ore remembered past the lead radius is no lead (ORE_LEAD_RADIUS).
 	const sorted = rows.filter((row) => !oreRow(row) || withinLeadRadius(row, position)).map((row) => ({ row, distance: Math.hypot(row.x - position.x, row.y - position.y, row.z - position.z) }))
 		.sort((left, right) => direct(left.row) - direct(right.row) || left.distance - right.distance);
 	return distinctOpenings(sorted.map(({ row }) => row)).map(row => ({ direct: direct(row) === 0, row, text: sourceText(row, position, known?.blocks) }));
@@ -306,8 +300,7 @@ function knownRows(resource, known, position, placed) {
 
 /**
  * The ready next step for the nearest listed ore or cave, priced in the same minutes as the options: seen ore is a vein
- * mine at its cell (the walk or staircase to it, then the vein), a cave is a walk in and one look round. Without such a
- * ready step the 19 Nov games spent 83 survey, lookAround and exploreFrontier calls searching by hand next to listed caves.
+ * mine at its cell (the walk or staircase to it, then the vein), a cave is a walk in and one look round.
  */
 function readyStep(rows, position, items) {
 	// do_step mine is a vein mine: it takes ore, not gravel or other remembered blocks, and only ore a carried tool
@@ -363,10 +356,10 @@ export const MINE_REACH = 4;
 // A cave seen this close is a walk in; a farther remembered one may lie behind rock, so it gets no ready step.
 const CAVE_WALK_REACH = 48;
 const DEEP_NOTE = 'below y-45 the recorded games had a 10+ source pool within 32 blocks at every moment (median 5), behind rock until a cave opening or heard lava shows its side';
-// One cave option: a second one crowded remembered pools and portals out of the 360-byte line.
+// One cave option: a second one crowded remembered pools and portals out of the line.
 const CAVE_ROWS = 1;
 const POOL_USABLE = 0.75;
-// Small surface lava seen up close in the same games: 0 of 2 (a ruined portal's 1-2 sources, a lava fall's 1).
+// Small surface lava seen up close in the recorded games: a ruined portal's 1-2 sources, a lava fall's 1.
 const SURFACE_USABLE = 0.2, SURFACE_Y = 56, LARGE_POOL = 8;
 // The recorded ruined portal had 1-2 lava sources beside it and missed 5 of its 12 frame cells.
 const PORTAL_SOURCES = 1, PORTAL_MISSING = 5;
@@ -390,8 +383,7 @@ const isFlowing = (block) => block.blockId === 'minecraft:lava' && /"level":"[1-
 
 /**
  * Getting into a seen cave. The row is one open air cell the sight rays crossed, with no floor or route under it, so
- * only a walkable slope (one block of height per block across) is priced as a walk; height past that is dug (a
- * staircase, or a shaft with water held), the same as reaching any other place below or above.
+ * only a walkable slope (one block of height per block across) is priced as a walk; height past that is dug.
  */
 function caveWalk(position, row, shaft = false) {
 	const horizontal = Math.hypot(row.x - position.x, row.z - position.z), rise = Math.abs(row.y - position.y);
@@ -414,9 +406,7 @@ function where(position, row) {
 
 /**
  * Every way to the obsidian a Nether frame still needs, each as expected minutes from the agent's situation, cheapest
- * first: digging to the lava floors, each remembered lava pool (weighted by the chance it holds enough still sources),
- * ruined portals and frames in view (missing cells, lava beside them), a lit portal, remembered obsidian with a diamond
- * pick, and an unseen surface lava lake. Facts for the model to weigh; nothing here chooses. frames: portalFrames rows.
+ * first. Facts for the model to weigh; nothing here chooses. frames: portalFrames rows.
  */
 export function obsidianOptions({ position, known = null, placed = [], items = [], frames = [], needed = 10, cap = OPTIONS_BYTES } = {}) {
 	const count = (pattern) => (items ?? []).reduce((sum, item) => sum + (pattern.test(item?.itemId ?? '') && item.count > 0 ? item.count : 0), 0);
@@ -497,12 +487,8 @@ export function obsidianOptions({ position, known = null, placed = [], items = [
 	const y = Math.floor(position.y);
 	if (y - FLOOR_Y <= 5) add(floorFrom(y, water) + build(casts), `lava-floor depth here ~${round(floorFrom(y, water) + build(casts))} (${FLOOR_SEARCH}; ${buildText(casts)})`);
 	else add(floorFrom(y, water) + build(casts), `dig to the y${FLOOR_Y} lava floors ~${round(floorFrom(y, water) + build(casts))} (${y - FLOOR_Y}-level dig_to ${water ? 'shaft' : 'descent'} ${round(digFrom(y, water))} in a few calls, then a ${FLOOR_SEARCH}; ${buildText(casts)})`);
-	// A seen cave is a way down: walking in costs no digging, and the rest of the descent starts from its floor, with the
-	// same search at the floors. The old "search caves and surface above y-20 ~1780 min" figure measured our own bot,
-	// which rarely entered a cave, so it said nothing about caves as a source (19 Nov round: 98 of 315 digs were for lava).
 	// Only a cave in walking reach: a farther remembered one may lie behind rock (CAVE_WALK_REACH, as the ready step).
-	// The cheapest such cave takes the one row, so a nearer cave above the bot (never cheaper than digging from here)
-	// cannot hide a cave below that is.
+	// The cheapest such cave takes the one row, so a nearer cave above the bot cannot hide a cheaper cave below.
 	const caves = sightings.filter((row) => row.kind === 'cave' && [row.x, row.y, row.z].every(Number.isFinite) && row.y > FLOOR_Y + 5
 		&& Math.hypot(row.x - position.x, row.y - position.y, row.z - position.z) <= CAVE_WALK_REACH)
 		.map((row) => { const walk = caveWalk(position, row, water); return { row, walk, estimate: walk + floorFrom(row.y, water) + build(casts) }; })
@@ -555,11 +541,7 @@ function resourceText(resource, known, position, placed, cap, context = {}) {
 
 /**
  * The options line for an open step's needs: per base resource still to acquire, remembered sources nearest first,
- * then typical vanilla ways. Resources after the first are added only while the whole line fits; the first is cut at
- * the cap, except that obsidian, whose options shorten without losing any, leaves room for the resources after it.
- * Null when nothing left to acquire maps to a known resource. placed: blocks the agent placed ({ x, y, z }); items and
- * frames (held inventory, portalFrames in view) feed the obsidian estimates; observation (dimension, time, entities in
- * view) and pearls (the count the step asks for) feed the pearl estimates.
+ * then typical vanilla ways. Resources after the first are added only while the whole line fits.
  */
 export function needOptions({ ids = [], chainKey = null, resources = null, basis = null, position = null, known = null, placed = [], items = [], frames = [], observation = null, pearls = null, cap = OPTIONS_BYTES } = {}) {
 	const names = resources ?? needResources(ids, chainKey);
@@ -586,10 +568,8 @@ const ORE_RANK = ['diamond', 'iron', 'gold', 'redstone', 'lapis', 'coal', 'emera
 const oreRank = (id) => { const rank = ORE_RANK.findIndex((ore) => short(id).replace(/^deepslate_/, '').startsWith(ore)); return rank < 0 ? ORE_RANK.length : rank; };
 
 /**
- * What memory holds that can supply something, whatever the plan: places (structures, villages, portals, built
- * clusters), exposed ore by priority (diamond, iron, gold, redstone, lapis, coal, then others), caves with their air
- * count, and lava, each nearest first with distance, heading and depth. Groups take turns within the byte cap. Null when
- * nothing is remembered. placed: blocks the agent placed, never evidence of a village.
+ * What memory holds that can supply something, whatever the plan, each nearest first with distance, heading and depth.
+ * Groups take turns within the byte cap. placed: blocks the agent placed, never evidence of a village.
  */
 export function knownLine({ known = null, position = null, placed = [], cap = KNOWN_BYTES } = {}) {
 	if (position === null || known === null) return null;
@@ -635,12 +615,8 @@ const FOOD = RESOURCES.find((row) => row.name === 'food').ids;
 const WORN = new Set(['head', 'chest', 'legs', 'feet']);
 
 /**
- * Before a first Nether entry, what the kit carries for it: edible food and worn armour, with the vanilla costs of
- * both. Null once the kit has 8 food and some armour, or without an inventory. Sol entered with neither and turned back.
- * Only once a portal is at hand (a seen lit frame, or held plus framed obsidian completes one): shown during the lava
- * search, Sol read it as a gate and climbed out of its staircases for food in every game. Plain facts without the
- * carried counts or crafting costs: "food 0 carried; armour 0/4 worn" read as a checklist and sent Sol away from a lit
- * portal to gather (drift-05).
+ * Before a first Nether entry, once a portal is at hand: plain Nether facts on food, armour, death and piglins.
+ * No carried counts: they read as a checklist and sent the model away from a lit portal to gather.
  */
 export function netherReadiness(observation) {
 	const items = observation?.inventory?.items;
@@ -658,8 +634,8 @@ function goldIngots(items) {
 }
 
 /**
- * The golden helmet as a priced option, before or on entering the Nether: Sol died to piglins in every Nether test
- * without gold. Its cost, its sources and the gold already held; never a gate before the portal.
+ * The golden helmet as a priced option, before or on entering the Nether: its cost, its sources and the gold already
+ * held; never a gate before the portal.
  */
 export function goldHelmetOption(items) {
 	const ingots = goldIngots(items);
@@ -667,13 +643,13 @@ export function goldHelmetOption(items) {
 }
 
 // Pearl sources, vanilla 26.1 unless marked measured. Barter: weight 10 of 469 per ingot, 2-4 pearls (mean 3), ~15.6 ingots
-// per pearl; test-barter-odds-live with a fresh loot salt per trial measured 190 pearls from 3350 ingots (~17.6 per pearl).
+// per pearl.
 const BARTER_HIT = 10 / 469, PEARLS_PER_INGOT = BARTER_HIT * 3;
 const BARTER_S = 6;
-// Measured 22 Nov in the barter practice rooms (barter_until with 5 calm piglins, 20 runs): 3329 ingots in 10623 s of
-// barter calls, about 3.2 s per ingot (19 a minute): piglins walk to each ingot and the body walks to each return.
+// Measured in the barter practice rooms (barter_until with 5 calm piglins): about 3.2 s per ingot, since piglins walk to
+// each ingot and the body walks to each return.
 const BARTER_FLOOR_S = 3.2;
-// minecraft:entities/enderman: 0-1 pearl (uniform), +0-1 per looting level; 18 from 40 salted kills measured.
+// minecraft:entities/enderman: 0-1 pearl (uniform), +0-1 per looting level.
 const ENDER_DROP = 0.5;
 const ENDER_FIGHT_MIN = 0.5;
 export const PEARL_OPTIONS_BYTES = 720 + GOLD_SOURCE_BYTES + 2;
@@ -681,9 +657,8 @@ const WARPED = /^minecraft:warped_(nylium|stem|wart_block|fungus|roots)$/;
 const PIGLIN_SIGHT = 16;
 
 /**
- * Every way to the pearls a step still needs, as expected pearls and minutes from the agent's situation: bartering the
- * gold held (and how much gold the rest takes), a bastion's gold, endermen in a warped forest or seen nearby, Overworld
- * endermen at night, and the tunnel that keeps an angry one from hitting. Facts for the model to weigh; it chooses.
+ * Every way to the pearls a step still needs, as expected pearls and minutes from the agent's situation.
+ * Facts for the model to weigh; it chooses.
  */
 export function pearlOptions({ observation = null, position = null, known = null, items = [], needed = 12 } = {}) {
 	const count = (pattern) => (items ?? []).reduce((sum, item) => sum + (pattern.test(item?.itemId ?? '') && item.count > 0 ? item.count : 0), 0);
@@ -739,7 +714,7 @@ export function pearlOptions({ observation = null, position = null, known = null
 	return boundBytes(`ender_pearl: ${more} more needed (pearls and eyes held ${held + eyes}/${needed}: ${held} pearls${eyes ? `, ${eyes} eyes` : ''}; ${gold} gold${why}), est. options: ${parts.join('; ')}`, PEARL_OPTIONS_BYTES);
 }
 
-// A hunt line names an enderman only this near: c3 forest games had one within 16 m for 13 min/h and started ~5 fights/h.
+// A hunt line names an enderman only this near.
 export const HUNT_RANGE = 16;
 // Within 3 blocks up or down a player walks, jumps or steps the gap; beyond that the approach needs blocks or digging.
 const HUNT_CLIMB = 3;
@@ -804,18 +779,16 @@ export function pearlSourceInView(observation) {
 	return goldIngots(observation?.inventory?.items ?? []) > 0 && entities.some((row) => row.type === 'minecraft:piglin' && row.baby !== true && !row.targetingAgent && Number.isFinite(row.distance) && row.distance <= 48);
 }
 
-/** The pearl count a plan check or step text asks for (pearls or eyes), or null when it names none. */
 /**
  * How many pearls a pearl line counts toward: the eye plan's margin (eye-plan.mjs, 15), or more when the step asks for
- * more. A step check naming the frame's 12 eyes used to set the count to 12 while the route line asked for 15, so the
- * hunt stopped short and thrown eyes left the portal unfilled. MINEAGEN_ROUTE_PEARL_PLAN=off keeps the step's own count
- * (12 when it names none) (switch route.pearlPlan).
+ * more. MINEAGEN_ROUTE_PEARL_PLAN=off (switch route.pearlPlan) keeps the step's own count (12 when it names none).
  */
 export function pearlTarget(text, environment = process.env) {
 	const asked = pearlsWanted(text);
 	return getSwitch('route.pearlPlan', environment).value ? Math.max(asked ?? 0, PEARL_PLAN) : asked ?? 12;
 }
 
+/** The pearl count a plan check or step text asks for (pearls or eyes), or null when it names none. */
 export function pearlsWanted(text) {
 	const value = String(text ?? '');
 	const check = /ender_(?:pearl|eye)[a-z_:|#]*\*(\d+)/.exec(value), words = /\b(\d+) (?:ender )?(?:pearls|eyes of ender|ender eyes)\b/i.exec(value);

@@ -111,9 +111,8 @@ function nonnegativeInteger(value, field) {
 }
 
 /**
- * Chat policy: a direct message from anyone wakes the agent so it can answer, and so does the operator's nearby
- * speech. Public chat and anyone else's nearby speech are context that rides the next wake. Only the operator's
- * messages may become a task (Minecraft enforces that; see takeTask).
+ * Chat policy: a direct message from anyone wakes the agent so it can answer, and so does the operator's nearby speech.
+ * Only the operator's messages may become a task (Minecraft enforces that; see takeTask).
  */
 export function conversationWakes(entry) {
 	return entry?.scope === 'direct' || (entry?.operator === true && entry?.kind === 'proximity_speech' && entry?.scope === 'proximity');

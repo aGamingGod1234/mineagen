@@ -120,9 +120,8 @@ async function runPythonFixture(label, fixture, args = []) {
 	try {
 		({ stdout } = await execFileAsync(python, [fixture, ...args], { timeout: timeoutMs, windowsHide: true }));
 	} catch (error) {
-		// node:test's TAP error omits execFile's child metadata and captured output.
-		// Keep the stack dump in the message itself, including when Windows kills Python.
-		// TAP truncates long error messages, so budget each JSON-encoded stream.
+		// node:test's TAP error omits execFile's child metadata and output, and truncates long messages: keep the stack dump
+		// in the message, budgeting each JSON-encoded stream.
 		const tail = (value, budget) => {
 			let output = String(value ?? '').slice(-budget);
 			while (JSON.stringify(output).length > budget) output = output.slice(256);
@@ -187,7 +186,7 @@ test('invalid local TTS tuning fails its warmup channel before serving requests'
 test('local speech provider keeps one bounded process for TTS and STT', async () => {
 	let providerModule = null;
 	try { providerModule = await import('../src/voice/local-speech-provider.mjs'); }
-	catch { /* the first red run proves the local provider does not exist yet */ }
+	catch { }
 	assert.equal(typeof providerModule?.LocalSpeechProvider, 'function');
 
 	const provider = new providerModule.LocalSpeechProvider({

@@ -4,8 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { checkedSearchBody, checkedSearchFor } from './helpers/checked-body.mjs';
 const searchFor = checkedSearchFor((await import(process.env.FIND_SEARCH_SOURCE ? pathToFileURL(process.env.FIND_SEARCH_SOURCE) : '../src/find-search.mjs')).searchFor);
 
-// Synthetic top-face masonry at the G6 owned position. Health/empty threats and frontier are
-// explicit fixture context; this diagnoses dispatch, not historical survival or Minecraft geometry.
+// Synthetic top-face masonry. Health/empty threats and frontier are explicit fixture context.
 const sample = () => ({ player: { x: 5.94, y: 65, z: 119.50, health: 20, yaw: 0 },
 	world: { dimension: 'minecraft:the_nether' }, blocks: [{ blockId: 'minecraft:nether_bricks', x: 5, y: 64, z: 123, placeableFaces: ['up'] }],
 	inventory: { items: [{ itemId: 'minecraft:iron_sword', count: 1 }] }, threats: { entries: [] } });
@@ -144,8 +143,6 @@ test('remembered blocks after arrival cannot extend the observed floor route', a
 	assert.equal(b.calls.length, 1);
 });
 
-// Base1 games (25 Nov): the floor walk read only blocks next to the body and handed back FIND_BLOCKED in 0-12 s while the
-// far rays of the look showed fortress brick 7-62 blocks away.
 test('fortress brick seen far off by a look round is walked to when no floor is in reach', async () => {
 	const observation = sample(); observation.blocks[0] = { ...observation.blocks[0], x: 6, z: 120 };
 	const b = body({ observation });

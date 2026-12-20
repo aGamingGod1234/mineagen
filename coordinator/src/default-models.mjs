@@ -1,13 +1,11 @@
 // The one place scripts, benchmarks and the decision-eval harness take their default play and judge models from.
-// ARENA_CODEX_MODEL and ARENA_CLAUDE_MODEL change the play default only; judges keep the project default.
 // The mod keeps its own copy for `/mineagen summon` with no model (AgentCommands.DEFAULT_MODEL); a test keeps the two equal.
-// Play defaults to gpt-6.2-sol because every full game measured since 6 Dec ran it; a default that no game played would
-// make a baseline run with no flags measure an untested model.
+// Play defaults to the model the measured full games ran, so a baseline run with no flags measures a tested model.
 export const DEFAULT_CODEX_MODEL = 'gpt-6.2-sol';
 export const DEFAULT_CLAUDE_MODEL = 'claude-opus-5-5';
 export const DEFAULT_MODELS = Object.freeze({ codex: DEFAULT_CODEX_MODEL, claude: DEFAULT_CLAUDE_MODEL });
 
-// Judges stay on the models every earlier judge score used, so scores from before and after the play move compare.
+// Judges stay on the models every earlier judge score used, so judge scores stay comparable.
 export const DEFAULT_JUDGE_MODELS = Object.freeze({ codex: 'gpt-6.1-sol', claude: DEFAULT_CLAUDE_MODEL });
 // The model the provider-free live fixtures summon by name (`mineagen summon gpt-6.1-sol low ...`) with their own catalog.
 const FIXTURE_CODEX_MODEL = 'gpt-6.1-sol';

@@ -1,7 +1,6 @@
 /**
- * Wall breaker rods (b): the walk to a fortress spawner watches for wither skeletons. Staged fortress runs lost 12 of 28
- * deaths to them, most on open walkways; a wither skeleton (2.4 tall) cannot follow into a two-high corridor, so floor
- * legs that pass one are not taken, and legs into a seen corridor may place blocks to cross a gap.
+ * The walk to a fortress spawner watches for wither skeletons. A wither skeleton (2.4 tall) cannot follow into a
+ * two-high corridor, so floor legs that pass one are not taken, and legs into a seen corridor may place blocks to cross a gap.
  */
 export const WITHER_NEAR_FLOOR = 16;
 export const WITHER_NEAR_PATH = 6;

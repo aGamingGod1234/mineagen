@@ -353,10 +353,8 @@ export class VirtualWorld extends EventEmitter {
 	}
 
 	/**
-	 * Records the recipient runtime's acknowledgement of one sent direct message. 'wake' means the recipient's
-	 * coordinator admitted the message and woke for it; 'processed' means a later accepted decision of that same
-	 * recipient lifecycle consumed it. The acknowledgement must name the exact message, sender and recipient; flags only
-	 * move forward, and processing requires the wake of the same goal revision. Returns whether it was recorded.
+	 * Records the recipient runtime's acknowledgement of one sent direct message: 'wake' (its coordinator admitted the message
+	 * and woke for it) or 'processed'. Flags only move forward, and processing requires the wake of the same goal revision.
 	 */
 	acknowledgeDirectMessage(eventId, { sourceId, recipientId, goalRevision, stage } = {}) {
 		if (!['wake', 'processed'].includes(stage)) throw new TypeError('stage must be wake or processed');
@@ -442,7 +440,7 @@ export class VirtualWorld extends EventEmitter {
 		return true;
 	}
 
-	/** Keeps the Task 3 bridge contract stable while the richer runtime uses the simulator entry point below. */
+	/** Keeps the bridge contract stable while the richer runtime uses the simulator entry point below. */
 	performAction(agentId, action, options = {}) {
 		const normalized = normalizeAction(action);
 		if (normalized.type === 'craft_inventory' || normalized.type === 'craft_table') {
@@ -1074,12 +1072,8 @@ function selectedHotbarSlot(player) {
 }
 /**
  * Whether the server would let this body mine the block from where it stands: a port of the server's
- * TargetSightline.block (BreakSightline.visiblePoint with the eye as the missed aim) for the simulator's full-cube
- * blocks, with air, water and lava see-through. A candidate aim counts only when Minecraft's own outline ray toward it
- * meets the target first within reach and the player ray rebuilt from that aim's float yaw and pitch (Minecraft's sine
- * table) does too. Candidates, in the server's order: the block center; per face turned toward the eye, the point
- * nearest the eye and a 3x3 grid; then each face's exposed regions, cutting each blocker's shadow out of a region and
- * searching the convex pieces left, with the server's alternate aims inside a region whose first aim fails.
+ * TargetSightline.block (BreakSightline.visiblePoint with the eye as the missed aim) for full-cube blocks.
+ * Candidates follow the server's order: block center, each face's nearest point and 3x3 grid, then exposed regions.
  */
 function blockVisibleWithinReach(player, block, isOccluding) {
 	const eye = { x: player.position.x, y: player.position.y + 1.62, z: player.position.z };
@@ -1272,8 +1266,7 @@ function clipPolygon(polygon, a, b, keepInside) {
 }
 /**
  * Minecraft's BlockGetter.clip with outline shapes and fluids ignored, for full-cube cells where {@code solid} holds:
- * its block walk (endpoints pushed out by 1.0E-7) and the VoxelShape and AABB clip rules. Returns the first hit cell
- * with the hit location, or null for a miss.
+ * its block walk (endpoints pushed out by 1.0E-7) and the VoxelShape and AABB clip rules.
  */
 function outlineClip(from, to, solid) {
 	if (from.x === to.x && from.y === to.y && from.z === to.z) return null;

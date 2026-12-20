@@ -37,7 +37,7 @@ async function probe(run, { position = saved.before.position, frame = null, heal
  finally { await runtime.dispose(record.agentId, 'test_complete'); clearInterval(keepAlive); }
 }
 
-// The off arm of find.portalSkipFailed keeps the old one-leg handback; on, the next spot is tried in the same call.
+// The off arm of find.portalSkipFailed hands back after one leg; on, the next spot is tried in the same call.
 async function skipFailedOff(run) {
  const old = process.env.MINEAGEN_PORTAL_SKIP_FAILED;
  process.env.MINEAGEN_PORTAL_SKIP_FAILED = 'off';

@@ -1,4 +1,4 @@
-// Observation facts: wake trigger classification, movement and knockback sampling, resource memory and hazard contact (moved from dynamic-main.mjs).
+// Observation facts: wake trigger classification, movement and knockback sampling, resource memory and hazard contact.
 import { boundedResourceSightings, isDiscoveryBlock, resourceBlockFact } from './resource-sightings.mjs';
 import { hasHeardSection } from './model-fact-encoding.mjs';
 import { createHash } from 'node:crypto';
@@ -6,6 +6,7 @@ import { ownSighting } from './search-coverage.mjs';
 import { retainedDangerFooting } from './danger-steer-coalescer.mjs';
 import { carryNativeWakeEvents } from './native-wake-events.mjs';
 import { DRAGON_PERCHED_TRIGGER } from './dragon-fight-facts.mjs';
+import { getSwitch } from './switches.mjs';
 // Never held for a running action nor waived by a program's reassessWhen (see classifyObservationTrigger).
 export const DIMENSION_CHANGED_TRIGGER = 'dimension_changed';
 // A seen lava flow due at the body within seconds (player.lavaFlow): the last moment a reply can still move it out.
@@ -131,7 +132,6 @@ export function finiteOrNull(value) {
 /**
  * True when the only new perception is routine: sounds already summarised under `heard`, or the server echoing the
  * agent's own chat and action announcements ("<name> ...", "[name] Mining a block"), which its action results already carry.
- * Newly observed player-chat packets and advancement toasts remain facts for the next wake, preserving the base wake policy.
  */
 export function routinePerceptionChange(payload, wireObservation, previousSequence, ownName = null, agentNames = [], ownLabel = null) {
 	if (!Number.isSafeInteger(previousSequence)) return false;
@@ -191,8 +191,7 @@ export function heardLavaNear(observation) {
 export function classifyObservationTrigger(payload, observation, signals = null) {
 	const explicitTrigger = typeof payload.trigger === 'string' && payload.trigger.trim().length > 0 ? payload.trigger.trim().slice(0, 128) : null;
 	// A known edge ahead is about a second away at walking speed, faster than any model round: it is never a wake reason
-	// itself (authored standing orders and program watchers react to the stored sample). The server never sets attention
-	// for it alone and marks a publication made only for it sampleOnly; a forced reason (an action result) keeps attention.
+	// itself; a publication made only for it is sampleOnly, and a forced reason (an action result) keeps attention.
 	const changedFacts = Array.isArray(payload.changedFacts) ? payload.changedFacts.filter((fact) => fact !== 'player.dropAhead') : [];
 	const sampleOnly = payload.sampleOnly === true;
 	const attention = payload.attention === true && !sampleOnly;
@@ -229,16 +228,14 @@ export function classifyObservationTrigger(payload, observation, signals = null)
 	if (changedFacts.includes('survival.low_health_no_food')) return { attention: true, priority: 'urgent', trigger: 'low_health' };
 	// The dragon landing on the fountain is the melee window: about 5 s with nobody within 20 blocks, so it is not held.
 	if (signals?.dragonPerch != null) return { attention: true, priority: 'urgent', trigger: DRAGON_PERCHED_TRIGGER };
-	// An ordinary named observation cannot hide simultaneous survival facts.
-	// A held tool breaking is seen and heard at once; the empty hand changes what every following action does. Its facts
-	// ride on the observation (toolBroke), so a danger wake in the same sample carries them too.
+	// An ordinary named observation cannot hide simultaneous survival facts. A held tool breaking rides on the
+	// observation (toolBroke), so a danger wake in the same sample carries its facts too.
 	const toolBroke = signals?.toolBreak != null;
 	if (explicitTrigger !== null && explicitTrigger !== 'projectile') {
 		return { attention: true, priority: 'ordinary', trigger: signals?.dimensionChanged === true ? DIMENSION_CHANGED_TRIGGER : toolBroke ? TOOL_BROKE_TRIGGER : explicitTrigger };
 	}
 	// A real dimension edge (a portal; a respawn starts a new lifecycle instead) changes every fact the plan assumed.
-	// It outranks every ordinary reason here, since the remembered dimension has already moved on and a routine
-	// filter would otherwise swallow the crossing; urgent danger (a movement loop included) still wins.
+	// It outranks every ordinary reason here; urgent danger (a movement loop included) still wins.
 	if (signals?.dimensionChanged === true) return signals.movementLoop === true ? { attention: true, priority: 'urgent', trigger: 'movement_loop' } : { attention: true, priority: 'ordinary', trigger: DIMENSION_CHANGED_TRIGGER };
 	// The loop detector fires once, on the sample that closes the loop, so a flight in the same sample must not use it up.
 	if (signals?.movementLoop === true) return { attention: true, priority: 'urgent', trigger: 'movement_loop' };
@@ -285,8 +282,7 @@ export function sampleMovement(state, positionKey, sampledAt, evidence) {
 
 /**
  * A hit explains progress positions recorded since the previous observation: steps without walking evidence within
- * its lead, or whose body was carried (airborne or faster than it moves itself) or gave no evidence, are
- * withdrawn; the rest stay the steps the model walked. Steps left adjacent at one cell collapse as when sampled.
+ * its lead, or whose body was carried or gave no evidence, are withdrawn.
  */
 export function withdrawShovedSteps(steps, previousObservedAt, hitAt) {
 	if (hitAt === null) return;
@@ -312,8 +308,7 @@ export function movementEvidence(velocity, onGround) {
 
 /**
  * Detects a walk that repeats its own recent route: the last steps retrace the same sequence of blocks just before
- * them, for a route of any length (back and forth, a triangle, a square, a ring) that fits twice in the history.
- * Ordinary forward travel never repeats a sequence.
+ * them, for a route of any length that fits twice in the history.
  */
 export function detectMovementLoop(positionKeys) {
 	if (!Array.isArray(positionKeys)) return false;
@@ -494,9 +489,12 @@ function mergePlannerRequestFacts(previous, next) {
 			&& fallDistance > (next.nativeEvent?.observation?.player?.fallDistance ?? 0))
 		previous = { ...previous, dangerSummary: { ...previous.dangerSummary, fallDistance } };
 	const priority = previous.priority === 'urgent' || next.priority === 'urgent' ? 'urgent' : 'ordinary';
-	// A queued dimension change stays named over a later routine wake, which would otherwise be held for an action.
-	const keepsDimension = previous.priority === next.priority && previous.trigger === DIMENSION_CHANGED_TRIGGER;
-	const winner = keepsDimension && dangerWakeRank(next) === 0 ? previous : attentionWinner(previous, next, priority);
+	// A queued dimension change stays named over a later routine wake, which would otherwise be held for an action. So does
+	// a respawn under wake.respawnLead: the model presses respawn inside its own turn, so its wake waits in the queue, and on
+	// 20 Dec a routine wake replaced it after 8 of 8 such respawns, leaving the turn without its respawn lead.
+	const keepsName = previous.priority === next.priority && (previous.trigger === DIMENSION_CHANGED_TRIGGER
+		|| previous.trigger === 'respawn' && getSwitch('wake.respawnLead', process.env).value);
+	const winner = keepsName && dangerWakeRank(next) === 0 ? previous : attentionWinner(previous, next, priority);
 	let dangerSummary = mergeDangerSummary(previous.dangerSummary, next.dangerSummary);
 	const footing = retainedDangerFooting(previous, next);
 	if (footing !== undefined) dangerSummary = { ...dangerSummary, earlierFooting: footing };
@@ -518,7 +516,7 @@ function mergePlannerRequestFacts(previous, next) {
 			...(next.eventSequence === undefined ? {} : { eventSequence: next.eventSequence }) } };
 	}
 	// The newest facts ride under the kept trigger, so queued danger keeps its danger instruction; a crossing in those
-	// facts stays a pending assessment for the next wake (see #pendingAssessment).
+	// facts stays a pending assessment for the next wake (see dynamic-main.mjs #pendingAssessment).
 	const keptTrigger = previous.nativeEvent?.trigger ?? winner.trigger;
 	const nativeEvent = winner === previous && next.nativeEvent?.event === 'observation' ? { nativeEvent: { ...next.nativeEvent, trigger: keptTrigger } } : {};
 	return { ...next, ...mergedDanger, priority, trigger: winner.trigger, ...nativeEvent };
@@ -564,7 +562,6 @@ export function hudFacts(player, world, menu) {
 	return Object.keys(hud).length === 0 ? null : hud;
 }
 
-/** In lava or touching a fire block (Minecraft's hazard fact; a hot floor such as magma is not this), not fire resistant. */
 export const SURVIVAL_EPISODE_QUIET_MS = 5_000;
 export const SURVIVAL_RESTART_MIN_CALL_AGE_MS = 1_500;
 
@@ -575,6 +572,7 @@ export function survivalDangerShown(player) {
 		|| player.lastAttacker != null || player.recentDamage != null || (player.incomingProjectiles?.length ?? 0) > 0;
 }
 
+/** In lava or touching a fire block (Minecraft's hazard fact; a hot floor such as magma is not this), not fire resistant. */
 export function inHazardContact(player) {
 	if (!(player?.inLava === true || player?.hazard === 'lava' || player?.hazard === 'fire')) return false;
 	return !(Array.isArray(player.effects) && player.effects.some((effect) => effect?.effectId === 'minecraft:fire_resistance'));
@@ -601,8 +599,8 @@ const flowCell = (text) => {
 	return cell.length === 3 && cell.every(Number.isSafeInteger) ? cell : null;
 };
 
-// A body stepping in and out of a flow's path (an action oscillating beside a Nether lava fall, d24 q-kmb0h6) shows the
-// flow every other sample; one wake per this window is enough, the facts ride every later wake.
+// A body stepping in and out of a flow's path (an action oscillating beside a Nether lava fall) shows the flow every
+// other sample; one wake per this window is enough, the facts ride every later wake.
 const LAVA_FLOW_REPEAT_MS = 10_000;
 
 /** Whether this sample's imminent flow wakes the model: at most once per LAVA_FLOW_REPEAT_MS per agent (state is per agent). */
@@ -623,9 +621,8 @@ export function imminentLavaFlow(player) {
 }
 
 /**
- * The wake line for an advancing seen flow: where it comes from, the body cell, when, and the player's options. The
- * inflow cell is the one beside the reached cell toward the lava (above it for a straight fall); the step-out cell is
- * the one on the far side at the feet, named only when no seen lava fills it or lies under it. Facts only; nothing moves.
+ * The wake line for an advancing seen flow: where it comes from, the body cell, when, and the player's options.
+ * The step-out cell is named only when no seen lava fills it or lies under it. Facts only; nothing moves.
  */
 export function lavaFlowLine(observation) {
 	const flow = imminentLavaFlow(observation?.player);
@@ -658,7 +655,6 @@ const SELF_PRESERVATION_ACTIONS = new Set(['fight_target', 'flee_from', 'attack'
 const SELF_PRESERVATION_READ_TOOLS = new Set(['observe', 'inspect', 'capabilities', 'action_status', 'cancel_action', 'lookAround']);
 // Getting food is self-preservation too: picking up drops, and breaking only blocks that are food (Minecraft checks the
 // block really is the expected one before breaking it, so these ids bound what a no-task agent can break).
-// Minecraft also checks the live target: crops fully grown, berries ripe, a picked-up stack edible.
 export const FOOD_PLANT_BLOCKS = Object.freeze(['minecraft:wheat', 'minecraft:carrots', 'minecraft:potatoes', 'minecraft:beetroots', 'minecraft:melon']);
 const releasedInput = (frame) => frame?.attack === false && frame?.use === false;
 function isSelfPreservationAction(action) {

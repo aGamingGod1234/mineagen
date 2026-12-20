@@ -6,9 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Every live fixture that stages its server with stageFlatServer must get as far as copying the server template. A
-// fixture that builds its server.properties from the secret stageFlatServer returns reads that secret before it exists
-// and dies with a ReferenceError before any server starts, so every room it plays is a crash, not a game.
+// Every live fixture that stages its server with stageFlatServer must get as far as copying the server template: a
+// fixture that reads the secret stageFlatServer returns before it exists dies with a ReferenceError.
 const quality = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../scripts/quality');
 
 const run = (file, env, out) => new Promise((done) => {

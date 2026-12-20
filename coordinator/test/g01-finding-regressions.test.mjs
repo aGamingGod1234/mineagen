@@ -12,9 +12,6 @@ const { createDynamicCoordinator } = await import('../src/dynamic-main.mjs');
 const { buildCoordinatorStatus } = await import('../src/coordinator-status.mjs');
 const { createSessionMetadata, profileFingerprint } = await import('../src/provider-session.mjs');
 
-// Independently authored integration fixture. The original a08 statusProbe was
-// audited for boundary setup, but this one records failures through real planner
-// calls and uses the real scheduler and reconciliation path.
 const profiles = ['create-fails', 'turn-fails', 'healthy'].map(agentId => ({
   agentId, provider: 'codex', model: 'gpt-5.6-sol', reasoningEffort: 'high',
   serviceTier: 'priority', state: DynamicAgentState.IDLE, goalRevision: 0, queue: [],
@@ -147,8 +144,7 @@ try {
 });
 
 test("g01 f020 factual dragon fallback survives exhausted local corrections and subsequent outage but respects server rejection", { timeout: 120000 }, async () => {
-// Independently authored verifier. Actual coordinator, planner, scheduler, registry,
-// and translator; only Minecraft bridge, provider responses, and retry clock are fake.
+// Only the Minecraft bridge, provider responses, and retry clock are fake.
 const { EventEmitter } = await import('node:events');
 const { createDynamicCoordinator } = await import('../src/dynamic-main.mjs');
 const { fallbackCompiledDragonGoal } = await import('../src/goal-spec-translator.mjs');
@@ -290,8 +286,7 @@ const { TaskMemoryStore } = await import('../src/task-memory-store.mjs');
 const { AtomicAgentStore } = await import('../src/observed-memory-store.mjs');
 const { NativeToolRuntime } = await import('../src/native-tool-runtime.mjs');
 
-// Independently authored integrated probe. External bridge/provider are inert
-// fixtures; coordinator ingress, native storage and both memory layers are real.
+// External bridge/provider are inert fixtures; coordinator ingress, native storage and both memory layers are real.
 const results = [];
 const originals = [];
 const calls = [];
@@ -452,8 +447,6 @@ try {
 });
 
 test("g01 f050 voice bootstrap preserves explicit profile receiver cache separation and automatic assignments", { timeout: 120000 }, async () => {
-﻿// Adapted from a35/probe-profile-bootstrap.mjs after audit. New paired-mode,
-// forwarding, repeated-choice, automatic-choice and missing-Fish controls.
 const { EventEmitter } = await import('node:events');
 const { Readable } = await import('node:stream');
 const { startVoiceWorker } = await import('../src/dynamic-main.mjs');
@@ -509,8 +502,7 @@ try {
             createVoiceServer(options) {
               receivedStore = options.profileStore;
               assert.equal(typeof receivedStore.resolveRequested, 'function');
-              // Test-only differential: retain production lifecycle wrapper and restore
-              // exactly the missing interface method. No product source is modified.
+              // Retain the production lifecycle wrapper and restore exactly the missing interface method.
               if (variant === 'forwarding-control') options = { ...options,
                 profileStore: { ...options.profileStore, resolveRequested: (...args) => store.resolveRequested(...args) } };
               const server = createVoiceHttpServer(options);
@@ -545,7 +537,7 @@ try {
     }
   }
   // A missing Fish configuration rejects before profile resolution rather than
-  // silently substituting another provider. This narrows the production trigger.
+  // silently substituting another provider.
   let providerCalls = 0;
   const missingStore = new VoiceProfileStore();
   const missing = await startVoiceWorker({ voice: { secret, port: 0 } }, {}, {
@@ -569,8 +561,7 @@ const { default: path } = await import('node:path');
 const { fileURLToPath } = await import('node:url');
 const { createVoiceSupervisor, normalizeDynamicConfig, startCoordinatorControl, startVoiceWorker } = await import('../src/dynamic-main.mjs');
 
-// Independently authored after auditing a23/probe.mjs. Only the production I/O,
-// provider/server boundaries, and supervisor clock are injected; no copied logic.
+// Only the production I/O, provider/server boundaries, and supervisor clock are injected.
 const ownDirectory = path.dirname(fileURLToPath(import.meta.url));
 const secret = 'f051-isolated-fixture-secret';
 const environment = { OPENAI_API_KEY: 'f051-fixture-key', FISH_API_KEY: 'f051-fixture-key' };
@@ -737,9 +728,6 @@ const { fileURLToPath } = await import('node:url');
 const { createDynamicCoordinator } = await import('../src/dynamic-main.mjs');
 const { CodexService } = await import('../src/codex-service.mjs');
 
-// Adapted from audited a27/probe-conversation-response.mjs. The provider wire
-// fixture and observation shape are reused; the event waits, three lifecycle
-// states, receipt-failure case and recovery controls are independently added.
 // The production coordinator, planner, collector and native runtime execute.
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const MODEL = { id: 'gpt-5.6-sol', model: 'gpt-5.6-sol', supportedReasoningEfforts: [{ reasoningEffort: 'high' }], serviceTiers: [{ id: 'priority' }] };
@@ -918,7 +906,7 @@ const { SharedCodexAgent } = await import('../src/codex-service.mjs');
 const { goalSpecFingerprint } = await import('../src/goal-spec.mjs');
 const { validateProtocolV2Payload } = await import('../src/protocol-v2.mjs');
 
-// Independently authored integration. Only transport/server replies are fixtures.
+// Only transport/server replies are fixtures.
 const owned = fileURLToPath(new URL('./', import.meta.url));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function until(predicate, label, timeoutMs=120000) {
@@ -1073,8 +1061,7 @@ for (const limits of [{planningConcurrency:1}, {planningMode:'adaptive',planning
 
 test("g01 f018 reconciliation releases independently supervised recovery before ordinary observation ingress", { timeout: 120000 }, async () => {
 
-// This is a new normal repository boundary test. It does not replay the blocked
-// receipt probe: a controlled planner promise isolates readiness ownership.
+// A controlled planner promise isolates readiness ownership.
 const { EventEmitter, once } = await import('node:events');
 const { AgentRegistry } = await import('../src/agent-registry.mjs');
 const { createDynamicCoordinator } = await import('../src/dynamic-main.mjs');

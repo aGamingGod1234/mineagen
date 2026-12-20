@@ -376,7 +376,7 @@ test('full game: open pearls price each source from the gold held, sightings and
 
 test('full game: pearls partly gathered keep their place on the plan line, and a pearl source in view leads the options', async () => {
  const views = new LiveTaskViews();
- // The d30-ngold-a plan after a lucky barter: stale Overworld steps and long route steps would fill the line first.
+ // A plan after a lucky barter: stale Overworld steps and long route steps would fill the line first.
  const long = 'Bastion route: seek useful pearls, fire resistance or supplies; piglin brutes remain hostile.';
  views.suggest(record.agentId, record.currentGoal, { steps: [step('lava', 'lava:10'), step('water', 'has:minecraft:water_bucket*1'), { ...step('nether', 'in:minecraft:the_nether'), status: 'complete' },
   { ...step('bastion', null), kind: 'manual', detail: long, dependsOn: ['nether'] }, { ...step('fortress', 'seen:minecraft:fortress'), dependsOn: ['nether'] },

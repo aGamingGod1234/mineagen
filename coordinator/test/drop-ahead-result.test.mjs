@@ -21,8 +21,7 @@ async function control(message, args) {
 	return JSON.parse(presentNativeToolResult(await pending, tool).response.contentItems[0].text);
 }
 
-// final-3: the model scanned four headings with control turns, read only "Control segment completed", then walked
-// off a 9-block rim it could have seen. The server now names the seen edge ahead and the fall; both must reach the model.
+// The server names the seen edge ahead and the fall; both must reach the model.
 test('a control turn result carries the seen drop ahead to the model unchanged', async () => {
 	const presented = await control('Control segment completed after a 3-tick view turn; ahead {"drop":9,"at":2}');
 	assert.equal(presented.state, 'SUCCEEDED');

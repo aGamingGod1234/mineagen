@@ -570,8 +570,7 @@ test('Claude Code never cuts a game call before the call\'s own timeout ends it'
 		cwd: 'C:\\workspace', systemPromptFile: 'C:\\prompt.md', mcpConfigFile: null, streaming: false,
 	});
 	const toolTimeoutMs = Number(launch.options.env.MCP_TOOL_TIMEOUT);
-	// The turn budget ends any call (a sequence of 8 actions, an obtain that extends its lease); obtain's default (15 min)
-	// and ceiling (30 min), the 10-minute action and program ceilings, and find's ceiling are what one call may declare.
+	// The turn budget ends any call; the other ceilings are what one call may declare.
 	for (const [name, ceilingMs] of Object.entries({ DEFAULT_NATIVE_TURN_BUDGET_MS, OBTAIN_DEFAULT_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS, MAX_DURATION_MS, MAX_PROGRAM_TIMEOUT_MS, MAX_FIND_TIMEOUT_MS })) {
 		assert.ok(toolTimeoutMs >= ceilingMs + 30_000, `MCP_TOOL_TIMEOUT ${toolTimeoutMs} ms must clear ${name} ${ceilingMs} ms with a margin`);
 	}
@@ -643,7 +642,7 @@ test('pending Claude steers are superseded and built at the next tool boundary',
 		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 		const turn = agent.act('Goal: survive.', { goalRevision: 0, executeTool: async () => ({ state: 'OK' }) });
 		await waitFor(() => release !== undefined);
-		// The play-test: ~30 threat/damage events while the model was still deciding its first action.
+		// Threat/damage events while the model is still deciding its first action.
 		const steers = [
 			agent.steer('obsolete threat snapshot', { goalRevision: 0 }),
 			agent.steer('obsolete damage snapshot', { goalRevision: 0 }),

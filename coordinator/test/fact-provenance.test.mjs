@@ -420,7 +420,7 @@ test('r2 invariant: in every store, evidence dated before a fact cannot change i
 		assert.equal(await store.holds(), true, `${label}: established`);
 		await store.sample(live(30, { blocks: [r2Row('minecraft:air', clock)] }));
 		assert.equal(await store.holds(), true, `${label}: an air row dated before the table, in a newer sample`);
-		// Seen-memory's backwards-clock reset is follow-up F3 (see the todo test below).
+		// Seen-memory's backwards clock is covered by the F3 tests below.
 		if (name !== 'seen-memory') {
 			await store.sample(live(15, { blocks: [r2Row('minecraft:air')] }));
 			assert.equal(await store.holds(), true, `${label}: an older sample`);
@@ -437,7 +437,7 @@ test('r2 invariant: a disproof outlives the fact, so only a sighting newer than 
 		await store.establish();
 		await store.sample(live(30, { blocks: [r2Row('minecraft:air')] }));
 		assert.equal(await store.holds(), false, `${name}: disproved`);
-		// Seen-memory's backwards-clock reset is follow-up F3 (see the todo test below).
+		// Seen-memory's backwards clock is covered by the F3 tests below.
 		if (name !== 'seen-memory') {
 			await store.sample(live(25, { blocks: [r2Row(table)] }));
 			assert.equal(await store.holds(), false, `${name}: an older sample`);

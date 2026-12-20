@@ -114,7 +114,6 @@ test('retiring an uncertain receipt also retires its private request metadata', 
   assert.equal(runtime.onActionResult(record, { actionId: sent[0].actionId, state: 'FAILED', reasonCode: 'NO_PATH', message: 'retired failure' }), false);
 });
 
-// LIVE-STEER-001: a delivered failure retained in quiet snapshots must not steer every passive entity movement.
 test('a delivered failure steers once while quiet entity motion keeps it retained', async () => {
   const registry = new AgentRegistry(), planner = new FakePlanner(registry), rows = [], steers = [];
   let release;

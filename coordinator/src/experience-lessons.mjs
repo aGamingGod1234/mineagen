@@ -1,10 +1,5 @@
-// The lesson rules of the coordinator's death and failure review. Each rule names a situation that the coordinator can
-// recognise from its own recent history (the death cause, what was running, recent results, health, food, the
-// hostiles in view), the advice a player would take from it, and the situation in which that advice is shown again.
-// Advice text is fixed here and slots are vocabulary ids, so a lesson can never carry a coordinate or a place name.
-//
-// Rules cover patterns that repeated across games in recorded rounds and that the body does not already handle
-// (see docs/technical-catalogue for the counts). A rule whose cause a skill fix removes should be retired with it.
+// The lesson rules of the coordinator's death and failure review. Advice text is fixed here and slots are vocabulary ids,
+// so a lesson can never carry a coordinate or a place name. A rule whose cause a skill fix removes should be retired with it.
 
 const RANGED = new Set(['skeleton', 'stray', 'bogged', 'pillager', 'piglin', 'blaze', 'ghast', 'drowned']);
 // The only killers a lesson may name: vanilla mobs. A player or a name-tagged mob is never stored or shown.
@@ -34,7 +29,6 @@ const PLACE = { overworld: 'Overworld', the_nether: 'Nether', the_end: 'End' };
 const HAZARD_DEATH = { lava: 'in lava', fall: 'from a fall', drown: 'by drowning', fire: 'by fire' };
 const HAZARD_PLACE = { lava: 'lava', fall: 'drops', drown: 'deep water', fire: 'fire' };
 function pretty(id) { return String(id).replace(/_/g, ' '); }
-/** "a skeleton", "an enderman". */
 function cap(text) { return text[0].toUpperCase() + text.slice(1); }
 function a(id) { const name = pretty(id); return `${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name}`; }
 // Active at the death: still running, or ended by the death itself (AGENT_DEAD). A result whose action never started

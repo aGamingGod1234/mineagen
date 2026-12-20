@@ -8,12 +8,8 @@ import { emptyKnown, evaluatePlanCheck } from '../src/plan-checks.mjs';
 import { PORTAL_ENTRY_NEXT, ROUTE_BYTES, portalEntryPrep, routeLine } from '../src/skill-fits.mjs';
 import { describeSwitches, getSwitch, PREP_RULES, resolveSwitches } from '../src/switches.mjs';
 
-// portal.door (default off): on 6 Dec 14 of 14 first lit frames were left within 18 minutes, 5 of 6 bots already in full
-// iron with a shield, because the route, the lit-portal hint and the gates asked for 16-32 cooked food (128/256 points)
-// before every crossing. With the door on, the bot crosses with the food it carries; it cooks raw meat it holds when a
-// furnace is at hand and, with no food at all, takes one capped try at the animals already in view. Full iron and the
-// shield stay required, and the kit check lets go after one failed errand. prep.rulesOff turns the preparation rules off
-// as a group.
+// portal.door (default off): with the door on, the bot crosses with the food it carries; full iron and the shield stay
+// required, and the kit check lets go after one failed errand. prep.rulesOff turns the preparation rules off as a group.
 
 const DOOR = { MINEAGEN_PORTAL_DOOR: 'on' };
 const DOOR_NO_PREP = { MINEAGEN_PORTAL_DOOR: 'on', MINEAGEN_PREP_RULES_OFF: 'on' };
@@ -30,7 +26,7 @@ const route = (o, { known = litFrame(), environment = DOOR, ...rest } = {}) => r
 const enters = text => text.startsWith(`usual next step: ${PORTAL_ENTRY_NEXT}`);
 
 test('at a lit portal the door crosses with the food carried, where main sends the bot back out', () => {
-	// The 6 Dec kit: full iron, a shield, 5 cooked mutton (63 points). Main asks for 256 points before the portal.
+	// Full iron, a shield, 5 cooked mutton (63 points); without the door the route asks for 256 points before the portal.
 	const kit = [...KIT, item('iron_pickaxe'), item('iron_sword'), item('cooked_mutton', 5), item('oak_log', 15)];
 	assert.match(route(sample(kit), { environment: {} }), /before entering the portal \(food 63\/256/);
 	const door = route(sample(kit));
@@ -38,7 +34,7 @@ test('at a lit portal the door crosses with the food carried, where main sends t
 	assert.match(door, /offhand shield, full iron or better; cross with the food carried, no quota, no hunt/);
 	// A herd in view is no reason to leave while food is carried.
 	assert.ok(enters(route(sample(kit, { entities: [cow(1), cow(2)] }))));
-	// And no wood errand at the frame either: main asks for 15 logs first.
+	// And no wood errand at the frame either.
 	const noWood = [...KIT, item('iron_pickaxe'), item('cooked_beef', 17)];
 	assert.match(route(sample(noWood), { environment: {} }), /obtain log count 15 before entering the portal/);
 	assert.ok(enters(route(sample(noWood))));

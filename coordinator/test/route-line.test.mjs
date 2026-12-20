@@ -54,7 +54,7 @@ test('the route walks the usual Overworld order from nothing to a lit portal', (
 	assert.match(route([['stone_pickaxe', 1], ['furnace', 1], ['raw_iron', 2], ...TRIP, ...COOKED]), /obtain iron_ingot count 11 in one trip.*; 2 iron held\)$/);
 	// With the trip's iron held, the kit is crafted from it, pickaxe first.
 	assert.equal(route([['stone_pickaxe', 1], ['furnace', 1], ['iron_ingot', 11], ...TRIP, ...COOKED]), 'usual next step: obtain iron_pickaxe (stone tools, 11/3 iron held)');
-	// Right after the iron pickaxe: a shield in the off hand (skeletons killed 8 of 12 scripted deaths).
+	// Right after the iron pickaxe: a shield in the off hand.
 	assert.equal(route([['iron_pickaxe', 1], ['iron_ingot', 8], ...TRIP, ...COOKED]), 'usual next step: obtain shield, then equip_item it to offhand (iron 8 held, shield takes 1)');
 	assert.equal(route([['iron_pickaxe', 1], ['shield', 1], ['iron_ingot', 7], ...TRIP, ...COOKED]), 'usual next step: equip_item shield to offhand (shield held, not in the off hand)');
 	assert.equal(route([['iron_pickaxe', 1], ['iron_ingot', 7], SHIELD, ...TRIP, ...COOKED]),
@@ -63,8 +63,7 @@ test('the route walks the usual Overworld order from nothing to a lit portal', (
 	// The shield gates the kit even when the buckets and the light came first: its iron is the trip's.
 	assert.match(route([['iron_pickaxe', 1], ['bucket', 2], ['flint_and_steel', 1], ...TRIP, ...COOKED]), /^usual next step: obtain iron_ingot count 1 in one trip.*kit iron 1: shield 1/);
 	assert.match(route([['iron_pickaxe', 1], ['bucket', 2], ['flint_and_steel', 1], ['iron_ingot', 1], ...TRIP, ...COOKED]), /^usual next step: obtain shield/);
-	// Armour once the kit is made and before the portal (iron-kit room: 0 of 26 lanes wore any; with it in the first trip
-	// the iron pickaxe came 11 min later), mining its own iron when none is spare.
+	// Armour once the kit is made and before the portal, mining its own iron when none is spare.
 	const bare = [['iron_pickaxe', 1], ['water_bucket', 1], ['bucket', 1], ['flint_and_steel', 1], SHIELD];
 	assert.equal(route([...bare, ...COOKED]), 'usual next step: obtain iron_chestplate, then equip_item it to chest (iron 0 held, kit made; iron_chestplate takes 8, no chest armour worn)');
 	assert.equal(route([...bare, ['iron_chestplate', 1], ...COOKED]), 'usual next step: equip_item iron_chestplate to chest (iron_chestplate carried, not worn)');
@@ -77,7 +76,7 @@ test('the route walks the usual Overworld order from nothing to a lit portal', (
 	assert.match(route([...kit, ...COOKED]), /^usual next step: find block minecraft:lava, then build nether_portal beside the pool \(casts the frame with your buckets, lights it\) \(water bucket held, plain blocks 0\/13, lava pools seen 0\)$/);
 	assert.match(route([...kit, ['cobblestone', 16], ...COOKED], {}, { ...emptyKnown(), lavaPools: [{ dimension: 'minecraft:overworld', x: 4, y: 60, z: 4 }] }),
 		/^usual next step: build nether_portal beside the lava pool \(casts the frame with your buckets and lights it\) \(water bucket held, plain blocks 16\/13, lava pools seen 1\)$/);
-	// Without water the step names the verb that fills a bucket (gate games asked obtain for water_bucket and were refused).
+	// Without water the step names the verb that fills a bucket.
 	assert.match(route([['iron_pickaxe', 1], ['bucket', 2], ['flint_and_steel', 1], SHIELD, ...ARMOUR, ...COOKED]), /^usual next step: obtain water_bucket, then find block minecraft:lava and build nether_portal beside it \(plain blocks 0\/13, lava pools seen 0\)$/);
 	assert.match(route([['iron_pickaxe', 1], ['bucket', 2], ['flint_and_steel', 1], SHIELD, ...ARMOUR, ...COOKED], {}, { ...emptyKnown(), lavaPools: [{ dimension: 'minecraft:overworld', x: 4, y: -50, z: 4 }] }),
 		/^usual next step: obtain water_bucket, then build nether_portal beside the lava pool \(/);
@@ -136,7 +135,7 @@ test('stock eight cooked meat before descent; later hunger advice keeps its thre
 	assert.match(route([['stone_pickaxe', 1], ['furnace', 1], ['cooked_beef', 4]], { foodLevel: 14 }), /cooked meat 4\/8/);
 	assert.doesNotMatch(route([['stone_pickaxe', 1], ['furnace', 1], ['cooked_beef', 12]], { foodLevel: 6 }), /food/);
 	assert.match(route([['wooden_pickaxe', 1]], { foodLevel: 6 }), /cooked meat 0\/8/, 'food stock precedes mineral gathering');
-	// Healthy hunger no longer skips stocking before the first Nether visit; it does not append a second beef hunt.
+	// Healthy hunger does not skip stocking before the first Nether visit; it does not append a second beef hunt.
 	assert.equal(route([['iron_pickaxe', 1], ['bucket', 2], ['flint_and_steel', 1], SHIELD, ['cobblestone', 20]], { foodLevel: 20 }),
 		'usual next step: look for nearby cows/pigs/sheep/chickens, then obtain cooked meat with a furnace before digging below Y40 (cooked meat 0/8)');
 	assert.match(route([['stone_pickaxe', 1], ['furnace', 1]], { foodLevel: 15 }), /cooked meat 0\/8/);
@@ -146,7 +145,7 @@ test('a lit portal suggests entering with optional preparation; the Nether and t
 	const known = emptyKnown();
 	known.frames.push({ dimension: 'minecraft:overworld', x: 0, y: 60, z: 0, obsidian: 10, lit: true });
 	const kit = [['iron_pickaxe', 1], ['water_bucket', 1], ['bucket', 1], SHIELD, ['flint_and_steel', 1]];
-	// Three matching wool held: the portal bed comes first (C33), crafted from them, with no search.
+	// Three matching wool held: the portal bed comes first, crafted from them, with no search.
 	assert.equal(route([...kit, ['cooked_beef', 8], ['cobblestone', 30], ['white_wool', 3]], { health: 15 }, known),
 		'usual next step: obtain white_bed, then place_block it by the portal at 0,60,0, interact_block it until "Respawn point set" (by day too), keep it (3 white_wool held)');
 	assert.equal(route([...kit, ['cooked_beef', 8], ['cobblestone', 30], ['white_wool', 2]], { health: 15 }, known), ENTRY_NO_BED);
@@ -189,11 +188,11 @@ test('in a warped forest with pearls short, the route names the hunt there befor
 	assert.match(forest, /^usual next step: hunt here first: fight_until minecraft:enderman untilItem minecraft:ender_pearl untilCount 15; call it again after a hand-back; then find a fortress for 8 blaze_rods/);
 	assert.ok(Buffer.byteLength(forest) <= ROUTE_BYTES);
 	assert.match(at([['blaze_rod', 8], ['ender_pearl', 3]], 'minecraft:warped_forest'), /untilCount 15; call it again after a hand-back \(rods 8\/8/);
-	// Pearls met, another biome, or the biome hidden: the line as before.
+	// Pearls met, another biome, or the biome hidden: the plain line.
 	assert.match(at([['blaze_rod', 2], ['ender_pearl', 15]], 'minecraft:warped_forest'), /find a fortress and fight_until 8 blaze_rods/);
 	assert.match(at([['blaze_rod', 2]], 'minecraft:nether_wastes'), /find a fortress and fight_until 8 blaze_rods/);
 	assert.match(at([['blaze_rod', 2]], 'minecraft:warped_forest', { reducedDebugInfo: true }), /find a fortress and fight_until 8 blaze_rods/);
-	// Not fit to fight: hurt, no sword or axe, no food and hungry, or no armour or blocks: the fortress line as before.
+	// Not fit to fight: hurt, no sword or axe, no food and hungry, or no armour or blocks: the plain fortress line.
 	const unfit = (items, player = {}) => { const o = sample(items, { dimension: 'minecraft:the_nether', ...player }); o.world.biome = 'minecraft:warped_forest'; return routeLine({ observation: o, known: emptyKnown(), evaluate: evaluatePlanCheck }); };
 	const FORTRESS = /find a fortress and fight_until 8 blaze_rods/;
 	assert.match(unfit([...FIT, ['blaze_rod', 2]], { health: 15 }), FORTRESS);
@@ -227,7 +226,7 @@ const routeAt = (observation, known = visitedNether()) => routeLine({ observatio
 
 test('enough eyes never send the agent back for blazes: missing counts down from eyes held and set in frames', () => {
 	assert.match(route([...KIT, ['blaze_rod', 7], ['ender_pearl', 12]], {}, visitedNether()), /craft 12 ender_eyes from pearls and blaze powder/);
-	// After crafting: 12 eyes, no loose powder or rods. The old line said "go back to the Nether ... (rods 6/7, pearls 12/12)".
+	// After crafting: 12 eyes, no loose powder or rods.
 	const crafted = route([...KIT, ['ender_eye', 12]], {}, visitedNether());
 	assert.match(crafted, /^usual next step: find structure stronghold\b/);
 	assert.doesNotMatch(crafted, /Nether/);
@@ -267,7 +266,7 @@ test('enough eyes never send the agent back for blazes: missing counts down from
 		assert.match(line, new RegExp(`eyes ${12 - set} held \\+ ${set} set of 12`));
 	}
 	// The game reports at most 8 blocks of a kind per observation: 11 set and 1 held, but only 8 set frames in view.
-	// The old line sent the agent back for 2 rods and 3 pearls; with an eye in hand it sets that eye first.
+	// With an eye in hand it sets that eye first.
 	const capped = withFrames([...KIT, ['ender_eye', 1]], 8, 8);
 	assert.match(routeAt(capped), /set the ender_eyes in the empty End portal frames/);
 	assert.doesNotMatch(routeAt(capped), /Nether/);
@@ -349,7 +348,6 @@ test('review: a shield lost after the portal is lit or the Nether visited does n
 	assert.doesNotMatch(route([...kit, ['totem_of_undying', 1, 'offhand'], ['cooked_beef', 10], ['cobblestone', 64]], {}, known), /shield/);
 });
 
-// Synthetic offline cases. Live restore and first-wake proof belong to the parent gameplay lane.
 const portal = { blockId: 'minecraft:nether_portal', x: 30, y: -20, z: 7 };
 const portalMemory = (extra = {}) => ({ position: { x: 0, y: 64, z: 0 }, known: {
 	sightings: [{ what: portal.blockId, kind: 'portal', x: portal.x, y: portal.y, z: portal.z, tick: 100 }], blocks: [], ...extra,
@@ -447,7 +445,7 @@ test('production restored memory reaches the encoded wake and withdrawn portals 
 	assert.doesNotMatch(await wake({ ...obs(230), world: { worldId: 'other', dimension: 'minecraft:overworld', gameTime: 230 } }), /known Overworld portal|30,-20,7/);
 });
 
-// Reviewer reproduction: portal blocks must survive the real source-pattern projection.
+// Portal blocks must survive the real source-pattern projection.
 test('block-only remembered portal reaches the encoded recovery route and respects withdrawal', async () => {
  const record = {agentId:'block-recovery', currentGoal:'beat the game', goalRevision:1, currentGoalSpec:{predicate:{type:'entity_killed_by_agent',entityType:'minecraft:ender_dragon',afterGoalStart:true}}};
  const memory = new ObservedMemoryStore();

@@ -15,9 +15,8 @@ function categories(call) {
 	return result;
 }
 
-/** Candidate resets use the production economic policy, not recorded reset dates.
- * Calls and outputs stay fixed. Growth hidden by a baseline reset is an explicit scenario,
- * from zero to all its non-read input; this interval is not a proven trace-derived bound.
+/**
+ * Candidate resets use the production economic policy, not recorded reset dates. Calls and outputs stay fixed.
  * The trace has no payload-byte series: the default holds bytes constant, with no size-growth surcharge.
  */
 export function replayContextCost(calls, { threshold = DEFAULT_CONTEXT_ROTATION_TOKENS, handoffTokens = 37_000,

@@ -18,7 +18,7 @@ test('with-jar hands each run its own jar through MOD_JAR instead of a shared co
 	const script = path.join(dir, 'print.mjs');
 	await writeFile(script, `import { MOD_JAR } from '${modJar}';\nimport path from 'node:path';\nconsole.log(path.join(process.cwd(), MOD_JAR));\n`);
 	const run = jar => spawnSync(process.execPath, [withJar, jar, script], { cwd: root, encoding: 'utf8', env: { ...process.env, ARENA_MOD_JAR: '' } });
-	// Two arms started together on one machine each read their own jar (the old copy into build/libs let the last win).
+	// Two arms started together on one machine each read their own jar.
 	const seen = [];
 	for (const jar of [a, b]) {
 		const result = run(jar);
