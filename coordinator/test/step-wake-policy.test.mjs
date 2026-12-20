@@ -7,8 +7,7 @@ import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { FakePlanner, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
 // While a step runs, only surprises wake the model: the step's end or the body stopping it, danger the reflexes did not
-// handle, chat, death and goal changes. Ordinary sightings, routine updates and the coordinator's loop notes are folded
-// into the wake the step's end brings.
+// handle, chat, death and goal changes.
 
 const CONFIG = { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } };
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -199,8 +198,8 @@ test('until "seen:<block>" on a verb that does not stop itself wakes the model a
 	} finally { await run.coordinator.stop(); }
 });
 
-// Issue #349: a vein of ore the goal needs, in reach of the running step and minable with the pickaxe carried, wakes the
-// model once per vein with the step's target to resume; other ore folds as before.
+// A vein of ore the goal needs, in reach of the running step and minable with the pickaxe carried, wakes the
+// model once per vein with the step's target to resume; other ore folds.
 const PICK = [{ slot: 0, itemId: 'minecraft:stone_pickaxe', count: 1 }];
 const vein = (blockId, x, distance, z = 0) => ({ x, y: 60, z, distance, bearing: 90, blockId, visible: 2 });
 const sightedSample = (sequence, veins, items = PICK) => observation(sequence, { attention: true, changedFacts: ['sighted'], veins, items });
@@ -215,7 +214,7 @@ test('needed ore in reach of a running step wakes the model once per vein, namin
 		await eventually(() => planner.requests.length === 2);
 		const event = wake(planner.requests[1]);
 		assert.equal(event.trigger, 'needed_ore_in_reach');
-		// The wake leads with the ore line (round 1 of the ore-lead rooms: carried last in now, it was let run 6 of 6 times).
+		// The wake leads with the ore line.
 		assert.equal(planner.requests[1].input.split('\n')[0], 'Needed ore on your way: iron_ore x2 9 blocks off your way @9,60,0, 9 from you; iron is still needed and your pickaxe mines it. '
 			+ 'Take it now (rule 5), about 20 s: travel_to @9,60,0 then do_step mine @9,60,0, then dig_to {y:16,maxBlocks:80} again. Your dig_to runs on until you replace it.');
 		assert.equal(event.now.oreLead, undefined, 'not repeated in now');
@@ -311,7 +310,6 @@ test('a blocking walk the ore stop cannot reach leaves no stale ore line for the
 });
 
 test('the walk going for a vein is not woken for that vein again; another needed vein still wakes it', async () => {
-	// Ore-lead rooms round 4: the take walk (travel_to @ore) is a new step and re-noticed its own vein 0.6 s later, 10 of 10 games.
 	const { run, planner, rows } = await startWithStep({ verb: 'travel_to', target: { x: 9, y: 60, z: 0 }, why: 'take the iron', until: 'arrived' }, { items: PICK });
 	try {
 		run.bridge.emit('observation', sightedSample(2, [vein('minecraft:iron_ore', 9, 9)]));

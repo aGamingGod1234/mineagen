@@ -80,9 +80,8 @@ test('each door is its own row, named with the village it stands in', () => {
 
 test('remembering stays cheap on a busy scene: 600 local rows and 24 resource rows a sample, 200 samples, memory bounded', () => {
 	const ids = ['oak_leaves', 'poppy', 'oak_log', 'torch', 'oak_planks', 'cobblestone', 'hay_block', 'white_bed', 'oak_door', 'iron_ore'];
-	// One worst sample measured the runner, not the code: a GC pause or a busy CI machine took it from about 20 ms to
-	// 37.6 ms (and to 94 ms under load locally) with no code change. The typical sample is what a game pays every
-	// observation, so the bound is on the median sample, taking the best of three runs to drop machine noise.
+	// The typical sample is what a game pays every observation, so the bound is on the median sample, taking the best of
+	// three runs to drop machine noise.
 	const run = () => {
 		const memory = newResourceMemory();
 		const samples = [];
@@ -109,7 +108,7 @@ test('a block the agent broke or a vein it mined is forgotten, though no sample 
 	const memory = newResourceMemory();
 	const cobble = (x, count) => ({ blockId: 'minecraft:cobblestone', x, y: 64, z: 0, count });
 	rememberResources(memory, at(0.5, 64, 0.5, { sighted: { resources: [cobble(6, 3)] } }), { now: 1000 });
-	// Review case: the row stands at x=6; the bot breaks it; later only x=7 is seen. Without the receipt x=6 stayed.
+	// The row stands at x=6; the bot breaks it; later only x=7 is seen.
 	forgetResourceResult(memory, at(0.5, 64, 0.5), { actionType: 'break_block', arguments: { x: 6, y: 64, z: 0 }, state: 'SUCCEEDED', reasonCode: 'BLOCK_BROKEN' });
 	assert.equal(knownResources(memory, at(0.5, 64, 0.5), { ids: ['cobblestone'] }).length, 0, 'the broken representative goes');
 	rememberResources(memory, at(0.5, 64, 0.5, { sighted: { resources: [cobble(7, 2)] } }), { now: 2000 });
@@ -149,7 +148,7 @@ test('a vein result that also reports its own drops still forgets the mined vein
 	const memory = newResourceMemory();
 	const ore = (x) => ({ blockId: 'minecraft:iron_ore', x, y: 200, z: 35 });
 	rememberResources(memory, at(7.5, 200, 35.5, { sighted: { veins: [ore(10), ore(30)] } }), { now: 1000 });
-	// mine_vein now walks to the drops its breaks let fall before VEIN_MINED and appends what it took and left.
+	// mine_vein walks to the drops its breaks let fall before VEIN_MINED and appends what it took and left.
 	forgetResourceResult(memory, at(7.5, 200, 35.5), { actionType: 'mine_vein', arguments: { x: 10, y: 200, z: 35 }, state: 'SUCCEEDED', reasonCode: 'VEIN_MINED',
 		message: 'mined: 3 minecraft:iron_ore in 3.4 s; no seen block of it is left; drops: picked up 1x minecraft:raw_iron uuid=0-0-0-0-1; left 1x minecraft:raw_iron uuid=0-0-0-0-2: over lava 1 below: burns' });
 	assert.deepEqual(knownResources(memory, at(7.5, 200, 35.5), { ids: ['iron_ore'] }).map((row) => row.x), [30]);
