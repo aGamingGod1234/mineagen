@@ -76,9 +76,11 @@ function metricText(metric) {
 
 /**
  * Pairs from a source, in planned order: [{ key, outcome, newValue, oldValue }]. A pair whose copy or game is still
- * playing ends the list (pending: true on the result), so a verdict never reads past it.
+ * playing ends the list (pending: true on the result), so a verdict never reads past it. live is a room batch's own
+ * reading while it plays (lib/room-card.mjs): { names, lost }, the copies it plans and the ones it settled as lost
+ * (no folder, or a folder whose every try failed to set up), so it reads the folder exactly as `judge` does later.
  */
-export async function readPairs(source, { newArm, oldArm, metric }) {
+export async function readPairs(source, { newArm, oldArm, metric, live = null }) {
 	const info = await stat(source);
 	let pairs;
 	if (info.isDirectory()) {
@@ -93,7 +95,8 @@ export async function readPairs(source, { newArm, oldArm, metric }) {
 		} else {
 			// The room definitions carry each exit-code room's own pass rule (survival, passWhen), as the batch scorer reads them.
 			// One pass over rooms/ gives every copy's runs and whether its machine could set it up, so the two always agree.
-			const plan = await roomPlan(source);
+			const found = await roomPlan(source);
+			const plan = live ? { names: live.names, ended: false, lost: new Set(live.lost ?? []), commands: found?.commands ?? null, code: found?.code ?? null } : found;
 			const runs = exitCodeRuns(await collectRuns(source, null, await roomMeta(source)), plan);
 			pairs = Object.assign(roomPairs(runs, { newArm, oldArm, metric, plan }), { kind: 'rooms' });
 		}
@@ -218,8 +221,9 @@ export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 	const pairs = [];
 	for (const { name, arms, home, planned: inPlan } of order) {
 		if (plan && !plan.ended && !inPlan) { pairs.pending = `${name} (not in the plan: read once the batch ends)`; break; }
-		// A copy the plan names that has not come home: still playing (the list ends here), or lost once the batch ended.
-		if (!home) { if (plan && !plan.ended) { pairs.pending = name; break; } pairs.push({ key: `${name}#1`, room: repeatGroup(name), newValue: null, oldValue: null, newKnown: false, oldKnown: false, outcome: null }); continue; }
+		// A copy the plan names that has not come home: still playing (the list ends here), or lost (once the batch ended,
+		// or as the live batch settled it): one unknown pair.
+		if (!home) { if (plan && !plan.ended && !plan.lost?.has(name)) { pairs.pending = name; break; } pairs.push({ key: `${name}#1`, room: repeatGroup(name), newValue: null, oldValue: null, newKnown: false, oldKnown: false, outcome: null }); continue; }
 		const a = arms[newArm] ?? [], b = arms[oldArm] ?? [];
 		for (let i = 0; i < Math.max(a.length, b.length, 1); i++) {
 			const n = value(a[i]), o = value(b[i]);
@@ -393,7 +397,10 @@ async function main(argv) {
 	const drift = lock ? lock.read.filter(([key, outcome], i) => pairs[i]?.key !== key || pairs[i]?.outcome !== outcome).length : 0;
 	if (drift) console.error(`note: ${drift} of the ${lock.read.length} pairs read before the verdict locked now read differently; the locked verdict stands`);
 	// A locked verdict gives the unknown count of the reading it was locked on.
-	const unknown = lock ? lock.unknown ?? lock.read.filter(([, outcome]) => outcome === null).length : pairs.filter(pair => pair.outcome === null).length;
+	// Otherwise the pairs read up to the verdict: copies a stop left unplayed read as lost once the batch ends, and are no
+	// pairs of this test.
+	const unknown = lock ? lock.unknown ?? lock.read.filter(([, outcome]) => outcome === null).length
+		: pairs.slice(0, result.verdict === 'RUNNING' ? pairs.length : result.consumed).filter(pair => pair.outcome === null).length;
 	// The cost is every pair played up to the verdict, unknown ones included.
 	const spent = cost(card, result.verdict === 'RUNNING' ? pairs.length : result.consumed);
 	const out = { card: lock?.card ?? cardHash(card), question: lock?.cardDiffers ? lock.question ?? null : card.question, verdict: result.verdict, why: result.why, pairs: result.pairs, wins: result.wins, losses: result.losses, ties: result.ties, unknownPairs: unknown, signP: result.signP, spent };

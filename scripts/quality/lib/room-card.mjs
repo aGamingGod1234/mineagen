@@ -5,27 +5,20 @@
 // its rows is one pair. Invalid, lost and unknown rows count as no pair (lib/sequential.mjs). Once the verdict is reached,
 // the batch starts no more rooms; rooms already playing finish and are reported as played after the verdict. The
 // verdict is also locked in OUT/verdict-lock.json, so `verdict.mjs judge` on the folder gives the same one.
+//
+// The live reading is verdict.mjs's own (readPairs on the batch folder, in copyOrder): the same copy names, the same
+// order, the same scoring, so the live verdict and a later `judge` read the same pairs.
 
-import { collectRuns } from './benchmark-score.mjs';
-import { repeatGroup } from './room-batch-core.mjs';
+import { copyOrder } from './room-batch-core.mjs';
 import { cardHash, cardProblems, judgeSequence, makeRule, stopped } from './sequential.mjs';
-import { roomPairs, writeLock } from '../verdict.mjs';
+import { readPairs, writeLock } from '../verdict.mjs';
 
 /**
- * Plays rooms copy by copy across the room groups (A.c1, B.c1, A.c2, B.c2, ...), keeping the commands file's order of
- * groups and of copies within a group, so every look sees every room.
+ * Plays rooms copy by copy across the room groups (A.c1, B.c1, A.c2, B.c2, ... and the same for -rN names), keeping the
+ * commands file's order of groups and of copies within a group, so every look sees every room. This is copyOrder, the
+ * order verdict.mjs reads copies in.
  */
-export function interleaveCopies(rooms) {
-	const groups = new Map();
-	for (const room of rooms) {
-		const key = repeatGroup(room.room);
-		if (!groups.has(key)) groups.set(key, []);
-		groups.get(key).push(room);
-	}
-	const lists = [...groups.values()], order = [];
-	for (let i = 0; order.length < rooms.length; i++) for (const list of lists) if (i < list.length) order.push(list[i]);
-	return order;
-}
+export const interleaveCopies = rooms => copyOrder(rooms, room => room.room);
 
 /** Problems with a card for a room batch: the card's own, then the arms and the planned pairs. */
 export function roomCardProblems(card, { arms, newArm, oldArm, rooms }) {
@@ -43,31 +36,23 @@ export function roomCardProblems(card, { arms, newArm, oldArm, rooms }) {
 
 /**
  * Watches a batch under a card. update(planned, settled) re-judges after a room settles (planned: every room in play
- * order, top-ups included; settled: room name -> outcome). reached() is true once the card stopped.
+ * order; settled: room name -> outcome). reached() is true once the card stopped.
  */
-export function cardWatch({ card, newArm, oldArm, out, log = () => {}, collect = collectRuns }) {
+export function cardWatch({ card, newArm, oldArm, out, log = () => {} }) {
 	const rule = makeRule(card), hash = cardHash(card);
 	let final = null, latest = null, chain = Promise.resolve();
 	const judge = async (planned, settled) => {
-		const runs = await collect(out);
-		const byName = new Map();
-		for (const run of runs) {
-			// collectRuns names a copy ROOM with copy K for ROOM.cK, and ROOM with copy 1 for a name without a copy suffix.
-			for (const name of [`${run.room}.c${run.copy}`, run.copy === 1 ? run.room : null]) if (name && settled.has(name)) { (byName.get(name) ?? byName.set(name, []).get(name)).push(run); break; }
-		}
-		const outcomes = [], keys = [];
-		let rooms = 0;
-		for (const room of planned) {
-			if (!settled.has(room.room)) break;
-			rooms++;
-			for (const pair of roomPairs(byName.get(room.room) ?? [], { newArm, oldArm, metric: card.metric })) { outcomes.push(pair.outcome); keys.push(pair.key); }
-		}
+		// A copy settled lost is one unknown pair, as `judge` reads it once the batch ends.
+		const lost = [...settled].filter(([, outcome]) => outcome?.lost).map(([name]) => name);
+		const pairs = await readPairs(out, { newArm, oldArm, metric: card.metric, live: { names: planned.map(room => room.room), lost } });
+		const outcomes = pairs.map(pair => pair.outcome);
 		const result = judgeSequence(rule, outcomes);
 		const decided = outcomes.filter(outcome => outcome !== null && outcome !== undefined).length;
-		latest = { ...result, rooms, roomsSettled: settled.size, pairsDecided: decided, pairsRead: outcomes.length };
+		const rooms = new Set(pairs.map(pair => pair.key.replace(/#\d+$/, ''))).size;
+		latest = { ...result, rooms, roomsSettled: settled.size, pairsDecided: decided, pairsRead: outcomes.length, unknownPairs: outcomes.length - decided };
 		if (!final && stopped(result.verdict) && !result.ranOut) {
 			final = { ...latest, at: new Date().toISOString() };
-			await writeLock({ source: out, newArm, oldArm }, card, result, keys.map((key, i) => ({ key, outcome: outcomes[i] })));
+			await writeLock({ source: out, newArm, oldArm }, card, result, pairs);
 			log(`card ${hash}: ${result.verdict} after ${result.pairs} pairs (${result.wins} won, ${result.losses} lost) from the first ${rooms} copies; starting no more rooms`);
 		}
 		return latest;
@@ -80,8 +65,9 @@ export function cardWatch({ card, newArm, oldArm, out, log = () => {}, collect =
 		report: ({ skipped = 0 } = {}) => {
 			const at = final ?? latest;
 			const verdict = final ? final.verdict : at && stopped(at.verdict) ? at.verdict : 'RUNNING';
-			return { rule: rule.rule, cardHash: hash, newArm, oldArm, verdict, stoppedEarly: Boolean(final), pairs: at?.pairs ?? 0, wins: at?.wins ?? 0, losses: at?.losses ?? 0,
-				ties: (at?.pairs ?? 0) - (at?.wins ?? 0) - (at?.losses ?? 0), why: at?.why ?? null, roomsJudged: at?.rooms ?? 0, signP: at?.signP ?? null,
+			// Early only when the verdict left planned copies unplayed; one reached at the last copy played to the end.
+			return { rule: rule.rule, cardHash: hash, newArm, oldArm, verdict, stoppedEarly: Boolean(final) && skipped > 0, pairs: at?.pairs ?? 0, wins: at?.wins ?? 0, losses: at?.losses ?? 0,
+				ties: (at?.pairs ?? 0) - (at?.wins ?? 0) - (at?.losses ?? 0), why: at?.why ?? null, roomsJudged: at?.rooms ?? 0, signP: at?.signP ?? null, unknownPairs: at?.unknownPairs ?? 0,
 				afterVerdict: final && latest ? { rooms: latest.rooms - final.rooms, pairs: latest.pairs - final.pairs, wins: latest.wins - final.wins, losses: latest.losses - final.losses } : null,
 				roomsSkipped: skipped };
 		},
@@ -92,5 +78,5 @@ export function cardWatch({ card, newArm, oldArm, out, log = () => {}, collect =
 export function cardLine(report, card) {
 	const after = report.afterVerdict && report.afterVerdict.rooms > 0 ? `; ${report.afterVerdict.rooms} copies already playing finished after it (${report.afterVerdict.pairs} pairs, not counted)` : '';
 	const stop = report.stoppedEarly ? `stopped early, ${report.roomsSkipped} planned copies not played` : report.verdict === 'RUNNING' ? 'the batch ran out of copies before a verdict: play more copies under the same card' : 'played to the end';
-	return `card ${report.cardHash} (${report.rule}, ${card.question ?? 'no question'}): ${report.verdict} on ${report.newArm} v ${report.oldArm} after ${report.pairs} pairs (${report.wins} won, ${report.losses} lost, ${report.ties} tied); ${stop}${after}`;
+	return `card ${report.cardHash} (${report.rule}, ${card.question ?? 'no question'}): ${report.verdict} on ${report.newArm} v ${report.oldArm} after ${report.pairs} pairs (${report.wins} won, ${report.losses} lost, ${report.ties} tied${report.unknownPairs ? `; ${report.unknownPairs} unknown, not counted` : ''}); ${stop}${after}`;
 }

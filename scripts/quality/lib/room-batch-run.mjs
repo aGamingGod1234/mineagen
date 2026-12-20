@@ -49,6 +49,8 @@ export async function roomMeta(out) {
 
 export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeoutMs = 40 * 60_000, pollMs = 0, retryMs = 15_000, lostAfterMs = 5 * 60_000,
 	keepAliveMs = 15 * 60_000, prepareGraceMs = 120_000, replacements = vms, log = console.log, rewrite = (value) => value, signal = null, valid = null, keepWorlds = false, serverMods = [], card = null }) {
+	// Top-ups under a card would be read in the order they settled (room-batch.mjs refuses --valid with --card).
+	if (card && valid) throw new Error('a batch under a test card makes no top-ups: --valid and --card do not go together');
 	await mkdir(path.join(out, 'rooms'), { recursive: true });
 	if ((await readdir(path.join(out, 'rooms'))).length) throw new Error(`${out} already holds rooms: use a fresh output folder`);
 	const began = Date.now(), machines = [], layouts = new Map();
