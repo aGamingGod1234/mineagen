@@ -5,8 +5,6 @@
 //
 // Usage: node scripts/trace-latency.mjs <coordinator.jsonl>... [--agent <id>] [--rows <n>] [--json]
 // Pass the public trace (coordinator.jsonl, plus .1 if rotated), not the private mirror, or every row counts twice.
-// Rows written before `at`/`mono` existed carry no timestamps: the chain stages then read "n/a" and the report
-// falls back to the duration fields that were always recorded (decision segments, model calls, queue waits).
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 

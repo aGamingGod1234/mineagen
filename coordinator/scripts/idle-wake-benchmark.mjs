@@ -1,6 +1,5 @@
 // Counts provider turns an idle native agent receives from heartbeats that change only noise.
-// Provider-free: drives the real coordinator through the dynamic-main test fixture with a fake planner. Each
-// scenario sends 20 non-urgent heartbeats after the first wake; every extra planner request is a paid model turn.
+// Provider-free: drives the real coordinator through the dynamic-main test fixture with a fake planner.
 // Run: node scripts/idle-wake-benchmark.mjs [--json]
 
 const fixtures = await import('../test/fixtures/dynamic-main-fixture.mjs');
