@@ -311,8 +311,9 @@ test('switch on: a foreground craft danger hands back is filed by how its action
 	await h.moveOn(GRACE_ORDERS);
 	assert.equal(h.view().stoppedOrder, undefined, 'the craft that finished under the danger turn is not offered');
 	const cancelled = await craft('minecraft:wooden_pickaxe');
-	await h.run({ kind: 'cancel_action', actionId: cancelled.actionId, goalRevision: 1 }).catch(() => null);
+	const cancelling = h.run({ kind: 'cancel_action', actionId: cancelled.actionId, goalRevision: 1 });
 	await h.end(cancelled.actionId, 'CANCELLED', 'ACTION_CANCELLED');
+	await cancelling;
 	await h.moveOn(GRACE_ORDERS);
 	const offered = h.view().stoppedOrder;
 	assert.deepEqual([offered?.verb, offered?.target?.recipeId, offered?.stoppedBy], ['craft', 'minecraft:wooden_pickaxe', 'danger'], 'the finished craft is not offered; the one stopped to deal with danger is');
