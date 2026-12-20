@@ -10,9 +10,8 @@ const KINDS = new Set(['place', 'route', 'progress', 'lesson']);
 const MAX_ENTRIES = 256;
 const MAX_TRAIL = 128;
 
-// A world retains shared lookup semantics, but an agent's recovery history and
-// authored capacity belong in its own atomic record. Stable partition keys avoid
-// snapshot garbage; the small manifest publishes new owners after their writes.
+// A world retains shared lookup semantics, but an agent's recovery history and authored capacity belong in its own
+// atomic record. The small manifest publishes new owners after their writes.
 const taskPartitions = {
 	split(state) {
 		const parts = new Map();
@@ -167,9 +166,8 @@ export class TaskMemoryStore {
 	}
 	async flush() {
 		await Promise.all([...this.#loads.values(), ...this.#bookLoads.values()]);
-		// Everything dirty when flush was called is written, through a successor if a write is already in flight; then
-		// wait for in-flight writes and the urgent successors they chain. A heartbeat arriving after this point waits for
-		// the next flush like any heartbeat, so a steady observation stream cannot keep flush from returning.
+		// Everything dirty when flush was called is written, through a successor if a write is already in flight. A heartbeat arriving
+		// after this point waits for the next flush, so a steady observation stream cannot keep flush from returning.
 		for (const agentId of [...this.#bookDirty]) this.#saveBook(agentId, true);
 		// Lifecycle and partition writes drain together: a boundary admitted while partitions are written starts its own
 		// urgent write, which this flush must also wait for and report.
@@ -253,16 +251,14 @@ export class TaskMemoryStore {
 				existing.lostInventory = stacks(observation.lastLiveInventory); changed = true;
 			}
 		}
-		// Carried facts end with the body (LIFECYCLE_BINDINGS.carried) whatever shape the death sample has. The last live
-		// inventory moves to a private loss record for death details that may arrive later; after death, only a fresh
-		// inventory sample establishes possession again. Runs after the death record, which reads that loss record.
+		// Carried facts end with the body (LIFECYCLE_BINDINGS.carried) whatever shape the death sample has; the last live inventory
+		// moves to a private loss record. Runs after the death record, which reads that loss record.
 		if (died && !earlierDeath && agent.lastLive && agent.lastLive.dead !== true) {
 			agent.deathInventory = { items: agent.lastLive.inventory ?? [], revivedAt: null };
 			agent.lastLive = { ...agent.lastLive, inventory: [], dead: true }; changed = true;
 		}
-		// Possession and position are ordered against the newest death, not only the last live sample, so a delayed
-		// pre-death sample cannot hand the lost inventory back to the next body.
-		// A body remembered from before a producer rollback is no clock reference for the new epoch.
+		// Possession and position are ordered against the newest death, so a delayed pre-death sample cannot hand the lost
+		// inventory back to the next body. A body remembered from before a producer rollback is no clock reference for the new epoch.
 		const lastLiveClock = !agent.lastLive || (Number.isFinite(lifecycle.epochStartMs) && !(agent.lastLive.observedAtEpochMs >= lifecycle.epochStartMs))
 			? null : { lastSeenTick: agent.lastLive.tick, observedAtEpochMs: agent.lastLive.observedAtEpochMs };
 		if (!died && observation.ready !== false && position && !clockPrecedes(lifecycle.deathClock, clock) && freshEvidence(lastLiveClock, { lastSeenTick: tick, observedAtEpochMs: at })) {

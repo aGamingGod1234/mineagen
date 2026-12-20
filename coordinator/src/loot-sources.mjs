@@ -1,7 +1,5 @@
-// Containers as sources for obtain's planner: a chest the body knows of, or a sighted structure whose chests it has not
-// found yet, priced by the walk to it and the mean count of each item one opened chest holds (config/loot-yield.json,
-// from the game's own loot tables: scripts/loot-yield.mjs). A village, a shipwreck, a ruined portal or a mineshaft are
-// the same thing to the planner: a place whose chests may hold what the plan needs.
+// Containers as sources for obtain's planner, priced by the walk to it and the mean count of each item one opened chest
+// holds (config/loot-yield.json, from the game's own loot tables: scripts/loot-yield.mjs).
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -16,8 +14,7 @@ export const JOB_BLOCK = /^(minecraft:)?(smithing_table|grindstone|blast_furnace
 
 /**
  * Mean count of an item in one village building of a kind, chests it may not have included: the building kind is the
- * job block standing in it ('none' for an ordinary house). A weaponsmith's has a chest in 4 of 5 variants, a temple's in
- * none; an ordinary house's in about 1 of 3.
+ * job block standing in it ('none' for an ordinary house).
  */
 export function houseYield(job, item, { houses = config().houses, yields = lootYields() } = {}) {
 	const kind = houses?.[bare(job ?? 'none')] ?? houses?.none;
@@ -26,10 +23,8 @@ export function houseYield(job, item, { houses = config().houses, yields = lootY
 	return Object.entries(kind.chests).reduce((sum, [table, n]) => sum + n * (yields[table]?.[id] ?? 0), 0) / kind.buildings;
 }
 
-// Which chest tables a sighted structure's chests roll from. Structures whose chests sit behind a fight the planner does
-// not price (pillager outposts, bastions, fortresses, ancient and end cities, trial chambers, mansions) are left out on
-// purpose: in a 6 Dec game the planner kept sending the bot to an outpost's tower chest for logs, and pillagers killed it 7
-// times in that game. So is the mineshaft: its loot rides in chest minecarts, an entity the loot step does not open.
+// Structures whose chests sit behind a fight the planner does not price (pillager outposts, bastions, fortresses, ancient
+// and end cities, trial chambers, mansions) are left out on purpose. So is the mineshaft: its loot rides in chest minecarts.
 const STRUCTURE_TABLES = [
 	[/^village/, (name) => name.startsWith('chests/village/')],
 	[/^shipwreck/, (name) => /^chests\/shipwreck_/.test(name)],
@@ -69,12 +64,8 @@ const finite = (row) => [row?.x, row?.y, row?.z].every(Number.isFinite);
 const keyIn = (dimension) => (row) => `${dimension ?? 'minecraft:overworld'}|${Math.floor(row.x)},${Math.floor(row.y)},${Math.floor(row.z)}`;
 
 /**
- * Loot sources the body knows now, nearest first: { kind: 'chest', x, y, z, distance, tables } for a container seen
- * inside a sighted structure and not opened, and { kind: 'structure', name, x, y, z, distance, tables } for a sighted
- * structure whose chests are still to be found. opened: cells ("x,y,z") this body has opened; searched: structure
- * points ("x,y,z") whose chest search came back empty; structures: earlier sightings ({ structure, x, y, z, dimension })
- * kept by the caller, since a structure leaves the sighted rows once the body walks off. A container outside any known structure is someone's storage,
- * not loot, and is not offered.
+ * Loot sources the body knows now, nearest first. structures: earlier sightings kept by the caller, since a structure
+ * leaves the sighted rows once the body walks off. A container outside any known structure is someone's storage, not loot.
  */
 export function lootSources(o, { opened = new Set(), searched = new Set(), structures: known = [], partial = new Set(), yields = lootYields() } = {}) {
 	const at = o?.position ?? o?.player;
@@ -91,7 +82,6 @@ export function lootSources(o, { opened = new Set(), searched = new Set(), struc
 	const distance = (row) => Math.hypot(row.x + 0.5 - at.x, row.y + 0.5 - at.y, row.z + 0.5 - at.z);
 	const owner = (row) => all.filter((s) => Math.hypot(s.x - row.x, s.z - row.z) <= (STRUCTURE_REACH[s.name.split(' ')[0]] ?? DEFAULT_REACH))
 		.sort((a, b) => Math.hypot(a.x - row.x, a.z - row.z) - Math.hypot(b.x - row.x, b.z - row.z))[0] ?? null;
-	// Containers: the shared seen-resource rows when present (they carry opened), else the blocks in view.
 	// Containers: the shared seen-resource rows (they carry opened) and the blocks in view now, which a row may not hold yet.
 	const shared = Array.isArray(o.seenResources) ? o.seenResources.filter((row) => row?.kind === 'container' && (!row.dimension || row.dimension === dimension)) : [];
 	// A chest whose taking a stop cut short (partial) stays a source although its loot is rolled.

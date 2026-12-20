@@ -31,8 +31,7 @@ test('model-facing contract bytes remain within the pinned baseline budgets', ()
 });
 
 test('tool schemas carry no keyword that another keyword already implies', () => {
-	// The tool list sat 1 byte under its cap. Integers are validated as safe integers, and an anchored pattern fixes its
-	// own length, so these bounds only cost bytes (426 in total when removed).
+	// Integers are validated as safe integers, and an anchored pattern fixes its own length, so these bounds only cost bytes.
 	const implied = [];
 	const visit = (schema, path) => {
 		if (!schema || typeof schema !== 'object') return;

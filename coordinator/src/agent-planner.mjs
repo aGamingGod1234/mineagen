@@ -145,11 +145,8 @@ export class AgentPlanner {
 	}
 
 	/**
-	 * Returns recent provider-only native decision timing for one agent.
-	 * Segment percentiles exclude time spent awaiting a tool result and, when the
-	 * adapter reports publication, its result delivery (toolResultDelivery*). The
-	 * first-tool fields are separate because usable-result elapsed time includes
-	 * tool execution and is not a provider-wait estimate.
+	 * Segment percentiles exclude time spent awaiting a tool result and, when the adapter reports publication, its result delivery.
+	 * The first-tool fields are separate because usable-result elapsed time includes tool execution and is not a provider-wait estimate.
 	 */
 	getNativeDecisionTiming(agentId) {
 		const entry = this.#nativeDecisionTiming.get(agentId);
@@ -278,9 +275,8 @@ export class AgentPlanner {
 				let firstUsableToolRecorded = false;
 				const pendingTools = new Set();
 				const renewToolLease = () => {
-					// Concurrent reads/control calls own separate deadlines. Keep the
-					// earliest pending deadline so neither starts nor settlements grant
-					// fresh time to older work, and remove settled tools from the lease.
+					// Concurrent reads/control calls own separate deadlines. Keep the earliest pending deadline so neither starts
+					// nor settlements grant fresh time to older work.
 					let deadline = Infinity;
 					for (const pending of pendingTools) deadline = Math.min(deadline, pending.deadline);
 					renewLease({ phase: 'tool', timeoutMs: Math.max(1, Math.ceil(deadline - this.#now())) });
@@ -961,8 +957,6 @@ export function goalSpecTranslatorProfile(record, translatorId, lowEffortSupport
 }
 
 // true / false when the provider catalog knows whether a Codex model takes low effort, null when it cannot tell.
-// The production service exposes a combined catalog (assertSupported(provider, model, effort, tier)); the Codex
-// service exposes its own cache (find(model) entries with reasoningEfforts).
 function codexLowEffortSupported(catalog, model) {
 	try {
 		if (typeof catalog?.find === 'function') {

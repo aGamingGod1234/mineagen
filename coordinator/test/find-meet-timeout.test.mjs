@@ -5,8 +5,7 @@ import { checkedSearchBody, searchFor } from './helpers/checked-body.mjs';
 // The game names every seen entity by a UUID; fight_target refuses any other id.
 const ZOMBIE = '00000000-0000-4000-8000-0000000000a1';
 
-// K7 (issue #2): find stands for a mob after the body that is not in reach yet (fight_target pursue:false). One that never
-// comes (behind rock) used to hold the body for the fight's whole 20 s timeout before the search went on.
+// find stands for a mob after the body that is not in reach yet (fight_target pursue:false).
 test('K7: a mob that never comes into reach holds a search at most 8 s', async () => {
 	const zombie = { uuid: ZOMBIE, stableId: ZOMBIE, type: 'minecraft:zombie', distance: 10, targeting: true, lineOfSight: true, signals: ['targeting'] };
 	let observation = {
@@ -39,7 +38,7 @@ test('K7: a mob that never comes into reach holds a search at most 8 s', async (
 	});
 	const result = await searchFor({ block: 'minecraft:lava' }, body);
 	assert.equal(result.reasonCode, 'FIND_SEEN', result.message);
-	// Metric: body time stood for a mob that never came. Pass bar: at most 8 s (it was 20 s); find's leg floor is 5 s.
+	// Metric: body time stood for a mob that never came. Pass bar: at most 8 s; find's leg floor is 5 s.
 	assert.ok(stood !== null && stood <= 8_000, `stood ${stood} ms for a mob that never came`);
 });
 

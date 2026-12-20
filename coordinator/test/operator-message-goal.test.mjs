@@ -6,8 +6,8 @@ import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { FakePlanner, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
-// Issue 324: an operator message to a bot whose wake is near its size limit failed the whole goal with the message unread.
-// Issue 325: a goal that changed while a failed turn's session was disposed crashed the coordinator process.
+// An operator message to a bot whose wake is near its size limit must not fail the goal unread; a goal that changes
+// while a failed turn's session is disposed must not crash the coordinator process.
 
 const GOAL = 'Beat the game';
 const BUDGET = 16_384 + Buffer.byteLength(JSON.stringify(GOAL), 'utf8');

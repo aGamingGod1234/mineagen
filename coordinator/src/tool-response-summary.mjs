@@ -21,11 +21,10 @@ function familyOf(kind, hasPostAction, success) {
 	return 'other';
 }
 
-/** Per-turn, fixed-vocabulary aggregates. Supply JSON of the presented response,
- * excluding its RPC envelope. No raw objects are serialized or retained here.
+/**
+ * Per-turn, fixed-vocabulary aggregates. No raw objects are serialized or retained here.
  * Accepted means respond returned/resolved, never provider receipt or billing.
  * Timings are sums of known samples; zero samples means unknown, not zero time.
- * Hash chains bind attempt/completion order within each tool/family, not duplicates.
  */
 export class ToolResponseSummary {
 	#rows = new Map();

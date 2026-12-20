@@ -50,7 +50,7 @@ test('model health: each leg alone, the few-answers stalled start, and nothing t
 });
 
 test('model health v2: a usage-capped sign-in (refused turns, then a silent model) is invalid; v1 keeps its meaning', () => {
-	// 10 Dec: the model answered until minute 20 of a 90-min game, one turn was refused (RATE_LIMITED), then nothing.
+	// The model answered until minute 20 of a 90-min game, one turn was refused (RATE_LIMITED), then nothing.
 	const capped = { answers: answers(40, 2600, 0, 20), turns: [...turns(25, null, 0, 20), { at: T0 + 20.5 * MIN, code: 'RATE_LIMITED' }], startedAt: T0, endedAt: T0 + 90 * MIN, effort: 'low' };
 	const v2 = modelHealth(capped);
 	assert.equal(v2.rule, 'model-health-v2');
@@ -63,7 +63,7 @@ test('model health v2: a usage-capped sign-in (refused turns, then a silent mode
 	// usage_limit_reached in lower case is a failed turn too; three of them in twenty turns invalidate a game on their own.
 	const refused = modelHealth({ answers: answers(60, 2500, 0, 60), turns: [...turns(17, null, 0, 60), ...turns(3, 'usage_limit_reached', 30, 33)], startedAt: T0, endedAt: T0 + 60 * MIN });
 	assert.match(refused.reasons[0], /^failed turns: 3 of 20/);
-	// A healthy game's long action (14 min with no model turn, the longest in eight 355-min games) stays valid.
+	// A healthy game's long action (14 min with no model turn) stays valid.
 	const longAction = modelHealth({ answers: [...answers(100, 2500, 0, 100), ...answers(100, 2500, 114, 355)], turns: [...turns(60, null, 0, 100), ...turns(60, null, 114, 355)], startedAt: T0, endedAt: T0 + 355 * MIN });
 	assert.equal(longAction.verdict, 'valid');
 	assert.throws(() => modelHealth({ ...capped, rule: 'model-health-v9' }), /unknown model health rule/);

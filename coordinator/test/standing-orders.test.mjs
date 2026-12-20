@@ -183,8 +183,7 @@ test('a condition naming a fact this sample lacks never fires and is reported on
 	assert.equal(book.list('a')[0].conditionError, 'UNKNOWN_MEMBER');
 });
 
-// Burning B deaths: 7-10 HP, about 1 HP/s, 5-7 s per model turn spent on wait/move_to. The order eats at once and
-// cancels the model's own wait; the firing, its cause and what it preempted come back as a program result.
+// The firing, its cause and what it preempted come back as a program result.
 test('burning: an eat order preempts the model wait the moment health crosses its threshold', async () => {
 	const { runtime, sent, events, observe } = harness({ holdActions: new Set(['wait']) });
 	observe(wire({ onFire: true, health: 12 }));
@@ -215,8 +214,7 @@ test('burning: an eat order preempts the model wait the moment health crosses it
 	await runtime.dispose('agent-a', 'test_complete');
 });
 
-// Live run: urgent fire attention arrived while the order ate; the order then held the body to its deadline waiting for
-// a model answer. Its authored continue_and_notify is now applied, and it ends as soon as its last action does.
+// Its authored continue_and_notify is applied, and it ends as soon as its last action does.
 test('danger arriving during an order does not hold the body after the reflex ends', async () => {
 	const { runtime, sent, events, observe, settle } = harness({ holdActions: new Set(['use_item']) });
 	observe(wire({ onFire: true, health: 12 }));
@@ -236,8 +234,7 @@ test('danger arriving during an order does not hold the body after the reflex en
 	await runtime.dispose('agent-a', 'test_complete');
 });
 
-// A11 live runs: at low health every urgent sample failed the fresh-facts gate meant for model answers, so the
-// order's own continue_and_notify was rejected as STALE_PROGRAM_DECISION and woke the model (C1 35x, D1 38x).
+// At low health every urgent sample fails the fresh-facts gate meant for model answers (STALE_PROGRAM_DECISION).
 for (const guard of [false, true]) test(`an order continues past urgent attention at low health without waking the model, guard=${guard}`, async () => {
 	const { runtime, sent, events, traces, observe, settle } = harness({ holdActions: new Set(['use_item']) });
 	observe(wire({ onFire: true, health: 12 }));
@@ -374,7 +371,7 @@ test('an order paused by its authored ordinary policy, or by an action failure, 
 });
 
 test('an order action failure is delivered to the model, never answered by the runtime', async () => {
-	// As reproduced in review: repeated failed selections raise action_failure, which the runtime must not answer.
+	// Repeated failed selections raise action_failure, which the runtime must not answer.
 	const { runtime, sent, events, observe } = harness({ failActions: new Set(['select_item']) });
 	observe(wire({ onFire: true, health: 12 }));
 	await runtime.execute(call({ kind: 'standing_order', id: 'eat', when: 'player.state().fire && player.state().health < 10', ttlS: 300, timeoutMs: 8000, maxActions: 16,
@@ -869,7 +866,7 @@ test('documented drowning guard uses air seconds and the live breathable destina
 
 test('the always-loaded survival example installs and dispatches its authored danger responses', async () => {
 	const skill = readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md', import.meta.url), 'utf8');
-	// The model no longer sees a named template (owner rule: programs are written live); the runtime keeps it, so test it directly.
+	// The model sees no named template (programs are written live); the runtime keeps it, so test it directly.
 	assert.doesNotMatch(skill, /"template":"survival"/);
 	const example = { tool: 'runProgram', arguments: { standing: { template: 'survival' } } };
 	const escape = { x: 4.5, y: 64, z: 0.5 }, water = { x: 2.5, y: 64, z: 0.5 };
