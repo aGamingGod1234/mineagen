@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cardHash, cardProblems, clopperPearsonUpper, correlatedPair, countedOutcome, decide, fixedSampleSize, independentPair, isLook, judgeSequence, makeRule, operating, pairOutcome, signTestP, thetaForBar, withUnknownRuns } from '../../scripts/quality/lib/sequential.mjs';
-import { freezeRoomRules, parseCommands, topUp } from '../../scripts/quality/lib/room-batch-core.mjs';
+import { freezeRoomRules, parseCommands, stageRoom, topUp } from '../../scripts/quality/lib/room-batch-core.mjs';
 import { fisher } from '../../scripts/quality/lib/benchmark-score.mjs';
 import { backtest, commandRooms, gamePairs, planText, readLock, readPairs, roomPairs, rowPairs, shuffled, writeLock } from '../../scripts/quality/verdict.mjs';
 
@@ -416,6 +416,15 @@ test('a room batch: a replay of a room named without .cN is never read as a plan
 	}
 });
 
+test('roomPairs: a card on a run field the room loader does not keep is refused, never read as all unknown', () => {
+	const runs = [{ room: 'R', copy: 1, arm: 'new', verdict: 'PASS', folder: 'R.c1', deaths: 0 }, { room: 'R', copy: 1, arm: 'old', verdict: 'PASS', folder: 'R.c1', deaths: 1 }];
+	const read = metric => roomPairs(runs, { newArm: 'new', oldArm: 'old', metric });
+	assert.throws(() => read({ kind: 'count', field: 'rodsHeld', better: 'higher' }), /can judge only deaths, damage, seconds \(metric.field rodsHeld\)/);
+	assert.throws(() => read({ kind: 'time', field: 'ticks' }), /metric.field ticks/);
+	assert.deepEqual(read({ kind: 'count', better: 'lower' }).map(pair => pair.outcome), [1]);
+	assert.deepEqual(read({ kind: 'pass' }).map(pair => pair.outcome), [0]);
+});
+
 test('roomPairs: a copy whose machine could not set it up is not home while the batch plays, from the same read as its runs', () => {
 	const runs = [
 		{ room: 'R', copy: 1, arm: 'new', verdict: 'INVALID', folder: 'R.c1', setupError: 'server template' }, { room: 'R', copy: 1, arm: 'old', verdict: 'INVALID', folder: 'R.c1', setupError: 'server template' },
@@ -426,6 +435,40 @@ test('roomPairs: a copy whose machine could not set it up is not home while the 
 	assert.deepEqual([playing.length, playing.pending], [0, 'R.c1']);
 	// Once the batch ended, a copy whose every try failed to set up reads unknown, never a pass.
 	assert.deepEqual(read(true).map(pair => [pair.key, pair.outcome]), [['R.c1#1', null], ['R.c2#1', 1]]);
+});
+
+test('a room batch: a copy tried again after its machine could not set it up still gives one row an arm, so the several-rows refusal never meets it', async () => {
+	const { execFileSync } = await import('node:child_process');
+	const { copyFile } = await import('node:fs/promises');
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'verdict retry '));
+	try {
+		await writeFile(path.join(dir, 'commands.txt'), `@build BUILD_ONLY=carve node ${ROWS_FIXTURE} $OUT`);
+		await freezeRoomRules(dir);
+		// One attempt's archive, as a pool's fetch downloads it: build/done.json and each arm's finishRun rows.
+		const attempt = async (n, done, passes) => {
+			const src = path.join(dir, `attempt-${n}`);
+			for (const [arm, pass] of Object.entries(passes)) {
+				await mkdir(path.join(src, 'build', arm), { recursive: true });
+				await writeFile(path.join(src, 'build', arm, 'result.json'), JSON.stringify([{ name: 'carve', pass }]));
+				await writeFile(path.join(src, 'build', arm, 'result-summary.json'), JSON.stringify({ planned: 1, status: pass ? 'PASS' : 'FAIL' }));
+			}
+			await writeFile(path.join(src, 'build', 'done.json'), JSON.stringify({ room: 'build', ...done }));
+			const archive = path.join(dir, `attempt-${n}.tgz`);
+			execFileSync('tar', ['-czf', archive, '-C', src, 'build']);
+			await stageRoom({ roomsDir: path.join(dir, 'rooms'), room: 'build', download: local => copyFile(archive, local) });
+		};
+		// The first try could not set up its machine, yet left a row on each arm; the batch tries the copy again.
+		await attempt(1, { error: 'server template', arms: { new: { exit: 1 }, old: { exit: 1 } } }, { new: false, old: true });
+		const read = () => readPairs(dir, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } });
+		const playing = await read();
+		assert.deepEqual([playing.length, playing.pending], [0, 'build']);
+		// The retry replaces the copy's folder whole: one row an arm, one pair, judged on the retry alone, while the batch
+		// plays and once it ended (batch.json written).
+		await attempt(2, { arms: { new: { exit: 0 }, old: { exit: 0 } } }, { new: true, old: false });
+		assert.deepEqual((await read()).map(pair => [pair.key, pair.outcome]), [['build#1', 1]]);
+		await writeFile(path.join(dir, 'batch.json'), JSON.stringify({ rooms: ['build'] }));
+		assert.deepEqual((await read()).map(pair => [pair.key, pair.outcome]), [['build#1', 1]]);
+	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test('a room batch: a finishRun fixture that crashed before writing rows is unknown, while an exit-code room keeps its exit code', async () => {
@@ -616,6 +659,19 @@ test('a room batch: an exit-code room is judged by the pass rules the batch froz
 		await writeFile(path.join(dir, 'rules.json'), JSON.stringify({ rooms: [current] }));
 		const other = await run(['judge', cardFile, older, '--new', 'new', '--old', 'old', '--room-rules', path.join(dir, 'rules.json')]);
 		assert.deepEqual([other.code, /drop --room-rules/.test(other.stderr)], [4, true], other.stderr);
+		// With its room-rules.json gone, the batch whose rules make it HOPELESS takes no other rules (here survival alone,
+		// which would read PASS); only a file holding the very rules batch.json names judges it.
+		const lost = path.join(batch, 'room-rules.json');
+		const own = JSON.parse(await readFile(lost, 'utf8'));
+		await unlink(lost);
+		await rm(path.join(batch, 'verdict-lock.json'));
+		await writeFile(path.join(dir, 'survival.json'), JSON.stringify({ rooms: [{ ...current, passWhen: undefined }] }));
+		const survival = await run(['judge', cardFile, batch, '--new', 'new', '--old', 'old', '--room-rules', path.join(dir, 'survival.json')]);
+		assert.deepEqual([survival.code, /holds other rules/.test(survival.stderr)], [4, true], survival.stderr);
+		await assert.rejects(stat(path.join(batch, 'verdict-lock.json')), 'a refused reading locks nothing');
+		await writeFile(path.join(dir, 'own.json'), JSON.stringify({ rooms: Object.values(own.rooms) }));
+		const same = await run(['judge', cardFile, batch, '--new', 'new', '--old', 'old', '--room-rules', path.join(dir, 'own.json')]);
+		assert.deepEqual([same.code, same.stdout.split(':')[0]], [1, 'HOPELESS'], same.stderr);
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
