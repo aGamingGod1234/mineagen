@@ -34,6 +34,10 @@ export function roomCardProblems(card, { arms, newArm, oldArm, rooms }) {
 	// A copy gives as many scored pairs as the smaller of the two compared arms plans (an @ROOM:ARM line plans its own).
 	const armPlanned = (room, arm) => room.plannedByArm?.[arm] ?? room.planned ?? 1;
 	const plannedPairs = rooms.reduce((total, room) => total + Math.max(1, Math.min(armPlanned(room, newArm), armPlanned(room, oldArm))), 0);
+	// A room with more than one result row a run is refused before it plays: verdict.mjs cannot pair its rows yet (they
+	// come in the order its cases finished; pairing by case is next work), so the batch would stop at its first reading.
+	const multiRow = [...new Set(rooms.filter(room => [newArm, oldArm].some(arm => armPlanned(room, arm) > 1)).map(room => room.room.replace(/\.c\d+$/, '')))];
+	if (multiRow.length) problems.push(`${multiRow.join(', ')} ${multiRow.length === 1 ? 'gives' : 'give'} more than one result row a run on a compared arm: a card cannot judge such a room yet (pairing by case is next work); play it without --card`);
 	if (Number.isInteger(card.maxPairs) && plannedPairs < card.maxPairs) problems.push(`the commands file plans ${plannedPairs} pairs, fewer than the card's maxPairs ${card.maxPairs}: list more copies, or lower maxPairs`);
 	return problems;
 }
