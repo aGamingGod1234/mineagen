@@ -454,12 +454,12 @@ final class ReflexActions {
 			return ReflexSensors.aimPoint(close.getFirst());
 		}
 
-		/** Hostile mobs within {@link #GUARD_RANGE} that the player can see, nearest first. */
 		/** A swing that began this tick or the last (each target counts swing ticks its own way; see McCompat). */
 		private static boolean swingJustStarted(Mob mob) {
 			return McCompat.swingJustStarted(mob);
 		}
 
+		/** Hostile mobs within {@link #GUARD_RANGE} that the player can see, nearest first. */
 		private static List<Mob> attackers(ServerPlayer player) {
 			List<Mob> mobs = new ArrayList<>(player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(GUARD_RANGE),
 					mob -> mob.isAlive() && ThreatPerception.isHostileTo(mob, player) && !mob.isInvisibleTo(player)
@@ -1041,7 +1041,6 @@ final class ReflexActions {
 			return player.getAttackRangeWith(weapon).isInRange(player, living.getBoundingBox(), 0.0D) ? null : living;
 		}
 
-		/** The focus (or a shot's shooter) when it is a ranged mob standing beyond the weapon's reach, hit or not; else null. */
 		/**
 		 * The nearest ranged mob in sight of the body that is shooting at it now (a bow drawn or a loaded crossbow aimed,
 		 * {@link ReflexSensors#shotComing}) and stands beyond the weapon's reach, or null: under fire before any hit lands.
@@ -1073,6 +1072,7 @@ final class ReflexActions {
 			return count;
 		}
 
+		/** The focus (or a shot's shooter) when it is a ranged mob standing beyond the weapon's reach, hit or not; else null. */
 		static LivingEntity rangedBeyondReach(ServerPlayer player, Entity focus, ItemStack weapon) {
 			Entity source = focus instanceof Projectile shot ? shot.getOwner() : focus;
 			if (!(source instanceof Mob mob) || !mob.isAlive() || !ThreatPerception.isRanged(mob)) return null;
@@ -2663,10 +2663,6 @@ final class ReflexActions {
 			this.arrivalRadius = arrivalRadius;
 		}
 
-		/**
-		 * A cell within the next few that seen lava has flowed into since the walk began, or null; checked every
-		 * {@link #LAVA_RECHECK_TICKS} ticks. A player turns away from a flow coming at its path instead of walking on into it.
-		 */
 		/** Whether any of the next few cells fails {@code unsafe} (checked as the walk goes, for dangers that move). */
 		boolean unsafeAhead(ServerPlayer player, java.util.function.Predicate<GridPosition> unsafe) {
 			advance(player);
@@ -2674,6 +2670,10 @@ final class ReflexActions {
 			return false;
 		}
 
+		/**
+		 * A cell within the next few that seen lava has flowed into since the walk began, or null; checked every
+		 * {@link #LAVA_RECHECK_TICKS} ticks. A player turns away from a flow coming at its path instead of walking on into it.
+		 */
 		GridPosition lavaAhead(ServerPlayer player) {
 			if (acceptedFlows == null) {
 				acceptedFlows = SafeStep.lavaFlows(player, path);
@@ -3093,7 +3093,6 @@ final class ReflexActions {
 			glancedAt.clear();
 		}
 
-		/** Ends the run with {@code result}, after a step back off the brink of a seen void or damaging drop when it stands on one. */
 		/**
 		 * creeper.guard: cornered by a lit creeper with no safe heading, a player turns a shield to it (a blocked blast does
 		 * no harm) or, with none, hits it back out of its blast range. Fresh game g6 64 min: "no safe heading: wall N, NE,
@@ -3142,6 +3141,7 @@ final class ReflexActions {
 			return -1;
 		}
 
+		/** Ends the run with {@code result}, after a step back off the brink of a seen void or damaging drop when it stands on one. */
 		private Step end(ServerPlayer player, Consumer<AgentInputState> input, Step result) {
 			settleTo = SafeStep.brinkRetreat(player,
 					cell -> dev.agaminggod.mineagen.server.perception.CloudDanger.harmAt(player, new Vec3(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D)));
@@ -3298,7 +3298,6 @@ final class ReflexActions {
 	static final int MAX_PATH_STEPS = 16;
 	private static final int MAX_PATH_CELLS = 1_500;
 
-	/** Go to a cell the model named (cover it chose) by a short safe path over seen terrain. */
 	/**
 	 * Out of a harmful cloud upward: jump and place a block under the feet until the feet stand at or above the cloud's box
 	 * top (vanilla clouds are 0.5 blocks high), then hold there while the cloud stays beneath, as a player stands on a block
@@ -3390,6 +3389,7 @@ final class ReflexActions {
 		}
 	}
 
+	/** Go to a cell the model named (cover it chose) by a short safe path over seen terrain. */
 	static final class MoveToCell implements Behaviour {
 		private final GridPosition goal;
 		private final boolean sprint;
@@ -3632,10 +3632,6 @@ final class ReflexActions {
 		}
 	}
 
-	/**
-	 * Back off to the nearest cell (by a short safe path) out of the focus mob's line of sight, at eye and body height,
-	 * then report it. Plans once, from terrain the player has seen.
-	 */
 	/**
 	 * Mine out the solid block the head is stuck in, as a player digs out of gravel or sand that fell onto it: the cells
 	 * vanilla's in-wall test touches (the eye cell first), with the hotbar's fastest tool for that block, by holding attack
@@ -4078,6 +4074,10 @@ final class ReflexActions {
 		}
 	}
 
+	/**
+	 * Back off to the nearest cell (by a short safe path) out of the line of sight of the focus mob and every shooter after
+	 * the body, at eye and body height, then report it. Plans once, from terrain the player has seen.
+	 */
 	static final class TakeCover implements Behaviour {
 		/** Turns of the view (120 degrees apart) a cover search looks around before it decides there is none. */
 		private static final int GLANCE_TURNS = 3;
@@ -4830,7 +4830,6 @@ final class ReflexActions {
 			return Step.running("no fire-free footing in reach; putting out the fire at " + fire.toShortString());
 		}
 
-		/** Out on safe footing and still burning: stand there, running, until the fire is out (see {@link #settled}). */
 		/**
 		 * Lava seen coming, not yet touching: one block in the cell the flow enters through (the opening a dig just made)
 		 * stops it, as a player puts the block back. Backing off alone left the flow running after the body: g3 161m backed
@@ -4867,6 +4866,7 @@ final class ReflexActions {
 			return plugged > 0 ? "; plugged the lava's way in with " + plugged + " block(s)" : "";
 		}
 
+		/** Out on safe footing and still burning: stand there, running, until the fire is out (see {@link #settled}). */
 		private Step holdBurning(String out, Context context, ServerPlayer player, Consumer<AgentInputState> input) {
 			afterburn = out;
 			// A player out of the flames with a water bucket douses the burn instead of standing in it: water at the feet
