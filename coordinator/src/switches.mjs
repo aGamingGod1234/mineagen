@@ -502,6 +502,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'In lava with no landing it can climb to (the only one seen is two up, none is seen, or half a second of swimming closes no distance), the lava reflex makes one: it puts a held block into the lava beside it and climbs onto it, or with no block or no face to place on mines a two-high step into the wall beside it; then it walks off clear of the pool, and it keeps the body from the model until it is out. Portal-pool practice rooms from recorded deaths: 0 of 30 died with it on against 11 of 30 on main, all of the gap in one pool shape (one deep under a landing two up). false is the A/B off arm.',
 		readers: ['ReflexActions.java LeaveFire.cutStepEnabled (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The one-mob portal-pool rooms (a magma cube or ghast beside the pool): no more deaths with it on than off; then make it permanent.' } }),
+	// coordinator/src/observation-facts.mjs mergePlannerRequest: per merge.
+	entry({ name: 'wake.respawnLead', env: 'MINEAGEN_WAKE_RESPAWN_LEAD', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'A queued respawn wake keeps its name over a later routine wake of the same priority, as a dimension change does, so the next turn opens with the respawn lead (where the drops lie, their compass heading and the ground round them out of sight). The model presses respawn inside its own turn, so the respawn wake waits for that turn to end; in the 20 Dec games a routine wake replaced it after 8 of 8 such respawns and 0 of 17 respawns showed the lead. The death spot, distance and lost items still arrived through the pending re-read.',
+		readers: ['coordinator/src/observation-facts.mjs mergePlannerRequest (per merge)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Death-recovery rooms with it on against off: walk-backs reaching the drops no lower, and the first turn after a respawn shows the lead; then default on.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
