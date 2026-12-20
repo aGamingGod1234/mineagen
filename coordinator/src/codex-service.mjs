@@ -70,7 +70,7 @@ export class CodexService {
 		this.#startupSchedule = dependencies.startupSchedule ?? setTimeout;
 		this.#startupCancelSchedule = dependencies.startupCancelSchedule ?? clearTimeout;
 		if (typeof this.#startupSchedule !== 'function' || typeof this.#startupCancelSchedule !== 'function') throw new TypeError('Codex startup timeout dependencies must be functions');
-		this.#transport = dependencies.transport ?? new CodexStdioTransport(this.#config.launchProfile);
+		this.#transport = dependencies.transport ?? (dependencies.transportFactory ?? ((profile) => new CodexStdioTransport(profile)))(this.#config.launchProfile);
 		if (typeof this.#transport.on === 'function') {
 			this.#transport.on('diagnostic', (message) => {
 				try { console.error(`[codex-app-server] ${sanitizeDiagnosticText(message, { maxBytes: 4_096 })}`); } catch { /* diagnostics cannot interrupt provider work */ }

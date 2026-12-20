@@ -11,7 +11,7 @@ import { DEFAULT_NATIVE_TURN_BUDGET_MS } from '../src/agent-planner.mjs';
 import { MAX_PROGRAM_TIMEOUT_MS } from '../src/arena-script/limits.mjs';
 import { buildCodexArgs, CODE_MODE_EXEC_YIELD_MS, codexExecYieldArgs, CodexStdioTransport, resolveCodexLaunch } from '../src/codex-app-server.mjs';
 import { MAX_DURATION_MS } from '../src/constants.mjs';
-import { codexLaunchSwitches } from '../src/dynamic-main.mjs';
+import { createDynamicCoordinator } from '../src/dynamic-main.mjs';
 import { MAX_FIND_TIMEOUT_MS } from '../src/find-search.mjs';
 import { OBTAIN_MAX_TIMEOUT_MS } from '../src/obtain-runner.mjs';
 import { createProviderChildEnvironment } from '../src/provider-environment.mjs';
@@ -19,7 +19,7 @@ import { createProviderChildEnvironment } from '../src/provider-environment.mjs'
 // Runs the installed Codex against a fake model server, so it costs no model calls. Not on Windows: there Codex is a
 // shell shim, the quoted -c values would need cmd quoting and killing the shell would leave Codex running.
 const liveCodex = process.platform === 'win32' ? 'the live Codex tests run on Linux and macOS only'
-	: spawnSync('codex', ['--version'], { encoding: 'utf8' }).status === 0 ? false : 'codex is not installed';
+	: spawnSync('codex', ['--version'], { encoding: 'utf8', timeout: 10_000 }).status === 0 ? false : 'codex is not installed';
 const STEP_MS = 2_500;
 const TURN_LIMIT_MS = 30_000;
 
@@ -103,7 +103,8 @@ async function runTurn(args, stepMs = STEP_MS) {
 		if (child !== null && child.exitCode === null && child.signalCode === null) {
 			const exited = new Promise((resolve) => child.once('exit', resolve));
 			child.kill();
-			await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5_000))]);
+			const stopped = await Promise.race([exited.then(() => true), new Promise((resolve) => setTimeout(resolve, 5_000, false))]);
+			if (!stopped) child.kill('SIGKILL');
 		}
 		server.close();
 		rmSync(home, { recursive: true, force: true });
@@ -133,17 +134,24 @@ test('the launch adds the long exec yield only when the launch profile carries t
 	assert.deepEqual(resolveCodexLaunch({ ...sol, longExecYield: true }, { platform: 'linux' }).args, [...buildCodexArgs(sol), ...yieldArg(CODE_MODE_EXEC_YIELD_MS)]);
 });
 
-test('codex.longExecYield reaches the Codex launch through the filtered game environment', async () => {
-	const codex = { launchProfile: { ...sol, cwd: process.cwd() } };
-	assert.equal(codexLaunchSwitches(codex, {}), codex);
+test('codex.longExecYield reaches the Codex launch from the coordinator environment through the filtered game environment', async () => {
 	const coordinatorEnvironment = { ...SWITCH_ON, PATH: process.env.PATH ?? '' };
 	// The game launch hands Codex the filtered environment, which drops the switch variable itself.
 	const filtered = createProviderChildEnvironment('codex', coordinatorEnvironment, null);
 	assert.equal(filtered.MINEAGEN_CODEX_LONG_EXEC_YIELD, undefined);
 	for (const switchOn of [false, true]) {
 		const launched = [];
-		const profile = codexLaunchSwitches(codex, switchOn ? coordinatorEnvironment : { PATH: coordinatorEnvironment.PATH }).launchProfile;
-		const transport = new CodexStdioTransport(profile, { spawn: (command, args) => { launched.push(args); return fakeChild(); }, launch: { platform: 'linux' }, stopTimeoutMs: 1, usageMirror: null });
+		let transport = null;
+		createDynamicCoordinator({ codex: { launchProfile: { ...sol, cwd: process.cwd() } }, bridge: { port: 25570, secret: 's'.repeat(32) } }, {
+			env: switchOn ? coordinatorEnvironment : { PATH: coordinatorEnvironment.PATH },
+			memoryDirectory: null,
+			codexTransportFactory: (profile) => {
+				transport = new CodexStdioTransport(profile, { spawn: (command, args) => { launched.push(args); return fakeChild(); }, launch: { platform: 'linux' }, stopTimeoutMs: 1, usageMirror: null });
+				return transport;
+			},
+		});
+		assert.ok(transport !== null, 'the coordinator built its Codex transport through the factory');
+		// What the game launch does before it starts Codex.
 		transport.setEnvironment({ ...filtered, CODEX_HOME: path.join(tmpdir(), 'unused-codex-home') });
 		await transport.start();
 		await transport.stop();

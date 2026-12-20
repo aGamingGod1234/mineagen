@@ -4902,7 +4902,7 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 	const discoveryEnabled = providerCliHealth.enabled === true;
 	const injectedProviders = dependencies.providerService ?? dependencies.codexService ?? null;
 	const codexProvider = injectedProviders !== null ? null
-		: new CodexService({ ...codexLaunchSwitches(config.codex, coordinatorEnvironment), paceEmptyTurns, environment: providerEnvironments.codex, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, { transport: dependencies.codexTransport, now: dependencies.now ?? Date.now, workspaceManager, minecraftWorkspace,
+		: new CodexService({ ...codexLaunchSwitches(config.codex, coordinatorEnvironment), paceEmptyTurns, environment: providerEnvironments.codex, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, { transport: dependencies.codexTransport, transportFactory: dependencies.codexTransportFactory, now: dependencies.now ?? Date.now, workspaceManager, minecraftWorkspace,
 			failoverCodexHomes: failoverCodexHomes(coordinatorEnvironment) });
 	const codexService = injectedProviders ?? new ProviderService({
 		codex: codexProvider,
