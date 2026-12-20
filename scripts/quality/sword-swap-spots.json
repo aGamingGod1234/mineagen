@@ -64,6 +64,16 @@
 			]
 		},
 		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		],
+		"finalProbe": [
 			"data get entity Probe SelectedItemSlot",
 			"execute if items entity Probe weapon.mainhand minecraft:iron_sword",
 			"execute if items entity Probe weapon.mainhand minecraft:iron_pickaxe",
@@ -72,14 +82,24 @@
 			"execute if items entity Probe inventory.* minecraft:iron_pickaxe",
 			"execute if items entity Probe hotbar.* minecraft:iron_pickaxe",
 			"execute in minecraft:the_nether if block 6 80 8 minecraft:air",
-			"execute in minecraft:the_nether if block 6 81 8 minecraft:air",
-			"data get entity Probe Inventory"
+			"execute in minecraft:the_nether if block 6 81 8 minecraft:air"
 		],
-		"expectDamageTaken": 0,
-		"expectAction": [
+		"expectFinalProbe": [
 			{
-				"type": "travel_to",
-				"reasonCode": "ARRIVED"
+				"index": 0,
+				"match": "entity data: 0$"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed"
+			},
+			{
+				"index": 4,
+				"match": "^Test passed"
+			},
+			{
+				"index": 5,
+				"match": "^Test passed"
 			}
 		]
 	},
@@ -148,6 +168,16 @@
 			]
 		},
 		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		],
+		"finalProbe": [
 			"data get entity Probe SelectedItemSlot",
 			"execute if items entity Probe weapon.mainhand minecraft:iron_sword",
 			"execute if items entity Probe weapon.mainhand minecraft:iron_pickaxe",
@@ -156,14 +186,28 @@
 			"execute if items entity Probe inventory.* minecraft:iron_pickaxe",
 			"execute if items entity Probe hotbar.* minecraft:iron_pickaxe",
 			"execute in minecraft:the_nether if block 6 80 8 minecraft:air",
-			"execute in minecraft:the_nether if block 6 81 8 minecraft:air",
-			"data get entity Probe Inventory"
+			"execute in minecraft:the_nether if block 6 81 8 minecraft:air"
 		],
-		"expectDamageTaken": 0,
-		"expectAction": [
+		"expectFinalProbe": [
 			{
-				"type": "travel_to",
-				"reasonCode": "ARRIVED"
+				"index": 0,
+				"match": "entity data: 0$"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed"
+			},
+			{
+				"index": 4,
+				"match": "^Test passed"
+			},
+			{
+				"index": 5,
+				"match": "^Test failed"
+			},
+			{
+				"index": 6,
+				"match": "^Test failed"
 			}
 		]
 	}
