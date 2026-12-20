@@ -14,7 +14,7 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 public final class BucketReach {
 	private BucketReach() { }
 
-	/** The nearest source of {@code fluid} within {@code reach} that an empty bucket reaches only through its flow, or null. */
+	/** The nearest source of {@code fluid} within {@code reach} that an empty bucket reaches only through its flow. */
 	public static BlockPos nearest(BlockGetter level, CollisionContext context, Vec3 eye, double reach, Fluid fluid) {
 		int r = (int) Math.ceil(reach);
 		BlockPos center = BlockPos.containing(eye);

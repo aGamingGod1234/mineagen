@@ -60,35 +60,26 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
- * Far sight from world data: start from what the loaded world holds (generated structures, points of interest, biomes,
- * blocks that do not belong to the terrain, lava, chests and spawners) and keep only what a clear line from the agent's
- * eye inside its view cone reaches. Nothing behind terrain, outside loaded chunks or behind the agent is reported; the
- * model turns (lookAround) to see the rest. Sizes, counts and how far a thing is noticeable come only from the blocks
- * actually seen.
+ * Far sight from world data: start from what the loaded world holds (structures, points of interest, biomes, built
+ * blocks, lava, chests, spawners) and keep only what a clear line from the eye inside its view cone reaches. Nothing
+ * behind terrain, outside loaded chunks or behind the agent is reported; sizes and counts come only from seen blocks.
  */
 public final class FarSight {
 	static final int RANGE = ServerObservationCollector.LANDMARK_SIGHT_DISTANCE;
-	/**
-	 * Within 64 blocks a whole block covers about 14 or more screen pixels (1080 lines over a 70 degree field of view), so
-	 * shapes and textures read and a structure is named; farther, only its built materials, direction and size are given.
-	 */
+	/** Within 64 blocks a block covers about 14+ screen pixels at 1080p and 70 degrees FOV, so a structure is named; farther, only materials and size. */
 	static final int NAMED_STRUCTURE_DISTANCE = 64;
-	/**
-	 * One texture pixel (1/16 block, an ore speckle) stays at least 2 screen pixels out to about 27 blocks at 1080 lines
-	 * and 70 degrees, so single small blocks (ores, chests, spawners, beds, bells) are noticed within 24 blocks.
-	 */
+	/** One texture pixel stays at least 2 screen pixels out to about 27 blocks, so single small blocks (ores, chests) are noticed within 24. */
 	static final int SMALL_SIGHT = 24;
 	/** Seen blocks that make a built or lava cluster big enough to notice at full range; fewer count as small. */
 	static final int LARGE_CLUSTER = 8;
-	/** Line-of-sight tests per pass; passive passes run at most every 10 ticks and reuse results while the eye is still. */
+	/** Line-of-sight tests per pass; results are reused while the eye is still. */
 	static final int PASSIVE_CLIPS = 128;
 	/** The veins section's share of a pass's sight lines, reserved ahead of every other section ({@link Sight#reserve}). */
 	static final double VEIN_SHARE = 0.10D;
 	static final int SURVEY_CLIPS = 256;
 	/**
-	 * Full far-sight passes per level per tick. Observations of up to 8 agents can land on one tick; agents over the cap
-	 * keep their previous rows for a tick or two. Surveys the model asks for have their own cap; over it, a survey answers
-	 * from the agent's cached candidates and sight lines without new work.
+	 * Full far-sight passes per level per tick; agents over the cap keep their previous rows for a tick or two. A survey
+	 * over its own cap answers from cached candidates and sight lines.
 	 */
 	static final int PASSES_PER_TICK = 2;
 	static final int SURVEYS_PER_TICK = 1;
@@ -104,10 +95,7 @@ public final class FarSight {
 	static final int MAX_ROWS = 8;
 	static final int DEFAULT_SURVEY_ROWS = 4;
 	static final int MAX_SEARCHED_BLOCKS = 4;
-	/**
-	 * Structure starts tested per pass. Row loops stop on these test counts, not on the line-of-sight budget: past the
-	 * budget they keep going on cached sight lines alone (a survey over the tick's cap answers that way).
-	 */
+	/** Structure starts tested per pass; past the sight budget, row loops go on with cached sight lines alone. */
 	static final int MAX_STARTS_TESTED = 64;
 	/** Water fog ends at 96 blocks times the eye's water vision (at least 0.25), as the 26.1 client draws it. */
 	static final double WATER_FOG_END = 96.0D;
@@ -141,10 +129,7 @@ public final class FarSight {
 			Blocks.PODZOL, Blocks.MOSS_BLOCK, Blocks.STONE, Blocks.DEEPSLATE, Blocks.SNOW_BLOCK, Blocks.ICE, Blocks.SAND,
 			Blocks.OAK_LOG, Blocks.SPRUCE_LOG, Blocks.BIRCH_LOG, Blocks.JUNGLE_LOG, Blocks.ACACIA_LOG, Blocks.DARK_OAK_LOG,
 			Blocks.MANGROVE_LOG, Blocks.CHERRY_LOG, Blocks.PALE_OAK_LOG);
-	/**
-	 * Ground and fluids that fill whole sections: a search for them would read every section in range and find terrain,
-	 * which the agent already sees in landmarks and the local block rows.
-	 */
+	/** Ground and fluids that fill whole sections: a search would read every section and find terrain the agent already sees. */
 	private static final Set<Block> UNSEARCHABLE = Set.of(Blocks.AIR, Blocks.CAVE_AIR, Blocks.VOID_AIR, Blocks.STONE, Blocks.DEEPSLATE,
 			Blocks.GRANITE, Blocks.DIORITE, Blocks.ANDESITE, Blocks.TUFF, Blocks.DIRT, Blocks.GRASS_BLOCK, Blocks.SAND, Blocks.RED_SAND,
 			Blocks.GRAVEL, Blocks.WATER, Blocks.NETHERRACK, Blocks.END_STONE, Blocks.BEDROCK, Blocks.SANDSTONE, Blocks.TERRACOTTA,
@@ -173,10 +158,7 @@ public final class FarSight {
 		}
 	}
 
-	/**
-	 * What one pass looks for: sections, extra block ids to search near the agent, rows per section and a line-of-sight
-	 * budget. A budget of 0 answers only from cached candidates and sight lines.
-	 */
+	/** What one pass looks for; a line-of-sight budget of 0 answers only from cached candidates and sight lines. */
 	public record Request(Set<Section> sections, List<Block> searched, int rowsPerSection, int clips) {
 		public Request {
 			sections = sections.isEmpty() ? Set.of() : Set.copyOf(EnumSet.copyOf(sections));
@@ -197,12 +179,9 @@ public final class FarSight {
 	}
 
 	/**
-	 * One reported thing. {@code key} is stable for the thing (a structure start, or a cluster's seed block) so it is not
-	 * announced again as the agent walks along it. {@code label} is a structure name (near structures only), biome id or
-	 * block id; {@code blocks} lists the built block ids seen (far structures and built clusters); {@code size} is the
-	 * horizontal extent of what was seen; {@code count} the seen blocks of a lava pool or a search. {@code flowing}: a fluid
-	 * row whose seen blocks are all flowing (a fall or spill, no source in sight), which no bucket takes. {@code small}: a
-	 * lava row whose pool holds fewer sources than a portal cast needs ({@link CastLava}).
+	 * One reported thing. {@code key} is stable for the thing, so it is not announced again as the agent walks along it.
+	 * {@code flowing}: every seen block is flowing fluid, which no bucket takes. {@code small}: a lava pool with fewer
+	 * sources than a portal cast needs ({@link CastLava}).
 	 */
 	public record Row(Section section, String key, String label, List<String> blocks, int count, int size, Cell cell, double distance,
 			boolean flowing, boolean small) {
@@ -222,10 +201,7 @@ public final class FarSight {
 		}
 	}
 
-	/**
-	 * Rows nearest first per section, the visible ore that seeds veins, the sight range the pass used (fog in water or
-	 * lava shortens it), and (for measurement only) the work done.
-	 */
+	/** Rows nearest first per section, the visible ore that seeds veins, the sight range used, and (for measurement) the work done. */
 	public record Result(List<Row> rows, List<BlockPos> seenOre, String standingIn, int clips, int candidates, boolean complete, double range) {
 		public static final Result EMPTY = new Result(List.of(), List.of(), null, 0, 0, false, 0.0D);
 
@@ -241,10 +217,8 @@ public final class FarSight {
 
 	/**
 	 * One section's exposed blocks, valid while its own blocks are unchanged. A read stops after
-	 * {@link #MAX_ENTRIES_PER_SECTION} exposed blocks and the next read resumes where it stopped, so a dense section is
-	 * finished over several reads instead of keeping only its first blocks. Whether a block's face is exposed also
-	 * depends on the block across it, which can lie in one of the six sections touching this one: when the layer of a
-	 * neighbour that faces this section changes, only this section's blocks along that face are read again.
+	 * {@link #MAX_ENTRIES_PER_SECTION} and the next resumes there. When a neighbour layer facing this section changes, only
+	 * this section's blocks along that face are read again.
 	 */
 	private static final class SectionScan {
 		final long revision;
@@ -278,10 +252,8 @@ public final class FarSight {
 	private static final long UNLOADED_FACE = 1L;
 
 	/**
-	 * What a section's exposed faces depend on outside it, per face: the neighbour section's write count and chunk
-	 * (which may be unloaded: a face toward an unloaded chunk counts as hidden), and a fingerprint of the neighbour's
-	 * layer that touches this section, taken when this section is first read. A changed write count costs one layer
-	 * read; only a changed layer re-reads this section's blocks along that face. Checking never loads a chunk.
+	 * What a section's exposed faces depend on outside it: per face, the neighbour's write count, chunk and a fingerprint
+	 * of its touching layer. Only a changed layer re-reads this section's blocks along that face; checking never loads a chunk.
 	 */
 	private static final class Neighbours {
 		final long[] revisions = new long[6];
@@ -290,11 +262,7 @@ public final class FarSight {
 		final long[] faces = new long[6];
 		boolean fingerprinted;
 
-		/**
-		 * Fingerprints every neighbour layer and records each neighbour's chunk and write count; done once, before the
-		 * section's first block is read. Nothing reads those records before this (changedFaces answers 0 until then), so
-		 * they are taken here instead of being refreshed on every look at a section that holds nothing to re-read.
-		 */
+		/** Fingerprints every neighbour layer once, before the section's first block is read (changedFaces answers 0 until then). */
 		void fingerprint(LevelChunk chunk, LevelChunk[] beside, int sectionIndex) {
 			if (fingerprinted) return;
 			fingerprinted = true;
@@ -334,10 +302,7 @@ public final class FarSight {
 		return face < 2 ? chunk : beside[face - 2];
 	}
 
-	/**
-	 * What the neighbour's layer touching this section shows a face: per block whether it hides the face (occludes),
-	 * is lava (hides lava faces only) or neither, hashed; an unloaded neighbour hides every face.
-	 */
+	/** Hash of what the neighbour layer shows each face: occludes, lava or neither; an unloaded neighbour hides every face. */
 	private static long faceFingerprint(LevelChunk chunk, LevelChunk[] beside, int sectionIndex, int face) {
 		LevelChunk other = neighbourChunk(chunk, beside, face);
 		int otherIndex = sectionIndex + FACE_SECTION_STEP[face];
@@ -370,10 +335,7 @@ public final class FarSight {
 		return value ^ (value >>> 31);
 	}
 
-	/**
-	 * Re-reads this section's blocks along the faces whose neighbour layer changed, for the kinds and searched ids
-	 * already read there, replacing their entries; the rest of the scan and its resume point are kept.
-	 */
+	/** Re-reads this section's blocks along changed faces for the kinds and ids already read; the rest and the resume point stay. */
 	private static void rereadFaces(ServerLevel level, LevelChunk chunk, int sectionIndex, SectionScan section, int faces, int dimensionClass) {
 		LevelChunkSection blocks = chunk.getSections()[sectionIndex];
 		int baseX = chunk.getPos().getMinBlockX(), baseY = chunk.getSectionYFromSectionIndex(sectionIndex) << 4, baseZ = chunk.getPos().getMinBlockZ();
@@ -433,16 +395,13 @@ public final class FarSight {
 
 	/**
 	 * Scans of loaded chunks for one level, shared by every agent. A section's scan is kept while the same chunk object
-	 * stays loaded and that section's write count is unchanged (crops growing in one section do not rescan the chunk);
-	 * work is capped per game tick across all agents.
+	 * stays loaded and the section's write count is unchanged; work is capped per tick across all agents.
 	 */
 	public static final class LevelIndex {
-		// ChunkPos keys boxed as Long hash to chunkX ^ chunkZ and pile into a few HashMap bins; fastutil mixes the bits.
-		// Never iterated for output (only the unloaded-chunk cleanup walks it), so its order does not matter.
+		// fastutil mixes the bits of chunk keys that boxed Longs would pile into a few HashMap bins.
 		private final Long2ObjectOpenHashMap<ChunkScan> chunks = new Long2ObjectOpenHashMap<>();
-		// Keys whose scan may no longer match getChunkNow: scans made since the last unloaded-chunk sweep and chunks that
-		// dropped a full status since. Every other scan matched at that sweep and its chunk has stayed full, so it still
-		// matches. Null until the server reports demotions to this index; then every look sweeps all scans.
+		// Keys whose scan may no longer match getChunkNow: scans made or chunks demoted since the last sweep. Null until
+		// the server reports demotions to this index; then every look sweeps all scans.
 		private LongOpenHashSet unchecked;
 		private long budgetTick = Long.MIN_VALUE;
 		private int scansThisTick;
@@ -494,10 +453,7 @@ public final class FarSight {
 			if (chunks.containsKey(key)) unchecked.add(key);
 		}
 
-		/**
-		 * The section's current scan: replaced when its own blocks changed since it was read; when only a neighbour's
-		 * layer touching it changed, its blocks along that face are read again and its progress is kept.
-		 */
+		/** The section's current scan: replaced when its own blocks changed; re-read along a face when only a neighbour layer changed. */
 		private SectionScan section(ServerLevel level, LevelChunk chunk, LevelChunk[] beside, ChunkScan scan, int sectionIndex, int dimensionClass) {
 			long revision = sectionRevision(chunk, sectionIndex);
 			SectionScan section = scan.sections[sectionIndex];
@@ -529,7 +485,7 @@ public final class FarSight {
 
 		private void forgetUnloaded(ServerLevel level) {
 			if (chunks.size() < 2_048) return;
-			// getChunkNow answers null off the server thread, so there the sweep drops every scan, as it always did.
+		// getChunkNow answers null off the server thread, so there the sweep drops every scan.
 			if (unchecked == null || !level.getServer().isSameThread()) {
 				chunks.long2ObjectEntrySet().removeIf(entry -> !stillLoaded(level, entry.getLongKey(), entry.getValue()));
 				if (unchecked != null) unchecked.clear();
@@ -639,10 +595,7 @@ public final class FarSight {
 		return id + " is bulk terrain, not searchable; observed blocks list exposed terrain";
 	}
 
-	/**
-	 * Reads one section's exposed blocks of the wanted kinds, at most one section read per call. Returns false when the
-	 * tick's budget is spent or the section is not yet read through (the next call resumes it).
-	 */
+	/** Reads one section's exposed blocks of the wanted kinds; false when the tick's budget is spent or the read is unfinished. */
 	private static boolean scanSection(ServerLevel level, LevelIndex index, LevelChunk chunk, LevelChunk[] beside, ChunkScan scan, int sectionIndex,
 			int wanted, int dimensionClass) {
 		SectionScan section = index.section(level, chunk, beside, scan, sectionIndex, dimensionClass);
@@ -670,10 +623,7 @@ public final class FarSight {
 		return (wanted & ~section.kinds) == 0;
 	}
 
-	/**
-	 * Reads a section's blocks in order from {@code cursor}, adding exposed ones whose {@code kindsOf} is not 0, until the
-	 * section ends or {@link #MAX_ENTRIES_PER_SECTION} were added. Returns where the next read starts (4,096 when done).
-	 */
+	/** Reads from {@code cursor}, adding exposed blocks of wanted kinds, up to {@link #MAX_ENTRIES_PER_SECTION}; returns the next start (4,096 when done). */
 	private static int readCells(ServerLevel level, LevelChunk chunk, int sectionIndex, int cursor, java.util.function.ToIntFunction<BlockState> kindsOf,
 			List<Found> into) {
 		LevelChunkSection blocks = chunk.getSections()[sectionIndex];
@@ -696,10 +646,7 @@ public final class FarSight {
 		return cursor;
 	}
 
-	/**
-	 * Faces a player could see: the neighbour does not hide the face (air, water, glass, torches...). Lava counts only
-	 * where it meets something see-through that is not lava. A neighbour in an unloaded chunk hides the face.
-	 */
+	/** Faces a player could see: the neighbour does not hide them; lava only where it meets see-through non-lava; unloaded hides. */
 	static int openFaces(ServerLevel level, LevelChunk chunk, BlockPos.MutableBlockPos cursor, int x, int y, int z, BlockState state) {
 		int open = 0;
 		for (Direction direction : DIRECTIONS) {
@@ -724,9 +671,8 @@ public final class FarSight {
 
 
 	/**
-	 * Per-agent caches: clip results kept while the eye stays within half a block and nothing in sight range changed (each
-	 * entry maps an aim point to the block the clear line from the eye ends in), the last gathered candidates, and how
-	 * long the eye has been under water (the client's water vision, which sets how far it sees there).
+	 * Per-agent caches: clip results kept while the eye stays within half a block and nothing in range changed, the last
+	 * candidates, and the eye's water vision time.
 	 */
 	public static final class SightCache {
 		private static final long ABSENT = Long.MIN_VALUE + 1L;
@@ -781,10 +727,7 @@ public final class FarSight {
 		return early * 0.6F + late * 0.4F;
 	}
 
-	/**
-	 * How far the agent sees: fog ends close when its eye is in lava or water, and at the dimension's fog end
-	 * ({@code visual/fog_end_distance}: 96 blocks in the Nether, 1,024 by default), as the client draws it.
-	 */
+	/** How far the agent sees: fog ends close in lava or water, else at the dimension's fog end (96 in the Nether, 1,024 by default). */
 	static double sightRange(boolean eyeInLava, boolean fireResistant, boolean eyeInWater, float waterVision, double fogEnd) {
 		if (eyeInLava) return fireResistant ? LAVA_FOG_END_FIRE_RESISTANT : LAVA_FOG_END;
 		double air = Math.min(RANGE, fogEnd);
@@ -821,10 +764,7 @@ public final class FarSight {
 			return ObservationVisibility.isWithinViewCone(eye, view, point);
 		}
 
-		/**
-		 * Starts a section with its share of the pass's line-of-sight budget, so a busy village cannot starve biomes or
-		 * built clusters; a section that needs less leaves the rest to the sections after it.
-		 */
+		/** Starts a section with its share of the sight budget, so a busy village cannot starve biomes; unused share passes on. */
 		void section(double share) {
 			sectionLimit = clips + (int) Math.ceil(budget * share);
 		}
@@ -833,11 +773,7 @@ public final class FarSight {
 			return clips >= budget - reserved || clips >= sectionLimit;
 		}
 
-		/**
-		 * Holds {@code share} of the budget back from every section until {@link #release()}. Each section's share is counted
-		 * from what the sections before it used, so busy views (a village, a fortress) spend the whole budget before the last
-		 * section; the ore section reserves its share this way.
-		 */
+		/** Holds {@code share} back from every section until {@link #release()}; the ore section reserves its share this way. */
 		void reserve(double share) {
 			reserved = (int) Math.ceil(budget * share);
 		}
@@ -860,10 +796,8 @@ public final class FarSight {
 		}
 
 		/**
-		 * The block a clear line from the eye toward {@code point} ends in: the first block with a visual shape or holding
-		 * lava (lava is opaque; water is seen through, as {@link ObservationVisibility} rules), or the block holding the
-		 * point when nothing is in the way. Null when beyond sight range, out of budget, or the line crosses an unloaded
-		 * chunk.
+		 * The block a clear line from the eye toward {@code point} ends in: the first with a visual shape or lava (water is
+		 * seen through), or the point's block. Null beyond sight range, out of budget, or across an unloaded chunk.
 		 */
 		BlockPos lineEnd(Vec3 point) {
 			if (eye.distanceToSqr(point) > (range + 1.0D) * (range + 1.0D)) return null;
@@ -900,16 +834,13 @@ public final class FarSight {
 			});
 		}
 
-		/** The block at a position in a loaded chunk, or null; never loads the chunk. */
+		/** Never loads the chunk. */
 		BlockState loadedState(BlockPos position) {
 			LevelChunk chunk = level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
 			return chunk == null ? null : chunk.getBlockState(position);
 		}
 
-		/**
-		 * Whether a scanned block is still there (candidates can be a few seconds old) and one of its open faces that turn
-		 * toward the eye is in view and in clear sight within range.
-		 */
+		/** Whether a scanned block is still there and one of its open faces toward the eye is in clear sight within range. */
 		boolean sees(Found found) {
 			BlockPos position = BlockPos.of(found.position());
 			// The same block, not the same state: lava flows and doors open without the thing going away.
@@ -947,10 +878,7 @@ public final class FarSight {
 	private record StartView(StructureStart start, String key, String label, double distance) {
 	}
 
-	/**
-	 * Everything a pass gathers from world data before testing sight: structure starts, exposed blocks by kind and one
-	 * surface column per chunk by biome. It depends on where the eye is, not where it looks.
-	 */
+	/** What a pass gathers before testing sight; it depends on where the eye is, not where it looks. */
 	private record Candidates(List<StartView> starts, List<Found> built, List<Found> lava, List<Found> notable, List<Found> ore,
 			List<Found> poi, List<Found> placed, Map<String, List<BlockPos>> biomeColumns) {
 		int size() {
@@ -959,9 +887,8 @@ public final class FarSight {
 	}
 
 	/**
-	 * Candidates are reused while the eye stays in the same chunk and 8-block height band, for at most 5 s: block changes,
-	 * newly loaded chunks and other agents' scans join within that time. Whether each candidate is seen, and is still
-	 * there, is checked live on every pass. (Keying on block changes missed almost every time in a village.)
+	 * Candidates are reused while the eye stays in the same chunk and 8-block height band, for at most 5 s; whether each is
+	 * seen, and still there, is checked live on every pass.
 	 */
 	private record CandidateKey(String dimension, int chunkX, int chunkZ, int band, long age) {
 	}
@@ -969,9 +896,8 @@ public final class FarSight {
 	static final long CANDIDATE_TICKS = 100L;
 
 	/**
-	 * Blocks within about 4 blocks of each other and the distance of the nearest. A lava sea is one cluster of tens of
-	 * thousands of blocks, and a look tests only its nearest dozen, so the full nearest-first order is built only when
-	 * {@link #members()} asks for it; {@link #nearestFirst()} yields the same order one member at a time from a heap.
+	 * Blocks within about 4 blocks of each other and the nearest's distance. A lava sea is tens of thousands of blocks and a
+	 * look tests only its nearest dozen, so {@link #nearestFirst()} yields the order one member at a time from a heap.
 	 */
 	static final class Cluster {
 		/** In discovery order with {@link #distances}, or already nearest first when {@code distances} is null. */
@@ -980,7 +906,6 @@ public final class FarSight {
 		private final double distance;
 		private List<Found> sorted;
 
-		/** A cluster whose members are already nearest first. */
 		Cluster(List<Found> members, double distance) {
 			this(members, null, distance);
 		}
@@ -1016,7 +941,7 @@ public final class FarSight {
 			return new NearestFirst(members, distances);
 		}
 
-		/** The members that pass, nearest first as before, with this cluster's distance. */
+	/** The members that pass, nearest first, with this cluster's distance. */
 		Cluster filter(Predicate<Found> keep) {
 			if (distances == null) return new Cluster(members.stream().filter(keep).toList(), distance);
 			List<Found> kept = new ArrayList<>();
@@ -1086,10 +1011,7 @@ public final class FarSight {
 		}
 	}
 
-	/**
-	 * Looks once from the agent's eye. Candidates come from loaded chunks within {@link #RANGE}; each is reported only if a
-	 * clear line from the eye inside the view cone reaches it, and only within the distance the seen part makes noticeable.
-	 */
+	/** Looks once from the eye: a candidate in loaded chunks within {@link #RANGE} is reported only if a clear line inside the view cone reaches it. */
 	static Result look(ServerLevel level, ServerPlayer agent, LevelIndex index, SightCache cache, long revision, Request request) {
 		Vec3 eye = agent.getEyePosition();
 		Vec3 view = agent.getViewVector(1.0F);
@@ -1135,8 +1057,7 @@ public final class FarSight {
 		int candidates = gathered.size();
 		ToDoubleFunction<Found> distance = found -> centreDistance(eye, found.position());
 
-		// Ore is what a dig is for: its share is held back from the sections before it (#108's resources made the earlier
-		// shares add up to the whole budget, so a busy fortress or village view left veins no sight lines).
+		// Ore is what a dig is for: its share is held back so a busy fortress or village view cannot leave veins no sight lines.
 		if (request.wants(Section.VEINS)) sight.reserve(VEIN_SHARE);
 		if (request.wants(Section.BLOCKS)) {
 			sight.section(0.10D);
@@ -1215,11 +1136,7 @@ public final class FarSight {
 		return offsets.toArray(int[][]::new);
 	}
 
-	/**
-	 * Every structure start referenced by a loaded chunk in range whose start chunk is loaded too (an unloaded start is
-	 * never read, so this never loads a chunk), plus each start's piece boxes by chunk so built blocks inside generated
-	 * structures are not mistaken for building.
-	 */
+	/** Structure starts in range with a loaded start chunk, and their piece boxes, so generated blocks are not taken for building. */
 	private static void collectStructures(ServerLevel level, Vec3 eye, List<LevelChunk> loaded, List<StartView> starts,
 			Map<Long, List<BoundingBox>> boxesByChunk) {
 		var registry = level.registryAccess().lookupOrThrow(Registries.STRUCTURE);
@@ -1307,10 +1224,8 @@ public final class FarSight {
 	}
 
 	/**
-	 * The last blocks one kind gathered and their groups. Which blocks touch which does not depend on where the eye is, so
-	 * while a pass gathers the same blocks in the same order (a lava sea that has not changed), the groups are reused and
-	 * only the distances are computed again. Gathers are not cached in busy places (fire in a fortress rewrites sections
-	 * every few ticks), so without this the sea was regrouped on every pass.
+	 * The last blocks one kind gathered and their groups: grouping does not depend on the eye, so an unchanged gather (a
+	 * lava sea) reuses its groups and recomputes only distances.
 	 */
 	static final class Grouping {
 		private List<Found> blocks = List.of();
@@ -1362,10 +1277,7 @@ public final class FarSight {
 		return groups;
 	}
 
-	/**
-	 * Groups as clusters from this eye, nearest cluster first. Each block's distance is computed once; members are put
-	 * nearest first only as far as a caller reads them ({@link Cluster#nearestFirst}).
-	 */
+	/** Groups as clusters from this eye, nearest first; members are ordered only as far as a caller reads them. */
 	static List<Cluster> withDistances(List<List<Found>> groups, ToDoubleFunction<Found> distance) {
 		List<Cluster> clusters = new ArrayList<>(groups.size());
 		for (List<Found> members : groups) {
@@ -1407,9 +1319,8 @@ public final class FarSight {
 	}
 
 	/**
-	 * Tests a cluster's members nearest first. A cluster within {@link #SMALL_SIGHT} needs one seen block; farther, it
-	 * needs {@link #LARGE_CLUSTER} seen blocks, so one torch in front of a house at 200 blocks is not reported because of
-	 * the hidden rooms behind it. Stops once the answer is known or after {@code maxTests} members.
+	 * Tests a cluster's members nearest first: within {@link #SMALL_SIGHT} one seen block is enough, farther it needs
+	 * {@link #LARGE_CLUSTER}, so one torch at 200 blocks does not report the hidden house behind it.
 	 */
 	static SeenPart seenPart(Cluster cluster, Predicate<Found> sees, ToDoubleFunction<Found> distance, int maxTests) {
 		List<Found> seen = new ArrayList<>();
@@ -1457,10 +1368,8 @@ public final class FarSight {
 	}
 
 	/**
-	 * A structure is seen when a clear line from the eye toward one of its pieces (centre, top, or a side facing the eye)
-	 * ends on a built block inside that structure that was there since generation (a torch a player put into an ancient
-	 * city's box does not name the city). Near ones are named; far ones list the built blocks seen and the
-	 * horizontal extent of those seen blocks ({@link #seenSpan}).
+	 * A structure is seen when a clear line toward one of its pieces ends on a built block of it that was there since
+	 * generation. Near ones are named; far ones list the built blocks seen and their extent ({@link #seenSpan}).
 	 */
 	private static List<Row> structureRows(ServerLevel level, Sight sight, List<StartView> starts, int limit) {
 		List<Row> rows = new ArrayList<>();
@@ -1504,16 +1413,14 @@ public final class FarSight {
 		return rows;
 	}
 
-	/** Server switch perception.spawnerPlatform: false drops the platform rows (A/B off arm). */
+	/** Server switch perception.spawnerPlatform: false drops the platform rows. */
 	static final boolean SPAWNER_PLATFORM = dev.agaminggod.mineagen.server.Switches.get("perception.spawnerPlatform");
 	static final String SPAWNER_PLATFORM_LABEL = "nether fortress spawner platform";
 
 	/**
-	 * A fortress's blaze spawner stands on a raised, fence-ringed platform with stairs up to it (the monster throne piece).
-	 * The spawner itself is one block on top and hides behind the platform's floor from the bridges below (fortress-entry
-	 * games 26 Nov: 13 of 26 never saw it, closest 9.5-34 m; the rest saw it only at 3-7 m), but a player recognises the
-	 * platform's shape across the fortress. A platform row needs a clear line from the eye that ends on a generated block
-	 * of that piece within naming distance; its cell is that seen block, never the hidden spawner.
+	 * A fortress's blaze spawner sits on a raised, fenced platform and hides behind its floor from the bridges below, but a
+	 * player recognises the platform's shape. A row needs a clear line ending on a generated block of that piece within
+	 * naming distance; its cell is that seen block, never the hidden spawner.
 	 */
 	private static List<Row> platformRows(ServerLevel level, Sight sight, StartView view) {
 		List<Row> rows = new ArrayList<>();
@@ -1542,18 +1449,12 @@ public final class FarSight {
 		return rows;
 	}
 
-	/**
-	 * A structure a player names from its material alone at any distance it is seen: nether bricks are built only by
-	 * fortresses (no bastion, ruined portal or fossil template holds them), so their dark red names a fortress.
-	 */
+	/** Nether bricks are built only by fortresses, so their colour names a fortress at any distance. */
 	static boolean knownByMaterial(String label, Set<String> seenBlocks) {
 		return "nether fortress".equals(label) && seenBlocks.stream().anyMatch(id -> id.startsWith("minecraft:nether_brick"));
 	}
 
-	/**
-	 * Horizontal extent of the blocks a structure showed: hidden generated piece bounds are not something a player
-	 * perceives. One hit per tested piece makes this a lower bound; a large structure seen at one block is size 1.
-	 */
+	/** Horizontal extent of the blocks a structure showed, a lower bound: a large structure seen at one block is size 1. */
 	static int seenSpan(List<BlockPos> seen) {
 		if (seen.isEmpty()) return 0;
 		int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
@@ -1615,10 +1516,7 @@ public final class FarSight {
 		return rows;
 	}
 
-	/**
-	 * Clusters of building blocks outside every generated structure: possibly player-built. The row lists the block ids
-	 * seen, and its size is the extent of the seen blocks; hidden rooms and back walls count for nothing.
-	 */
+	/** Clusters of building blocks outside every generated structure (possibly player-built); size is the seen blocks' extent. */
 	private static List<Row> builtRows(Sight sight, List<Cluster> clusters, int limit) {
 		List<Row> rows = new ArrayList<>();
 		int tests = 0;
@@ -1642,14 +1540,11 @@ public final class FarSight {
 	static final int RESOURCE_ROWS = 24;
 
 	/**
-	 * Placed blocks and containers as sources: per block id (and per container), the nearest member the eye sees, with the
-	 * count of that id's members within {@link #SMALL_SIGHT} of it. A player takes a village's cobblestone, a house's planks
-	 * or a chest's loot from what is in view; the planner weighs these rows like any other seen source. {@code size} on a
-	 * container row is 1 once its loot table has been rolled (opened by anyone), 0 while it is still unopened.
+	 * Placed blocks and containers as sources: per id (and per container) the nearest seen member, with the count of that
+	 * id within {@link #SMALL_SIGHT}. A container row's {@code size} is 1 once its loot table has rolled, 0 while unopened.
 	 */
 	static List<Row> resourceRows(ServerLevel level, Sight sight, List<Found> placed, ToDoubleFunction<Found> distance, int limit) {
-		// One pass over the placed candidates (bounded by RESOURCE_SIGHT): per id, and per door or container, the count and the
-		// RESOURCE_TRIES nearest members. No sort of the whole list; sight tests come from the pass's budget (Sight.sees).
+		// One pass over the placed candidates: per id, door or container, the count and the nearest few. No full sort.
 		Map<String, Group> groups = new HashMap<>();
 		for (Found found : placed) {
 			double d = distance.applyAsDouble(found);
@@ -1676,8 +1571,7 @@ public final class FarSight {
 			BlockPos position = BlockPos.of(seen.position());
 			String id = blockId(seen.state());
 			int opened = 0;
-			// Far sight runs off the server thread: read the chunk's existing block entity, never create or wait for one
-			// (Level.getBlockEntity can), so a village's chests cannot stall the observation.
+			// Far sight runs off the server thread: read the chunk's existing block entity, never create or wait for one.
 			if (NOTABLE_BLOCK_IDS.contains(id)) {
 				LevelChunk chunk = level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
 				var entity = chunk == null ? null : chunk.getBlockEntities().get(position);
@@ -1727,10 +1621,8 @@ public final class FarSight {
 	}
 
 	/**
-	 * Exposed blocks of one id within {@link #SMALL_SIGHT}, sections nearest the eye first. Each section's result is kept
-	 * with that section's scan until its blocks change, and reading a section uses the level's shared per-tick budget, so
-	 * any number of searches cannot add more than that budget to one tick. A section with many matches is read over
-	 * several reads, resuming where the last stopped. Returns false while sections are still unread.
+	 * Exposed blocks of one id within {@link #SMALL_SIGHT}, nearest sections first, kept with each section's scan and
+	 * read within the level's per-tick budget. Returns false while sections are still unread.
 	 */
 	static boolean search(ServerLevel level, LevelIndex index, Vec3 eye, Block block, List<Found> found) {
 		BlockPos center = BlockPos.containing(eye);
@@ -1828,10 +1720,7 @@ public final class FarSight {
 		return columns;
 	}
 
-	/**
-	 * Biome regions other than the one the agent stands in, by the nearest visible ground: per biome the nearest surface
-	 * columns within range are tested until one is in clear sight.
-	 */
+	/** Biome regions other than the agent's own, by the nearest surface column per biome in clear sight. */
 	private static List<Row> biomeRows(Sight sight, Map<String, List<BlockPos>> columns, String standingIn, int limit) {
 		List<Row> rows = new ArrayList<>();
 		List<Map.Entry<String, List<BlockPos>>> biomes = new ArrayList<>();
@@ -1869,11 +1758,7 @@ public final class FarSight {
 		return Integer.toUnsignedString(key.hashCode(), 36);
 	}
 
-	/**
-	 * Adds rows to {@code target} per section with bearings for the live view. {@code show} filters rows (passive updates
-	 * keep only recent sightings) and {@code isNew} marks first sightings; at most {@code limit} rows per section. Survey
-	 * rows carry an {@code id} so lookAround can merge headings.
-	 */
+	/** Adds rows per section with bearings for the live view; survey rows carry an {@code id} so lookAround can merge headings. */
 	static void render(JsonObject target, List<Row> rows, Vec3 eye, float yaw, Predicate<Row> show, Predicate<Row> isNew,
 			Map<Section, Integer> limits, boolean withIds) {
 		Map<Section, JsonArray> sections = new LinkedHashMap<>();

@@ -58,11 +58,7 @@ public final class CrystalCage {
 		return Math.abs(dx) >= Math.abs(dz) ? new BlockPos(dx >= 0 ? 1 : -1, 0, 0) : new BlockPos(0, 0, dz >= 0 ? 1 : -1);
 	}
 
-	/**
-	 * What makes the crystal hittable, in vanilla terms, from where the player stands: the cage's extent, the two wall bars
-	 * at its height on the player's side and the cell beside them a player stands in to break them (with how far above
-	 * the player's feet that is), the open top grid, and the blast at that spot.
-	 */
+	/** Vanilla-terms advice for hitting the crystal from the player's side: wall bars to break, where to stand, the top grid. */
 	public String advice(ServerPlayer player, double blastAtWall) {
 		BlockPos step = facing(player.position());
 		BlockPos low = crystal.offset(step.getX() * 2, 0, step.getZ() * 2), high = low.above();

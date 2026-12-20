@@ -76,11 +76,7 @@ public final class ServerObservationCollector {
 	public static final int ENTITY_SIGHT_DISTANCE = 128;
 	static final int MAX_BLOCK_VISIBILITY_CHECKS = MAX_BLOCKS * 4;
 	static final int MAX_BLOCK_VISIBILITY_CHECKS_PER_TYPE = MAX_BLOCKS_PER_TYPE * 4;
-	/**
-	 * Entity line-of-sight tests per observation (each may trace several hitbox points), so a crowd of hidden entities
-	 * (a mob farm behind a wall) cannot make one observation test them all. Hostiles already judged visible by the
-	 * threat scan cost nothing here and are never dropped for budget.
-	 */
+	/** Entity sight tests per observation, so a hidden crowd cannot cost one observation everything; threats already seen are free. */
 	static final int MAX_ENTITY_VISIBILITY_CHECKS = MAX_ENTITIES * 4;
 	private static final int MAX_LANDMARK_VISIBILITY_CHECKS = MAX_LANDMARKS * 3;
 	private static final int[] SIGHT_YAW_OFFSETS = {
@@ -92,23 +88,14 @@ public final class ServerObservationCollector {
 	public static final int MAX_TAG_COUNT_ENTRIES = 128;
 	private static final int MAX_ENTITY_NAME_CODE_POINTS = 256;
 	private static final int SPATIAL_CACHE_CAPACITY = 16;
-	/**
-	 * Position and local mutations (block writes and chunk loads at chunk resolution) are in the key, so this age only
-	 * bounds how long a still agent's candidates are retained; facing is filtered on every observation.
-	 */
+	/** Position and local mutations are in the key, so this age only bounds how long a still agent's candidates are kept. */
 	private static final long SPATIAL_CACHE_TICKS = 200L;
 	private static final int LANDMARK_CACHE_CAPACITY = 16;
 	/** Mutation revision keys provide freshness; this age bounds retained stationary poses. */
 	private static final long LANDMARK_CACHE_TICKS = 200L;
-	/**
-	 * Structure, cave and vein rows cost structure lookups, up to 3,000 block reads and a flood fill each; half a second
-	 * between recomputes is still faster than a player reads the scene, and the rows' bearings follow the live view.
-	 */
+	/** Structure, cave and vein rows cost thousands of block reads; half a second between recomputes is faster than a player reads the scene. */
 	static final long SIGHTED_RECOMPUTE_TICKS = 10L;
-	/**
-	 * A still agent (same block, eye, view and mutation revisions) with a complete far-sight scan would recompute the
-	 * identical rows, so they are reused this long; the age only bounds what the revisions cannot see.
-	 */
+	/** A still agent with a complete far-sight scan reuses its rows this long; the age bounds only what the revisions cannot see. */
 	static final long SIGHTED_STILL_TICKS = 100L;
 	/** Landmark sight rays are reused while the eye stays within half a block and the view within 4 degrees. */
 	static final double LANDMARK_EYE_QUANTUM = 0.5D;
@@ -160,10 +147,7 @@ public final class ServerObservationCollector {
 		});
 	}
 
-	/**
-	 * The full latched threat signal keys ("uuid:signal") of the last observation {@link #collect} built for this agent,
-	 * or null if none was built. Publication derives threat attention from them; they never go on the wire.
-	 */
+	/** The full latched threat signal keys ("uuid:signal") of the last observation built for this agent, or null; never on the wire. */
 	public Set<String> collectedThreatSignalKeys(AgentId agentId) {
 		return collectedThreatSignalKeys.get(agentId);
 	}
@@ -219,7 +203,7 @@ public final class ServerObservationCollector {
 		player.addProperty("onFire", agent.isOnFire());
 		player.addProperty("air", Math.max(0, agent.getAirSupply()));
 		player.addProperty("maxAir", Math.max(1, agent.getMaxAirSupply()));
-		// Eyes under water: air is draining. airSecondsLeft is the time before drowning damage starts.
+		// airSecondsLeft is the time before drowning damage starts.
 		player.addProperty("underWater", agent.isUnderWater());
 		// Only while an operator's /mineagen takeover owns the body, so the coordinator never wakes the model to act on it.
 		if (dev.agaminggod.mineagen.server.pov.AgentControlReservations.isReserved(level.getServer(), agentId)) {
@@ -526,9 +510,8 @@ public final class ServerObservationCollector {
 	}
 
 	/**
-	 * What the agent sees from its eye in its current view cone, from world data: structures, points of interest,
-	 * biomes, possibly player-built clusters, notable blocks, caves and veins, filtered by include/exclude. Threats are
-	 * always included. Nothing turns the body; seeing around takes lookAround.
+	 * What the agent sees from its eye in its current view cone, from world data, filtered by include/exclude. Threats
+	 * are always included; nothing turns the body.
 	 */
 	private JsonObject survey(AgentId agentId, ServerPlayer agent, JsonObject query) {
 		ServerLevel level = agent.level();
@@ -551,8 +534,7 @@ public final class ServerObservationCollector {
 			if (threat != null) result.add("threats", threat);
 		}
 		JsonObject coverage = new JsonObject();
-		// The range this pass saw to (fog in water or lava shortens it) and the pose it saw from, so a completed
-		// survey is remembered as what it was: one view cone from one eye.
+		// The range and pose this pass saw from, so a completed survey is remembered as one view cone from one eye.
 		coverage.addProperty("rangeBlocks", (int) Math.floor(sighted.far().range()));
 		coverage.add("eye", vector(agent.getEyePosition()));
 		coverage.addProperty("yaw", finite(agent.getYRot()));
@@ -630,10 +612,7 @@ public final class ServerObservationCollector {
 		}
 	}
 
-	/**
-	 * Agents whose raw state reached an edge the attention policy raises as a fact. The baseline refreshes on every
-	 * sample, so quiet churn (safe air, landing, regeneration, footsteps) never reaches the bridge between heartbeats.
-	 */
+	/** Agents whose raw state reached an edge the attention policy raises as a fact; quiet churn never reaches the bridge. */
 	public List<RawPlayerChange> changedActiveAgentSamples(List<AgentRecord> records) {
 		return changedActiveAgentSamples(records, false);
 	}
@@ -689,12 +668,10 @@ public final class ServerObservationCollector {
 			synchronized (lastRawStates) {
 				RawPlayerState previous = lastRawStates.put(agentId, current);
 				boolean inventoryChanged = updateInventory(agentId, agent);
-				// Every sample still refreshes the baseline above, but only an edge the attention policy treats as a
-				// fact is reported; routine state (footsteps, landing, regeneration) waits for the idle heartbeat.
+				// Every sample refreshes the baseline, but only an attention-policy fact is reported; routine state waits for the heartbeat.
 				if (previous != null && (!current.equals(previous) || inventoryChanged)) {
 					if (current.requiresForcedAttention(previous, inventoryChanged)) changed.add(new RawPlayerChange(agentId, true));
-					// Refresh water geometry once per air second, and drop geometry when it changes, for authored guards.
-					// Only a real attention delta (including the air/route margin edge) wakes the model.
+					// Water and drop geometry refresh for authored guards; only a real attention delta wakes the model.
 					else if (current.dropAheadChanged(previous) || current.airSampleChanged(previous)) changed.add(new RawPlayerChange(agentId, false, true));
 				}
 			}
@@ -1032,20 +1009,11 @@ public final class ServerObservationCollector {
 		tags.forEach(tag -> counts.merge(tag, stackCount, Integer::sum));
 	}
 
-	/**
-	 * Vanilla 26.1 BlockState.blocksMotion, removed in 26.3 (26.3 heightmaps read the blocks_motion tags instead):
-	 * solid, except cobweb and bamboo sapling. Kept in code so the check needs no loaded tags.
-	 */
+	/** Vanilla 26.1 BlockState.blocksMotion (removed in 26.3), kept in code so the check needs no loaded tags. */
 	static boolean blocksMotion(BlockState state) {
 		return !state.is(net.minecraft.world.level.block.Blocks.COBWEB) && !state.is(net.minecraft.world.level.block.Blocks.BAMBOO_SAPLING) && state.isSolid();
 	}
 
-	/**
-	 * True when nothing roofs the column above the head: leaves are ignored (a forest walk keeps one stable answer) and a
-	 * water column is looked through, while glass and every other block that stops movement count as a roof.
-	 * {@code coverTop} is the column's MOTION_BLOCKING_NO_LEAVES height, so above it there is only air; scanning down from
-	 * it stops at the first roof, which is the top block itself except under water.
-	 */
 	/** {@link #skyOpen(int, int, IntFunction)} for the head cell {@code head}: the observation's player.skyOpen there. */
 	public static boolean skyOpenAt(net.minecraft.world.level.Level level, BlockPos head) {
 		if (!level.dimensionType().hasSkyLight()) return false;
@@ -1054,6 +1022,7 @@ public final class ServerObservationCollector {
 		return skyOpen(head.getY(), coverTop, y -> level.getBlockState(cursor.setY(y)));
 	}
 
+	/** Nothing roofs the column above the head: leaves and water are looked through, everything else blocking motion is a roof. */
 	static boolean skyOpen(int headY, int coverTop, IntFunction<BlockState> column) {
 		for (int y = coverTop - 1; y >= headY; y--) {
 			BlockState state = column.apply(y);
@@ -1103,8 +1072,7 @@ public final class ServerObservationCollector {
 			ObservationVisibility.Frame visibility
 	) {
 		JsonArray values = new JsonArray();
-		// Destroyed End crystals keep their rows ahead of the farthest live entities: a crystal the bot still believes
-		// standing sends it climbing a pillar mid-fight.
+		// Destroyed End crystals keep their rows ahead of the farthest live entities: a crystal believed standing sends the bot up a pillar.
 		JsonArray goneCrystals = EndCrystalWatch.rows(EndCrystalWatch.witnessed(level, agent, visibility), agent, EndCrystalWatch.MAX_ROWS);
 		ArrayList<Entity> candidates = new ArrayList<>();
 		for (Entity entity : level.getEntities(agent, agent.getBoundingBox().inflate(ENTITY_SIGHT_DISTANCE), Entity::isAlive)) {
@@ -1163,11 +1131,8 @@ public final class ServerObservationCollector {
 	}
 
 	/**
-	 * Chooses an observation's entity rows under one budget of visibility tests. Hunting hostiles come first, nearest
-	 * first: one in view with a clear line is seen; any other is heard (a player hears a hunting mob within 16 blocks,
-	 * e.g. a skeleton shooting its back), including one in view left untested once the budget is spent, so no hunting
-	 * threat is dropped for budget. The rest of the budget picks the nearest visible other entities; a hunting hostile
-	 * already seen needs no second test.
+	 * Chooses entity rows under one visibility budget. Hunting hostiles come first, nearest first: seen if in view with a
+	 * clear line, else heard, so none is dropped for budget. The rest of the budget picks the nearest visible others.
 	 */
 	static <T> ObservedEntities<T> selectObservedEntities(
 			List<T> hunting,
@@ -1209,9 +1174,8 @@ public final class ServerObservationCollector {
 	}
 
 	/**
-	 * One focused page of visible entries from candidates ordered nearest first. The offset counts candidates, not
-	 * visible entries: a page tests at most {@code maximumChecks} candidates from the offset, so a hidden crowd costs a
-	 * bounded amount per page and nextOffset always moves forward past it. total is the number of candidates.
+	 * One page of visible entries from candidates nearest first. The offset counts candidates, and a page tests at most
+	 * {@code maximumChecks} of them, so a hidden crowd costs a bounded amount and nextOffset always moves forward.
 	 */
 	static <T> JsonObject candidatePage(List<T> ordered, int offset, int limit, int maximumChecks, Predicate<? super T> visible,
 			Function<? super T, JsonObject> details, String source) {
@@ -1247,10 +1211,7 @@ public final class ServerObservationCollector {
 		return result;
 	}
 
-	/**
-	 * Whether the agent perceives this entity the way its observation does: seen (in view with line of sight), or
-	 * heard as a hostile hunting it within 16 blocks. Used to keep presentation from revealing hidden positions.
-	 */
+	/** Whether the agent perceives this entity as its observation does: seen, or heard hunting it within 16 blocks. */
 	public static boolean perceives(ServerPlayer agent, ObservationVisibility.Frame visibility, Entity entity) {
 		if (visibility.isEntityWithinView(entity) && visibility.hasLineOfSight(entity)) return true;
 		if (!(entity instanceof net.minecraft.world.entity.Mob mob) || !ThreatPerception.isHostileTo(mob, agent)
@@ -1273,17 +1234,10 @@ public final class ServerObservationCollector {
 		return selectNearestVisible(candidates, nearestFirst, maximumEntries, Integer.MAX_VALUE, candidate -> false, visible).selected();
 	}
 
-	/**
-	 * Nearest-first visible entries, whether visibility tests ran out before every candidate was judged, and how many
-	 * candidates were left untested.
-	 */
 	record VisibleSelection<T>(List<T> selected, boolean visibilityChecksLimited, int untested, int checks) {
 	}
 
-	/**
-	 * Selects up to {@code maximumEntries} visible candidates nearest first, running at most {@code maximumChecks}
-	 * visibility tests; a candidate {@code knownVisible} already established is taken without a test, even past the budget.
-	 */
+	/** Up to {@code maximumEntries} visible candidates nearest first with at most {@code maximumChecks} tests; {@code knownVisible} ones need no test. */
 	static <T> VisibleSelection<T> selectNearestVisible(
 			List<T> candidates,
 			Comparator<? super T> nearestFirst,
@@ -1407,20 +1361,16 @@ public final class ServerObservationCollector {
 		return values;
 	}
 
-	/**
-	 * The item placeable faces are judged for: the held block item, or a cobblestone block standing in for a typical
-	 * full block when the main hand holds no block item (the observation's coverage says which).
-	 */
+	/** The item placeable faces are judged for: the held block item, or cobblestone standing in for a full block. */
 	static ItemStack placementBasis(ServerPlayer agent) {
 		ItemStack held = agent.getMainHandItem();
 		return held.getItem() instanceof net.minecraft.world.item.BlockItem ? held : new ItemStack(net.minecraft.world.item.Items.COBBLESTONE);
 	}
 
 	/**
-	 * Faces of the block at {@code position} the agent can click now to place {@code item} into the seen replaceable
-	 * cell beside it, by the same rule placement applies ({@link dev.agaminggod.mineagen.server.runtime.ServerActionExecutor#placesAgainst}):
-	 * a visible point of the face within reach, a support with an outline, and the item's own placement context there.
-	 * An outline that depends on blocks the agent has not seen is not offered.
+	 * Faces of the block the agent can click now to place {@code item} into the seen replaceable cell beside it, by the
+	 * placement rule ({@link dev.agaminggod.mineagen.server.runtime.ServerActionExecutor#placesAgainst}). An outline that
+	 * depends on unseen blocks is not offered.
 	 */
 	static List<net.minecraft.core.Direction> placeableFaces(ServerPlayer agent, BlockPos position, BlockState state,
 			SeenTerrain.Reader<BlockState> terrain, dev.agaminggod.mineagen.server.runtime.controller.AcquiredGeometry geometry, ItemStack item) {
@@ -1485,10 +1435,7 @@ public final class ServerObservationCollector {
 		return values;
 	}
 
-	/**
-	 * Samples the first visible surface along a sparse camera fan. This scales with the number of
-	 * sight rays instead of the cube of the sight distance, so long-range vision remains bounded.
-	 */
+	/** The first visible surface along a sparse camera fan: cost scales with rays, not the cube of the sight distance. */
 	private static List<VisibleSurfaceCandidate> visibleSurfaceCandidates(
 			ServerLevel level,
 			ServerPlayer agent,
@@ -1497,11 +1444,7 @@ public final class ServerObservationCollector {
 		return sightRays(level, agent, center).surfaces();
 	}
 
-	/**
-	 * Sight-ray surfaces (landmarks), plus every block a ray hit and the open cell in front of it, cached per
-	 * quantized view. The structure, cave and vein rows are derived from these at most every
-	 * {@link #SIGHTED_RECOMPUTE_TICKS}.
-	 */
+	/** Sight-ray surfaces (landmarks) plus each hit block and the open cell in front, cached per quantized view. */
 	record SightSample(List<VisibleSurfaceCandidate> surfaces, List<BlockPos> hits, List<BlockPos> openings) {
 		SightSample(List<VisibleSurfaceCandidate> surfaces) {
 			this(surfaces, List.of(), List.of());
@@ -1629,8 +1572,7 @@ public final class ServerObservationCollector {
 			ServerPlayer agent,
 			BlockPos center
 	) {
-		// Primitive-keyed maps: a boxed Long hashes a chunk key to chunkX ^ chunkZ, so a view's chunks pile into a few
-		// HashMap bins. Lookup-only, except candidates, whose values are sorted on a total order below.
+		// Primitive-keyed maps: boxed Long chunk keys pile into a few HashMap bins.
 		Long2ObjectOpenHashMap<VisibleSurfaceCandidate> candidates = new Long2ObjectOpenHashMap<>();
 		java.util.LinkedHashSet<BlockPos> hits = new java.util.LinkedHashSet<>();
 		java.util.LinkedHashSet<BlockPos> openings = new java.util.LinkedHashSet<>();
@@ -1667,8 +1609,7 @@ public final class ServerObservationCollector {
 						position.getY() + 0.5D,
 						position.getZ() + 0.5D
 				);
-				// Suppress nearby duplicates only where the local scan actually reaches.
-				// Keep the existing farther/corner samples: local visibility is itself budgeted.
+				// Suppress nearby duplicates only where the local scan reaches; keep farther and corner samples.
 				if (distanceSquared <= (double) BLOCK_RADIUS * BLOCK_RADIUS
 						&& withinLocalBlockScan(center, position)) continue;
 				String blockId = BuiltInRegistries.BLOCK.getKey(level.getBlockState(position).getBlock()).toString();
@@ -1701,10 +1642,7 @@ public final class ServerObservationCollector {
 				context -> false);
 	}
 
-	/**
-	 * The section the previous sight cell resolved to, set only once its chunk was found loaded and present. The three
-	 * maps it stands in front of are write-once within one sightRays call, so a repeat lookup returns the same answer.
-	 */
+	/** The section the previous sight cell resolved to; its maps are write-once within one sightRays call, so a repeat lookup is the same. */
 	private static final class SightSectionMemo {
 		private boolean valid;
 		private int chunkX;
@@ -1732,7 +1670,7 @@ public final class ServerObservationCollector {
 			long chunkKey = ChunkPos.pack(chunkX, chunkZ);
 			LevelChunk chunk = sightChunks.get(chunkKey);
 			if (chunk == null) {
-				// A chunk not yet present is asked again on the next cell, as HashMap.computeIfAbsent did.
+				// A chunk not yet present is asked again on the next cell.
 				chunk = level.getChunkSource().getChunkNow(chunkX, chunkZ);
 				if (chunk == null) return true;
 				sightChunks.put(chunkKey, chunk);
@@ -1782,8 +1720,7 @@ public final class ServerObservationCollector {
 		if (!loaded.test(start)) return null;
 		int chunkX = start.getX() >> 4;
 		int chunkZ = start.getZ() >> 4;
-		// Vanilla clipping extends its start backwards by 1e-7 of the ray length.
-		// Check that tiny segment too, including either side of a chunk corner.
+		// Vanilla clipping extends its start backwards by 1e-7 of the ray length; check that segment too.
 		BlockPos clipStart = BlockPos.containing(origin.subtract(direction.scale(maximumDistance * 1.0E-7D)));
 		BlockPos clipAhead = BlockPos.containing(origin.add(direction.scale(maximumDistance * 1.0E-7D)));
 		for (int x = Math.min(clipAhead.getX() >> 4, clipStart.getX() >> 4); x <= Math.max(clipAhead.getX() >> 4, clipStart.getX() >> 4); x++) {
@@ -1839,8 +1776,7 @@ public final class ServerObservationCollector {
 		if (level instanceof WorldMutationRevisionAccess revision) {
 			return revision.mineagen$worldMutationRevision(center, radius);
 		}
-		// Verification doubles may not load the Fabric mixin; changing game time is
-		// a conservative fallback that disables cross-tick reuse rather than risking stale facts.
+		// Verification doubles may not load the Fabric mixin; changing game time disables cross-tick reuse instead of risking stale facts.
 		return level.getGameTime();
 	}
 
@@ -1876,10 +1812,7 @@ public final class ServerObservationCollector {
 	private static final java.util.concurrent.ConcurrentHashMap<net.minecraft.world.level.block.Block, String> BLOCK_IDS =
 			new java.util.concurrent.ConcurrentHashMap<>();
 
-	/**
-	 * The block's registry id as one shared String per block: equal to {@code BLOCK.getKey(block).toString()} (a frozen
-	 * registry never re-keys a block), without a new String per cell, so per-type counters match keys by identity.
-	 */
+	/** The block's registry id as one shared String per block, so per-type counters match keys by identity. */
 	static String blockId(net.minecraft.world.level.block.Block block) {
 		String id = BLOCK_IDS.get(block);
 		if (id != null) return id;
@@ -1974,9 +1907,8 @@ public final class ServerObservationCollector {
 	}
 
 	/**
-	 * The geometry of the known drop the body is moving toward outside a path the navigator planned (which keeps to safe
-	 * footing itself), or null. Runs every tick, but the scan is skipped unless the body moves on the ground; timed
-	 * under drop_ahead_raw.
+	 * The geometry of the known drop the body is moving toward outside a planned path, or null. Runs every tick but skips
+	 * the scan unless the body moves on the ground.
 	 */
 	private String dropAheadKey(AgentId agentId, ServerPlayer agent, boolean dropAheadFacts) {
 		// A coordinator that never announced dropAheadFacts never receives the fact, so there is nothing to sample.
@@ -2046,14 +1978,9 @@ public final class ServerObservationCollector {
 					perceptionSequence, Set.of());
 		}
 
-		/**
-		 * Whether this sample is an edge {@link AttentionSignalPolicy} raises as a fact, so it goes out now. Sounds,
-		 * landing, regeneration, saturation and food above the warning level change often and are not facts; the idle
-		 * heartbeat carries them within half a second.
-		 */
+		/** Whether this sample is an edge {@link AttentionSignalPolicy} raises as a fact; routine churn rides the idle heartbeat. */
 		boolean requiresForcedAttention(RawPlayerState previous, boolean inventoryChanged) {
-			// Critical air is delivered once per air second, not on every tick: a per-tick forced sample raised ~20 ordinary
-			// 'attention' wakes a second for the whole dive (L-A5 trace), while the urgent drowning edges come from the band crossings below.
+			// Critical air goes out once per air second, not every tick; the urgent drowning edges come from the band crossings.
 			return inventoryChanged || (!AttentionSignalPolicy.safeAir(air) || !AttentionSignalPolicy.safeAir(previous.air)) && air / 20 != previous.air / 20
 					// Crossing the half-air warning must reach the model while there is still time to surface.
 					|| AttentionSignalPolicy.airBand(air) != AttentionSignalPolicy.airBand(previous.air)

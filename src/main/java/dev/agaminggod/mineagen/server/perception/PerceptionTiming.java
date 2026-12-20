@@ -7,9 +7,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Server-thread cost of perception passes, logged only when the JVM runs with {@code -Dmineagen.perceptionTiming=true}.
- * Measurement runs read the log; production servers pay one boolean check per pass. Counts (candidates, cache hits)
- * are logged the same way so they never reach the model.
+ * Server-thread cost of perception passes, logged only with {@code -Dmineagen.perceptionTiming=true}. Counts are
+ * logged the same way so they never reach the model.
  */
 final class PerceptionTiming {
 	private static final Logger LOGGER = LoggerFactory.getLogger(PerceptionTiming.class);
@@ -32,10 +31,7 @@ final class PerceptionTiming {
 		sample(pass, System.nanoTime() - startedAt, 1_000L, "us");
 	}
 
-	/**
-	 * Records one pass and adds it to the total for its game tick; each finished tick with at least one pass is a sample
-	 * of {@code pass + "_tick"}, the cost that tick paid for this kind of pass.
-	 */
+	/** Records one pass and adds it to its game tick's total, sampled as {@code pass + "_tick"}. */
 	static void recordTick(String pass, long gameTime, long startedAt) {
 		if (!ENABLED) return;
 		long elapsed = System.nanoTime() - startedAt;

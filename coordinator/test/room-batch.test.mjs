@@ -247,7 +247,6 @@ test('--valid N replays INVALID copies with both arms until each arm has N valid
 		assert.deepEqual(groups.b.short, ['new', 'old']);
 		assert.equal(groups.c.planned, 3);
 		assert.match(result.text, /--valid 3: 5 top-up copies; short at the 6-run cap: b \(new 0, old 0\)/);
-		// The merge counts every copy: the top-ups' rows are in the arm's result.
 		assert.equal(result.merged.new.rows.filter(item => item.room.startsWith('a.')).length, 5);
 		assert.equal(armTotals(result.merged.new).pass, 6, 'a: 3 valid, c: 3');
 	} finally { await rm(out, { recursive: true, force: true }); }
@@ -430,7 +429,6 @@ writeFileSync(out + '/server/logs/latest.log', 'Loading 3 mods:\\n\\t- fabric-ap
 		assert.deepEqual(first.done.arms.new.serverMods, { logs: 1, listed: { lithium: 1 } });
 		assert.deepEqual(first.done.arms.old.serverMods, { logs: 1, listed: { lithium: 0 } });
 
-		// A second room on the same machine reuses the copy.
 		assert.equal((await play()).seen.template, path.join(dir, copy));
 		assert.deepEqual(await copies(), [copy]);
 
@@ -1009,7 +1007,6 @@ test('mergeArms marks an arm INVALID when a room summary is missing, corrupt, or
 	try {
 		const rooms = parseCommands(`@a ${LINE}\n@b ${LINE}`, ['new']);
 		await writeRoom(out, 'a', 'new', [row('spot-a')]);
-		// Room b wrote a passing row without result-summary.json (e.g. crashed before writing summary).
 		const dirB = path.join(out, 'rooms', 'b', 'new');
 		await mkdir(dirB, { recursive: true });
 		await writeFile(path.join(dirB, 'result.json'), JSON.stringify([row('spot-b')]));
@@ -1019,7 +1016,6 @@ test('mergeArms marks an arm INVALID when a room summary is missing, corrupt, or
 		];
 		const missingSummary = await mergeArms({ out, rooms, arms: ['new'], outcomes });
 		assert.equal(missingSummary.new.summary.status, 'INVALID', 'missing room summary must never read as PASS');
-		// Now room b writes an explicit INVALID summary with planned 0 and 0 rows.
 		await writeFile(path.join(dirB, 'result.json'), '[]');
 		await writeFile(path.join(dirB, 'result-summary.json'), JSON.stringify({ status: 'INVALID', planned: 0 }));
 		const zeroPlanned = await mergeArms({ out, rooms, arms: ['new'], outcomes });
@@ -1078,7 +1074,6 @@ test('windowsPool isolates worker cleanup markers, propagates SSH errors in aliv
 	});
 	const vm1 = await pool.create();
 	await pool.prepare(vm1);
-	// SSH error propagates from alive() rather than returning false.
 	await assert.rejects(() => pool.alive(vm1), /ssh timeout/);
 	// First destroy fails on shared batch cleanup; retry must attempt shared batch cleanup again without underflowing workers.
 	await assert.rejects(() => pool.destroy(vm1), /busy lock/);
@@ -1354,7 +1349,6 @@ test('a machine goes back to the warm pool killed and wiped, and the next batch 
 		assert.equal(again.id, vm.id);
 		assert.equal(again.reused, true);
 		assert.equal((await fake.calls('new')).length, 1, 'no new machine for the second batch');
-		// While it is leased, another batch cannot have it and starts its own.
 		const other = await first.create();
 		assert.notEqual(other.id, vm.id);
 		assert.equal((await fake.calls('new')).length, 2);
@@ -1445,7 +1439,6 @@ console.log(JSON.stringify(await store.take(['m1', 'm2'], { batch: String(proces
 		const store = leaseStore({ dir });
 		// Every racer has exited: their leases are stale and the next batch breaks them.
 		assert.equal(await store.take(['m1']), 'm1');
-		// A live process keeps its lease whatever its heartbeat says.
 		await writeFile(path.join(dir, 'leases/m2.json'), JSON.stringify({ token: 'x', pid: process.pid, heartbeatAt: Date.now() - 10 * 60_000 }));
 		await writeFile(path.join(dir, 'leases/m3.json'), JSON.stringify({ token: 'y', pid: process.pid, heartbeatAt: Date.now() }));
 		assert.equal(await leaseStore({ dir }).take(['m3', 'm2']), null, 'a live process keeps its lease even with no heartbeat for 10 min (older code wrote no start time)');
@@ -1532,8 +1525,7 @@ test('extra starts check the wallet\'s start windows, keep the reserve, and say 
 		pool.store.stop();
 	} finally { await edge.close(); }
 
-	// Starts in the 30 s before the read are already in its used count: they keep the reserve strict but are not counted
-	// again toward the plan, so start 836 of 840 is not called past it.
+	// Starts in the 30 s before the read are already in its used count: they keep the reserve strict but are not counted again toward the plan.
 	const ledgerDir = await mkdtemp(path.join(os.tmpdir(), 'pool-extra-'));
 	try {
 		const store = leaseStore({ dir: ledgerDir });
@@ -1634,7 +1626,6 @@ test('the merge finds rows finishRun wrote under another name, and calls several
 		await writeFile(path.join(dir, 'breath/acceptance.json'), JSON.stringify([row('x')]));
 		await writeFile(path.join(dir, 'breath/acceptance-summary.json'), JSON.stringify({ planned: 1 }));
 		assert.match((await armRows(path.join(dir, 'breath'))).problem, /several row files \(acceptance\.json, runs\.json\)/);
-		// Through the merge: the rows count, and the summary shows them instead of "no rows".
 		const out = path.join(dir, 'out');
 		for (const arm of ['new', 'old']) {
 			await mkdir(path.join(out, 'rooms/end-breath', arm), { recursive: true });
@@ -1781,8 +1772,7 @@ test('at a machine\'s cutoff its room is stopped and re-queued without spending 
 	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-cutoff-'));
 	try {
 		const events = [], logs = [];
-		// The cutoff falls once the machine without one has finished the queue and been released, so the re-queued room
-		// can only go to a fresh machine.
+		// The cutoff falls once the other machine has been released, so the re-queued room can only go to a fresh machine.
 		let closesAt = null;
 		const past = () => closesAt !== null && Date.now() >= closesAt ? 'after' : 'before';
 		let made = 0;
@@ -1811,8 +1801,7 @@ test('at a machine\'s cutoff its room is stopped and re-queued without spending 
 		assert.deepEqual(events.filter(event => event.startsWith('start vm1')).map(event => event.split(' ')[3]), ['before'], 'no room starts there after the cutoff');
 		assert.ok(events.includes('delete vm1 after'), 'the machine is retired at the cutoff, which kills its room');
 		assert.ok(logs.some(line => line.includes(`room ${cut} back in the queue from vm1`)));
-		// The other machine had finished the queue and was released, so the re-queued room went to a fresh machine even
-		// with no replacement budget: a cutoff is planned and spends none.
+		// The re-queued room went to a fresh machine even with no replacement budget: a cutoff is planned and spends none.
 		assert.equal(result.outcomes.find(outcome => outcome.room === cut).worker, 'vm3');
 		assert.equal(result.merged.new.summary.status, 'PASS');
 	} finally { await rm(out, { recursive: true, force: true }); }
@@ -1946,7 +1935,6 @@ test('second review: a lost lease stops the batch touching the machine, named ma
 		assert.ok(existsSync(path.join(fake.home(vm.id), 'batch/theirs')), 'their batch folder was not wiped');
 		await rm(leaseFile);
 
-		// A process on the image's Java survives cleaning a --machines machine, and is killed on a pool machine.
 		// Named sleep: a multi-call coreutils binary picks what to run from its name.
 		const java = path.join(fake.home(vm.id), 'rooms/jdk/bin/sleep');
 		const { copyFile } = await import('node:fs/promises');
@@ -2231,8 +2219,7 @@ test('keepalive ranks idle machines by when they were last used and forgets gone
 		for (const vm of [old, used]) await pool.release(vm);
 		const idleDir = path.join(fake.poolDir, 'idle');
 		const hoursAgo = hours => Date.now() - hours * 3_600_000;
-		// Every machine was made 2 hours ago. 'old' was given back then; 'used' too, but a batch then used it and died holding
-		// it a minute ago; 'fresh' was taken by a batch that died before giving it back, so it has no idle record at all.
+		// 'old' was given back 2 hours ago; 'used' too, but a batch then used it and died holding it a minute ago; 'fresh' has no idle record.
 		for (const vm of [old, used, fresh]) {
 			const box = path.join(fake.dir, 'sandboxes', `${vm.id}.json`);
 			await writeFile(box, JSON.stringify({ ...JSON.parse(await readFile(box, 'utf8')), createdAt: new Date(hoursAgo(2)).toISOString() }));
@@ -2258,8 +2245,7 @@ test('keepalive ranks idle machines by when they were last used and forgets gone
 		assert.match(kept.stdout, /idle 120 min \(no idle record: counted from when it was made\)/);
 		assert.doesNotMatch(kept.stdout, /since before idle times were kept/);
 		assert.deepEqual(readdirSync(idleDir).sort(), [`${used.name}.json`], 'only the machine still there keeps a record');
-		// prune: a record whose machine went away between runs is forgotten as well, and clearing the dead batch's lease
-		// keeps its last heartbeat as the machine's idle time.
+		// prune: a record whose machine went away between runs is forgotten as well.
 		await writeFile(path.join(idleDir, 'rbpool-gone-default-img-00000000-2.json'), JSON.stringify({ at: hoursAgo(1) }));
 		const pruned = await run(['prune']);
 		assert.equal(pruned.status, 0, pruned.stdout + pruned.stderr);
