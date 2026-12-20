@@ -314,7 +314,8 @@ test('no new mob range, health level or food level is set from a number outside 
 const SLACK = 50;
 const LINE_CAPS = {
 	'coordinator/src/dynamic-main.mjs': 5_345,
-	'coordinator/src/native-tool-runtime.mjs': 4_510,
+	// order ledger hooks (#481): one-line calls for a step's begin, call, end, cancel and dispose.
+	'coordinator/src/native-tool-runtime.mjs': 4_513,
 };
 
 test('the coordinator plumbing files do not grow', () => {
