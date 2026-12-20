@@ -7,7 +7,6 @@ const keysAre = (value, keys) => object(value) && isDeepStrictEqual(Object.keys(
 const reject = detail => { throw new Error(`hard-good must be closed-form: ${detail}; move open conditions to the judge rubric`); };
 
 // Deliberately small grammar, not a parser for arbitrary production matchers.
-// One total accepted call, an exact tool, and a complete action or ordered array.
 // Finite alternatives may vary only count, with at most eight complete executions.
 export function closedExecutions(predicate) {
  if (!keysAre(predicate, ['all']) || !Array.isArray(predicate.all) || predicate.all.length !== 2

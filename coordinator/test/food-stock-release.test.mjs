@@ -6,7 +6,7 @@ import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { AgentRegistry } from '../src/agent-registry.mjs';
 import { FakeBridge, FakePlanner, start, immutableGoalSpec, factToWireObservation, eventually } from './fixtures/dynamic-main-fixture.mjs';
-// These cases are the stock.foodFloor off arm (the route before the food floor); food-floor-route.test.mjs has the on arm.
+// These cases are stock.foodFloor off; food-floor-route.test.mjs has it on.
 process.env.MINEAGEN_FOOD_FLOOR = 'off';
 
 // The cooked-meat stock heads the route before the first descent, but gives way to the stone, iron and kit steps once a
@@ -45,7 +45,7 @@ test('a food hand-back releases the stock at any hunger or health, with the rest
 	assert.match(route(sample(), { foodHandedBack: true }), /^usual next step: obtain log count \d+ before going down \(/);
 	assert.match(route(sample([item('wooden_pickaxe')]), { foodHandedBack: true }), /^usual next step: obtain stone_pickaxe/);
 	// The release lasts only while no animal is in view: one seen later brings the stock back, so the body does not go
-	// down with nothing to eat (all 29 food climbs of the 19 Nov round had no food held).
+	// down with nothing to eat.
 	assert.match(route(sample([item('wooden_pickaxe')], { entities: [COW] }), { foodHandedBack: true }), /obtain cooked_beef count 8/);
 	// With no food held hunger only falls, so a release gated on hunger above 14 would pin the stock again for the life.
 	const restock = /^usual next step: obtain log count \d+ before going down; low hunger\/health, food 0 held: obtain cooked_beef on the way/;
@@ -56,7 +56,7 @@ test('a food hand-back releases the stock at any hunger or health, with the rest
 
 test('down a mine the stock step gives way, and food is hunted only once none is carried', () => {
 	const deep = (items, options = {}) => { const o = sample(items, options); o.position.y = o.player.y = 20; o.player.skyOpen = false; return o; };
-	// The stock line sent the body back up to hunt: underground it gives way to the trip.
+	// Underground the stock line gives way to the trip instead of sending the body back up to hunt.
 	assert.doesNotMatch(route(deep(TOOLS)), /cooked meat|cooked_beef count 8/);
 	assert.doesNotMatch(route(deep(TOOLS, { entities: [COW] })), /cooked meat|cooked_beef count 8/);
 	// Hungry with food in the pack: the eat reflex eats it there; no hunt (a climb) is named.
@@ -118,7 +118,7 @@ test('a hand-back lasts in one world and area, is not restored on restart and sk
 	assert.match(views.continuity(r).route, /obtain log count \d+ before going down/);
 	await views.observe(r, sample(TOOLS, { at: 3000 }));
 	assert.match(views.continuity(r).route, /obtain log count \d+ before going down/, 'later samples in the same life keep the release');
-	// #336: a death no longer forgets a hunt that found no animals here; each life re-learned it, hunting again.
+	// A death does not forget a hunt that found no animals here.
 	await views.observe(r, sample([], { at: 4000, dead: true }));
 	await views.observe(r, sample(TOOLS, { at: 5000, x: 60 }));
 	assert.match(views.continuity(r).route, /obtain log count \d+ before going down/, 'a respawn near the failed hunt keeps the release');
@@ -159,7 +159,7 @@ test('the production coordinator records a failed food obtain before the next wa
 test('a wood obtain that found no source lets the trip go down with the wood it has', () => {
 	const stocked = [...TOOLS, item('cooked_beef', 8)];
 	assert.match(route(sample(stocked)), /^usual next step: obtain log count \d+ before going down/);
-	// Room kit-1001: under cover at spawn the log obtain could not climb out, and the step held the route for 55 minutes.
+	// A log obtain handed back (under cover at spawn it could not climb out) must not hold the route.
 	assert.match(route(sample(stocked), { woodHandedBack: true }), /^usual next step: obtain iron_ingot count 11 in one trip/);
 	const obtain = item => ({ kind: 'obtain', arguments: { item, count: 4 } });
 	for (const id of ['log', 'oak_log', 'minecraft:spruce_log', 'planks', 'birch_planks', '#logs'])

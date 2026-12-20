@@ -132,7 +132,7 @@ test('a village chest that lacks the item is opened once, then the plan goes bac
 	assert.ok(searches.some((target) => /iron_ore/.test(target.block ?? '')), `then mines: ${JSON.stringify(searches)}`);
 });
 
-// The 22 Nov playtest: a stone pickaxe at the village, an iron ore known at y14 about 68 blocks off and 60 down.
+// A stone pickaxe at the village, an iron ore known at y14 about 68 blocks off and 60 down.
 test('the playtest: a village chest near spawn comes before an iron ore 60 blocks down; an exposed ore 10 down an open cave still wins', async () => {
 	const { seenPlaces } = await import('../src/obtain-runner.mjs');
 	const start = { ...village(), player: { x: 311.5, y: 77, z: -241.5 } };
@@ -186,7 +186,7 @@ test('a chest the body cannot walk to is skipped for this call but not marked op
 	assert.equal(body.calls.filter(([type]) => type === 'interact_block').length, 0);
 });
 
-// The same playtest, later: after the iron it climbed back to the village for food. The trip's food is priced up front.
+// The trip's food is priced up front.
 test('with no food for the trip a village visit comes before even a near cave ore; with food held the ore wins', async () => {
 	const { seenPlaces } = await import('../src/obtain-runner.mjs');
 	const cave = { ...village(), player: { x: 311.5, y: 77, z: -241.5 }, landmarks: [{ blockId: 'minecraft:iron_ore', x: 315, y: 67, z: -244, count: 4 }] };
@@ -247,7 +247,6 @@ test('a house with a zombie by its door is shut again and not entered', async ()
 	assert.equal(calls.some(([type]) => type === 'navigate_to'), false, 'never steps into the house');
 });
 
-// The playtest's iron trip: obtain iron_pickaxe mined only the pickaxe's 3 iron, and the kit's other 8 took a second trip.
 test('an iron tool\'s trip mines the rest of the kit\'s iron at the ore too; none extra when the plan mines no iron', async () => {
 	const { kitIronExtra } = await import('../src/obtain-runner.mjs');
 	const o = { world: { dimension: 'minecraft:overworld' }, inventory: { items: [{ itemId: 'minecraft:stone_pickaxe', count: 1 }, { itemId: 'minecraft:oak_log', count: 4 }] } };
@@ -274,7 +273,7 @@ test('the chest is opened by the face toward the body, and another face when tha
 	assert.deepEqual(body.calls.filter(([type]) => type === 'interact_block').map(([, args]) => args.face), ['north', 'west']);
 });
 
-// Smoke 8: the chest opened but the step read no menu. A real chest inspection, through the runtime's own result path.
+// A real chest inspection, through the runtime's own result path.
 test('a real chest inspection page keeps its menu through the tool-result path, named menuId; the loot step reads it', async () => {
 	const { toolResultContent } = await import('../src/native-minecraft-tools.mjs');
 	const slot = (i) => ({ itemId: i % 3 ? 'minecraft:bread' : 'minecraft:iron_ingot', count: 3, damage: 0, maxDamage: 0, maxStackSize: 64, displayName: i % 3 ? 'Bread' : 'Iron Ingot',
@@ -296,7 +295,6 @@ test('a real chest inspection page keeps its menu through the tool-result path, 
 	assert.equal(body.calls.find(([type]) => type === 'menu_click')[1].menuId, 'minecraft:generic_9x3');
 });
 
-// Review of 47cdd2cb (8 findings): each one's case.
 function villageRun({ blocks = [], entities = [], seenResources = [], menuBody = chestBody([['iron_ingot', 4]]), extra = {} } = {}) {
 	const pos = { ...at };
 	const calls = menuBody.calls;
@@ -416,7 +414,6 @@ test('review 5: three empty chest visits for apples leave the apple tree its own
 	assert.ok(searches.some((block) => /_leaves$/.test(block)), `then the leaves still get a search: ${searches.join(', ')}`);
 });
 
-// The playtest village (22 Nov smoke logs): house doors at 322,77,-232, 334,79,-235 and 296,78,-239 from the start.
 const PLAYTEST_DOORS = [[322, 77, -232], [334, 79, -235], [296, 78, -239]].map(([x, y, z]) => ({ id: 'minecraft:oak_door', kind: 'block', x, y, z, count: 1, placed: true }));
 test('houses are priced: the toolsmith\'s house first though farther; with food held and no job block in sight no house pays its look', async () => {
 	const { houseYield } = await import('../src/loot-sources.mjs');
@@ -432,7 +429,6 @@ test('houses are priced: the toolsmith\'s house first though farther; with food 
 	assert.equal(fed.calls.some(([type]) => type === 'set_door'), false, 'plain houses hold no iron and the trip has its food: none looked into');
 });
 
-// The rerun's stone-pickaxe village start (4 bread held) looked into up to 5 ordinary houses for bread and found none.
 test('trip food counts hunger points: 4 bread is a full bar and sends the bot into no ordinary house for food', async () => {
 	const { tripFoodShort } = await import('../src/obtain-runner.mjs');
 	assert.equal(tripFoodShort(new Map([['bread', 4]])), 0);
@@ -445,7 +441,6 @@ test('trip food counts hunger points: 4 bread is a full bar and sends the bot in
 	assert.equal(run.calls.some(([type]) => type === 'set_door'), false, 'no ordinary house is worth its look');
 });
 
-// Codex review of 42b55e28.
 test('codex: a mineshaft is no chest source (its loot rides in chest minecarts)', () => {
 	assert.deepEqual(structureTables('mineshaft'), []);
 	assert.deepEqual(structureTables('abandoned mineshaft'), []);
