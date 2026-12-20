@@ -8,13 +8,14 @@ import net.minecraft.world.item.ItemStack;
 
 /**
  * Travel's hotbar choices and what it gives back. While travel holds the controls its input carries the slot it chose.
- * When it lets go (the dig run ends, a walk or fight starts, or the trip ends) it forgets that choice, and after a dig the
- * player gets back what it held, the way a player swaps back to the sword after mining through:
+ * When it lets go (the dig run ends, a walk or fight starts, or the trip ends) it forgets that choice, and after a dig or
+ * a build move (bridge, fill, pillar) the player gets back what it held, the way a player swaps back to the sword after
+ * mining through or bridging across:
  * <ul>
- * <li>an item that a pickaxe from the main inventory pushed out of its hotbar slot is swapped back into that slot,
- * while the slot still holds what travel brought there, or nothing if that pickaxe broke, or, once it broke, only
+ * <li>an item that a pickaxe or a block stack from the main inventory pushed out of its hotbar slot is swapped back into that slot,
+ * while the slot still holds what travel brought there, or nothing if that pickaxe broke or the blocks ran out, or, once it broke, only
  * items the dig picked up since (they move to the item's old main-inventory slot);</li>
- * <li>the selection returns to the slot held before the first dig switch, while it is still travel's own choice.</li>
+ * <li>the selection returns to the slot held before travel's first switch, while it is still travel's own choice.</li>
  * </ul>
  * A fight, a reflex or the model that changed either in between keeps its change.
  */
@@ -33,7 +34,7 @@ final class DigSlot {
 	/** Item counts across the whole inventory at travel's first dig switch: what the player carried before travel dug. */
 	private Map<Item, Integer> before = Map.of();
 
-	/** Travel is about to switch slots to dig; the first switch since the last put-back remembers the held slot. */
+	/** Travel is about to switch slots to dig or place; the first switch since the last put-back remembers the held slot. */
 	void switching(Inventory inventory) {
 		if (held < 0) {
 			held = inventory.getSelectedSlot();

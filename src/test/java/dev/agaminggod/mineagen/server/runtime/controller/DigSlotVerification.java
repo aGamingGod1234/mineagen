@@ -31,9 +31,11 @@ public final class DigSlotVerification {
 		Inventory inventory = inventory();
 		Map<Holder.Reference<Item>, DataComponentMap> bindings = new LinkedHashMap<>();
 		try {
-			for (Item item : List.of(Items.IRON_SWORD, Items.IRON_PICKAXE, Items.STONE_PICKAXE, Items.NETHERRACK)) bind(item, bindings);
+			for (Item item : List.of(Items.IRON_SWORD, Items.IRON_PICKAXE, Items.STONE_PICKAXE, Items.NETHERRACK)) bind(item, 1, bindings);
+			bind(Items.COBBLESTONE, 64, bindings);
 			verifySelection(inventory);
 			verifyBackpackPickaxe(inventory);
+			verifyPlacing(inventory);
 		} finally {
 			for (var entry : bindings.entrySet()) {
 				try {
@@ -187,6 +189,62 @@ public final class DigSlotVerification {
 		inventory.clearContent();
 	}
 
+	/**
+	 * A build move (bridge, fill, pillar) whose blocks come from the main inventory swaps them over the held sword, the same
+	 * way a dig swaps a pickaxe in; letting go gives the sword back. A swap the put-back must not make fails the test.
+	 */
+	private static void verifyPlacing(Inventory inventory) {
+		DigSlot dig = new DigSlot();
+		DigSlot.Swap swap = (source, hotbar) -> {
+			ItemStack moving = inventory.getItem(source);
+			inventory.setItem(source, inventory.getItem(hotbar));
+			inventory.setItem(hotbar, moving);
+			return true;
+		};
+		DigSlot.Swap untouched = (source, hotbar) -> { throw new AssertionError("a slot that must stay was swapped"); };
+
+		// Blocks from the pack swapped over the sword, some of them placed: the sword comes back, the rest go to the pack.
+		packBlocks(inventory, dig, swap);
+		inventory.getItem(SWORD).shrink(3);
+		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(BACKPACK_PICK).is(Items.COBBLESTONE)
+				&& inventory.getItem(BACKPACK_PICK).getCount() == 29 && inventory.getSelectedSlot() == SWORD, "the sword comes back after a bridge from pack blocks");
+
+		// Every block placed, the slot empty: the sword still comes back.
+		packBlocks(inventory, dig, swap);
+		inventory.setItem(SWORD, ItemStack.EMPTY);
+		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(BACKPACK_PICK).isEmpty(),
+				"the sword comes back after the blocks ran out");
+
+		// A fight or the model put the sword back itself before travel let go: nothing more is swapped.
+		packBlocks(inventory, dig, swap);
+		swap.swap(BACKPACK_PICK, SWORD);
+		check(!dig.restore(inventory, untouched) && inventory.getItem(SWORD).is(Items.IRON_SWORD), "a sword already back is left alone");
+
+		// Blocks already on the hotbar: only the selection moved, and it returns to the sword with no swap.
+		inventory.clearContent();
+		inventory.setItem(SWORD, new ItemStack(Items.IRON_SWORD));
+		inventory.setItem(COBBLESTONE, new ItemStack(Items.COBBLESTONE, 32));
+		inventory.setSelectedSlot(SWORD);
+		dig.switching(inventory);
+		dig.chose(COBBLESTONE);
+		inventory.setSelectedSlot(COBBLESTONE);
+		check(dig.restore(inventory, untouched) && inventory.getSelectedSlot() == SWORD && inventory.getItem(COBBLESTONE).is(Items.COBBLESTONE),
+				"after building from hotbar blocks the selection returns to the sword");
+		inventory.clearContent();
+	}
+
+	/** Sword held in hotbar slot 0, cobblestone only in the main inventory: a build move swaps it in and selects it. */
+	private static void packBlocks(Inventory inventory, DigSlot dig, DigSlot.Swap swap) {
+		inventory.clearContent();
+		inventory.setItem(SWORD, new ItemStack(Items.IRON_SWORD));
+		inventory.setItem(BACKPACK_PICK, new ItemStack(Items.COBBLESTONE, 32));
+		inventory.setSelectedSlot(SWORD);
+		dig.switching(inventory);
+		swap.swap(BACKPACK_PICK, SWORD);
+		dig.swapped(inventory, BACKPACK_PICK, SWORD);
+		dig.chose(SWORD);
+	}
+
 	/** Sword held in hotbar slot 0, a pickaxe in the main inventory: travel swaps it in and selects it. */
 	private static void backpackDig(Inventory inventory, DigSlot dig, DigSlot.Swap swap) {
 		inventory.clearContent();
@@ -207,10 +265,10 @@ public final class DigSlotVerification {
 	}
 
 	/** Unit bootstrap leaves item components unbound; bind a stack size so stacks of these items can exist. */
-	private static void bind(Item item, Map<Holder.Reference<Item>, DataComponentMap> bindings) {
+	private static void bind(Item item, int stackSize, Map<Holder.Reference<Item>, DataComponentMap> bindings) {
 		var holder = item.builtInRegistryHolder();
 		if (!bindings.containsKey(holder)) bindings.put(holder, holder.areComponentsBound() ? holder.components() : null);
-		holder.bindComponents(DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE, 1).build());
+		holder.bindComponents(DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE, stackSize).build());
 	}
 
 	private static Inventory inventory() {

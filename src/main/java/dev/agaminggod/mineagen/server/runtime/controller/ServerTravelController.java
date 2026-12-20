@@ -1787,6 +1787,7 @@ public final class ServerTravelController implements ServerController {
 			int slot = TravelBuilder.blockSlot(player);
 			if (slot < 0) return fail(player, "OUT_OF_BLOCKS", "No plain block left on the hotbar to bridge " + cell(placed) + offHotbarText(player));
 			if (!mayModify.test(player, placed)) return moveFailed(player, "Placing at " + cell(placed) + " is protected");
+			digSlot.switching(player.getInventory());
 			slot = select(player, slot, nowEpochMs);
 			if (player.getInventory().getSelectedSlot() == slot) {
 				moveStage = 1;
@@ -1874,6 +1875,7 @@ public final class ServerTravelController implements ServerController {
 			int slot = TravelBuilder.blockSlot(player);
 			if (slot < 0) return fail(player, "OUT_OF_BLOCKS", "No plain block left on the hotbar to fill " + cell(hole) + offHotbarText(player));
 			if (!mayModify.test(player, hole)) return moveFailed(player, "Placing at " + cell(hole) + " is protected");
+			digSlot.switching(player.getInventory());
 			slot = select(player, slot, nowEpochMs);
 			if (player.getInventory().getSelectedSlot() == slot) moveStage = 1;
 			return null;
@@ -1909,6 +1911,7 @@ public final class ServerTravelController implements ServerController {
 		if (moveStage == 0) {
 			int slot = TravelBuilder.blockSlot(player);
 			if (slot < 0) return fail(player, "OUT_OF_BLOCKS", "No plain block left on the hotbar to pillar at " + cell(current) + offHotbarText(player));
+			digSlot.switching(player.getInventory());
 			slot = select(player, slot, nowEpochMs);
 			if (player.getInventory().getSelectedSlot() == slot && player.onGround()) {
 				moveStage = 1;
