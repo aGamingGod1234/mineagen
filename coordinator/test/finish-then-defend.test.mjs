@@ -6,9 +6,7 @@ import { NO_TASK_DANGER_INSTRUCTION } from '../src/dynamic-main.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { DeferredCompletionBridge, FakeBridge, FakePlanner, RecordingGoalSupervisor, record, immutableGoalSpec, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
-// The play-test: the model called finish while mobs arrived (awaiting operator confirmation), its next two
-// fight attempts never reached Minecraft, and the body stood idle ~20 s. A finished task must never leave the
-// agent unable to defend itself, in the same turn or later ones.
+// A finished task must never leave the agent unable to defend itself, in the same turn or later ones.
 const NATIVE_CONFIG = {
 	bridge: { port: 25570, secret: 's'.repeat(32) },
 	codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },

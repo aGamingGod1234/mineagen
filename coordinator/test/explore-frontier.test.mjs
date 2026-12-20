@@ -527,7 +527,6 @@ test('a saved surface that saved blocks disprove is dropped on load, before thos
 		await first.load('a');
 		first.ingest('a', observation({ gameTime: 100, landmarks: [{ blockId: 'minecraft:stone', x: 20, y: 50, z: 0 }] }));
 		await first.flush('a');
-		// An older build kept the surface while the air record that disproves it sat in the block map.
 		const [file] = (await readdir(directory)).filter((name) => name.endsWith('.json'));
 		const saved = JSON.parse(await readFile(join(directory, file), 'utf8'));
 		const stone = saved.scopes[0].blocks.find((block) => block.key === '20,50,0');
@@ -604,7 +603,7 @@ test('recent displacement is paid within fresh and same-session frontier replies
 		delete baseline.coverage.recent;
 		delete baseline.coverage.legend;
 		baseline.coverage.headingKey = '[walked, seen] farthest; then [sight range, ageS] of a complete survey near here';
-		// Before this change the provider sent all of these fields; the unchanged fact encoder remains the byte baseline.
+		// The fact encoder is the byte baseline.
 		const baselineBytes = size(encodeModelFacts(baseline));
 		const session = new ModelObservationViews();
 		for (const phase of ['fresh', 'same-session']) {

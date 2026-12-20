@@ -100,7 +100,7 @@ test('late flight formatting preserves actual omission counts after planning and
 		const raw = buildNativeEventInput(representativeRecord(), wake);
 		assert.equal(read(raw).observation.perception.events[0].type, 'eye_of_ender_flight');
 		const result = decodeModelFacts(read(encodeNativeEventInput(raw, new ModelObservationViews()))).observation;
-		// Routine coverage is presented as snapshotCounts and omittedRows (menu-danger compaction).
+		// Routine coverage is presented as snapshotCounts and omittedRows.
 		assert.equal(result.snapshotCounts.blocks, 50);
 		assert.equal(result.omittedRows.blocks, 50 - result.blocks.length);
 		assert.deepEqual(result.snapshotCounts, read(raw).observation.snapshotCounts);
@@ -158,7 +158,7 @@ test('ordinary to flight to quiet to landing to expiry changes only the sections
 		Object.assign(reconstructed, event.observationView.replace);
 	}
 	const rawFacts = read(buildNativeEventInput(representativeRecord(), wake));
-	// Encoding projects HUD facts into independent observation sections (menu-danger).
+	// Encoding projects HUD facts into independent observation sections.
 	assert.deepEqual(reconstructed, { ...(rawFacts.hud ?? {}), ...rawFacts.observation });
 });
 
@@ -228,7 +228,6 @@ test('missing bearing or distance remains unknown and endpoint distance is geome
 	assert.equal(present({ outcome: 'dropped', vertical: 'level' }), '0,64,0 level dropped');
 });
 
-// Live d4e search: "Eye travelled only 1.9 blocks: anchor nearby" read a 1.9-block glimpse as the whole flight.
 test('a flight lost from view shows an unknown length and a crossing shows where two bearing lines meet', () => {
 	const result = presentEyeFlightWake({ world: { dimension: 'minecraft:overworld' }, perception: { events: [
 		{ ...flight, sequence: 10, from: { x: 365.6, y: 68.9, z: 2600.7 }, to: { x: 364.8, y: 69.5, z: 2601.2 }, yaw: 118, flewBlocks: undefined, lostFromView: true, vertical: undefined, outcome: 'unseen' },
