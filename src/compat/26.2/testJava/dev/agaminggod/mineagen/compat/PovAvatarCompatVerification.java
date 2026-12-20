@@ -1,9 +1,6 @@
 package dev.agaminggod.mineagen.compat;
 
-/**
- * Only 26.3 extracts the first-person body through LevelExtractor and asserts it is an avatar; this target draws the
- * arm from the agent directly, so there is nothing to check.
- */
+/** Nothing to check: only 26.3 extracts the first-person body as an avatar; this target draws the arm from the agent. */
 public final class PovAvatarCompatVerification {
 	private PovAvatarCompatVerification() {
 	}

@@ -25,19 +25,9 @@ import net.minecraft.world.entity.monster.zombie.Drowned;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Model-chosen flee_from: sprints away from the named entity and every other hostile threat within 16 blocks
- * (proximity weighted; creepers, and swelling creepers most, push hardest) until the named entity is at least
- * the requested distance away and no longer closing in, or it lost the agent. It never reports success while
- * another threat inside that distance is still closing in or any creeper is within 7 blocks, so escaping a
- * zombie cannot end beside a creeper. Unlike navigate_to it has no destination to "arrive" at.
- * Steering re-picks a walkable heading every tick (step-ups are jumped, hazards and deep drops avoided). Deep water
- * is costed, not blocked: land headings win when one exists, and once in water the agent swims like a player (jump
- * held, sprint-swim and look up while submerged). Once clear while still swimming it ends and reports the air left
- * and the land it can see, nearest first, so the model chooses where to swim. Steering reads only terrain the player
- * has seen ({@link ObservedTerrain}). Pressing away for 2 s without covering ground excludes that heading and tries the remaining headings,
- * including backtracking. Exhausting them does not hand back an idle body beside its chasers: the flee turns into a
- * {@link CorneredStand} (weapon out, shield up, fight what can be reached, or wall in when outnumbered and low) and its
- * result says why it could not run (the FLEE_BLOCKED facts) and how the stand ended. Every result reports the net ground covered.
+ * Model-chosen flee_from: sprints away from the named entity and other hostiles over seen terrain until it is at the
+ * requested distance and not closing; never while a creeper is within 7 blocks. With no heading left it becomes a
+ * {@link CorneredStand} instead of idling beside its chasers.
  */
 public final class ServerFleeController implements ServerController {
 	private final Entity target;
@@ -64,9 +54,7 @@ public final class ServerFleeController implements ServerController {
 	private final List<Float> stalledHeadings = new ArrayList<>();
 	private Vec3 detourOrigin;
 	/**
-	 * Unknown headings already looked along from here that stayed unknown (hidden behind leaves or a trunk): looking
-	 * again cannot reveal them. Without this the body turned to look, turned back to walk, and turned to look again
-	 * every few ticks, pinned in place for the whole flee (the turn also restarts the stall clock).
+	 * Unknown headings already looked along that stayed unknown (behind leaves): each look again restarts the stall clock.
 	 */
 	private final List<Float> lookedHeadings = new ArrayList<>();
 	private Vec3 lookOrigin;
@@ -77,12 +65,10 @@ public final class ServerFleeController implements ServerController {
 	private ServerFightUntilController.Roofing roofing;
 	private CorneredStand stand;
 	private boolean retreatOnly;
-	/** Why no heading led away, kept for the stand's result. */
 	private String blockedText;
 	/** When the nearest threat came within {@link #CONTACT} blocks and stayed there, and the health at that moment. */
 	private long contactSince = -1L;
 	private float contactHealth;
-	/** A threat this close is in melee contact. */
 	static final double CONTACT = 3.0D;
 	/** In contact this long while losing this much health, the flee is not getting away: it stands and fights. */
 	static final long PINNED_MS = 1_500L;
@@ -102,7 +88,6 @@ public final class ServerFleeController implements ServerController {
 	static final long STUCK_MS = 3_000L;
 	/** A melee chaser this near makes a dead end matter (see {@link #deadEnd}). */
 	static final double DEAD_END_CHASER = 6.0D;
-	/** How often the run room is searched while fleeing. */
 	static final long RUN_ROOM_EVERY_MS = 250L;
 	private long nextRunRoomMs = Long.MIN_VALUE;
 
@@ -211,10 +196,8 @@ public final class ServerFleeController implements ServerController {
 	}
 
 	/**
-	 * A flee that stays in melee contact for {@link #PINNED_MS} while losing {@link #PINNED_HEALTH} health is not getting
-	 * away, whatever headings remain open on paper (a 1-wide tunnel whose way out runs through the chasers; the cornered
-	 * fixture's flee pressed and looked around for 15 s while a zombie hit it). Back off when you can; when you can't,
-	 * fight: it is treated as blocked.
+	 * In melee contact for {@link #PINNED_MS} while losing {@link #PINNED_HEALTH}: not getting away whatever headings look
+	 * open, so it stands.
 	 */
 	private TickResult pinned(ServerPlayer player, List<Other> others, long now) {
 		double nearest = target.isAlive() && target.level() == player.level() ? player.distanceTo(target) : Double.POSITIVE_INFINITY;
@@ -254,11 +237,8 @@ public final class ServerFleeController implements ServerController {
 	}
 
 	/**
-	 * A melee chaser near and the seen way away running out (a bridge's end, a tunnel's back wall) within
-	 * {@link CombatPlanning#DEAD_END_GAIN} blocks: running on only turns the body's back until it is pinned at the end,
-	 * where a hit throws it off (fight rooms, 25 Nov: zombie flees on a bridge and in a corridor took 23 to 36 damage and
-	 * died 3 times in 9, pinned at the end). A player turns and fights while there is still room, so the flee stands now.
-	 * Never with a creeper near (the gained blocks are the blast margin) or with only ranged threats near.
+	 * A melee chaser near and the way away ending within {@link CombatPlanning#DEAD_END_GAIN}: a player turns and fights
+	 * while there is room. Never with a creeper near (the gain is the blast margin).
 	 */
 	private TickResult deadEnd(ServerPlayer player, List<Other> others, long now) {
 		if (retreatOnly || !player.onGround() || player.isInWater() || now < nextRunRoomMs) return null;
@@ -291,10 +271,8 @@ public final class ServerFleeController implements ServerController {
 	}
 
 	/**
-	 * Low and outnumbered with no ground gained is not getting away only with evidence of it: the threats closed in by
-	 * {@link #OUTRUN_CLOSING} blocks, the body was hurt, or it moved under {@link #OUTRUN_MOVED} blocks. Without one (a
-	 * swim or a stair climb along an open route with the mobs at a steady distance) the flee goes on. Returns why it is
-	 * not outrunning them, or null.
+	 * Low and outnumbered counts as not outrunning only with evidence: closing threats, a hurt, or under
+	 * {@link #OUTRUN_MOVED} blocks moved.
 	 */
 	static String notOutrunning(float health, long outnumbered, long crowd, long elapsedMs, double startNearest, double nearest, float lost, double moved) {
 		if (health > CorneredStand.lowFor(crowd) || outnumbered < CorneredStand.OUTNUMBERED || elapsedMs < OUTRUN_MS) return null;
@@ -307,10 +285,7 @@ public final class ServerFleeController implements ServerController {
 				health, outnumbered, CorneredStand.NEAR, evidence, elapsedMs / 1000.0D);
 	}
 
-	/**
-	 * No heading leads away: the FLEE_BLOCKED facts are kept for the result and the body stands its ground instead of
-	 * idling beside its chasers (see {@link CorneredStand}).
-	 */
+	/** No heading leads away: keep the FLEE_BLOCKED facts and stand instead of idling beside the chasers. */
 	private TickResult cornered(ServerPlayer player, TickResult blocked) {
 		return cornered(player, blocked, false);
 	}
@@ -373,10 +348,7 @@ public final class ServerFleeController implements ServerController {
 		return Double.isNaN(value) ? "unknown" : String.format(Locale.ROOT, "%.1f blocks", value);
 	}
 
-	/**
-	 * "; still swimming in deep water; land seen at 12,64,-3 (4.1 m), ..." when the flee ends afloat: facts for the
-	 * model's own choice of where to swim (the flee never picks a shore).
-	 */
+	/** Land in sight when the flee ends afloat, for the model's own choice of where to swim. */
 	private String swimming(ServerPlayer player) {
 		String water = waterText(player);
 		if (water.isEmpty()) return "";
@@ -395,9 +367,8 @@ public final class ServerFleeController implements ServerController {
 	}
 
 	/**
-	 * Hostiles other than the named target that the flee must also get away from: sensed threats within 16 blocks
-	 * (targeting the agent, its last attacker, or with sight of it) and any creeper within the 7-block blast margin.
-	 * Players count only while they actively attack the agent (hurt it within 30 s).
+	 * Threats within 16 blocks that target, hit or see the agent, any creeper within 7, and players that hurt it within 30
+	 * s.
 	 */
 	private List<Other> otherThreats(ServerPlayer player) {
 		List<LivingEntity> mobs = player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(CombatPlanning.THREAT_RANGE),
@@ -419,7 +390,7 @@ public final class ServerFleeController implements ServerController {
 		return others;
 	}
 
-	/** Applies one flee tick; false when standing with no safe heading, so the model chooses (fight, pillar, block). */
+	/** False when no safe heading is left. */
 	private boolean drive(ServerPlayer player, long nowEpochMs, List<Other> others, boolean includeTarget) {
 		if (detourOrigin != null && CombatMoveText.horizontal(detourOrigin, player.getX(), player.getZ()) >= 1.5D) {
 			stalledHeadings.clear();
@@ -445,10 +416,9 @@ public final class ServerFleeController implements ServerController {
 		ObservedTerrain world = ObservedTerrain.of(player);
 		margin = CombatMoveText.knockbackMargin(player);
 		CombatPlanning.Heading chosen = CombatPlanning.fleeHeading(world, feet, awayYaw, heading, waterPenalty(includeTarget, others), margin, stalledHeadings);
-		// A better way away may only be out of sight (behind the agent, facing its chaser): turn to look first, as a
-		// player turns before running. Unknown ground is assumed only to choose where to look, never to move; once
-		// looked at, a heading reads as what the eye found. Meanwhile a known heading that does not close on the
-		// chasers (ground just walked, say) is walked while the view turns.
+		// A better way away may be out of sight behind the agent: turn to look first, as a player does. Unknown ground only
+		// chooses where to look, never where to move; a known heading that does not close on the chasers is walked while the
+		// view turns.
 		List<Float> unlooked = new ArrayList<>(stalledHeadings);
 		unlooked.addAll(lookedHeadings);
 		CombatPlanning.Heading look = CombatPlanning.fleeHeading(assumingLevelGround(world, feet.y()), feet, awayYaw, heading,
@@ -483,7 +453,7 @@ public final class ServerFleeController implements ServerController {
 				|| (player.onGround() && (chosen.jump() || player.horizontalCollision));
 		boolean sprint = inWater ? SwimPlanning.swimSprint(true, eyesInWater, 1.0F, food) : food > 6;
 		// On land, steer along the cell centres the heading was checked through, as a player keeps to a path: running the
-		// raw heading off-centre let the 0.6-wide body clip a trunk or ledge in the next column and jump against it.
+		// raw heading off-centre lets the 0.6-wide body clip a trunk or ledge in the next column and jump against it.
 		float steerYaw = inWater ? chosen.yaw() : CombatPlanning.fleeSteerYaw(player.getX(), player.getZ(), feet, chosen.yaw());
 		AgentInputStates.MotorStep step = AgentInputStates.stepMotor(motor,
 				new AgentInputStates.MotorTarget(steerYaw, SwimPlanning.swimPitch(inWater, eyesInWater, 0.0F), true, jump, sprint),
@@ -528,10 +498,7 @@ public final class ServerFleeController implements ServerController {
 		};
 	}
 
-	/**
-	 * Turns the view toward {@code yaw}, walking along {@code known} (a heading on known ground) meanwhile, or holding
-	 * still (staying afloat in water) when there is none; the stall clock does not run.
-	 */
+	/** The stall clock does not run while the view turns; the body walks a known heading meanwhile or holds still. */
 	private void turnToLook(ServerPlayer player, float yaw, CombatPlanning.Heading known, long nowEpochMs) {
 		boolean inWater = player.isInWater();
 		boolean eyesInWater = player.isUnderWater();
@@ -560,10 +527,7 @@ public final class ServerFleeController implements ServerController {
 		return entity instanceof Drowned || entity instanceof Guardian;
 	}
 
-	/**
-	 * "; still under water with 6.5 s of air; swim input released" so a flee ending afloat tells the model it must
-	 * still surface or swim: the flee holds no float input after its result.
-	 */
+	/** A flee ending afloat holds no float input after its result, so the model must still surface or swim. */
 	private static String waterText(ServerPlayer player) {
 		if (!player.isInWater() || player.onGround()) return "";
 		return (player.isUnderWater()
@@ -572,7 +536,6 @@ public final class ServerFleeController implements ServerController {
 	}
 
 
-	/** "; also clear of 2 other threat(s), nearest minecraft:creeper at 11.4 blocks" when others are around. */
 	private static String clearOf(List<Other> others) {
 		if (others.isEmpty()) return "";
 		Other nearest = others.get(0);

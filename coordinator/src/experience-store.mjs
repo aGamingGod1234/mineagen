@@ -8,12 +8,12 @@ import { lessonId, validLesson } from './experience-lessons.mjs';
 import { getSwitch } from './switches.mjs';
 
 // Experience that outlives one world: one player profile's lessons, written by the coordinator's own review of
-// deaths and failures (never by the model), and read back in later games by situation. One file per game.
+// deaths and failures (never by the model). One file per game.
 
 export const EXPERIENCE_MODES = Object.freeze(['off', 'lessons']);
 const VERSION = 1;
-// A bound on what one load reads, not a carry window: below it every game is read, so a resumed game is found.
-// Past it, load reads an arbitrary subset (names are hashes) and a resumed game may restart empty.
+// A bound on what one load reads, not a carry window. Past it, load reads an arbitrary subset (names are hashes)
+// and a resumed game may restart empty.
 const MAX_GAME_FILES = 2000;
 const MAX_LESSONS_PER_GAME = 32;
 const MAX_DEATHS_PER_GAME = 64;
@@ -48,10 +48,7 @@ function realPathOf(target) {
 	}
 }
 
-/**
- * Whether `target` is `root` or inside it, compared by whole path components after resolving symlinks, so a sibling
- * named like a prefix (`root-x`, `..data`) is outside and a link that leads into the root is inside.
- */
+/** Compared by whole path components after resolving symlinks, so a sibling named like a prefix (`root-x`, `..data`) is outside. */
 export function isInsideDirectory(target, root) {
 	const path = relative(realPathOf(root), realPathOf(target));
 	return path === '' || !(path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path));
@@ -62,8 +59,7 @@ export function experienceHash(value) {
 }
 
 /**
- * Reads the experience settings from the coordinator's environment. Returns null when experience is off.
- * MINEAGEN_EXPERIENCE=lessons turns it on; MINEAGEN_EXPERIENCE_DIR names a folder outside the checkout (required);
+ * Null when experience is off. MINEAGEN_EXPERIENCE=lessons turns it on; MINEAGEN_EXPERIENCE_DIR names a folder outside the checkout (required);
  * MINEAGEN_EXPERIENCE_PROFILE names the player profile (the player name changes every run, so harnesses set it);
  * MINEAGEN_EXPERIENCE_FROZEN=1 makes the store read-only; MINEAGEN_WORLD_SEED_HASH is this game's seed hash, and
  * MINEAGEN_EXPERIENCE_EXCLUDE_SEEDS a comma list of seed hashes whose lessons never load (the evaluation pool).
@@ -88,7 +84,7 @@ export function experienceSettings(environment = process.env, { checkoutRoot = C
 
 /**
  * Every seed becomes `s1-` plus a salted hash, so a raw seed is never stored. A value already in that form passes
- * through unchanged, which makes the step idempotent: a harness may hash before setting the env.
+ * through unchanged: a harness may hash before setting the env.
  */
 export function normalizeSeedHash(value) {
 	if (typeof value !== 'string' || value.trim().length === 0) return null;
@@ -113,7 +109,7 @@ export class ExperienceStore {
 	}
 	get settings() { return this.#settings; }
 
-	/** Reads every earlier game of this profile once. A missing folder is an empty store; a corrupt file is skipped and counted. */
+	/** A missing folder is an empty store; a corrupt file is skipped and counted. */
 	load() {
 		this.#loaded ??= (async () => {
 			let names = [];
@@ -158,10 +154,7 @@ export class ExperienceStore {
 		return record;
 	}
 
-	/**
-	 * Notes that the death at this time was reviewed in this game. Returns false when it already was (a coordinator
-	 * restart inside the game sees the last death again), so it is not counted twice. Persisted with the game.
-	 */
+	/** Returns false when it already was (a coordinator restart inside the game sees the last death again). */
 	noteDeathReviewed(gameHash, diedAtEpochMs) {
 		requireHash(gameHash);
 		const game = this.#game(gameHash);
@@ -172,10 +165,7 @@ export class ExperienceStore {
 		return true;
 	}
 
-	/**
-	 * Records one occurrence of a lesson in this game: one death, or one time a failure crossed its rule's bar (not
-	 * every failure). Returns the lesson's count in this game.
-	 */
+	/** One occurrence: one death, or one time a failure crossed its rule's bar (not every failure). Returns the lesson's count in this game. */
 	record(gameHash, { id, rule, slots = {}, atEpochMs }) {
 		requireHash(gameHash);
 		if (typeof id !== 'string' || id.length > 160 || typeof rule !== 'string' || !SLOT.test(rule)) throw new TypeError('lesson id and rule are required');
@@ -192,7 +182,7 @@ export class ExperienceStore {
 		return game.lessons[id].count;
 	}
 
-	/** Notes that these lessons reached the model in this game. Returns the ids shown for the first time. */
+	/** Returns the ids shown for the first time. */
 	markShown(gameHash, ids, atEpochMs) {
 		requireHash(gameHash);
 		const game = this.#game(gameHash);
@@ -205,10 +195,7 @@ export class ExperienceStore {
 		return first;
 	}
 
-	/**
-	 * Lessons available in this game: earlier games' lessons and this game's own, each with its evidence counts.
-	 * Carry needs both seeds known, so a lesson can never load on its origin seed or an excluded seed unnoticed.
-	 */
+	/** Carry needs both seeds known, so a lesson can never load on its origin seed or an excluded seed unnoticed. */
 	candidates(gameHash) {
 		requireHash(gameHash);
 		const blocked = new Set(this.#settings.excludedSeedHashes);

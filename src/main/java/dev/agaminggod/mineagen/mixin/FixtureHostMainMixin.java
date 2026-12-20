@@ -7,10 +7,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Intercepts server startup right after Bootstrap and Fabric mod initialization when
- * {@code -Dmineagen.fixtureHostPort} is set, handing the JVM to {@link FixtureServerHost}.
- */
+/** With {@code -Dmineagen.fixtureHostPort} set, hands the JVM to {@link FixtureServerHost} after mod init. */
 @Mixin(Main.class)
 public abstract class FixtureHostMainMixin {
 	@Inject(

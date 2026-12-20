@@ -337,7 +337,7 @@ public final class CombatResultContractVerification {
 			if (y >= 58) blocks.put(new BlockPos(28, y, 28), Blocks.AIR.defaultBlockState());
 		}
 		try {
-			// Local takeoff on the retained basalt cell; the following airborne and landing positions are verbatim D1.
+			// Takeoff on the retained basalt cell; the airborne and landing positions below come from a recorded jump.
 			move(player, new Vec3(26.5D, 57D, 28.5D));
 			set(player, Entity.class, "onGround", true);
 			// Facing the step (+x), as the walk up to it leaves the body; a jump into a walled landing waits for the turn.

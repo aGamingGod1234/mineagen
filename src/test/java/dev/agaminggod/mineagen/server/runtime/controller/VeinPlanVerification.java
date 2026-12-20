@@ -10,8 +10,7 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * mine_vein's choices over known block ids: what belongs to the tree or vein, where the body stands, what it reaches,
- * and what it never breaks. Before mine_vein a tree cost one model call per log (plus a select_tool); the measured
- * gather of 8 logs took 182-222 s. The fixtures count the blocks one mine_vein call plans and reaches.
+ * and what it never breaks.
  */
 public final class VeinPlanVerification {
 	private static int assertions;
@@ -141,10 +140,7 @@ public final class VeinPlanVerification {
 		verifyStepOff();
 	}
 
-	/**
-	 * Playtest 22 Nov: a tunnel ended standing on an iron ore; mine_vein refused it (under the body) and obtain wrote the
-	 * ore off as unreachable. A one-wide tunnel north at y15 over ore at (0,14,0): the only stance is back down the tunnel.
-	 */
+	/** A tunnel that ends standing on an ore: in a one-wide tunnel north at y15 over ore at (0,14,0), the only stance is back down it. */
 	private static void verifyStepOff() {
 		BlockPos ore = new BlockPos(0, 14, 0);
 		java.util.Set<BlockPos> air = new java.util.HashSet<>();

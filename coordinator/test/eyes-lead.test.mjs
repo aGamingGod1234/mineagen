@@ -29,7 +29,6 @@ test('an eye in hand puts the stronghold and End steps ahead of lost Nether prep
 		process.env.MINEAGEN_EYES_HOLD = off;
 		try { assert.deepEqual(openOrder(plan, { open }, at([{ itemId: 'minecraft:ender_eye', count: 10 }])), open); } finally { delete process.env.MINEAGEN_EYES_HOLD; }
 	}
-	// Stronghold seen: the End step leads.
 	const seen = { steps: plan.steps.map(s => s.id === 'stronghold' ? { ...s, status: 'complete' } : s) };
 	assert.equal(openOrder(seen, { open: ['end', ...open] }, at([{ itemId: 'minecraft:ender_eye', count: 10 }]))[0], 'end');
 });

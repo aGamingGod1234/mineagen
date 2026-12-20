@@ -7,7 +7,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
-/** Server-owned end of a POV session; {@code reason} is shown to the operator as written. */
+/** {@code reason} is shown to the operator as written. */
 public record PovStopPayload(long sessionId, String reason) implements CustomPacketPayload {
 	public static final int MAX_REASON_LENGTH = 256;
 	public static final Type<PovStopPayload> TYPE = new Type<>(

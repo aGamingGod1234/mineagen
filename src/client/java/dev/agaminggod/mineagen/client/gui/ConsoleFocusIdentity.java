@@ -3,7 +3,7 @@ package dev.agaminggod.mineagen.client.gui;
 import java.util.Locale;
 import net.minecraft.client.gui.components.AbstractWidget;
 
-/** Stable focus keys survive selected/value text changes during widget rebuilds. */
+/** Focus keys that survive selected/value text changes during widget rebuilds. */
 public final class ConsoleFocusIdentity {
 	private ConsoleFocusIdentity() {
 	}

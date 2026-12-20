@@ -132,7 +132,6 @@ test('rotation: a fresh context gets the whole header; within a context only cha
 	assert.match(second.now.failure, /^break_block TARGET_NOT_VISIBLE: The requested block is not the exact block/);
 	assert.deepEqual(second.now.same, ['intent', 'next', 'valid', 'route', 'options'], 'the intent\'s logs keep the same route and options lines');
 	await views.observe(r, failB);
-	// The latest unresolved failure replaces the earlier one; nothing chooses what to do about it.
 	assert.equal(wake(r, views, model, failB).now.failure, 'break_block TARGET_TOO_FAR: Block is out of reach');
 	model.reset();
 	const rotated = wake(r, views, model, failB);
@@ -248,7 +247,6 @@ test('the retry fact needs one coherent moment: an evicted older observation or 
 	const evicted = views.continuity(r, { observation: queued }).failure;
 	assert.match(evicted, /^navigate_to ON_FIRE/);
 	assert.doesNotMatch(evicted, /newer/, 'an older observation outside the sample cache does not lend its running action to newer results');
-	// A coherent sample whose running action already finished claims nothing either.
 	assert.equal(composeContinuityHeader({ goal: 'g', results: [navigate(6, 'SUCCEEDED', 'ARRIVED'), navigate(11, 'FAILED', 'ON_FIRE')],
 		running: { active: true, actionId: 'nav-6', actionType: 'navigate_to' } }).failure, 'navigate_to ON_FIRE: ON_FIRE');
 });
@@ -375,7 +373,6 @@ test('a wake queued before a craft and delivered after it states the route of th
 	await views.observe(r, queued);
 	assert.match(views.continuity(r, { observation: queued }).route, /^usual next step: obtain furnace /, 'the queued sample before the craft');
 	for (let n = 1; n <= 9; n++) await views.observe(r, sample(n * 1000, items(...kit, ['iron_pickaxe', 1, 5], ['furnace', 1, 6])));
-	// The pickaxe made, the rest of the kit is one trip: its wood first.
 	assert.match(views.continuity(r, { observation: queued }).route, /^usual next step: obtain log count \d+ before going down /,
 		'an older observation outside the sample cache does not lend its inventory to the route');
 	assert.match(views.continuity(r).route, /^usual next step: obtain log count \d+ before going down/);

@@ -56,8 +56,7 @@ public final class GoalSpecCodec {
 			return new GoalSpec(originalRequest, completion, createdAtTick, fingerprint);
 		}
 
-		// Older snapshots had no dimension field. Validate their old fingerprint before
-		// canonicalizing the predicate with the safe overworld compatibility dimension.
+		// Older snapshots had no dimension: check their old fingerprint, then use the overworld.
 		String legacyFingerprint = legacyFingerprint(originalRequest, completion, createdAtTick);
 		String migratedFingerprint = fingerprint(originalRequest, completion, createdAtTick);
 		if (!fingerprint.equals(legacyFingerprint) && !fingerprint.equals(migratedFingerprint)) {

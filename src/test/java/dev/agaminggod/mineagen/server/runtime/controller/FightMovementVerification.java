@@ -148,7 +148,7 @@ public final class FightMovementVerification {
 		CombatPlanning.Refusal refusal = CombatPlanning.refusal(pit, new GridPosition(2, 64, 0), -90.0F);
 		check(refusal != null && refusal.kind() == CombatPlanning.RefusalKind.DROP && refusal.drop() == 5,
 				"the refused step names the 5-block drop instead of standing still silently");
-		// The same pit 3 deep is a legal, damage-free drop for fight and flee (it was 2 before, stricter than the planner).
+		// The same pit 3 deep is a legal, damage-free drop for fight and flee, as for the planner.
 		WalkabilityView shallow = position -> {
 			boolean inPit = position.x() >= 3 && position.x() <= 6 && Math.abs(position.z()) <= 2;
 			return position.y() <= (inPit ? 60 : 63) ? WalkabilityView.Cell.SAFE_SUPPORT : WalkabilityView.Cell.CLEAR;
@@ -321,8 +321,8 @@ public final class FightMovementVerification {
 	}
 
 	private static void verifyHazardEntry() {
-		// The input is terrain contact (HazardExits.contact), null for none or for a fire-immune body. Burning from a blaze
-		// or a flaming arrow on dry ground is no contact: the same rule for every action, fight and flee included.
+		// The input is terrain contact (HazardExits.contact), null for none or a fire-immune body; burning from a blaze or
+		// a flaming arrow on dry ground is no contact.
 		HazardEntry fight = new HazardEntry();
 		check(fight.observe((HazardExits.Contact) null) == null && fight.observe((HazardExits.Contact) null) == null,
 				"dry ground never stops a fight, burning or not (an arrow or blaze ignition is not terrain)");
@@ -606,7 +606,7 @@ public final class FightMovementVerification {
 				"the cell behind the body and the one above the head are not (no closeness allowance)");
 	}
 
-	/** B1: all fights share one 2 ms combat allowance per tick; a slice charges what it used and stops at the rest. */
+	/** All fights share one 2 ms combat allowance per tick; a slice charges what it used and stops at the rest. */
 	private static void verifyCombatAllowance() {
 		long[] now = {0L};
 		ServerPathPlanner.TickBudget budget = new ServerPathPlanner.TickBudget(8_192, 40_000_000L, () -> now[0]);
@@ -697,7 +697,7 @@ public final class FightMovementVerification {
 				"ground running on into unloaded chunks at x 10 is not proof of unreachable (was UNREACHABLE)");
 	}
 
-	/** F5: the knockback margin also holds a planned route step, without outlawing the route's legal gap jumps. */
+	/** The knockback margin also holds a planned route step, without outlawing the route's legal gap jumps. */
 	private static void verifyRouteMargin() {
 		WalkabilityView rim = position -> {
 			if (position.z() == 1 && position.x() >= 1 && position.x() <= 9 && position.y() == 63) return WalkabilityView.Cell.HAZARD;
@@ -745,7 +745,7 @@ public final class FightMovementVerification {
 		check(gapLava != null && gapLava.kind() == CombatPlanning.RefusalKind.HAZARD, "a gap jump over lava is held under knockback");
 	}
 
-	/** F3: a named fight ends with its target; going on needs the model's continueWithAttackers:true or a policy. */
+	/** A named fight ends with its target; going on needs the model's continueWithAttackers:true or a policy. */
 	private static void verifyFollowThroughOptIn() {
 		check(!CombatPlanning.followThrough(null, CombatPlanning.TargetPolicy.NAMED),
 				"omitted, a named fight stops when its target dies (it swung 8x at a second zombie the model never named)");

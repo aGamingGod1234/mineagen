@@ -48,7 +48,6 @@ test('POSIX launcher settles the recording on a close after its stop, or on noth
 	const closed = '[01:39:48] [Server thread/INFO]: Successfully closed replay agent\n';
 	const gone = '[01:39:48] [Server thread/INFO]: System chat: No player was found\n';
 	const files = ['./recordings/players/agent/2026-11-25--01-37-18.zip'];
-	// Stopped by the launcher's command.
 	assert.deepEqual(replayState(start, start.length), { settled: false, saved: false, files: [] });
 	assert.deepEqual(replayState(start + save + saved + closed, start.length), { settled: true, saved: true, files });
 	// The agent left (a stopped attempt) and its save is still running when the command finds nobody: wait for the close.

@@ -213,10 +213,7 @@ public final class CoordinatorStartupSmokeVerification {
 		}
 	}
 
-	/**
-	 * identities: every process observed, including unrelated host Node processes that share the staged image through a
-	 * hardlink; owned: only the recorded coordinator root and its descendants, the ones cleanup waits for.
-	 */
+	/** identities: every process seen, unrelated hardlink sharers included; owned: the coordinator tree cleanup waits for. */
 	private record CleanupEvidence(String observations, List<CoordinatorProcessOwnership.ProcessIdentity> identities,
 			List<CoordinatorProcessOwnership.ProcessIdentity> owned) {
 	}
@@ -652,14 +649,9 @@ public final class CoordinatorStartupSmokeVerification {
 	}
 
 	/**
-	 * Deletes the staged tree once the coordinator processes that ran from it (the recorded root and its descendants)
-	 * are gone; unrelated host Node processes sharing the image are never waited for. Windows can hold a sharing lock
-	 * on an exited node.exe for several seconds (CI saw the lock outlast a 2 s window with every observed process
-	 * already exited), so cleanup first waits for each coordinator process to exit, then retries each path for
-	 * {@link #DELETE_WINDOW_SECONDS}.
-	 * A file still locked after that, when processes were observed and all have exited, is quarantined (see
-	 * {@link #quarantine}) rather than failing CI; a process still alive is a real leak and fails, and a cleanup that
-	 * observed no process stays strict.
+	 * Deletes the staged tree once the coordinator's own processes exit. Windows can hold a lock on an exited node.exe for
+	 * seconds, so each path is retried for {@link #DELETE_WINDOW_SECONDS}, then quarantined (see {@link #quarantine});
+	 * a process still alive is a leak and fails.
 	 */
 	private static void deleteTree(Path root, List<CoordinatorProcessOwnership.ProcessIdentity> identities) throws IOException {
 		if (!Files.exists(root)) return;
@@ -743,11 +735,8 @@ public final class CoordinatorStartupSmokeVerification {
 	}
 
 	/**
-	 * A file still locked after the delete window, with every observed process gone, on a GitHub runner: renamed into a
-	 * quarantine folder under RUNNER_TEMP (the runner empties it after the job), or under the JVM temp folder when
-	 * RUNNER_TEMP is on another volume, since only a rename on the same volume works on a locked file. If even the rename
-	 * is refused, the file is left where it is: the hosted runner is discarded after the job, so a leftover file there
-	 * is not a product fault. Off a runner the original failure stands.
+	 * On a GitHub runner, renames a still-locked file into a quarantine folder on its own volume (only a same-volume rename
+	 * works on a locked file), or leaves it, since the runner is discarded after the job. Off a runner the failure stands.
 	 */
 	private static boolean quarantine(Path path, java.nio.file.FileSystemException failure) throws IOException {
 		if (!"true".equals(System.getenv("GITHUB_ACTIONS"))) throw failure;
@@ -797,8 +786,7 @@ public final class CoordinatorStartupSmokeVerification {
 					nextLog = now + java.util.concurrent.TimeUnit.SECONDS.toNanos(1L);
 				}
 				if (now >= deadline) {
-					// Only a cleanup that observed the processes (and saw them all exit) may quarantine; one that observed none
-					// cannot tell a lingering lock from a live holder, so it stays strict.
+					// Only a cleanup that saw its processes exit may quarantine; with none observed, a lock may be a live holder.
 					var alive = identities.stream().filter(CoordinatorProcessOwnership.ProcessIdentity::isAlive).toList();
 					if (identities.isEmpty() || !alive.isEmpty() || Files.isDirectory(path)) throw exception;
 					return quarantine(path, exception);

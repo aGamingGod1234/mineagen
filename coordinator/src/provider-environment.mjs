@@ -64,10 +64,7 @@ const OS_BOOTSTRAP_ENVIRONMENT_VARIABLES = Object.freeze([
 
 const PROXY_ENVIRONMENT_VARIABLES = Object.freeze(['ALL_PROXY', 'HTTP_PROXY', 'HTTPS_PROXY']);
 
-/**
- * Builds the complete environment for one model-provider process. Starting from an allowlist prevents unrelated
- * coordinator and voice credentials from crossing the provider trust boundary.
- */
+/** Starting from an allowlist keeps unrelated coordinator and voice credentials from crossing the provider trust boundary. */
 export function createProviderChildEnvironment(provider, environment = process.env, configuredBridgeSecretName = null, options = {}) {
 	const normalizedProvider = requireProvider(provider);
 	if (environment === null || typeof environment !== 'object' || Array.isArray(environment)) {
@@ -135,10 +132,7 @@ export function environmentValue(environment, name) {
 	return null;
 }
 
-/**
- * Resolves a command name the way the OS would: an explicit path must exist, a bare name is searched on PATH
- * (with PATHEXT on Windows). Returns null when nothing matches so callers can report "not installed" instead of spawning.
- */
+/** Returns null when nothing matches so callers can report "not installed" instead of spawning. */
 export function findExecutableOnPath(name, environment, { platform = process.platform, existsSync = nodeExistsSync, extensions = null } = {}) {
 	if (typeof name !== 'string' || name.trim().length === 0) return null;
 	const windows = platform === 'win32';
@@ -159,10 +153,7 @@ export function findExecutableOnPath(name, environment, { platform = process.pla
 	return null;
 }
 
-/**
- * npm on Windows installs `<name>.cmd` shims that Node cannot spawn directly. The package itself lives beside the shim
- * in `node_modules`, so its JavaScript entrypoint can be run through this Node instead.
- */
+/** npm's Windows `<name>.cmd` shims cannot be spawned directly, so the package's JavaScript entrypoint beside them runs through this Node. */
 export function findNpmEntrypointBesideShim(name, entrypointSegments, environment, { platform = process.platform, existsSync = nodeExistsSync } = {}) {
 	if (platform !== 'win32' || !Array.isArray(entrypointSegments) || entrypointSegments.length === 0) return null;
 	const shim = findExecutableOnPath(name, environment, { platform, existsSync, extensions: ['.cmd'] });

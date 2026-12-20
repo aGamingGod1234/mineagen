@@ -16,10 +16,8 @@ public final class BrinkGuardVerification {
 
 	public static int verify() {
 		int assertions = 0;
-		// A netherrack ledge (floor top y 64) for z <= 0. South of it (z >= 1) the ground drops: a lava sea at y 51 below
-		// x >= 0, a stone floor at y 60 (a 4-block fall) below x == -1, a floor at y 54 (a 10-block fall) below x == -2,
-		// and nothing at all below x == -3 (the void). Cells nobody has seen are at x == -4. A body centred at x + 0.5 is
-		// over column x alone.
+		// A netherrack ledge (floor top y 64) for z <= 0. South of it (z >= 1): lava at y 51 under x >= 0, a 4-block fall at
+		// x == -1, a 10-block fall at x == -2, the void at x == -3 and unseen cells at x == -4.
 		WalkabilityView world = position -> {
 			int x = position.x(), y = position.y(), z = position.z();
 			if (x == -4 && z >= 1) return WalkabilityView.Cell.UNLOADED;
@@ -51,7 +49,7 @@ public final class BrinkGuardVerification {
 		BrinkGuard.Fall unseen = BrinkGuard.fall(world, body(-3.5D, 1.5D), -64, voids, 0.0D, 20.0D);
 		check(unseen != null && unseen.unknown(), "a column nobody has seen is a drop of unknown depth, not a known lethal one");
 		assertions++;
-		// NE-LAVA-2: the body's own jump is refused for a landing no one means to make; an unseen bottom only in the Nether.
+		// The body's own jump is refused for a landing no one means to make; an unseen bottom only in the Nether.
 		check(BrinkGuard.refusedForEverySource(new BrinkGuard.Fall("lava", 5), false, false), "a jump into seen lava is refused for any input");
 		assertions++;
 		check(BrinkGuard.refusedForEverySource(new BrinkGuard.Fall("drop", 30), false, false), "so is a jump off a known killing fall");
@@ -96,8 +94,7 @@ public final class BrinkGuardVerification {
 		check(!BrinkGuard.levelFooting(world, -3.5D, 64.0D, -0.5D, new double[]{0, 1}), "a brace cannot lean onto unseen footing");
 		assertions += 3;
 
-		// A jump's reach: a sprint jump from a standstill covers about 3 to 4 blocks, a walking one about 2, a standing
-		// one with no keys none (a pillar jump), so the landing judged is where the body would come down.
+		// The landing judged is where a jump comes down: about 3 to 4 blocks sprinting, 2 walking, none standing still.
 		double[] east = {1.0D, 0.0D}, still = {0.0D, 0.0D};
 		double sprintJump = BrinkGuard.jumpDisplacement(0.0D, 0.0D, east, true, BrinkGuard.JUMP_AIR_TICKS)[0];
 		double walkJump = BrinkGuard.jumpDisplacement(0.0D, 0.0D, east, false, BrinkGuard.JUMP_AIR_TICKS)[0];
@@ -136,9 +133,8 @@ public final class BrinkGuardVerification {
 	}
 
 	/**
-	 * #329: a commanded move in the Nether steps off an edge whose bottom it has not seen only onto its own planned
-	 * landing (at most 3 lower and 1.5 across). A navigate destination anywhere lower let the body walk off a lip over the
-	 * lava sea on the way to a fortress far below.
+	 * A commanded move in the Nether steps off an edge with an unseen bottom only onto its own planned landing (at most 3
+	 * lower and 1.5 across), not toward any lower destination such as a fortress across the lava sea.
 	 */
 	private static int verifyUnseenDropLanding() {
 		Vec3 feet = new Vec3(0.5D, 64.0D, 0.5D);
@@ -260,10 +256,8 @@ public final class BrinkGuardVerification {
 	}
 
 	/**
-	 * NE-LAVA-1: defend's wall-in stands still under a blaze's fire. A fortress bridge three wide (z -1..1, floor top y 64)
-	 * over a 40-block drop into the lava sea refuses its edge columns and allows its middle; a one-wide bridge refuses
-	 * everywhere; the same floor between walls (a corridor) allows every column. The inland stand from an edge column is
-	 * the bridge's middle, and a one-wide bridge has none.
+	 * Defend's wall-in stands still under blaze fire: a three-wide bridge over the lava sea allows only its middle, a
+	 * one-wide bridge nothing, and a walled corridor every column.
 	 */
 	private static int verifyWallInFooting() {
 		WalkabilityView bridge = deck(1, false), narrow = deck(0, false), corridor = deck(1, true);

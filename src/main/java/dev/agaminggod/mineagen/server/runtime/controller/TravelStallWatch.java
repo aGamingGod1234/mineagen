@@ -1,15 +1,8 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 /**
- * travel_to's stall watchdog: feet that move under a block in {@link #WINDOW_TICKS} ticks, with no block placed or
- * mined in that time, end the trip with STALLED_IN_PLACE instead of cycling through failed legs and looks until the
- * trip's 60 s no-closer limit. Digging and building count apart from standing still: a body tunnelling, bridging or
- * pillaring moves slowly between blocks, and a hard block can take longer than the window to mine, so a placed block or
- * a tick of mining restarts the window. The window counts the trip's own ticks, so a reflex pause or server lag does
- * not trip it; {@link #reset} restarts it where the trip lets the body stand on purpose (a fight, the portal wait) or
- * hands the body to a dig_to staircase, which has its own stuck stops. The first stall at a spot, with build on and
- * walking legs still to fail before the trip would build, turns the trip to building there instead of stopping
- * ({@link #buildFirst}); a second stall stops it.
+ * travel_to's stall watchdog: feet that move under a block in {@link #WINDOW_TICKS} with no block placed or mined end
+ * the trip as STALLED_IN_PLACE; placing or mining restarts the window, since tunnelling and bridging move slowly.
  */
 final class TravelStallWatch {
 	/** Feet this far from where the window started (any direction: a pillar or a staircase moves up or down) are moving. */
@@ -25,11 +18,7 @@ final class TravelStallWatch {
 	private long lastWork;
 	private long workHolds;
 
-	/**
-	 * Whether a stall turns the trip to building instead of stopping it: building is allowed and not refused, the trip
-	 * has not reached its failed-leg count for building, it is walking legs or looking (not already building), and the
-	 * body is at least a block from where an earlier stall did the same.
-	 */
+	/** A stall turns the trip to building when allowed, not yet due, walking, and a block from the last such turn. */
 	static boolean buildFirst(boolean build, boolean buildRefused, boolean buildingDue, boolean walking, double fromLastTurn) {
 		return build && !buildRefused && !buildingDue && walking && fromLastTurn >= MOVE_BLOCKS;
 	}
@@ -43,10 +32,7 @@ final class TravelStallWatch {
 		anchored = false;
 	}
 
-	/**
-	 * One trip tick: {@code work} is a count the trip raises whenever the body places a block or mines (any increase is
-	 * work since the last tick).
-	 */
+	/** One trip tick; {@code work} is a count the trip raises whenever the body places a block or mines. */
 	Verdict observe(long tick, double x, double y, double z, long work) {
 		if (!anchored || moved(x, y, z) >= MOVE_BLOCKS) {
 			anchored = true;

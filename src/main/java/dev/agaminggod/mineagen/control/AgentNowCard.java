@@ -6,13 +6,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/**
- * What the control center's "Now" card says about one agent: its state and how long it has lasted, then what most
- * needs the player's eye (warnings, the last error), then what it is doing, its last decision and its queue. Rows are
- * in that order so a short card keeps the most important ones. Kept free of client types so it is verified headless.
- */
+/** The control center's "Now" card, rows most important first. Free of client types so it is tested headless. */
 public final class AgentNowCard {
-	/** Below this much model allowance left the card warns: a run that stops for allowance looks like a stuck bot. */
+	/** The card warns at this much allowance used: a run that stops for allowance looks like a stuck bot. */
 	public static final double ALLOWANCE_WARNING_PERCENT = 80.0D;
 
 	public enum Kind { STATE, WARNING, ERROR, DOING, DECISION, QUEUED }
@@ -26,7 +22,6 @@ public final class AgentNowCard {
 		}
 	}
 
-	/** The parts of the coordinator's live task view the card reads; empty when none has arrived for this agent. */
 	public record Live(String doing, String decision, double allowanceUsedPercent, boolean awaitingConfirmation) {
 		public static final Live NONE = new Live("", "", -1.0D, false);
 
@@ -39,7 +34,7 @@ public final class AgentNowCard {
 			this(doing, decision, allowanceUsedPercent, false);
 		}
 
-		/** Reads a view validated by {@link LiveTaskViewData#parse}; any shape it does not expect reads as absent. */
+		/** Any shape it does not expect reads as absent. */
 		public static Live from(JsonObject view) {
 			if (view == null || view.size() == 0) return NONE;
 			return new Live(doing(view), decision(view), allowance(view), string(view, "waiting").equals("operator_confirmation"));
@@ -86,7 +81,6 @@ public final class AgentNowCard {
 					double value = window.get("usedPercent").getAsDouble();
 					if (Double.isFinite(value)) used = Math.max(used, value);
 				} catch (RuntimeException ignored) {
-					// not a number: no warning from this window
 				}
 			}
 			return used;
@@ -102,23 +96,18 @@ public final class AgentNowCard {
 		}
 	}
 
-	/** The state row while the agent's finished goal waits for the operator's confirmation. */
 	public static final String WAITING_FOR_CONFIRMATION = "Waiting for your confirmation";
 
 	private AgentNowCard() {
 	}
 
-	/**
-	 * The card's rows for {@code agent}, whose state has lasted {@code stateMs} (negative when unknown), most important
-	 * first.
-	 */
+	/** Rows for {@code agent}, most important first; {@code stateMs} is negative when unknown. */
 	public static List<Row> rows(AgentControlAgent agent, long stateMs, Live live) {
 		Objects.requireNonNull(agent, "agent must not be null");
 		Live view = live == null ? Live.NONE : live;
 		List<Row> rows = new ArrayList<>();
 		AgentControlPresentation.StateCue cue = AgentControlPresentation.stateCue(agent.state());
-		// The server shows a deciding agent as PLANNING (or STARTING between actions); while its finished goal waits for
-		// confirmation (the coordinator's task view says so) it is not deciding, so it says what it waits for instead.
+		// A deciding agent whose finished goal waits for confirmation is not deciding, so it says what it waits for.
 		String state = AgentControlPresentation.stateLabel(agent.withAwaitingConfirmation(view.awaitingConfirmation() || agent.awaitingConfirmation()));
 		rows.add(new Row(Kind.STATE, "", stateMs >= 0 ? state + " · " + duration(stateMs) : state, cue.tone()));
 		boolean dead = cue == AgentControlPresentation.StateCue.DEAD;

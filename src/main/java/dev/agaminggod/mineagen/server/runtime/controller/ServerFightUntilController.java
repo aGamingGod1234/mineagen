@@ -48,24 +48,9 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Model-chosen fight_until: fights one mob type until the inventory holds untilCount of untilItem. Each engagement is
- * an ordinary fight_target (melee) or use_ranged untilDead (bow) at the nearest seen target of that type inside the
- * area, with the same aim, reach, timing and pickup those actions have. Between engagements the body walks back to the
- * model's spot (when one was given). It stops at the count, at timeoutMs, at fleeAtHealth, on new lava contact, when a
- * bow-only skill runs out of arrows or bow, when no target was seen for 30 s (after a kill, outside blazes, roof:true and roaming enderman hunts,
- * once a look around of 3 to 5 s finds none left; {@link AreaCleared}), when two engagements in a row fail with the same reason, or when the model
- * cancels. Fire alone does not hand back: as a player plays blazes, the body steps off a
- * fire block and fights on while it burns; with a shield in the offhand it lowers the weapon and raises the shield
- * toward a shot it sees flying at it (vanilla blocking: activation delay, front arc), then fights on.
- *
- * <p>fight_target and use_ranged with untilItem+untilCount run this engine too: the model's named target is fought
- * first and its type is the mob. roof:true (endermen only) first builds a one-cell shelter with carried blocks: two-high
- * walls on three sides, a roof, and a two-high doorway toward the enderman with a lintel block over it (placed from
- * outside, where its face can be seen). A 2.9-block-tall enderman fits neither the cell nor the doorway, so from the
- * cell's middle it stays out of its melee reach while the body's longer reach hits it in the doorway (vanilla). Vanilla
- * counts a stare only when the enderman's eyes see the body's column at their own height, which a roof hides, so the
- * body steps two cells out under open sky to stare a calm enderman hostile, walks back in and swings in place. After a
- * kill it walks out to the drop and back, as a player does.
+ * Model-chosen fight_until, and count-mode fight_target / use_ranged: ordinary engagements against one mob type until
+ * untilCount of untilItem is held. roof:true fights endermen from a one-cell shelter: a 2.9-block enderman fits neither
+ * the cell nor its two-high doorway, so the body's longer reach hits it there while it cannot hit back.
  */
 public final class ServerFightUntilController implements ServerController {
 	public static final long DEFAULT_TIMEOUT_MS = 180_000L;
@@ -73,15 +58,10 @@ public final class ServerFightUntilController implements ServerController {
 	public static final double DEFAULT_RADIUS = 24.0D;
 	public static final float DEFAULT_FLEE_AT_HEALTH = 6.0F;
 	static final long NO_TARGET_MS = 30_000L;
-	/**
-	 * The shield turns to a seen shot that lands within this (a blaze fireball crosses 10 blocks in about a second). 1.5 s,
-	 * not 1.0: a vanilla shield blocks only 5 ticks after it is raised, and d41 platform fixture bodies burned 10-20 s a
-	 * trial from unblocked fireballs with no fire block touched.
-	 */
+	/** A blaze fireball crosses 10 blocks in about a second; a vanilla shield blocks only 5 ticks after it is raised. */
 	static final double GUARD_SHOT_S = 1.5D;
 	/** It stays toward that line this many ticks after the last inbound shot (a blaze volley is three shots in 0.6 s). */
 	static final long GUARD_HOLD_TICKS = 12L;
-	/** How long the body looks toward a kill for a drop it did not see fall (a turn and a glance). */
 	static final long DROP_LOOK_MS = 1_500L;
 	/** One engagement's own limit; it is then re-chosen (weapon and target) like a player re-reads the fight. */
 	static final long MELEE_SEGMENT_MS = 30_000L;
@@ -118,8 +98,8 @@ public final class ServerFightUntilController implements ServerController {
 	/** After a roofed kill, the drops have this long to fall and be picked up from inside. */
 	static final long SETTLE_MS = 1_500L;
 	/**
-	 * An angry enderman farther than this is awaited where the body stands rather than chased: it walks or teleports to
-	 * its target itself (vanilla), and a chase across a warped forest runs past lava lips.
+	 * An angry enderman farther than this is awaited, not chased: it comes to its target itself, and a chase runs past
+	 * lava lips.
 	 */
 	static final double ENDER_HOLD_RANGE = 5.0D;
 	/** The perch: blocks up (feet above a 2.9-block enderman's reach), and how long the climb may take (ticks). */
@@ -129,19 +109,11 @@ public final class ServerFightUntilController implements ServerController {
 	static final long ENDER_HOLD_MS = 8_000L;
 	/** An attacker that hit the body this recently is turned to even when out of view (the hurt tilt and its scream). */
 	static final int HURT_TURN_TICKS = 60;
-	/**
-	 * Hunt (endermen, open ground, no spot): with none sensed in the area, the body walks to where it last saw one. A
-	 * sighting counts out to this range (the body's own view: cone and a clear line), lasts this long, and is reached
-	 * within HUNT_ARRIVE blocks; one reached with no enderman seen there is forgotten.
-	 */
+	/** How far a hunt sighting counts (view cone and a clear line); one reached with no enderman there is forgotten. */
 	static final double SIGHT_RANGE = 96.0D;
 	static final long SIGHTING_MS = 120_000L;
 	static final double HUNT_ARRIVE = 3.0D;
-	/**
-	 * Calm endermen this far off are stared at from where the body stands when none is in the area (vanilla's enderman
-	 * looks for staring players out to its 64-block follow range): a player provokes the one on a shelf or across lava
-	 * and lets it come. Real games ended such hunts NO_TARGET_SEEN with the enderman in view outside the area.
-	 */
+	/** Vanilla endermen look for staring players out to their 64-block follow range. */
 	static final double STARE_RANGE = 64.0D;
 	/** Below this health the body provokes no enderman from afar. */
 	static final float STARE_MIN_HEALTH = 14.0F;
@@ -170,7 +142,7 @@ public final class ServerFightUntilController implements ServerController {
 		return untilItemId.equals(dropItem);
 	}
 
-	/** The fight.fullIds switch, read per call (on unless -Dmineagen.fight.fullIds=false). */
+	/** Read per call; on unless -Dmineagen.fight.fullIds=false. */
 	static boolean fullIds() {
 		return dev.agaminggod.mineagen.server.Switches.get("fight.fullIds");
 	}
@@ -178,10 +150,9 @@ public final class ServerFightUntilController implements ServerController {
 	private final Weapon weapon;
 	private final boolean collect;
 	/**
-	 * collect:false (ExamplePlayer, Oct 29): drops wait while a hostile is within {@link KillDropCollector#CLEAR_RANGE} blocks; once
-	 * none is, the body walks out to the seen counted drops (ledges too) and back to where it stood.
+	 * collect:false: drops wait until no hostile is within {@link KillDropCollector#CLEAR_RANGE}. Not final: a roof that
+	 * falls back collects as the open-ground fight does.
 	 */
-	/** Not final: a roof that falls back to the open-ground fight (K11) collects when clear as that fight does. */
 	private boolean collectWhenClear;
 	private KillDropCollector clearCollector;
 	private ServerNavigationController clearWalk;
@@ -198,18 +169,17 @@ public final class ServerFightUntilController implements ServerController {
 	private long clearCheckedTick = -1L;
 	private String clearBlockerNow;
 	private final float fleeAtHealth;
-	/** The model's spot; cleared when a roof falls back (K11), since with roof:true it was the shelter site. */
+	/** The model's spot; cleared when a roof falls back, since with roof:true it was the shelter site. */
 	private Vec3 spot;
 	/** In forest mode with roof:true, the model's spot: the area's centre while the shelter waits for contact. */
 	private Vec3 forestCenter;
 	private final double radius;
 	private final long timeoutMs;
-	/** Count mode: the model's own fight_target / use_ranged options, kept for every engagement. */
 	private final CountFightChoices choices;
 	private final ElapsedTimeAccumulator elapsedTime;
 	private final HazardEntry hazard = new HazardEntry();
 	private final Map<UUID, Long> excluded = new HashMap<>();
-	/** Mobs a sword approach found out of reach, passed over until they or the body move (on by default; {@link UnreachableTargets}). */
+	/** Passed over until they or the body move ({@link UnreachableTargets}). */
 	private final UnreachableTargets unreachable = UnreachableTargets.fromProperty();
 	private final Map<String, Integer> endings = new LinkedHashMap<>();
 	/** Hurts the body took, by damage kind and what the body was doing (shield, sword, bow, move, idle). */
@@ -241,11 +211,7 @@ public final class ServerFightUntilController implements ServerController {
 	private boolean clearDropsWaiting;
 	/** The shield arm and fire footwork share one combat input lease, held only while they act. */
 	private final CombatInputLease guardInput = new CombatInputLease();
-	/**
-	 * The crouch the model's sneak:true holds for the whole call (holdCrouch). It sits under navigation (100) and combat
-	 * (200), so a sword engagement, walk, guard or ledge step that drives the keys wins (each crouches itself), and the
-	 * stance fills every tick nobody drives: a bow draw (the volley has no key lease), waits, looks, a pickup at the drop.
-	 */
+	/** Below navigation (100) and combat (200): whatever drives the keys wins and crouches itself. */
 	static final int STANCE_PRIORITY = 50;
 	private final CombatInputLease stanceInput = new CombatInputLease(STANCE_PRIORITY);
 	private boolean guardHeld;
@@ -279,15 +245,12 @@ public final class ServerFightUntilController implements ServerController {
 	private long recoverLookUntilMs = -1L;
 	private float recoverLookYaw;
 	private long recoverMs;
-	/** Fixture A/B switch (-Dmineagen.fight.recover=false); on by default. */
+	/** The fight.recover switch (-Dmineagen.fight.recover=false turns it off); on by default. */
 	static final boolean RECOVER = dev.agaminggod.mineagen.server.Switches.get("fight.recover");
 	static final boolean BLAZE_SURVIVAL = dev.agaminggod.mineagen.server.Switches.get("fight.blazeSurvival");
 	/**
-	 * fight.shelterStare (default off): a roofed enderman hunt with no enderman in its area provokes a calm one the body
-	 * sees up to STARE_RANGE off, one at a time, from the open cell outside the doorway, then waits in the cell for it to
-	 * come to the doorway, where a 2.9-tall enderman can neither see nor reach the body. With none in view it looks
-	 * around from that open cell. Main waited in the cell for one to wander within the area and handed back
-	 * NO_TARGET_SEEN after 30 s: 0 kills on all five warped-forest save points (9 Dec smoke), with endermen seen 51 blocks off.
+	 * fight.shelterStare (off by default): a roofed hunt with none in its area stares a calm one hostile from outside the
+	 * doorway, then waits in the cell.
 	 */
 	static boolean SHELTER_STARE = dev.agaminggod.mineagen.server.Switches.get("fight.shelterStare");
 	/** Calm endermen stared at from the shelter, and the times the body stepped out to look for one. */
@@ -296,35 +259,27 @@ public final class ServerFightUntilController implements ServerController {
 	private UUID shelterStared;
 	private boolean shelterLooking;
 	/**
-	 * fight.huntHop (default off): a roof-asked enderman hunt outside forest mode that would hand back NO_TARGET_SEEN
-	 * hops instead, up to HuntHop.MAX_HOPS times, to known ground toward the last enderman seen, the last one heard, or
-	 * walked ground not hunted from yet, and hunts from there (a new shelter when blocks allow). On the warped save points
-	 * 55% of hunting time was standing with no enderman seen or heard (10 Dec cause look).
+	 * fight.huntHop (off by default): a roofed hunt that would hand back NO_TARGET_SEEN hops to known ground toward the
+	 * last enderman seen or heard.
 	 */
 	static boolean HUNT_HOP = dev.agaminggod.mineagen.server.Switches.get("fight.huntHop");
 	/**
-	 * fight.huntHopWide (default off, with fight.huntHop): a hop that moved under 2 blocks does not count against the 6-hop
-	 * cap (12 tries in all), and with no new ground left the spots already hunted from are fair again (endermen wander
-	 * back). Round 1 (10 Dec): 91 of 157 hop calls ended "no known ground to hop to", 41 at the cap.
+	 * fight.huntHopWide (off by default): hops under 2 blocks do not count, and hunted spots become fair again (endermen
+	 * wander back).
 	 */
 	static boolean HUNT_HOP_WIDE = dev.agaminggod.mineagen.server.Switches.get("fight.huntHopWide");
 	/**
-	 * fight.huntHopSound (default off, with fight.huntHop): sound hops read enderman sounds by their sound id; mob sounds
-	 * mostly come with no entity attached, so round 1 made 0 sound hops of 405.
+	 * fight.huntHopSound (off by default): enderman sounds are read by sound id, since mob sounds mostly carry no entity.
 	 */
 	static boolean HUNT_HOP_SOUND = dev.agaminggod.mineagen.server.Switches.get("fight.huntHopSound");
 	/**
-	 * fight.hopShelterReturn (default off, with fight.huntHop): a hop-hunt never fights on open ground with a standing
-	 * shelter near. A hop cut short by an enderman goes back into the shelter it left (within 16 blocks), else builds one
-	 * where it stands; a shelter that fails to build hops on instead of the open-ground fight while hops are left. Round 1:
-	 * 3 of 5 enderman deaths on the hop arm fought on open ground after a roof failed or a hop was cut short.
+	 * fight.hopShelterReturn (off by default): a hop-hunt with a standing shelter within 16 blocks goes back in or builds
+	 * one, never fighting in the open.
 	 */
 	static boolean HOP_SHELTER_RETURN = dev.agaminggod.mineagen.server.Switches.get("fight.hopShelterReturn");
 	/**
-	 * fight.hopFirmSite (default off, with fight.huntHop): a hop-hunt builds its shelter only where the whole of it fits on
-	 * firm, seen ground (chooseSite); with no such site within 2 blocks it hops to new ground first. Building at the start
-	 * cell anyway walled the way in: in the fifth hop rooms (11 Dec) 85 of 92 hops that never left their cell started
-	 * inside a half-built shelter at a bridge or tunnel end whose only opening faced a drop.
+	 * fight.hopFirmSite (off by default): a hop-hunt builds only where the whole shelter fits on firm seen ground, else
+	 * hops on first.
 	 */
 	static boolean HOP_FIRM_SITE = dev.agaminggod.mineagen.server.Switches.get("fight.hopFirmSite");
 	private int hopNoSite;
@@ -373,7 +328,7 @@ public final class ServerFightUntilController implements ServerController {
 	private ServerController melee;
 	private ServerTransactionAdapter.ActiveTransaction volley;
 	private ServerNavigationController walk;
-	/** The look-around turn while no target is seen: a player turns to find the next mob, it is never seen through the back of the head. */
+	/** The look-around turn while no target is seen, as a player turns to find the next mob. */
 	private ServerLookController look;
 	private int lookStep;
 	private int walkFailures;
@@ -381,9 +336,8 @@ public final class ServerFightUntilController implements ServerController {
 	/** Which call runs the engine: fight_until, or fight_target / use_ranged in count mode. */
 	private final String via;
 	private LivingEntity firstTarget;
-	/** roof:true until the shelter fails with ROOF_NOT_BUILT or its site walks fail (K11); then the open-ground fight, for good. */
+	/** roof:true until the shelter fails with ROOF_NOT_BUILT or its site walks fail; then the open-ground fight. */
 	private boolean roof;
-	/** Why the roof fell back to the open-ground fight, or null. */
 	private String roofFellBack;
 	private final Roofing roofing;
 	private boolean roofed;
@@ -519,7 +473,7 @@ public final class ServerFightUntilController implements ServerController {
 		roofAsked = roof;
 		if (WarpedForestHunt.applies(mob == McEntityTypes.ENDERMAN, "minecraft:ender_pearl".equals(untilItemId), choices.mayMove(), choices.sneak(),
 				WarpedForestHunt.biomeAt(player))) {
-			// Open ground first; a requested roof waits for the first calm enderman (its spot named the shelter site, as in K11).
+			// Open ground first; a requested roof waits for the first calm enderman (its spot named the shelter site).
 			forest = new WarpedForestHunt(player.position());
 			forest.mayModify(this::mayModify);
 			roofWanted = roof;
@@ -538,12 +492,7 @@ public final class ServerFightUntilController implements ServerController {
 		return result;
 	}
 
-	/**
-	 * sneak:true holds the crouch for the whole call: every part that drives the keys crouches itself (sword, guard,
-	 * navigation walks, drop pickups), and this low-priority lease keeps the crouch on every other tick (a bow draw,
-	 * between engagements, looking around, waiting on a target). Its view and slot are refreshed each tick so it never
-	 * turns the body back when it becomes the winning lease.
-	 */
+	/** Keeps the crouch on ticks nobody drives; view and slot refresh so winning the lease never turns the body. */
 	private void holdCrouch(ServerPlayer player, TickResult result) {
 		if (finished != null || result.state() != State.RUNNING || !choices.sneak()) { stanceInput.release(); return; }
 		stanceInput.apply(player, new AgentInputState(0.0F, 0.0F, false, true, false, false, false, player.getYRot(), player.getXRot(),
@@ -648,8 +597,8 @@ public final class ServerFightUntilController implements ServerController {
 		}
 
 		if (volley != null && current != null && !current.isDeadOrDying()) {
-			// A bow drawn at a hovering blaze while another hits from sword reach (live d41 platform: four punches at 3.1
-			// a hit while the body aimed past them): as a player, put the bow down and swing at the one in reach.
+			// A bow drawn at a hovering blaze while another hits from sword reach: as a player, put the bow down and swing at
+			// the one in reach.
 			LivingEntity close = attackerInReach(player);
 			if (close != null && close != current && mayEngage(player, close)) {
 				volley.cancel("attacker in sword reach");
@@ -740,9 +689,8 @@ public final class ServerFightUntilController implements ServerController {
 		}
 		LivingEntity target = nextTarget(player, elapsed);
 		if (mob == McEntityTypes.ENDERMAN && forest == null) {
-			// Started only outside a warped forest: there, staring from afar provoked several at once (deaths 9 to 24 of 40
-			// runs). A back-off already under way, and the hold after it, run to their end even if they cross into one, and
-			// are not cut short by re-engaging the enderman.
+			// Only outside a warped forest, where a stare from afar provokes several at once; a back-off under way runs to its
+			// end.
 			boolean outside = !WarpedForestHunt.inForest(player);
 			if (outside || drawWalk != null || drawn != null) {
 				TickResult drawing = tickDrawOver(player, elapsed, nowEpochMs, target == null && outside);
@@ -875,8 +823,7 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * roof:true phases, in order: build the shelter (no sill); place the lintel from outside; after a kill, let the drop
-	 * fall, then walk out to it and back. Null once the body is under its roof and free to fight.
+	 * roof:true phases: build the shelter, place the lintel from outside, and after a kill walk out to the drop and back.
 	 */
 	private TickResult tickRoof(ServerPlayer player, long now, long elapsed) {
 		if (collector != null) {
@@ -979,15 +926,13 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * K11: whether a roof stop falls back to the open-ground fight instead of ending the hunt. A failed build or lintel
-	 * (ROOF_NOT_BUILT) and failed walks inside the roof site do; missing blocks (the model can fetch them), a sneak
-	 * failure and the walk back to a model spot still stop.
+	 * A failed build, lintel or roof-site walk falls back to the open-ground fight; missing blocks and a sneak failure
+	 * still stop.
 	 */
 	static boolean roofFallback(String code, boolean roofSite) {
 		return "ROOF_NOT_BUILT".equals(code) || "SPOT_UNREACHABLE".equals(code) && roofSite;
 	}
 
-	/** Leaves the roof for the rest of the call and goes on as the hunt roof unset runs; the receipt names why. */
 	private TickResult fallBackToOpenGround(ServerPlayer player, String why, long now) {
 		if (HOP_SHELTER_RETURN && hopApplies() && !hopNoBlocks) {
 			if (building != null) { building.cancel(player); building = null; }
@@ -1020,17 +965,14 @@ public final class ServerFightUntilController implements ServerController {
 		walkFailures = 0;
 		collectWhenClear = !collect && choices.mayMove();
 		roofFellBack = why;
-		// The build or the site walks can take most of a minute with no target looked for; the open-ground hunt gets a
-		// fresh no-target wait instead of ending NO_TARGET_SEEN on its first tick.
+		// The build can take most of a minute: the open-ground hunt gets a fresh no-target wait.
 		lastTargetMs = elapsedTime.advance(now);
-		// With roof:true a spot names the shelter site, which just failed: the open-ground hunt roams instead of walking
-		// back into the shelter (its roof hides the body from a stare) or to the cell it could not reach.
+		// The spot named the failed shelter site, so the open-ground hunt roams instead.
 		spot = null;
 		note("roof fell back to the open-ground fight: " + why);
 		return TickResult.running(progress(player));
 	}
 
-	/** Clears every roof field so a later contact builds a new shelter from scratch (forest mode). */
 	private void resetRoof() {
 		roofed = false;
 		roofCenter = null;
@@ -1057,11 +999,7 @@ public final class ServerFightUntilController implements ServerController {
 		resetRoof();
 	}
 
-	/**
-	 * Forest mode in place of NO_TARGET_SEEN and AREA_CLEARED: a quiet spell walks on to new ground (WarpedForestHunt);
-	 * arriving moves the area there. Null while the spell is not quiet yet. Hands back FOREST_UNREACHABLE when walks keep
-	 * failing or no destination is left.
-	 */
+	/** Forest mode in place of NO_TARGET_SEEN and AREA_CLEARED: a quiet spell walks on to new ground (WarpedForestHunt). */
 	private TickResult tickForest(ServerPlayer player, long elapsed, long now, boolean areaClear) {
 		if (forest.walking()) {
 			WarpedForestHunt.Walk walked = forest.tick(player, now);
@@ -1114,7 +1052,6 @@ public final class ServerFightUntilController implements ServerController {
 				"No %s seen within %.0f blocks of %s for %.0f s%s", mobId, radius, cell(center), NO_TARGET_MS / 1000.0D, seenOutside(player, elapsed)), progress(player)));
 	}
 
-	/** fight.huntHop applies: a roof-asked enderman hunt outside forest mode, free to move and not sneaking. */
 	private boolean hopApplies() {
 		return HUNT_HOP && roofAsked && forest == null && mob == McEntityTypes.ENDERMAN && choices.mayMove() && !choices.sneak();
 	}
@@ -1122,7 +1059,6 @@ public final class ServerFightUntilController implements ServerController {
 	/** fight.huntHopSound: an enderman sound nearer than this is the fight's own, not a lead. */
 	static final double HEARD_NEAR = 6.0D;
 
-	/** The latest enderman sound the body heard, kept HuntHop.HEARD_MS. */
 	private void rememberHeard(ServerPlayer player, long elapsed) {
 		Vec3 at = HUNT_HOP_SOUND ? dev.agaminggod.mineagen.server.perception.HearingPerception.lastHeardFrom(player, "minecraft:enderman", HEARD_NEAR)
 				: dev.agaminggod.mineagen.server.perception.HearingPerception.lastHeardFrom(player, "minecraft:enderman");
@@ -1136,8 +1072,8 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * fight.hopShelterReturn: the hunt goes back under the standing shelter it left when it is within ForestRoof.REUSE_RANGE
-	 * (16 blocks). Else, with buildHere, a new shelter is built where the body stands. False when neither.
+	 * fight.hopShelterReturn: back under the shelter it left within ForestRoof.REUSE_RANGE, else (buildHere) a new one
+	 * here.
 	 */
 	private boolean shelterForFight(ServerPlayer player, boolean buildHere) {
 		if (shelterCenter != null && shelterOpening != null && ForestRoof.reuse(shelterStands(player), Math.sqrt(player.blockPosition().distSqr(shelterCenter)))) {
@@ -1167,8 +1103,7 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * fight.huntHop: the next hop toward known ground, leaving the shelter (its blocks stay). False at the cap or with no
-	 * goal: the usual NO_TARGET_SEEN hand-back.
+	 * fight.huntHop: the next hop toward known ground; the shelter it leaves stays up. False at the cap or with no goal.
 	 */
 	private boolean startHop(ServerPlayer player, long elapsed, long now) {
 		if (hopsTried - hopsStill >= HuntHop.MAX_HOPS || HUNT_HOP_WIDE && hopsTried >= HuntHop.MAX_TRIES) return false;
@@ -1216,12 +1151,10 @@ public final class ServerFightUntilController implements ServerController {
 		return true;
 	}
 
-	/** A hop walk to the goal. */
 	private static ServerNavigationController hopWalk(ServerPlayer player, Vec3 goal, long now) {
 		return new ServerNavigationController(goal, HuntHop.ARRIVE, false, now, HuntHop.WALK_MS, true);
 	}
 
-	/** One tick of a hop walk: arrival moves the hunt there (a new shelter when asked); a failed hop tries the next goal. */
 	private TickResult tickHopWalk(ServerPlayer player, long elapsed, long now) {
 		long gameTick = player.level().getGameTime();
 		if (lastHopTick != Long.MIN_VALUE && EndermanHuntLeads.walkLeftUnticked(lastHopTick, gameTick)) {
@@ -1263,7 +1196,6 @@ public final class ServerFightUntilController implements ServerController {
 		return noTargetSeen(player, elapsed);
 	}
 
-	/** Forest mode: the hunt's area moves to where the body now stands in the forest (arrival or a walk cut short by a contact). */
 	private void moveArea(Vec3 at, long elapsed) {
 		center = at;
 		spot = null;
@@ -1272,19 +1204,17 @@ public final class ServerFightUntilController implements ServerController {
 		areaCleared.busy(elapsed);
 	}
 
-	/** Whether the shelter the body left still stands: its roof block and its lintel. */
 	private boolean shelterStands(ServerPlayer player) {
 		BlockPos roofBlock = shelterCenter.above(2), lintel = shelterCenter.relative(shelterOpening).above(2);
 		return player.level().getBlockState(roofBlock).isCollisionShapeFullBlock(player.level(), roofBlock)
 				&& player.level().getBlockState(lintel).isCollisionShapeFullBlock(player.level(), lintel);
 	}
 
-	/** The open cell two steps out of the doorway. */
 	private BlockPos outside() {
 		return roofCenter.relative(roofOpening, 2);
 	}
 
-	/** Null on arrival (within 0.35 blocks); otherwise one navigation tick toward the point. */
+	/** Null on arrival (within 0.35 blocks). */
 	private TickResult walkTo(ServerPlayer player, Vec3 goal, long now) {
 		if (player.position().distanceTo(goal) <= 0.35D && player.onGround()) {
 			if (step != null) { step.cancel(player); step = null; }
@@ -1328,10 +1258,8 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * A player builds on firm ground: the start cell or a seen neighbour within 2 blocks (same floor height), and a
-	 * window side, where the interior has seen floor and headroom and every ground-level wall or sill cell has seen
-	 * solid ground below it (or is already solid). Closest first; the window toward the enderman breaks ties. When none
-	 * qualifies the start cell and the window toward the enderman stay (build_shelter then adds supports or names why).
+	 * A player builds on firm ground: the start cell or a seen same-height neighbour within 2 blocks, with seen floor,
+	 * headroom and solid ground under the walls; else build_shelter adds supports.
 	 */
 	private boolean chooseSite(ServerPlayer player) {
 		var seen = dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player);
@@ -1378,7 +1306,6 @@ public final class ServerFightUntilController implements ServerController {
 		return true;
 	}
 
-	/** Shelter cells the body has not seen solid yet (each takes one carried block). */
 	private int cellsToPlace(ServerPlayer player) {
 		var seen = dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player);
 		int needed = 0;
@@ -1392,7 +1319,6 @@ public final class ServerFightUntilController implements ServerController {
 		return needed;
 	}
 
-	/** untilItem drops lying within 4 blocks of where the body saw its last kill die. */
 	private List<UUID> dropsNear(ServerPlayer player, Vec3 at) {
 		if (at == null) return List.of();
 		List<UUID> ids = new ArrayList<>();
@@ -1401,14 +1327,13 @@ public final class ServerFightUntilController implements ServerController {
 		return ids;
 	}
 
-	/** True when the enderman already targets the body or is inside melee reach (the first hit provokes it). */
+	/** Already targeting the body or in melee reach (the first hit provokes it). */
 	private static boolean provoked(ServerPlayer player, LivingEntity target) {
 		if (target instanceof Mob hostile && hostile.getTarget() == player) return true;
 		double reach = player.entityInteractionRange();
 		return target.getBoundingBox().distanceToSqr(player.getEyePosition()) <= reach * reach;
 	}
 
-	/** The mob is hostile to this body (vanilla target). */
 	private static boolean attacking(ServerPlayer player, LivingEntity entity) {
 		return entity instanceof Mob hostile && hostile.getTarget() == player;
 	}
@@ -1421,11 +1346,8 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * Open-ground endermen, as a player hunts them. A calm one out of reach is stared at the head from where the body
-	 * stands (vanilla: the view within 0.025/distance of its eyes and a clear line between the eyes; it then comes to
-	 * the body) instead of being walked to; one the stare does not provoke in PROVOKE_MS is walked in to and hit. An angry
-	 * one beyond ENDER_HOLD_RANGE is awaited, the view on its legs (a stare inside 4 blocks makes it teleport away), up
-	 * to ENDER_HOLD_MS. One out of view that just hit the body is turned to. Null when the engagement may start.
+	 * Open-ground endermen: a calm one out of reach is stared at (it then comes); an angry one beyond ENDER_HOLD_RANGE is
+	 * awaited with the view on its legs, since a stare inside 4 blocks makes it teleport.
 	 */
 	private TickResult tickOpenEnderman(ServerPlayer player, LivingEntity target, long elapsed) {
 		boolean seen = ObservationVisibility.canSeeEntity(player, target);
@@ -1472,10 +1394,8 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * At fleeAtHealth with an angry enderman within 8 blocks, the body pillars PERCH_HEIGHT blocks up with a carried
-	 * plain block before it hands back, as players escape one: a mob's melee box reaches out sideways but not above its
-	 * own 2.9-block height (vanilla Mob.getAttackBoundingBox), and an enderman cannot stand on the column. Needs the
-	 * blocks on the hotbar, solid footing and open cells above the head. False when it does not apply.
+	 * At fleeAtHealth with an angry enderman near, pillar PERCH_HEIGHT up before handing back: a mob's melee box does not
+	 * reach above its own 2.9-block height (Mob.getAttackBoundingBox).
 	 */
 	private boolean startPerch(ServerPlayer player) {
 		if (perchTried || mob != McEntityTypes.ENDERMAN || roofed || !player.onGround() || player.isInWater() || player.isInLava()) return false;
@@ -1510,7 +1430,6 @@ public final class ServerFightUntilController implements ServerController {
 		return true;
 	}
 
-	/** One tick of the perch: centre over the column, look straight down, jump, place under the feet at the top. */
 	private TickResult perchTick(ServerPlayer player, long elapsed, long now) {
 		lastTargetMs = elapsed;
 		perchNow = now;
@@ -1557,7 +1476,6 @@ public final class ServerFightUntilController implements ServerController {
 		return stop(player, TickResult.failed("LOW_HEALTH_BAILOUT", text, progress(player)));
 	}
 
-	/** The low-health bailout (CombatBailout): backs off from the fight when the model may move, and hands back with its code. */
 	private TickResult startBailout(ServerPlayer player, long elapsed, long nowEpochMs) {
 		cancelParts(player);
 		bailout = CombatBailout.start(player, current, fleeAtHealth, choices.mayMove() && !roof, Math.max(1L, timeoutMs - elapsed), nowEpochMs);
@@ -1581,7 +1499,6 @@ public final class ServerFightUntilController implements ServerController {
 				cell(outside), player.position().distanceTo(outside));
 	}
 
-	/** A mob of the type passed over for a while ({@link #EXCLUDE_MS}) that the body still sees inside the area. */
 	private boolean passedOverInView(ServerPlayer player) {
 		if (excluded.isEmpty()) return false;
 		for (LivingEntity entity : player.level().getEntitiesOfClass(LivingEntity.class, new AABB(center, center).inflate(radius),
@@ -1591,7 +1508,7 @@ public final class ServerFightUntilController implements ServerController {
 		return false;
 	}
 
-	/** Eased 60-degree turns, alternating level and raised pitch (blazes hover), one after another. */
+	/** Eased 60-degree turns, alternating level and raised pitch (blazes hover). */
 	private void lookAround(ServerPlayer player, long now) {
 		if (look == null) {
 			lookStep++;
@@ -1603,7 +1520,6 @@ public final class ServerFightUntilController implements ServerController {
 		if (look.tick(player, now).state() != State.RUNNING) look = null;
 	}
 
-	/** Null while the engagement runs; its reason code once it ended (the skill may have finished too). */
 	private String tickEngagement(ServerPlayer player, long now) {
 		String code;
 		String message;
@@ -1666,7 +1582,7 @@ public final class ServerFightUntilController implements ServerController {
 		}
 		if (endedTarget != null && endedTarget.isAlive() && !endedTarget.isDeadOrDying() && attacking(player, endedTarget)) {
 			// It still hunts the body (an enderman that teleported off, out of reach or view): passing it over leaves the
-			// body idle while it comes back and hits (live d41-m4/m5 warped deaths), so it stays the next target.
+			// body idle while it comes back and hits, so it stays the next target.
 			attackerSoftEnds++;
 			firstTarget = endedTarget;
 			return code;
@@ -1679,7 +1595,7 @@ public final class ServerFightUntilController implements ServerController {
 		return code;
 	}
 
-	/** Starts one engagement; returns a refusal code when neither weapon could start (the target is then passed over). */
+	/** Returns a refusal code when neither weapon could start (the target is then passed over). */
 	private String engage(ServerPlayer player, LivingEntity target, long elapsed, long now) {
 		long left = Math.max(1L, timeoutMs - elapsed);
 		boolean protectionAllows = protection.mayInteractWithEntity(player, target);
@@ -1700,8 +1616,8 @@ public final class ServerFightUntilController implements ServerController {
 			shot.addProperty("untilDead", true);
 			shot.addProperty("timeoutMs", Math.min(weapon == Weapon.BOW ? ServerRangedVolleyController.MAX_TIMEOUT_MS : VOLLEY_SEGMENT_MS, left));
 			shot.addProperty("fleeAtHealth", fleeAtHealth);
-			// The count fight collects a bow kill's drop itself (the drop look, then a ledge trip for one that landed above):
-			// the volley's own pickup walked 15 s at a stair foot under fire, shield down, for a rod on the steps above.
+			// The count fight collects a bow kill's drop itself: the volley's own pickup walks at a stair foot under fire,
+			// shield down.
 			shot.addProperty("collect", false);
 			try {
 				volley = new ServerRangedVolleyController(player, shot, protection);
@@ -1727,9 +1643,8 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * The nearest seen mob attacking the body from inside sword reach, or null: the model's continueWithAttackers (reachTurn),
-	 * fight_target's gates and protection apply, creepers only when the call fights creepers (a swing does not stop a fuse
-	 * and follow-through never picks one), and another player only with includePlayers when it hurt the body.
+	 * The nearest seen mob hitting the body from sword reach, under the model's gates; creepers only when the call fights
+	 * creepers, since a swing does not stop a fuse.
 	 */
 	private LivingEntity attackerInReach(ServerPlayer player) {
 		LivingEntity best = null;
@@ -1744,18 +1659,13 @@ public final class ServerFightUntilController implements ServerController {
 		return best;
 	}
 
-	/** {@link #attackerInReach}'s gates for one mob: the model's choices, protection, in sword reach and in view. */
 	private boolean turnable(ServerPlayer player, LivingEntity hostile) {
 		var range = player.getAttackRangeWith(player.getMainHandItem());
 		return choices.reachTurn(hostile.getType() == mob) && followable(hostile.getType() == mob, hostile instanceof net.minecraft.world.entity.monster.Creeper)
 				&& range.isInRange(player, hostile.getBoundingBox(), 0.0D) && ObservationVisibility.canSeeEntity(player, hostile) && mayEngage(player, hostile);
 	}
 
-	/**
-	 * A sword fight on a hovering blaze out of sword reach while another attacker hits from inside it (live d41 platform,
-	 * batch 4): a player swings at the one in reach. Only an attacker {@link #attackerInReach} admits (the model's
-	 * continueWithAttackers, protection, no creepers), else null.
-	 */
+	/** A blaze out of sword reach while another attacker hits from inside it: a player swings at the one in reach. */
 	private LivingEntity swordTurn(ServerPlayer player) {
 		boolean currentInReach = player.getAttackRangeWith(player.getMainHandItem()).isInRange(player, current.getBoundingBox(), 0.0D);
 		if (current.getType() != McEntityTypes.BLAZE) return hitTurn(player, currentInReach);
@@ -1765,9 +1675,8 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * Any other sword fight: the mob that hurt the body from sword reach within {@link CombatPlanning#HIT_ANSWER_TICKS}, while
-	 * the current target is out of reach or no longer hitting ({@link CombatPlanning#answerHit}), under the same gates as
-	 * {@link #attackerInReach}; else null.
+	 * Any other sword fight: the mob that hurt the body from sword reach within {@link CombatPlanning#HIT_ANSWER_TICKS}
+	 * while the target is out of reach or not hitting.
 	 */
 	private LivingEntity hitTurn(ServerPlayer player, boolean currentInReach) {
 		LivingEntity hurtBy = player.getLastHurtByMob();
@@ -1792,9 +1701,7 @@ public final class ServerFightUntilController implements ServerController {
 		// Roofed: swing in place from the cell (pursue:false); drops are collected by walking out after the kill.
 		long segment = heldForFloor ? FLOOR_HOLD_MS : MELEE_SEGMENT_MS;
 		heldForFloor = false;
-		// The engine owns every retarget with the model's targetPolicy, continueWithAttackers, includePlayers and protection
-		// (nextTarget, policySwitch, swordTurn), so each engagement stays on the one target whose kill and drop it counts and
-		// never switches by itself (engineTargets: no in-reach, follow-through or policy switch inside the fight).
+		// The engine owns every retarget, so each engagement stays on the one target whose kill and drop it counts.
 		melee = scriptedMelee != null ? scriptedMelee.apply(target)
 				: new ServerFightController(target, choices.desiredRange(), fleeAtHealth, false, CombatPlanning.TargetPolicy.NAMED, choices.includePlayers(),
 				choices.meleePursue(roofed), choices.sneak(), shield, Math.min(segment, left), now)
@@ -1807,16 +1714,11 @@ public final class ServerFightUntilController implements ServerController {
 	/** Test seam: fixtures script each sword engagement's ending; null (always, outside fixtures) runs fight_target's engine. */
 	static java.util.function.Function<LivingEntity, ServerController> scriptedMelee;
 
-	/** A mob a sword approach found out of reach that has not moved, nor the body, nor hurt the body since ({@link UnreachableTargets}). */
-	/** Outside the model's area, or one the sword's approach found out of reach. */
 	private boolean beyondReach(ServerPlayer player, LivingEntity entity) {
 		return entity.position().distanceTo(center) > radius || unreachable.marked(entity.getUUID()) || passedOver(player, entity);
 	}
 
-	/**
-	 * With no enderman to fight in the area: the nearest calm one the body sees within STARE_RANGE, with a clear line
-	 * between their eyes, not stared out or left yet. The open-ground stare (tickOpenEnderman) provokes it from here.
-	 */
+	/** The nearest calm enderman in view within STARE_RANGE with a clear eye line, not stared out or left yet. */
 	private LivingEntity stareTarget(ServerPlayer player) {
 		// One at a time and with health to spare, as a player provokes them: none while another is angry at the body.
 		if (player.getHealth() < STARE_MIN_HEALTH) return null;
@@ -1838,10 +1740,8 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * fight.shelterStare, with nothing of the type in the area: an angry enderman still on its way in is waited for from
-	 * the cell's middle, looking at its legs; with none coming and no calm one in view, the body looks around from the
-	 * open cell outside the doorway (under open sky it sees past the shelter's walls). Null when a calm one may be stared
-	 * at, or when the quiet spell is up (the usual NO_TARGET_SEEN hand-back).
+	 * fight.shelterStare with nothing in the area: wait in the cell for an angry enderman on its way, else look around
+	 * from outside the doorway.
 	 */
 	private TickResult tickShelterStare(ServerPlayer player, long elapsed, long now) {
 		LivingEntity coming = null;
@@ -1870,9 +1770,8 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * fight.shelterStare: the nearest calm enderman the body sees within STARE_RANGE, with health to spare and none angry at
-	 * the body. Endermen inside a warped forest count too: the shelter takes them one at a time. The stare itself is made
-	 * from the open cell outside the doorway, and one it does not provoke is passed over (EXCLUDE_MS).
+	 * fight.shelterStare: the nearest calm enderman in view within STARE_RANGE; forest ones count, since the shelter takes
+	 * them one at a time.
 	 */
 	private LivingEntity shelterStareTarget(ServerPlayer player) {
 		if (player.getHealth() < STARE_MIN_HEALTH) return null;
@@ -1892,9 +1791,8 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * An angry enderman the sword's approach found out of reach (across lava, on a shelf) within TELEPORT_RANGE stays
-	 * where it is: vanilla teleports one toward its target only from farther. The body backs off to DRAW_DISTANCE from it,
-	 * as a player steps back from the lava, and waits there for it to come across. Null when nothing is to be drawn over.
+	 * An angry enderman out of reach within TELEPORT_RANGE stays put (vanilla teleports only from farther), so the body
+	 * backs off to DRAW_DISTANCE and waits for it to come across.
 	 */
 	private TickResult tickDrawOver(ServerPlayer player, long elapsed, long now, boolean mayStart) {
 		if (drawWalk != null && (drawn != null && drawn.isAlive() && drawnAt != null && drawn.position().distanceTo(drawnAt) >= UnreachableTargets.MOVED
@@ -1965,15 +1863,13 @@ public final class ServerFightUntilController implements ServerController {
 		return null;
 	}
 
+	/** A mob a sword approach found out of reach that has not moved, nor the body, nor hurt the body since. */
 	private boolean passedOver(ServerPlayer player, LivingEntity entity) {
 		return unreachable.passedOver(entity.getUUID(), entity.position(), player.position(),
 				player.getLastHurtByMob() == entity ? player.getLastHurtByMobTimestamp() : Integer.MIN_VALUE);
 	}
 
-	/**
-	 * fight_target's target gates (ServerActionExecutor.combatTarget) for every engagement and retarget: a living target,
-	 * not a creative or spectator player, and the protection policy allows interacting with it.
-	 */
+	/** fight_target's target gates (ServerActionExecutor.combatTarget) for every engagement and retarget. */
 	private boolean mayEngage(ServerPlayer player, LivingEntity target) {
 		return engageable(target.isAlive() && !target.isDeadOrDying(),
 				target instanceof ServerPlayer other && (other.isCreative() || other.isSpectator()),
@@ -1996,13 +1892,12 @@ public final class ServerFightUntilController implements ServerController {
 	private boolean useBow(ServerPlayer player, LivingEntity target) {
 		if (weapon == Weapon.SWORD || mob == McEntityTypes.ENDERMAN || bowSpent || !bowReady(player)) return false;
 		if (weapon == Weapon.BOW) return true;
-		// auto: a bow when the target is past melee reach and in clear sight, else the sword. Shield-first melee on
-		// blazes was tried and dropped: fixture blaze3 reached 3 rods in 1/5 with 3 kills, against 2/5 and 19 kills here.
+		// auto: a bow when the target is past melee reach and in clear sight, else the sword.
 		double reach = player.entityInteractionRange();
 		boolean inReach = target.getBoundingBox().distanceToSqr(player.getEyePosition()) <= reach * reach;
 		if (inReach || !ObservationVisibility.frame(player.level(), player).hasLineOfSight(target)) return false;
-		// Count mode wants the drop: a kill over a drop the body cannot walk to loses it (d41 blaze fixture r2: 13 kills,
-		// 0 rods). As a player waits for the blaze to drift back over the floor, the sword holds the deck a moment instead.
+		// Count mode wants the drop: a kill over a drop the body cannot walk to loses it. As a player waits for the blaze to
+		// drift back over the floor, the sword holds the deck a moment instead.
 		if (!dropReachable(player, target.position())) { bowSkipsOverDrop++; heldForFloor = true; return false; }
 		return true;
 	}
@@ -2013,12 +1908,8 @@ public final class ServerFightUntilController implements ServerController {
 	static final long FLOOR_HOLD_MS = 4_000L;
 
 	/**
-	 * Whether an item dropped at {@code at} would land on ground and not be lost: straight down to the first block the body
-	 * has seen with a top to stand on, no lower than {@link #DROP_REACH_BELOW} under the feet. Higher landings count (a
-	 * ledge or stair the route may climb; the d41 floor fixture's rods land 2-3 blocks up). Lava or fluid first, or seen
-	 * open air all the way past that depth, is no landing (the void and the lava sea under fortress bridges). A column the
-	 * body has not seen all of is given the benefit of the doubt: holding the bow for unseen ground cut floor-fixture kills
-	 * from 30 to 10 in five trials (91 shots held).
+	 * Whether a drop at {@code at} lands where the body can walk: seen ground no lower than {@link #DROP_REACH_BELOW}
+	 * under the feet; unseen columns count.
 	 */
 	static boolean dropReachable(ServerPlayer player, Vec3 at) {
 		var seen = dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player);
@@ -2037,7 +1928,7 @@ public final class ServerFightUntilController implements ServerController {
 		return unseen;
 	}
 
-	/** The nearest seen living target of the mob type inside the area; one already fighting this body comes first. */
+	/** One already fighting this body comes first. */
 	private LivingEntity nextTarget(ServerPlayer player, long elapsed) {
 		excluded.values().removeIf(until -> until <= elapsed);
 		if (firstTarget != null) {
@@ -2062,11 +1953,7 @@ public final class ServerFightUntilController implements ServerController {
 		return best;
 	}
 
-	/**
-	 * Who the engine may fight next: seen living mobs of the type inside the area (one attacking the body from past its
-	 * edge too), and, on the model's follow-through opt-in (continueWithAttackers or a targetPolicy), other kinds attacking
-	 * the body within fight_target's threat range. Players only with includePlayers. fight_target's gates apply to all.
-	 */
+	/** Mobs of the type in the area, plus other attackers within threat range on the model's follow-through opt-in. */
 	private List<LivingEntity> candidates(ServerPlayer player) {
 		List<LivingEntity> out = new ArrayList<>();
 		// The area, and the ground round the body: a walk can leave the area, and an attacker there is fought back too.
@@ -2091,10 +1978,7 @@ public final class ServerFightUntilController implements ServerController {
 		return out;
 	}
 
-	/**
-	 * Creepers are fought only when the model named the creeper kind (the call's mob): follow-through, policy switches, the
-	 * sword turn and every fallback pick among the other kinds pass them over, as fight_target's follow-through does.
-	 */
+	/** Creepers are fought only when the model named the creeper kind, as fight_target's follow-through does. */
 	static boolean followable(boolean ofMobType, boolean creeper) {
 		return ofMobType || !creeper;
 	}
@@ -2107,10 +1991,7 @@ public final class ServerFightUntilController implements ServerController {
 		return out;
 	}
 
-	/**
-	 * Twice a second during an engagement under the model's targetPolicy: the attacker CombatPlanning.policyRetarget
-	 * switches to (dwell 1.5 s on a target, clear margins), or null to stay on the current target.
-	 */
+	/** Under the model's targetPolicy, twice a second: the attacker to switch to, or null to stay on the target. */
 	private LivingEntity policySwitch(ServerPlayer player, long gameTick) {
 		if (choices.targetPolicy() == CombatPlanning.TargetPolicy.NAMED) return null;
 		if (!current.getUUID().equals(dwellTarget)) { dwellTarget = current.getUUID(); dwellSinceTick = gameTick; }
@@ -2126,9 +2007,8 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * The shield arm and fire footwork, as a player plays blazes: the engagement is put down (its target fought first
-	 * again after), the shield is raised toward the line the shot flies in on, and in a fire block the body walks to the
-	 * nearest seen exit, shield still up. Vanilla decides what the shield blocks (activation delay, front arc).
+	 * The shield arm and fire footwork, as a player plays blazes: shield toward the incoming shot, walk off fire with it
+	 * up.
 	 */
 	private TickResult guard(ServerPlayer player, InteractionHand hand, boolean shielding, boolean fireContact, long elapsed) {
 		if (fireContact && !HazardExits.fireResistant(player) && !choices.mayMove())
@@ -2201,9 +2081,7 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * A kill whose drop was not seen to fall (a bow kill out at range): turn toward where the target died, as a player
-	 * looks for the rod, and walk to any untilItem drop now seen within 4 blocks of it by pick_up_item's route. Null when
-	 * nothing is left to do.
+	 * A kill whose drop was not seen to fall: turn toward where the target died and walk to any drop seen within 4 blocks.
 	 */
 	private TickResult tickDropLook(ServerPlayer player, long now, long elapsed) {
 		if (collector != null) {
@@ -2237,12 +2115,8 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * Low on health in a blaze fight (at most {@link #RECOVER_MARGIN} above the model's fleeAtHealth) with food for
-	 * natural regeneration: as a player backs off to heal, the body stops shooting, walks to the seen cell within
-	 * {@link #RECOVER_RADIUS} blocks that the fewest seen blazes have a line to, and holds the shield toward the nearest
-	 * one, swinging only at a blaze that comes into sword reach, until health is back to {@link #RECOVER_DONE} (or
-	 * {@link #RECOVER_MS} pass). d41 fixtures: every platform and floor death came after the fight ran on to the
-	 * health floor and the body stood in the open. Null when not recovering.
+	 * Low in a blaze fight with food: stop shooting, back off to the seen cell the fewest blazes can see and shield until
+	 * {@link #RECOVER_DONE}.
 	 */
 	private TickResult tickRecover(ServerPlayer player, long now, long elapsed) {
 		float health = player.getHealth();
@@ -2371,9 +2245,8 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * A seen blaze in line of sight that has glowed charged long enough that its volley is due (vanilla BlazeAttackGoal:
-	 * 3 s charging, then three fireballs 0.3 s apart). A player sees the glow and raises the shield toward it before the
-	 * shots: at 2-5 blocks a fireball lands faster than a shield raised on sight of it blocks (5 ticks). Null when none.
+	 * A blaze whose volley is due (vanilla: 3 s charging, then three fireballs 0.3 s apart): at 2-5 blocks a fireball
+	 * lands before a shield raised on sight of it blocks.
 	 */
 	private LivingEntity chargedBlazeDue(ServerPlayer player, long gameTick) {
 		LivingEntity due = null;
@@ -2391,7 +2264,6 @@ public final class ServerFightUntilController implements ServerController {
 		return due;
 	}
 
-	/** Enderman hunts roam: open ground (no roof), no model spot to hold. */
 	private boolean roams() {
 		return roams(mob, roof, spot);
 	}
@@ -2402,15 +2274,13 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * Whether a hunt keeps the 30 s no-target wait after a kill instead of ending once a look around finds the area clear
-	 * ({@link AreaCleared}): blazes (spawners keep making more), roof:true (the doorway is the only view) and a roaming
-	 * enderman hunt (it finds them one at a time).
+	 * Whether a hunt keeps the 30 s no-target wait after a kill: blazes (spawners make more), roof:true and roaming
+	 * enderman hunts.
 	 */
 	static boolean waitsForMore(EntityType<?> mob, boolean roof, Vec3 spot) {
 		return mob == McEntityTypes.BLAZE || roof || roams(mob, roof, spot);
 	}
 
-	/** Endermen the body sees now (its view cone and a clear line, out to SIGHT_RANGE) are remembered where they stand. */
 	private void rememberSightings(ServerPlayer player, long elapsed) {
 		if (leads == null) leads = new EndermanHuntLeads(center, radius, SIGHTING_MS);
 		for (Monster seen : player.level().getEntitiesOfClass(McCompat.ENDERMAN, player.getBoundingBox().inflate(SIGHT_RANGE),
@@ -2419,12 +2289,7 @@ public final class ServerFightUntilController implements ServerController {
 				leads.saw(seen.getUUID(), seen.position(), elapsed);
 	}
 
-	/**
-	 * No enderman sensed in the area: walk to the nearest remembered sighting inside the area, as a player heads for the
-	 * last enderman they saw. The walk is lava-aware navigation; the next tick that senses an enderman ends it. Only a
-	 * walk in progress counts as activity for NO_TARGET_SEEN; a failed one does not, and an enderman with no seen route
-	 * (or two spent walks) is left for the rest of the skill (EndermanHuntLeads). Null when there is no sighting to walk to.
-	 */
+	/** No enderman sensed in the area: a lava-aware walk to the nearest remembered sighting inside it. */
 	private TickResult tickHunt(ServerPlayer player, long elapsed, long now) {
 		if (leads == null) return null;
 		if (hunt == null) {
@@ -2436,8 +2301,7 @@ public final class ServerFightUntilController implements ServerController {
 			huntAt = lead.at();
 			hunt = new ServerNavigationController(lead.at(), HUNT_ARRIVE, false, now, HUNT_WALK_MS, true);
 		} else if (EndermanHuntLeads.walkLeftUnticked(lastHuntTick, player.level().getGameTime())) {
-			// A collect trip, ledge trip or shield guard held the body and the walk's input lease lapsed after 2 s: plan the
-			// same walk afresh, as LedgeFetch does (a stale lease throws on its next key press and ends the skill).
+			// A stale lease throws on its next key press, so a walk another part held past 2 s is planned afresh.
 			hunt.cancel(player);
 			hunt = new ServerNavigationController(huntAt, HUNT_ARRIVE, false, now, HUNT_WALK_MS, true);
 		}
@@ -2460,7 +2324,6 @@ public final class ServerFightUntilController implements ServerController {
 		return choices.mayMove() && !choices.sneak() ? pickup.buildingRoutes(this::mayModify, fleeAtHealth) : pickup;
 	}
 
-	/** Counted-item drops the body sees now are remembered where they lie (a landed rod it walks past or looks at). */
 	private void rememberSeenDrops(ServerPlayer player) {
 		for (ItemEntity item : player.level().getEntitiesOfClass(ItemEntity.class, player.getBoundingBox().inflate(radius),
 				e -> e.isAlive() && e.getItem().is(untilItem)))
@@ -2468,9 +2331,8 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * Between engagements, with health to spare: a counted-item drop the body saw fall since the fight began and that
-	 * landed on a ledge 1-3 blocks above its feet is fetched ({@link LedgeFetch}), once per drop, then the body walks
-	 * back to the fighting spot. Null when there is no such trip to run.
+	 * Between engagements, with health to spare: fetch a drop seen landing on a ledge 1-3 blocks up ({@link LedgeFetch}),
+	 * then walk back.
 	 */
 	private TickResult tickLedge(ServerPlayer player, long now, long elapsed) {
 		if (ledge != null) {
@@ -2525,7 +2387,6 @@ public final class ServerFightUntilController implements ServerController {
 		return null;
 	}
 
-	/** The nearest hostile that keeps a collect:false body from walking out for drops (checked once a tick), or null. */
 	private String blockerNow(ServerPlayer player) {
 		long tick = player.level().getGameTime();
 		if (tick != clearCheckedTick) {
@@ -2535,16 +2396,13 @@ public final class ServerFightUntilController implements ServerController {
 		return clearBlockerNow;
 	}
 
-	/** Whether drops may be walked to now: always with collect (default true); with collect:false, once the area is clear. */
 	private boolean collectingNow(ServerPlayer player) {
 		return choices.mayMove() && (collect || collectWhenClear && blockerNow(player) == null);
 	}
 
 	/**
-	 * collect:false between engagements: once no hostile is within {@link KillDropCollector#CLEAR_RANGE} blocks, walk to
-	 * the counted drops seen lying on the body's floor inside the area (by pick_up_item's route; ones on a ledge above are
-	 * the ledge trip's), then back to where the body stood. A hostile coming near, or a shot, stops the trip and the fight
-	 * goes on from there. Null when there is nothing to do.
+	 * collect:false between engagements: once the area is clear, walk to the counted floor drops and back; a hostile or a
+	 * shot stops it.
 	 */
 	private TickResult tickClear(ServerPlayer player, long now, long elapsed) {
 		clearDropsWaiting = false;
@@ -2615,7 +2473,6 @@ public final class ServerFightUntilController implements ServerController {
 		return TickResult.running(progress(player));
 	}
 
-	/** The collect:false line of the result: what waited, what was walked out for, and seen drops still lying in the area. */
 	private String clearReport(ServerPlayer player) {
 		int lying = 0;
 		var level = (net.minecraft.server.level.ServerLevel) player.level();
@@ -2666,9 +2523,7 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * A short walk no branch ticked for a second is put down before its navigation lease expires (40 idle ticks,
-	 * LeasedServerInputController.LEASE_TIMEOUT_TICKS); a later tick on an expired lease threw "input lease is no
-	 * longer active" once cover selection ran (review-3 floor fixture).
+	 * A short walk unticked for a second is put down before its 40-tick lease expires; a tick on an expired lease throws.
 	 */
 	static boolean stepIdle(long gameTick, long stepTick) {
 		return gameTick - stepTick > 20L;
@@ -2694,7 +2549,6 @@ public final class ServerFightUntilController implements ServerController {
 		return fireExit;
 	}
 
-	/** Seen blazes with a clear block line from their eyes to the body's eyes standing at {@code feet}. */
 	private static int exposure(ServerPlayer player, List<LivingEntity> shooters, Vec3 feet) {
 		Vec3 eye = feet.add(0.0D, player.getEyeHeight(), 0.0D);
 		int exposed = 0;
@@ -2704,7 +2558,6 @@ public final class ServerFightUntilController implements ServerController {
 		return exposed;
 	}
 
-	/** A seen cell with a seen full floor and two seen open cells, no fluid and no fire. */
 	private static boolean standable(ServerPlayer player, dev.agaminggod.mineagen.server.perception.SeenTerrain.Reader<net.minecraft.world.level.block.state.BlockState> seen, BlockPos cell) {
 		var floor = seen.known(cell.getX(), cell.getY() - 1, cell.getZ());
 		if (floor == null || !floor.isCollisionShapeFullBlock(player.level(), cell.below()) || HazardExits.hotFloor(floor)) return false;
@@ -2854,11 +2707,8 @@ public final class ServerFightUntilController implements ServerController {
 	static final double BLAZE_SHOT_RANGE = 48.0D;
 
 	/**
-	 * The hand-back once the blaze rods are counted. It says done (UNTIL_COUNT_REACHED) only once the body is out of
-	 * the spawner range ({@link BlazeWithdrawal#SPAWNER_RANGE}); in the cell or partway out it is RODS_HELD_UNSAFE, so
-	 * a model reading "done" never plans the walk home from a cell beside a working spawner. Both name the blazes in
-	 * sight and the remembered portal with the call that walks the remembered route to it. danger: the spawner (or the
-	 * last kill) the range counts from; null counts as clear.
+	 * UNTIL_COUNT_REACHED only outside {@link BlazeWithdrawal#SPAWNER_RANGE}, else RODS_HELD_UNSAFE, so "done" never means
+	 * walking home from beside a spawner.
 	 */
 	static TickResult rodsHeld(ServerPlayer player, Vec3 danger, int held, String itemId, int asked, String note) {
 		double from = danger == null ? Double.POSITIVE_INFINITY : player.position().distanceTo(danger);
@@ -2870,12 +2720,10 @@ public final class ServerFightUntilController implements ServerController {
 				+ facts + "; leave cover only shielded and healthy" + tail, 1.0D);
 	}
 
-	/** Whether a body this far from the spawner (or the last kill) is out of its range: the withdrawal's own ARRIVED bar. */
 	static boolean clearOfSpawner(double from) {
 		return from >= BlazeWithdrawal.SPAWNER_RANGE;
 	}
 
-	/** The plain facts after a rod count: spawner distance, blazes in sight, and the remembered way home. */
 	static String rodFacts(ServerPlayer player, Vec3 danger, double from) {
 		StringBuilder out = new StringBuilder();
 		if (danger != null) out.append(String.format(Locale.ROOT, "%.0f blocks from the spawner at %s (clear at %.0f)", from, cell(danger), BlazeWithdrawal.SPAWNER_RANGE));
@@ -3021,7 +2869,7 @@ public final class ServerFightUntilController implements ServerController {
 		return hasBow(player) && (player.hasInfiniteMaterials() || arrows(player) > 0);
 	}
 
-	/** The covered spawner fight can only swing in melee. */
+	/** The bow fight (named, or auto with no melee weapon): the covered spawner fight only swings. */
 	public static boolean needsRangedFight(ServerPlayer player, String weapon) {
 		return "bow".equals(weapon)
 				|| "auto".equals(weapon) && bowReady(player) && HotbarWeapons.bestSlotOrNone(player) < 0;

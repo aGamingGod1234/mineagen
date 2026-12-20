@@ -15,8 +15,7 @@ public final class BlockPlacementAttemptPolicyVerification {
 		net.minecraft.server.Bootstrap.bootStrap();
 		var level = net.minecraft.world.level.EmptyBlockGetter.INSTANCE;
 		var origin = net.minecraft.core.BlockPos.ZERO;
-		// Which supports a click places against depends on the held item; PlacementPerceptionAgreementVerification
-		// checks placement and the observed placeable faces against each other for snow, grass, slabs, fences and tables.
+		// Which supports a click places against depends on the held item (see PlacementPerceptionAgreementVerification).
 		var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
 		var stone = net.minecraft.world.level.block.Blocks.COBBLESTONE.defaultBlockState();
 		var dirt = net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();

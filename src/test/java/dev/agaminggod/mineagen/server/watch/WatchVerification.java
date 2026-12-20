@@ -241,8 +241,8 @@ public final class WatchVerification {
 	}
 
 	/**
-	 * A firing a death ends: the engine writes its "body unavailable" event on its tick after the death, so the Watcher
-	 * drains each skipped (dead, leaving or stopping) agent's events, and the firing row reaches the danger file once.
+	 * The engine writes a death-ended firing's "body unavailable" event on its tick after the death, so the Watcher drains
+	 * each skipped (dead, leaving or stopping) agent's events and the firing row reaches the danger file once.
 	 */
 	private static void dangerDeathFiring() {
 		var scheduler = new dev.agaminggod.mineagen.server.runtime.reflex.ReflexScheduler();
@@ -280,8 +280,8 @@ public final class WatchVerification {
 	}
 
 	/**
-	 * A watched agent's danger file exists from the start, empty, so a run with no damage, threat or scheduler event reads
-	 * as a clean capture, not as missing instrumentation; starting again keeps the rows already there.
+	 * A watched agent's danger file exists from the start, empty, so a run with no events reads as a clean capture, not as
+	 * missing instrumentation; starting again keeps the rows already there.
 	 */
 	private static void dangerFileStartsEmpty() {
 		try {
@@ -329,10 +329,7 @@ public final class WatchVerification {
 		}
 	}
 
-	/**
-	 * A player's server pays nothing for the Watcher: without {@code -Dmineagen.watch=true} it registers no tick,
-	 * damage, death or bridge handler. The harness launchers whose reports read arena-watch files opt in explicitly.
-	 */
+	/** Without {@code -Dmineagen.watch=true} the Watcher registers no tick, damage, death or bridge handler. */
 	private static void offUnlessOptedIn() {
 		String previous = System.getProperty(Watcher.ENABLE_PROPERTY);
 		try {

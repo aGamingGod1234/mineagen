@@ -22,28 +22,21 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 
 public final class CorneredStand {
-	/** Bodies whose flee is standing its ground this moment (read by the reflex engine on the server thread). */
+	/** Bodies standing their ground this moment; the reflex engine reads it. */
 	private static final Set<UUID> STANDING = java.util.concurrent.ConcurrentHashMap.newKeySet();
-	static final float LOW_HEALTH = 10.0F;
+	static final float LOW_HEALTH = ThreatPerception.CORNERED_LOW_HEALTH;
 	static float lowFor(long near) {
 		return Math.max(LOW_HEALTH, HEALTH_PER_THREAT * near);
 	}
 
-	static final float HEALTH_PER_THREAT = 4.0F;
+	static final float HEALTH_PER_THREAT = ThreatPerception.CORNERED_HEALTH_PER_THREAT;
 
 	/** Two or more threats this near is outnumbered. */
 	static final double NEAR = 8.0D;
 	static final int OUTNUMBERED = 2;
-	/**
-	 * Walls go up only while no threat is this close: placing blocks with a zombie in the cell a wall needs, or hitting
-	 * the body meanwhile, lost every such try in the cornered fixture (dead at 8 health, 3 zombies adjacent). A player
-	 * walls in before they arrive and fights once they are there.
-	 */
+	/** Walls go up only while no threat is this close: a mob in the wall cell or hitting the body spoils the build. */
 	static final double CONTACT = 2.5D;
-	/**
-	 * A target this near is fought where the body stands. The cornered fixture's 3-zombie tunnel: chasing with a
-	 * back-step after each hit ended at 3 health; the defend stance's stand-and-swing at 12.
-	 */
+	/** A target this near is fought where the body stands, not chased. */
 	static final double MELEE = 3.5D;
 	/** No threat sensed for this long ends the stand. */
 	static final long CLEAR_MS = 1_500L;
@@ -79,18 +72,14 @@ public final class CorneredStand {
 		this.lastHealth = startHealth;
 	}
 
-	/**
-	 * A stand taken at a dead end before contact holds its spot: a melee mob coming for the body is let walk into reach
-	 * behind the shield instead of chased. Chasing walked the body out of a tunnel's end into a file of three zombies and
-	 * cost 22.5 health a run against 13.8 for a stand at the end (cornered corridor room, 10 runs a side).
-	 */
+	/** A stand at a dead end holds its spot: a melee mob coming for the body walks into reach behind the shield. */
 	CorneredStand holdGround() {
 		hold = true;
 		return this;
 	}
 
 	private boolean hold;
-	/** When the hold began; a chaser that has not come into reach by {@link #HOLD_MS} (stuck across a gap) is gone after. */
+	/** A chaser not in reach within {@link #HOLD_MS} of the hold starting (stuck across a gap) is gone after. */
 	private long holdSinceMs = -1L;
 	static final long HOLD_MS = 3_000L;
 
@@ -124,9 +113,7 @@ public final class CorneredStand {
 		}
 		long near = threats.stream().filter(mob -> player.distanceTo(mob) <= NEAR).count();
 		boolean contact = threats.stream().anyMatch(mob -> player.distanceTo(mob) <= CONTACT);
-		// Hit from beyond reach (an archer across a gap) twice within RANGED_WINDOW_MS, or while waiting for a threat it cannot
-		// reach: walls stop arrows; standing or chasing there does not (cornered fixture, nook with a skeleton: 4 health lost
-		// every 3 s with no shield until dead).
+		// Hit twice from beyond reach (an archer across a gap), or while waiting on an unreachable threat: walls stop arrows.
 		float health = player.getHealth();
 		LivingEntity attacker = player.getLastHurtByMob();
 		if (health < lastHealth - 0.5F && attacker != null && player.distanceTo(attacker) > MELEE) rangedHits.addLast(now);
@@ -228,10 +215,8 @@ public final class CorneredStand {
 	}
 
 	/**
-	 * Where to wall in: the feet cell, or with the nearest threat within {@link #CLOSE_STEP} blocks the cell one step away
-	 * from it when the body has seen it open with solid floor, so the wall facing the threat goes up before the mob
-	 * stands in it (cornered crowd fixture: the flee's backtrack carried the body a step toward 3 zombies, the front
-	 * wall cell was taken, and 2 of 9 runs fought and died). The shelter walks the body there first.
+	 * Where to wall in: the feet cell, or with a threat within {@link #CLOSE_STEP} the seen open cell one step away from it,
+	 * so the wall facing the threat goes up before the mob stands in it. The shelter walks the body there first.
 	 */
 	static BlockPos sealCell(ServerPlayer player, BlockPos feet, Entity nearest, Direction opening) {
 		if (nearest == null || player.distanceTo(nearest) > CLOSE_STEP) return feet;

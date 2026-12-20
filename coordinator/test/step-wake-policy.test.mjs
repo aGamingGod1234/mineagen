@@ -14,6 +14,20 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 const settle = async () => { for (let index = 0; index < 6; index += 1) await tick(); };
 const wake = (request) => JSON.parse(request.input.split('\n')[1]);
 
+/**
+ * A step's own wake (step-wake-routing.mjs) resumes the wake the step held, then is scheduled urgent under its trigger:
+ * its filter row, the resume row and the scheduled turn come in that order.
+ */
+function assertStepWake(rows, trigger) {
+	const filtered = rows.findIndex(({ event, verdict }) => event === 'native_wake_filtered' && verdict === 'wake');
+	const ready = rows.findIndex(({ event, trigger: named }) => event === 'native_event_ready' && named === trigger);
+	assert.ok(filtered >= 0 && ready > filtered, `${trigger}: the filter's wake row comes before the scheduled turn`);
+	assert.equal(rows[ready].priority, 'urgent', `${trigger} is scheduled urgent`);
+	const resumed = rows.findIndex(({ event }, index) => event === 'native_wake_resumed_after_action' && index > filtered && index < ready);
+	assert.ok(resumed > 0, `${trigger}: the held wake is resumed before the turn is scheduled`);
+	assert.equal(rows[resumed].reason, 'wake');
+}
+
 function observation(sequence, { attention = false, health = 20, x = sequence % 7, changedFacts, trigger, lastAttacker, inLava, blocks = [], veins, items = [] } = {}) {
 	return { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: sequence, attention, observedAtEpochMs: sequence, ...(changedFacts === undefined ? {} : { changedFacts }),
 		...(trigger === undefined ? {} : { trigger }),
@@ -54,7 +68,6 @@ async function startWithStep(stepArguments = { verb: 'dig_to', target: { y: 16, 
 /** Ordinary noise a dig produces: sightings, routine updates, a non-major structure and a walk that loops back and forth. */
 async function noise(run, from = 2) {
 	let sequence = from;
-	// Three ore blocks seen one at a time while the body digs: each is a new resource sighting.
 	for (const z of [3, 4, 5]) {
 		run.bridge.emit('observation', observation(sequence++, { attention: true, changedFacts: ['blocks'], blocks: [{ blockId: 'minecraft:coal_ore', x: 2, y: 60, z }] }));
 		await tick();
@@ -191,6 +204,7 @@ test('until "seen:<block>" on a verb that does not stop itself wakes the model a
 		run.bridge.emit('observation', observation(30, { attention: true, changedFacts: ['blocks'], blocks: [{ blockId: 'minecraft:nether_wart', x: 4, y: 64, z: 1 }] }));
 		await eventually(() => planner.requests.length === 2);
 		assert.equal(wake(planner.requests[1]).trigger, 'step_until_seen');
+		assertStepWake(rows, 'step_until_seen');
 		assert.ok(rows.some(({ event, verdict, reason }) => event === 'native_wake_filtered' && verdict === 'wake' && /until seen:minecraft:nether_wart/.test(reason)));
 		run.bridge.emit('observation', observation(31, { attention: true, changedFacts: ['blocks'], blocks: [{ blockId: 'minecraft:nether_wart', x: 5, y: 64, z: 1 }] }));
 		await settle();
@@ -214,7 +228,7 @@ test('needed ore in reach of a running step wakes the model once per vein, namin
 		await eventually(() => planner.requests.length === 2);
 		const event = wake(planner.requests[1]);
 		assert.equal(event.trigger, 'needed_ore_in_reach');
-		// The wake leads with the ore line.
+		assertStepWake(rows, 'needed_ore_in_reach');
 		assert.equal(planner.requests[1].input.split('\n')[0], 'Needed ore on your way: iron_ore x2 9 blocks off your way @9,60,0, 9 from you; iron is still needed and your pickaxe mines it. '
 			+ 'Take it now (rule 5), about 20 s: travel_to @9,60,0 then do_step mine @9,60,0, then dig_to {y:16,maxBlocks:80} again. Your dig_to runs on until you replace it.');
 		assert.equal(event.now.oreLead, undefined, 'not repeated in now');
@@ -381,6 +395,7 @@ test('a step whose walk keeps looping for 3 min wakes the model once with the st
 		assert.equal(planner.requests.length, 2, 'one wake for the stall');
 		const event = wake(planner.requests[1]);
 		assert.equal(event.trigger, 'step_stalled');
+		assertStepWake(rows, 'step_stalled');
 		assert.match(event.now.whileActing, /^not woken for: the step made no progress for 3 min \(no item gained\); movement loop \(the body kept going\) x\d+/);
 		assert.ok(rows.some(({ event: name, verdict, reason }) => name === 'native_wake_filtered' && verdict === 'wake' && /^step dig_to stalled 1\d\d s$/.test(reason)));
 		assert.equal(run.bridge.sent.filter(({ type }) => type === 'action_cancel').length, 0, 'the wake does not stop the step');

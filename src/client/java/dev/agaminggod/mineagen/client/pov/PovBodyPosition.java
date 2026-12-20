@@ -3,11 +3,8 @@ package dev.agaminggod.mineagen.client.pov;
 import java.util.ArrayDeque;
 
 /**
- * Where the takeover camera puts the agent's body, fed by the per-tick pose stream instead of vanilla entity
- * tracking (sent every second tick, before physics, then lerped over three client ticks). One position is
- * consumed per client tick. Normally nothing is left over, so the view is at most one tick behind the server;
- * if arrivals bunch up around the client's tick boundary, one position stays buffered so motion stays even
- * instead of stalling and double-stepping. Plain state so it can be verified without Minecraft.
+ * Where the takeover camera puts the agent's body, fed by the per-tick pose stream, not vanilla's lagged tracking.
+ * One position is consumed per client tick; one may stay buffered so bunched arrivals don't stall and double-step.
  */
 public final class PovBodyPosition {
 	/** A burst beyond this (a server hiccup) is skipped rather than replayed late. */
@@ -24,7 +21,7 @@ public final class PovBodyPosition {
 		while (pending.size() > MAX_PENDING) pending.pollFirst();
 	}
 
-	/** The position to show from this client tick on, or null to keep the current one (nothing new arrived). */
+	/** Null keeps the current position (nothing new arrived). */
 	public Position next() {
 		Position next = pending.pollFirst();
 		// Keep at most one in reserve: more means the view fell behind, so catch up now.

@@ -4,12 +4,8 @@ import dev.agaminggod.mineagen.client.navigation.PathNode;
 import dev.agaminggod.mineagen.client.navigation.TraversalType;
 
 /**
- * How a shielded blaze fight closes on its blaze. Vanilla's blaze sinks toward the level of a player it can see, but
- * while it sees the player it only shoots: it never comes nearer (BlazeAttackGoal moves it only within 2 blocks or
- * after it loses sight). A body that holds its deck for the blaze to come into sword reach waits for good: in the real
- * fortress games every such fight timed out with the body idle and 0-1 hits, while seen hit spots stood 1.5-3 blocks
- * away one block up or down. A player walks there behind the raised shield. Still no chase up pillars, down drops of
- * two or more, across gaps or onto unseen ground.
+ * A blaze that sees the player never comes nearer (BlazeAttackGoal), so a shielded body walks to a hit spot at most one
+ * block up or down.
  */
 final class BlazeApproach {
 	/** Blocks up or down from the body's deck the approach route may stand. */
@@ -31,20 +27,14 @@ final class BlazeApproach {
 				|| rise == -1 && waypoint.traversal() == TraversalType.DROP_DOWN;
 	}
 
-	/**
-	 * Whether the shielded body takes this tick's route step: on its own level only onto seen footing ahead
-	 * ({@code levelAhead}); a planned one-block step up or down as the route planned it (its landing was seen standable).
-	 */
+	/** On its own level only onto seen footing ahead; a one-block step only as the route planned it. */
 	static boolean takesStep(int feetY, PathNode waypoint, boolean levelAhead) {
 		if (waypoint == null) return false;
 		if (waypoint.position().y() == feetY) return levelAhead;
 		return levelChange(feetY, waypoint);
 	}
 
-	/**
-	 * As above, and a step already under way stays taken until the body lands: mid-jump the feet reach the upper deck's
-	 * level while still over the takeoff cell, where the level check sees only air and would stop the keys.
-	 */
+	/** As above, and a step under way stays taken until landing: mid-jump the level check sees only air under the feet. */
 	static boolean takesStep(int feetY, PathNode waypoint, boolean levelAhead, Integer stepTo, boolean onGround) {
 		if (waypoint != null && stepTo != null && !onGround && waypoint.position().y() == stepTo) return true;
 		return takesStep(feetY, waypoint, levelAhead);

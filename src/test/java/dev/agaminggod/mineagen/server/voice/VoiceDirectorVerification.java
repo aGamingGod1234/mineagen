@@ -23,7 +23,7 @@ public final class VoiceDirectorVerification {
 		check(!codec.encodeStart(JsonOps.INSTANCE, restored).getOrThrow().getAsJsonObject().has("scripts"),
 				"new saves omit retired speech scripts");
 		check(VoiceProfile.defaults().equals(restored.profile(AgentId.random())), "unconfigured agents retain automatic voice");
-		// Hand-written records in the pre-fix format, which omitted speed whenever it was 1.0.
+		// Records in the older format, which omitted speed whenever it was 1.0.
 		var omitted = codec.parse(JsonOps.INSTANCE, JsonParser.parseString("{\"profiles\":{\"" + id
 				+ "\":{\"profile\":\"voice.auto.v1\",\"tone\":\"warm\",\"radius\":32}}}")).getOrThrow().request(id, "Hello", 1L);
 		check(!omitted.explicitSpeed() && omitted.profileId().equals("voice.auto.v1") && omitted.tone().equals("warm")

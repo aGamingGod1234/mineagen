@@ -6,7 +6,7 @@ import dev.agaminggod.mineagen.control.AgentControlAgent;
 import dev.agaminggod.mineagen.control.AgentControlSnapshotStore;
 import java.util.Optional;
 
-/** Presentation data may be read by skin lookup before Minecraft's keybindings exist. */
+/** Skin lookup may read this before Minecraft's keybindings exist. */
 public final class AgentClientRoster {
 	private static final AgentControlSnapshotStore SNAPSHOTS = new AgentControlSnapshotStore();
 

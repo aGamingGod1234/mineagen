@@ -41,7 +41,7 @@ test('an order no habit touches passes through synchronously, unchanged, with no
 	const req = request(walk);
 	const before = habits.beforeOrder('order', req, record);
 	assert.equal(typeof before?.then, 'undefined', 'no habit: no promise, so no extra tick before dispatch');
-	assert.deepEqual(before, { request: req, turned: null, eyeThrow: null, did: [] });
+	assert.deepEqual(before, { request: req, turned: null, eyeThrow: null });
 	assert.equal(habits.beforeOrder('after', req, record).turned, null);
 	assert.equal(habits.beforeOrder('dispatch', req, record), null, 'no night respawn: rest-first cannot apply');
 	assert.deepEqual(traces, []);
@@ -50,7 +50,6 @@ test('an order no habit touches passes through synchronously, unchanged, with no
 test('a dig down below the food stock turns into the obtain and says so', () => {
 	const { habits, traces } = harness({ descentStock: () => STOCK });
 	const before = habits.beforeOrder('order', request(normalizeMinecraftToolCall('act', { actionType: 'dig_to', arguments: { x: 10, y: -40, z: 20 } })), record);
-	assert.deepEqual(before.did, ['descent_stock']);
 	assert.equal(before.request.tool.kind, 'obtain');
 	assert.equal(before.request.tool.arguments.item, 'cooked_beef');
 	assert.match(before.turned.note, /^Stock food first on the surface: obtain cooked_beef count 26 /);
@@ -69,7 +68,6 @@ test('rest-first waits for a night respawn, rests once before the first errand, 
 	assert.equal(habits.beforeOrder('dispatch', errand, record), null, 'only a respawn arms rest-first');
 	habits.onDispose(record.agentId, 'goal_respawn');
 	const rested = await habits.beforeOrder('dispatch', errand, record);
-	assert.deepEqual(rested.did, ['rest_first']);
 	assert.equal(rested.goOn, true);
 	assert.match(rested.note, /^respawned at night with no armour, so rest ran first: RESTED/);
 	assert.deepEqual(actions.map(tool => tool.actionType), ['rest']);

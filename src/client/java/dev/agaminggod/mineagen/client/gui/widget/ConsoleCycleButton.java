@@ -45,10 +45,7 @@ public final class ConsoleCycleButton<T> extends AbstractWidget implements Conso
 		this(font, x, y, width, height, label, values, initialValue, formatter, onValueChanged, true);
 	}
 
-	/**
-	 * Ordered selector for ranked values such as thinking depth or speed: right always raises, left always
-	 * lowers, and both ends stop instead of wrapping around.
-	 */
+	/** For ranked values (thinking depth, speed): right raises, left lowers, and both ends stop instead of wrapping. */
 	public static <T> ConsoleCycleButton<T> ranked(
 			Font font,
 			int x,
@@ -100,7 +97,7 @@ public final class ConsoleCycleButton<T> extends AbstractWidget implements Conso
 		if (isFocused() && active) ConsoleDraw.ring(graphics, getX(), getY(), getWidth(), getHeight(), ConsoleDraw.RADIUS_CONTROL, style.border());
 		int textY = getY() + (getHeight() - 8) / 2;
 		int iconY = getY() + (getHeight() - 12) / 2;
-		// Ranked selectors stop at either end, so the dead chevron fades instead of promising a change.
+		// Ranked selectors stop at either end, so the dead chevron fades.
 		int leftArrow = !wrap && index == 0 ? 0x40FFFFFF & style.arrow() : style.arrow();
 		int rightArrow = !wrap && index == values.size() - 1 ? 0x40FFFFFF & style.arrow() : style.arrow();
 		ConsoleDraw.icon(graphics, ConsoleDraw.Icon.CHEVRON_LEFT, getX() + 3, iconY, leftArrow);
@@ -143,7 +140,7 @@ public final class ConsoleCycleButton<T> extends AbstractWidget implements Conso
 		if (active) cycle(clickDirection(event.x(), getX(), getWidth()));
 	}
 
-	/** Left-arrow hit target is deliberately wider than the glyph; the rest advances. */
+	/** The left-arrow target is deliberately wider than the glyph; the rest advances. */
 	public static int clickDirection(double mouseX, int x, int width) {
 		if (width <= 0) throw new IllegalArgumentException("width must be positive");
 		return mouseX < x + Math.min(24, width / 3) ? -1 : 1;
@@ -178,7 +175,7 @@ public final class ConsoleCycleButton<T> extends AbstractWidget implements Conso
 		onValueChanged.accept(values.get(index));
 	}
 
-	/** Next index after moving one step; clamped mode stays put at either end, wrapping mode loops. */
+	/** Clamped mode stays put at either end; wrapping mode loops. */
 	public static int step(int index, int direction, int size, boolean wrap) {
 		if (size <= 0) throw new IllegalArgumentException("size must be positive");
 		if (index < 0 || index >= size) throw new IllegalArgumentException("index must be inside the value list");
@@ -186,7 +183,7 @@ public final class ConsoleCycleButton<T> extends AbstractWidget implements Conso
 		return Math.clamp(index + direction, 0, size - 1);
 	}
 
-	/** Restore an externally rejected selection without dispatching another input event. */
+	/** Restores an externally rejected selection without dispatching another input event. */
 	public void setValue(T value) {
 		int nextIndex = values.indexOf(Objects.requireNonNull(value, "value must not be null"));
 		if (nextIndex < 0) throw new IllegalArgumentException("value must be present in values");

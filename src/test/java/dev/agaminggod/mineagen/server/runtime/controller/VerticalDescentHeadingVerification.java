@@ -99,7 +99,7 @@ public final class VerticalDescentHeadingVerification {
 		FixtureLevel() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
 		@Override public BlockState getBlockState(BlockPos at) {
 			if (at.equals(FEET.below())) return Blocks.STONE.defaultBlockState();
-			// The next world read follows stepCells in production plan(). Stop before mining/input services.
+			// The next world read follows stepCells in plan(). Stop before mining/input services.
 			if (at.equals(FEET)) throw PLANNING_REACHED;
 			throw new AssertionError("unexpected terrain read: " + at);
 		}

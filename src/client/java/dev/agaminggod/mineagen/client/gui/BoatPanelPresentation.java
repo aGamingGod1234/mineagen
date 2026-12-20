@@ -5,11 +5,7 @@ import dev.agaminggod.mineagen.server.BoatAccount;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * What the mission board's "Runs on" rail says for each boat state, as language keys, so every state is verified
- * headless. Boat is where agents run, never a model: it has a machine block and a sign-in row, nothing in the model
- * picker.
- */
+/** The "Runs on" rail's language keys per boat state, verified headless. Boat is where agents run, never a model. */
 public final class BoatPanelPresentation {
 	public enum Tone { BOAT, WARNING, MUTED, ERROR, SUCCESS }
 
@@ -31,12 +27,12 @@ public final class BoatPanelPresentation {
 		}
 	}
 
-	/** One rendering of the machine block. {@code costShown}: the cost line; {@code specShown}: machine size and price. */
+	/** {@code costShown}: the cost line; {@code specShown}: machine size and price. */
 	public record Machine(String phase, String titleKey, Tone tone, String detailKey, boolean specShown, boolean costShown,
 			boolean progress, Action action, String actionKey, boolean switchEnabled, String error) {
 	}
 
-	/** One "Found on this machine" row: the status key and whether it offers a sign-in button. */
+	/** One "Found on this machine" row. */
 	public record ProviderRow(String id, String nameKey, String statusKey, Tone tone, boolean signIn, String signInAction,
 			String signInKey) {
 	}
@@ -47,7 +43,7 @@ public final class BoatPanelPresentation {
 	private BoatPanelPresentation() {
 	}
 
-	/** The machine block for {@code status}, or the unavailable block when this client does not host the world (null). */
+	/** A null {@code status} (this client does not host the world) gives the unavailable block. */
 	public static Machine machine(BoatAccount.Status status, BoatAccount.Settings settings) {
 		boolean runsOnBoat = settings != null && settings.runsOnBoat();
 		if (status == null) {
@@ -74,17 +70,14 @@ public final class BoatPanelPresentation {
 		};
 	}
 
-	/** The header pill: boat with its size and price while agents run there, otherwise "This PC". */
+	/** True while a machine is active, or when runs-on is Boat and signed in. */
 	public static boolean pillShowsBoat(BoatAccount.Status status, BoatAccount.Settings settings) {
 		if (status == null) return false;
 		boolean active = "starting".equals(status.phase()) || "running".equals(status.phase()) || "stopping".equals(status.phase());
 		return active || settings != null && settings.runsOnBoat() && status.signedIn();
 	}
 
-	/**
-	 * The header's compute pill: where agents run in a word or two, the live cost while a machine runs, and a dot
-	 * when a model tool needs signing in. {@code arg} fills the key's one placeholder, empty when it has none.
-	 */
+	/** Where agents run, the live cost while a machine runs, and a dot when a tool needs sign-in. */
 	public record Pill(String key, String arg, Tone tone, boolean attention) {
 	}
 
@@ -104,16 +97,13 @@ public final class BoatPanelPresentation {
 		};
 	}
 
-	/** "$0.013": cents below a dollar keep a third digit so a few minutes of a small machine still shows. */
+	/** Below a dollar a third digit shows, so a few minutes of a small machine still registers. */
 	public static String dollars(double amount) {
 		double value = Double.isFinite(amount) ? Math.max(0D, amount) : 0D;
 		return value < 1D ? String.format(Locale.ROOT, "$%.3f", value) : String.format(Locale.ROOT, "$%.2f", value);
 	}
 
-	/**
-	 * The Codex, Claude and boat rows, always all three. A model tool missing from the scan counts as missing, and a
-	 * missing or signed-out row offers its sign-in.
-	 */
+	/** Always Codex, Claude and boat; missing or signed-out rows offer sign-in. */
 	public static List<ProviderRow> providerRows(List<AgentControlProvider> scanned, BoatAccount.Status boat) {
 		return List.of(modelRow("codex", find(scanned, "codex")), modelRow("claude", find(scanned, "claude")), boatRow(boat));
 	}
@@ -148,7 +138,6 @@ public final class BoatPanelPresentation {
 				: "screen.mineagen.provider.status.signed_in", Tone.SUCCESS, false, "sign_in:boat", signIn);
 	}
 
-	/** Every key the rail can show, for the localization check. */
 	public static List<String> keys() {
 		return List.of(CONSENT_KEY,
 				"screen.mineagen.boat.unavailable.title", "screen.mineagen.boat.unavailable.detail",

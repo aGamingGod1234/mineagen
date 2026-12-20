@@ -12,9 +12,7 @@ export const OWNED_JOB_ENVIRONMENT_VARIABLE = 'ARENA_OWNED_JOB_ENVIRONMENT';
 // Windows caps one environment variable value at 32,767 characters, the same cap the command line has.
 const WINDOWS_ENVIRONMENT_VALUE_LIMIT = 32_767;
 
-// The wrapper joins a kill-on-close job before starting the requested command; its handle owns the job lifetime.
-// The provider environment holds API keys and OAuth tokens, so it never goes on the wrapper's command line, which
-// process listings record. It rides in the wrapper's own environment instead.
+// The provider environment holds API keys and OAuth tokens, so it rides in the wrapper's environment, never its command line, which process listings record.
 export function spawnOwnedProcess(command, args, options = {}, { platform = process.platform, spawn = nodeSpawn } = {}) {
 	const { ownedJobEvidencePath, ...spawnOptions } = options;
 	if (ownedJobEvidencePath && platform !== 'win32') throw new Error('owned job completion evidence requires Windows');
@@ -28,8 +26,7 @@ export function spawnOwnedProcess(command, args, options = {}, { platform = proc
 	return child;
 }
 
-// Builds the wrapper's cached C# helper ahead of time. The first build takes seconds on a fresh host,
-// which would otherwise land inside the first provider launch and its deadline.
+// The first build takes seconds on a fresh host, which would otherwise land inside the first provider launch and its deadline.
 export function prepareOwnedProcessHelper({ platform = process.platform, spawn = nodeSpawn } = {}) {
 	if (platform !== 'win32') return Promise.resolve({ prepared: false, exitCode: null });
 	return new Promise((settle) => {
@@ -43,16 +40,14 @@ export function prepareOwnedProcessHelper({ platform = process.platform, spawn =
 	});
 }
 
-// Windows PowerShell can hang without output when started with only a provider's allowlisted environment, so the
-// wrapper also gets the standard Windows system variables, none of them credentials.
+// Windows PowerShell can hang without output when started with only a provider's allowlisted environment.
 const WINDOWS_SYSTEM_ENVIRONMENT_VARIABLES = Object.freeze([
 	'ALLUSERSPROFILE', 'COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)', 'COMMONPROGRAMW6432', 'COMPUTERNAME', 'DRIVERDATA',
 	'LOGONSERVER', 'NUMBER_OF_PROCESSORS', 'OS', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL',
 	'PROCESSOR_REVISION', 'PSMODULEPATH', 'PUBLIC', 'SESSIONNAME', 'USERDOMAIN', 'USERDOMAIN_ROAMINGPROFILE', 'USERNAME',
 ]);
 
-// Windows names are case-insensitive and ConvertFrom-Json rejects keys differing only by case. Keep the
-// entry Node itself would use: the first name in sorted order.
+// Windows names are case-insensitive and ConvertFrom-Json rejects keys differing only by case; keep the first name in sorted order, as Node does.
 function windowsEnvironmentBlock(environment) {
 	const block = {};
 	const seen = new Set();
@@ -116,8 +111,7 @@ export async function terminateChildProcess(child, {
 	if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new TypeError('child process stop timeout must be a positive safe integer');
 	if (hasExited(child)) return;
 
-	// On Windows Node signals its retained process HANDLE. Never reopen a PID, even
-	// after an identity query: the process can exit and its PID be reused between calls.
+	// Never reopen a PID, even after an identity query: the process can exit and its PID be reused between calls.
 	sendSignal(child, 'SIGTERM');
 	if (hasExited(child) || await waitForExit(child, Math.max(1, Math.floor(timeoutMs / 2)))) return;
 	sendSignal(child, 'SIGKILL');

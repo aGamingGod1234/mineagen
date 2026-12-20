@@ -19,10 +19,10 @@ abstract class PlayerObservationEventsMixin {
 	private void mineagen$observeAddressedPacket(Packet<?> packet, ChannelFutureListener listener, CallbackInfo callback) {
 		if (!((Object) this instanceof ServerGamePacketListenerImpl connection)) return;
 		if (connection.player instanceof EntityPlayerMPFake) PlayerObservationEvents.capture(connection.player, packet);
-		// Agent text a takeover operator should see, and the operator's own text to drop broadcasts it already got.
+		// Agent text the takeover operator should see; the operator's own text drops broadcasts it already got.
 		PovMessageRelay.observe(connection.player, packet);
 		dev.agaminggod.mineagen.server.AgentChatReporter.observeOverlay(connection.player, packet);
-		// Screen data (sign editor, offers, recipe book) the takeover operator's client needs for the agent's body.
+		// Screen data (sign editor, offers, recipe book) the operator's client needs for the agent's body.
 		PovUiForwarder.observe(connection.player, packet);
 	}
 }

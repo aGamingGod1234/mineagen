@@ -1,10 +1,8 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 /**
- * Pure water rules for the movement the model already chose (flee_from, fight_target, navigate_to). They only make
- * that movement work in water the way a player's does: hold jump to rise and stay afloat, sprint to swim while
- * submerged, look up to surface, and never call an escape done while the agent is under water. Nothing here starts
- * an action; control and control_sequence frames keep the model's own explicit jump and sprint keys.
+ * Pure water rules that make the model's chosen movement work in water as a player's does: hold jump to stay afloat,
+ * sprint-swim submerged, look up to surface. Nothing here starts an action; control frames keep the model's own keys.
  */
 public final class SwimPlanning {
 	/** Vanilla drains one air point per tick under water and starts drowning damage at zero. */
@@ -15,10 +13,7 @@ public final class SwimPlanning {
 	public static final long SURFACING_TIMEOUT_MS = 10_000L;
 	/** fight_target in water: a fair swim attempt (10 s) before TARGET_UNREACHABLE; on land it stays 5 s. */
 	public static final int WATER_UNREACHABLE_TICKS = 200;
-	/**
-	 * Flee steering treats a heading through deep water as this many degrees worse than a land heading, so land within
-	 * 90 degrees of "away" wins, but open water straight away still beats running back toward the threat.
-	 */
+	/** A deep-water heading costs this many degrees: land within 90 of away wins, open water still beats running back. */
 	public static final float WATER_PENALTY_DEGREES = 90.0F;
 	/** Drowned (and guardians) swim faster than a player; water is then a last resort. */
 	public static final float AQUATIC_THREAT_WATER_PENALTY_DEGREES = 180.0F;
@@ -31,10 +26,7 @@ public final class SwimPlanning {
 		return inWater;
 	}
 
-	/**
-	 * Hold jump only when the body must rise or stay afloat: off the ground in water, or with the eyes under water.
-	 * Standing in one-deep or waterlogged blocks it would only hop.
-	 */
+	/** Hold jump only off the ground in water or with the eyes under; in one-deep water it would only hop. */
 	public static boolean floatJump(boolean inWater, boolean onGround, boolean eyesInWater) {
 		return inWater && (!onGround || eyesInWater);
 	}
@@ -49,10 +41,7 @@ public final class SwimPlanning {
 		return inWater && eyesInWater ? SURFACING_PITCH : pitch;
 	}
 
-	/**
-	 * Fight in water: while swimming hold jump (stay up, reach targets at or above) unless the target is clearly below,
-	 * where releasing it lets the agent sink and sprint-swim down toward it.
-	 */
+	/** Swimming in a fight, hold jump unless the target is clearly below: releasing it sinks toward the target. */
 	public static boolean fightJump(boolean swimming, double targetDy) {
 		return swimming && targetDy > -1.0D;
 	}
@@ -67,7 +56,7 @@ public final class SwimPlanning {
 		return inWater && eyesInWater;
 	}
 
-	/** Conservative swim speed for breath budgeting (the headless check measured about 3.5 blocks/s rising). */
+	/** Conservative swim speed for breath budgeting (rising measures about 3.5 blocks/s). */
 	public static final double SURFACING_BLOCKS_PER_SECOND = 2.0D;
 	/** Surfacing must close this much distance to the open surface every second, or it is blocked. */
 	public static final double SURFACING_MIN_PROGRESS = 0.25D;
@@ -156,10 +145,7 @@ public final class SwimPlanning {
 	/** Breath budgeting keeps three seconds in reserve for ordinary dives; an authored breathable target can use it. */
 	public static final int AIR_RESERVE_TICKS = 60;
 
-	/**
-	 * Submerged cells the current breath covers at the conservative swim speed, keeping the reserve, capped at the
-	 * planner's full-breath run. This bounds how far a route may stay under water before it reaches air.
-	 */
+	/** Submerged cells the breath covers at the conservative speed, keeping the reserve: how far a route may stay under. */
 	public static int breathNodes(int air) {
 		double seconds = Math.max(0, air - AIR_RESERVE_TICKS) / (double) AIR_TICKS_PER_SECOND;
 		return (int) Math.min(dev.agaminggod.mineagen.client.navigation.LocalPathfinder.FULL_BREATH_SUBMERGED_NODES,
@@ -177,9 +163,8 @@ public final class SwimPlanning {
 	}
 
 	/**
-	 * navigate_to's jump key in water: held to rise or stay afloat, released when the next waypoint is clearly below
-	 * so the body sinks toward it (diving down a flooded shaft), and released over a submerged-floor endpoint so the
-	 * body settles onto it like a player letting go of space.
+	 * navigate_to's water jump: held to rise or stay afloat, released to sink toward a waypoint clearly below or to settle
+	 * onto a submerged-floor endpoint.
 	 */
 	public static boolean navigationJump(boolean swimming, double targetDy, boolean settleOnFloor) {
 		return swimming && !settleOnFloor && targetDy > -0.5D;
@@ -190,37 +175,20 @@ public final class SwimPlanning {
 		return Math.max(0, air) / (double) AIR_TICKS_PER_SECOND;
 	}
 
-	/**
-	 * Eye height to steer toward when surfacing: the breathable cell's floor is the lowest acceptable eye height, not a
-	 * target, so a body whose eyes are already higher keeps its height instead of being driven down into a shore floor.
-	 */
+	/** The breathable cell's floor is the lowest acceptable eye height, not a target: a higher body keeps its height. */
 	public static double surfacingEyeY(int openY, double eyeY) {
 		return Math.max(openY, eyeY);
 	}
 
-	/**
-	 * How high above the water a swimmer climbs out onto a ledge, holding forward and jump against it: the ledge's top
-	 * may be this far above the top face of the highest water cell in the column the body pushes from. Measured with
-	 * test-water-exit-live (23 Nov, main jar, 2 runs per height, both alike): afloat in 4-deep water and wading in 1-deep
-	 * water, ledge tops 0.875 over the water climbed and 0.9375 or higher never did. Standing on the bed of 2-deep water
-	 * with the eyes under, every ledge up to the water's top climbed (that sweep went no higher). Afloat the feet ride
-	 * 0.41 under that face, so this is 1.29 over the floating feet; wading it is 1.875 over the feet.
-	 */
+	/** Highest ledge above the water's top a swimmer climbs onto (measured: 0.875 climbs, 0.9375 never does). */
 	public static final double CLIMB_OVER_WATER = 0.875D;
 
-	/**
-	 * The one water-exit rule escape and travel share: whether a swimmer in a water column whose highest water cell's top
-	 * face is {@code waterTop} gets onto a ledge whose top is {@code ledgeTop} by holding forward and jump. Headroom over
-	 * the body is the caller's check (a ceiling on the water stops the hop however low the ledge).
-	 */
+	/** Whether a swimmer at {@code waterTop} climbs onto a ledge at {@code ledgeTop}; headroom is the caller's check. */
 	public static boolean climbsOut(double ledgeTop, double waterTop) {
 		return ledgeTop <= waterTop + CLIMB_OVER_WATER + 1.0E-6D;
 	}
 
-	/**
-	 * The top face of the highest water cell in a column, rising from {@code fromY} while {@code water} holds: the level a
-	 * swimmer there floats up to. {@code Integer.MIN_VALUE} when the start cell is not water.
-	 */
+	/** The top face of the highest water cell rising from {@code fromY}; {@code Integer.MIN_VALUE} if that cell is dry. */
 	public static int waterTop(int fromY, java.util.function.IntPredicate water) {
 		if (!water.test(fromY)) return Integer.MIN_VALUE;
 		int y = fromY;

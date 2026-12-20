@@ -33,7 +33,6 @@ export class RuntimeMemoryContext {
 		for (const method of ['observe', 'noteDispatch', 'noteProgress', 'noteResult', 'lessonsFor', 'markShown', 'flush']) if (experience !== null && typeof experience?.[method] !== 'function') throw new TypeError(`experience.${method} is required`);
 		this.#experience = experience;
 	}
-	/** Summary options with this agent's matching lessons; without experience, just the recovery death. */
 	async #summaryOptions(agentId, recoveryDeath) {
 		if (this.#experience === null) return { recoveryDeath };
 		const { entries } = await this.#experience.lessonsFor(agentId);

@@ -137,7 +137,7 @@ function ingestObservation(record, observation) {
 		return;
 	}
 	// Carried facts end with the body (LIFECYCLE_BINDINGS.carried) whatever shape the death sample has, including a
-	// corpse sample that lists inventory. What was held stays privately as the loss record for death details that may arrive later.
+	// corpse sample that lists inventory.
 	if (earlierDeath) return;
 	if (Number.isSafeInteger(observation?.world?.simulationDistance)) record.simulationDistance = observation.world.simulationDistance;
 	if (deadSample(observation)) {
@@ -292,7 +292,6 @@ function uncontradictedPlaced(placed, observation) {
 	return placed.filter((item) => disproof(cells, item, observation) === null);
 }
 
-/** The clock of fresh direct evidence in this sample that disproves a remembered station, or null. */
 function disproof(cells, item, observation) {
 	const seen = disprovingBlock(cells, item, item.blockId);
 	if (!seen || item.dimension !== extractDimension(observation) || item.worldId !== observationWorldId(observation)) return null;

@@ -7,10 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 
-/**
- * One server JVM claiming a shared runtime root. It pauses inside the claim (when the coordinator PID is read for the
- * record) until the verification releases it, so two JVMs can be held at the point where both have checked ownership.
- */
+/** One server JVM claiming a shared runtime root, paused inside the claim until released so two JVMs meet after both checked ownership. */
 final class CoordinatorOwnershipClaimRaceFixture {
 	private CoordinatorOwnershipClaimRaceFixture() {
 	}

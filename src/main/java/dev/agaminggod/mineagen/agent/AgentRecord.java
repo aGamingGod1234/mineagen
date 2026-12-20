@@ -79,7 +79,7 @@ public record AgentRecord(
 		return copy(AgentLifecycleState.DEAD, currentGoal, goalRevision, queuedGoals, entityUuid, entityLocation, lastSummary, inventorySnapshot, automaticProgress, respawnPolicy, Optional.of(Objects.requireNonNull(snapshot, "snapshot must not be null")), nowEpochMs, lastError);
 	}
 
-	/** Changes goal intent without claiming that physical respawn has happened. */
+	/** Changes goal intent without claiming the physical respawn has happened. */
 	public AgentRecord withRespawnContinuation(boolean resume, long nowEpochMs) {
 		if (state != AgentLifecycleState.DEAD) {
 			throw new AgentDomainException("INVALID_AGENT_STATE", "Respawn continuation requires a dead agent");

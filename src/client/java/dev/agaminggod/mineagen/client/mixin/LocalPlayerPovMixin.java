@@ -27,7 +27,7 @@ abstract class LocalPlayerPovMixin {
 		self.setJumping(false);
 	}
 
-	// Mirrored screens close through here; vanilla would send ServerboundContainerClosePacket for the operator.
+	// Vanilla would send ServerboundContainerClosePacket for the operator.
 	@Inject(method = "closeContainer", at = @At("HEAD"), cancellable = true)
 	private void mineagen$closeMirroredScreen(CallbackInfo callback) {
 		if (PovScreens.interceptCloseContainer(minecraft)) callback.cancel();

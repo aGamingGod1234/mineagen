@@ -1,27 +1,24 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import java.util.Set;
 
 /**
- * Which hostiles and which damage end a travel_to trip and hand it back to the model. A player on a night trip does not
- * stop for every mob that comes into view or for a berry-bush scratch: a mob that is not after them, or that falls
- * behind while they sprint on, is passed; a small knock from a bush, a cactus or a short drop is shrugged off. The trip
- * still stops for anything up close, for a mob targeting the body and closing in, for a ranged mob targeting it (it
- * hits from where it stands), and for every hit from a mob, burning, drowning or anything else.
+ * Which hostiles and which damage end a travel_to trip and hand it back to the model. Like a player, the trip passes a mob
+ * not after it and shrugs off a bush, cactus or short-drop knock, but stops for anything up close, a targeting mob closing
+ * in, a targeting ranged mob, and every hit from a mob, burning or drowning.
  */
 public final class TravelStops {
 	private TravelStops() {
 	}
 
-	/** A hostile this close always stops the trip (blocks). */
-	public static final double CLOSE = 6.0D;
+	public static final double CLOSE = ThreatPerception.TRAVEL_STOP_CLOSE;
 	/** How much nearer a targeting mob must get between two samples (a quarter second apart) to count as closing in. */
 	public static final double CLOSING_STEP = 0.25D;
 	/** Most environmental damage one hit may do and still be shrugged off. */
 	public static final float MINOR_HIT = 2.0F;
 	/** Most environmental damage shrugged off over one trip. */
 	public static final float MINOR_TOTAL = 4.0F;
-	/** Damage kinds a passing body takes from the terrain itself, with no attacker. */
 	static final Set<String> MINOR_SOURCES = Set.of("sweetBerryBush", "cactus", "fall");
 	/** Mobs that hurt from range: once targeting, they are a reason to stop wherever they are. */
 	static final Set<String> RANGED = Set.of("minecraft:skeleton", "minecraft:stray", "minecraft:bogged", "minecraft:pillager",
@@ -31,30 +28,22 @@ public final class TravelStops {
 	/** Bow mobs: they shoot only along a clear line from their eye to the target's (RangedBowAttackGoal). */
 	static final Set<String> ARCHERS = Set.of("minecraft:skeleton", "minecraft:stray", "minecraft:bogged");
 
-	/** Ticks a mob's {@link #cannotReach} answer is kept, while neither it nor the body changes block, before it is worked out again. */
+	/** Ticks a {@link #cannotReach} answer is kept while neither the mob nor the body changes block. */
 	static final int REACH_RECHECK_TICKS = 20;
 	private static final java.util.Map<net.minecraft.world.entity.Mob, long[]> REACH = new java.util.WeakHashMap<>();
 	static final int LINE_MEMORY_TICKS = 200;
 	private static final java.util.Map<net.minecraft.world.entity.Mob, java.util.Map<java.util.UUID, Long>> LINE = new java.util.WeakHashMap<>();
 
 	/**
-	 * A melee mob at least 2 blocks above or below the body whose own pathfinder ends short of it: a zombie in the cave
-	 * floor under a ledge, still targeting the body, that cannot climb up. A player walks and digs on past it (seed 6006
-	 * iron cave: two zombies 3-4 below stopped every walk at 5 blocks, 124 and 142 stops in a row, until the run ran out).
-	 * Only a found path that does not reach counts; no path worked out (mid-fall, out of range) is no answer and stops
-	 * as before, as do creepers (a blast reaches through), ranged mobs other than archers (an archer holding a bow is
-	 * passed only while it has no eye line to the body) and wall
-	 * climbers and swimmers, whose ways up a ground path does not show. The path is worked out on a navigation of its
-	 * own, so the mob's own path and target are left as they were.
+	 * A melee mob at least 2 blocks above or below whose own pathfinder ends short of the body, such as a zombie under a
+	 * ledge: a player walks on past it. Only a found path that falls short counts. Creepers (a blast reaches through),
+	 * ranged mobs, wall climbers and swimmers still stop the trip; an archer is passed only with no eye line to the body.
+	 * The path is worked out on a navigation of its own, so the mob's own path and target are left alone.
 	 */
 	public static boolean cannotReach(net.minecraft.server.level.ServerPlayer player, net.minecraft.world.entity.Mob mob) {
 		String type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
-		// An archer reaches the body only along its eye line, so one at least 2 above or below whose eye line to the body
-		// is cut has no shot (seed 6006 iron cave: a skeleton on the cave floor 5 below the ledge, its head in the body's
-		// sight but the ledge edge between its eye and the body's, stopped every walk at 4-6 blocks, 148 stops in a row,
-		// landing 2 hits in 130 s). One that had a line on the body or took it as its target in the last 10 s stops the
-		// trip as before: the arrow dodge ducks the body behind the edge for about 5 s, and a pass in that moment walked it
-		// straight back into the line (practice room with the edge open: 39 damage against main's 19 with a 3 s memory).
+		// An archer shoots only along its eye line. One that had a line on the body or targeted it in the last 10 s still
+		// stops the trip: the arrow dodge ducks behind the edge for about 5 s, and passing then walks back into the line.
 		if (ARCHERS.contains(type) && mob.isHolding(stack -> stack.getItem() instanceof net.minecraft.world.item.ProjectileWeaponItem)) {
 			long now = player.level().getGameTime();
 			if (mob.getSensing().hasLineOfSight(player) || mob.getTarget() == player) { LINE.computeIfAbsent(mob, key -> new java.util.HashMap<>()).put(player.getUUID(), now); return false; }
@@ -88,7 +77,7 @@ public final class TravelStops {
 		return unreachable;
 	}
 
-	/** Melee mobs a body with a sword or axe beats one at a time: the instincts arm fights them on the route (issue 2 Step 2). */
+	/** Melee mobs a body with a sword or axe beats one at a time: the instincts arm fights them on the route. */
 	public static final Set<String> BEATABLE = Set.of("minecraft:zombie", "minecraft:husk", "minecraft:zombie_villager", "minecraft:spider");
 	/** Another hostile in view this close makes it a pack, not a lone mob. */
 	public static final double LONE_RANGE = 12.0D;
@@ -99,27 +88,22 @@ public final class TravelStops {
 	public static final int ENDERMAN_SAFE_HITS = 1;
 
 	/**
-	 * Whether an enderman after the body ({@code targeting}) is fought where it is, as a player turns on one that is
-	 * already hunting it: a sword or axe on the hotbar, health above {@code minHealth} and above one of its hits. It is checked after a hit
-	 * lands and it teleports, so it cannot be outrun: an unarmoured body at 13 health after a 7-point hit still fights.
+	 * Whether an enderman hunting the body is fought where it is: a sword or axe on the hotbar, health above
+	 * {@code minHealth} and above one of its hits. It teleports, so it cannot be outrun.
 	 */
 	public static boolean fightsAngryEnderman(String typeId, boolean targeting, boolean weapon, float health, float minHealth, double hit) {
 		return "minecraft:enderman".equals(typeId) && targeting && weapon && health > minHealth && hit > 0.0D && health > ENDERMAN_SAFE_HITS * hit;
 	}
 
 	/**
-	 * Whether a hostile that would stop the trip is one the body fights through instead (instincts arm, the model left
-	 * fightThrough unset): a listed melee mob, alone in view within {@link #LONE_RANGE}, a sword or axe in the hotbar, and
-	 * health above minHealth and above {@link #SAFE_HITS} of its hits ({@code hit} 0 or less: no estimate, not beatable).
+	 * Whether a hostile that would stop the trip is fought through (instincts arm, fightThrough unset): a listed melee mob
+	 * alone within {@link #LONE_RANGE}, a sword or axe, and health above minHealth and {@link #SAFE_HITS} of its hits.
 	 */
 	public static boolean beatable(String typeId, int othersNear, boolean weapon, float health, float minHealth, double hit) {
 		return BEATABLE.contains(typeId) && othersNear == 0 && weapon && health > minHealth && hit > 0.0D && health > SAFE_HITS * hit;
 	}
 
-	/**
-	 * Whether a hostile in range stops the trip now. {@code known} was in view when the trip began; {@code previous} is
-	 * its distance at the last sample (null on its first).
-	 */
+	/** {@code known} was in view when the trip began; {@code previous} is its distance at the last sample, or null. */
 	public static boolean stopsFor(boolean known, double distance, Double previous, boolean targeting, String typeId) {
 		if (distance <= CLOSE) return true;
 		if (known || !targeting) return false;
@@ -127,10 +111,7 @@ public final class TravelStops {
 		return previous != null && previous - distance >= CLOSING_STEP;
 	}
 
-	/**
-	 * Whether this hit is shrugged off: terrain damage with no attacker ({@code msgId} a bush, cactus or fall), at most
-	 * {@link #MINOR_HIT}, within {@link #MINOR_TOTAL} for the trip, and leaving health above {@code minHealth}.
-	 */
+	/** Terrain damage with no attacker, at most {@link #MINOR_HIT} and {@link #MINOR_TOTAL} per trip, above minHealth. */
 	public static boolean shrugsOff(String msgId, boolean fromEntity, float lost, float shruggedSoFar, float health, float minHealth) {
 		return !fromEntity && msgId != null && MINOR_SOURCES.contains(msgId) && lost <= MINOR_HIT
 				&& shruggedSoFar + lost <= MINOR_TOTAL && health > minHealth;

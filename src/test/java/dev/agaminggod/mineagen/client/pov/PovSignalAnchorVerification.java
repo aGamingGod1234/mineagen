@@ -8,8 +8,8 @@ import net.minecraft.world.entity.Marker;
 import net.minecraft.world.flag.FeatureFlags;
 
 /**
- * The spectate camera's signal-loss marker on a real client level, which since 26.2 assigns no entity IDs: losing the
- * agent, holding the view, the agent coming back, a level change and leaving the view.
+ * The spectate camera's signal-loss marker on a real client level (which assigns no entity IDs since 26.2): losing
+ * the agent, holding the view, the agent coming back, a level change and leaving the view.
  */
 public final class PovSignalAnchorVerification {
 	private static int checks;

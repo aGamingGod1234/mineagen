@@ -180,8 +180,6 @@ test('runs pre-authored falling and lava interrupts without another provider tur
 		await player.mine({ x: 1, y: 64, z: 0, expectedBlockId: "minecraft:oak_log", timeoutMs: 1 });
 	`);
 	await eventually(() => falling.bridge.sent.filter((entry) => entry.type === 'action_command').some((entry) => entry.payload.actionType === 'wait'));
-	// The watcher reacts without a provider turn. Its cancelled base cannot resume, so the legacy manager then hands
-	// the program back to the planner once (program_exhausted) instead of idling.
 	await eventually(() => falling.plannerCalls.length === 1);
 	assert.match(falling.plannerCalls[0].input, /program_exhausted/);
 	assertCommandProvenance(commandPayloads(falling.bridge), SELECTED_PROFILE, 'program-1-1');
@@ -194,8 +192,6 @@ test('runs pre-authored falling and lava interrupts without another provider tur
 	});
 	await lava.install('program.onUnhandledAttention("continue_and_notify"); program.watch(() => player.state().fire === true, { mode: "interrupt" }, async () => { await player.wait(1); }); await player.mine({ x: 1, y: 64, z: 0, expectedBlockId: "minecraft:oak_log", timeoutMs: 1 });');
 	await eventually(() => lava.bridge.sent.filter((entry) => entry.type === 'action_command').some((entry) => entry.payload.actionType === 'wait'));
-	// The watcher reacts without a provider turn. Its cancelled base cannot resume, so the legacy manager then hands
-	// the program back to the planner once (program_exhausted) instead of idling.
 	await eventually(() => lava.plannerCalls.length === 1);
 	assert.match(lava.plannerCalls[0].input, /program_exhausted/);
 	assertCommandProvenance(commandPayloads(lava.bridge), SELECTED_PROFILE, 'program-1-1');

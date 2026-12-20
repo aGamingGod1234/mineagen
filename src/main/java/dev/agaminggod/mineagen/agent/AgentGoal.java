@@ -20,8 +20,7 @@ public record AgentGoal(
 		long createdAtEpochMs,
 		long updatedAtEpochMs
 ) {
-	// Derived from the persisted schema: one original prompt and at most 64
-	// individually bounded instructions. Wire consumers use this distinct bound.
+	// One original prompt plus at most MAX_STEERING_INSTRUCTIONS bounded instructions; the wire uses this bound.
 	public static final int MAX_PLANNER_PROMPT_LENGTH = AgentConstants.MAX_PROMPT_LENGTH + 128
 			+ AgentConstants.MAX_STEERING_INSTRUCTIONS * (AgentConstants.MAX_PROMPT_LENGTH + 8);
 
@@ -94,7 +93,7 @@ public record AgentGoal(
 		return new AgentGoal(goalId, prompt, revised, spec, status, evidence, createdAtEpochMs, nowEpochMs);
 	}
 
-	/** Authoritative guidance for fresh coordinator context, independent of provider history. */
+	/** Guidance for a fresh coordinator context, independent of provider history. */
 	public String plannerPrompt() {
 		if (steeringInstructions.isEmpty()) return prompt;
 		StringBuilder result = new StringBuilder(prompt);
@@ -120,7 +119,6 @@ public record AgentGoal(
 		return new AgentGoal(goalId, prompt, steeringInstructions, spec, revisedStatus, revisedEvidence, createdAtEpochMs, nowEpochMs);
 	}
 
-	/** Resets the factual start boundary when a queued goal becomes active. */
 	public AgentGoal activatedAt(long nowEpochMs) {
 		if (nowEpochMs <= 0L || nowEpochMs < updatedAtEpochMs) {
 			throw new AgentDomainException("INVALID_GOAL_TIME", "Activation timestamp is invalid");

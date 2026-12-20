@@ -17,13 +17,8 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
-/**
- * The header's compute pill: a dot in the place's colour, where agents run ("This PC", "boat · $0.013") and a
- * chevron. It reads its text every frame, so the cost ticks without a rebuild; a click opens or closes the compute
- * drawer. A second, amber dot asks for a sign-in.
- */
+/** The header pill showing where agents run; it reads its text every frame so the cost ticks without a rebuild. */
 public final class ComputePill extends AbstractWidget implements ConsoleFocusTarget {
-	/** What the pill shows right now. */
 	public record Look(String text, int color, boolean attention) {
 	}
 
@@ -43,7 +38,7 @@ public final class ComputePill extends AbstractWidget implements ConsoleFocusTar
 		setX(right - getWidth());
 	}
 
-	/** Dot, text, the optional sign-in dot and the chevron, with even padding. */
+	/** Dot, text, optional sign-in dot and chevron, with even padding. */
 	public static int preferredWidth(Font font, Look look) {
 		return 8 + 5 + 6 + ConsoleText.strongWidth(font, look.text()) + (look.attention() ? 9 : 0) + 4 + 10 + 4;
 	}

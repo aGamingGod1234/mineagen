@@ -82,7 +82,6 @@ test('jsonl-stream compresses atomically and reads plain, gzipped, and rotated J
 	const rotated = await rotatedJsonlFiles(p);
 	assert.deepEqual(rotated.map(f => path.basename(f)), ['protocol.jsonl.1.gz', 'protocol.jsonl.gz']);
 
-	// Compressing an already-.gz or missing file is a no-op.
 	const noop = await compressJsonlFile(`${p}.gz`);
 	assert.equal(noop.compressed, false);
 	const missing = await compressJsonlFile(path.join(dir, 'nope.jsonl'));
@@ -114,7 +113,6 @@ test('Observer.finish compresses new run journals to .jsonl.gz while keeping qua
 		assert.equal(existsSync(path.join(dir, `${name}.gz`)), true, `${name}.gz should exist`);
 	}
 
-	// strict-smoke evidenceIntegrity and offline verifySmokeReport must validate compressed .jsonl.gz files.
 	const integrity = await evidenceIntegrity(observer, { scanErrors: [], sourceChangedDuringRun: false, runs: [{ measurementStatus: 'MEASURED' }] });
 	assert.equal(integrity.files.length, 3);
 	assert.equal(integrity.files.every(f => f.ok && f.path.endsWith('.jsonl.gz')), true, JSON.stringify(integrity));
@@ -194,18 +192,15 @@ test('scorers, checkpoint tools, replay tools, model-health, stop-when, and deci
 	await writeFile(path.join(watch, 'a1-episodes.jsonl.gz'), gzipSync(jsonl([{ type: 'episode', id: 'ep1', agentId: 'a1', kind: 'lava', outcome: 'death', diagnosis: 'burned', openedAt: { epochMs: T0 + 28_000 }, closedAt: { epochMs: T0 + 30_000 } }])));
 	await writeFile(path.join(watch, 'a1-progress.jsonl.gz'), gzipSync(jsonl([{ type: 'progress', agentId: 'a1', atMs: T0 + 10_000, dim: 'minecraft:overworld', pos: { x: 10, y: 64, z: -4 }, targets: {} }])));
 
-	// Score baseline BEFORE compressing run journals.
 	const baselineLong = await readLongArtifacts(raw, { windowMs: 10 * MIN });
 	const baselineStage = await scoreStageRun(dir, { rawDirectory: raw });
 
-	// Now compress all run journals inside raw/ (as Observer.finish() does on new runs).
 	await compressRunJournals(raw);
 	assert.equal(existsSync(path.join(raw, 'quality-protocol.jsonl')), false);
 	assert.equal(existsSync(path.join(raw, 'quality-protocol.jsonl.gz')), true);
 	assert.equal(existsSync(path.join(raw, 'quality-samples.jsonl.gz')), true);
 	assert.equal(existsSync(path.join(raw, 'decision-1--a1-0001.jsonl.gz')), true);
 
-	// 1. long-run-artifacts & stage-score match uncompressed results identically.
 	const gzLong = await readLongArtifacts(raw, { windowMs: 10 * MIN });
 	assert.equal(gzLong.errors.length, baselineLong.errors.length);
 	assert.equal(gzLong.timeline.furthestMilestone, baselineLong.timeline.furthestMilestone);
@@ -218,7 +213,6 @@ test('scorers, checkpoint tools, replay tools, model-health, stop-when, and deci
 	assert.equal(gzStage.firstLife.samples, baselineStage.firstLife.samples);
 	assert.equal(gzStage.game.portalLit?.at, baselineStage.game.portalLit?.at);
 
-	// 2. gate-report (decisionFiles, logMilestones, readRun on a round game) & death-causes.
 	assert.equal(decisionFiles(raw).length, 1);
 	const lm = logMilestones(raw, { agentId: 'a1' });
 	assert.equal(lm.portalLit, T0 + 15_000);
@@ -231,7 +225,6 @@ test('scorers, checkpoint tools, replay tools, model-health, stop-when, and deci
 	assert.equal(gateRow.deathCauses.lava, 1);
 	assert.ok(gateRow.nether, 'gate-report read Nether metrics from quality-samples.jsonl.gz');
 
-	// 3. model-health (direct + unpacked from game.tgz).
 	const health = await readModelHealth(raw, { agentId: 'a1', startedAt: T0, endedAt: T0 + 60_000, provider: 'codex', effort: 'low' });
 	assert.equal(health.verdict, 'valid');
 	assert.equal(health.answers.count, 5);
@@ -244,7 +237,6 @@ test('scorers, checkpoint tools, replay tools, model-health, stop-when, and deci
 	assert.equal(tgzHealth.verdict, 'valid');
 	assert.equal(tgzHealth.answers.count, 5);
 
-	// 4. stop-when (reads compressed journals if run already finished).
 	const swRead = stopWhenReadFrom(path.join(raw, 'quality-protocol.jsonl'), 0);
 	assert.equal(swRead.rows.length, protocolRows.length);
 	const swDir = path.join(dir, 'sw-game');
@@ -253,7 +245,6 @@ test('scorers, checkpoint tools, replay tools, model-health, stop-when, and deci
 	const swVerdict = stopWhenCheck(swDir, parseStopWhen({ items: { 'minecraft:flint_and_steel': 1 } }), T0 + 60_000);
 	assert.equal(swVerdict.stop, false); // held at start, not newly gained
 
-	// 5. checkpoint tools (make-checkpoint, stall-report, nether-travel-metrics, recovery-metrics).
 	const cpOut = path.join(dir, 'cp.json');
 	execFileSync(process.execPath, [path.join(ROOT, 'scripts/quality/make-checkpoint.mjs'), '--run', raw, '--at', 'minute:0', '--out', cpOut], { encoding: 'utf8' });
 	assert.equal(JSON.parse(await readFile(cpOut, 'utf8')).seed, '42');
@@ -266,7 +257,6 @@ test('scorers, checkpoint tools, replay tools, model-health, stop-when, and deci
 	execFileSync(process.execPath, [path.join(ROOT, 'scripts/quality/recovery-metrics.mjs'), recOut, path.join(raw, 'quality-protocol.jsonl.gz')], { encoding: 'utf8' });
 	assert.equal(JSON.parse(await readFile(recOut, 'utf8')).results[0].deaths.length, 1);
 
-	// 6. watch-time, watch-pace, progress-replay, watch-incidents, watch-files, danger-rows (room-batch/watch-replay).
 	assert.deepEqual(await findArtifactDirs(dir), [raw]);
 	const pr = await progressReplay(raw);
 	assert.equal(pr.observations, 1);
@@ -286,7 +276,6 @@ test('scorers, checkpoint tools, replay tools, model-health, stop-when, and deci
 	assert.equal(dr.files, 1);
 	assert.equal(dr.rows.length, 1);
 
-	// 7. ladder-evaluator, reflex-round-report, portal-route-replay, search-danger-replay.
 	const evalRes = await evaluateArtifacts(raw, { successCheck: 'advancement: story/enter_the_nether', durationBudgetMs: 60_000 });
 	assert.equal(evalRes.pass, true);
 	const reflexRes = await loadReflexRun({ scenario: 'R1', artifacts: raw, definition: { id: 'R1', durationBudgetMs: 60_000 } });
@@ -296,7 +285,6 @@ test('scorers, checkpoint tools, replay tools, model-health, stop-when, and deci
 	const dangerCorpus = loadDangerCorpus([dir]);
 	assert.equal(dangerCorpus[0].lines.length, 2);
 
-	// 8. decision-eval capture & provenance verification on compressed traces.
 	const traces = findTraceDirs(dir);
 	assert.equal(traces.length, 1);
 	const captured = await captureTrace(traces[0], { root: dir, pinned: [{ atMs: T0 + 10_000, label: 'p1' }] });
@@ -313,7 +301,6 @@ test('scorers, checkpoint tools, replay tools, model-health, stop-when, and deci
 	}], dir);
 	assert.deepEqual(prov.failures, []);
 
-	// 9. checkpoint-batch-core recognizes .jsonl.gz error diagnostics as lost evidence.
 	const lost = scoreGame({ observerErrors: ['quality-protocol.jsonl.gz: 2 malformed records'], timeline: { milestones: [] } }, ['blaze_rod']);
 	assert.equal(lost.known, false);
 });

@@ -273,7 +273,6 @@ test('the chest is opened by the face toward the body, and another face when tha
 	assert.deepEqual(body.calls.filter(([type]) => type === 'interact_block').map(([, args]) => args.face), ['north', 'west']);
 });
 
-// A real chest inspection, through the runtime's own result path.
 test('a real chest inspection page keeps its menu through the tool-result path, named menuId; the loot step reads it', async () => {
 	const { toolResultContent } = await import('../src/native-minecraft-tools.mjs');
 	const slot = (i) => ({ itemId: i % 3 ? 'minecraft:bread' : 'minecraft:iron_ingot', count: 3, damage: 0, maxDamage: 0, maxStackSize: 64, displayName: i % 3 ? 'Bread' : 'Iron Ingot',

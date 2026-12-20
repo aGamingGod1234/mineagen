@@ -1,9 +1,8 @@
 package dev.agaminggod.mineagen.server.runtime;
 
 /**
- * Tracks elapsed duration across wall-clock rollback and saturates timestamp overflow. While an action ticks inside
- * {@link #pausedFor}, every accumulator reads the clock minus the time that action spent paused under a reflex firing,
- * so its timeouts, stall limits and reported durations count only the time it actually ran.
+ * Elapsed time across wall-clock rollback, saturating on overflow. Inside {@link #pausedFor} it skips the time the
+ * action spent paused under a reflex, so timeouts count only time it ran.
  */
 public final class ElapsedTimeAccumulator {
 	private static final ThreadLocal<long[]> PAUSED = ThreadLocal.withInitial(() -> new long[1]);

@@ -20,8 +20,7 @@ export function intersectEyes(a, b) {
 	const t = (dx * v.z - dz * v.x) / cross, s = (dx * u.z - dz * u.x) / cross;
 	return t > 0 && s > 0 ? { x: Math.round(a.from.x + t * u.x), z: Math.round(a.from.z + t * u.z) } : null;
 }
-// Two throws locate the stronghold well enough to stop throwing when they stood this far apart and their headings cross at
-// this angle or more: a 1 degree heading error then moves the crossing by a few blocks per 100, not hundreds.
+// Two throws this far apart whose headings cross at this angle locate the stronghold: a 1 degree error moves the crossing a few blocks per 100.
 export const TRUSTED_BASE_BLOCKS = 24;
 export const TRUSTED_CROSS_DEGREES = 8;
 // Close enough to a trusted crossing to dig down there (the eye targets the stronghold's start, its rooms spread ~50 blocks).
@@ -30,16 +29,13 @@ export const ESTIMATE_DIG_BLOCKS = 16;
 export const DROP_SEARCH_BLOCKS = 24;
 // How far a thrown eye flies along its heading before it drops or breaks (vanilla: about 12 blocks).
 export const EYE_FLIGHT_BLOCKS = 12;
-// Where the body looks while an eye flies: this far along its heading and a little above, so the end of the flight and the
-// drop below it stay inside the view cone.
+// Where the body looks while an eye flies, so the end of the flight and the drop below it stay inside the view cone.
 export const EYE_WATCH_BLOCKS = 10;
 // A use click that something at hand took (a villager, a door) throws no eye: after this many in one find it hands back.
 export const BLOCKED_THROW_TRIES = 3;
-// Where the body looks for a throw after a click was taken: well up, over a villager's head or a door's top. An eye flies
-// toward the stronghold whatever the aim, so the heading is not lost.
+// Well up, over a villager's head or a door's top. An eye flies toward the stronghold whatever the aim, so the heading is not lost.
 export const CLEAR_THROW_PITCH = -75;
-// A leg that ends with one of these after covering ground still counts as a leg: the next eye is thrown from there.
-// A pickup that ends with one of these found no way to the eye at all.
+// After covering ground these still count as a leg; a pickup that ends with one found no way to the eye at all.
 export const NO_WAY_CODES = new Set(['NO_SEEN_ROUTE', 'NO_STANDABLE_PATH', 'NO_ROUTE', 'REACHED_FRONTIER', 'CAVE_OPENING', 'ITEM_PICKUP_TIMED_OUT']);
 export const SOFT_LEG_CODES = new Set(['TRAVEL_TIMEOUT', 'NO_ROUTE', 'TRAVEL_STALLED', 'STALLED_IN_PLACE', 'BUILD_FAILED', 'OUT_OF_BLOCKS', 'NO_FLOOR', 'NO_STANDABLE_PATH', 'TUNNEL_FLOODED']);
 export function trustedCross(a, b) {
@@ -68,10 +64,7 @@ export const SEA_LEG_BLOCKS = 64;
 export const seaBiome = biome => /(?:^|:)(?:deep_)?(?:warm_|lukewarm_|cold_|frozen_)?ocean$|(?:^|:)(?:frozen_)?river$/.test(String(biome ?? ''));
 const angleBetween = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
 const yawToward = (from, to) => Math.atan2(-(to.x - from.x), to.z - from.z) * 180 / Math.PI;
-/**
- * The leg after a rising throw with long legs on: up to the receipt's crossing when it lies along the heading, else double
- * the last leg while the bearing holds, else the plain eyeLeg. Never longer than LONG_LEG_BLOCKS.
- */
+/** Never longer than LONG_LEG_BLOCKS. */
 export function eyeLegLong(flight, throwNumber, previous = null, previousLeg = null) {
 	const base = eyeLeg(flight, throwNumber);
 	if (base === 0 || flight.vertical === 'level' || !Number.isFinite(flight.yaw)) return base;
@@ -126,8 +119,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		return [...(sample?.blocks ?? []), ...(sample?.sighted?.blocks ?? [])].find(r => STRONGHOLD_BLOCKS.includes(r.blockId) && point(r)) ?? null;
 	};
 	const arrival = () => seen(o) ?? seen({ blocks: survey?.blocks });
-	// One eye may break on the way: a body holding exactly 12 could otherwise never throw, and a portal has a filled frame
-	// more often than not (each frame 1 in 10).
+	// One eye may break on the way: a body holding exactly 12 could otherwise never throw, and a portal has a filled frame more often than not (each frame 1 in 10).
 	const reserve = () => Math.max(0, 11 - Math.min(11, state.filled.length));
 	const finish = (reasonCode, stop, found = null) => {
 		const left = state.throws.filter(t => t.recovery === 'not_found').map(t => t.droppedAt ?? t.estimatedDrop).filter(point);
@@ -155,8 +147,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		await refresh();
 		if (type === 'use_item') state.throws.at(-1).eyesAfter = eyesHeld(o);
 		state.walked += Math.hypot(o.player.x - before.x, o.player.z - before.z);
-		// Travel's tunnel through a hill flooded and the body backed out dry: the leg still covered its ground, so throw again
-		// from here. A swim hop that surfaced to breathe reached air, as asked: it is a hop, not a danger.
+		// Travel's tunnel through a hill flooded and the body backed out dry: the leg still covered its ground, so throw again from here.
 		if (breathStop && ['BREATH_NOT_COVERED', 'AIR_RESERVE_REACHED'].includes(result?.reasonCode) && !safety() && o.player.underWater !== true) return null;
 		const dryFlood = result?.reasonCode === 'TUNNEL_FLOODED' && !result?.interruptedBy && !safety() && o.player.underWater !== true;
 		if (soft && dryFlood && Math.hypot(o.player.x - before.x, o.player.z - before.z) >= 8) return null;
@@ -170,7 +161,6 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			if (at) return finish('FIND_SEEN', result.message, { ...at, blockId: 'minecraft:stone_bricks' });
 		}
 		// A leg cut short by its time or by water with ground covered is still a leg: throw again from here.
-		// So is one that covered ground and then stopped at water or a gap it could not bridge.
 		if (soft && SOFT_LEG_CODES.has(result?.reasonCode) && Math.hypot(o.player.x - before.x, o.player.z - before.z) >= 8) return null;
 		if (result?.state !== 'SUCCEEDED') return finish('FIND_BLOCKED', result?.reasonCode ?? 'action did not complete');
 		return null;
@@ -187,8 +177,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		const b = fx * d.x + fz * d.z, c = fx * fx + fz * fz - r * r, disc = b * b - c;
 		return disc < 0 ? 0 : Math.max(0, -b + Math.sqrt(disc));
 	};
-	// The eye left the hand when the count fell, an eye entity flies, or a new flight receipt came. None of these after a
-	// use click means something at hand took the click (a villager's trade, a door) and nothing was thrown.
+	// None of these after a use click means something at hand took the click (a villager's trade, a door) and nothing was thrown.
 	const notThrown = t => Number.isFinite(t?.eyesBefore) && eyesHeld(o) >= t.eyesBefore
 		&& !(o.entities ?? []).some(r => r.type === 'minecraft:eye_of_ender')
 		&& !flights(o).some(e => !(state.beforeFlights ?? []).includes(e.flightId ?? e.sequence));
@@ -206,8 +195,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			const cross = intersectEyes(earlier, t);
 			if (cross) { state.estimate = cross; state.estimateTrusted = trustedCross(earlier, t); break; }
 		}
-		// An eye lost from view still ends about 12 blocks along its heading and drops there 4 times in 5 (vanilla): it is
-		// searched for there.
+		// An eye lost from view still ends about 12 blocks along its heading and drops there 4 times in 5 (vanilla).
 		if (!t.droppedAt && t.outcome === 'unseen' && Number.isFinite(t.yaw) && point(t.from)) {
 			const d = direction(t.yaw);
 			t.estimatedDrop = { x: t.from.x + d.x * EYE_FLIGHT_BLOCKS, y: t.from.y, z: t.from.z + d.z * EYE_FLIGHT_BLOCKS };
@@ -228,13 +216,11 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		if (state.phase === 'flight') {
 			const event = flights(o).find(e => !state.beforeFlights.includes(e.flightId ?? e.sequence));
 			if (event) { ingest(event); continue; }
-			// Flight receipts are published at the end. Turn through visible space during the flight,
-			// then keep the seen eye in view so its final height and drop are observable.
+			// Flight receipts are published at the end. Turn through visible space during the flight.
 			if ((state.scanTurns ?? 0) < 4) {
 				const eye = (o.entities ?? []).find(r => r.type === 'minecraft:eye_of_ender' && point(r));
 				const from = last.from, gone = eye ? Math.hypot(eye.x - from.x, eye.z - from.z) : 0;
-				// Just thrown, the eye is still at the hand: looking there pitches the view down at the body's own feet.
-				// Let it move a little first; from then its heading from the throw point is its heading to the stronghold.
+				// Just thrown, the eye is still at the hand (looking there pitches the view at the feet); once it moves, its heading from the throw point is its heading to the stronghold.
 				if (eye && gone < 0.3 && (state.eyeWaits ?? 0) < 4) {
 					state.eyeWaits = (state.eyeWaits ?? 0) + 1;
 					const end = await act('wait', { durationMs: 100 });
@@ -243,7 +229,6 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				}
 				if (eye) {
 					state.scanTurns = 4;
-					// Watch where it goes, as a player does: look along its heading, above where it ends and drops.
 					const ahead = gone >= 0.3 ? { x: (eye.x - from.x) / gone, z: (eye.z - from.z) / gone } : direction(o.player.yaw ?? 0);
 					const end = await act('look_at', { x: from.x + ahead.x * EYE_WATCH_BLOCKS, y: from.y + 4, z: from.z + ahead.z * EYE_WATCH_BLOCKS });
 					if (end) return end;
@@ -274,14 +259,12 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		}
 		if (state.phase === 'recover') {
 			// Walking can collect the eye even when that leg stops in water or is interrupted.
-			// A later find must not retrace the old drop after inventory proves recovery.
 			if (Number.isFinite(last.eyesAfter) && eyesHeld(o) > last.eyesAfter) {
 				last.eyesAfterPickup = eyesHeld(o);
 				state.phase = 'leg';
 				continue;
 			}
 			// droppedAt may be an airborne end marker. Only a currently seen item justifies recovery travel.
-			// Read each time: a receipt lost from view can turn into a drop once the walk brings the eye back in sight.
 			const visibleDrop = () => {
 				const dropAt = last.droppedAt ?? last.estimatedDrop, near = last.droppedAt ? 4 : 6;
 				return (o.items ?? []).find(r => r.itemId === EYE && point(r) && r.stableId
@@ -297,8 +280,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				dropAt = last.droppedAt ?? last.estimatedDrop;
 				current = visibleDrop();
 			}
-			// Out of view (it fell behind a rise or into grass): walk once to where it dropped and look, when that is near.
-			// Not for an item already tracked by id (gone from view means taken or despawned), nor from where it dropped.
+			// Out of view (it fell behind a rise or into grass): walk once to where it dropped and look, when that is near. A tracked id gone from view was taken or despawned.
 			const gap = point(dropAt) ? Math.hypot(dropAt.x - o.player.x, dropAt.z - o.player.z) : Infinity;
 			if (!current && !last.dropId && !last.searchedDrop && gap > 4 && gap <= DROP_SEARCH_BLOCKS) {
 				last.searchedDrop = true;
@@ -307,8 +289,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				if (Number.isFinite(last.eyesAfter) && eyesHeld(o) > last.eyesAfter) continue;
 				current = visibleDrop();
 			}
-			// Standing where it dropped and still not in view: look up (it came to rest on leaves or a ledge above the walk),
-			// then down into a dip, as a player looks around.
+			// Standing where it dropped and still not in view: look up (it came to rest on leaves or a ledge above the walk), then down.
 			if (!current && last.searchedDrop && !last.lookedAround && point(dropAt)) {
 				last.lookedAround = true;
 				for (const dy of [5, -2]) {
@@ -318,8 +299,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 					if (current) break;
 				}
 			}
-			// A drop it saw land and cannot pick out now (in grass, at its feet): step onto the spot, as a player walks over an
-			// item to take it.
+			// A drop it saw land and cannot pick out now (in grass, at its feet): step onto the spot.
 			const landed = last.droppedAt;
 			if (!current && point(landed) && !last.steppedOn && Math.hypot(landed.x - o.player.x, landed.z - o.player.z) <= 4) {
 				last.steppedOn = true;
@@ -334,13 +314,11 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				continue;
 			}
 			last.dropId = current.stableId;
-			// Near the eye, not in its cell: an eye on leaves or a ledge 2-3 blocks up is reached by the pickup's own route, and a
-			// travel_to at tolerance 1 must end within a block of the eye's height, which it often cannot.
+			// A travel_to at tolerance 1 must end within a block of the eye's height, which it often cannot.
 			const end = await act('travel_to', bounded({ x: current.x, y: current.y, z: current.z, tolerance: 2, build: true }));
 			const reach = () => Math.hypot(current.x - o.player.x, current.z - o.player.z);
 			if (end && end.reasonCode !== 'FIND_BLOCKED') return end;
-			// A walk to the eye that fails leaves the eye behind and the find goes on along its heading. Close by, it first steps
-			// onto the spot once. A pickup that fails with the eye in view still hands back, so the next find retries it.
+			// A walk to the eye that fails leaves the eye behind and the find goes on along its heading.
 			const leave = () => {
 				last.eyesAfterPickup = eyesHeld(o);
 				if (!(Number.isFinite(last.eyesAfter) && eyesHeld(o) > last.eyesAfter)) last.recovery = 'not_reached';
@@ -348,8 +326,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			};
 			if (end && reach() > 4) { leave(); continue; }
 			let drop = visibleDrop(), failed = null;
-			// Arrived and the eye neither came to hand nor stays in view (it lies a block below the feet, in a dip or water):
-			// step onto it, as a player walks over an item.
+			// Arrived and the eye neither came to hand nor stays in view (it lies a block below the feet, in a dip or water): step onto it.
 			if ((end || !drop) && eyesHeld(o) <= last.eyesAfter && !last.steppedOn && reach() <= 4) {
 				last.steppedOn = true;
 				const at = drop ?? current;
@@ -357,13 +334,11 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				if (stepped && stepped.reasonCode !== 'FIND_BLOCKED') return stepped;
 				drop = visibleDrop();
 			}
-			// A walk that fell short within reach still tries the pickup by the eye's id: it plans its own way onto leaves or a
-			// ledge. Only a pickup with no way to the eye gives it up.
+			// The pickup plans its own way onto leaves or a ledge; only a pickup with no way to the eye gives it up.
 			if (end && !drop?.stableId) { leave(); continue; }
 			if (drop?.stableId && eyesHeld(o) <= last.eyesAfter) {
 				failed = await act('pick_up_item', { targetSelector: drop.stableId });
 				if (failed && failed.reasonCode !== 'FIND_BLOCKED') return failed;
-				// No way to it at all: leave it and go on.
 				if (failed && NO_WAY_CODES.has(failed.find?.eyes?.stoppedBy)) { leave(); continue; }
 				drop = visibleDrop();
 			}
@@ -386,7 +361,6 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		if (state.phase === 'leg') {
 			// A sea walk goes on along its own heading first: a crossing or bracket behind it would lead back over the water.
 			const sea = Number.isFinite(state.seaYaw) && state.destination;
-			// Two throws that cross well place the stronghold: stop throwing, walk to the crossing and dig down there.
 			if (!sea && state.estimateTrusted && !state.estimateRejected && point({ ...state.estimate, y: 0 }) && eyeLeg(last, state.throws.length) !== 0) {
 				const near = () => Math.hypot(state.estimate.x - o.player.x, state.estimate.z - o.player.z) <= ESTIMATE_DIG_BLOCKS;
 				if (!near()) {
@@ -414,12 +388,10 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				}
 				state.phase = 'dig'; continue;
 			}
-			// A flight that came back with no heading (thrown from water, the eye lost from view at once) would leave every later
-			// find refusing here. Walk on along the last heading an eye did show; with none, get out of the water and throw once more.
+			// A flight that came back with no heading (thrown from water, the eye lost from view at once) would leave every later find refusing here.
 			const shown = !sea && !Number.isFinite(last.yaw) && unseenHeading() ? state.throws.findLast(t => Number.isFinite(t.yaw)) : null;
 			if (!sea && !Number.isFinite(last.yaw) && unseenHeading() && !shown) {
-				// One more eye at most, and never from the spot that just hid one. Out of the water first, then walk 8 blocks to the
-				// first side that lets it, then throw.
+				// One more eye at most, and never from the spot that just hid one.
 				const wet = () => o.player.inWater === true || o.player.underWater === true;
 				const hidden = state.throws.filter(t => !Number.isFinite(t.yaw)).length;
 				if (hidden >= 2) return finish('FIND_BLOCKED', 'Eye heading not observed twice; walk to open dry ground before the next find');
@@ -445,11 +417,9 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			if (!state.destination) state.lastLeg = distance;
 			state.destination ??= { x: last.from.x + d.x * distance, z: last.from.z + d.z * distance };
 			let end = await act('travel_to', bounded({ ...state.destination, build: true, tolerance: 3 }), { soft: true });
-			// Stopped at the edge of water it could not bridge (out of blocks, or travel will not build there): swim the rest, as a
-			// player does. Also when travel stopped short at water with blocks in hand.
+			// Stopped at the edge of water it could not bridge (out of blocks, or travel will not build there): swim the rest.
 			if (SOFT_LEG_CODES.has(end?.find?.eyes?.stoppedBy)) {
-				// travel_to walks only on seen standing spots; move_to swims at the surface. Swim on along the heading in short
-				// hops until the far side is in reach of a walk (at most 12 hops, about 100 blocks), then walk the rest.
+				// travel_to walks only on seen standing spots; move_to swims at the surface, at most 12 hops (about 100 blocks).
 				for (let hop = 0; hop < 12; hop++) {
 					const from = { x: o.player.x, z: o.player.z };
 					// Inside the search circle, as every bounded walk is (2 blocks kept to brake): a hop shortens at the edge.
@@ -458,7 +428,6 @@ export async function followEyes(target, body, { observation: initial, deadline,
 					// From the bank the water surface is a block or two below the feet; afloat it is where the body is.
 					let swam = null;
 					// find.swimDrop: from a bridge or high bank the water is further down, and hops aimed 1-2 below the feet are air.
-					// Deeper aims reach it: the walk drops up to 12 blocks into deep water.
 					const aims = o.player.inWater === true ? [0, -1] : swimDrop() ? [-1, -2, -3, -4, -5, -6, -7, -8] : [-1, -2];
 					for (const dy of aims) {
 						swam = await act('move_to', { x: from.x + d.x * step, y: Math.floor(o.player.y) + dy, z: from.z + d.z * step, tolerance: 2, sprint: false }, { breathStop: true });
@@ -482,11 +451,9 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				return finish('FIND_NOT_FOUND', 'Staircase reached y-54 without stronghold blocks');
 			}
 			const before = o.player.y;
-			// The first flight heads back across the point the eyes went down at, so the to-and-fro strip straddles it rather
-			// than running off to one side.
+			// The first flight heads back across the point the eyes went down at, so the to-and-fro strip straddles it.
 			if (state.digWest === undefined && Number.isFinite(state.digCentre?.x)) state.digWest = o.player.x > state.digCentre.x;
-			// steep_down sees each floor before it stands on it, as stairs_down does, and drops two levels a step: a third
-			// fewer blocks a level, so one iron pickaxe reaches stronghold depth.
+			// steep_down drops two levels a step: a third fewer blocks a level, so one iron pickaxe reaches stronghold depth.
 			const end = await act('dig_to', bounded({ pattern: 'steep_down', heading: state.digWest ? 'west' : 'east', y: Math.max(-54, Math.floor(before) - 8), maxBlocks: 32,
 				throughCaves: 'small', stopWhenSeen: 'minecraft:stone_bricks', discard }));
 			// A flight slowed by gravel that ran out of time on the way down is still progress: dig the next one.
@@ -497,11 +464,9 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		}
 		if (o.player.skyOpen !== true) {
 			const sky = body.openSky?.();
-			// No open sky seen away from here (the body starts under a tree): step out from under the cover a few blocks each way
-			// before digging up through it, as a player walks out from under leaves to throw.
+			// No open sky seen away from here (the body starts under a tree): step out from under the cover before digging up through it.
 			const skyNear = sky && Math.hypot(sky.x - o.player.x, sky.z - o.player.z) <= 3;
-			// Also when the only open sky remembered is right here (seen before a fall or a teleport): it would dig up through
-			// the cover.
+			// Also when the only open sky remembered is right here (seen before a fall or a teleport): it would dig up through the cover.
 			if ((!sky || skyNear) && !state.coverTried) {
 				state.coverTried = true;
 				const at = { x: o.player.x, z: o.player.z };
@@ -522,7 +487,6 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		}
 		if (state.throws.length >= (target.throwCap ?? 8)) return finish('FIND_BUDGET', 'Throw cap reached');
 		// Over the sea a thrown eye drops into the water and is lost: walk on along the last heading and throw from land.
-		// Not once opposed throws bracket the area: the stronghold may lie under the water there.
 		const lastHeading = state.throws.findLast(t => Number.isFinite(t.yaw));
 		if (long && lastHeading && !state.bracket && seaBiome(o.world?.biome) && (state.seaSkips ?? 0) < SEA_SKIPS) {
 			state.seaSkips = (state.seaSkips ?? 0) + 1;
@@ -569,7 +533,6 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		state.waited = false;
 		const thrown = await act('use_item', { expectedItemId: EYE, mode: 'once', hand: 'main', durationMs: Math.min(250, left()) });
 		state.throws.at(-1).eyesAfter = eyesHeld(o);
-		// The use failed or was cut short and no eye left the hand: no throw happened.
 		if (thrown && notThrown(state.throws.at(-1))) {
 			if (thrown.reasonCode === 'FIND_BLOCKED') {
 				const end = unthrown();

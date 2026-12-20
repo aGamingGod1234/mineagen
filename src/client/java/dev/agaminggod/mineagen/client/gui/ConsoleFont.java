@@ -24,7 +24,7 @@ public final class ConsoleFont {
 		FontManager manager = ((MinecraftFontManagerAccessor) minecraft).mineagen$fontManager();
 		FontSet selected = ((FontManagerAccessor) manager).mineagen$fontSets().get(ID);
 		if (selected == null) return minecraft.font;
-		// Text styled with the medium description draws from the medium set; everything else stays regular.
+		// Text styled with the medium description draws from the medium set; the rest stays regular.
 		FontSet medium = ((FontManagerAccessor) manager).mineagen$fontSets().getOrDefault(MEDIUM_ID, selected);
 		if (selected == cachedSet && medium == cachedMedium && cachedFont != null) return cachedFont;
 		cachedSet = selected;

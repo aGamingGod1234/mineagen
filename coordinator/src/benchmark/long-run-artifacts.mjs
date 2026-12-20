@@ -8,10 +8,7 @@ import { estimateTokenCostUsd } from '../call-cost.mjs';
 import { extractLongRunTimeline, spendSeries } from './long-run.mjs';
 import { reconcileProviderUsage } from './quality-metrics.mjs';
 
-/**
- * Long reports need player inventory/lifecycle, not the repeated terrain and recipe catalogues. An observation keeps
- * only each held item's id and count: the observer holds every row for the whole game.
- */
+/** An observation keeps only each held item's id and count: the observer holds every row for the whole game. */
 export function longProtocolRow(row) {
 	const e = row.envelope ?? row, p = e.payload ?? {};
 	if (e.type === 'observation') return { ...row, envelope: { type: e.type, agentId: e.agentId, payload: {
@@ -24,7 +21,6 @@ export function longProtocolRow(row) {
 // agent_death carries a death's cause and last-10-seconds record: kept so it survives the trace journal's rotation.
 export const longTraceRow = row => ['native_model_call', 'native_decision_timing', 'native_token_usage', 'experience_state', 'experience_error', 'agent_death'].includes(row.event) ? row : null;
 
-/** What the coordinator actually loaded (experience_state) and any experience error stage, or null when the run had none. */
 export function observedExperience(traceRows) {
 	const state = traceRows.find((row) => row.event === 'experience_state');
 	const errors = traceRows.filter((row) => row.event === 'experience_error').map((row) => ({ stage: row.stage ?? null, code: row.code ?? null }));
@@ -77,7 +73,7 @@ export async function readLongArtifacts(directory, { profile, windowMs, terminat
 		for (const file of await rotatedJsonlFiles(path.join(directory, 'protocol.jsonl'))) await optional(file, keepProtocol);
 		errors.push('Live observer capture unavailable; using retained rotated protocol and provider input snapshots. First-seen milestone times may be late.');
 	}
-	// Legacy runs lost their protocol prefix. These are actual delivered observations, never model claims.
+	// Legacy runs lost their protocol prefix; these are actual delivered observations, never model claims.
 	const readProvider = row => {
 		if (row.goalRevision === 0) providerRows.push(row);
 		if (liveCapture || !(row.goalRevision >= 1) || typeof row.input !== 'string') return;

@@ -9,8 +9,7 @@ const ORDINARY_PRIORITY = 'ordinary';
 const URGENT_PRIORITY = 'urgent';
 const DEFAULT_ATTENTION_TRIGGER = 'attention';
 export const SURVIVAL_TRIGGERS = new Set(['damage', 'threat', 'lava', 'lava_flow', 'fire', 'suffocation', 'fall', 'cloud', 'projectile']);
-// Facts that invalidate the whole intention (another dimension, a held tool that broke, a dangerous context entered). They always reach the model, past
-// an authored reassessWhen waiver or a watcher edge; the authored unhandled-attention policy still decides whether the body pauses.
+// Facts that invalidate the whole intention: they always reach the model, past an authored reassessWhen waiver or a watcher edge.
 export const CONTEXT_TRIGGERS = new Set(['dimension_changed', 'tool_broke', 'context_entry']);
 
 /** Runs one provenanced ArenaScript program without adding gameplay decisions. */
@@ -61,11 +60,9 @@ export class ArenaScriptEngine {
 		const changedFactDomains = changedInterpreterFactDomains(previousFacts, this.#facts);
 		this.#factsSequence = eventSequence;
 		this.#eventSequence = Math.max(this.#eventSequence, eventSequence);
-		// Publication identity advances for receipt barriers. Only new facts invalidate
-		// a pending decision; an identical quiet heartbeat cannot starve the planner.
+		// Only new facts invalidate a pending decision; an identical quiet heartbeat cannot starve the planner.
 		if (planningFactsChanged(previousFacts, this.#facts, changedFactDomains) || attention || mayResume) this.#fencePendingRequest();
-		// Pausing the body must not freeze perception. Resume/replacement decisions
-		// consume these fresh facts, but observations alone cannot restart input.
+		// Pausing the body must not freeze perception, but observations alone cannot restart input.
 		if (awaitingDecision) {
 			if (attention) this.#requestModel(null, { priority, trigger });
 			return this.snapshot();
@@ -74,11 +71,9 @@ export class ArenaScriptEngine {
 		const edges = this.#updateWatchers(changedFactDomains);
 		if (this.#pendingResult && !this.#cancelling && eventSequence >= this.#pendingResult.eventSequence) this.#resumeOrRunBoundary();
 		else if (!this.#active && !this.#cancelling && this.#boundary.length > 0) this.#runBoundary();
-		// The agent can waive repeated ordinary perception during a chosen leg.
-		// All fresh facts and watcher edges above remain live; urgency bypasses it.
+		// The agent can waive repeated ordinary perception during a chosen leg; urgency bypasses it.
 		const survival = priority === URGENT_PRIORITY && SURVIVAL_TRIGGERS.has(trigger);
 		// A threat is treated like damage: the model is always notified, because the server latch raises each signal once.
-		// A watcher that already reacted keeps its handler's fight/flee running; an unhandled threat pauses the routine.
 		const contextEdge = CONTEXT_TRIGGERS.has(trigger);
 		if (attention && (edges === 0 || survival || contextEdge) && (priority === URGENT_PRIORITY || contextEdge || this.#vm.shouldReassess(this.#facts))) this.#requestModel(null, { priority, trigger });
 		this.#requestExhaustedContinuation();
@@ -191,8 +186,7 @@ export class ArenaScriptEngine {
 			else if (this.#transition?.kind === 'terminal' && this.#transition.reason === 'unhandled_attention') this.#transition = { kind: 'resume' };
 			else if (this.#status === 'SUSPENDED' && (this.#suspendedResult || this.#resumableUnhandled)) {
 				this.#pendingResult = this.#suspendedResult; this.#suspendedResult = null; this.#resumableUnhandled = false; this.#status = 'ACTIVE';
-				// Facts can change while input is paused. Reevaluate authored reactions
-				// before continuing, even if the next observation repeats these facts.
+				// Facts can change while input is paused: reevaluate authored reactions before continuing.
 				this.#updateWatchers();
 				if (this.#pendingResult && this.#factsSequence >= this.#pendingResult.eventSequence) this.#resumeOrRunBoundary();
 				else if (!this.#active && this.#boundary.length > 0) this.#runBoundary();
@@ -297,12 +291,10 @@ export class ArenaScriptEngine {
 			}
 		}
 		// This opt-in guard also protects installation at already unsafe facts.
-		// Legacy watchers retain their rising-edge registration semantics.
 		if (initialGuard !== null && ['command', 'query', 'idle'].includes(first.kind)) {
 			if (first.kind === 'idle') this.#handleYield(this.#vm.runWatcherHandler(initialGuard.watcherId, this.#facts), watcherExecution(initialGuard));
 			else {
-				// This work has never been dispatched. Hold its exact yield and VM
-				// continuation until the agent chooses to continue after its defense.
+				// This work has never been dispatched: hold its exact yield and VM continuation until the agent chooses to continue.
 				this.#deferredBase = Object.freeze({ undispatched: first });
 				this.#handleYield(this.#vm.runWatcherHandlerBeforeResume(initialGuard.watcherId, this.#facts), watcherExecution(initialGuard));
 			}
@@ -350,12 +342,10 @@ export class ArenaScriptEngine {
 			this.#watcherTruth.set(watcherId, trueNow);
 			if (!trueNow || wasTrue) continue;
 			edges += 1;
-			// Rearming after healing must not recursively cancel the same authored
-			// response. Other watchers may still escalate with their own reactions.
+			// Rearming after healing must not recursively cancel the same authored response.
 			if (metadata.after === 'reconsider' && (this.#active?.authority?.watcherId === watcherId || this.#pendingResult?.authority?.watcherId === watcherId
 				|| this.#cancelling?.latch?.watcherId === watcherId)) continue;
-			// A receipt-only update can still trigger an authored time predicate.
-			// Fence its old decision before cancellation callbacks can accept a reply.
+			// A receipt-only update can still trigger an authored time predicate: fence its old decision before cancellation callbacks can accept a reply.
 			this.#fencePendingRequest();
 			const latch = freezeRecord({ watcherId, mode: metadata.mode, eventSequence: this.#eventSequence, generation: this.#generation, facts: this.#facts });
 			this.#emitTrace('watcher_fired', { watcherId, mode: latch.mode, eventSequence: this.#eventSequence, generation: this.#generation });
@@ -413,11 +403,9 @@ export class ArenaScriptEngine {
 	#requestModel(actionFailure = null, { priority = ORDINARY_PRIORITY, trigger = DEFAULT_ATTENTION_TRIGGER, decisionContext = null } = {}) {
 		const context = requestContext(this.#program, this.#generation, this.#lifecycleEpoch, this.#continuationEpoch, this.#activeActionId(), this.#eventSequence, this.#factsSequence, this.#facts, actionFailure, { priority, trigger, decisionContext });
 		const survival = priority === URGENT_PRIORITY && SURVIVAL_TRIGGERS.has(trigger);
-		// Release unrelated input on danger, including escalation of an older request.
 		// An authored defensive handler retains its action; the runtime invents none.
 		const policy = survival ? this.#program.compiled.survivalPolicy ?? 'pause_and_notify' : this.#program.compiled.unhandledPolicy;
-		// An interrupt's exact cancellation may still be awaiting its receipt; preserve the authored handler that owns that
-		// transition. A context edge can arrive with a watcher edge, so a handler's action is kept as it is for danger.
+		// An interrupt's exact cancellation may still be awaiting its receipt; preserve the authored handler that owns that transition.
 		const ownedByHandler = (survival || CONTEXT_TRIGGERS.has(trigger)) && (this.#active?.authority || this.#cancelling?.kind === 'watcher');
 		if (policy === 'pause_and_notify' && !this.#watcherDecision && !ownedByHandler) this.#suspendUnhandledAttention();
 		if (this.#pendingRequest) {
@@ -461,8 +449,7 @@ export class ArenaScriptEngine {
 		this.#facts = target.facts; this.#factsSequence = target.factsSequence;
 		this.#eventSequence = target.eventSequence;
 		this.#program = freezeRecord({ ...this.#program, eventSequence: target.eventSequence, factsSequence: target.factsSequence });
-		// Identity-preserving refreshes obey the same receipt/fact distinction as
-		// ordinary publications; quiet replay must not demand another model turn.
+		// Quiet replay must not demand another model turn.
 		if (planningFactsChanged(previousFacts, target.facts, changedFactDomains) || mayResume) this.#fencePendingRequest();
 		if (!this.#isLive()) return this.snapshot();
 		this.#tryPendingReplacement();
@@ -558,8 +545,7 @@ export class ArenaScriptEngine {
 		if (yielded.kind === 'idle' && source === 'step') {
 			this.#continuationRequired = true;
 		}
-		// A boundary handler may finish after the main body already exhausted.
-		// Revisit its deferred continuation once all authored work has drained.
+		// A boundary handler may finish after the main body already exhausted: revisit its deferred continuation.
 		if (yielded.kind === 'idle') this.#requestExhaustedContinuation();
 	}
 
@@ -671,8 +657,7 @@ function normalizeTrigger(value) { return typeof value === 'string' && value.tri
 function planningFactsChanged(previous, next, changedDomains) {
 	if (changedDomains === 0) return false;
 	if (changedDomains !== FACT_DOMAIN.worldState) return true;
-	// Like the native observation signature, receipt sample time is not a world
-	// change. Keep it in facts and watcher evaluation; worldTick remains material.
+	// Receipt sample time is not a world change; worldTick remains material.
 	const { observedAtEpochMs: previousReceipt, ...previousState } = previous.world.state;
 	const { observedAtEpochMs: nextReceipt, ...nextState } = next.world.state;
 	return !isDeepStrictEqual(previousState, nextState);

@@ -29,12 +29,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * pick_up_item's walk limit through the controller's own tick (issue #2 K3), with a stub body, level and drop and no
- * physics. The walk is handed a planned route and hands back at its first check, so the stub level never plans; what is
- * under test is the pickup's budget: a route longer than the straight line raises the walk limit, the walk keeps going
- * past the straight line's limit, and the timeout names the route it was given time for. A straight route through
- * cobwebs, read through a real navigation world, gets its walking time over that ground instead of the length limit,
- * at crouch speed when a fight's sneak:true holds the walk crouched.
+ * pick_up_item's walk limit through the controller's own tick, with a stub body, level and drop and no physics: a route
+ * longer than the straight line, or through cobwebs (crouched under a fight's sneak:true), raises the walk limit.
  */
 public final class PickupRouteLimitTickVerification {
 	private static final long TIMEOUT_MS = 30_000L;
@@ -155,10 +151,7 @@ public final class PickupRouteLimitTickVerification {
 		check((Long) get(capped.pickup, "walkLimitMs") == 10_000L, "a slow route never passes the call's own timeout");
 	}
 
-	/**
-	 * A fight's sneak:true holds the pickup walk crouched the whole way: a drop 3 blocks off past two cobwebs walks at crouch
-	 * speed, so the limit is the crouched walking time plus the base, not the upright one.
-	 */
+	/** A fight's sneak:true holds the pickup walk crouched: the limit past two cobwebs is the crouched walking time plus the base. */
 	private static void verifyCrouchedCobwebRoute() throws Exception {
 		Vec3 drop = new Vec3(3.5D, 64.0D, 0.5D);
 		List<GridPosition> row = List.of(new GridPosition(1, 64, 0), new GridPosition(2, 64, 0));
@@ -184,7 +177,6 @@ public final class PickupRouteLimitTickVerification {
 		check("ITEM_PICKUP_TIMED_OUT".equals(late.reasonCode()), "past the crouched walking time the pickup times out: " + late);
 	}
 
-	/** {@link #fixture} with cobwebs along the route, seen, as the walk's navigation world reads them. */
 	private static Fixture cobwebFixture(Vec3 dropAt, List<GridPosition> route, long timeoutMs) throws Exception {
 		Fixture fixture = fixture(dropAt, route, timeoutMs);
 		CobwebTerrain terrain = new CobwebTerrain(route);
@@ -217,7 +209,6 @@ public final class PickupRouteLimitTickVerification {
 	private record Fixture(PickupPlayer player, ServerItemPickupController pickup) {
 	}
 
-	/** A pickup whose walk already has this route planned toward the drop. */
 	private static Fixture fixture(Vec3 dropAt, List<GridPosition> route) throws Exception {
 		return fixture(dropAt, route, TIMEOUT_MS);
 	}

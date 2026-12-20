@@ -25,7 +25,7 @@ import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.block.Blocks;
 
-/** F13: real tool choice and vanilla pickup paths, plus the production admission/start ordering. */
+/** Real tool choice and vanilla pickup paths, plus the production admission/start ordering. */
 public final class VeinSelectedToolInventoryVerification {
 	private static int assertions;
 

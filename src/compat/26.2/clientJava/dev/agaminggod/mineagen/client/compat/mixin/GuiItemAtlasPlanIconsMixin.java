@@ -6,11 +6,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 
-/**
- * The plan window copies item icons out of a private GuiItemAtlas, but vanilla creates the atlas colour texture
- * (the first createTexture call) without USAGE_COPY_SRC, so the copy was refused. PlanItemIcons adds the usage
- * only while it constructs its own atlas.
- */
+/** Vanilla's atlas texture lacks USAGE_COPY_SRC; PlanItemIcons adds it only while building its own atlas. */
 @Mixin(GuiItemAtlas.class)
 abstract class GuiItemAtlasPlanIconsMixin {
 	@ModifyArg(method = "<init>", at = @At(value = "INVOKE", ordinal = 0,

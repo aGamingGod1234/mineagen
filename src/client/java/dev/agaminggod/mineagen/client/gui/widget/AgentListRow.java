@@ -19,12 +19,9 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import com.mojang.blaze3d.platform.InputConstants;
 
-/**
- * One agent in the mission board's list: its face on its own colour tile, its name, and its state over its model. Narrow lists show the face alone, with the state as a dot on its corner and the name as a tooltip. Click
- * selects; a double click opens Manage.
- */
+/** One agent in the board's list; narrow rows show a monogram, a state dot and a tooltip. Double click opens Manage. */
 public final class AgentListRow extends AbstractWidget implements ConsoleFocusTarget {
-	/** Rows narrower than this show only the face. */
+	/** Rows narrower than this show only a two-letter monogram. */
 	public static final int COMPACT_WIDTH = 48;
 	private final Font font;
 	private final AgentControlAgent agent;
@@ -50,7 +47,7 @@ public final class AgentListRow extends AbstractWidget implements ConsoleFocusTa
 	protected void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
 		float lift = ConsoleMotion.smooth(hover.toward(active && (isHovered() || isFocused()) ? 1F : 0F, 120));
 		int x = getX(), y = getY(), w = getWidth(), h = getHeight();
-		// No outline: the selected row is a lighter tone with a short accent bar, a hovered row only lifts a little.
+		// No outline: the selected row is a lighter tone with an accent bar; a hovered row only lifts.
 		int rest = selected ? 0x1CFFFFFF : 0x00FFFFFF;
 		int lit = selected ? 0x24FFFFFF : 0x0EFFFFFF;
 		ConsoleDraw.surface(graphics, x, y, w, h, ConsoleDraw.RADIUS_CONTROL, ConsoleDraw.mix(rest, lit, lift));
@@ -68,14 +65,14 @@ public final class AgentListRow extends AbstractWidget implements ConsoleFocusTa
 			ConsoleDraw.surface(graphics, monoX + monoWidth + 2, y + (h - 8) / 2 + 1, 3, 3, 0, stateColor);
 			return;
 		}
-		// No picture: an agent's head is its provider's logo, so a row of them read as stickers. The name leads.
+		// No picture: a row of provider logos read as stickers, so the name leads.
 		int textLeft = x + 10;
 		int room = x + w - 6 - textLeft;
 		boolean twoLines = h >= 24;
 		int nameY = twoLines ? y + h / 2 - 9 : y + (h - 8) / 2;
 		graphics.text(font, ConsoleText.strong(fit(agent.displayName(), room, true)), textLeft, nameY, ConsoleTheme.TEXT, false);
 		if (twoLines) {
-			// The provider's bare mark, what it is doing in its state colour, then the model it runs.
+			// The provider's mark, the state in its colour, then the model.
 			int markWidth = dev.agaminggod.mineagen.client.gui.BrandMarks.draw(graphics,
 					dev.agaminggod.mineagen.client.gui.BrandMarks.forProvider(agent.provider()), textLeft, nameY + 11, 7);
 			int stateLeft = textLeft + (markWidth > 0 ? markWidth + 4 : 0);

@@ -68,7 +68,6 @@ test('a timestamped trace becomes the per-action chain with exact stage duration
 
 test('the first request of a turn also reports event-to-turn and input build', () => {
 	const rows = syntheticRows();
-	// Make the first tool request an action so the turn lead is attached to a dispatched action.
 	const firstAction = syntheticRows().filter((row) => !['c1'].includes(row.callId) && !(row.event === 'native_model_call' && row.totalMs === 3000));
 	const { chains } = buildChains(firstAction);
 	assert.equal(chains[0].stages.eventToTurn, 30);

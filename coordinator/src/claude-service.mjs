@@ -48,14 +48,11 @@ const DEFAULT_MAX_DECISION_BYTES = 256 * 1_024;
 const DEFAULT_STDOUT_LINE_LIMIT_BYTES = 4 * 1_024 * 1_024;
 const DEFAULT_STDERR_LIMIT_BYTES = 64 * 1_024;
 const MAX_PUBLIC_AGENT_MESSAGE_CHARS = 1_280;
-// Claude Code cuts any MCP call that runs past MCP_TOOL_TIMEOUT and tells the model it failed while the body is still
-// working, so the CLI's limit sits a margin above every deadline one call can have.
+// Claude Code cuts any MCP call that runs past MCP_TOOL_TIMEOUT and tells the model it failed while the body is still working, so the CLI's limit sits a margin above every deadline one call can have.
 const MCP_TOOL_TIMEOUT_MARGIN_MS = 60_000;
 export const CLAUDE_MCP_TOOL_TIMEOUT_MS = Math.max(DEFAULT_NATIVE_TURN_BUDGET_MS, OBTAIN_MAX_TIMEOUT_MS, MAX_DURATION_MS, MAX_PROGRAM_TIMEOUT_MS,
 	MAX_FIND_TIMEOUT_MS) + MCP_TOOL_TIMEOUT_MARGIN_MS;
-// Every model call re-reads the whole conversation. Near this threshold, warm a fresh session and hand the active turn
-// over at its next tool boundary. A replacement must earn its write cost through paid context reads; the size threshold
-// and growth guard also apply, so a large handoff cannot thrash.
+// A replacement must earn its write cost through paid context reads.
 const MIN_TURNS_BETWEEN_ROTATIONS = 3;
 const MIN_ROTATION_GROWTH_SHARE = 0.25;
 // A handoff's turn input can be minutes old in a long turn; past this age it says so.
@@ -72,15 +69,11 @@ const MAX_TRACED_TOOLS = 8;
 const CARRY_OVER_CONVERSATION = 6;
 // USD per token implied by Claude Code's own costUsd; used only for calls whose process ends before it reports a result line.
 export const CALL_PRICE_USD = CONTEXT_PRICE_USD;
-// Streamed token events renew liveness at most this often.
 const STREAM_PROGRESS_INTERVAL_MS = 1_000;
 // Claude Code builds without --include-partial-messages; recorded when one rejects the flag.
 const PARTIAL_MESSAGES_UNSUPPORTED = new Set();
 
-/**
- * Claude Code namespaces MCP tools, so the bare names used by the shared instructions (the same ones Codex receives)
- * are mapped once here.
- */
+/** Claude Code namespaces MCP tools, so the bare names used by the shared instructions are mapped once here. */
 const CLAUDE_TOOL_NOTE = `Claude Code exposes the Minecraft tools as ${'`'}mcp__${MCP_SERVER_NAME}__<name>${'`'}; every tool name in these instructions refers to that tool (for example observe is mcp__${MCP_SERVER_NAME}__observe). A tool result may end with newer coordinator events for the same body; treat them exactly like the turn input.`;
 
 export class ClaudeProviderError extends Error {
@@ -194,9 +187,7 @@ export class ClaudeProviderService {
 		}
 	}
 
-	// Each Claude Code process gets its MCP bearer token through a file in the agent's runtime directory, so that directory
-	// must be owner-only. Securing it takes seconds on a cold Windows host, so it runs once per agent directory, never on a
-	// process start (standby warm-ups have a 250 ms deadline); files created afterwards inherit its owner-only access.
+	// Securing the runtime directory takes seconds on a cold Windows host, so it runs once per agent directory, never on a process start (standby warm-ups have a 250 ms deadline).
 	async #privateAgentRoot(agentRoot, anchorFile) {
 		const identity = await this.#dependencies.fs.lstat(agentRoot);
 		const key = `${agentRoot}\0${identity.dev}:${identity.ino}:${identity.birthtimeMs}`;
@@ -358,10 +349,7 @@ class ClaudeCatalog {
 	}
 }
 
-/**
- * One Claude Code process per native agent keeps the conversation warm across turns, mirroring a Codex app-server
- * thread; each `result` line closes the current turn.
- */
+/** One Claude Code process per native agent keeps the conversation warm across turns; each `result` line closes the current turn. */
 class ClaudeAgent {
 	#profile;
 	#config;
@@ -499,7 +487,6 @@ class ClaudeAgent {
 		if ((this.#active !== null && this.#active.goalRevision !== revision) || this.#oneShot !== null || this.#handoffPending !== null) await this.interrupt();
 	}
 
-	/** Starts Claude Code and waits until it has discovered the Minecraft tools, without spending a model turn. */
 	async prewarm({ goalRevision = this.#goalRevision } = {}) {
 		this.#assertNative('prewarm');
 		this.#assertUsable();
@@ -530,7 +517,7 @@ class ClaudeAgent {
 		this.#assertUsable();
 		if (goalRevision !== this.#goalRevision || signal?.aborted) throw new ClaudeProviderError('STALE_PLAN', 'Claude native turn belongs to an obsolete goal revision');
 		if (this.#active !== null) throw new ClaudeProviderError('TURN_IN_PROGRESS', `Claude agent '${this.agentId}' already has an active turn`);
-		// After the idle wait every interrupted turn's closing result (output reconciliation, cost) has been applied.
+		// After the idle wait every interrupted turn's closing result has been applied.
 		const interrupted = carriedUsage(this.#interruptedTurns.splice(0));
 
 		let resolveTurn;
@@ -555,7 +542,6 @@ class ClaudeAgent {
 			onProgress,
 			silence,
 			toolCalls: 0,
-			// An interrupted turn reports nothing itself; its calls count here, itemised as interrupted.
 			usage: interrupted === null
 				? { calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, costUsd: null }
 				: { ...interrupted, interrupted: { ...interrupted } },
@@ -564,8 +550,6 @@ class ClaudeAgent {
 			tail: Promise.resolve(),
 			inFlightTools: 0,
 			queuedBodyTools: new Set(),
-			// Exact control calls running beside ordered work, the outcomes of those the model has not seen
-			// yet (its parallel batch is still open), and the fence a session handoff raises over them.
 			controlTasks: new Map(),
 			orderedTail: Promise.resolve(),
 			batchOutcomes: [],
@@ -632,8 +616,7 @@ ${encoded}`);
 		if (active === null || active.settled || active.goalRevision !== goalRevision) {
 			throw new ClaudeProviderError('TURN_NOT_ACTIVE', `Claude agent '${this.agentId}' has no steerable native turn`);
 		}
-		// Claude Code's own mid-turn message queue can spill into a second turn, which would desynchronize
-		// turn accounting. Keep only the newest pending builder and resolve every folded request from that delivery.
+		// Claude Code's own mid-turn message queue can spill into a second turn, which would desynchronize turn accounting.
 		const delivered = new Promise((resolve, reject) => {
 			const waiter = { resolve: () => resolve({ turnId: active.turnId }), reject };
 			const previous = active.pendingSteers;
@@ -791,8 +774,7 @@ ${encoded}`);
 		const toolsListed = { promise: new Promise((resolve, reject) => { resolveListed = resolve; rejectListed = reject; }), resolve: () => resolveListed(), reject: (error) => rejectListed(error) };
 		void toolsListed.promise.catch(() => {});
 		const routeEpoch = ++this.#routeEpochSequence;
-		// The MCP config carries this body's bearer token, the only auth on the loopback tool server. Argv is readable by any
-		// local process, so Claude Code gets a path to an owner-only file instead, removed once it has connected or the process ends.
+		// Argv is readable by any local process, so Claude Code gets the bearer token through an owner-only file instead.
 		const mcpConfigFile = path.join(path.dirname(this.#systemPromptFile), `mcp-config-${this.#sessionGeneration}-${routeEpoch}.json`);
 		const forgetMcpConfig = () => { try { rmSync(mcpConfigFile, { force: true }); } catch { /* best effort; the token dies with its route */ } };
 		const route = await this.#toolServer.register({
@@ -818,8 +800,7 @@ ${encoded}`);
 			else this.#route = null;
 			forgetMcpConfig();
 		};
-		// Synchronous, like the spawn after it: no await may open between registering the route and starting the
-		// process, and the start path runs no helper process.
+		// Synchronous, like the spawn after it: no await may open between registering the route and starting the process.
 		try { writeMcpConfigFile(mcpConfigFile, { mcpServers: { [MCP_SERVER_NAME]: { type: 'http', url: route.url, headers: { Authorization: `Bearer ${route.token}` } } } }); }
 		catch (error) {
 			abandonLaunch();
@@ -1142,7 +1123,6 @@ ${encoded}`);
 			`Claude Code ended the turn (${String(message.subtype ?? 'error')}): ${excerpt(message.result ?? message.errors ?? '')}`));
 	}
 
-	/** Encodes a pending steer for delivery and records it as the newest event the model has been given. */
 	#steerEncoder(active) {
 		return async (input) => {
 			const text = await resolveSteerInput(input);
@@ -1154,8 +1134,7 @@ ${encoded}`);
 	}
 
 	/**
-	 * A rotation handoff carries the newest event as the replacement's current input, so a pending steer becomes that
-	 * input instead of a second copy. Its waiters resolve here, which is the only delivery the steer gets.
+	 * A rotation handoff carries the newest event as the replacement's current input, so a pending steer becomes that input instead of a second copy. Its waiters resolve here, which is the only delivery the steer gets.
 	 */
 	async #foldPendingSteerIntoInput(active) {
 		while (active.pendingSteers !== null) {
@@ -1192,7 +1171,6 @@ ${encoded}`);
 		try { admittedTool = normalizeMinecraftToolCall(name, args); schedulingClass = nativeToolSchedulingClass(admittedTool); } catch { /* rejected below, in order */ }
 		// Exact control handles (cancel, program responses) must not wait behind the work they interrupt.
 		const bypass = schedulingClass === 'control';
-		// A bypassing control call that overlaps other tools leaves session handoffs to the ordered call.
 		// Identifies this control call so a handoff it starts never waits on itself.
 		const controlToken = bypass ? {} : null;
 		// A control detached from a failed cold handoff belongs to a retired session and never owns a boundary.
@@ -1239,7 +1217,6 @@ ${encoded}`);
 			} finally { releaseSilence(); }
 			if (controlToken?.detached === true) {
 				// Quarantined: its session is gone and the replacement was told the outcome is unconfirmed.
-				// The late outcome is history for the next turn only; it never touches this turn's state.
 				this.#lateOutcomes.push(`Late outcome of tool call ${callLabel} from a retired session (earlier reported as not confirmed):\n${JSON.stringify(result)}`);
 				return toolResultContent({ state: 'FAILED', reasonCode: 'SESSION_ROTATED', message: 'This tool request came from a retired Claude session.' }, false);
 			}
@@ -1364,16 +1341,14 @@ ${encoded}`);
 			active.callLog?.toolResult(toolUseId, delivered.contentItems.map((item) => item?.text ?? '').join('\n'), { success: delivered.success });
 			// A settled (interrupted or aborted) turn may never show this result to the model.
 			if (!active.settled) commit();
-			// Claude shows a parallel batch's results only once every call returns. If ordered work is still
-			// running, a session handoff must carry this outcome, or the model never sees it.
+			// Claude shows a parallel batch's results only once every call returns: if ordered work is still running, a session handoff must carry this outcome, or the model never sees it.
 			if (bypass && !ownsBoundary()) {
 				active.batchOutcomes.push(`Tool result for Minecraft tool "${name}"${toolUseId === null ? '' : ` (tool use ${toolUseId})`}:\n${delivered.contentItems.map((item) => item.text).join('\n\n')}`);
 			}
 			this.#requestAt = Date.now();
 			return delivered;
 		};
-		// Parallel Claude tool calls are serialized like Codex's ordered calls. Exact control
-		// bypasses that order, but later calls still wait for it.
+		// Parallel Claude tool calls are serialized like Codex's ordered calls. Exact control bypasses that order, but later calls still wait for it.
 		if (bypass && active.handoffFence !== null) {
 			// A handoff is collecting this batch; a control admitted now would act after its continuation was written.
 			active.handoffFence.refused.push(`Tool call ${callLabel} was not run because the session was handing off. Reissue it exactly if it is still needed.`);
@@ -1394,7 +1369,6 @@ ${encoded}`);
 		return mcpContent(await task);
 	}
 
-	/** Rotates after a completed turn when a long-turn tool boundary did not use the warm session. */
 	#rotateAfterTurn() {
 		if (!this.#rotationDue || this.#turnsSinceRotation < MIN_TURNS_BETWEEN_ROTATIONS) return;
 		if (this.#process === null || this.#active !== null || this.#awaitingResult > 0 || this.#disposed) return;
@@ -1417,8 +1391,7 @@ ${encoded}`);
 		if (!this.#handoffBudget.reserve(Buffer.byteLength(carryOver, 'utf8'))) return;
 		const standby = this.#standbyProcess;
 		if (standby === null || standby.exited || this.#standbyStart !== null) {
-			// No usable standby (warmup failed, timed out or is still hanging, or the standby cap was full): restart anyway,
-			// so a missing standby can never switch rotation off.
+			// No usable standby: restart anyway, so a missing standby can never switch rotation off.
 			if (standby !== null) void this.#stopStandbyProcess();
 			// The carry-over is armed before the stop so a racing turn cannot start without it.
 			this.#pendingCarryOver = this.#carryOver('Session refreshed to keep context small');
@@ -1438,10 +1411,7 @@ ${encoded}`);
 		} finally { this.#finishHandoff(transaction); }
 	}
 
-	/**
-	 * Fences new control admissions and waits for running ones other than the caller. Interruption or the planning deadline
-	 * ends the wait, so a control that never finishes cannot hold the body; returns whether every control settled.
-	 */
+	/** Interruption or the planning deadline ends the wait, so a control that never finishes cannot hold the body. */
 	async #joinControlCalls(active, transaction, self) {
 		active.handoffFence ??= { refused: [] };
 		const others = () => [...active.controlTasks].filter(([token]) => token !== self && token.detached !== true).map(([, entry]) => entry.task);
@@ -1460,10 +1430,7 @@ ${encoded}`);
 		} finally { if (handle !== null) this.#cancelSchedule(handle); }
 	}
 
-	/**
-	 * After a cold handoff gave up waiting, running controls stay reported as unconfirmed but stop owning
-	 * the replacement's ordering and silence deadline. Their late results only reach carry-over.
-	 */
+	/** After a cold handoff gave up waiting, running controls stop owning the replacement's ordering and silence deadline. */
 	#detachRunningControls(active, self) {
 		for (const [token] of active.controlTasks) {
 			if (token === self) continue;
@@ -1519,7 +1486,6 @@ ${encoded}`);
 		].join('\n');
 	}
 
-	/** Remembers delivered conversation and program state from a native event for a later carry-over. */
 	#noteEventFacts(text) {
 		const separator = text.indexOf('\n');
 		if (separator < 0) return;
@@ -1552,8 +1518,7 @@ ${encoded}`);
 	}
 
 	#rememberTool(name, args, result, digests) {
-		// A successful replacement may omit the CANCELLED predecessor receipt. The new
-		// handle proves the runtime released the explicitly named old handle.
+		// A successful replacement may omit the CANCELLED predecessor receipt; the new handle proves the old one was released.
 		if (name === 'replaceAction' && typeof args?.actionId === 'string' && typeof result?.actionId === 'string' && args.actionId !== result.actionId && result.replacedAction === undefined) {
 			const replaced = { actionId: args.actionId, state: 'CANCELLED', reasonCode: 'ACTION_REPLACED' };
 			digests.noteDelivered(replaced);
@@ -1564,10 +1529,7 @@ ${encoded}`);
 		return this.#recentTools.push(name, truncate(JSON.stringify(args ?? {}), 160), result);
 	}
 
-	/**
-	 * Marks the call's first stream event of any kind, so a late or missing message_start cannot hide the
-	 * prefill/generation split, and records every tool the model starts before it reaches the Minecraft tool server.
-	 */
+	/** Marks the call's first stream event of any kind, so a late or missing message_start cannot hide the prefill/generation split. */
 	#noteStreamMarks(event, now) {
 		const marks = this.#stream;
 		marks.firstAt ??= now;
@@ -1630,10 +1592,7 @@ ${encoded}`);
 		return calls;
 	}
 
-	/**
-	 * A call still streaming when its process is dropped was billed from the moment it started; the tool call that triggers
-	 * a handoff is usually dispatched before that call's message_stop. Its output so far is a lower bound.
-	 */
+	/** A call still streaming when its process is dropped was billed from the moment it started; its output so far is a lower bound. */
 	#settleOpenCalls() {
 		for (const call of this.#calls.values()) {
 			if (call.done) continue;
@@ -1700,8 +1659,7 @@ ${encoded}`);
 
 	#writeUserMessage(text) {
 		this.#usageOwner = this.#active;
-		// Late outcomes ride on whichever input reaches the model next (turn, warm or cold continuation)
-		// and leave the queue only once that input was written.
+		// Late outcomes ride on whichever input reaches the model next and leave the queue only once that input was written.
 		const late = this.#lateOutcomes.length;
 		if (late > 0) text = `${text}\n\nLate outcomes from retired Claude sessions (history, not results of this turn's tool calls):\n\n${this.#lateOutcomes.join('\n\n')}`;
 		this.#writeLine({ type: 'user', message: { role: 'user', content: text } });
@@ -1747,7 +1705,7 @@ ${encoded}`);
 		}
 		if (this.#process !== state) return;
 		this.#process = null;
-		// A process that dies before listing the tools fails prewarm now, not at the startup deadline.
+		// A process that dies before listing the tools fails prewarm at once, not at the startup deadline.
 		state.toolsListed?.reject(error);
 		const activeToolCanHandoff = this.#active !== null && !this.#active.settled && this.#active.toolExecutions > 0;
 		this.#releaseProcessState();
@@ -1860,10 +1818,7 @@ ${encoded}`);
 	}
 }
 
-/**
- * Resolves how the Claude Code CLI is started, mirroring resolveCodexLaunch. npm's claude.cmd shim cannot be spawned
- * without a shell, so the npm package entrypoint runs through this Node; `args` precede the CLI's own arguments.
- */
+/** npm's claude.cmd shim cannot be spawned without a shell, so the npm package entrypoint runs through this Node. */
 const CLAUDE_NPM_ENTRYPOINT = Object.freeze(['@anthropic-ai', 'claude-code', 'cli.js']);
 
 export function resolveClaudeLaunch(config, dependencies = {}) {
@@ -1894,8 +1849,7 @@ export function resolveClaudeLaunch(config, dependencies = {}) {
 	return { command: configured, args: [], environment, source: 'bare' };
 }
 
-// Creates the MCP config fresh in the agent's private runtime directory (mode 0600 on POSIX, inherited owner-only ACE on
-// Windows). The directory is never created here, so a removed directory fails the launch instead of losing its protection.
+// The directory is never created here, so a removed directory fails the launch instead of losing its protection.
 function writeMcpConfigFile(file, config) {
 	rmSync(file, { force: true });
 	const descriptor = openSync(file, 'wx', 0o600);
@@ -1914,8 +1868,7 @@ export function buildClaudeLaunch(profile, config, { cwd, systemPromptFile, mcpC
 		// Only the priority tier asks for fast mode, and only when the config opts in; this is the sole non-isolated setting we pass.
 		...(config.fastMode === true && profile.serviceTier === 'priority' ? ['--settings', JSON.stringify({ fastMode: true })] : []),
 		'--system-prompt-file', systemPromptFile,
-		// Isolation equivalent to Codex's dedicated CODEX_HOME: no user/project settings,
-		// CLAUDE.md, hooks, plugins, or MCP servers other than the Minecraft tools.
+		// Isolation like Codex's dedicated CODEX_HOME: no user/project settings, CLAUDE.md, hooks, plugins or other MCP servers.
 		'--setting-sources', '',
 		'--strict-mcp-config',
 		// A file path, never inline JSON: the config holds the tool server's bearer token.
@@ -2010,7 +1963,6 @@ function nativeCapture(active, sessionId) {
 			reasoning: null, cached: active.usage.cacheRead, cacheWrite: active.usage.cacheWrite } };
 }
 
-/** Appends queued steers to a tool result so the model sees them before its next decision. */
 async function deliverSteers(active, content, encode = (text) => text) {
 	while (active.pendingSteers !== null) {
 		const pending = active.pendingSteers;

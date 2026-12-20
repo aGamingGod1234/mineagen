@@ -88,9 +88,8 @@ public final class AgentControlLayoutVerification {
 	}
 
 	/**
-	 * The mission board at a 1080p screen's GUI scales 2, 3 and 4 (960x540, 640x360, 480x270) and the small sizes: the
-	 * live view spans everything right of the list, the compute drawer opens over its right side, and no region
-	 * overlaps another.
+	 * The mission board at GUI scales 2, 3 and 4 of a 1080p screen and smaller: the live view spans everything right of
+	 * the list, the compute drawer opens over its right side, and no region overlaps another.
 	 */
 	private static int verifyMissionBoard() {
 		int assertions = 0;

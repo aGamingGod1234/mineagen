@@ -33,8 +33,8 @@ function scriptedBody({ start, acts = {}, known = null, missed = [] }) {
 }
 
 test('B-1: water under a spot stops one dig down there, then the body moves off, not four digs one per heading', async () => {
-	// steep_down from y64 stopped at 12,58,-45 on an aquifer, then three more digs down from that spot
-	// (west, north, east) each stopped by the same water.
+	// steep_down from y64 stopped at 12,58,-45 on an aquifer; three more digs down from that spot (west, north, east)
+	// each met the same water.
 	const wet = (cell) => ({ result: { state: 'FAILED', reasonCode: 'WATER_AHEAD',
 		message: `Stopped: Water at ${cell} beside the opened cell; water on 3 sides of it: a body of water (an aquifer or lake), not a trickle; not going further. At 12,58,-45, steep_down heading west` }, ms: 3_000 });
 	// Every dig down from the start and from 12,58,-45 meets the water; from anywhere else the dig sees iron.
@@ -48,7 +48,6 @@ test('B-1: water under a spot stops one dig down there, then the body moves off,
 	const digsBeforeMove = body.calls.findIndex((call) => call.actionType === 'travel_to');
 	const digs = body.calls.slice(0, digsBeforeMove).filter((call) => call.actionType === 'dig_to').length;
 	assert.equal(digs, 1, `digs down from the wet spot before moving off: ${digs}`);
-	// Up out of the wet hole to where the search started, then 32 blocks clear of the water, then down again.
 	const moves = body.calls.filter((call) => call.actionType === 'travel_to').map((call) => (call.args.retrace ? 'retrace' : `walk ${call.args.distance}`));
 	assert.deepEqual(moves, ['retrace', 'walk 32']);
 	assert.equal(result.reasonCode, 'FIND_SEEN');
@@ -84,8 +83,7 @@ test('B-2: a mined vein leaves memory, so find does not dig 38 blocks back up in
 });
 
 test('B-2 and B-3: one trip per remembered place, and a place a search could not reach is not tried by the next search', async () => {
-	// "to remembered sighting" at 467,45,-149 stopped WATER_AHEAD; the next obtain call went there again.
-	// A sighting and a remembered block at one cell were two trips each call.
+	// "to remembered sighting" at 467,45,-149 stopped WATER_AHEAD.
 	const known = { sightings: [{ what: 'minecraft:iron_ore', kind: 'vein', x: 467, y: 45, z: -150 }], blocks: [{ blockId: 'minecraft:iron_ore', x: 467, y: 45, z: -150 }] };
 	const water = () => ({ result: { state: 'FAILED', reasonCode: 'WATER_AHEAD', message: 'Digging down toward y 45: Stopped: Water at 467,62,-150 fills the cut; water on 3 sides of it: a body of water (an aquifer or lake), not a trickle; not going further.' }, ms: 7_000 });
 	const missed = [];

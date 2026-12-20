@@ -5,8 +5,7 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import { script, setup, runAsync, posixOnly, leftSignIns } from './checkpoint-batch-fixture.mjs';
 
-// How scripts/quality/checkpoint-batch.mjs rides out a boat outage without dropping machines, against the fake boat CLI in
-// checkpoint-batch-fixture.mjs.
+// How scripts/quality/checkpoint-batch.mjs rides out a boat outage without dropping machines.
 
 describe('checkpoint batch outages', { concurrency: 4 }, () => {
 test('checkpoint batch drops no machine while boat itself is unreachable for a while', posixOnly, async () => {
@@ -41,8 +40,7 @@ test('checkpoint batch drops no machine when boat comes back in the middle of a 
 		let out = '', outage = false;
 		child.stdout.on('data', chunk => {
 			out += chunk;
-			// Boat goes away for at least 1.5 s (past LOST_AFTER_MS) and comes back exactly between a refused sign-in upload and
-			// the batch asking boat about that machine: the launch's failure and the pass's failure both end in one answer.
+			// Boat goes away for at least 1.5 s (past LOST_AFTER_MS) and comes back exactly between a refused sign-in upload and the batch asking about that machine: both failures end in one answer.
 			if (!outage && /finished nether/.test(out)) { outage = true; writeFileSync(path.join(root, 'OUTAGE'), ''); setTimeout(() => writeFileSync(path.join(root, 'OUTAGE_ENDS_AT_UPLOAD'), ''), 400); }
 		});
 		assert.equal(await exited, 0);

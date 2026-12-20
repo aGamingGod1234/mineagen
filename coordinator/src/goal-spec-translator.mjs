@@ -19,7 +19,7 @@ export function localGoalSpecFeedback(error, attempt) {
 	return { attempt, reasonCode: error.code, validationMessage: String(error.message ?? error.code).slice(0, 512) };
 }
 
-/** A compiled dragon goal can start without its optional advisory plan if Luna fails. */
+/** A compiled dragon goal can start without its optional advisory plan. */
 export function fallbackCompiledDragonGoal(requestValue) {
 	const request = parseGoalSpecRequest(requestValue);
 	if (request.candidateIds.length !== 1 || request.candidateIds[0] !== 'minecraft:ender_dragon') return null;
@@ -106,8 +106,8 @@ export class GoalSpecTranslator {
 				throw codedError('UNLISTED_GOAL_IDENTIFIER', `Translator used identifier '${identifier}' outside the server candidate list`);
 			}
 		}
-		// "Beat the game" is the dragon kill. An operator check would leave an unattended game idle after the kill, waiting
-		// for a confirmation nobody gives, so it gets the same compiled check as strict runs; the translator's plan stays.
+		// An operator check would leave an unattended game idle after the kill, waiting for a confirmation nobody gives, so it
+		// gets the same compiled check as strict runs; the translator's plan stays.
 		const compiled = hasOperatorConfirmation(proposal.predicate) ? fallbackCompiledDragonGoal(request) : null;
 		if (compiled !== null) {
 			this.#trace('goal_spec_operator_check_dropped', { requestId: request.requestId });

@@ -17,11 +17,8 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * The mission board's centre for the selected agent: its body standing in the world's light with its name, state,
- * vitals and hotbar beside it, then two plain columns, Mission (goal and live plan) and Activity (what it is doing,
- * in words). Nothing here sits in a box: type, tone and one hairline carry the structure. Every value comes from the
- * agent's body as this client sees it ({@link AgentBody}) or the coordinator's live view; a part with no data is left
- * out rather than filled.
+ * The mission board's centre: the agent's body with name, state, vitals and hotbar, then Mission and Activity columns.
+ * Every value comes from {@link AgentBody} or the coordinator's live view; a part with no data is left out.
  */
 final class BoardLiveView {
 	static final int HERO = 100;
@@ -31,13 +28,13 @@ final class BoardLiveView {
 	static final int SIDE_PANELS = 118;
 	static final int STACK_MISSION = 96;
 	static final int STACK_ACTIVITY = 112;
-	/** Tallest the hero grows when the column has room to spare: a bigger body instead of blank panels. */
+	/** With room to spare the hero grows (a bigger body) instead of blank panels. */
 	static final int HERO_MAX = 150;
-	/** An idle agent's hero is taller still: it has nothing else to show. */
+	/** Taller for an idle agent, which has nothing else to show. */
 	static final int IDLE_HERO_MAX = 190;
-	/** An agent with no task and no activity gets one line and task ideas under the hero instead of two empty panels. */
+	/** An agent with no task or activity gets one line and task ideas instead of two empty panels. */
 	static final int IDLE_STRIP = 44;
-	/** The info block beside the body, with and without a loaded body. */
+	/** With and without a loaded body. */
 	static final int INFO_HEIGHT = 92;
 	static final int INFO_HEIGHT_NO_BODY = 64;
 	private static final int STEP_ROW = 12;
@@ -59,10 +56,7 @@ final class BoardLiveView {
 	record Parts(AgentControlLayout.Bounds hero, AgentControlLayout.Bounds mission, AgentControlLayout.Bounds activity) {
 	}
 
-	/**
-	 * What the screen hands over each frame: everything already read, so drawing reads no game state of its own.
-	 * {@code actionsWidth} is the room the screen's Pause, Respawn and Manage buttons take at the hero's top right.
-	 */
+	/** Read once per frame by the screen, so drawing reads no game state; {@code actionsWidth} is the hero's button room. */
 	record Frame(AgentControlAgent agent, AgentBody body, JsonObject live, String inState, String attention,
 			int attentionColor, int actionsWidth, float mouseX, float mouseY) {
 	}
@@ -73,7 +67,7 @@ final class BoardLiveView {
 		this.font = font;
 	}
 
-	/** Height the view needs for every part at its smallest; a shorter column scrolls. */
+	/** Every part at its smallest; a shorter column scrolls. */
 	static int naturalHeight(int width) {
 		int panels = width >= SIDE_BY_SIDE ? SIDE_PANELS : STACK_MISSION + GAP + STACK_ACTIVITY;
 		return HERO + GAP + panels;
@@ -83,7 +77,7 @@ final class BoardLiveView {
 		int left = live.left(), right = live.right();
 		int room = live.height() - GAP;
 		if (idle) {
-			// Hero and its one strip sit as one block a little above the middle, so a quiet agent reads as a scene, not a void.
+			// Hero and strip sit as one block a little above the middle, so a quiet agent reads as a scene.
 			int heroHeight = Math.clamp(room - IDLE_STRIP, HERO, IDLE_HERO_MAX);
 			int block = heroHeight + GAP + IDLE_STRIP;
 			int top = live.top() + Math.max(0, (live.height() - block) * 2 / 5);
@@ -106,17 +100,15 @@ final class BoardLiveView {
 				new AgentControlLayout.Bounds(left, Math.min(bottom, missionBottom + GAP), right, bottom));
 	}
 
-	/** Width of the body's stand at the hero's left. */
 	static int stageWidth(AgentControlLayout.Bounds hero) {
 		return Math.clamp(hero.height() * 6 / 10, 56, Math.max(56, hero.width() / 4));
 	}
 
-	/** Left edge of the name and vitals beside the body. */
 	static int infoLeft(AgentControlLayout.Bounds hero) {
 		return hero.left() + stageWidth(hero) + 14;
 	}
 
-	/** Top of the name line, the info block centred on the body; the screen lines its buttons up with it. */
+	/** The info block is centred on the body; the screen lines its buttons up with it. */
 	static int infoTop(AgentControlLayout.Bounds hero, boolean body) {
 		int height = body ? INFO_HEIGHT : INFO_HEIGHT_NO_BODY;
 		return hero.top() + Math.max(2, (hero.height() - height) / 2);
@@ -148,19 +140,18 @@ final class BoardLiveView {
 		}
 	}
 
-	/** Nothing to show in Mission or Activity: no task, plan, decision, events, error or summary. */
+	/** No task, plan, decision, events, error or summary. */
 	static boolean idle(Frame frame) {
 		return frame.agent().currentGoal().isBlank() && frame.agent().lastSummary().isBlank() && frame.attention().isEmpty()
 				&& steps(frame.live()).isEmpty() && events(frame.live()).isEmpty() && decision(frame.live()).isEmpty();
 	}
 
-	/** The idle strip's line; the screen puts task ideas under it as buttons. */
+	/** The screen puts task ideas under this line as buttons. */
 	private void ready(GuiGraphicsExtractor graphics, AgentControlLayout.Bounds strip, Frame frame) {
 		String line = tr("screen.mineagen.board.ready", frame.agent().displayName());
 		graphics.text(font, ConsoleText.component(fit(line, strip.width(), false)), strip.left(), strip.top() + 2, ConsoleTheme.MUTED, false);
 	}
 
-	/** Where the idle strip's task ideas go: under its line. */
 	static int ideasTop(AgentControlLayout.Bounds strip) {
 		return strip.top() + 16;
 	}
@@ -170,7 +161,6 @@ final class BoardLiveView {
 		AgentBody body = frame.body();
 		int sw = stageWidth(hero);
 		int sx = hero.left(), sy = hero.top(), sh = hero.height();
-		// The body stands on one hairline floor.
 		int floorY = sy + sh - 6;
 		ConsoleDraw.hairline(graphics, sx + sw / 2 - sw * 3 / 10, sx + sw / 2 + sw * 3 / 10, floorY + 1, 0x24FFFFFF);
 		if (body != null && body.entity() != null) {
@@ -178,7 +168,7 @@ final class BoardLiveView {
 			int size = (boxBottom - boxTop) * 30 / 66;
 			McClientCompat.entityPreview(graphics, sx, boxTop, sx + sw, boxBottom, size, 0.0625F, frame.mouseX(), frame.mouseY(), body.entity());
 		} else {
-			// The provider's bare mark where the body would stand.
+			// The provider's mark where the body would stand.
 			int tile = BrandMarks.LARGE;
 			BrandMarks.Mark mark = BrandMarks.forProvider(agent.provider());
 			int fx = sx + (sw - BrandMarks.width(mark, tile)) / 2, fy = sy + (sh - tile) / 2 - 8;
@@ -190,11 +180,9 @@ final class BoardLiveView {
 		int ix = infoLeft(hero);
 		int right = hero.right();
 		int y = infoTop(hero, body != null);
-		// The name, plain and large.
 		int nameRoom = (int) ((right - frame.actionsWidth() - 10 - ix) / ConsoleDraw.TITLE_SIZE);
 		ConsoleDraw.title(graphics, font, fitStrong(agent.displayName(), nameRoom), ix, y, ConsoleTheme.TEXT);
 		y += 19;
-		// What it is doing, in its state colour, and for how long.
 		AgentControlPresentation.StateCue cue = AgentControlPresentation.stateCue(agent.state());
 		int stateColor = ConsoleTheme.stateColor(cue.tone());
 		ConsoleDraw.surface(graphics, ix, y + 2, 5, 5, ConsoleDraw.RADIUS_SMALL, stateColor);
@@ -217,7 +205,7 @@ final class BoardLiveView {
 			}
 			return;
 		}
-		// Hearts, food and armour as the game's own HUD draws them.
+		// As the game's own HUD draws them.
 		x = ix;
 		x = hearts(graphics, x, y, body.health(), body.maxHealth()) + 6;
 		if (body.knowsFood() && x + 81 <= right) x = food(graphics, x, y, body.food()) + 6;
@@ -240,7 +228,7 @@ final class BoardLiveView {
 			}
 		}
 		y += 12;
-		// The hotbar on this PC's own world, else what the client is sent: armour and both hands.
+		// The hotbar when this client runs the world, else what it is sent: armour and both hands.
 		if (body.knowsHotbar() && right - ix >= 182) {
 			graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HOTBAR, ix, y, 182, 22);
 			if (body.selectedSlot() >= 0 && body.selectedSlot() < 9) {
@@ -427,7 +415,6 @@ final class BoardLiveView {
 	record Step(String label, String status) {
 	}
 
-	/** The live plan's steps in order; empty with no plan. */
 	static List<Step> steps(JsonObject live) {
 		List<Step> steps = new ArrayList<>();
 		if (live == null || !(live.get("plan") instanceof JsonObject plan) || !plan.has("steps") || !plan.get("steps").isJsonArray()) return steps;
@@ -449,10 +436,7 @@ final class BoardLiveView {
 		}
 	}
 
-	/**
-	 * Recent events, newest first, in words ({@link ActivityText}): plumbing is dropped, and the same line repeated
-	 * back to back ("Mining iron ore" five times) shows once with its count.
-	 */
+	/** Newest first, in words ({@link ActivityText}); back-to-back repeats show once with a count. */
 	static List<Event> events(JsonObject live) {
 		List<Event> events = new ArrayList<>();
 		if (live == null || !live.has("events") || !live.get("events").isJsonArray()) return events;
@@ -483,7 +467,7 @@ final class BoardLiveView {
 		};
 	}
 
-	/** The coordinator's next action and why, from the live decision; empty when it has none. */
+	/** The coordinator's next action and why; empty when it has none. */
 	static String decision(JsonObject live) {
 		if (live == null || !(live.get("decision") instanceof JsonObject decision)) return "";
 		String action = string(decision, "action");
@@ -492,7 +476,7 @@ final class BoardLiveView {
 		return purpose.isEmpty() ? action : action + ": " + purpose;
 	}
 
-	/** Thread token totals ("12.4k in  3.1k out"); empty when the live view carries no usage. */
+	/** Thread token totals ("12.4k in  3.1k out"); empty with no usage. */
 	static String usage(JsonObject live) {
 		if (live == null || !(live.get("usage") instanceof JsonObject usage)) return "";
 		long in = number(usage, "inputTokens"), out = number(usage, "outputTokens");

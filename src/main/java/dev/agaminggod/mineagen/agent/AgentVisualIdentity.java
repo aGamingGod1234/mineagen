@@ -21,7 +21,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** Strict project-owned mapping from provider/model identity to visual and transport identity. */
+/** Maps provider and model identity to visual and transport identity. */
 public final class AgentVisualIdentity {
 	public static final int INDIVIDUAL_VARIANT_COUNT = 4;
 
@@ -47,7 +47,7 @@ public final class AgentVisualIdentity {
 		return resolved(providerIdentity, family, variant);
 	}
 
-	/** Resolves a manifest family key without silently accepting malformed nonblank family data. */
+	/** Rejects malformed nonblank family data instead of silently accepting it. */
 	public static Resolved resolveFamily(String provider, String family, int variant) {
 		ProviderIdentity providerIdentity = requireProvider(provider);
 		String familyKey = requireText(family, "model family").toLowerCase(Locale.ROOT);
@@ -60,7 +60,7 @@ public final class AgentVisualIdentity {
 		return resolved(providerIdentity, familyIdentity, variant);
 	}
 
-	/** Explicit compatibility path for historical transport names that did not encode a family. */
+	/** For historical transport names that did not encode a family. */
 	public static Resolved resolveProviderFallback(String provider, int variant) {
 		ProviderIdentity providerIdentity = requireProvider(provider);
 		requireVariant(variant);
@@ -71,7 +71,7 @@ public final class AgentVisualIdentity {
 		return Math.floorMod(variant, INDIVIDUAL_VARIANT_COUNT);
 	}
 
-	/** Returns the bundled company-brand skin path for a cinematic or custom summon. */
+	/** The bundled company-brand skin for a cinematic or custom summon. */
 	public static String brandTexturePath(String brand, int variant) {
 		String brandKey = requireText(brand, "brand").toLowerCase(Locale.ROOT);
 		requireVariant(variant);
@@ -80,7 +80,6 @@ public final class AgentVisualIdentity {
 		return variants.get(variant);
 	}
 
-	/** Selects the company-brand texture used by every client-side agent render. */
 	public static String renderTexturePath(Resolved identity) {
 		Objects.requireNonNull(identity, "identity must not be null");
 		return identity.texturePath();
@@ -107,7 +106,7 @@ public final class AgentVisualIdentity {
 	private static ProviderIdentity requireProvider(String provider) {
 		String providerKey = requireText(provider, "provider").toLowerCase(Locale.ROOT);
 		AgentValidators.requireEnabledProvider(providerKey);
-		// Future providers share Codex artwork without a new bridge contract.
+		// Unknown providers share Codex artwork without a new bridge contract.
 		ProviderIdentity providerIdentity = MANIFEST.providers().getOrDefault(providerKey, MANIFEST.providers().get("codex"));
 		if (providerIdentity == null) throw new IllegalArgumentException("Unsupported provider: " + providerKey);
 		return providerIdentity;
@@ -138,7 +137,6 @@ public final class AgentVisualIdentity {
 		));
 	}
 
-	/** Resolves the readable model-plus-variant prefix used by Minecraft player names. */
 	public static Optional<Resolved> resolveRecognizablePlayerCode(String code) {
 		if (code == null || code.isBlank()) return Optional.empty();
 		String checked = code.toLowerCase(Locale.ROOT);

@@ -53,12 +53,9 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Ticks the real {@link ServerFightUntilController} in forest mode on an Unsafe-allocated Nether level and player (no live
- * server, as {@link FightWeaponBreakVerification}). The biome and the relocation walks go through WarpedForestHunt's test
- * seams: the forest is x < 200, and each walk is a scripted controller that moves the body and ends as told. Cases: quiet
- * spell, relocation and arrival with no 30 s hand-back; every heading failing; a walk leaving the forest and walking back;
- * a safety stop; a model spot; the count; new lava contact; the time cap; a model cancel; a pause and resume; a walk
- * interrupted by an enderman; and a failed perch backing off instead of handing back idle.
+ * Ticks the real {@link ServerFightUntilController} in forest mode on an Unsafe-allocated Nether level and player, as
+ * {@link FightWeaponBreakVerification}. The biome and relocation walks go through WarpedForestHunt's test seams: the
+ * forest is x < 200, and each walk is a scripted controller that moves the body and ends as told.
  */
 public final class ForestHuntTickVerification {
 	private static int assertions;
@@ -87,7 +84,7 @@ public final class ForestHuntTickVerification {
 		ServerFightUntilController.DrawWalks savedDraw = ServerFightUntilController.drawWalks;
 		seenPlayers.clear();
 		try {
-			// The back-off from an angry enderman out of reach ends at once (no terrain to walk in the fixture level).
+			// The back-off from an angry enderman out of reach ends at once (no terrain to walk).
 			ServerFightUntilController.drawWalks = (goal, now) -> new ServerController() {
 				@Override public TickResult tick(ServerPlayer body, long nowEpochMs) { return TickResult.failed("NO_ROUTE", "fixture: no terrain", 0.0D); }
 				@Override public void cancel(ServerPlayer body) { }
@@ -136,7 +133,7 @@ public final class ForestHuntTickVerification {
 		}
 	}
 
-	/** Every walk NO_ROUTE: FOREST_UNREACHABLE after all headings or 16 walks, never sooner than the old 30 s. */
+	/** Every walk NO_ROUTE: FOREST_UNREACHABLE after all headings or 16 walks, never sooner than 30 s. */
 	private static void verifyEveryHeadingFails() throws Exception {
 		try (Fixture fixture = Fixture.create()) {
 			List<Vec3> goals = new ArrayList<>();
@@ -228,7 +225,7 @@ public final class ForestHuntTickVerification {
 		}
 	}
 
-	/** Paused by a model-armed reflex (issue #2: the action is not ticked) and resumed: the same walk is planned afresh. */
+	/** Paused by a model-armed reflex (the action is not ticked) and resumed: the same walk is planned afresh. */
 	private static void verifyPauseResume() throws Exception {
 		try (Fixture fixture = Fixture.create()) {
 			List<Vec3> goals = new ArrayList<>();
@@ -260,9 +257,8 @@ public final class ForestHuntTickVerification {
 	}
 
 	/**
-	 * The default pass-over (UnreachableTargets, no property set) in a forest pearl hunt: an angry enderman the sword
-	 * cannot reach (NO_SEEN_ROUTE) is tried once, its being in view no longer holds off the quiet spell, the relocation
-	 * walk starts, and the passed-over enderman does not cut that walk short.
+	 * The default pass-over in a forest pearl hunt: an angry enderman the sword cannot reach is tried once, no longer holds
+	 * off the quiet spell, and does not cut the relocation walk short.
 	 */
 	private static void verifyUnreachablePassedOver() throws Exception {
 		String saved = System.getProperty(UnreachableTargets.PROPERTY);
@@ -317,7 +313,7 @@ public final class ForestHuntTickVerification {
 		}
 	}
 
-	/** Outside a warped forest the hunt is the old one: NO_TARGET_SEEN after 30 s, no relocation walk. */
+	/** Outside a warped forest: NO_TARGET_SEEN after 30 s, no relocation walk. */
 	private static void verifyNotForest() throws Exception {
 		WarpedForestHunt.Probe forest = WarpedForestHunt.probe;
 		WarpedForestHunt.probe = (player, at) -> "minecraft:basalt_deltas";
@@ -435,7 +431,7 @@ public final class ForestHuntTickVerification {
 				@Override public void clear(AgentId agent, AgentInputState previous) { }
 			}));
 
-			// The look and the walk keys go through Carpet's action pack, so the body is a Carpet fake (as RangedTargetContractVerification).
+			// The look and the walk keys go through Carpet's action pack, so the body is a Carpet fake.
 			ServerPlayer player = (ServerPlayer) unsafe.allocateInstance(fakeType());
 			player.setId(2013);
 			ForestBody forestBody = (ForestBody) player;
@@ -467,7 +463,6 @@ public final class ForestHuntTickVerification {
 			return new ServerFightUntilController(player, args, ServerProtectionPolicy.TRUSTED_LOCAL_OPERATOR, now, "fight_until", null, roofing);
 		}
 
-		/** Ticks until the hunt ends or ticks run out; the last result. */
 		ServerController.TickResult run(ServerFightUntilController hunt, int maxTicks) {
 			ServerController.TickResult result = null;
 			for (int tick = 0; tick < maxTicks; tick++) {

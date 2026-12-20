@@ -65,9 +65,8 @@ public final class PovScreens {
 	private static ClientboundMerchantOffersPacket lastOffers;
 	private static int agentBookSlot = NONE;
 	/**
-	 * The spectator closed a mirror (Esc, E, or the chat key): no mirror opens again until the agent has no screen open.
-	 * Without it an agent reopening a menu every few ticks put a new mirror up within 0.2 s of each close, so chat
-	 * (which opens only with no screen) never could, and the view could not be left (playtest: an eat loop at a table).
+	 * Set when the spectator closes a mirror: none opens again until the agent has no screen open.
+	 * Otherwise an agent reopening a menu every few ticks keeps a mirror up, so chat (no screen only) never opens.
 	 */
 	private static boolean spectatorDismissed;
 	private static boolean registered;
@@ -86,20 +85,20 @@ public final class PovScreens {
 			// Spectators look but never click or scroll; in a takeover bundle scrolling is relayed to the agent.
 			ScreenMouseEvents.allowMouseClick(screen).register((target, event) -> PovClient.isTakeover());
 			ScreenMouseEvents.allowMouseScroll(screen).register((target, x, y, horizontal, vertical) -> PovClient.isTakeover());
-			// A screen the agent opened never takes the operator's way out: the exit key, chat and the command key work in it.
+			// The exit key, chat and the command key always work in an agent's screen.
 			ScreenKeyboardEvents.allowKeyPress(screen).register((target, event) -> !operatorKey(client, target, event));
 		});
 	}
 
-	/** Handles the exit, chat and command keys pressed in a mirrored screen; true when the key was one of them. */
+	/** True when the key was the exit, chat or command key. */
 	static boolean operatorKey(Minecraft client, Screen screen, net.minecraft.client.input.KeyEvent event) {
 		if (screen != mirrorScreen && !(screen instanceof AgentPovDeathScreen)) return false;
 		if (PovClient.isExitKey(event)) {
 			PovClient.requestExit();
 			return true;
 		}
-		// Chat and the command key only for a spectator, whose mirror is read-only: in a takeover the operator types into the
-		// agent's screens (an anvil's name, the recipe book's search) and closes them with Esc or E as their own.
+		// Chat and command keys only for a spectator: in a takeover the operator types into the agent's screens
+		// (an anvil's name, the recipe book's search) and closes them with Esc or E.
 		if (PovClient.isTakeover()) return false;
 		boolean command = client.options.keyCommand.matches(event);
 		if (!command && !client.options.keyChat.matches(event)) return false;
@@ -112,13 +111,13 @@ public final class PovScreens {
 		return true;
 	}
 
-	/** The operator closed this mirror; a spectator then sees no new one until the agent's screen closes. */
+	/** A spectator then sees no new mirror until the agent's screen closes. */
 	private static void dismiss(int containerId) {
 		dismissedContainerId = containerId;
 		if (!PovClient.isTakeover()) spectatorDismissed = true;
 	}
 
-	/** Lets integration share the HUD stand-in's inventory; the default is a private unregistered RemotePlayer. */
+	/** The default is a private unregistered RemotePlayer. */
 	public static void setProxyInventory(Supplier<Inventory> supplier) {
 		proxyInventory = supplier == null ? PovScreens::ownProxyInventory : supplier;
 	}
@@ -137,7 +136,6 @@ public final class PovScreens {
 		if (dev.agaminggod.mineagen.client.compat.McClientCompat.screen(client) instanceof AgentPovDeathScreen) dev.agaminggod.mineagen.client.compat.McClientCompat.setScreen(client, null);
 		PovMenu menu = state.menu().orElse(null);
 		if (menu == null) {
-			// The agent has no screen open: close whichever mirror is showing, including its inventory.
 			dismissedContainerId = NONE;
 			spectatorDismissed = false;
 			if (mirrorScreen != null) closeMirrorLocally(client);
@@ -150,8 +148,8 @@ public final class PovScreens {
 		}
 		MenuType<?> type = menu.menuType().orElse(null);
 		if (type == null) {
-			// The agent's own inventory screen: opened by the takeover operator (E) or by the agent to craft in
-			// its 2x2 grid. Contents arrive through onMenu right after this state.
+			// The agent's own inventory screen, opened by the takeover operator (E) or by the agent to craft.
+			// Contents arrive through onMenu right after this state.
 			if (mirrorType != null) closeMirrorLocally(client);
 			if (mirrorScreen == null && menu.containerId() != dismissedContainerId && screenFree(client)) {
 				openInventory(client);
@@ -195,7 +193,7 @@ public final class PovScreens {
 		return screen != null && (screen == mirrorScreen || screen instanceof AgentPovDeathScreen);
 	}
 
-	/** Takeover E press: the mirrored inventory opens when the agent's inventory contents arrive. */
+	/** Takeover E press: the mirror opens when the agent's inventory contents arrive. */
 	public static void requestInventory() {
 		inventoryRequested = true;
 		inventoryRequestedAt = System.nanoTime();
@@ -232,15 +230,12 @@ public final class PovScreens {
 		return true;
 	}
 
-	/** True while a mirrored screen is showing; its menu packets are relayed (takeover) or dropped (spectate). */
+	/** Its menu packets are relayed (takeover) or dropped (spectate). */
 	public static boolean blocksVanillaMenuPackets() {
 		return isPovScreen(dev.agaminggod.mineagen.client.compat.McClientCompat.screen(Minecraft.getInstance()));
 	}
 
-	/**
-	 * The agent's merchant offers, forwarded by the server when trading opens and refreshed while it stays open.
-	 * Kept for a mirror that opens later; false (vanilla handles it) outside an agent view.
-	 */
+	/** Kept for a mirror that opens later; false (vanilla handles it) outside an agent view. */
 	public static boolean acceptMerchantOffers(ClientboundMerchantOffersPacket packet) {
 		if (session == null || !PovClient.isActive()) return false;
 		lastOffers = packet;
@@ -250,7 +245,7 @@ public final class PovScreens {
 
 	private static void applyOffers(ClientboundMerchantOffersPacket packet) {
 		if (!(mirrorMenu instanceof MerchantMenu merchant) || mirrorContainerId != packet.getContainerId()) return;
-		// ClientPacketListener.handleMerchantOffers, applied to the mirror instead of LocalPlayer.containerMenu.
+		// As ClientPacketListener.handleMerchantOffers, but on the mirror.
 		merchant.setOffers(packet.getOffers());
 		merchant.setXp(packet.getVillagerXp());
 		merchant.setMerchantLevel(packet.getVillagerLevel());
@@ -258,7 +253,7 @@ public final class PovScreens {
 		merchant.setCanRestock(packet.canRestock());
 	}
 
-	/** ClientPacketListener.handlePlaceRecipe for the mirrored screen: the agent's recipe book could not place it. */
+	/** ClientPacketListener.handlePlaceRecipe for the mirrored screen. */
 	public static boolean acceptGhostRecipe(ClientboundPlaceGhostRecipePacket packet) {
 		if (!PovClient.isTakeover() || mirrorScreen == null) return false;
 		Minecraft client = Minecraft.getInstance();
@@ -269,24 +264,23 @@ public final class PovScreens {
 		return true;
 	}
 
-	/** The container id of the mirrored screen on display, or {@code fallback} when none is showing. */
 	public static int mirrorContainerId(int fallback) {
 		return mirrorScreen != null && dev.agaminggod.mineagen.client.compat.McClientCompat.screen(Minecraft.getInstance()) == mirrorScreen ? mirrorContainerId : fallback;
 	}
 
-	/** The inventory the recipe book counts: the agent's items while a mirrored screen is open. */
+	/** The agent's items while a mirrored screen is open. */
 	public static Inventory recipeInventory(Inventory fallback) {
 		if (mirrorScreen == null || dev.agaminggod.mineagen.client.compat.McClientCompat.screen(Minecraft.getInstance()) != mirrorScreen) return fallback;
 		Inventory proxy = proxyInventory.get();
 		return proxy == null ? fallback : proxy;
 	}
 
-	/** Slot named by an edited book's packet: the agent's book slot from the server, or -1 when none is open. */
+	/** -1 when no book is open. */
 	public static int agentBookSlot() {
 		return agentBookSlot == NONE ? -1 : agentBookSlot;
 	}
 
-	/** The agent opened a book: the editor for a writable book, the reader for a written one, as vanilla would. */
+	/** Opens the editor for a writable book, the reader for a written one, as vanilla would. */
 	public static void openBook(PovClientSession current, AgentPovBookPayload payload) {
 		Minecraft client = Minecraft.getInstance();
 		if (current == null || !current.takeover() || payload.sessionId() != current.sessionId() || client.player == null) return;
@@ -294,7 +288,7 @@ public final class PovScreens {
 		WritableBookContent writable = payload.book().get(DataComponents.WRITABLE_BOOK_CONTENT);
 		if (writable != null) {
 			agentBookSlot = payload.slot();
-			// The agent signs it, so the signing screen previews the agent as author; the slot comes from the payload.
+			// The agent signs it, so the signing screen previews the agent as author.
 			Player agent = PovClient.agentPlayer();
 			dev.agaminggod.mineagen.client.compat.McClientCompat.setScreen(client, new BookEditScreen(agent != null ? agent : client.player, payload.book(), payload.hand(), writable));
 			return;
@@ -303,7 +297,7 @@ public final class PovScreens {
 		if (access != null) dev.agaminggod.mineagen.client.compat.McClientCompat.setScreen(client, new BookViewScreen(access));
 	}
 
-	/** The mirrored inventory shows the agent's body instead of the operator's; null hides the model. */
+	/** The mirrored inventory shows the agent's body; null hides the model. */
 	public static LivingEntity displayEntity(Screen screen, LivingEntity fallback) {
 		if (screen == null || screen != mirrorScreen) return fallback;
 		ClientLevel level = Minecraft.getInstance().level;
@@ -377,10 +371,8 @@ public final class PovScreens {
 	}
 
 	/**
-	 * The mirrored inventory of a creative agent turns into vanilla's creative screen (InventoryScreen.init asks the
-	 * local player, which answers for the agent in a takeover). That screen only works on LocalPlayer.inventoryMenu,
-	 * so it becomes the mirror: the agent's inventory is shown there, its slot changes go to the agent as creative
-	 * slot packets, and closing it makes the server resend the operator's real inventory.
+	 * A creative agent's mirrored inventory becomes vanilla's creative screen, which works only on LocalPlayer.inventoryMenu,
+	 * so it becomes the mirror: slot changes go out as creative slot packets; closing resends the operator's inventory.
 	 */
 	private static void adoptCreativeInventory(Minecraft client, Screen screen) {
 		if (!(screen instanceof CreativeModeInventoryScreen) || screen == mirrorScreen || client.player == null) return;
@@ -412,7 +404,7 @@ public final class PovScreens {
 		ClientLevel level = Minecraft.getInstance().level;
 		if (level == null) return null;
 		if (ownProxy == null || ownProxy.level() != level) {
-			// Never added to the level; it only owns the slots the mirrored menus write into.
+			// Never added to the level; it only owns the slots mirrored menus write into.
 			ownProxy = new RemotePlayer(level, new GameProfile(PROXY_ID, "PovMirror"));
 		}
 		return ownProxy.getInventory();

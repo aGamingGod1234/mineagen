@@ -1,5 +1,4 @@
-// The Nether fortress legs of a find search (searchFor in find-search.mjs): the walk along seen fortress floor toward a
-// spawner, and the gate that says when the surface legs are a Nether crossing.
+// The Nether fortress legs of a find search (searchFor in find-search.mjs).
 import { corridorFloor, witherOnLeg, withersSeen } from './fortress-approach.mjs';
 
 // Masonry alone would send compass building legs through rock and away from the fortress.
@@ -26,23 +25,19 @@ export const netherCrossing = (profile, observation) => observation?.world?.dime
 	&& !(profile.kind === 'block' && profile.ids.has('minecraft:spawner'));
 
 // A walkway seen at a distance (the far rays of a look round) is a leg of its own up to this far; floor in arm's
-// reach keeps the shorter building leg, so the walk does not hand back while far rays show fortress brick.
+// reach keeps the shorter building leg.
 export const FAR_FLOOR_LEG = 48;
 const BRICK = 'minecraft:nether_bricks';
 const BLAZE = 'minecraft:blaze';
 
-/** Blazes the body saw or heard (a heard mob is an entity row perceived by sound): they spawn at the spawner, so a player
- * walks toward them to find it. */
+/** Blazes the body saw or heard: they spawn at the spawner, so a player walks toward them to find it. */
 export function blazesSeen(observation, sweepHostiles = []) {
 	const rows = [...(observation?.entities ?? []), ...sweepHostiles];
 	return rows.filter(row => (row?.type ?? row?.entityType) === BLAZE)
 		.map(row => row.position ?? row).filter(at => [at?.x, at?.z].every(Number.isFinite));
 }
 
-/**
- * Walks seen fortress floor until the target is seen or the search hands back; every path returns a search result.
- * `search.observation()` reads the search's current observation, which each leg and look replaces.
- */
+/** `search.observation()` reads the search's current observation, which each leg and look replaces. */
 export async function walkFortressFloor(search) {
 	const { profile, observation, bodyAt, cellOf, insideBoundary, left, leg, settle, look, handBack, minLegMs, buildLeg, buildBudget } = search;
 	const farSeen = search.farSeen ?? (() => []), sweepHostiles = search.sweepHostiles ?? (() => []);
@@ -51,8 +46,8 @@ export async function walkFortressFloor(search) {
 	const platformsTried = [];
 	while (left() >= minLegMs) {
 		const at = bodyAt(observation());
-		// A seen spawner platform is where a player heads: the spawner on top shows only from the platform's own level. A
-		// platform row's cell moves with the viewpoint, so a sighting within PLATFORM_SPAN of a tried one is the same platform.
+		// The spawner on top of a platform shows only from the platform's own level. A platform row's cell moves with the
+		// viewpoint, so a sighting within PLATFORM_SPAN of a tried one is the same platform.
 		const platformWithers = withersSeen(observation());
 		const platform = platformsSeen(observation()).find((row) => insideBoundary(row)
 			&& platformsTried.every((tried) => Math.hypot(row.x - tried.x, row.y - tried.y, row.z - tried.z) > PLATFORM_SPAN)

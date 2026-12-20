@@ -3,10 +3,7 @@ package dev.agaminggod.mineagen.client.pov;
 import dev.agaminggod.mineagen.pov.PovMode;
 import java.util.UUID;
 
-/**
- * Dependency-free checks for the POV session state machine, view routing, look math, hand bob, body damage, the
- * takeover body position stream and the latency probe.
- */
+/** Dependency-free checks for the POV session, view routing, look math, hand bob, damage, takeover stream and latency probe. */
 public final class PovClientStateVerification {
 	private static final UUID AGENT_A = UUID.fromString("00000000-0000-0000-0000-00000000000a");
 	private static final UUID AGENT_B = UUID.fromString("00000000-0000-0000-0000-00000000000b");

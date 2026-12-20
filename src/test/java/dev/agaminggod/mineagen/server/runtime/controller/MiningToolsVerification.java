@@ -61,7 +61,7 @@ public final class MiningToolsVerification {
 		BlockState iron = Blocks.IRON_ORE.defaultBlockState(), diamond = Blocks.DIAMOND_ORE.defaultBlockState();
 		BlockState stone = Blocks.STONE.defaultBlockState(), log = Blocks.OAK_LOG.defaultBlockState(), dirt = Blocks.DIRT.defaultBlockState();
 
-		// The wrong pick in hand, the right one on the hotbar: before, break_block swung the wooden pick and lost the ore.
+		// The wrong pick in hand, the right one on the hotbar: break_block swaps rather than lose the ore.
 		Inventory inventory = inventory();
 		inventory.setItem(0, new ItemStack(Items.WOODEN_PICKAXE));
 		inventory.setItem(3, new ItemStack(Items.STONE_PICKAXE));

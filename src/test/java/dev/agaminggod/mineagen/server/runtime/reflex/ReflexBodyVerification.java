@@ -43,10 +43,7 @@ public final class ReflexBodyVerification {
 				"a sprint stopped at the hold line slides on short of where the fuse goes out");
 	}
 
-	/**
-	 * A tunnel that bends: the body faces the threat down the east leg, every straight heading away is a wall, and the
-	 * way it came (north, then west) is the escape.
-	 */
+	/** A bending tunnel with every straight heading away walled: the way it came (north, then west) is the escape. */
 	private static void escapeBacksAlongTheTunnel() {
 		Set<GridPosition> tunnel = new java.util.HashSet<>();
 		for (int x = 0; x <= 6; x++) tunnel.add(new GridPosition(x, 64, 0));
@@ -75,14 +72,13 @@ public final class ReflexBodyVerification {
 		check(shortWay == null || shortWay.stream().allMatch(cell -> cell.z() >= -1), "unseen cells never carry the escape");
 	}
 
-	/** A dead end behind the body with the mob in the only way out: no path, so the escape reports its barriers as before. */
+	/** A dead end behind the body with the mob in the only way out: no path, so the escape reports its barriers. */
 	private static void escapeNeverBacksPastTheThreat() {
 		WalkabilityView corridor = cell -> {
 			if (cell.y() == 63) return WalkabilityView.Cell.SAFE_SUPPORT;
 			boolean open = cell.z() == 0 && cell.x() >= 0 && cell.x() <= 10;
 			return (cell.y() == 64 || cell.y() == 65) && open ? WalkabilityView.Cell.CLEAR : WalkabilityView.Cell.BLOCKED;
 		};
-		// Body at the dead end (x=0), the mob two blocks along the only way out.
 		List<GridPosition> path = SafeStep.awayPath(corridor, new GridPosition(0, 64, 0), 2.5D, 0.5D, ReflexActions.MAX_PATH_STEPS, 1_500,
 				ReflexActions.PATH_MIN_GAIN, cell -> false);
 		check(path == null, "no escape runs back past the mob");
@@ -224,7 +220,7 @@ public final class ReflexBodyVerification {
 				"a bucket in the offhand serves the clutch");
 		slots.put(4, held("minecraft:bucket"));
 		check(ReflexActions.lacks(parsed.get(0).action(), inventory, 0, none) != null, "an emptied bucket is a lost clutch");
-		// Issue 2 Step 2 (instincts arm): topping hunger up toward 18 skips harmful food and a golden apple above health 8.
+		// Topping hunger up toward 18 skips harmful food and a golden apple above health 8.
 		Map<Integer, ReflexActions.Held> food = new HashMap<>();
 		java.util.function.IntFunction<ReflexActions.Held> pack = index -> food.getOrDefault(index, ReflexActions.Held.EMPTY);
 		food.put(2, new ReflexActions.Held("minecraft:rotten_flesh", true, false));

@@ -5,10 +5,7 @@ export const STEP_STATUS_MIN_INTERVAL_MS = 1_000;
 // Below this many characters the objective would say nothing, so the heading or route is dropped instead.
 const MIN_OBJECTIVE_CHARS = 30;
 
-/**
- * The player's short form of LiveTaskViews.doingLine: without the "Doing: " prefix and the "last: ..." part (the action
- * bar already names the running action). When the line is too long, the objective is shortened first so the route or heading still shows.
- */
+/** Drops the "Doing: " prefix and the "last: ..." part (the action bar already names the running action). */
 export function stepStatusLine(doingLine) {
 	if (typeof doingLine !== 'string') return '';
 	const [objective = '', ...rest] = doingLine.replace(/^Doing:\s*/, '').split('; ');
@@ -22,9 +19,8 @@ export function stepStatusLine(doingLine) {
 }
 
 /**
- * Sends the step line to Minecraft as planning_state.stepStatus, only after the coordinator's own planning_state for that
- * connection epoch and goal revision went out (arm): on older servers any planning_state moves a STARTING agent to PLANNING.
- * A record back in STARTING (a respawn keeps its revision) disarms it until the next own planning_state.
+ * Sent only after the coordinator's own planning_state for that epoch and revision went out: on older servers any
+ * planning_state moves a STARTING agent to PLANNING.
  */
 export class StepStatusPublisher {
 	#send;
@@ -45,10 +41,7 @@ export class StepStatusPublisher {
 		this.#minIntervalMs = minIntervalMs;
 	}
 
-	/**
-	 * The coordinator's own planning_state for this epoch and revision was sent; status updates may follow it. The record
-	 * may still read STARTING here, because it was captured before the coordinator moved it to PLANNING.
-	 */
+	/** The record may still read STARTING here, because it was captured before the coordinator moved it to PLANNING. */
 	arm(record, connectionEpoch) {
 		this.#armed.set(record.agentId, { connectionEpoch, goalRevision: record.goalRevision });
 		this.update(record, connectionEpoch, { force: true });
