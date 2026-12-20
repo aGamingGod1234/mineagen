@@ -2,8 +2,7 @@
 // at good health is fought, a mob behind a wall or not after the body is left alone, and anything else is the model's
 // fork, handed back with its reason: low health, a creeper, several mobs after it, a ranged mob shooting from where it
 // stands, a mob it does not take on alone. Pure; one rule for find's legs (find-search.mjs) and for the coordinator's
-// danger steer while a search runs (dynamic-main.mjs). Gate run 3 (8 games): 24 danger hand-backs during find and
-// obtain were about mobs, 8 of them one zombie or mobs behind rock or not after the body, each a model round trip.
+// danger steer while a search runs (dynamic-main.mjs).
 
 // Mobs a body fights alone with what it carries (zombie kin, spiders, silverfish, small slimes).
 const FLINCH_MELEE = /^minecraft:(zombie|husk|zombie_villager|spider|cave_spider|silverfish|endermite|slime)$/;

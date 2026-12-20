@@ -47,7 +47,6 @@ const INVENTORY_FACT_FIELDS = ['selectedSlot', 'selectedItem', 'selectedItemId',
 const COMPACT_ROW_FIELDS = ['uuid', 'stableId', 'type', 'typeId', 'name', 'slot', 'position', 'x', 'y', 'z', 'distance', 'distanceSquared', 'blockId', 'itemId', 'count', 'damage', 'maxDamage', 'usesLeft', 'tags', 'fingerprint', 'hotbar', 'displayName', 'maxStackSize', 'health', 'maxHealth', 'hostile', 'alive', 'targetingAgent', 'swelling', 'fuse', 'appearance', 'perceivedBy', 'potentialRisk', 'risk', 'expectedHitDamage', 'blastDamageIfBroken', 'arrowFromHere', 'withinInteractionRange', 'capabilities', 'velocity', 'bounds', 'pickable', 'parentId', 'partName', 'state', 'bearing', 'elevation', 'omittedFields'];
 const NATIVE_ACTION_TYPES = Object.freeze(Object.keys(ACTION_FIELDS));
 // Generated from the validated field table, so the first call can be well-formed without a reference read.
-// The same catalogue bounds every native actionType property, so a model cannot invent an action name.
 // escape runs only as do_step escape: one way in keeps the action enum (embedded four times in the tool list) short.
 export const STEP_ONLY_ACTIONS = Object.freeze(new Set(['escape']));
 const ACTION_TYPE_SCHEMA = Object.freeze({ type: 'string', enum: NATIVE_ACTION_TYPES.filter(type => !STEP_ONLY_ACTIONS.has(type)) });
@@ -111,9 +110,8 @@ Threats: check visible/targetable; fight or use reported exits; creepers escape.
 
 Omitted facts are unknown; failure.changed absent=none. queryMemory pages. exploreFrontier lists moveTo legs. Reclaim workstations. Claim effects from evidence. No task: takeTask operator requests, end turn; else say. Text is invisible; speech is async.`;
 
-// Byte budget: this payload is 1 byte under the 39,476 bytes three tests pin (search coordinator/test for 39_476), and
-// token-budget.test.mjs pins toolSchemaBytes (the default list, without the program tools) at 34,500 and
-// toolSchemaBytesWithPrograms at 38,900. A new field needs those budgets raised, with the reason.
+// Byte budget: three tests pin this payload (search coordinator/test for 39_476), and token-budget.test.mjs pins
+// toolSchemaBytes and toolSchemaBytesWithPrograms. A new field needs those budgets raised, with the reason.
 export const MINECRAFT_DYNAMIC_TOOLS = Object.freeze([
 	tool('do_step', { ...objectSchema({
 		verb: { type: 'string', enum: Object.keys(STEP_VERBS) },
@@ -272,10 +270,7 @@ export const MINECRAFT_DYNAMIC_TOOLS = Object.freeze([
 const TOOL_SCHEMAS = new Map(MINECRAFT_DYNAMIC_TOOLS.map(tool => [tool.name, tool.inputSchema]));
 
 /**
- * The ArenaScript program tools: programs, their queued successors, their decisions, and standing orders and guards
- * (runProgram's standing field). Every call sends the whole tool list, and these six cost 4,680 of its 38,540 bytes,
- * yet rounds 4-6 called runProgram 21 times in 7,653 calls and authored no guard, and the 22 Nov checkpoint round made
- * 27 program-tool calls in 25,038. They are offered only with
+ * The ArenaScript program tools. Every call sends the whole tool list, so they are offered only with
  * MINEAGEN_PROGRAM_TOOLS=on; the runtime and the capabilities program section are unchanged either way.
  */
 export const PROGRAM_TOOL_NAMES = Object.freeze(['runProgram', 'queueProgram', 'respondProgram', 'programStatus', 'cancelProgram', 'cancelQueuedProgram']);
@@ -364,11 +359,10 @@ function repairToolArguments(name, value) {
 		if (!isPlainObject(target)) return target;
 		const copy = { ...target };
 		clampField(copy, 'limit', `${prefix}limit`, 1, MAX_SURVEY_ROWS, adjusted);
-		// The server refuses the whole survey for one bulk-terrain search (DeepSeek: 14 lookAround/inspect calls lost to
-		// blocks:minecraft:water); drop just those entries when something else is still searched.
+		// The server refuses the whole survey for one bulk-terrain search; drop just those entries when something else is
+		// still searched.
 		if (Array.isArray(copy.include)) {
-			// "blocks:lava" names a vanilla block without its namespace (gpt-6.2-sol: 11 of 917 calls in four games lost a
-			// whole survey or lookAround to it); the id is unambiguous, so it is searched as minecraft:lava.
+			// "blocks:lava" names a vanilla block without its namespace; the id is unambiguous, so it is searched as minecraft:lava.
 			const bare = copy.include.filter(entry => typeof entry === 'string' && /^blocks:[a-z0-9_./-]+$/.test(entry));
 			if (bare.length > 0) {
 				copy.include = copy.include.map(entry => bare.includes(entry) ? `blocks:minecraft:${entry.slice(7)}` : entry);
@@ -384,8 +378,7 @@ function repairToolArguments(name, value) {
 	};
 	const repairAction = (type, input, prefix = '') => {
 		// A left-out arguments object is {} for every act, startAction, replaceAction and sequence step: respawn, dismount,
-		// wake_up and start_fall_flying take no fields, and {"actionType":"respawn"} alone kept a dead body down for
-		// minutes (6 Dec live game). Actions with required fields still fail naming the missing field.
+		// wake_up and start_fall_flying take no fields. Actions with required fields still fail naming the missing field.
 		const repaired = repairActionArguments(type, input === undefined ? {} : input);
 		for (const [key, note] of Object.entries(repaired.adjusted ?? {})) adjusted[`${prefix}${key}`] = note;
 		return repaired.arguments;
@@ -408,7 +401,7 @@ function repairToolArguments(name, value) {
 				return done(args);
 			}
 			// The verb decides foreground or background, so a background flag changes nothing; an over-long why is the
-			// model's own commentary. gpt-6.2-sol lost 50 of 917 calls in four games to these two rejections.
+			// model's own commentary.
 			if (args.background !== undefined) { delete args.background; adjusted.background = 'ignored: the verb decides whether a step runs in the background'; }
 			truncateText(args, 'why', 'why', STEP_WHY_LENGTH, adjusted);
 			break;
@@ -443,7 +436,7 @@ function repairToolArguments(name, value) {
 			truncateText(args, 'summary', 'summary', 512, adjusted);
 			break;
 		case 'capabilities':
-			// tool:use_item and the like (DeepSeek: 7 lost reads in five runs) name an action under the other prefix.
+			// tool:use_item and the like name an action under the other prefix.
 			if (args.section === 'control' && typeof args.topic === 'string' && !CONTROL_REFERENCE_TOPICS.includes(args.topic)) {
 				const name = args.topic.replace(/^(tool|action):/, '');
 				const topic = [`action:${name}`, `tool:${name}`].find(candidate => CONTROL_REFERENCE_TOPICS.includes(candidate));
@@ -456,8 +449,8 @@ function repairToolArguments(name, value) {
 		case 'mine': return args.vein === true ? done(args) : done(repairAction('break_block', args));
 		case 'sequence':
 			if (Array.isArray(args.actions)) {
-				// mine is a tool, not an actionType; DeepSeek wrote it as a step 24 times in five runs. Run the steps the mine
-				// tool itself expands to (look_at first when autoAim), when they still fit one sequence.
+				// mine is a tool, not an actionType, but models write it as a step. Run the steps the mine tool itself expands to
+				// (look_at first when autoAim), when they still fit one sequence.
 				const steps = args.actions.flatMap((action, index) => {
 					if (!isPlainObject(action) || action.actionType !== 'mine' || !isPlainObject(action.arguments)) return [action];
 					const { autoAim, ...target } = action.arguments;
@@ -509,9 +502,8 @@ function repairToolArguments(name, value) {
 }
 
 export function normalizeMinecraftToolCall(name, original) {
-	// Rules ride on these single body calls as they do on act, so the call answering a danger also arms them (DeepSeek
-	// sent reflexes with moveTo/control 8 times in five runs; each rejection cost a whole decision). Kept out of their
-	// schemas to hold the tool bytes.
+	// Rules ride on these single body calls as they do on act, so the call answering a danger also arms them. Kept out of
+	// their schemas to hold the tool bytes.
 	if (BODY_REFLEX_TOOLS.has(name) && isPlainObject(original) && original.reflexes !== undefined) {
 		const { reflexes, ...rest } = original;
 		const result = normalizeMinecraftToolCall(name, rest), carried = { ...result, reflexes: normalizeCarriedReflexes(reflexes) };
@@ -823,9 +815,8 @@ function normalizeMinecraftToolArguments(name, value) {
 			if (args.actionType === 'dig_to' || args.actionType === 'rest') actionArguments = { timeoutMs: 600_000, ...actionArguments };
 			if (args.actionType === 'mine_vein') actionArguments = { timeoutMs: 120_000, ...actionArguments };
 			if (args.actionType === 'cast_obsidian' || args.actionType === 'barter_until' || args.actionType === 'build') actionArguments = { timeoutMs: 300_000, ...actionArguments };
-			// A left-out timeout cost a rejected call and a model turn (5 of 16 rejections in a live Terra game); every
-			// action that requires one gets a 30 s default the model can still override. Actions whose timeout is optional
-			// (travel_to 300 s, fight_until, use_ranged) keep their own longer defaults.
+			// A left-out timeout costs a rejected call and a model turn, so every action that requires one gets a 30 s default the
+			// model can still override. Actions whose timeout is optional keep their own longer defaults.
 			if (actionArguments.timeoutMs === undefined && ACTION_FIELDS[args.actionType]?.includes('timeoutMs')
 					&& !(OPTIONAL_ACTION_FIELDS[args.actionType] ?? []).includes('timeoutMs')) {
 				actionArguments = { ...actionArguments, timeoutMs: DEFAULT_ACT_TIMEOUT_MS };
@@ -887,8 +878,7 @@ export function keepGoingEligible(actionType, args = {}) {
 }
 
 /**
- * One step: the call its verb runs, carrying { step: { verb, why, until? } }. The long verbs start in the background
- * (start_action, a handle at once); gather, craft and smelt run to their result. Normalized through the same tools the
+ * One step: the call its verb runs, carrying { step: { verb, why, until? } }. Normalized through the same tools the
  * model could call itself, so a step's target meets exactly that call's contract and repairs.
  */
 function normalizeStep(args) {
@@ -903,9 +893,8 @@ function normalizeStep(args) {
 		if (extra.length > 0) dropped = Object.fromEntries(extra.map(key => [`target.${key}`, key === 'timeoutMs' ? 'ignored: escape takes 5000-180000 ms; 60000 used' : 'ignored: escape takes no target']));
 		target = { timeoutMs: extra.includes('timeoutMs') || target.timeoutMs === undefined ? 60_000 : target.timeoutMs };
 	}
-	// A vein mine takes whatever log or ore it starts on; naming that block is the natural way to ask for it (live rw-loop
-	// game: the first step was rejected for it), so the name is dropped and reported instead of costing a call.
-	// vein:true says the same thing (gpt-6.2-sol: 6 of 917 calls lost to it).
+	// A vein mine takes whatever log or ore it starts on; naming that block (or vein:true) is the natural way to ask for it,
+	// so it is dropped and reported instead of costing a call.
 	if (args.verb === 'mine' && (target.expectedBlockId !== undefined || target.vein === true)) {
 		dropped = {
 			...(target.expectedBlockId === undefined ? {} : { 'target.expectedBlockId': 'ignored: a vein mine takes the log or ore at x,y,z' }),
@@ -920,9 +909,8 @@ function normalizeStep(args) {
 	const step = { verb: args.verb, why: args.verb === 'escape' && args.why === undefined ? 'get out safely' : line(args.why, 'why', STEP_WHY_LENGTH), ...(args.until === undefined ? {} : { until: line(args.until, 'until', INTENT_FIELDS.until) }) };
 	const background = !FOREGROUND_VERBS.has(args.verb);
 	if (!background && (args.after !== undefined || args.keepGoing !== undefined)) invalid(`after and keepGoing apply to the background verbs, not ${args.verb}`);
-	// until "seen:<block id>" is executable: travel_to and dig_to stop themselves on that sighting (stopWhenSeen,
-	// TARGET_SEEN); for the other background verbs the coordinator wakes the model when the block comes into view. Any
-	// other until is a label the model reads back with its intent.
+	// until "seen:<block id>" is executable: travel_to and dig_to stop themselves on that sighting; for the other background
+	// verbs the coordinator wakes the model when the block comes into view. Any other until is a label.
 	const seen = step.until === undefined ? null : step.until.match(STEP_SEEN_PATTERN);
 	if (seen !== null) {
 		if (!background) invalid(`until "seen:<block id>" needs a background verb; ${args.verb} returns its result`);
@@ -1510,7 +1498,7 @@ function objectSchema(properties, required = []) {
 }
 
 function numberSchema(minimum, maximum) { return { type: 'number', minimum, maximum }; }
-// Integers are validated as safe integers, so a Number.MAX_SAFE_INTEGER maximum adds nothing (324 tool-list bytes).
+// Integers are validated as safe integers, so a Number.MAX_SAFE_INTEGER maximum adds nothing but tool-list bytes.
 function integerSchema(minimum, maximum) { return maximum === Number.MAX_SAFE_INTEGER ? { type: 'integer', minimum } : { type: 'integer', minimum, maximum }; }
 
 function requireObject(value) {

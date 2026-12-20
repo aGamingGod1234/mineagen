@@ -5,7 +5,6 @@ import { PROVIDER_REGISTRY } from './provider-registry.mjs';
 /**
  * Provider-neutral usage statistics for every agent at once, plus one row per provider account.
  * Agent totals live for the agent's lifetime (a new goal does not reset them); per-goal values are kept beside them.
- * Account data (plan windows, credits, request limits) is held once per account, never copied into each agent.
  */
 
 const MINUTE = 60_000;

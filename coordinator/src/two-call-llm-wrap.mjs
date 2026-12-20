@@ -177,9 +177,8 @@ function deathRecoveryFacts(death, observation, dropTicking = null) {
 	return parts.join(' ');
 }
 
-// Respawning with nothing at night, or beside a mob camping the spawn point, led straight into further deaths in Day 2
-// games (bare-handed fights, flights that stalled in forest): the odds of that fight and the cheapest enclosure, stated
-// as vanilla facts.
+// Respawning with nothing at night, or beside a mob camping the spawn point: the odds of that fight and the cheapest
+// enclosure, stated as vanilla facts.
 function nightUnarmed(observation) {
 	const tick = Number.isSafeInteger(observation?.world?.dayTime) ? observation.world.dayTime % 24_000 : null;
 	const items = observation?.inventory?.items;

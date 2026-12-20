@@ -1,13 +1,10 @@
 // One registry for the gameplay switches: the environment variables and Java system properties that turn a behaviour on
-// or off for an A/B round. Each entry copies the parsing its reader uses today, quirks included (some readers trim and
-// ignore case, some compare exactly), so moving a reader onto the registry changed nothing. Every reader goes through
-// getSwitch; the coordinator logs describeSwitches(resolveSwitches()).line at startup and room and game results carry the
-// record. The server-side mirror is src/main/java/dev/agaminggod/mineagen/server/Switches.java, and
-// coordinator/test/switches.test.mjs checks the two agree.
-// The two languages agree on ASCII values only. Java's String.trim drops every character up to U+0020 and its
-// equalsIgnoreCase folds a few non-ASCII letters (U+017F long s to s); JS trim drops Unicode spaces (NBSP, U+2028,
-// U+FEFF) and toLowerCase leaves U+017F alone. Each mirror copies the readers in its own language, so a server-read env
-// switch (travel.walkAround, instincts) set to such a value can describe differently here than the mod reads it.
+// or off for an A/B round. Each entry copies the parsing its reader uses, quirks included (some readers trim and ignore
+// case, some compare exactly). Every reader goes through getSwitch; the coordinator logs describeSwitches(resolveSwitches()).line
+// at startup and room and game results carry the record. The server-side mirror is
+// src/main/java/dev/agaminggod/mineagen/server/Switches.java, and coordinator/test/switches.test.mjs checks the two agree.
+// The two languages agree on ASCII values only: Java's trim and equalsIgnoreCase differ from JS trim and toLowerCase on
+// some non-ASCII characters, so a server-read env switch set to such a value can describe differently here than the mod reads it.
 
 export const SIDES = Object.freeze(['coordinator', 'server', 'both']);
 /** default-on: shipped, with an off arm kept for A/Bs; default-off: held off after a measured loss or until measured; experimental: an arm still being built or tried; diagnostic: measurement only; deprecated: kept for a rollback. */
@@ -278,10 +275,9 @@ export const SWITCHES = Object.freeze([
 		reason: 'Makes the lesson store read-only, for evaluation rounds (#17).',
 		readers: ['coordinator/src/experience-store.mjs experienceSettings (startup)'] }),
 	// coordinator/src/reflexes.mjs instinctsEnabled(environment): per call. Instincts.java enabled(): per call.
-	// On by default since #185, so practice rooms play as model games do. MINEAGEN_INSTINCTS=off (any list without
-	// `instincts`) turns both halves off, unless -Dmineagen.instincts=true turns the mod's half back on (either source on
-	// is on); -Dmineagen.instincts=false with the variable unset turns only the mod's half off, since the coordinator
-	// cannot see the server's -D flags.
+	// MINEAGEN_INSTINCTS=off (any list without `instincts`) turns both halves off, unless -Dmineagen.instincts=true turns the
+	// mod's half back on (either source on is on); -Dmineagen.instincts=false with the variable unset turns only the mod's
+	// half off, since the coordinator cannot see the server's -D flags.
 	entry({ name: 'instincts', env: 'MINEAGEN_INSTINCTS', property: 'mineagen.instincts', side: 'both', default: true, parser: listHas('instincts', { unset: true }),
 		propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
 		reason: 'Issue 2 Step 2 instincts arm: stance, heal, pace, fight-through, weapon and food (#24). All 300 practice rooms x10, 23 Nov: passes 2,786 of 3,203 off against 2,811 of 3,218 on, deaths 75 against 63; one room changed: travel fights through a zombie instead of stopping (#185).',
@@ -506,6 +502,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'In lava with no landing it can climb to (the only one seen is two up, none is seen, or half a second of swimming closes no distance), the lava reflex makes one: it puts a held block into the lava beside it and climbs onto it, or with no block or no face to place on mines a two-high step into the wall beside it; then it walks off clear of the pool, and it keeps the body from the model until it is out. Portal-pool practice rooms from recorded deaths: 0 of 30 died with it on against 11 of 30 on main, all of the gap in one pool shape (one deep under a landing two up). false is the A/B off arm.',
 		readers: ['ReflexActions.java LeaveFire.cutStepEnabled (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The one-mob portal-pool rooms (a magma cube or ghast beside the pool): no more deaths with it on than off; then make it permanent.' } }),
+	// coordinator/src/observation-facts.mjs mergePlannerRequest: per merge.
+	entry({ name: 'wake.respawnLead', env: 'MINEAGEN_WAKE_RESPAWN_LEAD', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'A queued respawn wake keeps its name over a later routine wake of the same priority, as a dimension change does, so the next turn opens with the respawn lead (where the drops lie, their compass heading and the ground round them out of sight). The model presses respawn inside its own turn, so the respawn wake waits for that turn to end; in the 20 Dec games a routine wake replaced it after 8 of 8 such respawns and 0 of 17 respawns showed the lead. The death spot, distance and lost items still arrived through the pending re-read.',
+		readers: ['coordinator/src/observation-facts.mjs mergePlannerRequest (per merge)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Death-recovery rooms with it on against off: walk-backs reaching the drops no lower, and the first turn after a respawn shows the lead; then default on.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
