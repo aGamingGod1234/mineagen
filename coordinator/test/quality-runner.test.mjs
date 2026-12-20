@@ -79,6 +79,13 @@ test('pins and package/lock fingerprints are enforced before any execution', asy
 			await writeFile(target, 'changed'); assert.notEqual(await coordinatorFingerprint(f.arms.A.coordinatorRoot), initial);
 			await writeFile(target, 'A');
 		}
+		// The voice worker's Python bytecode cache appears in coordinator/src mid-run; it must not read as a source change.
+		await mkdir(path.join(f.arms.A.coordinatorRoot, 'coordinator/src/voice/__pycache__'), { recursive: true });
+		await writeFile(path.join(f.arms.A.coordinatorRoot, 'coordinator/src/voice/__pycache__/local-speech-worker.cpython-312.pyc'), 'bytecode');
+		assert.equal(await coordinatorFingerprint(f.arms.A.coordinatorRoot), initial);
+		await writeFile(path.join(f.arms.A.coordinatorRoot, 'coordinator/src/voice/new-source.py'), 'source');
+		assert.notEqual(await coordinatorFingerprint(f.arms.A.coordinatorRoot), initial);
+		await rm(path.join(f.arms.A.coordinatorRoot, 'coordinator/src/voice'), { recursive: true, force: true });
 		await assert.rejects(validateArmBuild({ ...f.arms.A, expectedJarSha256: '0'.repeat(64) }, 'A'), /JAR hash mismatch/);
 		await assert.rejects(validateArmBuild({ ...f.arms.A, expectedCoordinatorSha256: '0'.repeat(64) }, 'A'), /coordinator hash mismatch/);
 		await assert.rejects(validateArmBuild({ ...f.arms.A, expectedJarSha256: undefined }, 'A'), /expectedJarSha256/);
