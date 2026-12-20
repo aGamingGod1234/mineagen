@@ -143,9 +143,16 @@ test('gamePairs: the arms of one save point repeat, judged on the target; unknow
 	// summary.json moves a requeued game to the front; pairs already read keep their order.
 	const requeued = gamePairs([game('nether-r2-new', null, false, 'queued'), ...games.filter(g => g.id !== 'nether-r2-new')], { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, target: 'fortress' });
 	assert.deepEqual([requeued.map(p => p.key), requeued.pending], [['end-r1', 'nether-r1'], 'nether-r2']);
-	// A repeat with no game for one arm never gets one: unknown, not still playing. An arm with no game is a wrong name.
-	const oneArm = gamePairs([game('a-r1-new', 5), game('a-r1-old', false), game('a-r2-new', 5)], { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, target: 'fortress' });
-	assert.deepEqual([oneArm.map(p => [p.key, p.outcome]), oneArm.pending], [[['a-r1', 1], ['a-r2', null]], undefined]);
+	// A save point planned with one of the arms is not a pair, and never holds up later ones. An arm with no game is a
+	// wrong name.
+	const oneArm = gamePairs([game('a-r1-new', 5), game('b-r1-new', 5), game('b-r1-old', false)], { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, target: 'fortress' });
+	assert.deepEqual([oneArm.map(p => [p.key, p.outcome]), oneArm.pending], [[['b-r1', 1]], undefined]);
+	// With arms new and not-new, x-r1-not-new belongs to not-new.
+	const suffix = gamePairs([game('x-r1-new', 5), game('x-r1-not-new', false)], { newArm: 'new', oldArm: 'not-new', metric: { kind: 'pass' }, target: 'fortress' });
+	assert.deepEqual(suffix.map(p => [p.key, p.outcome]), [['x-r1', 1]]);
+	// A death count stands when the milestone was inherited (null), and needs no --target.
+	const deaths = (id, n) => ({ id, state: 'done', score: { known: true, deaths: n, targets: { nether: null } } });
+	assert.deepEqual(gamePairs([deaths('s-r1-new', 0), deaths('s-r1-old', 1)], { newArm: 'new', oldArm: 'old', metric: { kind: 'count', better: 'lower' } }).map(p => p.outcome), [1]);
 	assert.deepEqual(gamePairs(games, { newArm: 'neww', oldArm: 'old', metric: { kind: 'pass' }, target: 'fortress' }).missingArms, ['neww']);
 	// An arm name holding -rN- is matched as a known suffix.
 	const odd = gamePairs([game('nether-r1-new-r2-candidate', 5), game('nether-r1-old', false)], { newArm: 'new-r2-candidate', oldArm: 'old', metric: { kind: 'pass' }, target: 'fortress' });
@@ -250,6 +257,12 @@ test('the CLI runs through a symlink in a folder with a space, and a mistyped ar
 		const plan = await run([entry, 'plan', cardFile]);
 		assert.equal(plan.code, 0);
 		assert.match(plan.stdout, /^Card [0-9a-f]{16}/);
+		// On a time card null is a result (never reached), not a missing run.
+		const timeCard = path.join(dir, 'time-card.json'), timeRows = path.join(dir, 'time-rows.json');
+		await writeFile(timeCard, JSON.stringify(card({ metric: { kind: 'time', target: 'nether' } })));
+		await writeFile(timeRows, JSON.stringify(Array.from({ length: 6 }, (_, i) => [{ arm: 'new', key: `k${i}`, value: 4 }, { arm: 'old', key: `k${i}`, value: null }]).flat()));
+		const timed = await run([cli, 'judge', timeCard, timeRows, '--new', 'new', '--old', 'old']);
+		assert.match(timed.stdout, /^PASS/);
 		const typo = await run([cli, 'judge', cardFile, rows, '--new', 'neww', '--old', 'old']);
 		assert.equal(typo.code, 4);
 		assert.match(typo.stderr, /no scored run for --new neww/);

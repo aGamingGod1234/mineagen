@@ -172,11 +172,11 @@ export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 	for (const { room, copy, arms, home, planned } of order) {
 		if (plan && !plan.ended && !planned) { pairs.pending = `${room}.c${copy} (not in the plan: read once the batch ends)`; break; }
 		// A copy the plan names that has not come home: still playing (the list ends here), or lost once the batch ended.
-		if (!home) { if (plan && !plan.ended) { pairs.pending = `${room}.c${copy}`; break; } pairs.push({ key: `${room}.c${copy}#1`, room, newValue: null, oldValue: null, outcome: null }); continue; }
+		if (!home) { if (plan && !plan.ended) { pairs.pending = `${room}.c${copy}`; break; } pairs.push({ key: `${room}.c${copy}#1`, room, newValue: null, oldValue: null, newKnown: false, oldKnown: false, outcome: null }); continue; }
 		const a = arms[newArm] ?? [], b = arms[oldArm] ?? [];
 		for (let i = 0; i < Math.max(a.length, b.length, 1); i++) {
 			const n = value(a[i]), o = value(b[i]);
-			pairs.push({ key: `${room}.c${copy}#${i + 1}`, room, newValue: n ?? null, oldValue: o ?? null, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o) });
+			pairs.push({ key: `${room}.c${copy}#${i + 1}`, room, newValue: n ?? null, oldValue: o ?? null, newKnown: n !== undefined, oldKnown: o !== undefined, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o) });
 		}
 	}
 	return pairs;
@@ -184,21 +184,27 @@ export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 
 /** checkpoint-batch games: the arms of one save point repeat, on the target milestone, repeat 1 of every save point first. */
 export function gamePairs(games, { newArm, oldArm, metric, target }) {
-	if (!target) throw new Error('--target ID names the milestone a checkpoint batch is judged on (the card\'s metric.target)');
+	if (!target && metric.kind !== 'count') throw new Error('--target ID names the milestone a checkpoint batch is judged on (the card\'s metric.target)');
 	const value = game => {
-		const reached = game?.score?.known ? game.score.targets?.[target] : undefined;
+		if (!game?.score?.known) return undefined;
+		// A count (deaths) stands on its own; an inherited or unknown milestone does not hide it.
+		if (metric.kind === 'count') { const v = game.score[metric.field ?? 'deaths']; return Number.isFinite(v) ? v : undefined; }
+		const reached = game.score.targets?.[target];
 		if (reached === undefined || reached === null) return undefined;
 		if (metric.kind === 'time') return reached === false ? null : Number.isFinite(reached) ? reached : undefined;
-		if (metric.kind === 'pass') return reached !== false;
-		const v = game.score[metric.field ?? 'deaths'];
-		return Number.isFinite(v) ? v : undefined;
+		return reached !== false;
 	};
 	// Game ids are SAVEPOINT-rN-ARM, and an arm name may itself hold -rN-, so the arm is matched as a known suffix.
 	const byRepeat = new Map();
 	const armGames = { [newArm]: 0, [oldArm]: 0 };
 	for (const game of games) {
-		const arm = [newArm, oldArm].find(name => String(game.id).endsWith(`-${name}`));
-		const match = arm ? /^(.*)-r(\d+)$/.exec(game.id.slice(0, -arm.length - 1)) : null;
+		// Longest name first, and only where the rest parses: with arms new and not-new, x-r1-not-new is not-new's.
+		let arm = null, match = null;
+		for (const name of [newArm, oldArm].sort((x, y) => y.length - x.length)) {
+			if (!String(game.id).endsWith(`-${name}`)) continue;
+			match = /^(.*)-r(\d+)$/.exec(game.id.slice(0, -name.length - 1));
+			if (match) { arm = name; break; }
+		}
 		if (!match) continue;
 		armGames[arm] += 1;
 		const key = `${match[1]}-r${match[2]}`;
@@ -211,10 +217,11 @@ export function gamePairs(games, { newArm, oldArm, metric, target }) {
 	if (missing.length) { pairs.missingArms = missing; return pairs; }
 	// Save points by name: summary.json moves a requeued game to the front, so its order is not stable.
 	for (const { savepoint, repeat, arms } of plannedOrder([...byRepeat.values()], r => r.savepoint, r => r.repeat, { byName: true })) {
-		// Queued or running: the list ends here. A repeat with no game for one arm will never have one: unknown.
-		if ([arms[newArm], arms[oldArm]].some(game => game && ['queued', 'running'].includes(game.state))) { pairs.pending = `${savepoint}-r${repeat}`; break; }
+		// A save point whose plan gave it only one of the arms is not a pair. Queued or running: the list ends here.
+		if (!arms[newArm] || !arms[oldArm]) continue;
+		if ([arms[newArm], arms[oldArm]].some(game => ['queued', 'running'].includes(game.state))) { pairs.pending = `${savepoint}-r${repeat}`; break; }
 		const n = value(arms[newArm]), o = value(arms[oldArm]);
-		pairs.push({ key: `${savepoint}-r${repeat}`, newValue: n ?? null, oldValue: o ?? null, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o) });
+		pairs.push({ key: `${savepoint}-r${repeat}`, newValue: n ?? null, oldValue: o ?? null, newKnown: n !== undefined, oldKnown: o !== undefined, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o) });
 	}
 	return pairs;
 }
@@ -244,7 +251,7 @@ export function rowPairs(rows, { newArm, oldArm, metric }) {
 		const a = arms[newArm], b = arms[oldArm];
 		for (let i = 0; i < Math.max(a.length, b.length); i++) {
 			const n = value(a[i]), o = value(b[i]);
-			pairs.push({ key: `${key}#${copy}#${i + 1}`, newValue: n ?? null, oldValue: o ?? null, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o) });
+			pairs.push({ key: `${key}#${copy}#${i + 1}`, newValue: n ?? null, oldValue: o ?? null, newKnown: n !== undefined, oldKnown: o !== undefined, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o) });
 		}
 	}
 	return pairs;
@@ -316,7 +323,8 @@ async function main(argv) {
 	if (pairs.missingArms?.length) { console.error(`no game for ${pairs.missingArms.join(' or ')} in ${options.source}: check the arm names`); return 4; }
 	if (!pairs.length && !pairs.pending) { console.error('no pairs found'); return 4; }
 	// A mistyped arm would otherwise read as a batch still playing (exit 3) for ever.
-	const seen = { new: pairs.some(pair => pair.newValue !== null), old: pairs.some(pair => pair.oldValue !== null) };
+	// Known, not non-null: on a time card null is a real result (never reached).
+	const seen = { new: pairs.some(pair => pair.newKnown), old: pairs.some(pair => pair.oldKnown) };
 	if (pairs.length && !pairs.pending && (!seen.new || !seen.old)) {
 		console.error(`no scored run for ${[!seen.new && `--new ${options.newArm}`, !seen.old && `--old ${options.oldArm}`].filter(Boolean).join(' or ')} in ${options.source}: check the arm names (every pair is unknown)`);
 		return 4;
