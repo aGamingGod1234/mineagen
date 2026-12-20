@@ -16,10 +16,7 @@ public final class PlanProgressFacts {
 				.map(AgentKillLedger.KillEvent::entityType).distinct().toList();
 	}
 
-	/**
-	 * Kills after this goal's persisted activation fence. A kill in the same millisecond as activation but before it
-	 * is not this goal's. Before the goal is first synchronized, the timestamp boundary is the best available.
-	 */
+	/** Kills after the goal's activation fence; before its first synchronization, the timestamp is the best boundary. */
 	public static List<String> verifiedKills(AgentKillLedger.Snapshot ledger, AgentId agentId, java.util.UUID goalId, long goalStartedAtEpochMs) {
 		java.util.Optional<AgentKillLedger.ActivationFence> fence = ledger.activationFence(goalId, agentId);
 		if (fence.isEmpty()) return verifiedKills(ledger, agentId, goalStartedAtEpochMs);

@@ -40,7 +40,7 @@ public final class GoalVerificationRuntime {
 	private final Consumer<GoalSpec> queuedGoalValidator;
 	private final Map<AgentId, VerificationFault> faults = new LinkedHashMap<>();
 	private final Map<AgentId, UUID> confirmationRequests = new HashMap<>();
-	// Cached snapshot of the last synchronized goal state so steady-state ticks skip rebuilding progress ledgers.
+	// Last synchronized goal state, so steady ticks skip rebuilding progress ledgers.
 	private AgentId[] syncedAgentIds;
 	private UUID[] syncedGoalIds;
 	private GoalStatus[] syncedGoalStatuses;
@@ -145,8 +145,7 @@ public final class GoalVerificationRuntime {
 			GoalStatus status = record.currentGoal().orElseThrow().status();
 			if (status != GoalStatus.ACTIVE && status != GoalStatus.RECOVERING) continue;
 			GoalCompletionVerifier.VerificationResult result = verifySafely(record, tick);
-			// Observe temporal predicates on every active tick, but let the action publish
-			// its authoritative result before a terminal goal transition can cancel it.
+			// Let the action publish its result before a terminal goal transition can cancel it.
 			if (record.state() == AgentLifecycleState.ACTING) continue;
 			if (!result.verified()) continue;
 			if (transitions == null) transitions = new ArrayList<>(2);

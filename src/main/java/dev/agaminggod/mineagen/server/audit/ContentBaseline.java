@@ -9,10 +9,8 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * What a certifiable run may start from: a world this server is creating, the exact mod set this repository runs
- * (Fabric Loader and its built-ins, Fabric API with the modules it contains, Carpet, this mod and the jars it
- * contains), their data packs plus vanilla, and the default overworld generator. Anything else is a coverage gap,
- * so the run is unverifiable rather than autonomous.
+ * What a certifiable run may start from: a new world, this repository's exact mod set and its packs, and the default
+ * overworld generator. Anything else makes the run unverifiable rather than autonomous.
  */
 public final class ContentBaseline {
 	/** Root mods by exact id; any other mod is accepted only when one of these contains it (jar-in-jar). */

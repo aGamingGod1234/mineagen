@@ -24,10 +24,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * /mineagen spectate and /mineagen takeover. Grammar for both:
- * {@code <agent> [start|stop]} (no word after the agent means start). A bare {@code exit} or {@code stop}
- * still ends any session, but is read from the agent argument so suggestions list only agent names;
- * an agent with such a name stays reachable by its id.
+ * /mineagen spectate|takeover {@code <agent> [start|stop]}. A bare {@code exit} or {@code stop} is read from the agent
+ * argument so suggestions list only agent names; an agent with such a name stays reachable by its id.
  */
 public final class PovCommands {
 	static final String ARGUMENT_AGENT = "agent";
@@ -39,21 +37,13 @@ public final class PovCommands {
 	private PovCommands() {
 	}
 
-	/**
-	 * The subcommand mounted under the /mineagen root. {@code agentArgument} must produce the shared
-	 * {@code agent} selector argument.
-	 */
 	public static LiteralArgumentBuilder<CommandSourceStack> command(String literal, PovMode mode,
 			Supplier<RequiredArgumentBuilder<CommandSourceStack, String>> agentArgument) {
 		return grammar(literal, agentArgument, GoalControl::mayControl,
 				context -> start(context, mode), context -> exitAgent(context, mode), PovCommands::exit);
 	}
 
-	/**
-	 * The pure command shape, usable with any source type so it can be verified without a server.
-	 * {@code start} runs for {@code <agent>} and {@code <agent> start}, {@code exitAgent} for
-	 * {@code <agent> stop} and {@code exitAny} for a bare {@code stop|exit}.
-	 */
+	/** Generic in the source type so it can be verified without a server. */
 	static <S> LiteralArgumentBuilder<S> grammar(String literal, Supplier<RequiredArgumentBuilder<S, String>> agentArgument,
 			Predicate<S> permission, Command<S> start, Command<S> exitAgent, Command<S> exitAny) {
 		Command<S> startOrExit = context -> isExitWord(StringArgumentType.getString(context, ARGUMENT_AGENT))
