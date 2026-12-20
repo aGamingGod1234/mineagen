@@ -52,7 +52,7 @@ public final class ActionResultFacts {
 		StringBuilder result = new StringBuilder("; seen: ");
 		int shown = 0;
 		for (String row : rows) {
-			// Leave room for the rest of the existing 2,048-character terminal message.
+			// Leave room for the rest of the 2,048-character terminal message.
 			if (result.length() + row.length() > 1_024) break;
 			if (shown++ > 0) result.append("; ");
 			result.append(row);
