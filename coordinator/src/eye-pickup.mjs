@@ -47,8 +47,7 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 	const newFlight = () => flights(o).find(e => !flightsBefore.includes(e.flightId ?? e.sequence)) ?? null;
 	const eyeEntity = () => (o.entities ?? []).find(r => r.type === 'minecraft:eye_of_ender' && point(r)) ?? null;
 	// A use that put an eye in a portal frame also takes one from the hand. One eye fewer with no frame in sight is a throw
-	// even when its flight was never seen: a sequence that throws and then walks off turns the body away before the eye is
-	// watched. Frames come in blocks, landmarks or the body's block memory (as find-eyes reads them); any of them near is a frame fill.
+	// even when its flight was never seen. Frames come in blocks, landmarks or the body's block memory (as find-eyes reads them).
 	const frameNear = () => [...(o.blocks ?? []), ...(o.sighted?.blocks ?? []), ...(o.landmarks ?? []), ...(body.known?.(o, /^minecraft:end_portal_frame$/)?.blocks ?? [])]
 		.some(r => r?.blockId === 'minecraft:end_portal_frame' && point(r)
 		&& Math.hypot(r.x + 0.5 - o.player.x, r.z + 0.5 - o.player.z) <= 6);
@@ -129,8 +128,7 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		item = tracked() ?? item;
 	}
 	// Close by and still more than a block off: step onto the eye's cell once, as a player walks over an item to take it.
-	// Only onto where the eye lies now: one last seen still falling drifts 1.5-2.5 blocks before it lands, and a step to that
-	// old spot walks past it. Look down at it once to see where it lies.
+	// Only onto where the eye lies now: one last seen still falling drifts 1.5-2.5 blocks before it lands.
 	let steppedOn = false, lookedDown = false;
 	const lying = () => { const now = tracked(); return now && Math.abs(now.y - o.player.y) <= 2 ? now : null; };
 	const stepOn = async () => {

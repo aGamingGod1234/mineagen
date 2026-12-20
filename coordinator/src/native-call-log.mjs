@@ -1,7 +1,5 @@
-// Per-model-call capture for native-tool turns. Created only when provider-turn
-// recording is enabled; services hold `null` otherwise, so the disabled path
-// costs one null check per event. Text is cut here with a marker so a long turn
-// cannot grow without bound; ProviderTurnRecorder applies the final row bound.
+// Per-model-call capture for native-tool turns, created only when provider-turn recording is enabled (services hold
+// `null` otherwise). Text is cut here with a marker; ProviderTurnRecorder applies the final row bound.
 
 const MAX_FIELD_CHARS = 32_768;
 const MAX_TOTAL_CHARS = 2_000_000;

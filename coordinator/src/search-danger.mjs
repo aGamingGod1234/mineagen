@@ -1,8 +1,5 @@
-// What a search does about a hostile, as a player keeps searching through what it can handle: one melee mob it can beat
-// at good health is fought, a mob behind a wall or not after the body is left alone, and anything else is the model's
-// fork, handed back with its reason: low health, a creeper, several mobs after it, a ranged mob shooting from where it
-// stands, a mob it does not take on alone. Pure; one rule for find's legs (find-search.mjs) and for the coordinator's
-// danger steer while a search runs (dynamic-main.mjs).
+// What a search does about a hostile: one melee mob it can beat at good health is fought, a mob behind a wall or not after the body
+// is left alone, and anything else is the model's fork. One rule for find's legs (find-search.mjs) and the coordinator's danger steer (dynamic-main.mjs).
 
 // Mobs a body fights alone with what it carries (zombie kin, spiders, silverfish, small slimes).
 const FLINCH_MELEE = /^minecraft:(zombie|husk|zombie_villager|spider|cave_spider|silverfish|endermite|slime)$/;
@@ -125,9 +122,8 @@ export function searchHoldsSteer(attention, observation) {
 }
 
 /**
- * Whether the latest damage was the fought mob's melee hit. Every health drop arrives as trigger 'damage', and
- * lastAttacker stays set 5 s after a hit, so lava, a fall or a wall reached in that time would read as the mob's.
- * hurtBy is the last damage's own source (vanilla keeps it 2 s): 'mob_attack by <type>' for a melee hit.
+ * Whether the latest damage was the fought mob's melee hit. lastAttacker stays set 5 s after a hit, so lava or a fall in that
+ * time would read as the mob's; hurtBy is the last damage's own source: 'mob_attack by <type>' for a melee hit.
  */
 function hitBy(player, judged) {
 	if (judged.handle !== 'fight' || player.inLava === true || player.onFire === true) return false;

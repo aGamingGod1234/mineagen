@@ -362,7 +362,7 @@ export const FAILURE_CODES = Object.freeze({
 	SPOT_UNREACHABLE: ['cell', null],
 	// roof:true against endermen: not enough carried blocks, the shelter build failed, the sill could not be aimed at.
 	ROOF_BLOCKS_MISSING: ['rule', null],
-	// fight_until blaze spawner hold (ServerSpawnerHoldController, wall breaker rods).
+	// fight_until blaze spawner hold (ServerSpawnerHoldController).
 	HOLD_BREACHED: ['threat', null],
 	BLAZE_SHIELD_NEEDED: ['item', null],
 	OUT_OF_FOOD: ['item', null],
