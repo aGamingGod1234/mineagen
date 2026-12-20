@@ -43,8 +43,8 @@ import net.minecraft.world.phys.shapes.CollisionContext;
  * reach, one over lava and one the inventory has no room for stay, and the result says which and why.
  */
 public final class ServerVeinController implements ServerController {
-	/** Admits one break_block and holds its final tool (throws its refusal); swinging starts on its first tick. */
 	public interface Environment {
+		/** Admits one break_block and holds its final tool (throws its refusal); swinging starts on its first tick. */
 		ServerController breakBlock(ServerPlayer body, BlockPos at, long timeoutMs);
 	}
 

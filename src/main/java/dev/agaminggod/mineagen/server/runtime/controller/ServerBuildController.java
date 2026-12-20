@@ -788,10 +788,6 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	/**
-	 * No site here (a peak, a slope): look out wider, then walk to the flattest seen ground 6-14 blocks away (the most
-	 * standable cells level with it in a 5x5) and survey again, as a player walks off a hill to build.
-	 */
-	/**
 	 * What to do after BUILD_NO_SITE. A cast is tied to its pool: find stops at its first sighting of lava, often down its
 	 * own 1-wide tunnel, where nothing round the body is flat open floor (kit chain, gate seeds 1 and 6: both sightings
 	 * ended here, and "another spot on open ground" named no place). The answer names the pool and how near the site
@@ -804,6 +800,10 @@ public final class ServerBuildController implements ServerController {
 				+ "or find block minecraft:lava from somewhere else for a pool in an open cave", CAST_POOL_REACH, xyz(poolAt), CAST_RISE);
 	}
 
+	/**
+	 * No site here (a peak, a slope): look out wider, then walk to the flattest seen ground 6-16 blocks away (the most
+	 * standable cells level with it in a 5x5) and survey again, as a player walks off a hill to build.
+	 */
 	private TickResult relocate(ServerPlayer player, long now) {
 		ServerLevel level = (ServerLevel) player.level();
 		if (wideLooks < 6) {
