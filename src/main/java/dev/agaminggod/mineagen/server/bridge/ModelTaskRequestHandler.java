@@ -13,11 +13,7 @@ import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/**
- * Decodes a coordinator task_request and always produces a task_request_result once the request
- * can be identified: malformed fields, domain refusals and unexpected failures all become a
- * rejected result, so the model is never left waiting.
- */
+/** Answers every identifiable task_request, failures included, so the model is never left waiting. */
 final class ModelTaskRequestHandler {
 	private static final Logger LOGGER = LoggerFactory.getLogger(ModelTaskRequestHandler.class);
 	private static final Set<String> KEYS = Set.of("requestId", "goalRevision", "requesterId", "conversationSequence", "request", "resume");

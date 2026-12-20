@@ -12,11 +12,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Server rules for a model's takeTask call: the model decided a player's message asks it to do
- * something, and Minecraft decides whether that request may become the agent's goal. Only an
- * operator gives tasks: other players may talk to the agent, never task it. An operator may start
- * work on an idle or completed agent, resume a paused one or put a new task over it; active work is
- * never replaced here (operators keep the panel and speech paths); a taken-over agent accepts no new task.
+ * Server rules for a model's takeTask call. Only an operator gives tasks; active work is never replaced here (the
+ * panel and speech paths do that), and a taken-over agent accepts no new task.
  */
 public final class ModelTaskAdoption {
 	public enum Operation { START, RESUME }
@@ -47,11 +44,7 @@ public final class ModelTaskAdoption {
 				"I cannot take a task while " + state.name().toLowerCase(java.util.Locale.ROOT) + ".");
 	}
 
-	/**
-	 * The requester must be the sender of a player message Minecraft actually delivered to this
-	 * agent during its current goal revision, so a model cannot credit (or be talked into crediting)
-	 * anyone else.
-	 */
+	/** The requester must have sent a message Minecraft delivered this goal revision, so the model cannot credit anyone else. */
 	public static void requireSpokenBy(Optional<SpokenRequest> spoken, UUID requesterId, long goalRevision, String text) {
 		Objects.requireNonNull(requesterId, "requesterId must not be null");
 		SpokenRequest request = spoken.orElseThrow(() -> new AgentDomainException("UNKNOWN_REQUEST",
@@ -142,10 +135,7 @@ public final class ModelTaskAdoption {
 		}
 	}
 
-	/**
-	 * Remembers who asked for a model-adopted task so that player may confirm it is done, which
-	 * open tasks need. Drafts awaiting translation are bound to their goal once it starts.
-	 */
+	/** Who asked for a model-adopted task, so that player may confirm an open task is done. */
 	public static final class Requesters {
 		private record Entry(UUID requesterId, Optional<UUID> goalId, Optional<UUID> draftId) { }
 

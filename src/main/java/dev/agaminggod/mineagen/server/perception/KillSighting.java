@@ -7,12 +7,9 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.phys.AABB;
 
-/**
- * What the body saw of a kill (issue #2, 1b): where the mob died when it was in view, and how many of the drops that
- * fell at the corpse it could see. A kill out of sight carries no position (D5: perception stays within what a player knows).
- */
+/** What the body saw of a kill: where the mob died if it was in view, and how many of its drops it could see. */
 public final class KillSighting {
-	/** Property that withholds the kill position from the wire (an A/B arm); sight is still measured. */
+	/** The killPosition switch's property: false withholds the kill position from the wire; sight is still measured. */
 	public static final String ENABLE_PROPERTY = "mineagen.killPosition";
 	/** Within this many blocks of the eye a kill counts as seen, as a player feels a mob die at its feet. */
 	static final double AT_THE_FEET = 2.0D;

@@ -9,9 +9,8 @@ import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Builds the coordinator's Windows job helper before the coordinator starts. The first build takes seconds on a
- * fresh machine; done inside a provider launch it would spend the authentication and catalog deadlines instead.
- * A failure here is only logged: the wrapper still builds the helper itself on first use.
+ * Builds the coordinator's Windows job helper before the coordinator starts, so its first slow build does not spend the
+ * launch deadlines. A failure is only logged: the wrapper builds the helper itself on first use.
  */
 final class OwnedJobHelperPreparation {
 	private static final Logger LOGGER = LoggerFactory.getLogger(OwnedJobHelperPreparation.class);
@@ -55,7 +54,7 @@ final class OwnedJobHelperPreparation {
 		}
 	}
 
-	/** Terminates the exact helper process and its descendants, waiting for them, without losing an interrupt. */
+	/** Waits for the helper and its descendants to end without losing an interrupt. */
 	private static void stopHelperTree(Process process) {
 		if (!process.isAlive()) return;
 		try {

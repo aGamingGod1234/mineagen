@@ -4,26 +4,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Pure, open-ended risk score for one creature or player relative to one agent. It is a fact the model reads to
- * choose its own targets and retreats; nothing in the mod acts on it by itself.
- *
- * <p>risk = {@link #BASE} x proximity x health^0.5 x speed^0.5 x size^0.35 x damage^0.5 x behaviour, where every
- * factor is 1.0 for the reference opponent: an ordinary zombie (20 HP, 0.6 x 1.95 hitbox, movement 0.23, a 3 HP hit
- * on an unarmoured agent) standing 3 blocks away scores about 45, about 56 while it hunts the agent. the recorded four
- * factors are primary: smaller hitbox, more health, more speed and less distance all raise it.
- * <ul>
- * <li>proximity = 3 / (distance + 3): 1.0 touching, 0.5 at 3 blocks, 0.16 at 16, so distance dominates up close.
- * A ranged attacker with a clear line of sight keeps at least 0.4 (an arrow does not care about distance).</li>
- * <li>health = effective health / 20, where effective health counts armour (health x (1 + armour/25)).</li>
- * <li>speed = movement speed relative to the type's ordinary baseline (0.23 for mobs, 0.1 for players), or the
- * observed horizontal speed / 0.2 blocks per tick when that is higher (a sprinting player, a charging ravager).</li>
- * <li>size = (0.6 x 1.95) / (width x height): a silverfish is harder to hit and scores 2.2, a ghast 0.4.</li>
- * <li>damage = expected hit damage on this agent (after its armour and protection) / 3.</li>
- * <li>behaviour = 1.25 while hunting the agent; a swelling creeper x (2 + 2 x fuse), up to x4 just before it
- * explodes.</li>
- * </ul>
- * There is no upper clamp: boosted or modded opponents keep rising. Only non-finite inputs are neutralised, and a
- * non-finite product is reported as {@link #NON_FINITE_RISK}.
+ * Open-ended risk score of one creature or player to one agent: a fact the model reads; nothing in the mod acts on it.
+ * risk = {@link #BASE} x proximity x health^0.5 x speed^0.5 x size^0.35 x damage^0.5 x behaviour, each factor 1.0 for
+ * a zombie (20 HP, 0.6 x 1.95 box, speed 0.23, 3 HP hit), so a zombie 3 blocks away scores 45. Proximity is
+ * 3 / (distance + 3), at least 0.4 for a ranged attacker with line of sight; health counts armour as x (1 + armour/25);
+ * a swelling creeper's behaviour is x (2 + 2 x fuse). There is no upper clamp; a non-finite product reports
+ * {@link #NON_FINITE_RISK}.
  */
 public final class RiskModel {
 	public static final double BASE = 90.0D;

@@ -19,10 +19,8 @@ import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Where each spectator's body stood before it followed an agent out of its level, for as long as it waits away. A clean
- * exit takes the body home and clears the entry before the player is saved; the entry only outlives a session when the
- * server crashed while the body waited above the agent, and the next login uses it to bring the body home.
- * It is written in the same save pass as the player files, so after a crash the two describe the same moment.
+ * Where each following spectator's body stood at home. An entry outlives its session only after a crash, and the next
+ * login brings the body home; it saves with the player files, so both describe the same moment.
  */
 public final class PovParkedHomes extends SavedData {
 	static final int MAX_ENTRIES = 1024;
@@ -46,7 +44,6 @@ public final class PovParkedHomes extends SavedData {
 			Identifier.fromNamespaceAndPath("mineagen", "pov_parked_homes"), PovParkedHomes::new,
 			CODEC, DataFixTypes.SAVED_DATA_COMMAND_STORAGE);
 
-	/** A body waiting away from home: its player, its home level's id and where and how it stood there. */
 	record Parked(UUID player, String homeDimension, PovSession.Home home) {
 		Parked {
 			Objects.requireNonNull(player, "player must not be null");

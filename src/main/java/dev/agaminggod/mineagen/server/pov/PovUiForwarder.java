@@ -25,13 +25,9 @@ import net.minecraft.world.item.trading.Merchant;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * Gives a takeover operator's client the agent-side screen data a vanilla client gets for its own body: the sign
- * editor, merchant offers, recipe book contents and ghost recipes, and opened books. Without it those screens were
- * blank or never opened, because the server sent them only to the agent's Carpet connection.
- *
- * <p>Vanilla packets are passed on unchanged; the operator's client routes the container-bound ones to its mirrored
- * screen. The recipe book is the operator's own client book, so it shows the agent's book for the takeover and is
- * restored from the operator's server book when the takeover ends.
+ * Passes a takeover operator's client the screen packets the server sends only to the agent's Carpet connection
+ * (sign editor, merchant offers, recipe book, opened books). The operator's client recipe book shows the agent's
+ * for the takeover and is restored from the operator's server book afterwards.
  */
 public final class PovUiForwarder {
 	/** Merchant offers change as trades are used up; vanilla's client tracks that itself, a mirror cannot. */
@@ -42,7 +38,6 @@ public final class PovUiForwarder {
 	private PovUiForwarder() {
 	}
 
-	/** Called for every packet sent to a game connection; only the screen packets above are looked at further. */
 	public static void observe(ServerPlayer player, Packet<?> packet) {
 		if (!forwarded(packet) || !(player instanceof EntityPlayerMPFake)) return;
 		MinecraftServer server = player.level().getServer();
@@ -58,11 +53,7 @@ public final class PovUiForwarder {
 		});
 	}
 
-	/**
-	 * ServerPlayer.openTextEdit sends the sign block right before the editor. A just-placed sign reaches the operator
-	 * only with the chunk broadcast at the end of the tick, after the editor packet, which the client would then
-	 * ignore; so the block and its text go first, as they do for the agent.
-	 */
+	/** A just-placed sign would reach the operator only after the editor packet, so the block and its text go first. */
 	private static void sendSign(ServerPlayer operator, ServerPlayer agent, BlockPos pos) {
 		operator.connection.send(new ClientboundBlockUpdatePacket(agent.level(), pos));
 		if (agent.level().getBlockEntity(pos) instanceof SignBlockEntity sign) {
@@ -80,7 +71,6 @@ public final class PovUiForwarder {
 				|| packet instanceof ClientboundRecipeBookSettingsPacket;
 	}
 
-	/** ServerPlayer.openItemGui ran for the agent: a writable or written book in {@code hand}. */
 	public static void bookOpened(ServerPlayer agent, ItemStack book, InteractionHand hand) {
 		if (!(agent instanceof EntityPlayerMPFake) || book.isEmpty()) return;
 		MinecraftServer server = agent.level().getServer();
@@ -96,17 +86,14 @@ public final class PovUiForwarder {
 		return hand == InteractionHand.MAIN_HAND ? selectedSlot : OFFHAND_SLOT;
 	}
 
-	/** Takeover start: the operator's client recipe book shows the agent's book. */
 	static void showAgentRecipeBook(ServerPlayer operator, ServerPlayer agent) {
 		agent.getRecipeBook().sendInitialRecipeBook(operator);
 	}
 
-	/** Takeover end: the operator's own book again, exactly as the server knows it. */
 	static void restoreOperatorRecipeBook(ServerPlayer operator) {
 		operator.getRecipeBook().sendInitialRecipeBook(operator);
 	}
 
-	/** Keeps the operator's mirrored trading screen on the agent's current offers. */
 	static void refreshMerchant(ServerPlayer operator, ServerPlayer agent, long gameTime) {
 		if (gameTime % MERCHANT_REFRESH_TICKS != 0 || !(agent.containerMenu instanceof MerchantMenu menu)) return;
 		Merchant trader = ((MerchantMenuAccessor) menu).mineagen$getTrader();

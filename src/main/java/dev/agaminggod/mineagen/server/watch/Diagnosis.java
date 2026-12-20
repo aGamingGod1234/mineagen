@@ -8,19 +8,14 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 
 /**
- * The single place where an episode gets its one label. {@link #RULES} is checked in order and the first that holds
- * wins; tune labels here. BODY_CAUSED needs real harm: a body move that only came close is recorded on the
- * episode ({@code body.causedByAction}) but labelled by the next rule. Precedence: BODY_CAUSED > REFLEX_FAILED > REFLEX_SLOW > UNPERCEIVABLE > PERCEPTION_GAP >
- * NO_PRIMITIVE > FACT_GAP > MODEL_CHOICE (the fallback: the system had what it needed).
+ * The one place an episode gets its label: the first of {@link #RULES} that holds wins. BODY_CAUSED needs real harm;
+ * a body move that only came close is recorded but labelled by the next rule.
  */
 public final class Diagnosis {
 	/** Danger kinds that are terrain or body hazards a body action can walk or dig into. */
 	static final Set<String> ENVIRONMENT = Set.of("lava", "lava_hidden", "fire", "drop", "void", "fall");
 
-	/**
-	 * Reflex condition types whose trigger covers each danger kind. A kind with no entry has no reflex vocabulary
-	 * (NO_PRIMITIVE). Rules with any of these in their {@code when} count as covering the danger.
-	 */
+	/** Reflex condition types that cover each danger kind; a kind with no entry has no reflex vocabulary (NO_PRIMITIVE). */
 	static final Map<String, Set<String>> COVERAGE = Map.ofEntries(
 			Map.entry("creeper", Set.of("creeper_fusing", "hostile_near", "exposed", "target_in_reach", "attacked_from_behind")),
 			Map.entry("mob", Set.of("hostile_near", "target_in_reach", "exposed", "attacked_from_behind", "health_below")),
@@ -50,7 +45,6 @@ public final class Diagnosis {
 	static final Set<String> THREAT_ROW_KINDS = Set.of("creeper", "mob", "ranged_mob", "blaze", "ghast", "piglin", "enderman",
 			"wither_skeleton", "dragon");
 
-	/** What the rules read: one closed episode plus whether the reflex vocabulary has any covering condition. */
 	public record Inputs(Episode episode, boolean primitiveExists) {
 		boolean harmed() { return episode.died || episode.damage > 0.0F; }
 	}

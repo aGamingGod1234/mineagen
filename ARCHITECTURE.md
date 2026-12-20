@@ -52,6 +52,57 @@ flowchart LR
 | Publication gate and CI | `scripts/check-public-tree.mjs`, `scripts/hooks/`, `.github/workflows/` |
 | Voice add-on | `voice-addon/` |
 
+## The five layers
+
+The code is split by what each part is allowed to decide. Think of how a person plays. The body moves. Quick sense and habit handle a mob or a lava pool without thinking. Slow thought sets the plan and changes it. Mineagen has the same split, plus the plumbing between the parts and a memory that outlasts any one turn.
+
+```mermaid
+flowchart TB
+  S2["System 2: the model<br/>plans, starts, replaces and ends orders"]
+  MEM["Memory and plan<br/>task memory, live task view,<br/>stopped orders"]
+  CO["Coordinator: plumbing<br/>when to wake, what to show,<br/>tool dispatch, sessions, retries"]
+  S1["Reflexes and System 1<br/>one danger sense, reflex rules,<br/>habits, noticing"]
+  BODY["Body<br/>controllers tick by tick,<br/>perception, physical stops"]
+  S2 -->|"tool calls"| CO
+  CO -->|"wake input"| S2
+  MEM --> CO
+  S2 -->|"plan and notes"| MEM
+  CO -->|"action_command, reflex_update"| BODY
+  S1 -->|"pause and hold"| BODY
+  S1 -->|"a wake when it cannot answer"| CO
+  BODY -->|"observations, results"| CO
+  BODY --> S1
+```
+
+| Layer | Where it lives | It owns | It may | It must never |
+|---|---|---|---|---|
+| Body | Mod: `server/runtime/ServerActionExecutor.java`, `server/runtime/controller/`, `server/perception/` | Moving the player tick by tick. Physical facts: water, a cave edge, lava ahead, no route, out of blocks | Stop an order for a physical fact and say which one | Judge mobs, hunger or health on its own threshold, or end an order because of them. For those it holds still and lets the reflexes answer |
+| Reflexes and System 1 | Mod: `server/runtime/reflex/`, `server/perception/ThreatPerception.java`. Coordinator: `reflexes.mjs`, `wake-filter.mjs`, `observation-facts.mjs` | The one danger sense (which mob matters at what range, low health, low food). Fast answers: leave lava, retreat, eat, cover. Habits a player runs without thinking. Noticing: ore on the way, a search going nowhere | Pause the body, move it, then give it back. Wake the model when it cannot answer alone | End an order for good, or change the plan |
+| Coordinator | `coordinator/src/dynamic-main.mjs`, `native-tool-runtime.mjs`, `wake-input.mjs`, the provider services | Plumbing: when the model wakes, what it is shown, which tools it has, turning a tool call into body work, sessions and retries | Call every layer through its interface | Make a game decision. Cancel the body's order because its own call or the model's call failed |
+| System 2 | The model, through the provider CLI | The plan. Starting, replacing, resuming and ending orders | Call any tool | (It is the only layer that may end its own order for good) |
+| Memory and plan | `task-memory-store.mjs`, `live-task-view.mjs`, `fact-ledger.mjs`, `model-notebook.mjs` | What must survive a turn, a session refresh and a death: the goal, the plan, and any order that was stopped before it finished | Be read by the coordinator when it builds a wake | Decide anything |
+
+**The rule for orders.** Only System 2 ends its own order for good. When the body or a reflex stops an order, the order is kept, and the model is told and offered it back.
+
+**Where new code goes:**
+- A mob range, health level or food level belongs in the danger sense. Do not add one to a controller.
+- A habit (rest before a night walk, check the kit before the Nether) is System 1. It does not go inside tool dispatch in `native-tool-runtime.mjs`, where the model cannot see it.
+- A new reason to wake the model is a wake-filter or observation-fact rule. Wire it from `dynamic-main.mjs`, but keep the decision itself in its own module.
+- `dynamic-main.mjs` (about 5,300 lines) and `native-tool-runtime.mjs` (about 4,900) are already too big. New behaviour goes in its own module.
+
+### Where the code still goes round a layer
+
+Counted on the ten from-scratch games of 20 Dec 2026. Each fix lands behind a switch that is off by default, until rooms show it helps.
+
+| Gap | What it costs in play |
+|---|---|
+| The body ends orders for mobs, hunger and health. Travel, build, dig, vein and obsidian casting each have their own mob range (6, 10 or 12 blocks). It should hold instead | 166 body actions ended this way in 10 games, 143 of them for a nearby mob (100 walks, 33 digs) |
+| Danger is defined in at least 13 places, with different thresholds (low health is 8 in the controllers and 10 in `CorneredStand`) | The same mob 8 blocks away ends a walk, leaves a build running, and may or may not wake the model. Tuning one place does not move the others |
+| A stopped order is not kept anywhere. It is mentioned once, then forgotten, and a death or a session refresh wipes it with the conversation | Of 387 orders cut short, 80 were never picked up again, and about 21 were truly lost. Walk-backs to the drops after a death arrived 3 of 9 times |
+| A failed model call cancels the body's running order (only a running program is spared) | Not seen in these games. During a model outage the body would stand still instead of finishing its walk |
+| After a respawn the model pressed itself, the next turn does not open with the respawn lead (where the drops lie and which way): the respawn wake waits for the model's own turn to end, and a later routine wake replaces it in the queue. `wake.respawnLead` (off) keeps it | 0 of 17 respawns showed the lead. The death spot itself still reached the model |
+| Habits are hidden in tool dispatch: the Nether kit check, portal and descent stock checks, rest-first after a night respawn | The model cannot see why its order turned into something else |
+
 ## One agent turn
 
 A turn starts when something happens in the world and ends when the model stops calling tools. The model never touches the game directly: every body action goes through the coordinator and the bridge, and the mod reports back what really happened.
@@ -85,7 +136,7 @@ Two rules hold this loop together. Each agent has at most one model turn and one
 
 ## Mod runtime
 
-The mod is the body. It runs inside the server tick, so it reacts in 50 ms steps while the model takes seconds to answer.
+The mod holds two layers: the body, and the reflexes with their danger sense. It runs inside the server tick, so it reacts in 50 ms steps while the model takes seconds to answer.
 
 **Entry points.** `src/main/resources/fabric.mod.json` names `Mineagen.java` (server) and `src/client/java/dev/agaminggod/mineagen/client/MineagenClient.java` (client). `server/AgentServerRuntime.java` hooks the server lifecycle: on start it creates `server/CoordinatorProcessSupervisor.java`, which launches and watches the Node coordinator, and it opens the bridge. `server/AgentManager.java` creates and stores agents.
 
@@ -120,7 +171,7 @@ Most controllers implement `ServerController`; the two ranged ones run as transa
 
 ### Reflexes and the reflex scheduler
 
-Reflexes are the fast layer. They are rules the coordinator sends down, and the mod runs them every tick before actions, without waiting for the model.
+Reflexes are the fast layer (System 1 in [the five layers](#the-five-layers)). They are rules the coordinator sends down, and the mod runs them every tick before actions, without waiting for the model.
 
 ```mermaid
 flowchart TD
@@ -171,7 +222,7 @@ Messages about one agent carry its goal revision, and messages from an old revis
 
 ## Coordinator
 
-The coordinator is the mind's support system. It does not decide what to do; the model does. It decides when to wake the model, what to show it, which tools it may use, and how to turn a tool call into body work.
+The coordinator is the mind's support system, the plumbing layer. It does not decide what to do; the model does. It decides when to wake the model, what to show it, which tools it may use, and how to turn a tool call into body work.
 
 Paths in this section are in `coordinator/src/` unless noted.
 
@@ -245,7 +296,7 @@ The 15 default reflexes in `DEFAULT_REFLEXES`: `default-lava`, `default-lava-flo
 
 ### Memory and notebook
 
-Memory is kept per agent under the coordinator's workspace. It lets the model pick up where it left off; it has not been shown to make agents better from one game to the next.
+Memory is its own layer, kept per agent under the coordinator's workspace. It lets the model pick up where it left off; it has not been shown to make agents better from one game to the next.
 
 | Store | File | What it keeps |
 |---|---|---|

@@ -7,11 +7,8 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * Per-agent debounce for threat signals ("uuid:signal" keys). A signal stays reported for
- * {@link #HOLD_TICKS} after its condition last held, so a creeper that swells and relaxes, or a skeleton
- * that steps behind a tree, raises one attention edge instead of one per flicker. A signal is dropped at
- * once when its mob is no longer present: dead, despawned, or beyond the wider release range (20 blocks),
- * which gives hysteresis against the 16-block detection range.
+ * Per-agent debounce for threat signals ("uuid:signal" keys): a signal stays reported for {@link #HOLD_TICKS} after
+ * its condition last held, so a flickering threat raises one attention edge. It drops at once when its mob is gone.
  */
 public final class ThreatSignalLatch {
 	public static final long HOLD_TICKS = 100L;

@@ -28,11 +28,7 @@ export function parseLocatedPosition(text) {
 	return [Number(match[1]), Number(match[2])];
 }
 
-// Cover against ghast fire: a solid roof 2..6 blocks above the feet and a solid block beside the head.
-/**
- * The heights a natural-ground search tries in one column: top down, or nearest the saved height first when the start must
- * stay by a remembered route (a save point's walk ends where the body stood, and retrace joins only within 3 floors).
- */
+/** Nearest the saved height first when the start must stay by a remembered route: retrace joins only within 3 floors. */
 export function groundScanHeights(top, bottom, savedY, nearest = false) {
 	const heights = Array.from({ length: top - bottom + 1 }, (_, i) => top - i);
 	return nearest ? heights.sort((a, b) => Math.abs(a - savedY) - Math.abs(b - savedY) || b - a) : heights;
@@ -40,6 +36,7 @@ export function groundScanHeights(top, bottom, savedY, nearest = false) {
 /** Floors a route save point's start may sit from the saved spot: as far as retrace joins a remembered walk. */
 export const ROUTE_START_FLOORS = 3;
 
+// Cover against ghast fire: a solid roof 2..6 blocks above the feet and a solid block beside the head.
 export async function qualityCovered(command, dimension, at) {
 	const solid = offset => `unless block ${offset} minecraft:air unless block ${offset} minecraft:cave_air unless block ${offset} minecraft:lava`;
 	const anyOf = async texts => { for (const text of texts) if (/time is \d+/i.test(String((await command(text)).text))) return true; return false; };
@@ -48,7 +45,6 @@ export async function qualityCovered(command, dimension, at) {
 	return await anyOf(roof) && await anyOf(wall);
 }
 
-/** True when the server refused a fixture command; killing entities that are already gone is not a refusal. */
 function refusedResponse(text, response) {
 	return /unknown|incorrect argument|no entity was found|no player was found|not a valid|failed|could not|not loaded|is invulnerable/i.test(response)
 		&& !(/\brun kill\b|^kill\b/.test(text) && /no entity was found/i.test(response));
@@ -67,8 +63,7 @@ export async function applyQualitySetup(value, command, agent, { sleep = default
 		if (refusedResponse(text, response)) throw new Error(`QUALITY_SETUP: ${text}: ${response}`);
 		receipts.push({ command: text, response });
 	};
-	// Build around an evaluator-only marker; the real player stays in survival throughout.
-	// Otherwise an arm can retain construction observations in its first model input.
+	// Build around an evaluator-only marker: otherwise an arm can retain construction observations in its first model input.
 	if(setup.generality) await run('gamerule send_command_feedback false');
 	if (setup.freezeUntilGoalStart) await run('tick freeze');
 	if(!setup.generality) await run('gamemode creative {agent}');
@@ -166,7 +161,6 @@ export async function applyQualitySetup(value, command, agent, { sleep = default
 			if (!found) throw new Error(heightmapSearch ? `QUALITY_SETUP_SURFACE_GROUND_SEARCH: no sky-exposed standing ground${setup.expectedBiome ? ` in ${setup.expectedBiome}` : ''} near the start` : 'QUALITY_SETUP_NATURAL_GROUND_SEARCH');
 		}
 		if (setup.surface) {
-			// Fail setup rather than start the model underground or beneath a roof.
 			const text = `execute in ${setup.dimension} as ${fixtureActor} at @s positioned over motion_blocking_no_leaves if entity @s[distance=..6] run data get entity @s Pos`;
 			const response = String((await command(text)).text);
 			if (!/has the following entity data/.test(response)) throw new Error(`QUALITY_SETUP_SURFACE: start is not within a few blocks of the surface heightmap: ${response}`);
@@ -181,8 +175,8 @@ export async function applyQualitySetup(value, command, agent, { sleep = default
 
 		// A fresh vanilla player starts and respawns at the world spawn, so a moved start moves the spawn with it.
 		if (setup.respawnAtStart) await run('execute at {agent} run setworldspawn ~ ~ ~');
-		// Loot rolls (piglin barters, mob drops, fishing) draw from per-world random sequences seeded by the world seed and
-		// the table id alone, so one save point repeats the same barters and drops in every game. A salt reseeds them all.
+		// Loot rolls draw from per-world random sequences seeded by the world seed and the table id alone, so one save point
+// repeats the same barters and drops in every game. A salt reseeds them all.
 		if (setup.randomSalt !== undefined) await run(`random reset * ${setup.randomSalt}`);
 		for (const text of setup.commands) {
 			await run(text);
@@ -205,20 +199,17 @@ export async function applyQualitySetup(value, command, agent, { sleep = default
 			await run(`execute in ${setup.dimension} run kill ${probe}`);probeCreated=false;
 		}
 		// Frozen worlds do not advance vanilla's 60-tick client-load immunity timer.
-		// Advance it while the prepared player is safe, before adding threats or timed effects.
 		if(setup.generality && (setup.finalCommands??[]).some(c=>/^damage /.test(c))){
 			await run('tick step 60');
 			await sleep(3100);
 		}
 		await run('clear {agent}');
 		if (setup.usedBedSpawn) {
-			// Crouch-use with a held item bypasses the bed. The idle brink stance can already be crouching.
 			await run('effect clear {agent}');
 			const bed = setup.usedBedSpawn, [bx, by, bz] = bed.position;
 			const original = String((await command(`data get entity ${agent} Pos`)).text).match(/\[\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?\]/)?.slice(1).map(Number);
 			if (!original) throw new Error('QUALITY_SETUP_BED_POSITION');
-			// Use the bed through the same vanilla interaction as the player. /spawnpoint makes an
-			// unconditional spawn that survives a broken bed; this must remain a block-dependent spawn.
+			// /spawnpoint makes an unconditional spawn that survives a broken bed; this must remain a block-dependent spawn.
 			await run('time set 13000');
 			await run(`execute in ${bed.dimension} run tp {agent} ${bx + .5} ${by} ${bz + 1.5}`);
 			// Preparation can retain sneak; with a held item vanilla then bypasses the bed.
@@ -235,9 +226,8 @@ export async function applyQualitySetup(value, command, agent, { sleep = default
 		}
 		for (const { item, count = 1 } of setup.inventory ?? []) await run(`give {agent} ${item} ${count}`);
 		for (const [slot, item] of Object.entries(setup.armour ?? {})) await run(`item replace entity {agent} armor.${slot} with ${item}`);
-		// A save point's earlier advancements (story/enter_the_nether and the rest): the route reads a past Nether visit from them.
+		// A save point's earlier advancements: the route reads a past Nether visit from them.
 		for (const id of setup.advancements ?? []) await run(`advancement grant {agent} only minecraft:${id}`);
-		// A save point may name what the body starts looking at (the spawner-in-view fortress start); the place stays as prepared.
 		if (Array.isArray(setup.facing)) await run(`execute in ${setup.dimension} at {agent} run tp {agent} ~ ~ ~ facing ${setup.facing.join(' ')}`);
 		if(setup.generality) await run('execute at {agent} run kill @e[type=minecraft:item,distance=..4]');
 		await run('effect clear {agent}');
@@ -273,8 +263,7 @@ export async function applyQualitySetup(value, command, agent, { sleep = default
 				}
 				const nearby=candidates.sort((a,b)=>a.distance-b.distance);
 				const fallback=[];
-				// A requested offset can cross a natural cliff or canopy. Keep the original
-				// local search first, then find standing ground farther around that offset.
+				// A requested offset can cross a natural cliff or canopy.
 				for(let dx=-8;dx<=8;dx++) for(let dz=-8;dz<=8;dz++) for(let dy=-16;dy<=16;dy++){
 					if(Math.abs(dx)<=3&&Math.abs(dz)<=3&&Math.abs(dy)<=4) continue;
 					const candidate=[mob.offset[0]+dx,mob.offset[1]+dy,mob.offset[2]+dz];
@@ -308,7 +297,6 @@ export async function applyQualitySetup(value, command, agent, { sleep = default
 			await run(`tick step ${setup.settleTicks}`);
 			await sleep(setup.settleTicks * 50 + 100);
 		}
-		// Generality fixtures separate construction from activation; legacy fixtures keep their lifecycle.
 		await run('gamemode survival {agent}');
 		if(setup.generality && setup.freezeUntilGoalStart) {
 			// Publish the completed, safe survival start before goal compilation can reuse a construction observation.
@@ -318,7 +306,6 @@ export async function applyQualitySetup(value, command, agent, { sleep = default
 		if(!setup.generality) for(const text of setup.finalCommands??[]) await run(text);
 		if(!setup.generality && setup.freezeUntilGoalStart) {
 			// A frozen world publishes no new observation, so the model would plan from the pre-setup one.
-			// Step the prepared player through observation ticks and confirm the final pose before the goal is released.
 			const posOf = async () => String((await command(`data get entity ${agent} Pos`)).text).match(/\[\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?\]/)?.slice(1).map(Number);
 			const before = await posOf();
 			for (let i = 0; i < 3; i++) { await run('tick step 1'); await sleep(100); }
@@ -328,8 +315,7 @@ export async function applyQualitySetup(value, command, agent, { sleep = default
 		}
 		const initial = {};
 		for (const field of ['Pos', 'Dimension', 'Health', 'Inventory']) initial[field] = (await command(`data get entity ${agent} ${field}`)).text;
-		// The whole entity is a receipt only, read past the fields above. A save point's full pack (every item's components)
-		// can pass the evidence bound; that is no setup failure, so the receipt records why it is missing instead.
+		// A save point's full pack (every item's components) can pass the evidence bound; that is no setup failure.
 		try { initial.entity = (await command(`data get entity ${agent}`)).text; }
 		catch (error) { if (error?.code !== 'RCON_INCOMPLETE') throw error; initial.entity = null; initial.entityOmitted = error.message; }
 		return { definition: setup, agent, receipts, initial, preparedAt: Date.now(), terrainModified: setup.commands.length > 0 };
@@ -340,10 +326,7 @@ export async function applyQualitySetup(value, command, agent, { sleep = default
 	}
 }
 
-/**
- * Room commands run a fixed time after the goal starts: a staged event the coordinator has to see happen in play, such
- * as a death (one before the start leaves the body dead and the goal refused, and the coordinator never ingests it).
- */
+/** Room commands run a fixed time after the goal starts: a death before the start leaves the body dead and the goal refused. */
 export async function runAfterStart(receipt, command, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))) {
 	const after = receipt?.definition?.afterStart;
 	if (!after || receipt.afterStartAt) return receipt;
@@ -401,8 +384,7 @@ export async function activateQualitySetup(receipt, command, {stage='goal-start'
 	return receipt;
 }
 
-// Flood-fill the bounded indoor space at the player's feet. A solid roof and
-// enclosing walls are required; one two-block-high doorway may lead outdoors.
+// A solid roof and enclosing walls are required; one two-block-high doorway may lead outdoors.
 export async function sampleQualityShelter(command, agent) {
  const nonSolid = ['#minecraft:replaceable', '#minecraft:leaves', '#minecraft:flowers', '#minecraft:crops', '#minecraft:rails', '#minecraft:buttons', '#minecraft:pressure_plates', '#minecraft:climbable', '#minecraft:signs', '#minecraft:wall_signs', '#minecraft:banners', '#minecraft:doors[open=true]', '#minecraft:trapdoors[open=true]', ...['air','cave_air','void_air','water','lava','fire','soul_fire','torch','wall_torch','soul_torch','soul_wall_torch','redstone_torch','redstone_wall_torch','redstone_wire','tripwire','tripwire_hook','lever','cobweb','nether_portal','end_portal','end_gateway'].map(b=>`minecraft:${b}`)];
  const solidCache = new Map(), insideCache = new Map();
@@ -446,6 +428,5 @@ export async function sampleQualityShelter(command, agent) {
    queue.push([nx,nz]);if(queue.length>81)return false;
   }
  }
- // An enclosed cave or hillside room is valid; an unbounded overhang is not.
  return true;
 }

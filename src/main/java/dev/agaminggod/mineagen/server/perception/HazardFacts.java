@@ -19,10 +19,8 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 
 /**
- * Hazard facts a player has without looking for them: what hazard block the body touches, how long they will burn,
- * the cells they could step out to, what last hurt them (the damage tint, sound and cause a player sees), and lava they
- * saw close by in the last 30 s that has since left the view. Exits are scanned only while the body touches a hazard.
- * Memory lasts across observations and actions; it resets on death, a dimension change or the agent leaving.
+ * Hazard facts a player has without looking: the hazard block touched, burn time, cells to step out to, what last hurt
+ * them, and lava seen close by in the last 30 s that has left the view. Memory resets on death, dimension change or leaving.
  */
 final class HazardFacts {
 	static final String LAVA_ID = "minecraft:lava";
@@ -109,9 +107,7 @@ final class HazardFacts {
 
 	/**
 	 * Remembers lava seen within 4 blocks and reports remembered lava near the body that this sample no longer shows.
-	 * A sampled lava row counts as seen only when the eye itself sees the cell (view cone with no allowance behind the
-	 * eye, no block or other lava in front: {@link ObservationVisibility.Frame#seesCell}) or the body touches it; a
-	 * block row's closeness allowance is not sight. {@code lavaRows} holds the packed positions of the sampled lava rows.
+	 * Lava counts as seen only when the eye sees the cell ({@link ObservationVisibility.Frame#seesCell}) or the body touches it.
 	 */
 	synchronized void rememberLava(AgentId agentId, ServerPlayer agent, ObservationVisibility.Frame visibility, LongArrayList lavaRows, JsonObject player) {
 		Memory memory = memory(agentId, agent);
@@ -152,7 +148,7 @@ final class HazardFacts {
 		player.add("lavaSeen", seen);
 	}
 
-	/** Drops agents no longer tracked (left the server); observations and actions keep the memory. */
+	/** Drops agents that left the server. */
 	synchronized void retain(Set<AgentId> agents) {
 		memories.keySet().retainAll(agents);
 		harm.retain(agents);

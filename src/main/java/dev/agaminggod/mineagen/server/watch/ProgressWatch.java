@@ -43,26 +43,19 @@ import net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStr
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
 
 /**
- * Progress truth for the time audit: every {@link #EVERY_TICKS} ticks per agent, one line in
- * {@code arena-watch/<agentId>-progress.jsonl} with the real nearest targets the run's stages need (iron ore, a lava pool
- * to cast a portal from, gravel, obsidian, a Nether portal, a fortress and its blaze spawners, the stronghold and its
- * portal room, End crystals and the dragon), whether a player standing there could perceive each one and whether it
- * reached the agent's observation, plus the running action and the action results since the last line.
- *
- * <p>Read-only and never sent anywhere but that file (see {@link Watcher}). Bounded: blocks are read from loaded chunk
- * sections whose palette can hold a target, within {@link #SCAN_RADIUS} horizontally and {@link #SCAN_HALF_HEIGHT}
- * vertically; structures come from structure starts already in loaded chunks (no chunk is generated or loaded) and,
- * for the stronghold, the precomputed ring positions; sight rays only for the few nearest exposed cells of each kind.
+ * Progress truth for the time audit: per agent, one {@code -progress.jsonl} line with the real nearest targets each
+ * stage needs, whether a player there could perceive them and whether they reached the observation. Read-only and
+ * bounded: it reads only loaded chunks and structure starts (never generates or loads one).
  */
 final class ProgressWatch {
 	static final int VERSION = 1;
 	static final int EVERY_TICKS = 100;
 	static final int SCAN_RADIUS = 32;
 	static final int SCAN_HALF_HEIGHT = 24;
-	/** Structure starts are re-read from loaded chunks every this many lines (30 s). */
+	/** Lines between re-reads of structure starts. */
 	static final int STRUCTURE_EVERY_LINES = 6;
 	static final int STRUCTURE_CHUNK_RADIUS = 12;
-	/** Still sources a pool needs to count as a casting pool: one portal frame of obsidian at least. */
+	/** Enough still sources for one portal frame of obsidian. */
 	static final int LAVA_POOL_MIN = 10;
 	/** Vanilla: cave air below y-54 is lava (the aquifer lava level), so this is where the lava floors are. */
 	static final int LAVA_FLOOR_Y = -54;
@@ -101,7 +94,6 @@ final class ProgressWatch {
 		};
 	}
 
-	/** Per agent and dimension: target kind to delivered cells (packed) and when they were last delivered. */
 	private static final Map<AgentId, Map<String, LinkedHashMap<Long, Long>>> DELIVERED = new ConcurrentHashMap<>();
 	private static final Map<AgentId, String> DIMENSION = new ConcurrentHashMap<>();
 	/** Terminal action results since the last line: actionType to "STATE" or "STATE:reasonCode" to count. */
@@ -113,7 +105,6 @@ final class ProgressWatch {
 		RESULTS.clear();
 	}
 
-	/** Per dimension and kind: structure starts seen in loaded chunks, by start chunk. */
 	private final Map<String, Map<String, Map<Long, BoundingBox>>> structures = new HashMap<>();
 	private List<ChunkPos> strongholdRings;
 	private boolean ringsTried;
@@ -453,11 +444,7 @@ final class ProgressWatch {
 		return out;
 	}
 
-	/**
-	 * A lava-floor depth step's own measure: blocks still to descend to {@link #LAVA_FLOOR_Y} (below it vanilla cave air is
-	 * lava) and the nearest still source down there within the scan, so a stretch spent descending, or tunnelling at
-	 * depth past hidden pools, has a true distance like any other target.
-	 */
+	/** Blocks still to descend to {@link #LAVA_FLOOR_Y} and the nearest source there, so descending has a true distance. */
 	private JsonObject lavaFloor(AgentId agentId, ServerPlayer player, ObservationVisibility.Frame frame, String dim, BlockPos feet, Nearest lava) {
 		JsonObject out = new JsonObject();
 		out.addProperty("depth", Math.max(0, feet.getY() - LAVA_FLOOR_Y));
@@ -644,8 +631,7 @@ final class ProgressWatch {
 			JsonObject out = new JsonObject();
 			out.addProperty("dist", round(player.distanceTo(dragon)));
 			out.addProperty("health", round(dragon.getHealth()));
-			// Like a crystal: a clear line to any part (a player could turn to it); inView adds the current view cone, so an
-			// unseen sample tells facing or cover apart from a visible dragon the observation left out.
+			// A clear line to any part; inView adds the view cone, telling facing or cover apart from an omitted dragon.
 			out.addProperty("perceivable", frame.hasLineOfSight(dragon));
 			out.addProperty("inView", frame.canSeeEntity(dragon));
 			out.addProperty("inObservation", delivered != null && delivered.uuids().contains(dragon.getUUID().toString()));

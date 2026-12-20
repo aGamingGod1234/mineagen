@@ -12,9 +12,8 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * Block tags belong to the block type, yet every block and landmark row repeated them (about 280 of ~950 bytes a row).
- * Rows of a type that appears more than once drop their tags and the observation lists them once under
- * {@value #FIELD}; the coordinator puts them back on each row before anything reads the observation.
+ * Rows of a block type seen more than once drop their tags; the observation lists them once under {@value #FIELD}
+ * and the coordinator puts them back on each row before anything reads it.
  */
 public final class ObservationBlockTags {
 	public static final String FIELD = "blockTags";
