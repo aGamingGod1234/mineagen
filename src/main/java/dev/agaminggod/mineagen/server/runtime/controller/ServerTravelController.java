@@ -200,6 +200,9 @@ public final class ServerTravelController implements ServerController {
 	private boolean centred, stepSneak;
 	private int stepSpan = 1;
 	private int tunnelWatch, tunnelReach;
+	private BlockPos handPassageBase;
+	// A basalt block takes 125 ticks by hand. Reject slower conditions such as mining in midair.
+	private static final int HAND_PASSAGE_TICKS = 130;
 	private final Set<GridPosition> tunnelDug = new HashSet<>();
 	private GridPosition retreatFrom;
 	/** The standing cells walked, oldest first, for backing out the way the body came (a march turns; a tunnel bends). */
@@ -1422,6 +1425,24 @@ public final class ServerTravelController implements ServerController {
 		boolean toolProblem() { return "NO_TOOL".equals(code) || "TOOL_WORN".equals(code); }
 	}
 
+	static boolean handPassageEnabled() {
+		return dev.agaminggod.mineagen.server.Switches.get("travel.handPassage");
+	}
+
+	// Without a pick the player can still remove common Nether rock, losing its drop. Spend at most
+	// one two-high column per travel action. Keep ores, shafts, hazards and later walls on the usual path.
+	private int handPassageSlot(ServerPlayer player, BlockState state, BlockPos base) {
+		if (!handPassageEnabled() || player.level().dimension() != Level.NETHER
+				|| !(state.is(Blocks.NETHERRACK) || state.is(Blocks.BASALT))
+				|| handPassageBase != null && !handPassageBase.equals(base)
+				|| TravelBuilder.toolRefusal(player, state) == null) return -1;
+		// Use an empty hand or a plain item. Never spend sword or armour durability clearing the passage.
+		for (int slot = 0; slot < 9; slot++) {
+			if (!player.getInventory().getItem(slot).isDamageableItem()) return slot;
+		}
+		return -1;
+	}
+
 	private TunnelRefusal tunnelRefusal(ServerPlayer player, MinecraftNavigationWorld world, GridPosition feet, Direction direction) {
 		BlockPos body = new BlockPos(feet.x() + direction.getStepX(), feet.y(), feet.z() + direction.getStepZ());
 		for (BlockPos cell : new BlockPos[] {body.above(), body}) {
@@ -1434,6 +1455,7 @@ public final class ServerTravelController implements ServerController {
 			if (TravelBuilder.seenLavaBeside(world, cell)) return new TunnelRefusal("NO_ROUTE", "seen lava is beside " + cell(cell) + ", so opening it lets the lava in");
 			if (!mayModify.test(player, cell)) return new TunnelRefusal("NO_ROUTE", "the block at " + cell(cell) + " is protected");
 			TravelBuilder.ToolRefusal tool = TravelBuilder.toolRefusal(player, known);
+			if (tool != null && handPassageSlot(player, known, body) >= 0) continue;
 			if (tool != null) return new TunnelRefusal(tool.code(), BuiltInRegistries.BLOCK.getKey(known.getBlock())
 					+ " at " + cell(cell) + "; " + tool.facts());
 			double[] ticks = TravelBuilder.mineTicks(player, known, known.getDestroySpeed(player.level(), cell));
@@ -1922,7 +1944,7 @@ public final class ServerTravelController implements ServerController {
 		MinecraftNavigationWorld world = new MinecraftNavigationWorld(player.level(), player);
 		// Clear the head row first, then the feet row near to far: this keeps the crosshair near one height
 		// instead of swinging between head and feet for every block. Each ray still stops at an occluding block.
-		int headReach = 0;
+		int headReach = 0, handSlot = -1;
 		tunnelReach = 0;
 		choose: for (int row : new int[] {1, 0}) {
 			for (int distance = 1; distance <= (row == 1 ? 4 : headReach); distance++) {
@@ -1948,8 +1970,10 @@ public final class ServerTravelController implements ServerController {
 				}
 				if (!known.getCollisionShape(player.level(), cell).isEmpty()) {
 					if (TravelBuilder.unmineable(known) != null || TravelBuilder.seenLavaBeside(world, cell)
-							|| !mayModify.test(player, cell) || player.getEyePosition().distanceTo(Vec3.atCenterOf(cell)) > 4.5D
-							|| TravelBuilder.mineTicks(player, known, known.getDestroySpeed(player.level(), cell))[1] > TravelBuilder.maximumTunnelMineTicks(known)) break;
+							|| !mayModify.test(player, cell) || player.getEyePosition().distanceTo(Vec3.atCenterOf(cell)) > 4.5D) break;
+					if (TravelBuilder.mineTicks(player, known, known.getDestroySpeed(player.level(), cell))[1] > TravelBuilder.maximumTunnelMineTicks(known)) {
+						if (distance != 1 || (handSlot = handPassageSlot(player, known, body)) < 0) break;
+					}
 					target = cell;
 					diggingCell = moveFeet.offset(direction.getStepX() * distance, 0, direction.getStepZ() * distance);
 					break choose;
@@ -1983,20 +2007,22 @@ public final class ServerTravelController implements ServerController {
 			String harvestStop = dev.agaminggod.mineagen.server.runtime.OreHarvestFacts.stopReason(player, state, target);
 			if (harvestStop != null) return fail(player, "ORE_TOOL_REQUIRED", harvestStop);
 		}
-		int slot = TravelBuilder.toolSlot(player, state);
+		int slot = handSlot >= 0 ? handSlot : TravelBuilder.toolSlot(player, state);
 		if (player.getInventory().getSelectedSlot() != slot) {
 			select(player, slot, nowEpochMs);
 			return null;
 		}
+		int limit = handSlot >= 0 ? HAND_PASSAGE_TICKS : TravelBuilder.MAX_MINE_TICKS;
 		float perTick = state.getDestroyProgress(player, player.level(), target);
-		if (perTick <= 0.0F || 1.0F / perTick > TravelBuilder.MAX_MINE_TICKS) {
-			return moveFailed(player, "Mining " + BuiltInRegistries.BLOCK.getKey(state.getBlock()) + " at " + cell(target) + " would take over " + TravelBuilder.MAX_MINE_TICKS / 20 + " s with the inventory's best tool");
+		if (perTick <= 0.0F || 1.0F / perTick > limit) {
+			return moveFailed(player, "Mining " + BuiltInRegistries.BLOCK.getKey(state.getBlock()) + " at " + cell(target) + " would take over " + limit / 20 + " s with the inventory's best tool");
 		}
 		if (moveTicks > 400) return moveFailed(player, "Could not mine through " + cell(target));
 		// Aim near eye height on the visible block face, rather than swinging to each block's centre.
 		float[] look = TravelBuilder.lookAt(player.getEyePosition(), TravelBuilder.miningAim(player.getEyePosition(), target));
 		BlockHitResult hit = TravelBuilder.crosshair(player);
 		boolean aimed = hit != null && hit.getBlockPos().equals(target);
+		if (aimed && handSlot >= 0) handPassageBase = body;
 		if (aimed) work++;
 		apply(player, new AgentInputStates.MotorTarget(look[0], look[1], false, false, false), true, aimed, false, nowEpochMs);
 		return null;
