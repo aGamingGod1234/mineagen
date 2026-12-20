@@ -11,9 +11,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Mob;
 
 /**
- * The reflex moves the escape body job runs as its own steps: swimming to the nearest seen air, and walking into cover
- * from shooters with the shield answering shots on the way. The same code the swim-up and cover reflexes fire, so the
- * job and the reflexes never disagree about where air or cover is.
+ * The reflex moves the escape job runs as its own steps (swim to seen air, walk into cover), on the same code the swim-up
+ * and cover reflexes fire, so they never disagree about where air or cover is.
  */
 public final class EscapeMoves {
 	private EscapeMoves() {
@@ -29,16 +28,13 @@ public final class EscapeMoves {
 	}
 
 	/**
-	 * Swim to the nearest breathable cell the player has seen; with none, back the way it swam to where it last breathed
-	 * when the breath left covers it (LastBreath: a sealed pocket at the end of a flooded tunnel, past the seen-air
-	 * search's reach); under a seen ceiling with neither, duck out beside it (the reflex's duck-out, travel's PEEK); else
-	 * rise holding jump with the view tilted up.
+	 * Swim to the nearest seen breathable cell; with none, back to where it last breathed when the breath left covers it
+	 * (LastBreath); under a seen ceiling with neither, duck out beside it (travel's PEEK); else rise holding jump.
 	 */
 	public static Move swimUp() {
 		Move swim = adapt(new ReflexActions.SwimUp(false), null);
-		// The reflex's blind rise (no seen air) holds jump with no progress check; under a roof it would hold until the air
-		// ran out. Here the eyes must rise or move across half a block in every 2 s (ducking out from under a ledge moves
-		// across, not up), or the move hands the choice back.
+		// The reflex's blind rise has no progress check: here the eyes must rise or move across half a block every 2 s, or
+		// the move hands the choice back.
 		double[] mark = {Double.NaN, 0.0D, 0.0D};
 		int[] ticks = {0};
 		// Swimming back to the last breath can lead down: there a sink counts as way made too.
@@ -54,8 +50,8 @@ public final class EscapeMoves {
 			}
 			// Back where it breathed (the breath cell can be on dry ground): done, not handed to the rising swim that never ran.
 			if (backing[0] && !player.isUnderWater()) return new Result(Status.DONE, "back where it last breathed");
-			// Once on its way back with no air seen, it keeps going: the breath estimate shrinks as fast as the planned swim
-			// goes, so a slow turn would otherwise drop it to the blind rise into the tunnel's roof halfway.
+			// Once swimming back it keeps going: the breath estimate shrinks as the swim goes, so a recheck would drop it to a
+			// blind rise halfway.
 			var back = wayBack(player, false, backing[0]);
 			backing[0] = back != null;
 			if (back != null) {
@@ -68,10 +64,8 @@ public final class EscapeMoves {
 	}
 
 	/**
-	 * One tick along the way back toward eye cell {@code next}: forward toward it, jump to rise to it, sneak to sink to it
-	 * (the way back can lead down, out of a pocket the body rose into, which the swim to seen air never does), and neither
-	 * when it is level: jump held there floats the body up off a tunnel's floor and into the rock over its mouth
-	 * (sealed-pocket room: stuck at the mouth for all 3 swims of the first escape).
+	 * One tick toward eye cell {@code next} on the way back: jump to rise, sneak to sink, neither when level (jump there
+	 * floats the body into the rock over a tunnel's mouth).
 	 */
 	static AgentInputState swimBack(ServerPlayer player, BlockPos next) {
 		var eye = player.getEyePosition();
@@ -92,9 +86,8 @@ public final class EscapeMoves {
 	}
 
 	/**
-	 * A way back within the breath is known but the seen-air search is still running (it restarts as the eyes cross into
-	 * a new cell and each second): the escape waits for its answer before choosing, or a restart mid-search reads as
-	 * "air seen" and sends it to a bank it cannot reach.
+	 * A way back is known but the seen-air search is still running: the escape waits for its answer, or a restart
+	 * mid-search reads as air seen and sends it to a bank it cannot reach.
 	 */
 	public static boolean awaitsAirSearch(ServerPlayer player) {
 		if (!player.isUnderWater() || wayBack(LastBreath.wayBack(player), player.getAirSupply(), false) == null) return false;
@@ -102,10 +95,8 @@ public final class EscapeMoves {
 	}
 
 	/**
-	 * {@code settled}: only once the seen-air search is done with no route (choosing the move: a near surface may come next
-	 * tick). Inside the swim the way back is taken while the search still runs, since it leads to known air and a seen
-	 * route takes over the tick it is found; rising blind first lengthens the way past the breath (sealed-pocket room: 22
-	 * cells back, 2 to 3 more after the rise, over the 24 a full breath covers, so the first escape ended ESCAPE_NO_WAY).
+	 * {@code settled}: only once the seen-air search ended with no route. Inside the swim the way back is taken while the
+	 * search runs: it leads to known air, and a seen route takes over once found.
 	 */
 	private static SwimPlanning.Surface wayBack(ServerPlayer player, boolean settled, boolean underway) {
 		if (!player.isUnderWater()) return null;
@@ -114,10 +105,7 @@ public final class EscapeMoves {
 		return wayBack(LastBreath.wayBack(player), player.getAirSupply(), underway);
 	}
 
-	/**
-	 * The way back to the last breath as a swim route (eye cells, the breath cell last), when the breath left covers it
-	 * with the reserve (the end is known air, an authored breathable target); else null.
-	 */
+	/** The way back to the last breath as a swim route (breath cell last), when the breath left covers it with the reserve. */
 	static SwimPlanning.Surface wayBack(List<BlockPos> back, int air) {
 		return wayBack(back, air, false);
 	}
