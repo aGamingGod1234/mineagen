@@ -12,11 +12,7 @@ public final class ItemPickupProgress {
 		return timedOut ? Decision.TIMED_OUT : Decision.RUNNING;
 	}
 
-	/**
-	 * Entity-specific pickup: success needs a new pickup receipt for the requested drop. While that drop is still on the
-	 * ground, picking up another identical drop is not this action's result. Once the drop is gone (collected, or merged
-	 * into a neighbour that was then collected) an inventory gain still counts, because vanilla merges carry no receipt.
-	 */
+	/** Needs a new pickup receipt while the drop is on the ground; once it is gone an inventory gain counts, as item merges carry no receipt. */
 	public static Decision evaluate(int initialCount, int currentCount, int initialReceipt, int currentReceipt,
 			boolean itemAlive, boolean timedOut) {
 		if (initialCount < 0 || currentCount < 0) throw new IllegalArgumentException("item counts must not be negative");

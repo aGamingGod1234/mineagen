@@ -4,11 +4,9 @@ import net.minecraft.world.item.BowItem;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The bow shot a practised player makes at a target that holds still: vanilla arrow flight (AbstractArrow.tick moves by
- * its velocity, then keeps 0.99 of it and loses 0.05 downward each tick; it leaves 0.1 below the eye at three times the
- * draw power) solved for the low arc through the aim point, led by the target's observed motion over the flight as a
- * practised archer leads a moving mob. Random spread is not modelled: vanilla Projectile.getMovementToShoot adds up to
- * {@link #SPREAD} radians each way per axis (triangular) to every player arrow.
+ * A practised archer's shot: vanilla arrow flight (AbstractArrow.tick: move, keep 0.99 of velocity, lose 0.05 down; it
+ * leaves 0.1 below the eye at three times the draw power) solved for the low arc, led by the target's observed motion.
+ * Random spread ({@link #SPREAD}) is not modelled.
  */
 public final class BowBallistics {
 	static final double GRAVITY = 0.05D;
@@ -31,10 +29,7 @@ public final class BowBallistics {
 		return BowItem.getPowerForTime(ticks) * 3.0D;
 	}
 
-	/**
-	 * The height of the arrow above its launch point once it has flown {@code horizontal} blocks, or NaN when it never
-	 * gets that far within {@link #MAX_TICKS} ticks.
-	 */
+	/** The arrow's height above launch after flying {@code horizontal} blocks, or NaN past {@link #MAX_TICKS} ticks. */
 	static double heightAt(double horizontal, double pitch, double speed) {
 		double x = 0.0D, y = 0.0D;
 		double vx = Math.cos(pitch) * speed, vy = Math.sin(pitch) * speed;
@@ -74,11 +69,7 @@ public final class BowBallistics {
 		return Double.NaN;
 	}
 
-	/**
-	 * Where to put the crosshair from {@code eye} so a released arrow at {@code speed} passes through {@code target}: the
-	 * point of the launch line straight above (or below) the target, so "N blocks above the target" means the same as a
-	 * hand-chosen aim point N blocks over it. Null when the target is beyond the bow's reach.
-	 */
+	/** The crosshair point straight above or below {@code target} that carries an arrow through it; null beyond reach. */
 	public static Vec3 aimPoint(Vec3 eye, Vec3 target, double speed) {
 		double dx = target.x - eye.x, dz = target.z - eye.z;
 		double horizontal = Math.sqrt(dx * dx + dz * dz);
@@ -93,10 +84,7 @@ public final class BowBallistics {
 		return new Vec3(eye.x + nx * flat, eye.y + Math.sin(pitch) * distance, eye.z + nz * flat);
 	}
 
-	/**
-	 * Where a target now at {@code target}, moving {@code motion} blocks per tick, will be when the arrow reaches it: the
-	 * lead a practised archer gives a moving mob. The target itself when still; null when the bow cannot reach the lead.
-	 */
+	/** Where a target moving {@code motion} blocks a tick will be when the arrow arrives; null when the bow cannot reach. */
 	public static Vec3 lead(Vec3 eye, Vec3 target, Vec3 motion, double speed) {
 		if (motion.lengthSqr() < 1.0E-6D) return target;
 		Vec3 point = target;
@@ -123,10 +111,7 @@ public final class BowBallistics {
 		return -1;
 	}
 
-	/**
-	 * Where an arrow loosed along the line from {@code eye} through {@code aim} is when it has flown as far out as
-	 * {@code target} (horizontally): the point to compare with the target. Null when it never gets that far.
-	 */
+	/** Where an arrow loosed from {@code eye} through {@code aim} is once it has flown as far out as {@code target}, or null. */
 	public static Vec3 arcAt(Vec3 eye, Vec3 aim, Vec3 target, double speed) {
 		double ax = aim.x - eye.x, az = aim.z - eye.z, aimHorizontal = Math.sqrt(ax * ax + az * az);
 		double tx = target.x - eye.x, tz = target.z - eye.z, horizontal = Math.sqrt(tx * tx + tz * tz);

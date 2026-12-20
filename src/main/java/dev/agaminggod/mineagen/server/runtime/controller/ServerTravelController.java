@@ -78,12 +78,12 @@ public final class ServerTravelController implements ServerController {
 	static final int BUILD_RUN = 10;
 	static final double DEFAULT_TOLERANCE = 3.0D;
 	public static final long DEFAULT_TIMEOUT_MS = 600_000L;
-	static final float DEFAULT_MIN_HEALTH = 8.0F;
+	static final float DEFAULT_MIN_HEALTH = ThreatPerception.TRAVEL_LOW_HEALTH;
 	/** Vanilla sprinting needs food above 6. */
-	static final int SPRINT_FOOD = 6;
-	static final double HOSTILE_RANGE = ThreatPerception.RANGE;
+	static final int SPRINT_FOOD = ThreatPerception.TRAVEL_LOW_FOOD;
+	static final double HOSTILE_RANGE = ThreatPerception.TRAVEL_MOB_RANGE;
 	/** A hostile already in range at the start stops the trip only once this close. */
-	static final double HOSTILE_CLOSE = 6.0D;
+	static final double HOSTILE_CLOSE = ThreatPerception.TRAVEL_MOB_CLOSE;
 	/** A mob targeting the body stops the trip from this far (a ghast aims from up to 64). */
 	static final double TARGETING_RANGE = 48.0D;
 	static final double SIGHT_RANGE = 96.0D;

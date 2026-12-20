@@ -70,11 +70,7 @@ public record DesiredBlockState(String blockId, Map<String, String> properties) 
 		return blockId;
 	}
 
-	/**
-	 * Whether a placement that left {@code actualBlockId} produced what was asked: the requested block, or its other
-	 * vanilla variant from the same item (a torch, sign, banner, head or coral fan clicked on a side face becomes the
-	 * wall block). Requested properties belong to the requested block, so they keep the exact block.
-	 */
+	/** The requested block, or its wall variant from the same item (a torch or sign on a side face); requested properties need the exact block. */
 	public boolean acceptsBlockId(String actualBlockId) {
 		if (blockId.equals(actualBlockId)) return true;
 		if (!properties.isEmpty() || actualBlockId == null) return false;

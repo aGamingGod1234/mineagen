@@ -111,8 +111,7 @@ public final class AgentManager {
 	private Set<AgentId> pendingLegacyCanonicalRemovals = new LinkedHashSet<>();
 	private Map<AgentId, ServerPlayer> retainedDeadPlayers = new LinkedHashMap<>();
 	private final Set<AgentId> pendingAgentRegistrations = ConcurrentHashMap.newKeySet();
-	// Items each body carried when it last died, so "get my gear back" can name them (#327). Memory only: kept past the
-	// respawn, replaced by the next death. Created lazily, like retainedDeadPlayers, for managers built without a constructor.
+	// Items each body carried at its last death, so "get my gear back" can name them. Memory only; created lazily.
 	private Map<AgentId, List<String>> itemsAtLastDeath;
 	private final Set<AgentId> pendingEntityRecoveries = new LinkedHashSet<>();
 	private final PendingSpawnCancellationLedger cancelledPlayerSpawns =
@@ -638,8 +637,7 @@ public final class AgentManager {
 
 	public AgentTransition stop(String selector) {
 		AgentRecord record = resolve(selector);
-		// No task to pause, but the body may be running a detached self-preservation action: stop that instead of
-		// failing (and without inventing a goal). The lifecycle and revision stay unchanged.
+		// No task to pause, but a detached self-preservation action may be running: stop it, leaving lifecycle and revision.
 		if (dev.agaminggod.mineagen.agent.AgentLifecycleReducer.isDetachedActionState(record.state())) {
 			cancelDetachedAction(record.agentId(), "Stopped by an operator");
 			return new AgentTransition(record, record, true, false);
@@ -702,16 +700,11 @@ public final class AgentManager {
 		return modelTaskRequesters;
 	}
 
-	/**
-	 * Applies a model's takeTask call through the normal goal paths, crediting the player whose
-	 * delivered message asked for it. Starting reuses submitGoal, so compiler rejections, advisory
-	 * plans and translation drafts behave exactly as for a typed goal.
-	 */
+	/** Applies a model's takeTask through submitGoal, so it behaves exactly as a typed goal from the requesting player. */
 	public ModelTaskAdoption.Outcome adoptModelTask(AgentId agentId, ModelTaskAdoption.TaskRequest request, GoalSpecRequestSink requestSink) {
 		AgentRecord record = savedData.registry().require(Objects.requireNonNull(agentId, "agentId must not be null"));
 		if (record.goalRevision() != request.goalRevision()) {
-			// A newer goal (for example the same message started it through speech routing) is
-			// already running: the model should simply continue with it.
+			// A newer goal (e.g. speech routing started the same message) is already running.
 			if (record.state().isActive()) {
 				return ModelTaskAdoption.Outcome.accepted("TASK_ALREADY_ACTIVE", "A task is already running; continue with it.", record.goalRevision());
 			}
@@ -1177,9 +1170,8 @@ public final class AgentManager {
 
 	static AgentRecord prepareMissingPlayer(AgentRegistry registry, AgentRecord record,
 			boolean seenPlayer, Set<AgentId> pendingRecoveries, long now) {
-		// Keep the last attachment durable until a replacement is observed. Detaching clears
-		// its dimension and position, losing them both for deferred attempts and failed retries.
-		// Presence is established through the player lookup, never this saved UUID alone.
+		// Keep the last attachment until a replacement is observed: detaching loses its dimension and position for retries.
+		// Presence comes from the player lookup, never this saved UUID alone.
 		if (seenPlayer && record.state().isActive()) {
 			AgentTransition disconnected = registry.disconnect(record.agentId(), now);
 			pendingRecoveries.add(record.agentId());
@@ -1340,10 +1332,7 @@ public final class AgentManager {
 		return true;
 	}
 
-	/**
-	 * Identifiers a goal translation for this agent may use: the request's own, or, for a request whose object only refers
-	 * back ("two more", "my gear back"), what it refers back to. An unknown item name is offered nothing.
-	 */
+	/** Identifiers a goal translation may use: the request's own, or what a refer-back request ("two more", "my gear back") means. */
 	public List<String> draftCandidateIds(AgentRecord record, String request, List<String> spoken) {
 		if (!GoalCompiler.refersBack(request)) return spoken;
 		return dev.agaminggod.mineagen.server.goal.GoalDraftCandidates.ground(spoken, record.currentGoal(),
@@ -1668,9 +1657,8 @@ public final class AgentManager {
 			BlockPos surface = level.getHeightmapPos(Heightmap.Types.WORLD_SURFACE, new BlockPos(x, 0, z));
 			return recoveryCenteredColumnAt(level, x, surface.getY(), z);
 		}
-		// Reuse only the successful sample within this synchronous search. A chunk
-		// acquisition between the local and expanded searches can run world tasks,
-		// so failed columns from the earlier search must still be reconsidered.
+		// Reuse only the successful sample: a chunk load between the two searches can run world tasks,
+		// so failed columns must be reconsidered.
 		AgentRecoverySpawnPolicy.Column[] sampled = new AgentRecoverySpawnPolicy.Column[1];
 		java.util.OptionalInt selected = AgentRecoverySpawnPolicy.selectNearestSafeY(
 				preferredY.getAsInt(),
@@ -1767,8 +1755,7 @@ public final class AgentManager {
 				releaseChunkTicket(record.agentId());
 				continue;
 			}
-			// Saved recovery coordinates are not proof of a present body. Restoring their
-			// ticket here would undo reconciliation's release, even for deferred retries.
+			// Saved recovery coordinates don't prove a present body; restoring their ticket would undo reconciliation's release.
 			maintainPresentBodyTicket(
 					findAgentPlayer(record.agentId()).filter(ServerPlayer::isAlive)
 							.filter(player -> record.entityUuid().filter(player.getUUID()::equals).isPresent()),

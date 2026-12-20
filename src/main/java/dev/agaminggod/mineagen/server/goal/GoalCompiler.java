@@ -296,19 +296,13 @@ public final class GoalCompiler {
 		};
 	}
 
-	/**
-	 * Returns true for the one spoken compound goal whose wording maps to a single,
-	 * server-constrained terminal result without a player choosing among candidates.
-	 */
+	/** The one spoken compound goal that maps to a single server-constrained result without a player's choice. */
 	public static boolean isDeterministicTranslation(String request) {
 		String command = normalizedCommand(request);
 		return BEAT_GAME_TRANSLATION.matcher(command).matches() && !BEAT_GAME.matcher(command).matches();
 	}
 
-	/**
-	 * Speech changes the goal when the agent is idle or the caller has authorized replacement.
-	 * The live router grants replacement to typed or spoken task requests from an operator.
-	 */
+	/** Speech changes the goal when the agent is idle or the caller authorized replacement (an operator's request). */
 	public static boolean consumePlayerSpeechAsGoal(boolean hasActiveGoal, String text, boolean replaceOrQueueOptIn) {
 		if (replaceOrQueueOptIn) return looksLikeGoalRequest(text) || isLiveSteeringRequest(text);
 		if (hasActiveGoal) return false;
@@ -420,7 +414,6 @@ public final class GoalCompiler {
 			+ "(?:more|another(?: one)?|it|them|those|these|that|this|(?:the )?same(?: again)?|the rest(?: of (?:it|them))?"
 			+ "|(?:gear|stuff|things|items|everything|loot) back)(?:\\s+(?:again|too|as well))*$");
 
-	/** True when the request's object only refers back to an earlier goal or message, so its words name nothing. */
 	public static boolean refersBack(String request) {
 		if (request == null) return false;
 		String command = normalizedCommand(request);
@@ -434,16 +427,14 @@ public final class GoalCompiler {
 	}
 
 	/**
-	 * offeredCandidates are the identifiers the server offered the translator. A request whose object only refers back
-	 * ("two more", "my gear back") is factual when the server grounded it in the current goal or the last death
-	 * (GoalDraftCandidates). Any other request keeps the rule its own words give.
+	 * A request that only refers back ("two more", "my gear back") is factual when the offered candidates ground it in
+	 * the current goal or the last death; any other keeps the rule its own words give.
 	 */
 	public boolean translationRequiresOperatorConfirmation(String request, RegistryAccess registries, List<String> offeredCandidates) {
 		Objects.requireNonNull(offeredCandidates, "offeredCandidates must not be null");
 		String command = normalizedCommand(request);
 		boolean grounded = refersBack(request) && !offeredCandidates.isEmpty();
 		if (SUBJECTIVE.matcher(command).find() || BLOCK.matcher(command).matches()) return true;
-		// Factual constraints prove recognized position and duration clauses as well as items/kills.
 		// Creation and unresolved clauses still need an explicit completion witness.
 		if (compoundClauses(command).stream().anyMatch(clause -> clause.requiresCreation()
 				|| (clause.kind() != ClauseKind.ITEM && clause.kind() != ClauseKind.KILL
@@ -1250,10 +1241,7 @@ public final class GoalCompiler {
 		return Set.of(value);
 	}
 
-	/**
-	 * Returns the bounded phrase variants used to match natural-language block names to registry paths.
-	 * Variants only change the final word, which keeps multiword names precise and avoids substring matches.
-	 */
+	/** Variants change only the final word, which keeps multiword names precise and avoids substring matches. */
 	private static Set<String> blockPhraseForms(String value) {
 		String normalized = normalizedTarget(value).replace('_', ' ');
 		String[] words = normalized.split("\\s+");

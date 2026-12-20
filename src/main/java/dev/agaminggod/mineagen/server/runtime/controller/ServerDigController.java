@@ -89,11 +89,11 @@ public final class ServerDigController implements ServerController {
 		default String discard(ServerPlayer player, int slot, int count) { return "Item dropping is unavailable"; }
 	}
 
-	static final float LOW_HEALTH = 8.0F;
-	static final int LOW_FOOD = 6;
-	static final double HOSTILE_RANGE = 12.0D;
+	static final float LOW_HEALTH = ThreatPerception.DIG_LOW_HEALTH;
+	static final int LOW_FOOD = ThreatPerception.DIG_LOW_FOOD;
+	static final double HOSTILE_RANGE = ThreatPerception.DIG_MOB_RANGE;
 	/** Any hostile this close stops the dig; farther off, only one after the body that sees it (see {@link #stopsDig}). */
-	static final double DIG_CLOSE = 4.0D;
+	static final double DIG_CLOSE = ThreatPerception.DIG_MOB_CLOSE;
 	/** Blocks this soft (snow 0.1-0.2) are broken by hand when no hotbar tool harvests them. */
 	static final float HAND_BREAKS = 0.5F;
 	static final int MAX_REFILLS_PER_STEP = 12;

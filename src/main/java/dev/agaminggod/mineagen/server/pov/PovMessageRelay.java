@@ -16,15 +16,9 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Shows a takeover operator the system and action-bar messages addressed to the agent body it drives, which a
- * player in that body would see: "Respawn point set", "You can sleep only at night", "You may not rest now; there
- * are monsters nearby", "This bed is occupied" and the like. They used to reach only the agent's Carpet connection,
- * so using a bed looked like it did nothing.
- *
- * <p>Broadcasts (death and join messages, advancements) already reach the operator directly. Vanilla sends a
- * broadcast to every player in one call, so a message the operator also received in the same tick is dropped here;
- * everything else is relayed at the end of the tick. Action-bar text is shown as the operator's own action bar,
- * chat lines are tagged with the agent's name.
+ * Shows a takeover operator the system and action-bar messages addressed to the agent body ("You can sleep only at
+ * night"), which otherwise reach only its Carpet connection. A message the operator also received that tick is a
+ * broadcast and is dropped; the rest is relayed at tick end.
  */
 public final class PovMessageRelay {
 	private static final Map<UUID, Target> TARGETS = new ConcurrentHashMap<>();
@@ -60,10 +54,7 @@ public final class PovMessageRelay {
 		synchronized (RECEIVED) { RECEIVED.clear(); }
 	}
 
-	/**
-	 * True when {@code operatorId} drives one of these agent bodies, so text addressed to that body reaches the
-	 * operator through this relay and a separate copy for the operator (a DM spy line) would show it twice.
-	 */
+	/** True when the operator drives one of these bodies, so a separate copy for it would show twice. */
 	public static boolean relaysAnyTo(UUID operatorId, java.util.Collection<UUID> agentPlayerUuids) {
 		if (TARGETS.isEmpty() || operatorId == null) return false;
 		for (UUID agent : agentPlayerUuids) {
@@ -73,12 +64,11 @@ public final class PovMessageRelay {
 		return false;
 	}
 
-	/** True while a takeover operator drives this agent body, so text addressed to the body reaches that operator. */
 	public static boolean relaysFrom(UUID agentPlayerUuid) {
 		return agentPlayerUuid != null && TARGETS.containsKey(agentPlayerUuid);
 	}
 
-	/** Called for every packet a server game connection sends; costs one map check while nobody is taken over. */
+	/** Costs one map check while nobody is taken over. */
 	public static void observe(ServerPlayer player, Packet<?> packet) {
 		if (TARGETS.isEmpty() || player == null) return;
 		Text text = text(packet);
@@ -101,7 +91,6 @@ public final class PovMessageRelay {
 		}
 	}
 
-	/** End of the server tick: relays what only the agent received, then forgets the tick. */
 	static void flush(MinecraftServer server) {
 		if (PENDING.isEmpty()) {
 			RECEIVED.clear();

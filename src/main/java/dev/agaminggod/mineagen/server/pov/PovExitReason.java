@@ -34,10 +34,7 @@ public enum PovExitReason {
 		return message;
 	}
 
-	/**
-	 * A takeover still ends when the agent changes dimension; the operator re-runs the same command afterwards.
-	 * A spectator's body follows the agent instead (see {@code PovSessionRuntime}).
-	 */
+	/** Only a takeover ends on a dimension change; a spectator's body follows the agent. */
 	public static String agentDimensionMessage(String dimensionId, PovMode mode, String agentName) {
 		String command = "/" + AgentControlCommandBuilder.ROOT + (mode == PovMode.TAKEOVER ? " takeover " : " spectate ");
 		return "Agent moved to " + dimensionId + ". Run " + command + agentName
@@ -45,10 +42,8 @@ public enum PovExitReason {
 	}
 
 	/**
-	 * Picks the single exit reason for one tick, most fundamental first, so a disconnect is never
-	 * reported as a teleport. Body damage only ends takeovers; spectating stays passive. An agent in another dimension
-	 * ends only a takeover: the runtime moves a spectator's body after it. {@code operatorDimensionChanged} is judged
-	 * against the level the session last put the body in, so only a move the session did not make ends it.
+	 * The most fundamental reason first, so a disconnect is never reported as a teleport. Body damage and an agent
+	 * dimension change end only takeovers; only a body move the session did not make counts as the operator's.
 	 */
 	public static Optional<PovExitReason> select(Observation observation) {
 		Objects.requireNonNull(observation, "observation must not be null");
@@ -64,7 +59,6 @@ public enum PovExitReason {
 		return Optional.empty();
 	}
 
-	/** One tick of facts about a session; built by the runtime, evaluated without a server. */
 	public record Observation(
 			PovMode mode,
 			boolean operatorOnline,

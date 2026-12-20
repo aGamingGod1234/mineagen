@@ -9,23 +9,17 @@ import java.util.HexFormat;
 import java.util.Map;
 
 /**
- * Replaces an observation's inventory with {@code {"unchanged": hash}} when it equals the last full inventory this
- * connection delivered for the agent. A full inventory carries its hash in {@code inventoryHash}, so the coordinator can
- * keep it and expand later markers. Only used for a coordinator that announced {@code inventoryMarker} in hello.
- *
- * <p>The baseline lives on the session, so a new connection always starts with a full inventory. Even an unchanged
- * inventory is sent in full every {@link #FULL_EVERY} observations, so a coordinator that lost the baseline recovers
- * without asking.
+ * Replaces an inventory equal to the last full one this connection delivered with {@code {"unchanged": hash}}, for a
+ * coordinator that announced {@code inventoryMarker}. A full one goes out every {@link #FULL_EVERY} observations
+ * anyway, so a coordinator that lost the baseline recovers without asking.
  */
 final class ObservationInventoryMarker {
 	static final int FULL_EVERY = 32;
 
 	private ObservationInventoryMarker() {}
 
-	/** The last full inventory delivered on one connection, and how many markers followed it. */
 	record Baseline(String json, String hash, int markersSince) {}
 
-	/** The payload to write and the baseline to keep once it is enqueued. */
 	record Outgoing(JsonObject payload, Baseline baseline) {}
 
 	/** Never mutates {@code observation}: the publication keeps it, full, as the delivered baseline. */

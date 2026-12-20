@@ -1,5 +1,4 @@
-// find: search the way a player does and stop the moment the target is seen. The model names what (a block, biome, mob
-// or structure); this decides how. searchFor is the one entry point, shared by do_step find and by verbs that need a source they cannot see (obtain).
+// find: search the way a player does and stop the moment the target is seen. The model names what; this decides how.
 
 import { howtoIndex } from './howto.mjs';
 import { fortressSpawnerSearch, netherCrossing as crossesNether, walkFortressFloor } from './find-fortress.mjs';
@@ -14,7 +13,7 @@ export const FIND_KINDS = Object.freeze(['block', 'biome', 'mob', 'structure']);
 export const DEFAULT_FIND_WITHIN = 512;
 export const TREE_MIN_Y = 50;
 const CAVE_LOG_MARGIN = 3;
-/** Whether a log row is no tree to walk to: an overworld log below TREE_MIN_Y, and more than CAVE_LOG_MARGIN below the body. */
+/** Whether a log row is no tree to walk to. */
 export const caveLog = (blockId, y, dimension, bodyY = Infinity) => /_(log|stem)$/.test(String(blockId))
 	&& (dimension ?? 'minecraft:overworld') === 'minecraft:overworld' && y < TREE_MIN_Y && !(Number.isFinite(bodyY) && y >= bodyY - CAVE_LOG_MARGIN);
 export const MIN_FIND_WITHIN = 16;
@@ -27,26 +26,22 @@ const SURFACE_LEG = 80;
 const MIN_SURFACE_LEG = 8;
 const BUILD_LEG = 16;
 const BUILD_BUDGET = 64;
-// Surface blocks that also lie in pockets in the rock at every level (gravel blobs in stone). Sought from under cover: at most
-// ROCK_LEGS tunnel legs at the body's own level, then out to the sky and the surface legs.
+// Surface blocks that also lie in pockets in the rock at every level (gravel blobs in stone).
 const IN_ROCK = new Set(['minecraft:gravel']);
 const ROCK_LEGS = 3;
 const HIGH_GROUND_RADIUS = 48;
 const HIGH_GROUND_RISE = 5;
 const TUNNEL_LEG = 32;
 const MAX_FIGHTS = 3;
-// A mob judged out of the search's way (search-danger.mjs) is passed by up to this many times; then its stop is handled
-// as any hostile's.
+// A mob judged out of the search's way (search-danger.mjs) is passed by up to this many times.
 const MAX_PASSES = 3;
-// How long the body stands for a mob after it that is not in reach yet before it goes on, and the most one fight in reach
-// takes (a zombie dies to a pickaxe in about 5 s). One not there in 8 s is behind rock.
+// How long the body stands for a mob not in reach yet, and the most one fight in reach takes (a zombie dies to a pickaxe in about 5 s).
 const MEET_MS = 8_000;
 const FIGHT_MS = 30_000;
-// Damage stops a mob's hit ends (not a fall, lava or fire): the search fights that mob when it is one to fight.
+// Damage stops a mob's hit ends (not a fall, lava or fire).
 const HIT_STOPS = new Set(['TRAVEL_DAMAGED', 'NAVIGATION_DAMAGED', 'DAMAGE_TAKEN']);
 const MAX_MEMORY_TRIPS = 2;
-// A Nether biome approach (find biome): straight legs toward the cell, a building leg after one that gains under
-// APPROACH_GAIN blocks, and a hand-back after APPROACH_STUCK legs in a row that gain under APPROACH_GAIN.
+// A Nether biome approach: a leg that gains under APPROACH_GAIN blocks is followed by a building leg; APPROACH_STUCK such legs in a row hand back.
 const APPROACH_LEG = 32;
 const APPROACH_GAIN = 4;
 const APPROACH_BUILD_BUDGET = 128;
@@ -54,22 +49,21 @@ const APPROACH_STUCK = 5;
 // A stuck leg turns the next one off the straight line: basalt columns and lava pools block one heading, not all.
 const APPROACH_TURNS = Object.freeze([0, 45, -45, 90, -90]);
 const APPROACH_ARRIVE = 3;
-// A leg that ends within APPROACH_ARRIVE of a seen cell not yet in the biome is followed once by one aimed this far past
-// the cell: travel_to stops within its own 3-block tolerance, short of a cell at the biome's edge.
+// A leg ending within APPROACH_ARRIVE of a seen cell not yet in the biome is followed by one aimed this far past it:
+// travel_to stops within its own 3-block tolerance, short of a cell at the biome's edge.
 const APPROACH_PAST = 4;
 const MAX_DESCENT_STOPS = 6;
 const DEPTHS = Object.freeze({ lava: -54, iron_ore: 16, deepslate_iron_ore: 16, gold_ore: -16, deepslate_gold_ore: -16, diamond_ore: -58,
 	deepslate_diamond_ore: -58, redstone_ore: -58, deepslate_redstone_ore: -58, lapis_ore: 0, deepslate_lapis_ore: 0, copper_ore: 48,
 	deepslate_copper_ore: 48, coal_ore: 48, deepslate_coal_ore: 48 });
 const NETHER_DEPTHS = Object.freeze({ ancient_debris: 15 });
-// A dig that gets in the way of these stones may drop them for room; nothing else is ever dropped (obtain's crafts too).
 // What a climb keeps on the hotbar when the water bucket moves there (anything else, or a DISCARD stone, gives way).
 const CLIMB_HOTBAR_KEEP = /_pickaxe$|_sword$|_axe$|_shovel$|shield$|bucket$|flint_and_steel$|obsidian$|crafting_table$|furnace$/;
+// A dig that gets in the way of these stones may drop them for room; nothing else is ever dropped.
 export const DISCARD = Object.freeze(['minecraft:cobblestone', 'minecraft:cobbled_deepslate', 'minecraft:diorite', 'minecraft:andesite', 'minecraft:granite', 'minecraft:tuff', 'minecraft:dirt', 'minecraft:gravel']);
-// Body stops that are danger to answer now, shared with obtain (one list): damage, and every life-safety stop (lava,
-// fire, falling blocks, a void edge, air running out, a flooding tunnel).
+// Damage stops, shared with obtain (one list).
 export const DAMAGE_STOPS = Object.freeze(new Set(['TRAVEL_DAMAGED', 'NAVIGATION_DAMAGED', 'DAMAGE_TAKEN', 'LOW_HEALTH', 'LOW_HEALTH_BAILOUT']));
-// A travel_to leg that fought a mob on the way (the instincts arm) ends with the fight's code: the mob, not the place.
+// A travel_to leg that fought a mob on the way ends with the fight's code: the mob, not the place.
 export const FIGHT_STOPS = Object.freeze(new Set(['TARGET_ESCAPED', 'TARGET_UNREACHABLE', 'APPROACH_BLOCKED', 'NO_SEEN_ROUTE', 'FIGHT_TIMED_OUT']));
 export const LIFE_SAFETY_STOPS = Object.freeze(new Set(['IN_LAVA', 'LAVA_AHEAD', 'LAVA_BEHIND', 'LAVA_INCOMING', 'LAVA_FLOW', 'LAVA_OPENED', 'LAVA_POUR_AT_BODY',
 	'ON_FIRE', 'BURNING', 'FALLING_BLOCKS', 'VOID_EDGE', 'AIR_RESERVE_REACHED', 'BREATH_NOT_COVERED', 'TUNNEL_FLOODED']));
@@ -91,18 +85,17 @@ const MAX_ESCAPES = 2;
 const BREATH_STOPS = new Set(['AIR_RESERVE_REACHED', 'BREATH_NOT_COVERED', 'TUNNEL_FLOODED']);
 // A walk's or swim's own stop for its air (travel's breath rule), as against a dig that flooded.
 const AIR_STOPS = new Set(['AIR_RESERVE_REACHED', 'BREATH_NOT_COVERED']);
-// Stops a search cannot work round by itself: the model decides (craft a pickaxe, empty the inventory...).
+// Stops a search cannot work round by itself: the model decides.
 const BLOCKED = new Set(['NO_TOOL', 'TOOL_WORN', 'INVENTORY_FULL']);
 const CARDINALS = Object.freeze([{ name: 'south', yaw: 0 }, { name: 'west', yaw: 90 }, { name: 'north', yaw: 180 }, { name: 'east', yaw: -90 }]);
-// The index's worldgen rows come from biome features and noise settings only (HowtoIndexExporter.readWorldgen). Structures
-// and carvers it does not walk place these blocks in other dimensions too. A find for one there is never refused.
+// The index's worldgen rows come from biome features and noise settings only (HowtoIndexExporter.readWorldgen);
+// structures and carvers place these blocks in other dimensions too, so a find for one there is never refused.
 const ALSO_PLACED = Object.freeze({ magma_block: ['overworld'], netherrack: ['overworld'], bedrock: ['the_end'] });
 const HEADING_YAW = Object.freeze({ S: 0, SW: 45, W: 90, NW: 135, N: 180, NE: -135, E: -90, SE: -45 });
 const BUCKET_FLUIDS = new Set(['minecraft:lava', 'minecraft:water']);
 // Far sight's own near range (FarSight.SMALL_SIGHT): within it a survey marks a fluid's flow, past it only landmarks see.
 const FLUID_LEVEL_SIGHT = 24;
-// A surface target sought from under cover: back up the way the body came, or stairs up when that way is shut, at most
-// this many legs, each stair leg up to CLIMB_LEG blocks higher.
+// A surface target sought from under cover: at most this many climbs, each stair leg up to CLIMB_LEG blocks higher.
 const MAX_CLIMBS = 8;
 const CLIMB_LEG = 24;
 const STAIR_TOP_NEAR = 8;
@@ -123,29 +116,20 @@ export function sparePickaxe(observation) {
 		&& !(item.maxDamage > 0 && item.maxDamage - (item.damage ?? 0) <= 2))
 		.sort((a, b) => PICK_TIERS.indexOf(b.itemId.replace(/^minecraft:/, '').split('_')[0]) - PICK_TIERS.indexOf(a.itemId.replace(/^minecraft:/, '').split('_')[0]))[0] ?? null;
 }
-/**
- * The row a step out of the water is laid and cut from: the feet's row, or, on a sample clear of the water at the top of a
- * bob with water right under the feet, the water's row below it (else the step is laid and cut a block above the lip).
- */
+/** The row a step out of the water is cut from: at the top of a bob, the water's row below the feet, or the step is laid a block above the lip. */
 export function stepRow(feetY, inWater, bobbing) {
 	return Math.floor(feetY + 1e-3) - (!inWater && bobbing ? 1 : 0);
 }
 /** Uses left on every carried pickaxe, each above the 2 a dig keeps back (dig_to stops at 2 or fewer). */
 export function pickaxeUses(observation) {
 	const picks = (observation?.inventory?.items ?? []).filter((item) => /_pickaxe$/.test(item?.itemId ?? '') && item.maxDamage > 0);
-	// No wear reported (no pickaxe, or an observation without durability): unknown, never a reason to change the way down.
+	// No wear reported: unknown, never a reason to change the way down.
 	if (picks.length === 0) return Infinity;
 	return picks.reduce((sum, item) => sum + Math.max(0, item.maxDamage - (item.damage ?? 0) - 2) * Math.max(1, item.count ?? 1), 0);
 }
-/**
- * Pickaxe uses a lava find keeps for the search at depth (tunnel legs, a carved cast site) after the way down: the
- * stairs cost about 2 per block of depth against the shaft's 1.
- */
+/** Pickaxe uses a lava find keeps for the search at depth: stairs cost about 2 per block of depth against the shaft's 1. */
 export const DESCENT_RESERVE = 160;
-/**
- * Blocks of stairs a descent can afford: stairs while the uses left still cover a shaft for the rest of the depth and
- * {@link DESCENT_RESERVE}. Each stair block takes one use and half a block of depth.
- */
+/** Each stair block takes one use and half a block of depth. */
 export function stairBudget(uses, depthLeft, reserve = DESCENT_RESERVE) {
 	if (!Number.isFinite(uses)) return Infinity;
 	return Math.max(0, 2 * (uses - Math.max(0, depthLeft) - reserve));
@@ -153,18 +137,16 @@ export function stairBudget(uses, depthLeft, reserve = DESCENT_RESERVE) {
 const TIMED = new Set(['travel_to', 'dig_to', 'fight_target', 'break_block', 'build_shelter', 'escape', 'flee_from']);
 const SHELTER_BLOCKS = new Set(['minecraft:cobblestone', 'minecraft:cobbled_deepslate', 'minecraft:dirt', 'minecraft:stone', 'minecraft:deepslate', 'minecraft:andesite', 'minecraft:diorite', 'minecraft:granite', 'minecraft:tuff', 'minecraft:netherrack']);
 const MAX_PEEKS = 2;
-// Shafts a lava find short of pickaxe uses may start: one, and one more after a stop (a cave, water) turned it.
+// Shafts a lava find short of pickaxe uses may start: one, and one more after a stop turned it.
 const MAX_SHORT_SHAFTS = 2;
 // Retreats up its own stairs from a mob cave a lava find makes before it fights on where it stands.
 const MAX_MOB_RETREATS = 1;
-// Falls or spills of the target fluid seen with no source (far sight's flowing rows) a search walks over to, and the
-// missed-place reason that keeps a later search from walking to one again.
+// Falls or spills of the target fluid seen with no source (far sight's flowing rows) a search walks over to.
 const MAX_SPILLS = 3;
 const NO_SOURCE = 'no source seen';
 const SMALL_POOL = 'pocket too small to cast';
 const smallLava = (row) => row?.small === true && row.blockId === 'minecraft:lava';
-// Biomes trees grow in (a tree search heads for them when they are in sight).
-// (Not plains: a tree here and there, and the plains beside a beach spawn drew every leg back to it.)
+// Biomes trees grow in (not plains: a tree here and there).
 const WOODED = /(forest|taiga|jungle|savanna|grove|swamp|mangrove|meadow|garden|woodland|wooded)/;
 const MELEE = /(^|:)(zombie|husk|drowned|zombie_villager|spider|cave_spider|silverfish|slime|endermite|zombified_piglin|piglin|piglin_brute|hoglin|zoglin|magma_cube|vindicator)$/;
 const MAX_SIDESTEPS = 3;
@@ -178,13 +160,11 @@ const MAX_RELOCATIONS = 2;
 const RELOCATE = 12;
 const CLEAR_CAVE = 24;
 const MAX_CAVE_VISITS = 8;
-// Cave first: before the first dig down for an ore, walk (never dig) into a cave the body has seen or remembers, and look round it.
-// A cave closer than CAVE_NEAR is the spot the first look already saw from; one with a hostile within CAVE_MOB_CLEAR is left alone.
+// Cave first: before the first dig down for an ore, walk (never dig) into a cave the body has seen or remembers.
 const CAVE_WALKS = 2;
 const CAVE_NEAR = 6;
 const CAVE_MOB_CLEAR = 12;
-// No cave walks at all with a hostile this close to the body: a search asked again after a mob hand-back starts beside
-// the mob's cave.
+// No cave walks with a hostile this close: a search asked again after a mob hand-back starts beside the mob's cave.
 const CAVE_MOB_SENSE = 24;
 // One cave walk's time, and the search time a cave walk leaves for the dig down after it.
 const CAVE_WALK_MS = 45_000;
@@ -195,37 +175,33 @@ const HOSTILE_TYPE = (type) => MELEE.test(String(type)) || RANGED.has(type) || /
 // Water seen this close to a cave row is a flooded floor: a walk in ends swimming.
 const CAVE_WATER_NEAR = 4;
 const WET_WALK_STOPS = new Set(['WATER_AHEAD', 'TUNNEL_FLOODED', 'BREATH_LOW', 'AIR_RESERVE_REACHED', 'BREATH_NOT_COVERED']);
-/** Cave first is off unless MINEAGEN_CAVE_FIRST=on: most cave walks found no walking way into a seen cave. */
+/** Off unless MINEAGEN_CAVE_FIRST=on: most cave walks found no walking way into a seen cave. */
 export const caveFirst = (environment = process.env) => getSwitch('find.caveFirst', environment).value;
-/** Off only for the A/B off arm (MINEAGEN_FIND_DRY_START=off): no walk off seen water before the first dig down. */
+/** Off only with MINEAGEN_FIND_DRY_START=off: no walk off seen water before the first dig down. */
 export const dryStart = (environment = process.env) => getSwitch('find.dryStart', environment).value;
 export const dryFlood = (environment = process.env) => getSwitch('find.dryFlood', environment).value;
 // Blocks a dig_to may be given (schema.mjs maxBlocks) and the cells one step cuts per pattern.
 const MAX_DIG_BLOCKS = 4_096;
 const STEP_CELLS = Object.freeze({ tunnel: 2, stairs_down: 3, stairs_up: 3, steep_down: 4 });
-// Water under a dig down (an aquifer or a lake bed): above the target's band, the body walks WET_WALK blocks clear of it
-// before the next dig down, at most MAX_WET_TUNNELS times; inside the band, the search stays at that level.
+// Water under a dig down above the target's band: walk WET_WALK blocks clear of it before the next dig down, at most this many times;
+// inside the band, the search stays at that level.
 const MAX_WET_TUNNELS = 3;
 const WET_WALK = 32;
 const WET_WALK_MORE = 16;
-// A walk off the water that went nowhere: a tunnel this many steps to one side (at least WET_SIDE_MIN of room inside
-// within), toward the side with fewer water cells in sight within WET_SIDE_SIGHT blocks.
+// A walk off the water that went nowhere: a tunnel this many steps to the side with fewer water cells in sight.
 const WET_SIDE_TUNNEL = 10;
 const WET_SIDE_MIN = 8;
 const WET_SIDE_SIGHT = 12;
 const WET_SAME = 12;
-// A stair up out of a flooded way that ends under cover climbs on this far past the remembered open-sky spot's height,
-// stopping where it comes out.
+// A stair up out of a flooded way that ends under cover climbs on this far past the remembered open-sky spot's height.
 const SKY_CLIMB = 6;
 const WET_REGION = 64;
 const WET_SPOT = 'water under a dig down';
-// Seen water this close (across) to the start of a dig down from the surface, at or below the feet: a lake shore or a
-// river bank, where the ground under the body is usually the lake's own aquifer. The search walks off it first.
+// Seen water this close to a dig down's start on the surface: the ground under the body is usually the lake's own aquifer.
 const DRY_START_NEAR = 8;
 const DRY_START_BELOW = 8;
 const MAX_SWIMS = 6;
-// Air still at this share of full after the swims up: breathing between bobs, so one swim out to a bank before handing
-// back; the leg's length.
+// Air still at this share of full after the swims up: breathing between bobs, so one swim out to a bank before handing back.
 const AIR_BOBBING = 0.8;
 const SWIM_OUT = 8;
 // Walks back out of water a surface search makes (each to the last dry spot a leg ended on).
@@ -233,13 +209,9 @@ const MAX_RETRACES = 3;
 // The last open-sky spot a wet or flooded body climbs back to: only one this close (a retrace along its own path).
 const SKY_REACH = 48;
 const FLOODED_REACH = 96;
-// The way up a flooded 1-wide shaft open to the sky, in blocks above the water, when no spot under open sky is remembered
-// above the body: about the depth a shaft from the surface meets an aquifer or a flooded cave.
+// The way up a flooded shaft when no open-sky spot is remembered: about the depth a shaft from the surface meets an aquifer.
 const SHAFT_UP = 12;
-/**
- * A lava find's first descent is the bucket shaft unless MINEAGEN_LAVA_STAIRS=on: stairs wear the pickaxes out tunnelling
- * at depth and can walk into a zombie spawner room.
- */
+/** The bucket shaft unless MINEAGEN_LAVA_STAIRS=on: stairs wear the pickaxes out tunnelling at depth and can walk into a zombie spawner room. */
 export const lavaStairs = () => getSwitch('find.lavaStairs').value;
 export const lavaShaft = () => !lavaStairs();
 // Swimming up a flooded stair: pulses of this many ticks, at most this many (the stair from y16 to the surface is ~50 up).
@@ -257,7 +229,6 @@ const SAME_PLACE = 3;
 // A remembered place a caller could not reach: it and the rest of its vein are no sighting.
 export const UNREACHED = 'unreachable';
 // A spot of water a caller could not get within reach of: that spot is no sighting, but the water joined to it still is.
-// A lake or sea is one connected body, and one failed walk to it says nothing of the rest of its shore.
 export const UNREACHED_SPOT = 'unreachable spot';
 // Underground, a trip to a remembered place is a dig; past this many blocks it costs more than the search at depth.
 const UNDERGROUND_TRIP = 32;
@@ -271,7 +242,6 @@ const bare = (value) => value.replace(/^minecraft:/, '');
 const wrap = (yaw) => ((yaw + 180) % 360 + 360) % 360 - 180;
 const words = (value) => bare(String(value)).toLowerCase().replace(/[_-]+/g, ' ').trim();
 
-/** What the target is and how it is sought: the ids that count as seen, the depth it lives at and the survey sections. */
 export function findProfile(target, dimension = 'minecraft:overworld') {
 	const kinds = FIND_KINDS.filter((kind) => target?.[kind] !== undefined);
 	if (kinds.length !== 1) throw new TypeError(`find takes exactly one of ${FIND_KINDS.join(', ')}`);
@@ -290,16 +260,15 @@ export function findProfile(target, dimension = 'minecraft:overworld') {
 		const variant = name.startsWith('deepslate_') ? name.slice('deepslate_'.length) : `deepslate_${name}`;
 		if (howtoIndex().worldgen[variant]) ids.add(id(variant));
 	}
-	// Blocks that serve as well (obtain's any log: the biome's own first, then the rest), seen and surveyed too.
+	// Blocks that serve as well (obtain's any log), seen and surveyed too.
 	for (const other of Array.isArray(target.also) ? target.also.slice(0, 8) : []) ids.add(id(String(other).trim().toLowerCase()));
 	const depths = dimension === 'minecraft:the_nether' ? NETHER_DEPTHS : dimension === 'minecraft:overworld' ? DEPTHS : {};
 	const depth = depths[name] ?? null;
-	// Ore veins and caves are where underground blocks show; a surface block is surveyed for each id it may be.
-	// (A survey takes at most 4 blocks:<id> searches: the first four ids, the target's own first.)
+	// A survey takes at most 4 blocks:<id> searches: the first four ids, the target's own first.
 	const trees = [...ids].every((one) => /_(log|stem)$/.test(one));
 	const sections = depth === null && ids.size > 1 ? ['blocks', ...[...ids].filter(SEARCHABLE).slice(0, 4).map((one) => `blocks:${one}`)]
 		: ['blocks', 'veins', 'caves', ...(SEARCHABLE(main) ? [`blocks:${main}`] : [])];
-	// Logs grow in wooded land: a tree search also looks for where it lies, as a player heads for the woods in sight.
+	// Logs grow in wooded land: a tree search also looks for where it lies.
 	if (trees && dimension === 'minecraft:overworld') sections.push('biomes');
 	return { kind, label: name, ids, stopId: main, depth, surface: depth === null, sections, trees };
 }
@@ -324,10 +293,7 @@ function structureMatches(profile, name) {
 	return seen === wanted || seen.includes(wanted) || wanted.includes(seen);
 }
 
-/**
- * The target as the body sees it now (the sample's own rows, its passive far sightings, and an optional survey), the
- * nearest first, or null. Remembered rows are not sightings.
- */
+/** The target as the body sees it now, nearest first, or null. Remembered rows are not sightings. */
 export function sightingOf(profile, observation, survey = null, exclude = null) {
 	const body = bodyAt(observation);
 	if (body === null) return null;
@@ -370,10 +336,7 @@ export function sightingOf(profile, observation, survey = null, exclude = null) 
 	return found.filter((row) => out === null || !out.has(row)).sort((left, right) => left.distance - right.distance)[0] ?? null;
 }
 
-/**
- * The rows of the same vein as cells out of reach: a row touching one of them (by a face, edge or corner, as the vein
- * miner joins ore), or touching a row that does. Nearness alone is not the vein.
- */
+/** Rows touching by a face, edge or corner, as the vein miner joins ore. Nearness alone is not the vein. */
 export function sameVein(cells, rows) {
 	const touches = (a, b) => Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1 && Math.abs(a.z - b.z) <= 1;
 	const vein = new Set();
@@ -402,10 +365,7 @@ const ORE_ROCK = new Set(['stone', 'granite', 'diorite', 'andesite', 'deepslate'
 // Loose pockets every kind of rock holds: they say nothing about the region.
 const POCKETS = new Set(['gravel', 'dirt', 'clay', 'sand', 'coarse_dirt']);
 
-/**
- * The share of a dig's mined rock ("; mined stone 22, sulfur 10") that ore can form in, leaving out loose pockets;
- * 1 when the dig names none.
- */
+/** The share of a dig's mined rock ("; mined stone 22, sulfur 10") that ore can form in; 1 when the dig names none. */
 export function oreRockShare(message) {
 	const listed = String(message ?? '').match(/;\s*mined ((?:[a-z_]+ \d+(?:, )?)+)/);
 	if (listed === null) return 1;
@@ -418,7 +378,6 @@ export function oreRockShare(message) {
 	return all === 0 ? 1 : rock / all;
 }
 
-/** Remembered places of the target, nearest first: kept sightings, remembered blocks and the model's own places. */
 export function rememberedPlaces(profile, known, places, from) {
 	const out = [];
 	const add = (row, what, via) => { if ([row?.x, row?.y, row?.z].every(Number.isFinite)) out.push({ x: row.x, y: row.y, z: row.z, id: what, via }); };
@@ -437,14 +396,10 @@ export function rememberedPlaces(profile, known, places, from) {
 	}
 	const sorted = out.map((row) => ({ ...row, distance: Math.round(Math.hypot(row.x + 0.5 - from.x, row.z + 0.5 - from.z)) }))
 		.sort((left, right) => left.distance - right.distance);
-	// One trip per place: a sighting and the remembered block of the same ore are the same place.
 	return sorted.filter((row, i) => !sorted.slice(0, i).some((kept) => Math.hypot(kept.x - row.x, kept.y - row.y, kept.z - row.z) <= SAME_PLACE));
 }
 
-/**
- * The yaw of the next straight leg: keep the current one while it still leads to new ground; otherwise the heading
- * least walked and least seen. headings is exploreFrontier coverage ({ N: [walked, seen, ...] }).
- */
+/** headings is exploreFrontier coverage ({ N: [walked, seen, ...] }). */
 export function chooseHeading(headings, current = null, avoid = new Set()) {
 	const rows = Object.entries(HEADING_YAW).filter(([name]) => !avoid.has(name)).map(([name, yaw]) => {
 		const [walked = 0, seen = 0] = Array.isArray(headings?.[name]) ? headings[name] : [];
@@ -455,10 +410,7 @@ export function chooseHeading(headings, current = null, avoid = new Set()) {
 	return rows[0]?.yaw ?? 0;
 }
 
-/**
- * The compass headings a look around showed as open water: each of its views with at least SEA_SAMPLES water samples and
- * no land, and the headings within 45 degrees of it (a view spans about 90).
- */
+/** Open-water views and the headings within 45 degrees of each (a view spans about 90). */
 export function seaHeadings(views) {
 	const out = new Set();
 	for (const view of Array.isArray(views) ? views : []) {
@@ -483,7 +435,7 @@ function nearestCardinal(yaw) {
 export async function searchFor(target, body, options = {}) {
 	const night = { ended: null };
 	const result = await searchLegs(target, body, options, night);
-	// A night stop ends every later leg at once; whatever the search said after it, the night is why it stopped.
+	// A night stop ends every later leg at once: whatever the search said after it, the night is why it stopped.
 	return night.ended !== null && result?.state !== 'SUCCEEDED' ? night.ended : result;
 }
 
@@ -533,7 +485,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return { state, reasonCode, ...extra, message: `${why}. Covered in ${c.seconds} s: ${c.legs} leg(s), walked ${c.walked} blocks, now ${c.fromStart} from the start at y${c.y}${c.deepestY < c.startY - 2 ? ` (deepest y${c.deepestY})` : ''}; ${profile.label} not seen${caveNote}`,
 			find: { target: profile.label, covered: c } };
 	};
-	// Set once a leg would take the body up or out into the night: every later leg ends the search the same way.
 	let nightEnded = null;
 	const left = () => nightEnded !== null ? 0 : deadline - body.now();
 	const armed = () => (observation?.inventory?.items ?? []).some((item) => WEAPON.test(item?.itemId ?? ''));
@@ -557,20 +508,17 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return sightingOf(profile, observation, survey, excluded);
 	};
 	const refresh = async () => { observation = await body.observe(); walked += moved(); return check(); };
-	// The way up the body came down, as a player swims or climbs back out: the last spot it stood on under open sky (the
-	// runtime keeps it from every sample), when that is above it and close enough to walk back to.
+	// The way up the body came down: the last spot it stood on under open sky, when above it and close enough to walk back to.
 	const skyAbove = (here, reach) => {
 		const sky = body.openSky?.() ?? null;
 		if (sky !== null && [sky.x, sky.y, sky.z].every(Number.isFinite) && here !== null && sky.y > here.y + 3
 			&& Math.hypot(sky.x - here.x, sky.z - here.z) <= reach) return sky;
-		// Afloat at the bottom of its own 1-wide shaft, open to the sky: the last spot under open sky is the body's own, so
-		// the way up is straight up its column.
+		// Afloat at the bottom of its own shaft open to the sky: the way up is straight up its column.
 		if (here !== null && observation?.player?.skyOpen === true && afloat() && (sky === null || Math.hypot(sky.x - here.x, sky.z - here.z) <= 1.5)) {
 			return { x: Math.floor(here.x) + 0.5, y: Math.floor(here.y + 1e-3) + SHAFT_UP, z: Math.floor(here.z) + 0.5 };
 		}
 		return null;
 	};
-	// Water seen at a cell: the sample's own block rows or the water the runtime remembers.
 	const waterAt = (cell) => [...(observation?.blocks ?? []), ...(body.known?.(observation, /(^|:)water$/)?.blocks ?? [])]
 		.some((row) => /(^|:)water$/.test(String(row?.blockId ?? '')) && row.x === cell.x && row.y === cell.y && row.z === cell.z);
 	const swimUpStair = async (sky, failed = null) => {
@@ -595,8 +543,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			if (after !== null) top = Math.max(top, after.y);
 			if (observation?.player?.underWater === true) since += 1;
 		}
-		// Last breath at the top of the swim, not the last pulse's sample: with jump held at the water's top the eyes bob
-		// under and back, and there is no lower breath to sink back to.
+		// Last breath at the top of the swim: with jump held at the water's top the eyes bob under and back.
 		const breathedAtTop = breathed !== null && breathed.y >= top - 1;
 		if (observation?.player?.underWater === true && since > 0 && !breathedAtTop) { const back = await backToBreath(breathed, since); if (back !== null) return back; }
 		return from !== null && (top < from.y + 1 || (afloat() && breathedAtTop)) ? stepOut(toward) : null;
@@ -608,16 +555,13 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		stepOuts += 1;
 		for (let step = 0; step < MAX_WATER_STEPS; step += 1) {
 			const at = bodyAt(observation), player = observation?.player;
-			// A sample clear of the water mid-bob is still in it (afloat): stopping there skips the step and the body sinks back.
+			// A sample clear of the water mid-bob is still in it: stopping there skips the step and the body sinks back.
 			if (at === null || !afloat() || !breathing(player)) return null;
 			const flat = Math.hypot(toward.x - at.x, toward.z - at.z) > 0.5;
 			const dir = nearestCardinal(flat ? Math.atan2(-(toward.x - at.x), toward.z - at.z) * 180 / Math.PI : Number.isFinite(player.yaw) ? player.yaw : 0);
 			const dx = Math.round(-Math.sin(dir.yaw * Math.PI / 180)), dz = Math.round(Math.cos(dir.yaw * Math.PI / 180));
-			// Clear of the water at the top of a bob (feet in the row over it): the step is cut from the water's row, not the
-			// row the bob lifted the feet into, or it is laid and cut a block above the lip.
 			const fx = Math.floor(at.x), fz = Math.floor(at.z), fy = stepRow(at.y, inWater(), bobbing());
-			// Water under the step too (a flooded cave below the shaft, water up to its roof): a block laid into it first,
-			// against the rock over it, is the step's floor, as a player lays one before climbing out.
+			// Water under the step too: a block laid into it first is the step's floor, as a player lays one before climbing out.
 			const block = (observation?.inventory?.items ?? []).find((item) => SHELTER_BLOCKS.has(item?.itemId) && item.count >= 1)?.itemId;
 			if (block !== undefined && waterAt({ x: fx + dx, y: fy, z: fz + dz })) {
 				const laid = await leg('lay a step in the water', 'place_block', { x: fx + dx, y: fy, z: fz + dz, face: 'down', itemId: block });
@@ -628,14 +572,13 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				if (!breathing(observation?.player)) return null;
 				const cut = await leg('cut a step out of the water', 'break_block', { x, y, z });
 				if (cut.seen || cut.interrupted) return settle(cut);
-				// TARGET_AIR is already clear; every other refusal leaves the hop unproven.
+				// TARGET_AIR is already clear.
 				if (cut.result?.state !== 'SUCCEEDED' && cut.result?.reasonCode !== 'TARGET_AIR') return null;
 			}
 			if (!breathing(observation?.player)) return null;
 			const hop = await leg('climb the step out of the water', 'control', { forward: 1, strafe: 0, jump: true, sneak: false, sprint: false, attack: false, use: false,
 				yaw: dir.yaw, pitch: 0, selectedSlot: Number.isSafeInteger(observation?.inventory?.selectedSlot) ? observation.inventory.selectedSlot : 0, hand: 'main', ticks: STAIR_PULSE_TICKS });
 			if (hop.seen || hop.interrupted) return settle(hop);
-			// The hop took the eyes under and the air is going: back down to where it breathed.
 			if (observation?.player?.underWater === true && !breathing(observation.player)) return backToBreath(at, 1);
 			const after = bodyAt(observation);
 			if (after === null || after.y < at.y + 0.5) return null;
@@ -643,16 +586,12 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return null;
 	};
 	const inWater = () => observation?.player?.inWater === true || observation?.player?.underWater === true;
-	// In the water or bobbing just over it: a jump pulse at the top of a 1-wide flooded shaft lifts the body clear of the
-	// water for a sample, so out of the water counts only with footing under it.
+	// A jump pulse lifts the body clear of the water for a sample, so out of the water counts only with footing under it.
 	const afloat = () => inWater() || (observation?.player?.onGround === false && observation?.player?.inLava !== true);
-	// Clear of the water for a sample with water right under the feet: the top of a bob in a flooded hole, not dry ground.
 	const bobbing = () => {
 		const at = bodyAt(observation);
 		return at !== null && observation?.player?.onGround === false && waterAt({ x: Math.floor(at.x), y: Math.floor(at.y + 1e-3) - 1, z: Math.floor(at.z) });
 	};
-	// Back down to where it last breathed, sinking (sneak) toward it, a pulse for each it swam up; then the search goes
-	// on from there, as from any stair the swim could not climb.
 	const backToBreath = async (breathed, pulses) => {
 		for (let pulse = 0; pulse <= pulses && observation?.player?.underWater === true; pulse += 1) {
 			const at = bodyAt(observation);
@@ -688,11 +627,10 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			if (WOODED.test(String(row?.biome ?? '')) && [row.x, row.z].every(Number.isFinite)) woods.push({ x: row.x, z: row.z, biome: row.biome });
 		}
 	};
-	// What the last look around showed of the ground each way (the runtime's per-heading landmarks), and where it was taken.
 	let ground = null, lookedFrom = null, lastSurvey = null, sweepHostiles = [], sweepLandmarks = [];
 	const cellOfBody = (at) => (at === null ? null : `${Math.floor(at.x)},${Math.floor(at.y + 0.01)},${Math.floor(at.z)}`);
 	const look = async (pitch) => {
-		// A mob the search fights, close and coming: met before the look turns the body's back on it.
+		// Met before the look turns the body's back on it.
 		const met = await meet();
 		if (met !== null) return { ended: met };
 		looks += 1;
@@ -701,10 +639,10 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		if (result?.interruptedBy !== undefined) return { interrupted: result };
 		lookedFrom = bodyAt(observation);
 		lastSurvey = result?.survey ?? null;
-		// Mobs any heading of the sweep showed: the last frame alone misses one beside a cave seen earlier in the turn.
+		// Every heading of the sweep: the last frame alone misses one beside a cave seen earlier in the turn.
 		sweepHostiles = (Array.isArray(result?.samples) ? result.samples : []).flatMap((sample) => Array.isArray(sample?.entities) ? sample.entities : [])
 			.map((row) => ({ type: row?.entityType ?? row?.type, ...(row?.position ?? row) })).filter((row) => HOSTILE_TYPE(row.type) && [row.x, row.y, row.z].every(Number.isFinite));
-		// What the far rays of each heading hit: the fortress floor walk reads its distant walkways from these.
+		// The fortress floor walk reads its distant walkways from these.
 		sweepLandmarks = (Array.isArray(result?.samples) ? result.samples : []).flatMap((sample) => Array.isArray(sample?.landmarks) ? sample.landmarks : [])
 			.filter((row) => typeof row?.blockId === 'string' && [row.x, row.y, row.z].every(Number.isFinite));
 		ground = Array.isArray(result?.ground) ? { at: bodyAt(observation), views: result.ground } : null;
@@ -738,15 +676,13 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return there;
 	};
 
-	// One body action toward the search; a sighting during it (its own stopWhenSeen, or the watch) ends it.
-	// until(sample): an extra stop for the leg (the walk back up ends at the ore's band), handed back as no sighting.
+	// until(sample): an extra stop for the leg, handed back as no sighting.
 	const leg = async (how, actionType, args, sight = null, { until = null } = {}) => {
 		if (nightEnded === null) {
 			const why = nightMoveStop(observation, actionType, args, { openSky: body.openSky?.() ?? null });
 			if (why !== null) night.ended = nightEnded = handBack('FAILED', 'FIND_NIGHT', `Stopped before "${how}": ${why}`);
 		}
 		if (nightEnded !== null) return { ended: nightEnded, result: { state: 'FAILED', reasonCode: 'FIND_NIGHT' } };
-		// While a Nether biome is approached, every leg (a fight or sidestep on the way too) ends as seen only standing in it.
 		if (sight === null && approaching && netherBiome()) sight = standingIn;
 		progress(how);
 		const timeout = Math.min(left(), 600_000, args.timeoutMs ?? Infinity);
@@ -760,7 +696,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		if (result?.interruptedBy !== undefined) return { interrupted: result };
 		if (result?.seen?.until === true) { observation = await body.observe(); walked += moved(); return { result: { ...result, seen: undefined } }; }
 		if (result?.seen != null) { observation = await body.observe(); walked += moved(); return { seen: result.seen, result }; }
-		// A dig stopped at lava is a sighting only when it names a pool (a source): a fall or spill it plugged is not.
+		// A dig stopped at lava is a sighting only when it names a pool (a source).
 		const seenAt = result?.reasonCode === 'TARGET_SEEN' || (result?.reasonCode === 'LAVA_AHEAD' && profile.ids.has('minecraft:lava') && /target pool found/i.test(String(result.message ?? ''))) ? seenAtOf(result.message) : null;
 		const now = sight === null ? await refresh() : (observation = await body.observe(), walked += moved(), sight(observation));
 		if (now !== null) return { seen: now, result };
@@ -771,10 +707,8 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return { result };
 	};
 
-	// What every leg's stop means for the search: a sighting ends it, danger and blockers hand back, the rest go on.
 	const settle = async (outcome) => {
-		// A leg that saw the target and stopped for danger hands the danger back first, with the sighting: a body that
-		// refused to dig into lava with iron in view is not "found, go on".
+		// A leg that saw the target and stopped for danger hands the danger back first, with the sighting.
 		const stop = outcome.result?.reasonCode;
 		if (stop === 'SEARCH_BOUNDARY') return handBack('FAILED', 'FIND_NOT_FOUND', `Searched to ${within} blocks from the start`);
 		const fork = outcome.seen && stop === 'HOSTILE_NEAR' ? searchDanger(observation)?.fork : undefined;
@@ -785,7 +719,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		if (outcome.ended) return outcome.ended;
 		if (outcome.seen) return arrive(outcome.seen);
 		if (outcome.interrupted) {
-			// The steer that stopped it is the model's fork; its reason leads the message (obtain keeps the first 160 characters).
+			// The steer's reason leads the message (obtain keeps the first 160 characters).
 			let why = '';
 			try { const judged = searchDanger(await body.observe()); if (judged?.fork !== undefined) why = ` (${judged.fork})`; } catch { /* the steer's own facts stand */ }
 			return { ...outcome.interrupted, reasonCode: 'FIND_DANGER', find: { target: profile.label, covered: covered() },
@@ -801,19 +735,13 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				: here === null ? null : { x: Math.floor(here.x), y: Math.floor(here.y + 1e-3), z: Math.floor(here.z) };
 			if (cell !== null) body.missPlace?.(cell, WET_SPOT);
 		}
-		// A far hostile only ended a walk on the surface: the next leg starts with it in view, and travel stops for one
-		// in view only up close.
+		// A far hostile only ended a surface walk: travel stops for one in view only up close.
 		if (code === 'HOSTILE_NEAR' && profile.surface && legs.at(-1)?.actionType === 'travel_to' && !hostileIsDanger(observation)) return null;
-		// A hostile that stopped a leg, or a mob's hit, judged as a player would (search-danger.mjs): the model's fork goes
-		// back with its reason; one mob the body can beat is fought; one behind rock or not after the body is passed by.
 		const hit = HIT_STOPS.has(code) && /\bmob\b/.test(String(result?.message ?? ''));
 		const judged = code === 'HOSTILE_NEAR' || hit ? searchDanger(observation) : null;
-		// A mob's hit with no hostile left in sense (a reflex or the fight killed it) and health above the floor: a player
-		// searches on.
 		if (hit && judged === null && Array.isArray(observation?.player?.threats) && observation.player.health > SEARCH_LOW_HEALTH) return null;
 		if (judged?.fork !== undefined) {
-			// A creeper close by is the model's to back away from or kill: hand back now with the stop's own words (its
-			// `minecraft:creeper <uuid>` is what the answer flees from), not walled in beside it.
+			// A creeper close by is the model's to back away from or kill: hand back now, not walled in beside it.
 			if (creeperNear(observation) !== null) return handBack('FAILED', 'FIND_DANGER', `Stopped for danger: ${judged.fork} (${code}${result?.message ? `: ${String(result.message).slice(0, 200)}` : ''})`);
 			const walled = observation?.player?.underWater === true ? false : await cover();
 			return handBack('FAILED', 'FIND_DANGER', `Stopped for danger: ${judged.fork} (${code})${walled ? '; walled in where it stands' : ''}`);
@@ -833,14 +761,12 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				if (fought === true) return null;
 				if (fought !== null && typeof fought === 'object') return fought;
 			}
-			// One it cannot reach (in a cave below, a creeper): get out of its sight and go on from there.
 			if (sidesteps < MAX_SIDESTEPS) {
 				const stepped = await sidestep(result?.message);
 				if (stepped !== null) return stepped === true ? null : stepped;
 			}
 		}
-		// A walk or swim that stopped for breath with the body still in the water: the escape job is the player's next
-		// move, not a hand-back, since no model answers inside the air left.
+		// No model answers inside the air left, so the escape job, not a hand-back.
 		if (AIR_STOPS.has(code) && inWater() && escapes < MAX_ESCAPES) {
 			const escaped = await escapeWater();
 			if (escaped !== null) return escaped;
@@ -848,23 +774,20 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		}
 		// An unplugged lava flow ends in the same words: any lava in the sample around the body keeps it danger.
 		const lavaNear = () => (observation?.blocks ?? []).some((row) => row?.blockId === 'minecraft:lava');
-		// Water that ran into the opened tunnel and stopped short of the body, which backed out with its head clear: a shut way, not danger.
+		// Water that stopped short of the body: a shut way, not danger.
 		if (dryFlood() && code === 'TUNNEL_FLOODED' && !/lava/i.test(String(result?.message ?? '')) && /stopped short/.test(String(result?.message ?? ''))
 			&& observation?.player?.underWater !== true && !lavaNear() && dryFloods < MAX_DRY_FLOODS) {
 			dryFloods++;
 			return null;
 		}
-		// Lava ahead is what a lava search is after: the dig loop peeks at it (below) rather than handing back.
 		if (DANGER.has(code) && !(code === 'LAVA_AHEAD' && profile.ids.has('minecraft:lava'))) {
-			// Underground, the body is handed back walled in rather than idle in a cave's line of fire; never on a stop for
-			// air, drowning or flooding, or under water, where building spends the breath it has left.
+			// Never walled in on a stop for air, drowning or flooding, or under water: building spends the breath it has left.
 			const walled = BREATH_STOPS.has(code) || /drown/i.test(String(result?.message ?? '')) || observation?.player?.underWater === true ? false : await cover();
 			const back = handBack('FAILED', 'FIND_DANGER', `Stopped for danger: ${code}${result?.message ? ` (${String(result.message).slice(0, 200)})` : ''}${walled ? '; walled in where it stands' : ''}`);
-			// The leg's own stop code, so a caller (obtain) can tell a low-health stop from danger.
+			// So a caller (obtain) can tell a low-health stop from danger.
 			back.find.stopCode = code;
 			return back;
 		}
-		// A worn pickaxe with a sound one carried off the hotbar: a player swaps it in and digs on.
 		if ((code === 'TOOL_WORN' || code === 'NO_TOOL') && swaps < MAX_SWAPS) {
 			const spare = sparePickaxe(observation);
 			if (spare !== null) {
@@ -880,12 +803,10 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 	};
 	let swaps = 0;
 	let escapes = 0;
-	// Still in the water after a leg stopped there: the escape job (do_step escape) gets the body out, then the search judges the spot
-	// from dry footing.
 	const escapeWater = async () => {
 		if (!inWater() || escapes >= MAX_ESCAPES) return null;
 		escapes += 1;
-		// At most do_step escape's own 60 s, and never past the search's budget (leg caps a timed action by what is left).
+		// At most do_step escape's own 60 s.
 		return settle(await leg('escape the water', 'escape', { timeoutMs: 60_000 }));
 	};
 	const bucketToHotbar = async () => {
@@ -895,8 +816,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		observation = await body.observe();
 	};
 
-	// A Nether biome is found by standing in it, not by seeing it. The approach heads for the seen or remembered cell in legs; a leg that
-	// gains under APPROACH_GAIN blocks is followed by a building leg toward it, from the approach's own building budget.
+	// A Nether biome is found by standing in it, not by seeing it.
 	const netherBiome = () => profile.kind === 'biome' && observation?.world?.dimension === 'minecraft:the_nether';
 	const standingIn = (sample) => {
 		const at = bodyAt(sample);
@@ -905,8 +825,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			? { x: Math.floor(at.x), y: Math.floor(at.y), z: Math.floor(at.z), id: sample.world.biome, via: 'standing in it', distance: 0 } : null;
 	};
 	let approaching = false;
-	// Lava ahead of a leg in the deltas is the ground, not danger, while the body is out of lava and not burning: the
-	// heading is blocked and the next leg turns. Anything else a leg stops for is settled as on every other leg.
+	// Lava ahead of a leg in the deltas is the ground, not danger, while the body is out of lava and not burning: the next leg turns.
 	const lavaLip = (outcome) => !outcome.seen && outcome.result?.reasonCode === 'LAVA_AHEAD'
 		&& observation?.player?.inLava !== true && observation?.player?.onFire !== true;
 	// Returns a result to hand back (found, danger, budget), or { stuck } when this place cannot be reached from here.
@@ -928,7 +847,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 					if (stepEnd !== null) return stepEnd;
 					continue;
 				}
-				// The caller's within holds for the approach too: no leg ends beyond it.
 				if (!insideBoundary({ x: goal.x + 0.5, z: goal.z + 0.5 })) return { stuck: `${goal.x},${goal.y},${goal.z} lies beyond within ${within} of the start` };
 				// A straight leg to a goal inside the boundary stays inside it (the area is a circle); only a turned leg can leave it.
 				const turned = APPROACH_TURNS[stuck % APPROACH_TURNS.length] !== 0;
@@ -956,8 +874,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			return handBack('TIMED_OUT', 'FIND_BUDGET', `The search time ran out approaching ${what}`);
 		} finally { approaching = false; }
 	};
-	// Every sighting ends here: a Nether biome is found only standing in it, anything else on sight.
-	// During an approach a far sighting is no arrival: the approach goes on (null).
 	const arrive = (seen) => (!netherBiome() || seen.via === 'standing in it' ? found(seen) : approaching ? null : approachSeen(seen));
 	const approachSeen = async (seen) => {
 		const reached = await approach(seen, `the ${profile.label} seen at ${seen.x},${seen.y},${seen.z}`);
@@ -976,8 +892,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return walled.result?.reasonCode === 'SHELTER_BUILT';
 	};
 
-	// Out of a hostile's sight: 8 blocks straight away from it, then the search goes on from there. Travel legs do not set
-	// fightThrough (it engages creepers and pursues); find's fight() keeps its limits.
+	// Travel legs do not set fightThrough (it engages creepers and pursues); find's fight() keeps its limits.
 	let sidesteps = 0, awayFrom = null, dryFloods = 0;
 	const passes = new Map();
 	const sidestep = async (message) => {
@@ -990,10 +905,9 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				.sort((a, b) => Math.hypot(a.x - at.x, a.z - at.z) - Math.hypot(b.x - at.x, b.z - at.z))[0];
 		if (mob === undefined) return null;
 		const away = nearestCardinal(Math.atan2(-(at.x - mob.x), at.z - mob.z) * 180 / Math.PI);
-		// Underground (a cave opened under the dig): wall the body in with its window away from the mob, then dig on
-		// away from it. Walking would lead into the cave.
+		// Underground, wall the body in with its window away from the mob: walking would lead into the cave.
 		const block = (observation?.inventory?.items ?? []).find((item) => SHELTER_BLOCKS.has(item?.itemId) && item.count >= 8)?.itemId;
-		// Never beside a creeper: its blast breaks the wall. Walk away from it when the body can, else the model's fork.
+		// Never beside a creeper: its blast breaks the wall.
 		if (creeper !== null && !armed()) return handBack('FAILED', 'FIND_DANGER', `Stopped for danger: a creeper ${Math.round(creeper.distance)} blocks away (HOSTILE_NEAR${message ? `: ${String(message).slice(0, 200)}` : ''})`);
 		if (!profile.surface && block !== undefined && creeper === null) {
 			sidesteps += 1;
@@ -1012,14 +926,12 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return true;
 	};
 
-	// A hostile in the way: a player with a weapon and the health for it fights, then goes on; otherwise hands back.
 	const fight = async () => {
 		const player = observation?.player ?? {};
 		const at = bodyAt(observation);
 		// Only a melee mob close by and level with the body: chasing a skeleton or anything below leads off the stairs.
 		const hostile = (observation?.entities ?? []).filter((row) => row?.hostile === true && row.alive !== false && typeof row.stableId === 'string' && row.type !== 'minecraft:creeper'
 			&& [row.x, row.y, row.z].every(Number.isFinite) && Math.abs(row.y - at.y) <= 2
-			// A melee mob within 6 blocks; a ranged one only at arm's length (beside a wall or window).
 			&& Math.hypot(row.x - at.x, row.z - at.z) <= (MELEE.test(row.type ?? '') ? 6 : 3)).sort((a, b) => Math.hypot(a.x - at.x, a.z - at.z) - Math.hypot(b.x - at.x, b.z - at.z))[0];
 		const tool = (observation?.inventory?.items ?? []).some((item) => /(^|:)[a-z_]+_pickaxe$/.test(item?.itemId ?? ''));
 		const company = (observation?.entities ?? []).filter((row) => row?.hostile === true && row.alive !== false && [row.x, row.z].every(Number.isFinite)
@@ -1033,8 +945,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return ['SUCCEEDED'].includes(outcome.result?.state) || ['TARGET_KILLED', 'TARGET_GONE', 'TARGET_LOST'].includes(outcome.result?.reasonCode) ? true : null;
 	};
 
-	// The one mob search-danger.mjs judged the body can beat: in reach and level with it, fought where the body stands
-	// (no pursuit); farther, the body stands and lets it come into reach. Returns true when the search goes on, else its ending.
+	// Returns true when the search goes on, else its ending.
 	const fightMob = async (mob) => {
 		const id = mob.uuid ?? mob.stableId;
 		const inReach = () => {
@@ -1048,8 +959,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			...(profile.surface && pursue ? {} : { pursue: false }), timeoutMs });
 		let outcome = await fightFor(near ? FIGHT_MS : MEET_MS, near);
 		if (outcome.seen || outcome.interrupted) return settle(outcome);
-		// MEET_MS covers the wait and the fight: a mob that came late can time it out alive in reach. Only one still out of
-		// reach on the leg's fresh sample never came; one in reach is fought on for a whole fight.
+		// MEET_MS covers the wait and the fight: only a mob still out of reach on the leg's fresh sample never came.
 		if (!near && outcome.result?.reasonCode === 'FIGHT_TIMED_OUT') {
 			if (!inReach()) { passes.set(id, (passes.get(id) ?? 0) + 1); return true; }
 			outcome = await fightFor(FIGHT_MS, true);
@@ -1062,7 +972,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return handBack('FAILED', 'FIND_DANGER', `Stopped for danger: ${why} (fight ${outcome.result?.reasonCode ?? outcome.result?.state ?? 'ended'})${walled ? '; walled in where it stands' : ''}`);
 	};
 
-	// The mob search-danger.mjs would fight, close enough to reach the body before the next leg stops for it: fought now.
 	// Returns the search's ending when the fight ends it, else null.
 	const meet = async () => {
 		const judged = searchDanger(observation);
@@ -1084,7 +993,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		const full = Number.isFinite(observation.player.air) && observation.player.air >= AIR_BOBBING * (Number.isFinite(observation.player.maxAir) ? observation.player.maxAir : 300);
 		if (full) {
 			const out = await leg('swim out of the water', 'travel_to', { yaw: Number.isFinite(observation.player.yaw) ? observation.player.yaw : 0, distance: SWIM_OUT, tolerance: 2 });
-			// A danger stop on the way to the bank (a drowned's hit) is handed back like any leg's, on the bank or not.
 			const ended = await settle(out);
 			if (ended !== null) return ended;
 			if (observation?.player?.underWater !== true) return null;
@@ -1105,8 +1013,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return handBack('FAILED', 'FIND_DANGER', `Under water with no way up to air here${Number.isFinite(air) ? ` (air ${air}/${Number.isFinite(maxAir) ? maxAir : 300})` : ''}: swim or dig out before anything else`);
 	};
 
-	// Lava heard right behind a block the dig will not break: as a player, step back two cells, break it from there
-	// and look. The opened lava is the sighting; the body then steps back two more cells, out of its flow.
+	// Lava heard right behind a block the dig will not break: step back two cells, break it from there and look.
 	let peeks = 0;
 	const peek = async (cell) => {
 		const at = bodyAt(observation);
@@ -1127,8 +1034,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return arrive(opened.seen);
 	};
 
-	// Water heard but not seen (behind the look's four headings, above or below the eye): a look toward it, as a player
-	// turns to the sound. Returns the search's ending when that look ends it, else null.
+	// Returns the search's ending when that look ends it, else null.
 	const listen = async () => {
 		if (!profile.ids.has('minecraft:water') || !Number.isFinite(observation?.player?.yaw)) return null;
 		const heard = (observation?.player?.heard ?? []).filter((row) => HEARD_WATER.test(String(row?.sound ?? '')) && SOUND_YAW[row.direction] !== undefined && Number.isFinite(row.distance))
@@ -1143,14 +1049,13 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		if (looked.seen || looked.interrupted) return settle(looked);
 		return null;
 	};
-	// Remembered water near the body (seen earlier, out of sight now), nearest first: walked to, never dug to (a dig
-	// into water floods the body's own tunnel). Returns the search's ending when a trip ends it, else null.
+	// Remembered water is walked to, never dug to: a dig into water floods the body's own tunnel.
 	let waterTrips = 0;
 	const rememberedWater = async () => {
 		if (!profile.ids.has('minecraft:water')) return null;
 		while (waterTrips < MAX_WATER_TRIPS && left() >= MIN_LEG_MS) {
 			const at = bodyAt(observation);
-			// Sources only: a trip to flowing water (the aquifer spilling down the body's own stair) cannot end in a sighting.
+			// Sources only: a trip to flowing water cannot end in a sighting.
 			const rows = (body.known?.(observation, /(^|:)water$/)?.blocks ?? []).filter((row) => [row.x, row.y, row.z].every(Number.isFinite) && !wasMissed(row)
 				&& !/"level":"[1-9]/.test(row.blockState ?? ''))
 				.map((row) => ({ ...row, distance: Math.hypot(row.x + 0.5 - at.x, row.y + 0.5 - at.y, row.z + 0.5 - at.z) })).filter((row) => row.distance <= WATER_NEAR && insideBoundary({ x: row.x + 0.5, z: row.z + 0.5 }))
@@ -1161,7 +1066,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			const trip = await leg(`to the water remembered at ${place.x},${place.y},${place.z}`, 'travel_to', { x: place.x + 0.5, y: place.y + 1, z: place.z + 0.5, tolerance: 3, build: false, stopWhenSeen: profile.stopId });
 			const ended = await settle(trip);
 			if (ended !== null) return ended;
-			// Not in sight from where the trip ended: gone, walled off, or out of reach. Its neighbours go with it.
 			miss(place, trip.result?.reasonCode === 'ARRIVED' ? 'not seen there' : trip.result?.reasonCode ?? 'no move');
 			for (const row of rows.filter((other) => Math.hypot(other.x - place.x, other.y - place.y, other.z - place.z) <= SAME_PLACE * 2)) missed.push({ x: row.x, y: row.y, z: row.z, why: 'with the water missed' });
 		}
@@ -1178,8 +1082,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 	};
 	// A mob search (no block id to stop at) also climbs out; its legs carry no stopWhenSeen and the watch sees for them.
 	const stopWhen = profile.stopId === undefined ? {} : { stopWhenSeen: profile.stopId };
-	// Out under the sky but still down its own stair cut: the last open-sky spot is the deepest stair step still open above,
-	// a few blocks below the ground the stair was cut from. A walk from there follows the cut back down.
+	// Still down its own stair cut: the last open-sky spot is the deepest stair step open above; a walk from there follows the cut back down.
 	const stairTop = () => {
 		const top = body.skyTop?.() ?? null, at = bodyAt(observation);
 		return top !== null && at !== null && [top.x, top.y, top.z].every(Number.isFinite) && at.y < top.y - 1.5
@@ -1208,12 +1111,10 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			if (ended !== null) return ended;
 			const after = bodyAt(observation);
 			const rose = after !== null && after.y > at.y + 1;
-			// Water the way up passes near, seen on the way down: a walk to it, not the rest of the climb.
 			if (!outside()) { const near = await rememberedWater(); if (near !== null) return near; }
 			const mob = outcome.result?.reasonCode === 'HOSTILE_NEAR';
 			if (back && !mob && !outside()) {
-				// A successful detour followed by a failed replay that lost its height did not rejoin above the
-				// obstruction. Keep climbing from here rather than spend another detour replaying that ascent.
+				// A failed replay that lost its height did not rejoin above the obstruction: keep climbing from here.
 				retraces = rosePastStop && outcome.result?.state === 'FAILED' && after !== null && after.y < at.y ? 0 : retraces - 1;
 				detour = retraces > 0;
 			}
@@ -1224,8 +1125,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return null;
 	};
 
-	// Movement can take a surface water search back into its own mine. Recheck fresh footing before another
-	// surface heading; climbOut returning null alone does not prove that its guarded ascent reached the surface.
+	// climbOut returning null alone does not prove that its guarded ascent reached the surface.
 	const waterToSurface = async ({ initial = false } = {}) => {
 		if (!profile.surface || !profile.ids.has('minecraft:water') || (initial ? observation?.player?.skyOpen !== false : outside())) return null;
 		const near = await listen() ?? await rememberedWater();
@@ -1241,7 +1141,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 	let seen = check();
 	if (seen !== null) return arrive(seen);
 	// A block that never generates in this dimension (an oak log in the Nether): no search here turns one up.
-	// A block the game data does not place is unknown.
 	{
 		const here = bare(String(observation?.world?.dimension ?? ''));
 		const named = (name) => (name.startsWith('the_') ? name : `the_${name}`).replace(/_/g, ' ');
@@ -1257,8 +1156,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		if (first.interrupted || first.seen || first.ended) return settle(first);
 	}
 
-	// 2. Known places: walk to the nearest remembered one in range and look there. A place an earlier search went to and
-	// did not see it at, or could not reach, is not tried again (body.missedPlaces, kept by the runtime across calls).
+	// A place an earlier search did not see it at, or could not reach, is not tried again (body.missedPlaces, kept across calls).
 	const missed = (body.missedPlaces?.() ?? []).filter((place) => (place.why !== UNREACHED_SPOT || profile.ids.has('minecraft:water')) && forTarget(place));
 	// Remembered places the caller priced out (obtain: a remembered ore dearer to reach than a fresh search) are no trip.
 	for (const cell of Array.isArray(target?.skip) ? target.skip : []) if ([cell?.x, cell?.y, cell?.z].every(Number.isFinite)) missed.push({ x: cell.x, y: cell.y, z: cell.z, why: 'priced out' });
@@ -1280,14 +1178,12 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		const trip = await leg(`to ${place.via}`, 'travel_to', { x: place.x + 0.5, y: place.y, z: place.z + 0.5, tolerance: 4,
 			...(profile.kind === 'block' ? { stopWhenSeen: profile.stopId } : {}) });
 		const code = trip.result?.reasonCode;
-		// Stopped short (water, no route, a flooded tunnel): the way there is shut. A hostile or a worn tool says nothing
-		// about the place.
+		// A hostile or a worn tool says nothing about the place.
 		if (!trip.seen && !trip.interrupted && code !== 'ARRIVED' && code !== 'HOSTILE_NEAR' && !BLOCKED.has(code) && !FIGHT_STOPS.has(code)) miss(place, code ?? trip.result?.state);
 		const ended = await settle(trip);
 		if (ended !== null) return ended;
 		const there = await look(10);
 		if (there.interrupted || there.seen || there.ended) return settle(there);
-		// There and looked round, and not in sight: mined, or never there.
 		if (code === 'ARRIVED') miss(place, 'not seen there');
 	}
 
@@ -1295,8 +1191,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		const up = await waterToSurface({ initial: true });
 		if (up !== null) return up;
 	}
-	// Trees and animals are seen from the surface: from under cover, back up the way the body came or stairs up before
-	// the surface legs. Leaves overhead are no cover to climb through.
+	// Trees and animals are seen from the surface. Leaves overhead are no cover to climb through.
 	if (profile.surface && (profile.trees || profile.kind === 'mob') && observation?.world?.dimension === 'minecraft:overworld' && !outside() && !canopy()) {
 		const up = await climbOut();
 		if (up !== null) return up;
@@ -1305,30 +1200,24 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			: handBack('FAILED', 'FIND_BLOCKED', 'Still under cover after trying the way back and stairs: no way to the surface found here');
 	}
 
-	// A block that shows in the rock, sought from under cover: the tunnel legs at the body's own level come first (IN_ROCK).
 	const rock = profile.surface && IN_ROCK.has(profile.stopId) && !outside();
 	if (!profile.surface || rock) {
-		// 3a. Underground: dig to the target's depth (stopping at the first sight), then tunnel straight legs at that depth.
-		// A rock search has no depth to dig to: it tunnels where it stands, and caves near that level are its band.
+		// A rock search has no depth to dig to: it tunnels where it stands.
 		const bandY = profile.depth ?? Math.floor(origin.y);
 		let rockLegs = 0;
 		const water = (observation?.inventory?.items ?? []).some((item) => item?.itemId === 'minecraft:water_bucket');
 		let heading = nearestCardinal(chooseHeading(body.frontier(observation)?.coverage?.headings));
-		// A descent stopped for a mob (stairs into a mob cave): later descents stop at cave openings, never walking or
-		// dropping across the cave floor.
+		// A descent stopped for a mob: later descents stop at cave openings, never crossing the cave floor.
 		let mobCave = false, mobRetreats = 0;
 		let descentStops = 0, shaftStops = 0, lookedAt = rock ? bodyAt(observation) : null;
 		// Turns after a stop: from the last heading that went its full leg, right, then left, then back; never to and fro.
 		let base = null, turns = 0;
 		const turn = () => { base ??= heading; turns += 1; heading = CARDINALS[(CARDINALS.indexOf(base) + [1, 3, 2][(turns - 1) % 3]) % 4]; };
 		const stuck = new Set();
-		// Lava lies at the lava level and below; an ore within a short climb of its depth.
 		const inBand = (y) => profile.ids.has('minecraft:lava') ? y <= profile.depth + 20 : Math.abs(y - bandY) <= CAVE_BAND;
 		let previous = null, idle = 0, relocations = 0, idleWhy = null, counted = 0;
 		let level = false, wetTunnels = 0;
 		const wetSpots = () => missed.filter((place) => place.why === WET_SPOT);
-		// Off a wet spot: away from the water the dig named, else from the remembered wet spot, never a heading already
-		// taken off the water.
 		const offWater = (from, water) => {
 			const yaw = water === null ? chooseHeading(body.frontier(observation)?.coverage?.headings) : Math.atan2(-(from.x - water.x - 0.5), from.z - water.z - 0.5) * 180 / Math.PI;
 			const best = nearestCardinal(yaw);
@@ -1343,10 +1232,9 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				from.z + Math.cos(option.yaw * Math.PI / 180) * distance - spot.z)));
 			return order.slice().sort((left, right) => clearance(right) - clearance(left))[0];
 		};
-		// Farther off at each wet spot: one aquifer can span more than one walk.
+		// One aquifer can span more than one walk.
 		const wetWalk = (before) => WET_WALK + WET_WALK_MORE * before;
-		// Left or right of a way off the water that went nowhere: the side with fewer water cells in sight ahead of it, then the one
-		// with more room inside within; null when neither side has room for the tunnel.
+		// Null when neither side has room for the tunnel.
 		const dryerSide = (from, away, water) => {
 			const i = CARDINALS.indexOf(away);
 			const cells = (observation?.blocks ?? []).filter((row) => row?.blockId === 'minecraft:water').map(cellOf).filter((cell) => cell !== null);
@@ -1359,13 +1247,10 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			return [CARDINALS[(i + 1) % 4], CARDINALS[(i + 3) % 4]].filter((option) => stepsLeft(option) >= WET_SIDE_MIN)
 				.sort((a, b) => wetAhead(a) - wetAhead(b) || stepsLeft(b) - stepsLeft(a))[0] ?? null;
 		};
-		// Out of its own wet hole the way it came; still in the water when that way is shut, the escape job (escapeWater).
 		const climbOut = async (top, away, label) => {
 			const up = await leg(label, 'travel_to', { x: top.x, y: top.y, z: top.z, retrace: true, tolerance: 3, stopWhenSeen: profile.stopId });
 			if (!up.seen && !up.interrupted && SHUT_WAY.has(up.result?.reasonCode) && afloat()) {
-				// Afloat in its own flooded hole: the escape body job first; still afloat after that, up the water and out onto a step cut beside it.
 				// Swimming first drifts the body off the hole the escape places its step from.
-				// Mid-bob (clear of the water for a sample) the escape cannot start; after the swim it gets its turn.
 				const escapedFirst = inWater();
 				let ended = await escapeWater();
 				if (ended !== null) return ended;
@@ -1380,23 +1265,20 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				maxBlocks: Math.min(MAX_DIG_BLOCKS, STEP_CELLS.stairs_up * (rise + 4)), stopWhenSeen: profile.stopId, discard: DISCARD });
 			const ended = await settle(stair);
 			if (ended !== null || stair.seen || stair.interrupted) return ended;
-			// At the remembered spot's height but still under this ground: a stair top under cover is a 1-wide cut no walk gets out of.
-			// On up until out in the open (OPEN_SKY_REACHED). Not on the way back to the search's own start: that can be under cover itself.
+			// A stair top under cover is a 1-wide cut no walk gets out of: on up until out in the open.
 			if (top === origin || stair.result?.reasonCode !== 'DIG_GOAL_REACHED' || observation?.player?.skyOpen !== false || afloat()) return null;
 			return settle(await leg(`stairs on up ${away.name} to the open sky`, 'dig_to', { pattern: 'stairs_up', y: Math.floor(top.y) + SKY_CLIMB, heading: away.name,
 				maxBlocks: Math.min(MAX_DIG_BLOCKS, STEP_CELLS.stairs_up * (SKY_CLIMB + 4)), stopWhenSeen: profile.stopId, discard: DISCARD }));
 		};
 		const wetHeadings = new Set();
-		// Headings and walks the walk off seen water before the first dig down spent (dryStart): given back to the wet digs
-		// once a dig down has begun, so a later dig that meets water still has its ways off.
+		// Given back to the wet digs once a dig down has begun, so a later dig that meets water still has its ways off.
 		const dryHeadings = new Set();
 		let dryWalks = 0;
 		let depthEscapes = 0;
 		let wetStuck = false;
-		// Where each dig stopped and why: the same stop again on the same spot moves the body off it.
+		// The same stop again on the same spot moves the body off it.
 		const stopsAt = new Set();
-		// Every dig stays inside within: its blocks are capped at the steps the heading has left before the radius
-		// (ServerDigController.stepCells), and at the edge the heading turns toward the start.
+		// Every dig's blocks are capped at the steps the heading has left before the radius (ServerDigController.stepCells).
 		const stepsLeft = (direction) => {
 			const at = bodyAt(observation);
 			const ux = -Math.sin(direction.yaw * Math.PI / 180), uz = Math.cos(direction.yaw * Math.PI / 180);
@@ -1404,14 +1286,13 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			const b = ux * px + uz * pz, c = px * px + pz * pz - within * within;
 			return b * b - c < 0 ? 0 : Math.max(0, Math.floor(-b + Math.sqrt(b * b - c)));
 		};
-		// At the edge: right or left along it when there is room (new ground), else back toward the start.
 		const inward = () => {
 			if (stepsLeft(heading) >= 1) return;
 			const i = CARDINALS.indexOf(heading);
 			const side = [CARDINALS[(i + 1) % 4], CARDINALS[(i + 3) % 4]].filter((option) => stepsLeft(option) >= 2).sort((a, b) => stepsLeft(b) - stepsLeft(a))[0];
 			const before = heading;
 			heading = side ?? nearestCardinal(Math.atan2(-(origin.x - bodyAt(observation).x), origin.z - bodyAt(observation).z) * 180 / Math.PI);
-			// Back the way it came, twice: the line through the radius is dug; nothing new is left on it.
+			// Back the way it came, twice: the line through the radius is dug.
 			reversals = side === undefined && CARDINALS.indexOf(heading) === (CARDINALS.indexOf(before) + 2) % 4 ? reversals + 1 : 0;
 			base = heading; turns = 0;
 		};
@@ -1425,7 +1306,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		let cavePicked = !caveFirst() || profile.ids.has('minecraft:lava') || rock;
 		const waterCells = () => [observation, observation?.sighted, lastSurvey].flatMap((source) => ['blocks', 'veins'].flatMap((section) => Array.isArray(source?.[section]) ? source[section] : []))
 			.filter((row) => row?.blockId === 'minecraft:water').map(cellOf).filter((cell) => cell !== null);
-		// The nearest seen water beside a start on the surface (see DRY_START_NEAR), or undefined.
 		const waterBeside = (at) => waterCells().filter((cell) => cell.y <= at.y + 1 && cell.y >= at.y - DRY_START_BELOW
 			&& Math.hypot(cell.x + 0.5 - at.x, cell.z + 0.5 - at.z) <= DRY_START_NEAR)
 			.sort((a, b) => Math.hypot(a.x + 0.5 - at.x, a.z + 0.5 - at.z) - Math.hypot(b.x + 0.5 - at.x, b.z + 0.5 - at.z))[0];
@@ -1441,8 +1321,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				&& !wet.some((cell) => Math.hypot(cell.x - row.x, cell.y - row.y, cell.z - row.z) <= CAVE_WATER_NEAR))
 				.sort((a, b) => Math.hypot(a.x - here.x, a.y - here.y, a.z - here.z) - Math.hypot(b.x - here.x, b.y - here.y, b.z - here.z));
 		};
-		// Up to CAVE_WALKS walks with build off: a cave with no walking way in costs a few seconds and no pickaxe use. Null
-		// to dig on from wherever the walks left the body (in a cave, lower down), else the search's end.
+		// Build off: a cave with no walking way in costs a few seconds and no pickaxe use.
 		const caveWalks = async (from) => {
 			for (const row of body.known?.(observation)?.sightings ?? []) {
 				if (row?.kind !== 'cave' || ![row.x, row.y, row.z].every(Number.isFinite)) continue;
@@ -1462,20 +1341,19 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				for (const row of caves.values()) if (Math.hypot(row.x - cave.x, row.y - cave.y, row.z - cave.z) <= CAVE_NEAR) row.visited = true;
 				const walk = await leg('walk into a cave', 'travel_to', { x: cave.x + 0.5, y: cave.y, z: cave.z + 0.5, tolerance: 3, build: false, stopWhenSeen: profile.stopId, timeoutMs: CAVE_WALK_MS });
 				const code = walk.result?.reasonCode, arrived = code === 'ARRIVED';
-				// Water on the way in or underfoot: a flooded cave. Back to the dry spot the walks began from and dig there.
+				// Water on the way in or underfoot: a flooded cave.
 				if (!walk.seen && !walk.interrupted && !walk.ended && (WET_WALK_STOPS.has(code) || inWater())) {
 					flooded += 1; tried += 1;
 					body.missPlace?.({ x: cave.x, y: cave.y, z: cave.z, blockId: CAVE_MISS }, 'flooded cave');
 					if (observation?.player?.underWater === true) { const drowning = await surface(); if (drowning !== null) return drowning; }
 					const back = await leg('back out of the flooded cave', 'travel_to', { x: from.x, y: from.y, z: from.z, tolerance: 2, build: false, stopWhenSeen: profile.stopId });
-					// Every return walk is settled: one that stopped for damage or danger carries only its result.
 					const out = await settle(back);
 					if (out !== null) return out;
 					break;
 				}
 				const walked = await settle(walk);
 				if (walked !== null) { caveNote = `; walked into ${entered + (arrived ? 1 : 0)} of ${tried + 1} cave(s) before digging`; return walked; }
-				// A mob met on the way: no more wandering into caves near it; the dig goes on from here.
+				// A mob met on the way: no more wandering into caves near it.
 				if (code === 'HOSTILE_NEAR' || HIT_STOPS.has(code) || FIGHT_STOPS.has(code)) { tried += 1; break; }
 				if (!arrived) { if (!BLOCKED.has(code)) body.missPlace?.({ x: cave.x, y: cave.y, z: cave.z, blockId: CAVE_MISS }, 'no walking way into the cave'); continue; }
 				entered += 1;
@@ -1483,8 +1361,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				lookedAt = bodyAt(observation);
 				if (inside.interrupted || inside.seen || inside.ended) { caveNote = `; walked into ${entered} of ${tried + 1} cave(s) before digging`; return settle(inside); }
 			}
-			// No cave entered: back to where the walks began before digging. A walk that gave up still moved the body, and one
-			// stopped at a pond's edge makes the dig down meet the water.
+			// A walk that gave up still moved the body, and one stopped at a pond's edge makes the dig down meet the water.
 			const stopped = bodyAt(observation);
 			if (tried > 0 && entered === 0 && flooded === 0 && stopped !== null && Math.hypot(stopped.x - from.x, stopped.y - from.y, stopped.z - from.z) > 2) {
 				const back = await leg('back to where the cave walks began', 'travel_to', { x: from.x, y: from.y, z: from.z, tolerance: 1.5, build: false, stopWhenSeen: profile.stopId, timeoutMs: CAVE_WALK_MS });
@@ -1499,11 +1376,9 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		};
 		while (left() >= MIN_LEG_MS) {
 			const at = bodyAt(observation);
-			// Digs that go nowhere (the body under water, every way here wet or refused): move off this spot rather than
-			// try the same few headings again. Only digs count: walling off or a fight in place is not a dig going nowhere.
+			// Only digs count: walling off or a fight in place is not a dig going nowhere.
 			const lastLeg = legs.at(-1), lastHow = lastLeg?.how ?? '';
-			// The start, near a spot where an earlier search's dig down met water, or (for lava) beside water in sight: off it first,
-			// as a player walks away from a lake before digging down, not down into its aquifer.
+			// Off a wet start first, as a player walks away from a lake before digging down, not down into its aquifer.
 			const surfaceStart = at !== null && profile.depth !== null && at.y > profile.depth + CAVE_BAND;
 			const dug = legs.some((entry) => DESCENTS.test(entry.how) || /^tunnel/.test(entry.how));
 			if (dug && dryWalks > 0) {
@@ -1520,8 +1395,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			const wet = lastLeg?.underWater === true || observation?.player?.underWater === true;
 			if (wetDig) miss({ x: Math.floor(at.x), y: Math.floor(at.y + 1e-3), z: Math.floor(at.z) }, WET_SPOT);
 			const atOreDepth = (point) => point !== null && profile.depth !== null && Math.abs(point.y - profile.depth) <= CAVE_BAND;
-			// Flooded at the ore's depth: out of the water where it is (the escape job), then on along this depth, not back up to the surface.
-			// The water often reaches the body a moment after the dig stops: then the next dig or tunnel is the one refused with the body under water.
+			// The water often reaches the body a moment after the dig stops: then the next dig is the one refused under water.
 			const drowned = /^(dig|tunnel)/.test(lastHow) && lastLeg?.underWater === true;
 			// Not for lava (its own band rule stops above the lava level) nor under open sky (a pond at a shallow ore's depth).
 			if ((wetDig || drowned) && wet && atOreDepth(at) && !profile.ids.has('minecraft:lava') && observation?.player?.skyOpen === false && depthEscapes < MAX_ESCAPES) {
@@ -1533,7 +1407,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			}
 			if (wetDig && !wet && atOreDepth(at)) { level = true; counted = legs.length; previous = at; continue; }
 			if ((wetDig || nearWet !== undefined) && wetTunnels < MAX_WET_TUNNELS) {
-				// On open ground, a look round first unless the last one was from here: the walk off goes where it shows land.
+				// On open ground, a look round first: the walk off goes where it shows land.
 				if (observation?.player?.skyOpen === true && observation?.player?.underWater !== true && (ground === null || Math.hypot(ground.at.x - at.x, ground.at.z - at.z) > 4)) {
 					const view = await look(0);
 					if (view.interrupted || view.seen || view.ended) return settle(view);
@@ -1580,10 +1454,8 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 							previous = bodyAt(observation);
 							// Dry rock reached: new ground, so the tunnel is not a dig that went nowhere.
 							if (Math.hypot(previous.x - from.x, previous.z - from.z) >= 2) { previous = null; continue; }
-							// The tunnel went nowhere too: the move off below turns from the way away from the water.
 							heading = away; base = heading; turns = 0;
 						}
-						// A way off that went nowhere: the body moves off this spot (no more digs here).
 						wetTunnels = MAX_WET_TUNNELS; wetStuck = true;
 					}
 					continue;
@@ -1591,11 +1463,9 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			}
 			idle = previous !== null && /^(dig|tunnel)/.test(lastHow) && Math.hypot(at.x - previous.x, at.y - previous.y, at.z - previous.z) < 1 ? idle + 1 : 0;
 			idleWhy = idle > 0 ? `${idle} digs in a row went nowhere` : null;
-			// A dig refused because the body is under water: this spot is wet whatever the heading. Move off at once
-			// (after surfacing) rather than spend breath on more digs here.
+			// A dig refused because the body is under water: this spot is wet whatever the heading.
 			if (legs.findLast((entry) => /^(dig|tunnel)/.test(entry.how))?.underWater === true && /^(dig|tunnel)/.test(lastHow)) { idle = MAX_IDLE_DIGS; idleWhy = 'the body is under water here'; }
-			// Water stopping a dig down is in the ground under this spot (an aquifer, a lake bed): every heading down from
-			// here meets it.
+			// Water stopping a dig down is in the ground under this spot: every heading down from here meets it.
 			if ((counted < legs.length && DESCENTS.test(lastHow) && lastLeg?.reasonCode === 'WATER_AHEAD') || wetStuck) { idle = MAX_IDLE_DIGS; idleWhy = 'water under this spot stops every dig down'; wetStuck = false; }
 			if (counted < legs.length && /^(dig|tunnel)/.test(lastHow) && lastLeg?.state !== 'SUCCEEDED' && typeof lastLeg?.reasonCode === 'string') {
 				const stop = `${Math.floor(at.x)},${Math.floor(at.y + 1e-3)},${Math.floor(at.z)}:${lastLeg.reasonCode}`;
@@ -1618,7 +1488,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				inward();
 				if (stepsLeft(heading) < 4) return handBack('FAILED', 'FIND_NOT_FOUND', `Searched to ${within} blocks from the start`);
 				const from = bodyAt(observation);
-				// In water (its own flooded tunnels), a walk off swims in place: out the way it came instead.
+				// In water, a walk off swims in place: out the way it came instead.
 				const wetSky = inWater() || bobbing() ? skyAbove(from, FLOODED_REACH) : null;
 				const out = wetSky !== null ? await leg('out of the water the way it came', 'travel_to', { x: wetSky.x, y: wetSky.y, z: wetSky.z, retrace: true, tolerance: 3, stopWhenSeen: profile.stopId })
 					: await leg('off this spot', 'travel_to', { yaw: heading.yaw, distance: Math.min(RELOCATE, stepsLeft(heading)), stopWhenSeen: profile.stopId });
@@ -1627,7 +1497,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				if (wetSky !== null && out.result?.state !== 'SUCCEEDED') {
 					ended = await swimUpStair(wetSky, out);
 					if (ended !== null) return ended;
-					// Out onto the step beside its flooded shaft: stairs on up from there, not another dig down into the water.
 					const stepped = bodyAt(observation);
 					if (!afloat() && stepped !== null && stepped.y < wetSky.y - 3) {
 						const up = await leg('stairs up out of the flooded shaft', 'dig_to', { pattern: 'stairs_up', y: Math.floor(wetSky.y),
@@ -1640,7 +1509,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				ended = await escapeWater();
 				if (ended !== null) return ended;
 				previous = bodyAt(observation);
-				// A move off that left the body where it was: digging here again meets the same stop.
 				// A dry step is off the wet spot even when the hop moved less than two blocks.
 				if (Math.hypot(previous.x - from.x, previous.y - from.y, previous.z - from.z) < 2 && (wetSky === null || inWater())) {
 					return handBack('FAILED', 'FIND_BLOCKED', `No way on from here: ${idleWhy ?? 'digs here went nowhere'}, and the move off this spot stopped too (${out.result?.reasonCode ?? out.result?.state})`);
@@ -1654,7 +1522,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			}
 			if (awayFrom !== null) {
 				heading = awayFrom; awayFrom = null; base = heading; turns = 0;
-				// Out of the cave's footprint first: a level tunnel away from it, then the descent goes on from there.
 				inward();
 				if (stepsLeft(heading) < 1) return handBack('FAILED', 'FIND_NOT_FOUND', `Searched to ${within} blocks from the start`);
 				const clear = await leg(`tunnel ${heading.name} away from the cave`, 'dig_to', { pattern: 'tunnel', heading: heading.name, maxBlocks: Math.min(CLEAR_CAVE, tunnelBlocks()), stopWhenSeen: profile.stopId, discard: DISCARD });
@@ -1663,10 +1530,8 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				previous = bodyAt(observation);
 				continue;
 			}
-			// Below an ore's band (a start deep in a cave): stairs up to its depth.
 			if (profile.depth !== null && !profile.ids.has('minecraft:lava') && at.y < profile.depth - CAVE_BAND && descentStops < MAX_DESCENT_STOPS) {
-				// The way the body came down passes that depth: walk back up it, watching for the target, before cutting a
-				// new staircase.
+				// The way the body came down passes that depth: walk back up it before cutting a new staircase.
 				const sky = walkedUp ? null : body.openSky?.() ?? null;
 				if (sky !== null && [sky.x, sky.y, sky.z].every(Number.isFinite) && sky.y >= profile.depth && insideBoundary(sky)
 					&& Math.hypot(sky.x - at.x, sky.z - at.z) <= WALK_BACK_UP) {
@@ -1687,8 +1552,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				if (!['DIG_GOAL_REACHED', 'DIG_LIMIT_REACHED'].includes(outcome.result?.reasonCode)) { descentStops += 1; turn(); }
 				continue;
 			}
-			// Below the lava's tunnel level (steep_down drops two a step and lands a block low, or a cave below): one stair up,
-			// so the tunnel runs over the pools' tops rather than level with them, where their lava flows into the cut.
+			// Below the lava's tunnel level: one stair up, so the tunnel runs over the pools' tops, not level with their lava.
 			if (profile.ids.has('minecraft:lava') && profile.depth !== null && Math.floor(at.y + 1e-3) < profile.depth && descentStops < MAX_DESCENT_STOPS) {
 				inward();
 				if (stepsLeft(heading) < 1) return handBack('FAILED', 'FIND_NOT_FOUND', `Searched to ${within} blocks from the start`);
@@ -1698,7 +1562,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				if (!['DIG_GOAL_REACHED', 'DIG_LIMIT_REACHED'].includes(outcome.result?.reasonCode)) { descentStops += 1; turn(); }
 				continue;
 			}
-			// Cave first, once, before the first dig of this search: never after a dig stopped for a mob or opened a cave.
+			// Cave first, once, before the first dig of this search.
 			if (!cavePicked && profile.depth !== null && !level && at.y > profile.depth + 3) {
 				cavePicked = true;
 				if (!legs.some((entry) => entry.actionType === 'dig_to')) {
@@ -1709,16 +1573,13 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			}
 			if (profile.depth !== null && !level && at.y > profile.depth + 3 && descentStops < MAX_DESCENT_STOPS) {
 				const wetGround = wetSpots().some((spot) => Math.hypot(spot.x + 0.5 - at.x, spot.z + 0.5 - at.z) <= WET_REGION);
-				// A lava find takes the bucket shaft by default (see lavaStairs). With MINEAGEN_LAVA_STAIRS=on it digs stairs, as a player does:
-				// stairs lead back up out of a flood and stop at a cave's lip.
+				// With MINEAGEN_LAVA_STAIRS=on a lava find digs stairs: stairs lead back up out of a flood and stop at a cave's lip.
 				const lava = profile.ids.has('minecraft:lava');
-				// Stairs only as far as the pickaxes last: when they cannot also cover the rest of the depth and the search
-				// there, the rest goes down the cheaper bucket shaft, as a player short of tools does.
+				// Stairs only as far as the pickaxes last; the rest goes down the cheaper bucket shaft.
 				const stairs = lava && profile.depth !== null ? stairBudget(pickaxeUses(observation), Math.floor(at.y + 1e-3) - profile.depth) : Infinity;
 				const short = lava && !lavaShaft() && stairs < STEP_CELLS.steep_down * 2 && water && !wetGround && shaftStops < MAX_SHORT_SHAFTS;
 				const pattern = short || ((!lava || lavaShaft()) && water && descentStops === 0 && !wetGround) ? 'shaft' : 'steep_down';
 				if (short) shaftStops += 1;
-				// At the edge of within, the stairs turn back toward the start and go on down inside it.
 				if (pattern !== 'shaft') {
 					inward();
 					if (stepsLeft(heading) < 1) return handBack('FAILED', 'FIND_NOT_FOUND', `Searched to ${within} blocks from the start`);
@@ -1728,7 +1589,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				const limit = descentCap(pattern);
 				if (pattern === 'steep_down' && Number.isFinite(stairs) && stairs >= STEP_CELLS.steep_down * 2) limit.maxBlocks = Math.min(limit.maxBlocks ?? MAX_DIG_BLOCKS, stairs);
 				const outcome = await leg(`dig ${pattern} to y${profile.depth}`, 'dig_to', { pattern, y: profile.depth, heading: heading.name, ...limit, ...(mobCave ? { throughCaves: false } : {}), stopWhenSeen: profile.stopId, discard: DISCARD });
-				// Stairs that opened into a mob cave: flee the mob, not fight it, then back up the stairs just dug and go down another way.
 				// flee_from is the body's own flight, which the defend reflex stands aside for (a travel_to walk back is paused by it to fight).
 				const mobStop = outcome.result?.reasonCode === 'HOSTILE_NEAR' && !outcome.seen && !outcome.ended && !outcome.interrupted;
 				const here = bodyAt(observation);
@@ -1744,8 +1604,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 					const back = await leg('back up the stairs away from the mob cave', 'travel_to', { x: descentFrom.x, y: descentFrom.y, z: descentFrom.z, retrace: true, tolerance: 3, stopWhenSeen: profile.stopId });
 					const backEnded = await settle(back);
 					if (backEnded !== null) return backEnded;
-					// Neither the flee nor the walk back up got the body away from the cave: digging on from the same exposed
-					// spot is no retreat. The danger goes back to the model.
+					// Digging on from the same exposed spot is no retreat: the danger goes back to the model.
 					const after = bodyAt(observation);
 					if (back.result?.state !== 'SUCCEEDED' && (after === null || after.y < here.y + 3))
 						return handBack('FAILED', 'FIND_DANGER', `Stopped for danger: the stairs opened into a mob cave at y${Math.floor(here.y)} and neither the flee nor the walk back up the stairs got away (${back.result?.reasonCode ?? back.result?.state})`);
@@ -1763,7 +1622,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				if (code === 'CAVE_OPENING') {
 					const cave = await look(25);
 					if (cave.interrupted || cave.seen || cave.ended) return settle(cave);
-					// A cave going down is a way to the depth with no digging: its lowest seen floor.
+					// A cave going down is a way to the depth with no digging.
 					const floor = String(outcome.result?.message ?? '').match(/lowest floor[^-\d]*(-?\d+),\s*(-?\d+),\s*(-?\d+)/i);
 					// Not to a floor with a hostile or water by it: the same rule a cave-first walk keeps.
 					const low = floor === null ? null : { x: Number(floor[1]), y: Number(floor[2]), z: Number(floor[3]) };
@@ -1780,7 +1639,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				turn();
 				continue;
 			}
-			// At depth (or the way down is shut): look once per new spot, then a straight tunnel leg.
 			const here = bodyAt(observation);
 			if (lookedAt === null || Math.hypot(here.x - lookedAt.x, here.y - lookedAt.y, here.z - lookedAt.z) > 12) {
 				lookedAt = here;
@@ -1789,7 +1647,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			}
 			inward();
 			if (exhausted()) return handBack('FAILED', 'FIND_NOT_FOUND', `Searched to ${within} blocks from the start`);
-			// A cave in the target's band nearby comes before more tunnel: walk in and look round it.
 			const cave = [...caves.values()].filter((row) => !row.visited && inBand(row.y) && Math.hypot(row.x + 0.5 - here.x, row.z + 0.5 - here.z) <= CAVE_REACH
 				&& Math.hypot(row.x + 0.5 - origin.x, row.z + 0.5 - origin.z) <= within)
 				.sort((a, b) => Math.hypot(a.x - here.x, a.y - here.y, a.z - here.z) - Math.hypot(b.x - here.x, b.y - here.y, b.z - here.z))[0];
@@ -1804,7 +1661,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				lookedAt = bodyAt(observation);
 				continue;
 			}
-			// Heard lava is a direction: a player digs toward the sound, unless that way already stopped here.
 			const heard = observation?.player?.heardLava;
 			const spot = `${Math.floor(here.x)},${Math.floor(here.y)},${Math.floor(here.z)}`;
 			if (profile.ids.has('minecraft:lava') && heard?.direction !== undefined && SOUND_YAW[heard.direction] !== undefined && Number.isFinite(observation?.player?.yaw)) {
@@ -1824,7 +1680,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			}
 			const after = bodyAt(observation);
 			if (Math.hypot(after.x - here.x, after.z - here.z) < 1) stuck.add(`${spot}:${heading.name}`);
-			// Ore only forms in ore-bearing rock: a leg through mostly other stone (sulfur, dripstone, dirt...) turns.
+			// Ore only forms in ore-bearing rock.
 			const barren = profile.kind === 'block' && !profile.ids.has('minecraft:lava') && oreRockShare(outcome.result?.message) < 0.5;
 			if (['DIG_LIMIT_REACHED', 'DIG_GOAL_REACHED'].includes(code)) { base = heading; turns = 0; }
 			if (!['DIG_LIMIT_REACHED', 'DIG_GOAL_REACHED'].includes(code) || barren) {
@@ -1834,7 +1690,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		}
 		if (!rock) return handBack('TIMED_OUT', 'FIND_BUDGET', 'The search time ran out');
 	}
-	// Not in the rock near here: out to the open sky the body came from, and the surface legs from there.
 	if (rock) {
 		const up = await climbOut();
 		if (up !== null) return up;
@@ -1846,7 +1701,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			minLegMs: MIN_LEG_MS, buildLeg: BUILD_LEG, buildBudget: BUILD_BUDGET });
 	}
 
-	// 3b. Surface: take the high ground in sight once, then straight legs to new ground, looking round after each.
 	const frontier = body.frontier(observation);
 	const high = (frontier?.candidates ?? []).filter((row) => Number.isFinite(row.dy) && row.dy >= HIGH_GROUND_RISE && row.distance <= HIGH_GROUND_RADIUS && row.blocked !== true)
 		.sort((left, right) => right.dy - left.dy)[0];
@@ -1860,7 +1714,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			if (top.interrupted || top.seen || top.ended) return settle(top);
 		}
 	}
-	// Every leg ends on new ground: inside within and newGround blocks from every place a leg already ended.
 	// Legs scale to the radius: a small within still gets straight legs inside it.
 	const legLength = Math.min(SURFACE_LEG, Math.max(MIN_SURFACE_LEG, Math.floor(within / 2)));
 	const newGround = legLength / 2;
@@ -1887,7 +1740,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		const before = cellOfBody(bodyAt(observation));
 		const up = await waterToSurface();
 		if (up !== null) return up;
-		// An ascent carried the body off the heading it was building along: walking legs again from where it came up.
 		if (building && cellOfBody(bodyAt(observation)) !== before) { blocked.clear(); building = false; }
 		if (left() < MIN_LEG_MS) break;
 		const at = bodyAt(observation);
@@ -1897,10 +1749,8 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			for (const name of sea) { blocked.add(name); lastBlock = `open water seen ${name}`; }
 		}
 		if (blocked.has(headingName(yaw)) || !fresh(at, yaw)) {
-			// Turn to the least covered heading that still leads to new ground; none left means the area is searched.
 			const avoid = new Set([...stale(at), ...blocked]);
-			// Walking found no way on: once, let the legs bridge, pillar and tunnel (build) before handing back, while the
-			// search's building budget lasts.
+			// Once, let the legs bridge, pillar and tunnel (build) before handing back, while the building budget lasts.
 			if (avoid.size >= Object.keys(HEADING_YAW).length && blocked.size > 0 && !building && BUILD_BUDGET - built >= MIN_SURFACE_LEG) {
 				building = true;
 				blocked.clear();
@@ -1915,15 +1765,13 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			}
 			yaw = chooseHeading(body.frontier(observation)?.coverage?.headings, null, avoid);
 		}
-		// Toward the nearest wooded land seen, when the leg there is new ground and its heading is not blocked.
 		const wood = woods.filter((row) => Math.hypot(row.x - at.x, row.z - at.z) > 12).sort((a, b) => Math.hypot(a.x - at.x, a.z - at.z) - Math.hypot(b.x - at.x, b.z - at.z))[0];
 		let toWoods = '';
 		if (wood !== undefined) {
 			const toward = HEADING_YAW[headingName(Math.atan2(-(wood.x - at.x), wood.z - at.z) * 180 / Math.PI)];
 			if (!blocked.has(headingName(toward)) && fresh(at, toward)) { yaw = toward; toWoods = ` toward the ${bare(String(wood.biome))} at ${Math.round(wood.x)},${Math.round(wood.z)}`; }
 		}
-		// A surface target is seen from the surface: legs walk round hills rather than tunnel through them (no build),
-		// until walking has no way on from here.
+		// A surface target is seen from the surface: legs walk round hills rather than tunnel through them.
 		if (building && netherCrossing() && BUILD_BUDGET - built < MIN_SURFACE_LEG) return constructionHandBack();
 		let distance = building ? Math.max(MIN_SURFACE_LEG, Math.min(legLength, BUILD_LEG, BUILD_BUDGET - built)) : legLength;
 		const charged = building && netherCrossing();
@@ -1947,12 +1795,9 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			if (stopped !== null) return stopped;
 			after = bodyAt(observation);
 		}
-		// A leg that got nowhere this way (blocked, no route) rules the heading out from here.
 		if (outcome.result?.reasonCode !== 'ARRIVED' && Math.hypot(after.x - from.x, after.z - from.z) < distance / 2) {
 			blocked.add(headingName(yaw));
 			lastBlock = `${outcome.result?.reasonCode ?? outcome.result?.state}: ${String(outcome.result?.message ?? '').slice(0, 160)}`;
-			// Left in water with no bank in sight: out the way the body came, to the last dry spot a leg ended on, before
-			// another heading.
 			const dry = visited.at(-1);
 			if ((observation?.player?.inWater === true || observation?.player?.underWater === true) && retraces < MAX_RETRACES
 				&& Math.hypot(dry.x - after.x, dry.z - after.z) > 3) {
@@ -1965,12 +1810,11 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		}
 		else {
 			visited.push(after);
-			// A build leg that got through builds on that heading while the budget lasts. Headings ruled out at the spot it left
-			// say nothing about this one: each is tried again from here.
+			// Headings ruled out at the spot it left say nothing about this one.
 			blocked.clear();
 			if (!building || BUILD_BUDGET - built < MIN_SURFACE_LEG) building = false;
 		}
-		// One look per new cell: a leg that left the body in the cell it last looked from shows the same view (about 2 s).
+		// One look per new cell: a leg that left the body in the cell it last looked from shows the same view.
 		if (cellOfBody(bodyAt(observation)) !== cellOfBody(lookedFrom)) {
 			const view = await look(0);
 			if (view.interrupted || view.seen || view.ended) return settle(view);

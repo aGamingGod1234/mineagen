@@ -135,8 +135,7 @@ public record GoalTranslationConstraint(List<KillClause> killClauses, List<ItemC
 	private static boolean selectAlternatives(List<List<AllocationRequirement>> clauses,
 			List<InventoryEvidence> evidence, int index, ArrayList<AllocationRequirement> selected) {
 		if (index == clauses.size()) return hasAllocation(evidence, selected);
-		// Only explicit alternatives branch. Interchangeable evidence is matched by capacity,
-		// never permuted, and different alternatives of one clause cannot mix their quotas.
+		// Only explicit alternatives branch; evidence is matched by capacity, and alternatives never mix quotas.
 		for (AllocationRequirement alternative : clauses.get(index)) {
 			selected.add(alternative);
 			boolean satisfied = selectAlternatives(clauses, evidence, index + 1, selected);

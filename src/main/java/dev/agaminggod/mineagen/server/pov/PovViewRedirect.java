@@ -10,18 +10,10 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Answers "where is this player?" for the reads that decide what its client is sent, so an operator in a POV session
- * receives chunks, entities, sounds, particles, block cracks and explosions around the agent instead of its body.
- *
- * <p>The mixins only replace reads that feed the client view: the chunk tracking centre, entity tracking distance,
- * chunk send order and the per-player distance checks for broadcast effects. The body's own chunk ticket is untouched
- * because {@code ChunkMap.updatePlayerStatus} and {@code ChunkMap.move} register it with the distance manager through
- * {@code SectionPos.of(player)}, the body's real section, which no mixin here redirects. So the body's area stays
- * loaded and ticking, mobs still spawn around it, and the body stays exactly as vulnerable as before.
- *
- * <p>Every helper returns the vanilla value when {@link PovViewAnchors#hasAnchor} is false, which costs one map lookup.
- * {@link PovViewAnchors#anchor} is empty when the agent is offline, removed or in another dimension; the view then
- * falls back to the body rather than pointing into a different level.
+ * Answers "where is this player?" for the reads that decide what its client is sent, so a POV operator receives the
+ * world around the agent. Only view reads are redirected: the body's chunk ticket still uses its real section
+ * ({@code SectionPos.of(player)}), so its area stays loaded and it stays as vulnerable as before. Without an anchor
+ * (agent offline or in another level) every helper returns the vanilla value.
  */
 public final class PovViewRedirect {
 	private static final LongAdder ANCHORED_VIEWER_ADDS = new LongAdder();
@@ -87,11 +79,7 @@ public final class PovViewRedirect {
 		return anchorOf(viewer) == entity;
 	}
 
-	/**
-	 * Squared distance used to decide whether an explosion packet reaches this player. Explosions use the nearer of
-	 * body and agent rather than replacing the body: the packet also carries the knockback the body's client applies,
-	 * and the client already culls effects that are far from its camera.
-	 */
+	/** The nearer of body and agent: an explosion packet also carries the knockback the body's client applies. */
 	public static double nearestDistanceSqr(ServerPlayer player, Vec3 point, double bodyDistanceSqr) {
 		ServerPlayer anchor = anchorOf(player);
 		return nearestDistanceSqr(bodyDistanceSqr, point, anchor == null ? null : anchor.position());
@@ -103,10 +91,8 @@ public final class PovViewRedirect {
 	}
 
 	/**
-	 * Adds every anchored player to {@code viewers}, the list {@code ChunkMap.tick} re-evaluates every tracked entity
-	 * against. Vanilla only re-evaluates a player when its own body changes section or it sends a move packet; an
-	 * operator's body stands still, so without this entities near a moving agent, or in chunks that finished sending,
-	 * would not appear until they moved themselves.
+	 * Vanilla re-evaluates entity tracking only for a player whose body moved; an operator's body stands still, so
+	 * anchored players join {@code viewers} or entities near a moving agent would not appear.
 	 */
 	public static void addAnchoredViewers(List<ServerPlayer> players, List<ServerPlayer> viewers) {
 		for (int index = 0; index < players.size(); index++) {

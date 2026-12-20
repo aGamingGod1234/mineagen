@@ -11,10 +11,8 @@ test('do_step escape runs the escape body action with a 60 s default and never r
 	const plain = normalizeMinecraftToolCall('do_step', { verb: 'escape', target: {}, why: 'drowning in the flooded stairs' });
 	assert.deepEqual([plain.kind, plain.actionType, plain.arguments], ['start_action', 'escape', { timeoutMs: 60_000 }]);
 	assert.equal(plain.step.why, 'drowning in the flooded stairs');
-	// No target and no why: still one call, not a rejection.
 	const bare = normalizeMinecraftToolCall('do_step', { verb: 'escape' });
 	assert.deepEqual([bare.actionType, bare.arguments, bare.step.why], ['escape', { timeoutMs: 60_000 }, 'get out safely']);
-	// Arguments escape does not take are dropped and reported.
 	const extra = normalizeMinecraftToolCall('do_step', { verb: 'escape', target: { x: 3, z: 4, timeoutMs: 1 }, why: 'out' });
 	assert.deepEqual(extra.arguments, { timeoutMs: 60_000 });
 	assert.deepEqual(Object.keys(toolAdjustments(extra)).sort(), ['target.timeoutMs', 'target.x', 'target.z']);

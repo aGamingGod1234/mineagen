@@ -259,7 +259,6 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	interface ChildProcess {
 		boolean isAlive();
 
-		/** The exit code once the process has exited, when the platform reports one. */
 		default java.util.OptionalInt exitCode() {
 			return java.util.OptionalInt.empty();
 		}
@@ -622,17 +621,11 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	}
 
 	synchronized void tick(boolean bridgeAuthenticated, String authenticatedLaunchId, long sessionGeneration) {
-		// The legacy verification overload predates the coordinator readiness gate. Keep
-		// it source-compatible for isolated supervisor tests; production uses the
-		// explicit readiness-aware overload below.
+		// Kept for isolated supervisor tests; production uses the readiness-aware overload below.
 		tick(bridgeAuthenticated, authenticatedLaunchId, sessionGeneration, true);
 	}
 
-	/**
-	 * Advances supervision with the authenticated bridge's reconciliation boundary.
-	 * Authentication proves transport ownership only; candidate generations are not
-	 * promoted until the coordinator has also reconciled its catalog and roster.
-	 */
+	/** Authentication proves transport ownership only; a candidate is promoted once it has also reconciled catalog and roster. */
 	synchronized void tick(
 			boolean bridgeAuthenticated,
 			String authenticatedLaunchId,
@@ -643,11 +636,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 				coordinatorReady, coordinatorReady, true, false);
 	}
 
-	/**
-	 * Production startup also reports whether the prepared bridge is listening.
-	 * Owned launch begins as soon as that endpoint exists. Operators that own an
-	 * external coordinator disable auto-start explicitly.
-	 */
+	/** Owned launch begins as soon as the prepared bridge is listening. */
 	synchronized void tickWithBridgeListener(
 			boolean bridgeAuthenticated,
 			String authenticatedLaunchId,
@@ -713,9 +702,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 			exitNoticedEpochMs = 0L;
 			boolean startupCrash = candidateStartupCrash(exited.exitCode(), coordinatorReconciled);
 			queueTermination(detachChild());
-			// The owned child launched and then crashed on its own: for a candidate that is a candidate defect even before it
-			// reported ready. Signal/OOM kills and late deaths are environmental and stay retryable, like auth timeouts,
-			// OS start failures and missing prerequisites.
+			// A candidate that crashes on its own is defective even before ready; signal/OOM kills and late deaths stay retryable.
 			recordFailure(now, "COORDINATOR_EXITED", "Coordinator process exited unexpectedly", "process", startupCrash);
 		}
 
@@ -1270,12 +1257,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 		}
 	}
 
-	/**
-	 * Returns every runtime root that may contain an ownership record for this
-	 * server. The installed game-local root is retained for upgrades, while the
-	 * selected external package root covers packageRoot migrations without ever
-	 * broadening cleanup beyond known roots.
-	 */
+	/** Every known runtime root that may hold this server's ownership record; cleanup never goes beyond them. */
 	private synchronized List<Path> orphanRuntimeRoots() {
 		return ownershipRoots(gameDirectory);
 	}
@@ -1326,7 +1308,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 		for (Map.Entry<String, String> override : launchEnvironmentOverrides.entrySet()) {
 			environment.put(override.getKey(), override.getValue());
 		}
-		// Lean model input is the default since the Oct 29 A/B (same goals, ~27% fewer input tokens); ARENA_LEAN_INPUT=0 turns it off.
+		// Lean model input is on by default; ARENA_LEAN_INPUT=0 turns it off.
 		environment.putIfAbsent("ARENA_LEAN_INPUT", "1");
 		configureVoiceProviderCredential(prepared.root(), environment);
 		ProviderApiKeyStore.configureEnvironment(prepared.root(), environment);
@@ -1404,9 +1386,8 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	static final long EXIT_CODE_WAIT_MS = 6_000L;
 
 	/**
-	 * An exit that is the coordinator's own failure: an ordinary error exit code (1-127; 128+ and negative codes are
-	 * signals, OOM kills and Windows status codes). When no code is known yet, a coordinator that never reconciled
-	 * failed as a candidate; one that had reconciled and then vanished is not attributed to the candidate.
+	 * The coordinator's own failure: exit code 1-127 (128+ and negative codes are signals, OOM kills, Windows status).
+	 * With no code yet, only a coordinator that never reconciled is blamed.
 	 */
 	static boolean candidateStartupCrash(java.util.OptionalInt exitCode, boolean reconciled) {
 		if (exitCode.isPresent()) return exitCode.getAsInt() >= 1 && exitCode.getAsInt() <= 127;

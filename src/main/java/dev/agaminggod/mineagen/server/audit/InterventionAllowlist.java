@@ -5,9 +5,8 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * The only commands a run can see and still be autonomous, identified by the parsed Brigadier node path: one token
- * per parsed node, a literal as its text and an argument as {@code <name:raw text>}. Everything else that parses, by
- * anyone, is an intervention. This is deliberately not an attempt to work out who a command helped.
+ * The only commands a run can see and stay autonomous, by parsed Brigadier node path (a literal as its text, an
+ * argument as {@code <name:raw text>}). Everything else that parses, by anyone, is an intervention.
  */
 public final class InterventionAllowlist {
 	private static final String ROOT = AgentControlCommandBuilder.ROOT;

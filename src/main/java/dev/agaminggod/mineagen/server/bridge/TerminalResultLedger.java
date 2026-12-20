@@ -16,12 +16,8 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
- * Retains terminal action results until the authenticated coordinator acknowledges them.
- *
- * <p>The ledger is deliberately independent of action execution. A result is retained after
- * the physical action has been cleaned up, so reconnect replay can never execute the action a
- * second time. Session ownership is only a delivery hint; closing a session fences that hint
- * and makes the result eligible for the next session.</p>
+ * Retains terminal action results until the coordinator acknowledges them. Independent of execution, so reconnect
+ * replay never runs an action twice; closing a session makes its results eligible for the next one.
  */
 final class TerminalResultLedger {
 	private static final int MAX_PENDING_RESULTS = 4_096;
@@ -37,7 +33,6 @@ final class TerminalResultLedger {
 		goalFences.put(agentId, new GoalFence(goalRevision, logicalGoalId));
 	}
 
-	/** Retains every trusted terminal result until acknowledgement or global FIFO retirement. */
 	synchronized boolean retain(ServerActionResult result) {
 		Objects.requireNonNull(result, "result must not be null");
 		GoalFence current = goalFences.get(result.agentId());

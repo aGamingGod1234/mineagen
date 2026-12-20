@@ -27,7 +27,6 @@ export class DeathRecorder {
 
 	constructor({ now = Date.now } = {}) { this.#now = now; }
 
-	/** Remembers a live observation's body facts for the agent (normalized protocol observation). */
 	observe(agentId, observation, atMs = observation?.observedAtEpochMs ?? this.#now()) {
 		const player = observation?.player;
 		if (!agentId || observation?.ready !== true || !player || player.dead === true || !finite(atMs)) return;

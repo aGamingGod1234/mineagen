@@ -5,9 +5,8 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Persistent voice settings for one agent. When {@code explicitSpeed} is false the voice worker applies the
- * automatic assignment's pacing for {@code voice.auto.v1}; other selected IDs keep the worker's default pace.
- * {@code speed} is then the unused default.
+ * Persistent voice settings for one agent. Without {@code explicitSpeed}, {@code speed} is unused: the worker paces
+ * {@code voice.auto.v1} by its automatic assignment and other IDs at its default.
  */
 public record VoiceProfile(String profileId, String tone, double speed, int radius, boolean explicitSpeed) {
 	public static final String DEFAULT_PROFILE_ID = "voice.auto.v1";
@@ -17,12 +16,10 @@ public record VoiceProfile(String profileId, String tone, double speed, int radi
 	private static final Set<String> SUPPORTED_TONES = Set.of(
 			"neutral", "warm", "excited", "serious", "dramatic", "whisper", "robotic", "angry");
 
-	/** Settings with a chosen speed, which is sent to the voice worker as an override. */
 	public VoiceProfile(String profileId, String tone, double speed, int radius) {
 		this(profileId, tone, speed, radius, true);
 	}
 
-	/** Settings that leave pacing to the selected profile. */
 	public static VoiceProfile inheritingSpeed(String profileId, String tone, int radius) {
 		return new VoiceProfile(profileId, tone, DEFAULT_SPEED, radius, false);
 	}

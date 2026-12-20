@@ -5,9 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
-/**
- * Allows one problem per agent per window, including alternating errors with changing coordinates.
- */
+/** Allows one problem per agent per window, including alternating errors with changing coordinates. */
 final class FailureChatThrottle {
 	static final long WINDOW_MILLIS = 30_000L;
 	private static final int MAX_ENTRIES = 256;

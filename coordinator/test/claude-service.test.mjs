@@ -642,7 +642,6 @@ test('pending Claude steers are superseded and built at the next tool boundary',
 		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 		const turn = agent.act('Goal: survive.', { goalRevision: 0, executeTool: async () => ({ state: 'OK' }) });
 		await waitFor(() => release !== undefined);
-		// Threat/damage events while the model is still deciding its first action.
 		const steers = [
 			agent.steer('obsolete threat snapshot', { goalRevision: 0 }),
 			agent.steer('obsolete damage snapshot', { goalRevision: 0 }),

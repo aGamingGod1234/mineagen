@@ -1,14 +1,8 @@
 package dev.agaminggod.mineagen.server.runtime;
 
 /**
- * The body's clock: milliseconds of game time, 50 per server tick. Action timeouts, stall limits, controller deadlines
- * and reported action durations read it, so they keep their nominal length at 20 TPS, stretch with a lagging server
- * (a 20 s dig gets its 400 ticks of digging, not 20 s of wall time at 10 TPS) and shrink with {@code /tick rate}.
- *
- * <p>It starts at the wall time of the first server tick it sees and adds 50 ms per tick after that, so at a steady
- * 20 TPS it stays close to the wall clock. It is not a timestamp: anything sent to the coordinator as an epoch time
- * (observedAtEpochMs, completedAtEpochMs, latency timelines) keeps reading {@link System#currentTimeMillis()}.
- * Before any server tick (unit tests, a stopped server) it reads the wall clock.
+ * The body's clock: game-time milliseconds, 50 per server tick, so action timeouts stretch with a lagging server and
+ * shrink with {@code /tick rate}. Not a timestamp: epoch times sent to the coordinator read the wall clock.
  */
 public final class GameClock {
 	public static final long MS_PER_TICK = 50L;
@@ -44,7 +38,7 @@ public final class GameClock {
 		}
 	}
 
-	/** Game time in milliseconds (see the class comment); the wall clock while no server ticks. */
+	/** Game time in milliseconds; the wall clock while no server ticks. */
 	public static long nowMs() {
 		long value = nowMs;
 		return value == Long.MIN_VALUE ? System.currentTimeMillis() : value;

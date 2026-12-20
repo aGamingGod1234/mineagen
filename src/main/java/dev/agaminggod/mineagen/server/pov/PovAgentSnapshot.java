@@ -34,10 +34,7 @@ import net.minecraft.world.item.component.WrittenBookContent;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 
-/**
- * Everything the POV payloads need from one agent at one tick. Stacks are private copies (never live inventory
- * references) so a snapshot can be kept as the "last sent" baseline and diffed with {@link ItemStack#matches}.
- */
+/** One agent at one tick for the POV payloads; stacks are copies, so a snapshot can serve as the "last sent" baseline. */
 public record PovAgentSnapshot(
 		int entityId,
 		ResourceKey<Level> dimension,
@@ -140,7 +137,6 @@ public record PovAgentSnapshot(
 		);
 	}
 
-	/** One end tick's common copies; inventory-screen visibility is a separate lazy projection. */
 	static final class Frame {
 		private final Map<ServerPlayer, Captured> agents = new IdentityHashMap<>();
 
@@ -193,7 +189,6 @@ public record PovAgentSnapshot(
 				List.of(), Optional.empty(), Optional.empty(), lastKnown.pose.asDead());
 	}
 
-	/** True when the state payload (vitals, inventory, effects, menu descriptor, body identity) must be resent. */
 	public boolean stateDiffers(PovAgentSnapshot previous) {
 		return previous == null
 				|| entityId != previous.entityId
@@ -204,7 +199,6 @@ public record PovAgentSnapshot(
 				|| !sameMenuDescriptor(menu, previous.menu);
 	}
 
-	/** True when this snapshot has an open menu whose contents the client does not have yet. */
 	public boolean menuDiffers(PovAgentSnapshot previous) {
 		if (menuContents.isEmpty()) return false;
 		return previous == null || previous.menuContents.isEmpty() || !menuContents.get().sameAs(previous.menuContents.get());
@@ -225,10 +219,7 @@ public record PovAgentSnapshot(
 		return true;
 	}
 
-	/**
-	 * Durations are compared in whole seconds so a running effect resends at most once per second instead of every
-	 * tick, which keeps the HUD countdown honest without a per-tick payload.
-	 */
+	/** Durations compare in whole seconds, so a running effect resends once a second, not every tick. */
 	public static boolean sameEffects(List<MobEffectInstance> left, List<MobEffectInstance> right) {
 		if (left.size() != right.size()) return false;
 		for (int index = 0; index < left.size(); index++) {
@@ -277,10 +268,8 @@ public record PovAgentSnapshot(
 	}
 
 	/**
-	 * Copy for the wire: drops nested contents and pages that the HUD and mirrored screens never render.
-	 * Bundle entries stay, in order with their counts and the selected index, because vanilla draws them and
-	 * scrolls through them; each entry is stripped the same way, since the bundle's weight limit bounds item
-	 * counts, not the size of a contained book or shulker's payload.
+	 * Drops nested contents and pages the screens never render. Bundle entries stay (vanilla draws them), each stripped
+	 * the same way, since a bundle's weight limit bounds counts, not a contained book's size.
 	 */
 	public static ItemStack wireStack(ItemStack stack) {
 		if (stack.isEmpty()) return ItemStack.EMPTY;
@@ -414,11 +403,8 @@ public record PovAgentSnapshot(
 	}
 
 	/**
-	 * Vanilla only sends the title in ClientboundOpenScreenPacket, which Carpet's fake connection discards, so the
-	 * title is rebuilt from the menu: the first non-player container names itself when it is a block entity or entity
-	 * (chests, barrels, shulkers, furnaces, hoppers, brewing stands, chest minecarts and boats, custom names
-	 * included); double and ender chests use their vanilla keys; container-less work stations use the vanilla title
-	 * key for their menu type; anything else falls back to the agent's own name.
+	 * Carpet's fake connection discards ClientboundOpenScreenPacket, the only carrier of the title, so it is rebuilt
+	 * from the menu, falling back to the agent's own name.
 	 */
 	private static Component menuTitle(ServerPlayer agent, AbstractContainerMenu menu, MenuType<?> type) {
 		for (int index = 0; index < menu.slots.size(); index++) {
