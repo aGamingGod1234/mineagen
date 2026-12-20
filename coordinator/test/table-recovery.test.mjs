@@ -16,8 +16,9 @@ const full = () => ({
 	})) },
 });
 
-test('manual recovery is opt-in and requires a successful break with an identified table drop and no room', () => {
-	assert.equal(getSwitch('nether.tableRecovery', {}).value, false);
+test('manual recovery is on unless switched off and requires a successful break with an identified table drop and no room', () => {
+	assert.equal(getSwitch('nether.tableRecovery', {}).value, true);
+	assert.equal(getSwitch('nether.tableRecovery', { MINEAGEN_NETHER_TABLE_RECOVERY: 'off' }).value, false);
 	assert.equal(getSwitch('nether.tableRecovery', { MINEAGEN_NETHER_TABLE_RECOVERY: 'on' }).value, true);
 	assert.equal(manualTableDrop(mine, null, receipt), uuid);
 	assert.equal(manualTableDrop({ kind: 'sequence', actions: [mine, travel] }, 0, receipt), uuid);
