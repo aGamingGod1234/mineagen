@@ -56,8 +56,7 @@ test('checkpoint batch scores earned targets only, keeps inherited and missing o
 	assert.deepEqual(score.inherited, ['iron_pickaxe']);
 	assert.equal(score.deaths, 2);
 	assert.deepEqual(scoreGame(null, ['fortress']), { known: false, why: 'no report', targets: { fortress: null }, deaths: null, stopReason: null });
-	// A game that failed before any gameplay was observed: run-long's fallback timeline has every milestone unreached, no
-	// deaths and no start. It is unknown, not a played game with 0 targets and 0 deaths.
+	// A game that failed before any gameplay was observed is unknown, not a played game with 0 targets and 0 deaths.
 	const fallback = { measurementStatus: 'UNAVAILABLE', timeline: { startedAt: null, milestones: [{ id: 'fortress', reached: false, elapsedMs: null }], deaths: [] } };
 	assert.equal(scoreGame(fallback, ['fortress']).known, false);
 	assert.equal(scoreGame({ ...fallback, measurementStatus: 'INCOMPLETE' }, ['fortress']).known, false);

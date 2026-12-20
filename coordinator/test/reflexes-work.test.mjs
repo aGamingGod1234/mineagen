@@ -131,8 +131,6 @@ test('hot-floor contact can arm an exit without pretending the body is on fire',
   assert.equal(rule.do.type, 'leave_fire');
 });
 
-// CRIT-LEASE-1: reflex holds and urgent waits move the program's work lease from one account, so together they never
-// move it past the executor's own 2 x timeout bound.
 test('reflex holds and an urgent wait share one lease account: the lease moves out by at most the program timeout', async () => {
 	const extensions = [];
 	const sent = [];

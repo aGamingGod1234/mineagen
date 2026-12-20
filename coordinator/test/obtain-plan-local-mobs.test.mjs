@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { planObtain } from '../src/obtain-plan.mjs';
 
-// NE-END-1's bow and arrows: string and feathers come from the common mobs (spiders, chickens), not from mobs that live
+// Bow and arrows: string and feathers come from the common mobs (spiders, chickens), not from mobs that live
 // only in villages or jungles, unless one of those is in view.
 
 const kills = (ids, count, seen = [], held = new Map()) => planObtain({ ids, count }, { held, seen: new Set(seen) }).needs

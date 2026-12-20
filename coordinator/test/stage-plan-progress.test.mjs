@@ -28,7 +28,7 @@ test('a look that sees none of a lit frame\'s inside keeps it lit; a look at its
  const unseen = (n) => Array.from({ length: n }, (_, i) => [200 + i, -52, 33, 'unseen']);
  const read = (o) => ['frame:lit', 'frame:10'].map(check => evaluatePlanCheck(check, o, known).ok);
  rememberPlanFacts(known, sample(T0, frame({})));
- // The 6 Dec side glance: edge-on, all 6 inside cells and 6 obsidian hidden.
+ // A side glance: edge-on, all 6 inside cells and 6 obsidian hidden.
  const glance = sample(T0 + 1, frame({ obsidian: 4, missing: unseen(6), unseenInterior: 6, lit: false }));
  assert.equal(rememberPlanFacts(known, glance), false);
  assert.deepEqual(read(glance), [true, true]);
