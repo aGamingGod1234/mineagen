@@ -203,23 +203,23 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'stock.foodFloor', env: 'MINEAGEN_FOOD_FLOOR', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Surface stock once: 8 fresh games of 25 Nov left the Nether for food in 3 of 5 saves and entered it with no food 14 of 20 times; the route now holds a food-points and wood minimum before the descent and the portal; off is the A/B off arm.',
 		readers: ['coordinator/src/skill-fits.mjs foodFloorOn (per call)', 'coordinator/src/obtain-runner.mjs gatherNeed (per call)'] }),
-	// coordinator/src/native-tool-runtime.mjs #portalStockGate: per call.
+	// coordinator/src/system1/habits.mjs #portalStockGate: per call.
 	entry({ name: 'stock.portalGate', env: 'MINEAGEN_PORTAL_STOCK_GATE', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A walk into a lit Overworld portal while the route still asks for the surface food or wood minimum runs that obtain instead (twice per life at most); a refusal the model could repeat was walked past 16 of 17 times (#268); off leaves the minimum as route advice.',
-		readers: ['coordinator/src/native-tool-runtime.mjs #portalStockGate (per call)'] }),
+		readers: ['coordinator/src/system1/habits.mjs #portalStockGate (per call)'] }),
 	entry({ name: 'kit.netherEntry', env: 'MINEAGEN_NETHER_KIT', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Mine the full armour set on the iron trip and stock or equip the required shield, armour and cooked food before each Overworld portal crossing.',
-		readers: ['coordinator/src/kit-habit.mjs netherKitEnabled (per call)', 'coordinator/src/native-tool-runtime.mjs #netherKitGate (per call)', 'coordinator/src/skill-fits.mjs routeLine (per call)'] }),
-	// coordinator/src/native-tool-runtime.mjs #descentStockGate: per call.
+		readers: ['coordinator/src/kit-habit.mjs netherKitEnabled (per call)', 'coordinator/src/system1/habits.mjs #netherKitGate (per call)', 'coordinator/src/skill-fits.mjs routeLine (per call)'] }),
+	// coordinator/src/system1/habits.mjs #descentStockGate: per call.
 	entry({ name: 'stock.descentGate', env: 'MINEAGEN_DESCENT_STOCK_GATE', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A call that leaves the Overworld surface for the mine (dig or walk below y 48, an obtain of kit iron, obsidian or lava, a find for lava or ore) while the route still asks for the food minimum before going down runs that obtain instead (twice per life at most, with a stone pickaxe held); 6 of 7 fresh games of 27 Nov went down with 1-8 food and built the portal underground, where stock.portalGate is off; off leaves the minimum as route advice.',
-		readers: ['coordinator/src/native-tool-runtime.mjs #descentStockGate (per call)'] }),
+		readers: ['coordinator/src/system1/habits.mjs #descentStockGate (per call)'] }),
 	// coordinator/src/skill-fits.mjs doorOn(environment): per call (routeLine, the PORTAL_LIT hint).
-	// coordinator/src/native-tool-runtime.mjs #netherKitGate, #portalStockGate: per call.
+	// coordinator/src/system1/habits.mjs #netherKitGate, #portalStockGate: per call.
 	// coordinator/src/minecraft-agent-workspace.mjs and goal-spec-translator.mjs: per workspace and per goal.
 	entry({ name: 'portal.door', env: 'MINEAGEN_PORTAL_DOOR', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'At a lit Overworld portal the bot crosses with the food it carries: it cooks raw meat it holds when a furnace is at hand, takes one capped try at meat animals in view only when it carries no food, and keeps the full iron and shield check, which lets go after one failed errand. 14 of 14 first frames on 6 Dec were left within 18 minutes for the food floors.',
-		readers: ['coordinator/src/skill-fits.mjs doorOn (per call)', 'coordinator/src/native-tool-runtime.mjs #prepareNetherKit, #portalStockGate (per call)', 'coordinator/src/minecraft-agent-workspace.mjs #prepare (per workspace)', 'coordinator/src/goal-spec-translator.mjs (per goal)'] }),
+		readers: ['coordinator/src/skill-fits.mjs doorOn (per call)', 'coordinator/src/system1/habits.mjs #prepareNetherKit, #portalStockGate (per call)', 'coordinator/src/minecraft-agent-workspace.mjs #prepare (per workspace)', 'coordinator/src/goal-spec-translator.mjs (per goal)'] }),
 	// Read inside resolveOne for each PREP_RULES member, and by coordinator/src/minecraft-agent-workspace.mjs #prepare.
 	entry({ name: 'prep.rulesOff', env: 'MINEAGEN_PREP_RULES_OFF', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'Turns the Nether preparation rules off as one group (stock.foodFloor, stock.portalGate, stock.descentGate, kit.netherEntry, kit.ironTripArmour) and drops the kit sentence from the in-game instructions, for an A/B of the rules together.',
@@ -290,10 +290,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'end.fallCatch', env: 'MINEAGEN_END_FALL_CATCH', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Arms default-end-fall in the End: a fall of 4+ blocks places the water bucket below. End knock-off room, 10 runs a side: 60 of 60 throws caught against 0 of 60, deaths 0 against 30 (#277). off drops the rule; the equal-priority tie-break for falling rules stays in the mod.',
 		readers: ['coordinator/src/reflexes.mjs dimensionReflexes (per call)'] }),
-	// coordinator/src/native-tool-runtime.mjs #endBucketFirst: per call.
+	// coordinator/src/system1/habits.mjs #endBucketFirst: per call.
 	entry({ name: 'end.bucketHotbar', env: 'MINEAGEN_END_BUCKET_HOTBAR', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'In the End, a body command from an idle body first swaps a water bucket stored in slots 9-35 onto the hotbar, where the fall catch can place it. off leaves the bucket where it is.',
-		readers: ['coordinator/src/native-tool-runtime.mjs #endBucketFirst (per call)'] }),
+		readers: ['coordinator/src/system1/habits.mjs #endBucketFirst (per call)'] }),
 	// coordinator/src/dragon-fight-facts.mjs endCrystalFact(..., environment): per call.
 	entry({ name: 'end.highDescent', env: 'MINEAGEN_END_HIGH_DESCENT', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Feet above y75 in the End, the crystal fact adds how to come down a built column: dig_to shaft to the ground, no water poured on the top. In End games, 5 of 6 descents from y95+ died, each after a pour on the top or a sideways dig. off leaves the advice out.',
