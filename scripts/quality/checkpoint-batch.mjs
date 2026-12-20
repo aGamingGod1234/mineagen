@@ -45,6 +45,8 @@
 // its machine to the next queued game: { "advancement": "nether/obtain_blaze_rod" }, { "items": { "minecraft:ender_pearl": 12 } }
 // or { "stallMinutes": 30 } (no new advancement, item kind or dimension for that long); see lib/stop-when.mjs. Without it
 // every game plays its whole window. A target not reached by an answered game scores as unobserved, not as a miss.
+// "card": { "file": "/card.json", "new": ARM, "old": ARM } plays the batch under a test card and starts no new game once
+// its verdict is in (see the card section below and lib/game-card.mjs).
 // "startStall": { "minutes": 12, "actions": 15 } (plan-wide, joined to any stopWhen) stops a game whose model finished
 // fewer actions than that in its first minutes (a sign-in out of allowance, failing turns): it scores unknown, its folder
 // moves to OUT/games/ID.stalled-N, and it is played again on the next sign-in, up to "startStallRetries" times (default 2).
@@ -73,7 +75,9 @@ import { BUNDLE_PATHS, boat, createMachine, destroyMachine, download, extendMach
 import { readArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
 import { canStart, codexHomes, expandPlan, healthSplits, loseGame, moveWithPartners, nextGame, pairSplits, restartStalled, routeGame, scoreGame, summarize, summaryText } from './lib/checkpoint-batch-core.mjs';
+import { gameCardLine, gameCardProblems, gameCardWatch } from './lib/game-card.mjs';
 import { gameFolderHealth, healthText } from './lib/model-health.mjs';
+import { loadCard, planText } from './verdict.mjs';
 import { probeSettings, probeSignIn, readingText } from './lib/signin-health.mjs';
 
 const USAGE = 'Usage: checkpoint-batch.mjs --plan PLAN.json --out FRESH_DIR [--dry-run] [--no-signin-probe] | --score OUT_DIR';
@@ -174,6 +178,19 @@ if (Object.values(plan.savepoints).some(point => point.fresh)) for (const [name,
 	if (launcher.includes("'World level.dat'")) throw new Error(`arm ${name}: its launcher at ${arm.ref} reads a fresh world's spawn before the server saves it (buried starts); merge main into it first`);
 }
 const keepsWorlds = plan.keepWorld === true || Boolean(recordingKit);
+// "card": { "file": "/card.json", "new": ARM, "old": ARM } plays the batch under a test card (verdict.mjs plan CARD.json
+// prints its cost): after every pass the games are judged in planned order, and once the card stops no new game starts.
+// Running games finish and are scored, but not counted. The verdict goes to verdict.json, the end of summary.txt and
+// verdict-lock.json (lib/game-card.mjs).
+let card = null;
+if (plan.card !== undefined) {
+	let json;
+	try { json = await loadCard(plan.card?.file); } catch (error) { throw new Error(`plan.card: ${error.message}`); }
+	const problems = gameCardProblems(json, plan, { newArm: plan.card.new, oldArm: plan.card.old });
+	if (problems.length) throw new Error(`plan.card:\n  ${problems.join('\n  ')}`);
+	card = { json, newArm: plan.card.new, oldArm: plan.card.old };
+	console.log(planText(json).text);
+}
 if (/^rbpool/.test(plan.name ?? '')) throw new Error('plan.name must not start with rbpool: the warm-pool guard deletes unleased rbpool machines');
 if (args.includes('--dry-run')) {
 	// The arm's commit as the games will record it (ARENA_BUILD_COMMIT), so a dry run shows what each game will say it played.
@@ -195,6 +212,7 @@ if (listedVms.length) {
 if (existsSync(out) && (await readdir(out)).length) throw new Error(`${out} is not empty: use a fresh folder`);
 await mkdir(path.join(out, 'games'), { recursive: true });
 await mkdir(path.join(out, 'pkg'), { recursive: true });
+if (card) await writeFile(path.join(out, 'card.json'), `${JSON.stringify(card.json, null, 1)}\n`);
 const log = async line => { const text = `${new Date().toISOString()} ${line}`; console.log(text); await appendFile(path.join(out, 'batch.log'), `${text}\n`).catch(() => {}); };
 // launchedAuth: the sign-in hash each running game was launched with, kept out of state.json.
 const authShas = authFiles.map(sha), launchedAuth = new Map();
@@ -736,7 +754,10 @@ async function writeSummary(dir, s) {
 
 const machines = state.machines;
 
-const noMoreGames = () => stopped || existsSync(path.join(out, 'STOP')) || !canStart(Date.now(), plan) || !nextGame(games);
+// The card's verdict, re-read after every pass; once it stops, the batch starts no new game.
+const cardRun = card ? gameCardWatch({ card: card.json, newArm: card.newArm, oldArm: card.oldArm, out, log }) : null;
+const cardReached = () => cardRun?.reached() ?? false;
+const noMoreGames = () => stopped || cardReached() || existsSync(path.join(out, 'STOP')) || !canStart(Date.now(), plan) || !nextGame(games);
 // plan.drain "delete": every machine is deleted once it has no further game and its sign-in is off (idle machines bill
 // in full). Otherwise only the machines this batch created are deleted, at the end; listed (reused) ones are kept.
 const deletes = vm => plan.drain === 'delete' || vm.created;
@@ -959,11 +980,12 @@ try {
 	}
 	// A failed local write (a full disk) is retried next pass; the state in memory is complete.
 	await save().then(() => writeSummary(out, state)).catch(error => log(`could not write the state: ${error.message}`));
+	if (cardRun && !aborted) await cardRun.update().catch(error => log(`card verdict failed: ${error.message}`));
 	const running = machines.some(m => m.game && !m.lost);
 	// With no live machine left, a queued game can never start (spares are made only to replace a machine as it is lost
 	// or fails to be made): the batch ends instead of waiting for the deadline.
 	const usable = machines.some(m => !m.lost && !m.deleted);
-	const startable = usable && !stopped && !meterLow && !allSlow() && !existsSync(path.join(out, 'STOP')) && canStart(Date.now(), plan) && nextGame(games);
+	const startable = usable && !stopped && !cardReached() && !meterLow && !allSlow() && !existsSync(path.join(out, 'STOP')) && canStart(Date.now(), plan) && nextGame(games);
 	if (aborted || (!running && !startable)) break;
 	await new Promise(resolve => { wake = resolve; setTimeout(resolve, POLL_MS); });
 	}
@@ -1019,6 +1041,14 @@ await Promise.all(machines.filter(m => m.id !== 'none' && !m.deleted).map(async 
 for (const g of games.filter(g => g.state === 'running')) g.state = 'not finished';
 state.endedAt = new Date().toISOString();
 await save().then(() => writeSummary(out, state)).catch(error => log(`could not write the final state: ${error.message}`));
+if (cardRun) {
+	// The last pass's games are in: read once more unless the card already stopped (a stopped verdict never changes).
+	await cardRun.update().catch(error => log(`card verdict failed: ${error.message}`));
+	const report = cardRun.report({ notStarted: games.filter(g => g.state === 'not started').length });
+	await writeFile(path.join(out, 'verdict.json'), `${JSON.stringify(report, null, 2)}\n`).catch(error => log(`could not write verdict.json: ${error.message}`));
+	await appendFile(path.join(out, 'summary.txt'), `${gameCardLine(report, card.json)}\n`).catch(() => {});
+	await log(gameCardLine(report, card.json));
+}
 await log(`batch ended; machines not deleted: ${machines.filter(m => m.id !== 'none' && !m.deleted).map(m => `${m.id}${m.lost ? ' (lost)' : ''}${m.created ? '' : ' (listed, kept)'}${holds(m) ? ` (kept: copy the recordings and world from the run folder named in run.log of ${[m.heldGame, ...(m.uncopied ?? []), ...(m.heldDirs ?? [])].filter(Boolean).map(d => `~/ck/games/${d}`).join(', ')}, then delete it)` : ''}`).join(' ') || 'none'}`);
 // state.json keeps signInRemoved for every machine; one still holding a sign-in is named here and fails the run.
 const signedIn = machines.filter(m => m.id !== 'none' && !m.deleted && !m.signInRemoved && !['not found', 'deleted'].includes(m.gone));

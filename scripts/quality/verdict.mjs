@@ -382,7 +382,7 @@ const STOPPED = new Set(['PASS', 'FAIL', 'WORSE', 'HOPELESS', 'INCONCLUSIVE']);
 const lockFile = options => path.join(options.source, 'verdict-lock.json');
 // The card's hash covers the milestone it names (metric.target), so the key needs no --target.
 const lockKey = (options, card) => `${cardHash(card)} ${options.newArm} ${options.oldArm}`;
-async function readLock(options, card) {
+export async function readLock(options, card) {
 	if (!(await stat(options.source)).isDirectory()) return null;
 	const locks = await readFile(lockFile(options), 'utf8').then(JSON.parse, () => ({}));
 	return locks[lockKey(options, card)] ?? null;

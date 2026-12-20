@@ -123,7 +123,9 @@ if [ -f "$FAKE_BOAT_ROOT/EARLY" ]; then
   echo "{\\"measurementStatus\\":\\"INCOMPLETE\\",\\"operatorStop\\":$stop,\\"timeline\\":{\\"startedAt\\":1795290758148,\\"playedMs\\":60000,\\"stopReason\\":\\"ENDED_EARLY:INTERRUPTED_SIGTERM\\",\\"milestones\\":[{\\"id\\":\\"fortress\\",\\"reached\\":true,\\"elapsedMs\\":120000}],\\"deaths\\":[]}}" > "$dir/report/long-run.json"
   echo "exit 0 $(date -Is)" > "$dir/done"; exit 0
 fi
-echo '{"measurementStatus":"INCOMPLETE","timeline":{"startedAt":1795290758148,"playedMs":60000,"stopReason":"WALL_CLOCK_BUDGET","milestones":[{"id":"fortress","reached":true,"elapsedMs":120000}],"deaths":[{"cause":"lava"}]}}' > "$dir/report/long-run.json"
+# A MISS-ARM file makes every game of that arm end without reaching the fortress.
+reached=true; [ -f "$FAKE_BOAT_ROOT/MISS-$2" ] && reached=false
+echo '{"measurementStatus":"INCOMPLETE","timeline":{"startedAt":1795290758148,"playedMs":60000,"stopReason":"WALL_CLOCK_BUDGET","milestones":[{"id":"fortress","reached":'$reached',"elapsedMs":120000}],"deaths":[{"cause":"lava"}]}}' > "$dir/report/long-run.json"
 echo "exit 0 $(date -Is)" > "$dir/done"
 `;
 
