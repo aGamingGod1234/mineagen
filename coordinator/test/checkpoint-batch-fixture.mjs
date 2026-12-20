@@ -40,6 +40,11 @@ case $cmd in
         dec=\${dec//"[c]k/game.sh "/"$F/$id/[c]k/game.sh "}
         dec=\${dec//"pgrep -f 'ck/game.sh "/"pgrep -f '$F/$id/ck/game.sh "}
       fi
+      # A WAVE file makes every game check wait until no game of this batch is still running, so every game started in
+      # one pass is seen done in the same later pass: a whole wave comes home together, as games that play their window do.
+      if [ -f "$F/WAVE" ] && [[ "$dec" == *'then echo RUNNING; elif test -f'* ]]; then
+        for i in $(seq 1 3000); do pgrep -f "$F/bx_[^/]*/[c]k/game.sh " >/dev/null || break; sleep 0.02; done
+      fi
       o=$(cd "$F/$id" && HOME="$F/$id" bash /dev/fd/3 3<<< "$dec"); rc=$?
     else
       o=$(cd "$F/$id" && HOME="$F/$id" bash -c "$c"); rc=$?

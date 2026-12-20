@@ -8,6 +8,11 @@
 import { readLock, readPairs, writeLock } from '../verdict.mjs';
 import { cardHash, cardProblems, judgeSequence, makeRule, stopped } from './sequential.mjs';
 
+// The whole numbers scoreGame (lib/checkpoint-batch-core.mjs) writes for every known game, which a count card can judge.
+const COUNT_FIELDS = ['deaths', 'playedMinutes', 'calls', 'decisionP50Ms'];
+// stopWhen keys that end a game as answered (QUESTION_ANSWERED in lib/stop-when.mjs), not as a stall.
+const ANSWERING_STOPS = ['advancement', 'items', 'carried'];
+
 /** Problems with a card for a checkpoint plan: the card's own, then its arms, milestone and planned pairs. */
 export function gameCardProblems(card, plan, { newArm, oldArm }) {
 	const problems = cardProblems(card);
@@ -19,10 +24,16 @@ export function gameCardProblems(card, plan, { newArm, oldArm }) {
 	}
 	const metric = card.metric ?? {};
 	if (metric.kind !== 'count' && !metric.target) problems.push('a checkpoint card names the milestone it is judged on in metric.target');
+	if (metric.kind === 'count' && metric.field !== undefined && !COUNT_FIELDS.includes(metric.field)) problems.push(`metric.field ${JSON.stringify(metric.field)} is not a count a game scores (${COUNT_FIELDS.join(', ')})`);
 	const both = Object.entries(plan.savepoints ?? {}).filter(([, point]) => !point.arms || (point.arms.includes(newArm) && point.arms.includes(oldArm)));
 	if (!both.length) problems.push('no save point plays both card arms');
 	if (metric.kind !== 'count' && metric.target) for (const [name, point] of both) {
 		if (!(point.targets ?? []).includes(metric.target)) problems.push(`save point ${name} does not score ${metric.target}: add it to its targets`);
+		// A game stopped once its question is answered scores every milestone it had not reached as unknown, so with a
+		// question that comes before the card's milestone the only known pairs left would be misses against misses.
+		// A stall stop (stallMinutes, startStall) is fine: it does not score as answered.
+		const question = Object.keys(point.stopWhen ?? plan.stopWhen ?? {}).filter(key => ANSWERING_STOPS.includes(key));
+		if (question.length) problems.push(`save point ${name} stops a game once its stopWhen ${question.join(' and ')} question is answered, which leaves ${metric.target} unknown in every game that answers it first: drop that stopWhen while the card is played (stallMinutes may stay)`);
 	}
 	const plannedPairs = both.reduce((total, [, point]) => total + (point.repeats ?? 0), 0);
 	if (Number.isInteger(card.maxPairs) && plannedPairs < card.maxPairs) problems.push(`the plan has ${plannedPairs} pairs, fewer than the card's maxPairs ${card.maxPairs}: add repeats, or lower maxPairs`);
@@ -35,9 +46,14 @@ export function gameCardWatch({ card, newArm, oldArm, out, log = () => {} }) {
 	let final = null, latest = null;
 	const update = async () => {
 		if (final) return final;
-		// A verdict locked earlier on this folder (a restarted runner) stands.
+		// The batch refuses a folder that is not empty, so a lock found here was written by `verdict.mjs judge` run on the
+		// live folder, which read the same summary.json in the same order: its verdict stands, and the batch stops on it.
 		const lock = await readLock({ source: out, newArm, oldArm }, card);
-		if (lock) { final = { ...lock.result, at: lock.at, gamesAfter: 0 }; return final; }
+		if (lock) {
+			final = { ...lock.result, at: lock.at };
+			await log(`card ${hash}: ${final.verdict} after ${final.pairs} pairs (${final.wins} won, ${final.losses} lost), locked by verdict.mjs judge; starting no new game`);
+			return final;
+		}
 		const pairs = await readPairs(out, { newArm, oldArm, metric: card.metric });
 		const result = judgeSequence(rule, pairs.map(pair => pair.outcome));
 		latest = { ...result, pending: pairs.pending ?? null, pairsRead: pairs.length };
