@@ -19,6 +19,7 @@ import { howto, howtoHoldings } from './howto.mjs';
 import { manualTableDrop, recoveredBreak, recoverTable } from './table-recovery.mjs';
 import { getSwitch } from './switches.mjs';
 import { Habits } from './system1/habits.mjs';
+import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolAdjustments, toolResultContent, UNSEARCHABLE_BLOCKS, withAdjustments } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
 // Slots per menu page obtain's loot step asks for: one chest row.
@@ -75,13 +76,10 @@ const EXPIRED = Symbol('expired');
 // escape is the emergency step: like fight and flee it may borrow the body from a program paused for a danger decision.
 const PAUSED_PROGRAM_DANGER_ACTIONS = new Set(['fight_target', 'flee_from', 'escape']);
 const GUARD_DEFENSIVE_ACTIONS = new Set(['fight_target', 'flee_from', 'block_with_shield', 'use_item', 'respawn']);
-/** A night's wait in a hole: about 575 s from dusk to dawn at 20 ticks a second. */
 const GUARD_OVERRIDE_KINDS = new Set(['action', 'start_action', 'run_program', 'sequence', 'lookAround', 'gather', 'find', 'obtain', 'repair_inventory', 'finish']);
 // A direct model body command takes the body from a firing reflex. Starting a program does not: the program pauses under it.
 // replace_action is one too; it yields in its own branch, once the replacement is accepted and before the old action is cancelled.
 const REFLEX_YIELD_KINDS = new Set(['action', 'start_action', 'sequence', 'lookAround', 'gather', 'find', 'obtain', 'repair_inventory']);
-// end.bucketHotbar: body calls that may wait for the End bucket move first, the inventory actions that never do, and
-// the most moves that do not succeed per goal before it stops trying.
 const STOOD_STILL_KINDS = new Set(['action', 'start_action', 'run_program', 'sequence', 'lookAround', 'gather', 'find', 'obtain', 'repair_inventory']);
 const BODY_SEEN_VERBS = new Set(['travel_to', 'dig_to']);
 const STEP_RUNNING_NOTE = 'End your turn: the step runs on its own and you are woken when it ends or the body stops it, or for danger your reflexes did not handle, chat or death.';
@@ -190,6 +188,7 @@ export class NativeToolRuntime {
 	#planNeeds;
 	/** System 1 habits that run before the model's order (system1/habits.mjs). */
 	#habits;
+	#orders = new OrderLedger({ now: () => this.#stepNow() });
 	#programExecutor;
 	#programRuns = new Map();
 	#programResults = new Map();
@@ -902,7 +901,7 @@ export class NativeToolRuntime {
 		// Explicit resource ids and words from the model's own active plan steps also select remembered sightings.
 		const vocabulary = this.#planVocabulary?.(record, ownedSource?.world?.worldId ?? null) ?? null;
 		const recentlySeen = this.#occupancy.recentlySeen?.(record.agentId, ownedSource, record, vocabulary);
-		return this.#withLastFailure(record, deliver, reservation, { ...view, ...(leftBehind.length === 0 ? {} : { leftBehind }), ...(ownStairs.length === 0 ? {} : { ownStairs }), ...(descent === null ? {} : { descent }), ...(recentlySeen == null ? {} : { recentlySeen }) });
+		return this.#withLastFailure(record, deliver, reservation, { ...view, ...(leftBehind.length === 0 ? {} : { leftBehind }), ...(ownStairs.length === 0 ? {} : { ownStairs }), ...(descent === null ? {} : { descent }), ...(recentlySeen == null ? {} : { recentlySeen }), ...this.#orders.view(record.agentId, record.goalRevision) });
 	}
 
 	/**
@@ -1203,7 +1202,7 @@ export class NativeToolRuntime {
 		}
 		if (request.tool.kind === 'cancel_action') {
 			this.#holdCancelGate(record, request.tool);
-			return this.#cancelAction(record, request.tool);
+			return this.#cancelAction(record, request.tool, { by: 'model' });
 		}
 		if (request.tool.kind === 'notebook' || request.tool.kind === 'query_memory' || request.tool.kind === 'task_memory') return this.#memory(request, record);
 		if (request.tool.after !== undefined) return this.#executeAfter(request, record, lifecycleGeneration);
@@ -1344,7 +1343,7 @@ export class NativeToolRuntime {
 		const { step, reflexes: entries, ...tool } = request.tool;
 		const reflexes = entries === undefined ? null : await this.#setReflexes(record, entries);
 		const background = tool.kind === 'start_action';
-		const entry = { goalRevision: record.goalRevision, verb: step.verb, ...(step.seen === undefined ? {} : { seen: step.seen }), intentId: null, actionId: null, seenWoken: false };
+		const entry = { goalRevision: record.goalRevision, verb: step.verb, ...(step.seen === undefined ? {} : { seen: step.seen }), intentId: null, actionId: null, seenWoken: false, orderId: null };
 		if (!background) this.#steps.set(record.agentId, entry);
 		// An emergency arrives mid-step (drowning under a dig, a skeleton during travel): escape stops the running body
 		// action itself instead of being refused as busy, which would cost the model a cancel call first.
@@ -1354,17 +1353,18 @@ export class NativeToolRuntime {
 		let replaced = null;
 		if (running !== undefined && running.goalRevision === record.goalRevision && running.cancelling !== true && running.engineActionId === undefined) {
 			const expectedEpoch = this.#actionCancellationEpoch(record, running);
-			const cancelled = await this.#cancelAction(record, { kind: 'cancel_action', actionId: running.actionId, goalRevision: running.goalRevision });
+			const cancelled = await this.#cancelAction(record, { kind: 'cancel_action', actionId: running.actionId, goalRevision: running.goalRevision }, { by: 'escape' });
 			if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while stopping the step escape replaces');
 			if (!TERMINAL_ACTION_STATES.has(cancelled.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'escape needs the running step to be stopped first');
 			replaced = replacementReceipt(cancelled, running.actionId);
 		}
+		entry.orderId = this.#orders.beginStep(record.agentId, { goalRevision: record.goalRevision, verb: step.verb, target: tool.arguments ?? null, why: step.why });
 		let result;
 		try { result = await this.#executeTool({ ...request, tool }, record, lifecycleGeneration); }
-		catch (error) { throw reflexes === null ? error : Object.assign(error, { reflexes }); }
+		catch (error) { this.#orders.end(record.agentId, entry.orderId, { error }); throw reflexes === null ? error : Object.assign(error, { reflexes }); }
 		finally { if (this.#steps.get(record.agentId) === entry) this.#steps.delete(record.agentId); }
+		const admitted = this.#orders.called(record.agentId, entry.orderId, result, background && RUNNING_ACTION_STATES.has(result?.state) && typeof result?.actionId === 'string', tool.kind === 'action' ? this.#actions.get(record.agentId) : null);
 		if (result === null || typeof result !== 'object') return result;
-		const admitted = background && RUNNING_ACTION_STATES.has(result.state) && typeof result.actionId === 'string';
 		if (admitted) await this.#beginStep(record, entry, result.actionId, step);
 		const { seen: _seen, ...shown } = step;
 		return { ...result, step: { ...shown, ...(admitted ? { started: true, next: STEP_RUNNING_NOTE } : {}) }, ...(reflexes === null ? {} : { reflexes }), ...(replaced === null ? {} : { replacedAction: replaced }) };
@@ -1385,8 +1385,8 @@ export class NativeToolRuntime {
 	/** Follows the step's action (and each keepGoing leg after it) and retires the step when the last one ends. */
 	#watchStepEnd(record, entry) {
 		const active = this.#actions.get(record.agentId);
-		if (active === undefined || active.actionId !== entry.actionId || active.goalRevision !== entry.goalRevision) { void this.#retireStep(record, entry); return; }
-		active.result.then(async () => {
+		if (active === undefined || active.actionId !== entry.actionId || active.goalRevision !== entry.goalRevision) { void this.#retireStep(record, entry, entry.orderId === null ? {} : { result: this.#actionStatus({ ...record, goalRevision: entry.goalRevision }, entry.actionId) }); return; }
+		active.result.then(async (result) => {
 			// A keepGoing chain decides its next leg from this leg's result; the step goes on while a leg of its chain runs.
 			if (active.legChain !== undefined) await active.legChain.decision;
 			const next = this.#actions.get(record.agentId);
@@ -1395,12 +1395,13 @@ export class NativeToolRuntime {
 				this.#watchStepEnd(record, entry);
 				return;
 			}
-			await this.#retireStep(record, entry);
-		}, () => this.#retireStep(record, entry));
+			await this.#retireStep(record, entry, { result });
+		}, (error) => this.#retireStep(record, entry, { error }));
 	}
 
-	async #retireStep(record, entry) {
+	async #retireStep(record, entry, ended = {}) {
 		if (this.#stepRuns.get(record.agentId) === entry) this.#stepRuns.delete(record.agentId);
+		this.#orders.end(record.agentId, entry.orderId, ended);
 		if (this.#taskPlan === null || entry.intentId === null) return;
 		try { await this.#taskPlan(record, { kind: 'task_plan', operation: 'retire_intent', actionId: entry.intentId }); }
 		catch { /* a changed goal already retired it */ }
@@ -1516,7 +1517,7 @@ export class NativeToolRuntime {
 		const chain = this.#legChains.get(record.agentId);
 		chain.replied = true;
 		const expectedEpoch = this.#actionCancellationEpoch(record, active);
-		const cancelled = await this.#cancelAction(record, { actionId: active.actionId, goalRevision: record.goalRevision });
+		const cancelled = await this.#cancelAction(record, { actionId: active.actionId, goalRevision: record.goalRevision }, { by: 'model' });
 		if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while stopping the keepGoing leg');
 		if (!TERMINAL_ACTION_STATES.has(cancelled.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'The keepGoing leg must stop before this call runs');
 		this.#trace('native_keep_going_replied', { agentId: record.agentId, goalRevision: record.goalRevision, actionId: active.actionId, legs: chain.legs, state: cancelled.state });
@@ -1672,7 +1673,7 @@ export class NativeToolRuntime {
 
 	async #replaceAction(request, record, blockingRun, yieldFiring = null) {
 		const expectedEpoch = this.#actionCancellationEpoch(record, this.#actions.get(record.agentId));
-		const cancelled = await this.#cancelWithYield(record, request.tool, yieldFiring, { blockingRun });
+		const cancelled = await this.#cancelWithYield(record, request.tool, yieldFiring, { blockingRun, by: 'model' });
 		if (cancelled.interruptedBy !== undefined) return cancelled;
 		if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while cancelling the replaced action');
 		// Any authoritative terminal result releases the old action, even if it beat the cancel to the server.
@@ -2697,13 +2698,14 @@ export class NativeToolRuntime {
 		}
 	}
 
-	async #cancelAction(record, tool, { invalidateProgram = true, blockingRun = null, beforeCancel = null } = {}) {
+	async #cancelAction(record, tool, { invalidateProgram = true, blockingRun = null, beforeCancel = null, by = null } = {}) {
 		const actionMap = [this.#actions, this.#communications].find((actions) => actions.get(record.agentId)?.actionId === tool.actionId);
 		const active = actionMap?.get(record.agentId);
 		const rejected = this.#operationRejection(record, { ...tool, kind: 'cancel_action' });
 		if (rejected !== null) throw codedError(rejected.code, rejected.message);
 		// The cancel goes on from here, with no await before it is sent: a replace's yield starts now and reaches the bridge first.
 		beforeCancel?.();
+		this.#orders.cancelling(record.agentId, this.#stepRuns.get(record.agentId), tool.actionId, by);
 		this.#answerLegChain(record, tool.actionId);
 		active.cancelling = true;
 		active.cancellationUncertain = false;
@@ -3862,6 +3864,7 @@ export class NativeToolRuntime {
 	}
 
 	async #disposeOnce(agentId, reason) {
+		this.#orders.disposing(agentId, [this.#stepRuns.get(agentId), this.#steps.get(agentId)], reason, FORGET_REASONS.test(String(reason)));
 		this.#obtainPlaced.get(agentId)?.approaches.splice(0);
 		this.#executionEpochs.set(agentId, this.#executionEpoch(agentId) + 1);
 		const spatialWrites = this.#spatialWrites.get(agentId) ?? 0;

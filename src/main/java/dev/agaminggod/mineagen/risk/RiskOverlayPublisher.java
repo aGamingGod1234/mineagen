@@ -18,10 +18,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 
-/**
- * Sends the watched agent's risk view to players who spectate it (vanilla spectator camera) or watch/take it over
- * through a POV session, twice a second and only when it changed. Presentation only.
- */
+/** Sends the watched agent's risk view to its spectators and POV viewers twice a second, only on change. */
 public final class RiskOverlayPublisher {
 	static final int INTERVAL_TICKS = 10;
 	static final double RANGE = 24.0D;
@@ -82,7 +79,7 @@ public final class RiskOverlayPublisher {
 		for (LivingEntity entity : nearby) {
 			if (rows.size() >= RiskOverlayPayload.MAX_ROWS) break;
 			RiskAssessment.Assessment assessment = RiskAssessment.assess(agent, entity);
-			// Rounded so tiny per-tick movements do not resend an unchanged label.
+			// Rounded so tiny movements do not resend an unchanged label.
 			rows.add(new RiskOverlayPayload.Row(entity.getId(), (float) Math.round(assessment.risk()), assessment.active()));
 		}
 		return new RiskOverlayPayload(agent.getId(), rows);

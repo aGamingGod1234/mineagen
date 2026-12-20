@@ -12,7 +12,7 @@ import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Deterministic, human-readable identity shared by fake players, UI, chat, and skins. */
+/** Deterministic, readable identity shared by fake players, UI, chat and skins. */
 public final class AgentIdentity {
 	private static final int PLAYER_NAME_LIMIT = 16;
 	private static final Pattern PUBLIC_NAME = Pattern.compile("^[A-Za-z][A-Za-z0-9_]{0,15}$");
@@ -23,7 +23,6 @@ public final class AgentIdentity {
 	private AgentIdentity() {
 	}
 
-	/** Compatibility formatter for call sites that do not yet carry the stable agent ID. */
 	public static String displayName(AgentProfile profile) {
 		Objects.requireNonNull(profile, "profile must not be null");
 		return profile.userName().map(AgentIdentity::canonicalPublicName)
@@ -36,17 +35,16 @@ public final class AgentIdentity {
 		return playerName(id, profile);
 	}
 
-	/** Returns the readable tag shown above a spawned player, without changing its safe technical name. */
+	/** The readable tag shown above a spawned player; its technical name is unchanged. */
 	public static String displayNameTag(AgentProfile profile) {
 		Objects.requireNonNull(profile, "profile must not be null");
 		String modelLabel = AgentModelNames.tagName(profile.provider(), profile.model());
 		if (profile.userName().isEmpty()) return modelLabel;
 		String storedName = profile.userName().orElseThrow();
 		String base = defaultPublicName(profile.provider(), profile.model());
-		// Names allocated before the trailing-separator trim are stored as e.g. "Claude_Sonnet_4_".
+		// Older allocations kept a trailing separator, e.g. "Claude_Sonnet_4_".
 		if (sameIdentity(canonicalPublicName(storedName), base)) return modelLabel;
-		// Registry-created profiles persist an allocated technical name in userName,
-		// including collision suffixes. Recover the label without renaming the player.
+		// userName holds the allocated technical name with any collision suffix; recover the label from it.
 		int suffixStart = storedName.length();
 		while (suffixStart > 0 && Character.isDigit(storedName.charAt(suffixStart - 1))) suffixStart--;
 		String suffix = storedName.substring(suffixStart);
@@ -75,7 +73,7 @@ public final class AgentIdentity {
 		return canonicalPublicName(AgentModelNames.displayName(provider, model));
 	}
 
-	/** Converts a requested label into the stable Minecraft profile name. Visible labels stay separate. */
+	/** The stable Minecraft profile name for a requested label; visible labels stay separate. */
 	public static String canonicalPublicName(String requested) {
 		String source = Objects.requireNonNull(requested, "requested name must not be null").strip();
 		StringBuilder safe = new StringBuilder(Math.min(source.length(), PLAYER_NAME_LIMIT));
@@ -102,7 +100,7 @@ public final class AgentIdentity {
 		return safe.toString();
 	}
 
-	/** Allocates the shortest stable suffix without leaking a UUID into the public name. */
+	/** Shortest stable suffix, never a UUID in the public name. */
 	public static String allocatePublicName(String requested, Collection<String> unavailableNames) {
 		String base = canonicalPublicName(requested);
 		Set<String> unavailable = new HashSet<>();
@@ -155,7 +153,6 @@ public final class AgentIdentity {
 				.orElseGet(() -> defaultPublicName(profile.provider(), profile.model()));
 	}
 
-	/** Returns Minecraft's deterministic offline UUID for the exact technical player name. */
 	public static UUID offlinePlayerUuid(String technicalName) {
 		String checkedName = Objects.requireNonNull(technicalName, "technicalName must not be null");
 		return UUID.nameUUIDFromBytes(("OfflinePlayer:" + checkedName).getBytes(StandardCharsets.UTF_8));
@@ -181,7 +178,7 @@ public final class AgentIdentity {
 		return safe.substring(0, Math.min(6, safe.length())) + AgentVisualIdentity.normalizedVariant(variant);
 	}
 
-	/** The immediately preceding readable/hash transport name, retained only for one-time body migration. */
+	/** The previous readable/hash transport name, kept only for one-time body migration. */
 	public static String legacyReadablePlayerName(AgentId id, AgentProfile profile) {
 		Objects.requireNonNull(id, "id must not be null");
 		Objects.requireNonNull(profile, "profile must not be null");
@@ -192,13 +189,12 @@ public final class AgentIdentity {
 		return identity + "_" + String.format(Locale.ROOT, "%08X", id.value().hashCode());
 	}
 
-	/** All deployed technical handles that may still own an agent's connected body or playerdata. */
+	/** Every deployed technical handle that may still own an agent's body or playerdata. */
 	public static List<String> legacyPlayerNames(AgentId id, AgentProfile profile) {
 		Objects.requireNonNull(id, "id must not be null");
 		Objects.requireNonNull(profile, "profile must not be null");
 		List<String> names = new java.util.ArrayList<>(List.of(legacyReadablePlayerName(id, profile)));
-		// Agents saved without a public name used the model label. Public-name migration fills in the name,
-		// so keep that original handle discoverable from the migrated profile across later reloads.
+		// Agents saved without a public name used the model label; keep that handle findable after migration.
 		if (profile.userName().isPresent()) {
 			AgentVisualIdentity.Resolved visual = profile.visualIdentity();
 			names.add(recognizablePlayerCode(visual.shortModelLabel(), visual.individualVariant())

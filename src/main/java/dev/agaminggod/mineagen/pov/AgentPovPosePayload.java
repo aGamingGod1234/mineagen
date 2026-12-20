@@ -7,11 +7,9 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
 /**
- * Exact look, pose and position of the watched agent, sent at the end of every server tick (after physics) so the
- * view is not quantised to entity packets. Vanilla entity tracking broadcasts players every second tick, before
- * that tick's physics, and the client then lerps over three more ticks; a takeover camera that waited for that
- * trailed the operator's input by several hundred milliseconds. {@code inputSequence} is the last operator frame
- * applied before this pose (0 when none), so the client can measure its input round trip.
+ * The watched agent's exact look, pose and position, sent after physics every server tick: vanilla tracking sends
+ * players every second tick and the client lerps, which made a takeover camera trail input by hundreds of ms.
+ * {@code inputSequence} is the last operator frame applied (0 for none), for measuring the input round trip.
  */
 public record AgentPovPosePayload(long sessionId, float yaw, float pitch, float attackStrength, int flags,
 		double x, double y, double z, int inputSequence)

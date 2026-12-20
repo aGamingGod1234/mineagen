@@ -12,9 +12,8 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * Measures entity tracking range from an operator's POV agent instead of its body. The agent is at distance zero, so
- * it is always in range of its own viewers; the visibility check is also forced for it because the client camera
- * sits on that entity. The chunk check ({@code isChunkTracked}) reads the stored view, which is already agent-centred.
+ * Measures entity tracking range from an operator's POV agent. The agent itself is forced visible because the client
+ * camera sits on it; the chunk check reads the stored view, already agent-centred.
  */
 @Mixin(targets = "net.minecraft.server.level.ChunkMap$TrackedEntity")
 abstract class ChunkMapTrackedEntityPovMixin {

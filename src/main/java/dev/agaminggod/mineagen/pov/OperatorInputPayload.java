@@ -6,10 +6,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
-/**
- * Continuous takeover input, sent every client tick. {@code sequence} increases with every frame of a session so
- * the server can ignore stale or reordered frames.
- */
+/** Continuous takeover input, every client tick; {@code sequence} rises per frame so stale frames are ignored. */
 public record OperatorInputPayload(
 		long sessionId,
 		int sequence,
@@ -22,7 +19,7 @@ public record OperatorInputPayload(
 ) implements CustomPacketPayload {
 	public static final int HELD_JUMP = 1;
 	public static final int HELD_SNEAK = 2;
-	/** Sprint request: the sprint key, or one frame for a forward double-tap. The server latches sprint itself. */
+	/** The sprint key, or one frame for a forward double-tap; the server latches sprint itself. */
 	public static final int HELD_SPRINT = 4;
 	public static final int HELD_ATTACK = 8;
 	public static final int HELD_USE = 16;

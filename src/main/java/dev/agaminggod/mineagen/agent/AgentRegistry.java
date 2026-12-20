@@ -106,8 +106,7 @@ public final class AgentRegistry {
 				pendingConversationWakeAgents, "pendingConversationWakeAgents must not be null"
 		));
 		LinkedHashMap<AgentId, AgentRecord> recovered = new LinkedHashMap<>();
-		// Saved aliases are seeded first and own their selectors: aliases generated below never reuse or
-		// overwrite them. Two agents generating the same selector makes it ambiguous, so neither gets it.
+		// Saved aliases are seeded first and own their selectors; a selector two agents generate goes to neither.
 		Set<AgentId> snapshotIds = new java.util.HashSet<>();
 		for (AgentRecord record : snapshot.records()) snapshotIds.add(record.agentId());
 		LinkedHashMap<String, AgentId> legacyAliases = new LinkedHashMap<>();
@@ -134,8 +133,7 @@ public final class AgentRegistry {
 				throw new AgentDomainException("DUPLICATE_AGENT_ID", "Duplicate agent ID in snapshot: " + revised.agentId());
 			}
 		}
-		// Persisted aliases keep historical selectors that can no longer be derived from the migrated profile,
-		// such as a collision-renamed agent's original readable handle. A current public name always wins.
+		// Persisted aliases keep selectors the migrated profile no longer derives; a current public name always wins.
 		Set<String> publicNames = new java.util.HashSet<>();
 		for (AgentRecord record : recovered.values()) {
 			record.profile().userName().ifPresent(name -> publicNames.add(name.toLowerCase(Locale.ROOT)));
@@ -229,7 +227,7 @@ public final class AgentRegistry {
 		return create(provider, model, reasoning, serviceTier, userName, gameMode, nowEpochMs, List.of());
 	}
 
-	/** Creates an agent while reserving live GameProfile names from the same server namespace. */
+	/** Reserves live GameProfile names from the same server namespace. */
 	public synchronized AgentRecord create(
 			String provider,
 			String model,
@@ -458,10 +456,7 @@ public final class AgentRegistry {
 		return revised;
 	}
 
-	/**
-	 * Makes a still-dead agent's continuation durable, so a restart respawns it into its unfinished goal.
-	 * Only applies while the goal revision is unchanged; a stop, steer or replacement since then wins.
-	 */
+	/** Makes a dead agent's respawn continuation durable unless the goal revision changed (a stop or steer wins). */
 	public synchronized boolean persistRespawnContinuation(AgentId id, long expectedGoalRevision, long nowEpochMs) {
 		AgentRecord current = records.get(Objects.requireNonNull(id, "id must not be null"));
 		if (current == null || current.state() != AgentLifecycleState.DEAD
@@ -499,7 +494,7 @@ public final class AgentRegistry {
 		return apply(transition).after();
 	}
 
-	/** Re-arms a durable wake after transport loss without manufacturing a new goal revision. */
+	/** Re-arms a durable wake after transport loss without a new goal revision. */
 	public synchronized AgentTransition rearmConversationWake(
 			AgentId id,
 			long goalRevision,
@@ -604,8 +599,7 @@ public final class AgentRegistry {
 		if (removed == null) {
 			throw new AgentDomainException("AGENT_NOT_FOUND", "Unknown agent: " + id);
 		}
-		// A removed agent's selector that a surviving agent could generate is retired, not freed, so a later
-		// reload cannot hand that selector, and the commands typed with it, to a different agent.
+		// Retired, not freed, so a reload cannot hand a removed agent's selector to another agent that generates it.
 		for (Map.Entry<String, AgentId> alias : legacyNameAliases.entrySet()) {
 			if (!alias.getValue().equals(id)) continue;
 			if (records.values().stream().anyMatch(record -> derivableAliases(record).contains(alias.getKey()))) {
@@ -646,7 +640,7 @@ public final class AgentRegistry {
 				return exact;
 			}
 		} catch (AgentDomainException ignored) {
-			// A command selector may be a short ID or user name instead of a full UUID.
+			// Not a UUID: a short ID or user name.
 		}
 
 		String folded = checked.toLowerCase(Locale.ROOT);
@@ -731,8 +725,7 @@ public final class AgentRegistry {
 				.flatMap(record -> record.profile().userName().stream())
 				.anyMatch(name -> name.equalsIgnoreCase(alias));
 		if (publicNameOwnsAlias) return;
-		// A saved alias has to fit the persisted bound. At the bound an extra selector is declined; the agent
-		// stays addressable by its public name and ID.
+		// At the persisted bound an extra selector is declined; the agent stays addressable by its public name and ID.
 		AgentRecord owner = records.get(id);
 		boolean persisted = owner != null && !derivableAliases(owner).contains(folded);
 		if (persisted && !legacyNameAliases.containsKey(folded)
@@ -795,13 +788,9 @@ public final class AgentRegistry {
 		return value;
 	}
 
-	/** {@code legacyAliases} maps folded historical selectors, such as pre-rename readable handles, to their agent. */
 	/**
-	 * Saved selectors split in two. "Free" aliases are owned and derivable by no other agent; they are capped
-	 * here, and at the cap new ones are declined or the newest dropped, which only makes them resolve to nobody.
-	 * Contested ones (retired handles, or saved aliases another current agent derives) are never dropped,
-	 * because dropping them would hand the selector to that other agent after a reload; each of them is a
-	 * handle some current agent derives, so there are at most agents x derived handles of them.
+	 * "Free" aliases (derivable by no other agent) are capped; at the cap new ones are declined or the newest dropped.
+	 * Contested ones are never dropped, since that would hand the selector to another agent after a reload.
 	 */
 	public static final int MAX_PERSISTED_LEGACY_ALIASES = AgentConstants.MAX_CONFIGURED_AGENTS * 16;
 	private static final int MAX_DERIVED_HANDLES_PER_AGENT = 8;
@@ -817,7 +806,6 @@ public final class AgentRegistry {
 		return derivers;
 	}
 
-	/** Persisted aliases that no current agent other than their owner (or the owner itself) derives. */
 	private static List<String> freeAliases(Map<String, AgentId> aliases, Map<AgentId, AgentRecord> records) {
 		Map<String, Set<AgentId>> derivers = derivers(records.values());
 		List<String> free = new ArrayList<>();
@@ -827,7 +815,7 @@ public final class AgentRegistry {
 		return free;
 	}
 
-	/** Drops the newest free aliases (preferring {@code newestFirst}) until the free bound holds. */
+	/** Drops the newest free aliases, {@code preferred} ones first, until the free bound holds. */
 	private static void trimFreeAliases(Map<String, AgentId> aliases, Map<AgentId, AgentRecord> records, List<String> preferred) {
 		List<String> free = freeAliases(aliases, records);
 		int excess = free.size() - MAX_PERSISTED_LEGACY_ALIASES;
@@ -839,10 +827,7 @@ public final class AgentRegistry {
 		for (int index = 0; index < excess; index++) aliases.remove(order.get(index));
 	}
 
-	/**
-	 * Only aliases that cannot be re-derived from their owner's current profile need saving; derivable ones are
-	 * regenerated, with the same ownership rules, on every restore.
-	 */
+	/** Only aliases the owner's current profile cannot re-derive need saving; the rest regenerate on restore. */
 	private static Map<String, AgentId> persistedAliases(Map<String, AgentId> aliases, Map<AgentId, AgentRecord> records) {
 		LinkedHashMap<String, AgentId> persisted = new LinkedHashMap<>();
 		aliases.forEach((alias, id) -> {
@@ -868,7 +853,7 @@ public final class AgentRegistry {
 		return derivable;
 	}
 
-	/** Restore-time alias claims: saved selectors keep their owner; contested generated ones go to nobody. */
+	/** Saved selectors keep their owner; contested generated ones go to nobody. */
 	private static final class AliasClaims {
 		private final Map<String, AgentId> aliases;
 		private final Set<String> saved;
