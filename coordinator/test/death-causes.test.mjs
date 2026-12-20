@@ -6,7 +6,7 @@ import path from 'node:path';
 import { classifyDeath, countCauses, mergeDeaths, readDeathEvidence } from '../../scripts/quality/lib/death-causes.mjs';
 import { DeathRecorder } from '../src/death-record.mjs';
 
-// The fourteen deaths the 2026-11-19 status table counted as "other or unknown", by their vanilla messages.
+// The deaths a status table counted as "other or unknown", by their vanilla messages.
 const OTHER_OR_UNKNOWN = [
 	['Miner burned to death', 'fire'], ['Miner was slain by Wither Skeleton', 'wither_skeleton'], ['Miner was impaled on a stalagmite', 'fall'],
 	['Miner was slain by Piglin', 'piglin'], ['Miner was slain by Enderman', 'enderman'], ['Miner was slain by Hoglin', 'hoglin'],

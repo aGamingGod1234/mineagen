@@ -110,16 +110,15 @@ function nonnegativeInteger(value, field) {
 	return value;
 }
 
-/** Shared validation for bounded display history and durable admission. */
 /**
- * Chat policy: a direct message from anyone wakes the agent so it can answer, and so does the operator's nearby
- * speech. Public chat and anyone else's nearby speech are context that rides the next wake. Only the operator's
- * messages may become a task (Minecraft enforces that; see takeTask).
+ * Chat policy: a direct message from anyone wakes the agent so it can answer, and so does the operator's nearby speech.
+ * Only the operator's messages may become a task (Minecraft enforces that; see takeTask).
  */
 export function conversationWakes(entry) {
 	return entry?.scope === 'direct' || (entry?.operator === true && entry?.kind === 'proximity_speech' && entry?.scope === 'proximity');
 }
 
+/** Shared validation for bounded display history and durable admission. */
 export function canonicalConversationEntry(value) {
 	if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('conversation event must be an object');
 	if (!Number.isSafeInteger(value.sequence) || value.sequence < 0) throw new TypeError('conversation sequence must be a non-negative safe integer');

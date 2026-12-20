@@ -4,8 +4,8 @@ import { AgentRegistry } from '../src/agent-registry.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { FakePlanner, factToWireObservation, immutableGoalSpec, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
-// Gate run 3: the danger steer cut a running find (or obtain's search) short for one zombie it could beat, or mobs behind
-// rock, 8 of 24 mob hand-backs. While a search runs those steers are held; a fork (a creeper here) still steers.
+// While a search runs, danger steers for one zombie it could beat, or mobs behind rock, are held; a fork (a creeper
+// here) still steers.
 const NATIVE_CONFIG = {
 	bridge: { port: 25570, secret: 's'.repeat(32) },
 	codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },

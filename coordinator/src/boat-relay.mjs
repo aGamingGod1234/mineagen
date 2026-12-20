@@ -1,18 +1,13 @@
 #!/usr/bin/env node
-// Carries the mod's coordinator bridge between a player's PC and a boat machine.
-//
-// The coordinator dials the bridge at 127.0.0.1:<bridge port>. When it runs on a boat machine nothing listens there,
-// and a boat machine cannot reach a home PC. So the PC side dials OUT over WSS to this relay (`serve`, on the machine,
-// behind `boat host`), and the relay presents the bridge on the machine's loopback. Each coordinator connection rides
-// one WebSocket as plain bytes: the bridge's own secret and handshake still authenticate end to end and the relay never
-// reads them. The relay key only stops a stranger who learns the hosted URL from taking the coordinator's connection.
+// Carries the mod's coordinator bridge between a player's PC and a boat machine: a boat machine cannot reach a home PC,
+// so the PC side dials OUT over WSS to this relay, and the relay presents the bridge on the machine's loopback.
+// The bridge's own secret and handshake still authenticate end to end and the relay never reads them.
 //
 //   BOAT_RELAY_KEY=... node boat-relay.mjs serve --bridge-port N --ws-port M     (on the boat machine)
 //   BOAT_RELAY_KEY=... node boat-relay.mjs dial --url wss://... --bridge-port N  (on the PC; the mod has its own dialer)
 //
-// Frames: binary = bridge bytes; text = control ("open", "ping:<ms>", "pong:<ms>"). The dialer keeps one spare socket
-// open; a coordinator connection takes it ("open"), and the dialer opens the next spare. Text pings measure the round
-// trip through boat's proxy (a WebSocket ping could be answered by the proxy itself) and are logged as JSON lines.
+// Frames: binary = bridge bytes; text = control ("open", "ping:<ms>", "pong:<ms>"). Text pings measure the round
+// trip through boat's proxy (a WebSocket ping could be answered by the proxy itself).
 import { spawn } from 'node:child_process';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -139,11 +134,8 @@ class ServerPeer extends EventEmitter {
 }
 
 /**
- * The coordinator the PC asked for. Everything secret it needs (the bridge secret in its environment, the player's
- * Codex/Claude sign-in files) arrives over the control socket and is written only under sessionRoot, which is tmpfs
- * (/dev/shm), never the machine's disk. "${SESSION}" in the config, environment and file paths names that folder.
- * stop() ends the coordinator, returns every sign-in file whose bytes changed (a provider refreshed its token there,
- * which can make the player's own copy stale) and wipes the folder.
+ * The coordinator the PC asked for. Everything secret it needs arrives over the control socket and is written only under
+ * sessionRoot, which is tmpfs (/dev/shm), never the machine's disk. "${SESSION}" in the config, environment and file paths names that folder.
  */
 export function coordinatorSession({ sessionRoot, coordinatorRoot, log, spawnProcess = spawn, send = () => {}, mirrorIntervalMs = null, signInCheckIntervalMs = 5_000 }) {
 	let child = null, sent = new Map(), startedAt = null, mirrors = [], mirrorTimer = null, pushed = new Map();

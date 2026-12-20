@@ -107,9 +107,8 @@ export function respawnLead(recovery, observation, { now = observation?.observed
 }
 
 /**
- * The mod's sight fact for the death spot (routeMemory.death.outOfSight): the ground round it a drop could lie on that
- * is out of sight from where the body stands. Drops show only in sight, so an item there is unseen, not gone. Null when
- * the fact is missing or for another death spot.
+ * The mod's sight fact for the death spot (routeMemory.death.outOfSight): the ground round it that is out of sight from
+ * where the body stands. Drops show only in sight, so an item there is unseen, not gone.
  */
 export function deathSiteSight(death, observation) {
 	const spot = observation?.routeMemory?.death, fact = spot?.outOfSight;

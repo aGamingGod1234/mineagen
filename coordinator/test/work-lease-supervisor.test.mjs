@@ -236,8 +236,7 @@ test('program handoff transfers the bounded lease before releasing predecessor o
 });
 
 test('a paused Minecraft server holds every work deadline and the stuck check, then shifts them by the pause', async () => {
-	// Playtest: a single-player pause cancelled the bot's running step. Paused, nothing expires; resumed, the step has
-	// the time it had left when the pause began.
+	// Paused, nothing expires; resumed, the step has the time it had left when the pause began.
 	const { clock, expirations, stuck, supervisor } = fixture();
 	supervisor.activate(key);
 	supervisor.factualProgress(key, 'at 1,2,3');

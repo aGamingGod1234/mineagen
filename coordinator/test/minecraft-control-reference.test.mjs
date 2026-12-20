@@ -68,7 +68,7 @@ test('compact instructions keep decision, danger, recovery and verification rule
 		/Default minecraft:inventory\/containerId0 exists during ordinary gameplay and does not block it/,
 		/action:<actionType> or tool:<name> for semantics and examples/,
 	]) assert.match(skill, rule);
-	// The program, guard and watcher rules moved whole into control topic programs, which the skill points to.
+	// The program, guard and watcher rules live in control topic programs, which the skill points to.
 	assert.match(skill, /ArenaScript programs, queued successors, standing guards and watchers are in control topic programs/);
 	const programs = minecraftCapabilities({ section: 'control', topic: 'programs' }).reference;
 	for (const rule of [/after:"reconsider"/, /Default unhandled damage\/fire\/lava\/suffocation\/hazardous-fall policy pauses unrelated work/, /Plan as a program/, /tryResult\(player\.action\(args\)/]) {
@@ -160,7 +160,7 @@ test('survival guidance: always-loaded first-call rule and default reflexes, det
 	const skill = await readFile(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md', import.meta.url), 'utf8');
 	assert.match(agent, /Sixteen reflexes are on from spawn, each respawn and dimension change/);
 	assert.match(agent, /When danger already acts on you and no reflex handles it, your first call is the escape or the defence itself, not a lookup\./);
-	// The full teaching moved from AGENTS.md into the control reference survival topic.
+	// The full teaching is in the control reference survival topic.
 	const survival = minecraftCapabilities({ section: 'control', topic: 'survival' }).reference;
 	assert.match(survival, /While safe, arm reflexes before exposed work/);
 	assert.match(survival, /standing guard for a larger escape program authored from current facts/);
@@ -218,10 +218,7 @@ test('reflex guidance does not limit authoring to rules the defaults miss', asyn
 
 test('the always-loaded player instructions stay a few KB: the role, steps, the route, seven rules and reflexes on', async () => {
 	const agent = await readFile(new URL('../config/minecraft-agent/AGENTS.md', import.meta.url), 'utf8');
-	// 20,888 B before rw-loop (rules added one past death at a time); the facts moved to the on-demand references.
-	// Deliberately raised ceiling; never meet it by trimming text a measured round saw. Raised from 5,020 for the
-	// player's route (surface first, one trip down, caves, stairs, shield, archers) when SKILL.md lost 4,280 B of program text.
-	// Raised from 6,300 for the needed-ore wake and its rule (issue #349).
+	// Deliberately raised ceiling; never meet it by trimming text a measured round saw.
 	assert.ok(Buffer.byteLength(agent) <= 6_450, `AGENTS.md grew to ${Buffer.byteLength(agent)} bytes`);
 	for (const rule of [/Surface first: /, /one trip down/, /Caves before digging/, /Go down by stairs \(dig_to's default\), not a straight shaft/, /makes a shield/, /block with the shield facing them/]) assert.match(agent, rule);
 	assert.match(agent, /you decide what to do and why, and the body decides how/);
@@ -237,8 +234,6 @@ test('the always-loaded player instructions stay a few KB: the role, steps, the 
 	for (const { id } of DEFAULT_REFLEXES) assert.ok(agent.includes(id), `the default reflex ${id} is named so the model can switch it off`);
 });
 
-// Issue #2 3c: the in-game text names no model and reads the same to any of them; a stop names its fork. The council
-// kept line 3 (until plan-continue ships) and line 37 as they are.
 test('the in-game instructions are model-neutral and name the forks the body stops at', async () => {
 	const agent = await readFile(new URL('../config/minecraft-agent/AGENTS.md', import.meta.url), 'utf8');
 	const skill = await readFile(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md', import.meta.url), 'utf8');

@@ -1,5 +1,4 @@
-// Loops the 4-seed model check (obtain branch b8db7cee, gpt-6.1-sol low, 20 min, iron pickaxe) showed, each replayed
-// from that run's own positions and messages: a stop that comes back on the same spot moves the body on or hands back.
+// Replayed loops: a stop that comes back on the same spot moves the body on or hands back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ObservedMemoryStore } from '../src/observed-memory-store.mjs';
@@ -34,8 +33,8 @@ function scriptedBody({ start, acts = {}, known = null, missed = [] }) {
 }
 
 test('B-1: water under a spot stops one dig down there, then the body moves off, not four digs one per heading', async () => {
-	// B-1 at 6.26 min: steep_down from y64 stopped at 12,58,-45 on an aquifer, then three more digs down from that spot
-	// (west, north, east) each stopped by the same water before "off this spot".
+	// steep_down from y64 stopped at 12,58,-45 on an aquifer, then three more digs down from that spot
+	// (west, north, east) each stopped by the same water.
 	const wet = (cell) => ({ result: { state: 'FAILED', reasonCode: 'WATER_AHEAD',
 		message: `Stopped: Water at ${cell} beside the opened cell; water on 3 sides of it: a body of water (an aquifer or lake), not a trickle; not going further. At 12,58,-45, steep_down heading west` }, ms: 3_000 });
 	// Every dig down from the start and from 12,58,-45 meets the water; from anywhere else the dig sees iron.
@@ -49,7 +48,7 @@ test('B-1: water under a spot stops one dig down there, then the body moves off,
 	const digsBeforeMove = body.calls.findIndex((call) => call.actionType === 'travel_to');
 	const digs = body.calls.slice(0, digsBeforeMove).filter((call) => call.actionType === 'dig_to').length;
 	assert.equal(digs, 1, `digs down from the wet spot before moving off: ${digs}`);
-	// Up out of the wet hole to where the search started, then 32 blocks clear of the water (gate B-4), then down again.
+	// Up out of the wet hole to where the search started, then 32 blocks clear of the water, then down again.
 	const moves = body.calls.filter((call) => call.actionType === 'travel_to').map((call) => (call.args.retrace ? 'retrace' : `walk ${call.args.distance}`));
 	assert.deepEqual(moves, ['retrace', 'walk 32']);
 	assert.equal(result.reasonCode, 'FIND_SEEN');
@@ -65,8 +64,7 @@ test('the same dig stop twice on one spot moves the body off it', async () => {
 });
 
 test('B-2: a mined vein leaves memory, so find does not dig 38 blocks back up into an aquifer toward it', () => {
-	// B-2: obtain mined the iron at -485,62,-72 (action 58, VEIN_MINED, "no seen block of it is left"); find then went
-	// "to remembered sighting" and "to remembered block" at that cell five times (actions 70, 75, 94, 140, 145).
+	// obtain mined the iron at -485,62,-72 (VEIN_MINED, "no seen block of it is left").
 	const memory = new ObservedMemoryStore();
 	const world = { worldId: 'w', dimension: 'minecraft:overworld', gameTime: 100 };
 	const iron = { blockId: 'minecraft:iron_ore', x: -485, y: 62, z: -72 };
@@ -86,8 +84,8 @@ test('B-2: a mined vein leaves memory, so find does not dig 38 blocks back up in
 });
 
 test('B-2 and B-3: one trip per remembered place, and a place a search could not reach is not tried by the next search', async () => {
-	// B-3 at 13.51 min: "to remembered sighting" at 467,45,-149 stopped WATER_AHEAD; the next obtain call went there again.
-	// B-2's sighting and remembered block were one cell: two trips each call.
+	// "to remembered sighting" at 467,45,-149 stopped WATER_AHEAD; the next obtain call went there again.
+	// A sighting and a remembered block at one cell were two trips each call.
 	const known = { sightings: [{ what: 'minecraft:iron_ore', kind: 'vein', x: 467, y: 45, z: -150 }], blocks: [{ blockId: 'minecraft:iron_ore', x: 467, y: 45, z: -150 }] };
 	const water = () => ({ result: { state: 'FAILED', reasonCode: 'WATER_AHEAD', message: 'Digging down toward y 45: Stopped: Water at 467,62,-150 fills the cut; water on 3 sides of it: a body of water (an aquifer or lake), not a trickle; not going further.' }, ms: 7_000 });
 	const missed = [];
@@ -103,8 +101,8 @@ test('B-2 and B-3: one trip per remembered place, and a place a search could not
 });
 
 test('B-2 and B-4: underground, a remembered ore further than a short dig is left to the search at depth', async () => {
-	// B-4 at 14.70 min: from y16 at -367,16,55, "to remembered sighting" -319,54,64 dug stairs up for 96 s until the
-	// pickaxe wore out, then flooded on the next call. B-2 at 8.17 min: from y24, toward y62 (39 blocks), into an aquifer.
+	// From y16 at -367,16,55, "to remembered sighting" -319,54,64 dug stairs up until the pickaxe wore out;
+	// from y24, toward y62 (39 blocks), into an aquifer.
 	for (const [start, place] of [[{ x: -366.5, y: 16, z: 55.5 }, { x: -319, y: 54, z: 64 }], [{ x: -484.5, y: 24, z: -78.5 }, { x: -485, y: 62, z: -72 }]]) {
 		const body = scriptedBody({ start: sample({ ...start, skyOpen: false }), known: { sightings: [{ what: 'minecraft:iron_ore', kind: 'vein', ...place }], blocks: [] },
 			acts: { dig_to: [{ result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: `minecraft:iron_ore seen at ${Math.floor(start.x)},${start.y},${Math.floor(start.z) + 3}` } }] } });
@@ -119,8 +117,8 @@ test('B-2 and B-4: underground, a remembered ore further than a short dig is lef
 });
 
 test('B-3: a walk to a herd that stops out of reach is not followed by a hunt, and that herd is not walked at again', async () => {
-	// B-3 at 10.03 and 12.63 min: "walk to the cow at 574,63,-71" stopped in water 70+ blocks short (NO_ROUTE,
-	// OUT_OF_BLOCKS), and each time fight_until then saw no cow for 30 s.
+	// "walk to the cow at 574,63,-71" stopped in water 70+ blocks short (NO_ROUTE, OUT_OF_BLOCKS), and
+	// fight_until then saw no cow for 30 s.
 	const calls = [];
 	const at = { x: 492.3, y: 62, z: -165.5 };
 	const body = checkedObtainBody({

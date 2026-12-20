@@ -629,7 +629,6 @@ test('shutdown drain retains a cancelled task until its final capture has settle
 });
 
 test('a single-player pause holds a foreground tool lease and the turn budget, then resumes them on their remaining time', async () => {
-	// Playtest: Esc open while a foreground tool ran; the planner's wall-clock tool lease expired and the step was cancelled.
 	let now = 0;
 	const timers = [];
 	const scheduler = new PlanningScheduler({

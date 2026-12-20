@@ -1,14 +1,6 @@
 // clock.thinkFreeze (default off, a measurement arm): freezes the world with vanilla `/tick freeze` while the model is
-// thinking and the body stands idle, and unfreezes it the moment a tool runs, the turn ends, or the freeze has lasted
-// maxFreezeMs. It answers "is the bot slow because of its brain, or because the game runs on while the model thinks?":
-// in 31 audited games the body stood waiting on the model for 12.5% of play in 180-minute games and 17.6% in 55-minute
-// ones, and no death landed in such a window. Only idle waits freeze: vanilla freeze keeps players ticking, so a freeze
-// during a running step would let the body work on among frozen mobs.
-// Commands go over the server's RCON. The port and password come from MINEAGEN_RCON_PORT and MINEAGEN_RCON_PASSWORD
-// (or MINEAGEN_RCON_PASSWORD_FILE); else, in a headless run (scripts/run-headless-provider-matrix.mjs starts the
-// coordinator beside the server, not under it), ARENA_HEADLESS_RCON_PORT with the run's one secret, which that runner
-// writes as both rcon.password and the bridge secret; else server.properties in the working folder of the server
-// process that launched this coordinator (Linux /proc).
+// thinking and the body stands idle. Only idle waits freeze: vanilla freeze keeps players ticking.
+// RCON from MINEAGEN_RCON_PORT and MINEAGEN_RCON_PASSWORD(_FILE), else ARENA_HEADLESS_RCON_PORT, else server.properties.
 import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { HeadlessRconClient } from './headless-rcon.mjs';
@@ -67,10 +59,8 @@ async function parentPid(id, readText) {
 }
 
 /**
- * Keeps the world frozen exactly while wanted() holds. Commands are serialized and only the newest wish is sent, so a
- * burst of changes costs at most one freeze and one unfreeze. release() unfreezes and resolves once the server has the
- * command, so a tool can wait for it before the body moves. A freeze longer than maxFreezeMs unfreezes and stays off
- * until wanted() has turned false once (the model acted or its turn ended), so a stuck turn never stops the world.
+ * Keeps the world frozen exactly while wanted() holds; only the newest wish is sent. A freeze longer than maxFreezeMs
+ * unfreezes and stays off until wanted() has turned false once, so a stuck turn never stops the world.
  */
 export class ThinkFreeze {
 	#send; #wanted; #now; #trace; #maxFreezeMs; #pollMs; #setInterval; #clearInterval;

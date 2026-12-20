@@ -479,9 +479,8 @@ test('on Windows the real default adapter leaves the credential home and auth fi
 	await writeFile(path.join(templateRoot, '.codex', 'skills', 'minecraft-control', 'SKILL.md'), '# Minecraft skill\n', 'utf8');
 	await writeFile(path.join(sourceCodexHome, 'auth.json'), '{"tokens":"synthetic-real-dacl"}\n', 'utf8');
 	const prepared = await new MinecraftAgentWorkspace({ root: path.join(root, 'agent-root'), templateRoot }, { sourceCodexHome }).prepare();
-	// Read the ACLs back independently of the code that set them.
-	// Under a pwsh parent (GitHub's default Windows shell) Windows PowerShell inherits pwsh's PSModulePath, cannot load
-	// Get-Acl's module, and with errors non-terminating printed an all-null ACL. Drop that path and stop on any error.
+	// Read the ACLs back independently of the code that set them. Under a pwsh parent Windows PowerShell inherits
+	// pwsh's PSModulePath and cannot load Get-Acl's module: drop that path and stop on any error.
 	const { windowsPowerShellEnv } = await import('../src/benchmark/windows-powershell-env.mjs');
 	const read = async (target) => JSON.parse((await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
 		'$ErrorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"; $acl = Get-Acl -LiteralPath $env:ACL_TARGET; '

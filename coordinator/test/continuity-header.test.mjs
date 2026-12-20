@@ -364,8 +364,8 @@ test('placement repair survives wake summarization without losing its cause', ()
 });
 
 test('a wake queued before a craft and delivered after it states the route of the newest sample, like the plan line', async () => {
-	// mc1-3: a damage wake queued during obtain iron_pickaxe (furnace placed, raw iron smelting) was delivered after the
-	// craft, more than 8 samples later. Its route line said "obtain furnace" while the plan line counted the pickaxe.
+	// A damage wake queued during obtain iron_pickaxe (furnace placed, raw iron smelting) is delivered after the
+	// craft, more than 8 samples later.
 	const views = new LiveTaskViews(), r = record();
 	const at = respawn.observedAtEpochMs;
 	const items = (...rows) => rows.map(([id, count, slot]) => ({ itemId: `minecraft:${id}`, count, slot }));

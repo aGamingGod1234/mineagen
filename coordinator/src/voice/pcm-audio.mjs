@@ -1,9 +1,8 @@
 import { endianness } from 'node:os';
 
 /**
- * Longest speech audio any part of the path keeps. Nine gpt-4o-mini-tts calls ran 0.061 to 0.086 s per character at
- * speed 1, so the longest legal line (280 code points at speed 0.5) is about 34 to 48 s; a lower ceiling discards a
- * line after the provider has been paid for it.
+ * Longest speech audio any part of the path keeps. The longest legal line (280 code points at speed 0.5) runs about 34
+ * to 48 s; a lower ceiling discards a line after the provider has been paid for it.
  */
 export const MAX_TTS_AUDIO_SECONDS = 60;
 const IS_LITTLE_ENDIAN = endianness() === 'LE';

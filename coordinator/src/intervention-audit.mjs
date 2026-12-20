@@ -6,7 +6,6 @@ const HEADER = /^audit=v2 agent=([A-Za-z0-9_.-]{1,64}) agentId=([A-Za-z0-9-]{1,6
 /**
  * Strict reader for the server's `mineagen audit` line, bound to the measured run: the expected agent name, agent id and
  * goal revision must all match. 'autonomous' needs a fresh world, complete coverage, zero interventions and a goal.
- * Missing, malformed, duplicated, contradictory, foreign or stale answers are 'unverifiable', with the reason.
  */
 export function parseInterventionAudit(text, expected = {}) {
 	const unverifiable = (reason) => ({ autonomy: 'unverifiable', interventions: null, reason });

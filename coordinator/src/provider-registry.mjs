@@ -1,8 +1,6 @@
 /**
  * The one list of provider adapters. Every provider id, label, colour, limit kind and capability flag elsewhere
- * (identity checks, CLI probes, discovery, usage limits, the catalog sent to Minecraft) is derived from here,
- * so adding a provider means adding one entry. This module imports nothing so any module can read it.
- *
+ * is derived from here. This module imports nothing so any module can read it.
  * limitKind says what kind of allowance the account has:
  * - plan_percent: a subscription window reported as a used percentage (Codex rateLimits, Claude rate_limit_event)
  * - credits: a spendable balance (API credits)

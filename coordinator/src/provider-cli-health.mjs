@@ -53,9 +53,8 @@ export const PROVIDER_CLI = Object.freeze({
 });
 
 /**
- * Checks, in order, that a provider CLI is installed, starts (`--version`) and is signed in,
- * using the same launch resolution and child environment as the agent processes so PATH,
- * npm entrypoints and credentials match what an agent would see.
+ * Checks, in order, that a provider CLI is installed, starts (`--version`) and is signed in, using the same launch
+ * resolution and child environment as the agent processes, so PATH, npm entrypoints and credentials match.
  */
 export async function probeProviderCli(provider, options = {}) {
 	const spec = PROVIDER_CLI[provider];

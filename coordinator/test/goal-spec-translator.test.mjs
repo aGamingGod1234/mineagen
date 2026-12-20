@@ -71,13 +71,12 @@ test('translator guidance asks for generic capability outcomes with flexible rou
 		assert.match(prompt, /iron capability milestone before Nether access: tool:pickaxe:iron\+ & has:minecraft:bucket\|minecraft:water_bucket\|minecraft:lava_bucket\*1/);
 		assert.match(prompt, /stone tools -> iron pickaxe and bucket -> Nether access/);
 		// Long stages are ordered sub-steps checked by outcome; the Nether stage says where lava is and how a player finds it.
-		// The descent waits only for the iron step: from-scratch games that held the iron kit spent their time above y-20 while water and light came first.
+		// The descent waits only for the iron step.
 		assert.match(prompt, /Nether access, the descent not waiting for the kit \(gravel and water also lie at depth\): 1\) the lava floors, check y<=-45, depending on the iron step only, detail: below y-54 cave air is lava; a seen cave leads down with no digging and pools sit in caves on the way; .*2\) a still lava pool seen up close, check lava:10, .*3\) a water bucket, check has:minecraft:water_bucket\*1, depending on the iron step only; 4\) a frame cast at that pool, check frame:10, depending on the pool and the water bucket, .*5\) a light, check has:minecraft:flint_and_steel\|minecraft:fire_charge\*1, depending on the iron step only, .*6\) the Nether, check in:minecraft:the_nether, depending on the frame and the light/);
 		assert.match(prompt, /each depending on the one before unless named otherwise below/);
 		assert.doesNotMatch(prompt, /check y<=-50|staircase down/);
 		assert.match(prompt, /a later sub-step met skips the earlier ones/);
 		assert.match(prompt, /two separate steps, one per check \(a check cannot mix & and \|\)/);
-		// Warped-forest games hung pearls under the Nether step and listed them after the blaze chain, so the model hunted a fortress with endermen in view.
 		assert.match(prompt, /Pearls and blaze rods are independent needs, neither waiting for the other: the pearl step depends only on the iron tools step, .*The bastion step \(check null\) and the fortress steps still depend on the Nether step, and the rods only on the fortress steps\. List the pearl step right after the Nether access steps, ahead of the gold, bastion, fortress and blaze steps, also when some pearls are already held\./);
 		assert.match(prompt, /never the sole next priority or a separate food-gathering gate/);
 		assert.match(prompt, /Count foods already held rather than hunting a preferred subtype/);
@@ -117,7 +116,7 @@ test('agent planning guidance leaves suggestions revisable and preparation bound
 	const agent = readFileSync(new URL('../config/minecraft-agent/AGENTS.md', import.meta.url), 'utf8');
 	const control = readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/control-reference.md', import.meta.url), 'utf8');
 	const skill = readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md', import.meta.url), 'utf8');
-	// The route line and the plan only suggest; the step is the model's (moved from AGENTS.md to the control workflow topic).
+	// The route line and the plan only suggest; the step is the model's.
 	assert.match(agent, /now\.route suggests the usual next step and starts nothing; take it or choose better\./);
 	assert.match(agent, /The casting tools are an iron pickaxe, 2 buckets and flint_and_steel/);
 	assert.match(agent, /Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots, equip a shield in the off hand, and stock 16–32 cooked food/);
@@ -470,7 +469,7 @@ test('beat-game planning keeps bed and food preparation conditional and stage-fi
  assert.doesNotMatch(prompt, /respawn step.*early and before Nether access|staircase top first|place it beside the portal before stepping in/);
 });
 
-// #327: "get two more" during a pearl goal. The server offers the goal's pearls; the coordinator adds what it knows.
+// "get two more" during a pearl goal. The server offers the goal's pearls; the coordinator adds what it knows.
 test('a short request that refers back reaches the translator with the current goal and recent chat as facts', async () => {
 	const { goalSpecContext } = await import('../src/goal-spec-translator.mjs');
 	const context = goalSpecContext({
@@ -494,7 +493,7 @@ test('a short request that refers back reaches the translator with the current g
 	} });
 	const proposal = await translator.translate(request);
 	assert.deepEqual(proposal.predicate, { type: 'inventory_contains', itemId: 'minecraft:ender_pearl', count: 14 });
-	// Without the server's grounded candidate the same answer is refused, as on main.
+	// Without the server's grounded candidate the same answer is refused.
 	await assert.rejects(translator.translate({ ...request, candidateIds: [] }), { code: 'UNLISTED_GOAL_IDENTIFIER' });
 });
 

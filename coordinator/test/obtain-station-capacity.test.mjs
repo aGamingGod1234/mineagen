@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkedObtainBody, runObtain } from './helpers/checked-body.mjs';
 
-// G2 receipt :485 broke the table after a replacement craft filled its old slot.
-// This body models that capacity boundary, not Minecraft pickup geometry.
+// This body models the capacity boundary (a replacement craft filling the table's old slot), not Minecraft pickup geometry.
 for (const scenario of ['junk', 'two junk', 'no junk', 'rejected drop', 'danger', 'room', 'stack']) {
 	test(`station cleanup preserves crafting access with ${scenario}`, async () => {
 		const station = { kind: 'crafting_table', x: -461, y: -23, z: -94, dimension: 'minecraft:overworld' };
@@ -150,7 +149,6 @@ for (const change of ['spare used', 'different table acquired']) test(`resumed s
 	} else assert.equal(items.filter((row) => row.itemId === 'minecraft:crafting_table').reduce((sum, row) => sum + row.count, 0), 1);
 });
 
-// Kit room 11 Dec: the furnace broke 2 blocks up and its drop was never seen; cleanup stopped there with the table standing.
 for (const goOn of [false, true]) test(`obtain.cleanupGoOn ${goOn ? 'on' : 'off'}: a furnace drop out of sight ${goOn ? 'still lets the table be picked up' : 'ends cleanup with the table standing'}`, async () => {
 	const furnace = { kind: 'furnace', x: 0, y: 65, z: 1, dimension: 'minecraft:overworld' };
 	const table = { kind: 'crafting_table', x: 1, y: 64, z: 0, dimension: 'minecraft:overworld' };

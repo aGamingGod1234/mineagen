@@ -9,8 +9,7 @@ import { ModelCatalogCache } from '../src/model-catalog-cache.mjs';
 import { MinecraftAgentWorkspace } from '../src/minecraft-agent-workspace.mjs';
 import path from 'node:path';
 
-// Usage ordering cases adapted from the verified f017 fixture. Only the process
-// boundary is fake: production decoding, notification routing and native act run.
+// Only the process boundary is fake: production decoding, notification routing and native act run.
 const profile = { agentId: 'f017-fixture', provider: 'codex', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'priority' };
 const threadId = 'f017-thread';
 const tick = () => new Promise(setImmediate);
@@ -163,8 +162,7 @@ test('obsolete child cleanup remains diagnostic without invalidating successor t
   const service = new CodexService({ cwd: process.cwd() }, { transport });
   const diagnostics = [];
   transport.on('diagnostic', message => diagnostics.push(message));
-  // Observe either old or corrected event so the pre-fix failure is an assertion,
-  // not a hanging wait. All children are PID-free in-memory objects.
+  // Observe either event so a failure is an assertion, not a hanging wait. All children are PID-free in-memory objects.
   const cleanup = new Promise(resolve => {
     transport.once('diagnostic', resolve);
     transport.once('protocolError', resolve);

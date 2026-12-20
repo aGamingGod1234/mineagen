@@ -3,14 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-// Windows cannot rename over a file while another handle has it open: a read or
-// a second replacing rename of the same path makes the rename fail with EPERM.
-// Every read and replace of one path in this process therefore takes its turn.
-//
-// Contract: a task must not take a turn on the same path from inside its own
-// turn, awaited or not. The inner turn would queue behind the task that waits
-// for it, so it is rejected with FILE_TURN_REENTRY instead. Do the whole
-// operation inside one turn. Turns on other paths may nest freely.
+// Windows cannot rename over a file while another handle has it open, so every read and replace of one path in this
+// process takes its turn. A task must not take a turn on the same path from inside its own turn (FILE_TURN_REENTRY);
+// turns on other paths may nest freely.
 const turns = new Map();
 const held = new AsyncLocalStorage();
 

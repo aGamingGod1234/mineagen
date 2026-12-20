@@ -8,9 +8,8 @@ process.env.MINEAGEN_NETHER_KIT = 'off';
 const keepAlive = setInterval(() => {}, 1000);
 test.after(() => clearInterval(keepAlive));
 
-// kit.ironTripArmour through the production obtain path: after an iron kit obtain down a mine, the kit habit runs a
-// nested obtain for the chestplate's raw iron, at most once per IRON_TOPUP_SPACING_MS per agent. This replay has no ore,
-// so the top-up's search gives out; what is checked is who opens a top-up, how often, and what the model is told.
+// kit.ironTripArmour through the production obtain path: after an iron kit obtain down a mine, the kit habit runs a nested
+// obtain for the chestplate's raw iron, at most once per IRON_TOPUP_SPACING_MS per agent; this replay has no ore.
 async function session({ onSearch = null } = {}) {
 	const record = { agentId: 'trip-agent', goalRevision: 1, provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', serviceTier: 'default' };
 	let sequence = 1;

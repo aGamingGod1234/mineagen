@@ -15,10 +15,8 @@ export const MAX_LEASE_TIMEOUT_MS = 900_000;
 const MIN_ACTION_LEASE_GRACE_MS = 30_000;
 
 /**
- * The work lease for a body action that asked for {@code requestedMs}: never shorter than the default action lease and
- * never ending before the action's own timeout. The mod times actions in game time, which a lagging server stretches
- * past the wall-clock lease, so the grace grows with the timeout (half of it, at least 30 s): a 600 s action keeps
- * running down to two-thirds tick rate. The cap still ends an action whose result never comes.
+ * Never shorter than the default action lease and never ending before the action's own timeout. The mod times actions in game
+ * time, which a lagging server stretches past the wall-clock lease, so the grace grows with the timeout (half of it, at least 30 s).
  */
 export function actionLeaseTimeoutMs(requestedMs) {
 	if (!Number.isSafeInteger(requestedMs) || requestedMs <= 0) return LEASE_TIMEOUTS_MS.action;
@@ -122,9 +120,8 @@ export class WorkLeaseSupervisor {
 	}
 
 	/**
-	 * The Minecraft server is paused (a single-player Esc) or running again. While paused no work lease expires and no goal
-	 * reads as stuck; on resume every deadline and progress mark moves out by the time paused, so a step resumes where it
-	 * was instead of being cancelled (playtest: a 13 s pause cancelled the bot's running obtain).
+	 * While the Minecraft server is paused (a single-player Esc) no work lease expires and no goal reads as stuck; on resume every
+	 * deadline and progress mark moves out by the time paused, so a step resumes where it was instead of being cancelled.
 	 */
 	serverPaused(paused) {
 		if (this.#closed || paused === (this.#pausedAt !== null)) return false;

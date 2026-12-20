@@ -7,7 +7,7 @@ import { validateCaseFile } from '../src/decision-eval/schema.mjs';
 import { renderWake } from '../src/decision-eval/render.mjs';
 await privateModule(import.meta.url);
 
-// Recorded d13/d14 iron games: the wake before a detour off the Nether route (drift-0x) and 10+ minutes into one
+// Recorded iron games: the wake before a detour off the Nether route (drift-0x) and 10+ minutes into one
 // (drift-1x). drift.json carries the recorded plan; drift-fine.json the same moments with a translator stage plan.
 const load = name => JSON.parse(fs.readFileSync(privateInputUrl(`coordinator/test/fixtures/decision-eval/extra/${name}`)));
 const recorded = load('drift.json'), fine = load('drift-fine.json');

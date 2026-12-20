@@ -3,7 +3,7 @@ import test from 'node:test';
 import { ROUTE_BYTES, routeLine } from '../src/skill-fits.mjs';
 import { emptyKnown, evaluatePlanCheck } from '../src/plan-checks.mjs';
 
-// Issue 2 Step 2 items 5 and 6: the weapon habit and food in every dimension, route steps of the instincts arm only.
+// The weapon habit and food in every dimension, route steps of the instincts arm only.
 
 const sample = (items, { dimension = 'minecraft:overworld', health = 20, foodLevel = 20, entities = [] } = {}) => ({ ready: true, observedAtEpochMs: 10,
 	position: { x: 0, y: 64, z: 0 }, player: { health, foodLevel }, world: { dimension }, entities,

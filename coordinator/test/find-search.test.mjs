@@ -59,7 +59,7 @@ test('an overworld log below y 50 is no tree to walk to (a cave azalea or a mine
 	assert.equal(sightingOf(logs, sample({ blocks: [{ blockId: 'minecraft:oak_log', x: 3, y: 40, z: 0 }] })), null);
 	assert.equal(sightingOf(logs, sample(), { blocks: [{ blockId: 'minecraft:oak_log', x: 30, y: 64, z: 0 }] }).id, 'minecraft:oak_log');
 	assert.equal(sightingOf(logs, sample({ blocks: [{ blockId: 'minecraft:acacia_log', x: 3, y: 50, z: 0 }] })).via, 'sight');
-	// A body already down in a cave: a log at its own level is its way to planks (review of #314).
+	// A body already down in a cave: a log at its own level is its way to planks.
 	assert.equal(sightingOf(logs, sample({ player: { x: 0.5, y: 34, z: 0.5, yaw: 0, health: 20 }, blocks: [{ blockId: 'minecraft:oak_log', x: 3, y: 33, z: 0 }] })).via, 'sight');
 	assert.equal(sightingOf(logs, sample({ player: { x: 0.5, y: 45, z: 0.5, yaw: 0, health: 20 } }), { blocks: [{ blockId: 'minecraft:oak_log', x: 20, y: 33, z: 0 }] }), null);
 	assert.equal(sightingOf(findProfile({ block: 'minecraft:lava' }), sample(), { blocks: [{ blockId: 'minecraft:lava', x: 40, y: 20, z: 0 }] }).id, 'minecraft:lava');
@@ -153,7 +153,7 @@ test('water-5 fixture: a leg left in water with no bank in sight walks back out 
 	const body = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } },
 		acts: { travel_to: [stuck, { result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' }, move: () => ({ x: 0.5, z: 0.5, inWater: false }) },
 			{ result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' }, move: (player) => ({ z: player.z + 80 }) }] },
-		// Back at the start's cell the view is the one the first look took: no second look there (K1). The walk's look sees it.
+		// Back at the start's cell the view is the one the first look took: no second look there. The walk's look sees it.
 		looks: [{ survey: {} }, { survey: { blocks: [{ blockId: 'minecraft:oak_log', x: 3, y: 70, z: 90 }] } }] });
 	const result = await searchFor({ block: 'minecraft:oak_log' }, body);
 	const travels = body.calls.filter((call) => call.actionType === 'travel_to').map((call) => call.args);
@@ -520,8 +520,7 @@ test('scripted gate seed 2: a search started in its own covered stair also climb
 
 test('B-1 aquifer: afloat in its own flooded hole with the way back shut, the escape job runs from that cell before any swim or laid block', async () => {
 	// The dig down opens the aquifer and the body floats at the bottom of its hole, 4 under its last open sky; the way back
-	// up answers NO_ROUTE toward the next cell over. Swimming toward that cell first left the body where the escape found
-	// no step to place (ESCAPE_NO_SHORE, then FIND_BLOCKED, every run since #74).
+	// up answers NO_ROUTE toward the next cell over.
 	const wet = { result: { state: 'FAILED', reasonCode: 'WATER_AHEAD', message: 'Stopped: Water at 10,54,-45 beside the opened cell 10,55,-45; water on 3 sides of it: a body of water (an aquifer or lake), not a trickle' },
 		move: () => ({ x: 10.5, y: 54.3, z: -44.5, inWater: true, underWater: false, onGround: false, skyOpen: false }) };
 	const shut = { result: { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'No route out of the water toward Point[x=11, y=56, z=-45]' } };
@@ -901,7 +900,7 @@ test('step 8: the danger call never reads the stop message, so rewording a hosti
 
 test('step 8 review: a close hostile with no threat row ends a surface search as danger, not as blocked headings', async () => {
 	// A daytime spider 4 blocks off: travel stops for any hostile in view within 6, but it has no signal, so no threat row.
-	// Unarmed, so the body neither fights nor sidesteps it: the danger call alone decides (origin/main: FIND_DANGER, 1 leg).
+	// Unarmed, so the body neither fights nor sidesteps it: the danger call alone decides.
 	const start = sample({ inventory: { items: [] }, entities: [{ stableId: 'spider', type: 'minecraft:spider', hostile: true, x: 4.5, y: 70, z: 0.5 }] });
 	start.player.threats = [];
 	const stop = { result: { state: 'FAILED', reasonCode: 'HOSTILE_NEAR', message: 'minecraft:spider 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0 4.0 blocks away at 4,70,0' } };
@@ -916,7 +915,7 @@ test('any log: find watches and surveys every kind obtain accepts, the biome\'s 
 	assert.ok(logs.ids.has('minecraft:birch_log') && logs.ids.has('minecraft:spruce_log'));
 	assert.deepEqual(logs.sections, ['blocks', 'blocks:minecraft:oak_log', 'blocks:minecraft:birch_log', 'blocks:minecraft:spruce_log', 'biomes']);
 	assert.equal(logs.stopId, 'minecraft:oak_log');
-	// A survey takes at most 4 blocks:<id> searches (scripted seed 3: six log kinds made every look INVALID).
+	// A survey takes at most 4 blocks:<id> searches.
 	const many = findProfile({ block: 'minecraft:acacia_log', also: ['oak_log', 'birch_log', 'spruce_log', 'jungle_log', 'dark_oak_log', 'cherry_log'] });
 	assert.equal(many.sections.filter((section) => section.startsWith('blocks:')).length, 4);
 	assert.equal(many.sections[1], 'blocks:minecraft:acacia_log');
@@ -1072,8 +1071,8 @@ test('scripted gate seed 7: the way back up its own stair is flooded: a new stai
 });
 
 test('iron-obtain-6006: a stair out of the flooded way that reaches the remembered spot\'s height still under cover climbs on to the open sky', async () => {
-	// As seed 7's flooded way back up, but the remembered open-sky spot lies on lower ground: the stair to its y70 ends under
-	// this ground, a covered 1-wide cut every walk from stalled in (6006: 17 of 17 runs). Out in the open at y70, nothing more.
+	// The remembered open-sky spot lies on lower ground: the stair to its y70 ends under this ground, in a covered 1-wide cut.
+	// Out in the open at y70, nothing more.
 	const run = async (skyOpen, remembered = true) => {
 		const wet = { result: { state: 'FAILED', reasonCode: 'WATER_AHEAD', message: 'Stopped: Water at 2,57,0 beside the opened cell 1,58,0; water on 3 sides of it: a body of water (an aquifer or lake), not a trickle' }, move: () => ({ x: 0.5, y: 52 }) };
 		const body = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } },
@@ -1156,9 +1155,8 @@ test('review of 0eec2a67: the stair swim up a rising flooded passage turns back 
 	assert.ok(lowest > 0, `never out of air: lowest ${lowest}`);
 });
 
-// A flooded passage up from the bobbing spot (where the body breathes): each pulse with the eyes under water spends 40
-// air; a swim pulse rises `rise` blocks while the passage goes on up (`top` blocks over the bobbing spot), a sinking one
-// drops as much. No air anywhere in it.
+// A flooded passage up from the bobbing spot: each pulse with the eyes under water spends 40 air; a swim pulse rises
+// `rise` blocks while the passage goes on up (`top` blocks over the bobbing spot), a sinking one drops as much.
 function floodedPassage({ rise, top, sky }) {
 	const bobbing = { x: -543.5, y: 37, z: -113.5, yaw: 0, health: 20, inWater: true, underWater: true, air: 290, maxAir: 300, skyOpen: false };
 	const refused = { result: { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'No seen way on toward the target, and building cannot continue: water at -542,37,-113' } };
@@ -1179,8 +1177,6 @@ function floodedPassage({ rise, top, sky }) {
 }
 
 test('review of 0e415936: the stair swim bets no air on the sky spot\'s height; it turns back while the air still covers the way down', async () => {
-	// The sky spot 4-6 blocks up and the passage rising 1.5-2 blocks a pulse: before, the swim pressed on past the sky
-	// spot's height still under water, to air 10, then sank back to air -230.
 	for (const sky of [4, 5, 6]) for (const rise of [1.5, 2]) {
 		const { body, trace } = floodedPassage({ rise, top: 40, sky });
 		await searchFor({ block: 'minecraft:iron_ore' }, body);
@@ -1194,7 +1190,7 @@ test('review of 0e415936: the stair swim bets no air on the sky spot\'s height; 
 
 test('review of 0e415936: a stair swim that stalls under water goes back down to its last breath, not a hand-back drowning', async () => {
 	// The passage rises one pulse and meets a ceiling: two more pulses gain nothing and the swim ends with the eyes under
-	// water at air 170. Before, the swim stopped there and the search handed back FIND_DANGER.
+	// water at air 170.
 	const { body, trace } = floodedPassage({ rise: 2, top: 2, sky: 35 });
 	const result = await searchFor({ block: 'minecraft:iron_ore' }, body);
 	assert.notEqual(result.reasonCode, 'FIND_DANGER', result.message);
@@ -1274,8 +1270,6 @@ test('scripted gate seed 3: flowing lava in sight is no lava sighting; a source 
 	assert.equal(sightingOf(profile, sample({ player: { x: 0.5, y: -11, z: 0.5 }, blocks: [row('0')] }))?.id, 'minecraft:lava');
 });
 
-// Water from under cover (lane: water from underground). Local scripted seed 7 from y56 on main 0c689437: nine 80-block
-// surface legs in a row ended NO_ROUTE at once in the body's own stair.
 test('water sought from under cover: after the look, back up the way the body came, and the walking legs only from open sky', async () => {
 	const under = sample({ player: { x: 0.5, y: 16, z: 0.5, yaw: 0, health: 20, skyOpen: false, heard: [] } });
 	const body = fakeBody({ start: under, acts: {
@@ -1367,8 +1361,6 @@ test('flowing water is no sighting for a water search: a bucket takes a source',
 	assert.equal(sightingOf(water, sample({ blocks: [{ blockId: 'minecraft:water', x: 3, y: 68, z: 0, state: { level: '0' } }] })).via, 'sight');
 });
 
-// Batch 4, laptop seeds 3 and 6: a cave's flowing water seen only as landmarks (no level) stopped every water search,
-// and each fill aimed there met the rock behind it.
 test('a water landmark near the body is no sighting (it has no level); a far one still is', () => {
 	const water = findProfile({ block: 'minecraft:water' });
 	assert.equal(sightingOf(water, sample({ landmarks: [{ blockId: 'minecraft:water', x: 8, y: 66, z: 3 }] })), null);
@@ -1601,7 +1593,7 @@ test('lava-gate-1 and -8: a lava find from spawn digs stairs down, never the 1-w
 	await searchFor({ block: 'minecraft:lava' }, body);
 	const digs = body.calls.filter((call) => call.actionType === 'dig_to').map((call) => call.args.pattern);
 	assert.deepEqual(digs, ['steep_down']);
-	// An ore find keeps the bucket shaft: only the lava descent changed.
+	// An ore find keeps the bucket shaft.
 	const ore = fakeBody({ start, frontier: { candidates: [], coverage: { headings: {} } },
 		acts: { dig_to: [{ result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:iron_ore seen at 20,16,-40, 4 blocks away' } }] } });
 	await searchFor({ block: 'minecraft:iron_ore' }, ore);
@@ -1659,8 +1651,8 @@ test('b8-desktop seed 2: pinned at the top of its own flooded stair under a ceil
 	assert.equal(hop.args.yaw, 180, 'onto the step north');
 });
 
-// b14-desktop seed 5: its own 1-wide shaft opened an aquifer; the shaft is dry from y63 down to the water's top at y51 and
-// the floor is y47. Each jump pulse rises a block to the top; with bob, the eyes are under at every other sample there.
+// Its own 1-wide shaft opened an aquifer; the shaft is dry from y63 down to the water's top at y51 and the floor is y47.
+// Each jump pulse rises a block to the top; with bob, the eyes are under at every other sample there.
 function sunkInShaft({ startY = 47.9, bob = false } = {}) {
 	const TOP = 51.3;
 	const cut = new Set();
@@ -1759,10 +1751,8 @@ test('Nether ore searches do not invent nonexistent deepslate variants', () => {
  }
 });
 
-// lava-gate-1 (seed 5433312384530337025): the lava find's 1-wide shaft from spawn broke the roof of a flooded cave at y56
-// (water in every cell round it up to the stone roof at y57); the only air is the shaft, open to the sky, so the spot the
-// runtime keeps under open sky is the body's own at the bottom. On main every way off read "already at the surface" and
-// the body trod water there for 12 minutes (10 of 10 runs).
+// The lava find's 1-wide shaft from spawn broke the roof of a flooded cave at y56; the only air is the shaft, open to
+// the sky, so the spot the runtime keeps under open sky is the body's own at the bottom.
 function afloatUnderOwnShaft({ bob = false, spawnSky = false, bobY = 56.9 } = {}) {
 	let laid = false, out = false, pulses = 0;
 	const cut = new Set();
@@ -1780,7 +1770,7 @@ function afloatUnderOwnShaft({ bob = false, spawnSky = false, bobY = 56.9 } = {}
 			move: (player, args) => {
 				// Jump pulses in the 1-wide column go nowhere; the hop needs the laid floor and the cut step.
 				if (args.forward === 1 && args.pitch === 0 && laid && cut.size >= 3) { out = true; return { y: 57, z: player.z + 1, inWater: false, underWater: false, skyOpen: false, onGround: true }; }
-				// lava-gate-6: a jump pulse at the water's top lifts the body clear for a sample, then it sinks back.
+				// A jump pulse at the water's top lifts the body clear for a sample, then it sinks back.
 				pulses += 1;
 				if (bob && args.jump && pulses % 2 === 1) return { y: bobY, inWater: false, onGround: false };
 				return { y: 56.3, inWater: true, onGround: false };
@@ -1788,7 +1778,7 @@ function afloatUnderOwnShaft({ bob = false, spawnSky = false, bobY = 56.9 } = {}
 		dig_to: Array.from({ length: 30 }, () => ({ get result() { return out ? { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:lava seen at 30,40,-30, 5 blocks away' }
 			: { state: 'FAILED', reasonCode: 'WATER_AHEAD', message: 'Stopped: The body is under water at 16,56,-48 (air 298/300); not digging on.' }; } })),
 	} });
-	// lava-gate-6's spawn is remembered under open sky 12 above; lava-gate-1's open shaft leaves only the body's own spot.
+	// With spawnSky, spawn is remembered under open sky 12 above; otherwise the open shaft leaves only the body's own spot.
 	body.openSky = () => (spawnSky ? { x: 16.5, y: 68, z: -47.5 } : { x: 16.5, y: 56, z: -47.5 });
 	const missed = [];
 	body.missedPlaces = () => missed;
@@ -1840,8 +1830,6 @@ test('lava-gate-1: afloat at the bottom of its own shaft open to the sky, the la
 const caveFirstBefore = process.env.MINEAGEN_CAVE_FIRST;
 test('cave first tests run with the switch on', () => { process.env.MINEAGEN_CAVE_FIRST = 'on'; });
 test.after(() => { if (caveFirstBefore === undefined) delete process.env.MINEAGEN_CAVE_FIRST; else process.env.MINEAGEN_CAVE_FIRST = caveFirstBefore; });
-// Cave first (21 Nov room test of PR #31: its cave legs dug with build on, re-fired after mob stops mid-descent and walked
-// into the mob's cave; iron 0 of 4 exercised runs against 4 of 4, pickaxe worn out 3 of 4).
 const DOWN = { move: (player, args) => ({ y: args.y }), result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:iron_ore seen at 3,20,9, 3 blocks away' } };
 const cave = (x, y, z) => ({ x, y, z, air: 60 });
 
@@ -2013,7 +2001,7 @@ test('playtest 22 Nov: below the ore band, find walks back up its own route befo
 	assert.equal(moves[0].actionType, 'travel_to', 'no new staircase first');
 	assert.deepEqual([moves[0].args.retrace, moves[0].args.x, moves[0].args.y], [true, 289.5, 78]);
 	assert.equal(moves[0].args.stopWhenSeen, 'minecraft:coal_ore');
-	// With no way back recorded it digs stairs up, as before.
+	// With no way back recorded it digs stairs up.
 	const none = fakeBody({ start: sample({ player: deep }), frontier: { candidates: [], coverage: { headings: {} } },
 		acts: { dig_to: [{ result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:coal_ore seen at 396,30,-270, 3 blocks away' } }] } });
 	await searchFor({ block: 'minecraft:coal_ore' }, none);
@@ -2129,7 +2117,7 @@ test('stairs into a mob cave: when neither the flee nor the walk back up gets aw
 
 test('iron-obtain-20261107: a dig down that floods over the body at the ore\'s depth escapes the water there and digs on at that depth, not back up to its start', async () => {
 	// The steep dig from the surface opened an aquifer at y31 over the body at y30. Climbing back to the start threw the
-	// descent away (36 blocks up, then the find timed out, 0/20); a dig there that walled its water off tunnelled on.
+	// descent away; a dig there that walled its water off tunnelled on.
 	const wet = { result: { state: 'FAILED', reasonCode: 'WATER_AHEAD', message: 'Stopped: Water at -607,31,57 beside the opened cell -607,31,56; water on 4 sides of it: a body of water (an aquifer or lake), not a trickle; not going further. At -607,30,55, steep_down heading south' },
 		move: () => ({ x: -606.5, y: 30, z: 55.5, inWater: true, underWater: true, onGround: false, skyOpen: false }) };
 	const body = fakeBody({ start: sample({ player: { x: -606.5, y: 70, z: 35.5, yaw: 0, health: 20, air: 300, maxAir: 300, skyOpen: true },
@@ -2179,7 +2167,7 @@ test('kit gates: a lava find starting on the lake shore it filled its bucket at 
 			.map((call) => (call.actionType === 'dig_to' ? `${call.args.pattern}` : `walk ${call.args.yaw} ${call.args.distance}`));
 	};
 	let block = 'minecraft:lava';
-	// kit-gate-5: the water it scooped lies a block north of the feet; the dig down there met the lake's water.
+	// The water it scooped lies a block north of the feet; the dig down there met the lake's water.
 	assert.deepEqual(await run([{ blockId: 'minecraft:water', x: 334, y: 62, z: -9 }]), ['walk 0 32', 'shaft'], 'south, away from the water, then down');
 	// Water across the shore to the east: off to the west.
 	assert.deepEqual(await run([{ blockId: 'minecraft:water', x: 339, y: 62, z: -8 }]), ['walk 90 32', 'shaft']);
@@ -2190,8 +2178,7 @@ test('kit gates: a lava find starting on the lake shore it filled its bucket at 
 	assert.deepEqual(await run([{ blockId: 'minecraft:water', x: 334, y: 62, z: -9 }], { x: 334.5, y: 63, z: -7.5, yaw: 0, health: 20, skyOpen: false }), ['shaft']);
 	// Already down in the band: no walk off, whatever water is in sight.
 	assert.deepEqual(await run([{ blockId: 'minecraft:water', x: 335, y: -40, z: -8 }], { x: 334.5, y: -40, z: -7.5, yaw: 0, health: 20, skyOpen: false }).then((moves) => moves.includes('walk 0 32')), false);
-	// The walk off lands by more water (kit-gate-1, round 1: a second lake 32 blocks south): off that too, not back toward
-	// the first, then down.
+	// The walk off lands by more water (a second lake 32 blocks south): off that too, not back toward the first, then down.
 	assert.deepEqual(await run([{ blockId: 'minecraft:water', x: 334, y: 62, z: -9 }, { blockId: 'minecraft:water', x: 334, y: 62, z: 26 }]), ['walk 0 32', 'walk -90 48', 'shaft']);
 	// The two walks off spent all four headings; a dig down that then meets water still gets its own walk off.
 	const shaftWet = { result: { state: 'FAILED', reasonCode: 'WATER_AHEAD', message: 'Stopped: Water at 383,50,25 beside the opened cell 382,51,24; water on 3 sides of it: a body of water (an aquifer or lake), not a trickle' },
@@ -2208,10 +2195,10 @@ test('kit gates: a lava find starting on the lake shore it filled its bucket at 
 		// Back up out of the wet hole and off the water, as from any wet dig; with the headings still spent it turned at depth.
 		assert.deepEqual(moves.slice(0, 5), ['travel_to 0', 'travel_to -90', 'dig_to shaft', 'travel_to up', 'travel_to 90']);
 	}
-	// Lava only: an iron find from the same shore keeps its old start (no gate-room evidence for other targets yet).
+	// Lava only: an iron find from the same shore keeps its old start.
 	block = 'minecraft:iron_ore';
 	assert.equal((await run([{ blockId: 'minecraft:water', x: 334, y: 62, z: -9 }]))[0]?.startsWith('walk 0 32'), false);
-	// The A/B off arm: the old start.
+	// Switch off: the old start.
 	block = 'minecraft:lava';
 	process.env.MINEAGEN_FIND_DRY_START = 'off';
 	try { assert.deepEqual(await run([{ blockId: 'minecraft:water', x: 334, y: 62, z: -9 }]), ['shaft']); } finally { delete process.env.MINEAGEN_FIND_DRY_START; }
