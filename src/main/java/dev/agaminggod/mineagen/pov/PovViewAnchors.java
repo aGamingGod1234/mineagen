@@ -8,9 +8,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Server-side map from an operator to the agent player whose surroundings (chunks, entities, sounds) that operator
- * receives instead of its own body's. Mixins in ChunkMap and PlayerList read it for every player every tick, so
- * lookups are a single map read and allocate nothing for operators without an anchor.
+ * Maps an operator to the agent whose chunks, entities and sounds it receives instead of its own body's. Mixins read
+ * it for every player every tick, so a lookup is one map read and allocates nothing.
  */
 public final class PovViewAnchors {
 	private static final ConcurrentHashMap<UUID, UUID> ANCHORS = new ConcurrentHashMap<>();
@@ -34,9 +33,8 @@ public final class PovViewAnchors {
 	}
 
 	/**
-	 * The anchored agent, re-resolved by UUID because a respawn replaces the player object. Empty when no anchor is
-	 * set, the agent is offline or removed, or it is in another dimension. A dead agent stays a valid anchor until
-	 * vanilla removes its body 20 ticks after death; from then until respawn this returns empty.
+	 * Re-resolved by UUID because a respawn replaces the player object; empty when offline, removed or in another
+	 * dimension. A dead agent stays the anchor until vanilla removes its body 20 ticks after death.
 	 */
 	public static Optional<ServerPlayer> anchor(ServerPlayer operator) {
 		UUID agentId = ANCHORS.get(operator.getUUID());

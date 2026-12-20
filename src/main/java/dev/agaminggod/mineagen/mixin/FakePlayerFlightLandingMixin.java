@@ -8,10 +8,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * LocalPlayer.aiStep ends creative flight when the body lands, right after moving. That check is client-only, so a
- * Carpet body kept flying along the ground. Same check, same place, for fake players only.
- */
+/** LocalPlayer.aiStep ends creative flight on landing, client-side only; the same check for fake players. */
 @Mixin(Player.class)
 abstract class FakePlayerFlightLandingMixin {
 	@Inject(method = "aiStep", at = @At("TAIL"))

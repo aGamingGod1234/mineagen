@@ -19,12 +19,12 @@ public record PathPlan(List<PathNode> nodes, PathOutcome outcome, int expandedNo
 		}
 	}
 
-	/** Estimate travel only, excluding exposure penalties and server planning time. */
+	/** Travel only, excluding exposure penalties and planning time. */
 	public double estimatedTravelSeconds(WalkabilityView view, boolean sprint) {
 		return estimatedTravelSeconds(view, sprint, false);
 	}
 
-	/** As above; a walk held crouched throughout (sneak:true) prices its WALK nodes at crouch speed, as CROUCH nodes are. */
+	/** A walk held crouched (sneak:true) prices its WALK nodes at crouch speed. */
 	public double estimatedTravelSeconds(WalkabilityView view, boolean sprint, boolean crouched) {
 		double seconds = 0.0D;
 		for (int index = 1; index < nodes.size(); index++) {

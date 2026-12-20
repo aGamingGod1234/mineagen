@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Every server-forced reposition of a player (and Carpet's fake connection calls through) sends the client this teleport. */
+/** Every server-forced reposition of a player, Carpet's fake connection included, sends this teleport. */
 @Mixin(ServerGamePacketListenerImpl.class)
 abstract class PlayerTeleportMarkerMixin {
 	@Inject(method = "teleport(Lnet/minecraft/world/entity/PositionMoveRotation;Ljava/util/Set;)V", at = @At("HEAD"))

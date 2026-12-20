@@ -1,8 +1,5 @@
 package dev.agaminggod.mineagen.world;
 
-/**
- * Marks a chunk holder whose drops below full status are reported to far sight (ChunkHolderDemotionMixin), so far
- * sight can tell a running server, which reports them, from a verification double, which does not.
- */
+/** Marks a holder that reports drops below full status to far sight, unlike a verification double. */
 public interface ChunkDemotionHook {
 }

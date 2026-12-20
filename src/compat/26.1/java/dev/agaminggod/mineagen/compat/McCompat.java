@@ -31,6 +31,7 @@ import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.entity.SignText;
 
+/** The Minecraft API calls that differ between 26.x drops; every target under src/compat implements the same ones. */
 public final class McCompat {
 	public static final String TARGET = "26.1";
 
@@ -65,11 +66,12 @@ public final class McCompat {
 		return mob.swinging && mob.swingTime <= 1;
 	}
 
-	/** Before 26.3 the arm swing took no animation; swing(hand, false) shows it to watchers only. */
+	/** An attack or dig arm swing: watchers see it, the swinger's own client does not. */
 	public static void swingAttack(LivingEntity entity, InteractionHand hand) {
 		entity.swing(hand, false);
 	}
 
+	/** A use arm swing; {@code toSelf} also plays it on the swinger's own client. */
 	public static void swingUse(LivingEntity entity, InteractionHand hand, boolean toSelf) {
 		entity.swing(hand, toSelf);
 	}
@@ -100,16 +102,13 @@ public final class McCompat {
 
 	public static final net.minecraft.tags.TagKey<net.minecraft.world.level.block.Block> LOGS_THAT_BURN = net.minecraft.tags.BlockTags.LOGS_THAT_BURN;
 
-	/** The sidebar slot a team's colour shows on, or null for a team without one. */
+	/** Null for a team without a colour. */
 	public static net.minecraft.world.scores.DisplaySlot teamDisplaySlot(net.minecraft.world.scores.PlayerTeam team) {
 		return net.minecraft.world.scores.DisplaySlot.teamColorToSlot(team.getColor());
 	}
 
 
-	/**
-	 * 26.3's drop(stack, keepOwnership, prediction) swings the arm on the server (for watchers, and the dropper too unless
-	 * its client predicted it) and never scatters; 26.2's drop(stack, throwRandomly, keepOwnership) does not swing.
-	 */
+	/** Drops like a player's throw; {@code predicted}: the dropper's client already swung, so only watchers see it. */
 	public static ItemEntity drop(LivingEntity entity, ItemStack stack, boolean keepOwnership, boolean predicted) {
 		if (stack.isEmpty()) return null;
 		if (!entity.level().isClientSide()) entity.swing(InteractionHand.MAIN_HAND, !predicted);
@@ -132,7 +131,7 @@ public final class McCompat {
 		return contents.items().stream().map(ItemStackTemplate::create);
 	}
 
-	/** Resolve virtual furnace adjustments; without a furnace, use the raw level fuel table. */
+	/** Vanilla burn ticks of a fuel, through the furnace's own adjustments when one is given. */
 	public static int burnDuration(ServerLevel level, AbstractFurnaceBlockEntity furnace, ItemStack fuel) {
 		if (furnace instanceof FurnaceBurnDurationInvoker invoker) return invoker.mineagen$burnDuration(level.fuelValues(), fuel);
 		return level.fuelValues().burnDuration(fuel);

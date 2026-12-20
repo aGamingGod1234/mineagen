@@ -12,7 +12,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.effect.MobEffectInstance;
 
-/** Everything about the watched agent except its pose; sent whenever any of it changes. */
+/** Everything about the watched agent except its pose; sent on change. */
 public record AgentPovStatePayload(
 		PovIdentity identity,
 		PovVitals vitals,
@@ -41,7 +41,7 @@ public record AgentPovStatePayload(
 		inventory = Objects.requireNonNull(inventory, "inventory must not be null");
 		Objects.requireNonNull(effects, "effects must not be null");
 		if (effects.size() > MAX_EFFECTS) throw new IllegalArgumentException("effects exceed " + MAX_EFFECTS);
-		// Effect instances tick down in place; copy for the same reason PovPayloads.copyStacks copies stacks.
+		// Effect instances tick down in place, so copy them as PovPayloads.copyStacks copies stacks.
 		List<MobEffectInstance> copies = new ArrayList<>(effects.size());
 		for (MobEffectInstance effect : effects) {
 			copies.add(new MobEffectInstance(Objects.requireNonNull(effect, "effects must not contain null")));

@@ -6,9 +6,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * How long each agent has been in its current state, as far as this client has watched without a break. A duration is
- * known only from a state change seen while watching: after a gap (control center closed, no snapshot) the state may have
- * changed and changed back unseen, so the duration is unknown until the next change is seen.
+ * How long each agent has been in its current state, known only from a state change this client saw: after a gap the
+ * state may have changed and changed back unseen, so the duration is unknown until the next change.
  */
 public final class AgentStateClock {
 	/** A longer gap between observations than this loses the thread. */
@@ -20,7 +19,6 @@ public final class AgentStateClock {
 
 	private final Map<String, Seen> seen = new HashMap<>();
 
-	/** Observes every agent in a snapshot at {@code nowMs}; call it each time the agents are looked at. */
 	public void observe(List<AgentControlAgent> agents, long nowMs) {
 		Objects.requireNonNull(agents, "agents must not be null");
 		if (seen.size() > MAXIMUM_AGENTS) seen.clear();
@@ -36,7 +34,7 @@ public final class AgentStateClock {
 		seen.put(agentId, next);
 	}
 
-	/** Milliseconds the agent has been in {@code state}, or -1 when this client has not watched it since it began. */
+	/** Milliseconds in {@code state}, or -1 when this client has not watched it since it began. */
 	public long durationMs(String agentId, String state, long nowMs) {
 		Seen current = seen.get(agentId);
 		if (current == null || !current.known() || !current.state().equals(state)) return -1L;
