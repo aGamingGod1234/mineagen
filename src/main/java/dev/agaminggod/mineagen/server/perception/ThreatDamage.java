@@ -35,14 +35,9 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Expected damage of one hit from an attacker on one agent, using the attacker's real held item and vanilla's own
- * damage rules where they are callable without side effects: the attack-damage attribute (held weapon modifiers
- * included), EnchantmentHelper.modifyDamage (sharpness, smite and bane against this target), the item's own attack
- * bonus (the mace smash bonus grows with the attacker's current fall distance; Density adds to it), player critical
- * falls, spear lunges (kinetic damage from closing speed), bows (Power), crossbows (charged arrow or firework,
- * Multishot), tridents and creeper blasts (charged creepers double the radius). The result is then scaled by
- * difficulty and reduced by the agent's armour, toughness (Breach on the weapon applies), protection enchantments
- * and Resistance, as vanilla does. Cached per attacker and agent for one game tick.
+ * Expected damage of one hit from an attacker on one agent, from the attacker's real held item and vanilla's own damage
+ * rules where callable without side effects (weapon enchantments, mace, crits, bows, crossbows, tridents, creeper
+ * blasts), scaled by difficulty and reduced by armour, protection and Resistance. Cached per attacker and agent per tick.
  */
 public final class ThreatDamage {
 	/** Arrow base damage and launch speeds (blocks per tick) used by vanilla for full draws and mob shots. */
@@ -74,10 +69,7 @@ public final class ThreatDamage {
 		return LOCAL.get().cached(attacker, agent);
 	}
 
-	/**
-	 * The attacker's melee hit at this difficulty before the agent's armour, protection and Resistance: what kind of hitter
-	 * it is, whatever the body wears. Rounded like {@link #expectedHit}; 0 with no melee attack.
-	 */
+	/** The attacker's melee hit at this difficulty before the agent's defences; 0 with no melee attack. */
 	public static double meleeHitBeforeDefences(LivingEntity attacker, ServerPlayer agent) {
 		ServerLevel level = agent.level();
 		try {
@@ -101,10 +93,7 @@ public final class ThreatDamage {
 		}
 	}
 
-	/**
-	 * The blast this agent would take where it stands if the crystal exploded now and it broke the crystal itself, in the
-	 * open (full exposure; cover can only lower it), after its armour as vanilla applies it. 0 beyond the 12-block reach.
-	 */
+	/** The blast this agent takes where it stands, in the open, if it broke the crystal now; 0 beyond the 12-block reach. */
 	public static double crystalBlast(EndCrystal crystal, ServerPlayer agent) {
 		return crystalBlastAt(crystal, agent, agent.position());
 	}

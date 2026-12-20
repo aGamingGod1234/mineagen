@@ -54,7 +54,6 @@ async function startWithStep(stepArguments = { verb: 'dig_to', target: { y: 16, 
 /** Ordinary noise a dig produces: sightings, routine updates, a non-major structure and a walk that loops back and forth. */
 async function noise(run, from = 2) {
 	let sequence = from;
-	// Three ore blocks seen one at a time while the body digs: each is a new resource sighting.
 	for (const z of [3, 4, 5]) {
 		run.bridge.emit('observation', observation(sequence++, { attention: true, changedFacts: ['blocks'], blocks: [{ blockId: 'minecraft:coal_ore', x: 2, y: 60, z }] }));
 		await tick();
@@ -214,7 +213,6 @@ test('needed ore in reach of a running step wakes the model once per vein, namin
 		await eventually(() => planner.requests.length === 2);
 		const event = wake(planner.requests[1]);
 		assert.equal(event.trigger, 'needed_ore_in_reach');
-		// The wake leads with the ore line.
 		assert.equal(planner.requests[1].input.split('\n')[0], 'Needed ore on your way: iron_ore x2 9 blocks off your way @9,60,0, 9 from you; iron is still needed and your pickaxe mines it. '
 			+ 'Take it now (rule 5), about 20 s: travel_to @9,60,0 then do_step mine @9,60,0, then dig_to {y:16,maxBlocks:80} again. Your dig_to runs on until you replace it.');
 		assert.equal(event.now.oreLead, undefined, 'not repeated in now');

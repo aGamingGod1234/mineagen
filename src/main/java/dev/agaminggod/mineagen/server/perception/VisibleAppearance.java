@@ -30,10 +30,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * What the vanilla renderer shows on a mob or block beyond its type and pose: a charging blaze, the block an
- * enderman carries, a piglin admiring gold, dragon movement, a crystal's synced beam or cage, the
- * mob spinning inside a spawner. Only non-default facts are written and nothing when none show, so ordinary rows
- * cost no bytes. AI state a player cannot see (targets, timers, teleport destinations) stays private.
+ * What the vanilla renderer shows on a mob or block beyond its type and pose (a charging blaze, an enderman's block, a
+ * crystal's beam). Only non-default facts are written; AI state a player cannot see stays private.
  */
 final class VisibleAppearance {
 	private VisibleAppearance() { }
@@ -123,10 +121,7 @@ final class VisibleAppearance {
 		return pose == null || pose == PiglinArmPose.DEFAULT ? null : pose.name().toLowerCase(Locale.ROOT);
 	}
 
-	/**
-	 * The dragon's rendered movement this tick. Its delta movement is only updated while a flight phase has a target,
-	 * so a perched dragon keeps its last flight vector there (0.4-0.5 blocks per tick in End runs) while it sits still.
-	 */
+	/** The dragon's rendered movement; its delta movement updates only while a flight phase has a target, so a perched dragon keeps its last flight vector. */
 	public static Vec3 renderedMotion(EnderDragon dragon) {
 		return dragon.position().subtract(dragon.xo, dragon.yo, dragon.zo);
 	}

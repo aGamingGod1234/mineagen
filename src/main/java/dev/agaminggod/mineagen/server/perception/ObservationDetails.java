@@ -93,8 +93,7 @@ public final class ObservationDetails {
 
 	static void combat(JsonObject target, ServerPlayer player, LivingEntity living) {
 		target.addProperty("alive", living.isAlive());
-		// A calm neutral mob (enderman, zombified piglin, piglin tolerating gold) is not hostile to this agent.
-		// A player (or calm creature) counts as hostile only once it actually hurt this agent recently.
+		// A calm neutral mob is not hostile to this agent; a player or calm creature is only once it hurt this agent recently.
 		target.addProperty("hostile", (living instanceof net.minecraft.world.entity.Mob mob
 				? ThreatPerception.isHostileTo(mob, player) : living instanceof net.minecraft.world.entity.monster.Enemy)
 				|| RiskAssessment.attackedRecently(player, living));
@@ -206,10 +205,7 @@ public final class ObservationDetails {
 		return box;
 	}
 
-	/**
-	 * At most {@code maximum} UTF-16 units, never ending on half a surrogate pair. The coordinator's text bounds count
-	 * UTF-16 units, so a cut by code points could still leave a name with emoji up to twice too long for it.
-	 */
+	/** At most {@code maximum} UTF-16 units (the coordinator's text bounds count those), never ending on half a surrogate pair. */
 	static String bounded(String value, int maximum) {
 		if (value.length() <= maximum) return value;
 		int end = maximum;

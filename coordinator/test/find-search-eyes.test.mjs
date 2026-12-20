@@ -274,7 +274,6 @@ test('opposed bearings bracket the dig area and later rising legs shorten', () =
  assert.equal(eyeLeg({ vertical: 'rose' }, 2), 64);
  assert.deepEqual(eyeBracket(null, { from: { x: 0, z: 0 }, yaw: 90 }, { from: { x: -32, z: 0 }, yaw: -90 }), { a: { x: 0, z: 0 }, b: { x: -32, z: 0 } });
 });
-// A twelve-eyes game threw 8 eyes 60 blocks apart on one bearing over an ocean toward a stronghold ~1,000 blocks off.
 async function withEnv(name, value, run) {
 	const old = process.env[name];
 	if (value === undefined) delete process.env[name]; else process.env[name] = value;

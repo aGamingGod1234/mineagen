@@ -37,14 +37,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The player's boat.dev account and the "Runs on" choice. Boat supplies machines, not models: with Runs on: boat the
- * coordinator (and its Codex/Claude helpers) runs on a boat machine that coordinator/src/boat-runner.mjs creates and
- * deletes. Everything here lives under the runtime root, outside world data, next to the saved provider API keys.
+ * The player's boat.dev account and the "Runs on" choice: with Runs on: boat the coordinator runs on a boat machine
+ * that coordinator/src/boat-runner.mjs creates and deletes.
  *
- * <p>Tokens come from "Sign in with boat" (OAuth 2 with PKCE, a public client, a loopback redirect). The access token
- * lasts an hour and every refresh rotates the refresh token (a reused one disconnects the app), so this class is the
- * only refresher: it keeps the sealed pair in {@code oauth.key} and hands the runner just the current access token in an
- * owner-only file, which the runner re-reads on every call. Exceptions and logs never carry token material.
+ * <p>Every refresh rotates the refresh token (a reused one disconnects the app), so this class is the only refresher:
+ * it keeps the sealed pair in {@code oauth.key} and hands the runner only the current access token, in an owner-only
+ * file. Exceptions and logs never carry token material.
  */
 public final class BoatAccount {
 	private static final Logger LOGGER = LoggerFactory.getLogger(BoatAccount.class);
@@ -76,7 +74,6 @@ public final class BoatAccount {
 
 	static Path folder(Path root) { return root.resolve("runtime/boat"); }
 
-	/** This machine's runtime root, the one the supervisor launches from. */
 	public static Path localRuntimeRoot() { return ProviderApiKeyStore.runtimeRoot(); }
 
 	public static Settings settings(Path root) {
@@ -100,12 +97,11 @@ public final class BoatAccount {
 		return configured == null ? "" : configured.strip();
 	}
 
-	/** True when the OAuth app exists; before that, a developer's own `boat` command-line sign-in stands in. */
+	/** False only when {@code -Dmineagen.boatClientId} is blank; then a developer's own `boat` command-line sign-in stands in. */
 	public static boolean oauthAvailable() { return !clientId().isEmpty(); }
 
 	public static boolean oauthSignedIn(Path root) { return Files.isRegularFile(folder(root).resolve("oauth.key"), LinkOption.NOFOLLOW_LINKS); }
 
-	/** True while a runner reports a machine starting, running or stopping. */
 	static boolean machineActive(Path root) {
 		String phase = status(root).phase();
 		return phase.equals("starting") || phase.equals("running") || phase.equals("stopping");
@@ -135,10 +131,7 @@ public final class BoatAccount {
 		return new Status(phase, signedIn, via, machine, cost, error);
 	}
 
-	/**
-	 * Adds the runner's variables when the coordinator runs on boat. Returns whether it does, so the supervisor can allow
-	 * for the minute a machine takes to start.
-	 */
+	/** Returns whether the coordinator runs on boat, so the supervisor can allow for the machine's start. */
 	static boolean configureEnvironment(Path root, Map<String, String> environment) {
 		Settings settings = settings(root);
 		if (!settings.runsOnBoat()) return false;

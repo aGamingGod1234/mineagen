@@ -80,7 +80,7 @@ final class WindowsCoordinatorJob {
 		try {
 			job.terminateAndClose();
 		} catch (IOException failure) {
-			// Reaping has no retained owner to retry this handle. Keep the ownership record and release the query handle.
+			// No retained owner can retry this handle: keep the ownership record and release the query handle.
 			try { job.closeHandle(); } catch (IOException closeFailure) { failure.addSuppressed(closeFailure); }
 			throw failure;
 		}

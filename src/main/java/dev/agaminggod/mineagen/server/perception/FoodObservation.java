@@ -18,13 +18,11 @@ import net.minecraft.world.item.consume_effects.ConsumeEffect;
 import net.minecraft.world.item.consume_effects.TeleportRandomlyConsumeEffect;
 
 /**
- * The hunger points a player carries, read from the installed food components so every edible item counts. Foods
- * whose eating can harm (a harmful effect at any chance), teleport, or have an effect the player cannot know (suspicious
- * stew) are named as risky; whether to eat them stays the model's choice.
+ * The hunger points a player carries, from the installed food components. Foods that can harm, teleport or have an
+ * unknowable effect (suspicious stew) are named as risky; eating them stays the model's choice.
  */
 final class FoodObservation {
-	// The food facts of an item's own components, so an unchanged inventory does not repeat the risk checks on every
-	// observation. An entry is used only while the item still has that exact prototype (a component rebind misses).
+	// An item's own food facts, so an unchanged inventory skips the risk checks; used only while the prototype matches.
 	private static final Map<Item, Facts> PROTOTYPE_FACTS = new ConcurrentHashMap<>();
 
 	private int items;

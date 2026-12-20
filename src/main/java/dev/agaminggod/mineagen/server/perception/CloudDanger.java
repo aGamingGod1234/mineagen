@@ -16,10 +16,7 @@ import net.minecraft.world.phys.Vec3;
 /** Visible cloud geometry and the body's own contact/effect cues, never hidden potion contents. */
 public final class CloudDanger {
 	private static final java.util.Map<ServerPlayer, java.util.Set<AreaEffectCloud>> KNOWN_HARM = new java.util.WeakHashMap<>();
-	/**
-	 * Harmful clouds this player has sensed (seen or touched): a player running from breath remembers where it is behind
-	 * them. Without it the reflex lost the cloud the moment the body turned away, and a waiting command walked back in.
-	 */
+	/** Harmful clouds this player has sensed, so it remembers a breath cloud behind it after turning away. */
 	private static final java.util.Map<ServerPlayer, java.util.Set<AreaEffectCloud>> SENSED = new java.util.WeakHashMap<>();
 	private static final java.util.Map<ServerPlayer, Alerts> ALERTS = new java.util.WeakHashMap<>();
 	private static final class Alerts {
@@ -88,10 +85,7 @@ public final class CloudDanger {
 	/** How far above the head or below the feet a cloud can be and still be stepped into. */
 	static final double CLOUD_STEP_REACH = 1.0D;
 
-	/**
-	 * The nearest harmful cloud (dragon breath, or one whose magic already hurt this player) that the player is in or
-	 * whose edge lies within {@code within} blocks, seen or touched. A reflex runs from it.
-	 */
+	/** The nearest harmful cloud (dragon breath, or one whose magic hurt this player) the player is in or within {@code within} of. */
 	public static AreaEffectCloud nearestHarmful(ServerPlayer player, double within) {
 		AreaEffectCloud nearest = null;
 		double best = Double.POSITIVE_INFINITY;
@@ -117,10 +111,7 @@ public final class CloudDanger {
 		return nearest;
 	}
 
-	/**
-	 * A harmful cloud (dragon breath, or one whose magic hurt this player) the body is in now: its feet inside the radius
-	 * and its body box through the cloud's box, the contact vanilla's cloud tick applies its effect to. Null when none.
-	 */
+	/** A harmful cloud the body is in now: feet inside its radius and body box through its box, as vanilla applies it. */
 	public static AreaEffectCloud touching(ServerPlayer player) {
 		var known = KNOWN_HARM.get(player);
 		for (AreaEffectCloud cloud : player.level().getEntitiesOfClass(AreaEffectCloud.class, player.getBoundingBox().inflate(1.0D), AreaEffectCloud::isAlive)) {
@@ -131,9 +122,8 @@ public final class CloudDanger {
 	}
 
 	/**
-	 * A harmful cloud right under the feet: inside its radius (with the growth a moment brings), its box top at or below the
-	 * feet and less than a block under them, so a step down or off a placed block puts the body back in it. A cloud's box is
-	 * half a block high (vanilla AreaEffectCloud dimensions), so a body standing one block over its base is out of reach.
+	 * A harmful cloud right under the feet, so a step down puts the body back in it. Its box is half a block high
+	 * (vanilla AreaEffectCloud), so a body one block over its base is out of reach.
 	 */
 	public static AreaEffectCloud beneath(ServerPlayer player) {
 		var known = KNOWN_HARM.get(player);

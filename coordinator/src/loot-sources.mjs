@@ -64,8 +64,8 @@ const finite = (row) => [row?.x, row?.y, row?.z].every(Number.isFinite);
 const keyIn = (dimension) => (row) => `${dimension ?? 'minecraft:overworld'}|${Math.floor(row.x)},${Math.floor(row.y)},${Math.floor(row.z)}`;
 
 /**
- * Loot sources the body knows now, nearest first. structures: earlier sightings kept by the caller, since a structure
- * leaves the sighted rows once the body walks off. A container outside any known structure is someone's storage, not loot.
+ * structures: earlier sightings kept by the caller, since a structure leaves the sighted rows once the body walks off.
+ * A container outside any known structure is someone's storage, not loot.
  */
 export function lootSources(o, { opened = new Set(), searched = new Set(), structures: known = [], partial = new Set(), yields = lootYields() } = {}) {
 	const at = o?.position ?? o?.player;

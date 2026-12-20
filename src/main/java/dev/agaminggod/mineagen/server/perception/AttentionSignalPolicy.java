@@ -41,9 +41,8 @@ public final class AttentionSignalPolicy {
 	}
 
 	/**
-	 * As {@link #changedFacts(JsonObject, JsonObject)}, with threat edges taken from the full latched signal sets
-	 * ("uuid.signal", see {@link #threatFacts}) when both are known. The serialized rows are capped at eight, so a row
-	 * re-entering after another threat's urgency expired is not a new signal; only a key new to the full set is.
+	 * As {@link #changedFacts(JsonObject, JsonObject)}, with threat edges from the full latched signal sets when known:
+	 * serialized rows are capped at eight, so a row re-entering the cap is not a new signal.
 	 */
 	public static List<String> changedFacts(JsonObject previous, JsonObject current, Set<String> threatsBefore, Set<String> threatsAfter) {
 		Objects.requireNonNull(current, "current must not be null");
@@ -77,9 +76,8 @@ public final class AttentionSignalPolicy {
 			facts.add("player.lastAttacker");
 		}
 
-		// Threat edges matter during actions too: they exist so the model can react before damage.
-		// Each side falls back to its serialized rows on its own. A fact names only a threat with a row in this observation,
-		// so the model can see its cause; an edge on an unreported threat stays owed (the scan promotes it into the rows).
+		// Threat edges matter during actions too. A fact names only a threat with a row in this observation; an edge on
+		// an unreported threat stays owed.
 		Set<String> afterThreats = threatsAfter != null ? threatsAfter : threatSignals(current);
 		if (!afterThreats.isEmpty()) {
 			Set<String> beforeThreats = threatsBefore != null ? threatsBefore : threatSignals(previous);
@@ -96,8 +94,7 @@ public final class AttentionSignalPolicy {
 		if (!afterSurvival.isEmpty()) addNewSurvivalSignals(facts, survivalSignals(previous), afterSurvival);
 		if (!activeActionWindow && !inventory(previous).equals(inventory(current))) facts.add("inventory");
 		if (newFailure(previous, current)) facts.add("lastResult");
-		// An action ending with the eyes under water and air at or below the warning hands back a body whose swim input
-		// was released while air drains: as urgent as the air edge itself, once per result.
+		// An action ending under water at low air hands back a body whose swim input was released: as urgent as the air edge.
 		if (newResult(previous, current) && submergedLowAir(current)) facts.add("player.air");
 		if (!Objects.equals(dimension(previous), dimension(current))) facts.add("world.dimension");
 		JsonObject beforePerception = object(previous, "perception");
@@ -229,10 +226,7 @@ public final class AttentionSignalPolicy {
 		return left != null && right != null && left > threshold && right <= threshold;
 	}
 
-	/**
-	 * A hurtful edge appears; it stays one fact while the body keeps approaching it, as a player notices a cliff once.
-	 * A known water landing stays a geometric fact without this edge.
-	 */
+	/** A hurtful edge appears; it stays one fact while the body keeps approaching it, as a player notices a cliff once. */
 	static boolean approachingDrop(JsonObject before, JsonObject after) {
 		return DropAhead.hurtful(object(after, "dropAhead")) && !DropAhead.hurtful(object(before, "dropAhead"));
 	}

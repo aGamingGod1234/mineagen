@@ -11,10 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/**
- * Revision-gated ingress used by the future multiplexed loopback bridge.
- * Networking, authentication and JSONL framing remain outside this class.
- */
+/** Revision-gated ingress for the multiplexed loopback bridge; networking, authentication and framing stay outside. */
 public final class AgentRuntimeRouter {
 	private final AgentRegistry registry;
 

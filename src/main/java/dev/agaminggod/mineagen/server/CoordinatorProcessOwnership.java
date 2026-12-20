@@ -133,9 +133,8 @@ final class CoordinatorProcessOwnership {
 	}
 
 	/**
-	 * Every read-modify-write or removal of the ownership record runs under one OS file lock on a stable sibling file.
-	 * synchronized only orders callers inside this JVM; another server JVM on the same root must not change the record
-	 * between a caller's reread and its write or delete. Process termination stays outside this lock.
+	 * Every read-modify-write or removal of the ownership record runs under an OS file lock on a sibling file, since another
+	 * server JVM may share the root. Process termination stays outside this lock.
 	 */
 	private static <T> T underOwnershipLock(Path root, LockedOwnershipAction<T> action) throws IOException {
 		Path ownershipFile = ownershipFile(root);
@@ -227,8 +226,7 @@ final class CoordinatorProcessOwnership {
 					Files.move(staging, ownershipFile, StandardCopyOption.REPLACE_EXISTING);
 				}
 			} else {
-				// Linking a fully-written staging inode publishes the claim atomically and
-				// fails if any supervisor already owns this runtime root.
+				// Linking a fully-written staging inode publishes the claim atomically and fails if the root is owned.
 				Files.createLink(ownershipFile, staging);
 			}
 		} finally {
@@ -287,9 +285,8 @@ final class CoordinatorProcessOwnership {
 			return 0;
 		}
 		if (ownerAlive(ownership)) return 0;
-		// The recorded process identity is sufficient to prove ownership. Requiring the
-		// active bundle to validate here prevents orphan cleanup precisely when a broken
-		// active generation must be moved out of the way for rollback.
+		// The recorded identity alone proves ownership: requiring a valid bundle would block cleanup when a broken
+		// generation must be moved out of the way for rollback.
 		return reapOrphanedRecord(root, ownership, PosixCoordinatorSession::terminateExisting);
 	}
 
@@ -347,8 +344,7 @@ final class CoordinatorProcessOwnership {
 			if (Files.exists(PosixCoordinatorSession.claimFile(root, ownership.launchId()))) {
 				throw new IOException("Recorded POSIX coordinator session disappeared before proving group cleanup");
 			}
-			// The wrapper removes its exclusive claim only after the process group is
-			// empty. A missing wrapper plus a missing claim is therefore completed cleanup.
+			// The wrapper drops its claim only once the process group is empty, so no wrapper and no claim means cleaned up.
 			clearIfMatching(root, ownership);
 			return 1;
 		}
@@ -474,9 +470,7 @@ final class CoordinatorProcessOwnership {
 
 	private static boolean ownerAlive(Ownership ownership) {
 		if (ownership.ownerStartedAtEpochMs() <= 0L) {
-			// Legacy records predate the owner start identity. Only the process running
-			// this cleanup may conservatively keep such a record alive; another process
-			// with the old PID cannot suppress orphan cleanup without proof of identity.
+			// A legacy record has no owner start identity: only this process may keep it alive, never a reused PID.
 			return ownership.ownerPid() == ProcessHandle.current().pid();
 		}
 		return ProcessHandle.of(ownership.ownerPid())
@@ -567,8 +561,7 @@ final class CoordinatorProcessOwnership {
 	}
 
 	private static boolean clearIfMatching(Path root, Ownership expected) throws IOException {
-		// The caller's snapshot can be stale by now: reread under the lock and remove the record only if it is still
-		// exactly that identity. A newer record is never moved out of the ownership path, even briefly.
+		// The caller's snapshot can be stale: reread under the lock and remove only that exact identity, never a newer record.
 		return underOwnershipLock(root, () -> {
 			Ownership current = read(root);
 			Runnable probe = cleanupProbeForVerification.get();

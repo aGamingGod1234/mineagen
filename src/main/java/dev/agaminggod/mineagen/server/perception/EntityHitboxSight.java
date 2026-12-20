@@ -72,10 +72,8 @@ public final class EntityHitboxSight {
 	}
 
 	/**
-	 * The visual or collision shape of a liquid block for this context, or null to ask the block. Vanilla's liquid
-	 * shape is a full block only for a context that always collides with fluid (left to the block), and otherwise
-	 * empty unless it is a source under a living body that can stand on that fluid. Players cannot, so a ray through
-	 * water skips the per-cell lookup of the fluid above and the optional chain that ends in the same empty shape.
+	 * The shape of a liquid block for this context, or null to ask the block. Vanilla's liquid shape is empty for a
+	 * player, so a ray through water skips the per-cell fluid lookup that ends in the same empty shape.
 	 */
 	static VoxelShape fluidBlockShape(BlockState state, CollisionContext context) {
 		if (state.getBlock().getClass() != LiquidBlock.class || context.getClass() != EntityCollisionContext.class) return null;

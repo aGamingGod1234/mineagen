@@ -16,7 +16,6 @@ process.env.MINEAGEN_FOOD_FLOOR = 'off';
 process.env.MINEAGEN_NETHER_KIT = 'off';
 process.env.MINEAGEN_BLAZE_SURVIVAL = 'false';
 
-// The route to beat the game as data: one wake line suggesting the usual next step from the player's state.
 
 const sample = (items, { dimension = 'minecraft:overworld', health = 20, foodLevel } = {}) => ({ ready: true, observedAtEpochMs: 10,
 	position: { x: 0, y: 64, z: 0 }, player: { health, ...(foodLevel === undefined ? {} : { foodLevel }) }, world: { dimension }, inventory: { items: items.map(([id, count, slot]) => ({ itemId: `minecraft:${id}`, count, ...(slot ? { slot } : {}) })) } });
@@ -52,9 +51,7 @@ test('the route walks the usual Overworld order from nothing to a lit portal', (
 	// Then all of the kit's iron in one trip, instead of one obtain (and one search) per item.
 	assert.equal(route([['stone_pickaxe', 1], ['furnace', 1], ...TRIP, ...COOKED]), 'usual next step: obtain iron_ingot count 11 in one trip, then craft the kit (kit iron 11: pickaxe 3, shield 1, 2 buckets 6, flint_and_steel 1; 0 iron held)');
 	assert.match(route([['stone_pickaxe', 1], ['furnace', 1], ['raw_iron', 2], ...TRIP, ...COOKED]), /obtain iron_ingot count 11 in one trip.*; 2 iron held\)$/);
-	// With the trip's iron held, the kit is crafted from it, pickaxe first.
 	assert.equal(route([['stone_pickaxe', 1], ['furnace', 1], ['iron_ingot', 11], ...TRIP, ...COOKED]), 'usual next step: obtain iron_pickaxe (stone tools, 11/3 iron held)');
-	// Right after the iron pickaxe: a shield in the off hand.
 	assert.equal(route([['iron_pickaxe', 1], ['iron_ingot', 8], ...TRIP, ...COOKED]), 'usual next step: obtain shield, then equip_item it to offhand (iron 8 held, shield takes 1)');
 	assert.equal(route([['iron_pickaxe', 1], ['shield', 1], ['iron_ingot', 7], ...TRIP, ...COOKED]), 'usual next step: equip_item shield to offhand (shield held, not in the off hand)');
 	assert.equal(route([['iron_pickaxe', 1], ['iron_ingot', 7], SHIELD, ...TRIP, ...COOKED]),
@@ -76,7 +73,6 @@ test('the route walks the usual Overworld order from nothing to a lit portal', (
 	assert.match(route([...kit, ...COOKED]), /^usual next step: find block minecraft:lava, then build nether_portal beside the pool \(casts the frame with your buckets, lights it\) \(water bucket held, plain blocks 0\/13, lava pools seen 0\)$/);
 	assert.match(route([...kit, ['cobblestone', 16], ...COOKED], {}, { ...emptyKnown(), lavaPools: [{ dimension: 'minecraft:overworld', x: 4, y: 60, z: 4 }] }),
 		/^usual next step: build nether_portal beside the lava pool \(casts the frame with your buckets and lights it\) \(water bucket held, plain blocks 16\/13, lava pools seen 1\)$/);
-	// Without water the step names the verb that fills a bucket.
 	assert.match(route([['iron_pickaxe', 1], ['bucket', 2], ['flint_and_steel', 1], SHIELD, ...ARMOUR, ...COOKED]), /^usual next step: obtain water_bucket, then find block minecraft:lava and build nether_portal beside it \(plain blocks 0\/13, lava pools seen 0\)$/);
 	assert.match(route([['iron_pickaxe', 1], ['bucket', 2], ['flint_and_steel', 1], SHIELD, ...ARMOUR, ...COOKED], {}, { ...emptyKnown(), lavaPools: [{ dimension: 'minecraft:overworld', x: 4, y: -50, z: 4 }] }),
 		/^usual next step: obtain water_bucket, then build nether_portal beside the lava pool \(/);
@@ -145,7 +141,6 @@ test('a lit portal suggests entering with optional preparation; the Nether and t
 	const known = emptyKnown();
 	known.frames.push({ dimension: 'minecraft:overworld', x: 0, y: 60, z: 0, obsidian: 10, lit: true });
 	const kit = [['iron_pickaxe', 1], ['water_bucket', 1], ['bucket', 1], SHIELD, ['flint_and_steel', 1]];
-	// Three matching wool held: the portal bed comes first, crafted from them, with no search.
 	assert.equal(route([...kit, ['cooked_beef', 8], ['cobblestone', 30], ['white_wool', 3]], { health: 15 }, known),
 		'usual next step: obtain white_bed, then place_block it by the portal at 0,60,0, interact_block it until "Respawn point set" (by day too), keep it (3 white_wool held)');
 	assert.equal(route([...kit, ['cooked_beef', 8], ['cobblestone', 30], ['white_wool', 2]], { health: 15 }, known), ENTRY_NO_BED);
@@ -226,7 +221,6 @@ const routeAt = (observation, known = visitedNether()) => routeLine({ observatio
 
 test('enough eyes never send the agent back for blazes: missing counts down from eyes held and set in frames', () => {
 	assert.match(route([...KIT, ['blaze_rod', 7], ['ender_pearl', 12]], {}, visitedNether()), /craft 12 ender_eyes from pearls and blaze powder/);
-	// After crafting: 12 eyes, no loose powder or rods.
 	const crafted = route([...KIT, ['ender_eye', 12]], {}, visitedNether());
 	assert.match(crafted, /^usual next step: find structure stronghold\b/);
 	assert.doesNotMatch(crafted, /Nether/);
@@ -259,14 +253,12 @@ test('enough eyes never send the agent back for blazes: missing counts down from
 	process.env.MINEAGEN_EYES_HOLD = '0';
 	try { assert.match(route([...KIT, ['ender_eye', 9]], {}, found), /go back to the Nether/); } finally { delete process.env.MINEAGEN_EYES_HOLD; }
 	assert.match(route([...KIT, ['ender_eye', 11], ['ender_pearl', 1], ['blaze_powder', 1]], {}, visitedNether()), /craft 1 ender_eyes/);
-	// Inserting: eyes leave the inventory into frames, and nothing regresses.
 	for (const set of [0, 4, 11]) {
 		const line = routeAt(withFrames([...KIT, ['ender_eye', 12 - set]], set));
 		assert.match(line, /set the ender_eyes in the empty End portal frames/, `${set} set`);
 		assert.match(line, new RegExp(`eyes ${12 - set} held \\+ ${set} set of 12`));
 	}
 	// The game reports at most 8 blocks of a kind per observation: 11 set and 1 held, but only 8 set frames in view.
-	// With an eye in hand it sets that eye first.
 	const capped = withFrames([...KIT, ['ender_eye', 1]], 8, 8);
 	assert.match(routeAt(capped), /set the ender_eyes in the empty End portal frames/);
 	assert.doesNotMatch(routeAt(capped), /Nether/);
@@ -283,7 +275,6 @@ test('without a retained portal a death after the first Nether visit keeps the e
 });
 
 test('urgent spawn food gives way to tools, then cooked stock precedes iron', () => {
-	// No food at spawn: the food step comes first, as a suggestion naming the nearest animal's meat and an opt-out.
 	assert.equal(route([], { foodLevel: 10 }), 'usual next step: obtain beef count 4 (or porkchop, mutton or chicken from the nearest animal; skip if none in view) (no food held, health regrows only at hunger 18+)');
 	// Food carried (raw or cooked, any meat or other food, even one piece left after eating) moves on to the tools.
 	for (const meat of [[['chicken', 1]], [['apple', 6]], [['carrot', 8]], [['beef', 4]], [['porkchop', 4]], [['mutton', 2], ['chicken', 2]], [['bread', 4]], [['cooked_beef', 5]]]) {
