@@ -12,8 +12,11 @@ import { FAILURE_CODES } from './failure-codes.mjs';
  * itself is its own change of plan and is never offered; neither is a plain failure (the model reads that as its
  * lastResult) nor a step that already held what it asked for.
  */
-export const KEEP_MS = 10 * 60_000;
-export const LATER_ORDERS = 5;
+// Replaying the 20 Dec games through the ledger: 10 min and 5 steps put an offer in 56% of the model's views, most of
+// them orders it took up again by another verb; 3 min and 2 steps (and no route stops) kept the same 55 of the 80
+// never-picked-up orders and the same hand-read drops, at 26% of views.
+export const KEEP_MS = 3 * 60_000;
+export const LATER_ORDERS = 2;
 const KEPT = 16;
 const TARGET_TEXT = 160;
 // Steps that are not plan work: escape is the answer to the stop, never an order to offer back.
@@ -21,6 +24,8 @@ const UNRECORDED_VERBS = new Set(['escape']);
 // Coordinator and body stops that are not in the failure table's threat category.
 const STOP_CODES = new Map([['NEEDED_ORE_IN_REACH', 'ore_lead'], ['SEARCH_STALLED', 'stall_stop'], ['DANGER', 'danger'], ['HELD_BY_REFLEX', 'reflex'],
 	['NIGHT', 'night'], ['FIND_NIGHT', 'night']]);
+// A walk or dig that will not go on into water or lava is a route the model has to change, read as its lastResult.
+const ROUTE_CODES = new Set(['WATER_AHEAD', 'LAVA_AHEAD', 'TUNNEL_FLOODED']);
 const LIFECYCLE_CODES = new Set(['NATIVE_ACTION_CANCELLED', 'STALE_NATIVE_TOOL', 'NATIVE_PROGRAM_CANCELLED']);
 const NEAR_BLOCKS = 12;
 const NEAR_Y = 8;
@@ -29,9 +34,11 @@ const NEAR_Y = 8;
 export function stoppedBy(result) {
 	if (result === null || typeof result !== 'object') return null;
 	const code = typeof result.reasonCode === 'string' ? result.reasonCode : null;
+	if (code !== null && ROUTE_CODES.has(code)) return null;
 	if (code !== null && STOP_CODES.has(code)) return STOP_CODES.get(code);
 	if (code !== null && FAILURE_CODES[code]?.[0] === 'threat') return 'danger';
-	if (result.state === 'INTERRUPTED') return 'danger';
+	// A blocking step danger handed back early (RUNNING, interruptedBy) is stopped even when it carries no stop code.
+	if (result.state === 'INTERRUPTED' || result.interruptedBy === 'danger') return 'danger';
 	if (result.state === 'CANCELLED') return 'coordinator';
 	return null;
 }

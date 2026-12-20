@@ -18,6 +18,8 @@ test('who stopped a step, read from its end', () => {
 	assert.equal(stoppedBy({ state: 'INTERRUPTED', reasonCode: 'NEEDED_ORE_IN_REACH' }), 'ore_lead');
 	assert.equal(stoppedBy({ state: 'FAILED', reasonCode: 'SEARCH_STALLED' }), 'stall_stop');
 	assert.equal(stoppedBy({ state: 'CANCELLED', reasonCode: 'CANCELLED' }), 'coordinator');
+	assert.equal(stoppedBy({ state: 'RUNNING', interruptedBy: 'danger' }), 'danger', 'a blocking step danger handed back early');
+	assert.equal(stoppedBy({ state: 'FAILED', reasonCode: 'WATER_AHEAD' }), null, 'a walk refused at water is a route to change, not a stop');
 	assert.equal(stoppedBy({ state: 'FAILED', reasonCode: 'NO_ROUTE' }), null, 'a plain failure is the model\'s to read, not a stop');
 	assert.equal(stoppedBy({ state: 'SUCCEEDED', reasonCode: 'ARRIVED' }), null);
 });
