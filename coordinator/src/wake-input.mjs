@@ -29,7 +29,7 @@ const PLANNING_EVENT_INSTRUCTION = 'Planning due soon; prepare the next intentio
 // action or program reported. Its copy of the world (blocks, mobs, inventory, landmarks) is left out: the wake's own
 // observation is always the newest, and in a long step 86 owed copies made one wake 1 MB.
 const HISTORICAL_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'player', 'perception', 'currentAction', 'lastResult', 'toolBroke',
-	'death', 'deathScreen', 'recovery', 'failureClass'];
+	'death', 'deathScreen', 'recovery', 'failureClass', 'stoppedOrder'];
 // Older failed receipts an owed program result re-attaches, beside its newest 8 receipts; the rest are counted.
 const MAX_HISTORY_FAILED_RECEIPTS = 8;
 // Wake bytes reserved for the oldest unread message: the longest text the protocol admits (MAX_CONVERSATION_LENGTH code
@@ -55,7 +55,7 @@ function newestFirst(entry, eventSequence, observation) {
 // by a later shortened entry is folded into the row of the entry that listed it first.
 export const MAX_OWED_EVENT_BYTES = 16_384;
 const OWED_CORE_KEYS = ['event', 'trigger', 'eventSequence', 'notice', 'danger', 'dangerSinceLastUpdate', 'threatOutlook', 'healing', 'program'];
-const OWED_CORE_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'lastResult', 'toolBroke', 'death', 'deathScreen', 'recovery', 'failureClass', 'world'];
+const OWED_CORE_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'lastResult', 'toolBroke', 'death', 'deathScreen', 'recovery', 'failureClass', 'stoppedOrder', 'world'];
 const OWED_DANGER_KEYS = ['combat', 'noRuleFor'];
 const OWED_THREAT_KEYS = ['threats', 'threatsOmitted'];
 const OWED_DANGER_HUD_KEYS = [...OWED_THREAT_KEYS, 'health', 'lastAttacker', 'recentDamage', 'inLava', 'onFire', 'suffocating', 'air'];

@@ -162,6 +162,7 @@ test('planning due input carries timing and version while keeping the current ro
 			player: { x: 4, y: 65, z: -2 },
 			blocks: [{ blockId: 'minecraft:lava', x: 4, y: 64, z: -2 }],
 			currentAction: { type: 'move_to', state: 'RUNNING' },
+			stoppedOrder: { verb: 'dig_to', reasonCode: 'DIG_STUCK' },
 		},
 	});
 	const payload = payloadOf(input);
@@ -179,7 +180,25 @@ test('planning due input carries timing and version while keeping the current ro
 	assert.equal(payload.observation.coverage.sections.blocks.omittedByWire, 39);
 	assert.equal(payload.observation.blocks[0].blockId, 'minecraft:lava');
 	assert.equal(payload.observation.currentAction.state, 'RUNNING');
+	assert.deepEqual(payload.observation.stoppedOrder, { verb: 'dig_to', reasonCode: 'DIG_STUCK' }, 'the planning-due wake keeps the stopped order');
 	assert.equal(Object.hasOwn(payload.program, 'decision'), false);
+});
+
+test('owed events keep the stopped order, whole and shortened', () => {
+	const stoppedOrder = { verb: 'travel_to', reasonCode: 'NO_ROUTE' };
+	const owed = (eventSequence, extra = {}) => ({ event: 'action_result', trigger: 'action_result', eventSequence,
+		observation: { eventSequence, lastResult: { actionId: `a${eventSequence}`, state: 'FAILED', reasonCode: 'NO_ROUTE' }, stoppedOrder, player: { x: 1, y: 64, z: 2 }, ...extra } });
+	const build = (mergedEvents) => payloadOf(buildNativeEventInput(record, {
+		event: 'observation', eventSequence: 100, mergedEvents,
+		observation: { eventSequence: 100, player: { x: 1, y: 64, z: 2 } },
+	}));
+	const whole = build([owed(1)]);
+	assert.deepEqual(whole.mergedEvents[0].observation.stoppedOrder, stoppedOrder, 'an owed event keeps its stopped order');
+	const padding = { player: { x: 1, y: 64, z: 2, effects: Array.from({ length: 12 }, (_, index) => ({ id: `minecraft:effect_${index}`, amplifier: index, durationTicks: 1_000 + index })) } };
+	const many = build(Array.from({ length: 40 }, (_, index) => owed(index + 1, padding)));
+	const shortened = many.mergedEvents.filter((entry) => entry.shortened === true);
+	assert.ok(shortened.length > 0, 'the owed list outgrew its budget and was shortened');
+	assert.ok(shortened.every((entry) => entry.observation?.stoppedOrder?.reasonCode === 'NO_ROUTE'), 'a shortened owed event keeps its stopped order');
 });
 
 test('oversized task memory and observation context never leave a player message undeliverable', () => {
