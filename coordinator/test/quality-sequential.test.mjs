@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { cardHash, cardProblems, clopperPearsonUpper, correlatedPair, decide, fixedSampleSize, independentPair, isLook, judgeSequence, makeRule, operating, pairOutcome, signTestP, thetaForBar, withUnknownRuns } from '../../scripts/quality/lib/sequential.mjs';
+import { fileURLToPath } from 'node:url';
+import { cardHash, cardProblems, clopperPearsonUpper, correlatedPair, countedOutcome, decide, fixedSampleSize, independentPair, isLook, judgeSequence, makeRule, operating, pairOutcome, signTestP, thetaForBar, withUnknownRuns } from '../../scripts/quality/lib/sequential.mjs';
 import { freezeRoomRules, parseCommands, topUp } from '../../scripts/quality/lib/room-batch-core.mjs';
 import { fisher } from '../../scripts/quality/lib/benchmark-score.mjs';
 import { backtest, commandRooms, gamePairs, planText, readLock, readPairs, roomPairs, rowPairs, shuffled, writeLock } from '../../scripts/quality/verdict.mjs';
@@ -130,6 +131,9 @@ test('roomPairs: arms of one room copy pair row by row; an invalid new-arm row i
 	assert.deepEqual([playing.map(p => p.key), playing.pending], [['a.c1#1', 'b.c1#1'], 'c.c1']);
 	const ended = roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, plan: { names: ['a.c1', 'b.c1', 'c.c1', 'a.c2'], ended: true } });
 	assert.deepEqual(ended.map(p => [p.key, p.outcome]), [['a.c1#1', 1], ['b.c1#1', 0], ['c.c1#1', null], ['a.c2#1', -1]]);
+	// A row the new arm never wrote beside an old row is an unknown run of the new arm, counted at its worst.
+	const short = [{ room: 'r', copy: 1, arm: 'new', verdict: 'PASS' }, { room: 'r', copy: 1, arm: 'old', verdict: 'FAIL' }, { room: 'r', copy: 1, arm: 'old', verdict: 'PASS' }, { room: 'r', copy: 1, arm: 'old', verdict: 'FAIL' }];
+	assert.deepEqual(roomPairs(short, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } }).map(p => [p.key, p.newOnlyUnknown, p.outcome]), [['r.c1#1', false, 1], ['r.c1#2', true, -1], ['r.c1#3', true, 0]]);
 	// A time card on rooms must say which row field it measures; deaths are never read as a time.
 	assert.throws(() => roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'time' } }), /metric.field/);
 });
@@ -534,7 +538,6 @@ test('a count where lower is better: the rule and the plan model a drop from bas
 
 const verdictCli = async () => {
 	const { execFile } = await import('node:child_process');
-	const { fileURLToPath } = await import('node:url');
 	const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'quality', 'verdict.mjs');
 	return args => new Promise(resolve => execFile(process.execPath, [cli, ...args], { timeout: 60_000 }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
 };
@@ -565,7 +568,7 @@ test('a room batch: an exit-code room is judged by the pass rules the batch froz
 	const run = await verdictCli();
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'verdict frozen rules '));
 	try {
-		const current = JSON.parse(await readFile(path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..', 'scripts', 'quality', 'benchmark-rooms.json'), 'utf8')).rooms.find(room => room.room === 'rest-wool-1');
+		const current = JSON.parse(await readFile(fileURLToPath(new URL('../../scripts/quality/benchmark-rooms.json', import.meta.url)), 'utf8')).rooms.find(room => room.room === 'rest-wool-1');
 		assert.deepEqual(current.passWhen, { field: 'bedSpawnSet', min: 1 }, 'the room this test is built on still needs the bed to set the spawn');
 		const cardFile = path.join(dir, 'card.json');
 		await writeFile(cardFile, JSON.stringify(restCard()));
@@ -627,7 +630,7 @@ test('a room batch from before frozen rules: exit-code rooms are refused unless 
 		const backtested = await run(['backtest', cardFile, batch, '--new', 'new', '--old', 'old', '--orders', '5']);
 		assert.equal(backtested.code, 4);
 		// Named by the reader: judged by those rules, with a note.
-		const current = JSON.parse(await readFile(path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..', 'scripts', 'quality', 'benchmark-rooms.json'), 'utf8')).rooms.find(room => room.room === 'rest-wool-1');
+		const current = JSON.parse(await readFile(fileURLToPath(new URL('../../scripts/quality/benchmark-rooms.json', import.meta.url)), 'utf8')).rooms.find(room => room.room === 'rest-wool-1');
 		await writeFile(path.join(dir, 'plan.json'), JSON.stringify({ roomDefinitions: [current] }));
 		const named = await run(['judge', cardFile, batch, '--new', 'new', '--old', 'old', '--room-rules', path.join(dir, 'plan.json')]);
 		assert.deepEqual([named.code, named.stdout.split(':')[0], /judged by the rules in/.test(named.stderr)], [1, 'HOPELESS', true], named.stderr);
@@ -669,6 +672,12 @@ test('a build that makes most of its own runs unknown cannot PASS: a new-arm run
 		assert.equal(replay.inPlannedOrder.verdict, judged.stdout.split(':')[0]);
 		assert.notEqual(replay.inPlannedOrder.verdict, 'PASS');
 		assert.ok((replay.shuffled.verdicts.PASS ?? 0) <= 2, `shuffled PASS ${replay.shuffled.verdicts.PASS}`);
+		// In a planned order that puts the 6 wins first, the rule stops at PASS after 6 pairs before it reads any unknown
+		// run, as it would if those 40 runs had been scored fails: a sequential rule judges what it has read, and its
+		// false-pass rate is over the planned order, which no result chooses.
+		const winsFirst = [...keys.filter(key => passing.has(key)), ...keys.filter(key => !passing.has(key))];
+		const ordered = rowPairs(winsFirst.flatMap(key => [{ arm: 'new', key, outcome: passing.has(key) ? 'PASS' : 'INVALID' }, { arm: 'old', key, outcome: 'FAIL' }]), { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } });
+		assert.deepEqual([judgeSequence(makeRule(restCard({ maxPairs: 46 })), ordered.map(pair => pair.outcome)).verdict, judgeSequence(makeRule(restCard({ maxPairs: 46 })), winsFirst.map(key => (passing.has(key) ? 1 : 0))).verdict], ['PASS', 'PASS']);
 		// The old arm alone unknown is no pair, never a win: 40 old-arm INVALIDs and 6 new-arm wins read as before.
 		await writeFile(rows, JSON.stringify(keys.flatMap(key => [{ arm: 'new', key, outcome: passing.has(key) ? 'PASS' : 'FAIL' }, { arm: 'old', key, outcome: passing.has(key) ? 'FAIL' : 'INVALID' }])));
 		const oldUnknown = await readPairs(rows, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } });
@@ -717,4 +726,22 @@ test('unknown runs in the plan: counting a new-arm unknown at its worst never ra
 	assert.match(flaky.text, /\(50 pairs played for 40 counted\)/);
 	for (const unknownShare of [1, -0.1, '0.1']) assert.ok(cardProblems(card({ unknownShare })).some(problem => /unknownShare/.test(problem)), String(unknownShare));
 	assert.deepEqual(cardProblems(card({ unknownShare: 0 })), []);
+});
+
+test('blanking any of the new arm\'s results never turns a reading into a PASS it would not give with them scored', () => {
+	let seed = 11;
+	const random = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+	const metric = { kind: 'pass' };
+	let blankedPasses = 0;
+	for (let trial = 0; trial < 3000; trial++) {
+		const rule = makeRule(card({ base: 0.2, bar: 0.3, maxPairs: 30, minPairs: 1 + Math.floor(random() * 6), wave: 1 + Math.floor(random() * 3) }));
+		const pNew = random(), pOld = random(), share = random();
+		const runs = Array.from({ length: 30 }, () => ({ n: random() < pNew, o: random() < pOld, blank: random() < share }));
+		const scored = runs.map(run => countedOutcome(metric, run.n, run.o));
+		const blanked = runs.map(run => countedOutcome(metric, run.blank ? undefined : run.n, run.o));
+		blanked.forEach((outcome, i) => assert.ok(outcome <= scored[i]));
+		const verdict = judgeSequence(rule, blanked).verdict;
+		if (verdict === 'PASS') { blankedPasses++; assert.equal(judgeSequence(rule, scored).verdict, 'PASS', JSON.stringify({ runs })); }
+	}
+	assert.ok(blankedPasses > 50, `the check saw ${blankedPasses} passes`);
 });

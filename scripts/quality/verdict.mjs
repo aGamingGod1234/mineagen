@@ -8,7 +8,9 @@
 //   node scripts/quality/verdict.mjs judge CARD.json SOURCE --new ARM --old ARM [--json OUT] [--room-rules FILE]
 //       The verdict over the pairs so far, read in planned order (copy 1 of every room or save point, then copy 2, ...)
 //       and only at the card's looks; a copy still playing ends the reading. Exit 0 PASS, 1 FAIL/WORSE/HOPELESS,
-//       2 INCONCLUSIVE, 3 still running (no stop yet), 4 a bad card, no pairs, or an arm with no scored run.
+//       2 INCONCLUSIVE, 3 still running (no stop yet), 4 a bad card, no pairs, an arm with no run at all (a wrong name,
+//       checked while a batch plays too), every pair unknown, or room rules missing or changed. An arm whose runs are
+//       all unknown beside scored old runs is judged: those runs count as fails.
 //   node scripts/quality/verdict.mjs backtest CARD.json SOURCE --new ARM --old ARM [--orders K] [--seed S] [--room-rules FILE]
 //       Replays recorded pairs through the rule, in planned order and in K shuffled orders, and says where it would
 //       have stopped and what that saves against playing every recorded run (unknown pairs played before the stop count).
