@@ -323,8 +323,9 @@ export function backtest(card, pairs, { orders = 200, seed = 1 } = {}) {
 	const usedPairs = recorded.verdict === 'RUNNING' ? pairs.length : recorded.consumed;
 	const runs = []; const verdicts = {};
 	for (let k = 0; k < orders; k++) {
-		const result = judgeSequence(rule, outcomes(shuffled(counted, seed + k)));
-		runs.push(result.verdict === 'RUNNING' ? counted.length : result.consumed); verdicts[result.verdict] = (verdicts[result.verdict] ?? 0) + 1;
+		// Unknown pairs are shuffled in too: a replay plays whichever of them come before its stop.
+		const result = judgeSequence(rule, outcomes(shuffled(pairs, seed + k)));
+		runs.push(result.verdict === 'RUNNING' ? pairs.length : result.consumed); verdicts[result.verdict] = (verdicts[result.verdict] ?? 0) + 1;
 	}
 	runs.sort((a, b) => a - b);
 	const quantile = q => runs[Math.min(runs.length - 1, Math.floor(q * runs.length))];

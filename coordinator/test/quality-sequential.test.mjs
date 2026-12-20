@@ -240,6 +240,14 @@ test('backtest counts every pair played up to the stop, unknown ones too', () =>
 	assert.equal(result.inPlannedOrder.verdict, 'PASS');
 	assert.equal(result.saved.usedRuns, 2 * result.inPlannedOrder.played);
 	assert.equal(result.inPlannedOrder.played, 10 + result.inPlannedOrder.pairs);
+	// Shuffled replays play the unknown pairs that land before their stop too: wins first, then 20 unknown pairs, stop at
+	// the wins in planned order, and shuffled they cost more than the wins alone, with the same verdicts.
+	const late = [...Array(12).fill(1), ...Array(20).fill(null)].map((outcome, i) => ({ key: `k${i}`, outcome }));
+	const replay = backtest(card(), late, { orders: 50 });
+	assert.equal(replay.inPlannedOrder.played, replay.inPlannedOrder.pairs);
+	assert.ok(replay.shuffled.medianPairs > replay.inPlannedOrder.pairs, JSON.stringify(replay.shuffled));
+	assert.ok(replay.shuffled.maxPairs <= late.length);
+	assert.equal(replay.shuffled.verdicts.PASS, 50);
 });
 
 test('the CLI runs through a symlink in a folder with a space, and a mistyped arm is an error, not "still running"', async () => {
