@@ -10,11 +10,7 @@ public interface ServerController {
 	default void cancel(ServerPlayer player) {
 	}
 
-	/**
-	 * The action ticks again after a model-armed reflex firing held the body (the action was paused, not cancelled).
-	 * Damage, knockback or a turn taken under the firing belong to the firing the model armed: a controller refreshes
-	 * the baselines it compares against so the paused work continues from where the body now is.
-	 */
+	/** Resumed after a reflex paused it: damage, knockback and turns meanwhile were the reflex's, so refresh baselines. */
 	default void resumed(ServerPlayer player) {
 	}
 
@@ -26,10 +22,7 @@ public interface ServerController {
 		TIMED_OUT
 	}
 
-	/**
-	 * {@code nextWaypoint} is the cell a controller was heading for when it stopped, or null. It is structured so a caller
-	 * need not read it back out of the message (retrace sets it on a failed leg, whose legs never cross a dimension).
-	 */
+	/** {@code nextWaypoint}: the cell the controller was heading for when it stopped, or null. */
 	record TickResult(State state, String reasonCode, String message, double progress, BlockPos nextWaypoint) {
 		public TickResult(State state, String reasonCode, String message, double progress) {
 			this(state, reasonCode, message, progress, null);
