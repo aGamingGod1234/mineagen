@@ -11,12 +11,8 @@ const DEFAULT_PREFLIGHT_TIMEOUT_MS = 15_000;
 const PREFLIGHT_AGENT_ID = 'latency-preflight';
 
 /**
- * Build an exact-provider factory for a live latency trial.
- *
- * The returned function performs a bounded local preflight, then returns a
- * provider adapter suitable for the latency runner. Provider services,
- * transports, catalog discovery, environment, and workspaces are injectable
- * so tests never need to launch a real CLI.
+ * Build an exact-provider factory for a live latency trial: a bounded local preflight, then a provider adapter for the
+ * latency runner. Services, transports and workspaces are injectable so tests never launch a real CLI.
  */
 export function createLiveProviderFactory(providerValue, options = {}) {
 	const provider = requireProvider(providerValue);

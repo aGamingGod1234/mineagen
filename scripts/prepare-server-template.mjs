@@ -1,10 +1,7 @@
 #!/usr/bin/env node
 // Prepares a runnable headless Fabric server template with Node and Java 25 on any OS. scripts/prepare-headless-server-
 // template.ps1 does the same on Windows; this script reads its pinned Fabric installer version and hash from that file.
-// It adds Lithium (a server performance mod that keeps vanilla behaviour, pinned per target in the properties), also to an
-// already prepared template that lacks it. It builds nothing and adds no Mineagen JAR: the live fixtures (stageServer in
-// scripts/quality/fixture-servers.mjs) and scripts/quality/run-scenarios.mjs drop any mineagen-*.jar from the template
-// and add the JAR they test.
+// It adds Lithium but no Mineagen JAR: the live fixtures add the JAR they test.
 //
 //   node scripts/prepare-server-template.mjs --accept-minecraft-eula [--target 26.2] [--out DIR] [--java PATH]
 //

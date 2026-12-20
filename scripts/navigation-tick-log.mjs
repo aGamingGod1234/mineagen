@@ -1,6 +1,6 @@
 /**
  * Parses NAV_TICK diagnostics from a server log. Every emitted row counts, including preparation/search ticks the
- * controller logs with traversal=- (no active plan); dropping them undercounted navigation CPU and coverage.
+ * controller logs with traversal=- (no active plan); dropping them would undercount navigation CPU and coverage.
  */
 export function parseNavigationTicks(text) {
 	const rows = [];
