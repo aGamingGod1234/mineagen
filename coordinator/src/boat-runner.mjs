@@ -1,25 +1,5 @@
-// Runs the coordinator on a boat.dev machine instead of this PC.
-//
-// The mod starts the coordinator exactly as before (`node dynamic-main.mjs --config ...`, owned by the same supervisor,
-// job object or process group). With MINEAGEN_RUNS_ON=boat, dynamic-main hands over to runBoatCoordinator() below,
-// and this process becomes the PC end of the session:
-//
-//   1. sweep machines a crashed earlier session left behind (named mineagen-runner-<install>-*);
-//   2. create a small machine (no stored account secrets, no snapshots, no monitoring, a short auto-stop) whose setup
-//      script starts boat-relay.mjs behind a token-gated hosted URL;
-//   3. over the relay's control socket: install this coordinator's code, then start it with the config, environment
-//      and (with the player's consent) the Codex/Claude sign-in files, all of which live only in the machine's tmpfs;
-//   4. join every coordinator bridge connection the relay opens to the mod's local bridge;
-//   5. extend the machine's auto-stop while the session lives;
-//   6. on any way out (world closed, game closed or killed, owner gone): stop the coordinator, copy refreshed sign-ins
-//      back, and delete the machine.
-//
-// The slow part of step 6 runs in a detached reaper (see startReaper), because the mod's process wrapper kills the
-// runner 2 s after asking it to stop. If even the reaper dies (a Windows job ends them together), the machine still
-// ends: the relay stops the coordinator and wipes the sign-ins 2 minutes after the PC disappears, boat's auto-stop
-// ends the machine at most TTL_SECONDS after the last extend (a machine powering itself off does not end it: boat
-// marks it degraded and keeps it), and the next launch deletes it at once. Refreshed sign-ins are copied back as soon
-// as the provider writes them, so a hard kill does not leave the player's own sign-in stale.
+// Runs the coordinator on a boat.dev machine instead of this PC. With MINEAGEN_RUNS_ON=boat, dynamic-main hands over to
+// runBoatCoordinator() below, and this process becomes the PC end of the session.
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -58,8 +38,7 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Backends: the same five calls over boat's REST API (an OAuth access token the mod keeps fresh in a file) or the
-// `boat` command-line tool (its own signed-in session; for development before the OAuth app exists).
+// Backends: the same five calls over boat's REST API or the `boat` command-line tool.
 
 /** REST backend. The token file is re-read on every call: the mod is the one process that refreshes the token. */
 export function restBackend({ tokenFile, apiBase = 'https://boat.dev/api/v1', fetchImpl = globalThis.fetch }) {
@@ -349,12 +328,9 @@ async function applySignIn(sent, fresh, log) {
 }
 
 /**
- * Teardown that outlives the runner. The mod's process wrapper kills the runner 2 s after asking it to stop, which is
- * too short to collect sign-ins and delete a machine, and a crash gives no warning at all. So the runner starts this
- * detached process (outside the coordinator's process group) and keeps its stdin open; when stdin ends without a
- * "done" line, the runner is gone and the reaper stops the session, writes back refreshed sign-ins, and deletes the
- * machine. A Windows job object ends the reaper with the runner; there the auto-stop and the next launch's sweep end
- * the machine.
+ * Teardown that outlives the runner: the mod's process wrapper kills the runner 2 s after asking it to stop, too short to
+ * collect sign-ins and delete a machine. A Windows job object ends this process with the runner; there the auto-stop and
+ * the next launch's sweep end the machine.
  */
 function startReaper(details, log) {
 	const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--reaper'], {

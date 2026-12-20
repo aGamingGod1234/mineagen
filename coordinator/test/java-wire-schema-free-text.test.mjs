@@ -4,9 +4,8 @@ import test from 'node:test';
 import { parse } from 'acorn';
 import * as constants from '../src/constants.mjs';
 
-// The coordinator drops a snapshot whose text is over its bound, and closes the bridge after several in a row
-// (#120: an over-long reflex note stranded a game). This contract pairs every text field the coordinator checks in an
-// observation or action progress with the place the mod clips it, so a new free-text field cannot ship unclipped.
+// The coordinator drops a snapshot whose text is over its bound, and closes the bridge after several in a row. This
+// contract pairs every text field it checks with the place the mod clips it, so a new free-text field cannot ship unclipped.
 
 const PROTOCOL = new URL('../src/protocol-v2.mjs', import.meta.url);
 const JAVA = new URL('../../src/main/java/dev/agaminggod/mineagen/', import.meta.url);

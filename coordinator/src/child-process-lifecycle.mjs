@@ -12,11 +12,9 @@ export const OWNED_JOB_ENVIRONMENT_VARIABLE = 'ARENA_OWNED_JOB_ENVIRONMENT';
 // Windows caps one environment variable value at 32,767 characters, the same cap the command line has.
 const WINDOWS_ENVIRONMENT_VALUE_LIMIT = 32_767;
 
-// The wrapper joins a kill-on-close job before starting the requested command.
-// Its ChildProcess handle owns the job lifetime, including descendants after the command exits.
-// The provider environment holds API keys and OAuth tokens, so it never goes on the wrapper's command line:
-// event 4688, Sysmon, EDR and any local process listing record command lines. It rides in the wrapper's own
-// environment instead, which only the owning user can read.
+// The wrapper joins a kill-on-close job before starting the requested command; its handle owns the job lifetime.
+// The provider environment holds API keys and OAuth tokens, so it never goes on the wrapper's command line, which
+// process listings record. It rides in the wrapper's own environment instead.
 export function spawnOwnedProcess(command, args, options = {}, { platform = process.platform, spawn = nodeSpawn } = {}) {
 	const { ownedJobEvidencePath, ...spawnOptions } = options;
 	if (ownedJobEvidencePath && platform !== 'win32') throw new Error('owned job completion evidence requires Windows');
@@ -45,9 +43,8 @@ export function prepareOwnedProcessHelper({ platform = process.platform, spawn =
 	});
 }
 
-// Windows PowerShell hung without output on a GitHub runner when started with only a provider's allowlisted
-// environment. The wrapper therefore also gets the standard Windows system variables, none of them credentials,
-// and hands the provider exactly its own environment.
+// Windows PowerShell can hang without output when started with only a provider's allowlisted environment, so the
+// wrapper also gets the standard Windows system variables, none of them credentials.
 const WINDOWS_SYSTEM_ENVIRONMENT_VARIABLES = Object.freeze([
 	'ALLUSERSPROFILE', 'COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)', 'COMMONPROGRAMW6432', 'COMPUTERNAME', 'DRIVERDATA',
 	'LOGONSERVER', 'NUMBER_OF_PROCESSORS', 'OS', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL',

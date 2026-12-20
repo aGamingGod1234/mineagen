@@ -1,8 +1,5 @@
 // The kit habit: game sense the body keeps on its own after each obtain that succeeds, from what it already holds and
 // with no extra mining: a shield in the off hand, iron armour worn from spare iron, food in reach of the eat reflex.
-// CP2r (16 games): the shield was owned 45-53% of the time, lost only by dying and back after 2 of 11 such deaths;
-// armour was worn in 0 of 16 games though 12 of them held 9+ iron at some point; the eat reflex slept 53-66% of the
-// time with no food in the hotbar; and the model followed route advice for these steps in about a third of cases.
 
 import { heldCounts, keepPickaxeMakings, planObtain } from './obtain-plan.mjs';
 import { getSwitch } from './switches.mjs';
@@ -71,7 +68,7 @@ export function missingNetherEquipment(inventory) {
 
 /**
  * Iron the route to the Nether still lacks: what ironReserved keeps for the tools, plus the iron armour pieces neither
- * worn nor carried, less the iron held (ingots and raw). Issue #349: a needed vein passed mid-step wakes the model.
+ * worn nor carried, less the iron held (ingots and raw). A needed vein passed mid-step wakes the model.
  */
 export function routeIronShort(inventory) {
 	const items = (inventory?.items ?? []).filter(item => item?.count > 0 && typeof item.itemId === 'string');
@@ -82,14 +79,12 @@ export function routeIronShort(inventory) {
 
 /**
  * Iron the rest of the route still needs from what is held now: an iron pickaxe (3), the shield (1), two buckets (3
- * each, a filled one counts) and flint and steel (1). Only iron beyond this goes to armour, so the habit never slows the
- * route to the portal.
+ * each, a filled one counts) and flint and steel (1). Only iron beyond this goes to armour.
  */
 export function ironReserved(items, { environment = process.env, fullTrip = false, reentry = false } = {}) {
 	const has = re => items.some(item => re.test(item.itemId ?? ''));
 	const buckets = items.filter(item => /^minecraft:(bucket|water_bucket|lava_bucket)$/.test(item.itemId ?? '')).reduce((n, item) => n + item.count, 0);
-	// kit.rekit: the second bucket waits for the chestplate. With both buckets reserved, 13 iron in the bag made no armour
-	// (fresh game g5 on main 069e471), and 40 of 42 deaths in those 8 games had no armour on.
+	// kit.rekit: the second bucket waits for the chestplate.
 	const frameHeld = fullTrip && items.filter(item => item.itemId === 'minecraft:obsidian').reduce((n, item) => n + item.count, 0) >= 10;
 	const deferSecond = !fullTrip && rekitEnabled(environment) && !items.some(item => item.slot === 'chest');
 	const wanted = reentry || frameHeld ? 0 : deferSecond ? 1 : 2;
@@ -114,9 +109,7 @@ export function tripOverruleEnabled(environment = process.env) {
 
 /**
  * Whether a kit craft runs from what is held alone: the whole obtain plan for it (a table to make, planks from logs)
- * needs nothing gathered. It plans as obtain does, with the next pickaxe's sticks kept back (keepPickaxeMakings) and,
- * under cover, from everything held; a table counts only when held, never one merely in view. reserved: items the
- * obtain just handed back ({ids, count}), never spent on kit.
+ * needs nothing gathered. reserved: items the obtain just handed back ({ids, count}), never spent on kit.
  */
 export function craftsFromHeld(o, itemId, { reserved = null, count = 1 } = {}) {
 	const counts = heldCounts(o);
@@ -137,13 +130,8 @@ export function craftsFromHeld(o, itemId, { reserved = null, count = 1 } = {}) {
 }
 
 /**
- * The next kit step from a fresh observation, or null when the kit is kept or the body is hurt:
- * {kind:'equip', sourceSlot, targetSlot, itemId}, {kind:'hotbar', sourceSlot, hotbarSlot, itemId} or {kind:'craft', itemId}.
- * Equips come first (free), then food in reach, then a shield, then one armour piece from spare iron, then a spare
- * shield in the Overworld once the chestplate and boots are worn.
- * reserved ({ids, count}): what the obtain just handed back; kit crafts never spend it.
- * topUp: kit.ironTripArmour may mine the chestplate's iron now (an iron kit obtain just ended, no top-up lately):
- * {kind:'craft', itemId:'minecraft:raw_iron', count, timeoutMs, topUp:true} when the body is down a mine with no chestplate.
+ * The next kit step from a fresh observation, or null when the kit is kept or the body is hurt. Equips come first (free),
+ * then food in reach, then a shield, then one armour piece from spare iron, then a spare shield in the Overworld.
  */
 export function nextKitStep(o, { reserved = null, topUp = false, triedIronLevel = false } = {}) {
 	const items = (o?.inventory?.items ?? []).filter(item => item?.count > 0 && typeof item.itemId === 'string');
@@ -179,8 +167,7 @@ export function nextKitStep(o, { reserved = null, topUp = false, triedIronLevel 
 		if (stored && free !== undefined) return { kind: 'hotbar', sourceSlot: stored.slot, hotbarSlot: free, itemId: stored.itemId };
 	}
 	const count = re => items.filter(item => re.test(item.itemId)).reduce((n, item) => n + item.count, 0);
-	// kit.ironTripArmour: raw iron counts as iron too (a craft smelts it first). In 10 fresh games of 27 Nov the trip
-	// ended with 2-7 raw iron unsmelted in 6, and the habit counted only ingots.
+	// kit.ironTripArmour: raw iron counts as iron too (a craft smelts it first).
 	const tripArmour = ironTripArmourEnabled();
 	const ingotsReserved = reserved !== null && reserved.ids.some(id => bare(id) === 'iron_ingot');
 	// A kit craft's nested obtain plans against everything held, and its smelt burns the best fuel held: raw iron is armour
@@ -214,13 +201,12 @@ export function nextKitStep(o, { reserved = null, topUp = false, triedIronLevel 
 	const minesIron = [...heldCounts({ inventory: { items } })].some(([id, n]) => /^(stone|iron|diamond|netherite)_pickaxe$/.test(id) && n > 0);
 	for (const piece of fullTrip ? NETHER_ARMOUR : ARMOUR) {
 		if ((!fullTrip && worn(piece.slot)) || items.some(item => piece.part.test(item.itemId))) continue;
-		// kit.ironTripArmour: leggings take 7 of the chestplate's 8 for fewer points, so they wait for it (A/B game
-		// freshrb: 7 spare became leggings and the chestplate never came).
+		// kit.ironTripArmour: leggings take 7 of the chestplate's 8 for fewer points, so they wait for it.
 		if (tripArmour && !chestplate && piece.slot === 'legs') continue;
 		if (piece.iron > spare) continue;
 		if (!craftable(piece.itemId)) {
-			// kit.ironTripArmour: the chestplate's iron held but nothing to smelt it with (A/B game freshd1 ended with 10
-			// raw iron, a furnace and no fuel): its obtain gathers the fuel too, as a top-up, down a mine only.
+			// kit.ironTripArmour: the chestplate's iron held but nothing to smelt it with: its obtain gathers the fuel too, as a
+			// top-up, down a mine only.
 			if (smelts && topUp && mineDown && (fullTrip || piece.slot === 'chest')) {
 				return smeltFirst(piece.iron, IRON_TOPUP_MS + smeltTime(piece.iron), true)
 					?? { kind: 'craft', itemId: piece.itemId, timeoutMs: IRON_TOPUP_MS + smeltTime(piece.iron), topUp: true };
@@ -240,19 +226,15 @@ export function nextKitStep(o, { reserved = null, topUp = false, triedIronLevel 
 			return { kind: 'craft', itemId: 'minecraft:raw_iron', count: count(/^minecraft:raw_iron$/) + short, timeoutMs: 300_000, topUp: true };
 		}
 	}
-	// kit.ironTripArmour: at the ore for the iron kit with no chestplate, the chestplate's 8 iron (with the kit's own still
-	// owed) is mined now, in the same trip. The route's armour row asked for it 93 times in 10 fresh games of 27 Nov and
-	// the model took it 0 times; a gate at the portal (#304) found no ore there. Down a mine only, with a pickaxe that
-	// mines iron, capped at IRON_TOPUP_MS; the runtime spaces top-ups out, so a seed short of iron never stalls on it.
+	// kit.ironTripArmour: at the ore for the iron kit with no chestplate, the chestplate's 8 iron is mined now, in the same
+	// trip. Capped at IRON_TOPUP_MS; the runtime spaces top-ups out, so a seed short of iron never stalls on it.
 	if (!fullTrip && smelts && topUp && !chestplate && mineDown && minesIron) {
 		const short = ironReserved(items) + ARMOUR[0].iron - ingots;
 		if (short > 0) return { kind: 'craft', itemId: 'minecraft:raw_iron', count: count(/^minecraft:raw_iron$/) + short, timeoutMs: IRON_TOPUP_MS, topUp: true };
 	}
-	// COMBAT-2: a spare shield before the Nether, from iron left once the route's own armour is on (chestplate and boots,
-	// skill-fits KIT_ARMOUR), so it never takes that armour's iron. A shield that breaks there ("the shield broke") then
-	// has its replacement in the pack, which the equip step above puts in the off hand.
-	// Counted as obtain's planner counts them: a shield about to break is not one (heldCounts), so the step asks for one
-	// more than the usable ones and crafts exactly one, whose 1 iron the spare covers.
+	// A spare shield before the Nether, from iron left once the route's own armour is on (chestplate and boots,
+	// skill-fits KIT_ARMOUR). Counted as obtain's planner counts them: a shield about to break is not one (heldCounts),
+	// so the step asks for one more than the usable ones and crafts exactly one.
 	const routeArmour = worn('chest') && worn('feet');
 	const usable = heldCounts(o).get('shield') ?? 0;
 	if (shields.length === 1 && usable <= 1 && routeArmour && spare >= 1 && wood >= 6 && (o.world?.dimension ?? 'minecraft:overworld') === 'minecraft:overworld'
@@ -266,11 +248,8 @@ export function kitHabitEnabled(environment = {}) {
 }
 
 /**
- * Runs kit steps after an obtain: body is obtain's body (observe, act), craft(itemId, count, timeoutMs) runs a nested
- * obtain (timeoutMs undefined: the kit craft's own). Stops at the first step that does not succeed, a repeated craft, or
- * the step cap. Returns the steps done; stop.result is set to the result of the step that did not succeed (an
- * interrupted one carries its running action). topUp: whether kit.ironTripArmour may mine the chestplate's iron in this
- * run; onTopUp() is called when it starts, so the caller can space the next one out.
+ * Runs kit steps after an obtain; craft(itemId, count, timeoutMs) runs a nested obtain. Stops at the first step that
+ * does not succeed, a repeated craft, or the step cap; stop.result is set to the result of the step that did not succeed.
  */
 export async function keepKit(body, craft, { stopped = () => false, reserved = null, stop = {}, topUp = false, onTopUp = () => {} } = {}) {
 	const done = [], crafted = new Set();

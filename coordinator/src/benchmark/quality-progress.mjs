@@ -4,7 +4,7 @@ const time = r => r.at ?? r.payload?.observedAtEpochMs ?? r.payload?.updatedAtEp
 const stationItems = ['minecraft:crafting_table', 'minecraft:furnace'];
 const resources = ['stone_pickaxe', 'iron_ingot', 'iron_pickaxe', 'bucket'];
 
-/** PAIR1 trace proxies, scoped to play and kept separate from legacy metrics. */
+/** Progression trace proxies, scoped to play and kept separate from legacy metrics. */
 export function extractQualityProgress({ protocolRows, traceRows, samples, startedAt, endedAt, countItems }) {
 	const inWindow = at => Number.isFinite(at) && (startedAt === null || at >= startedAt) && (endedAt === null || at <= endedAt);
 	const elapsed = at => Number.isFinite(at) && startedAt !== null ? at - startedAt : null;

@@ -1,8 +1,6 @@
 /**
- * The clock the native tool runtime times gameplay with: now() in epoch-like milliseconds, sleep(ms), and
- * setTimeout/clearTimeout. Production uses wall time (WALL_CLOCK). A fixture that runs the server at a raised tick rate
- * (/tick rate 60) passes gameClockFromObservations(), so a find, gather or obtain gets the same game time and checks for
- * sightings as often per game second as at 20 TPS. Traces and latency measurements stay on wall time.
+ * The clock the native tool runtime times gameplay with. Production uses wall time (WALL_CLOCK); a fixture that runs
+ * the server at a raised tick rate passes gameClockFromObservations(). Traces and latency measurements stay on wall time.
  */
 
 export const GAME_MS_PER_TICK = 50;
@@ -46,24 +44,9 @@ export function completeClock(clock) {
 }
 
 /**
- * Game time read from observation samples: each sample's world.gameTime (ticks, 50 ms each) against its
- * observedAtEpochMs. now() starts at wall time and then advances by the game ticks samples report, extrapolated between
- * samples at tickRate for at most maxExtrapolateMs of wall time, and never goes backwards. At 20 TPS on a healthy server
- * it tracks wall time; on a lagging server it falls behind it; on a frozen world (/tick freeze) gameTime stops, so now()
- * stops once the extrapolation cap runs out.
- *
- * Tick counts are per world: a sample from another world or dimension, or a gameTime that went backwards, re-anchors
- * with no time added. Samples older than the anchor, and samples from the anchor's own tick, change nothing.
- *
- * A timer or sleep fires when game time reaches it. It also fires after its own length in wall time once the clock is
- * starved (no sample has advanced gameTime for maxExtrapolateMs of wall time), so a timer never waits forever when
- * samples stop (a quiet leg pushes none, and the search's 2 s watcher is what asks for the next) or the world is frozen.
- * A slow server that still ticks is not starved: its timers stay on game time, as the body's tick-counted timeouts do.
- *
- * at(sample) puts a sample on the same timeline: from its gameTime when it is from the anchor's world and dimension,
- * else from its observedAtEpochMs scaled at tickRate from the anchor, never later than now(); null when it has neither.
- * Ages and windows the runtime measures between samples (a repeated failure's 60 s, a start sample's age) then count
- * game time, as their now() side does.
+ * Game time read from observation samples: each sample's world.gameTime (ticks, 50 ms each) against its observedAtEpochMs.
+ * Tick counts are per world: a sample from another world or dimension, or a gameTime that went backwards, re-anchors.
+ * A timer also fires after its own length in wall time once the clock is starved, so it never waits forever when samples stop.
  */
 export function gameClockFromObservations({ tickRate = 20, maxExtrapolateMs = 1_000, maxPollMs = 250, wallNow = () => Date.now() } = {}) {
 	const isSprint = tickRate === 'sprint';

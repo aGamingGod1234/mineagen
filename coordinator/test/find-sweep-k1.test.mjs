@@ -2,10 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkedSearchBody, searchFor } from './helpers/checked-body.mjs';
 
-// K1 (issue #2): find's surface sweep. 1,358 of 1,662 NO_ROUTE results were its walk legs ({yaw, distance, build:false}):
-// several doomed walks per spot, one build leg, then the blocked set cleared and the sweep started again. It also looked
-// round after every leg, moved or not, searched under a roof for things seen only from the surface, and searched for
-// blocks that never generate in the body's dimension.
+// find's surface sweep: its walk legs ({yaw, distance, build:false}), the look round after every leg, searches under a
+// roof for things seen only from the surface, and blocks that never generate in the body's dimension.
 
 /** A scripted body. travel(args, player) answers each travel_to; dig(args, player) each dig_to. */
 function body({ player, dimension = 'minecraft:overworld', blocks = [], travel = () => ({ result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' } }),

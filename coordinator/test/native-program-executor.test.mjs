@@ -54,7 +54,6 @@ test('ArenaScript taskMemory reaches the same validated durable memory operation
 	assert.equal(requests[0].provenance.model, record.model); assert.equal(run.commands.length, 0); assert.equal(result.reasonCode, 'PROGRAM_EXHAUSTED');
 });
 
-// A11 F1: the validator's text was dropped, so the model read blockedBy "not reported" for a bad faceMode.
 test('an invalid action argument ends the program with the validator text', async () => {
 	const run = setup();
 	const result = await run.executor.run(record, { source: `${prefix}
@@ -1266,10 +1265,8 @@ test('an urgent answer that arrives during a pause counts the wait only up to th
 });
 
 /**
- * Plays one program through a timeline of [atMs, event] steps on a fake clock: 'start' (the program starts; time 0
- * when absent), 'urgent' (an urgent decision opens), 'answer' (the model continues it), 'pause' / 'resume' (a
- * single-player pause), 'deadline' (the armed deadline fires). Returns the ms the live deadline timer was armed with,
- * the time it was armed at, and the run's result once its deadline has ended it.
+ * Plays one program through a timeline of [atMs, event] steps on a fake clock: 'start', 'urgent', 'answer', 'pause' /
+ * 'resume', 'deadline'. Returns the ms the live deadline timer was armed with, the time it was armed at, and the result.
  */
 async function urgentPauseTimeline(steps, { timeoutMs = 10_000 } = {}) {
 	const timers = [];
@@ -1367,8 +1364,7 @@ test('an urgent wait never answered still ends at twice the timeout plus the pau
 
 test('an urgent answer during a pause leaves the reflex-hold allowance for later holds, which the work lease moves out by', async () => {
 	// 10 s program: urgent at 1 s, paused 3-12 s, answered at 9 s. Only 2 s of wait is credited, so 8 s of the shared
-	// reflex/urgent allowance is left: a later 5 s reflex hold is credited in full. Counting the paused 6 s as wait too would
-	// leave 2 s. (The work lease was already paid the whole hold when the wait opened; see the lease-credit tests below.)
+	// reflex/urgent allowance is left: a later 5 s reflex hold is credited in full.
 	const result = await urgentPauseTimeline([[1_000, 'urgent'], [3_000, 'pause'], [9_000, 'answer'], [12_000, 'resume']]);
 	assert.equal(result.armedAt + result.remainingMs, 10_000 + 2_000 + 9_000);
 	assert.equal(result.executor.extendDeadline(record.agentId, 'urgent-pause', 5_000), 5_000);
@@ -1376,9 +1372,8 @@ test('an urgent answer during a pause leaves the reflex-hold allowance for later
 	assert.equal((await result.finish()).reasonCode, 'PROGRAM_DEADLINE');
 });
 
-// CRIT-LEASE-1: the coordinator's work lease began with the program and lasts its timeoutMs. While an urgent answer is
-// owed the executor holds the routine up to 2 x timeoutMs, so the lease must move out when the wait opens, not when the
-// answer lands (by then the lease could already have ended the step).
+// The work lease lasts the program's timeoutMs, but the executor holds the routine up to 2 x timeoutMs while an urgent
+// answer is owed, so the lease must move out when the wait opens, not when the answer lands.
 test('an urgent wait pays the work lease the whole hold the moment it opens, once', async () => {
 	const result = await urgentPauseTimeline([[600, 'urgent']], { timeoutMs: 1_000 });
 	assert.deepEqual(result.leases, [{ at: 600, ms: 1_000 }], 'the lease moves out by the second timeoutMs as the wait opens');

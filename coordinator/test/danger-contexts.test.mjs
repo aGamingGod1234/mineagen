@@ -110,7 +110,6 @@ test('a context wake leads with the entry and lists dangers; a danger wake names
 });
 
 test('an in_lava rule leaves the flow before contact uncovered; lava_flowing covers it, at a pool and in the Nether', () => {
-	// d24 q-km92y2: Sol armed in_lava alone at a pool and died to a flow player.lavaFlow showed 3 s before contact.
 	const pool = view({ blocks: [{ blockId: 'minecraft:lava', distance: 3 }] });
 	const inLava = rule('escape', { type: 'in_lava' }, 'leave_lava');
 	assert.deepEqual(uncoveredDangers(pool, [inLava]), ['lava flow before contact', 'burning']);

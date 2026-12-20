@@ -5,9 +5,8 @@ import { AgentRegistry } from '../src/agent-registry.mjs';
 import { decodeModelFacts, encodeNativeEventInput } from '../src/model-fact-encoding.mjs';
 import { FakePlanner, RecordingGoalSupervisor, eventually, start, resolveNativeSteerInput, factToWireObservation } from './fixtures/dynamic-main-fixture.mjs';
 
-// Decision boundaries the model did not cause: a program event that reaches a turn which is still making tool calls rides
-// on its next tool result instead of starting another turn after it, and routine perception queued behind a turn that
-// left a program running belongs to that program.
+// Decision boundaries the model did not cause: a program event reaching a turn still making tool calls rides on its
+// next tool result, and routine perception queued behind a turn that left a program running belongs to that program.
 
 const CONFIG = { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } };
 const OVERWORLD = 'minecraft:overworld';

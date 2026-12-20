@@ -229,7 +229,7 @@ test('injects coordinator latency telemetry into program reaction timing', async
 	try {
 		run.planner.requestPlan = async (request) => {
 			run.planner.requests.push(request);
-			// Damage now independently wakes the model even when the health watcher
+			// Damage independently wakes the model even when the health watcher
 			// rises. Preserve the authored reaction while acknowledging that wake.
 			if (run.planner.requests.length > 1) return { summary: 'Continue the health reaction.', directive: 'continue' };
 			return withCompletionContract({ summary: 'Watch health.', directive: 'replace', source: 'program.onUnhandledAttention("continue_and_notify"); program.watch(() => player.state().health < 20, { mode: "boundary" }, async () => { await player.wait(9); }); await player.wait(1);' }, request.goalRevision);

@@ -89,7 +89,6 @@ test('route tells the model to explore masonry before replacing eyes lost on the
 	assert.match(line, /resume after handling danger/);
 	assert.ok(Buffer.byteLength(line) <= ROUTE_BYTES);
 });
-// A twelve-eyes game handed back the same unreachable wall-top spots 3-5 times each for 87 min inside a stronghold.
 async function withEnv(name, value, run) {
 	const old = process.env[name];
 	if (value === undefined) delete process.env[name]; else process.env[name] = value;

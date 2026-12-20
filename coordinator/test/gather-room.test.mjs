@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkedObtainBody, runObtain } from './helpers/checked-body.mjs';
 
-// stock.foodFloor: a pack full of stone left food, log and mob drops on the ground (g1 of 25 Nov hit INVENTORY_FULL 18
-// times in its last 154 minutes). A gather that is not stone drops junk stacks first, so its drops have room.
+// stock.foodFloor: a gather that is not stone drops junk stacks first, so its drops have room.
 
 function fullPack() {
 	return Array.from({ length: 36 }, (_, slot) => ({ itemId: slot === 0 ? 'minecraft:iron_sword' : slot < 4 ? 'minecraft:cobblestone' : slot < 20 ? 'minecraft:granite' : 'minecraft:diorite',

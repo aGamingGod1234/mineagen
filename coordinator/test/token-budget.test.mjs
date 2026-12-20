@@ -22,21 +22,19 @@ const beforeCoveragePacking = value => {
 
 test('a representative program wake stays inside its byte budget for every provider', () => {
 	const sizes = measureTokenBudget();
-	// Before: 15,759 raw bytes sent to Claude on every wake (Codex: 12,685 encoded).
 	assert.ok(sizes.eventRawBytes <= 11_000, `raw event ${sizes.eventRawBytes} bytes`);
 	assert.ok(sizes.eventEncodedFirstBytes <= 9_000, `first encoded event ${sizes.eventEncodedFirstBytes} bytes`);
 	assert.ok(sizes.eventEncodedRepeatBytes <= 7_500, `repeat encoded event ${sizes.eventEncodedRepeatBytes} bytes`);
 	assert.ok(sizes.eventEncodedRepeatBytes < sizes.eventEncodedFirstBytes / 2,
 		`repeated wake event delta ${sizes.eventEncodedRepeatBytes} bytes vs full ${sizes.eventEncodedFirstBytes} bytes`);
-	// Before: 38,540 bytes of tool schemas on every call, 99% of the old 38,900 cap; the program tools now need MINEAGEN_PROGRAM_TOOLS=on.
+	// The program tools need MINEAGEN_PROGRAM_TOOLS=on.
 	assert.ok(sizes.toolSchemaBytes <= 34_500, `tool schemas ${sizes.toolSchemaBytes} bytes`);
 	assert.ok(sizes.toolSchemaBytesWithPrograms <= 38_900, `tool schemas with the program tools ${sizes.toolSchemaBytesWithPrograms} bytes`);
 });
 
 test('a wake with the recorded section mix stays inside its byte budget, full and lean', () => {
-	// Recorded decision-test wakes (684, replayed offline through the production builder): median 12.6 KB encoded, p25
-	// 11.2 KB; with ARENA_LEAN_INPUT on, median 5.4 KB, p75 6.7 KB. This wake carries their mix: a now header, tagged
-	// gear and tagged blocks. Measured at the pin: 10,831 / 1,747 bytes full and 6,053 / 1,026 lean (first / repeat).
+	// This wake carries the mix of recorded decision-test wakes: a now header, tagged gear and tagged blocks.
+	// Measured at the pin: 10,831 / 1,747 bytes full and 6,053 / 1,026 lean (first / repeat).
 	const sizes = {};
 	const previous = process.env.ARENA_LEAN_INPUT;
 	try {
@@ -69,7 +67,7 @@ test('unchanged goal, goalSpec and taskMemory are named instead of repeated with
 	assert.equal(second.goal, undefined, 'short fields are retained when their value exceeds the marker');
 
 	const changed = representativeProgramWake(3);
-	// A store revision alone is bookkeeping: it no longer defeats the omission.
+	// A store revision alone is bookkeeping: it does not defeat the omission.
 	changed.taskMemory = { ...changed.taskMemory, revision: 42 };
 	assert.deepEqual(payload(encodeNativeEventInput(buildNativeEventInput(record, changed), views)).sameAsPreviousEvent, ['situation', 'goal', 'goalSpec', 'taskMemory']);
 	changed.taskMemory = { ...changed.taskMemory, lessons: [{ kind: 'lesson', key: 'lava', label: 'Lava', summary: 'Lava below the fortress bridge.' }] };
@@ -124,8 +122,6 @@ test('sight, workstation and tool-wear facts stay small next to a representative
 	const typical = sizes((observation) => { observation.sighted = { caves: [cave], veins: [vein] }; });
 	const full = sizes((observation) => { observation.sighted = { structures: Array(4).fill(structure), caves: Array(3).fill(cave), veins: Array(4).fill(vein) }; });
 	const leftBehind = sizes((observation) => { observation.leftBehind = [{ blockId: 'minecraft:crafting_table', x: -436, y: 86, z: 120, distance: 21 }]; });
-	// Measured when added: typical +190 raw/+190 encoded, all 11 rows +1,032/+475, one workstation +92/+92;
-	// tool wear on Java-shaped rows: raw 10,557 -> 10,311, encoded 8,104 -> 8,202.
 	assert.ok(typical.encoded - base.encoded <= 256, `typical sighted costs ${typical.encoded - base.encoded} bytes`);
 	assert.ok(full.encoded - base.encoded <= 900, `every sighted row costs ${full.encoded - base.encoded} bytes`);
 	assert.ok(leftBehind.encoded - base.encoded <= 128, `one left-behind workstation costs ${leftBehind.encoded - base.encoded} bytes`);

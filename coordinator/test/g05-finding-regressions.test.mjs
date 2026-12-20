@@ -23,7 +23,6 @@ import test from 'node:test';
 
 test('g05: protocol-valid rich facts execute through native programs without losing geometry', async () => {
 
-// Regression fixtures adapted from f003/f005/f026/f036/f059 verification.
 // Bridge acknowledgements are synthetic; runtime, schema and interpreter are real.
 const materials = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry', 'bamboo', 'crimson', 'warped', 'stone', 'cobblestone', 'mossy_cobblestone', 'brick', 'stone_brick'];
 function observation(count, rich = true) {
@@ -87,9 +86,8 @@ for (const [count, rich] of [[64, true], [115, true], [116, true], [117, true], 
   cases.push({ count, rich, bytes, rootKeys: keys(facts), worldKeys: keys(facts.world), trusted: isTrustedInterpreterFacts(facts), state: result.state, reasonCode: result.reasonCode, actions, cleanedUp: true });
 }
 
-// Actual native runtime with its default real NativeProgramExecutor. Only the
-// Minecraft transport/sample acquisition is synthetic; no provider/game is run.
-// dynamic-main supplies already adapted observations to the native runtime.
+// Actual native runtime with its default real NativeProgramExecutor; only the Minecraft transport/sample acquisition
+// is synthetic. dynamic-main supplies already adapted observations to the native runtime.
 let current = adaptObservation(wire(128).payload), sequence = 1, call = 0, runtime;
 const sent = [], acknowledgements = [];
 let outstandingLeases = 0;
@@ -142,9 +140,8 @@ try {
 
 test('g05: formal parameters shadow function self names before and after yields', async () => {
 
-// Adapted from the independently verified f005 fixture. Only action execution and observations
-// are fixtures; compilation, environments, resumption, tool normalization and
-// native program execution are production code. No provider or game connection.
+// Only action execution and observations are fixtures; compilation, environments, resumption, tool normalization and
+// native program execution are production code.
 const prefix = 'program.onUnhandledAttention("continue_and_notify");';
 const facts = { player: { x: 0, y: 64, z: 0, health: 20 }, world: {}, inventory: { tagCounts: {} } };
 const cases = [
@@ -211,7 +208,7 @@ for (const collision of [true, false]) {
 
 test('g05: every native navigation entry point enforces matching goal radius', async () => {
 
-// Adapted from the independently verified f026 matrix. Real normalizer/runtime/ArenaScript engine; bridge receipts are fixtures.
+// Real normalizer/runtime/ArenaScript engine; bridge receipts are fixtures.
 const target = { x: 12, y: 64, z: 12 };
 const radius = 1;
 const rows = [];
@@ -316,8 +313,7 @@ try {
 
 test('g05: equal-signature heartbeats refresh visible identities and only supplied properties', async () => {
 
-// Adapted from the independently verified f059 fixture. Only production JS classes
-// implement observation storage, staleness, state projection and candidates.
+// Only production JS classes implement observation storage, staleness, state projection and candidates.
 const record = { agentId: 'f059', provider: 'codex', model: 'offline', reasoningEffort: 'medium', serviceTier: 'priority', goalRevision: 1, currentGoal: 'Remember the visible door' };
 const world = { worldId: 'f059-offline', dimension: 'minecraft:overworld' };
 const door = { x: 12, y: 64, z: 0, blockId: 'minecraft:oak_door', state: { open: 'false' } };
@@ -390,8 +386,6 @@ for (const sparse of [false, true]) {
 
 test('g05: decorating queued old inventory cannot replay a recovered gain', async () => {
 
-// F1 sequence adapted from a18/probe.mjs after audit; F2 is intentionally omitted.
-// Controls and the complete coordinator event-path race below are newly authored.
 const record = { agentId: 'f036', provider: 'codex', model: 'gpt-6-astra', reasoningEffort: 'high', serviceTier: 'priority', goalRevision: 1 };
 const death = { cause: 'fixture', dimensionId: 'minecraft:overworld', x: 0, y: 64, z: 0, diedAtEpochMs: 100,
   respawnDimensionId: 'minecraft:overworld', respawnX: 0, respawnY: 64, respawnZ: 0, respawnYaw: 0, respawnPitch: 0, respawnForced: true, gameMode: 'spectator' };
@@ -459,7 +453,7 @@ test('g05: oversized native receipts keep identity, explicit omissions and trave
    assert.equal(large.state, 'SUCCEEDED');
    assert.equal(large.source, 'server_action_result');
    assert.equal(large.reasonCode, 'DONE');
-   // Lossless encoding can now fit these repetitive frames before truncation.
+   // Lossless encoding can fit these repetitive frames before truncation.
    if (large.arguments !== undefined) assert.deepEqual(large.arguments, largeArguments);
    else {
     assert.ok(large.omittedFields.includes('arguments'));

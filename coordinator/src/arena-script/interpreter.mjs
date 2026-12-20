@@ -112,9 +112,8 @@ export class ArenaScriptInterpreter {
 	}
 
 	/**
-	 * At most this many actions remain, where progress() cannot say exactly: every if takes its costlier branch, counted
-	 * loops run all their iterations (break, continue and return end nothing early) and an expression around the
-	 * awaited call adds none. Watchers count only once a handler runs. A loop without a counted bound stays unknown.
+	 * At most this many actions remain, where progress() cannot say exactly: every if takes its costlier branch and counted
+	 * loops run all their iterations. A loop without a counted bound stays unknown.
 	 */
 	progressBound() {
 		if (this.#waiting === null || this.#waiting.kind === 'query' || this.#watcherExecution) return null;
@@ -1315,9 +1314,8 @@ const BREAK_RESULT_DEFAULTS = Object.freeze({ held: null, correctTool: null, noD
 const ACTION_RESULT_EVIDENCE_KEYS = ['noEffect', 'pose', 'detail', 'correctTool', 'noDropsSeen', 'held', 'cause'];
 
 /**
- * The informative part of a body result's breakOutcome, for any action that broke or tried to break a block:
- * correctTool:false, noDropsSeen:true, and held (the item id at removal, minecraft:air for an empty hand) whenever either flag
- * applies or the hand changed since (a tool used up or swapped). Absent in the normal case, so ordinary receipts carry no extra bytes.
+ * The informative part of a body result's breakOutcome: correctTool:false, noDropsSeen:true, and held whenever either flag
+ * applies or the hand changed since. Absent in the normal case, so ordinary receipts carry no extra bytes.
  */
 export function breakOutcomeEvidence(result) {
 	const outcome = result?.breakOutcome;
@@ -1328,8 +1326,8 @@ export function breakOutcomeEvidence(result) {
 }
 
 /**
- * Every break fact the body reported, for the script's own result: held (minecraft:air for an empty hand), correctTool, and
- * noDropsSeen once a block broke. Unreported facts stay out and read as null; receipts keep the compact projection above.
+ * Every break fact the body reported, for the script's own result. Unreported facts stay out and read as null; receipts
+ * keep the compact projection above.
  */
 export function breakOutcomeScriptEvidence(result) {
 	const outcome = result?.breakOutcome;

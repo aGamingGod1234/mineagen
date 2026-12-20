@@ -17,73 +17,46 @@ export const DEFAULT_REFLEXES = Object.freeze([
 	{ id: 'default-creeper', kind: 'trigger', priority: 9, when: [{ type: 'creeper_fusing', within: 5 }], do: { type: 'sprint_away', blocks: 8 }, ttlMs: 3_600_000 },
 	{ id: 'default-suffocate', kind: 'trigger', priority: 9, when: [{ type: 'suffocating' }], do: { type: 'dig_out' }, ttlMs: 3_600_000 },
 	{ id: 'default-fireball', kind: 'trigger', priority: 8, when: [{ type: 'fireball_incoming', withinS: 1.5, deflectable: true }], do: { type: 'deflect' }, ttlMs: 3_600_000 },
-	// Item-dependent defaults sleep while the item is missing (ReflexEngine), so they never fire empty-handed.
-	// drawn: also a bow drawn at you (or a loaded crossbow aimed at you), as the arrow alone came too late (CP2r: started 2 ticks before impact, 28 of 36
-	// hits with a shield in hand unblocked). 10 s, not the 4 s trigger default: two skeletons drawing in turn hold the
-	// condition true, and four timed-out firings in a row would switch the rule off.
+	// Item-dependent defaults sleep while the item is missing (ReflexEngine). drawn: a bow drawn at you, as the arrow alone comes too late for a shield.
+	// 10 s, not the 4 s default: two skeletons drawing in turn hold the condition true, and four timed-out firings switch the rule off.
 	{ id: 'default-arrow', kind: 'trigger', priority: 7, when: [{ type: 'incoming_projectile', withinS: 0.6, drawn: true }], do: { type: 'shield' }, maxMs: 10_000, ttlMs: 3_600_000 },
-	// The same drawn bow with no shield in either hand (it sleeps while one is held): step across the shot's line. Shieldless,
-	// the body stood still facing the archer and took every arrow (no-shield archers room: died 10 of 10, 35-39 HP taken).
-	// A hold like default-arrow: its release grace bridges a volley, so two skeletons do not fire it 40 times a minute.
-	// Priority 6, under default-retreat: at 7 a volley held the body through the low-health run (only a higher priority
-	// preempts), and over default-defend, so a draw takes the body from defend's stand to step aside.
+	// The same drawn bow with no shield in either hand: step across the shot's line. Priority 6 sits under default-retreat
+	// (only a higher priority preempts) and over default-defend, so a draw takes the body from defend's stand.
 	{ id: 'default-arrow-dodge', kind: 'trigger', priority: 6, when: [{ type: 'incoming_projectile', withinS: 0.6, drawn: true }], do: { type: 'dodge' }, maxMs: 10_000, ttlMs: 3_600_000 },
 	// Air and fire must interrupt a retreat already in progress; only a strictly higher priority preempts.
 	{ id: 'default-retreat', kind: 'trigger', priority: 7, when: [{ type: 'health_below', value: 7 }, { type: 'hostile_near', within: 6 }], do: { type: 'sprint_away', blocks: 10 }, cooldownMs: 5_000, ttlMs: 3_600_000 },
-	// Each firing eats one item. A stance retries after cooldown while hungry and releases if a hostile comes within 8 blocks.
-	// Below 18, not 14: health regrows only at hunger 18+. Practice room (hurt to 12, hunger 16, bread in the bag): at 14 the
-	// body never ate and stayed at 12 in 10 of 10 runs; at 18 it ate and healed to 20 in 10 of 10.
+	// Each firing eats one item; the stance retries while hungry and releases if a hostile comes within 8 blocks.
+	// Below 18, not 14: health regrows only at hunger 18+.
 	{ id: 'default-eat', kind: 'stance', priority: 3, when: [{ type: 'hunger_below', value: 18 }, { type: 'hostile_near', within: 8, not: true }], do: { type: 'eat' }, cooldownMs: 20_000, ttlMs: 3_600_000 },
 	{ id: 'default-defend', kind: 'stance', priority: 5, when: [{ type: 'attacked', withinS: 4 }], do: { type: 'defend' }, ttlMs: 3_600_000 },
-	// Bow skeletons as well as blazes (issue 2, K8): skeleton arrows were 21 of 54 deaths, most with a flee running in the open.
-	// 8 s, not the 4 s trigger default: a walk of 8 steps, a look around and a stop to block each shot on the way (about 1.25 s
-	// a shot) can pass 4 s, and a timed-out trigger counts toward the four failures that switch it off.
+	// Bow skeletons as well as blazes. 8 s, not the 4 s default: a walk with a stop to block each shot can pass 4 s, and a
+	// timed-out trigger counts toward the four failures that switch it off.
 	{ id: 'default-blaze-cover', kind: 'trigger', priority: 6, when: [{ type: 'health_below', value: 11 }, { type: 'exposed', within: 12, mobs: ['minecraft:blaze', 'minecraft:skeleton', 'minecraft:stray', 'minecraft:bogged'] }], do: { type: 'take_cover', within: 8 }, maxMs: 8_000, cooldownMs: 5_000, ttlMs: 3_600_000 },
 	// 8 s for the same reason: it runs the same take_cover, stops to block included.
 	{ id: 'default-cover', kind: 'trigger', priority: 6, when: [{ type: 'health_below', value: 6 }, { type: 'attacked', withinS: 3 }], do: { type: 'take_cover', within: 8 }, maxMs: 8_000, ttlMs: 3_600_000 },
-	// Owed drops (issue 2, 1b): a fight leaves its drops while a hostile is within 16 blocks and nothing went back for them.
-	// Its own rule, not part of defend, whose 4 s hold would cut a 12 s collect short. Lowest priority: every other
-	// instinct and any command pre-empt it. 20 s covers the collect and the walk back.
+	// A fight's drops left while a hostile was within 16 blocks. Its own rule, not part of defend, whose 4 s hold would cut a
+	// 12 s collect short. Lowest priority: every other instinct and any command pre-empt it.
 	{ id: 'default-owed-drops', kind: 'trigger', priority: 2, when: [{ type: 'drops_owed' }], do: { type: 'collect_drops' }, maxMs: 20_000, cooldownMs: 5_000, ttlMs: 3_600_000 },
 ].map((rule) => Object.freeze(rule)));
 /**
- * Defaults armed only in one dimension: on entering it (as at spawn or respawn) and removed on leaving. The End (late-game
- * wall, order 12): breath killed 5 of 6 staged End deaths, 3 with no rule at all. default-breath is a hazard floor in the
- * mod (ReflexScheduler.FLOOR_HAZARDS has cloud_near): it fires while the breath is within 2 blocks (a sprinting body
- * overshoots 1), a model command waits under it until the run ends out of the cloud, and the loop limits never switch it off. Its run (sprint_away) refuses headings into a
- * cloud or toward the void and ends stepped back off a brink. default-end-throw steps inland when the dragon swoops at a
- * body standing near a deep drop, the throw that ends in the void.
+ * Defaults armed only in one dimension: on entering it (as at spawn or respawn) and removed on leaving.
+ * default-breath is a hazard floor in the mod (ReflexScheduler.FLOOR_HAZARDS): a model command waits under it, and the loop limits never switch it off.
  */
 export const DIMENSION_REFLEXES = Object.freeze({
 	'minecraft:the_end': Object.freeze([
 		{ id: 'default-breath', kind: 'trigger', priority: 9, when: [{ type: 'cloud_near', within: 2 }], do: { type: 'sprint_away', blocks: 10 }, maxMs: 6_000, ttlMs: 3_600_000 },
 		{ id: 'default-end-throw', kind: 'trigger', priority: 8, when: [{ type: 'dragon_charging', within: 48 }, { type: 'edge_near', within: 3, direction: 'any', drop: 16 }], do: { type: 'away_from_edge', blocks: 6 }, maxMs: 6_000, cooldownMs: 3_000, ttlMs: 3_600_000 },
-		// Endermen killed 13 of 16 bodies in the judged dragon fight. A body standing between commands keeps a level view,
-		// and one group of calm endermen in it turned hostile together (eye contact on all four): the guard turns the view
-		// off a calm one's eyes. Priority 8 outranks retreat and defend but never preempts breath (9) or end-throw (8),
-		// whose runs already keep the view off enderman eyes (EndermanGaze.clearPitch); 2 s covers the turn.
+		// A body standing between commands keeps a level view, and calm endermen in it turn hostile on eye contact: the guard turns the view off a calm one's eyes.
+		// Priority 8 never preempts breath (9) or end-throw (8), whose runs already keep the view off enderman eyes (EndermanGaze.clearPitch).
 		{ id: 'default-gaze', kind: 'trigger', priority: 8, when: [{ type: 'enderman_gaze', within: 64 }], do: { type: 'look_away' }, maxMs: 2_000, ttlMs: 3_600_000 },
-		// An angry enderman near the body teleports beside it faster than it can run or build: a player empties the water
-		// bucket at the feet, and the spreading water hurts and teleports any enderman that steps in. Any angry one within 8
-		// counts, not only one already after the body (targeting: true): measured in the judged End rooms, deaths were 34
-		// of 40 on main, 25 of 40 with any angry enderman and 23 of 28 with only one after the body. The water stays, so the
-		// bucket is spent and the rule sleeps (item-dependent rules never fire empty-handed), and so does a falling -> place
-		// water_bucket clutch: fall and void deaths were 8 of 40 on main and 7 of 40 with this rule. The pour then holds the
-		// body in its water while an angry enderman is within 16 and scoops it back once none is (at most 10 s, less with the
-		// dragon near): left behind, the bucket stayed empty for the next one (dragon room on main: 9 of 14 deaths endermen).
+		// An angry enderman teleports beside the body faster than it can run or build: pour the water bucket at the feet, and
+		// the water hurts and teleports any enderman that steps in.
 		{ id: 'default-ender-water', kind: 'trigger', priority: 8, when: [{ type: 'enderman_provoked', within: 8 }], do: { type: 'place', item: 'minecraft:water_bucket', where: 'feet' }, maxMs: 12_000, cooldownMs: 10_000, ttlMs: 3_600_000 },
-		// The dragon landed on the fountain near the body: a player waiting there runs in and swings at its head until it
-		// lifts off. The model's reply (4-5 s) outlasted the landing: in 12 End games, 36 of 75 landings after the last crystal
-		// saw no fight, and the 13 fights that began ran under 10 s before take-off, dragon health flat in 11. The run is the
-		// head-part fight (its approach keeps out of the wing, neck and breath zones) and stands aside for the body's own
-		// fight, shot or flight; a model command takes the body back as from any stance. A stance, not a trigger, so it
-		// comes back after the breath run while the dragon still sits; at 10 health or less it stays out.
+		// The dragon perched on the fountain near the body: run in and swing at its head until it lifts off, since the model's
+		// reply outlasts a landing. A stance, not a trigger, so it comes back after the breath run while the dragon still sits.
 		{ id: 'default-perch-strike', kind: 'stance', priority: 6, when: [{ type: 'dragon_perched', within: 24 }, { type: 'health_below', value: 10, not: true }], do: { type: 'strike_head' }, maxMs: 20_000, cooldownMs: 1_000, ttlMs: 3_600_000 },
-		// The dragon's charge knocks a body off the cage column (about 20 blocks up) and the fall kills: 20 of 44 deaths in
-		// 20 real-model End games, the water bucket in the hotbar in 16 of 17, and the model never arms a catch of its own.
-		// A player empties the bucket under them once the ground is in reach and scoops it back after landing (the place
-		// action's falling path); the engine lets this run through a yield (clutching). With no bucket held the rule sleeps.
-		// An arm of 6 games with it caught 24 falls (3 off the cage height), none wrong.
+		// The dragon's charge knocks a body off the cage column and the fall kills: empty the bucket under the body once the
+		// ground is in reach and scoop it back after landing. The engine lets this run through a yield (clutching).
 		{ id: 'default-end-fall', kind: 'trigger', priority: 9, when: [{ type: 'falling', blocks: 4 }], do: { type: 'place', item: 'minecraft:water_bucket', where: 'below' }, maxMs: 8_000, ttlMs: 3_600_000 },
 	].map((rule) => Object.freeze(rule))),
 });
@@ -94,45 +67,37 @@ export function dimensionReflexes(environment = process.env) {
 }
 /**
  * The last breath (reflex.airLastBreath): when the model switches the air reflex off (or replaces it with its own rule),
- * this one stays in its place and rises only at the last bubble. A player holds their breath to finish a job and still
- * comes up before drowning. Recorded: 4 of 7 drownings had the air reflex switched off by the model, two of them under a
- * ceiling with a breath cell one block away that the reflex had used every 3.5 s for minutes before. The model cannot
- * remove it; it leaves as soon as the default air reflex is back.
+ * this one stays in its place and rises only at the last bubble. The model cannot remove it.
  */
 export const AIR_LAST_BREATH = Object.freeze({ id: 'default-air-last', kind: 'trigger', priority: 8, when: [{ type: 'air_below', bubbles: 1 }], do: { type: 'swim_up' }, ttlMs: 3_600_000 });
 const MOST_DIMENSION_REFLEXES = Math.max(0, ...Object.values(DIMENSION_REFLEXES).map((rules) => rules.length));
 export const DEFAULT_REFLEX_IDS = Object.freeze(new Set([...DEFAULT_REFLEXES, ...Object.values(DIMENSION_REFLEXES).flat()].map((rule) => rule.id)));
-// The mod runs at most this many rules (ReflexSpec.MAX_RULES): the cap of every rule-set bound on the wire (C24). The
-// model's own rules plus the defaults (with the most any dimension adds) must fit it, so a new default needs a raise on
-// both sides first.
+// The mod runs at most this many rules (ReflexSpec.MAX_RULES). The model's own rules plus the defaults (with the most any
+// dimension adds) must fit it, so a new default needs a raise on both sides first.
 export const MAX_REFLEX_RULES = 34;
 if (MAX_REFLEXES + DEFAULT_REFLEXES.length + MOST_DIMENSION_REFLEXES > MAX_REFLEX_RULES) throw new Error(`reflex rules ${MAX_REFLEXES} + ${DEFAULT_REFLEXES.length} + ${MOST_DIMENSION_REFLEXES} exceed the mod's ${MAX_REFLEX_RULES}`);
 
 /**
- * Issue 2 Step 2: the instincts arm, on by default so practice rooms play as model games do. MINEAGEN_INSTINCTS set to
- * a comma list without `instincts` (for example `off`) turns it off; the mod reads the same variable, and the coordinator
- * runs with the mod's environment, so one variable defines the arm. Off, the rule set, the wake line and the route line
- * are what they were before.
+ * The instincts arm, on by default. MINEAGEN_INSTINCTS set to a comma list without `instincts` (for example `off`) turns
+ * it off; the mod reads the same variable, so one variable defines the arm.
  */
 export function instinctsEnabled(environment = {}) {
 	return getSwitch('instincts', environment).value;
 }
 
 /**
- * The automatic stance (D3): the brain need not set one. It is only numbers in the default rules below, so the wire and
- * older mods see ordinary rules (C23). steady equals DEFAULT_REFLEXES.
+ * The automatic stance: only numbers in the default rules below, so the wire and older mods see ordinary rules.
+ * steady equals DEFAULT_REFLEXES.
  */
 export const STANCES = Object.freeze(['steady', 'fight', 'cautious', 'fortress']);
-// fortress (wall breaker rods): a wither skeleton within 16 blocks in the Nether. Wither skeletons caused 12 of 28 staged
-// fortress deaths (6 of 13 in the rod gate), most on open decks with the floors of the fight stance; near them the body
-// backs off and takes cover early, fight or not. A blaze spawner hold's cell keeps them out, and the mod holds these back
-// while the body is in that cell.
+// fortress: a wither skeleton within 16 blocks in the Nether. Near them the body backs off and takes cover early, fight
+// or not. A blaze spawner hold's cell keeps them out, and the mod holds these back while the body is in that cell.
 export const STANCE_SETTINGS = Object.freeze({
 	'default-retreat': Object.freeze({ condition: 'health_below', steady: 7, fight: 4, cautious: 10, fortress: 14 }),
 	'default-cover': Object.freeze({ condition: 'health_below', steady: 6, fight: 4, cautious: 9, fortress: 12 }),
 	'default-blaze-cover': Object.freeze({ condition: 'health_below', steady: 11, fight: 8, cautious: 14, fortress: 16 }),
-	// Heal (Step 2 item 2): health regrows only at hunger 18+, so eat below 18 in every stance. Hazard floor rules (8-9),
-	// retreat (7), cover (6) and defend (5) outrank eat (3), and it holds off with a hostile within 8 (any fight in reach).
+	// Health regrows only at hunger 18+, so eat below 18 in every stance. Every other default outranks eat (3), and it holds
+	// off with a hostile within 8.
 	'default-eat': Object.freeze({ condition: 'hunger_below', steady: 18, fight: 18, cautious: 18, fortress: 18 }),
 });
 /** The eat stance's no-hostile range in the cautious stance (kit.rekit). */
@@ -179,13 +144,12 @@ export function materializeDefault(rule, stance = 'steady', armor = null) {
 	const copy = structuredClone(rule);
 	const setting = STANCE_SETTINGS[rule.id];
 	if (setting === undefined || !STANCES.includes(stance)) return copy;
-	// An unarmoured fight retreats at 7 rather than 4: in 8 fresh games 40 of 42 deaths had no armour on, and a zombie's
-	// 3-4 per hit takes the last 4 health before a 10-block sprint gets clear.
+	// An unarmoured fight retreats at 7 rather than 4: a zombie's 3-4 per hit takes the last 4 health before a 10-block
+	// sprint gets clear.
 	const floorStance = stance === 'fight' && UNARMOURED_FLOOR_RULES.has(rule.id) && Number.isFinite(armor) && armor < UNARMOURED_FIGHT_ARMOUR
 		&& getSwitch('reflex.unarmouredFloor').value ? 'steady' : stance;
 	for (const condition of copy.when) if (condition.type === setting.condition && condition.not !== true) condition.value = setting[floorStance];
-	// kit.rekit: hurt (cautious), eat with a mob 4 blocks off rather than 8. A retreat's 10-block sprint leaves a chaser about
-	// that close, and fresh game g5 sat at 1.2 health for 19 s holding cooked beef with zombies 5-8 blocks off.
+	// kit.rekit: hurt (cautious), eat with a mob 4 blocks off rather than 8: a retreat's 10-block sprint leaves a chaser about that close.
 	if (rule.id === 'default-eat' && stance === 'cautious' && getSwitch('kit.rekit').value) {
 		for (const condition of copy.when) if (condition.type === 'hostile_near' && condition.not === true) condition.within = EAT_HURT_HOSTILE_RANGE;
 	}
@@ -469,8 +433,7 @@ export class ReflexBook {
 	#stocked = new Map();
 
 	/** dimensionDefaults: {dimension: rules} armed only there; by default dimensionReflexes() with the production defaults. */
-	// instincts defaults to the switch (on unless MINEAGEN_INSTINCTS lists something else), so a practice room's book plays as
-	// the coordinator's does in a model game.
+	// instincts defaults to the switch, so a practice room's book plays as the coordinator's does in a model game.
 	constructor({ now = Date.now, defaults = DEFAULT_REFLEXES, dimensionDefaults = defaults === DEFAULT_REFLEXES ? dimensionReflexes(process.env) : {}, instincts = instinctsEnabled(process.env) } = {}) {
 		this.#now = now; this.#defaults = defaults; this.#dimensionDefaults = dimensionDefaults; this.#instincts = instincts === true;
 	}
@@ -557,7 +520,6 @@ export class ReflexBook {
 	/**
 	 * Arms the default rules that are missing: on the first live sample (spawn), after a respawn and at a dimension change
 	 * (which also end the model's switch-offs), and on any later sample for a default that expired or the mod dropped.
-	 * Returns whether the set changed.
 	 */
 	#armDefaults(agentId, observation) {
 		// With no defaults the book opens only when the model installs rules (its first mod report then counts as new).
@@ -723,9 +685,8 @@ export class ReflexBook {
 		return { events, wake: events.some((event) => event.wake === true), resend };
 	}
 
-	// A place firing of a water bucket reports its cell ("placed minecraft:water_bucket at feet X,Y,Z"), at its end however it
-	// ended and while it holds the body in the water; the source stays there until scooped. The bot's block rows are the
-	// cells nearest its feet, so a few blocks off they show only the flow.
+	// A place firing of a water bucket reports its cell ("placed minecraft:water_bucket at feet X,Y,Z"); the source stays there until scooped.
+	// The bot's block rows are the cells nearest its feet, so a few blocks off they show only the flow.
 	#notePour(agentId, detail) {
 		const cell = /placed minecraft:water_bucket at (?:feet )?(-?\d+),(-?\d+),(-?\d+)/.exec(detail ?? '');
 		if (!cell) return;
@@ -748,8 +709,7 @@ export class ReflexBook {
 	}
 
 	// A scooped source turns to air, and the observation lists no air rows, so a scoop is read from the inventory: one more
-	// water bucket than the last sample, with a remembered pour within a bucket's reach that is not still listed as a
-	// source, forgets the nearest such pour.
+	// water bucket than the last sample forgets the nearest remembered pour within a bucket's reach.
 	#forgetScoopedPour(agentId, before, after) {
 		const pours = this.#pours.get(agentId);
 		// Both samples must carry the inventory: one without it would read as zero buckets and the next as a scoop.

@@ -1,6 +1,4 @@
-// Night as a player without armour plays it: off the surface by dusk, back out at dawn. From-scratch games on main
-// (22 Nov, 16 games): 10 of 14 deaths were surface mobs at night, and in each the body had walked or climbed up into the
-// dark for a search (water for a bucket, gravel, logs, sheep) or respawned at night into the same pack.
+// Night as a player without armour plays it: off the surface by dusk, back out at dawn.
 const DAY_TICKS = 24_000;
 import { getSwitch } from './switches.mjs';
 /** Mobs spawn on open ground from dusk; sunrise burns zombies and skeletons from about here. */
@@ -16,7 +14,7 @@ const SHORT_WALK = 8;
 const WAY_DOWN = 8;
 /**
  * ServerRestController.underground: more than this much ground over the eyes and rest returns UNDERGROUND at once, so
- * the gate does not offer it there. EYE_HEIGHT is a standing player's eye above its feet.
+ * the gate does not offer it there.
  */
 const REST_UNDERGROUND_DEPTH = 4;
 const EYE_HEIGHT = 1.62;
@@ -51,7 +49,6 @@ const SKY_MARGIN = 4;
 /**
  * A move that takes the body up out of cover: a retrace back toward the open sky it came down from, stairs with no
  * height (they run to the surface), or a climb that rises past a pocket's depth or ends near the known open sky.
- * Review of #117: obtain's stairs out of the pocket a vein left (a few blocks, deep underground) stay allowed.
  */
 function climbsUp(actionType, args, at, openSky) {
 	if (WALKS.has(actionType) && args?.retrace === true) return true;
@@ -71,11 +68,9 @@ function walkLength(args, at) {
 
 /**
  * Why this errand move waits for morning, or null. Under cover, a climb up is refused from a minute before dusk; on open
- * ground, a walk longer than a step to cover is refused after dark. Getting out of water and going down are never
- * refused (breath and cover come first), nor anything in full iron or outside the Overworld.
+ * ground, a walk longer than a step to cover is refused after dark. Going down and out of water are never refused.
  */
 export function nightMoveStop(observation, actionType, args = {}, { environment = process.env, openSky = null } = {}) {
-	// MINEAGEN_NIGHT_COVER=off restores the old behaviour, for room A/Bs on one code bundle.
 	if (!getSwitch('night.cover', environment).value) return null;
 	const phase = nightFor(observation);
 	if (phase === null || !(WALKS.has(actionType) || actionType === 'dig_to')) return null;
@@ -86,9 +81,7 @@ export function nightMoveStop(observation, actionType, args = {}, { environment 
 	const when = phase === 'dusk' ? 'dusk is a minute away' : 'it is night';
 	if (player.skyOpen === false && climbsUp(actionType, args, at, openSky)) {
 		// Rest only seals a shallow spot: deeper it hands back UNDERGROUND at once, so only what works down here is named.
-		// Depth is estimated from the last open sky the body stood under, not the ground straight above it (the
-		// observation has no such height): under a hill or a valley away from that spot the estimate can be off either
-		// way, and with no open sky known it counts as deep. The deep line names only steps that work anywhere under cover.
+		// Depth is estimated from the last open sky the body stood under; with no open sky known it counts as deep.
 		const shallow = at !== null && Number.isFinite(openSky?.y) && openSky.y - (at.y + EYE_HEIGHT) <= REST_UNDERGROUND_DEPTH;
 		return shallow
 			? `${when} and armour is ${armour}: staying under cover instead of climbing to the surface. Work down here (smelt, craft, mine), or rest (it seals the way up) and go up at dawn`
@@ -114,9 +107,7 @@ function errandOf(tool) {
 
 /**
  * respawn.restFirst: a body that respawned at night with no armour on open ground rests (a dug, roofed hole) before its
- * first errand, the way a player does. Fresh games on main (8 games, 42 deaths): 5 deaths came out of a night respawn
- * that went straight back out (a sheep hunt, a pickaxe, a walk) beside the mobs that had just killed it, the model
- * ignoring the respawn line's "rest first". Fights, flight, eating, shields and rest itself pass untouched.
+ * first errand, instead of going straight back out beside the mobs that had just killed it.
  */
 export function restsFirst(observation, tool, { environment = process.env } = {}) {
 	if (!getSwitch('respawn.restFirst', environment).value) return false;

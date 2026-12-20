@@ -439,15 +439,11 @@ export class CodexService {
 	}
 
 	/**
-	 * Account failover. A turn on the sign-in in use failed because that account cannot be used (RATE_LIMITED: allowance
-	 * used up; PROVIDER_NOT_AUTHENTICATED: login expired). The sign-in is marked blocked until retryAtEpochMs, and the
-	 * service moves to the next configured sign-in that is not blocked: every session ends and the app-server stops, so
-	 * the next agent the coordinator creates starts it again on the new sign-in. At most one switch per failure: a failure
-	 * from a session created before the latest switch only reports it (two bots failing together switch once). When
-	 * every sign-in is blocked nothing switches, and retryAtEpochMs says when the first one is worth trying again.
-	 * Returns { switched, alreadySwitched, from, to, sources, retryAtEpochMs }; sign-ins are numbered from 1, never named.
-	 * The switch itself is synchronous, so two failures handled back to back can never both switch; the old app-server
-	 * stops in the background and the next start waits for it.
+	 * Account failover after RATE_LIMITED or PROVIDER_NOT_AUTHENTICATED: the sign-in in use is blocked until retryAtEpochMs and
+	 * the service moves to the next unblocked one. A failure from a session created before the latest switch only reports it
+	 * (two bots failing together switch once). The switch ends every session and stops the app-server synchronously, so two
+	 * failures handled back to back never both switch. With every sign-in blocked nothing switches; retryAtEpochMs says when
+	 * the first is worth trying again. Sign-ins are numbered from 1, never named.
 	 */
 	failover({ agentId = null, code, retryAtEpochMs = null, now = Date.now() } = {}) {
 		const sources = this.credentialSourceCount;
@@ -1404,7 +1400,6 @@ function isContextCompaction(method, params) {
 }
 
 // Bound the extra lossless attempt as well as the final wire representation.
-// Larger/deeper inputs still use the established bounded, coverage-aware fallback.
 const MAX_FACT_CANDIDATE_BYTES = 1024 * 1024;
 function boundedFactCandidate(value, depth = 0, budget = { nodes: 32_768 }) {
 	if (--budget.nodes < 0 || depth > 32) return false;
@@ -1580,9 +1575,8 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 	let unfinishedTools = 0;
 	let toolExecutor = executeTool;
 	let activeBodyControl = null;
-	// Repeated turn/steer input preempts sampling, even when usage reports only
-	// one output token and no assistant item. Give the model a tool boundary
-	// after the first update; further events ride that result or the next turn.
+	// Repeated turn/steer input preempts sampling, so give the model a tool boundary after the first update;
+	// further events ride that result or the next turn.
 	let midCallSteered = false;
 	let deferredModelSteer = null;
 	const steerWaiters = new Set();
@@ -1737,9 +1731,8 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 				}
 			}
 		};
-		// Reads share the preceding write barrier, but do not block sibling reads.
-		// Writes/finish wait for all earlier calls, including delivery. Exact control
-		// can interrupt a pending read/body; later writes wait for that control.
+		// Reads share the preceding write barrier but do not block sibling reads. Writes/finish wait for all earlier calls,
+		// including delivery. Exact control can interrupt a pending read/body; later writes wait for that control.
 		const barrier = schedulingClass === 'control' ? Promise.resolve()
 			: schedulingClass === 'read' ? orderedTail : Promise.allSettled([...pendingTools]);
 		const task = barrier.then(execute, execute);
@@ -1785,9 +1778,8 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 	const onNotification = (notification) => {
 		const { method, params } = notification;
 		if (params?.threadId === threadId) {
-			// The stdio decoder emits every line in one chunk synchronously, before
-			// turn/start's awaiting continuation can install its ID. Keep requests
-			// and notifications together so completion cannot overtake an earlier tool.
+			// The stdio decoder emits every line in one chunk synchronously, before turn/start's continuation can install its ID.
+			// Keep requests and notifications together so completion cannot overtake an earlier tool.
 			if (expectedTurnId === null) { bufferEvent('notification', notification); return; }
 			// Compaction invalidates thread context, including views established by
 			// earlier turns. Its optional turn ID must not narrow that invalidation.

@@ -18,7 +18,7 @@ const usage = (child, id, context) => {
 };
 
 // Opt-in integration against q9's actual provider. No provider hooks are patched by this test.
-// FAILURE_HANDOFF_Q9=ad5fb975 reproduces the review; use an updated ref or q9 checkout path to verify its fix.
+// FAILURE_HANDOFF_Q9 names a ref or q9 checkout path.
 async function q9Provider(t, ref) {
  const root = await mkdtemp(path.join(tmpdir(), 'failure-handoff-q9-'));
  t.after(() => rm(root, { recursive: true, force: true }));
