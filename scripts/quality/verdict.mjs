@@ -6,23 +6,28 @@
 //       Prints the rule in words, its chance of a false pass, and the runs, machine hours and model calls it expects
 //       when the change does nothing and when it meets the bar, beside what a one-time Fisher test of the same power needs.
 //   node scripts/quality/verdict.mjs judge CARD.json SOURCE --new ARM --old ARM [--target ID] [--json OUT]
-//       The verdict over the pairs finished so far, in the order they finished. Exit 0 PASS, 1 FAIL/WORSE/HOPELESS,
-//       2 INCONCLUSIVE, 3 still running (no stop yet), 4 a bad card or no pairs.
+//       The verdict over the pairs so far, read in planned order (copy 1 of every room or save point, then copy 2, ...)
+//       and only at the card's looks; a copy still playing ends the reading. Exit 0 PASS, 1 FAIL/WORSE/HOPELESS,
+//       2 INCONCLUSIVE, 3 still running (no stop yet), 4 a bad card, no pairs, or an arm with no scored run.
 //   node scripts/quality/verdict.mjs backtest CARD.json SOURCE --new ARM --old ARM [--target ID] [--orders K] [--seed S]
-//       Replays recorded pairs through the rule, in recorded order and in K shuffled orders, and says where it would
-//       have stopped and what that saves against playing every recorded run.
+//       Replays recorded pairs through the rule, in planned order and in K shuffled orders, and says where it would
+//       have stopped and what that saves against playing every recorded run (unknown pairs played before the stop count).
 //
 // SOURCE is one of:
 //   a room-batch output folder (OUT/rooms/...): pairs are the two arms of one room copy, row by row;
 //   a checkpoint-batch output folder (OUT/summary.json): pairs are the arms of one save point repeat, scored on --target
 //     (minutes when reached, false when not, unknown otherwise);
-//   a JSON rows file: [{ arm, key, copy?, t?, outcome | value }] (or { rows: [...] }); rows of one key and copy pair up
-//     in file order, and pairs are ordered by their later row's t when every row has one.
+//   a JSON rows file: [{ arm, key, copy?, outcome | value }] (or { rows: [...] }); rows of one key and copy pair up in
+//     file order. Pass: true/false, 1/0 or PASS/FAIL; count: a number; time: minutes, or null for never reached.
+//     Anything else is unknown, never a pass.
 // The card (see `plan`) must name question, stage, pairing, metric, base, bar, maxPairs and perRun before it runs.
 
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { collectRuns, fisher } from './lib/benchmark-score.mjs';
+import { roomMeta } from './lib/room-batch-run.mjs';
 import { NOT_A_GAIN, cardHash, cardProblems, correlatedPair, cost, fixedSampleSize, judgeSequence, makeRule, operating, pairOutcome } from './lib/sequential.mjs';
 
 const EXIT = { PASS: 0, FAIL: 1, WORSE: 1, HOPELESS: 1, INCONCLUSIVE: 2, RUNNING: 3 };
@@ -40,7 +45,8 @@ export function planText(card) {
 	const rho = card.pairCorrelation ?? 0;
 	const none = operating(rule, correlatedPair(card.base, card.base, rho));
 	const atBar = operating(rule, correlatedPair(card.base, Math.min(1, card.base + card.bar), rho));
-	const fixed = fixedSampleSize(card.base, Math.min(1, card.base + card.bar), { alpha: rule.alpha, power: 1 - rule.beta, fisherTest: fisher, max: 400 });
+	// fisher() is two-sided; at twice alpha it is the one-sided test of the same false-pass chance as the card's rule.
+	const fixed = fixedSampleSize(card.base, Math.min(1, card.base + card.bar), { alpha: Math.min(0.5, 2 * rule.alpha), power: 1 - rule.beta, fisherTest: fisher, max: 400 });
 	const c = pairs => { const x = cost(card, pairs); return `${x.runs} runs, ${x.machineHours} machine-hours, ${x.calls} model calls`; };
 	const lines = [
 		`Card ${cardHash(card)} (${rule.rule})`,
@@ -51,7 +57,7 @@ export function planText(card) {
 		`If the change does nothing: false PASS ${pct(none.PASS, 1)}, stops by pair ${none.p90Pairs} 9 times in 10, mean ${none.meanPairs} pairs (${c(Math.ceil(none.meanPairs))}); INCONCLUSIVE ${pct(none.INCONCLUSIVE, 1)}.`,
 		`If it meets the bar: PASS ${pct(atBar.PASS, 1)}, mean ${atBar.meanPairs} pairs (${c(Math.ceil(atBar.meanPairs))}); INCONCLUSIVE ${pct(atBar.INCONCLUSIVE, 1)}.`,
 		`Worst case: ${c(rule.maxPairs)}${card.budget?.calls !== undefined ? `; call budget ${card.budget.calls}` : ''}.`,
-		fixed ? `A one-time Fisher test with the same power plays ${fixed} runs an arm (${c(fixed)}).` : 'A one-time Fisher test needs more than 400 runs an arm for this bar.',
+		fixed ? `A one-time Fisher test (one-sided, same false-pass chance and power) plays ${fixed} runs an arm (${c(fixed)}).` : 'A one-time Fisher test (one-sided) needs more than 400 runs an arm for this bar.',
 	];
 	if (card.perRun.calls > 0 && card.budget?.calls < cost(card, rule.maxPairs).calls) lines.push(`WARNING: the worst case spends ${cost(card, rule.maxPairs).calls} calls, over the budget of ${card.budget.calls}; lower maxPairs or raise the budget before it runs.`);
 	return { text: lines.join('\n'), rule, none, atBar, fixed };
@@ -63,100 +69,158 @@ function metricText(metric) {
 	return `${metric.field ?? 'count'}, ${metric.better} is better`;
 }
 
-/** Pairs from a source, in the order they finished: [{ key, outcome, t, newValue, oldValue }]. */
+/**
+ * Pairs from a source, in planned order: [{ key, outcome, newValue, oldValue }]. A pair whose copy or game is still
+ * playing ends the list (pending: true on the result), so a verdict never reads past it.
+ */
 export async function readPairs(source, { newArm, oldArm, metric, target = null }) {
 	const info = await stat(source);
+	let pairs;
 	if (info.isDirectory()) {
 		const summary = await readFile(path.join(source, 'summary.json'), 'utf8').then(JSON.parse, () => null);
-		if (summary?.games) return gamePairs(summary.games, { newArm, oldArm, metric, target: target ?? metric.target });
-		return roomPairs(await collectRuns(source), { newArm, oldArm, metric });
+		if (summary?.games) pairs = gamePairs(summary.games, { newArm, oldArm, metric, target: target ?? metric.target });
+		else {
+			// The room definitions carry each exit-code room's own pass rule (survival, passWhen), as the batch scorer reads them.
+			const plan = await roomPlan(source);
+			pairs = roomPairs(await collectRuns(source, null, await roomMeta(source)), { newArm, oldArm, metric, plan });
+		}
+	} else {
+		const raw = JSON.parse(await readFile(source, 'utf8'));
+		const rows = Array.isArray(raw) ? raw : raw?.rows;
+		if (!Array.isArray(rows)) throw new Error(`${source}: a rows file is a list of { arm, key, copy?, outcome | value } rows, or { rows: [...] }`);
+		pairs = rowPairs(rows, { newArm, oldArm, metric });
 	}
-	const raw = JSON.parse(await readFile(source, 'utf8'));
-	return rowPairs(Array.isArray(raw) ? raw : raw.rows, { newArm, oldArm, metric });
+	return pairs;
 }
 
-/** room-batch runs: the arms of one room copy, row by row. Invalid and lost rows leave their pair unknown. */
-export function roomPairs(runs, { newArm, oldArm, metric }) {
+/** A room batch's planned copies: batch.json's list when the batch ended, else commands.txt's @ROOM lines (still playing). */
+async function roomPlan(source) {
+	const batch = await readFile(path.join(source, 'batch.json'), 'utf8').then(JSON.parse, () => null);
+	// An ended batch: its rooms, then the top-up copies its outcomes name.
+	if (Array.isArray(batch?.rooms)) return { names: [...new Set([...batch.rooms, ...(batch.outcomes ?? []).filter(Boolean).map(outcome => outcome.room)])], ended: true };
+	const commands = await readFile(path.join(source, 'commands.txt'), 'utf8').catch(() => null);
+	if (commands === null) return null;
+	const names = [...new Set(commands.split('\n').map(line => /^@(\S+)/.exec(line.trim())?.[1]).filter(Boolean))];
+	return { names, ended: false };
+}
+
+const COPY_NAME = /^(.+)\.c(\d+)$/;
+const instanceOf = name => { const match = COPY_NAME.exec(name); return match ? { room: match[1], copy: Number(match[2]) } : { room: name, copy: 1 }; };
+
+/**
+ * Planned order for copies of several rooms: copy 1 of every room, then copy 2, and so on (rooms in the order they are
+ * first named), the order a batch under a card plays them (lib/room-card.mjs interleaveCopies).
+ */
+function plannedOrder(items, roomOf, copyOf) {
+	const first = new Map();
+	items.forEach(item => { if (!first.has(roomOf(item))) first.set(roomOf(item), first.size); });
+	return [...items].sort((x, y) => copyOf(x) - copyOf(y) || first.get(roomOf(x)) - first.get(roomOf(y)));
+}
+
+/** A pass value: true/false, 1/0, or the verdicts PASS/FAIL. Anything else (INVALID, LOST, a typo) is unknown. */
+function passValue(v) {
+	if (v === true || v === 1 || v === 'PASS') return true;
+	if (v === false || v === 0 || v === 'FAIL') return false;
+	return undefined;
+}
+
+/**
+ * room-batch runs: the arms of one room copy, row by row. Invalid and lost rows leave their pair unknown. With the
+ * batch's plan, copies are read in planned order and a copy not yet home ends the list while the batch plays.
+ */
+export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
+	if (metric.kind === 'time' && !metric.field) throw new Error('a time card on rooms names the measured row field (metric.field, for example seconds)');
 	const value = run => {
-		if (!run || !['PASS', 'FAIL'].includes(run.verdict)) return null;
+		if (!run || !['PASS', 'FAIL'].includes(run.verdict)) return undefined;
 		if (metric.kind === 'pass') return run.verdict === 'PASS';
 		const v = run[metric.field ?? 'deaths'];
-		return Number.isFinite(v) ? v : null;
+		if (metric.kind === 'time' && v === null) return null;
+		return Number.isFinite(v) ? v : undefined;
 	};
 	const copies = new Map();
+	for (const name of plan?.names ?? []) { const { room, copy } = instanceOf(name); copies.set(`${room}#${copy}`, { room, copy, arms: {}, home: false }); }
 	for (const run of runs) {
 		const key = `${run.room}#${run.copy}`;
-		if (!copies.has(key)) copies.set(key, { room: run.room, copy: run.copy, arms: {} });
+		if (!copies.has(key)) copies.set(key, { room: run.room, copy: run.copy, arms: {}, home: false });
+		copies.get(key).home = true;
 		(copies.get(key).arms[run.arm] ??= []).push(run);
 	}
 	const pairs = [];
-	for (const { room, copy, arms } of copies.values()) {
+	for (const { room, copy, arms, home } of plannedOrder([...copies.values()], c => c.room, c => c.copy)) {
+		// A copy the plan names that has not come home: still playing (the list ends here), or lost once the batch ended.
+		if (!home) { if (plan && !plan.ended) { pairs.pending = `${room}.c${copy}`; break; } pairs.push({ key: `${room}.c${copy}#1`, room, newValue: null, oldValue: null, outcome: null }); continue; }
 		const a = arms[newArm] ?? [], b = arms[oldArm] ?? [];
-		for (let i = 0; i < Math.max(a.length, b.length); i++) {
+		for (let i = 0; i < Math.max(a.length, b.length, 1); i++) {
 			const n = value(a[i]), o = value(b[i]);
-			const t = Math.max(a[i]?.wallSeconds ?? 0, b[i]?.wallSeconds ?? 0);
-			pairs.push({ key: `${room}.c${copy}#${i + 1}`, room, newValue: n, oldValue: o, outcome: n === null || o === null ? null : pairOutcome(metric, n, o), t: null, wall: t });
+			pairs.push({ key: `${room}.c${copy}#${i + 1}`, room, newValue: n ?? null, oldValue: o ?? null, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o) });
 		}
 	}
 	return pairs;
 }
 
-/** checkpoint-batch games: the arms of one save point repeat, on the target milestone. */
+/** checkpoint-batch games: the arms of one save point repeat, on the target milestone, repeat 1 of every save point first. */
 export function gamePairs(games, { newArm, oldArm, metric, target }) {
 	if (!target) throw new Error('--target ID names the milestone a checkpoint batch is judged on (the card\'s metric.target)');
 	const value = game => {
 		const reached = game?.score?.known ? game.score.targets?.[target] : undefined;
 		if (reached === undefined || reached === null) return undefined;
-		if (metric.kind === 'time') return reached === false ? null : reached;
+		if (metric.kind === 'time') return reached === false ? null : Number.isFinite(reached) ? reached : undefined;
 		if (metric.kind === 'pass') return reached !== false;
 		const v = game.score[metric.field ?? 'deaths'];
 		return Number.isFinite(v) ? v : undefined;
 	};
+	// Game ids are SAVEPOINT-rN-ARM, and an arm name may itself hold -rN-, so the arm is matched as a known suffix.
 	const byRepeat = new Map();
 	for (const game of games) {
-		const match = /^(.*)-r(\d+)-([a-z0-9-]+)$/.exec(game.id);
+		const arm = [newArm, oldArm].find(name => String(game.id).endsWith(`-${name}`));
+		const match = arm ? /^(.*)-r(\d+)$/.exec(game.id.slice(0, -arm.length - 1)) : null;
 		if (!match) continue;
 		const key = `${match[1]}-r${match[2]}`;
-		(byRepeat.get(key) ?? byRepeat.set(key, {}).get(key))[match[3]] = game;
+		if (!byRepeat.has(key)) byRepeat.set(key, { savepoint: match[1], repeat: Number(match[2]), arms: {} });
+		byRepeat.get(key).arms[arm] = game;
 	}
 	const pairs = [];
-	for (const [key, arms] of byRepeat) {
+	for (const { savepoint, repeat, arms } of plannedOrder([...byRepeat.values()], r => r.savepoint, r => r.repeat)) {
+		const playing = [arms[newArm], arms[oldArm]].some(game => !game || ['queued', 'running'].includes(game.state));
+		if (playing) { pairs.pending = `${savepoint}-r${repeat}`; break; }
 		const n = value(arms[newArm]), o = value(arms[oldArm]);
-		const t = Math.max(Date.parse(arms[newArm]?.done ?? '') || 0, Date.parse(arms[oldArm]?.done ?? '') || 0) || null;
-		pairs.push({ key, newValue: n ?? null, oldValue: o ?? null, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o), t });
+		pairs.push({ key: `${savepoint}-r${repeat}`, newValue: n ?? null, oldValue: o ?? null, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o) });
 	}
-	return orderByTime(pairs);
+	return pairs;
 }
 
-/** Generic rows: one key and copy pair up in file order; outcome is 1/0 (pass) or value is a number. */
+/**
+ * Generic rows: one key and copy pair up in file order. A pass row's outcome or value is true/false, 1/0 or PASS/FAIL;
+ * a count is a number; a time is minutes, or null for never reached. Anything else is unknown. Pairs go in planned
+ * order: copy 1 of every key (in the order keys first appear), then copy 2, and so on.
+ */
 export function rowPairs(rows, { newArm, oldArm, metric }) {
 	const groups = new Map();
-	rows.forEach((row, index) => {
+	for (const row of rows) {
+		if (!row || typeof row !== 'object') continue;
 		const key = `${row.key}#${row.copy ?? 1}`;
-		if (!groups.has(key)) groups.set(key, { [newArm]: [], [oldArm]: [] });
-		(groups.get(key)[row.arm] ??= []).push({ ...row, index });
-	});
+		if (!groups.has(key)) groups.set(key, { key: String(row.key), copy: Number(row.copy ?? 1), arms: { [newArm]: [], [oldArm]: [] } });
+		(groups.get(key).arms[row.arm] ??= []).push(row);
+	}
 	const value = row => {
 		if (!row) return undefined;
-		const v = row.value ?? row.outcome;
-		if (v === null || v === undefined) return undefined;
-		return metric.kind === 'pass' ? Boolean(v) : v;
+		const v = 'value' in row ? row.value : row.outcome;
+		if (metric.kind === 'pass') return passValue(v);
+		if (metric.kind === 'time' && v === null) return null;
+		return Number.isFinite(v) ? v : undefined;
 	};
 	const pairs = [];
-	for (const [key, arms] of groups) {
+	for (const { key, copy, arms } of plannedOrder([...groups.values()], g => g.key, g => g.copy)) {
 		const a = arms[newArm], b = arms[oldArm];
 		for (let i = 0; i < Math.max(a.length, b.length); i++) {
 			const n = value(a[i]), o = value(b[i]);
-			const ts = [a[i]?.t, b[i]?.t];
-			pairs.push({ key: `${key}#${i + 1}`, newValue: n ?? null, oldValue: o ?? null, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o),
-				t: ts.every(x => x !== undefined && x !== null) ? Math.max(...ts.map(Number)) : null, index: Math.max(a[i]?.index ?? -1, b[i]?.index ?? -1) });
+			pairs.push({ key: `${key}#${copy}#${i + 1}`, newValue: n ?? null, oldValue: o ?? null, outcome: n === undefined || o === undefined ? null : pairOutcome(metric, n, o) });
 		}
 	}
-	return orderByTime(pairs);
+	return pairs;
 }
 
 const pct = (x, digits = 0) => `${(x * 100).toFixed(digits)}%`;
-const orderByTime = pairs => pairs.every(pair => pair.t !== null) ? [...pairs].sort((x, y) => x.t - y.t) : [...pairs].sort((x, y) => (x.index ?? 0) - (y.index ?? 0));
 
 /** A seeded shuffle (mulberry32), so a backtest prints the same numbers every time. */
 export function shuffled(list, seed) {
@@ -173,10 +237,12 @@ export function backtest(card, pairs, { orders = 200, seed = 1 } = {}) {
 	const counted = pairs.filter(pair => pair.outcome !== null);
 	const outcomes = list => list.map(pair => pair.outcome);
 	const recorded = judgeSequence(rule, outcomes(pairs));
+	// Every pair read up to the stop was played, unknown ones too; a test that never stopped played them all.
+	const usedPairs = recorded.verdict === 'RUNNING' ? pairs.length : recorded.consumed;
 	const runs = []; const verdicts = {};
 	for (let k = 0; k < orders; k++) {
 		const result = judgeSequence(rule, outcomes(shuffled(counted, seed + k)));
-		runs.push(result.pairs); verdicts[result.verdict] = (verdicts[result.verdict] ?? 0) + 1;
+		runs.push(result.verdict === 'RUNNING' ? counted.length : result.consumed); verdicts[result.verdict] = (verdicts[result.verdict] ?? 0) + 1;
 	}
 	runs.sort((a, b) => a - b);
 	const quantile = q => runs[Math.min(runs.length - 1, Math.floor(q * runs.length))];
@@ -184,9 +250,9 @@ export function backtest(card, pairs, { orders = 200, seed = 1 } = {}) {
 	return {
 		card: cardHash(card), rule: rule.rule, recordedPairs: pairs.length, countedPairs: counted.length, unknownPairs: pairs.length - counted.length,
 		allPairs: { wins, losses, ties: counted.length - wins - losses },
-		inRecordedOrder: { verdict: recorded.verdict, pairs: recorded.pairs, wins: recorded.wins, losses: recorded.losses, why: recorded.why },
+		inPlannedOrder: { verdict: recorded.verdict, pairs: recorded.pairs, played: usedPairs, wins: recorded.wins, losses: recorded.losses, why: recorded.why },
 		shuffled: orders ? { orders, verdicts, medianPairs: quantile(0.5), p90Pairs: quantile(0.9), maxPairs: runs[runs.length - 1] } : null,
-		saved: { recordedRuns: 2 * pairs.length, usedRuns: 2 * recorded.pairs, share: pairs.length ? Math.round(100 * (1 - recorded.pairs / pairs.length)) : null },
+		saved: { recordedRuns: 2 * pairs.length, usedRuns: 2 * usedPairs, share: pairs.length ? Math.round(100 * (1 - usedPairs / pairs.length)) : null },
 	};
 }
 
@@ -217,7 +283,13 @@ async function main(argv) {
 	if (options.command === 'plan') { console.log(planText(card).text); return 0; }
 	if (!options.source || !options.newArm || !options.oldArm) throw new Error('judge and backtest want SOURCE --new ARM --old ARM');
 	const pairs = await readPairs(options.source, { newArm: options.newArm, oldArm: options.oldArm, metric: card.metric, target: options.target });
-	if (!pairs.length) { console.log('no pairs found'); return 4; }
+	if (!pairs.length && !pairs.pending) { console.error('no pairs found'); return 4; }
+	// A mistyped arm would otherwise read as a batch still playing (exit 3) for ever.
+	const seen = { new: pairs.some(pair => pair.newValue !== null), old: pairs.some(pair => pair.oldValue !== null) };
+	if (pairs.length && !pairs.pending && (!seen.new || !seen.old)) {
+		console.error(`no scored run for ${[!seen.new && `--new ${options.newArm}`, !seen.old && `--old ${options.oldArm}`].filter(Boolean).join(' or ')} in ${options.source}: check the arm names (every pair is unknown)`);
+		return 4;
+	}
 	if (options.command === 'backtest') {
 		const result = backtest(card, pairs, { orders: options.orders ?? 200, seed: options.seed ?? 1 });
 		if (options.json) await writeFile(options.json, JSON.stringify(result, null, 2));
@@ -227,14 +299,18 @@ async function main(argv) {
 	const rule = makeRule(card);
 	const result = judgeSequence(rule, pairs.map(pair => pair.outcome));
 	const unknown = pairs.filter(pair => pair.outcome === null).length;
-	const spent = cost(card, result.pairs);
+	// The cost is every pair played up to the verdict, unknown ones included.
+	const spent = cost(card, result.verdict === 'RUNNING' ? pairs.length : result.consumed);
 	const out = { card: cardHash(card), question: card.question, verdict: result.verdict, why: result.why, pairs: result.pairs, wins: result.wins, losses: result.losses, ties: result.ties, unknownPairs: unknown, signP: result.signP, spent };
 	if (options.json) await writeFile(options.json, JSON.stringify({ ...out, trace: result.trace }, null, 2));
-	console.log(`${out.verdict}: ${out.why ?? ''}\n${out.pairs} pairs (${out.wins} won, ${out.losses} lost, ${out.ties} tied; ${unknown} unknown, not counted); sign test p ${out.signP}; card ${out.card}`);
+	const waiting = pairs.pending ? `; reading stops at ${pairs.pending}, still playing` : '';
+	console.log(`${out.verdict}: ${out.why ?? ''}\n${out.pairs} pairs at the last look (${out.wins} won, ${out.losses} lost, ${out.ties} tied; ${unknown} unknown, not counted${waiting}); sign test p ${out.signP}; card ${out.card}`);
 	return EXIT[out.verdict] ?? (NOT_A_GAIN.has(out.verdict) ? 1 : 4);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Compared as real paths: on Windows, through a symlink, or under a folder with a space, the URL and argv differ in form.
+const realPath = file => { try { return realpathSync(file); } catch { return path.resolve(file); } };
+if (process.argv[1] && realPath(process.argv[1]) === realPath(fileURLToPath(import.meta.url))) {
 	main(process.argv.slice(2)).then(code => { process.exitCode = code; }, error => { console.error(error.message); process.exitCode = 4; });
 }
 

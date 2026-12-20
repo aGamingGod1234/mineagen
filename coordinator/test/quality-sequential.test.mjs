@@ -121,28 +121,51 @@ test('roomPairs: arms of one room copy pair row by row; an invalid row leaves it
 		{ room: 'a', copy: 2, arm: 'new', verdict: 'INVALID' }, { room: 'a', copy: 2, arm: 'old', verdict: 'PASS' },
 		{ room: 'b', copy: 1, arm: 'new', verdict: 'PASS', deaths: 0 }, { room: 'b', copy: 1, arm: 'old', verdict: 'PASS', deaths: 2 },
 	];
-	assert.deepEqual(roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } }).map(p => p.outcome), [1, null, 0]);
-	assert.deepEqual(roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'count', field: 'deaths', better: 'lower' } }).map(p => p.outcome), [null, null, 1]);
+	// Planned order: copy 1 of every room, then copy 2.
+	assert.deepEqual(roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } }).map(p => [p.key, p.outcome]), [['a.c1#1', 1], ['b.c1#1', 0], ['a.c2#1', null]]);
+	assert.deepEqual(roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'count', field: 'deaths', better: 'lower' } }).map(p => p.outcome), [null, 1, null]);
+	// While the batch plays, a planned copy not yet home ends the reading; once it ended, that copy is a lost pair.
+	const playing = roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, plan: { names: ['a.c1', 'b.c1', 'c.c1', 'a.c2'], ended: false } });
+	assert.deepEqual([playing.map(p => p.key), playing.pending], [['a.c1#1', 'b.c1#1'], 'c.c1']);
+	const ended = roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, plan: { names: ['a.c1', 'b.c1', 'c.c1', 'a.c2'], ended: true } });
+	assert.deepEqual(ended.map(p => [p.key, p.outcome]), [['a.c1#1', 1], ['b.c1#1', 0], ['c.c1#1', null], ['a.c2#1', null]]);
+	// A time card on rooms must say which row field it measures; deaths are never read as a time.
+	assert.throws(() => roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'time' } }), /metric.field/);
 });
 
 test('gamePairs: the arms of one save point repeat, judged on the target; unknown games leave the pair out', () => {
-	const game = (id, fortress, known = true, done = '2026-12-21T01:00:00Z') => ({ id, done, score: { known, targets: { fortress } } });
-	const games = [game('nether-r1-new', 12.5), game('nether-r1-old', false), game('nether-r2-new', false, true, '2026-12-21T00:30:00Z'), game('nether-r2-old', null, false, '2026-12-21T00:30:00Z')];
+	const game = (id, fortress, known = true, state = 'done') => ({ id, state, done: 'exit 0 2026-12-21T01:00:00+08:00', score: { known, targets: { fortress } } });
+	// Finished in the other order (repeat 2 first): the pairs still read in planned order, repeat 1 of every save point first.
+	const games = [game('nether-r2-new', false), game('nether-r2-old', null, false), game('end-r1-new', 3), game('end-r1-old', 4), game('nether-r1-new', 12.5), game('nether-r1-old', false)];
 	const pairs = gamePairs(games, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, target: 'fortress' });
-	assert.deepEqual(pairs.map(p => [p.key, p.outcome]), [['nether-r2', null], ['nether-r1', 1]]);
+	assert.deepEqual(pairs.map(p => [p.key, p.outcome]), [['nether-r1', 1], ['end-r1', 0], ['nether-r2', null]]);
+	// An arm name holding -rN- is matched as a known suffix.
+	const odd = gamePairs([game('nether-r1-new-r2-candidate', 5), game('nether-r1-old', false)], { newArm: 'new-r2-candidate', oldArm: 'old', metric: { kind: 'pass' }, target: 'fortress' });
+	assert.deepEqual(odd.map(p => [p.key, p.outcome]), [['nether-r1', 1]]);
+	// A game still running ends the reading.
+	const running = gamePairs([game('a-r1-new', 5), game('a-r1-old', false), game('a-r2-new', 5, true, 'running'), game('a-r2-old', false), game('a-r3-new', 5), game('a-r3-old', false)], { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, target: 'fortress' });
+	assert.deepEqual([running.map(p => p.key), running.pending], [['a-r1'], 'a-r2']);
 	assert.throws(() => gamePairs(games, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } }), /--target/);
 });
 
-test('rowPairs: rows of one key pair in file order, ordered by t when every row has one', () => {
-	const rows = [{ arm: 'old', key: 'x', outcome: 0, t: 5 }, { arm: 'new', key: 'x', outcome: 1, t: 6 }, { arm: 'new', key: 'y', outcome: 1, t: 1 }, { arm: 'old', key: 'y', outcome: 1, t: 2 }];
-	assert.deepEqual(rowPairs(rows, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } }).map(p => p.outcome), [0, 1]);
+test('rowPairs: rows of one key pair in file order, copy 1 of every key first; only real values count', () => {
+	const rows = [{ arm: 'old', key: 'x', copy: 2, outcome: 0 }, { arm: 'new', key: 'x', copy: 2, outcome: 1 }, { arm: 'new', key: 'y', outcome: 1 }, { arm: 'old', key: 'y', outcome: 1 }, { arm: 'new', key: 'x', outcome: 'PASS' }, { arm: 'old', key: 'x', outcome: 'FAIL' }];
+	assert.deepEqual(rowPairs(rows, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } }).map(p => [p.key, p.outcome]), [['x#1#1', 1], ['y#1#1', 0], ['x#2#1', 1]]);
+	const pass = (n, o) => rowPairs([{ arm: 'new', key: 'k', outcome: n }, { arm: 'old', key: 'k', outcome: o }], { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } })[0].outcome;
+	// INVALID, a string "false", LOST or a typo is unknown, never a pass.
+	assert.deepEqual([pass('INVALID', false), pass('false', 0), pass('LOST', 'PASS'), pass(true, 0), pass(0, 1)], [null, null, null, 1, -1]);
+	const count = (n, o) => rowPairs([{ arm: 'new', key: 'k', value: n }, { arm: 'old', key: 'k', value: o }], { newArm: 'new', oldArm: 'old', metric: { kind: 'count', better: 'lower' } })[0].outcome;
+	assert.deepEqual([count('INVALID', 2), count(1, 2), count(null, 2)], [null, 1, null]);
+	// For a time, an explicit null is "never reached" (a real result); a missing value is unknown.
+	const time = (n, o) => rowPairs([{ arm: 'new', key: 'k', value: n }, { arm: 'old', key: 'k', ...(o === undefined ? {} : { value: o }) }], { newArm: 'new', oldArm: 'old', metric: { kind: 'time' } })[0].outcome;
+	assert.deepEqual([time(4, null), time(null, 4), time(null, null), time(4, undefined)], [1, -1, 0, null]);
 });
 
 test('backtest: replays recorded pairs in order and shuffled, and counts the runs saved', async () => {
 	const pairs = Array.from({ length: 40 }, (_, i) => ({ key: `k${i}`, outcome: i % 8 === 0 ? 0 : 1 }));
 	const result = backtest(card(), pairs, { orders: 20 });
-	assert.equal(result.inRecordedOrder.verdict, 'PASS');
-	assert.ok(result.inRecordedOrder.pairs <= 9);
+	assert.equal(result.inPlannedOrder.verdict, 'PASS');
+	assert.ok(result.inPlannedOrder.pairs <= 9);
 	assert.equal(result.saved.recordedRuns, 80);
 	assert.ok(result.saved.share >= 75);
 	assert.equal(result.shuffled.verdicts.PASS, 20);
@@ -152,5 +175,80 @@ test('backtest: replays recorded pairs in order and shuffled, and counts the run
 		const file = path.join(dir, 'rows.json');
 		await writeFile(file, JSON.stringify({ rows: [{ arm: 'new', key: 'a', outcome: 1 }, { arm: 'old', key: 'a', outcome: 0 }] }));
 		assert.deepEqual((await readPairs(file, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } })).map(p => p.outcome), [1]);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('judgeSequence judges only at the card\'s looks: rows that end between looks give RUNNING, and consumed counts unknown pairs', () => {
+	const rule = makeRule({ ...card(), base: 0.5, bar: 0.1, maxPairs: 40, minPairs: 10, wave: 10 });
+	const between = judgeSequence(rule, Array(16).fill(1));
+	assert.equal(between.verdict, 'RUNNING');
+	assert.match(between.why, /next look is at 20 pairs/);
+	assert.equal(judgeSequence(rule, Array(20).fill(1)).verdict, 'PASS');
+	const withUnknown = judgeSequence(makeRule(card()), [null, null, null, 1, 1, 1, 1, 1, 1]);
+	assert.deepEqual([withUnknown.verdict, withUnknown.pairs, withUnknown.consumed], ['PASS', 6, 9]);
+	assert.throws(() => judgeSequence(rule, [NaN]), /pair outcome/);
+});
+
+test('live use: judging after every finished pair passes a change that does nothing no more often than the plan says', () => {
+	const rule = makeRule({ ...card(), base: 0.3, bar: 0.25, maxPairs: 40, minPairs: 10, wave: 10 });
+	const planned = operating(rule, independentPair(0.3, 0.3));
+	let s = 12345;
+	const random = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+	const trials = 20000;
+	let passes = 0;
+	for (let trial = 0; trial < trials; trial++) {
+		const seq = Array.from({ length: 40 }, () => { const n = random() < 0.3, o = random() < 0.3; return Number(n) - Number(o); });
+		// A watcher judges after each pair; the first verdict that is not RUNNING ends the test.
+		for (let k = 1; k <= 40; k++) {
+			const result = judgeSequence(rule, seq.slice(0, k));
+			if (result.verdict === 'RUNNING') continue;
+			if (result.verdict === 'PASS') passes++;
+			break;
+		}
+	}
+	const rate = passes / trials, se = Math.sqrt(planned.PASS * (1 - planned.PASS) / trials);
+	assert.ok(Math.abs(rate - planned.PASS) < 4 * se + 0.001, `live false pass ${rate} v planned ${planned.PASS}`);
+	assert.ok(rate <= rule.alpha);
+});
+
+test('card numbers are range-checked: a percentage, overlapping error rates or a flipped theta are bad cards', () => {
+	for (const extra of [{ alpha: 1.5 }, { alpha: 0 }, { alpha: 0.5, beta: 0.6 }, { beta: 1 }, { theta1: 0.4 }, { theta1: 1 }, { hopelessAlpha: 5 }, { minPairs: 2.5 }, { wave: 1.5 }, { wave: 0 }]) {
+		assert.ok(cardProblems(card(extra)).length > 0, JSON.stringify(extra));
+	}
+	assert.deepEqual(cardProblems(card({ alpha: 0.1, beta: 0.1, theta1: 0.7 })), []);
+});
+
+test('backtest counts every pair played up to the stop, unknown ones too', () => {
+	const pairs = [...Array(10).fill(null), ...Array(12).fill(1), ...Array(20).fill(0)].map((outcome, i) => ({ key: `k${i}`, outcome }));
+	const result = backtest(card(), pairs, { orders: 0 });
+	assert.equal(result.inPlannedOrder.verdict, 'PASS');
+	assert.equal(result.saved.usedRuns, 2 * result.inPlannedOrder.played);
+	assert.equal(result.inPlannedOrder.played, 10 + result.inPlannedOrder.pairs);
+});
+
+test('the CLI runs through a symlink in a folder with a space, and a mistyped arm is an error, not "still running"', async () => {
+	const { execFile } = await import('node:child_process');
+	const { symlink } = await import('node:fs/promises');
+	const { fileURLToPath } = await import('node:url');
+	const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'quality', 'verdict.mjs');
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'verdict cli '));
+	const run = args => new Promise(resolve => execFile(process.execPath, args, { timeout: 60_000 }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
+	try {
+		const cardFile = path.join(dir, 'card.json'), rows = path.join(dir, 'rows.json');
+		await writeFile(cardFile, JSON.stringify(card()));
+		await writeFile(rows, JSON.stringify([{ arm: 'new', key: 'a', outcome: 1 }, { arm: 'old', key: 'a', outcome: 0 }]));
+		let entry = cli;
+		if (process.platform !== 'win32') { entry = path.join(dir, 'verdict link.mjs'); await symlink(cli, entry); }
+		const plan = await run([entry, 'plan', cardFile]);
+		assert.equal(plan.code, 0);
+		assert.match(plan.stdout, /^Card [0-9a-f]{16}/);
+		const typo = await run([cli, 'judge', cardFile, rows, '--new', 'neww', '--old', 'old']);
+		assert.equal(typo.code, 4);
+		assert.match(typo.stderr, /no scored run for --new neww/);
+		const shape = path.join(dir, 'shape.json');
+		await writeFile(shape, '{}');
+		const bad = await run([cli, 'judge', cardFile, shape, '--new', 'new', '--old', 'old']);
+		assert.equal(bad.code, 4);
+		assert.match(bad.stderr, /a rows file is a list/);
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });

@@ -34,7 +34,14 @@ export function thetaForBar(base, bar) {
 
 /** The stop rule a card asks for, with every number filled in. */
 export function makeRule(card = {}) {
-	const alpha = card.alpha ?? DEFAULTS.alpha, beta = card.beta ?? DEFAULTS.beta;
+	const alpha = card.alpha ?? DEFAULTS.alpha, beta = card.beta ?? DEFAULTS.beta, hopelessAlpha = card.hopelessAlpha ?? DEFAULTS.hopelessAlpha;
+	// A share written as a percentage (alpha 5) or a pair of error rates that overlap would turn the stops around.
+	for (const [name, value] of [['alpha', alpha], ['beta', beta], ['hopelessAlpha', hopelessAlpha]]) {
+		if (!(Number.isFinite(value) && value > 0 && value < 1)) throw new Error(`card.${name}: a chance between 0 and 1 (0.05 = 5%), got ${value}`);
+	}
+	if (!(alpha + beta < 1)) throw new Error(`card.alpha + card.beta must be below 1, got ${alpha} + ${beta}`);
+	if (card.theta1 !== undefined && !(Number.isFinite(card.theta1) && card.theta1 > 0.5 && card.theta1 < 1)) throw new Error(`card.theta1: the share of differing pairs the new arm wins at the bar, above 0.5 and below 1, got ${card.theta1}`);
+	for (const name of ['minPairs', 'wave']) if (card[name] !== undefined && !(Number.isInteger(card[name]) && card[name] >= 1)) throw new Error(`card.${name}: a whole number of 1 or more, got ${card[name]}`);
 	if (!(card.bar > 0 && card.bar < 1)) throw new Error('card.bar: the smallest gain worth having, as a share of runs (0.25 = 25 points)');
 	if (!(card.base >= 0 && card.base <= 1)) throw new Error('card.base: the pass rate (or rate of the counted event) expected on the old arm, 0 to 1');
 	if (!Number.isInteger(card.maxPairs) || card.maxPairs < 1) throw new Error('card.maxPairs: the most pairs the test may play');
@@ -45,7 +52,7 @@ export function makeRule(card = {}) {
 		upper: Math.log((1 - beta) / alpha), lower: Math.log(beta / (1 - alpha)),
 		win: Math.log(theta1 / 0.5), loss: Math.log((1 - theta1) / 0.5),
 		minPairs, maxPairs: card.maxPairs, wave: Math.max(1, card.wave ?? DEFAULTS.wave),
-		hopelessAlpha: card.hopelessAlpha ?? DEFAULTS.hopelessAlpha,
+		hopelessAlpha,
 	};
 }
 
@@ -209,25 +216,33 @@ export function pairOutcome(metric, newValue, oldValue) {
 }
 
 /**
- * Runs the rule over pair outcomes in the order they finished. Returns the verdict at the first stop (or the end), the
- * pairs it used, and the trace of every look.
+ * Runs the rule over pair outcomes in their planned order (copy or repeat number, never the order they finished, which
+ * short or lucky runs would choose). It judges only at the card's looks, the same looks operating() counts, so judging a
+ * batch after every finished pair has the planned error rates. Returns the verdict at the first stop, the pairs it
+ * counted, `consumed` (every outcome read up to that stop, unknown ones included: they were played and paid for), and
+ * the trace of every look. When the outcomes run out before a stop it returns RUNNING with the counts at the last look.
  */
 export function judgeSequence(rule, outcomes) {
-	let pairs = 0, wins = 0, losses = 0;
+	let pairs = 0, wins = 0, losses = 0, consumed = 0;
+	let atLook = { pairs: 0, wins: 0, losses: 0, consumed: 0 };
 	const trace = [];
 	for (const outcome of outcomes) {
+		consumed++;
 		if (outcome === null || outcome === undefined) continue;
+		if (!Number.isFinite(outcome)) throw new Error(`a pair outcome must be 1, 0, -1 or null, got ${outcome}`);
 		pairs++;
 		if (outcome > 0) wins++; else if (outcome < 0) losses++;
 		if (!isLook(rule, pairs)) continue;
 		const result = decide(rule, { pairs, wins, losses });
 		trace.push(result);
-		if (stopped(result.verdict)) return { ...result, trace, signP: round(signTestP(wins, losses), 4) };
+		atLook = { pairs, wins, losses, consumed };
+		if (stopped(result.verdict)) return { ...result, consumed, trace, signP: round(signTestP(wins, losses), 4) };
 	}
-	// The rows ran out before a stop: the test would still be playing.
-	const last = decide(rule, { pairs, wins, losses });
-	const verdict = stopped(last.verdict) ? last.verdict : 'RUNNING';
-	return { ...last, verdict, why: verdict === 'RUNNING' ? `only ${pairs} pairs so far and neither stop reached` : last.why, trace, signP: round(signTestP(wins, losses), 4), ranOut: true };
+	// The outcomes ran out between looks: no verdict until the next look. The counts are those of the last look.
+	const next = pairs >= rule.maxPairs ? rule.maxPairs : pairs < rule.minPairs ? rule.minPairs : rule.minPairs + Math.ceil((pairs - rule.minPairs + 1) / rule.wave) * rule.wave;
+	return { verdict: 'RUNNING', why: `${pairs} pairs counted so far; the next look is at ${Math.min(next, rule.maxPairs)} pairs`, pairs: atLook.pairs, wins: atLook.wins,
+		losses: atLook.losses, ties: atLook.pairs - atLook.wins - atLook.losses, consumed: atLook.consumed, read: { pairs, wins, losses, consumed },
+		trace, signP: round(signTestP(atLook.wins, atLook.losses), 4), ranOut: true };
 }
 
 /** sha256 of the card with sorted keys: printed with every verdict, so the rule is the one fixed before the runs. */
