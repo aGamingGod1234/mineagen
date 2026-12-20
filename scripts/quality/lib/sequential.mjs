@@ -32,6 +32,14 @@ export function thetaForBar(base, bar) {
 	return Math.min(0.95, Math.max(0.6, theta));
 }
 
+/**
+ * The old arm's rate of the outcome the bar raises: the pass rate, or, for a count where lower is better (deaths), the
+ * share of runs without the counted event (1 - base), so the bar is a drop of the event from base to base - bar.
+ */
+export function goodBase(card) {
+	return card.metric?.kind === 'count' && card.metric?.better === 'lower' ? 1 - card.base : card.base;
+}
+
 /** The stop rule a card asks for, with every number filled in. */
 export function makeRule(card = {}) {
 	const alpha = card.alpha ?? DEFAULTS.alpha, beta = card.beta ?? DEFAULTS.beta, hopelessAlpha = card.hopelessAlpha ?? DEFAULTS.hopelessAlpha;
@@ -45,7 +53,7 @@ export function makeRule(card = {}) {
 	if (!(card.bar > 0 && card.bar < 1)) throw new Error('card.bar: the smallest gain worth having, as a share of runs (0.25 = 25 points)');
 	if (!(card.base >= 0 && card.base <= 1)) throw new Error('card.base: the pass rate (or rate of the counted event) expected on the old arm, 0 to 1');
 	if (!Number.isInteger(card.maxPairs) || card.maxPairs < 1) throw new Error('card.maxPairs: the most pairs the test may play');
-	const theta1 = card.theta1 ?? thetaForBar(card.base, card.bar);
+	const theta1 = card.theta1 ?? thetaForBar(goodBase(card), card.bar);
 	const minPairs = Math.min(card.maxPairs, card.minPairs ?? DEFAULTS.minPairs);
 	return {
 		rule: CARD_RULE, alpha, beta, theta1: round(theta1, 4), bar: card.bar, base: card.base,

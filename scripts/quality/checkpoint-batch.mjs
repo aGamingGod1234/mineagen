@@ -121,6 +121,10 @@ if (flag('score')) {
 	const state = JSON.parse(await readFile(path.join(out, 'state.json'), 'utf8'));
 	for (const game of state.games) game.score = await scoreFrom(out, game, state.plan);
 	await writeSummary(out, state);
+	// A batch played under a card ends summary.txt with the card's line; the rescore writes it again from verdict.json
+	// (the verdict is locked in verdict-lock.json, so rescoring does not judge again).
+	const [cardJson, report] = await Promise.all(['card.json', 'verdict.json'].map(name => readFile(path.join(out, name), 'utf8').then(JSON.parse, () => null)));
+	if (cardJson && report) await appendFile(path.join(out, 'summary.txt'), `${gameCardLine(report, cardJson)}\n`);
 	console.log(await readFile(path.join(out, 'summary.txt'), 'utf8'));
 	process.exit(0);
 }
@@ -179,7 +183,8 @@ if (Object.values(plan.savepoints).some(point => point.fresh)) for (const [name,
 }
 const keepsWorlds = plan.keepWorld === true || Boolean(recordingKit);
 // "card": { "file": "/card.json", "new": ARM, "old": ARM } plays the batch under a test card (verdict.mjs plan CARD.json
-// prints its cost): after every pass the games are judged in planned order, and once the card stops no new game starts.
+// prints its cost): every pass judges the games in planned order right after it copies finished ones home and before it
+// starts any, so once the card stops no new game starts.
 // Running games finish and are scored, but not counted. The verdict goes to verdict.json, the end of summary.txt and
 // verdict-lock.json (lib/game-card.mjs).
 let card = null;
@@ -754,7 +759,7 @@ async function writeSummary(dir, s) {
 
 const machines = state.machines;
 
-// The card's verdict, re-read after every pass; once it stops, the batch starts no new game.
+// The card's verdict, re-read in every pass between the copies home and the starts; once it stops, no new game starts.
 const cardRun = card ? gameCardWatch({ card: card.json, newArm: card.newArm, oldArm: card.oldArm, out, log }) : null;
 const cardReached = () => cardRun?.reached() ?? false;
 const noMoreGames = () => stopped || cardReached() || existsSync(path.join(out, 'STOP')) || !canStart(Date.now(), plan) || !nextGame(games);
@@ -953,6 +958,12 @@ try {
 	if (toFetch.length && !aborted) {
 		await eachLimited(toFetch, copyLimit, ({ vm, game }) => aborted ? null : tend(vm, async () => { await fetch(vm, game); vm.game = null; vm.goneInRow = 0; }));
 	}
+	// The card is read here, after the copies home and before any start: the pass that brings the deciding pair home
+	// must not hand its freed machines new games (a whole wave ends together, so that would be every machine).
+	if (cardRun && !aborted) {
+		await save().then(() => writeSummary(out, state)).then(() => cardRun.update())
+			.catch(error => log(`card verdict failed: ${error.message}`));
+	}
 	if (!noMoreGames()) await addRequested().catch(error => log(`could not add machines: ${error.message}`));
 	// Reserve games synchronously in memory so two machines never take the same game or pass caps, then launch concurrently.
 	const freeVms = machines.filter(m => !m.lost && !m.deleted && m.prepared && !m.game);
@@ -980,7 +991,6 @@ try {
 	}
 	// A failed local write (a full disk) is retried next pass; the state in memory is complete.
 	await save().then(() => writeSummary(out, state)).catch(error => log(`could not write the state: ${error.message}`));
-	if (cardRun && !aborted) await cardRun.update().catch(error => log(`card verdict failed: ${error.message}`));
 	const running = machines.some(m => m.game && !m.lost);
 	// With no live machine left, a queued game can never start (spares are made only to replace a machine as it is lost
 	// or fails to be made): the batch ends instead of waiting for the deadline.

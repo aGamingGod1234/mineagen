@@ -195,7 +195,9 @@ export async function collectRuns(batchDir, planned = null, meta = null) {
 		const arms = planned?.arms ?? Object.keys(done?.arms ?? {});
 		for (const arm of arms) {
 			const run = done?.arms?.[arm];
-			const base = { room, copy, arm };
+			// folder names the copy as the batch named it (a replay of ROOM is ROOM.c1, the same room and copy as a planned
+			// ROOM.c1 would be); setupError marks a copy whose machine could not set it up, read in this same pass.
+			const base = { room, copy, arm, folder: name, ...(done?.error ? { setupError: String(done.error) } : {}) };
 			if (doneRead === CORRUPT) { runs.push({ ...base, verdict: 'INVALID', reason: 'corrupt done.json', deaths: null, damage: null, seconds: null }); continue; }
 			if (!done || !run) { runs.push({ ...base, verdict: 'LOST', reason: outcomes.get(name)?.reason ?? 'no done.json', deaths: null, damage: null, seconds: null }); continue; }
 			const killed = run.timedOut ? 'room timeout' : run.signal ? `killed by ${run.signal}` : run.error ? `launch error: ${run.error}` : null;
@@ -219,8 +221,9 @@ export async function collectRuns(batchDir, planned = null, meta = null) {
 				for (let i = 0; i < missing; i++) runs.push({ ...base, verdict: 'INVALID', reason: invalid ?? 'a planned row was never written', deaths: null, damage: null, seconds: null });
 				continue;
 			}
-			// No rows: a fixture outside finishRun reports by its exit code (judgeExitRun).
-			const judged = await judgeExitRun(path.join(roomsDir, name, arm), { run, killed, log: path.join(roomsDir, name, `${arm}.log`), meta: meta?.[room] });
+			// No rows: a fixture outside finishRun reports by its exit code (judgeExitRun), under its room's own bar (a ROOM-rN
+			// copy plays ROOM's, as the batch merge's roomBar reads it).
+			const judged = await judgeExitRun(path.join(roomsDir, name, arm), { run, killed, log: path.join(roomsDir, name, `${arm}.log`), meta: meta?.[room] ?? meta?.[room.replace(/-r\d+$/, '')] });
 			runs.push({ ...base, ...judged, seconds: run.seconds ?? null, wallSeconds: run.seconds ?? null, cantKeepUp: run.cantKeepUp ?? null, exitOnly: true });
 		}
 	}
