@@ -240,7 +240,6 @@ const DANGER_LEVELS_OUTSIDE = new Set([
 	'server/runtime/controller/TravelStops.java#MINOR_HIT',
 	'server/runtime/controller/TravelStops.java#MINOR_TOTAL',
 	'server/runtime/controller/TravelStops.java#SAFE_HITS',
-	'server/runtime/controller/WarpedForestHunt.java#DANGER_KEEP',
 	'server/runtime/reflex/ReflexActions.java#CHASE_RANGE',
 	'server/runtime/reflex/ReflexActions.java#CLOSING_RANGE',
 	'server/runtime/reflex/ReflexActions.java#CREEPER_CLEAR',
@@ -250,7 +249,6 @@ const DANGER_LEVELS_OUTSIDE = new Set([
 	'server/runtime/reflex/ReflexActions.java#CROWD_RANGE',
 	'server/runtime/reflex/ReflexActions.java#GUARD_RANGE',
 	'server/runtime/reflex/ReflexActions.java#HEALING_FOOD_HEALTH',
-	'server/runtime/reflex/ReflexActions.java#HOLD_CLOSE_RANGE',
 	'server/runtime/reflex/ReflexActions.java#HOLD_DRAGON_RANGE',
 	'server/runtime/reflex/ReflexActions.java#HOLD_ENDERMAN_RANGE',
 	'server/runtime/reflex/ReflexActions.java#PACK_HIT',
@@ -271,7 +269,6 @@ const DANGER_LEVELS_OUTSIDE = new Set([
 	'server/runtime/reflex/ReflexSensors.java#DRAGON_PASS_BLOCKS',
 	'server/runtime/reflex/ReflexSensors.java#DRAGON_PERCH_RANGE',
 	'server/runtime/reflex/ReflexSensors.java#DRAW_RANGE',
-	'server/runtime/reflex/ReflexSensors.java#OWED_MIN_HEALTH',
 	'server/runtime/reflex/ShelterHold.java#SHOOTER_RANGE',
 ]);
 
