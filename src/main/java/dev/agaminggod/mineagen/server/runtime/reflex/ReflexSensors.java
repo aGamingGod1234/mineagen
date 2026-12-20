@@ -295,7 +295,7 @@ public final class ReflexSensors {
 	/** How far from the body a left drop's last sighting may be for the owed-drops habit (fight_target's clear range). */
 	static final double OWED_WITHIN = 16.0D;
 	/** The owed pass waits under this health: a player heals before walking out for loot. */
-	static final float OWED_MIN_HEALTH = 10.0F;
+	static final float OWED_MIN_HEALTH = ThreatPerception.OWED_LOW_HEALTH;
 	/**
 	 * Idle ticks before the owed pass may take the body: between steps the body waits on the model a median 3.0 s, p90
 	 * 6.9 s (rounds 4-6), so the pass waits 7 s rather than start while the next command is being chosen from here; a
