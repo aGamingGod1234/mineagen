@@ -251,6 +251,8 @@ test('the CLI runs through a symlink in a folder with a space, and a mistyped ar
 	try {
 		const cardFile = path.join(dir, 'card.json'), rows = path.join(dir, 'rows.json');
 		await writeFile(cardFile, JSON.stringify(card()));
+		const fortressCard = path.join(dir, 'fortress-card.json');
+		await writeFile(fortressCard, JSON.stringify(card({ metric: { kind: 'pass', target: 'fortress' } })));
 		await writeFile(rows, JSON.stringify([{ arm: 'new', key: 'a', outcome: 1 }, { arm: 'old', key: 'a', outcome: 0 }]));
 		let entry = cli;
 		if (process.platform !== 'win32') { entry = path.join(dir, 'verdict link.mjs'); await symlink(cli, entry); }
@@ -277,14 +279,24 @@ test('the CLI runs through a symlink in a folder with a space, and a mistyped ar
 		const game = (id, fortress, state = 'done') => ({ id, state, score: { known: true, targets: { fortress } } });
 		const won = Array.from({ length: 8 }, (_, i) => [game(`sp-r${i + 1}-new`, 5), game(`sp-r${i + 1}-old`, false)]).flat();
 		await writeFile(path.join(batch, 'summary.json'), JSON.stringify({ games: won }));
-		const typoGame = await run([cli, 'judge', cardFile, batch, '--new', 'neww', '--old', 'old', '--target', 'fortress']);
+		const typoGame = await run([cli, 'judge', fortressCard, batch, '--new', 'neww', '--old', 'old']);
 		assert.deepEqual([typoGame.code, /no game for neww/.test(typoGame.stderr)], [4, true]);
-		const given = await run([cli, 'judge', cardFile, batch, '--new', 'new', '--old', 'old', '--target', 'fortress']);
+		// The card names the milestone: a card without one is refused, and no option can judge another one.
+		const noTarget = await run([cli, 'judge', cardFile, batch, '--new', 'new', '--old', 'old']);
+		assert.deepEqual([noTarget.code, /give the card a metric.target/.test(noTarget.stderr)], [4, true]);
+		const given = await run([cli, 'judge', fortressCard, batch, '--new', 'new', '--old', 'old']);
 		assert.match(given.stdout, /^PASS/);
+		const other = await run([cli, 'judge', fortressCard, batch, '--new', 'new', '--old', 'old', '--target', 'nether']);
+		assert.deepEqual([other.code, /--target is not an option/.test(other.stderr)], [4, true]);
+		// A summary.json caught mid-write reads as still playing, not as an error.
+		const half = path.join(dir, 'half batch');
+		await mkdir(half);
+		await writeFile(path.join(half, 'summary.json'), '{"games": [');
+		assert.equal((await run([cli, 'judge', fortressCard, half, '--new', 'new', '--old', 'old'])).code, 3);
 		// Later games come home as losses and a requeued game reorders summary.json: the verdict stays.
 		const later = [game('sp-r9-new', false), game('sp-r9-old', 5), ...won.reverse()];
 		await writeFile(path.join(batch, 'summary.json'), JSON.stringify({ games: later }));
-		const again = await run([cli, 'judge', cardFile, batch, '--new', 'new', '--old', 'old', '--target', 'fortress']);
+		const again = await run([cli, 'judge', fortressCard, batch, '--new', 'new', '--old', 'old']);
 		assert.deepEqual([again.code, again.stdout.split(':')[0], /locked when first given/.test(again.stdout)], [given.code, 'PASS', true]);
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -311,4 +323,29 @@ test('roomPairs: on a time card a fail never reached the goal, and a pass withou
 	assert.equal(time({ verdict: 'PASS', seconds: 30 }, { verdict: 'PASS', seconds: null }), null);
 	assert.equal(time({ verdict: 'PASS', seconds: 30 }, { verdict: 'FAIL', seconds: 90 }), 1);
 	assert.equal(time({ verdict: 'PASS', seconds: 30 }, { verdict: 'PASS', seconds: 60 }), 1);
+});
+
+test('a room batch: a copy that could not be set up is not home until its retry lands, the reading never skips it', async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'verdict retry '));
+	try {
+		await writeFile(path.join(dir, 'commands.txt'), [1, 2, 3, 4, 5, 6].map(c => `@R.c${c} node room.mjs $OUT`).join('\n'));
+		const home = async (copy, done) => { await mkdir(path.join(dir, 'rooms', `R.c${copy}`), { recursive: true }); await writeFile(path.join(dir, 'rooms', `R.c${copy}`, 'done.json'), JSON.stringify({ room: `R.c${copy}`, ...done })); };
+		const won = { arms: { new: { exit: 0 }, old: { exit: 1 } } }, lost = { arms: { new: { exit: 1 }, old: { exit: 0 } } };
+		// As lib/room-batch-remote.mjs writes it: the error on the room and on every arm, nothing played.
+		const setup = { error: 'server template', arms: Object.fromEntries(['new', 'old'].map(arm => [arm, { arm, exit: null, signal: null, error: 'server template', timedOut: false, seconds: 0 }])) };
+		// The reviewer's case: copy 1's machine could not build the server template; copies 2 to 6 are wins.
+		await home(1, setup);
+		for (const c of [2, 3, 4, 5, 6]) await home(c, won);
+		const read = () => readPairs(dir, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } });
+		const first = await read();
+		assert.deepEqual([first.length, first.pending], [0, 'R.c1']);
+		// The retry comes home as a loss: it is the first pair, and every reading still extends the one before.
+		await home(1, lost);
+		const second = await read();
+		assert.deepEqual(second.map(pair => pair.outcome), [-1, 1, 1, 1, 1, 1]);
+		// A copy whose retries all failed reads unknown once the batch ends, never a pass.
+		await home(1, setup);
+		await writeFile(path.join(dir, 'batch.json'), JSON.stringify({ rooms: [1, 2, 3, 4, 5, 6].map(c => `R.c${c}`) }));
+		assert.deepEqual((await read()).map(pair => pair.outcome), [null, 1, 1, 1, 1, 1]);
+	} finally { await rm(dir, { recursive: true, force: true }); }
 });

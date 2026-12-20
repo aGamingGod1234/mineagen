@@ -5,24 +5,25 @@
 //   node scripts/quality/verdict.mjs plan CARD.json
 //       Prints the rule in words, its chance of a false pass, and the runs, machine hours and model calls it expects
 //       when the change does nothing and when it meets the bar, beside what a one-time Fisher test of the same power needs.
-//   node scripts/quality/verdict.mjs judge CARD.json SOURCE --new ARM --old ARM [--target ID] [--json OUT]
+//   node scripts/quality/verdict.mjs judge CARD.json SOURCE --new ARM --old ARM [--json OUT]
 //       The verdict over the pairs so far, read in planned order (copy 1 of every room or save point, then copy 2, ...)
 //       and only at the card's looks; a copy still playing ends the reading. Exit 0 PASS, 1 FAIL/WORSE/HOPELESS,
 //       2 INCONCLUSIVE, 3 still running (no stop yet), 4 a bad card, no pairs, or an arm with no scored run.
-//   node scripts/quality/verdict.mjs backtest CARD.json SOURCE --new ARM --old ARM [--target ID] [--orders K] [--seed S]
+//   node scripts/quality/verdict.mjs backtest CARD.json SOURCE --new ARM --old ARM [--orders K] [--seed S]
 //       Replays recorded pairs through the rule, in planned order and in K shuffled orders, and says where it would
 //       have stopped and what that saves against playing every recorded run (unknown pairs played before the stop count).
 //
 // SOURCE is one of:
 //   a room-batch output folder (OUT/rooms/...): pairs are the two arms of one room copy, row by row;
-//   a checkpoint-batch output folder (OUT/summary.json): pairs are the arms of one save point repeat, scored on --target
+//   a checkpoint-batch output folder (OUT/summary.json): pairs are the arms of one save point repeat, scored on the
+//     milestone the card names (metric.target)
 //     (minutes when reached, false when not, unknown otherwise);
 //   a JSON rows file: [{ arm, key, copy?, outcome | value }] (or { rows: [...] }); rows of one key and copy pair up in
 //     file order. Pass: true/false, 1/0 or PASS/FAIL; count: a number; time: minutes, or null for never reached.
 //     Anything else is unknown, never a pass.
 // The card (see `plan`) must name question, stage, pairing, metric, base, bar, maxPairs and perRun before it runs.
 
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -73,16 +74,22 @@ function metricText(metric) {
  * Pairs from a source, in planned order: [{ key, outcome, newValue, oldValue }]. A pair whose copy or game is still
  * playing ends the list (pending: true on the result), so a verdict never reads past it.
  */
-export async function readPairs(source, { newArm, oldArm, metric, target = null }) {
+export async function readPairs(source, { newArm, oldArm, metric }) {
 	const info = await stat(source);
 	let pairs;
 	if (info.isDirectory()) {
-		const summary = await readFile(path.join(source, 'summary.json'), 'utf8').then(JSON.parse, () => null);
-		if (summary?.games) pairs = gamePairs(summary.games, { newArm, oldArm, metric, target: target ?? metric.target });
-		else {
+		const text = await readFile(path.join(source, 'summary.json'), 'utf8').catch(() => null);
+		let summary = null;
+		// checkpoint-batch rewrites summary.json in place on every pass, so a reading can land mid-write: still playing.
+		if (text !== null) try { summary = JSON.parse(text); } catch { return Object.assign([], { kind: 'games', pending: 'summary.json (being rewritten)' }); }
+		if (summary?.games) {
+			// The card names the milestone (its hash covers it), so a reading can never judge one the card did not name.
+			if (metric.kind !== 'count' && !metric.target) throw new Error('a checkpoint batch is judged on the milestone the card names: give the card a metric.target');
+			pairs = Object.assign(gamePairs(summary.games, { newArm, oldArm, metric, target: metric.target ?? null }), { kind: 'games' });
+		} else {
 			// The room definitions carry each exit-code room's own pass rule (survival, passWhen), as the batch scorer reads them.
 			const plan = await roomPlan(source);
-			pairs = roomPairs(await collectRuns(source, null, await roomMeta(source)), { newArm, oldArm, metric, plan });
+			pairs = Object.assign(roomPairs(await collectRuns(source, null, await roomMeta(source)), { newArm, oldArm, metric, plan }), { kind: 'rooms' });
 		}
 	} else {
 		const raw = JSON.parse(await readFile(source, 'utf8'));
@@ -101,8 +108,24 @@ async function roomPlan(source) {
 	const batch = await readFile(path.join(source, 'batch.json'), 'utf8').then(JSON.parse, () => null);
 	const ended = Array.isArray(batch?.rooms);
 	const commands = await readFile(path.join(source, 'commands.txt'), 'utf8').catch(() => null);
-	if (commands !== null) return { names: commandRooms(commands), ended };
-	return ended ? { names: [...new Set(batch.rooms)], ended } : null;
+	const retrying = ended ? new Set() : await setupErrors(source);
+	if (commands !== null) return { names: commandRooms(commands), ended, retrying };
+	return ended ? { names: [...new Set(batch.rooms)], ended, retrying } : null;
+}
+
+/**
+ * Copies whose done.json reports that the machine could not set the room up (lib/room-batch-run.mjs): nothing played,
+ * and the batch tries the copy again on another machine, so while it plays the copy has not come home yet.
+ */
+async function setupErrors(source) {
+	const roomsDir = path.join(source, 'rooms');
+	const names = (await readdir(roomsDir).catch(() => [])).filter(name => !name.startsWith('.'));
+	const failed = new Set();
+	for (const name of names) {
+		const done = await readFile(path.join(roomsDir, name, 'done.json'), 'utf8').then(JSON.parse).catch(() => null);
+		if (done?.error) { const { room, copy } = instanceOf(name); failed.add(`${room}#${copy}`); }
+	}
+	return failed;
 }
 
 /** The room names of a commands file, as room-batch names them (parseCommands): @NAME[:ARM] lines, else c01, c02, ... */
@@ -162,7 +185,8 @@ export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 	for (const run of runs) {
 		const key = `${run.room}#${run.copy}`;
 		if (!copies.has(key)) copies.set(key, { room: run.room, copy: run.copy, arms: {}, home: false, planned: plan === null });
-		copies.get(key).home = true;
+		// A copy that could not be set up goes back in the queue: not home while the batch plays.
+		if (!plan?.retrying?.has(key)) copies.get(key).home = true;
 		(copies.get(key).arms[run.arm] ??= []).push(run);
 	}
 	const all = [...copies.values()];
@@ -301,7 +325,7 @@ function parseArgs(argv) {
 		const take = () => { const v = rest[++i]; if (v === undefined) throw new Error(`${flag} wants a value`); return v; };
 		if (flag === '--new') options.newArm = take();
 		else if (flag === '--old') options.oldArm = take();
-		else if (flag === '--target') options.target = take();
+		else if (flag === '--target') throw new Error('--target is not an option: the card names the milestone it is judged on (metric.target)');
 		else if (flag === '--json') options.json = take();
 		else if (flag === '--orders') options.orders = Number(take());
 		else if (flag === '--seed') options.seed = Number(take());
@@ -319,7 +343,7 @@ async function main(argv) {
 	const card = await loadCard(options.cardFile);
 	if (options.command === 'plan') { console.log(planText(card).text); return 0; }
 	if (!options.source || !options.newArm || !options.oldArm) throw new Error('judge and backtest want SOURCE --new ARM --old ARM');
-	const pairs = await readPairs(options.source, { newArm: options.newArm, oldArm: options.oldArm, metric: card.metric, target: options.target });
+	const pairs = await readPairs(options.source, { newArm: options.newArm, oldArm: options.oldArm, metric: card.metric });
 	if (pairs.missingArms?.length) { console.error(`no game for ${pairs.missingArms.join(' or ')} in ${options.source}: check the arm names`); return 4; }
 	if (!pairs.length && !pairs.pending) { console.error('no pairs found'); return 4; }
 	// A mistyped arm would otherwise read as a batch still playing (exit 3) for ever.
@@ -341,7 +365,8 @@ async function main(argv) {
 	if (lock === null && STOPPED.has(result.verdict)) await writeLock(options, card, result, pairs);
 	const drift = lock ? lock.read.filter(([key, outcome], i) => pairs[i]?.key !== key || pairs[i]?.outcome !== outcome).length : 0;
 	if (drift) console.error(`note: ${drift} of the ${lock.read.length} pairs read before the verdict locked now read differently; the locked verdict stands`);
-	const unknown = (lock ? pairs.slice(0, result.consumed) : pairs).filter(pair => pair.outcome === null).length;
+	// A locked verdict gives the unknown count of the reading it was locked on.
+	const unknown = lock ? lock.unknown ?? lock.read.filter(([, outcome]) => outcome === null).length : pairs.filter(pair => pair.outcome === null).length;
 	// The cost is every pair played up to the verdict, unknown ones included.
 	const spent = cost(card, result.verdict === 'RUNNING' ? pairs.length : result.consumed);
 	const out = { card: cardHash(card), question: card.question, verdict: result.verdict, why: result.why, pairs: result.pairs, wins: result.wins, losses: result.losses, ties: result.ties, unknownPairs: unknown, signP: result.signP, spent };
@@ -352,10 +377,11 @@ async function main(argv) {
 }
 
 // A verdict, once given on a batch folder, is written to verdict-lock.json and given again on every later reading, so
-// pairs that come home later can never turn it into a different one. Keyed by card, arms and target.
+// pairs that come home later can never turn it into a different one. Keyed by card and arms.
 const STOPPED = new Set(['PASS', 'FAIL', 'WORSE', 'HOPELESS', 'INCONCLUSIVE']);
 const lockFile = options => path.join(options.source, 'verdict-lock.json');
-const lockKey = (options, card) => `${cardHash(card)} ${options.newArm} ${options.oldArm} ${options.target ?? ''}`;
+// The card's hash covers the milestone it names (metric.target), so the key needs no --target.
+const lockKey = (options, card) => `${cardHash(card)} ${options.newArm} ${options.oldArm}`;
 async function readLock(options, card) {
 	if (!(await stat(options.source)).isDirectory()) return null;
 	const locks = await readFile(lockFile(options), 'utf8').then(JSON.parse, () => ({}));
@@ -365,7 +391,8 @@ async function writeLock(options, card, result, pairs) {
 	if (!(await stat(options.source)).isDirectory()) return;
 	const locks = await readFile(lockFile(options), 'utf8').then(JSON.parse, () => ({}));
 	const read = pairs.slice(0, result.consumed).map(pair => [pair.key, pair.outcome]);
-	locks[lockKey(options, card)] = { at: new Date().toISOString(), result: { ...result, trace: undefined }, read };
+	const unknown = read.filter(([, outcome]) => outcome === null).length;
+	locks[lockKey(options, card)] = { at: new Date().toISOString(), result: { ...result, trace: undefined }, read, unknown };
 	await writeFile(lockFile(options), `${JSON.stringify(locks, null, 1)}\n`);
 }
 
