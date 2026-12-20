@@ -13,11 +13,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 
 /**
- * Where a player under attack could stand instead, from seen terrain only: the nearest walkable cell with no open drop
- * within a hit's push (about 3 blocks, airborne), and the nearest such cell with a roof and at least two solid walls,
- * the fortress nook a player fights blazes from. Runs d9-nether-d, d11-nether-a and d11-nether-g were knocked off
- * fortress bridges (one from full health) while the edge facts said only how far the drop was, and every blaze death
- * that night was spent placing cover one block per turn in the open. A fact, not a move: the model chooses.
+ * Where a player under attack could stand instead, from seen terrain only: the nearest cell safe from a hit's push, and
+ * the nearest covered nook. A fact for the model, not a move.
  */
 public final class FightingPosition {
 	/** Path steps searched over seen footing, and the cell budget of that search. */
@@ -95,10 +92,7 @@ public final class FightingPosition {
 		return row;
 	}
 
-	/**
-	 * A roof over the head (the first non-open cell up to 4 above it is solid) and walls solid at feet and head height on
-	 * each side. A connected fence row counts: its bars stop a fireball as its posts stop a push.
-	 */
+	/** A connected fence row counts as a wall: its bars stop a fireball as its posts stop a push. */
 	private record Cover(boolean roof, int walls, String open) {
 		boolean covered() {
 			return roof && walls >= 2;
@@ -127,11 +121,7 @@ public final class FightingPosition {
 		return cell == Cell.SAFE_SUPPORT || cell == Cell.BLOCKED;
 	}
 
-	/**
-	 * No push from this cell, in any of 16 headings, carries the body across open floor into a column it would fall more
-	 * than {@link LocalPathfinder#MAX_DROP_BLOCKS} down, into lava or fire, or into terrain not seen. A blocked cell at
-	 * body height stops the push.
-	 */
+	/** No push from this cell in 16 headings carries the body into a deep fall, lava, fire or unseen terrain. */
 	static boolean pushSafe(WalkabilityView world, GridPosition cell, Map<GridPosition, Boolean> columns) {
 		double cx = cell.x() + 0.5D, cz = cell.z() + 0.5D;
 		for (int heading = 0; heading < 16; heading++) {
@@ -154,11 +144,7 @@ public final class FightingPosition {
 	/** A knocked-back body falls at least this far before it counts as thrown off (about 1.5 hearts of fall damage). */
 	static final int LETHAL_PUSH_DROP = 5;
 
-	/**
-	 * Whether a hit's push from {@code (x, z)} along {@code yaw} (within {@link #PUSH_REACH}) carries the body over seen
-	 * lava or fire, or off a seen drop of at least {@link #LETHAL_PUSH_DROP} (the void included). A wall at body height
-	 * stops the push. Unseen footing is not counted: a fight faces its target, not the ground behind it.
-	 */
+	/** Unseen footing is not counted: a fight faces its target, not the ground behind it. */
 	public static boolean lethalPush(WalkabilityView world, double x, double z, int feetY, float yaw) {
 		double radians = Math.toRadians(yaw), ux = -Math.sin(radians), uz = Math.cos(radians);
 		int lastX = Mth.floor(x), lastZ = Mth.floor(z);
@@ -191,11 +177,7 @@ public final class FightingPosition {
 		return false;
 	}
 
-	/**
-	 * Horizontal distance from the centre of {@code cell} to the nearest seen lethal drop or hazard over open floor (as
-	 * {@link #lethalPush}, in 16 headings, a wall ending a heading), or {@code max} when none lies within it. A dragon's
-	 * body throws a player 5-15 blocks; this is how far the nearest edge is for that throw.
-	 */
+	/** Distance to the nearest seen lethal edge, or {@code max}: a dragon's body throws a player 5-15 blocks. */
 	public static double edgeClearance(WalkabilityView world, GridPosition cell, double max) {
 		double cx = cell.x() + 0.5D, cz = cell.z() + 0.5D, nearest = max;
 		for (int heading = 0; heading < 16; heading++) {
@@ -219,9 +201,8 @@ public final class FightingPosition {
 	}
 
 	/**
-	 * Whether the body at ({@code x}, {@code z}) keeps footing moving along {@code yaw}: the columns 0.5 and 1 block ahead
-	 * of its actual position (not its cell's centre) are walkable, or a damage-free drop onto seen floor. The two-cell probe
-	 * steps whole cells, so a body 0.4 from a lip passes it while a circling move curves off (live footwork check).
+	 * Footing 0.5 and 1 block ahead of the body's actual position, not its cell's centre, so a circling move does not
+	 * curve off a lip.
 	 */
 	public static boolean footingAhead(WalkabilityView world, double x, double z, int feetY, float yaw) {
 		double radians = Math.toRadians(yaw), ux = -Math.sin(radians), uz = Math.cos(radians);
@@ -232,9 +213,7 @@ public final class FightingPosition {
 	static final double STEP_FOOTING = 1.5D;
 
 	/**
-	 * The world direction (x, z) away from footing missing within {@code reach} of the body (unseen, open or lethal
-	 * columns, in eight headings), or null when every heading has footing that near: where a player standing at a lip
-	 * steps to get off it.
+	 * The direction away from missing footing within {@code reach}, or null: where a player at a lip steps to get off it.
 	 */
 	public static double[] inlandFrom(WalkabilityView world, double x, double z, int feetY, double reach) {
 		double sumX = 0.0D, sumZ = 0.0D;
@@ -250,12 +229,7 @@ public final class FightingPosition {
 		return !missing || length < 1.0E-6D ? null : new double[] {sumX / length, sumZ / length};
 	}
 
-	/**
-	 * Whether every heading of eight keeps footing within {@code reach} of the body's actual position (as
-	 * {@link #footingAhead}): no unseen, open or lethal column that near. A jump there carries the body past the brink
-	 * guard, which leaves the body's own jumps alone (live footwork check: a body watching a blaze above the yard edge
-	 * had never seen the cells past it, jumped and fell 90 blocks).
-	 */
+	/** Footing in all eight headings within {@code reach}: a jump there would carry the body past the brink guard. */
 	public static boolean footingAround(WalkabilityView world, double x, double z, int feetY, double reach) {
 		for (int heading = 0; heading < 8; heading++) {
 			double radians = Math.PI / 4.0D * heading;
@@ -277,7 +251,6 @@ public final class FightingPosition {
 		return true;
 	}
 
-	/** The yaw facing away from footing missing within {@code reach} of the body (see {@link #inlandFrom}), or null. */
 	public static Float inlandYaw(ServerPlayer player, double reach) {
 		double[] inland = inlandFrom(ObservedTerrain.of(player), player.getX(), player.getZ(), SafeStep.feet(player).y(), reach);
 		return inland == null ? null : (float) Math.toDegrees(Math.atan2(-inland[0], inland[1]));
@@ -287,9 +260,7 @@ public final class FightingPosition {
 	public record EdgeEscape(List<GridPosition> path, double clearance, double here) {}
 
 	/**
-	 * The path over seen footing (at most {@code steps} steps) to the nearest standable cell at least {@code blocks} from
-	 * every seen lethal drop, else to the reachable cell farthest from one when that gains at least a block. Cells
-	 * {@code refuse} rejects (a breath cloud) are skipped.
+	 * Path to the nearest cell at least {@code blocks} from every seen lethal drop, else the farthest one gaining a block.
 	 */
 	public static EdgeEscape awayFromEdge(ServerPlayer player, double blocks, int steps, int cells,
 			java.util.function.Predicate<GridPosition> refuse) {
@@ -312,10 +283,7 @@ public final class FightingPosition {
 		return new EdgeEscape(best == null ? null : SafeStep.pathTo(reach, best), bestClearance, here);
 	}
 
-	/**
-	 * TRUE: a lethal drop, hazard or footing never seen (an escape from the edge needs footing it knows); FALSE: floor
-	 * (or a shallow drop) to cross; null: a wall.
-	 */
+	/** TRUE: a lethal drop, hazard or unseen footing (an escape needs footing it knows); FALSE: floor; null: a wall. */
 	private static Boolean edgeColumn(WalkabilityView world, GridPosition cell) {
 		Cell feet = world.cellAt(cell);
 		if (feet == Cell.HAZARD || feet == Cell.UNLOADED) return Boolean.TRUE;

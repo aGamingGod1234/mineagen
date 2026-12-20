@@ -15,14 +15,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Where a player stands to hit a perched dragon's head. Perched, the head and neck hurt 10 on contact with their boxes
- * grown by 1 and the wings throw anyone in their boxes grown by 4 across and 2 up and down (shifted down 2); all of these
- * start about 2 blocks above the fountain's ground, so a body on the ground under the head is clear of them, and one that
- * jumps or stands a block higher is not (the perch watch: two 10-damage neck hits from a cell one block up, a wing throw
- * into a pit after a jump). Its breath is a cloud of radius 5 on the ground 2.5 blocks beyond the head, placed half a second
- * into each breath and harmless for its first second. A spot in reach of the head is safe when the standing body (a small
- * step's height over it, never a jump) meets none of the contact boxes and no breath: the live clouds, and while a breath
- * has begun with no cloud down yet, the one it will place.
+ * Where a player stands to hit a perched dragon's head: the contact boxes start about 2 blocks up, so a standing body
+ * under the head is clear and a jumping one is not; a safe spot also avoids live and coming breath clouds.
  */
 public final class DragonPerchSafety {
 	/** A step-up or a bob over the standing body's 1.8; jumps are off near a perched dragon. */
@@ -30,7 +24,7 @@ public final class DragonPerchSafety {
 	/** Past the cloud's radius (vanilla measures the body's centre against it). */
 	static final double CLOUD_MARGIN = 0.5D;
 	static final double BREATH_AHEAD = 2.5D, BREATH_RADIUS = 5.0D;
-	/** Across the head and neck boxes: the head bobs and turns between samples (the watch: a hit at 1.9 across, 0.1 past the box). */
+	/** Across the head and neck boxes: the head bobs and turns between samples. */
 	static final double SIDE_MARGIN = 0.3D;
 	/** Steps along the turn a scanning dragon makes to face you, which its head and neck sweep through. */
 	static final int SWEEP_STEPS = 4;
@@ -55,16 +49,12 @@ public final class DragonPerchSafety {
 			return false;
 		}
 
-		/**
-		 * Anywhere in the cell, not only its centre: a body in a cell stands up to half a block off it as it walks in and
-		 * swings (the perch probe: every head hit was a body 0.4 off a cell's centre toward the head, one block up).
-		 */
+		/** Anywhere in the cell, not only its centre: a body stands up to half a block off it as it walks in and swings. */
 		public boolean unsafeCell(GridPosition cell) { return unsafe(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D, 0.5D); }
 	}
 
 	private DragonPerchSafety() { }
 
-	/** The dragon of a struck part while it sits on the fountain, else null. */
 	static EnderDragon perched(Entity strike) {
 		if (!(strike instanceof EnderDragonPart part)) return null;
 		EnderDragon dragon = part.parentMob;
@@ -85,7 +75,7 @@ public final class DragonPerchSafety {
 			else if ("wing".equals(part.name)) contacts.add(part.getBoundingBox().inflate(4.0D, 2.0D, 4.0D).move(0.0D, -2.0D, 0.0D));
 		}
 		// Scanning, it turns to face you (DragonSittingScanningPhase) and its head and neck swing round with it: the whole arc
-		// from where the head is now to where it will point is contact (the watch: a body beside the head hit as it turned).
+		// from where the head is now to where it will point is contact.
 		if (head != null && dragon.getPhaseManager().getCurrentPhase().getPhase() == EnderDragonPhase.SITTING_SCANNING) sweep(contacts, player, dragon, head);
 		List<Circle> breath = new ArrayList<>(2);
 		AABB near = player.getBoundingBox().inflate(32.0D);
