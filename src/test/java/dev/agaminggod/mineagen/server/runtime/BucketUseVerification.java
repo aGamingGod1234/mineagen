@@ -27,8 +27,7 @@ public final class BucketUseVerification {
 		assertions = 0;
 		Item empty = Items.BUCKET, water = Items.WATER_BUCKET;
 		BlockPos source = new BlockPos(78, 40, 112), obsidian = new BlockPos(79, 40, 112);
-		// Game d2c-iron-c: lava cast at 79,40,112 beside the coolant at 78,40,112; the pickup aimed at the coolant's center
-		// from the far side of the fresh obsidian and was released with no accepted interaction, twice.
+		// Lava cast beside its water coolant: from the far side, the fresh obsidian hides the water's center.
 		World cast = new World();
 		cast.states.put(source, Blocks.WATER.defaultBlockState());
 		cast.states.put(obsidian, Blocks.OBSIDIAN.defaultBlockState());
@@ -60,8 +59,8 @@ public final class BucketUseVerification {
 			check(e.code().equals("TARGET_OBSTRUCTED") && e.getMessage().contains("is minecraft:flowing_water (flowing)")
 					&& e.getMessage().contains("no source feeds that flow"), "flowing water with no source is named: " + e.getMessage());
 		}
-		// The End refill after a feet pour: the model aimed at the nearest water, a flowing cell beside the source, and the
-		// empty bucket's ray passed it and met the end stone below (dragon room, 23 Nov). The aim moves to the source.
+		// A refill aimed at a flowing cell beside the source: the empty bucket's ray passes it to the end stone below, so the
+		// aim moves to the source.
 		World pour = new World();
 		BlockPos poured = new BlockPos(3, 61, 11), flow = new BlockPos(5, 61, 11);
 		pour.states.put(poured, Blocks.WATER.defaultBlockState());
@@ -106,18 +105,16 @@ public final class BucketUseVerification {
 	}
 
 	/**
-	 * A lava pour whose uncast flow reaches the body is refused (LAVA_POUR_AT_BODY): the two lava deaths of the d41 cycle-1
-	 * portal games, by vanilla spread over known cells, against pours the flow cannot reach and pours water casts.
+	 * A lava pour whose uncast flow reaches the body, by vanilla spread over known cells, is refused (LAVA_POUR_AT_BODY);
+	 * pours the flow cannot reach or water casts are not.
 	 */
 	private static void verifyLavaPourAtBody() {
 		Map<BlockPos, BlockState> known = new HashMap<>();
 		LavaSpread.Read read = (x, y, z) -> known.get(new BlockPos(x, y, z));
-		// c1-1 (13.0 min): crouching at 224.2966,-52,-206.5778; lava landed at 223,-52,-207 (south side of the deepslate it
-		// aimed at). The hitbox reached 0.003 into x 223, so the source was in its own cell: 20 -> 0 health in 2 s.
+		// The crouched hitbox reaches 0.003 into x 223, so lava landing at 223,-52,-207 is in its own cell.
 		AABB crouched = body(224.29661766615394D, -52.0D, -206.57784349514188D, 1.5D);
 		check(BucketUse.lavaReachSeconds(read, crouched, new BlockPos(223, -52, -207), 30) == 0.0D, "c1-1's pour into its own cell is refused at 0 s");
-		// base-3 (28.4 min, action :183 at tick 34916): standing at 231.1556,-54,-110.5010; the ray met cobblestone
-		// 231,-54,-112 face up, so the lava landed at 231,-53,-112, beside the head cell 231,-53,-111.
+		// The ray meets cobblestone 231,-54,-112 face up, so the lava lands at 231,-53,-112, beside the head cell.
 		AABB standing = body(231.15558132141015D, -54.0D, -110.50100313291557D, 1.8D);
 		for (int x = 226; x <= 238; x++) for (int z = -116; z <= -106; z++) {
 			known.put(new BlockPos(x, -55, z), Blocks.DEEPSLATE.defaultBlockState());
@@ -171,8 +168,8 @@ public final class BucketUseVerification {
 		check(!nether.contains("let water touch") && nether.contains("evaporates") && nether.contains("flow misses your body") && nether.contains("acceptLavaRisk"),
 				"a Nether refusal offers a landing cell whose flow misses the body, not water: " + nether);
 
-		// Cooling is vanilla's: water above or beside the landing cell casts it (base-3's 28.05 cast at 232,-54,-111 had
-		// water flowing beside it); water only below, or only in the cell (the lava replaces it), does not.
+		// Cooling is vanilla's: water above or beside the landing cell casts it; water only below, or only in the cell (the
+		// lava replaces it), does not.
 		BlockPos cell = new BlockPos(232, -54, -111);
 		World pool = new World();
 		pool.states.put(cell.east(), Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, 3));

@@ -11,7 +11,6 @@ import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.world.item.ItemStack;
 
-/** Registration and shared validation for the agent POV payloads. */
 public final class PovPayloads {
 	private static boolean registered;
 
@@ -28,7 +27,7 @@ public final class PovPayloads {
 		PayloadTypeRegistry.clientboundPlay().register(PovStopPayload.TYPE, PovStopPayload.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(OperatorInputPayload.TYPE, OperatorInputPayload.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(OperatorActionPayload.TYPE, OperatorActionPayload.CODEC);
-		// A full book is larger than the default serverbound custom payload limit, as vanilla's own packet is.
+		// A full book exceeds the default serverbound payload limit, as vanilla's own packet does.
 		PayloadTypeRegistry.serverboundPlay().registerLarge(OperatorTextPayload.TYPE, OperatorTextPayload.CODEC,
 				OperatorTextPayload.MAX_ENCODED_BYTES);
 		PayloadTypeRegistry.clientboundPlay().register(AgentPovBookPayload.TYPE, AgentPovBookPayload.CODEC);
@@ -37,7 +36,7 @@ public final class PovPayloads {
 		registered = true;
 	}
 
-	/** Ordinal codec that rejects unknown ordinals instead of clamping them like vanilla's ByIdMap strategies. */
+	/** Rejects unknown ordinals instead of clamping them like vanilla's ByIdMap. */
 	static <E extends Enum<E>> StreamCodec<ByteBuf, E> enumCodec(E[] values) {
 		return ByteBufCodecs.VAR_INT.map(ordinal -> {
 			if (ordinal < 0 || ordinal >= values.length) {
@@ -48,10 +47,7 @@ public final class PovPayloads {
 		}, Enum::ordinal);
 	}
 
-	/**
-	 * Copies stacks into an immutable list. Singleplayer connections hand payload objects to the client thread without
-	 * encoding them, and dedicated servers encode later on the network thread, so a payload must not alias live stacks.
-	 */
+	/** Payloads must not alias live stacks: singleplayer hands them over unencoded, dedicated servers encode later. */
 	static List<ItemStack> copyStacks(List<ItemStack> stacks, int maxSize, String name) {
 		Objects.requireNonNull(stacks, name + " must not be null");
 		if (stacks.size() > maxSize) throw new IllegalArgumentException(name + " exceeds " + maxSize + " stacks");

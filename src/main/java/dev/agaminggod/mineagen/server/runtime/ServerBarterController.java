@@ -37,16 +37,11 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * barter_until: the player's bartering loop, chosen by the model. It first puts on a gold armour piece it carries when
- * none is worn (a right-click, as a player equips armour). Then it walks to the nearest calm adult piglin it can see
- * within SEEK_RANGE that is not already examining an item, throws one gold ingot toward its feet (a vanilla Q drop the
- * piglin picks up), turns to the next free piglin, and walks over the items the piglins throw back (vanilla contact
- * pickup). When the ingots run out it crafts the gold it carries into more, as a player does between throws: gold
- * blocks in the inventory grid, nuggets at a crafting table within reach or one it carries and places. It counts the
- * asked item by the inventory change since the call started, and the ingots traded by the gold actually gone.
+ * barter_until: puts on gold armour, Q-drops one ingot at a time toward the nearest free calm adult piglin in sight, walks
+ * over the returns, and crafts carried gold blocks or nuggets into more ingots when they run out. Counts by inventory change.
  */
 public final class ServerBarterController implements ServerController {
-	/** The body's hands for the gold it converts: a craft (inventory grid when table is null) and a block placement. */
+	/** Crafting (inventory grid when table is null) and block placement for the gold conversion. */
 	public interface Environment {
 		ServerController craft(ServerPlayer body, String recipeId, int count, BlockPos table, long timeoutMs);
 		/** Null when placed, else why not. */
@@ -54,15 +49,12 @@ public final class ServerBarterController implements ServerController {
 	}
 
 	static final double PIGLIN_RANGE = 16.0D;
-	/** How far the body walks to a calm piglin it sees: a group across a bastion bridge or a crimson clearing. */
+	/** How far the body walks to a calm piglin it sees. */
 	static final double SEEK_RANGE = 32.0D;
 	static final double TABLE_REACH = 4.5D;
 	/** A piglin with a seen hoglin, zoglin or brute this close is passed over: walking up to it walks into that mob. */
 	static final double DANGER_NEAR_PIGLIN = ThreatPerception.BARTER_PIGLIN_DANGER;
-	/**
-	 * Barter returns a player leaves on the ground: building rubble that fills the bags (20 barter-room runs picked up
-	 * stacks of gravel and blackstone until the gold blocks could no longer be crafted into ingots).
-	 */
+	/** Barter returns left on the ground: rubble that fills the bags until gold blocks can no longer be crafted. */
 	static final Set<String> JUNK = Set.of("minecraft:gravel", "minecraft:blackstone", "minecraft:soul_sand", "minecraft:nether_brick", "minecraft:netherrack");
 	static final long CRAFT_TIMEOUT_MS = 20_000L;
 	static final double THROW_RANGE = 2.6D;
@@ -90,9 +82,8 @@ public final class ServerBarterController implements ServerController {
 	private Vec3 scanAim;
 	private int scanSteps;
 	private int thrown, crafted, armourTries, craftFailures, bartered;
-	/** Adult piglins seen examining a gold ingot: each new one is one ingot really bartered (a baby keeps its ingot). */
+	/** Adult piglins seen examining a gold ingot; each new one is one real barter (a baby keeps its ingot). */
 	private final Set<UUID> admiring = new HashSet<>();
-	/** Piglins the body could not walk to twice in this call (a ledge, a gap): passed over for the rest of it. */
 	private final Map<UUID, Integer> walkFailures = new HashMap<>();
 	private final Set<net.minecraft.world.entity.EquipmentSlot> refusedSlots = java.util.EnumSet.noneOf(net.minecraft.world.entity.EquipmentSlot.class);
 	static final int WALK_FAILURES_TO_SKIP = 2;
@@ -143,14 +134,12 @@ public final class ServerBarterController implements ServerController {
 		if (danger != null) return danger;
 		if (gained(player) >= count) return done(player, "BARTER_COUNT_REACHED", gained(player) + " " + wantedId + " gained (asked " + count + ")");
 		noteBarters(player);
-		// A running conversion finishes before anything else: it holds the body's input while it crafts, and a pickup
-		// started meanwhile could not move and would leave the craft's input lease expired.
+		// A running craft finishes first: it holds the body's input, so a pickup started meanwhile could not move.
 		if (craft != null) {
 			TickResult r = craft.tick(player, nowEpochMs);
 			if (r.state() == State.RUNNING) return TickResult.running(progress(player));
 			craft = null;
-			// A craft can succeed partly (CRAFT_PARTIAL: trimmed to inventory room or its pacing budget), so count what
-			// it made: nothing else moves ingots while it runs.
+			// A craft can succeed partly (CRAFT_PARTIAL), so count what it made.
 			int made = Math.max(0, carried(player, Items.GOLD_INGOT) - ingotsBeforeCraft);
 			crafted += made;
 			if (r.state() != State.SUCCEEDED || made == 0) craftFailures++;
@@ -187,15 +176,14 @@ public final class ServerBarterController implements ServerController {
 		Piglin target = freePiglin(player, nowEpochMs);
 		if (target == null) {
 			stopWalk(player);
-			// None free in view: turn on the spot in 60 degree steps, as a player looks around, to find piglins and returns.
+			// None free in view: look around in 60 degree steps.
 			if (scanAim == null) {
 				double yaw = Math.toRadians(player.getYRot() + 60.0F);
 				scanAim = player.getEyePosition().add(-Math.sin(yaw) * 6.0D, -1.2D, Math.cos(yaw) * 6.0D);
 			}
 			if (ServerLookController.turnToward(player, scanAim)) {
 				scanAim = null;
-				// Count every look round without a piglin to throw to: one seen but out of reach or beside a hoglin does
-				// not reset it, so the call ends NO_PIGLIN instead of turning until it times out.
+				// A seen but unusable piglin does not reset this, so the call ends NO_PIGLIN rather than timing out.
 				scanSteps++;
 				pause = 6;
 			}
@@ -299,13 +287,9 @@ public final class ServerBarterController implements ServerController {
 		return null;
 	}
 
-	/**
-	 * No gold piece is worn: put on one the body carries, a right-click with it in hand as a player equips armour. Null
-	 * while it is being done; a stop when there is none to wear.
-	 */
+	/** Puts on a carried gold piece with a right-click; null when done, a stop when there is none. */
 	private TickResult wearGold(ServerPlayer player) {
-		// The piece that costs least to put on: one for an empty armour slot first, else the one replacing the weakest worn
-		// piece, so a diamond helmet stays while the boots slot is empty.
+		// An empty armour slot first, else the one replacing the weakest worn piece (a diamond helmet stays).
 		int slot = -1, bestCost = Integer.MAX_VALUE;
 		for (int i = 0; i < 36; i++) {
 			ItemStack stack = player.getInventory().getItem(i);
@@ -366,11 +350,7 @@ public final class ServerBarterController implements ServerController {
 		return stack.is(Items.GOLDEN_HELMET) || stack.is(Items.GOLDEN_CHESTPLATE) || stack.is(Items.GOLDEN_LEGGINGS) || stack.is(Items.GOLDEN_BOOTS);
 	}
 
-	/**
-	 * Out of ingots: start crafting the gold the body carries into more. Gold blocks craft in the inventory grid (9 each);
-	 * nuggets need a crafting table, one in reach or a carried one placed beside the feet. False when there is nothing to
-	 * convert or no table to convert it at.
-	 */
+	/** Starts crafting carried gold into ingots ({@link #conversion}); false when there is nothing to convert or no table. */
 	private boolean startConversion(ServerPlayer player, long now) {
 		if (environment == null) return false;
 		int blocks = carried(player, Items.GOLD_BLOCK), nuggets = carried(player, Items.GOLD_NUGGET);
@@ -378,8 +358,7 @@ public final class ServerBarterController implements ServerController {
 		boolean tableHeld = carried(player, Items.CRAFTING_TABLE) > 0;
 		Conversion plan = conversion(blocks, nuggets, table != null, tableHeld);
 		if (plan == null) return false;
-		// Full bags: drop a stack of barter rubble first, as a player clears them. With none to drop the craft still
-		// runs: a block or nine nuggets leave their slot for the grid, and the craft checks the room for its output.
+		// Full bags: drop barter rubble first. With none to drop the craft still runs; it checks room for its output.
 		if (player.getInventory().getFreeSlot() < 0) dropJunk(player);
 		if (plan.table() && table == null) table = placeTable(player);
 		if (plan.table() && table == null) return false;
@@ -404,7 +383,7 @@ public final class ServerBarterController implements ServerController {
 		return best;
 	}
 
-	/** The carried crafting table set on the floor beside the feet, as a player puts one down to craft. */
+	/** Places the carried crafting table beside the feet. */
 	private BlockPos placeTable(ServerPlayer player) {
 		BlockPos feet = player.blockPosition();
 		for (Direction side : Direction.Plane.HORIZONTAL) {
@@ -416,10 +395,7 @@ public final class ServerBarterController implements ServerController {
 		return null;
 	}
 
-	/**
-	 * Q-drops barter rubble this call picked up, from its largest stack; never more of an item than the barter added,
-	 * so blocks the body brought (netherrack for bridging) stay. False when there is none (the asked item never counts).
-	 */
+	/** Q-drops the largest stack of rubble this call picked up; blocks the body brought (netherrack for bridging) stay. */
 	private boolean dropJunk(ServerPlayer player) {
 		int best = -1, bestDrop = 0;
 		for (int slot = 0; slot < 36; slot++) {
@@ -436,7 +412,6 @@ public final class ServerBarterController implements ServerController {
 		return dropped != null;
 	}
 
-	/** Counts each adult piglin that starts examining a gold ingot: one real barter. */
 	private void noteBarters(ServerPlayer player) {
 		for (Piglin piglin : player.level().getEntitiesOfClass(Piglin.class, player.getBoundingBox().inflate(SEEK_RANGE + 8.0D),
 				p -> p.isAlive() && p.getType() == McEntityTypes.PIGLIN)) {
@@ -455,27 +430,22 @@ public final class ServerBarterController implements ServerController {
 		return Math.max(0, Math.min(stackCount, carriedNow - carriedAtStart));
 	}
 
-	/** What gold is still carried but could not be turned into ingots here, for the model's next choice. */
 	private static String leftoverGold(ServerPlayer player) {
 		int nuggets = carried(player, Items.GOLD_NUGGET), blocks = carried(player, Items.GOLD_BLOCK);
 		if (blocks == 0 && nuggets < 9) return "";
 		return String.format(Locale.ROOT, " (still carried: %d gold blocks, %d nuggets; nuggets need a crafting table)", blocks, nuggets);
 	}
 
-	/** A crafting step that turns carried gold into ingots: the recipe, the ingots it yields, and whether it needs a table. */
 	record Conversion(String recipeId, int ingots, boolean table) {}
 
-	/**
-	 * What to craft when the ingots run out: gold blocks first (inventory grid, up to 7 blocks, 63 ingots), else 9 or more
-	 * nuggets at a table in reach or a carried one; null when nothing can be converted here.
-	 */
+	/** Gold blocks first (up to 7, so 63 ingots fit a stack), else 9+ nuggets at a table in reach or carried. */
 	static Conversion conversion(int blocks, int nuggets, boolean tableInReach, boolean tableCarried) {
 		if (blocks > 0) return new Conversion("minecraft:gold_ingot_from_gold_block", Math.min(blocks, 7) * 9, false);
 		if (nuggets >= 9 && (tableInReach || tableCarried)) return new Conversion("minecraft:gold_ingot_from_nuggets", Math.min(64, nuggets / 9), true);
 		return null;
 	}
 
-	/** Ingots that went to piglins: what was held plus what was crafted, less what is held now. Throws overcount it. */
+	/** Ingots that went to piglins; throws overcount it, since ingots left on the ground are picked up and thrown again. */
 	static int tradedIngots(int startIngots, int crafted, int heldNow) {
 		return Math.max(0, startIngots + crafted - heldNow);
 	}
@@ -494,11 +464,7 @@ public final class ServerBarterController implements ServerController {
 		return nearDanger(piglin, dangers, DANGER_NEAR_PIGLIN);
 	}
 
-	/**
-	 * A piglin's anger as a player perceives it: a piglin the eye sees going for the body (its target is the body, so it
-	 * charges or aims at it). Its brain's ANGRY_AT memory is never read, and a piglin out of sight (behind a wall) is not
-	 * reported; one that hits the body ends the call as DAMAGE_TAKEN.
-	 */
+	/** Anger as a player sees it: a seen piglin going for the body. Its ANGRY_AT memory is never read. */
 	static boolean perceivedAngry(boolean seen, boolean targetsBody) {
 		return seen && targetsBody;
 	}
@@ -522,8 +488,7 @@ public final class ServerBarterController implements ServerController {
 		// Usable: reachable so far and not beside a hoglin or brute. Only these count as near or get an ingot.
 		List<Piglin> seen = visiblePiglins(player).stream()
 				.filter(p -> walkFailures.getOrDefault(p.getUUID(), 0) < WALK_FAILURES_TO_SKIP && !nearDanger(p.position(), dangers)).toList();
-		// Walk beyond 16 blocks only when no usable piglin is that near: a busy one close by is waited for, not left
-		// for one 30 blocks off (chasing far piglins halved the throws in the held room).
+		// Walk beyond 16 blocks only when no usable piglin is that near: a busy one close by is waited for.
 		boolean anyNear = seen.stream().anyMatch(p -> player.distanceTo(p) <= PIGLIN_RANGE);
 		return seen.stream()
 				.filter(p -> (!anyNear || player.distanceTo(p) <= PIGLIN_RANGE) && p.getOffhandItem().isEmpty()
@@ -531,7 +496,7 @@ public final class ServerBarterController implements ServerController {
 				.min(Comparator.comparingDouble(player::distanceTo)).orElse(null);
 	}
 
-	/** A seen item on the ground within reach of a short walk that appeared after the call started: a barter return. */
+	/** A barter return: a seen item on the ground nearby that appeared after the call started. */
 	private ItemEntity nearestDrop(ServerPlayer player) {
 		return player.level().getEntitiesOfClass(ItemEntity.class, player.getBoundingBox().inflate(DROP_RANGE),
 						e -> e.isAlive() && !ignoredDrops.contains(e.getUUID()) && !e.getItem().is(Items.GOLD_INGOT)
@@ -572,7 +537,6 @@ public final class ServerBarterController implements ServerController {
 			if (delta > 0) gainedItems.put(BuiltInRegistries.ITEM.getKey(item).toString(), delta);
 		});
 		int gold = carried(player, Items.GOLD_INGOT);
-		// Ingots a piglin left on the ground come back by contact pickup and are thrown again, so throws overcount.
 		int traded = tradedIngots(startGold, crafted, gold);
 		return String.format(Locale.ROOT, "%s. %s gained: %d of %d (now held %d); gold ingots bartered %d (taken by adult piglins), gone %d (%d throws), crafted %d, held %d (started with %d)%s%s; all items gained: %s",
 				why, wantedId, gained(player), count, carried(player, wanted), bartered, traded, thrown, crafted, gold, startGold,

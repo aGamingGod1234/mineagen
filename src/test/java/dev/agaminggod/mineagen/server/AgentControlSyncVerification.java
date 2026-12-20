@@ -33,11 +33,7 @@ public final class AgentControlSyncVerification {
 				+ verifyRosterTileWhileAwaitingConfirmation();
 	}
 
-	/**
-	 * Issue 340: the roster tile, its tooltip and narration, the board and the panel read one label. While an agent's
-	 * finished goal waits for the operator's confirmation the server marks it in the roster, and the label says so instead
-	 * of "Thinking...", for operators and viewers alike, after the real payload codec.
-	 */
+	/** One roster label for every view: an agent whose finished goal awaits confirmation says so, not "Thinking...", after the codec. */
 	private static int verifyRosterTileWhileAwaitingConfirmation() {
 		AgentRegistry registry = AgentRegistry.createDefault(() -> { }, ignored -> { });
 		var waiting = registry.create("gpt-6.1-sol", "low", Optional.empty(), 100L);

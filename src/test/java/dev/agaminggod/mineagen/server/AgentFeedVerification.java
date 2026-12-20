@@ -212,7 +212,7 @@ public final class AgentFeedVerification {
 		}
 	}
 
-	/** UI-STATUS-3: staleness follows progress, the step line fills the bar, and planning shows a timer. */
+	/** Staleness follows progress, the step line fills the bar, and planning shows a timer. */
 	static int verifyProgressAndStepLine() {
 		AgentFeedPolicy feed = new AgentFeedPolicy();
 		feed.body("sol", 0, 64, 0, 0);
@@ -248,7 +248,7 @@ public final class AgentFeedVerification {
 		check(feed.line("opus", null, true, 172_000).equals("Digging down"), "a running action wins over the planning timer");
 		check(AgentFeedPolicy.thinking(-5).equals("Thinking... 0 s"), "a clock step back never shows negative time");
 
-		// #340: a finished goal waiting for the operator's confirmation is not thinking.
+		// A finished goal waiting for the operator's confirmation is not thinking.
 		check(feed.line("sol", step, true, 200_000).equals("Thinking... 0 s · " + step), "sol plans first");
 		check(feed.line("sol", step, true, true, 260_000).equals("Waiting for your confirmation · " + step), "a wait replaces the thinking timer");
 		check(feed.line("sol", null, true, true, 900_000).equals("Waiting for your confirmation"), "the wait shows no timer however long it lasts");

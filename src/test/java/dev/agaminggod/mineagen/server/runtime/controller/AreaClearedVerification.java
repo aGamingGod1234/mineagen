@@ -1,9 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
-/**
- * fight_until's cleared area (issue #2 K2), server-free: the no-target wait after a kill. Metric: seconds the body spends
- * looking around an empty area after its last target before the call hands back (was 30 s; pass bar 5 s or less).
- */
+/** fight_until's no-target wait after a kill: how long the body looks around an empty area before the call hands back. */
 public final class AreaClearedVerification {
 	private static final long TICK_MS = 50L;
 	private static int assertions;

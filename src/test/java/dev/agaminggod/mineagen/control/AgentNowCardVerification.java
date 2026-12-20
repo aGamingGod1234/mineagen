@@ -73,7 +73,7 @@ public final class AgentNowCardVerification {
 		assertEquals("", finished.doing(), "a finished task's leftover plan step is not what the bot is doing");
 		assertions += 4;
 
-		// #340: while the finished goal waits for confirmation the state row says so instead of "Thinking...".
+		// While the finished goal waits for confirmation the state row says so instead of "Thinking...".
 		AgentNowCard.Live awaiting = AgentNowCard.Live.from(JsonParser.parseString("{\"plan\":null,\"waiting\":\"operator_confirmation\"}").getAsJsonObject());
 		assertTrue(awaiting.awaitingConfirmation(), "task_view.waiting reads as awaiting confirmation");
 		assertEquals("Waiting for your confirmation · 40 s", AgentNowCard.rows(agent("PLANNING", "Beat the game", 0, "", "", true), 40_000L, awaiting).get(0).text(),

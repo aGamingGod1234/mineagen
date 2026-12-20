@@ -207,7 +207,7 @@ public final class PovSessionVerification {
 				true, true, false, 0.0D), "observation rejects non-finite movement");
 	}
 
-	/** #343: a spectator's body goes where the agent is and back; the session's own moves are not exits. */
+	/** A spectator's body goes where the agent is and back; the session's own moves are not exits. */
 	private static void verifyDimensionFollow() {
 		double far = PovSessionRuntime.HIDDEN_BODY_RELOCATE_BLOCKS + 1.0D;
 		check(PovSessionRuntime.planBodyMove(PovMode.SPECTATE, true, false, false, false, 0.0D) == PovSessionRuntime.BodyMove.HIDE,

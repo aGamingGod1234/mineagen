@@ -4,7 +4,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import net.minecraft.world.phys.Vec3;
 
-/** K10: drop sources and the eviction order that keeps a fight's loot through a dig. */
+/** Drop sources and the eviction order that keeps a fight's loot through a dig. */
 public final class ObservedDropsVerification {
 	private ObservedDropsVerification() {
 	}
@@ -33,7 +33,7 @@ public final class ObservedDropsVerification {
 		}
 		check(false, kills.containsKey(0), "with only kill drops the oldest goes");
 		check(ObservedDrops.CAPACITY, kills.size(), "capacity holds for kill drops");
-		// Review fix: kill entries that expired or whose drop is gone never crowd out a new break drop.
+		// Kill entries that expired or whose drop is gone never crowd out a new break drop.
 		Map<Integer, ObservedDrops.Drop> stale = new LinkedHashMap<>();
 		for (int i = 0; i < ObservedDrops.CAPACITY; i++) stale.put(i, drop(ObservedDrops.Source.KILL));
 		stale.put(100, new ObservedDrops.Drop(Vec3.ZERO, "minecraft:overworld", 1_300L, "minecraft:cobblestone", 1, true, ObservedDrops.Source.BREAK));

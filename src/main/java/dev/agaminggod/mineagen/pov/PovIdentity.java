@@ -11,9 +11,8 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 
 /**
- * Session header. {@code entityId} is only a hint (it changes on respawn); clients bind the camera by
- * {@code agentUuid}. {@code lookResetSeq} increases when the server forces the agent's look, so a takeover client
- * drops its locally predicted yaw and pitch.
+ * {@code entityId} changes on respawn, so clients bind the camera by {@code agentUuid}. {@code lookResetSeq} rises when
+ * the server forces the agent's look, so a takeover client drops its predicted yaw and pitch.
  */
 public record PovIdentity(
 		long sessionId,

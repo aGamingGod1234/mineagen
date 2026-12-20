@@ -101,7 +101,7 @@ public final class MinecraftNavigationWorldVerification {
 		var goal = new dev.agaminggod.mineagen.client.navigation.GridPosition(2, 64, 0);
 		var planner = new dev.agaminggod.mineagen.client.navigation.LocalPathfinder();
 		// A fixed clock: the default 40 ms wall-clock budget can run out on a cold JIT on a slow CI runner, which would test
-		// the runner's speed instead of the route rule (a Windows run returned TIME_LIMIT here).
+		// the runner's speed instead of the route rule.
 		java.util.function.Function<WalkabilityView, dev.agaminggod.mineagen.client.navigation.PathOutcome> route =
 				view -> planner.findPath(view, start, goal, dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_EXPANDED_NODES,
 						dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_PLANNING_TIME_NANOS, () -> 0L).outcome();

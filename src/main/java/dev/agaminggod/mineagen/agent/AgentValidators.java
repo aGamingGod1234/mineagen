@@ -57,10 +57,7 @@ public final class AgentValidators {
 		return tier;
 	}
 
-	/**
-	 * Codex "default" is the standard tier; its "priority" and "fast" use the Fast tier at increased usage and are
-	 * only chosen explicitly. Other providers accept only "priority", which is their normal speed.
-	 */
+	/** Codex "default" is its standard tier ("priority" and "fast" cost more); elsewhere "priority" is normal speed. */
 	public static String defaultServiceTier(String provider) {
 		return "codex".equals(provider == null ? null : provider.toLowerCase(Locale.ROOT)) ? "default" : "priority";
 	}

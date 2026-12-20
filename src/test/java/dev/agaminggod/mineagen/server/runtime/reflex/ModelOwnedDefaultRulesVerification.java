@@ -177,7 +177,6 @@ public final class ModelOwnedDefaultRulesVerification {
 		Map<String, ReflexScheduler.Sense> senses = Map.of(model.id(), new ReflexScheduler.Sense(truth, false));
 		check(model.id().equals(scheduler.step(1, senses, ReflexScheduler.ActionStatus.RUNNING, "", false).started()),
 				model.id() + " fires despite its missing item");
-		// Supply the missing-item result the action returns; no Minecraft player/world is constructed.
 		scheduler.step(2, senses, ReflexScheduler.ActionStatus.FAILED, lacks, false);
 		check(scheduler.events().size() == 1, "one failure event");
 		ReflexScheduler.Event event = scheduler.events().getFirst();

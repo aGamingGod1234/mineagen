@@ -4,11 +4,7 @@ import dev.agaminggod.mineagen.agent.AgentValidators;
 import java.util.List;
 import java.util.Objects;
 
-/**
- * What the coordinator found on this machine for one provider: whether its CLI is installed and signed in, the
- * redacted account and plan, its default and free models, and what kind of usage limit the account has. The models
- * themselves (labels, reasoning levels, speed tiers) are the catalog options. Null fields are unknown.
- */
+/** What the coordinator found for one provider (CLI, sign-in, account, models, limit kind); null is unknown. */
 public record AgentControlProvider(
 		String id,
 		String label,

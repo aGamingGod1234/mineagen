@@ -24,7 +24,6 @@ public record AgentControlModelOption(
 		provider = dev.agaminggod.mineagen.agent.AgentValidators.requireProvider(identifier(provider, "provider", 24));
 		model = identifier(model, "model", 128);
 		displayName = text(displayName, "displayName", 96);
-		// Canonical ordering keeps selectors ascending regardless of discovery order.
 		reasoningEfforts = ordered(identifiers(reasoningEfforts, "reasoningEfforts", 12, 32, false), REASONING_ORDER);
 		serviceTiers = identifiers(serviceTiers, "serviceTiers", 8, 24, true);
 		// Codex lists only its optional Fast tiers; the standard tier always exists, so it is offered whenever a choice is.

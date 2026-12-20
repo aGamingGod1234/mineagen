@@ -19,8 +19,7 @@ public final class SkyOpenVerification {
 		net.minecraft.SharedConstants.tryDetectVersion();
 		net.minecraft.server.Bootstrap.bootStrap();
 		int passed = 0;
-		// The heightmap the collector reads: leaves never raise it, glass and water do. 26.3 builds it from the
-		// blocks_motion tags (unbound in this bootstrap-only check), so the 26.1 rule it encodes is checked directly.
+		// Leaves never raise the heightmap, glass and water do; 26.3's tags are unbound here, so the 26.1 rule is checked.
 		assertEquals(false, COVER.test(Blocks.OAK_LEAVES.defaultBlockState()), "leaves are not cover in the heightmap"); passed++;
 		assertEquals(true, COVER.test(Blocks.GLASS.defaultBlockState()), "glass is cover in the heightmap"); passed++;
 		assertEquals(true, COVER.test(Blocks.WATER.defaultBlockState()), "water raises the heightmap"); passed++;

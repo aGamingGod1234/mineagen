@@ -3,7 +3,7 @@ package dev.agaminggod.mineagen.server.runtime.reflex;
 import dev.agaminggod.mineagen.server.perception.ObservedDrops;
 import net.minecraft.world.phys.Vec3;
 
-/** Issue #2, 1b: the owed-drops habit's rule, its shelter gate, and its rule shape. */
+/** The owed-drops habit's rule, its shelter gate, and its rule shape. */
 public final class OwedDropsVerification {
 	private OwedDropsVerification() {
 	}
@@ -34,16 +34,16 @@ public final class OwedDropsVerification {
 		checks += check(true, ReflexSensors.OWED_IDLE_TICKS >= 138, "the pass waits out the p90 wait for the next command (6.9 s)");
 		checks += check(true, ReflexActions.CollectDrops.tally("picked up 1x minecraft:bone uuid=a; made room: dropped 9x minecraft:dirt; left 2x minecraft:arrow uuid=b: INVENTORY_FULL")
 				.equals("picked up 1, left 1, made room (INVENTORY_FULL)"), "the done detail keeps counts within the 160-character cut");
-		// Review finding: owed-drop collection starting the tick another firing ends must not inherit that firing's reflex
-		// lease, which would outrank the collector's navigation leases until the pass timed out.
+		// Collection starting the tick another firing ends must not inherit that firing's reflex lease, which would outrank the
+		// collector's navigation leases until the pass timed out.
 		checks += check(false, ReflexEngine.handsOverLease(ReflexActions.create(rule("collect_drops").action())),
 				"a firing that ends into owed-drop collection releases its reflex lease");
 		checks += check(true, ReflexEngine.handsOverLease(ReflexActions.create(rule("shield").action())),
 				"a firing that ends into a shield keeps its lease, so the raised shield does not drop for a tick");
 		checks += check(false, ReflexEngine.handsOverLease(null), "a firing that ends with nothing after it releases its lease");
 		checks += queuedPassDoesNotStartOverACommand();
-		// Review finding: a pass that finished on its first tick where it started (full inventory, no junk) is read by the
-		// engine on its next tick; that tick must give DONE with the summary, not fail on a walk back never made.
+		// A pass that finished on its first tick where it started is read by the engine on its next tick; that tick must give
+		// DONE with the summary, not fail on a walk back never made.
 		ReflexActions.Step again = ReflexActions.CollectDrops.finishedInPlace("left 2 (INVENTORY_FULL)").walkBack(null, 0L);
 		checks += check(true, again.status() == ReflexScheduler.ActionStatus.DONE && "owed drops: left 2 (INVENTORY_FULL)".equals(again.detail()),
 				"a pass finished in place gives DONE with its summary again on the next tick");
@@ -52,8 +52,8 @@ public final class OwedDropsVerification {
 	}
 
 	/**
-	 * Review finding: drops_owed turning true while a higher-priority firing (eat) holds the idle body queues the pass; a
-	 * model command then arrives, so drops_owed reads false. The queued pass must not start over the command.
+	 * drops_owed turning true while a higher-priority firing (eat) holds the idle body queues the pass; a model command then
+	 * arrives, so drops_owed reads false. The queued pass must not start over the command.
 	 */
 	private static int queuedPassDoesNotStartOverACommand() {
 		java.util.List<ReflexSpec.Rule> set = ReflexSpec.parseRules(com.google.gson.JsonParser.parseString("""

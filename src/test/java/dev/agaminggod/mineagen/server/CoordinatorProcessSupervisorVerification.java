@@ -1103,7 +1103,7 @@ public final class CoordinatorProcessSupervisorVerification {
 		supervisor.close();
 	}
 
-	/** SL-02: a candidate that crashes during startup, before it is ever ready, still rolls back to the retained generation. */
+	/** A candidate that crashes during startup, before it is ever ready, still rolls back to the retained generation. */
 	private static void verifyStartupCrashingCandidateRollsBack() {
 		FakeClock clock = new FakeClock();
 		MutableDependencies dependencies = MutableDependencies.candidate(true);

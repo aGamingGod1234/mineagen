@@ -14,16 +14,10 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * An enderman pearl hunt that starts inside a warped forest keeps hunting there as a player does: it never hands back for
- * a quiet area. After {@link #QUIET_MS} with no enderman sensed (30 s while under a roof, as K11) it walks on: to an
- * enderman last seen outside the area, else to a standing point it saw in the forest, else 20 blocks along a compass
- * heading not tried yet from here. It hands back only for the count, the time cap, danger, health, a cancel, or when
- * it cannot get on: every heading from here failed (FOREST_UNREACHABLE) or nothing new is left to walk to
- * (FOREST_SEARCHED_OUT). A walk ends the tick the body leaves the forest, and a safety stop of the walk (damage, lava,
- * a hostile) is never counted as ground gained. roof:true is deferred to contact with a calm enderman (ForestRoof).
- *
- * <p>Destinations come from the body's own seen terrain ({@link SeenTerrain}) and sightings, and compass headings; the
- * biome is read only where the body stands or at a seen cell (its teal nylium and fungi show it).
+ * An enderman pearl hunt that starts in a warped forest keeps hunting there as a player does: after {@link #QUIET_MS}
+ * with no enderman sensed it walks on (to an enderman seen outside the area, a seen forest floor, or an untried compass
+ * heading). It hands back only for the count, time cap, danger, health, a cancel, FOREST_UNREACHABLE or
+ * FOREST_SEARCHED_OUT. Destinations come only from the body's own seen terrain, sightings and headings.
  */
 final class WarpedForestHunt {
 	static final String BIOME = "minecraft:warped_forest";
@@ -35,27 +29,19 @@ final class WarpedForestHunt {
 	/** Destinations stay within this many blocks of where the call started. */
 	static final double FOREST_RANGE = 96.0D;
 	static final int HEADING_COUNT = 8;
-	/** Failed walks retried at once; after these the body looks around through a quiet spell first (more ground seen). */
+	/** Failed walks retried at once; after these the body looks around through a quiet spell first. */
 	static final int QUICK_RETRIES = 3;
 	/** Quiet spells in a row with nothing new to walk to before the forest here counts as searched out. */
 	static final int MAX_EMPTY_SCANS = 3;
 	static final long WALK_MS = 30_000L;
 	static final double ARRIVE = 3.0D;
-	/** Heading walks: compass headings this far out, ended where the body gets to (height unknown until it is there). */
+	/** Heading walks go this far out and end where the body gets to (height unknown until it is there). */
 	static final double HEADING_STEP = 20.0D;
-	/**
-	 * An enderman seen farther than this above or below the feet stands on a ledge or across a drop: a player picks one
-	 * on open ground instead. Smoke rooms, seed 987654321: walks to ones seen 6 and 12 blocks off the feet led down into
-	 * a lava basin in 3 of 3 runs.
-	 */
+	/** An enderman this far above or below the feet stands on a ledge or across a drop; walks to one led into lava. */
 	static final double LEDGE_DY = 4.0D;
-	/** Seen lava this close to the body (blocks, each axis) ends a walk: that way is lava, as a player steps back from it. */
+	/** Seen lava this close (blocks, each axis) ends a walk, as a player steps back from it. */
 	static final int LAVA_NEAR = 2;
-	/**
-	 * Walks keep this far from where a hostile or a hit stopped one: a player who met a wither skeleton or a magma cube
-	 * there goes elsewhere. Rounds 6 and 8 (seed 20261024, a fortress at the forest's edge): after such a stop the next
-	 * walk went a few blocks over, and the bot died to the fortress mobs or in lava fleeing them.
-	 */
+	/** Walks keep this far from where a hostile or a hit stopped one: a player who met a wither skeleton goes elsewhere. */
 	static final double DANGER_KEEP = ThreatPerception.WARPED_MOB_KEEP;
 	/** Walks keep this far from where lava stopped one. */
 	static final double LAVA_KEEP = 12.0D;
@@ -69,32 +55,25 @@ final class WarpedForestHunt {
 	static final Set<String> SAFETY_STOPS = Set.of("TRAVEL_DAMAGED", "NAVIGATION_DAMAGED", "DAMAGE_TAKEN", "LOW_HEALTH", "LOW_HEALTH_BAILOUT",
 			"HOSTILE_NEAR", "IN_LAVA", "LAVA_AHEAD", "LAVA_BEHIND", "LAVA_INCOMING", "LAVA_FLOW", "LAVA_OPENED", "ON_FIRE", "BURNING",
 			"FALLING_BLOCKS", "VOID_EDGE", "AIR_RESERVE_REACHED", "AGENT_DEAD", "ACTION_CANCELLED");
-	/**
-	 * Stops that say what lies that way hurts: lava, a hostile coming at the body, or a hit taken on the way. A player turns
-	 * away; round-1 rooms (seed 20261024, a fortress at the forest's edge) walked to the same spot again after a wither
-	 * skeleton stopped the walk there, and wither skeletons killed the bot in 3 of 10 runs.
-	 */
+	/** Stops that say what lies that way hurts; a player turns away rather than walk there again. */
 	static final Set<String> HARM_THAT_WAY = Set.of("IN_LAVA", "LAVA_AHEAD", "LAVA_BEHIND", "LAVA_INCOMING", "LAVA_FLOW", "LAVA_OPENED",
 			"HOSTILE_NEAR", "TRAVEL_DAMAGED", "NAVIGATION_DAMAGED", "DAMAGE_TAKEN", "ON_FIRE", "BURNING");
 
-	/** That way is not walked again: a stop of HARM_THAT_WAY. */
 	static boolean refusesWay(String code) {
 		return code != null && HARM_THAT_WAY.contains(code);
 	}
 
-	/** Test seam: the biome id at a cell (the level's biome by default). */
+	/** Test seam: the biome id at a cell. */
 	interface Probe { String biome(ServerPlayer player, BlockPos at); }
 
-	/** Test seam: the relocation walk (lava-aware travel to the column, any height, no building, by default). */
+	/** Test seam: the relocation walk. */
 	interface Walks { ServerController walk(Vec3 goal, BiPredicate<ServerPlayer, BlockPos> mayModify, long now); }
 
 	static Probe probe = (player, at) -> player.level().getBiome(at).unwrapKey().map(key -> key.identifier().toString()).orElse(null);
 	static Walks walks = (goal, mayModify, now) -> new ServerTravelController(goal.x, Double.NaN, goal.z, ARRIVE, WALK_MS, false, null, null, mayModify, now);
 
-	/** What a quiet spell leads to. */
 	enum Quiet { WAIT, RELOCATE }
 
-	/** A relocation walk's tick. */
 	enum Walk { RUNNING, ARRIVED, FAILED, STOPPED }
 
 	private enum Kind { SIGHTING, FLOOR, HEADING, BACK }
@@ -102,11 +81,9 @@ final class WarpedForestHunt {
 	private final Vec3 start;
 	private final List<Vec3> searched = new ArrayList<>();
 	private final List<Vec3> refused = new ArrayList<>();
-	/** Where hostiles or hits stopped walks this call (DANGER_KEEP). */
 	private final List<Vec3> dangers = new ArrayList<>();
-	/** Where lava stopped walks this call (LAVA_KEEP). */
 	private final List<Vec3> lavaStops = new ArrayList<>();
-	/** Standing points seen in the forest at decision time, and their columns, for the call. */
+	/** Standing points seen in the forest at decision time, and their columns. */
 	private final List<Vec3> floors = new ArrayList<>();
 	private final Set<Long> floorColumns = new HashSet<>();
 	/** Compass headings whose walk failed from the current centre (reset on arrival). */
@@ -120,10 +97,10 @@ final class WarpedForestHunt {
 	private int walkHeading = -1;
 	private String walkVia;
 	private long lastWalkTick = Long.MIN_VALUE;
-	/** The last footing the body stood on in the forest: where a walk that left the forest returns to. */
+	/** The last forest footing: where a walk that left the forest returns to. */
 	private Vec3 lastInForest;
 	private Vec3 backTo;
-	/** The forest footing the current walk back heads past (its failures are remembered per footing). */
+	/** The forest footing the current walk back heads past (failures are remembered per footing). */
 	private Vec3 backFooting;
 	private Vec3 arrivedAt;
 	private int relocations;
@@ -141,14 +118,10 @@ final class WarpedForestHunt {
 	}
 
 	static final String PROPERTY = "mineagen.fight.forestHunt";
-	/**
-	 * Off unless -Dmineagen.fight.forestHunt=true: in practice rooms with default reflexes it ended 22 of 40 forest hunts
-	 * with a pearl against main's 13, but died in 9 against 4 (walking meets lava, fortress mobs and more endermen), so
-	 * it waits behind the switch until its deaths are no higher.
-	 */
+	/** Off by default: it pearled more often but died more (walking meets lava, fortress mobs and more endermen). */
 	static boolean enabled = dev.agaminggod.mineagen.server.Switches.get("fight.forestHunt");
 
-	/** Forest mode: an enderman pearl hunt, a body free to move, standing in a warped forest when the call starts. */
+	/** An enderman pearl hunt, a body free to move, standing in a warped forest when the call starts. */
 	static boolean applies(boolean enderman, boolean pearls, boolean mayMove, boolean sneak, String biomeAtFeet) {
 		return enabled && enderman && pearls && mayMove && !sneak && BIOME.equals(biomeAtFeet);
 	}
@@ -161,31 +134,28 @@ final class WarpedForestHunt {
 		return BIOME.equals(biomeAt(player));
 	}
 
-	/** A quiet spell: no enderman sensed for QUIET_MS (K11's 30 s while roofed), or the area cleared after a look around. */
+	/** No enderman sensed for QUIET_MS (the fight's longer no-target wait while roofed), or the area cleared. */
 	static Quiet quiet(long elapsedMs, long lastTargetMs, boolean areaCleared, boolean roofed) {
 		if (areaCleared && !roofed) return Quiet.RELOCATE;
 		return elapsedMs - lastTargetMs >= (roofed ? ServerFightUntilController.NO_TARGET_MS : QUIET_MS) ? Quiet.RELOCATE : Quiet.WAIT;
 	}
 
-	/** In forest mode a shelter short of blocks drops the roof for the call; outside it K11's stop stands. */
+	/** In forest mode a shelter short of blocks drops the roof for the call. */
 	static boolean dropsRoof(boolean forest, String code) {
 		return forest && "ROOF_BLOCKS_MISSING".equals(code);
 	}
 
-	/** After a failed walk: try the next destination now, or look around through a quiet spell first. */
 	static boolean retryNow(int failedInRow) {
 		return failedInRow < QUICK_RETRIES;
 	}
 
-	/** Walks of any kind (headings, seen floors, sightings, returns) that may fail in a row before the hunt hands back. */
+	/** Walks of any kind that may fail in a row before the hunt hands back. */
 	static final int MAX_FAILED_WALKS = 2 * HEADING_COUNT;
 
-	/** Every compass heading from the current centre failed, or MAX_FAILED_WALKS walks in a row did: FOREST_UNREACHABLE. */
 	static boolean unreachable(int headingsFailed, int failedInRow) {
 		return headingsFailed >= HEADING_COUNT || failedInRow >= MAX_FAILED_WALKS;
 	}
 
-	/** Nothing new to walk to through MAX_EMPTY_SCANS quiet spells: FOREST_SEARCHED_OUT. */
 	static boolean searchedOut(int emptyScans) {
 		return emptyScans >= MAX_EMPTY_SCANS;
 	}
@@ -194,22 +164,21 @@ final class WarpedForestHunt {
 		return code != null && SAFETY_STOPS.contains(code);
 	}
 
-	/** A walk's end counts as arrival when it got there, or (an ordinary route failure only) moved MOVED_ENOUGH, in the forest. */
+	/** Arrival: got there, or (an ordinary route failure only) moved MOVED_ENOUGH, in the forest. */
 	static boolean arrived(boolean succeeded, String code, double moved, boolean inForest) {
 		if (!inForest || safetyStop(code)) return false;
 		return succeeded || moved >= MOVED_ENOUGH;
 	}
 
 	/**
-	 * The next destination: an enderman seen outside the area when it is new ground within range, else the best of the
-	 * seen floors and untried heading points 16-32 blocks away on new ground within range (farthest from searched ground
-	 * in 8-block bands, then nearest), else null.
+	 * An enderman seen outside the area on new ground, else the best seen floor or untried heading point 16-32 blocks out on
+	 * new ground (farthest from searched ground in 8-block bands, then nearest), else null.
 	 */
 	static Vec3 choose(Vec3 from, Vec3 start, List<Vec3> searched, List<Vec3> refused, Vec3 outsideSighting, List<Vec3> candidates) {
 		return choose(from, start, searched, refused, List.of(), outsideSighting, candidates);
 	}
 
-	/** As above, keeping DANGER_KEEP blocks from every place a hostile stopped a walk (dangers). */
+	/** As above, keeping DANGER_KEEP blocks from every place a hostile stopped a walk. */
 	static Vec3 choose(Vec3 from, Vec3 start, List<Vec3> searched, List<Vec3> refused, List<Vec3> dangers, Vec3 outsideSighting, List<Vec3> candidates) {
 		if (outsideSighting != null && Math.abs(outsideSighting.y - from.y) <= LEDGE_DY && fresh(outsideSighting, start, searched, refused, ARRIVE)
 				&& clearOf(outsideSighting, dangers))
@@ -227,7 +196,7 @@ final class WarpedForestHunt {
 		return best;
 	}
 
-	/** Seen lava within LAVA_NEAR blocks of the feet (each axis, from two below the feet to two above the head's foot). */
+	/** Seen lava within LAVA_NEAR blocks of the feet, from two below the feet to two above the head's foot. */
 	static boolean lavaNear(MinecraftNavigationWorld.StateRead seen, BlockPos feet) {
 		for (int dx = -LAVA_NEAR; dx <= LAVA_NEAR; dx++)
 			for (int dz = -LAVA_NEAR; dz <= LAVA_NEAR; dz++)
@@ -246,10 +215,7 @@ final class WarpedForestHunt {
 		return true;
 	}
 
-	/**
-	 * Where a walk's hostile or hit stop came from: the "at x,y,z" the travel receipt names for the mob, else the body's
-	 * own position when it stopped.
-	 */
+	/** The "at x,y,z" the travel receipt names for the mob, else the body's own position when it stopped. */
 	static Vec3 dangerAt(String message, Vec3 body) {
 		java.util.regex.Matcher m = java.util.regex.Pattern.compile("minecraft:[a-z_]+ [0-9a-f-]{36} [0-9.]+ blocks away at (-?\\d+(?:\\.\\d+)?),(-?\\d+(?:\\.\\d+)?),(-?\\d+(?:\\.\\d+)?)")
 				.matcher(message == null ? "" : message);
@@ -267,16 +233,15 @@ final class WarpedForestHunt {
 		return Math.hypot(a.x - b.x, a.z - b.z);
 	}
 
-	/** The compass point HEADING_STEP out on heading index (0 south, clockwise in 45-degree steps). */
+	/** Heading index 0 is south, clockwise in 45-degree steps. */
 	static Vec3 headingPoint(Vec3 from, int heading) {
 		double angle = heading * Math.PI * 2.0D / HEADING_COUNT;
 		return new Vec3(from.x - Math.sin(angle) * HEADING_STEP, from.y, from.z + Math.cos(angle) * HEADING_STEP);
 	}
 
 	/**
-	 * Standing points the eye sees now on rings 16, 24 and 32 blocks out, kept for the call: a seen block with a sturdy
-	 * top in the warped forest and two seen free cells above. Read once at each decision, in the view cone the body has
-	 * then; a fungus forest hides most of its floor, so heading walks carry the relocation when none is seen.
+	 * Standing points seen now on rings 16, 24 and 32 blocks out, kept for the call. A fungus forest hides most of its
+	 * floor, so heading walks carry the relocation when none is seen.
 	 */
 	void look(ServerPlayer player) {
 		var seen = SeenTerrain.of(player);
@@ -314,12 +279,11 @@ final class WarpedForestHunt {
 		this.mayModify = mayModify;
 	}
 
-	/** Remembers the body's footing while it stands in the forest (the return point for a walk that leaves it). */
 	void standing(ServerPlayer player) {
 		if (player.onGround() && inForest(player)) lastInForest = player.position();
 	}
 
-	/** Starts a relocation walk toward the next destination; false when there is none (an empty scan). */
+	/** False when there is no destination (an empty scan). */
 	boolean startWalk(ServerPlayer player, Vec3 outsideSighting, long now) {
 		// An enderman seen outside the area is a destination only where the forest goes on.
 		if (outsideSighting != null && !BIOME.equals(probe.biome(player, BlockPos.containing(outsideSighting)))) outsideSighting = null;
@@ -371,15 +335,13 @@ final class WarpedForestHunt {
 		return walkGoal;
 	}
 
-	/** Where the last walk that arrived ended (the new centre of the area). */
 	Vec3 arrivedAt() {
 		return arrivedAt;
 	}
 
 	/**
-	 * One tick of the relocation walk. A body that has left the forest ends the walk that tick (FAILED, and the next walk
-	 * goes back to its last forest footing); that walk back runs from outside and arrives only in the forest. ARRIVED moves the area; STOPPED is a safety stop of the walk (the engine and
-	 * the hazard checks take it from there); FAILED is a route that did not get there (that destination is not tried again).
+	 * A body that left the forest ends the walk that tick (FAILED; the next walk goes back to its last forest footing).
+	 * STOPPED is a safety stop the hazard checks take over; FAILED means that destination is not tried again.
 	 */
 	Walk tick(ServerPlayer player, long now) {
 		// The walk back in starts outside the forest: only the other walks end at its edge.
@@ -389,8 +351,8 @@ final class WarpedForestHunt {
 		}
 		standing(player);
 		if (walkKind == Kind.BACK && inForest(player) && flat(walkFrom, player.position()) > 0.5D) {
-			// Back in the forest: that is the walk's arrival, wherever travel would have stopped. A walk back is no new
-			// ground: the failures in a row and the failed headings stand, so walking out and back cannot hide FOREST_UNREACHABLE.
+			// Back in the forest is arrival. A walk back is no new ground, so the failure counts stand: walking out and back
+			// cannot hide FOREST_UNREACHABLE.
 			cancel(player);
 			arrivals++;
 			arrivedAt = player.position();
@@ -398,7 +360,7 @@ final class WarpedForestHunt {
 		}
 		long gameTick = player.level().getGameTime();
 		if (lastWalkTick != Long.MIN_VALUE && EndermanHuntLeads.walkLeftUnticked(lastWalkTick, gameTick)) {
-			// Something else held the body (a collect or guard): plan the same walk afresh, as the lead walks do.
+			// Something else held the body (a collect or guard): plan the same walk afresh.
 			walk.cancel(player);
 			walk = walks.walk(walkGoal, mayModify, now);
 		}
@@ -406,12 +368,12 @@ final class WarpedForestHunt {
 		if (flat(walkFrom, player.position()) > LAVA_NEAR) {
 			var seen = SeenTerrain.of(player);
 			if (lavaNear(seen::known, player.blockPosition())) {
-				// Lava beside the way: the walk stops before travel's own lava guard has to pull the body back out of a flow.
+				// Stop before travel's own lava guard has to pull the body back out of a flow.
 				cancel(player);
 				lastFailure = "LAVA_NEAR at " + player.blockPosition().toShortString();
 				stops++;
 				refuse();
-				// That shore is remembered: later walks from it keep LAVA_KEEP away instead of stopping there again.
+				// Later walks from this shore keep LAVA_KEEP away instead of stopping here again.
 				lavaStops.add(player.position());
 				return Walk.STOPPED;
 			}
@@ -433,7 +395,6 @@ final class WarpedForestHunt {
 		lastFailure = code;
 		if (safetyStop(code)) {
 			stops++;
-			// Lava, a hostile or a hit that way: the destination and its heading are not walked again.
 			if (refusesWay(code)) refuse();
 			if ("HOSTILE_NEAR".equals(code) || code.endsWith("_DAMAGED") || "DAMAGE_TAKEN".equals(code)) dangers.add(dangerAt(result.message(), here));
 			if (code.startsWith("LAVA_") || "IN_LAVA".equals(code)) lavaStops.add(here);
@@ -450,10 +411,7 @@ final class WarpedForestHunt {
 		if (walkKind == Kind.BACK) backFailed.add(backFooting);
 	}
 
-	/**
-	 * The walk back's goal: BACK_PAST blocks beyond the last forest footing, away from the body. The footing itself lies
-	 * within travel's arrival tolerance of a body that just stepped out, so a walk to it would end without moving.
-	 */
+	/** BACK_PAST beyond the last forest footing: the footing itself is within travel's arrival tolerance of the body. */
 	static Vec3 past(Vec3 footing, Vec3 body) {
 		double dx = footing.x - body.x, dz = footing.z - body.z, length = Math.hypot(dx, dz);
 		if (length < 1.0E-6) return footing;
@@ -471,10 +429,7 @@ final class WarpedForestHunt {
 		return Walk.FAILED;
 	}
 
-	/**
-	 * An enderman sensed on the way ends the walk; the ground reached is the new area (in the forest), or the walk back
-	 * is next (outside it). Returns the new centre, or null when the body stands outside the forest.
-	 */
+	/** An enderman sensed on the way ends the walk; returns the new centre, or null outside the forest. */
 	Vec3 interrupted(ServerPlayer player) {
 		if (walk == null) return null;
 		cancel(player);
@@ -522,7 +477,6 @@ final class WarpedForestHunt {
 				FOREST_RANGE, emptyScans, relocations, arrivals, searched.size());
 	}
 
-	/** The receipt's forest line. */
 	String summary() {
 		return String.format(Locale.ROOT, "forest: %d relocation%s (%d arrived, %d stopped for safety)%s", relocations, relocations == 1 ? "" : "s", arrivals, stops,
 				roofsLeft > 0 ? ", left " + roofsLeft + " roof" + (roofsLeft == 1 ? "" : "s") : "");

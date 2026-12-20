@@ -3,9 +3,8 @@ package dev.agaminggod.mineagen.server.runtime.reflex;
 import dev.agaminggod.mineagen.server.perception.WaterAirFacts;
 
 /**
- * Under a submerged ledge with no seen way up, the swim-up reflex and the escape job's swim (EscapeMoves.swimUp, the same
- * behaviour) duck out into the open water beside it, as travel's PEEK step does, instead of rising blind into the ceiling
- * until the air runs out; escape's 2 s progress guard counts the move across as progress.
+ * Under a submerged ledge with no seen way up, the swim-up reflex and the escape job's swim duck out into the open water
+ * beside it, as travel's PEEK step does, instead of rising blind into the ceiling until the air runs out.
  */
 public final class SwimUnderLedgeVerification {
 	private SwimUnderLedgeVerification() {

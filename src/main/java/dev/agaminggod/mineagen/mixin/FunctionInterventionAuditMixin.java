@@ -9,10 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Tick, load and scheduled functions run here, and their lines bypass performCommand. The audit cannot see what
- * they change, so each run leaves every agent's coverage partial (before, and after for agents it created).
- */
+/** Functions bypass performCommand and the audit cannot see what they change, so each run marks coverage partial. */
 @Mixin(ServerFunctionManager.class)
 abstract class FunctionInterventionAuditMixin {
 	@Inject(method = "execute", at = @At("HEAD"))

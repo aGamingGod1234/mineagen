@@ -511,6 +511,10 @@ export const SWITCHES = Object.freeze([
 		reason: 'A queued respawn wake keeps its name over a later routine wake of the same priority, as a dimension change does, so the next turn opens with the respawn lead (where the drops lie, their compass heading and the ground round them out of sight). The model presses respawn inside its own turn, so the respawn wake waits for that turn to end; in the 20 Dec games a routine wake replaced it after 8 of 8 such respawns and 0 of 17 respawns showed the lead. The death spot, distance and lost items still arrived through the pending re-read.',
 		readers: ['coordinator/src/observation-facts.mjs mergePlannerRequest (per merge)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Death-recovery rooms with it on against off: walk-backs reaching the drops no lower, and the first turn after a respawn shows the lead; then default on.' } }),
+	entry({ name: 'orders.ledger', env: 'MINEAGEN_ORDERS_LEDGER', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'The order ledger keeps each do_step the model began and files every one something else stopped (danger, night, an ore lead, a stall stop, an escape, a death or a failed turn) with who stopped it, why and how far it got; it outlives a failed turn, a session refresh and a death. The view then carries stoppedOrder, the oldest one the model has not named again, once it has begun 2 other steps without it (at most 5 minutes old, before a third; a walk refused at water or lava is a plain failure). In the 20 Dec games 387 plan orders were cut and 80 never picked up again, about 21 really dropped by a hand read of 15; a stopped order was echoed once and forgotten.',
+		readers: ['coordinator/src/order-ledger.mjs beginStep (per step), view (per view)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Interrupt rooms or a paired from-scratch set with it on against off: fewer stopped orders never picked up again and walk-backs to the drops no lower; then default on.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

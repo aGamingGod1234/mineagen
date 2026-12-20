@@ -111,7 +111,7 @@ public final class AgentEntity extends PathfinderMob {
 
 	@Override
 	protected void registerGoals() {
-		// The server action engine owns movement and interaction. No autonomous mob goals are registered.
+		// The server action engine owns movement and interaction, so no mob goals.
 	}
 
 	@Override

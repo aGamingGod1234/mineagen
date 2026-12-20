@@ -12,8 +12,8 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The knockback margin in non-combat walks (issue 2, K9), without a server: a walk that would step beside lava or a
- * damaging drop with a mob within knockback range waits, briefly, unless it already stands on such an edge.
+ * The knockback margin in non-combat walks, without a server: a walk that would step beside lava or a damaging drop with
+ * a mob within knockback range waits, briefly, unless it already stands on such an edge.
  */
 public final class NavigationKnockbackVerification {
 	private static final GridPosition FEET = new GridPosition(0, 64, 0);
@@ -158,9 +158,8 @@ public final class NavigationKnockbackVerification {
 	}
 
 	/**
-	 * travel_to opts its trip in; only legs toward a picked checkpoint or detour hold, on the trip's one set of holds. Lava
-	 * retreat and drop legs start through startLeg, and a trip another controller builds (drop collection, ledge fetch,
-	 * retrace) never opts in.
+	 * travel_to opts its trip in; only legs toward a picked checkpoint or detour hold. Lava retreat and drop legs start
+	 * through startLeg, and a trip another controller builds (drop collection, ledge fetch, retrace) never opts in.
 	 */
 	private static void onlyTravelsForwardLegsOptIn() throws Exception {
 		net.minecraft.SharedConstants.tryDetectVersion();

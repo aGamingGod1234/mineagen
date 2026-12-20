@@ -213,10 +213,7 @@ public final class CoordinatorProcessOwnershipVerification {
 		}
 	}
 
-	/**
-	 * Two server JVMs claim the same unclaimed root at once. Each pauses after its ownership check; exactly one claim
-	 * may succeed, its record must stay published, and the rejected launch retires its coordinator.
-	 */
+	/** Two server JVMs claim one unclaimed root at once: exactly one wins and stays published, and the loser retires its coordinator. */
 	private static int verifyConcurrentServerClaimsAdmitOne(Path root, Path main) throws Exception {
 		Files.deleteIfExists(CoordinatorProcessOwnership.ownershipFile(root));
 		Path signals = Files.createTempDirectory("arena-ownership-claim-race");
@@ -282,11 +279,7 @@ public final class CoordinatorProcessOwnershipVerification {
 		}
 	}
 
-	/**
-	 * A reaper that read a dead owner's record cleans up late: by then server B has claimed the root, and while the
-	 * reaper is inside its cleanup server C tries to claim too. B's record must stay published throughout, so C is
-	 * rejected instead of also becoming a live owner.
-	 */
+	/** A reaper with a dead owner's stale record cleans up after server B claims the root; B stays published, so C is rejected. */
 	private static int verifyDelayedReaperKeepsLiveClaim(Path root, Path main) throws Exception {
 		Path ownershipFile = CoordinatorProcessOwnership.ownershipFile(root);
 		Files.deleteIfExists(ownershipFile);

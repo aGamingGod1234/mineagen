@@ -46,7 +46,7 @@ public final class NavigationBreathingVerification {
 		var standingEye = new Vec3(.5, 60.62, .5);
 		step = aboveCellCenter.tick(true, 199, standingEye, new WaterAirFacts.SurfaceLookup(detour, false), 50, .2);
 		check(step.eyeTarget().y == standingEye.y, "sideways breathing route preserves actual eye height instead of driving feet into the floor");
-		// R-FLOOD: one tick with the eyes out under the lip of a flooded stair is not air; the swim goes on to the cell.
+		// One tick with the eyes out under the lip of a flooded stair is not air; the swim goes on to the cell.
 		var lip = new NavigationBreathing("AIR_RESERVE_REACHED", 0, 9, false, 0);
 		check(lip.tick(true, 0, eye, found, 50, .2).result() == null, "lip swim starts");
 		var underLip = new Vec3(.5, 61.9, .5);

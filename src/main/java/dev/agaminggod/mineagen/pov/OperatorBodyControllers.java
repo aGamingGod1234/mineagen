@@ -6,10 +6,7 @@ import java.util.function.BiFunction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
-/**
- * Seam between the POV session runtime and the Carpet-backed body implementation. Until an implementation is
- * installed, {@link #create} returns a controller that never becomes active, so takeover can be refused cleanly.
- */
+/** Until a body implementation is installed, {@link #create} returns a controller that never becomes active. */
 public final class OperatorBodyControllers {
 	private static final BiFunction<MinecraftServer, AgentId, OperatorBodyController> DEFAULT_FACTORY =
 			(server, agentId) -> NoOpController.INSTANCE;
@@ -22,7 +19,6 @@ public final class OperatorBodyControllers {
 		OperatorBodyControllers.factory = Objects.requireNonNull(factory, "factory must not be null");
 	}
 
-	/** The server is passed to the installed factory as given; the default factory ignores it. */
 	public static OperatorBodyController create(MinecraftServer server, AgentId agentId) {
 		Objects.requireNonNull(agentId, "agentId must not be null");
 		return Objects.requireNonNull(factory.apply(server, agentId), "body controller factory returned null");

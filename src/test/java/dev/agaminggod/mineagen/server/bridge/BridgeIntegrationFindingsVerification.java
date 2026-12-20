@@ -224,7 +224,6 @@ public final class BridgeIntegrationFindingsVerification {
     }
 
     private static Fixture fixture() throws Exception {
-        // Reuse the established lifecycle-only fixture; no server/world constructor is run.
         AgentManager manager = (AgentManager) invoke(null, MultiplexedServerBridgeVerification.class,
                 "uninitializedManager", new Class<?>[]{});
         MultiplexedServerBridge bridge = MultiplexedServerBridge.withPreparedSecret(manager, 0, "0123456789abcdef0123456789abcdef");

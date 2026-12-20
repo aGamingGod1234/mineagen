@@ -15,8 +15,8 @@ import java.util.UUID;
 import net.minecraft.core.RegistryAccess;
 
 /**
- * #327: a short request that names nothing ("get two more", "get my gear back") is grounded in the current goal and the
- * items carried at the last death, so its translation can be a factual goal instead of one the operator must confirm.
+ * A short request that names nothing ("get two more", "get my gear back") is grounded in the current goal and the items
+ * carried at the last death, so its translation can be a factual goal instead of one the operator must confirm.
  */
 public final class GoalReferBackVerification {
 	private static final String PEARL = "minecraft:ender_pearl";
@@ -71,8 +71,7 @@ public final class GoalReferBackVerification {
 		String more = "get two more";
 		List<String> spoken = compiler.candidateIdsFor(more, RegistryAccess.EMPTY);
 		check(spoken.isEmpty(), "the words 'get two more' name no item");
-		// What main offered: the words' own identifiers only. The translator cannot name the pearls, and Minecraft refuses
-		// a factual pearl goal without an operator check.
+		// With the words' own identifiers only, the translator cannot name the pearls.
 		PendingGoalDraft wordsOnly = draft(record, more, spoken);
 		reject(() -> manager.validateGoalDraftTranslation(wordsOnly, new GoalPredicate.InventoryContains(PEARL, 14)),
 				"GOAL_TRANSLATION_REQUIRES_CONFIRMATION", "a words-only draft still needs the operator");
@@ -99,7 +98,7 @@ public final class GoalReferBackVerification {
 		checks++;
 
 		// An unknown item name is not a refer-back: it is offered nothing, and even a draft that somehow carries the
-		// current goal's identifiers still needs the operator (main accepted it as factual).
+		// current goal's identifiers still needs the operator.
 		String unknown = "get a flux capacitor";
 		check(compiler.candidateIdsFor(unknown, RegistryAccess.EMPTY).isEmpty(), "the words 'flux capacitor' name no known item");
 		check(!GoalCompiler.refersBack(unknown), "an unknown item name does not refer back");

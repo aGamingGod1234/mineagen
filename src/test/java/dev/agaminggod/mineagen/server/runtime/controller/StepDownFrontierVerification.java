@@ -17,10 +17,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 
 /**
- * A deck over a lava sea and a landing two blocks lower past its east lip (the Nether's lower-target room). From the
- * middle of the deck the eye sees the air past the lip but not the landing's floor under it. move_to stopped at its
- * start cell 3 of 3 times: no cell counted as bordering the unknown except one beside the body, so the planner walked
- * there and gave up. The edge over that open, floorless air is the way on.
+ * A deck over a lava sea and a landing two blocks lower past its east lip. From the deck the eye sees the air past the
+ * lip but not the landing's floor under it: the edge over that open, floorless air must count as bordering the unknown,
+ * or the planner finds no way on and move_to stops at its start cell.
  */
 public final class StepDownFrontierVerification {
 	private StepDownFrontierVerification() {
