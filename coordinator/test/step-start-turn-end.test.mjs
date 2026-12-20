@@ -263,7 +263,7 @@ test('switch on: a tool the same cell calls after the turn-ending step is refuse
 	h.transport.call('late', 'do_step', BLOCKING_ARGS);
 	await flush(); await flush();
 	assert.deepEqual(ran, ['step'], 'the late step never reaches the game');
-	assert.match(h.transport.text('late'), /TURN_ENDED/);
+	assert.match(h.transport.text('late'), /TURN_NOT_ACTIVE/);
 	assert.equal(h.transport.interrupts().length, 1);
 	await assert.rejects(h.agent.steer('urgent event: a zombie is 3 blocks away', { goalRevision: 1 }), notActive);
 	assert.equal(h.transport.steers().length, 0);

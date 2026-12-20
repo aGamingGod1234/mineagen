@@ -1612,7 +1612,7 @@ function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurn
 		// The same exec cell can call on before our interrupt lands; nothing runs in a turn the model will never read.
 		if (turnEnding) {
 			providerEvent('native_tool_refused_turn_ending', { callId: params.callId, toolName: params.tool });
-			void respond(id, toolResultContent({ state: 'FAILED', reasonCode: 'TURN_ENDED', message: 'Not run: this turn ended after the step started. Call it again next turn.' }, false), null).catch(() => {});
+			void respond(id, toolResultContent({ state: 'FAILED', reasonCode: 'TURN_NOT_ACTIVE', message: 'Not run: this turn ended after the step started. Call it again next turn.' }, false), null).catch(() => {});
 			return;
 		}
 		toolCalls += 1;
