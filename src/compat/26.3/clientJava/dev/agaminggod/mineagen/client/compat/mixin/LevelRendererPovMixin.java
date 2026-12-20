@@ -8,12 +8,7 @@ import net.minecraft.client.renderer.extract.LevelExtractor;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.Constant;
 
-/**
- * Vanilla never draws the local player unless the camera is on it ({@code !(entity instanceof LocalPlayer) ||
- * camera.entity() == entity} in LevelExtractor.extractVisibleEntities since 26.3): a spectator riding a mob's view is not in the world. During
- * an agent view the operator's own body really is standing in the world, so with the camera on the agent the
- * operator saw no body where it stood. Other players were never affected; this is the operator's own render only.
- */
+/** Vanilla draws the local player only with the camera on it; during an agent view the operator's body is in the world. */
 @Mixin(LevelExtractor.class)
 abstract class LevelRendererPovMixin {
 	@WrapOperation(method = "extractVisibleEntities", constant = @Constant(classValue = LocalPlayer.class))

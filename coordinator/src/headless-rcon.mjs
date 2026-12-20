@@ -153,7 +153,6 @@ export class HeadlessRconClient {
         try { await mkdir(this.commandLock); break; }
         catch (error) {
           // Windows can report EPERM while another client's rmdir is pending.
-          // Retry lock acquisition within the existing command deadline.
           if (error.code !== 'EEXIST' && !(process.platform === 'win32' && error.code === 'EPERM')) throw error;
           if (Date.now() >= deadline) throw new RconError('RCON_LOCK_TIMEOUT', 'Timed out waiting for the run RCON command lock');
           await new Promise(resolve => setTimeout(resolve, 10));
@@ -185,8 +184,7 @@ export class HeadlessRconClient {
         const pending = this.pending.get(id);
         this.pending.delete(id); this.pending.delete(pending?.markerId);
         reject(new RconError('RCON_TIMEOUT', 'RCON command timed out'));
-        // A timed-out server command may still be emitting packets. Do not
-        // issue a new request on a stream whose command boundary is unknown.
+        // A timed-out server command may still be emitting packets: no new request on a stream whose command boundary is unknown.
         void this.close();
       }, timeoutMs);
       this.pending.set(id, { id, requestType: type, resolve, reject, timer, chunks: [], bytes: 0, truncated: false, markerId: null });

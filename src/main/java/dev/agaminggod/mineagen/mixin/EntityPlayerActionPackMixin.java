@@ -47,12 +47,12 @@ abstract class EntityPlayerActionPackMixin {
 	private void mineagen$applyAuthoredVehicleInputs(CallbackInfo callback) {
 		// Replaces Carpet's sneak-only 0.3 with the client's item-use, crouch/crawl and Swift Sneak scaling.
 		if (player instanceof EntityPlayerMPFake) {
-			// A lethal brink: crouch at its lip and hold a still stance against shoves (BrinkGuard).
+			// At a lethal brink: crouch at the lip and hold still against shoves.
 			BrinkGuard.Keys keys = ModelPlayerInputBridge.guard(player, forward, strafing, sneaking);
 			BrinkGuard.applySneak(player, keys);
-			// Carpet's held jump action set the jump key earlier this tick; a refused jump lets go of it before the move.
+			// Carpet's held jump set the jump key earlier this tick; a refused jump releases it before the move.
 			if (keys.jumpRefused()) player.setJumping(false);
-			// An airborne walk-back lowers a raised shield (ruling 15) before the move reads the item-use slowdown.
+			// An airborne walk-back lowers a raised shield before the move reads the item-use slowdown.
 			if (keys.lowerShield() && player.isUsingItem()) player.releaseUsingItem();
 			VanillaMoveInput.apply(player, keys.forward(), keys.strafe());
 			// Runs before this tick's move, so the collision and movement are last tick's, as on a client.
@@ -80,7 +80,7 @@ abstract class EntityPlayerActionPackMixin {
 		Supplier<Boolean> original = () -> ((EntityPlayerActionInvoker) (Object) action)
 				.mineagen$invokeTick(actionPack, actionType);
 		if (actionType != EntityPlayerActionPack.ActionType.ATTACK) return original.get();
-		// Null is Carpet's skipped-Action.tick result; onUpdate retains continuous actions until Action.done is true.
+		// Null is Carpet's skipped-Action.tick result; onUpdate keeps continuous actions until Action.done.
 		return CarpetActionArbitration.arbitrate(player,
 				() -> CarpetInputStateSink.tickAttack(player, action, original));
 	}

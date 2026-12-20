@@ -14,8 +14,7 @@ test('source preparation feeds the authenticated launcher and preserves isolated
   timeout: 120_000,
 }, () => {
   const fixture = mkdtempSync(path.join(process.env.G29_FIXTURE_PARENT ?? tmpdir(), 'g29-startup-'));
-  // Execute only the real properties AST statements: no installer, world copy,
-  // profile mutation or Java execution is needed to test this integration boundary.
+  // No installer, world copy, profile mutation or Java execution is needed to test this integration boundary.
   const script = String.raw`
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'

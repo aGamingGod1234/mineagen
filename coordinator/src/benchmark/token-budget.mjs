@@ -2,10 +2,7 @@ import { buildNativeEventInput } from '../dynamic-main.mjs';
 import { ModelObservationViews, encodeNativeEventInput } from '../model-fact-encoding.mjs';
 import { MINECRAFT_DYNAMIC_TOOLS, NATIVE_AGENT_INSTRUCTIONS, minecraftCapabilities, offeredMinecraftTools } from '../native-minecraft-tools.mjs';
 
-/**
- * Offline token-budget model for one native agent. Byte sizes come from the real builders and
- * encoders; tokens use the rough 4 bytes/token ratio of JSON-heavy English.
- */
+/** Byte sizes come from the real builders and encoders; tokens use the rough 4 bytes/token ratio of JSON-heavy English. */
 export const BYTES_PER_TOKEN = 4;
 
 export const MEASURED_SESSION = Object.freeze({
@@ -157,10 +154,7 @@ const BLOCK_TAGS = {
 	'minecraft:grass_block': ['#minecraft:mineable/shovel', '#minecraft:dirt', '#minecraft:animals_spawnable_on', '#minecraft:valid_spawn', '#minecraft:substrate_overworld', '#minecraft:sniffer_diggable_block'],
 };
 
-/**
- * A wake with the section mix of recorded wakes: a now header with plan, route and options, carried gear with its item
- * tags, fewer and tagged blocks, rather than the many plain blocks of representativeProgramWake.
- */
+/** A wake with the section mix of recorded wakes, rather than the many plain blocks of representativeProgramWake. */
 export function representativeRecordedWake(sequence = 1) {
 	const wake = representativeProgramWake(sequence);
 	const observation = wake.observation;
@@ -195,7 +189,6 @@ export function representativeRecordedWake(sequence = 1) {
 
 const bytes = (text) => Buffer.byteLength(typeof text === 'string' ? text : JSON.stringify(text), 'utf8');
 
-/** Measures the fixed per-call prefix and per-event input with the production builders and encoders. */
 export function measureTokenBudget({ agentsMarkdown = '', skillMarkdown = '' } = {}) {
 	const record = representativeRecord();
 	const raw = buildNativeEventInput(record, representativeProgramWake(1));
@@ -224,24 +217,17 @@ function measureMixedTerrain(record) {
 	return { mixedTerrainRawBytes: bytes(raw), mixedTerrainEncodedBytes: bytes(encodeNativeEventInput(raw)) };
 }
 
-/**
- * Per-hour model input under a simple context model: every call re-reads the fixed prefix plus the
- * conversation so far, which grows by each turn's event and tool results until it is compacted or rotated.
- */
+/** Every call re-reads the fixed prefix plus the conversation so far, which grows until it is compacted or rotated. */
 export function estimateHourlyTokens({ calls, turns, prefixTokens, eventTokens, toolResultTokens, toolResults, maxContextTokens }) {
 	const growthPerCall = (turns * eventTokens + toolResults * toolResultTokens) / calls;
 	const conversationCap = Math.max(0, maxContextTokens - prefixTokens);
-	// Conversation saw-tooths from 0 to the cap, so the average conversation is half the cap
-	// (or half of everything ever added, when the session never reaches the cap).
+	// Conversation saw-tooths from 0 to the cap, so the average conversation is half the cap.
 	const averageConversation = Math.min(conversationCap, calls * growthPerCall) / 2;
 	const averageContext = prefixTokens + averageConversation;
 	return { averageContextTokens: Math.round(averageContext), inputTokens: Math.round(calls * averageContext), newTokens: Math.round(calls * growthPerCall) };
 }
 
-/**
- * Replays a recorded per-call context series under context rotation: after a finished turn whose last call reached
- * `thresholdTokens` (and at least `minTurns` turns on the current thread), the next call starts from the prefix plus a carry-over.
- */
+/** After a finished turn whose last call reached `thresholdTokens` (and at least `minTurns` turns), the next call starts from the prefix plus a carry-over. */
 export function replayContextRotation({ calls, turnEnds, prefixTokens, carryOverTokens = 1_200, thresholdTokens = 64_000, minTurns = 3 }) {
 	const ends = new Set(turnEnds);
 	let previousRecorded = prefixTokens, context = 0, turnsOnThread = 0, freshThread = false, rotations = 0;

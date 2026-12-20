@@ -13,7 +13,7 @@
 
 import { copyOrder } from './room-batch-core.mjs';
 import { cardHash, cardProblems, judgeSequence, makeRule, stopped } from './sequential.mjs';
-import { readPairs, writeLock } from '../verdict.mjs';
+import { ROOM_FIELDS, readPairs, writeLock } from '../verdict.mjs';
 
 /**
  * Plays rooms copy by copy across the room groups (A.c1, B.c1, A.c2, B.c2, ... and the same for -rN names), keeping the
@@ -31,6 +31,8 @@ export function roomCardProblems(card, { arms, newArm, oldArm, rooms }) {
 		if (newArm === oldArm) problems.push('--new and --old name the same arm');
 	}
 	if (card.metric?.kind === 'time') problems.push('a room card judges pass or a count; time to a milestone is for checkpoint games');
+	// The room loader keeps only ROOM_FIELDS of a run, so verdict.mjs refuses a count on any other: refused here before play.
+	if (card.metric?.kind === 'count' && !ROOM_FIELDS.includes(card.metric.field ?? 'deaths')) problems.push(`a room card can count only ${ROOM_FIELDS.join(', ')} (metric.field ${card.metric.field}): room runs carry no other field yet; play it without --card`);
 	// A copy gives as many scored pairs as the smaller of the two compared arms plans (an @ROOM:ARM line plans its own).
 	const armPlanned = (room, arm) => room.plannedByArm?.[arm] ?? room.planned ?? 1;
 	const plannedPairs = rooms.reduce((total, room) => total + Math.max(1, Math.min(armPlanned(room, newArm), armPlanned(room, oldArm))), 0);

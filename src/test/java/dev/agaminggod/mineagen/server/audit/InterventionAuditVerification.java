@@ -140,7 +140,7 @@ public final class InterventionAuditVerification {
 			return audit;
 		};
 		int checks = 0;
-		// F1: a second start, a stop/start replacement, a goal change, steering or another agent is operator control.
+		// A second start, a stop/start replacement, a goal change, steering or another agent is operator control.
 		AgentInterventionAudit restart = running.get();
 		expect(restart.permits(Verdict.ALLOWED, path(dispatcher, "mineagen stop " + AGENT)), "stop is teardown");
 		expect(!restart.permits(InterventionAllowlist.classify(path(dispatcher, "mineagen start " + AGENT + " Enter the Nether; use the portal at 100 64 100")),
@@ -157,7 +157,7 @@ public final class InterventionAuditVerification {
 		expect(helper.report(agent).autonomy() == Autonomy.ASSISTED, "an additional agent is assisted");
 		expect(verdict(dispatcher, "mineagen steer " + AGENT + " go north") == Verdict.INTERVENTION && verdict(dispatcher, "mineagen resume " + AGENT) == Verdict.INTERVENTION, "mineagen steer and resume");
 		checks += 7;
-		// F2: forceload is setup only, released before play; anything else changes ticking chunks.
+		// Forceload is setup only, released before play; anything else changes ticking chunks.
 		AgentInterventionAudit loaded = running.get();
 		expect(!loaded.permits(Verdict.SETUP_ONLY, path(dispatcher, "forceload add 3200 3200")), "forceload during play");
 		expect(!loaded.permits(Verdict.TICKET_RELEASE, path(dispatcher, "forceload remove 3200 3200")), "release of a ticket the setup never took");
@@ -168,7 +168,7 @@ public final class InterventionAuditVerification {
 		expect(kept.report(agent).autonomy() == Autonomy.ASSISTED, "a setup ticket kept into play is assisted");
 		expect(verdict(dispatcher, "forceload query") == Verdict.ALLOWED && verdict(dispatcher, "forceload remove all") == Verdict.INTERVENTION, "forceload query/remove all");
 		checks += 5;
-		// F4: non-project data packs, mods or generation leave coverage partial.
+		// Non-project data packs, mods or generation leave coverage partial.
 		java.util.Map<String, java.util.Optional<String>> project = java.util.Map.of("minecraft", java.util.Optional.empty(), "fabric-api", java.util.Optional.empty(),
 				"fabric-networking-api-v1", java.util.Optional.of("fabric-api"), "mineagen", java.util.Optional.empty(), "bundled_lib", java.util.Optional.of("mineagen"), "carpet", java.util.Optional.empty());
 		expect(ContentBaseline.modGaps(project).isEmpty(), "project mods and their bundled jars");
@@ -199,13 +199,13 @@ public final class InterventionAuditVerification {
 		int checks = 0;
 		Path game = Path.of("/srv/arena").toAbsolutePath().normalize();
 		try {
-			// R1: Minecraft's own level folder resolution.
+			// Minecraft's own level folder resolution.
 			expect(StartupWorldProvenance.resolveWorldDirectory(game, null, new String[0]).equals(game.resolve("world")), "default level");
 			expect(StartupWorldProvenance.resolveWorldDirectory(game, "level-name=natural_7\n", new String[0]).equals(game.resolve("natural_7")), "level-name");
 			expect(StartupWorldProvenance.resolveWorldDirectory(game, "level-name=natural_7\n", new String[] {"--nogui", "--world", "run_9", "--universe", "worlds"}).equals(game.resolve("worlds/run_9")), "--world and --universe");
 			expect(StartupWorldProvenance.resolveWorldDirectory(game, null, new String[] {"--world=run_9"}).equals(game.resolve("run_9")), "--world=");
 			checks += 4;
-			// R1: the bytecode-ordered new-world startup (absent, then session.lock, datapacks/, level.dat, players/data/) is fresh.
+			// The new-world startup in bytecode order (absent, then session.lock, datapacks/, level.dat, players/data/) is fresh.
 			Path temp = java.nio.file.Files.createTempDirectory("arena-audit-world-");
 			try {
 				Path world = temp.resolve("world");
@@ -232,7 +232,7 @@ public final class InterventionAuditVerification {
 		} catch (java.io.IOException exception) {
 			throw new AssertionError("world provenance fixture failed", exception);
 		}
-		// R2: an exact mod set; a fabric- prefix is not membership.
+		// An exact mod set; a fabric- prefix is not membership.
 		java.util.Map<String, java.util.Optional<String>> mods = java.util.Map.of("minecraft", java.util.Optional.empty(), "fabric-api", java.util.Optional.empty(),
 				"fabric-lifecycle-events-v1", java.util.Optional.of("fabric-api"), "fabric-pearl-helper", java.util.Optional.empty(), "carpet", java.util.Optional.empty(),
 				"mineagen", java.util.Optional.empty(), "helper_lib", java.util.Optional.of("fabric-pearl-helper"));
@@ -240,7 +240,7 @@ public final class InterventionAuditVerification {
 		expect(ContentBaseline.packGaps(List.of("vanilla", "fabric", "fabric-lifecycle-events-v1", "fabric-pearl-helper"), ContentBaseline.allowedMods(mods)).equals(List.of("data pack fabric-pearl-helper")), "its pack");
 		expect(!ContentBaseline.modGaps(java.util.Map.of("fabric-api", java.util.Optional.of("fabric-pearl-helper"), "fabric-pearl-helper", java.util.Optional.empty())).isEmpty(), "a root id nested in a foreign mod");
 		checks += 3;
-		// R3: a visit recorded at join stays counted after the player leaves.
+		// A visit recorded at join stays counted after the player leaves.
 		UUID agent = UUID.randomUUID(), goal = UUID.randomUUID();
 		AgentInterventionAudit audit = baselined(new AgentInterventionAudit(1_000L, World.FRESH));
 		audit.otherPlayer("Visitor 1b2c");
@@ -252,16 +252,16 @@ public final class InterventionAuditVerification {
 	static int verifyInterventions(CommandDispatcher<CommandSourceStack> dispatcher) {
 		int checks = 0;
 		for (String command : new String[] {
-				// N1: context-changing and random selectors no longer need resolving.
+				// Context-changing and random selectors count without being resolved.
 				"execute positioned 100 64 0 run give @a[distance=..5] minecraft:ender_pearl 1", "execute positioned 100 64 0 run give @p minecraft:ender_pearl 1",
 				"give @r minecraft:ender_pearl 1",
-				// N2: a modifier id that reads like a query is still a mutation branch of the parsed tree.
+				// A modifier id that reads like a query is still a mutation branch of the parsed tree.
 				"attribute " + AGENT + " minecraft:max_health modifier add get 20 add_value",
 				"tp 0f3c2b1a-0000-4000-8000-000000000009 100 64 0", "kill 0f3c2b1a-0000-4000-8000-000000000009",
 				"team add helpers", "team join helpers " + AGENT, "team modify helpers friendlyFire false",
 				"execute summon minecraft:armor_stand run function minecraft:none", "execute store result block 0 64 0 Items[0].count int 1 run time query gametime",
 				"function minecraft:none",
-				// N9 and earlier rounds: anything else parsed counts, whatever its target.
+				// Anything else parsed counts, whatever its target.
 				"execute if entity @a[name=" + AGENT + "] run give Bob minecraft:ender_pearl 1", "advancement grant " + AGENT + " only minecraft:story/enter_the_nether",
 				"give " + AGENT + " minecraft:ender_pearl", "item replace block 0 64 0 container.0 with minecraft:ender_pearl 1", "time set day",
 				"gamemode creative " + AGENT, "mineagen summon-configured codex gpt-5.6-sol high priority creative " + AGENT, "mineagen takeover " + AGENT,
@@ -288,7 +288,7 @@ public final class InterventionAuditVerification {
 		expect(clean.autonomy() == Autonomy.AUTONOMOUS && clean.goalRevision() == 1L && clean.agentId().equals(agent), "clean goal is autonomous and bound to its revision");
 		expect(AgentInterventionAudit.format("Ana", clean).equals("audit=v2 agent=Ana agentId=" + agent + " goalRevision=1 goal=" + goal
 				+ " world=fresh coverage=complete interventions=0 autonomy=autonomous"), AgentInterventionAudit.format("Ana", clean));
-		// N6: an intervention before an agent existed still voids every later run in this server lifetime.
+		// An intervention before an agent existed still voids every later run in this server lifetime.
 		AgentInterventionAudit helped = baselined(new AgentInterventionAudit(1_000L, World.FRESH));
 		helped.intervention(new Intervention(1_500L, "Server", "setblock 0 64 0 minecraft:chest"));
 		helped.observeAgent(agent, 2_000L, 1L, goal, false, false);

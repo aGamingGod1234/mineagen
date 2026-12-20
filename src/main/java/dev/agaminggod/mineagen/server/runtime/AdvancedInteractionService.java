@@ -201,11 +201,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		return Math.max(1, (requestedCount + outputCount - 1) / outputCount);
 	}
 
-	/**
-	 * Clicks that fill {@code cells} cells of one ingredient with {@code crafts} items each, replaying the fill: a pickup
-	 * takes a whole slot, a left click places the carried stack when it fits the cell, otherwise one right click per
-	 * item, and what is left is put back. {@code stacks} are the slots holding the ingredient in pickup order.
-	 */
+	/** Clicks to fill {@code cells} cells of one ingredient with {@code crafts} items each, from {@code stacks} in pickup order. */
 	static int craftIngredientClicks(List<Integer> stacks, int cells, int crafts) {
 		return craftIngredientClicks(stacks, java.util.Collections.nCopies(Math.max(0, cells), crafts));
 	}
@@ -237,10 +233,8 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 	}
 
 	/**
-	 * Which of the ingredient's stacks to pick up next: each stack is tried first (the rest in slot order) and the one
-	 * whose fill of the remaining cells needs the fewest clicks wins; ties keep slot order, so the result is never worse
-	 * than taking the first stack. A stack that exactly fits a cell goes in with one click instead of one per item: with
-	 * [64, 16] logs for 16 crafts the 16-stack fills the cell in 2 clicks where the 64-stack needs 18.
+	 * Which stack to pick up next: the one whose fill needs the fewest clicks, ties in slot order. A stack that exactly
+	 * fits a cell goes in with one click instead of one per item.
 	 */
 	static int cheapestSourceIndex(List<Integer> stacks, List<Integer> cellNeeds) {
 		int best = -1;
@@ -258,10 +252,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		return best;
 	}
 
-	/**
-	 * Fill clicks with the {@link #cheapestSourceIndex cheapest} stack picked up first and the rest in slot order. The
-	 * craft re-chooses at every later pickup too, so this estimate is never below what it actually spends.
-	 */
+	/** Fill clicks with the cheapest stack first; the craft re-chooses at each pickup, so this never underestimates. */
 	static int plannedIngredientClicks(List<Integer> stacks, List<Integer> cellNeeds) {
 		int first = cheapestSourceIndex(stacks, cellNeeds);
 		if (first < 0) return craftIngredientClicks(stacks, cellNeeds);
@@ -402,8 +393,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 			TickResult existing = terminal.terminalResult();
 			if (existing != null) return existing;
 			if (elapsedTime == null) elapsedTime = new ElapsedTimeAccumulator(nowEpochMs);
-			// Work already committed (a craft whose result was taken) stays a success even if the agent dies or the
-			// deadline passes while the menu is still being closed.
+			// Committed work (a craft whose result was taken) stays a success even if the agent dies while the menu closes.
 			TickResult committed = committedResult();
 			if (committed != null && (!player.isAlive() || elapsedTime.advance(nowEpochMs) >= timeoutMs)) {
 				return finish(committed);
@@ -528,17 +518,9 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		}
 	}
 
-	/**
-	 * A one-move menu job paced the way a player does it: the screen opens and is shown for {@link #OPEN_TICKS},
-	 * the stack moves, the screen stays {@link #LINGER_TICKS}, then cleanup closes it. Done in a single tick, the
-	 * menu opened and closed between two POV snapshots, so a spectator saw items appear in a furnace or a tool
-	 * appear in the hand with no screen at all (play-test: every furnace_transaction and select_tool).
-	 */
+	/** A one-move menu job paced like a player's, so the open screen is visible to a spectator before and after the move. */
 	private abstract class PacedMenuTransaction extends Transaction {
-		/**
-		 * Same pacing as crafting: the opened screen is shown before the move and after it. The POV publisher
-		 * snapshots every tick, so 2 ticks is the least a spectator is guaranteed to see on each side of the move.
-		 */
+		/** The POV publisher snapshots every tick, so 2 ticks is the least a spectator is sure to see on each side of the move. */
 		static final int OPEN_TICKS = 2;
 		static final int LINGER_TICKS = 2;
 
@@ -553,10 +535,9 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 			super(player, request, arguments, timeoutMs);
 		}
 
-		/** Validates and opens the screen; returns a terminal result to stop before any move, else null. */
+		/** Validates and opens the screen; a non-null result stops before any move. */
 		abstract TickResult open();
 
-		/** The single exact move, run once while the screen is shown. */
 		abstract TickResult act();
 
 		/** False when the job needs no screen (a tool already on the hotbar is one number key). */
@@ -1005,10 +986,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		}
 	}
 
-	/**
-	 * A player's number key over an inventory slot: vanilla SWAP exchanges that stack with the hotbar slot, so an
-	 * occupied hotbar slot needs no empty space. Returns null once both stacks are observed exchanged.
-	 */
+	/** A player's number key over an inventory slot: vanilla SWAP exchanges it with the hotbar slot, occupied or not. */
 	public static TickResult swapIntoHotbar(ServerPlayer player, int sourceMenuSlot, int hotbarSlot) {
 		InventoryMenu menu = player.inventoryMenu;
 		if (!menu.getCarried().isEmpty()) return TickResult.failed("TRANSACTION_CONFLICT", "Safe transfer requires an empty carried stack");
@@ -1060,18 +1038,12 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 	}
 
 	/**
-	 * Crafts like a player instead of filling the grid through the recipe book in one tick: opens the inventory
-	 * (2x2) or the crafting table menu (3x3), moves each ingredient into the grid with ordinary slot clicks a few
-	 * ticks apart, shift-clicks the result out and closes the menu. Every step is a vanilla menu click on the
-	 * server, so a spectator mirroring the agent's menu watches the items move. Vanilla recipe placement is only
-	 * used as a same-tick dry run to learn which ingredient goes in which slot, and is undone before any click.
+	 * Crafts like a player: opens the 2x2 or 3x3 grid, moves each ingredient with paced vanilla slot clicks, shift-clicks
+	 * the result out and closes. Vanilla recipe placement is only a same-tick dry run, undone before any click.
 	 */
 	private final class CraftTransaction extends Transaction {
-		/** Ticks the opened, empty grid is shown before the first click. */
 		static final int OPEN_TICKS = 2;
-		/** Ticks between clicks: quick, but each item movement is readable. */
 		static final int CLICK_TICKS = 2;
-		/** Ticks the menu stays open after the result has been taken. */
 		static final int LINGER_TICKS = 2;
 
 		private enum Phase { START, FILL, LINGER }
@@ -1090,13 +1062,12 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		/** Menu slot index of each grid cell still to fill, mapped to the one ingredient vanilla chose for it. */
 		private final Map<Integer, ItemStack> pendingGrid = new LinkedHashMap<>();
 		private int carrySourceSlot = -1;
-		/** Crafts requested (output count rounded up), and how many the grid is filled for after the limits below. */
+		/** Crafts requested (output count rounded up); plannedCrafts is what the grid is filled for. */
 		private int requestedCrafts = 1;
 		private int plannedCrafts = 1;
 		/** Why fewer crafts than requested are planned; null when the whole request fits. */
 		private String craftLimit;
 		private TickResult committed;
-		/** Inventory, grid and cursor ownership when this transaction last finished a tick. */
 		private List<TransactionSnapshot.OwnedStack> ownershipAtLastTick;
 		/** Stacks this transaction dropped at the body because no inventory slot could take them, as vanilla does. */
 		private final List<TransactionSnapshot.OwnedStack> droppedAtBody = new ArrayList<>();
@@ -1109,14 +1080,11 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 
 		@Override
 		TickResult execute(long nowEpochMs) {
-			// Pickups land in the inventory between the craft's paced ticks (a player picks up items with a menu
-			// open too); only this transaction's own clicks must conserve ownership.
+			// A player picks up items with a menu open too; only this transaction's own clicks must conserve ownership.
 			if (placementGuard != null && ownershipAtLastTick != null) {
 				List<TransactionSnapshot.OwnedStack> held = heldOwnership();
 				if (menu != null && player.containerMenu != menu && !externalCloseAccounted) {
-					// Closed by someone else (the table broke, the server closed it): vanilla put the grid and cursor
-					// back and dropped at the body what did not fit. That loss is recorded as dropped at the body, not
-					// absorbed like a pickup, or the failure would claim the exact ownership was restored.
+					// Closed by someone else: vanilla dropped at the body what did not fit; record that, not a restored ownership.
 					externalCloseAccounted = true;
 					List<TransactionSnapshot.OwnedStack> lost = TransactionSnapshot.ownershipLost(ownershipAtLastTick, held);
 					droppedAtBody.addAll(lost);
@@ -1147,7 +1115,6 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 			}
 			if (ticks < nextActionTick) return TickResult.running();
 			if (phase == Phase.LINGER) {
-				// Leftovers (remainders, or the grid with a full inventory) go back now, so the result can say where.
 				returnMenuItems();
 				int dropped = droppedAtBody.stream().mapToInt(TransactionSnapshot.OwnedStack::count).sum();
 				return dropped == 0 ? committed : TickResult.succeeded(committed.reasonCode(), committed.message() + "; "
@@ -1212,10 +1179,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 			return planClicks(holder);
 		}
 
-		/**
-		 * Dry-runs vanilla recipe placement to learn the ingredient layout and validate one craft, then restores the
-		 * exact pre-placement menu in the same tick, before anything is sent or clicked.
-		 */
+		/** Dry-runs vanilla recipe placement for the ingredient layout, then restores the exact menu in the same tick. */
 		private TickResult planClicks(RecipeHolder<?> holder) {
 			CraftMenuSnapshot beforePlacement = CraftMenuSnapshot.capture(menu);
 			String reasonCode = null;
@@ -1280,12 +1244,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		private record Refusal(String code, String message) {
 		}
 
-		/**
-		 * Works out how many crafts the grid is filled for, as a player stacks the ingredients of several crafts
-		 * before taking the result once. The dry run holds one craft; the request may need more, limited by what the
-		 * inventory holds, a cell's stack size, the room for the result and the action's time budget. Fills
-		 * {@link #pendingGrid} with the items each cell still needs.
-		 */
+		/** How many crafts the grid is filled for, limited by the inventory, a cell's stack size, room for the result and the time budget. */
 		private Refusal planBatch(ItemStack output, CraftingInput input, CraftMenuSnapshot beforePlacement) {
 			requestedCrafts = craftsForRequest(output.getCount(), integer(arguments, "count"));
 			List<ItemStack> kinds = new ArrayList<>();
@@ -1326,8 +1285,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 				crafts = room;
 				limit = "the inventory has room for only " + craftsText(crafts);
 			}
-			// Clicking is paced like a player's, so a large batch needs a larger timeoutMs; do what fits. The clicks
-			// follow the real stacks: a whole stack goes in with one click, a longer one is counted out per item.
+			// Clicking is paced like a player's, so a large batch needs a larger timeoutMs; do what fits.
 			long budgetMs = timeoutMs * 3L / 4L;
 			int fitCrafts = crafts;
 			long fullBatchMs = craftFillMs(kinds, crafts, beforePlacement);
@@ -1338,7 +1296,6 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 			}
 			plannedCrafts = crafts;
 			craftLimit = crafts < requestedCrafts ? limit : null;
-			// Click order: every cell of one ingredient while it is carried, then the next ingredient.
 			for (Slot slot : gridSlots) {
 				if (!slot.hasItem() || pendingGrid.containsKey(slot.index)) continue;
 				for (Slot same : gridSlots) {
@@ -1363,8 +1320,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 						stacks.add(held.getCount());
 					}
 				}
-				// Budget with slot order, an upper bound on the cheaper planned fill: a pickup during pacing can merge into
-				// the exact-fit stack and make the planned fill as slow as slot order, so trimming must not count on it.
+				// Budget with slot order: a pickup during pacing can merge into the exact-fit stack and slow the planned fill.
 				clicks += craftIngredientClicks(stacks, kindCells, crafts);
 			}
 			return craftBatchMs(clicks);
@@ -1400,8 +1356,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 				int needed = next.getValue().getCount();
 				Slot cell = menu.getSlot(next.getKey());
 				int cellBefore = cell.getItem().getCount();
-				// One left click puts the whole carried stack in when the cell can take it all; otherwise a right
-				// click drops exactly one item, as a player counts out a short stack.
+				// A left click puts the whole carried stack in when it fits; otherwise a right click drops one item.
 				boolean wholeStack = carriedBefore <= needed;
 				int placed = wholeStack ? carriedBefore : 1;
 				click(next.getKey(), wholeStack ? 0 : 1, ContainerInput.PICKUP);
@@ -1446,7 +1401,6 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 					&& slot.getItem().getCount() < slot.getMaxStackSize(slot.getItem());
 		}
 
-		/** Vanilla placeItemBackInInventory, with the dropped remainder recorded for ownership accounting. */
 		private void returnToInventoryOrDrop(ItemStack stack) {
 			if (stack == null || stack.isEmpty()) return;
 			int fits = Math.min(stack.getCount(), inventoryRoom(player.getInventory(), stack));
@@ -1456,7 +1410,6 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 			ItemDropLedger.record(player, ItemDropLedger.Cause.MENU, McCompat.drop(player, stack, false, false));
 		}
 
-		/** Returns the cursor and grid to the inventory (or the body when full) before the menu closes. */
 		private void returnMenuItems() {
 			if (menu == null) return;
 			ItemStack carried = menu.getCarried();
@@ -1588,11 +1541,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 			return table ? 45 : 44;
 		}
 
-		/**
-		 * The player inventory slot to pick the ingredient up from: the stack that fills the remaining cells in the fewest
-		 * clicks, ties in slot order (the main inventory before the hotbar). Read from the live slots each pickup, so a
-		 * pickup during pacing is accounted for.
-		 */
+		/** The slot whose stack fills the remaining cells in the fewest clicks, read from the live slots at each pickup. */
 		private int findSource(ItemStack wanted, List<Integer> cellNeeds) {
 			List<Integer> slots = new ArrayList<>();
 			List<Integer> counts = new ArrayList<>();
@@ -1609,10 +1558,8 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		}
 
 		/**
-		 * The batch was trimmed to the deadline from the stacks at planning, but a pickup during the pacing can merge into
-		 * the exact-fit stack the plan counted on, so the rest is counted out per item and no longer fits. Before each
-		 * pickup the unfilled cells are re-planned from the live slots and the crafts not yet affordable are dropped; a
-		 * cell already holding more keeps its surplus, which goes back with the leftovers after the craft.
+		 * A pickup during pacing can merge into the exact-fit stack the plan counted on, so the fill no longer fits the
+		 * deadline; before each pickup the crafts not yet affordable are dropped.
 		 */
 		private void fitRemainingFillToDeadline() {
 			long budgetMs = timeoutMs * 3L / 4L;
@@ -1654,7 +1601,6 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 			return needs;
 		}
 
-		/** What a client click does on the server: one vanilla menu click, then the slot changes go out. */
 		private void click(int slotIndex, int button, ContainerInput input) {
 			menu.incrementStateId();
 			menu.clicked(slotIndex, button, input, player);
@@ -1721,10 +1667,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 			return phase == Phase.LINGER ? committed : null;
 		}
 
-		/**
-		 * A dead agent's inventory has already dropped as death loot, and vanilla close handling would put the
-		 * cursor and grid back into that inventory, where respawn discards them. Drop them at the body instead.
-		 */
+		/** A dead agent's inventory already dropped and respawn discards what vanilla close would put back, so drop it at the body. */
 		private void dropMenuItemsAtBody() {
 			if (menu == null) return;
 			ItemStack carried = menu.getCarried();
@@ -1748,7 +1691,6 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 			if (!player.isAlive()) dropMenuItemsAtBody();
 			else returnMenuItems();
 			if (table) return;
-			// Closing the inventory screen: vanilla returns the cursor and any grid items to the inventory.
 			AgentInventoryView.close(player);
 			if (placementAttempted) player.inventoryMenu.removed(player);
 		}
@@ -2188,10 +2130,8 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 	}
 
 	/**
-	 * The main-hand click that opens or toggles the block (a menu, a door), made upright. Crouched with an item in either
-	 * hand, vanilla skips the block's own use (secondary use), so a still body the brink guard crouched beside lava or a
-	 * lethal drop never opened its table or furnace: MENU_OPEN_REJECTED every try (b13 chain-gate-6, a lava shore). A
-	 * player lets go of shift to open it; the click is within this tick, so the body takes no step uncrouched.
+	 * The main-hand use of the block, made upright: crouched with an item in hand, vanilla skips the block's own use, so
+	 * a body the brink guard crouched could never open its table. The click is within this tick, so no step is uncrouched.
 	 */
 	static InteractionResult uprightUse(ServerPlayer player, ServerLevel level, BlockHitResult hit) {
 		if (!player.isShiftKeyDown()) return player.gameMode.useItemOn(player, level, player.getMainHandItem(), InteractionHand.MAIN_HAND, hit);

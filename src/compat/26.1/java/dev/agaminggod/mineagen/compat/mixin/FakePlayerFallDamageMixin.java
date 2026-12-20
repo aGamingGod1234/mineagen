@@ -14,11 +14,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Carpet 26.1 overrides checkFallDamage on its fake player to call Entity.doCheckFallDamage, which calls
- * checkFallDamage again: the two recurse until the server dies with a StackOverflowError ("Ticking player") as soon
- * as a fake player's fall check runs, which FakePlayerFallAuthorityMixin makes happen on every move. Carpet 26.2 and
- * later dropped that override, so on 26.1 the fake player now takes vanilla's ServerPlayer fall handling instead,
- * the same as on 26.2 and 26.3.
+ * Carpet 26.1's fake player checkFallDamage and Entity.doCheckFallDamage call each other until a StackOverflowError,
+ * once FakePlayerFallAuthorityMixin runs the check; this uses vanilla's ServerPlayer handling, as 26.2+ does.
  */
 @Mixin(EntityPlayerMPFake.class)
 abstract class FakePlayerFallDamageMixin extends ServerPlayer {

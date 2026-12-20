@@ -11,7 +11,7 @@ public final class HotbarSwapTargetVerification {
 	}
 
 	public static int verify() {
-		// The 6 Dec End game: tools and blocks on 0-7, the held water bucket on 8, end stone coming in from the pack.
+		// An End-game hotbar: tools and blocks on 0-7, the held water bucket on 8, end stone coming in from the pack.
 		int[] endGame = {TOOL, TOOL, TOOL, TOOL, OTHER, OTHER, OTHER, OTHER, WATER_BUCKET};
 		check(4, HotbarSwapTarget.slot(8, endGame), "a block swapped in while the bucket is held lands on a plain item, not the bucket");
 		check(2, HotbarSwapTarget.slot(2, endGame), "with anything else held the swap stays on the selected slot");

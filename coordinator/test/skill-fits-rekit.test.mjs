@@ -8,8 +8,7 @@ import { ObservedMemoryStore } from '../src/observed-memory-store.mjs';
 process.env.MINEAGEN_FOOD_FLOOR = 'off';
 process.env.MINEAGEN_NETHER_KIT = 'off';
 
-// A death past the portal stage (a lit frame or a Nether visit) takes the kit, and the route asks for it again
-// (tools, iron pickaxe, shield, armour, food when hungry) before it sends the respawn back through the portal.
+// A death past the portal stage takes the kit; the route asks for it again before sending the respawn back through the portal.
 
 const sample = (items, { dimension = 'minecraft:overworld', health = 20, foodLevel } = {}) => ({ ready: true, observedAtEpochMs: 10,
 	position: { x: 0, y: 64, z: 0 }, player: { health, ...(foodLevel === undefined ? {} : { foodLevel }) }, world: { dimension },
@@ -38,20 +37,16 @@ test('the Nether kit route continues the after-death rebuild through all four ar
 });
 
 test('a respawn after a Nether death with a known portal re-kits before the portal return', () => {
-	// No death: the empty-handed respawn is sent straight back ("active portal needs no iron pick").
 	assert.match(route([], { died: false }), RETURN);
-	// After a death: the kit rows in route order, each tagged as the re-kit.
 	assert.equal(route([]), 'usual next step: obtain wooden_pickaxe (no tools yet; re-kit after a death)');
 	assert.match(route([['wooden_pickaxe', 1]]), /^usual next step: obtain stone_pickaxe \(wooden pickaxe, no stone tools; re-kit after a death\)$/);
 	assert.match(route([['stone_pickaxe', 1], ['furnace', 1]]), /^usual next step: obtain iron_pickaxe \(stone tools, no iron yet; re-kit after a death\)$/);
-	// Past the iron pickaxe: the shield, then the armour.
 	assert.equal(route(TOOLS), 'usual next step: obtain shield, then equip_item it to offhand (iron 0 held, shield takes 1; re-kit after a death)');
 	assert.match(route([...TOOLS, ['shield', 1]]), /^usual next step: equip_item shield to offhand \(.*re-kit after a death\)$/);
 	// The armour mines its own iron: the lost buckets and light are not kept back for (a lit portal needs neither).
 	assert.equal(route([...TOOLS, SHIELD]), 'usual next step: obtain iron_chestplate, then equip_item it to chest (iron 0 held; iron_chestplate takes 8, no chest armour worn; re-kit after a death)');
 	assert.match(route([...TOOLS, SHIELD, ARMOUR[0]]), /^usual next step: obtain iron_boots, then equip_item it to feet \(iron 0 held; iron_boots takes 4/);
 	assert.match(route([...TOOLS, SHIELD, ['iron_boots', 1]], {}), /^usual next step: equip_item iron_boots to feet/);
-	// The whole kit back on: the portal return.
 	assert.match(route([...TOOLS, SHIELD, ...ARMOUR]), RETURN);
 	// A keepInventory-style respawn (or drops recovered) has nothing to re-kit.
 	assert.match(route([['diamond_pickaxe', 1], SHIELD, ['diamond_chestplate', 1, 'chest'], ['golden_boots', 1, 'feet']]), RETURN);
@@ -59,7 +54,6 @@ test('a respawn after a Nether death with a known portal re-kits before the port
 
 test('without a known portal the rebuild goes on past the iron pickaxe to the shield and armour after a death', () => {
 	const none = { memory: null };
-	// No death: the rebuild stops at the iron pickaxe.
 	assert.match(route([], { ...none, died: false }), /rebuild after the Nether visit/);
 	assert.doesNotMatch(route(TOOLS, { ...none, died: false }), /shield|chestplate|re-kit/);
 	assert.match(route([], none), /^usual next step: obtain wooden_pickaxe \(no tools yet; re-kit after a death\)$/);
@@ -81,11 +75,9 @@ test('food on a re-kit is the hunger check the portal return makes, not the cook
 	const cow = { ...sample([]), entities: [{ type: 'minecraft:cow', distance: 6, alive: true }] };
 	assert.equal(routeLine({ observation: cow, known: visitedNether(), memory: portalMemory, diedSincePortal: true, evaluate: evaluatePlanCheck }),
 		'usual next step: obtain wooden_pickaxe (no tools yet; re-kit after a death)');
-	// Hungry with no food: the spawn food row first, then food on the way of each later kit step.
 	assert.match(route([], { foodLevel: 10 }), /^usual next step: obtain beef count 4 .*re-kit after a death\)$/);
 	const hungry = route(TOOLS, { foodLevel: 10 });
 	assert.match(hungry, /^usual next step: obtain shield, then equip_item it to offhand; low hunger\/health, food 0 held: obtain cooked_beef on the way \(.*re-kit after a death\)$/);
-	// The kit back on while hungry: the portal return says to recover first.
 	assert.match(route([...TOOLS, SHIELD, ...ARMOUR, ['apple', 2]], { foodLevel: 10 }), /return via known Overworld portal.*low health\/hunger, food 2 held: recover first/);
 });
 
@@ -112,7 +104,6 @@ test('portalDeathMark: set at the portal stage, refreshed alive in the Nether, n
 	assert.equal(portalDeathMark(null, undefined, nether, emptyKnown()), null);
 });
 
-// The production path: the live view counts the death and hands it to the route line in the wake header.
 const record = (agentId) => ({ agentId, currentGoal: 'beat the game', goalRevision: 1,
 	currentGoalSpec: { predicate: { type: 'entity_killed_by_agent', entityType: 'minecraft:ender_dragon', afterGoalStart: true } } });
 const live = (tick, items, { dimension = 'minecraft:overworld', worldId = 'w', ...extra } = {}) => ({ ...sample(items, { dimension }), observedAtEpochMs: tick * 50,
@@ -134,13 +125,11 @@ test('live view: a Nether death and an empty Overworld respawn get the re-kit, n
 	// A queued wake built from a sample before the death states that sample's route (its own death count).
 	assert.doesNotMatch(views.continuity(r, { observation: first }).route, /re-kit/);
 	assert.match(await step(live(410, TOOLS)), /^usual next step: obtain shield.*re-kit after a death\)$/);
-	// Kit back on: the walk back; alive in the Nether: the death is settled; home alive with nothing: no re-kit.
 	assert.match(await step(live(500, FULL)), /return via known Overworld portal at 30,-20,7/);
 	await step(live(600, FULL, { dimension: 'minecraft:the_nether' }));
 	// A wake queued from the empty-handed respawn and delivered after re-entry keeps that sample's mark: still the re-kit.
 	assert.match(views.continuity(r, { observation: respawn }).route, /re-kit after a death\)$/);
 	assert.match(await step(live(700, [])), /return via known Overworld portal at 30,-20,7/);
-	// A second death (in the Overworld this time) brings it back again.
 	await step(corpse(800, 'minecraft:overworld'));
 	assert.match(await step(live(900, [])), /re-kit after a death\)$/);
 });

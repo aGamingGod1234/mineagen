@@ -10,10 +10,8 @@ const ARMOR_SLOTS = new Set(['head', 'chest', 'legs', 'feet']);
 const count = rows => rows.reduce((sum, row) => sum + row.count, 0);
 const short = id => id.replace(/^(#?)minecraft:/, '$1');
 // Where the player is or what it saw; spawn, respawn or a chance sighting can make these true without earlier steps.
-// A respawn point too: the bed set before the portal also satisfies a later "bed before the End" step.
 const PRESENCE = new Set(['in', 'visited', 'seen', 'y', 'lava', 'near', 'spawn']);
-// No spawn or respawn puts a player in the Nether or the End: standing there proves a portal chain was done. A past
-// visit seen from elsewhere stays presence-only: after a death the player is back in the Overworld without that chain.
+// No spawn or respawn puts a player in the Nether or the End: standing there proves a portal chain was done.
 const FAR_SIDE = new Set(['minecraft:the_nether', 'minecraft:the_end']);
 const presence = (term, here) => PRESENCE.has(term.type) && !(['in', 'visited'].includes(term.type) && FAR_SIDE.has(term.id) && term.id === here);
 const MAX_REMEMBERED = 16, MAX_POOL_CELLS = 32;
@@ -36,8 +34,7 @@ export function parsePlanCheck(check) {
   // A tag overlaps item IDs and other tags, so its observed count cannot be summed with them without counting a stack twice.
   if (m && m[1].includes('#') && m[1].includes('|')) fail(`a #tag stands alone in its term ${JSON.stringify(term)}`);
   if (m && m[1].split('|').every(id => id.length <= 128) && Number.isSafeInteger(Number(m[2])) && Number(m[2]) <= 2147483647) return { type: 'has', ids: m[1].split('|'), count: Number(m[2]), raw: term };
-  // Stage outcomes inside a long step: depth reached, a still lava pool seen up close, a portal frame's obsidian or
-  // light, and End crystals still standing. Each reads observed facts only.
+  // Stage outcomes inside a long step; each reads observed facts only.
   m = term.match(/^y(<=|>=)(-?[0-9]{1,4})$/);
   if (m && Math.abs(Number(m[2])) <= 2048) return { type: 'y', op: m[1], value: Number(m[2]), raw: term };
   m = term.match(/^lava:([1-9]|[12][0-9]|3[0-2])$/);
@@ -49,8 +46,7 @@ export function parsePlanCheck(check) {
   if (term === 'spawn:bed') return { type: 'spawn', raw: term };
   m = term.match(/^crystals<=([0-9]{1,2})$/);
   if (m) return { type: 'crystals', value: Number(m[1]), raw: term };
-  // An item held in the off hand (slot "offhand" in observed inventory rows): a shield there stays up while the main hand
-  // mines and fights; carried in the inventory it does nothing.
+  // A shield in the off hand stays up while the main hand mines and fights; carried in the inventory it does nothing.
   m = term.match(new RegExp(`^offhand:(${ID})$`));
   if (m && m[1].length <= 128) return { type: 'offhand', id: m[1], raw: term };
   m = term.match(/^worn:(leather|copper|golden|chainmail|iron|diamond|netherite)\+([1-4])$/);
@@ -106,10 +102,7 @@ export function rememberPlanFacts(known, observation) {
  return changed;
 }
 
-/**
- * A walk that stopped on sight of a spawner (travel_to stopWhenSeen) reports it only in its result: the body saw it, so
- * the plan keeps it even when no observation carried the block before the next fight began.
- */
+/** A walk that stopped on sight of a spawner reports it only in its result: the body saw it, so the plan keeps it. */
 export function rememberSeenResult(known, receipt, dimension) {
  if (receipt?.state !== 'SUCCEEDED' || receipt.reasonCode !== 'TARGET_SEEN' || typeof receipt.message !== 'string' || typeof dimension !== 'string') return false;
  const m = /^(minecraft:[a-z0-9_]+) seen at (-?\d+),(-?\d+),(-?\d+)/.exec(receipt.message);
@@ -156,15 +149,13 @@ function restoreSpawn(v) {
  return null;
 }
 
-// A look that sees none of a lit frame's inside (edge-on, from behind, from above) reads it as unlit with its hidden obsidian
-// missing. That is "not seen", not "gone out": the remembered lit row stays until a look sees the inside or a gap.
+// A look that sees none of a lit frame's inside (edge-on, from behind, from above) reads it as unlit: that is "not seen", not "gone out".
 function unseenFromHere(f) {
  const inside = Array.isArray(f.interior) && f.interior.every(Number.isSafeInteger) ? f.interior[0] * f.interior[1] : null;
  return inside !== null && inside > 0 && f.unseenInterior === inside && !(f.blocked?.length)
   && (Array.isArray(f.missing) ? f.missing : []).every(c => c?.[3] === 'unseen');
 }
 
-/** Spawners, still lava pools and portal frames in view, and the End crystal tally: facts the stage checks read. */
 function rememberStageFacts(known, o, dimension) {
  let changed = false;
  known.lavaPools ??= []; known.frames ??= []; known.crystals ??= null;
@@ -285,7 +276,6 @@ export function evaluatePlanCheck(check, observation, known) {
 
 // ServerObservationCollector sums each held stack's tags into tagCounts and keeps the first 128 sorted entries.
 const MAX_TAG_COUNT_ENTRIES = 128;
-/** The observed count of held items in a tag; null when the observation does not report it. */
 function tagCount(o, tag) {
  if (deadSample(o)) return 0;
  const counts = o.inventory?.tagCounts;
@@ -305,8 +295,7 @@ export function planProgress(plan) {
   for (const parent of s.dependsOn) visit(parent, later, visited);
  };
  for (const s of plan.steps) if (s.status === 'complete') for (const parent of s.dependsOn) visit(parent, s.id);
- // A manual step without a check can never be proven, so it does not hold back the steps after it once its own
- // prerequisites hold (rods after "cover" once the spawner is seen).
+ // A manual step without a check can never be proven, so it does not hold back the steps after it once its own prerequisites hold.
  const satisfied = (id, seen = new Set()) => {
   const s = byId.get(id);
   if (s?.status === 'complete' || skipped.has(id)) return true;

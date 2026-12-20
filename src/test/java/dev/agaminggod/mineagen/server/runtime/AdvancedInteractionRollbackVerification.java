@@ -332,11 +332,7 @@ public final class AdvancedInteractionRollbackVerification {
 		assertEquals(1, count(lingering, Items.WOODEN_PICKAXE), "and the pickaxe is kept");
 	}
 
-	/**
-	 * Directional placement used to write the facing yaw in the placing tick (a north piston from a view facing
-	 * north snapped the camera 170 degrees). Now the needed look is found by same-tick prediction (rotation
-	 * restored), reached through the same eased steps and AimGate as every other aim, and eased back afterwards.
-	 */
+	/** Directional placement finds its facing look by same-tick prediction, eases there through AimGate and eases back. */
 	private static void verifyHorizontalFacingPlacement(ComponentBindings components) {
 		Fixture fixture = craftFixture();
 		// A plain support: the fixture world is otherwise all crafting tables, which are sneak-clicked to place against.
@@ -490,7 +486,7 @@ public final class AdvancedInteractionRollbackVerification {
 				net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState(), 0.0F, 1.0F) == null, "an instant block needs no advice");
 	}
 
-	/** O19: the stack that exactly fills the cell is used first, whatever its slot, so stack order costs no ticks. */
+	/** The stack that exactly fills the cell is used first, whatever its slot, so stack order costs no ticks. */
 	private static void verifyCraftSourceOrder(ComponentBindings components) {
 		components.stack(Items.OAK_PLANKS, 1, 0);
 		int[] ticks = new int[2];
@@ -1018,15 +1014,11 @@ public final class AdvancedInteractionRollbackVerification {
 		throw new AssertionError("transaction did not finish within 200 ticks");
 	}
 
-	/**
-	 * b13 chain-gate-6: at a lava pool shore the brink guard crouched the still body, and every craft_table at the table it
-	 * had just placed failed MENU_OPEN_REJECTED, because a crouched click with an item in hand is vanilla's secondary use.
-	 * The menu click is made upright, and the crouch is back once the click is done.
-	 */
+	/** A crouched click with an item in hand is vanilla's secondary use, so menus open upright and the crouch returns after. */
 	private static void verifyCrouchedBodyOpensMenus(ComponentBindings components) {
 		components.stack(Items.STICK, 1, 0);
 		components.stack(Items.WOODEN_PICKAXE, 1, 59);
-		// The main hand is the selected hotbar slot, so the planks in slot 0 are held, as an item in hand was live.
+		// The main hand is the selected hotbar slot, so the planks in slot 0 are held.
 		Fixture control = withPlayerHand(craftFixture());
 		control.inventory().setItem(0, components.stack(Items.OAK_PLANKS, 3, 0));
 		control.player().setShiftKeyDown(true);
@@ -1216,8 +1208,7 @@ public final class AdvancedInteractionRollbackVerification {
 		fixture.player().fixtureLevel.targetEntity = furnace;
 		furnace.setItem(0, components.stack(Items.RAW_IRON, 8, 0));
 		var data = furnace.mineagen$getFurnaceData(); data.set(0, 1600); data.set(3, 200);
-		// 26.3 resolves burn ticks from datapack number providers (halved by the fast_cooking block condition), which
-		// this bootstrap-only fixture has not loaded; the vanilla table stands in for them.
+		// 26.3 burn ticks come from datapack number providers this bootstrap-only fixture lacks; the vanilla table stands in.
 		var vanillaFuel = java.util.Map.of(Items.COAL, 1600, Items.CHARCOAL, 1600, Items.LAVA_BUCKET, 20000, Items.BLAZE_ROD, 2400);
 		for (var item : java.util.List.of(Items.COAL, Items.CHARCOAL, Items.LAVA_BUCKET, Items.BLAZE_ROD)) {
 			ItemStack fuel = components.stack(item, 1, 0);
@@ -1386,7 +1377,6 @@ public final class AdvancedInteractionRollbackVerification {
 		}
 	}
 
-	/** Starts a table pickaxe craft with five planks and ticks until the plank stack is on the cursor. */
 	private static ServerTransactionAdapter.ActiveTransaction pickaxeWithPlanksCarried(ComponentBindings components, Fixture fixture) {
 		fixture.inventory().setItem(0, components.stack(Items.OAK_PLANKS, 5, 0));
 		fixture.inventory().setItem(1, components.stack(Items.STICK, 2, 0));

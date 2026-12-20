@@ -17,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Observe the actual write, including callers that bypass Level.setBlock. */
+/** Observes the actual write, including callers that bypass Level.setBlock. */
 @Mixin(LevelChunk.class)
 abstract class LevelChunkMutationRevisionMixin implements ChunkMutationRevisionAccess {
 	@Unique
@@ -49,7 +49,7 @@ abstract class LevelChunkMutationRevisionMixin implements ChunkMutationRevisionA
 			if (section >= 0 && section < sectionCount) {
 				if (mineagen$sectionRevisions == null) mineagen$sectionRevisions = new long[sectionCount];
 				mineagen$sectionRevisions[section]++;
-				// Generation's own fix-ups (fences joining, stairs shaping) are not changes made after the world was generated.
+				// Generation's own fix-ups (fences joining, stairs shaping) are not later changes.
 				if (!mineagen$postProcessing && !mineagen$changesOverflowed) {
 					int local = ((position.getY() & 15) << 8) | ((position.getZ() & 15) << 4) | (position.getX() & 15);
 					if (mineagen$recordSectionChange(section, sectionCount, local)) {

@@ -1,6 +1,4 @@
-// clock.thinkFreeze (default off, a measurement arm): freezes the world with vanilla `/tick freeze` while the model is
-// thinking and the body stands idle. Only idle waits freeze: vanilla freeze keeps players ticking.
-// RCON from MINEAGEN_RCON_PORT and MINEAGEN_RCON_PASSWORD(_FILE), else ARENA_HEADLESS_RCON_PORT, else server.properties.
+// clock.thinkFreeze: freezes the world with `/tick freeze` while the model thinks; only idle waits freeze, as vanilla freeze keeps players ticking.
 import { readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { HeadlessRconClient } from './headless-rcon.mjs';
@@ -12,7 +10,6 @@ export const thinkFreezeEnabled = (environment = process.env) => getSwitch('cloc
 const DEFAULT_MAX_FREEZE_MS = 180_000;
 const DEFAULT_POLL_MS = 500;
 
-/** RCON host, port and password for the server that runs this coordinator, or null when none can be found. */
 export async function findServerRcon({ environment = process.env, pid = process.ppid, readText = (file) => readFile(file, 'utf8'), cwdOf = (id) => readlink(`/proc/${id}/cwd`), parentOf = parentPid } = {}) {
 	const port = Number(environment.MINEAGEN_RCON_PORT);
 	if (Number.isInteger(port) && port > 0) {
@@ -21,8 +18,7 @@ export async function findServerRcon({ environment = process.env, pid = process.
 	}
 	const headlessPort = Number(environment.ARENA_HEADLESS_RCON_PORT);
 	if (Number.isInteger(headlessPort) && headlessPort > 0 && typeof environment.ARENA_AGENT_BRIDGE_SECRET === 'string' && environment.ARENA_AGENT_BRIDGE_SECRET !== '') {
-		// The run's own RCON clients take this lock around each command (the server shares one response buffer across
-		// RCON clients), so a freeze sent without it could swap replies with the runner's sample reads.
+		// The server shares one response buffer across RCON clients, so a freeze sent without this lock could swap replies with the runner's reads.
 		const trace = environment.ARENA_HEADLESS_TRACE_PATH;
 		return { host: '127.0.0.1', port: headlessPort, password: environment.ARENA_AGENT_BRIDGE_SECRET, source: 'headless run', ...(trace ? { commandLock: path.join(path.dirname(trace), 'rcon-command.lock') } : {}) };
 	}
@@ -38,7 +34,6 @@ export async function findServerRcon({ environment = process.env, pid = process.
 	return null;
 }
 
-/** enable-rcon, rcon.port and rcon.password from server.properties text, or null when RCON is off or incomplete. */
 export function parseRcon(text) {
 	const props = new Map();
 	for (const line of String(text).split(/\r?\n/)) {
@@ -58,10 +53,7 @@ async function parentPid(id, readText) {
 	return Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
 }
 
-/**
- * Keeps the world frozen exactly while wanted() holds; only the newest wish is sent. A freeze longer than maxFreezeMs
- * unfreezes and stays off until wanted() has turned false once, so a stuck turn never stops the world.
- */
+/** A freeze longer than maxFreezeMs unfreezes and stays off until wanted() has turned false once, so a stuck turn never stops the world. */
 export class ThinkFreeze {
 	#send; #wanted; #now; #trace; #maxFreezeMs; #pollMs; #setInterval; #clearInterval;
 	#frozen = false; #frozenAt = null; #timedOut = false; #chain = Promise.resolve(); #timer = null; #stopped = false;
@@ -76,7 +68,7 @@ export class ThinkFreeze {
 	get frozen() { return this.#frozen; }
 	get totals() { return { ...this.#totals, ...(this.#frozen ? { frozenNowMs: this.#now() - this.#frozenAt } : {}) }; }
 
-	/** Starts the poll that follows wanted(); unfreezes first in case a previous coordinator left the world frozen. */
+	/** Unfreezes first in case a previous coordinator left the world frozen. */
 	start() {
 		this.#queue(false, 'start', { force: true });
 		this.#timer = this.#setInterval(() => this.update(), this.#pollMs);
@@ -100,7 +92,6 @@ export class ThinkFreeze {
 	/** Unfreezes (if frozen) and resolves once sent: call before the body acts. */
 	release(reason = 'tool') { return this.#queue(false, reason); }
 
-	/** Stops following and leaves the world running. */
 	async stop() {
 		this.#stopped = true;
 		if (this.#timer !== null) this.#clearInterval(this.#timer);
@@ -134,7 +125,6 @@ export class ThinkFreeze {
 	}
 }
 
-/** A ThinkFreeze that talks to this coordinator's server over RCON, or null (with the reason traced) when none is found. */
 export async function createServerThinkFreeze({ wanted, trace = () => {}, environment = process.env, find = findServerRcon, Client = HeadlessRconClient, ...options }) {
 	const rcon = await find({ environment });
 	if (rcon === null) { trace('think_freeze_unavailable', { reason: 'no RCON settings found' }); return null; }

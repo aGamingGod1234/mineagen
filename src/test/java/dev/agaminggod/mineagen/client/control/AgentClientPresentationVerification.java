@@ -112,10 +112,7 @@ public final class AgentClientPresentationVerification {
 		return 26 + verifyBoatRail();
 	}
 
-	/**
-	 * The mission board's Runs on rail in every boat state: signed out, signed in and idle, starting, running and
-	 * stopping, plus a client that does not host the world. Every key it can show exists in the English file.
-	 */
+	/** The Runs on rail in every boat state, and on a client that does not host the world; every key it shows is translated. */
 	private static int verifyBoatRail() {
 		int assertions = 0;
 		BoatAccount.Settings local = new BoatAccount.Settings(false, false);

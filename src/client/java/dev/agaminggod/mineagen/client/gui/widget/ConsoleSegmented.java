@@ -19,10 +19,7 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import com.mojang.blaze3d.platform.InputConstants;
 
-/**
- * A row of mutually exclusive choices with a highlight that slides to the chosen one. Every option stays visible,
- * so short ranked lists (thinking depth, speed, game mode) read at a glance instead of hiding behind arrows.
- */
+/** Exclusive choices with a sliding highlight; every option stays visible, so short ranked lists read at a glance. */
 public final class ConsoleSegmented<T> extends AbstractWidget implements ConsoleFocusTarget {
 	private final Font font;
 	private final String label;
@@ -77,7 +74,7 @@ public final class ConsoleSegmented<T> extends AbstractWidget implements Console
 		}
 	}
 
-	/** Whether every option's label fits its segment; callers fall back to a cycle control when it doesn't. */
+	/** Callers fall back to a cycle control when a label doesn't fit its segment. */
 	public static <T> boolean fits(Font font, int width, List<T> values, Function<T, String> formatter) {
 		if (values.isEmpty()) return true;
 		float segment = (width - 4) / (float) values.size();

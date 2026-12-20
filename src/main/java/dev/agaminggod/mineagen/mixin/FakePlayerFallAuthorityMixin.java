@@ -9,13 +9,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Slice;
 
 /**
- * Gives Carpet fake players server-side fall damage again.
- *
- * <p>Entity.move only calls checkFallDamage when the instance is locally authoritative, and Player reports
- * itself as client-authoritative, so on the server a player's fall distance only comes from the client's
- * movement packet. A Carpet fake player has no client: its physics run in Entity.move on the server, so the
- * check never ran and every fall was free. The server is the authority for these bodies, so open just this
- * one gate for them; the rest of the player's authority model is left unchanged.
+ * Gives Carpet fake players server-side fall damage. Entity.move checks falls only where the entity is authoritative,
+ * and a player is client-authoritative; a fake player has no client, so this one gate opens for it.
  */
 @Mixin(Entity.class)
 abstract class FakePlayerFallAuthorityMixin {

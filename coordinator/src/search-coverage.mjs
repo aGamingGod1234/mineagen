@@ -1,5 +1,4 @@
-// Bounded per world+dimension record of where the player stood, what it saw and which surveys it completed.
-// It holds facts only; the model reads them through exploreFrontier and survey and chooses every destination.
+// It holds facts only; the model chooses every destination.
 import { deadSample } from './fact-provenance.mjs';
 
 export const SECTOR_SIZE = 16;
@@ -7,19 +6,16 @@ export const HEADINGS = Object.freeze(['S', 'SW', 'W', 'NW', 'N', 'NE', 'E', 'SE
 const LIMITS = Object.freeze({ trail: 128, seen: 256, looks: 32, sightings: 48, withdrawn: 128, placed: 256 });
 // A built row names its nearest seen block and its seen horizontal extent: its blocks lie within that extent plus this.
 const BUILT_SLACK = 2;
-// Caves, veins and lava share this bound, with room shared by kind and ore material so frequent sightings cannot
-// erase the only observed source of another material. They never evict structures and villages on insertion.
+// Room is shared by kind and ore material so frequent sightings cannot erase the only observed source of another material.
 const TRANSIENT_SIGHTINGS = 24;
 const TRANSIENT = new Set(['cave', 'vein', 'lava', 'mob']);
 // Mobs that are themselves an item source, remembered where they were seen: blazes hover near their fortress spawner.
 const SOURCE_MOBS = new Set(['minecraft:blaze', 'minecraft:enderman']);
 const SPAWNER = 'minecraft:spawner';
-// Biomes a need goes back to, from a survey row or the biome the body stands in: endermen are the warped forest's usual
-// mob (pearls). One row per 32-block cell, at most MAX_BIOME_SIGHTINGS, so a long walk cannot push out a fortress.
+// Endermen are the warped forest's usual mob (pearls). One row per 32-block cell, at most MAX_BIOME_SIGHTINGS, so a long walk cannot push out a fortress.
 export const REMEMBERED_BIOMES = new Set(['minecraft:warped_forest']);
 const MAX_BIOME_SIGHTINGS = 4;
-// Points of interest villages generate: a bell, beds and villager workstations. One alone is no village (a player
-// places beds and workstations too); need options decide what a group of them shows.
+// One alone is no village (a player places beds and workstations too); need options decide what a group of them shows.
 export const VILLAGE_POI = /(^|:)(bell|[a-z_]+_bed|blast_furnace|smoker|cartography_table|brewing_stand|composter|barrel|fletching_table|cauldron|lectern|stonecutter|loom|smithing_table|grindstone)$/;
 // A cave row's air count starts at 30 (SightedFeatures.CAVE_MIN_AIR); a remembered cave is a roomier one.
 const CAVE_MIN_AIR = 40;
@@ -29,8 +25,7 @@ const SURVEY_NEAR = 32;
 const EYE_HEIGHT = 1.62;
 // ObservationVisibility puts a direction in view when its dot product with the view vector is at least 0.25.
 const VIEW_DOT = 0.25;
-// What a body moves by itself between two samples, per tick: sprint-jumping on ice stays under 1 horizontally, a
-// jump rises 1.25 and stairs about 0.3 a tick, terminal falling speed is 3.92.
+// Per tick: sprint-jumping on ice stays under 1 horizontally, a jump rises 1.25 and stairs about 0.3, terminal falling speed is 3.92.
 const WALK = Object.freeze({ horizontal: 1, riseOnce: 1, rise: 0.6, fall: 4 });
 const CARRIED = Object.freeze({ horizontal: 5, vertical: 4 });
 // Velocity (blocks a tick) at either end of a gap that shows the body was launched rather than walking.
@@ -43,8 +38,7 @@ const NON_FOOTING = /(^|:)(air|cave_air|void_air|lava|water|fire|soul_fire|bubbl
 const NON_FULL_TAGS = new Set(['minecraft:replaceable', 'minecraft:slabs', 'minecraft:stairs', 'minecraft:fences', 'minecraft:walls', 'minecraft:fence_gates',
 	'minecraft:doors', 'minecraft:trapdoors', 'minecraft:beds', 'minecraft:candles', 'minecraft:leaves', 'minecraft:climbable', 'minecraft:fire', 'minecraft:campfires']);
 const AIR = /(^|:)(air|cave_air|void_air)$/;
-// Recent travel: a breadcrumb every RECENT_SPACING blocks walked, the last RECENT_CRUMBS of them (about 256 blocks). A
-// crumb within RECENT_SPACING of an earlier, non-adjacent one at the same feet height is a place walked through again.
+// A breadcrumb every RECENT_SPACING blocks walked, the last RECENT_CRUMBS of them (about 256 blocks).
 const RECENT_SPACING = 8;
 const RECENT_CRUMBS = 32;
 
@@ -54,7 +48,7 @@ export function createSearch() {
 
 export function sectorKey(x, z) { return `${Math.floor(x / SECTOR_SIZE)},${Math.floor(z / SECTOR_SIZE)}`; }
 
-/** Compass label of a horizontal offset; Minecraft north is -Z and east is +X. */
+/** Minecraft north is -Z and east is +X. */
 export function headingOf(dx, dz) {
 	const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
 	return HEADINGS[((Math.round(yaw / 45) % 8) + 8) % 8];
@@ -63,10 +57,7 @@ export function headingOf(dx, dz) {
 /** Death, or a sample of a dead body: motion before and after it is not one journey. */
 export const lifecycleBreak = deadSample;
 
-/**
- * Standing needs positive evidence: on the ground and not in a fluid, riding, gliding or swimming. Returns true, false
- * (seen otherwise) or null (the sample does not say).
- */
+/** Standing needs positive evidence; null when the sample does not say. */
 export function grounded(player) {
 	if (player === null || typeof player !== 'object') return null;
 	if (player.inWater === true || player.inLava === true || player.passenger === true || player.vehicle != null || player.gliding === true || player.swimming === true) return false;
@@ -79,16 +70,12 @@ function bodyOf(observation) {
 	return observation !== null && typeof observation === 'object' ? observation : null;
 }
 
-/** Riding, gliding, in a fluid, or moving at launch speed: movement the body's own walking does not bound. */
 function carriedBy(body, velocity) {
 	if (body !== null && (body.passenger === true || body.vehicle != null || body.gliding === true || body.inWater === true || body.inLava === true || body.swimming === true)) return true;
 	return velocity !== null && typeof velocity === 'object' && Math.hypot(velocity.x, velocity.y, velocity.z) >= LAUNCH_SPEED;
 }
 
-/**
- * Classifies one sample against the last one without changing anything. continuity is 'same' (one motion), 'break'
- * (death, or a teleport the player saw), or 'gap' (movement the samples cannot explain: never counted as travel or climb).
- */
+/** continuity is 'same' (one motion), 'break' (death, or a teleport the player saw), or 'gap' (never counted as travel or climb). */
 export function classifySample(search, observation, position, tick) {
 	if (lifecycleBreak(observation)) return { continuity: 'break', ended: true, groundY: null, standing: false, feetY: position.y, tick };
 	const body = bodyOf(observation);
@@ -109,10 +96,7 @@ export function classifySample(search, observation, position, tick) {
 	return { continuity, ended: false, groundY, standing, carried, teleportTick, feetY: position.y, tick };
 }
 
-/**
- * Ingests one sample; returns its classification, which travel measurement reuses. sightingAt, the block evidence that
- * may bring a withdrawn sighting back, defaults to blockAt.
- */
+/** Returns the sample's classification, which travel measurement reuses. */
 export function observeSearch(search, observation, position, tick, blockAt = () => undefined, sightingAt = blockAt) {
 	const sample = classifySample(search, observation, position, tick);
 	search.tick = Math.max(search.tick, tick);
@@ -175,8 +159,7 @@ export function observeSearch(search, observation, position, tick, blockAt = () 
 			if (mark.y + 1 > eyeY - 0.25 || dx * dx + dz * dz < 4 || !surfaceBlock(mark)) continue;
 			if (sector.best === null || mark.y > sector.best.y) sector.best = mark;
 		}
-		// Only the highest candidate per sector is checked for cover; a covered one leaves the older surface in place. The
-		// same surface seen again only refreshes its tick: a block seen above it since then already dropped it at ingest.
+		// Only the highest candidate per sector is checked for cover; a covered one leaves the older surface in place.
 		for (const { key, entry, best } of sectors.values()) {
 			if (best === null) continue;
 			const kept = entry.surface;
@@ -187,10 +170,7 @@ export function observeSearch(search, observation, position, tick, blockAt = () 
 	return sample;
 }
 
-/**
- * A block just observed at "x,y,z": a retained surface there with another material, or a solid block in the two cells
- * above one, disproves it. The surface is forgotten (the sector's sighting history stays) until it is seen again.
- */
+/** A block just observed at "x,y,z": a retained surface there with another material, or a solid block in the two cells above one, disproves it. */
 export function contradictSurface(search, key, blockId) {
 	const hit = search.surfaceCells.get(key);
 	if (hit === undefined) return;
@@ -199,7 +179,6 @@ export function contradictSurface(search, key, blockId) {
 	if (hit.above ? !AIR.test(blockId) : blockId !== entry.surface.blockId) dropSurface(search, entry);
 }
 
-/** Records one completed survey attempt with the pose and sight range the server used. */
 export function recordLook(search, { x, y, z, yaw, pitch, range, tick }) {
 	if (![x, y, z, yaw, pitch, range].every(Number.isFinite) || range < 0 || !Number.isSafeInteger(tick)) return;
 	const key = sectorKey(x, z);
@@ -209,16 +188,11 @@ export function recordLook(search, { x, y, z, yaw, pitch, range, tick }) {
 	if (search.looks.length > LIMITS.looks) search.looks.shift();
 }
 
-/**
- * Keeps what passive sightings and survey rows showed, with position: structures, portals, bells, beds and villager
- * workstations, possibly player-built clusters, roomy caves, exposed ore veins and lava.
- */
 export function recordSightings(search, sighted, tick, blockAt = () => undefined, seen = {}) {
 	const rows = (kind) => Array.isArray(sighted[kind]) ? sighted[kind].filter((row) => row !== null && typeof row === 'object') : [];
 	const keep = (row, what, kind, cell, extra = {}) => {
 		if (typeof what !== 'string' || what.length === 0 || what.length > 256 || ![row.x, row.y, row.z].every(Number.isFinite)) return;
-		// The server repeats rows it announced for a while: a withdrawn cell comes back only with a remembered direct
-		// sighting of its block newer than the withdrawal.
+		// The server repeats rows it announced for a while: a withdrawn cell comes back only with a newer direct sighting of its block.
 		const at = `${row.x},${row.y},${row.z}`, withdrawnAt = search.withdrawn.get(at);
 		if (withdrawnAt !== undefined && SAME_BLOCK[kind] !== undefined) {
 			const block = blockAt(row.x, row.y, row.z);
@@ -267,7 +241,6 @@ export function recordSightings(search, sighted, tick, blockAt = () => undefined
 	}
 }
 
-/** What a sample shows besides its sighted rows: its dimension, direct block rows and entities, unless only remembered. */
 export function seenWith(observation) {
 	const remembered = Array.isArray(observation?.continuity?.rememberedSections) ? observation.continuity.rememberedSections : [];
 	return { dimension: observation?.world?.dimension, ...(typeof observation?.world?.biome === 'string' ? { biome: observation.world.biome } : {}),
@@ -275,10 +248,7 @@ export function seenWith(observation) {
 		...(remembered.includes('entities') ? {} : { entities: observation?.entities }) };
 }
 
-/**
- * Caves, veins and lava share a bounded budget. Evict the oldest row of the most represented kind/material; ties
- * follow recency. A cave or common ore stream must not erase every source of a different material.
- */
+/** Evict the oldest row of the most represented kind/material; ties follow recency. */
 function touchSighting(map, key, value) {
 	map.delete(key); map.set(key, value);
 	if (value.kind === 'biome') {
@@ -308,10 +278,7 @@ function touchSighting(map, key, value) {
 const SAME_BLOCK = Object.freeze({ vein: (row, blockId) => blockId.replace(':deepslate_', ':') === row.what.replace(':deepslate_', ':'),
 	lava: (row, blockId) => blockId === 'minecraft:lava', spawner: (row, blockId) => blockId === SPAWNER, poi: (row, blockId) => blockId === row.what, portal: (row, blockId) => blockId === row.what });
 
-/**
- * Withdraws vein, lava, point-of-interest and portal sightings whose own block a direct observation or a break at
- * least as new shows as something else. blockAt(x, y, z) returns { blockId, tick } or undefined.
- */
+/** blockAt(x, y, z) returns { blockId, tick } or undefined. */
 export function contradictSightings(search, blockAt) {
 	for (const [key, row] of search.sightings) {
 		const same = SAME_BLOCK[sightingKind(row)];
@@ -325,7 +292,6 @@ export function contradictSightings(search, blockAt) {
 	}
 }
 
-/** Remembers a block the agent placed (a successful place receipt), latest last; a break at the cell forgets it. */
 export function recordPlacement(search, { x, y, z, blockId }, placed = true) {
 	if (![x, y, z].every(Number.isSafeInteger)) return;
 	const key = `${x},${y},${z}`;
@@ -335,10 +301,7 @@ export function recordPlacement(search, { x, y, z, blockId }, placed = true) {
 	if (search.placed.size > LIMITS.placed) search.placed.delete(search.placed.keys().next().value);
 }
 
-/**
- * Whether a sighted row shows only what the agent placed: a point of interest at a placed cell of the same block, or a
- * built cluster whose seen cell, listed blocks and extent the agent placed. Anything less certain stays a sighting.
- */
+/** Whether a sighted row shows only what the agent placed; anything less certain stays a sighting. */
 export function ownSighting(kind, row, placed) {
 	const rows = placed instanceof Map ? [...placed.values()] : placed ?? [];
 	if (rows.length === 0 || ![row?.x, row?.z].every(Number.isFinite)) return false;
@@ -367,10 +330,7 @@ export function sightingKind(row) {
 	return row.kind ?? (/portal/.test(row.what) ? 'portal' : 'structure');
 }
 
-/**
- * Where the player stood, and seen surfaces: blocks seen below the eye, one per sector, each with its own observation
- * tick. A surface later seen changed, or covered within two blocks, is dropped.
- */
+/** A seen surface carries its own observation tick; one later seen changed, or covered within two blocks, is dropped. */
 export function footings(search, blockAt = () => undefined) {
 	const result = [];
 	for (const [key, stood] of search.trail) result.push({ key, x: stood.x, y: stood.y, z: stood.z, footing: 'stood', tick: stood.tick });
@@ -387,7 +347,6 @@ export function footings(search, blockAt = () => undefined) {
 	return result;
 }
 
-/** Whether a later survey from near here faced a heading: the newest such attempt's sight range and tick. */
 function surveyFacing(search, position, index) {
 	const headingYaw = index * 45;
 	let best = null;
@@ -437,10 +396,7 @@ export function summarizeSearch(search, position, { sightingLimit = 6, odometer:
 	};
 }
 
-/**
- * Useful displacement over the recent walk: blocks walked since the oldest retained breadcrumb, straight-line distance
- * from it to here, and how many breadcrumbs lie on ground already walked through. Null until 32 blocks are walked.
- */
+/** Useful displacement over the recent walk; null until 32 blocks are walked. */
 export function recentTravel(odometer, position) {
 	const crumbs = odometer.recent ?? [];
 	if (crumbs.length < 2) return null;
@@ -487,10 +443,7 @@ export function advanceTravel(travel, sample) {
 	travel.lowestGround = travel.lowestGround === null ? sample.groundY : Math.min(travel.lowestGround, sample.groundY);
 }
 
-/**
- * Ends a move's measurement, folding in the terminal sample once when it is newer than the last ingested one. Feet
- * displacement is exact; descended/climbed only add ground changes between sampled footholds, so they are lower bounds.
- */
+/** Feet displacement is exact; descended/climbed only add ground changes between sampled footholds, so they are lower bounds. */
 export function finishTravel(travel, search, terminal = null) {
 	if (travel === null || travel.broken) return null;
 	let result = { ...travel };
@@ -513,10 +466,7 @@ export function finishTravel(travel, search, terminal = null) {
 	};
 }
 
-/**
- * Reconciles an authoritative terminal sample taken in the same tick as the last ingested one: its position replaces
- * that sample's, and the last sample's ground change is undone first, so it is not counted twice.
- */
+/** The last sample's ground change is undone first, so it is not counted twice. */
 function sameTickTerminal(travel, terminal) {
 	const previous = travel.before?.sample;
 	const restored = travel.before === null ? { ...travel } : { ...travel.before, before: null };
@@ -585,7 +535,7 @@ function covered(blockAt, x, y, z) {
 	return false;
 }
 
-/** Stores a sector's surface and indexes its block and the two cells above, where a later observation can disprove it. */
+/** Indexes the block and the two cells above, where a later observation can disprove it. */
 function setSurface(search, sector, entry, surface) {
 	if (entry.surface !== undefined) dropSurface(search, entry);
 	entry.surface = surface;

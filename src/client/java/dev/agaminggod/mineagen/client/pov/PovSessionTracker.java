@@ -23,7 +23,7 @@ public final class PovSessionTracker {
 
 	public StateResult acceptState(PovClientSession next, int nextRevision, int lookResetSeq) {
 		Objects.requireNonNull(next, "next must not be null");
-		// A state that was already in flight when its stop arrived must not reopen the view.
+		// A state already in flight when its stop arrived must not reopen the view.
 		if (closedSessions.contains(next.sessionId())) return StateResult.STALE;
 		boolean sameSession = session != null && session.sessionId() == next.sessionId();
 		if (sameSession && nextRevision - revision < 0) return StateResult.STALE;
@@ -45,7 +45,7 @@ public final class PovSessionTracker {
 		return result;
 	}
 
-	/** Records the stop and reports whether it ends the current session. */
+	/** Reports whether the stop ends the current session. */
 	public boolean acceptStop(long sessionId) {
 		closedSessions.add(sessionId);
 		return matches(sessionId);
@@ -75,15 +75,12 @@ public final class PovSessionTracker {
 		return true;
 	}
 
-	/**
-	 * A spectate view outlives a level change: the server moves a spectator's body into the agent's level and back,
-	 * and sends a stop for any move it did not make. A takeover still ends there.
-	 */
+	/** The server moves a spectator's body with the agent, so spectate outlives a level change; takeover ends. */
 	public boolean keepsAcrossLevelChange() {
 		return session != null && !session.takeover();
 	}
 
-	/** Ends a local binding and fences its in-flight packets for this connection. */
+	/** Also fences the session's in-flight packets for this connection. */
 	public boolean clear() {
 		boolean active = session != null;
 		if (active) closedSessions.add(session.sessionId());
@@ -96,7 +93,7 @@ public final class PovSessionTracker {
 		return active;
 	}
 
-	/** A new server connection may reuse session ids; its ordering state starts fresh. */
+	/** A new connection may reuse session ids, so ordering state starts fresh. */
 	public void resetConnection() {
 		clear();
 		closedSessions.clear();
@@ -114,7 +111,7 @@ public final class PovSessionTracker {
 		return revision;
 	}
 
-	/** The last server look reset that the local predicted look has adopted. */
+	/** The last server look reset the local predicted look has adopted. */
 	public int lookResetSeq() {
 		return appliedLookResetSeq;
 	}

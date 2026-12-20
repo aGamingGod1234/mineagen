@@ -18,10 +18,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * travel_to's stall watchdog through the controller's own tick (issue #2 K4), with a stub body and level and no physics:
- * the window the trip feeds runs out on this tick, and the trip stops STALLED_IN_PLACE, naming why building cannot continue
- * when it cannot. A retreat from lava whose window runs out mid-leg is not a stall: the leg finishes into the watch,
- * with build on or off.
+ * travel_to's stall watchdog through the controller's own tick, with a stub body and level: the trip stops
+ * STALLED_IN_PLACE, naming why building cannot continue; a lava retreat whose window runs out mid-leg is not a stall.
  */
 public final class TravelStallTickVerification {
 	private static final Vec3 HERE = new Vec3(0.5D, 64.0D, 0.5D);

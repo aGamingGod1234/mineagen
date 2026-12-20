@@ -21,10 +21,8 @@ import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
 import net.minecraft.network.protocol.game.ServerboundSignUpdatePacket;
 
 /**
- * Vanilla screens send these packets for the local player. During a takeover the screen belongs to the agent's
- * body (a mirrored menu, the sign editor or book the agent opened, the recipe book showing the agent's book), so
- * the packet is turned into an operator payload and the server hands the same vanilla packet to the agent's
- * connection. While spectating, the menu packets of a mirrored screen are dropped: a spectator only looks.
+ * During a takeover, vanilla screen packets for the local player act on the agent's body, so they go to the server
+ * as operator payloads for the agent's connection. While spectating, a mirrored screen's menu packets are dropped.
  */
 public final class PovOutgoingRelay {
 	private PovOutgoingRelay() {
@@ -50,7 +48,7 @@ public final class PovOutgoingRelay {
 					beacon.primary().map(effect -> BuiltInRegistries.MOB_EFFECT.getId(effect.value())).orElse(-1),
 					beacon.secondary().map(effect -> BuiltInRegistries.MOB_EFFECT.getId(effect.value())).orElse(-1), 0);
 			case ServerboundPlaceRecipePacket place -> OperatorInputSender.sendAction(OperatorAction.PLACE_RECIPE,
-					// RecipeBookComponent names LocalPlayer.containerMenu; the screen the operator clicked is the mirror.
+					// RecipeBookComponent names LocalPlayer.containerMenu; the screen clicked is the mirror.
 					place.recipe().index(), place.useMaxItems() ? 1 : 0, PovScreens.mirrorContainerId(place.containerId()));
 			case ServerboundRecipeBookChangeSettingsPacket settings -> OperatorInputSender.sendAction(OperatorAction.RECIPE_BOOK_SETTINGS,
 					settings.getBookType().ordinal(), settings.isOpen() ? 1 : 0, settings.isFiltering() ? 1 : 0);
@@ -76,7 +74,7 @@ public final class PovOutgoingRelay {
 				|| packet instanceof ServerboundSetCreativeModeSlotPacket;
 	}
 
-	/** Packets that act on the open menu; a spectator's mirrored screen must not send them for the operator. */
+	/** A spectator's mirrored screen must not send these for the operator. */
 	static boolean menuPacket(Packet<?> packet) {
 		return packet instanceof ServerboundRenameItemPacket || packet instanceof ServerboundSelectTradePacket
 				|| packet instanceof ServerboundSetBeaconPacket || packet instanceof ServerboundPlaceRecipePacket

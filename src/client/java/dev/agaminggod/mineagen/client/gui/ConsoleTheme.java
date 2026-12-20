@@ -2,14 +2,13 @@ package dev.agaminggod.mineagen.client.gui;
 
 import java.util.Locale;
 
-/** Shared, contrast-auditable visual language for every Mineagen screen and HUD. */
+/** Shared visual language for every Mineagen screen and HUD. */
 public final class ConsoleTheme {
-	// Obsidian: neutral graphite surfaces over the blurred world, separated by tone rather than outlines. One soft
-	// emerald accent marks what is selected or alive; the main action is a quiet near-white button, not a neon one.
+	// Graphite surfaces separated by tone, not outlines; one emerald accent marks what is selected or alive.
 	// Every token is audited for contrast in ConsoleThemeVerification.
 	public static final int BACKDROP = 0x8C000000;
 	public static final int PANEL = 0xE8131416;
-	/** Buttons are a faint lift of white over whatever they sit on, so they never read as a box inside a box. */
+	/** A faint lift of white, so buttons never read as a box inside a box. */
 	public static final int BUTTON = 0x12FFFFFF;
 	public static final int BUTTON_HOVER = 0x1FFFFFFF;
 	public static final int BUTTON_INACTIVE = 0x0AFFFFFF;
@@ -21,7 +20,7 @@ public final class ConsoleTheme {
 	public static final int SURFACE_SELECTED = 0xFF263129;
 	public static final int POPUP = 0xFF1B1C1F;
 	public static final int BORDER = 0xFF2E3035;
-	/** Screen-pixel dividers between regions: barely there, so space does the separating. */
+	/** Screen-pixel dividers: barely there, so space does the separating. */
 	public static final int HAIRLINE = 0x16FFFFFF;
 	public static final int FOCUS = 0xFFF4F4F2;
 	public static final int TEXT = 0xFFF1F1EE;
@@ -30,7 +29,7 @@ public final class ConsoleTheme {
 	public static final int ACCENT = 0xFF7FD69A;
 	public static final int ACCENT_HOVER = 0xFF9BE3B1;
 	public static final int ACCENT_INK = 0xFF0C1A11;
-	/** The one filled action per page (Start, Create agent): near-white with dark ink. */
+	/** The one filled action per page (Start, Create agent). */
 	public static final int PRIMARY = 0xFFE9E9E5;
 	public static final int PRIMARY_HOVER = 0xFFFFFFFF;
 	public static final int PRIMARY_INK = 0xFF131416;
@@ -38,7 +37,6 @@ public final class ConsoleTheme {
 	public static final int ROSTER_SELECTED_SURFACE = 0xFF263129;
 	public static final int ROSTER_UNAVAILABLE_SURFACE = 0xFF17181B;
 
-	/** The colour of a lifecycle state's tone, wherever the state is drawn. */
 	public static int stateColor(dev.agaminggod.mineagen.control.AgentControlPresentation.StateTone tone) {
 		return switch (tone) {
 			case POSITIVE -> SUCCESS;

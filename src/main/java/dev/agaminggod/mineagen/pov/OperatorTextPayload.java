@@ -11,9 +11,8 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
 /**
- * Takeover text the operator typed into a vanilla screen for the agent's body: an anvil name, sign lines or book
- * pages. The server rebuilds the vanilla packet and hands it to the agent's own connection, so vanilla's handlers,
- * filtering and limits decide; the bounds here are the ones the vanilla packet codecs enforce.
+ * Text the operator typed into a vanilla screen (anvil, sign, book) for the agent. The server rebuilds the vanilla
+ * packet on the agent's connection, so vanilla's limits decide; the bounds here match the vanilla packet codecs.
  */
 public record OperatorTextPayload(
 		long sessionId,
@@ -24,16 +23,15 @@ public record OperatorTextPayload(
 		List<String> lines,
 		Optional<String> title
 ) implements CustomPacketPayload {
-	/** ServerboundRenameItemPacket reads a plain (32767) string; AnvilMenu then applies its own name limit. */
+	/** A plain (32767) string; AnvilMenu then applies its own name limit. */
 	public static final int MAX_RENAME_LENGTH = 32767;
-	/** ServerboundSignUpdatePacket: four lines of at most 384 characters. */
+	/** Four lines of at most 384 characters. */
 	public static final int SIGN_LINES = 4;
 	public static final int MAX_SIGN_LINE_LENGTH = 384;
-	/** ServerboundEditBookPacket: at most 100 pages of 1024 characters and a 32 character title. */
+	/** At most 100 pages of 1024 characters and a 32 character title. */
 	public static final int MAX_BOOK_PAGES = 100;
 	public static final int MAX_BOOK_PAGE_LENGTH = 1024;
 	public static final int MAX_BOOK_TITLE_LENGTH = 32;
-	/** Room for 100 maximal pages in UTF-8 plus framing; larger payloads are refused before decoding. */
 	public static final int MAX_ENCODED_BYTES = 512 * 1024;
 
 	public enum Kind {

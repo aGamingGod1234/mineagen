@@ -18,16 +18,12 @@ for (const name of paths) {
  if (path.isAbsolute(name) || name.split('/').some(s => s === '..' || s === '.git')) throw Error('Unsafe allowlist entry: ' + name);
  if (!['100644', '100755'].includes(committed.get(name))) throw Error('Only committed regular files allowed: ' + name);
 }
-// The files come from the HEAD commit, not the working tree, so an uncommitted edit can never be published.
-// Batches keep each command line under the Windows length limit.
+// Files come from the HEAD commit, so an uncommitted edit can never be published; batches keep each command line under the Windows length limit.
 for (let at = 0; at < paths.length; at += 200) execFileSync('tar', ['-x', '-C', output], { input: git('archive', '--format=tar', 'HEAD', '--', ...paths.slice(at, at + 200)) });
-// The private repository picks its own runners. In the public copy a Linux job runs on Boat when the run comes from the
-// repository itself, and on GitHub's runner for a fork's pull request: Boat takes only the owner's runs. The gate accepts exactly this text.
+// Boat takes only the owner's runs, so a fork's pull request runs on GitHub's runner; the gate accepts exactly this text.
 const forkAwareRunner = "    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'boat' || 'ubuntu-latest' }}\n";
-// The public repository's own tree is already projected: it has no private runner line, steps, comments or markers left.
-// Exporting from it expects none of them; exporting from the private tree still expects every one.
+// The public repository's own tree is already projected, so exporting from it expects no private lines; the private tree expects every one.
 const alreadyPublic = !/^    runs-on: \$\{\{ github\.event\.repository\.private && /m.test(await readFile(path.join(output, '.github/workflows/coordinator.yml'), 'utf8'));
-// Both trees share the availability-aware runner; no package projection is needed.
 // The public history has no private benchmark baseline; its dependent test is in the omission manifest.
 const workflows = ['.github/workflows/coordinator.yml', '.github/workflows/reliability.yml'];
 for (const name of workflows) {

@@ -28,20 +28,13 @@ final class TravelCheckpoints {
 		Checkpoint(GridPosition feet, double left, boolean finalApproach) { this(feet, left, finalApproach, 0); }
 	}
 
-	/**
-	 * The best seen standing spot toward {@code target} (y NaN: any height), or null when no seen spot gets closer.
-	 * {@code refused} names spots a leg already failed to reach.
-	 */
+	/** The best seen spot toward {@code target} (y NaN: any height), or null; {@code refused}: spots a leg failed to reach. */
 	static Checkpoint pick(WalkabilityView world, double bodyX, double bodyY, double bodyZ, double targetX, double targetY,
 			double targetZ, double reach, Predicate<GridPosition> refused) {
 		return pick(world, bodyX, bodyY, bodyZ, targetX, targetY, targetZ, reach, refused, java.util.List.of());
 	}
 
-	/**
-	 * As above, also weighing {@code sighted} cells: the open cells above block tops the eye's sight lines landed on
-	 * (see ServerTravelController#sightedSpots). Sparse columns miss a one-wide ridge, ledge or fortress bridge that a
-	 * player looking along it picks at once.
-	 */
+	/** As above, also weighing {@code sighted} cells: sparse columns miss a one-wide ridge or bridge a player sees at once. */
 	static Checkpoint pick(WalkabilityView world, double bodyX, double bodyY, double bodyZ, double targetX, double targetY,
 			double targetZ, double reach, Predicate<GridPosition> refused, java.util.List<GridPosition> sighted) {
 		double bodyLeft = left(bodyX, bodyY, bodyZ, targetX, targetY, targetZ, Y_BAND);
@@ -50,9 +43,8 @@ final class TravelCheckpoints {
 			// The target itself is within one leg: stand as near it as seen ground allows.
 			int preferred = Double.isFinite(targetY) ? (int) Math.floor(targetY) : feetY;
 			GridPosition at = standing(world, (int) Math.floor(targetX), preferred, (int) Math.floor(targetZ), refused);
-			// Never the cave floor under a stair step overhead: a spot well below the body while the target is above it
-			// (or well above while the target is below) is no approach, and pillaring back up under the step digs out
-			// the stair it was on. A target level with the body keeps its seen ground lower down.
+			// Never the cave floor under a stair step overhead: a spot well below the body while the target is above (or
+			// the reverse) is no approach, and pillaring back up under the step digs out the stair it was on.
 			boolean awayFromTarget = Double.isFinite(targetY) && at != null
 					&& (targetY >= feetY + 1 && at.y() < feetY - 1 || targetY <= feetY - 1 && at.y() > feetY + 1);
 			if (at != null && !awayFromTarget) return new Checkpoint(at, left(at, targetX, targetY, targetZ), true);
@@ -128,8 +120,7 @@ final class TravelCheckpoints {
 			if (next == null) continue;
 			candidates.add(next);
 		}
-		// Longer legs must not skip an acquired uphill path whose first eight blocks are all the height scan can reach.
-		// Keep this out of the ordinary goal set: a nearby goal there would truncate an available longer walking leg.
+		// An uphill path past the height scan's reach; kept out of the goal set, where it would truncate a longer walking leg.
 		if (candidates.isEmpty() && reach > SCAN_UP) {
 			Checkpoint near = pick(world, x, y, z, targetX, targetY, targetZ, SCAN_UP, refused, sighted);
 			if (near != null) candidates.add(near);
@@ -140,8 +131,7 @@ final class TravelCheckpoints {
 		GridPosition destination = new GridPosition((int) Math.floor(targetX), Double.isFinite(targetY) ? (int) Math.floor(targetY) : start.y(), (int) Math.floor(targetZ));
 		var planner = new dev.agaminggod.mineagen.client.navigation.LocalPathfinder();
 		var search = planner.beginSearch(start, goals, destination, Math.min(64, (int) Math.ceil(reach) + 4), java.util.Set.of());
-		// Standing at the end of a newly built bridge is a valid frontier. If it is best, build on from here
-		// rather than walking back to a worse frontier near the old start of the bridge.
+		// The end of a newly built bridge is a valid frontier: build on from here rather than walk back.
 		search.allowStartFrontier();
 		return new WalkingSearch(start, search, candidates, left(x, y, z, targetX, targetY, targetZ, Y_BAND), targetX, targetY, targetZ, refused);
 	}

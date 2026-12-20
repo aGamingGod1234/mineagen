@@ -30,7 +30,6 @@ test('a running travel_to or dig_to is woken for needed ore its pickaxe mines wi
 	assert.equal(lead(view({ veins: [iron] }), { known: [{ ...iron, x: 11 }] }), null, 'the same vein already seen in this step');
 	assert.equal(lead(view({ veins: [iron] }), { known: [{ ...vein('coal_ore', 8) }] })?.resource, 'iron', 'another ore in the same place is another vein');
 	assert.equal(lead(view({ veins: [iron] }), { known: [{ ...iron, x: 30 }] })?.resource, 'iron', 'iron 22 blocks from a known vein is another vein');
-	// The nearest needed vein is the one named.
 	assert.equal(lead(view({ veins: [vein('iron_ore', 14), iron] }))?.row.distance, 8);
 });
 

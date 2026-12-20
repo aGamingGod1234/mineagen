@@ -1,9 +1,8 @@
 import { FAILURE_CODES } from './failure-codes.mjs';
 
 /**
- * One failure format for every tool, action, program step, navigation, fight and script call:
- * failure: { tried?, changed?, blockedBy, validWhen?, repeat? }. blockedBy is the concrete fact the producer reported;
- * validWhen is the condition under which the same request is valid. Both are facts; neither names an action for the model.
+ * failure: { tried?, changed?, blockedBy, validWhen?, repeat? } for every tool, action, program step and script call.
+ * blockedBy and validWhen are facts; neither names an action for the model.
  */
 export const FAILURE_STATES = new Set(['FAILED', 'TIMED_OUT', 'REJECTED', 'CANCELLED']);
 const MAX_BLOCKED_BY = 2_048;
@@ -24,7 +23,6 @@ export function isFailureResult(value) {
 		&& typeof value.reasonCode === 'string' && value.reasonCode.length > 0 && failureCode(value.reasonCode)?.[0] !== 'ok';
 }
 
-/** Builds the failure object from facts the caller already holds; every producer uses it, stall reports included. */
 export function failureFacts({ code, tried, changed, blockedBy, repeat } = {}) {
 	// A repeat names the same failure from the same block within the last minute, which already carried this condition.
 	const hasRepeat = typeof repeat === 'string' && repeat.length > 0;
@@ -50,10 +48,7 @@ export function triedText(actionType, args = {}) {
 	return `${actionType}${target === undefined ? '' : ` ${String(target).slice(0, 80)}`}`;
 }
 
-/**
- * What the body changed, from the result's own execution flags and the start and terminal positions. A start
- * sample taken well before dispatch is named as such, so movement is never presented as more certain than it is.
- */
+/** A start sample taken well before dispatch is named as such, so movement is never presented as more certain than it is. */
 export function failureChange({ executionStarted, physicalAttempted, from, fromAgeMs, to } = {}) {
 	if (executionStarted === false || physicalAttempted === false) return 'nothing';
 	const moved = from && to ? Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) : null;
@@ -65,10 +60,7 @@ export function failureChange({ executionStarted, physicalAttempted, from, fromA
 	return physicalAttempted === true ? 'input applied' : 'unknown';
 }
 
-/**
- * Model-facing guarantee: a failed result always carries `failure`. The producer's message becomes
- * failure.blockedBy, and the execution flags become failure.changed, so the fact is not sent twice.
- */
+/** A failed result always carries `failure`; the producer's message and execution flags move into it, so the fact is not sent twice. */
 export function withFailureSchema(result, context = {}) {
 	if (!isFailureResult(result)) return result;
 	const { message, executionStarted, physicalAttempted, repeatedFailure, failure, ...rest } = result;
@@ -84,10 +76,7 @@ export function withFailureSchema(result, context = {}) {
 	return { ...rest, failure: facts };
 }
 
-/**
- * Applies withFailureSchema to a tool result and to the results it carries: sequence steps,
- * program receipts and an action status's last result. Used at the model-facing presentation.
- */
+/** Applies withFailureSchema to a tool result and the results it carries: sequence steps, program receipts, an action status's last result. */
 export function presentFailures(value, depth = 0) {
 	if (value === null || typeof value !== 'object' || Array.isArray(value) || depth > 2) return value;
 	let next = withFailureSchema(value);

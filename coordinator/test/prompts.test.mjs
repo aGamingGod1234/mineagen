@@ -21,7 +21,7 @@ const state = {
 const PROFILE_FINGERPRINT = profileFingerprint(state.agent);
 
 test('native program reference shares the actual language, action contract and examples within its response budget', () => {
-	// Still well under the 16 KiB tool page.
+	// Well under the 16 KiB tool page.
 	assert.ok(Buffer.byteLength(ARENA_SCRIPT_API_REFERENCE) <= 15_735);
 	assert.ok(ARENA_SCRIPT_API_REFERENCE.includes(SCRIPT_ACTION_REFERENCE));
 	assert.match(ARENA_SCRIPT_API_REFERENCE, /Watcher example/);

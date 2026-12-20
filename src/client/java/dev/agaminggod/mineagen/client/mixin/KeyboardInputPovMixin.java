@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** During a POV session the keys belong to the agent: the operator's body sees no movement and sends no input packet. */
+/** During a POV session the keys belong to the agent: the operator's body neither moves nor sends input packets. */
 @Mixin(KeyboardInput.class)
 abstract class KeyboardInputPovMixin extends ClientInput {
 	@Inject(method = "tick", at = @At("TAIL"))

@@ -12,8 +12,7 @@ const WOOL = /^([a-z_]+)_wool$/;
 export const END_KIT = Object.freeze({ arrows: 32, food: 16, blocks: 32, pillarBlocks: 64 });
 
 const WATER_BUCKET = 'minecraft:water_bucket';
-// The End fall catch (default-end-fall) and every other bucket reflex place only from the hotbar or offhand
-// (ReflexActions.lacks), so a bucket in inventory slots 9-35 is no catch at all.
+// Every bucket reflex, the End fall catch too, places only from the hotbar or offhand (ReflexActions.lacks): a bucket in slots 9-35 is no catch.
 const slotOf = (item, selected) => (item?.slot === 'mainhand' ? selected : item?.slot);
 const inReach = (item, selected) => item?.slot === 'offhand' || slotOf(item, selected) === 40
 	|| (Number.isSafeInteger(slotOf(item, selected)) && slotOf(item, selected) >= 0 && slotOf(item, selected) < 9);
@@ -105,7 +104,6 @@ export function endKit(o, { handedBack = new Set() } = {}) {
 		missing.push('water bucket');
 		if (count(/^bucket$/) > 0 && seen.some(b => b.blockId === 'minecraft:water')) fix('water_bucket', 'obtain water_bucket');
 	} else {
-		// The fall catch places only from the hotbar or offhand: a bucket carried in the backpack catches nothing.
 		const where = waterBucketPlace(o);
 		if (where?.place === 'backpack') {
 			missing.push(`water bucket on the hotbar (it is in inventory slot ${where.slot}, where the fall catch cannot use it)`);

@@ -6,19 +6,14 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.component.UseEffects;
 
 /**
- * The movement-key scaling a vanilla client applies before its body moves (LocalPlayer.modifyInput), for Carpet
- * bodies whose input never passes through a client. Carpet only scales by a constant 0.3 while its sneak flag is
- * set, so a fake player kept full speed while eating, drawing a bow or raising a shield, crawled through one-block
- * gaps at walking speed and ignored Swift Sneak. Keyboard axes are normalised like KeyboardInput; analog values
- * shorter than one (model control) keep their length.
+ * The movement-key scaling a vanilla client applies (LocalPlayer.modifyInput), for Carpet bodies: Carpet alone scales
+ * only sneaking, so a fake player would keep full speed while using an item or crawling. Analog values under one keep
+ * their length.
  */
 public final class VanillaMoveInput {
 	/**
-	 * LivingEntity.applyInput multiplies by this after the input is set. LocalPlayer overrides applyInput and, for the
-	 * body its camera is on, writes modifyInput's result (which already holds the one 0.98) without calling super, so
-	 * a real player moves with a single 0.98. Pre-dividing here leaves the Carpet body with that same single 0.98:
-	 * measured on a headless server, a walking agent settles at 0.11786 blocks/tick of motion and 4.317 m/s, vanilla's
-	 * walking speed; a second 0.98 would give 4.23 m/s.
+	 * LivingEntity.applyInput multiplies by this after the input is set, but a real player's LocalPlayer skips that, so it
+	 * moves with modifyInput's single 0.98. Pre-dividing gives the Carpet body the same single 0.98 (4.317 m/s walking).
 	 */
 	static final float INPUT_FRICTION = 0.98F;
 

@@ -20,7 +20,7 @@ public final class McClientCompat {
 
 	public static final InputConstants.Type KEYBOARD = InputConstants.Type.KEYSYM;
 
-	/** Before 26.3 the HUD blinked the hearts while the player's invulnerableTime was positive. */
+	/** Before 26.3 the HUD blinks the hearts while invulnerableTime is positive. */
 	public static int damageBlinkTicks(Player player) {
 		return player.invulnerableTime;
 	}
@@ -85,7 +85,7 @@ public final class McClientCompat {
 		return client.gameRenderer.renderBuffers();
 	}
 
-	// Plan item icons: a private feature dispatcher and atlas, so the icon pass never consumes or draws game submissions.
+	// Plan item icons: a private dispatcher and atlas, so the icon pass never consumes or draws game submissions.
 
 	public static net.minecraft.client.renderer.feature.FeatureRenderDispatcher iconFeatures(net.minecraft.client.Minecraft client) {
 		return new net.minecraft.client.renderer.feature.FeatureRenderDispatcher(renderBuffers(client), client.getModelManager(),
@@ -103,7 +103,7 @@ public final class McClientCompat {
 		}
 	}
 
-	/** Draws {@code entity} inside the box, turned toward the mouse, the way the inventory screen draws the player, without its name tag. */
+	/** Turned toward the mouse like the inventory screen's player, without its name tag. */
 	public static void entityPreview(net.minecraft.client.gui.GuiGraphicsExtractor graphics, int left, int top, int right, int bottom,
 			int size, float yOffset, float mouseX, float mouseY, net.minecraft.world.entity.LivingEntity entity) {
 		// Another player's name tag is skipped while the HUD is hidden; hide it only for this draw.

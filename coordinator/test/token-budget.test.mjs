@@ -34,7 +34,6 @@ test('a representative program wake stays inside its byte budget for every provi
 
 test('a wake with the recorded section mix stays inside its byte budget, full and lean', () => {
 	// This wake carries the mix of recorded decision-test wakes: a now header, tagged gear and tagged blocks.
-	// Measured at the pin: 10,831 / 1,747 bytes full and 6,053 / 1,026 lean (first / repeat).
 	const sizes = {};
 	const previous = process.env.ARENA_LEAN_INPUT;
 	try {

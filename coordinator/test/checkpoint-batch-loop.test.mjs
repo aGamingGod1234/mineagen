@@ -6,8 +6,7 @@ import { describe, test } from 'node:test';
 import { removeCodexSignIn } from '../../scripts/quality/lib/boat-pool.mjs';
 import { setup, runAsync, posixOnly, leftSignIns } from './checkpoint-batch-fixture.mjs';
 
-// Drives scripts/quality/checkpoint-batch.mjs end to end against the fake boat CLI in checkpoint-batch-fixture.mjs. The other
-// checkpoint-batch-*.test.mjs files hold the SIGTERM, signal budget, lost machine and boat outage tests.
+// Drives scripts/quality/checkpoint-batch.mjs end to end against the fake boat CLI in checkpoint-batch-fixture.mjs.
 
 describe('checkpoint batch loop', { concurrency: 6 }, () => {
 test('checkpoint batch copies every game home, writes each env switch on its own line, and deletes drained machines', posixOnly, async () => {
@@ -213,7 +212,6 @@ test('checkpoint batch stops a game that stalls at the start and plays it again 
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
 		assert.ok(state.games.every(g => g.stalledStarts === 1 && g.score.known && g.score.targets.fortress === 2), 'every replay played and scored');
 		for (const g of state.games) assert.ok(existsSync(path.join(root, 'out/games', `${g.id}.stalled-1/report/long-run.json`)), `${g.id}'s stalled run is kept`);
-		// Each game's two launches ran on different sign-ins.
 		const auths = readFileSync(path.join(root, 'launches.log'), 'utf8').trim().split('\n').map(line => line.split(' ')).reduce((m, [id, , , , auth]) => ({ ...m, [id]: [...(m[id] ?? []), auth] }), {});
 		for (const [id, list] of Object.entries(auths)) { assert.equal(list.length, 2, id); assert.notEqual(list[0], list[1], `${id} played again on the other sign-in`); }
 		assert.match(readFileSync(path.join(root, 'out/summary.txt'), 'utf8'), /2 stalled starts played again/);
@@ -267,8 +265,7 @@ test('checkpoint batch puts a game back in the queue when its launch never ran, 
 	const root = setup();
 	writeFileSync(path.join(root, 'NODONE'), '');
 	try {
-		// Give both machines' first-attempt NODONE launches time to exit before the first poll so one machine does not
-		// poll early, pick a third unattempted game, and hit two empty launches in a row under CI load.
+		// Give both machines' first-attempt NODONE launches time to exit before the first poll, or under CI load one machine polls early.
 		await runAsync(root, { CHECKPOINT_POLL_MS: '200' });
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);

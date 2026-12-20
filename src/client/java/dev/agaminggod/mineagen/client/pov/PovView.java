@@ -1,8 +1,8 @@
 package dev.agaminggod.mineagen.client.pov;
 
 /**
- * Answers view-rotation reads for the entity the POV camera is bound to. It holds no Minecraft
- * types because the rotation mixins also run for integrated-server entities, which never match.
+ * Answers view-rotation reads for the POV camera's entity. No Minecraft types: the rotation mixins also run for
+ * integrated-server entities, which never match.
  */
 public final class PovView {
 	private static Object target;
@@ -53,7 +53,7 @@ public final class PovView {
 		return pitch(entity, partialTick, original, System.nanoTime());
 	}
 
-	/** Spectating, the camera shows the agent's look unless the operator is free-looking (PovFreeLook). */
+	/** Spectating, the camera shows the agent's look unless the operator is free-looking. */
 	static float yaw(Object entity, float partialTick, float original, long now) {
 		if (entity == null || entity != target) return original;
 		if (takeover) return PovLook.yaw();
@@ -66,7 +66,7 @@ public final class PovView {
 		return PovFreeLook.pitch(agentPitch(partialTick, original), now);
 	}
 
-	/** The agent's own look this frame, ignoring free look; {@code original} until the first pose arrives. */
+	/** Ignores free look; {@code original} until the first pose arrives. */
 	public static float agentYaw(float partialTick, float original) {
 		return hasPose ? PovLook.lerpYaw(previousYaw, currentYaw, partialTick) : original;
 	}

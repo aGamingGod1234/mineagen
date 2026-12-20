@@ -128,7 +128,7 @@ public final class BlockObservationLazyVisibilityVerification {
 				"crowded observations stop line-of-sight work at the entity limit"
 		);
 
-		// Audit fix: a hidden crowd costs a bounded number of line-of-sight tests, says so, and never hides a known threat.
+		// A hidden crowd costs a bounded number of line-of-sight tests, says so, and never hides a known threat.
 		ArrayList<SightCandidate> hidden = new ArrayList<>();
 		for (int index = 9_999; index >= 0; index--) hidden.add(new SightCandidate(index, false));
 		SightCandidate farVisible = new SightCandidate(20_000, true);

@@ -176,7 +176,7 @@ public final class RangedTargetContractVerification {
 	private static void verifyMultipartLookup(sun.misc.Unsafe unsafe, ServerPlayer player, FixtureDragon parent, FixtureLevel level)
 			throws ReflectiveOperationException {
 		var head = (FixturePart) unsafe.allocateInstance(FixturePart.class);
-		head.setId(1018); // 26.3 assigns entity IDs in the constructor, which Unsafe allocation skips.
+		head.setId(1018);
 		set(head, EnderDragonPart.class, "parentMob", parent);
 		set(head, Entity.class, "uuid", UUID.randomUUID());
 		position(head, parent.position(), parent.getBoundingBox(), level);

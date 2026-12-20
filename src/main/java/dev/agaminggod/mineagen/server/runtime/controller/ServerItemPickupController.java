@@ -24,10 +24,7 @@ public final class ServerItemPickupController implements ServerController {
 	private final int initialInventoryCount;
 	private final int initialReceipt;
 	private final long timeoutMs;
-	/**
-	 * The walk's own limit ({@link PickupBudget}), within timeoutMs: from the drop's distance at the start, then from the
-	 * first planned route's length or estimated walking time when that is longer.
-	 */
+	/** The walk's own limit ({@link PickupBudget}) within timeoutMs, raised once by the first planned route if longer. */
 	private long walkLimitMs;
 	private boolean routeKnown;
 	/** The first planned route's length and estimated walking time when it raised walkLimitMs, else NaN. */
@@ -40,13 +37,9 @@ public final class ServerItemPickupController implements ServerController {
 	private ServerNavigationController navigation;
 	private Vec3 navigationTarget;
 	private final boolean keepLevel;
-	/** Walks crouched (the model's sneak:true held through a fight's drop pickup). */
 	private boolean crouched;
 	private final double startingY;
-	/**
-	 * pick_up_item's own walks keep the knockback margin (issue 2, K9) and share these holds; null on a fight's or barter's
-	 * drop pickup, which does not hold.
-	 */
+	/** pick_up_item's own walks keep the knockback margin and share these holds; null on a fight's or barter's pickup. */
 	private KnockbackHolds knockbackHolds;
 	/** The drop-collecting pickup (mine_vein, {@link KillDropCollector}) refuses to jump a gap floored by lava for a drop. */
 	private boolean refuseLavaGapJumps;
@@ -82,7 +75,6 @@ public final class ServerItemPickupController implements ServerController {
 		return this;
 	}
 
-	/** This pickup's walk never jumps a gap floored by lava: it routes round the lava or, finding no seen way, leaves the drop. */
 	public ServerItemPickupController refusesLavaGapJumps() {
 		this.refuseLavaGapJumps = true;
 		return this;
@@ -173,8 +165,7 @@ public final class ServerItemPickupController implements ServerController {
 			walkLimitMs = routeLimitMs;
 		}
 		if (awaitingDropLanding(result, item.onGround(), item.isNoGravity(), item.isInWater() || item.isInLava())) {
-			// A fresh mining drop has no standing position while airborne. Let vanilla
-			// gravity move it, then plan from its new position within the original deadline.
+			// A fresh mining drop has no standing position while airborne: let it fall, then plan from where it lands.
 			stopNavigation(player);
 			return TickResult.running(0.0D);
 		}
@@ -186,7 +177,6 @@ public final class ServerItemPickupController implements ServerController {
 		return result;
 	}
 
-	/** One walk toward the drop, on pick_up_item's own stall budget and over seen cells only. */
 	static ServerNavigationController walk(Vec3 target, AABB region, long nowEpochMs, long timeoutMs, int replansSpent, boolean crouched,
 			boolean keepLevel, double startingY) {
 		return walk(target, region, nowEpochMs, timeoutMs, replansSpent, crouched, keepLevel, startingY, null);
@@ -203,10 +193,7 @@ public final class ServerItemPickupController implements ServerController {
 		return keepLevel ? move.onLevel(net.minecraft.util.Mth.floor(startingY + 0.2D)) : move;
 	}
 
-	/**
-	 * At collision range vanilla's ItemEntity#playerTouch owns the inventory mutation. With no slot that can take the
-	 * stack it never will, so the result says so instead of waiting out the timeout as if the drop were unreachable.
-	 */
+	/** In collision range vanilla's pickup owns the inventory; with no slot for the stack the result says so at once. */
 	private TickResult atDrop(ServerPlayer player) {
 		stopNavigation(player);
 		if (!InventoryRoom.canTake(player, item.getItem())) {

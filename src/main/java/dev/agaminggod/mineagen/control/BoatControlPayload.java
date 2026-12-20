@@ -6,10 +6,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
-/**
- * Serverbound only, and honoured only for the player hosting an integrated world on this machine: the boat account,
- * the Runs on choice and the model sign-ins all belong to the computer the game runs on. Carries no credential.
- */
+/** Serverbound; honoured only for the integrated-world host, whose computer owns the boat account and sign-ins. */
 public record BoatControlPayload(String action) implements CustomPacketPayload {
 	public static final Set<String> ACTIONS = Set.of("runs_on:boat", "runs_on:local", "consent:on", "consent:off",
 			"sign_in:boat", "sign_out:boat", "sign_in:codex", "sign_in:claude", "stop_machine");

@@ -113,8 +113,7 @@ test('urgent program hints match the actual danger trigger', () => {
 	}
 });
 
-// The approved neutral danger lines, each with its byte budget. The guard compares whole lines:
-// any rewording lands here on purpose.
+// The approved neutral danger lines with byte budgets; the guard compares whole lines, so any rewording lands here on purpose.
 const FRESH_FACTS = 'Reply to the program.';
 const APPROVED_DANGER_LINES = Object.freeze({
 	threat: ['Threat: fight_target/flee_from work while program awaits reply.', 111],

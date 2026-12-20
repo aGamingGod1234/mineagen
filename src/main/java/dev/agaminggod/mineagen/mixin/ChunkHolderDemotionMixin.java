@@ -15,10 +15,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Tells far sight which chunk dropped a full status. getChunkNow stops returning a chunk only when its ticket level
- * leaves full status. DistanceManager.runAllUpdates lowers the allowed status and then calls updateFutures, which calls
- * this, inside ServerChunkCache.runDistanceManagerUpdates, which then clears getChunkNow's cache. No far-sight look runs
- * inside runDistanceManagerUpdates, so every look after a chunk is gone comes after far sight heard of it.
+ * Tells far sight which chunk dropped below full status. This runs inside runDistanceManagerUpdates before
+ * getChunkNow's cache is cleared, and no far-sight look runs in there, so far sight always hears of it first.
  */
 @Mixin(ChunkHolder.class)
 abstract class ChunkHolderDemotionMixin implements ChunkDemotionHook {

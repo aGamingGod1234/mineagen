@@ -75,8 +75,8 @@ public final class NetherCostsVerification {
 		blocks.clear();
 		blocks.put(net.minecraft.core.BlockPos.asLong(2, 64, 0), lava);
 		check(!MinecraftNavigationWorld.lavaExposure(read, 0, 64, 0), "lava two cells away is not beside the body");
-		// d22-lava: a flow coming down a slope beside the route's feet or head cell spreads into it; a pool one step down
-		// past the support is a misstep, not a flow into the cell.
+		// A flow coming down a slope beside the route's feet or head cell spreads into it; a pool one step down past the
+		// support is a misstep, not a flow into the cell.
 		check(!MinecraftNavigationWorld.lavaContact(read, 0, 64, 0), "lava two cells away does not flow into the cell yet");
 		blocks.clear();
 		blocks.put(net.minecraft.core.BlockPos.asLong(1, 64, 0), lava);

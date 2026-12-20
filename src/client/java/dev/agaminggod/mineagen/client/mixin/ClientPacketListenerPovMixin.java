@@ -12,10 +12,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * handleRespawn points the camera at the new local player; rebind the agent view or end it on a new level.
- * Merchant offers and ghost recipes forwarded from the taken-over agent go to the mirrored screen.
- */
+/** Rebinds or ends the agent view on respawn, and sends the agent's merchant offers and ghost recipes to the mirror. */
 @Mixin(ClientPacketListener.class)
 abstract class ClientPacketListenerPovMixin {
 	@Inject(method = "handleRespawn", at = @At("TAIL"))
@@ -23,7 +20,7 @@ abstract class ClientPacketListenerPovMixin {
 		PovClient.afterRespawn(Minecraft.getInstance());
 	}
 
-	// The agent's offers and ghost recipes name the agent's container, which only the mirrored screen shows.
+	// These name the agent's container, which only the mirrored screen shows.
 	@Inject(method = "handleMerchantOffers", at = @At("HEAD"), cancellable = true)
 	private void mineagen$mirrorMerchantOffers(ClientboundMerchantOffersPacket packet, CallbackInfo callback) {
 		if (Minecraft.getInstance().isSameThread() && PovScreens.acceptMerchantOffers(packet)) callback.cancel();

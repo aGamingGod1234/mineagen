@@ -3,21 +3,13 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import net.minecraft.core.Direction;
 
 /**
- * The spawner hold's decisions for fight_until blaze, server-free so each hand-back rule is pinned by a test
- * ({@code SpawnerHoldVerification}). The controller ({@link ServerSpawnerHoldController}) only senses and acts.
- *
- * <p>Why a roofed cell with a two-high doorway: a wither skeleton is 2.4 blocks tall (EntityType sized 0.7 x 2.4 in every
- * 26.x target) and cannot enter a doorway with a block over it, while a 1.8-tall blaze can; staged fortress runs lost 12
- * of 28 deaths to wither skeletons on open decks, not to the blaze fight.
+ * The spawner hold's decisions for fight_until blaze, kept server-free for {@code SpawnerHoldVerification}.
+ * A roofed cell with a two-high doorway: a 2.4-tall wither skeleton cannot enter it, a 1.8-tall blaze can.
  */
 public final class SpawnerHold {
-	/** On by default; -Dmineagen.fight.spawnerHold=false turns it off (the old open fight_until and fight_target). */
+	/** On by default; -Dmineagen.fight.spawnerHold=false turns it off. */
 	public static final boolean ENABLED = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHold");
-	/**
-	 * On by default (-Dmineagen.fight.spawnerHoldOpen=false fights from the cell): fight the model's own fight (pursue, its drops) while healthy and go back
-	 * into the cell to wall in and heal below TURTLE_HEALTH, instead of fighting from the cell. Real fortress room: the open
-	 * fight kept 39 rods in 9 runs, the cell fight 7; the plain spawner room: the open fight died in 8 of 10, healing nowhere.
-	 */
+	/** On by default: fight in the open while healthy, wall in to heal below TURTLE_HEALTH. */
 	public static final boolean OPEN_FIGHT = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHoldOpen");
 	public static final boolean KILL_BOX = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerKillBox");
 	static final int BOX_MIN = 3, BOX_MAX = 10, BOX_BELOW = 1, BOX_ABOVE = 3;
@@ -45,11 +37,7 @@ public final class SpawnerHold {
 	static final float EAT_HEALTH = 14.0F;
 	/** Eating waits only for a blaze in melee reach: at 6-12 blocks from a live spawner one is nearly always within 6. */
 	static final double EAT_BLAZE_CLEAR = 3.0D;
-	/**
-	 * Below TURTLE_HEALTH in the cell the body stops shooting, raises the shield toward the nearest blaze (or out of the
-	 * doorway) and eats, until TURTLE_DONE or TURTLE_MS: four of five live runs lost health in the cell to fireballs that
-	 * landed while the bow was drawn, then burning, down to the 6-health hand-back and one death after it.
-	 */
+	/** Below TURTLE_HEALTH in the cell the body stops shooting, shields and eats: fireballs landing mid-draw drain it. */
 	static final float TURTLE_HEALTH = 12.0F, TURTLE_DONE = 18.0F;
 	static final long TURTLE_MS = 45_000L;
 	/** No blaze seen for this long with the body in the cell: the spawner is not making more (light, range, or broken). */
@@ -65,12 +53,7 @@ public final class SpawnerHold {
 		return !blaze;
 	}
 	static final long DEFEND_MS = 20_000L;
-	/**
-	 * Open fight: a blaze targeting the body within this distance (feet to feet) with a clear line can hit it in melee
-	 * (vanilla's blaze hits under 2 blocks). No wall-in starts then: it would be built round a blaze that keeps hitting while
-	 * the body stops swinging (doorway fix, blaze spawner rooms: in 24 of 28 runs with a death a blaze was within 1 block as
-	 * health ran out, 12 of them dying mid wall-in). The open fight goes on and swings at it instead.
-	 */
+	/** A blaze this close with a clear line can hit in melee (vanilla under 2), so no wall-in starts: swing at it. */
 	static final double MELEE_BLAZE = 2.5D;
 
 	private SpawnerHold() {
@@ -92,8 +75,7 @@ public final class SpawnerHold {
 	}
 
 	static boolean boxInRange(double horizontal, int feetDy) {
-		// On the five-wide platform a corner's centre is sqrt(8) away; stay on or one step below the deck (not down in a -3 hallway),
-		// or up to three blocks above on an overlooking fortress walkway when the deck itself is not reachable.
+		// A five-wide platform's corner is sqrt(8) away; stay on or just below the deck, or up on an overlooking walkway.
 		return horizontal >= Math.sqrt(8.0D) && horizontal <= BOX_MAX && feetDy >= -BOX_BELOW && feetDy <= BOX_ABOVE;
 	}
 
@@ -111,10 +93,7 @@ public final class SpawnerHold {
 		return !shotInbound && !chargeClosing && (hasShield || !anyCharged);
 	}
 
-	/**
-	 * Floor/stair rod pickup in kill-box mode: leave flat close rods to SpawnerKillBox until LATE_ROD_TICKS,
-	 * but let KillDropCollector fetch settled off-level or farther rods in a lull when healthy (shielded, or clear of blazes).
-	 */
+	/** Close flat floor rods wait for SpawnerKillBox until LATE_ROD_TICKS; others are fetched in a healthy lull. */
 	static boolean boxFloorCollectAllowed(boolean hasShield, boolean outOfBoxPickup, long ageTicks, int oldestCharge, float health, double blazeNear) {
 		if (oldestCharge >= 0) return false;
 		if (ageTicks >= LATE_ROD_TICKS) return true;
@@ -140,11 +119,7 @@ public final class SpawnerHold {
 		return Math.abs(horizontal - SITE_IDEAL) + 0.15D * fromBody + 0.5D * blocksToPlace;
 	}
 
-	/**
-	 * The doorway of a cell walled up right beside the spawner: facing the spawner would make the spawner block itself the
-	 * doorway, which no pickaxe opens, so the body stayed sealed in for the rest of the fight (wave 6 blaze spawner rooms,
-	 * main: 39 of 135 runs). Then the doorway turns to the side along the other axis instead.
-	 */
+	/** Facing the spawner would make the spawner block the doorway and seal the body in, so it turns to the side. */
 	static Direction doorway(int cellX, int cellZ, int spawnerX, int spawnerZ, boolean inDoorway,
 			java.util.function.Predicate<Direction> wayOut) {
 		int dx = spawnerX - cellX, dz = spawnerZ - cellZ;
@@ -169,13 +144,7 @@ public final class SpawnerHold {
 		return dz >= 0.0D ? Direction.SOUTH : Direction.NORTH;
 	}
 
-	/**
-	 * A walk out to a rod: health enough, no wither skeleton near the body or the rod (they are what kill on fortress
-	 * floors), and no blaze within {@link #BLAZE_CLEAR} of the body or the rod (a live spawner sends waves with lulls
-	 * between them; the smoke run died to fireballs on a trip mid-wave). A rod near its despawn (5 minutes, vanilla) is
-	 * fetched at {@link #LATE_ROD_HEALTH}+ health with blazes about. Distances are {@link Double#POSITIVE_INFINITY} when
-	 * none is seen.
-	 */
+	/** A rod walk in a lull; a rod near despawn goes at {@link #LATE_ROD_HEALTH}+. Distances are infinite when none is seen. */
 	static boolean mayCollect(float health, double witherToBody, double witherToRod, double blazeNear, long rodAgeTicks) {
 		if (witherToBody <= WITHER_CLEAR || witherToRod <= WITHER_CLEAR) return false;
 		if (rodAgeTicks >= LATE_ROD_TICKS) return health >= LATE_ROD_HEALTH;
@@ -187,11 +156,7 @@ public final class SpawnerHold {
 	static final double LEDGE_BLAZE_RANGE = 8.0D;
 	static final float LEDGE_HEALTH = 16.0F;
 
-	/**
-	 * A trip up to rods on the spawner's platform: no wither skeleton near, LEDGE_HEALTH, and at most LEDGE_BLAZES blazes
-	 * near the rod (a live spawner always has one within 10, so the floor trip's rule never let one go: real fortress room,
-	 * about 20 kills a run, the rods lay on the platform until they despawned). One trip sweeps every rod there.
-	 */
+	/** A platform rod trip: a live spawner always has a blaze within 10, which the floor-trip rule never allows. */
 	static boolean mayFetchLedge(float health, double witherToBody, double witherToRod, int blazesNearRod) {
 		if (witherToBody <= WITHER_CLEAR || witherToRod <= WITHER_CLEAR) return false;
 		return health >= LEDGE_HEALTH && blazesNearRod <= LEDGE_BLAZES;
@@ -200,11 +165,7 @@ public final class SpawnerHold {
 	/** A rod this close to the cell is a step out, not a trip. */
 	static final double STEP_OUT = 5.0D;
 
-	/**
-	 * A step out of the cell for a rod lying by it: health above the trip turn-back, no wither skeleton near, and at most
-	 * LEDGE_BLAZES blazes near the rod. At a busy spawner a blaze is always within 10 blocks, so the trip rule alone left
-	 * the rods by the doorway (real fortress room: 20 kills, 1 rod in 10 minutes).
-	 */
+	/** A step out for a rod by the cell, allowing LEDGE_BLAZES near it: a busy spawner always has one within 10. */
 	static boolean mayStepOut(float health, double witherToBody, double witherToRod, double fromCell, int blazesNearRod) {
 		if (witherToBody <= WITHER_CLEAR || witherToRod <= WITHER_CLEAR) return false;
 		return fromCell <= STEP_OUT && health >= COLLECT_HEALTH && blazesNearRod <= LEDGE_BLAZES;
@@ -214,12 +175,7 @@ public final class SpawnerHold {
 	static final float BOLD_HEALTH = 16.0F;
 	static final double BOLD_BLAZE_CLEAR = 4.0D, BOLD_RANGE = 12.0D;
 
-	/**
-	 * A trip out for a rod at a busy spawner: BOLD_HEALTH, no wither skeleton near, no blaze within BOLD_BLAZE_CLEAR of the
-	 * rod, the rod within BOLD_RANGE of the cell. Real fortress room, 9 runs: the hold killed about 20 blazes a run from
-	 * its cell and kept 7 rods in all, against 39 for the open fight, because a blaze was always within 10 of the rods by
-	 * the spawner. The trip turns back below 12 health and the walled-in heal follows.
-	 */
+	/** A rod trip at a busy spawner; it turns back below TURTLE_HEALTH to heal walled in. */
 	static boolean mayFetchBold(float health, double witherToBody, double witherToRod, double blazeToRod, double fromCell) {
 		if (witherToBody <= WITHER_CLEAR || witherToRod <= WITHER_CLEAR) return false;
 		return health >= BOLD_HEALTH && blazeToRod > BOLD_BLAZE_CLEAR && fromCell <= BOLD_RANGE;
@@ -237,12 +193,7 @@ public final class SpawnerHold {
 	 */
 	static final int CHARGE_TICKS = 60, BITE_TICKS = 32, SHIELD_READY_TICKS = 10;
 
-	/**
-	 * Whether a bite started now ends with the shield back up before any volley lands: no blockable shot inbound, and no
-	 * blaze with a line to the body charged longer than the bite leaves room for. oldestCharge is the longest such charge
-	 * in ticks, or -1 when none. Round 3 live: the shield heal lowered the shield for a bite on every tick with no shot in
-	 * the air, raised it too late when one came (0 of 299 heal ticks blocking), and both seeds died in the cell.
-	 */
+	/** A bite started now ends with the shield up before any volley; oldestCharge is -1 when none is charging. */
 	static boolean biteSafe(int oldestCharge, boolean shotInbound) {
 		return !shotInbound && (oldestCharge < 0 || oldestCharge + BITE_TICKS < CHARGE_TICKS - SHIELD_READY_TICKS);
 	}
@@ -257,15 +208,12 @@ public final class SpawnerHold {
 		return hasFood && hunger < 20 && biteSafe;
 	}
 
-	/**
-	 * Whether the body takes cover behind its shield now, or (when turtling since sinceMs) keeps doing so. Below
-	 * TURTLE_HEALTH it never stops for time: the cell is where it heals, with no hand-back at the health floor.
-	 */
+	/** Below TURTLE_HEALTH there is no time limit: the cell is where the body heals, with no hand-back at the floor. */
 	static boolean turtle(boolean inCell, float health, long sinceMs, long elapsedMs) {
 		return turtle(inCell, health, false, sinceMs, elapsedMs);
 	}
 
-	/** As {@link #turtle(boolean, float, long, long)}; coverWanted starts the heal above TURTLE_HEALTH (the margin ran out: {@link #backToCell(float, double, float, int)}). */
+	/** As {@link #turtle(boolean, float, long, long)}; coverWanted starts the heal above TURTLE_HEALTH. */
 	static boolean turtle(boolean inCell, float health, boolean coverWanted, long sinceMs, long elapsedMs) {
 		if (!inCell) return false;
 		if (sinceMs < 0L) return health < TURTLE_HEALTH || coverWanted && health < TURTLE_DONE;
@@ -290,11 +238,8 @@ public final class SpawnerHold {
 	static final long HIT_RATE_TICKS = 100L;
 
 	/**
-	 * The health the body is expected to have once it stands walled in its cell: health now, less the hits it is taking (the
-	 * last {@link #HIT_RATE_TICKS}' health lost to hits, as a rate) over the walk back and the wall-in, less the burning still
-	 * to come (1 health a second). Round 6b52e71 live: the turn-back read health alone, below 12, after each hit had landed;
-	 * blazes hit in volleys of three 5-health fireballs and set the body alight, so it turned at 11 already burning, lost up
-	 * to 20 more on the walk back and began the heal at 2.4-8.3, where any hit through the open doorway killed it.
+	 * Expected health once walled in: recent hit rate over the walk back and wall-in, less burning (1 a second).
+	 * Blazes hit in volleys and set the body alight, so health alone turns back too late.
 	 */
 	static float healthAtCover(float health, double toCell, float hitLossRecent, int fireTicksLeft) {
 		double seconds = toCell / WALK_BACK_SPEED + COVER_SECONDS;
@@ -302,10 +247,7 @@ public final class SpawnerHold {
 		return (float) (health - hitsPerSecond * seconds - Math.max(0, fireTicksLeft) / 20.0D);
 	}
 
-	/**
-	 * Go back for the cell (or, in it, start the heal) while the margin holds: as a player does, sooner the farther the cell
-	 * and the faster the hits come, so the body arrives with about {@link #TURTLE_HEALTH} rather than leaving at it.
-	 */
+	/** Turn back sooner the farther the cell and the faster the hits, to arrive with about {@link #TURTLE_HEALTH}. */
 	static boolean backToCell(float health, double toCell, float hitLossRecent, int fireTicksLeft) {
 		return health < TURTLE_HEALTH || healthAtCover(health, toCell, hitLossRecent, fireTicksLeft) < TURTLE_HEALTH;
 	}
@@ -317,17 +259,13 @@ public final class SpawnerHold {
 		return recent >= BREACH_HITS;
 	}
 
-	/** What the hold senses each tick, for {@link #handBack}. */
 	record Sense(int held, int untilCount, float health, float fleeAtHealth, int hunger, boolean hasFood, long elapsedMs,
 			long timeoutMs, boolean spawnerGone, long quietMs, boolean inCell, int sitesFailed, boolean noSiteLeft, boolean breached) {
 	}
 
 	/**
-	 * The hand-back code, or null to hold on. Order: success first, then the body's own safety, then the spawner, then
-	 * time. AGENT_DEAD and IN_LAVA are checked by the controller before this (they need no sensing). The health floor
-	 * hands back only before the cell stands: once it does (inCell, the hold phase) the body heals in it behind its shield,
-	 * because after a hand-back no action holds the body and the back-off reflexes walked it out to die (round 1: 3 of 4
-	 * deaths).
+	 * Null to hold on: success first, then safety, spawner, time. The health floor hands back only before the cell
+	 * stands, since after a hand-back the back-off reflexes would walk the body out.
 	 */
 	static String handBack(Sense s) {
 		if (s.held() >= s.untilCount()) return "UNTIL_COUNT_REACHED";
@@ -341,11 +279,7 @@ public final class SpawnerHold {
 		return null;
 	}
 
-	/**
-	 * What an engine hand-back inside the cell means: the hold's own stop (its code) or null to restart the engine in the
-	 * cell. The engine's danger stops hand back; its no-target, out-of-reach and failure stops restart it, and so does its
-	 * low-health stop (the hold heals in the cell instead).
-	 */
+	/** In the cell, ENGINE_STOPS pass on; the rest return null to restart the engine where the body heals. */
 	static String engineEnd(String code) {
 		return ENGINE_STOPS.contains(code) ? code : null;
 	}

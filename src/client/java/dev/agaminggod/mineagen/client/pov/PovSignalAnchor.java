@@ -6,21 +6,17 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.Marker;
 import net.minecraft.world.level.Level;
 
-/**
- * The camera's stand-in while the agent is out of view: one client-only marker held at the agent's last eye position,
- * reused while the signal stays lost and dropped when the agent returns or the view ends.
- */
+/** The camera's stand-in while the agent is out of view: one client-only marker at the agent's last eye position. */
 final class PovSignalAnchor {
 	/**
-	 * Since 26.2 only a server level hands out entity IDs, so a marker built on the client level keeps the "unassigned"
-	 * ID 0 and {@code getId()} throws; a minimap that read the camera's ID crashed the client. Server IDs are positive,
-	 * so a fixed negative ID can never be mistaken for a real entity.
+	 * Since 26.2 only a server level hands out entity IDs, so a client-built marker keeps ID 0 and {@code getId()} throws.
+	 * Server IDs are positive, so a fixed negative ID never matches a real entity.
 	 */
 	static final int ENTITY_ID = -0x4D41;
 
 	private Marker marker;
 
-	/** The marker for this level, created on first loss and reused until it is discarded. Null if none can be made. */
+	/** Created on first loss and reused until discarded; null if none can be made. */
 	Entity hold(Level level, double x, double eyeY, double z, float yaw, float pitch) {
 		if (marker != null && !marker.isRemoved() && marker.level() == level) return marker;
 		discard();

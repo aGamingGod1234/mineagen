@@ -50,9 +50,8 @@ public final class BuildPlanVerification {
 	}
 
 	/**
-	 * The cast blueprint: each frame cell's water goes above or beside it (vanilla casts a lava source only from there), into
-	 * a cell that is not a frame cell; when its turn comes, the water cell and the frame cell each have a solid neighbour
-	 * (ground, mould or a cell already cast) to pour against; and the mould has a placement order from the ground.
+	 * The cast blueprint: each frame cell's water goes above or beside it into a non-frame cell, both cells have a solid
+	 * neighbour to pour against when their turn comes, and the mould has a placement order from the ground.
 	 */
 	private static int verifyCastPlan() {
 		int checks = 0;
@@ -92,8 +91,8 @@ public final class BuildPlanVerification {
 	}
 
 	/**
-	 * The cast's water on flat stone: a lava source two blocks in front of the frame is in its run (the water would cast it
-	 * where it lies), one eight blocks behind the mould is not (the first pours run out round the uncast side columns), nor is one deep under the ground.
+	 * The cast's water on flat stone: lava two blocks in front of the frame is in its run; lava eight blocks behind the
+	 * mould, or deep under the ground, is not.
 	 */
 	private static int verifySpill() {
 		int checks = 0;
@@ -114,9 +113,8 @@ public final class BuildPlanVerification {
 	}
 
 	/**
-	 * A cave room's site: the floor in front of the frame steps down a block at 4 and 6 cells out, to a pool 2 below the
-	 * frame's ground. The scooped water still runs its whole course, afresh below each drop, so a pool 8 cells out (10 cells
-	 * of run) is in it, and one 15 cells out, past the 7-cell flat run after the last drop, is not.
+	 * A cave floor stepping down a block at 4 and 6 cells out, to a pool 2 below the frame: the water's run starts afresh
+	 * below each drop, so a pool 8 cells out is in it and one 15 cells out is not.
 	 */
 	private static int verifySpillDownSlope(ServerBuildController.Portal portal, Direction wall) {
 		int checks = 0;
@@ -171,10 +169,8 @@ public final class BuildPlanVerification {
 	}
 
 	/**
-	 * The cast's clicks for one frame cell, tick by tick, against vanilla's timing: a lava source cast to obsidian the tick
-	 * water lands beside it, a water source's first spread at 5 ticks, lava's first flow at 30. The body takes
-	 * {@code turn} ticks from the lava's aim to the water's and back. Lava goes first, then water, then the scoop the next
-	 * tick (water gone before it spreads); with the water click failing, the lava is taken back before it flows.
+	 * The cast's clicks for one frame cell against vanilla's timing (water spreads at 5 ticks, lava flows at 30): lava,
+	 * water, then the scoop the next tick; with the water click failing, the lava is taken back before it flows.
 	 */
 	private static int verifyCastTiming() {
 		int checks = 0;
@@ -207,10 +203,8 @@ public final class BuildPlanVerification {
 	}
 
 	/**
-	 * The water poured against lava poured first, seen from a cave room: frame at -281,-53,14 axis x, lava in side cell
-	 * (3,1) at -278,-52,14, its water in the opening at -279,-52,14 against the mould's face behind it. From the body
-	 * on the frame's plane to the east the line crosses the lava's cell, which casts as the water lands and then hides the
-	 * water from the scoop (it stood 211 ticks and ran out); from the ground in front it does not.
+	 * Water poured against lava in a side cell: from the frame's plane the line crosses the lava's cell, whose obsidian
+	 * then hides the water from the scoop; from the ground in front it does not.
 	 */
 	private static int verifyPourLine() {
 		var portal = new ServerBuildController.Portal(new BlockPos(-281, -53, 14), Direction.Axis.X);
@@ -249,9 +243,8 @@ public final class BuildPlanVerification {
 					return null;
 				};
 				int dig = ServerBuildController.carveDig(world, rock, clearable, portal, wall);
-				// Lava seen two cells behind the frame rules the site out. Lava down the tunnel does not: the water poured
-				// against the cast's lava is scooped the next tick, before it spreads, though left standing its whole run
-				// would reach the lava 5 cells along.
+				// Lava seen two cells behind the frame rules the site out. Lava 5 cells down the tunnel does not: the water
+				// is scooped the next tick, before it spreads.
 				int expect = lava == behind ? -1 : 32;
 				if (dig != expect) throw new AssertionError("Carve beside a tunnel heading " + along + " with lava at " + lava + ": dig " + dig + ", expected " + expect);
 				if (lava == ahead && !ServerBuildController.spillMeetsLava(world, portal, wall)) throw new AssertionError("Standing water down a tunnel heading " + along + " runs into lava 5 cells along");
@@ -275,7 +268,7 @@ public final class BuildPlanVerification {
 		return checks;
 	}
 
-	/** A cast's plain blocks: one per open mould cell and a step up, less the two the dug bottom row gives; the site check refuses no fewer. */
+	/** A cast's plain blocks: one per open mould cell and a step up, less the two the dug bottom row gives. */
 	private static int verifyCastBlocks() {
 		int checks = 0;
 		for (int mould = 0; mould <= 14; mould++) for (int plain = 0; plain <= 16; plain++) {

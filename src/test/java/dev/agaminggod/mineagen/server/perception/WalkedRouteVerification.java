@@ -57,7 +57,7 @@ public final class WalkedRouteVerification {
   for(int y=64;y<=68;y++) {rungs.step(p("ow",0,y,0),false);rungs.mark(p("ow",0,y,0),WalkedRoute.CLIMBABLE);}
   rungs.step(p("ow",1,68,0),false);
   check(rungs.path(p("ow",0,64,0),p("ow",1,68,0)).points().contains(p("ow",0,68,0)),"a ladder's top rung stays a waypoint");
-  // A respawn bed one floor above the old tunnel, 6 blocks off it: a short join leg reaches the route (#332).
+  // A respawn bed one floor above the old tunnel, 6 blocks off it: a short join leg reaches the route.
   WalkedRoute deep=new WalkedRoute();
   for(int x=0;x<=20;x++) deep.step(p("ow",x,-30,0),false);
   for(int y=-29;y<=-20;y++) deep.step(p("ow",20,y,0),false);
@@ -108,14 +108,14 @@ public final class WalkedRouteVerification {
   check(rejoin!=null && rejoin.points().getLast().equals(p("ow",0,64,0)),"a footstep after a load walks back along the saved route");
   WalkedRoute capped=new WalkedRoute();capped.read(r.write(5,new java.util.ArrayList<>(dims)),new java.util.ArrayList<>(dims));
   check(capped.size()==5 && capped.path(p("ow",12,64,8),p("ow",12,64,12))!=null && capped.path(p("ow",0,64,0),p("ow",12,64,12))==null,"over the bound the newest footsteps are saved");
-  // A footstep walked again counts as new for the save cap (review finding on #373).
+  // A footstep walked again counts as new for the save cap.
   WalkedRoute back9=new WalkedRoute();
   for(int x=0;x<10;x++) back9.step(p("ow",x,64,0),false);
   for(int x=8;x>=0;x--) back9.step(p("ow",x,64,0),false);
   WalkedRoute keptBack=new WalkedRoute();keptBack.read(back9.write(5,new java.util.ArrayList<>(dims)),new java.util.ArrayList<>(dims));
   check(keptBack.path(p("ow",4,64,0),p("ow",0,64,0))!=null && keptBack.around(p("ow",9,64,0),0.5).isEmpty() && !keptBack.around(p("ow",0,64,0),0.5).isEmpty(),"over the bound the footsteps walked last are saved, even ones walked before");
   check(back9.mark(p("ow",0,64,0),"seen lava nearby") && !back9.mark(p("ow",0,64,0),"seen lava nearby"),"a hazard reports whether it is new, so a new one is saved");
-  // A save-point walk too long for one command arrives in chunks and stays one route (review finding on #373).
+  // A save-point walk too long for one command arrives in chunks and stays one route.
   WalkedRoute chunked=new WalkedRoute();
   java.util.List<WalkedRoute.Point> first=new java.util.ArrayList<>(),second=new java.util.ArrayList<>();
   for(int x=0;x<40;x++) first.add(p("ne",x,70,0));
@@ -125,7 +125,7 @@ public final class WalkedRouteVerification {
   check(home!=null && home.points().getLast().equals(p("ne",0,70,0)),"a walk given in two chunks retraces end to end");
   WalkedRoute apart=new WalkedRoute();apart.appendWalk(first);apart.appendWalk(java.util.List.of(p("ne",200,70,0),p("ne",201,70,0)));
   check(apart.path(p("ne",201,70,0),p("ne",0,70,0))==null,"a chunk far from the last one's end starts a separate walk");
-  // A resource seen again counts as new for the save cap (review finding on #373).
+  // A resource seen again counts as new for the save cap.
   java.util.LinkedHashMap<String,com.google.gson.JsonObject> notes=new java.util.LinkedHashMap<>();
   com.google.gson.JsonObject log=new com.google.gson.JsonObject();log.addProperty("kind","wood");
   check(RouteMemory.note(notes,"a",log) && RouteMemory.note(notes,"b",log.deepCopy()) && !RouteMemory.note(notes,"a",log.deepCopy()) && notes.keySet().iterator().next().equals("b"),"a resource seen again is the newest and changes nothing");

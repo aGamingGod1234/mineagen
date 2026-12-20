@@ -6,8 +6,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Skeleton cover (issue 2, K8), without a server: default-blaze-cover also hides from bow skeletons, blocks shots with a
- * held shield while it takes cover and is not switched off by open ground.
+ * Skeleton cover, without a server: default-blaze-cover also hides from bow skeletons, blocks shots with a held shield
+ * while it takes cover and is not switched off by open ground.
  */
 public final class CoverRuleVerification {
 	private static final ReflexScheduler.ActionStatus RUNNING = ReflexScheduler.ActionStatus.RUNNING;
@@ -92,10 +92,7 @@ public final class CoverRuleVerification {
 				"no other behaviour claims to block for a shield rule");
 	}
 
-	/**
-	 * Why the shield stands aside: a shield that pre-empts cover leaves it off for as long as the shooter keeps line of
-	 * sight, because a pre-empted trigger is not re-armed. This is the scheduler as it is.
-	 */
+	/** A shield that pre-empts cover leaves it off while the shooter keeps line of sight: a pre-empted trigger is not re-armed. */
 	private static void preemptedCoverStaysOffWhileTheShooterSees(List<ReflexSpec.Rule> defaults) {
 		ReflexScheduler scheduler = new ReflexScheduler();
 		scheduler.replace(List.of(rule(defaults, ARROW), rule(defaults, COVER)), 0);

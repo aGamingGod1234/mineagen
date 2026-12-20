@@ -552,7 +552,6 @@ test('water under a dig down: up out of the wet hole, a walk clear of the water,
 		.map((call) => (call.actionType === 'dig_to' ? `${call.args.pattern} ${call.args.heading}` : call.args.retrace ? 'retrace' : `walk ${call.args.yaw} ${call.args.distance}`));
 	assert.deepEqual(moves, ['steep_down south', 'retrace', 'walk 90 32', 'steep_down west'], 'up, west away from the water (east of the body), then down again');
 	assert.deepEqual(missed.map((row) => row.why), ['water under a dig down']);
-	// A later search starting by that wet spot goes off it before digging down.
 	const again = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } },
 		acts: { dig_to: [{ result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:iron_ore seen at 3,20,9, 4 blocks away' } }] } });
 	again.missedPlaces = () => [{ x: 0, y: 58, z: 0, why: 'water under a dig down' }];
@@ -886,7 +885,7 @@ test('gate B-5: a drowned far down in the sea does not end a surface search; one
 test('step 8: the danger call never reads the stop message, so rewording a hostile stop changes no decision', async () => {
 	const { hostileIsDanger } = await import('../src/find-search.mjs');
 	const { isDanger } = await import('../src/obtain-runner.mjs');
-	// Each sample, stopped with the server's wording today and with three rewordings (a message is for the model).
+	// Each sample, stopped with the server's wording and with three rewordings (a message is for the model).
 	const samples = [{ player: { threats: [] } }, threat('minecraft:drowned', 12), threat('minecraft:drowned', 18), threat('minecraft:skeleton', 14),
 		threat('minecraft:skeleton', 14, { targeting: false, signals: ['ranged_sight'] }), idle('minecraft:zombie', 8), threat('minecraft:zombie', 14), { player: {} }];
 	const id = '9b6ad922-d7b9-4735-b020-5ce37861a1c8';
@@ -1082,7 +1081,6 @@ test('iron-obtain-6006: a stair out of the flooded way that reaches the remember
 				{ result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:iron_ore seen at -40,20,0, 3 blocks away' } }],
 				travel_to: [{ result: { state: 'FAILED', reasonCode: 'TUNNEL_FLOODED', message: 'Fluid flowed into the opened tunnel at 1,56,0; not entered; backed out' } },
 					{ result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' }, move: (player) => ({ x: player.x - 32 }) }] } });
-		// The remembered open-sky spot: 10 blocks off, at y70 (not the search's own start).
 		if (remembered) body.openSky = () => ({ x: 10.5, y: 70, z: 0.5 });
 		const result = await searchFor({ block: 'minecraft:iron_ore' }, body);
 		assert.equal(result.reasonCode, 'FIND_SEEN', result.message);
@@ -2001,7 +1999,6 @@ test('playtest 22 Nov: below the ore band, find walks back up its own route befo
 	assert.equal(moves[0].actionType, 'travel_to', 'no new staircase first');
 	assert.deepEqual([moves[0].args.retrace, moves[0].args.x, moves[0].args.y], [true, 289.5, 78]);
 	assert.equal(moves[0].args.stopWhenSeen, 'minecraft:coal_ore');
-	// With no way back recorded it digs stairs up.
 	const none = fakeBody({ start: sample({ player: deep }), frontier: { candidates: [], coverage: { headings: {} } },
 		acts: { dig_to: [{ result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:coal_ore seen at 396,30,-270, 3 blocks away' } }] } });
 	await searchFor({ block: 'minecraft:coal_ore' }, none);
@@ -2116,8 +2113,7 @@ test('stairs into a mob cave: when neither the flee nor the walk back up gets aw
 });
 
 test('iron-obtain-20261107: a dig down that floods over the body at the ore\'s depth escapes the water there and digs on at that depth, not back up to its start', async () => {
-	// The steep dig from the surface opened an aquifer at y31 over the body at y30. Climbing back to the start threw the
-	// descent away; a dig there that walled its water off tunnelled on.
+	// The steep dig from the surface opened an aquifer at y31 over the body at y30.
 	const wet = { result: { state: 'FAILED', reasonCode: 'WATER_AHEAD', message: 'Stopped: Water at -607,31,57 beside the opened cell -607,31,56; water on 4 sides of it: a body of water (an aquifer or lake), not a trickle; not going further. At -607,30,55, steep_down heading south' },
 		move: () => ({ x: -606.5, y: 30, z: 55.5, inWater: true, underWater: true, onGround: false, skyOpen: false }) };
 	const body = fakeBody({ start: sample({ player: { x: -606.5, y: 70, z: 35.5, yaw: 0, health: 20, air: 300, maxAir: 300, skyOpen: true },
@@ -2195,10 +2191,10 @@ test('kit gates: a lava find starting on the lake shore it filled its bucket at 
 		// Back up out of the wet hole and off the water, as from any wet dig; with the headings still spent it turned at depth.
 		assert.deepEqual(moves.slice(0, 5), ['travel_to 0', 'travel_to -90', 'dig_to shaft', 'travel_to up', 'travel_to 90']);
 	}
-	// Lava only: an iron find from the same shore keeps its old start.
+	// Lava only: an iron find from the same shore keeps the usual start.
 	block = 'minecraft:iron_ore';
 	assert.equal((await run([{ blockId: 'minecraft:water', x: 334, y: 62, z: -9 }]))[0]?.startsWith('walk 0 32'), false);
-	// Switch off: the old start.
+	// Switch off: the usual start.
 	block = 'minecraft:lava';
 	process.env.MINEAGEN_FIND_DRY_START = 'off';
 	try { assert.deepEqual(await run([{ blockId: 'minecraft:water', x: 334, y: 62, z: -9 }]), ['shaft']); } finally { delete process.env.MINEAGEN_FIND_DRY_START; }

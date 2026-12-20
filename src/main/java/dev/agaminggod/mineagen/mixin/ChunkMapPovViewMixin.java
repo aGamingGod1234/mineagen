@@ -14,10 +14,8 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * Centres an operator's chunk view on its POV agent. Only the view moves: the body's ticket is registered from
- * {@code SectionPos.of(player)} in {@code updatePlayerStatus}/{@code move}, which stays on the body's real section.
- * {@code tick()} calls {@code updateChunkTracking} for every player each tick, so the view follows the agent across
- * chunk borders without the body moving; vanilla then sends the cache-centre packet and the chunk diff itself.
+ * Centres an operator's chunk view on its POV agent. Only the view moves: the body's ticket stays on its real section,
+ * and tick() re-runs updateChunkTracking each tick, so the view follows the agent and vanilla sends the diff.
  */
 @Mixin(ChunkMap.class)
 abstract class ChunkMapPovViewMixin {

@@ -355,9 +355,8 @@ public final class SightedFeaturesVerification {
 	}
 
 	/**
-	 * A lava sea is one cluster of tens of thousands of blocks, so cluster() orders members lazily from a heap. Its clusters,
-	 * their order, each member order (lazy and full) and a filtered sub-cluster's order must equal the earlier full-sort
-	 * clustering, reimplemented here, including the order of exact ties.
+	 * A lava sea is one huge cluster, so cluster() orders members lazily from a heap; every cluster, member and sub-cluster
+	 * order must equal the full-sort clustering reimplemented here, exact ties included.
 	 */
 	private static void clusterOrderMatchesAStableSort() {
 		java.util.Random random = new java.util.Random(7);
@@ -421,7 +420,7 @@ public final class SightedFeaturesVerification {
 		check(sameElsewhere, "reused groups seen from another eye order like a fresh full sort from there");
 	}
 
-	/** centreDistance must be bit for bit the old Math.sqrt(eye.distanceToSqr(Vec3.atCenterOf(BlockPos.of(position)))). */
+	/** centreDistance must equal Math.sqrt(eye.distanceToSqr(Vec3.atCenterOf(BlockPos.of(position)))) bit for bit. */
 	private static void centreDistanceMatchesVec3() {
 		java.util.Random random = new java.util.Random(11);
 		boolean same = true;
@@ -429,14 +428,13 @@ public final class SightedFeaturesVerification {
 			Vec3 eye = new Vec3((random.nextDouble() - 0.5D) * 60_000D, random.nextDouble() * 400D - 64D, (random.nextDouble() - 0.5D) * 60_000D);
 			long position = net.minecraft.core.BlockPos.asLong((int) Math.floor(eye.x) + random.nextInt(513) - 256,
 					(int) Math.floor(eye.y) + random.nextInt(129) - 64, (int) Math.floor(eye.z) + random.nextInt(513) - 256);
-			// The expression the far-sight distance used before this change.
 			double expected = Math.sqrt(eye.distanceToSqr(Vec3.atCenterOf(net.minecraft.core.BlockPos.of(position))));
 			same = Double.doubleToRawLongBits(FarSight.centreDistance(eye, position)) == Double.doubleToRawLongBits(expected);
 		}
 		check(same, "centreDistance is bit for bit the Vec3 distance, negative and fractional coordinates included");
 	}
 
-	/** The clustering before the lazy order: cells in first-seen order, breadth first, each cluster stably sorted. */
+	/** Reference clustering: cells in first-seen order, breadth first, each cluster stably sorted. */
 	private static List<List<FarSight.Found>> fullSortClusters(List<FarSight.Found> blocks, ToDoubleFunction<FarSight.Found> distance) {
 		java.util.Map<Long, List<FarSight.Found>> cells = new java.util.LinkedHashMap<>();
 		for (FarSight.Found entry : blocks) {
@@ -670,7 +668,7 @@ public final class SightedFeaturesVerification {
 		check(FarSight.Request.passive().cachedOnly().clips() == 0, "a survey over budget makes no new sight lines");
 	}
 
-	/** Audit fix: a section with more exposed blocks than one read keeps is finished over later reads, not truncated. */
+	/** A section with more exposed blocks than one read keeps is finished over later reads, not truncated. */
 	private static void denseSectionsAreReadThrough() {
 		ScanLevel level = ScanLevel.create();
 		ScanChunk chunk = level.add(0, 0);
@@ -901,9 +899,8 @@ public final class SightedFeaturesVerification {
 		return gathered.ore().stream().anyMatch(found -> found.position() == net.minecraft.core.BlockPos.asLong(x, y, z));
 	}
 
-	/** Audit fix: a survey over the tick's cap answers from the agent's cached sight lines instead of nothing. */
 	@SuppressWarnings("unchecked")
-	/** Audit of #107/#108: sections before veins used to be able to spend every passive sight line in a busy view. */
+	/** Sections before veins cannot spend every passive sight line in a busy view. */
 	private static void veinRaysAreReservedFromEarlierSections() {
 		try {
 			var field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe"); field.setAccessible(true);

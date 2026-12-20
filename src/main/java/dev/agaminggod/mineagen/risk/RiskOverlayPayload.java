@@ -9,11 +9,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
-/**
- * Presentation only: the risk the watched agent's perception assigns to nearby creatures and players, so a player
- * spectating or taking over that agent can see it above their heads. It never feeds back into any decision.
- * An empty row list clears the overlay.
- */
+/** Presentation only: the risk the agent's perception gives nearby mobs and players. Empty rows clear the overlay. */
 public record RiskOverlayPayload(int agentEntityId, List<Row> rows) implements CustomPacketPayload {
 	public static final int MAX_ROWS = 32;
 	public static final Type<RiskOverlayPayload> TYPE = new Type<>(Identifier.fromNamespaceAndPath("mineagen", "risk_overlay"));

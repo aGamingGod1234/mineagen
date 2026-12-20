@@ -8,7 +8,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.inventory.ContainerInput;
 
-/** One-shot takeover input, sent per click; see {@link OperatorAction} for the meaning of {@code a}, {@code b}, {@code c}. */
+/** One-shot takeover input; {@link OperatorAction} gives the meaning of {@code a}, {@code b}, {@code c}. */
 public record OperatorActionPayload(long sessionId, int sequence, OperatorAction action, int a, int b, int c)
 		implements CustomPacketPayload {
 	public static final Type<OperatorActionPayload> TYPE = new Type<>(
@@ -32,7 +32,6 @@ public record OperatorActionPayload(long sessionId, int sequence, OperatorAction
 		}
 	}
 
-	/** The click type of a {@link OperatorAction#MENU_CLICK}. */
 	public ContainerInput containerInput() {
 		if (action != OperatorAction.MENU_CLICK) throw new IllegalStateException(action + " carries no container input");
 		return ContainerInput.values()[c];

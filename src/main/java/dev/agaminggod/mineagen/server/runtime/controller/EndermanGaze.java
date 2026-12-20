@@ -33,10 +33,7 @@ public final class EndermanGaze {
 		return pitch;
 	}
 
-	/**
-	 * The nearest calm enderman whose eyes a view along {@code yaw}/{@code pitch} meets (with line of sight), or null.
-	 * One whose box holds {@code onPurpose} is skipped: the view is on that enderman by the model's choice.
-	 */
+	/** The nearest calm enderman whose eyes this view meets in sight, skipping one the view is on by choice; or null. */
 	public static Monster staredAt(ServerPlayer player, float yaw, float pitch, Vec3 onPurpose) {
 		return staredAt(player, Vec3.directionFromRotation(pitch, yaw), onPurpose);
 	}
@@ -53,11 +50,7 @@ public final class EndermanGaze {
 		return nearest;
 	}
 
-	/**
-	 * The pitch nearest {@code pitch} (whole degrees, lower first, at most {@link #NEAR_LIMIT} away) whose view meets no
-	 * calm enderman's eyes, as a player aiming past an enderman drops the crosshair just under its head; {@code pitch}
-	 * itself when it is clear or nothing near is.
-	 */
+	/** The nearest pitch (lower first, within {@link #NEAR_LIMIT}) clear of calm endermen's eyes, else {@code pitch}. */
 	public static float nearClearPitch(ServerPlayer player, float yaw, float pitch, Vec3 onPurpose) {
 		var endermen = calm(player, onPurpose);
 		if (endermen.isEmpty()) return pitch;

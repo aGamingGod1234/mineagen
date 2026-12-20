@@ -328,8 +328,7 @@ test('a step intent starts with its admitted action and ends with it; a rejected
  assert.equal(refused?.code,'NATIVE_ACTION_IN_PROGRESS','the second step is refused before dispatch');
  assert.notEqual(refused?.step?.started,true);
  assert.match(intent(),/^dig_to: dig to iron/,'a rejected step does not replace the running step\'s intent');
- // A successor chained after the running step: its intent starts once its own action is admitted, and the predecessor
- // ending (before or after that) does not retire it.
+ // A successor chained after the running step: its intent starts once its own action is admitted, and the predecessor ending does not retire it.
  const successor=runtime.execute(step('travel_to',{x:0,z:300},'walk north',{after:a.actionId}),record);
  await settle();
  assert.match(intent(),/^dig_to: dig to iron/,'the successor has not started yet');
