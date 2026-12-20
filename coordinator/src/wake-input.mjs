@@ -234,6 +234,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 		...(optionRows === null ? {} : { options: optionRows.values }),
 		...(observation.failureClass === undefined ? {} : { failureClass: observation.failureClass }),
 		...(observation.continuity === undefined ? {} : { continuity: observation.continuity }),
+		...(observation.stoppedOrder === undefined ? {} : { stoppedOrder: observation.stoppedOrder }),
 		...(observation.lastLiveInventory === undefined ? {} : { lastLiveInventory: observation.lastLiveInventory }),
 		resultCoverage: {
 			inventory: eventArrayCoverage(inventorySource, inventoryRows.values),
@@ -738,7 +739,7 @@ export const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 export const DEFAULT_TASK_REQUEST_TIMEOUT_MS = 10_000;
 const MINIMAL_TASK_MEMORY_BYTES = 2_048;
 const MINIMAL_RECEIPTS = 2;
-const MINIMAL_OBSERVATION_FIELDS = new Set(['observedAtEpochMs', 'eventSequence', 'freshness', 'ready', 'status', 'player', 'inventory', 'sighted', 'leftBehind', 'ownStairs', 'descent', 'currentAction', 'lastResult', 'death', 'deathScreen', 'recovery', 'failureClass', 'continuity', 'resultCoverage']);
+const MINIMAL_OBSERVATION_FIELDS = new Set(['observedAtEpochMs', 'eventSequence', 'freshness', 'ready', 'status', 'player', 'inventory', 'sighted', 'leftBehind', 'ownStairs', 'descent', 'currentAction', 'lastResult', 'death', 'deathScreen', 'recovery', 'failureClass', 'continuity', 'resultCoverage', 'stoppedOrder']);
 
 function fitsWithOldestMessage(payload, budgetBytes) {
 	const probe = { ...payload, conversation: { ...payload.conversation, entries: payload.conversation.entries.slice(0, 1) } };
@@ -896,6 +897,7 @@ function compactPlanningDueObservation(observation) {
 		...(observation.recovery === undefined ? {} : { recovery: compactRecoveryForEvent(observation.recovery) }),
 		...(observation.failureClass === undefined ? {} : { failureClass: observation.failureClass }),
 		...(observation.continuity === undefined ? {} : { continuity: observation.continuity }),
+		...(observation.stoppedOrder === undefined ? {} : { stoppedOrder: observation.stoppedOrder }),
 		...(observation.lastLiveInventory === undefined ? {} : { lastLiveInventory: observation.lastLiveInventory }),
 		resultCoverage,
 	};

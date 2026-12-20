@@ -202,6 +202,7 @@ test('oversized task memory and observation context never leave a player message
 			blocks: Array.from({ length: 32 }, (_, index) => ({ blockId: 'minecraft:oak_leaves', x: index, y: 108, z: 1015, blockState: { distance: '3', persistent: 'false' } })),
 			exploration,
 			ownedPlacements: Array.from({ length: 40 }, (_, index) => ({ blockId: 'minecraft:crafting_table', x: index, y: 107, z: 1016, placedAtTick: 1_000 + index })),
+			stoppedOrder: { verb: 'travel_to', reasonCode: 'NO_ROUTE' },
 		},
 		conversation,
 	});
@@ -219,6 +220,7 @@ test('oversized task memory and observation context never leave a player message
 	assert.ok(payload.contextTrimmed.taskMemory > 16_384, 'the trimmed context names what outgrew the budget');
 	assert.equal(payload.observation.inventory.items.length, 8);
 	assert.equal(payload.observation.blocks, undefined);
+	assert.deepEqual(payload.observation.stoppedOrder, { verb: 'travel_to', reasonCode: 'NO_ROUTE' }, 'the stopped order survives minimal context');
 	assert.equal(payload.observation.snapshotCounts.inventory, 20);
 	assert.equal(payload.observation.omittedRows.inventory, 12, 'omission counts describe the rows minimal context keeps');
 	assert.equal(payload.observation.omittedRows.blocks, 32);
