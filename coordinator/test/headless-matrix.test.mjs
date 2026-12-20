@@ -55,7 +55,7 @@ async function runEvidenceFixtureInDirectory(directory, { turns = [evidenceTurn(
 			if (command === 'seed') return { text: 'Seed: [1]' };
 			if (command === 'difficulty') return { text: 'The difficulty is normal' };
 			if (command.includes(' if loaded ')) return { text: 'The time is 1' };
-			if (command.includes(' unless block ')) return { text: '' };
+			if (command.includes(' if block ')) return { text: '' };
 			if (command.includes('summon-configured')) {
 				const name = command.split(' ').at(-1);
 				const envelope = (type, payload) => ({ runId: 'fixture-run', scenarioId: scenario.id, envelope: { type, agentId: 'fixture-agent', payload } });

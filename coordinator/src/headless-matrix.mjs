@@ -371,12 +371,15 @@ export async function runHeadlessScenario({
 			const loaded = await command(`execute in minecraft:overworld if loaded ${origin.x} 0 ${origin.z} run time query gametime`);
 			if (!/\btime is \d+\b/i.test(loaded.text)) throw new Error('NATURAL_SPAWN_LOADING: spawn chunk is no longer loaded');
 			if (spawn.policy === 'world_spawn') {
-				// The player is summoned at the saved spawn itself, so a head block it cannot stand in would suffocate it at once.
-				// Leaves do not suffocate; a spawn on a tree canopy is common. A clear head gives an empty reply; any reply that is
-				// neither empty nor the buried answer (not loaded, unknown tag) fails the start rather than passing unchecked.
-				const buried = String((await command(`execute in minecraft:overworld positioned ${origin.x + 0.5} ${origin.y + 1} ${origin.z + 0.5} unless block ~ ~ ~ #minecraft:replaceable unless block ~ ~ ~ #minecraft:flowers unless block ~ ~ ~ #minecraft:leaves run time query gametime`)).text ?? '').trim();
-				if (/\btime is \d+\b/i.test(buried)) throw new Error(`NATURAL_SPAWN_BURIED: the saved spawn ${origin.x} ${origin.y} ${origin.z} has a solid block at head height`);
-				if (buried) throw new Error(`NATURAL_SPAWN_EVIDENCE: the head-block check at the saved spawn gave an unexpected reply: ${buried.slice(0, 120)}`);
+				// The player is summoned at the saved spawn itself, so terrain at head height would suffocate it at once (stone and
+				// deepslate at y 0 on 20 Dec). Only burying terrain counts: plants such as leaves and sugar cane are safe to stand in.
+				// A clear head gives an empty reply; any reply that is neither empty nor the buried answer (not loaded, unknown tag)
+				// fails the start rather than passing unchecked.
+				for (const terrain of ['#minecraft:base_stone_overworld', '#minecraft:dirt', '#minecraft:sand', 'minecraft:gravel']) {
+					const buried = String((await command(`execute in minecraft:overworld positioned ${origin.x + 0.5} ${origin.y + 1} ${origin.z + 0.5} if block ~ ~ ~ ${terrain} run time query gametime`)).text ?? '').trim();
+					if (/\btime is \d+\b/i.test(buried)) throw new Error(`NATURAL_SPAWN_BURIED: the saved spawn ${origin.x} ${origin.y} ${origin.z} has ${terrain} at head height`);
+					if (buried) throw new Error(`NATURAL_SPAWN_EVIDENCE: the head-block check at the saved spawn gave an unexpected reply: ${buried.slice(0, 120)}`);
+				}
 			}
 			const source = `execute in minecraft:overworld positioned ${origin.x + 0.5} ${origin.y} ${origin.z + 0.5}${spawn.policy === 'surface' ? ' positioned over world_surface' : ''} run `;
 			summon = await command(`${source}mineagen summon-configured ${scenario.provider} ${scenario.model} ${scenario.reasoningEffort} ${scenario.serviceTier ?? defaultServiceTier(scenario.provider)} ${gameMode} ${generatedName}`);

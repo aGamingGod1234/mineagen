@@ -61,7 +61,7 @@ async function runNaturalInventoryTimeout(finalInventory, stopResponse = null) {
 				if (command === 'difficulty') return { text: 'The difficulty is normal' };
 				if (command.startsWith('gamerule ')) return { text: 'The gamerule is true' };
 				if (command.includes(' if loaded ')) return { text: 'The time is 1' };
-				if (command.includes(' unless block ')) return { text: '' };
+				if (command.includes(' if block ')) return { text: '' };
 				if (command.includes('summon-configured')) return { text: 'Created timeout-agent. It is ready for a task.' };
 				if (command.startsWith('data get entity ') && command.endsWith(' Pos')) return { text: 'timeout-agent has the following entity data: [10.5d, 65.0d, -3.5d]' };
 				if (command.startsWith('data get entity ') && command.endsWith(' Inventory')) {
@@ -93,7 +93,7 @@ for (const [reply, reason] of [['The time is 1', /NATURAL_SPAWN_BURIED/], ['That
 				if (command === 'difficulty') return { text: 'The difficulty is normal' };
 				if (command.startsWith('gamerule ')) return { text: 'The gamerule is true' };
 				if (command.includes(' if loaded ')) return { text: 'The time is 1' };
-				if (command.includes(' unless block ')) return { text: reply };
+				if (command.includes(' if block ')) return { text: reply };
 				return { text: 'ok' };
 			},
 			close: async () => {},
@@ -101,7 +101,7 @@ for (const [reply, reason] of [['The time is 1', /NATURAL_SPAWN_BURIED/], ['That
 	});
 	assert.equal(report.classification, 'ERROR');
 	assert.match(report.diagnostics, reason);
-	assert.ok(commands.includes('execute in minecraft:overworld positioned 10.5 1 -3.5 unless block ~ ~ ~ #minecraft:replaceable unless block ~ ~ ~ #minecraft:flowers unless block ~ ~ ~ #minecraft:leaves run time query gametime'));
+	assert.ok(commands.includes('execute in minecraft:overworld positioned 10.5 1 -3.5 if block ~ ~ ~ #minecraft:base_stone_overworld run time query gametime'));
 	assert.equal(commands.some((command) => command.includes('summon-configured')), false);
 	assert.equal(commands.at(-1), 'execute in minecraft:overworld run forceload remove 10 -4');
 });
