@@ -76,11 +76,11 @@ In every new clone or worktree, run `node scripts/doctor.mjs`. It prints one lin
 
 ## Testing a change
 
-Test in four tiers, fastest first: decision tests, practice rooms, checkpoint games, full games. [Which test to run](scripts/quality/README.md#which-test-to-run) gives each tier's command and how to read its result.
+Write a test card before a test runs, run the zero-call checks first, start at the stage of the game the change touches, and let the batch stop at its verdict. [How to test a change](scripts/quality/README.md#how-to-test-a-change) gives the steps, each stage's command and cost, and how to read the verdict.
 
 - Play practice rooms in batches with `scripts/quality/room-batch.mjs` on boat machines (`--pool boat`) or the Windows PCs (`--pool windows`).
 - On boat, starts are scarce and idle machines bill in full. Reuse the warm pool, keep it to its warm set by draining idle extras, and delete any extra machine you created when your work is done.
-- Judge a room by its pass rate over repeats, counting only valid rooms. INVALID, lost and unknown are never a pass.
+- Judge an A/B by the card's verdict, counting only valid runs. INVALID, lost and unknown are never a pass.
 
 ## Debugging gameplay
 
