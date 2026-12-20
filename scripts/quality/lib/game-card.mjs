@@ -8,7 +8,7 @@
 import { readLock, readPairs, writeLock } from '../verdict.mjs';
 import { cardHash, cardProblems, judgeSequence, makeRule, stopped } from './sequential.mjs';
 
-// The whole numbers scoreGame (lib/checkpoint-batch-core.mjs) writes for every known game, which a count card can judge.
+// The numbers scoreGame (lib/checkpoint-batch-core.mjs) writes for every known game, which a count card can judge.
 const COUNT_FIELDS = ['deaths', 'playedMinutes', 'calls', 'decisionP50Ms'];
 // stopWhen keys that end a game as answered (QUESTION_ANSWERED in lib/stop-when.mjs), not as a stall.
 const ANSWERING_STOPS = ['advancement', 'items', 'carried'];

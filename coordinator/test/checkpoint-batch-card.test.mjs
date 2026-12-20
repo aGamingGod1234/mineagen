@@ -31,6 +31,7 @@ test('a checkpoint card refuses a plan that stops games once a question is answe
 	const refused = problems => problems.some(p => /save point nether stops a game once its stopWhen .* question is answered, which leaves fortress unknown/.test(p));
 	assert.ok(refused(gameCardProblems(card(), plan({ stopWhen: { advancement: 'nether/obtain_blaze_rod' } }), ok)));
 	assert.ok(refused(gameCardProblems(card(), plan({ stopWhen: { items: { 'minecraft:blaze_rod': 6 } } }), ok)));
+	assert.ok(refused(gameCardProblems(card(), plan({ stopWhen: { carried: { dimension: 'minecraft:overworld', items: { 'minecraft:blaze_rod': 7 } } } }), ok)));
 	assert.ok(refused(gameCardProblems(card(), { ...plan({}), stopWhen: { advancement: 'nether/obtain_blaze_rod' } }, ok)), 'a plan-wide question counts too');
 	// A stall stop never scores as answered, and a save point's own stopWhen replaces the plan's.
 	assert.deepEqual(gameCardProblems(card(), plan({ stopWhen: { stallMinutes: 30 } }), ok), []);
