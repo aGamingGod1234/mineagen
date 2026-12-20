@@ -227,8 +227,14 @@ function passValue(v) {
  * come after every planned copy, by room and copy number, read only once the batch ended. So each reading extends the
  * one before it.
  */
+/** The run fields a room card can judge: the ones collectRuns keeps. */
+export const ROOM_FIELDS = ['deaths', 'damage', 'seconds'];
+
 export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 	if (metric.kind === 'time' && !metric.field) throw new Error('a time card on rooms names the measured row field (metric.field, for example seconds)');
+	// The room loader (collectRuns) keeps only these fields of a run; any other would read every pair unknown.
+	const field = metric.kind === 'pass' ? null : metric.field ?? 'deaths';
+	if (field && !ROOM_FIELDS.includes(field)) throw new Error(`a room card can judge only ${ROOM_FIELDS.join(', ')} (metric.field ${field}): room runs carry no other field yet (keeping a fixture's own fields is next work); judge it from a rows file instead`);
 	const value = run => {
 		if (!run || !['PASS', 'FAIL'].includes(run.verdict)) return undefined;
 		if (metric.kind === 'pass') return run.verdict === 'PASS';

@@ -416,6 +416,15 @@ test('a room batch: a replay of a room named without .cN is never read as a plan
 	}
 });
 
+test('roomPairs: a card on a run field the room loader does not keep is refused, never read as all unknown', () => {
+	const runs = [{ room: 'R', copy: 1, arm: 'new', verdict: 'PASS', folder: 'R.c1', deaths: 0 }, { room: 'R', copy: 1, arm: 'old', verdict: 'PASS', folder: 'R.c1', deaths: 1 }];
+	const read = metric => roomPairs(runs, { newArm: 'new', oldArm: 'old', metric });
+	assert.throws(() => read({ kind: 'count', field: 'rodsHeld', better: 'higher' }), /can judge only deaths, damage, seconds \(metric.field rodsHeld\)/);
+	assert.throws(() => read({ kind: 'time', field: 'ticks' }), /metric.field ticks/);
+	assert.deepEqual(read({ kind: 'count', better: 'lower' }).map(pair => pair.outcome), [1]);
+	assert.deepEqual(read({ kind: 'pass' }).map(pair => pair.outcome), [0]);
+});
+
 test('roomPairs: a copy whose machine could not set it up is not home while the batch plays, from the same read as its runs', () => {
 	const runs = [
 		{ room: 'R', copy: 1, arm: 'new', verdict: 'INVALID', folder: 'R.c1', setupError: 'server template' }, { room: 'R', copy: 1, arm: 'old', verdict: 'INVALID', folder: 'R.c1', setupError: 'server template' },
