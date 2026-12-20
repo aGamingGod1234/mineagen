@@ -165,8 +165,7 @@ public final class GoalVerificationRuntimeVerification {
 		return 10;
 	}
 
-	// Constructors are never invoked: allocating inert subclasses avoids server/world I/O.
-	// Only the overridden methods below are reachable by the two adapter tests.
+	// Constructors never run: inert subclasses avoid server/world I/O, and only the overrides below are reachable.
 	private static <T> T allocateAdapterFixture(Class<T> type) {
 		try {
 			Field field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");

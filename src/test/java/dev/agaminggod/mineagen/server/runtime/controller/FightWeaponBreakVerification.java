@@ -41,10 +41,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Drives the real {@link ServerFightController#tick} through a fight in which the held sword breaks mid-fight while a
- * spare axe waits in the hotbar. The player, target and level are Unsafe-allocated fixtures (no live server); the input
- * lease runs through the real {@link LeasedServerInputController} with a sink that applies the leased hotbar slot the
- * way a client slot change would.
+ * Drives the real {@link ServerFightController#tick} through a fight whose held sword breaks with a spare axe in the
+ * hotbar; the input lease runs through the real {@link LeasedServerInputController}.
  */
 public final class FightWeaponBreakVerification {
 	private static int assertions;
@@ -65,11 +63,7 @@ public final class FightWeaponBreakVerification {
 		return assertions;
 	}
 
-	/**
-	 * The fight's backstep reads terrain through SeenTerrain, whose per-player memory and sweep clock are static and shared
-	 * with every other verification. The existing memories are moved out for the run (so its sweep cannot prune them),
-	 * then restored exactly, on success and on failure.
-	 */
+	/** SeenTerrain's memory and sweep clock are static, so other checks' memories are moved out for the run and restored. */
 	private static void runIsolated() throws Exception {
 		Map<ServerPlayer, Object> seenPlayers = seenTerrainPlayers();
 		Field sweptAtField = dev.agaminggod.mineagen.server.perception.SeenTerrain.class.getDeclaredField("sweptAt");
@@ -228,7 +222,6 @@ public final class FightWeaponBreakVerification {
 			ServerFightController fight = new ServerFightController(zombie, null, null, 60_000L, 0L);
 			long now = 0L;
 
-			// The fight picks the sword; the swing waits until the sword is actually held.
 			player.charge = 1.0F;
 			ServerController.TickResult first = fight.tick(player, now += 50L);
 			check(first.state() == ServerController.State.RUNNING, "the fight runs: " + first);

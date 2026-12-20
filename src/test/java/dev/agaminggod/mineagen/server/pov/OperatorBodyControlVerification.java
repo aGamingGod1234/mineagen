@@ -47,9 +47,8 @@ public final class OperatorBodyControlVerification {
 	}
 
 	/**
-	 * test-pov-main-001: client silence through the real controller with a bound living body. One held frame, then
-	 * controller and input ticks keep running with no new frame; past 40 ticks movement, attack and item use must be
-	 * neutral. The lease-only check above cannot see this, because the controller itself renews the lease each tick.
+	 * A frozen client with a bound body: past 40 ticks without a frame, movement, attack and item use go neutral, though
+	 * the controller itself renews the input lease each tick.
 	 */
 	private static int verifyFrozenClientReleasesBoundBody() {
 		BodyFixture fixture = BodyFixture.create();
@@ -121,10 +120,7 @@ public final class OperatorBodyControlVerification {
 				&& !state.jump() && !state.sprint();
 	}
 
-	/**
-	 * A managed fake player body behind an Unsafe-allocated server and manager, the same allocation fixture
-	 * AgentShutdownLocationVerification uses, with just the fields the takeover controller reads each tick.
-	 */
+	/** A managed fake player body on an Unsafe-allocated server and manager, with the fields the takeover controller reads. */
 	private static final class BodyFixture {
 		private final sun.misc.Unsafe unsafe;
 		private final net.minecraft.server.MinecraftServer server;
@@ -278,11 +274,7 @@ public final class OperatorBodyControlVerification {
 		}
 	}
 
-	/**
-	 * Review: the frame age only advanced once a body was bound, so a frame cached across a death or a removed body
-	 * replayed when a body came back. With no agent body at all (an unconstructed server finds none), more than 40
-	 * ticks expire the frame; a new frame rearms control.
-	 */
+	/** A frame ages with no body bound too, so it never replays after a death; a new frame rearms control. */
 	private static int verifyFrameExpiresWithoutBody() {
 		try {
 			java.lang.reflect.Field unsafeField = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");

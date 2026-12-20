@@ -4,9 +4,8 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 
 /**
- * The way back to the last breath: the eye cells swum through under water since the eyes were last in air, newest first
- * and the breath cell last; a loop over its own track is cut, a teleport, a dimension change or a trail longer than a
- * breath drops it, and each breath starts it again.
+ * The way back to the last breath: eye cells swum through since the eyes were last in air, newest first. A loop is cut;
+ * a teleport, dimension change or trail longer than a breath drops it.
  */
 public final class LastBreathVerification {
 	private LastBreathVerification() {

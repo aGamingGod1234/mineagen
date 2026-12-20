@@ -152,7 +152,7 @@ public final class PlayerObservationEventsVerification {
 		shattered.seen(observed, true);
 		shattered.shattered(true);
 		check(shattered.event().get("outcome").getAsString().equals("shattered") && !shattered.event().has("droppedAt"), "visible shatter particles establish shattering without an item location");
-		// Live d4 search: eyes seen for under a second before leaving view were reported level and read as "near".
+		// An eye seen for under a second before leaving view must not read as level (and so "near").
 		var glimpse = new EyeFlightObservation.ObservedFlight(origin);
 		for (int tick = 1; tick <= 4; tick++) glimpse.seen(new Vec3(-0.5D * tick, 65.1D, 0), true);
 		for (int tick = 5; tick <= 40; tick++) glimpse.seen(new Vec3(-0.5D * tick, 70, 0), false);

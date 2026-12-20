@@ -229,10 +229,7 @@ public final class HearingPerceptionVerification {
 		check(!listener.moodStep(15, 0, 6_000, 20), "daylight drains moodiness");
 	}
 
-	/**
-	 * The dragon's client-only flaps: volume 5 gives an 80-block range (growl 2.5: 40), and a dragon charging from behind
-	 * reads as one flap row whose distance shrinks as it nears, outranking routine noise.
-	 */
+	/** Dragon flaps carry 80 blocks (growl 40); a charge from behind is one flap row whose distance shrinks, outranking noise. */
 	private static void dragonWings() {
 		check(net.minecraft.sounds.SoundEvents.ENDER_DRAGON_FLAP.getRange(5.0F) == 80.0F
 				&& net.minecraft.sounds.SoundEvents.ENDER_DRAGON_GROWL.getRange(2.5F) == 40.0F, "flap carries 80 blocks, growl 40");

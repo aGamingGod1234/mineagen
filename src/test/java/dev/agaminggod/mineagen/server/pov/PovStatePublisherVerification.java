@@ -196,7 +196,7 @@ public final class PovStatePublisherVerification {
 		assertEquals(sourceBundle.getSelectedItemIndex(), wireBundle.getSelectedItemIndex(),
 				"wire bundle keeps the selected entry");
 		assertTrue(sourceBundle.getSelectedItemIndex() == 1, "source bundle selection is unchanged");
-		// Review: the weight limit bounds counts, not payload; a bundle of written books reached 14.8 MB on the wire.
+		// The bundle weight limit bounds counts, not payload: written books inside can be megabytes on the wire.
 		ItemStack book = new ItemStack(Items.WRITTEN_BOOK);
 		book.set(DataComponents.WRITTEN_BOOK_CONTENT, new net.minecraft.world.item.component.WrittenBookContent(
 				net.minecraft.server.network.Filterable.passThrough("Log"), "agent", 0,
@@ -220,7 +220,7 @@ public final class PovStatePublisherVerification {
 				"a book inside a bundle is stripped of its pages like a held book");
 		assertEquals(heavy.toImmutable().getSelectedItemIndex(), wireHeavy.getSelectedItemIndex(),
 				"stripping keeps the selected entry");
-		// Review: the item stream codec drops the selection, so a refresh arrives unselected; the mirror keeps its own.
+		// The item stream codec drops the selection, so a refresh arrives unselected; the mirror keeps its own.
 		ItemStack refreshed = PovAgentSnapshot.wireStack(heavyBundle);
 		BundleContents unselected = new BundleContents(refreshed.get(DataComponents.BUNDLE_CONTENTS).items());
 		refreshed.set(DataComponents.BUNDLE_CONTENTS, unselected);
