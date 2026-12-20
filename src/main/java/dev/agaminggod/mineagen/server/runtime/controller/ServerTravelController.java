@@ -460,7 +460,7 @@ public final class ServerTravelController implements ServerController {
 				if (DEBUG) LOGGER.info("TRAVEL_CUT_BAMBOO at={} phase={} stalks={}", cell(feet(player)), phase, stalks.stream().map(ServerTravelController::cell).toList());
 				if (leg != null) leg.cancel(player);
 				leg = null;
-				releaseInput();
+				releaseInput(player);
 				checkpointSearch = null;
 				bambooPath.clear();
 				bambooPath.addAll(stalks);
@@ -477,7 +477,7 @@ public final class ServerTravelController implements ServerController {
 				stallBuildAt = position;
 				if (leg != null) leg.cancel(player);
 				leg = null;
-				releaseInput();
+				releaseInput(player);
 				failedLegs = FAILED_LEGS_BEFORE_BUILD;
 				phase = Phase.PLAN;
 				stallWatch.reset();
@@ -549,7 +549,7 @@ public final class ServerTravelController implements ServerController {
 		if (portalCell == null) return null;
 		if (insidePortal(player)) {
 			if (leg != null) { leg.cancel(player); leg = null; }
-			releaseInput();
+			releaseInput(player);
 			// Standing in the portal is still the trip: a hit, low health or a hostile closing in hands it back as on every
 			// other tick. Without this a zombie behind the body or the burn from a pour had the 4 s of vanilla's wait.
 			TickResult stop = stopOrTimeout(player, nowEpochMs);
@@ -575,7 +575,7 @@ public final class ServerTravelController implements ServerController {
 			if (build && !portalStepped && stepsUpToPortal(dx * dx + dz * dz, above) && player.onGround() && TravelBuilder.blockSlot(player) >= 0) {
 				portalStepped = true;
 				portalNudge = 0;
-				releaseInput();
+				releaseInput(player);
 				move = new TravelBuilder.Plan(TravelBuilder.Kind.PILLAR, Direction.NORTH, 1, null, null);
 				buildDirection = Direction.NORTH;
 				buildRun = BUILD_RUN;
@@ -590,7 +590,7 @@ public final class ServerTravelController implements ServerController {
 		}
 		if (portalLeg) return phase == Phase.LEG && leg != null ? null : fail(player, "PORTAL_NOT_REACHED", "Could not step into the portal at " + cell(portalCell) + lastFailureText());
 		portalLeg = true;
-		releaseInput();
+		releaseInput(player);
 		legTarget = portalCell;
 		legTicks = 0;
 		legStartLeft = left(player.position());
@@ -781,7 +781,7 @@ public final class ServerTravelController implements ServerController {
 			}
 		}
 		if (!inWater && player.onGround() || player.onGround() && !eyesUnder && (world.isStandable(feet(player)) || feet(player).equals(shore))) {
-			releaseInput();
+			releaseInput(player);
 			phase = Phase.PLAN;
 			crossFromLeft = Double.NaN;
 			return TickResult.running(progress(player));
@@ -1070,7 +1070,7 @@ public final class ServerTravelController implements ServerController {
 
 	private TickResult plan(ServerPlayer player, long nowEpochMs) {
 		if (onMagma(player)) apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), true, false, false, nowEpochMs);
-		else releaseInput();
+		else releaseInput(player);
 		if (!player.onGround() && !player.isInWater()) return TickResult.running(progress(player));
 		// Legs, building and digging all start from footing. A body afloat or under water swims out first.
 		if (inDeepWater(player)) {
@@ -1174,7 +1174,7 @@ public final class ServerTravelController implements ServerController {
 
 	/** Toward a target below or above: a stairs dig_to toward its x/z to its y, then walking legs again from there. */
 	private TickResult startDig(ServerPlayer player, long nowEpochMs) {
-		releaseInput();
+		releaseInput(player);
 		try {
 			dig = descent.dig((int) Math.floor(targetY), (int) Math.floor(targetX), (int) Math.floor(targetZ), Math.max(1L, timeoutMs - (nowEpochMs - startedAt)));
 		} catch (dev.agaminggod.mineagen.agent.AgentDomainException refused) {
@@ -1245,7 +1245,7 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	private void startLeg(ServerPlayer player, GridPosition feet, long nowEpochMs, double tolerance) {
-		releaseInput();
+		releaseInput(player);
 		legTarget = feet;
 		legTicks = 0;
 		legStartLeft = left(player.position());
@@ -1551,7 +1551,7 @@ public final class ServerTravelController implements ServerController {
 		// Replanning must keep crouch held while magma still touches the feet. Releasing it for even
 		// one tick dealt hotFloor damage every tenth construction step and ended otherwise valid trips.
 		if (onMagma(player)) apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), true, false, false, nowEpochMs);
-		else releaseInput();
+		else releaseInput(player);
 		buildRun = 0;
 		buildDirection = null;
 		failedLegs = 0;
@@ -1564,7 +1564,7 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	private TickResult moveFailed(ServerPlayer player, String why) {
-		releaseInput();
+		releaseInput(player);
 		if (DEBUG) LOGGER.info("TRAVEL_MOVE_FAILED {}", why);
 		buildRefusalCode = "BUILD_FAILED";
 		buildRefusal = why;
@@ -1595,7 +1595,7 @@ public final class ServerTravelController implements ServerController {
 
 	/** Stand crouched and watch for 3 s after backing away; the lava guard backs off again if the flow still comes. */
 	private TickResult startWatch(ServerPlayer player) {
-		releaseInput();
+		releaseInput(player);
 		watchTicks = 0;
 		phase = Phase.WATCH;
 		return TickResult.running(progress(player));
@@ -1620,7 +1620,7 @@ public final class ServerTravelController implements ServerController {
 		GridPosition behind = trailBack(world, here);
 		if (behind != null) {
 			if (DEBUG) LOGGER.info("TRAVEL_LAVA_RETREAT from={} to={} (trail)", cell(here), cell(behind));
-			releaseInput();
+			releaseInput(player);
 			startLeg(player, behind, nowEpochMs, RETREAT_TOLERANCE);
 			legFinal = true;
 			return leg(player, nowEpochMs);
@@ -1631,7 +1631,7 @@ public final class ServerTravelController implements ServerController {
 				GridPosition cell = here.offset(back.getStepX() * distance, 0, back.getStepZ() * distance);
 				if (world.isStandable(cell) && !world.lavaFillsNext(cell) && world.exposureCost(cell) == 0) {
 					if (DEBUG) LOGGER.info("TRAVEL_LAVA_RETREAT from={} to={}", cell(here), cell(cell));
-					releaseInput();
+					releaseInput(player);
 					startLeg(player, cell, nowEpochMs, RETREAT_TOLERANCE);
 					legFinal = true;
 					return leg(player, nowEpochMs);
@@ -2021,6 +2021,7 @@ public final class ServerTravelController implements ServerController {
 		}
 		int slot = handSlot >= 0 ? handSlot : TravelBuilder.toolSlot(player, state);
 		if (player.getInventory().getSelectedSlot() != slot) {
+			digSlot.switching(player.getInventory());
 			select(player, slot, nowEpochMs);
 			return null;
 		}
@@ -2090,7 +2091,7 @@ public final class ServerTravelController implements ServerController {
 		}
 		if (bambooPath.isEmpty() || bambooTried >= MAX_BAMBOO_CUTS) {
 			bambooPath.clear();
-			releaseInput();
+			releaseInput(player);
 			looks = 0;
 			stallWatch.reset();
 			phase = Phase.PLAN;
@@ -2100,6 +2101,7 @@ public final class ServerTravelController implements ServerController {
 		BlockState state = player.level().getBlockState(target);
 		int slot = TravelBuilder.toolSlot(player, state);
 		if (player.getInventory().getSelectedSlot() != slot) {
+			digSlot.switching(player.getInventory());
 			select(player, slot, nowEpochMs);
 			return TickResult.running(progress(player));
 		}
@@ -2168,7 +2170,7 @@ public final class ServerTravelController implements ServerController {
 			if (harvestStop != null) return fail(player, "ORE_TOOL_REQUIRED", harvestStop);
 		}
 		int slot = TravelBuilder.toolSlot(player, state);
-		if (player.getInventory().getSelectedSlot() != slot) { select(player, slot, nowEpochMs); return null; }
+		if (player.getInventory().getSelectedSlot() != slot) { digSlot.switching(player.getInventory()); select(player, slot, nowEpochMs); return null; }
 		float perTick = state.getDestroyProgress(player, player.level(), over);
 		if (perTick <= 0.0F || 1.0F / perTick > TravelBuilder.MAX_MINE_TICKS || moveTicks > 200) return moveFailed(player, "Could not mine the block over the head at " + cell(over));
 		BlockHitResult hit = TravelBuilder.crosshair(player);
@@ -2314,6 +2316,7 @@ public final class ServerTravelController implements ServerController {
 
 
 	private int selectedSlot = -1;
+	private final DigSlot digSlot = new DigSlot();
 
 	/** Selects a hotbar slot, crouched and still: every build move holds sneak so its pauses never slide off an edge. */
 	private int select(ServerPlayer player, int slot, long nowEpochMs) {
@@ -2325,6 +2328,7 @@ public final class ServerTravelController implements ServerController {
 			slot = hotbar;
 		}
 		selectedSlot = slot;
+		digSlot.chose(slot);
 		apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), true, false, false, nowEpochMs);
 		return slot;
 	}
@@ -2357,7 +2361,9 @@ public final class ServerTravelController implements ServerController {
 		return BrinkGuard.onMagma(player);
 	}
 
-	private void releaseInput() {
+	/** Lets go of the controls. A slot travel switched to for digging goes back to what the player held, unless something else changed it. */
+	private void releaseInput(ServerPlayer player) {
+		if (digSlot.restore(player.getInventory())) selectedSlot = -1;
 		motor = null;
 		if (lease == null) return;
 		try {
@@ -2377,7 +2383,7 @@ public final class ServerTravelController implements ServerController {
 		dig = null;
 		if (fight != null) fight.cancel(player);
 		fight = null;
-		releaseInput();
+		releaseInput(player);
 	}
 
 	/**
@@ -2395,7 +2401,7 @@ public final class ServerTravelController implements ServerController {
 			if (leg != null) leg.cancel(player);
 			leg = null;
 			move = null;
-			releaseInput();
+			releaseInput(player);
 			phase = Phase.PLAN;
 		}
 		if (fight != null) fight.resumed(player);
@@ -2406,7 +2412,7 @@ public final class ServerTravelController implements ServerController {
 		if (leg != null) leg.cancel(player);
 		leg = null;
 		move = null;
-		releaseInput();
+		releaseInput(player);
 		long remaining = timeoutMs - (nowEpochMs - startedAt);
 		fight = new ServerFightController(mob, null, minHealth,
 				CombatPlanning.followThrough(null, CombatPlanning.TargetPolicy.NAMED), CombatPlanning.TargetPolicy.NAMED,
