@@ -222,10 +222,10 @@ public final class ServerTravelController implements ServerController {
 	private GridPosition moveFeet;
 	private InputLease lease;
 	private LeasedServerInputController input;
-	/** Swimming out of water before a trip can plan from footing: when it began, the shore it heads for, how far it looked round. */
 	/** The whole swim, afloat time included; time with the eyes under water is bounded by the air left (underWater). */
 	static final long SWIM_TIMEOUT_MS = 30_000L;
 	static final int SHORE_RADIUS = 10;
+	/** Swimming out of water before a trip can plan from footing: when it began, the shore it heads for, how far it looked round. */
 	private long swimStartedAt;
 	private GridPosition shore;
 	private float swimTurned;
@@ -260,15 +260,15 @@ public final class ServerTravelController implements ServerController {
 	static boolean cutBambooEnabled() {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.cutBamboo");
 	}
-	/**
-	 * On unless -Dmineagen.travel.shallowShore=false or MINEAGEN_TRAVEL_SHALLOW_SHORE=false: a swimmer over a shallow
-	 * bank stops treading water and stands on the bed (swimTick). Off keeps the old held jump.
-	 */
 	/** Over the chosen bank (within 0.6 blocks of its middle), eyes in air, its floor at or under the feet: let go of jump. */
 	static boolean settleOnBank(boolean eyesUnder, double offBank, int bankFeetY, double bodyY) {
 		return !eyesUnder && offBank < 0.6D && bankFeetY <= bodyY + 0.01D;
 	}
 
+	/**
+	 * On unless -Dmineagen.travel.shallowShore=false or MINEAGEN_TRAVEL_SHALLOW_SHORE=false: a swimmer over a shallow
+	 * bank stops treading water and stands on the bed (swimTick). Off keeps the old held jump.
+	 */
 	static boolean shallowShoreEnabled() {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.shallowShore");
 	}
@@ -320,11 +320,6 @@ public final class ServerTravelController implements ServerController {
 		return this;
 	}
 
-	/**
-	 * Whether a trip with nothing seen that gets closer digs down instead of building across: the target y lies more than
-	 * the arrival band (plus a block) below the feet. A player with a pickaxe digs a staircase down to a cave or ore level
-	 * rather than bridging or pillaring at the surface.
-	 */
 	/**
 	 * The dig_to arguments of a trip's staircase toward a target's level: up or down from the body, carrying the trip's own
 	 * continuation choices (throughCaves, discard, sealFluids) as the retrace shaft does, so an explicit opt-out holds.

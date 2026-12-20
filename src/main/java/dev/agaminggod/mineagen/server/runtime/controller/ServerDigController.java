@@ -2138,11 +2138,6 @@ public final class ServerDigController implements ServerController {
 		return stop(player, code, what + "; not going further");
 	}
 
-	/**
-	 * Water trickling into the cut is sealed as a player does, by placing a carried block into it: into the water cell
-	 * that feeds a flooded cell of the cut when the eye sees it, else into the water itself. More water than a few blocks
-	 * stop (a lake, an aquifer, the sea) is the model's call.
-	 */
 	private TickResult sealLava(ServerPlayer player, BlockPos fluid, String what) {
 		if (!sealFluids || isBody(player, fluid) || player.isInLava()) return null;
 		if (sealsThisStep >= MAX_SEALS_PER_STEP || seals >= MAX_SEALS)
@@ -2173,6 +2168,11 @@ public final class ServerDigController implements ServerController {
 		return startPlace(player, fluid, face, block, "LAVA_AHEAD", what);
 	}
 
+	/**
+	 * Water trickling into the cut is sealed as a player does, by placing a carried block into it: into the water cell
+	 * that feeds a flooded cell of the cut when the eye sees it, else into the water itself. More water than a few blocks
+	 * stop (a lake, an aquifer, the sea) is the model's call.
+	 */
 	private TickResult sealWater(ServerPlayer player, BlockPos opening, BlockPos fluid, String what) {
 		if (!sealFluids) return null;
 		if (sealsThisStep >= MAX_SEALS_PER_STEP || seals >= MAX_SEALS)

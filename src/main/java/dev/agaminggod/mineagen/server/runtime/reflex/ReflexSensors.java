@@ -61,7 +61,6 @@ public final class ReflexSensors {
 		}
 	}
 
-	/** Per-agent memory for edge facts that need the previous tick (the held tool before it broke). */
 	/** Seconds of air a player keeps beyond the swim to air before it stops fighting to breathe. */
 	static final double BREATH_MARGIN_S = 3.0D;
 	/** The swim to air assumed when no breathable cell has been seen. */
@@ -85,6 +84,7 @@ public final class ReflexSensors {
 				(Math.max(0, air) + 29) / 30, (maxAir + 29) / 30, swimSeconds);
 	}
 
+	/** Per-agent memory for edge facts that need the previous tick (the held tool before it broke). */
 	static final class Memory {
 		private int slot = -1;
 		private Item held;
@@ -291,7 +291,6 @@ public final class ReflexSensors {
 		return time >= 12_000L && time < 23_000L;
 	}
 
-	/** The nearest dropped item in view within range that the inventory has room for; it is the focus a pickup walks to. */
 	/** How far from the body a left drop's last sighting may be for the owed-drops habit (fight_target's clear range). */
 	static final double OWED_WITHIN = 16.0D;
 	/** The owed pass waits under this health: a player heals before walking out for loot. */
@@ -336,6 +335,7 @@ public final class ReflexSensors {
 		return roof && walledSides >= 3 || openSides >= 3;
 	}
 
+	/** The nearest dropped item in view within range that the inventory has room for; it is the focus a pickup walks to. */
 	private static Reading itemNearby(ServerPlayer player, Set<String> types, double within, ObservationVisibility.Frame frame) {
 		ItemEntity nearest = null;
 		double best = Double.POSITIVE_INFINITY;
@@ -827,7 +827,6 @@ public final class ReflexSensors {
 		return Reading.FALSE;
 	}
 
-	/** Lava within {@code within} blocks of the feet, at feet level or just below/above: seen, or felt beside the body. */
 	/**
 	 * Known lava flowing at the body: its predicted spread reaches the feet or head within withinS. The point is the cell
 	 * the flow enters the body's cells from, so step_back backs away from it and place_block dams it.
@@ -838,6 +837,7 @@ public final class ReflexSensors {
 		return new Reading(true, null, Vec3.atCenterOf(arrival.via()));
 	}
 
+	/** Lava within {@code within} blocks of the feet, at feet level or just below/above: seen, or felt beside the body. */
 	private static Reading lava(ServerPlayer player, double within, ObservationVisibility.Frame frame) {
 		int radius = Mth.ceil(within);
 		BlockPos feet = player.blockPosition();
@@ -861,15 +861,6 @@ public final class ReflexSensors {
 		return nearest == null ? Reading.FALSE : new Reading(true, null, nearest);
 	}
 
-	/**
-	 * A mob behind the player (outside the view) that just hit it (the hurt and the knockback are felt) or that is
-	 * closing in on it (heard), within range.
-	 */
-	/**
-	 * A living mob hurt the body within {@code withinS} seconds and is still alive near it (a player sees the hurt flash and
-	 * turns to where it came from; a blaze's fireball names the blaze), or a shot a raised shield stops lands within 1 s.
-	 * The focus is the attacker, else the shot.
-	 */
 	/**
 	 * defend's plain "attacked" before the first melee hit: a melee mob after the idle body about to reach it
 	 * ({@link ReflexActions#closingMelee}) and coming at it ({@link ReflexActions#comingAt}). Any other condition, or a
@@ -901,6 +892,11 @@ public final class ReflexSensors {
 		return drew == null ? Reading.FALSE : new Reading(true, drew);
 	}
 
+	/**
+	 * A living mob hurt the body within {@code withinS} seconds and is still alive near it (a player sees the hurt flash and
+	 * turns to where it came from; a blaze's fireball names the blaze), or a shot a raised shield stops lands within 1 s.
+	 * The focus is the attacker, else the shot.
+	 */
 	private static Reading attacked(ServerPlayer player, double withinS) {
 		LivingEntity attacker = player.getLastHurtByMob();
 		if (attacker != null && attacker.isAlive() && attacker.level() == player.level() && player.distanceTo(attacker) <= 32.0D
@@ -909,6 +905,10 @@ public final class ReflexSensors {
 		return shot == null ? Reading.FALSE : new Reading(true, shot);
 	}
 
+	/**
+	 * A mob behind the player (outside the view) that just hit it (the hurt and the knockback are felt) or that is
+	 * closing in on it (heard), within range.
+	 */
 	private static Reading behind(ServerPlayer player, double within, ObservationVisibility.Frame frame) {
 		LivingEntity attacker = player.getLastHurtByMob();
 		if (attacker != null && attacker.isAlive() && player.tickCount - player.getLastHurtByMobTimestamp() <= 20
