@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs';
 
-// Optional progression knowledge, read on demand through capabilities section
-// strategy so it never grows the always-loaded instructions. It informs the
-// model's choices; it never selects a route or issues gameplay.
+// Optional progression knowledge, read on demand through capabilities section strategy so it never grows the
+// always-loaded instructions. It never selects a route or issues gameplay.
 const STRATEGY_GUIDE = readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/strategy-guide.md', import.meta.url), 'utf8');
 const COOKABLE_FOODS = new Set(JSON.parse(readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/cookable-foods.json', import.meta.url), 'utf8')).items);
 const PICKAXE_MATERIALS = new Map([...STRATEGY_GUIDE.matchAll(/^\| ([a-z_]+) \| ([a-z,]+) \| /gm)].map(([, block, materials]) => [`minecraft:${block}`, new Set(materials.split(','))]));
