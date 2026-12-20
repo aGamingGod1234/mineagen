@@ -9,8 +9,7 @@ import test, { describe } from 'node:test';
 import { coordinatorSession, dialRelay, serveRelay } from '../src/boat-relay.mjs';
 import { parseCliJson, remoteConfig, remoteEnvironment, restBackend, runBoatCoordinator, writeBackSignIns } from '../src/boat-runner.mjs';
 
-// The relay's coordinator session runs on the Linux boat machine; it ends the coordinator by process group, which
-// Windows does not have.
+// It ends the coordinator by process group, which Windows does not have.
 const onlyOnMachine = process.platform === 'win32' && 'the coordinator session runs on the Linux boat machine';
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, timeoutMs = 20_000) {
@@ -64,7 +63,6 @@ test('a refreshed sign-in is written back only over the copy that was sent', asy
 		const fresh = [{ name: 'auth.json', content: Buffer.from('new').toString('base64') }];
 		assert.deepEqual(await writeBackSignIns(sent, fresh), [{ provider: 'codex', written: true }]);
 		assert.equal(await readFile(local, 'utf8'), 'new');
-		// The player signed in again meanwhile: their newer file wins.
 		assert.deepEqual(await writeBackSignIns(sent, [{ name: 'auth.json', content: Buffer.from('newer').toString('base64') }]), [{ provider: 'codex', written: false, reason: 'changed-locally' }]);
 		assert.equal(await readFile(local, 'utf8'), 'new');
 	} finally { rmSync(root, { recursive: true, force: true }); }
@@ -198,7 +196,6 @@ test('a bridge connection reset while waiting for the PC does not end the relay'
 		await new Promise(resolve => socket.on('connect', resolve));
 		socket.resetAndDestroy();
 		await wait(200);
-		// Still serving: a new connection is accepted and refused cleanly when no PC comes.
 		const again = net.connect(relay.bridgePort, '127.0.0.1');
 		await new Promise((resolve, reject) => { again.on('close', resolve); again.on('error', reject); });
 	} finally {

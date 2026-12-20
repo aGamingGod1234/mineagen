@@ -10,10 +10,7 @@ const THREAT = '00000000-0000-4000-8000-0000000000aa';
 const presented = (request) => JSON.parse(request.input.slice(request.input.indexOf('\n') + 1));
 const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
 
-/**
- * The production coordinator with a planner whose first turn runs the given tools; every later turn only reads
- * capabilities. Counts scheduled model turns, which is what a wake costs.
- */
+/** Counts scheduled model turns, which is what a wake costs. */
 async function coordinatorWith(firstTurnTools = [], options = {}) {
 	const registry = new AgentRegistry(), planner = new FakePlanner(registry), timers = new ManualTimerQueue();
 	const results = [];
@@ -120,7 +117,6 @@ test('classifier: with the drop ignored, loop, resource, dimension and damage si
 });
 
 
-/** The model's own wait runs while a structure sighting is held for it; the action then succeeds. */
 async function heldSightingThenCompletion() {
 	const holdTimers = [];
 	const fixture = await coordinatorWith([{ kind: 'start_action', actionType: 'wait', arguments: { durationMs: 5000 } }], {

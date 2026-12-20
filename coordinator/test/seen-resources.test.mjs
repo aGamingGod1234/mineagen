@@ -28,7 +28,6 @@ test('placed blocks, containers and built mobs from one observation; terrain is 
 test('remembered across observations, nearest first, merged per neighbourhood, dropped when mined or stale', () => {
 	const memory = newResourceMemory();
 	rememberResources(memory, at(311.5, 77, -241.5, { sighted: { resources: [{ blockId: 'minecraft:cobblestone', x: 305, y: 77, z: -236, count: 14 }] } }), { now: 1000 });
-	// Out of view later: still known, with distance from the new position.
 	let rows = knownResources(memory, at(320.5, 77, -241.5), { ids: ['cobblestone'] });
 	assert.equal(rows.length, 1);
 	assert.ok(rows[0].distance > 15 && rows[0].distance < 20, String(rows[0].distance));
@@ -36,10 +35,8 @@ test('remembered across observations, nearest first, merged per neighbourhood, d
 	// A nearer member of the same well refreshes the row rather than adding one.
 	rememberResources(memory, at(306.5, 77, -237.5, { sighted: { resources: [{ blockId: 'minecraft:cobblestone', x: 306, y: 77, z: -237, count: 10 }] } }), { now: 2000 });
 	assert.equal(knownResources(memory, at(306.5, 77, -237.5), { ids: ['minecraft:cobblestone'] }).length, 1);
-	// The cell now shows air: mined, so forgotten.
 	rememberResources(memory, at(306.5, 77, -237.5, { blocks: [{ blockId: 'minecraft:air', x: 306, y: 77, z: -237 }] }), { now: 3000 });
 	assert.equal(knownResources(memory, at(306.5, 77, -237.5), { ids: ['cobblestone'] }).length, 0);
-	// Stale rows go after the TTL.
 	rememberResources(memory, at(0.5, 64, 0.5, { sighted: { resources: [{ blockId: 'minecraft:oak_planks', x: 4, y: 64, z: 4, count: 20 }] } }), { now: 0 });
 	rememberResources(memory, at(0.5, 64, 0.5), { now: RESOURCE_TTL_MS + 1 });
 	assert.equal(knownResources(memory, at(0.5, 64, 0.5), { ids: ['oak_planks'] }).length, 0);
@@ -80,8 +77,7 @@ test('each door is its own row, named with the village it stands in', () => {
 
 test('remembering stays cheap on a busy scene: 600 local rows and 24 resource rows a sample, 200 samples, memory bounded', () => {
 	const ids = ['oak_leaves', 'poppy', 'oak_log', 'torch', 'oak_planks', 'cobblestone', 'hay_block', 'white_bed', 'oak_door', 'iron_ore'];
-	// The typical sample is what a game pays every observation, so the bound is on the median sample, taking the best of
-	// three runs to drop machine noise.
+	// A game pays the typical sample every observation, so the bound is on the median, best of three runs to drop machine noise.
 	const run = () => {
 		const memory = newResourceMemory();
 		const samples = [];
@@ -108,7 +104,6 @@ test('a block the agent broke or a vein it mined is forgotten, though no sample 
 	const memory = newResourceMemory();
 	const cobble = (x, count) => ({ blockId: 'minecraft:cobblestone', x, y: 64, z: 0, count });
 	rememberResources(memory, at(0.5, 64, 0.5, { sighted: { resources: [cobble(6, 3)] } }), { now: 1000 });
-	// The row stands at x=6; the bot breaks it; later only x=7 is seen.
 	forgetResourceResult(memory, at(0.5, 64, 0.5), { actionType: 'break_block', arguments: { x: 6, y: 64, z: 0 }, state: 'SUCCEEDED', reasonCode: 'BLOCK_BROKEN' });
 	assert.equal(knownResources(memory, at(0.5, 64, 0.5), { ids: ['cobblestone'] }).length, 0, 'the broken representative goes');
 	rememberResources(memory, at(0.5, 64, 0.5, { sighted: { resources: [cobble(7, 2)] } }), { now: 2000 });

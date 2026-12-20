@@ -23,7 +23,6 @@ import test from 'node:test';
 
 test('g05: protocol-valid rich facts execute through native programs without losing geometry', async () => {
 
-// Bridge acknowledgements are synthetic; runtime, schema and interpreter are real.
 const materials = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry', 'bamboo', 'crimson', 'warped', 'stone', 'cobblestone', 'mossy_cobblestone', 'brick', 'stone_brick'];
 function observation(count, rich = true) {
   return {
@@ -86,8 +85,6 @@ for (const [count, rich] of [[64, true], [115, true], [116, true], [117, true], 
   cases.push({ count, rich, bytes, rootKeys: keys(facts), worldKeys: keys(facts.world), trusted: isTrustedInterpreterFacts(facts), state: result.state, reasonCode: result.reasonCode, actions, cleanedUp: true });
 }
 
-// Actual native runtime with its default real NativeProgramExecutor; only the Minecraft transport/sample acquisition
-// is synthetic. dynamic-main supplies already adapted observations to the native runtime.
 let current = adaptObservation(wire(128).payload), sequence = 1, call = 0, runtime;
 const sent = [], acknowledgements = [];
 let outstandingLeases = 0;
@@ -140,8 +137,6 @@ try {
 
 test('g05: formal parameters shadow function self names before and after yields', async () => {
 
-// Only action execution and observations are fixtures; compilation, environments, resumption, tool normalization and
-// native program execution are production code.
 const prefix = 'program.onUnhandledAttention("continue_and_notify");';
 const facts = { player: { x: 0, y: 64, z: 0, health: 20 }, world: {}, inventory: { tagCounts: {} } };
 const cases = [
@@ -176,8 +171,7 @@ for (const entry of cases) {
   assert.equal(outcome.call.arguments, 7);
 }
 
-// Ordinary ECMAScript lexical precedence is a comparison, not an implementation
-// substitute. The production-code checks above establish ArenaScript behavior.
+// Ordinary ECMAScript lexical precedence is a comparison, not an implementation substitute.
 function count(count) { return count; }
 const named = function inner(inner) { return inner; };
 assert.equal(count(7), 7);
@@ -208,7 +202,6 @@ for (const collision of [true, false]) {
 
 test('g05: every native navigation entry point enforces matching goal radius', async () => {
 
-// Real normalizer/runtime/ArenaScript engine; bridge receipts are fixtures.
 const target = { x: 12, y: 64, z: 12 };
 const radius = 1;
 const rows = [];
@@ -313,7 +306,6 @@ try {
 
 test('g05: equal-signature heartbeats refresh visible identities and only supplied properties', async () => {
 
-// Only production JS classes implement observation storage, staleness, state projection and candidates.
 const record = { agentId: 'f059', provider: 'codex', model: 'offline', reasoningEffort: 'medium', serviceTier: 'priority', goalRevision: 1, currentGoal: 'Remember the visible door' };
 const world = { worldId: 'f059-offline', dimension: 'minecraft:overworld' };
 const door = { x: 12, y: 64, z: 0, blockId: 'minecraft:oak_door', state: { open: 'false' } };
