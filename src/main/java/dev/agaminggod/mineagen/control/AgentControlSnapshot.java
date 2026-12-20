@@ -20,7 +20,6 @@ public record AgentControlSnapshot(
 		List<AgentControlProvider> providers,
 		AgentControlResult result
 ) {
-	/** Schema 8 adds {@code result}: what the server did with this viewer's latest control command, or null. */
 	public static final int SCHEMA_VERSION = 8;
 	public static final int MAX_AGENTS = AgentConstants.DEFAULT_AGENT_LIMIT;
 
@@ -57,7 +56,6 @@ public record AgentControlSnapshot(
 				providers, null);
 	}
 
-	/** This snapshot with each agent's confirmation wait as {@code awaiting} reports it. */
 	public AgentControlSnapshot withAwaitingConfirmation(Predicate<AgentId> awaiting) {
 		Objects.requireNonNull(awaiting, "awaiting must not be null");
 		List<AgentControlAgent> marked = agents.stream()
@@ -67,7 +65,6 @@ public record AgentControlSnapshot(
 				generatedAtEpochMs, marked, catalog, providers, result);
 	}
 
-	/** This snapshot carrying {@code nextResult}, the viewer's latest command result (null for none). */
 	public AgentControlSnapshot withResult(AgentControlResult nextResult) {
 		return new AgentControlSnapshot(schemaVersion, canControl, automationAvailable, automationStatus,
 				generatedAtEpochMs, agents, catalog, providers, nextResult);
@@ -109,7 +106,7 @@ public record AgentControlSnapshot(
 		return projectRecords(canControl, generatedAtEpochMs, records, record -> record.entityUuid().isPresent());
 	}
 
-	/** Live publishers must supply observed presence; a durable attachment can outlive its body. */
+	/** A durable attachment can outlive its body, so live publishers supply observed presence. */
 	public static AgentControlSnapshot fromRecords(
 			boolean canControl,
 			long generatedAtEpochMs,

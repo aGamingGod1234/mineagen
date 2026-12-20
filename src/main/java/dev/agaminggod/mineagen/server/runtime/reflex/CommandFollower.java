@@ -6,9 +6,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Follows the agent's own command for its reflexes, without a server. A yield asked of a held shield waits to see
- * whether the command only moves (then the two compose); a yielded stance comes back once the command has ended; an
- * action that bails out (fire, lava, low health) hands the body to the agent's rules at once.
+ * Follows the agent's own command for its reflexes: a held shield waits to see whether the command only moves (then the
+ * two compose), a yielded stance returns once the command ends, and a bail-out hands the body to the agent's rules.
  */
 final class CommandFollower {
 	static final Set<ActionType> MOVES_UNDER_HOLD = Set.copyOf(EnumSet.of(ActionType.MOVE_TO, ActionType.NAVIGATE_TO, ActionType.TRAVEL_TO,
@@ -16,13 +15,10 @@ final class CommandFollower {
 			ActionType.WAIT, ActionType.PICK_UP_ITEM, ActionType.SELECT_ITEM));
 	/** An action that stops on these leaves the body to the model's reflexes instead of standing still until its turn. */
 	static final Set<String> HANDOFF_CODES = Set.of("LOW_HEALTH_BAILOUT", "ON_FIRE", "IN_LAVA", "NAVIGATION_DAMAGED");
-	/** Navigation failures a shelter's walk to its site ends on (as ServerNavigationController reports them). */
+	/** Navigation failures a shelter's walk to its site ends on. */
 	private static final Set<String> APPROACH_FAILURES = Set.of("NO_STANDABLE_PATH", "NO_SEEN_ROUTE", "PATH_BLOCKED", "NO_PROGRESS",
 			"REACHED_FRONTIER", "MISSED_LANDING", "DISPLACED", "ACTION_TIMEOUT", "LAVA_FLOW", "LAVA_STEP", "SNEAK_HOLDS_EDGE", "DESTINATION_NEAR_UNVERIFIED");
-	/**
-	 * Codes that hand off only for the action that stops on them: a travel stopped by danger, and a failed defence. Keyed by
-	 * type because the same code ends ordinary work too (NO_STANDABLE_PATH ends navigation and pickup, HOSTILE_NEAR digging).
-	 */
+	/** Codes that hand off only for these action types: the same code ends ordinary work too (HOSTILE_NEAR ends digging). */
 	static final Map<ActionType, Set<String>> HANDOFF_CODES_BY_TYPE = Map.of(
 			ActionType.TRAVEL_TO, Set.of("TRAVEL_DAMAGED", "HOSTILE_NEAR"),
 			ActionType.ESCAPE, Set.of("HOSTILE_NEAR"),
@@ -46,9 +42,8 @@ final class CommandFollower {
 	/** How long a yield waits for the model's command to start (a held shield). */
 	static final long COMMAND_WAIT_TICKS = 20L;
 	/**
-	 * How long a yielded stance stays down with the body idle and the model's command not yet started. replace_action yields
-	 * before its cancel, and the replacement starts only after the cancel's receipt; past this the command is taken to have
-	 * never come (rejected, or a skill that needed no action) and the stance guards the idle body again.
+	 * How long a yielded stance waits for the command to start: replace_action yields before its cancel, and the replacement
+	 * starts only after the cancel's receipt. Past this the command never came and the stance guards the idle body again.
 	 */
 	static final long REPLACEMENT_WAIT_TICKS = 20L;
 
@@ -73,10 +68,7 @@ final class CommandFollower {
 		return false;
 	}
 
-	/**
-	 * The firing was yielded: its stance stays down until the command ends (or its condition clears). The action the command
-	 * replaces does not count as the command: the stance stays down through its cancel and the idle gap after it.
-	 */
+	/** The stance stays down until the command ends; the action it replaces, its cancel and the gap after do not count. */
 	void yielded(long now) {
 		yieldRequestedAt = -1L;
 		yieldedAt = now;
@@ -90,10 +82,7 @@ final class CommandFollower {
 		return observe(scheduler, heldPassesMovement, activeId, activeType, lastId, null, lastReason, now);
 	}
 
-	/**
-	 * One tick. {@code activeId}/{@code activeType} name the running action (null when idle); {@code lastId},
-	 * {@code lastType} and {@code lastReason} the latest finished one.
-	 */
+	/** One tick: {@code active*} is the running action (null when idle), {@code last*} the latest finished one. */
 	Result observe(ReflexScheduler scheduler, boolean heldPassesMovement, String activeId, ActionType activeType,
 			String lastId, ActionType lastType, String lastReason, long now) {
 		boolean handedOff = false;

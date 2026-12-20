@@ -315,7 +315,8 @@ const SLACK = 50;
 const LINE_CAPS = {
 	// 5_355: the codex.longExecYield switch reads once at start and rides the Codex launch profile (#492).
 	'coordinator/src/dynamic-main.mjs': 5_355,
-	'coordinator/src/native-tool-runtime.mjs': 4_510,
+	// order ledger hooks (#481): one-line calls for a step's begin, call, end, cancel and dispose.
+	'coordinator/src/native-tool-runtime.mjs': 4_513,
 };
 
 test('the coordinator plumbing files do not grow', () => {

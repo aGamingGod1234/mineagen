@@ -1,10 +1,8 @@
 package dev.agaminggod.mineagen.pov;
 
 /**
- * One-shot takeover inputs carried by {@link OperatorActionPayload}. {@link #MENU_CLICK} uses {@code a} = slot,
- * {@code b} = button and {@code c} = {@link net.minecraft.world.inventory.ContainerInput} ordinal;
- * {@link #MENU_BUTTON} uses {@code a} = button id; every other action ignores {@code a}, {@code b} and {@code c}.
- * Encoded by ordinal, so new actions must be appended.
+ * Encoded by ordinal, so append new actions. {@link #MENU_CLICK}: {@code a} = slot, {@code b} = button, {@code c} =
+ * {@link net.minecraft.world.inventory.ContainerInput} ordinal; {@link #MENU_BUTTON}: {@code a} = button id.
  */
 public enum OperatorAction {
 	ATTACK_CLICK,

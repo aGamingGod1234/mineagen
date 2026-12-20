@@ -15,9 +15,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * The dragon's wing flaps and growls are client-only in vanilla ({@code playLocalSound} behind {@code isClientSide}),
- * so no packet carries them. The rules that time them run on the server too or read server state, so each is raised
- * to hearing at the server tick where a client plays it.
+ * The dragon's wing flaps and growls are client-only sounds with no packet; their timing rules also run on the
+ * server, so each is raised to hearing at the server tick where a client plays it.
  */
 @Mixin(EnderDragon.class)
 abstract class EnderDragonHearingMixin {
@@ -26,7 +25,7 @@ abstract class EnderDragonHearingMixin {
 	/** Growl timing draws from its own source so the server dragon's random sequence stays vanilla. */
 	@Unique private final RandomSource mineagen$growlRandom = RandomSource.create();
 
-	/** onFlap runs from processFlappingMovement on both sides when flapTime's cosine crosses -0.3 upward. */
+	/** Runs on both sides when flapTime's cosine crosses -0.3 upward. */
 	@Inject(method = "onFlap", at = @At("HEAD"))
 	private void mineagen$hearFlap(CallbackInfo callback) {
 		EnderDragon dragon = (EnderDragon) (Object) this;
@@ -34,9 +33,8 @@ abstract class EnderDragonHearingMixin {
 	}
 
 	/**
-	 * aiStep's client branch: unless silent or sitting, growlTime counts down and a growl plays every 200-399 ticks
-	 * (vanilla leaves the server's growlTime untouched, so it is free to count here). A live, AI-driven dragon in the
-	 * sitting-attacking phase also growls every tick from DragonSittingAttackingPhase.doClientTick.
+	 * aiStep's client branch: unless silent or sitting, a growl every 200-399 ticks (the server's growlTime is unused, so
+	 * it counts here). A live dragon in the sitting-attacking phase also growls every tick.
 	 */
 	@Inject(method = "aiStep", at = @At("HEAD"))
 	private void mineagen$hearGrowl(CallbackInfo callback) {

@@ -1,12 +1,8 @@
 package dev.agaminggod.mineagen.agent.goal;
 
 /**
- * Coordinate limits accepted by Minecraft's dimension format and world border.
- *
- * <p>Individual dimensions can use a smaller build-height range. The live
- * verifier checks that narrower range through its fact source; these bounds
- * prevent a goal from ever naming a coordinate that no Minecraft dimension
- * can represent.</p>
+ * Coordinates no Minecraft dimension can represent are refused here; a dimension's narrower build height is
+ * checked live by the verifier.
  */
 public final class MinecraftCoordinateBounds {
 	public static final int MIN_HORIZONTAL = -30_000_000;

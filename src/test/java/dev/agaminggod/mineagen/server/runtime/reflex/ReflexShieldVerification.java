@@ -10,8 +10,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The reflex body where the d19 Sol iron games lost it: a held shield stance dropped between its spans, a flee ran
- * behind a raised shield at blocking speed, and an escape knocked into the air on a dug staircase found no heading.
+ * A held shield stance must not drop between its spans, a flee must not run behind a raised shield at blocking speed, and
+ * an escape knocked into the air on a dug staircase must still find a heading.
  */
 public final class ReflexShieldVerification {
 	private static final ReflexScheduler.ActionStatus RUNNING = ReflexScheduler.ActionStatus.RUNNING;
@@ -42,7 +42,7 @@ public final class ReflexShieldVerification {
 		for (; tick <= 40L && span.ended() == null; tick++) span = scheduler.step(tick, near, RUNNING, "blocked 2 hit(s)", true);
 		check(span.endOutcome() == ReflexScheduler.Outcome.TIMEOUT, "the span ends at maxS and is reported");
 		check("guard".equals(span.started()), "the stance is held on in the same tick, so the engine hands the raised shield over");
-		// Once the zombie is gone the stance releases and waits its cooldown, as before.
+		// Once the zombie is gone the stance releases and waits its cooldown.
 		ReflexScheduler.Decision clear = ReflexScheduler.Decision.NONE;
 		for (long t = tick; t <= tick + 30L && clear.ended() == null; t++) clear = scheduler.step(t, senses(Map.of("guard", false)), RUNNING, "", true, false, 0L);
 		check(clear.endOutcome() == ReflexScheduler.Outcome.DONE && clear.started() == null, "a cleared condition ends the stance");

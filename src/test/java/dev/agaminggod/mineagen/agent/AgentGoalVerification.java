@@ -60,8 +60,7 @@ public final class AgentGoalVerification {
                         && protocol.code().equals("INVALID_GOAL_SPEC_SUMMARY"), "Malformed summary has stable correlated rejection code"); assertions++;
             }
         }
-        // The bridge must publish the revised DEAD snapshot, so the next respawn
-        // uses the updated revision without changing physical state prematurely.
+        // The bridge must publish the revised DEAD snapshot so the next respawn uses it without moving the body early.
         Method registered = Class.forName("dev.agaminggod.mineagen.server.bridge.MultiplexedServerBridge")
                 .getDeclaredMethod("registeredPayload", AgentRecord.class);
         registered.setAccessible(true);

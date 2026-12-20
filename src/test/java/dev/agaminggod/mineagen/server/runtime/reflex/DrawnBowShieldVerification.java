@@ -4,10 +4,7 @@ import com.google.gson.JsonParser;
 import java.util.List;
 import net.minecraft.world.phys.Vec3;
 
-/**
- * The arrow reflex raises the shield on a bow drawn at the body, not only on the arrow (CP2r: with a shield in hand, 28
- * of 36 skeleton hits landed while the reflex had started 2 ticks before impact), without a server.
- */
+/** The arrow reflex raises the shield on a bow drawn at the body, not only on the arrow, without a server. */
 public final class DrawnBowShieldVerification {
 	private static int assertions;
 
@@ -54,9 +51,8 @@ public final class DrawnBowShieldVerification {
 	}
 
 	/**
-	 * COMBAT-5: piglin crossbow shots were blocked 61% of the time against 73% for skeletons, since only a bow draw read as
-	 * drawn. Vanilla crossbow mobs (CrossbowAttack, RangedCrossbowAttackGoal) load for 25 ticks and then hold the loaded
-	 * crossbow 20 + random(20) ticks before firing: a loaded crossbow aimed at the body is the warning.
+	 * Vanilla crossbow mobs load for 25 ticks and then hold the loaded crossbow 20 + random(20) ticks before firing:
+	 * a loaded crossbow aimed at the body is the warning.
 	 */
 	private static void loadedCrossbowAimedAtTheBodyIsDrawn() {
 		check(ReflexSensors.aims(false, 0, true, true), "a loaded crossbow held by a mob targeting the body reads as drawn");
@@ -80,10 +76,9 @@ public final class DrawnBowShieldVerification {
 	}
 
 	/**
-	 * The live drawn-bow room, after a block: the arrow bounced off the shield at a tenth of its speed and falls back past
-	 * the head, inside the box an arrow hits from or popped just above it, so the flight estimate reads it as landing now.
-	 * Read as a shot, the shield turned to the line it bounced along, away from the archer, whose next draw came from
-	 * behind. An arrow that struck the body or shield is no shot; a fresh one a tick from its hit still is.
+	 * An arrow bounced off the shield falls back past the head slowly, so the flight estimate reads it as landing now; read
+	 * as a shot, the shield would turn away from the archer. An arrow that struck the body or shield is no shot; a fresh
+	 * one a tick from its hit still is.
 	 */
 	private static void bouncedArrowIsNoShot() {
 		net.minecraft.world.phys.AABB body = new net.minecraft.world.phys.AABB(0.2D, 80.0D, 0.2D, 0.8D, 81.8D, 0.8D);
@@ -111,9 +106,8 @@ public final class DrawnBowShieldVerification {
 	}
 
 	/**
-	 * The live drawn-bow room: a skeleton 9 blocks off shot half a block wide of a body facing it 3 degrees off. The arrow
-	 * touched the body's side, 103 degrees from that facing, and vanilla let it through. From the arrow's first tick the
-	 * strike point is the traced hit, and the shield faced toward it covers it.
+	 * An arrow half a block wide of a body facing the archer touches its side, 103 degrees off its facing, where vanilla
+	 * lets it through: from the first tick the strike point is the traced hit, and the shield faced toward it covers it.
 	 */
 	private static void grazingArrowIsMetWhereItStrikes() {
 		net.minecraft.world.phys.AABB body = new net.minecraft.world.phys.AABB(0.2D, 80.0D, 0.2D, 0.8D, 81.8D, 0.8D);
@@ -128,9 +122,8 @@ public final class DrawnBowShieldVerification {
 	}
 
 	/**
-	 * Codex review: a body walking behind its shield. The arrow flies straight in 1.3 blocks to the body's side and meets
-	 * it only because the body walks under it (0.3 blocks a tick). The strike point is where it lands on the body as it
-	 * stands now, not that world point seen from where the body was, which put it outside the body, off to the side.
+	 * An arrow 1.3 blocks to the side of a body walking under it: the strike point is where it lands on the body as it
+	 * stands now, not that world point seen from where the body was.
 	 */
 	private static void strikeOnAMovingBodyIsWhereItLandsOnTheBody() {
 		net.minecraft.world.phys.AABB body = new net.minecraft.world.phys.AABB(-0.3D, 0.0D, -0.3D, 0.3D, 1.8D, 0.3D);

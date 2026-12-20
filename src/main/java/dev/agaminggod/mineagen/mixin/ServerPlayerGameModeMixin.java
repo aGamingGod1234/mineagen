@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Records the authoritative world mutation produced by this player's break handler. */
+/** Records the world change this player's break handler made. */
 @Mixin(ServerPlayerGameMode.class)
 abstract class ServerPlayerGameModeMixin implements dev.agaminggod.mineagen.server.runtime.ServerActionExecutor.BlockBreakReceiptAccess {
 	@com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod(method = "useItemOn")

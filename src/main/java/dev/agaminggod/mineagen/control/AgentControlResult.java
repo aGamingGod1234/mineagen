@@ -5,11 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.ToIntFunction;
 
-/**
- * What the server did with the viewer's latest control command: accepted, or refused with a plain reason. It rides
- * in that viewer's control snapshot so the Control Center can show a refusal instead of leaving it in chat only.
- * {@code sequence} rises with every result the server records, so a screen shows each one once.
- */
+/** The server's answer to the viewer's latest command; {@code sequence} rises per result so each shows once. */
 public record AgentControlResult(long sequence, boolean accepted, String message) {
 	public static final int MAX_MESSAGE_LENGTH = 240;
 
@@ -20,7 +16,6 @@ public record AgentControlResult(long sequence, boolean accepted, String message
 		if (message.length() > MAX_MESSAGE_LENGTH) message = message.substring(0, MAX_MESSAGE_LENGTH - 3) + "...";
 	}
 
-	/** How a status line is drawn: a change still on its way, a confirmed success, or a refusal. */
 	public enum Tone {
 		PENDING,
 		SUCCESS,
@@ -31,10 +26,7 @@ public record AgentControlResult(long sequence, boolean accepted, String message
 		return accepted ? Tone.SUCCESS : Tone.REFUSED;
 	}
 
-	/**
-	 * {@code text} broken at spaces into lines no wider than {@code width} as {@code measure} counts them. A word wider
-	 * than a whole line is split by character. Every word of the text is kept; nothing is cut off with "...".
-	 */
+	/** Wraps at spaces to {@code width}; a word wider than a line is split by character, so no text is cut off. */
 	public static List<String> wrap(String text, int width, ToIntFunction<String> measure) {
 		Objects.requireNonNull(measure, "measure must not be null");
 		String checked = Objects.requireNonNullElse(text, "").strip();
@@ -50,7 +42,6 @@ public record AgentControlResult(long sequence, boolean accepted, String message
 			}
 			if (!line.isEmpty()) lines.add(line);
 			line = word;
-			// A word wider than a whole line is split by character so none of it is lost.
 			while (line.length() > 1 && measure.applyAsInt(line) > limit) {
 				int fits = 1;
 				while (fits < line.length() - 1 && measure.applyAsInt(line.substring(0, fits + 1)) <= limit) fits++;

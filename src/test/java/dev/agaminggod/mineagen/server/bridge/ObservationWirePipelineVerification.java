@@ -19,10 +19,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Predicate;
 
-/**
- * The owned observation pipeline (no deep copies, UTF-8 written straight to the frame) must put exactly the bytes on the
- * wire that the copying pipeline and a plain {@code String.getBytes(UTF_8)} produced.
- */
+/** The owned observation pipeline must put exactly the bytes on the wire that copying and {@code String.getBytes(UTF_8)} do. */
 public final class ObservationWirePipelineVerification {
 	private static final Gson GSON = new GsonBuilder().serializeNulls().create();
 	private static final String MAX_MESSAGE_ID = "m".repeat(128);

@@ -9,10 +9,7 @@ public record AgentDeathSnapshot(
 		Optional<Float> respawnYaw, Optional<Float> respawnPitch, Optional<Boolean> respawnForced, String gameMode,
 		long diedAtEpochMs, java.util.OptionalInt score, Optional<Detail> detail
 ) {
-	/**
-	 * What killed the body and its state then, for the death record: the vanilla damage type, the entity types of the
-	 * killer and of what hit (an arrow, a fireball), and hunger and armour. Absent for deaths recorded before this existed.
-	 */
+	/** What killed the body (damage type, killer and projectile entity types) and its hunger and armour then. */
 	public record Detail(String damageType, Optional<String> attacker, Optional<String> directAttacker, int foodLevel, float saturation, int armor) {
 		public Detail {
 			damageType = text(damageType, "damageType");

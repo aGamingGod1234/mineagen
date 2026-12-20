@@ -1,9 +1,8 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 /**
- * travel_to's stall watchdog (issue #2 K4), server-free. Metric: seconds a body standing in place waits before the trip
- * reports it (was up to STALL_MS, 60 s; pass bar 10 s), while a body tunnelling, bridging, pillaring or mining one hard
- * block never trips it.
+ * travel_to's stall watchdog, server-free: a body standing in place is reported within 10 s, while one tunnelling,
+ * bridging, pillaring or mining one hard block never trips it.
  */
 public final class TravelStallWatchVerification {
 	private static int assertions;

@@ -9,10 +9,10 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 
-/** The agent's hotbar, offhand and worn armor; stacks are copied, so the record never aliases live inventory. */
+/** Stacks are copied, so the record never aliases live inventory. */
 public record PovInventory(int selectedSlot, List<ItemStack> hotbar, ItemStack offhand, List<ItemStack> armor) {
 	public static final int HOTBAR_SIZE = 9;
-	/** Order of {@link #armor()}, matching the Inventory equipment slots 36..39: boots, leggings, chestplate, helmet. */
+	/** Order of {@link #armor()}: boots, leggings, chestplate, helmet. */
 	public static final List<EquipmentSlot> ARMOR_SLOTS = List.of(
 			EquipmentSlot.FEET, EquipmentSlot.LEGS, EquipmentSlot.CHEST, EquipmentSlot.HEAD);
 	public static final StreamCodec<RegistryFriendlyByteBuf, PovInventory> CODEC = StreamCodec.composite(
@@ -39,7 +39,7 @@ public record PovInventory(int selectedSlot, List<ItemStack> hotbar, ItemStack o
 				Collections.nCopies(ARMOR_SLOTS.size(), ItemStack.EMPTY));
 	}
 
-	/** Content equality for change detection; record equality compares ItemStack identity and never matches. */
+	/** Content equality; record equality compares ItemStack identity and never matches. */
 	public boolean matches(PovInventory other) {
 		return other != null
 				&& selectedSlot == other.selectedSlot

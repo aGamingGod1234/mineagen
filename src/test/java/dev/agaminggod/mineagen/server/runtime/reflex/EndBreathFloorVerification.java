@@ -5,9 +5,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The End's breath default (late-game wall, order 12) is a hazard floor: it keeps the body through a model command while
- * the breath holds, fires again while it holds, is never switched off, and gives way to a waiting command once cornered.
- * The rules are the exact End defaults the coordinator sends (src/test/resources/end-reflex-rules.json).
+ * The End's breath default is a hazard floor: it keeps the body through a model command while the breath holds, fires
+ * again while it holds, and gives way to a waiting command once cornered. Rules: src/test/resources/end-reflex-rules.json.
  */
 public final class EndBreathFloorVerification {
 	private static final ReflexScheduler.ActionStatus RUNNING = ReflexScheduler.ActionStatus.RUNNING;
@@ -62,7 +61,7 @@ public final class EndBreathFloorVerification {
 		check(scheduler.yield(2L).endOutcome() == ReflexScheduler.Outcome.YIELDED, "the model's own breath rule still yields to its command");
 	}
 
-	/** The 02c13 shape: commands kept pausing a model rule, which walked back into the breath. The floor keeps the body. */
+	/** Commands kept pausing a model rule, which walked back into the breath; the floor keeps the body. */
 	private static void breathKeepsTheBodyThroughACommand(List<ReflexSpec.Rule> end) {
 		ReflexScheduler scheduler = new ReflexScheduler();
 		scheduler.replace(List.of(named(end, BREATH)), 0L);
@@ -71,13 +70,12 @@ public final class EndBreathFloorVerification {
 			check(scheduler.yield(tick).ended() == null && scheduler.current() != null, "breath keeps the body through a command while in the cloud");
 			check(!step(scheduler, tick, true, RUNNING).changed(), "the run keeps going");
 		}
-		// Out of the cloud but still running: the command keeps waiting (released at once, it sprinted back in).
+		// Out of the cloud but still running: the command keeps waiting (released at once, it sprints back in).
 		for (long tick = 10L; tick < 20L; tick++) check(!step(scheduler, tick, false, RUNNING).changed() && !scheduler.deferredYielded(), "out but still running: the command still waits");
 		ReflexScheduler.Decision out = step(scheduler, 20L, false, ReflexScheduler.ActionStatus.DONE, "ran 10.0 blocks");
 		check(out.endOutcome() == ReflexScheduler.Outcome.DONE && scheduler.deferredYielded(), "the run done out of the cloud, the waiting command takes the body");
 		for (long tick = 21L; tick < 40L; tick++) check(step(scheduler, tick, false, RUNNING).started() == null, "and keeps it while out");
 
-		// Timed out at a rim, out of the cloud: the command gets the body too.
 		ReflexScheduler rim = new ReflexScheduler();
 		rim.replace(List.of(named(end, BREATH)), 0L);
 		step(rim, 1L, true, RUNNING);
@@ -85,7 +83,6 @@ public final class EndBreathFloorVerification {
 		long max = rim.current().maxTicks();
 		step(rim, 3L, false, RUNNING);
 		check(step(rim, 1L + max, false, RUNNING).endOutcome() == ReflexScheduler.Outcome.TIMEOUT && rim.deferredYielded(), "a run timed out out of the cloud hands the command the body");
-		// Done but still in the cloud: no hand-over, it fires again.
 		ReflexScheduler inside = new ReflexScheduler();
 		inside.replace(List.of(named(end, BREATH)), 0L);
 		step(inside, 1L, true, RUNNING);
@@ -94,7 +91,7 @@ public final class EndBreathFloorVerification {
 		check(!inside.deferredYielded(), "done but still in the cloud: the command still waits");
 	}
 
-	/** The 928b1 shape: a cloud trigger fired once for 0.4 s and never again while the body stood in the breath. */
+	/** A cloud trigger must not fire once and then never again while the body stands in the breath. */
 	private static void breathRefiresWhileInTheCloud(List<ReflexSpec.Rule> end) {
 		ReflexScheduler scheduler = new ReflexScheduler();
 		scheduler.replace(List.of(named(end, BREATH)), 0L);
@@ -133,7 +130,6 @@ public final class EndBreathFloorVerification {
 		check(scheduler.events().stream().noneMatch(event -> event.outcome() == ReflexScheduler.Outcome.DISABLED), "never disabled");
 	}
 
-	/** Cornered with no command waiting, it keeps trying; a command that then arrives takes the body. */
 	private static void corneredBreathYieldsToALaterCommand(List<ReflexSpec.Rule> end) {
 		ReflexScheduler scheduler = new ReflexScheduler();
 		scheduler.replace(List.of(named(end, BREATH)), 0L);
@@ -147,7 +143,6 @@ public final class EndBreathFloorVerification {
 		check(BREATH.equals(step(scheduler, ++tick, true, RUNNING).started()), "cornered with nothing waiting: it keeps trying");
 		check(scheduler.yield(++tick).endOutcome() == ReflexScheduler.Outcome.YIELDED, "a command now takes the body at once");
 		for (int wait = 0; wait < 40; wait++) check(step(scheduler, ++tick, true, RUNNING).started() == null, "and keeps it while in the cloud");
-		// The same command before cornering waits (the hold), checked above; a fresh scheduler shows the contrast.
 		ReflexScheduler fresh = new ReflexScheduler();
 		fresh.replace(List.of(named(end, BREATH)), 0L);
 		step(fresh, 1L, true, RUNNING);
@@ -176,7 +171,7 @@ public final class EndBreathFloorVerification {
 		return scheduler.current() == null && !ReflexEngine.holdsCommandBetweenFirings(scheduler, true);
 	}
 
-	/** Council R1: a tick between two breath runs let a paused travel_to step back toward the cloud. It gets none now. */
+	/** A tick between two breath runs must not let a paused travel_to step back toward the cloud. */
 	private static void commandNeverMovesBetweenFirings(List<ReflexSpec.Rule> end) {
 		ReflexScheduler scheduler = new ReflexScheduler();
 		scheduler.replace(List.of(named(end, BREATH)), 0L);
@@ -186,12 +181,11 @@ public final class EndBreathFloorVerification {
 		int freeTicks = 0;
 		ReflexScheduler.ActionStatus[] ends = { ReflexScheduler.ActionStatus.DONE, RUNNING, FAILED, ReflexScheduler.ActionStatus.DONE, RUNNING };
 		for (ReflexScheduler.ActionStatus ending : ends) {
-			// RUNNING here means: let the run reach its maxS (a timeout).
+			// RUNNING here means: let the run reach its maxS.
 			if (ending == RUNNING) tick = scheduler.current().startTick() + scheduler.current().maxTicks();
 			else tick++;
 			step(scheduler, tick, true, ending, "no safe heading further");
 			if (commandRuns(scheduler)) freeTicks++;
-			// A failed run waits its cooldown: walk through it a tick at a time.
 			while (scheduler.current() == null) {
 				step(scheduler, ++tick, true, RUNNING);
 				if (commandRuns(scheduler)) freeTicks++;
@@ -200,7 +194,6 @@ public final class EndBreathFloorVerification {
 		check(freeTicks == 0, "the waiting command got " + freeTicks + " executor ticks between breath runs in the cloud");
 	}
 
-	/** Council R1: a run done still in the cloud neither resets the corner count nor drops the waiting command. */
 	private static void doneInTheCloudKeepsTheCountAndTheWaitingCommand(List<ReflexSpec.Rule> end) {
 		ReflexScheduler scheduler = new ReflexScheduler();
 		scheduler.replace(List.of(named(end, BREATH)), 0L);
@@ -229,7 +222,7 @@ public final class EndBreathFloorVerification {
 		check(!scheduler.holdsWaitingCommand(), "handed over: nothing kept");
 	}
 
-	/** Council R1: no-gap refire is for timeouts and runs done in the cloud; a failed run waits the rule's own cooldown. */
+	/** No-gap refire is for timeouts and runs done in the cloud; a failed run waits the rule's own cooldown. */
 	private static void failedRunWaitsItsCooldown(List<ReflexSpec.Rule> end) {
 		ReflexScheduler scheduler = new ReflexScheduler();
 		scheduler.replace(List.of(named(end, BREATH)), 0L);
@@ -244,7 +237,7 @@ public final class EndBreathFloorVerification {
 		check(BREATH.equals(step(scheduler, 3L + cooldown, true, RUNNING).started()), "it fires again once its cooldown is over");
 	}
 
-	/** Council R1: a command running before the cloud, or admitted between firings, also gets the body once cornered. */
+	/** A command running before the cloud, or admitted between firings, also gets the body once cornered. */
 	private static void corneredBreathHandsARunningCommandTheBody(List<ReflexSpec.Rule> end) {
 		for (boolean betweenFirings : new boolean[] { false, true }) {
 			ReflexScheduler scheduler = new ReflexScheduler();
@@ -274,7 +267,6 @@ public final class EndBreathFloorVerification {
 		}
 	}
 
-	/** Council R1: the End's defaults are End-only in the mod too (the engine stops them the tick the body leaves). */
 	private static void endDefaultsAreEndOnly(List<ReflexSpec.Rule> end) {
 		check(end.stream().allMatch(ReflexEngine::endOnly), "every End default is End-only");
 		check(ReflexEngine.END_DEFAULTS.equals(end.stream().map(ReflexSpec.Rule::id).collect(java.util.stream.Collectors.toSet())),
@@ -335,7 +327,7 @@ public final class EndBreathFloorVerification {
 		check(ReflexActions.StrikeHead.head(null) == null, "no dragon, no head");
 	}
 
-	/** Council R2: in the gap the input that wins is the reflex lease's still input, not the command's last forward/sprint/jump. */
+	/** In the gap the input that wins is the reflex lease's still input, not the command's last forward/sprint/jump. */
 	private static void gapHoldsStillInputOverTheCommand() {
 		dev.agaminggod.mineagen.agent.AgentId agent = new dev.agaminggod.mineagen.agent.AgentId(java.util.UUID.fromString("00000000-0000-0000-0000-00000000e2d2"));
 		dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController controller =
@@ -355,7 +347,7 @@ public final class EndBreathFloorVerification {
 		check(controller.currentState(agent).orElseThrow().forward() == 1.0F, "released: the command's input drives again");
 	}
 
-	/** Council R2 (regression guard): only the breath floor holds a command in its gap; a failing lava floor does not, as on main. */
+	/** Only the breath floor holds a command in its gap; a failing lava floor does not. */
 	private static void lavaFloorStillGivesACommandItsCooldown() {
 		List<ReflexSpec.Rule> defaults;
 		try {
@@ -376,19 +368,17 @@ public final class EndBreathFloorVerification {
 		check(!scheduler.holdsWaitingCommand() && !ReflexEngine.holdsCommandBetweenFirings(scheduler, true), "the command runs in the lava floor's cooldown, as on main");
 	}
 
-	/** Council R2: outside the End, a blocked End default never fires, even with a queued edge and the coordinator's removal late. */
+	/** Outside the End, a blocked End default never fires, even with a queued edge and the coordinator's removal late. */
 	private static void blockedEndDefaultsNeverFire(List<ReflexSpec.Rule> end) {
 		ReflexScheduler scheduler = new ReflexScheduler();
 		scheduler.replace(end, 0L);
 		check(BREATH.equals(step(scheduler, 1L, true, RUNNING).started()), "breath fires in the End");
-		// The body leaves the End mid-firing: the engine interrupts the firing and blocks the End's rules.
 		check(scheduler.interrupt(2L, "left the End").endOutcome() == ReflexScheduler.Outcome.YIELDED, "the running End default stops");
 		scheduler.blockWhere(ReflexEngine::endOnly);
 		check(ReflexEngine.endOnlyIds(scheduler).equals(ReflexEngine.END_DEFAULTS), "every End default is blocked");
 		// The sense still reads true for a while (a cloud carried over, the coordinator's removal not here yet).
 		for (long tick = 3L; tick < 60L; tick++) check(step(scheduler, tick, true, RUNNING).started() == null, "blocked: no firing at tick " + tick);
 		check(!scheduler.holdsWaitingCommand(), "blocked: no command is held");
-		// A queued edge from before the block is dropped.
 		ReflexScheduler edged = new ReflexScheduler();
 		edged.replace(end, 0L);
 		step(edged, 1L, false, RUNNING);
@@ -411,7 +401,7 @@ public final class EndBreathFloorVerification {
 	private static final dev.agaminggod.mineagen.server.runtime.input.AgentInputState TRAVEL = new dev.agaminggod.mineagen.server.runtime.input.AgentInputState(
 			1.0F, 0.0F, true, false, true, false, false, 90.0F, 0.0F, 0, net.minecraft.world.InteractionHand.MAIN_HAND);
 
-	/** Council R3 (1): the first yield request arrives after cloud_near turned false while the sprint still runs: it waits. */
+	/** The first yield request arrives after cloud_near turned false while the sprint still runs: it waits. */
 	private static void aYieldAfterTheCloudWaitsForTheRun(List<ReflexSpec.Rule> end) {
 		ReflexScheduler scheduler = new ReflexScheduler();
 		scheduler.replace(List.of(named(end, BREATH)), 0L);
@@ -421,7 +411,7 @@ public final class EndBreathFloorVerification {
 		for (long tick = 4L; tick < 12L; tick++) check(!step(scheduler, tick, false, RUNNING).changed() && !scheduler.deferredYielded(), "the run keeps the body to its end");
 		ReflexScheduler.Decision done = step(scheduler, 12L, false, ReflexScheduler.ActionStatus.DONE, "ran 10.0 blocks");
 		check(done.endOutcome() == ReflexScheduler.Outcome.DONE && scheduler.deferredYielded(), "the run done out of the cloud hands the waiting command the body");
-		// A model rule (not floor) still yields at once, as before.
+		// A model rule (not floor) still yields at once.
 		ReflexScheduler model = new ReflexScheduler();
 		model.replace(List.of(rule("{\"id\":\"default-breath\",\"priority\":9,\"when\":{\"type\":\"cloud_near\",\"within\":1},\"do\":{\"type\":\"sprint_away\",\"blocks\":10}}")), 0L);
 		step(model, 1L, true, RUNNING);
@@ -429,7 +419,6 @@ public final class EndBreathFloorVerification {
 		check(model.yield(3L).endOutcome() == ReflexScheduler.Outcome.YIELDED, "the model's own breath rule yields at once");
 	}
 
-	/** Council R3 (2): a shield stance firing in the breath cooldown neither walks the command on nor lets it resume. */
 	private static void shieldInTheBreathCooldownDoesNotPassTheCommandThrough(List<ReflexSpec.Rule> end) {
 		ReflexSpec.Rule guard = rule("{\"id\":\"guard\",\"kind\":\"stance\",\"priority\":5,\"when\":{\"type\":\"hostile_near\",\"within\":4},\"do\":{\"type\":\"shield\"}}");
 		ReflexScheduler scheduler = new ReflexScheduler();
@@ -440,8 +429,8 @@ public final class EndBreathFloorVerification {
 		ReflexScheduler.Decision failed = scheduler.step(3L, both, FAILED, "no safe heading away", false);
 		check(failed.endOutcome() == ReflexScheduler.Outcome.FAILED && "guard".equals(failed.started()), "in the breath cooldown the shield stance fires");
 		check(!ReflexEngine.passesThrough(true, true, scheduler), "a breath run is owed: the shield does not pass the command's movement");
-		// The engine pauses the action when nothing passes (tickAgent returns !passes), and builds the shield's context without the
-		// command's input below it, so the shield applies its aim only. The winning input is then still.
+		// The engine pauses the action when nothing passes and builds the shield's context without the command's input,
+		// so the shield applies its aim only and the winning input is still.
 		var input = controller();
 		var agent = new dev.agaminggod.mineagen.agent.AgentId(java.util.UUID.fromString("00000000-0000-0000-0000-00000000e2d3"));
 		input.apply(input.acquire(agent, dev.agaminggod.mineagen.server.runtime.input.InputOwner.NAVIGATION, 100), TRAVEL);
@@ -450,7 +439,7 @@ public final class EndBreathFloorVerification {
 				net.minecraft.world.InteractionHand.OFF_HAND));
 		var winning = input.currentState(agent).orElseThrow();
 		check(winning.forward() == 0.0F && !winning.sprint() && !winning.jump() && winning.use(), "the shield's aim wins: shield up, no forward, sprint or jump");
-		// Contrast: with no breath owed, the same shield passes a walking command through, as on main.
+		// Contrast: with no breath owed, the same shield passes a walking command through.
 		ReflexScheduler plain = new ReflexScheduler();
 		plain.replace(List.of(guard), 0L);
 		plain.step(1L, Map.of("guard", new ReflexScheduler.Sense(true, false)), RUNNING, "", false);
@@ -458,7 +447,6 @@ public final class EndBreathFloorVerification {
 		check(!ReflexEngine.passesThrough(true, false, plain), "and never a command that does not walk");
 	}
 
-	/** Council R3 (4): the engine's gap step takes the still-input hold while a run is owed and releases it once nothing is. */
 	private static void gapStepTakesAndReleasesTheHold(List<ReflexSpec.Rule> end) {
 		var input = controller();
 		var agent = new dev.agaminggod.mineagen.agent.AgentId(java.util.UUID.fromString("00000000-0000-0000-0000-00000000e2d4"));
@@ -476,7 +464,6 @@ public final class EndBreathFloorVerification {
 		check(ReflexEngine.gapStep(scheduler, input, agent, lease, true, 90.0F, 0.0F, 0) == null, "out of the cloud: nothing owed, the hold is released");
 		var after = input.currentState(agent).orElseThrow();
 		check(after.forward() == 1.0F && after.sprint(), "the command's input drives again");
-		// No command: no hold, nothing taken.
 		ReflexScheduler idle = new ReflexScheduler();
 		idle.replace(List.of(named(end, BREATH)), 0L);
 		step(idle, 1L, true, RUNNING);
@@ -485,7 +472,6 @@ public final class EndBreathFloorVerification {
 				"with no command active the gap takes nothing");
 	}
 
-	/** Council R3 (6): default-end-throw's edge, queued while the breath held the body, is dropped by the block and never fires. */
 	private static void blockedEndThrowLosesItsQueuedEdge(List<ReflexSpec.Rule> end) {
 		String throwId = "default-end-throw";
 		ReflexScheduler scheduler = new ReflexScheduler();
@@ -521,10 +507,7 @@ public final class EndBreathFloorVerification {
 		check(scheduler.events().stream().anyMatch(ReflexScheduler.Event::wake), "the model is woken at the crossing");
 	}
 
-	/**
-	 * Codex review: breath came while another priority-9 firing held the body and cleared before it ended. The queued edge must
-	 * not start a run from a safe body (no cloud point: SprintAway ran from the body's facing).
-	 */
+	/** A breath edge queued under another priority-9 firing must not start a run once the cloud has cleared. */
 	private static void queuedBreathEdgeGoesWithTheCloud(List<ReflexSpec.Rule> end) {
 		ReflexSpec.Rule other = rule("{\"id\":\"other\",\"priority\":9,\"when\":{\"type\":\"hostile_near\",\"within\":4},\"do\":{\"type\":\"sprint_away\",\"blocks\":10}}");
 		ReflexScheduler scheduler = new ReflexScheduler();
@@ -540,10 +523,7 @@ public final class EndBreathFloorVerification {
 		check(BREATH.equals(scheduler.step(30L, senses.apply(true, false), RUNNING, "", false).started()), "back in the cloud it fires");
 	}
 
-	/**
-	 * Codex review: a shield runs in a failed breath run's cooldown and the cloud returns. The engine ticks the shield before the
-	 * scheduler steps, so the shield must read this tick's cloud, or it passes the command's forward input toward the breath.
-	 */
+	/** The engine ticks a shield before the scheduler steps, so the shield must read this tick's cloud. */
 	private static void shieldReadsThisTicksCloud(List<ReflexSpec.Rule> end) {
 		ReflexSpec.Rule guard = rule("{\"id\":\"guard\",\"kind\":\"stance\",\"priority\":5,\"when\":{\"type\":\"hostile_near\",\"within\":4},\"do\":{\"type\":\"shield\"}}");
 		ReflexScheduler scheduler = new ReflexScheduler();

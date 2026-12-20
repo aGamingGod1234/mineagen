@@ -9,7 +9,7 @@ import net.minecraft.world.level.ChunkPos;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/** Sends an operator's pending chunks nearest to its POV agent first, so the agent's surroundings appear first. */
+/** Sends an operator's pending chunks nearest its POV agent first. */
 @Mixin(PlayerChunkSender.class)
 abstract class PlayerChunkSenderPovMixin {
 	@ModifyExpressionValue(method = "sendNextChunks(Lnet/minecraft/server/level/ServerPlayer;)V", at = @At(

@@ -6,10 +6,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 
-/**
- * The models, reasoning levels and speed tiers the coordinator discovered on this machine. Nothing is bundled:
- * until a catalog arrives (or when no provider CLI is usable) the catalog is empty and menus say so.
- */
+/** The models, reasoning levels and speed tiers the coordinator discovered; empty until a catalog arrives. */
 public final class AgentControlCatalog {
 	private static volatile List<AgentControlModelOption> options = List.of();
 	private static volatile List<AgentControlProvider> providerRows = List.of();
@@ -31,7 +28,6 @@ public final class AgentControlCatalog {
 				.map(AgentControlModelOption::model).toList();
 	}
 
-	/** The provider CLI's own default model when it names one, otherwise its first model. */
 	public static String defaultModel(String provider) {
 		String checked = requireProvider(provider);
 		List<String> available = models(checked);
@@ -39,12 +35,12 @@ public final class AgentControlCatalog {
 				.filter(available::contains).orElse(available.getFirst());
 	}
 
-	/** Menus always open on the lowest thinking depth; efforts are sorted ascending by the option itself. */
+	/** Menus open on the lowest thinking depth; efforts are already sorted ascending. */
 	public static String defaultReasoning(String provider, String model) {
 		return reasoningEfforts(provider, model).getFirst();
 	}
 
-	/** Menus always open on normal speed: the provider's standard tier, otherwise "priority". */
+	/** Menus open on normal speed when the model offers it. */
 	public static String defaultServiceTier(String provider, String model) {
 		List<String> tiers = serviceTiers(provider, model);
 		String normal = AgentValidators.defaultServiceTier(provider);

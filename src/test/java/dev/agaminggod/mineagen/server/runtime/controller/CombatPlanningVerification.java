@@ -93,7 +93,7 @@ public final class CombatPlanningVerification {
 		check(outcome == CombatPlanning.FleeProgress.Outcome.RUNNING, "an unaware mob right beside the agent does not end the flee");
 	}
 
-	/** COMBAT-MAIN-01: a diagonal step sweeps the body through both corner columns, so fire there is not "clear". */
+	/** A diagonal step sweeps the body through both corner columns, so fire there is not "clear". */
 	private static void verifyDiagonalCornerHazards() {
 		GridPosition feet = new GridPosition(0, 64, 0);
 		for (int[] fire : new int[][] {{1, 0}, {0, 1}}) {
@@ -218,8 +218,8 @@ public final class CombatPlanningVerification {
 		check(detour.clear() && Math.abs(detour.yaw()) >= 60.0F, "a wall straight ahead is steered around");
 		WalkabilityView open = position -> position.y() == 63 ? WalkabilityView.Cell.SAFE_SUPPORT : WalkabilityView.Cell.CLEAR;
 		check(CombatPlanning.fleeHeading(open, feet, south, null).yaw() == 0.0F, "open ground flees straight away");
-		// d2b-iron-c forest: a body 0.4 off the column centre ran its heading straight and jumped against the trunk in the
-		// next column for 2 s. Steering follows the checked cells' centres, so it drifts back onto the column line.
+		// Steering follows the checked cells' centres, so an off-centre body drifts back onto the column line instead of
+		// running into a trunk in the next column.
 		float steer = CombatPlanning.fleeSteerYaw(0.9D, 0.5D, feet, south);
 		check(steer > 0.0F && steer < 30.0F, "an off-centre body steers back toward the column it checked (yaw " + steer + ")");
 		check(Math.abs(CombatPlanning.fleeSteerYaw(0.5D, 0.5D, feet, south)) < 1.0E-3F, "a centred body runs the heading itself");
@@ -274,7 +274,7 @@ public final class CombatPlanningVerification {
 	}
 
 	private static void verifyFollowThrough() {
-		// The live trace: zombie 1 died while zombie 2 was already hitting the agent and a creeper stood nearby.
+		// Zombie 1 died while zombie 2 was already hitting the agent and a creeper stood nearby.
 		List<CombatPlanning.AttackerCandidate> afterKill = List.of(
 				new CombatPlanning.AttackerCandidate(5.0D, false, false, false),
 				new CombatPlanning.AttackerCandidate(2.0D, true, false, true),

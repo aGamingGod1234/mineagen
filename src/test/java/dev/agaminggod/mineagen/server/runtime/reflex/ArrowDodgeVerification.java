@@ -6,9 +6,8 @@ import java.util.List;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * COMBAT-1: with no shield in hand the body stepped nowhere on a drawn bow and stood "facing the attacker" (no-shield
- * archers room: died 10 of 10, 35-39 HP taken). The dodge strafes across the shot line, alternates sides per draw,
- * refuses unsafe footing, sleeps with a shield in hand and stands aside for cover, escape, flight and fights.
+ * With no shield in hand the dodge strafes across a drawn bow's shot line, alternates sides per draw, refuses unsafe
+ * footing, sleeps with a shield in hand and stands aside for cover, escape, flight and fights.
  */
 public final class ArrowDodgeVerification {
 	private static int assertions;
@@ -178,8 +177,8 @@ public final class ArrowDodgeVerification {
 	}
 
 	/**
-	 * In its own walls against a shooter, the low-health retreat and cover rules, the dodge and the arrow shield do not take the body; hazard
-	 * flinches and defend (which roofs the cell) still do (defend-shallow: all 3 deaths after #209 left the walls this way).
+	 * In its own walls against a shooter, the low-health retreat and cover rules, the dodge and the arrow shield do not take
+	 * the body; hazard flinches and defend (which roofs the cell) still do.
 	 */
 	private static void shelterHoldsTheBackOffRules() {
 		ReflexScheduler scheduler = new ReflexScheduler();

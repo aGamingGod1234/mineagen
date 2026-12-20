@@ -8,13 +8,9 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 
-/**
- * A creative inventory change the operator made for a creative agent: ServerboundSetCreativeModeSlotPacket's slot
- * and stack, decoded with the same validated untrusted item codec. The server hands it to the agent's connection,
- * so vanilla's creative checks (infinite materials, enabled features, slot range, stack size, drop throttle) apply.
- */
+/** A creative slot change for a creative agent, handed to its connection so vanilla's creative checks apply. */
 public record OperatorCreativeSlotPayload(long sessionId, int sequence, short slot, ItemStack stack) implements CustomPacketPayload {
-	/** One stack with components; generous next to vanilla's own packet, still bounded before decoding. */
+	/** Generous next to vanilla's own packet, still bounded before decoding. */
 	public static final int MAX_ENCODED_BYTES = 2 * 1024 * 1024;
 
 	public static final Type<OperatorCreativeSlotPayload> TYPE = new Type<>(

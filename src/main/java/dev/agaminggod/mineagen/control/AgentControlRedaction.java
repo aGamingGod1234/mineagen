@@ -5,9 +5,8 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
- * What a control snapshot may show the player who asked for it. Free text (goals, summaries, errors, status) comes
- * from prompts and provider diagnostics, so it is scrubbed of credentials, environment values and home-directory
- * paths for everyone. A player who cannot control agents also gets no goal, summary or error text at all.
+ * What a control snapshot may show its requester. Free text is scrubbed of credentials, environment values and home
+ * paths for everyone; a player who cannot control agents gets no goal, summary or error text at all.
  */
 public final class AgentControlRedaction {
 	public static final String REDACTED = "[REDACTED]";
@@ -42,7 +41,6 @@ public final class AgentControlRedaction {
 		return AgentControlAgent.truncate(text, maximumLength);
 	}
 
-	/** The snapshot as its requester may see it, keyed on the snapshot's own {@code canControl}. */
 	public static AgentControlSnapshot forViewer(AgentControlSnapshot snapshot) {
 		Objects.requireNonNull(snapshot, "snapshot must not be null");
 		String status = redactText(snapshot.automationStatus(), 160);
@@ -54,7 +52,6 @@ public final class AgentControlRedaction {
 		);
 	}
 
-	/** A command result with the same secret patterns removed as every other snapshot text; null stays null. */
 	public static AgentControlResult forViewer(AgentControlResult result) {
 		if (result == null) return null;
 		return new AgentControlResult(result.sequence(), result.accepted(),
@@ -73,7 +70,6 @@ public final class AgentControlRedaction {
 		);
 	}
 
-	/** {@code replacement} uses {@link java.util.regex.Matcher} group syntax ({@code $1}). */
 	private record Rule(Pattern pattern, String replacement) {
 	}
 }

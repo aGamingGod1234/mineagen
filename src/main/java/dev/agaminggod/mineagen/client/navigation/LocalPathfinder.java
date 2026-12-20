@@ -11,22 +11,13 @@ public final class LocalPathfinder implements PathPlanner {
 	public static final int MAX_EXPANDED_NODES = 8_192;
 	public static final long MAX_PLANNING_TIME_NANOS = TimeUnit.MILLISECONDS.toNanos(40L);
 	public static final int MAX_DROP_BLOCKS = 3;
-	/**
-	 * The deepest drop taken into water at least two blocks deep: entering water ends a fall with no damage, so a player
-	 * steps off a ledge over a deep pool or river instead of looking for stairs down to it.
-	 */
+	/** Deepest drop into water two or more blocks deep: water ends a fall with no damage, so a player steps off. */
 	public static final int MAX_WATER_DROP_BLOCKS = 12;
 	public static final int MAX_RETAINED_NODES = 32_768;
 	public static final int MAX_EXPANDED_NODES_PER_SLICE = 512;
-	/**
-	 * Consecutive submerged cells a route may cross on one full breath: vanilla 300 air less a 60-tick reserve is 12 s,
-	 * at a conservative 2 blocks/s. Callers pass the live breath for the run that contains the start.
-	 */
+	/** Submerged cells per full breath: 300 air less a 60-tick reserve is 12 s, at a conservative 2 blocks/s. */
 	public static final int FULL_BREATH_SUBMERGED_NODES = 24;
-	/**
-	 * Arrivals kept beyond one per reached cell (other breath levels, other route histories). They have their own
-	 * budget so they can never use up {@link #MAX_RETAINED_NODES}; once it is spent each cell keeps one arrival.
-	 */
+	/** Arrivals beyond one per cell (other breath or history), budgeted apart from {@link #MAX_RETAINED_NODES}. */
 	static final int MAX_EXTRA_ARRIVALS = 4_096;
 
 	private static final int WALK_COST = 10;
@@ -82,10 +73,7 @@ public final class LocalPathfinder implements PathPlanner {
 		);
 	}
 
-	/**
-	 * Plans against a caller-owned budget. Reusing the budget across requests makes
-	 * its expansion and deadline limits aggregate instead of multiplying per path.
-	 */
+	/** A budget reused across requests makes its limits aggregate instead of multiplying per path. */
 	public PathPlan findPath(
 			WalkabilityView view,
 			GridPosition start,
@@ -103,16 +91,13 @@ public final class LocalPathfinder implements PathPlanner {
 		return new Search(start, Set.of(destination), destination, 0, Set.of(), FULL_BREATH_SUBMERGED_NODES).advance(view, budget);
 	}
 
-	/** Retains one bounded search. The caller must discard it when its terrain snapshot changes. */
+	/** The caller must discard the search when its terrain snapshot changes. */
 	public Search beginSearch(GridPosition start, Set<GridPosition> goals, GridPosition destination,
 			int radius, Set<GridPosition> previousFrontiers) {
 		return beginSearch(start, goals, destination, radius, previousFrontiers, FULL_BREATH_SUBMERGED_NODES);
 	}
 
-	/**
-	 * As {@link #beginSearch(GridPosition, Set, GridPosition, int, Set)} where the start's submerged run may continue
-	 * for at most {@code startBreathNodes} cells (the swimmer's remaining air); later runs get a full breath.
-	 */
+	/** The start's submerged run may last at most {@code startBreathNodes} cells; later runs get a full breath. */
 	public Search beginSearch(GridPosition start, Set<GridPosition> goals, GridPosition destination,
 			int radius, Set<GridPosition> previousFrontiers, int startBreathNodes) {
 		if (radius < 1 || radius > 64) throw new IllegalArgumentException("local search radius must be 1..64");
@@ -135,7 +120,7 @@ public final class LocalPathfinder implements PathPlanner {
 		private final boolean hasPreviousFrontiers;
 		private final int startBreathNodes;
 
-		// Structure-of-Arrays for all search labels (index 0 is start).
+		// Structure-of-arrays search labels (index 0 is the start).
 		private int[] lx = new int[INITIAL_LABELS];
 		private int[] ly = new int[INITIAL_LABELS];
 		private int[] lz = new int[INITIAL_LABELS];
@@ -150,19 +135,16 @@ public final class LocalPathfinder implements PathPlanner {
 		private Deficit[] lBarred;
 		private int labelCount;
 
-		// Distinct reached cells: open-addressed table mapping (x, y, z) -> cellIdx + 1.
-		// cellRep stores the immutable first label allocated for each cell so coordinates stay valid if cellHead becomes -1.
+		// Open-addressed (x, y, z) -> cellIdx + 1. cellRep keeps each cell's first label so coordinates survive cellHead -1.
 		private int[] cellHead = new int[INITIAL_CELLS];
 		private int[] cellRep = new int[INITIAL_CELLS];
 		private byte[] cellFlags = new byte[INITIAL_CELLS];
 		private int[] cellTable = new int[INITIAL_TABLE];
 		private int cellCount;
 
-		// Primitive binary min-heap of label indices.
 		private int[] heap = new int[INITIAL_LABELS];
 		private int heapSize;
 
-		// Reusable per-expansion neighbor scratch buffers.
 		private final int[] nbX = new int[10];
 		private final int[] nbY = new int[10];
 		private final int[] nbZ = new int[10];
@@ -217,22 +199,20 @@ public final class LocalPathfinder implements PathPlanner {
 		}
 
 		public boolean finished() { return finished; }
-		/** Distinct cells the search reached (its start included); bounded by {@link #MAX_RETAINED_NODES}. */
+		/** Distinct reached cells, start included; bounded by {@link #MAX_RETAINED_NODES}. */
 		public int retainedNodes() { return cellCount; }
-		/** All retained arrivals: one per reached cell plus at most {@link #MAX_EXTRA_ARRIVALS} more. */
 		int retainedLabels() { return retainedLabels; }
-		/** True once a legal move led out of the search box: the explored area is cut off there, not closed. */
+		/** A legal move left the search box: the explored area is cut off there, not closed. */
 		public boolean boundaryReached() { return boundaryReached; }
-		/** The returned partial route ends where acquired terrain stops. */
+		/** The partial route ends where acquired terrain stops. */
 		public boolean endedAtUnknown() { return unknownFrontier; }
 
-		/** Recheck a reached sight frontier without substituting a worse boundary when no continuation was acquired. */
+		/** Recheck a reached sight frontier without taking a worse boundary when nothing new was acquired. */
 		public void allowStartFrontier() { allowStartFrontier = true; }
-		/** True when the search reached this cell (its start included). */
 		public boolean explored(GridPosition position) {
 			return findCell(position.x(), position.y(), position.z()) >= 0;
 		}
-		/** The largest per-axis distance from the start of any reached cell; read once when a search fails. */
+		/** Largest per-axis distance of any reached cell from the start. */
 		public int farthestExplored() {
 			int farthest = 0;
 			for (int i = 0; i < cellCount; i++) {
@@ -247,10 +227,7 @@ public final class LocalPathfinder implements PathPlanner {
 			return advance(view, budget, () -> false);
 		}
 
-		/**
-		 * As {@link #advance(WalkabilityView, SearchBudget)}, also pausing (unfinished, resumable) once
-		 * {@code sliceOver} says this caller's own share of the tick is spent.
-		 */
+		/** Also pauses, resumable, once {@code sliceOver} says this caller's share of the tick is spent. */
 		public PathPlan advance(WalkabilityView view, SearchBudget budget, java.util.function.BooleanSupplier sliceOver) {
 			if (finished) throw new IllegalStateException("search has already finished");
 			int expandedAtStart = budget.expandedNodes();
@@ -296,7 +273,7 @@ public final class LocalPathfinder implements PathPlanner {
 					}
 				}
 				int nbCount = collectNeighbors(view, cx, cy, cz);
-				// Nether lava safety: a cell seen lava fills next is no route cell at all, unless already inside that flow.
+				// A cell lava fills next is no route cell, unless the body is already inside that flow.
 				boolean filterLavaFlow = nbCount > 0 && view.refusesLavaFlowCells() && !view.lavaFillsNext(cx, cy, cz);
 				double sourceSpeed = nbCount == 0 ? 1.0D : view.movementSpeedMultiplier(cx, cy, cz);
 				double invSourceSpeed = 1.0D / sourceSpeed;
@@ -306,7 +283,6 @@ public final class LocalPathfinder implements PathPlanner {
 					if (filterLavaFlow && view.lavaFillsNext(nx, ny, nz)) continue;
 					int knownCell = findCell(nx, ny, nz);
 					// Do not reopen: a closed arrival with full breath and no air-short history covers every later one.
-					// Inconsistent weights can lose a cheaper route, but cannot change validated edges or create a cycle.
 					if (knownCell >= 0 && (cellFlags[knownCell] & CELL_CLOSED_CLEAN) != 0) continue;
 					if (radius > 0 && distanceFromStart(nx, ny, nz) > radius) {
 						boundaryReached = true;
@@ -337,15 +313,15 @@ public final class LocalPathfinder implements PathPlanner {
 					}
 					int discarded = 0;
 					if (knownCell >= 0) {
-						// An arrival no cheaper and with no more air than a retained (or expanded) one adds only its route
-						// history: worth keeping only if it may still enter a cell every retained arrival here is barred from.
+						// An arrival no cheaper and with no more air than a retained one adds only its history: keep it only if it may
+						// enter a cell every retained arrival here is barred from.
 						if (coveredIgnoringHistory(knownCell, candidateCost, neighborBreath)
 								&& !freesCommonlyBarredCell(knownCell, currentIdx, nx, ny, nz)) continue;
-						// PathPlan forbids repeated cells; every closed label on this chain shares its cell with a closed arrival.
+						// PathPlan forbids repeated cells.
 						if ((cellFlags[knownCell] & CELL_HAS_CLOSED) != 0 && onChain(currentIdx, nx, ny, nz)) continue;
 						discarded = unlinkDominatedOpenLabels(knownCell, candidateCost, neighborBreath, barred);
 						if (discarded == 0 && retainedLabels - cellCount >= MAX_EXTRA_ARRIVALS) {
-							// Extra arrivals are spent: keep one arrival per cell, as a position-keyed search does.
+							// Extra arrivals are spent: one arrival per cell from here.
 							if ((cellFlags[knownCell] & CELL_HAS_CLOSED) != 0
 									|| candidateCost >= cheapestOpenCost(knownCell)) continue;
 							discarded = discardAllLabelsInCell(knownCell);
@@ -721,7 +697,7 @@ public final class LocalPathfinder implements PathPlanner {
 					|| (hasPreviousFrontiers && previousFrontierSet.contains(px, py, pz))) return false;
 			// A partial route never ends with the eyes under water; the next segment would start out of breath.
 			if (view.isSubmerged(px, py, pz)) return false;
-			// Nor beside lava: the body waits there for the next decision (d14-iron-e stopped in a pit under a lava fall).
+			// Nor beside lava: the body would wait there for the next decision.
 			if (distance > 0 && view.exposureCost(px, py, pz) > 0) return false;
 			if (distance != radius && !bordersUnknown(view, px, py, pz)) return false;
 			if (distance == 0 || view.cellAt(px, py, pz) != WalkabilityView.Cell.WATER
@@ -731,7 +707,7 @@ public final class LocalPathfinder implements PathPlanner {
 			return hasBank(view, lx[entry], ly[entry], lz[entry]);
 		}
 
-		/** The first cell of the swim a route ends in: where it came off land into the water, or dropped into it. */
+		/** Where the route's final swim began: off land into the water, or a drop into it. */
 		private int swimEntry(WalkabilityView view, int labelIdx) {
 			int entry = labelIdx;
 			while (lParent[entry] >= 0 && lTraversal[entry] != TraversalType.DROP_DOWN.ordinal()) {
@@ -777,9 +753,8 @@ public final class LocalPathfinder implements PathPlanner {
 	}
 
 	/**
-	 * Submerged cells a route crossed short of air (breath below a fresh breath's first step). After refilling in an
-	 * air pocket a route may need to swim back through one of them with more air, which its own chain bars (routes
-	 * never repeat a cell). Other chain cells never need a revisit: the earlier arrival had as much air for less.
+	 * Submerged cells a route crossed short of air. After refilling in an air pocket it may need to swim back through
+	 * one with more air, which its own chain bars, since routes never repeat a cell.
 	 */
 	private static final class Deficit {
 		final int x, y, z;
@@ -807,14 +782,10 @@ public final class LocalPathfinder implements PathPlanner {
 		return false;
 	}
 
-	/**
-	 * Open air past an edge, seen down to a cell that is not: the landing of a drop is hidden under the lip (a ledge two
-	 * blocks down seen from back on the deck shows its air but not its floor). Walking to the edge and looking down is
-	 * the way on, as at an unseen cell beside it.
-	 */
+	/** Open air past an edge, its landing hidden under the lip: walk to the edge and look down. */
 	private static boolean dropMeetsUnknown(WalkabilityView view, int nx, int y, int nz) {
 		if (y > Integer.MIN_VALUE && view.cellAt(nx, y - 1, nz) == WalkabilityView.Cell.UNLOADED) return true;
-		// Only past an open edge: under a wall or overhang the air is no way on from here.
+		// Only past an open edge: air under a wall or overhang is no way on.
 		if (view.cellAt(nx, y, nz) != WalkabilityView.Cell.CLEAR) return false;
 		for (int drop = 1; drop <= MAX_DROP_BLOCKS + 1; drop++) {
 			if (y < Integer.MIN_VALUE + drop) return false;
@@ -825,7 +796,7 @@ public final class LocalPathfinder implements PathPlanner {
 		return false;
 	}
 
-	/** A water cell a swimmer can leave onto land from: a walk or a one-block climb onto a standing spot beside it. */
+	/** A water cell with a walk or one-block climb onto land beside it. */
 	private static boolean hasBank(WalkabilityView view, int wx, int wy, int wz) {
 		for (int d = 0; d < 4; d++) {
 			int dx = CARDINAL_DX[d], dz = CARDINAL_DZ[d];
@@ -851,7 +822,7 @@ public final class LocalPathfinder implements PathPlanner {
 		return false;
 	}
 
-	/** A water cell with water under it too: a landing pool two or more blocks deep. */
+	/** A landing pool two or more blocks deep. */
 	static boolean deepWater(WalkabilityView view, GridPosition landing) {
 		return deepWater(view, landing.x(), landing.y(), landing.z(), view.traversalAt(landing));
 	}
@@ -885,9 +856,7 @@ public final class LocalPathfinder implements PathPlanner {
 	private static long heuristic(WalkabilityView view, int x, int y, int z, int dx, int dy, int dz, double speedMultiplier) {
 		long horizontalDistance = Math.abs((long) x - dx) + Math.abs((long) z - dz);
 		long heightDistance = Math.abs((long) y - dy);
-		// Intentional weighted A*: own-ground cost avoids flooding uniform soul sand. It can
-		// overestimate when leaving slow ground; cap the horizontal weight at 1.8 (18 / 10).
-		// This bounds the heuristic relative to the ordinary heuristic, not path suboptimality.
+		// Deliberately weighted A*: own-ground cost stops flooding uniform soul sand; horizontal weight caps at 1.8.
 		long horizontalCost = speedMultiplier == 1.0D ? WALK_COST
 				: Math.min(18L, Math.max(WALK_COST, (long) Math.ceil(WALK_COST / speedMultiplier)));
 		return saturatedAdd(
@@ -908,7 +877,7 @@ public final class LocalPathfinder implements PathPlanner {
 		return value * multiplier;
 	}
 
-	/** Mutable limits shared by all path requests admitted during one server tick. */
+	/** Limits shared by all path requests admitted in one server tick. */
 	public static final class SearchBudget {
 		private final int maximumExpandedNodes;
 		private final long timeBudgetNanos;
@@ -945,7 +914,7 @@ public final class LocalPathfinder implements PathPlanner {
 			return exhausted;
 		}
 
-		/** Claims one preparation candidate against the same aggregate limits as expansion. */
+		/** Preparation claims against the same aggregate limits as expansion. */
 		public boolean tryPrepare() {
 			if (!tryClaimWork()) return false;
 			preparationWork++;
@@ -986,7 +955,7 @@ public final class LocalPathfinder implements PathPlanner {
 		}
 	}
 
-	/** Allocation-free primitive set of 3D coordinates with AABB fast-reject for multi-goal and frontier checks. */
+	/** Allocation-free coordinate set with a bounding-box fast reject. */
 	private static final class CoordSet {
 		private final int minX, maxX, minY, maxY, minZ, maxZ;
 		private final int[] xs, ys, zs;

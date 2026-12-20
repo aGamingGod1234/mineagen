@@ -6,10 +6,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.BundleContents;
 
-/**
- * Vanilla's item stream codec does not carry a bundle's selected entry, so every POV refresh would reset a selection
- * the operator just scrolled to. A refreshed bundle with the same entries keeps the mirror's local selection.
- */
+/** Vanilla's item codec drops a bundle's selection, so a refreshed bundle with equal entries keeps the local one. */
 public final class PovBundleSelection {
 	private PovBundleSelection() {
 	}

@@ -33,10 +33,7 @@ import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.entity.SignText;
 import net.minecraft.world.level.block.entity.SignTextSlot;
 
-/**
- * Minecraft 26.3 implementation of the Minecraft API calls that differ between the 26.x drops. Each target under
- * src/compat/&lt;target&gt;/ implements the same public methods; the rest of the mod calls only these for the APIs that moved.
- */
+/** The Minecraft API calls that differ between 26.x drops; every target under src/compat implements the same ones. */
 public final class McCompat {
 	public static final String TARGET = "26.3";
 
@@ -72,17 +69,16 @@ public final class McCompat {
 		return mob.isSwinging() && ((SwingStateAccessor) swing).mineagen$ticks() <= 2;
 	}
 
-	/** The arm swing a player's attack or dig shows; watchers see it, the swinger's own client does not. */
+	/** An attack or dig arm swing: watchers see it, the swinger's own client does not. */
 	public static void swingAttack(LivingEntity entity, InteractionHand hand) {
 		entity.swing(hand, entity.getItemInHand(hand).getAttackAnimation(), false);
 	}
 
-	/** The arm swing a block, item or entity use shows; {@code toSelf} also plays it for the swinger's own client. */
+	/** A use arm swing; {@code toSelf} also plays it on the swinger's own client. */
 	public static void swingUse(LivingEntity entity, InteractionHand hand, boolean toSelf) {
 		entity.swing(hand, entity.getItemInHand(hand).getInteractAnimation(), toSelf);
 	}
 
-	/** An interaction whose arm swing the server shows (not one the client already predicted). */
 	public static boolean serverSwing(InteractionResult.Success success) {
 		return success.swingSource() == InteractionResult.SwingSource.SERVER_ONLY;
 	}
@@ -110,27 +106,22 @@ public final class McCompat {
 
 	public static final net.minecraft.tags.TagKey<net.minecraft.world.level.block.Block> LOGS_THAT_BURN = net.minecraft.tags.BlockItemTags.LOGS_THAT_BURN.block();
 
-	/** The sidebar slot a team's colour shows on, or null for a team without one. */
+	/** Null for a team without a colour. */
 	public static net.minecraft.world.scores.DisplaySlot teamDisplaySlot(net.minecraft.world.scores.PlayerTeam team) {
 		return team.getColor().map(net.minecraft.world.scores.TeamColor::displaySlot).orElse(null);
 	}
 
 
-	/**
-	 * Drop a stack in front of the entity like a player's throw, keeping ownership when asked. {@code predicted} is a drop
-	 * the player's own client already animated, so only watchers see the arm swing.
-	 */
+	/** Drops like a player's throw; {@code predicted}: the dropper's client already swung, so only watchers see it. */
 	public static ItemEntity drop(LivingEntity entity, ItemStack stack, boolean keepOwnership, boolean predicted) {
 		return entity.drop(stack, keepOwnership, predicted ? Prediction.PREDICTED : Prediction.SERVER_ONLY);
 	}
 
-	/** The randomly scattered drop of a dead body (no arm swing). */
 	public static void dropScattered(LivingEntity entity, ItemStack stack) {
 		ItemEntity dropped = entity.createItemStackToDrop(stack, true, false);
 		if (dropped != null) entity.level().addFreshEntity(dropped);
 	}
 
-	/** Put a stack back into the inventory as the server does after a closed screen (no client prediction). */
 	public static void placeItemBackInInventory(Inventory inventory, ItemStack stack) {
 		inventory.placeItemBackInInventory(stack, Prediction.SERVER_ONLY);
 	}
@@ -143,7 +134,7 @@ public final class McCompat {
 		return contents.itemCopies();
 	}
 
-	/** Vanilla burn ticks of a fuel stack, as the furnace (when given) or the furnace-independent default resolves it. */
+	/** Vanilla burn ticks of a fuel, through the furnace's own adjustments when one is given. */
 	public static int burnDuration(ServerLevel level, AbstractFurnaceBlockEntity furnace, ItemStack fuel) {
 		net.minecraft.world.item.component.CookingFuel component = fuel.get(net.minecraft.core.component.DataComponents.COOKING_FUEL);
 		if (component == null) return 0;
@@ -168,7 +159,6 @@ public final class McCompat {
 		return display.showToast();
 	}
 
-	/** The unsigned (server-decorated) content of a player chat packet, or null when it has none. */
 	public static Component unsignedContent(ClientboundPlayerChatPacket chat) {
 		return chat.unsignedContent().orElse(null);
 	}

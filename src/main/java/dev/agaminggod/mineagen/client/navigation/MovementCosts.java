@@ -1,6 +1,6 @@
 package dev.agaminggod.mineagen.client.navigation;
 
-/** Vanilla 26.1 grounded travel estimates, separate from route exposure penalties. */
+/** Vanilla grounded travel estimates, separate from route exposure penalties. */
 public final class MovementCosts {
 	private static final double GROUND_DRAG = 0.6D * 0.91D;
 	public static final double WALK_BLOCKS_PER_SECOND = 20.0D * 0.098D / (1.0D - GROUND_DRAG);

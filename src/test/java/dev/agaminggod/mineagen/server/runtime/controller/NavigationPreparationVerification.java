@@ -26,8 +26,8 @@ public final class NavigationPreparationVerification {
 	}
 
 	/**
-	 * A stronghold portal room: stone floor top y=63 (feet y=64), a frame ring at y=64 round a 3x3 End portal pool at
-	 * x0..2 z0..2 whose cells have no floor, lava under the pool. A move to the pool centre arrives in the pool.
+	 * A stronghold portal room: floor top y=63, a frame ring at y=64 round a 3x3 End portal pool at x0..2 z0..2 with no
+	 * floor and lava under it. A move to the pool centre arrives in the pool.
 	 */
 	private static int verifyPortalEntry() {
 		Set<GridPosition> pool = new java.util.HashSet<>();
