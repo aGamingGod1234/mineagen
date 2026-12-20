@@ -195,7 +195,9 @@ export async function collectRuns(batchDir, planned = null, meta = null) {
 		const arms = planned?.arms ?? Object.keys(done?.arms ?? {});
 		for (const arm of arms) {
 			const run = done?.arms?.[arm];
-			const base = { room, copy, arm };
+			// folder names the copy as the batch named it (a replay of ROOM is ROOM.c1, the same room and copy as a planned
+			// ROOM.c1 would be); setupError marks a copy whose machine could not set it up, read in this same pass.
+			const base = { room, copy, arm, folder: name, ...(done?.error ? { setupError: String(done.error) } : {}) };
 			if (doneRead === CORRUPT) { runs.push({ ...base, verdict: 'INVALID', reason: 'corrupt done.json', deaths: null, damage: null, seconds: null }); continue; }
 			if (!done || !run) { runs.push({ ...base, verdict: 'LOST', reason: outcomes.get(name)?.reason ?? 'no done.json', deaths: null, damage: null, seconds: null }); continue; }
 			const killed = run.timedOut ? 'room timeout' : run.signal ? `killed by ${run.signal}` : run.error ? `launch error: ${run.error}` : null;

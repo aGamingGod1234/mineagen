@@ -245,6 +245,11 @@ export const lineScript = (room, arm) => {
 	return args.find(arg => /\.m?js$/.test(arg) && !/(^|[\\/])with-jar\.mjs$/.test(arg)) ?? args[0] ?? null;
 };
 /**
+ * Whether an arm's line of a room is an exit-code fixture: it plans one run and its script never calls finishRun (read
+ * at the batch's code ref, as the merge reads it). Only such a line is judged by its exit code when it wrote no rows.
+ */
+export const exitCodeLine = (room, arm, code = null) => (room.plannedByArm?.[arm] ?? room.planned ?? 1) <= 1 && !writesRows(lineScript(room, arm), code);
+/**
  * An exit-code room: its arm wrote no finishRun rows file at all, its line plans one run, and its fixture script is one
  * that never calls finishRun (the lava, rest, enderman rooms). A fixture that does call finishRun and wrote nothing
  * crashed, so its planned rows stay INVALID, never one exit-code verdict; so does a summary left without its rows file.
@@ -394,6 +399,26 @@ export function preplayNote(preplay) {
 
 /** A room's repeat group: its name without a trailing repeat label (.c3 or -r4), so ROOM.c1..c10 top up together. */
 export const repeatGroup = name => String(name).replace(/(?:\.c\d+|-r\d+)$/, '');
+/** The copy number a room name carries (ROOM.c3 and ROOM-r3 are 3), or 0 for a name without one. */
+export const copyNumber = name => { const match = /(?:\.c|-r)(\d+)$/.exec(String(name)); return match ? Number(match[1]) : 0; };
+
+/**
+ * The order copies of several rooms play and are read in under a test card: copy by copy across the repeat groups
+ * (A.c1, B.c1, A.c2, B.c2, ... and the same for -rN names), groups in the order first listed and copies within a group in
+ * the order listed. The room batch (room-batch.mjs --card) and the verdict (verdict.mjs) both use it, so they read the
+ * same pairs in the same order. nameOf gives an item's room name.
+ */
+export function copyOrder(items, nameOf = item => item) {
+	const groups = new Map();
+	for (const item of items) {
+		const key = repeatGroup(nameOf(item));
+		if (!groups.has(key)) groups.set(key, []);
+		groups.get(key).push(item);
+	}
+	const lists = [...groups.values()], order = [];
+	for (let i = 0; order.length < items.length; i++) for (const list of lists) if (i < list.length) order.push(list[i]);
+	return order;
+}
 
 /**
  * One arm of a fetched room: { valid, rows }. valid counts its PASS or FAIL rows, as the merge counts them (none when the

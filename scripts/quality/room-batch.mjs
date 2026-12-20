@@ -167,6 +167,8 @@ batch.serverMods = serverMods.map(file => path.basename(file));
 await mkdir(out, { recursive: true });
 if ((await readdir(out)).length) fail(`${out} is not empty: use a fresh output folder`);
 await writeFile(path.join(out, 'commands.txt'), commandsText);
+// The commit the rooms play, readable while the batch plays (verdict.mjs reads each line's fixture at it).
+await writeFile(path.join(out, 'code.txt'), `${code}\n`);
 
 const work = await mkdtemp(path.join(os.tmpdir(), 'room-batch-'));
 const jars = Object.fromEntries(flags.arms.map(arm => [arm.name, path.resolve(arm.jar)]));
