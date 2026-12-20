@@ -4,19 +4,19 @@ This file covers building, testing and packaging Mineagen, and the detailed beha
 
 ## What the project is made of
 
-Mineagen is a Fabric + Carpet mod pack and a local coordinator for Minecraft Java 26.x: 26.1, 26.1.1, 26.1.2, 26.2 and 26.3. 26.3 is the default build and the Windows release. It adds offline fake players controlled through local provider CLIs. Codex and Claude use their existing local CLI logins (Codex CLI and Claude Code). The coordinator supports Codex and Claude.
+Mineagen is a Fabric + Carpet mod pack and a local coordinator for Minecraft Java 26.x: 26.1, 26.1.1, 26.1.2, 26.2 and 26.3. 26.3 is the default build and the Windows release. It adds offline fake players controlled through the Codex CLI or Claude Code, using their existing local logins.
 
 By default the mod stores no provider API keys. An operator can save one key per provider from the control center. This works only for the host of a single-player or opened-to-LAN world, over the in-memory connection. The client never sends the key anywhere else. The server refuses a key from any other sender before it validates the key or changes the key file. A dedicated server uses the CLI login or the environment variables on its own machine. The mod writes the key to `runtime/provider-keys/<provider>.key` under the installed runtime folder with owner-only permissions. On Windows the file holds one line, `mineagen-provider-key:1:dpapi:<base64>`, the key encrypted to the current Windows user with DPAPI. If encryption fails, or on Linux and macOS, the file holds the bare key. An older bare-key file still loads and is encrypted the next time a key is saved. The mod passes the key to the coordinator as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. An explicit server environment variable of that name overrides the saved key.
 
 Each agent is a real `ServerPlayer` with vanilla collision, gravity, health, hunger, inventory, and Survival/Creative/Adventure capabilities. It also has its own provider, model, thinking setting, planner session, provider-scoped working directory, goal queue, lifecycle, readable model name, and provider-themed client skin.
 
-The coordinator uses the selected provider's control path for every summonable NPC: Codex and Claude both drive the body through the same native Minecraft tools, workspace, AGENTS.md, and minecraft-control skill. The coordinator prepares the in-game instructions and minecraft-control skill in its Minecraft agent workspace. Codex uses app-server threads; Claude receives the same instructions with native Minecraft tools over a local MCP endpoint. The former fixed two-client planner is retired and is not a runtime fallback.
+The coordinator uses the selected provider's control path for every summonable NPC: Codex and Claude both drive the body through the same native Minecraft tools, workspace, AGENTS.md, and minecraft-control skill. The coordinator prepares the in-game instructions and minecraft-control skill in its Minecraft agent workspace. Codex uses app-server threads; Claude receives the same instructions with native Minecraft tools over a local MCP endpoint.
 
-[The architecture](docs/architecture.md) maps the agent system and body loop to their source files, then shows the Overworld, Nether and End run segments and the Nether blockers as of an earlier snapshot. For the latest full-game results and how progress is measured, read [the goal page](docs/goal-progress.md).
+[The architecture](docs/architecture.md) maps the agent system and body loop to their source files. For the latest full-game results and how progress is measured, read [the goal page](docs/goal-progress.md).
 
 ## Build and automated verification
 
-In every new clone or worktree, run `node scripts/doctor.mjs` first. It prints one line per setup check (Node, Java 25, `libs/*.jar`, `coordinator/node_modules`, hooks, the server template, `ARENA_PRIVATE_INPUTS`) with the command that fixes each failure; `--fix` copies the JARs and `node_modules` from the main worktree and turns on the hooks. [AGENTS.md](AGENTS.md#set-up-a-checkout) has the details.
+In every new clone or worktree, run `node scripts/doctor.mjs` first. It checks the setup and prints the command that fixes each failure; [AGENTS.md](AGENTS.md#set-up-a-checkout) has the details.
 
 Saved run records and decision-eval recordings live in a private archive. Set `ARENA_PRIVATE_INPUTS` to its root to run the complete coordinator suite; paths within it match the repository layout. Without it, `npm test` names and omits only tests with unavailable private inputs. See [private recording setup](scripts/decision-eval/README.md#private-recordings).
 
@@ -36,13 +36,7 @@ It keeps Gradle outputs and the build cache. It supplements, and does not replac
 
 ## Before you commit
 
-Turn on the commit hooks once per clone:
-
-```bash
-git config core.hooksPath scripts/hooks
-```
-
-They scan what you stage, your commit message and emails, and on push the branch names and new commits, for private details with `scripts/check-public-tree.mjs`, the same scan CI runs, and stop the commit or push on a finding. [AGENTS.md](AGENTS.md#private-details-stay-off-the-repository) lists what counts and what to do about a finding.
+Turn on the commit hooks once per clone with `git config core.hooksPath scripts/hooks`. They run the same private-details scan as CI; [AGENTS.md](AGENTS.md#private-details-stay-off-the-repository) lists what counts and what to do about a finding.
 
 ## Building for another Minecraft 26.x version
 
@@ -70,7 +64,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\prepare-runtime.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\install-launcher-profiles.ps1
 ```
 
-Preparation verifies the copied world before it reuses it. It creates `runtime/server` with `online-mode=true` on `127.0.0.1:25565`, matching the default server launcher. Joining players need an authenticated Minecraft account. Existing offline settings are rejected without conversion; see [runtime/README.md](runtime/README.md) for this development-only layout and migration boundary.
+Preparation creates `runtime/server` with `online-mode=true` on `127.0.0.1:25565`, so joining players need an authenticated Minecraft account. [runtime/README.md](runtime/README.md) describes this development-only layout.
 
 ## The Windows release ZIP
 
@@ -149,7 +143,7 @@ Spatial voice is optional to use. The Windows release ZIP includes the Mineagen 
 
 ### Skins
 
-Only `brand_openai` and `brand_claude` skins ship; see [the artwork reference](docs/agent-logo-skins.md). Brand agent textures are authored at 512x512 while retaining the vanilla 64x64 UV layout. That gives each visible 8x8 head face a 64px logo raster, while ordinary player and mob textures remain at their native resolutions. These are mod assets, not files for the vanilla skin-upload screen.
+Only `brand_openai` and `brand_claude` skins ship. [The artwork reference](docs/agent-logo-skins.md) describes the textures and how to regenerate them.
 
 ### Control center
 

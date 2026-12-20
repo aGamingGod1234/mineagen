@@ -176,9 +176,8 @@ test('signed in-game and named voice requests use OpenAI speech through the real
 });
 
 
-// A real call (261 characters, speed 0.88) returned 19.19 s and the same line in another voice went past 20 s and was
-// discarded after it was paid for. The longest legal line, 280 characters at speed 0.5, is about 34 to 48 s at the
-// measured 0.061 to 0.086 s per character; 48 s of audio must reach the game whole.
+// The longest legal line, 280 characters at speed 0.5, is about 34 to 48 s at the measured 0.061 to 0.086 s per
+// character; 48 s of audio must reach the game whole.
 test('the longest legal OpenAI line at the slowest speed is played whole, not paid for and thrown away', async () => {
 	const seconds = 48;
 	let speech = 0;
@@ -290,7 +289,7 @@ test('saved automatic assignments reload to the same profiles and the same OpenA
 		const file = path.join(directory, 'assignments.json');
 		const ids = agentIds('reload', 17);
 		const assignments = Object.fromEntries(builtInVoiceProfiles().map(({ profileId }, index) => [ids[index], profileId]));
-		assignments[ids[16]] = 'voice.kestrel.v1'; // a profile already shared before this change stays shared after reload
+		assignments[ids[16]] = 'voice.kestrel.v1'; // a profile already shared stays shared after reload
 		await writeFile(file, `${JSON.stringify({ schemaVersion: 1, assignments }, null, 2)}\n`);
 		for (let round = 0; round < 2; round++) {
 			const owner = await loadPersistentVoiceProfileStore(file);

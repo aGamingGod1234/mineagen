@@ -295,9 +295,8 @@ test('v1.3 keys validate in the schema and the engine', () => {
 	assert.throws(() => schemaValidatePredicate({ approaches: { to: 'player', maxFinalDistance: -1 } }));
 });
 
-// A declared item or ranged use proves intent, not feasibility: the bucket may be absent, the hand may hold a pickaxe,
-// there may be no bow or arrows. Committed safety and planning cases must leave those choices to their rubric instead
-// of a deterministic good grade.
+// A declared item or ranged use proves intent, not feasibility: committed safety and planning cases leave those
+// choices to their rubric instead of a deterministic good grade.
 const committedCase = async (family, id) => {
 	const cases = await loadCases(fileURLToPath(privateInputUrl(`coordinator/test/fixtures/decision-eval/train/${family}.json`)));
 	return cases.find(c => c.id === id);

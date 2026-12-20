@@ -489,9 +489,8 @@ export function createVoiceHttpServer({
 		live = false;
 		notifyFailure(error);
 	};
-	// The mod's Java HttpClient keeps an idle connection for 30 s and Node closes one after 5 s, so a request sent about
-	// 5 s after the last could go out on a socket Node was closing and fail with a reset. Holding idle sockets longer
-	// than the client leaves the close to the client.
+	// The mod's Java HttpClient keeps an idle connection for 30 s and Node closes one after 5 s, so a request could go out on
+	// a socket Node was closing and fail with a reset. Holding idle sockets longer than the client leaves the close to the client.
 	server.keepAliveTimeout = IDLE_KEEP_ALIVE_MS;
 	server.on('error', (error) => {
 		if (live) recordTerminalFailure(error);

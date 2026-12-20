@@ -146,7 +146,7 @@ export class DugStairs {
 	}
 }
 
-// A sample without a world or dimension leaves that part unknown, which matches any (the earlier behaviour).
+// A sample without a world or dimension leaves that part unknown, which matches any.
 function observationScope(observation) {
 	const world = observation?.world;
 	return { worldId: typeof world?.worldId === 'string' ? world.worldId : null, dimension: typeof world?.dimension === 'string' ? world.dimension : null };

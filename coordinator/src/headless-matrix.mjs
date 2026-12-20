@@ -371,10 +371,8 @@ export async function runHeadlessScenario({
 			const loaded = await command(`execute in minecraft:overworld if loaded ${origin.x} 0 ${origin.z} run time query gametime`);
 			if (!/\btime is \d+\b/i.test(loaded.text)) throw new Error('NATURAL_SPAWN_LOADING: spawn chunk is no longer loaded');
 			if (spawn.policy === 'world_spawn') {
-				// The player is summoned at the saved spawn itself, so terrain at head height would suffocate it at once (stone and
-				// deepslate at y 0 on 20 Dec). Only burying terrain counts: plants such as leaves and sugar cane are safe to stand in.
-				// A clear head gives an empty reply; any reply that is neither empty nor the buried answer (not loaded, unknown tag)
-				// fails the start rather than passing unchecked.
+				// The player is summoned at the saved spawn itself, so terrain at head height would suffocate it at once. A reply that
+				// is neither empty nor the buried answer (not loaded, unknown tag) fails the start rather than passing unchecked.
 				for (const terrain of ['#minecraft:base_stone_overworld', '#minecraft:dirt', '#minecraft:sand', 'minecraft:gravel']) {
 					const buried = String((await command(`execute in minecraft:overworld positioned ${origin.x + 0.5} ${origin.y + 1} ${origin.z + 0.5} if block ~ ~ ~ ${terrain} run time query gametime`)).text ?? '').trim();
 					if (/\btime is \d+\b/i.test(buried)) throw new Error(`NATURAL_SPAWN_BURIED: the saved spawn ${origin.x} ${origin.y} ${origin.z} has ${terrain} at head height`);
@@ -1044,9 +1042,8 @@ async function collectHeadlessEvidence({ directory, readFile, tailReader, protoc
 		if (!allowRconReads || (assertion.type !== 'rcon' && assertion.type !== 'audit') || logicalNow(now, startedAt, 0) >= finalReadDeadline) continue;
 		try { await withinDeadline(() => readOnlyCommand(assertion.command, finalReadDeadline), finalReadDeadline, () => logicalNow(now, startedAt, 0), 'HEADLESS_TIMEOUT'); }
 		catch (error) {
-			// A post-run fact that cannot be read is unknown. The gameplay deadline
-			// has already decided the run, so do not turn a bounded evidence miss
-			// into a different classification or reuse an earlier preflight read.
+			// A post-run fact that cannot be read is unknown. The gameplay deadline has already decided the run, so do not turn a
+			// bounded evidence miss into a different classification or reuse an earlier preflight read.
 			if (error?.code !== 'HEADLESS_TIMEOUT' && finalReadDeadline === deadline) throw error;
 		}
 	}
@@ -1688,9 +1685,8 @@ function performanceMetrics(profile, fileEvidence, protocolAudit, agentId = null
 }
 
 /**
- * Read the latest bounded native timing snapshot for each exact agent/profile.
- * The snapshot's retained count is intentionally kept separate from its
- * lifetime count; diagnostic rotation cannot reconstruct missing samples.
+ * Read the latest bounded native timing snapshot for each exact agent/profile. Its retained count is kept separate
+ * from its lifetime count; diagnostic rotation cannot reconstruct missing samples.
  */
 function latestNativeDecisionTiming(profile, fileEvidence, protocolAudit, agentId = null) {
 	const agentIds = Array.isArray(agentId) ? new Set(agentId) : null;

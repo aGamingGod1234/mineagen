@@ -65,9 +65,8 @@ const OS_BOOTSTRAP_ENVIRONMENT_VARIABLES = Object.freeze([
 const PROXY_ENVIRONMENT_VARIABLES = Object.freeze(['ALL_PROXY', 'HTTP_PROXY', 'HTTPS_PROXY']);
 
 /**
- * Builds the complete environment for one model-provider process. Starting
- * from an allowlist prevents unrelated coordinator and voice credentials from
- * crossing the provider trust boundary.
+ * Builds the complete environment for one model-provider process. Starting from an allowlist prevents unrelated
+ * coordinator and voice credentials from crossing the provider trust boundary.
  */
 export function createProviderChildEnvironment(provider, environment = process.env, configuredBridgeSecretName = null, options = {}) {
 	const normalizedProvider = requireProvider(provider);
@@ -137,9 +136,8 @@ export function environmentValue(environment, name) {
 }
 
 /**
- * Resolves a command name the way the OS would: an explicit path must exist,
- * a bare name is searched on PATH with PATHEXT on Windows. Returns null when
- * nothing matches so callers can report "not installed" instead of spawning.
+ * Resolves a command name the way the OS would: an explicit path must exist, a bare name is searched on PATH
+ * (with PATHEXT on Windows). Returns null when nothing matches so callers can report "not installed" instead of spawning.
  */
 export function findExecutableOnPath(name, environment, { platform = process.platform, existsSync = nodeExistsSync, extensions = null } = {}) {
 	if (typeof name !== 'string' || name.trim().length === 0) return null;
@@ -162,9 +160,8 @@ export function findExecutableOnPath(name, environment, { platform = process.pla
 }
 
 /**
- * npm on Windows installs `<name>.cmd` shims that Node cannot spawn directly. The package
- * itself lives beside the shim in `node_modules`, so its JavaScript entrypoint can be run
- * through this Node instead. Returns the entrypoint path or null.
+ * npm on Windows installs `<name>.cmd` shims that Node cannot spawn directly. The package itself lives beside the shim
+ * in `node_modules`, so its JavaScript entrypoint can be run through this Node instead.
  */
 export function findNpmEntrypointBesideShim(name, entrypointSegments, environment, { platform = process.platform, existsSync = nodeExistsSync } = {}) {
 	if (platform !== 'win32' || !Array.isArray(entrypointSegments) || entrypointSegments.length === 0) return null;

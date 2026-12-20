@@ -44,8 +44,7 @@ export class ExplorationOccupancy {
 	}
 	/**
 	 * Footing candidates (where the player stood, or seen surfaces whose footing is unverified) with height change, heading and
-	 * flags, plus search coverage. Ordered for spread: one per heading per round, farthest first. blockId instead pages
-	 * remembered blocks of that exact id, nearest first.
+	 * flags, plus search coverage. blockId instead pages remembered blocks of that exact id, nearest first.
 	 */
 	candidates(agentId, observation, { radius = DEFAULT_RADIUS, limit = DEFAULT_LIMIT, offset = 0, blockId = null } = {}) {
 		if (!Number.isFinite(radius) || radius < MIN_RADIUS || radius > MAX_RADIUS) throw new TypeError(`radius must be ${MIN_RADIUS}..${MAX_RADIUS}`);

@@ -39,7 +39,7 @@ test('an observation missing world.gameTime leaves a trace row naming the field'
 		assert.equal(row.goalRevision, 1);
 		assert.equal(row.eventSequence, 1);
 		assert.match(row.reason, /world\.gameTime/);
-		// The server is still told, as before.
+		// The server is still told.
 		await eventually(() => bridge.sent.some(({ type }) => type === 'agent_error'));
 	} finally {
 		await coordinator.stop();

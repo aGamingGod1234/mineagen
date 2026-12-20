@@ -1,6 +1,4 @@
-// How the body spent the last minutes: acting, or standing still while the model decided. A player feels the time
-// their own thinking takes; the model does not, and long runs showed the body idle 55% (Sol) to 94% (DeepSeek) of
-// the wall clock while decisions were made one action at a time. Fed by the coordinator's own timing traces:
+// How the body spent the last minutes: acting, or standing still while the model decided. Fed by the coordinator's own timing traces:
 // native_decision_timing segments (provider generating) and native_tool_dispatch_started/native_tool_action_completed.
 
 export const PACE_WINDOW_MS = 10 * 60_000;

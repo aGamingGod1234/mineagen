@@ -121,7 +121,6 @@ export function rememberSeenResult(known, receipt, dimension) {
 /**
  * Where the next death respawns, as the player knows it: the "Respawn point set" message after using a bed (by day
  * too) or a charged anchor, the death screen's respawn target, and the "no home bed" message when that target was lost.
- * kind 'set' carries the cell; kind 'world' is the world spawn. Null until one of these was seen.
  */
 export function rememberSpawn(known, o) {
  let changed = false;

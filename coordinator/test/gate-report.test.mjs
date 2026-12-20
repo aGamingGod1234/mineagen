@@ -304,13 +304,13 @@ test('a seed that never reached a milestone stays in the median as censored', ()
 
 test('a game that stopped early is censored where it stopped, never ranked behind a longer game that reached the milestone', () => {
 	const run = (seed, nether, playedMin = 180) => ({ seed, windowMin: 180, playedMin, milestones: { nether } });
-	// Two games stopped at 20 and 25 minutes, before the others reached the Nether at 60, 90 and 120. Counted as never
-	// reaching it (past the window) the median was 120; out of the risk set at their stop it is the median of the three.
+	// Two games stopped at 20 and 25 minutes, before the others reached the Nether at 60, 90 and 120: out of the risk set
+	// at their stop, the median is the median of the three.
 	const early = funnel([run('1', 60), run('2', 90), run('3', 120), run('4', null, 20), run('5', null, 25)]).nether;
 	assert.equal(early.medianMin, 90);
 	assert.equal(early.censored, 2);
 	assert.equal(early.censoredEarly, 2, 'flagged: they stopped before the window ended');
-	// Censored at the window end, they stay later than every reached time, as before.
+	// Censored at the window end, they stay later than every reached time.
 	const full = funnel([run('1', 60), run('2', 90), run('3', 120), run('4', null), run('5', null)]).nether;
 	assert.equal(full.medianMin, 120);
 	assert.equal('censoredEarly' in full, false);

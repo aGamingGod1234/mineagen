@@ -249,7 +249,7 @@ test('native Codex control reissues a resumed goal after the interrupted turn fa
 	}
 });
 
-// #328: Minecraft sends a steer made while paused as `steer` (it used to send a bare `resume`); the resumed turn must read the steered goal.
+// Minecraft sends a steer made while paused as `steer`; the resumed turn must read the steered goal.
 test('native Codex control resumes a paused goal steered with new text on the steered goal', async () => {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
@@ -507,9 +507,8 @@ test('zero-tool native conversation retries visibly under the replacement work e
 		await eventually(() => planner.interruptions.includes('agent-a'));
 		run.bridge.emit('ready', { connectionEpoch: 2, serverInstanceId: 'test', registry: [record()] });
 		await eventually(() => run.bridge.sent.some((message) => message.type === 'agent_ready' && message.connectionEpoch === 2));
-		// Reconciliation now resumes unread input without another player message.
-		// Hold that real replacement turn so new input deterministically becomes
-		// deferred work before its zero-tool completion requests a visible reply.
+		// Reconciliation resumes unread input without another player message. Hold that real replacement turn so new input
+		// becomes deferred work before its zero-tool completion requests a visible reply.
 		await recoveredTurn;
 		assert.match(planner.requests[1].input, /Old pending turn/);
 		assert.doesNotMatch(planner.requests[1].input, /Reply in the replacement session/);

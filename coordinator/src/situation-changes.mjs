@@ -1,7 +1,5 @@
 // One compact line of what materially changed since the last wake the model actually received, built only from facts
 // a player sees (F3, the HUD, their own inventory, what is in view). It names changes and never suggests a response.
-// The comparison is against the last delivered state, so a change that reverts between wakes is never reported and a
-// failed delivery keeps its changes owed. The line adds no wakes: it rides on whichever wake comes next.
 
 import { dayPhase } from './situation-facts.mjs';
 
@@ -97,10 +95,8 @@ function itemList(ids) {
 }
 
 /**
- * Changes between two snapshots, in a fixed order. Each names what it makes untrue (held items, healing, sprinting,
- * dimension) only where observed facts and game rules establish it, never what to do about it. died marks a
- * death since the baseline, which explains a full health bar and an empty inventory. hpReported, healingReported and
- * lavaReported skip what the wake reports itself.
+ * Changes between two snapshots, in a fixed order, never what to do about them. died marks a death since the baseline
+ * (a full health bar and an empty inventory); hpReported, healingReported and lavaReported skip what the wake reports itself.
  */
 export function situationChanges(before, after, { died = false, hpReported = false, healingReported = false, lavaReported = false, uncoveredReported = false } = {}) {
 	const changes = [];
@@ -144,8 +140,7 @@ const KIND_FIELDS = { uncovered: ['uncovered'], biome: ['biome', 'biomeFamily'],
 
 /**
  * Per-agent tracker. line() describes the wake being built; settle(token, true) after delivery makes that wake's state
- * the baseline. A wake built while an earlier one is still in flight compares with the in-flight state, so a turn and
- * the steers that follow it report each change once. Nothing commits for an undelivered wake.
+ * the baseline. A wake built while an earlier one is still in flight compares with the in-flight state.
  */
 export class SituationChangeTracker {
 	#committed = { token: 0, baseline: null, seen: new Set(), pointed: new Set(), lastReported: new Map() };

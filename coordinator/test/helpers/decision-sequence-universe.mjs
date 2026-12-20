@@ -77,10 +77,7 @@ export function candidateActions(c, recipes) {
  return [...actions.values()];
 }
 
-// Cover every tool-supported length, not a length inferred by parsing matchers.
-// Every primitive is repeated and placed on either side of every canonical craft.
-// All inventory craft pairs and select/use pairs are covered; longer sequences
-// include their repetitions and wait-padded forms. This is deterministic bounded
+// Cover every tool-supported length, not a length inferred by parsing matchers. This is deterministic bounded
 // testing, not the exponential Cartesian product of every world coordinate.
 export function* candidateSequences(actions) {
  const wait = actions.find(a => a.actionType === 'wait');

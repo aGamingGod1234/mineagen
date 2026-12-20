@@ -154,7 +154,7 @@ test('danger during a kit equip hands back obtain interrupted, with the equip st
 	assert.match(result.message, /^Obtained bucket.*; kit \(\d+ s more\): equip shield stopped \(RUNNING\); stopped for danger after the item was obtained/);
 });
 
-// COMBAT-2: the kit is kept after a failed obtain that still changed what is held, not after one that changed nothing.
+// The kit is kept after a failed obtain that still changed what is held, not after one that changed nothing.
 test('a failed obtain that crafted a bucket before its search gave out still makes the shield from the iron left', async () => {
 	const items = [{ itemId: 'minecraft:iron_pickaxe', slot: 'mainhand', count: 1 }, { itemId: 'minecraft:iron_ingot', slot: 10, count: 4 },
 		{ itemId: 'minecraft:oak_planks', slot: 11, count: 8 }, { itemId: 'minecraft:crafting_table', slot: 1, count: 1 }];

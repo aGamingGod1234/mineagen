@@ -1,6 +1,5 @@
 // The low-health fork rule: what a body at low health does by itself (eat carried food, or let health regenerate while
-// it waits) and when the choice is the model's (a fork, named with its numbers). Pure, and the one eat path: obtain's
-// recovery eats through eatCalls, and the model's heal options (dynamic-main.mjs healingOptions) name the same calls.
+// it waits) and when the choice is the model's (a fork, named with its numbers). Pure, and the one eat path (eatCalls).
 import { searchDanger } from './search-danger.mjs';
 
 // Vanilla regenerates health only while the food bar is at 18 or more (any level in Peaceful).
@@ -47,8 +46,7 @@ const OFFHAND_SLOT = 40;
 
 /**
  * The body calls that eat one carried food ({slot, itemId}): select it on the hotbar (or bring it there from slots 9-35
- * into the selected slot), then hold use for 2 s (eating takes 1.6 s); offhand food is used with the off hand. Null for a
- * slot no call reaches (armor slots).
+ * into the selected slot), then hold use for 2 s (eating takes 1.6 s). Null for a slot no call reaches (armor slots).
  */
 export function eatCalls(food, selectedSlot = 0) {
 	if (food.slot === OFFHAND_SLOT) return [{ actionType: 'use_item', arguments: { durationMs: 2000, hand: 'off' } }];
@@ -60,10 +58,8 @@ export function eatCalls(food, selectedSlot = 0) {
 }
 
 /**
- * What a body at low health does now: { fork, starved? } (the model's choice, with the reason), { recover: 'eat', food } or
- * { recover: 'regen' }. A body hazard or a mob search-danger cannot leave alone is a fork, and so is a mob it would fight:
- * recovery does not fight. Then carried food it can eat, then regeneration that the saturation and food bar above 17 can
- * pay for up to REGEN_RESUME_HEALTH. Facts the sample lacks count as no food and no regeneration: a fork, never a wait.
+ * What a body at low health does now: { fork, starved? } (the model's choice), { recover: 'eat', food } or { recover: 'regen' }.
+ * Recovery does not fight; facts the sample lacks count as no food and no regeneration: a fork, never a wait.
  */
 export function lowHealthFork(o) {
 	const hazard = bodyDanger(o);

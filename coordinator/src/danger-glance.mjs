@@ -1,6 +1,5 @@
-// The danger-first line of a wake: what a player standing here takes in at a glance before anything else. Built only
-// from facts the body already observes (player.edges, brink, footing, threats, recentDamage); it states facts and never
-// picks a move. 5 of 9 deck deaths were bridge falls while the edge facts sat deep in the HUD (VERIFY.md, d41).
+// The danger-first line of a wake: what a player standing here takes in at a glance before anything else.
+// Built only from facts the body already observes; it states facts and never picks a move.
 
 const COMPASS = ['S', 'SW', 'W', 'NW', 'N', 'NE', 'E', 'SE'];
 const MAX_THREATS = 3;

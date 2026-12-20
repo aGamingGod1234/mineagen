@@ -451,8 +451,8 @@ function uncachedWindowsLaunch(root, extra = {}) {
 	return { platform: 'win32', env: { LOCALAPPDATA: path.join(root, 'Local'), ProgramFiles: path.join(root, 'Program Files') }, ...extra };
 }
 
-// The two transport contracts Windows CI caught: start() spawns before it returns, so a stop right after it
-// terminates that child, and a 'spawn' event emitted straight after start() is observed.
+// Two transport contracts: start() spawns before it returns, so a stop right after it terminates that child, and a
+// 'spawn' event emitted straight after start() is observed.
 async function assertSynchronousStartContracts(launch, prepare) {
 	const first = new FakeStdioChild();
 	const replacement = new FakeStdioChild();

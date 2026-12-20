@@ -18,7 +18,7 @@ const NATIVE_CONFIG = {
 };
 const settle = async () => { for (let index = 0; index < 8; index += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
-/** The creeper's wire row as ThreatPerception now reports it at a given distance, closing at 2.6 blocks per second. */
+/** The creeper's wire row as ThreatPerception reports it at a given distance, closing at 2.6 blocks per second. */
 function creeperRow(distance, signals, { risk, contactRisk } = {}) {
 	const eta = Math.round(Math.max(0, distance - 3) / 2.6 * 10) / 10;
 	return { uuid: CREEPER, type: 'minecraft:creeper', distance, bearing: 0, targeting: true, swelling: signals.includes('swelling'), lineOfSight: true, signals,

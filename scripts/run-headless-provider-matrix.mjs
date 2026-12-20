@@ -21,11 +21,8 @@ export function serverJvmArgs(value = process.env.ARENA_HEADLESS_SERVER_JVM_ARGS
 	return args;
 }
 
-// A server template that carries the ServerReplay mod records every player for the showcase video. The agent is a
-// Carpet fake player, which ServerReplay's automatic recording skips, so the launcher asks for it on the console when
-// a player joins and again on a timer (repeats are refused while a recording runs). At the end the launcher stops the
-// recording, waits until the server log says the replay is saved, and only then stops the server, which it gives
-// longer than an unrecorded one before killing it. A replay cut off by a kill keeps only what was flushed to disk.
+// A server template that carries the ServerReplay mod records every player. The agent is a Carpet fake player, which
+// ServerReplay's automatic recording skips, so the launcher asks for it on the console when a player joins and again on a timer.
 export const REPLAY_START_COMMAND = 'replay start players @a';
 export const REPLAY_STOP_COMMAND = 'replay stop players @a';
 export const REPLAY_START_EVERY_MS = 20000;
@@ -34,8 +31,7 @@ export const RECORDING_STOP_MS = 120000;
 // The longest a recording launcher takes to finish after SIGTERM: capture shutdown, the save wait and the stop wait.
 export const RECORDING_SHUTDOWN_MS = 15000 + RECORDING_SAVE_MS + RECORDING_STOP_MS;
 // Reads the whole server log and the offset where the stop-recording command was sent. The recording is settled once a
-// replay closed after the command, or the command found nothing to stop (the agent already left, which closes its
-// recording) and no save is still running; it is saved when it settled with a replay closed.
+// replay closed after the command, or the command found nothing to stop and no save is still running.
 export function replayState(log, from) {
 	const count = (text, pattern) => (text.match(pattern) ?? []).length;
 	const after = log.slice(from), closed = count(log, /Successfully closed replay /g);

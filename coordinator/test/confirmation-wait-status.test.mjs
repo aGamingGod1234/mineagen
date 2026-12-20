@@ -5,9 +5,8 @@ import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 import { DEATH, DeferredCompletionBridge, FakePlanner, record, immutableGoalSpec, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
-// #340: while a finished goal waits for the operator's confirmation the model decides nothing, but the action bar said
-// "Thinking..." for as long as it waited. planning_state.waiting (display only) and task_view.waiting now say so, and
-// every way the wait ends clears it.
+// While a finished goal waits for the operator's confirmation the model decides nothing: planning_state.waiting
+// (display only) and task_view.waiting say so, and every way the wait ends clears it.
 const NATIVE_CONFIG = {
 	bridge: { port: 25570, secret: 's'.repeat(32) },
 	codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
