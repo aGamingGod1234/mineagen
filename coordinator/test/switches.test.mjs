@@ -253,6 +253,7 @@ const READS = [
 	['eyes.pickup', 'coordinator/src/eye-pickup.mjs', "getSwitch('eyes.pickup', environment)"],
 	['find.unseenHeading', 'coordinator/src/find-eyes.mjs', "getSwitch('find.unseenHeading', environment)"],
 	['wake.respawnLead', 'coordinator/src/observation-facts.mjs', "getSwitch('wake.respawnLead', process.env)"],
+	['codex.longExecYield', 'coordinator/src/dynamic-main.mjs', "getSwitch('codex.longExecYield', coordinatorEnvironment)"],
 	['orders.ledger', 'coordinator/src/order-ledger.mjs', "getSwitch('orders.ledger').value"],
 ];
 

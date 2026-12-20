@@ -95,6 +95,19 @@ export function buildCodexArgs(config) {
 	];
 }
 
+// The longest step limit (obtain, 30 min) plus the margin the Claude tool timeout uses; a test ties it to every step limit.
+export const CODE_MODE_EXEC_YIELD_MS = 1_860_000;
+
+// In code mode the model reaches our tools through an exec script. A script still running at the 30 s default yield
+// costs the model a `wait` call every 10 s, and an early turn end there drops the step's result. A steer still
+// interrupts the script at once. The launch profile carries the codex.longExecYield switch, read once from the
+// coordinator's environment in dynamic-main, because Codex itself gets a filtered environment that drops it.
+export function codexExecYieldArgs(config) {
+	return config?.longExecYield === true
+		? ['-c', `features.code_mode.default_exec_yield_time_ms=${CODE_MODE_EXEC_YIELD_MS}`]
+		: [];
+}
+
 export function resolveCodexLaunch(config, dependencies = {}) {
 	const platform = dependencies.platform ?? process.platform;
 	const environment = createProviderChildEnvironment(
@@ -102,7 +115,7 @@ export function resolveCodexLaunch(config, dependencies = {}) {
 		dependencies.env ?? config.environment ?? process.env,
 		config.bridgeSecretEnvironmentVariable,
 	);
-	const args = buildCodexArgs(config);
+	const args = [...buildCodexArgs(config), ...codexExecYieldArgs(config)];
 	// The app-server does not honor CODEX_API_KEY like `codex exec`. Its login RPC is memory-only here.
 	if (environmentValue(environment, 'OPENAI_API_KEY') !== null) args.push('-c', 'cli_auth_credentials_store="ephemeral"');
 	const nodeExecutable = dependencies.execPath ?? process.execPath;
