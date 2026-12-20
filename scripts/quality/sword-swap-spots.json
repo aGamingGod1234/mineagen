@@ -1,0 +1,214 @@
+[
+	{
+		"name": "sword-backpack-pick",
+		"seed": "20261018",
+		"monsters": false,
+		"inventory": [
+			{
+				"item": "minecraft:iron_sword",
+				"count": 1
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 32
+			}
+		],
+		"setup": [
+			"execute in minecraft:the_nether run forceload add 0 0 15 15"
+		],
+		"after": {
+			"ms": 3000,
+			"commands": [
+				"execute in minecraft:the_nether run fill 1 78 5 14 84 11 minecraft:bedrock",
+				"execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 6 80 8 6 81 8 minecraft:netherrack",
+				"item replace entity Probe inventory.0 with minecraft:iron_pickaxe",
+				"execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+			]
+		},
+		"probe": [
+			"execute in minecraft:the_nether if block 6 80 8 minecraft:netherrack run time query gametime",
+			"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+			"execute if items entity Probe inventory.0 minecraft:iron_pickaxe",
+			"data get entity Probe SelectedItemSlot"
+		],
+		"budgetMs": 80000,
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 11.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 60000
+					}
+				}
+			}
+		],
+		"watch": {
+			"ms": 250,
+			"commands": [
+				"data get entity Probe SelectedItemSlot",
+				"execute if items entity Probe weapon.mainhand minecraft:iron_sword",
+				"execute if items entity Probe weapon.mainhand minecraft:iron_pickaxe",
+				"execute if items entity Probe weapon.mainhand minecraft:cobblestone",
+				"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+				"execute if items entity Probe inventory.* minecraft:iron_pickaxe",
+				"execute if items entity Probe hotbar.* minecraft:iron_pickaxe",
+				"execute in minecraft:the_nether if block 6 80 8 minecraft:air",
+				"execute in minecraft:the_nether if block 6 81 8 minecraft:air"
+			]
+		},
+		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		],
+		"finalProbe": [
+			"data get entity Probe SelectedItemSlot",
+			"execute if items entity Probe weapon.mainhand minecraft:iron_sword",
+			"execute if items entity Probe weapon.mainhand minecraft:iron_pickaxe",
+			"execute if items entity Probe weapon.mainhand minecraft:cobblestone",
+			"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+			"execute if items entity Probe inventory.* minecraft:iron_pickaxe",
+			"execute if items entity Probe hotbar.* minecraft:iron_pickaxe",
+			"execute in minecraft:the_nether if block 6 80 8 minecraft:air",
+			"execute in minecraft:the_nether if block 6 81 8 minecraft:air"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "entity data: 0$"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed"
+			},
+			{
+				"index": 4,
+				"match": "^Test passed"
+			},
+			{
+				"index": 5,
+				"match": "^Test passed"
+			}
+		]
+	},
+	{
+		"name": "sword-backpack-pick-breaks",
+		"seed": "20261018",
+		"monsters": false,
+		"inventory": [
+			{
+				"item": "minecraft:iron_sword",
+				"count": 1
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 32
+			}
+		],
+		"setup": [
+			"execute in minecraft:the_nether run forceload add 0 0 15 15"
+		],
+		"after": {
+			"ms": 3000,
+			"commands": [
+				"execute in minecraft:the_nether run fill 1 78 5 14 84 11 minecraft:bedrock",
+				"execute in minecraft:the_nether run fill 2 80 8 13 81 8 minecraft:air",
+				"execute in minecraft:the_nether run fill 6 80 8 6 81 8 minecraft:netherrack",
+				"item replace entity Probe inventory.0 with minecraft:iron_pickaxe[minecraft:damage=249]",
+				"execute in minecraft:the_nether run tp Probe 4.5 80 8.5 -90 0"
+			]
+		},
+		"probe": [
+			"execute in minecraft:the_nether if block 6 80 8 minecraft:netherrack run time query gametime",
+			"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+			"execute if items entity Probe inventory.0 minecraft:iron_pickaxe",
+			"data get entity Probe SelectedItemSlot"
+		],
+		"budgetMs": 80000,
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 11.5,
+						"y": 80,
+						"z": 8.5,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 60000
+					}
+				}
+			}
+		],
+		"watch": {
+			"ms": 250,
+			"commands": [
+				"data get entity Probe SelectedItemSlot",
+				"execute if items entity Probe weapon.mainhand minecraft:iron_sword",
+				"execute if items entity Probe weapon.mainhand minecraft:iron_pickaxe",
+				"execute if items entity Probe weapon.mainhand minecraft:cobblestone",
+				"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+				"execute if items entity Probe inventory.* minecraft:iron_pickaxe",
+				"execute if items entity Probe hotbar.* minecraft:iron_pickaxe",
+				"execute in minecraft:the_nether if block 6 80 8 minecraft:air",
+				"execute in minecraft:the_nether if block 6 81 8 minecraft:air"
+			]
+		},
+		"finish": [
+			"data get entity Probe Inventory"
+		],
+		"expectDamageTaken": 0,
+		"expectAction": [
+			{
+				"type": "travel_to",
+				"reasonCode": "ARRIVED"
+			}
+		],
+		"finalProbe": [
+			"data get entity Probe SelectedItemSlot",
+			"execute if items entity Probe weapon.mainhand minecraft:iron_sword",
+			"execute if items entity Probe weapon.mainhand minecraft:iron_pickaxe",
+			"execute if items entity Probe weapon.mainhand minecraft:cobblestone",
+			"execute if items entity Probe hotbar.0 minecraft:iron_sword",
+			"execute if items entity Probe inventory.* minecraft:iron_pickaxe",
+			"execute if items entity Probe hotbar.* minecraft:iron_pickaxe",
+			"execute in minecraft:the_nether if block 6 80 8 minecraft:air",
+			"execute in minecraft:the_nether if block 6 81 8 minecraft:air"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "entity data: 0$"
+			},
+			{
+				"index": 1,
+				"match": "^Test passed"
+			},
+			{
+				"index": 4,
+				"match": "^Test passed"
+			},
+			{
+				"index": 5,
+				"match": "^Test failed"
+			},
+			{
+				"index": 6,
+				"match": "^Test failed"
+			}
+		]
+	}
+]
