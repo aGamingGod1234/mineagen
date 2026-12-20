@@ -29,7 +29,9 @@ export function roomCardProblems(card, { arms, newArm, oldArm, rooms }) {
 		if (newArm === oldArm) problems.push('--new and --old name the same arm');
 	}
 	if (card.metric?.kind === 'time') problems.push('a room card judges pass or a count; time to a milestone is for checkpoint games');
-	const plannedPairs = rooms.reduce((total, room) => total + Math.max(1, room.planned ?? 1), 0);
+	// A copy gives as many scored pairs as the smaller of the two compared arms plans (an @ROOM:ARM line plans its own).
+	const armPlanned = (room, arm) => room.plannedByArm?.[arm] ?? room.planned ?? 1;
+	const plannedPairs = rooms.reduce((total, room) => total + Math.max(1, Math.min(armPlanned(room, newArm), armPlanned(room, oldArm))), 0);
 	if (Number.isInteger(card.maxPairs) && plannedPairs < card.maxPairs) problems.push(`the commands file plans ${plannedPairs} pairs, fewer than the card's maxPairs ${card.maxPairs}: list more copies, or lower maxPairs`);
 	return problems;
 }

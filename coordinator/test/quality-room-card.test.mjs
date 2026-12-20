@@ -53,6 +53,12 @@ test('a room card names two batch arms, judges pass or a count, and plans at lea
 	assert.match(roomCardProblems(CARD, { arms: ['new', 'old'], rooms }).join(), /--new ARM and --old ARM/);
 	assert.match(roomCardProblems({ ...CARD, metric: { kind: 'time' } }, { arms: ['new', 'old'], newArm: 'new', oldArm: 'old', rooms }).join(), /time to a milestone/);
 	assert.match(roomCardProblems(CARD, { arms: ['new', 'old'], newArm: 'new', oldArm: 'old', rooms: commands(['a'], 5) }).join(), /plans 5 pairs, fewer than the card's maxPairs 20/);
+	// Planned pairs come from the two compared arms' own lines, not from the batch's first arm.
+	const perArm = (base, compared) => parseCommands(Array.from({ length: 5 }, (_, i) => [`@a.c${i + 1}:base BUILD_ONLY=${base} ${LINE}`,
+		...['new', 'old'].map(arm => `@a.c${i + 1}:${arm} BUILD_ONLY=${compared} ${LINE}`)]).flat().join('\n'), ['base', 'new', 'old']);
+	const three = { arms: ['base', 'new', 'old'], newArm: 'new', oldArm: 'old' };
+	assert.match(roomCardProblems(CARD, { ...three, rooms: perArm('w,x,y,z', 'w') }).join(), /plans 5 pairs, fewer than the card's maxPairs 20/);
+	assert.deepEqual(roomCardProblems(CARD, { ...three, rooms: perArm('w', 'w,x,y,z') }), []);
 });
 
 test('once stop() turns true the queue starts no room: the rest are reported skipped and the room playing finishes', async () => {
@@ -320,4 +326,28 @@ test('the live verdict judges an exit-code room by its own pass rule, as the bat
 		const read = await watch.update(rooms, new Map(names.map(name => [name, { lost: false }])));
 		assert.deepEqual([read.pairsRead, read.pairsDecided, read.unknownPairs], [2, 0, 2]);
 	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('copies the queue leaves lost at the end, never settled, count in the final verdict as unknown pairs', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-card-end-lost-'));
+	try {
+		const rooms = commands(['a'], 10);
+		const base = scriptedPool(out, (name, arm) => arm === 'new');
+		let first = null, release;
+		const otherGone = new Promise(resolve => { release = resolve; });
+		// a.c1 plays until the other machine has played every other copy and left, then its copy fails; its machine goes
+		// and no replacement comes, so the queue reports it lost without settling it.
+		const pool = { ...base.pool,
+			async start(vm, job) { if (job.room === 'a.c1') first = vm; return base.pool.start(vm, job); },
+			async poll(vm, roomName) { if (roomName === 'a.c1') await otherGone; return 'done'; },
+			async fetch(vm, roomName, roomsDir) { if (roomName === 'a.c1') throw new Error('archive cut'); return base.pool.fetch(vm, roomName, roomsDir); },
+			async destroy(vm) { if (vm !== first) release(); } };
+		const watch = cardWatch({ card: CARD, newArm: 'new', oldArm: 'old', out });
+		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 2, replacements: 0, out, pollMs: 1, retryMs: 1, log: () => {},
+			card: { watch, line: report => cardLine(report, CARD) } });
+		assert.deepEqual(result.outcomes.filter(outcome => outcome.room === 'a.c1').map(outcome => [outcome.lost, outcome.reason]), [[true, 'no other machine left']]);
+		assert.notEqual(result.verdict.verdict, 'RUNNING', JSON.stringify(result.verdict));
+		assert.deepEqual([result.verdict.unknownPairs, result.verdict.losses], [1, 0]);
+		assert.ok(result.verdict.wins >= 8, JSON.stringify(result.verdict));
+	} finally { await rm(out, { recursive: true, force: true }); }
 });

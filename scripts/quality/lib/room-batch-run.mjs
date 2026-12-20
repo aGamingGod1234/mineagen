@@ -218,7 +218,9 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 	if (mods) text += `\n${mods}`;
 	let verdict = null;
 	if (card) {
-		// The last room's update may still be reading; the verdict waits for it.
+		// The last room's update may still be reading; the verdict waits for it. Copies the queue left lost at its end
+		// (no machine left to retry them) never passed through more(): they settle here, as unknown pairs.
+		for (const outcome of outcomes) if (outcome?.room && !outcome.skipped && !settled.has(outcome.room)) settled.set(outcome.room, outcome);
 		await card.watch.update(all, settled);
 		verdict = card.watch.report({ skipped: outcomes.filter(outcome => outcome?.skipped).length });
 		text += `\n${card.line(verdict)}`;
