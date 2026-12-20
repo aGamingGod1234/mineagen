@@ -113,8 +113,8 @@ test('urgent program hints match the actual danger trigger', () => {
 	}
 });
 
-// The approved neutral danger lines, each with the byte budget of the ordering line it replaced. A verb blacklist let
-// "Attack the nearest mob" through review, so the guard compares whole lines: any rewording lands here on purpose.
+// The approved neutral danger lines, each with its byte budget. The guard compares whole lines:
+// any rewording lands here on purpose.
 const FRESH_FACTS = 'Reply to the program.';
 const APPROVED_DANGER_LINES = Object.freeze({
 	threat: ['Threat: fight_target/flee_from work while program awaits reply.', 111],
@@ -428,7 +428,7 @@ test('trace replay: kill, then a second zombie hitting every ~1.1 s no longer st
 		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: ++sequence, observation: wire(20) } });
 		await eventually(() => planner.requests.length === 1);
 		await eventually(() => run.bridge.sent.some(message => message.type === 'action_command'));
-		// Zombie 1 is dead; zombie 2 lands 13 hits about 1.1 s apart while the model is still deciding (trace lines 238-260).
+		// Zombie 1 is dead; zombie 2 lands 13 hits about 1.1 s apart while the model is still deciding.
 		let currentHealth = 20;
 		for (let hitIndex = 0; hitIndex < 13; hitIndex++) {
 			currentHealth -= 1;

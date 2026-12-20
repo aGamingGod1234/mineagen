@@ -15,7 +15,7 @@ const kit = [['iron_pickaxe'], ['shield'], ['bucket', 2], ['flint_and_steel'], [
 test('a lit portal names the entry kit and offers a bed only when one is in reach', () => {
  const known = emptyKnown(); known.frames.push({ dimension: 'minecraft:overworld', x: 0, y: 64, z: 0, lit: true, obsidian: 10 });
  const portalView = { sighted: { portalFrames: [{ lit: true }] }, blocks: [{ blockId: 'minecraft:nether_portal', x: 0, y: 64, z: 0 }] };
- // Three matching wool held is the one preparation the route asks for at a lit portal (C33): a bed from them, no hunt.
+ // Three matching wool held is the one preparation the route asks for at a lit portal: a bed from them, no hunt.
  assert.match(routeLine({ observation: sample([...kit, ['white_wool', 3]], portalView), known, evaluate: evaluatePlanCheck }), /^usual next step: obtain white_bed, then place_block it by the portal at 0,64,0/);
  const o = sample([...kit, ['white_wool', 2]], portalView);
  assert.equal(routeLine({ observation: o, known, evaluate: evaluatePlanCheck }), 'usual next step: enter the Nether through the lit portal now (no bed, 3 matching wool or sheep in reach: no portal bed; offhand shield, full iron or better, and 16 cooked food or 128 food points before crossing)');
