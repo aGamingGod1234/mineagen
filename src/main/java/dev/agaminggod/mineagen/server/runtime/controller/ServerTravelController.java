@@ -1430,17 +1430,29 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	// Without a pick the player can still remove common Nether rock, losing its drop. Spend at most
-	// one two-high column per travel action. Keep ores, shafts, hazards and later walls on the usual path.
+	// one two-high column per action call, across every travel controller it ticks. Keep ores, shafts,
+	// hazards and later walls on the usual path.
 	private int handPassageSlot(ServerPlayer player, BlockState state, BlockPos base) {
+		Object call = HandPassageCall.current();
+		BlockPos used = call == null ? handPassageBase : HandPassageCall.column(call);
 		if (!handPassageEnabled() || player.level().dimension() != Level.NETHER
 				|| !(state.is(Blocks.NETHERRACK) || state.is(Blocks.BASALT))
-				|| handPassageBase != null && !handPassageBase.equals(base)
+				|| used != null && !used.equals(base)
 				|| TravelBuilder.toolRefusal(player, state) == null) return -1;
-		// Use an empty hand or a plain item. Never spend sword or armour durability clearing the passage.
+		// Use an empty hand or a plain item, the held one first so the hand changes only when it must.
+		// Never spend sword or armour durability clearing the passage.
+		int held = player.getInventory().getSelectedSlot();
+		if (held >= 0 && held < 9 && !player.getInventory().getItem(held).isDamageableItem()) return held;
 		for (int slot = 0; slot < 9; slot++) {
 			if (!player.getInventory().getItem(slot).isDamageableItem()) return slot;
 		}
 		return -1;
+	}
+
+	private void claimHandPassage(BlockPos base) {
+		handPassageBase = base;
+		Object call = HandPassageCall.current();
+		if (call != null) HandPassageCall.claim(call, base);
 	}
 
 	private TunnelRefusal tunnelRefusal(ServerPlayer player, MinecraftNavigationWorld world, GridPosition feet, Direction direction) {
@@ -2022,7 +2034,7 @@ public final class ServerTravelController implements ServerController {
 		float[] look = TravelBuilder.lookAt(player.getEyePosition(), TravelBuilder.miningAim(player.getEyePosition(), target));
 		BlockHitResult hit = TravelBuilder.crosshair(player);
 		boolean aimed = hit != null && hit.getBlockPos().equals(target);
-		if (aimed && handSlot >= 0) handPassageBase = body;
+		if (aimed && handSlot >= 0) claimHandPassage(body);
 		if (aimed) work++;
 		apply(player, new AgentInputStates.MotorTarget(look[0], look[1], false, false, false), true, aimed, false, nowEpochMs);
 		return null;

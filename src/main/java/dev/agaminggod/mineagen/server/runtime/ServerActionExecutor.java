@@ -4114,8 +4114,10 @@ public final class ServerActionExecutor {
 			}
 			if (mode == Mode.CONTROLLER) {
 				physicalAttempted = true;
+				// One call: nested travel legs share its single hand passage.
 				ServerController.TickResult controllerResult = requireControllerResult(
-						controller.tick(player, now), lastProgress, controller.getClass().getSimpleName());
+						dev.agaminggod.mineagen.server.runtime.controller.HandPassageCall.tick(this, () -> controller.tick(player, now)),
+						lastProgress, controller.getClass().getSimpleName());
 				if ("ITEM_ALREADY_PICKED_UP".equals(controllerResult.reasonCode())) physicalAttempted = false;
 				lastProgress = controllerResult.progress();
 				if (controller instanceof ServerNavigationController navigation) {

@@ -54,3 +54,11 @@ export async function recoverTable(uuid, { observe, act, stopped }) {
 	if (stopped() || !safe(fresh) || fresh.inventory.items.some(row => row.slot === spare.slot || row.itemId === TABLE)) return drop;
 	return act('pick_up_item', { targetSelector: uuid, timeoutMs: 5000 });
 }
+
+// The break result after a recovery try. The break keeps its own state; an interruption, or a pickup still
+// running when control returns, marks only the recovery, and the running step stays visible to cancel.
+export function recoveredBreak(outcome, recovery, interruptedBy) {
+	if (interruptedBy === null && recovery?.state !== 'RUNNING') return recovery ? { ...outcome, tableRecovery: recovery.reasonCode } : outcome;
+	return { ...outcome, tableRecovery: 'INTERRUPTED', interruptedBy: interruptedBy ?? recovery.interruptedBy ?? 'danger',
+		...(recovery === null ? {} : { tableRecoveryStep: recovery }) };
+}

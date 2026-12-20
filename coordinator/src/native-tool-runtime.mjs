@@ -37,7 +37,7 @@ import { failureChange, failureFacts, isFailureResult, triedText } from './failu
 import { classifyBodyFailure, composeTwoCallView } from './two-call-llm-wrap.mjs';
 import { DugStairs, PlacedWorkstations } from './resource-facts.mjs';
 import { howto, howtoHoldings } from './howto.mjs';
-import { manualTableDrop, recoverTable } from './table-recovery.mjs';
+import { manualTableDrop, recoveredBreak, recoverTable } from './table-recovery.mjs';
 import { getSwitch } from './switches.mjs';
 import { eyePickupEnabled, usesItem, flightKeys, pickUpThrownEye, eyePickupLine, EYE_PICKUP_MS } from './eye-pickup.mjs';
 import { eyesHeld } from './find-eyes.mjs';
@@ -3676,6 +3676,8 @@ export class NativeToolRuntime {
 				? this.#observations.get(record.agentId).eventSequence : 0;
 			const results = [];
 			let failedAt;
+			let stoppedAt;
+			let notStarted = [];
 			let lastResult = null;
 			let hasPostActionFacts = false;
 			for (let index = 0; index < request.tool.actions.length; index += 1) {
@@ -3692,14 +3694,25 @@ export class NativeToolRuntime {
 					sequence: blockingRun.sequence, ...(results.length === 0 ? {} : { results }) };
 				results.push({ actionType: action.actionType, ...lastResult });
 				if (lastResult.state !== 'SUCCEEDED') { failedAt = index; break; }
+				// A Nether table break can succeed while danger stops its pickup: later steps wait for the model, and a
+				// pickup still running is returned as the call's running action so it can be replaced or cancelled.
+				if (lastResult.tableRecovery === 'INTERRUPTED') {
+					notStarted = request.tool.actions.slice(index + 1).map(step => ({ actionType: step.actionType, state: 'NOT_STARTED', reasonCode: 'AFTER_INTERRUPTED' }));
+					const running = lastResult.tableRecoveryStep?.state === 'RUNNING' ? lastResult.tableRecoveryStep : null;
+					if (running !== null) return { ...running, interruptedBy: running.interruptedBy ?? lastResult.interruptedBy,
+						sequence: { runningStep: index + 1, completedSteps: results.length, remainingSteps: notStarted.length }, results, notStarted };
+					stoppedAt = index;
+					break;
+				}
 			}
-			const outcome = { state: failedAt === undefined ? 'SUCCEEDED' : results.at(-1).state, completed: results.length, ...(failedAt === undefined ? {} : { failedAt }), results };
+			const stopped = stoppedAt === undefined ? {} : { stoppedAt, interruptedBy: results.at(-1).interruptedBy, notStarted };
+			const outcome = { state: failedAt !== undefined ? results.at(-1).state : stoppedAt !== undefined ? 'INTERRUPTED' : 'SUCCEEDED', completed: results.length, ...(failedAt === undefined ? {} : { failedAt }), ...stopped, results };
 			if (finishToken === null) return hasPostActionFacts
 				? this.#withPostAction(record, outcome, executionEpoch, lastResult) : outcome;
 
-			if (failedAt !== undefined) {
+			if (failedAt !== undefined || stoppedAt !== undefined) {
 				const withFacts = hasPostActionFacts ? await this.#withPostAction(record, outcome, executionEpoch, lastResult) : outcome;
-				return { ...withFacts, finish: { state: 'SKIPPED', reasonCode: 'ACTION_FAILED' } };
+				return { ...withFacts, finish: { state: 'SKIPPED', reasonCode: failedAt === undefined ? 'INTERRUPTED' : 'ACTION_FAILED' } };
 			}
 
 			const withFreshFacts = await this.#withPostAction(record, outcome, executionEpoch, lastResult);
@@ -3954,11 +3967,13 @@ export class NativeToolRuntime {
 			&& getSwitch('nether.tableRecovery').value) {
 			const uuid = manualTableDrop(request.tool, sequenceIndex, outcome);
 			if (uuid) {
-				const stopped = () => this.#executionEpoch(record.agentId) !== executionEpoch || blockingRun.interruptedBy !== null;
+				const reset = () => this.#executionEpoch(record.agentId) !== executionEpoch;
+				const stopped = () => reset() || blockingRun.interruptedBy !== null;
 				let step = request.tool.actions?.length ?? 1;
+				let recovery = null;
 				try {
 					request.extendLease?.(8000);
-					const recovery = await recoverTable(uuid, {
+					recovery = await recoverTable(uuid, {
 						stopped,
 						observe: async () => {
 							const facts = await this.#observe(record, { includeMetadata: false, deliver: false, lean: true });
@@ -3967,13 +3982,12 @@ export class NativeToolRuntime {
 						act: (actionType, args) => this.#executeAction(request, record,
 							normalizeMinecraftToolCall('act', { actionType, arguments: args }), step++),
 					});
-					if (recovery?.state === 'RUNNING') return recovery;
-					if (recovery) outcome = { ...outcome, tableRecovery: recovery.reasonCode };
 				} catch (error) {
-					if (stopped()) throw error;
-					this.#trace('native_table_recovery_failed', { agentId: record.agentId, actionId, reasonCode: error?.code ?? 'ACTION_ERROR' });
+					if (reset()) throw error;
+					if (blockingRun.interruptedBy === null) this.#trace('native_table_recovery_failed', { agentId: record.agentId, actionId, reasonCode: error?.code ?? 'ACTION_ERROR' });
 				}
-				if (blockingRun.interruptedBy !== null) return { ...outcome, state: 'INTERRUPTED', interruptedBy: blockingRun.interruptedBy };
+				// The break already succeeded. An interruption stops only the recovery, so report it beside the break.
+				outcome = recoveredBreak(outcome, recovery, blockingRun.interruptedBy);
 			}
 		}
 		// Intermediate turns/moves in an already authored batch need no decision sample.
