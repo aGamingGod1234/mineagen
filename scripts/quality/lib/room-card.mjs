@@ -48,12 +48,22 @@ export function cardWatch({ card, newArm, oldArm, out, log = () => {} }) {
 		const outcomes = pairs.map(pair => pair.outcome);
 		const result = judgeSequence(rule, outcomes);
 		const decided = outcomes.filter(outcome => outcome !== null && outcome !== undefined).length;
-		const rooms = new Set(pairs.map(pair => pair.key.replace(/#\d+$/, ''))).size;
+		const copyOf = pair => pair.key.replace(/#\d+$/, '');
+		const rooms = new Set(pairs.map(copyOf)).size;
 		latest = { ...result, rooms, roomsSettled: settled.size, pairsDecided: decided, pairsRead: outcomes.length, unknownPairs: outcomes.length - decided };
 		if (!final && stopped(result.verdict) && !result.ranOut) {
-			final = { ...latest, at: new Date().toISOString() };
+			// The copies the verdict read: a reading can already hold pairs past the verdict's own.
+			final = { ...latest, rooms: new Set(pairs.slice(0, result.consumed).map(copyOf)).size, at: new Date().toISOString() };
 			await writeLock({ source: out, newArm, oldArm }, card, result, pairs);
-			log(`card ${hash}: ${result.verdict} after ${result.pairs} pairs (${result.wins} won, ${result.losses} lost) from the first ${rooms} copies; starting no more rooms`);
+			log(`card ${hash}: ${result.verdict} after ${result.pairs} pairs (${result.wins} won, ${result.losses} lost) from the first ${final.rooms} copies; starting no more rooms`);
+		}
+		// What came after the verdict, counted on its own: the verdict stays frozen at its pair, the pairs past it are
+		// tallied here. Each reading extends the one before, so the verdict's pair keeps its place in every later one.
+		if (final) {
+			const before = new Set(pairs.slice(0, final.consumed).map(copyOf));
+			const later = outcomes.slice(final.consumed).filter(outcome => outcome !== null && outcome !== undefined);
+			latest.after = { rooms: new Set(pairs.slice(final.consumed).map(copyOf).filter(copy => !before.has(copy))).size,
+				pairs: later.length, wins: later.filter(outcome => outcome > 0).length, losses: later.filter(outcome => outcome < 0).length };
 		}
 		return latest;
 	};
@@ -68,7 +78,7 @@ export function cardWatch({ card, newArm, oldArm, out, log = () => {} }) {
 			// Early only when the verdict left planned copies unplayed; one reached at the last copy played to the end.
 			return { rule: rule.rule, cardHash: hash, newArm, oldArm, verdict, stoppedEarly: Boolean(final) && skipped > 0, pairs: at?.pairs ?? 0, wins: at?.wins ?? 0, losses: at?.losses ?? 0,
 				ties: (at?.pairs ?? 0) - (at?.wins ?? 0) - (at?.losses ?? 0), why: at?.why ?? null, roomsJudged: at?.rooms ?? 0, signP: at?.signP ?? null, unknownPairs: at?.unknownPairs ?? 0,
-				afterVerdict: final && latest ? { rooms: latest.rooms - final.rooms, pairs: latest.pairs - final.pairs, wins: latest.wins - final.wins, losses: latest.losses - final.losses } : null,
+				afterVerdict: final ? latest?.after ?? null : null,
 				roomsSkipped: skipped };
 		},
 	};

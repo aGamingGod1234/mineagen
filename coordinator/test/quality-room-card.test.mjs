@@ -225,3 +225,58 @@ test('a verdict reached at the last planned copy is not "stopped early"', async 
 		assert.match(cardLine(report, CARD), /; played to the end$/);
 	} finally { await rm(out, { recursive: true, force: true }); }
 });
+
+test('a copy settled lost is one unknown pair even with files a partial try left behind, live and in verdict.mjs judge alike', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-card-partial-'));
+	try {
+		const names = Array.from({ length: 25 }, (_, i) => `a.c${i + 1}`);
+		await writeFile(path.join(out, 'commands.txt'), lineText(names));
+		const rooms = parseCommands(lineText(names), ['new', 'old']);
+		const watch = cardWatch({ card: CARD, newArm: 'new', oldArm: 'old', out });
+		const settled = new Map();
+		// a.c2's last try wrote a loss for the new arm before its machine went, and the batch settled it lost.
+		for (const room of rooms) {
+			await writeRoom(out, room.room, (name, arm) => room.room === 'a.c2' ? arm === 'old' : arm === 'new');
+			settled.set(room.room, room.room === 'a.c2' ? { lost: true, reason: 'machine gone' } : { lost: false });
+			await watch.update(rooms, settled);
+			if (watch.reached()) break;
+		}
+		const report = watch.report({ skipped: 25 - settled.size });
+		assert.deepEqual([report.verdict, report.losses, report.unknownPairs], ['PASS', 0, 1]);
+		await writeFile(path.join(out, 'batch.json'), JSON.stringify({ rooms: names, outcomes: [...settled].map(([room, outcome]) => ({ room, ...outcome })) }));
+		const unlocked = await judgeFolder(out, { lock: false });
+		assert.match(unlocked.stdout, new RegExp(`^PASS: .*\\n${report.pairs} pairs at the last look \\(${report.wins} won, 0 lost, 0 tied; 1 unknown, not counted\\)`));
+	} finally { await rm(out, { recursive: true, force: true }); }
+});
+
+test('copies that finish after the verdict are counted on their own, and zero-padded copy names are read', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-card-after-'));
+	try {
+		const names = Array.from({ length: 30 }, (_, i) => `a.c${String(i + 1).padStart(2, '0')}`);
+		await writeFile(path.join(out, 'commands.txt'), lineText(names));
+		const rooms = parseCommands(lineText(names), ['new', 'old']);
+		const watch = cardWatch({ card: CARD, newArm: 'new', oldArm: 'old', out });
+		const settled = new Map();
+		let played = 0;
+		for (const room of rooms) {
+			await writeRoom(out, room.room, (name, arm) => arm === 'new');
+			settled.set(room.room, { lost: false });
+			const read = await watch.update(rooms, settled);
+			played += 1;
+			// a.c01 is read as the first copy, not dropped for a name rebuilt as a.c1.
+			if (played === 1) assert.deepEqual([read.rooms, read.pairsRead], [1, 1]);
+			if (watch.reached()) break;
+		}
+		const at = watch.report().pairs;
+		// Four copies already playing come home after the verdict: two wins and two losses.
+		for (const [i, room] of rooms.slice(played, played + 4).entries()) {
+			await writeRoom(out, room.room, (name, arm) => (i < 2) === (arm === 'new'));
+			settled.set(room.room, { lost: false });
+			await watch.update(rooms, settled);
+		}
+		const report = watch.report({ skipped: 30 - settled.size });
+		assert.equal(report.pairs, at, 'the verdict stays frozen');
+		assert.deepEqual(report.afterVerdict, { rooms: 4, pairs: 4, wins: 2, losses: 2 });
+		assert.match(cardLine(report, CARD), /4 copies already playing finished after it \(4 pairs, not counted\)/);
+	} finally { await rm(out, { recursive: true, force: true }); }
+});

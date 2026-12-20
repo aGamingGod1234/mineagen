@@ -119,8 +119,10 @@ async function roomPlan(source) {
 	const ended = Array.isArray(batch?.rooms);
 	const commands = await readFile(path.join(source, 'commands.txt'), 'utf8').catch(() => null);
 	const code = (await readFile(path.join(source, 'code.txt'), 'utf8').catch(() => '')).trim() || batch?.code || null;
-	if (commands !== null) return { names: commandRooms(commands), ended, commands, code };
-	return ended ? { names: [...new Set(batch.rooms)], ended, commands: null, code } : null;
+	// The copies the batch settled lost: the merge counts no rows from them, whatever a partial try left in the folder.
+	const lost = new Set((Array.isArray(batch?.outcomes) ? batch.outcomes : []).filter(outcome => outcome?.lost).map(outcome => outcome.room));
+	if (commands !== null) return { names: commandRooms(commands), ended, lost, commands, code };
+	return ended ? { names: [...new Set(batch.rooms)], ended, lost, commands: null, code } : null;
 }
 
 /**
@@ -221,9 +223,11 @@ export function roomPairs(runs, { newArm, oldArm, metric, plan = null }) {
 	const pairs = [];
 	for (const { name, arms, home, planned: inPlan } of order) {
 		if (plan && !plan.ended && !inPlan) { pairs.pending = `${name} (not in the plan: read once the batch ends)`; break; }
-		// A copy the plan names that has not come home: still playing (the list ends here), or lost (once the batch ended,
-		// or as the live batch settled it): one unknown pair.
-		if (!home) { if (plan && !plan.ended && !plan.lost?.has(name)) { pairs.pending = name; break; } pairs.push({ key: `${name}#1`, room: repeatGroup(name), newValue: null, oldValue: null, newKnown: false, oldKnown: false, outcome: null }); continue; }
+		// A copy the plan names that has not come home: still playing (the list ends here), or lost (once the batch ended):
+		// one unknown pair. A copy the batch settled lost is one unknown pair even with files a partial try left behind,
+		// as the merge (mergeArms) counts no rows from it.
+		const lost = plan?.lost?.has(name) ?? false;
+		if (!home || lost) { if (!lost && plan && !plan.ended) { pairs.pending = name; break; } pairs.push({ key: `${name}#1`, room: repeatGroup(name), newValue: null, oldValue: null, newKnown: false, oldKnown: false, outcome: null }); continue; }
 		const a = arms[newArm] ?? [], b = arms[oldArm] ?? [];
 		for (let i = 0; i < Math.max(a.length, b.length, 1); i++) {
 			const n = value(a[i]), o = value(b[i]);
