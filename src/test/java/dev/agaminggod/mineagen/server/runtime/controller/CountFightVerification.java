@@ -66,7 +66,7 @@ public final class CountFightVerification {
 		check(input.currentState(agent).isEmpty(), "cancelling the resumed fight releases its new lease");
 	}
 
-	/** K11: a failed roof falls back to the open-ground hunt; missing blocks, sneak failures and the spot walk-back still stop. */
+	/** A failed roof falls back to the open-ground hunt; missing blocks, sneak failures and the spot walk-back still stop. */
 	private static void verifyRoofFallback() {
 		check(ServerFightUntilController.roofFallback("ROOF_NOT_BUILT", true), "a failed shelter or lintel falls back");
 		check(ServerFightUntilController.roofFallback("SPOT_UNREACHABLE", true), "failed walks inside the roof site fall back");

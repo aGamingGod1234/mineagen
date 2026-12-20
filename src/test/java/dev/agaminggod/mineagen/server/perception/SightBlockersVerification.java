@@ -21,10 +21,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
-/**
- * Cell sight that skips rays through a full block already found in the way answers exactly as tracing every ray did:
- * random scenes, eyes at cell centres, on cell edges and anywhere, compared against the full-trace reference.
- */
+/** Cell sight that skips rays through a full block already in the way answers exactly as the full-trace reference. */
 public final class SightBlockersVerification {
 	private SightBlockersVerification() {
 	}
@@ -334,7 +331,7 @@ public final class SightBlockersVerification {
 
 	private static final double[] CELL_SAMPLE_HEIGHTS = {0.98D, 0.15D};
 
-	/** The cell sight trace as it was before blockers: every ray traced in full. */
+	/** Reference cell sight without blockers: every ray traced in full. */
 	private static boolean referenceSeesCell(BlockGetter level, CollisionContext context, Vec3 eye, Vec3 normalizedView, BlockPos position) {
 		Vec3 center = Vec3.atCenterOf(position);
 		if (ObservationVisibility.isInFrontOfEye(eye, normalizedView, center) && referenceSeesPoint(level, context, eye, position, center)) return true;

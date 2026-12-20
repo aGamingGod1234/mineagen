@@ -16,7 +16,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
-/** Wave 2 mine-visibility fixtures: vanilla's crosshair rule for mining, taken from the final-3 benchmark traces. */
+/** Mine-visibility fixtures: vanilla's crosshair rule for mining. */
 public final class BreakSightlineVerification {
 	private BreakSightlineVerification() {
 	}
@@ -76,8 +76,8 @@ public final class BreakSightlineVerification {
 		check(validPlayerAim(plants, plantEye, BreakSightline.visiblePoint(plants, context, plantEye, behind, reach), behind, reach),
 				"after the actual plant is removed the requested block has a vanilla crosshair aim"); assertions++;
 
-		// A/S1-r1: the agent stood east of a two-log trunk and asked for the lower log. The line to its center enters the
-		// upper log first, yet the lower log's east face is in plain view, so a player mines it from there.
+		// East of a two-log trunk, the line to the lower log's center enters the upper log first, yet the lower log's east
+		// face is in plain view, so a player mines it from there.
 		Fixture tree = new Fixture(position -> true);
 		tree.put(new BlockPos(5, 87, 1), Blocks.OAK_LOG.defaultBlockState());
 		tree.put(new BlockPos(5, 88, 1), Blocks.OAK_LOG.defaultBlockState());
@@ -157,7 +157,7 @@ public final class BreakSightlineVerification {
 		check(treeAim.y < 88.0D && Math.abs(treeAim.x - 6.0D) < 1.0E-9D, "the aim lands on the lower log's own east face");
 		assertions++;
 
-		// A block with nothing in the way is aimed at its center, as before; one beyond reach is not visible.
+		// A block with nothing in the way is aimed at its center; one beyond reach is not visible.
 		Fixture open = new Fixture(position -> true);
 		open.floor(64, 0, 16, -3, 3);
 		Vec3 openEye = new Vec3(6.5D, 65.62D, 0.5D);
@@ -182,8 +182,7 @@ public final class BreakSightlineVerification {
 		check(wall != null && !wall.getBlockPos().equals(buried), "the block first on the line to a hidden target is reported");
 		assertions++;
 
-		// A real memory remembers air, then stone appears unseen on the target line. Neither stale air nor the
-		// changed live block may be reported until the current crosshair actually sees the obstruction.
+		// Remembered air, then unseen stone on the line: neither is reported until the crosshair sees the stone.
 		Fixture changed = new Fixture(position -> true);
 		BlockPos rememberedCell = new BlockPos(8, 101, -15), hiddenTarget = new BlockPos(10, 100, -15);
 		Vec3 changedEye = new Vec3(6.5D, 101.62D, -14.5D);

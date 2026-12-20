@@ -168,8 +168,8 @@ public final class ServerObservationRayTargetVerification {
 				set(player, "yRot", 90F);
 				ok(facts.equals(EdgeExposure.facts(player)), "a pit seen moments ago is remembered after turning away");
 			}
-			// A drop two cells off across open floor is within a hit's push (runs d9-nether-d, d10-nether-b): reported
-			// with its distance; a wall between stops the push, so no fact.
+			// A drop two cells off across open floor is within a hit's push: reported with its distance; a wall between
+			// stops the push, so no fact.
 			world.states.clear();
 			for (int x = -6; x <= 2; x++) for (int z = -4; z <= 4; z++) world.states.put(new BlockPos(x, 63, z), Blocks.STONE.defaultBlockState());
 			for (int x = 3; x <= 5; x++) for (int z = -4; z <= 4; z++) world.states.put(new BlockPos(x, 50, z), Blocks.STONE.defaultBlockState());

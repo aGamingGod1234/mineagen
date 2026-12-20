@@ -14,8 +14,7 @@ import java.util.Set;
 
 /**
  * A shielded blaze fight walks to a seen spot in sword reach one block up or down, as a player does, instead of holding
- * its deck for a blaze that never comes nearer. The scenes are the fortress states where real games timed out with the
- * body idle beside seen hit spots, and the ones where holding is still right.
+ * its deck for a blaze that never comes nearer; some scenes still call for holding.
  */
 public final class BlazeApproachVerification {
 	private static int assertions;
@@ -89,10 +88,7 @@ public final class BlazeApproachVerification {
 		return plan != null && plan.outcome() == PathOutcome.FOUND;
 	}
 
-	/**
-	 * Blaze 1.0 below and 3.6 blocks off, a blackstone block ahead on the deck, hit spots 1.5-2.3 blocks away one block
-	 * down: the old fight held the deck 7.1 s with 0 hits.
-	 */
+	/** Blaze 1.0 below and 3.6 blocks off, a blackstone block ahead on the deck, hit spots 1.5-2.3 blocks off one down. */
 	private static void verifyStepDownToHitSpot() {
 		Scene scene = new Scene();
 		for (int x = 219; x <= 222; x++) for (int z = 24; z <= 30; z++) scene.floor(x, 54, z);
@@ -112,10 +108,7 @@ public final class BlazeApproachVerification {
 				"a call that sneaks walks the step upright, then crouches again (a crouched body never leaves the lip)");
 	}
 
-	/**
-	 * Blaze 2.0 above and 5.1 blocks off, hit spots 2.2-3.0 blocks away one block up: the old fight held the deck 16 s
-	 * with 0 hits.
-	 */
+	/** Blaze 2.0 above and 5.1 blocks off, hit spots 2.2-3.0 blocks away one block up. */
 	private static void verifyStepUpToHitSpot() {
 		Scene scene = new Scene();
 		for (int x = 248; x <= 253; x++) for (int z = -19; z <= -16; z++) scene.floor(x, 58, z);
