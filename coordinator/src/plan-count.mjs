@@ -1,9 +1,7 @@
 import { blazeHold } from './spawner-hold.mjs';
 
 // Count mode from the plan: a fight_target or use_ranged on a mob whose drop is an open counted need of the model's
-// own plan (a has:<item>*N check) runs to that count, as if the model had passed untilItem/untilCount. The model's
-// own untilItem/untilCount, or single:true, keeps its call as written. Nothing starts from this; it only fills fields
-// of a call the model made.
+// own plan runs to that count. The model's own untilItem/untilCount, or single:true, keeps its call as written.
 
 export const MOB_DROPS = Object.freeze({
 	'minecraft:blaze': 'minecraft:blaze_rod',
@@ -12,8 +10,7 @@ export const MOB_DROPS = Object.freeze({
 export const PLAN_COUNT_ACTIONS = Object.freeze(new Set(['fight_target', 'use_ranged']));
 
 /**
- * tool: a native action { actionType, arguments }. needs: the plan's open counted needs in plan order,
- * { id, have, need, step?, label? }. entities: the latest observed entities (uuid or stableId, type).
+ * needs: the plan's open counted needs in plan order, { id, have, need, step?, label? }.
  * Returns { tool, note } when the plan's count applies, else { tool } with only `single` removed.
  */
 export function planCountDefault(tool, { needs = [], entities = [] } = {}) {
