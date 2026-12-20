@@ -7,8 +7,7 @@ import { buildNativeEventInput, NEW_CONTEXT_EVENT_INSTRUCTION } from '../src/dyn
 import { decodeModelFacts, encodeNativeEventInput, ModelObservationViews } from '../src/model-fact-encoding.mjs';
 import { DEATH, FakePlanner, RecordingGoalSupervisor, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
-// The one-time "read your situation" instruction survives advisories, danger and failed deliveries until an event
-// carrying it is delivered, and is scoped to one goal revision.
+// The one-time "read your situation" instruction survives advisories, danger and failed deliveries until delivered, per goal revision.
 
 const CONFIG = { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } };
 const OVERWORLD = 'minecraft:overworld';
@@ -47,7 +46,6 @@ function observation(sequence, { dimension = OVERWORLD, attention = true, health
 		observation: { player: { x: sequence % 7, y: 64, z: 0, health }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} }, world: world(dimension, sequence) } } };
 }
 
-/** A coordinator whose first turn optionally starts something that owns the body; later turns are scripted. */
 async function coordinator({ firstTool = null, turns = [] } = {}) {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
@@ -176,13 +174,11 @@ for (const delayedMemory of [false, true]) test(`a cancelled death input preserv
 		return taskContext.call(this, record);
 	});
 	try {
-		// These are recorded control-update times, not packet-arrival timestamps. Only the gated case schedules
-		// their real deltas; the other case deliberately supersedes every control in the same synchronous burst.
+		// Only the gated case schedules the recorded deltas; the other deliberately supersedes every control in one synchronous burst.
 		for (let index = 0; index < RECORDED_CONTROLS.length; index++) {
 			if (delayedMemory && index > 0) {
 				if (index === 1) await eventually(() => entered);
-				// Preserve the recorded updatedAtEpochMs payload timestamps while capping the wall-clock gap so controls
-				// still arrive across separate event-loop turns without sleeping four real seconds.
+				// Cap the wall-clock gap so controls still arrive across separate event-loop turns without sleeping four real seconds.
 				await new Promise((resolve) => setTimeout(resolve, Math.min(RECORDED_CONTROLS[index].updatedAtEpochMs - RECORDED_CONTROLS[index - 1].updatedAtEpochMs, 30)));
 			}
 			run.bridge.emit('goal_control', { agentId: 'agent-a', payload: RECORDED_CONTROLS[index] });

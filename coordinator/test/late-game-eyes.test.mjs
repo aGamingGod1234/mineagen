@@ -7,7 +7,6 @@ import { routeLine } from '../src/skill-fits.mjs';
 import { emptyKnown, evaluatePlanCheck } from '../src/plan-checks.mjs';
 import { checkedSearchBody, searchFor } from './helpers/checked-body.mjs';
 
-// The late-game contract, part A: eye margin, eye pickup and stop-throwing.
 const STRONGHOLD = { x: 300, z: 120 };
 const yawTo = (from, to) => Math.atan2(-(to.x - from.x), to.z - from.z) * 180 / Math.PI;
 const EYE_ID = '00000000-0000-4000-8000-0000000000e1';
@@ -111,8 +110,7 @@ test('a crossing that leads nowhere is dropped: the next find climbs and throws 
 	assert.ok(after.length >= 0);
 });
 
-// A villager or a door at eye level takes the use click: the receipt says the use was accepted, yet no eye leaves the hand
-// and no flight follows. `taken` decides which use_item calls that happens to.
+// A villager or a door at eye level takes the use click: the use is accepted, yet no eye leaves the hand.
 function takenBody(taken, options = {}) {
 	let uses = 0, blockedNow = false;
 	return body({ ...options, onAct: (type, args, o, calls) => {

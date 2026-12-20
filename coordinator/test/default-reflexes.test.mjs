@@ -69,7 +69,6 @@ test('the shared fixture the mod parses is exactly the default payload the coord
 	assert.deepEqual(fixture, book.payload('a').rules, 'regenerate src/test/resources/default-reflex-rules.json from ReflexBook.payload');
 });
 
-// The automatic stance (instincts arm only).
 const fighting = (health = 20) => ({ world: { dimension: OVERWORLD }, player: { health }, currentAction: { active: true, actionId: 'x', actionType: 'fight_target' } });
 const valueOf = (book, id, type) => book.payload('a').rules.find((rule) => rule.id === id).when.find((c) => c.type === type).value;
 
@@ -198,7 +197,6 @@ test('flag on: a respawn sets the stance at once from the new sample', () => {
 	assert.equal(valueOf(book, 'default-retreat', 'health_below'), 7);
 });
 
-// The fortress stance near wither skeletons.
 const withWither = (distance, extra = {}) => ({ ...live(NETHER), entities: [{ type: 'minecraft:wither_skeleton', uuid: 'w', distance, alive: true }], ...extra });
 test('fortress stance: a wither skeleton within 16 in the Nether, before fight, with hysteresis to 20', () => {
 	assert.equal(resolveAutoStance(withWither(15)), 'fortress');

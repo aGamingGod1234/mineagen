@@ -6,8 +6,7 @@ import { roomVerdict } from '../../scripts/quality/lib/fixture-run.mjs';
 const distance = (a, b) => Math.hypot(...a.map((value, i) => value - b[i]));
 
 test('recorded bad start (iron-kit room, seed 31005 lane 1): spruce leaves in the head cell read INVALID, not a bot failure', () => {
-	// The start the room recorded: spot 184,110, body at 184.5 76 110.5, summoned over motion_blocking_no_leaves under a
-	// spruce. Every search then ended FIND_BLOCKED ("No part of spruce_leaves ... is in reach and view").
+	// Spot 184,110, body at 184.5 76 110.5, summoned over motion_blocking_no_leaves under a spruce.
 	const SPEC = { footing: { notIn: ['leaves', 'fluid'], solidBelow: true } };
 	const start = { body: [184.5, 76, 110.5], feet: { leaves: false, fluid: false }, head: { leaves: 'minecraft:spruce_leaves', fluid: false }, below: { solid: true } };
 	const result = checkStart(SPEC, start);
@@ -15,7 +14,6 @@ test('recorded bad start (iron-kit room, seed 31005 lane 1): spruce leaves in th
 	const row = markStart({ name: 'lane-1', pass: false, deaths: 0, failReason: 'no armour in 35 min' }, result, start);
 	assert.deepEqual(roomVerdict(row), { verdict: 'INVALID', reason: "not exercised: bad start: leaves in the body's head cell (minecraft:spruce_leaves)" });
 	assert.equal(row.startCheck.start.body[1], 76);
-	// The same spot clear of the canopy is a good start, and the row keeps its own verdict.
 	const clear = checkStart(SPEC, { ...start, head: { leaves: false, fluid: false } });
 	assert.equal(clear.ok, true);
 	assert.equal(roomVerdict(markStart({ pass: false, failReason: 'no armour' }, clear)).verdict, 'FAIL');
@@ -23,8 +21,7 @@ test('recorded bad start (iron-kit room, seed 31005 lane 1): spruce leaves in th
 });
 
 test('recorded skeleton-escape starts: the skeleton the room judged was 82 to 127 blocks from the body, never in range', () => {
-	// Two recorded starts of the skeleton room: one the room marked "no skeleton in sight at the start", one it counted as
-	// exposed. Its check took the skeleton nearest the command's origin, not the body.
+	// Two recorded starts of the skeleton room: one with no skeleton in sight at the start, one exposed.
 	const wall = { x0: 197, x1: 198, y0: 150, y1: 153, z0: 199, z1: 202 };
 	const recorded = [{ body: [199.34, 150.96, 200.54], skeleton: [117.5, 71, 159.5], exposed: false, wall }, { body: [200.5, 150, 200.5], skeleton: [203.5, 69, 188.5], exposed: true, wall }];
 	const SPEC = { mobs: [{ type: 'minecraft:skeleton', min: 1, within: 16, inSight: true }] };
@@ -101,7 +98,6 @@ test('readStart reads the start with commands anchored at the body, and an unrea
 	const one = { 'execute at Probe if entity @e[type=minecraft:skeleton,distance=..16]': 'Test passed, count: 1', 'execute at Probe if entity @e[type=minecraft:skeleton,distance=..6]': 'Test passed, count: 1' };
 	const lone = await readStart(async text => one[text] ?? world[text] ?? '', 'Probe', two);
 	assert.deepEqual(checkStart(two, lone).failures.map(failure => failure.reason), ['1 minecraft:skeleton within 16 blocks, wants 2 (nearest 5 blocks away)']);
-	// No range asked: the count is not cut to any range.
 	const any = await readStart(async text => { sent.push(text); return text === 'execute at Probe if entity @e[type=minecraft:skeleton]' ? 'Test passed, count: 2' : world[text] ?? ''; }, 'Probe', { mobs: [{ type: 'minecraft:skeleton', min: 2 }] });
 	assert.equal(checkStart({ mobs: [{ type: 'minecraft:skeleton', min: 2 }] }, any).ok, true);
 	await assert.rejects(readStart(command, 'Probe; kill @e', SPEC), /player name/);
