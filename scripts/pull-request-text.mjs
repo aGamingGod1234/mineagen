@@ -1,15 +1,8 @@
 #!/usr/bin/env node
 // Writes the text a CI run must scan for private details into an empty folder, one file per piece, for
-// `node scripts/check-public-tree.mjs --text <folder>/*`:
-// - a pull request: its title, description, branch name, and the message and author and committer email of every
-//   commit in it;
-// - a push: the message of every pushed commit.
-// A push to main is a squash merge, and GitHub writes its author email from the merging account's email setting
-// (keep my email private), which no file in this repository controls; so a push's emails are not scanned, or every
-// merge would turn main red until that setting changes. A pull request's own commits carry the email each author
-// committed with, which the commit-msg and pre-push hooks check, so CI scans those.
-// The pull request is read from the API, not the event, so a rerun after an edit scans the current title and
-// description. The API needs only read access, and the commits come from it, not from the shallow checkout.
+// `node scripts/check-public-tree.mjs --text <folder>/*`.
+// A push's emails are not scanned: GitHub writes a squash merge's author email from the merging account's email
+// setting, which no file in this repository controls, so every merge would turn main red.
 import { readFile, writeFile, readdir, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 const out = path.resolve(process.argv[2] ?? '');

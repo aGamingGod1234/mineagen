@@ -2,9 +2,8 @@ import { readFile, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 
-// libuv hrtime uses the system monotonic clock (QPC on Windows). Unlike
-// performance.now(), its origin is shared by local processes. The Windows
-// relay uses Stopwatch.GetTimestamp / Frequency, the same QPC clock in ms.
+// libuv hrtime uses the system monotonic clock (QPC on Windows); unlike performance.now(), its origin is shared by
+// local processes. The Windows relay uses Stopwatch.GetTimestamp / Frequency, the same QPC clock in ms.
 export const pairedSystemNow = () => Number(process.hrtime.bigint()) / 1e6;
 
 // File messages are local, single-writer phase handoffs. The supervising parent

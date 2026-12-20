@@ -201,7 +201,6 @@ test('the report reads the drawn-bow and travel stand-ins in their own formats',
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-// Review fixes on #60, one test each.
 
 test('a goal translation alone is no gameplay: the room is INVALID until the model makes a play call', () => {
 	const row = aiRoomRow(room('ai-a'), measured({ modelCalls: 1, playModelCalls: 0 }), times);

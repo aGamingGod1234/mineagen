@@ -27,10 +27,8 @@ const WORKSTATION_BLOCKS = new Set([
 ]);
 
 /**
- * Coordinator-side recovery wrap for the two-call native LLM.
- * Minecraft remains authoritative for inventory, drops, and placed blocks.
- * This store only remembers the last live snapshot across death/respawn so
- * observe/say/mine/moveTo results can name last death and currently evidenced progress.
+ * Minecraft remains authoritative for inventory, drops, and placed blocks. This store only remembers the last live snapshot
+ * across death/respawn so results can name last death and currently evidenced progress.
  */
 export class RecoveryProgressStore {
 	#agents = new Map();
@@ -139,8 +137,7 @@ function ingestObservation(record, observation) {
 		return;
 	}
 	// Carried facts end with the body (LIFECYCLE_BINDINGS.carried) whatever shape the death sample has, including a
-	// corpse sample that lists inventory. What was held stays privately as the loss record for death details that may
-	// arrive later, with the time the body came back so a later death is not charged with it.
+	// corpse sample that lists inventory. What was held stays privately as the loss record for death details that may arrive later.
 	if (earlierDeath) return;
 	if (Number.isSafeInteger(observation?.world?.simulationDistance)) record.simulationDistance = observation.world.simulationDistance;
 	if (deadSample(observation)) {

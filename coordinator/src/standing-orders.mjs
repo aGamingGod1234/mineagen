@@ -5,9 +5,7 @@ import { compileProgramPrecondition, preconditionEvaluator, preconditionFacts } 
 
 /**
  * Model-authored standing orders: a reflex the model writes in advance ("burning and health below 10: eat") that the
- * runtime runs the moment its condition becomes true, because a model round (5 to 13 s) is slower than the danger.
- * The model writes every condition and every handler; nothing here chooses an action. Orders are few, expire, and
- * each firing is reported back to the model as a program result.
+ * runtime runs the moment its condition becomes true, because a model round is slower than the danger.
  */
 export const MAX_STANDING_ORDERS = 4;
 export const MAX_STANDING_TTL_S = 1_800;
@@ -125,8 +123,7 @@ export class StandingOrderBook {
 
 	/**
 	 * Track every order's condition on one live observation and return the first order whose condition rose (or is
-	 * still true after a deferred firing) and may fire now, or null. A condition that cannot be read (a fact missing
-	 * from this sample) counts as false for that sample and is named in the order list.
+	 * still true after a deferred firing) and may fire now, or null. A condition that cannot be read counts as false.
 	 */
 	evaluate(agentId, observation) {
 		const orders = this.#agents.get(agentId);
@@ -252,9 +249,8 @@ function clipJsonText(value, maximum) {
 }
 
 /**
- * The firing report as the model reads it, bounded for wakes and compacted tool results: about 350 bytes for a typical
- * firing. Conditions retain all guards when they fit; preemption text yields first. An incomplete condition is
- * explicitly an excerpt with guardsOmitted, including when a report passes through this boundary more than once.
+ * The firing report as the model reads it, bounded for wakes and compacted tool results. Conditions retain all guards
+ * when they fit; preemption text yields first. An incomplete condition is explicitly an excerpt with guardsOmitted.
  */
 export function compactStandingOrder(value) {
 	if (value === null || typeof value !== 'object') return undefined;

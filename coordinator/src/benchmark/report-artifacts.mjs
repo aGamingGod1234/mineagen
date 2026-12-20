@@ -78,9 +78,8 @@ export async function writeArtifactReport(file, value, { write = writeFile, make
 	};
 	const saves = candidate => candidate.size > referenceBytes(candidate.size, Array.isArray(candidate.child) ? candidate.child.length : undefined);
 	if (!fits()) {
-		// Invariant: scalars (numbers, booleans, null, short strings such as ids, statuses and terminations) never move while
-		// any non-scalar detail that saves bytes is still inline. Details are non-structural arrays, long strings and records
-		// holding no scalars; they are disjoint, so one size-ordered greedy pass spills the largest first.
+		// Invariant: scalars (numbers, booleans, null, short strings such as ids) never move while any non-scalar detail that
+		// saves bytes is still inline. Details are disjoint, so one size-ordered greedy pass spills the largest first.
 		const details = [];
 		const visit = parent => {
 			for (const [key, child] of Object.entries(parent)) {
@@ -98,7 +97,6 @@ export async function writeArtifactReport(file, value, { write = writeFile, make
 	}
 	// Scalars alone exceed the bound: records holding scalars move, first those nested below an entry's direct records (never
 	// an entry's id or status fields), then an entry's direct records, then whole top-level collections, each marked scalarFallback.
-	// Candidates within one step are disjoint and unchanged by each other's moves, so each step is one sorted greedy pass.
 	for (const step of ['nested', 'entry', 'collection']) {
 		if (fits()) break;
 		const candidates = [];

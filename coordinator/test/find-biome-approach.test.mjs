@@ -7,9 +7,8 @@ const FOREST_Z = 85;
 const NETHERRACK = { itemId: 'minecraft:netherrack', count: 64 };
 
 /**
- * A scripted Nether body: travel_to {yaw, distance} legs move the body along the yaw unless the leg is scripted to
- * fail (NO_ROUTE, no movement); the biome follows the position. walls: how many walking legs in a row fail before one
- * gets through; buildWorks: whether a building leg moves.
+ * A scripted Nether body: travel_to {yaw, distance} legs move it along the yaw unless scripted to fail (NO_ROUTE);
+ * walls(n): whether the nth walking leg fails; buildWorks: whether a building leg moves.
  */
 function netherBody({ forestZ = FOREST_Z, airborneIn = 0, short = 0, sighted = null, dimension = 'minecraft:the_nether', looks = [], walls = () => false, buildWorks = true, known = null, danger = null, dangerCode = 'LAVA_AHEAD', items = [NETHERRACK] } = {}) {
 	let at = { x: 0.5, y: 70, z: 0.5 }, clock = 0, walksTried = 0;
@@ -132,7 +131,7 @@ test('the approach keeps to the caller within: a forest beyond it is not walked 
 
 test('a fight on the way to a Nether forest does not end the approach on a far sighting of it', async () => {
 	// The first approach leg stops for a zombie beside the body; the body is armed, so find fights it. Every sample still
-	// shows the forest 90 blocks off: before, the fight leg's own sighting check handed that back as FIND_SEEN in the deltas.
+	// shows the forest 90 blocks off.
 	const body = netherBody({ looks: [seenForest], items: [NETHERRACK, { itemId: 'minecraft:iron_sword', count: 1 }] });
 	const observe = body.observe, act = body.act;
 	let stopped = false, zombie = true;

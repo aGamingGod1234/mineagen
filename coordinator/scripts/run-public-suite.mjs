@@ -188,8 +188,7 @@ async function runSuite() {
 	// Tests read recordings from ARENA_PRIVATE_INPUTS directly, so they get the folder that holds them.
 	const recordings = recordingsRoot(archive);
 	// The archive holds recordings only. A selection marked source checkout reads files or Git history that only the
-	// private checkout has, so it stays omitted wherever those are absent, archive or not. privateTest and privateModule
-	// (private-inputs.mjs) skip by the same rule when a file is run directly.
+	// private checkout has, so it stays omitted wherever those are absent, archive or not.
 	const omitted = manifest.tests.filter(entry => unavailableInputs(entry, archive).length > 0);
 	const skippedModules = new Set(omitted.filter(e => e.test === '*').map(e => e.file));
 	const titles = omitted.filter(e => e.test !== '*').map(e => e.test);

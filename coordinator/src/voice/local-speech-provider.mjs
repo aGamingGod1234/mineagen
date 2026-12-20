@@ -8,9 +8,8 @@ const MAX_TTS_PCM_BYTES = 24_000 * 2 * 20;
 const MAX_STT_PCM_BYTES = 48_000 * 2 * 20;
 const MAX_RESPONSE_LINE_CHARS = 2 * 1024 * 1024;
 
-// Keep credentials and provider-specific secrets out of the local model process.
-// The worker only needs runtime paths, model/cache settings, and the local voice
-// tuning knobs. Unknown variables are intentionally excluded by default.
+// Keep credentials and provider-specific secrets out of the local model process: the worker gets only runtime paths,
+// model/cache settings and the local voice tuning knobs. Unknown variables are excluded by default.
 const LOCAL_ENVIRONMENT_KEYS = Object.freeze([
 	'PATH', 'Path', 'PATHEXT', 'SystemRoot', 'WINDIR', 'ComSpec',
 	'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA',

@@ -1,14 +1,12 @@
-// Measures exploreFrontier result bytes on the recorded 2026-10-09 Nether run (node src/benchmark/frontier-bytes.mjs [moduleDir]).
-// The replay walks the run's receipt end positions in sprint-sized steps and shows each remembered block as a landmark
-// at the sample nearest its last sighting tick. A moduleDir (for example a copy of main's src) measures other code on the
-// same replay.
+// Measures exploreFrontier result bytes on a recorded Nether run (node src/benchmark/frontier-bytes.mjs [moduleDir]).
+// A moduleDir (for example a copy of main's src) measures other code on the same replay.
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
 
 const fixture = JSON.parse(await readFile(new URL('./fixtures/nether-observed-memory.json', import.meta.url), 'utf8'));
 const worldId = 'nether-fixture-world', agentId = 'nether-fixture-agent';
-// Receipt end positions (tick, x, y, z) from notebook-actions-37c78..., then the final memory position.
+// Receipt end positions (tick, x, y, z), then the final memory position.
 const ROUTE = [[2863, 349.4, 84, -236.4], [3537, 382, 98, -219.1], [4458, 393.5, 84, -220.6], [4818, 382.6, 85, -207.5], [4933, 373.7, 86, -196.8],
 	[5251, 367.4, 88, -186.2], [5363, 367.9, 87, -174.5], [5729, 359.5, 87, -175.7], [6417, 369.7, 87, -178]];
 

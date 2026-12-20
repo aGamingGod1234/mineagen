@@ -3,9 +3,7 @@ import { createHash } from 'node:crypto';
 const VOICES = Object.freeze(['cedar', 'marin', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse']);
 
 // One explicit OpenAI voice per catalog reference voice. Speech requests carry the profile's Fish reference, so the
-// table is keyed by it; named voices that reuse a reference (Adrian, Sarah, Ethan) follow that profile. Each profile
-// kept its earlier hashed voice unless that voice was shared; five moved to the five voices nothing used.
-// The voice chosen for each name is unreviewed by ear.
+// table is keyed by it; named voices that reuse a reference (Adrian, Sarah, Ethan) follow that profile.
 export const OPENAI_PROFILE_VOICES = Object.freeze(Object.assign(Object.create(null), {
 	c5f56a6cc2ec4fa8920cb4c5889a3fb7: 'nova', // moss, shared with sable
 	d8a1340984ee4b63ad1ffae27a6a4339: 'alloy', // flint
@@ -41,6 +39,6 @@ export function openAiVoiceForProfile(voiceId) {
 	if (typeof voiceId !== 'string' || voiceId.trim() === '') throw new TypeError('voiceId must not be blank');
 	if (VOICES.includes(voiceId)) return voiceId;
 	if (Object.hasOwn(OPENAI_PROFILE_VOICES, voiceId)) return OPENAI_PROFILE_VOICES[voiceId];
-	// References outside the catalog keep the earlier hashed voice.
+	// References outside the catalog get a stable hashed voice.
 	return VOICES[createHash('sha256').update(voiceId).digest().readUInt32BE(0) % VOICES.length];
 }

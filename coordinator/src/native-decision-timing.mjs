@@ -3,12 +3,8 @@ const MAX_WINDOW_SIZE = 256;
 const TIMING_OUTCOMES = new Set(['completed', 'failed', 'cancelled']);
 
 /**
- * Bounded timing samples for native provider segments.
- *
- * A provider segment ends at a tool request or at the end of a native turn.
- * Tool execution time is never added to a segment sample. Failed and
- * cancelled segments remain visible in counters but do not enter latency
- * percentiles, which keeps planning-ahead estimates fail-closed.
+ * A provider segment ends at a tool request or at the end of a native turn; tool execution time is never added.
+ * Failed and cancelled segments stay in counters but not in latency percentiles, which keeps planning-ahead estimates fail-closed.
  */
 export class NativeDecisionTimingWindow {
 	#windowSize;

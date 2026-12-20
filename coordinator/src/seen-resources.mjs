@@ -1,7 +1,5 @@
-// The seen-resource model: every source the body has actually seen (placed blocks such as a village's cobblestone,
-// planks, hay and beds; containers; ores and veins; mobs, built ones included), with the nearest seen position, kept
-// across calls. obtain and find plan from it, as a player weighs "the cobblestone is right there" against digging.
-// The interface is documented for the other playtest lanes; rows are plain objects:
+// The seen-resource model: every source the body has actually seen, with the nearest seen position, kept across calls.
+// obtain and find plan from it, as a player weighs "the cobblestone is right there" against digging. Rows are plain objects:
 // { id, kind: 'block'|'container'|'mob', x, y, z, count, distance, seenAt, source, dimension, placed, opened?, stableId?, health? }
 
 /** A remembered row is dropped after this long unseen, or when the body is this far from it. */
@@ -148,11 +146,9 @@ export function rememberResources(memory, observation, { now = Date.now() } = {}
 
 /**
  * Forgets sources the agent's own action took (memory mutated and returned). A sample never lists air, so a mined
- * cell is otherwise never contradicted; a merged row standing at that cell goes too, and the cluster's remaining blocks
- * come back as a new row at their own cell the next time they are seen.
+ * cell is otherwise never contradicted.
  * - break_block SUCCEEDED BLOCK_BROKEN: the broken cell.
- * - mine_vein SUCCEEDED VEIN_MINED: the start cell, and every row of the same ore within 2 when the receipt says no seen
- *   block of it is left.
+ * - mine_vein SUCCEEDED VEIN_MINED: the start cell, and every row of the same ore within 2 when no seen block of it is left.
  */
 export function forgetResourceResult(memory, observation, { actionType, arguments: args, state, reasonCode, message = null } = {}) {
 	if (!memory?.rows || state !== 'SUCCEEDED' || !args || ![args.x, args.y, args.z].every(Number.isFinite)) return memory;
@@ -176,10 +172,8 @@ export function forgetResourceResult(memory, observation, { actionType, argument
 }
 
 /**
- * Merges blocks the body knows of without a sight line now (an ore a dig sighted through rock, kept in the observed-
- * memory store) as rows with `enclosed: true`. A row also seen along a sight line keeps `enclosed: false`.
- * Like rememberResources, a block past RESOURCE_KEEP_RADIUS, or at a cell the observation shows holding something else
- * now, is not merged: the store is copied every few seconds and would otherwise bring back every far or mined-out lead.
+ * Merges blocks the body knows of without a sight line now (an ore a dig sighted through rock) as rows with `enclosed: true`.
+ * As in rememberResources, a far or contradicted block is not merged: the store is copied every few seconds.
  */
 export function rememberKnownBlocks(memory, observation, blocks, { now = Date.now(), source = 'vein', tick = null } = {}) {
 	const body = bodyOf(observation);

@@ -251,12 +251,9 @@ export function extractQualityMetrics({ traceRows = [], protocolRows = [], noteb
 		for (const [id, pattern] of [['iron-ingot', /:iron_ingot$/], ['iron-pickaxe', /:iron_pickaxe$/], ['blaze-rod', /:blaze_rod$/], ['ender-pearl', /:ender_pearl$/], ['eye-of-ender', /:ender_eye$/]]) if (itemCount(s.inventoryNbt, pattern)) reached(id, s);
 		for (const id of s.advancements ?? []) reached(id, s);
 	}
-	// A verified goal can remove its player before the next RCON sample, so the server's terminal (COMPLETED)
-	// observation that closes this window still counts. The window must end at a verified completion of revision R.
-	// When that is the goal_completion_result, the server then accepts it as a goal_control complete that moves the
-	// goal to R+1; that transition belongs to this completion, not a boundary. The first COMPLETED observation after
-	// the window end, of revision R or the transition's revision and before any other later goal control, counts.
-	// Any other observation after the window end does not.
+	// A verified goal can remove its player before the next RCON sample, so the server's terminal (COMPLETED) observation
+	// that closes this window still counts: the first one after the window end, of revision R or its completion's R+1
+	// transition, before any other later goal control. Any other observation after the window end does not.
 	const observedAt = r => r.payload?.observedAtEpochMs ?? epoch(r);
 	const windowCompletion = endedAt === null ? null : protocolRows.find(r => isVerifiedGoalCompletion(r) && epoch(r) === endedAt) ?? null;
 	const completedRevision = windowCompletion?.payload?.goalRevision ?? null;

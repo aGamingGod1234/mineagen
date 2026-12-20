@@ -1,7 +1,5 @@
-// "How do I get X": one requested requirement from the index generated out of Minecraft 26.1's own registries and
-// datapack (config/howto-index.json, rebuilt by `gradlew exportHowtoIndex`). Sources are what the game allows, never
-// evidence that something exists in this world. The model chooses: sources keep a stable game-data order, a node
-// expands on its own only when it has exactly one source, and `<item>/<n>` expands the option the model picked.
+// "How do I get X": one requested requirement from the index generated out of Minecraft's own registries and datapack
+// (config/howto-index.json, rebuilt by `gradlew exportHowtoIndex`). Sources are what the game allows, never evidence that something exists in this world.
 import { readFileSync } from 'node:fs';
 import { TOOLS } from './plan-checks.mjs';
 
@@ -75,8 +73,7 @@ function knownIds(index) {
 
 /**
  * What the agent has, by kind. Possession: held (carried) and worn (armour slots). Access: placed (its own placed
- * station) and visible (a block in its current observation), each with distance. A dead or unobserved player holds
- * nothing known.
+ * station) and visible (a block in its current observation), each with distance.
  */
 export function howtoHoldings({ observation = null, placedStations = [] } = {}) {
 	const items = new Map(), stations = new Map();
@@ -376,7 +373,6 @@ class Query {
 		return new Map([...this.holdings.items].map(([id, row]) => [id, row.held + row.worn]));
 	}
 
-	/** Takes `need` of an item or of any members of a tag or list from the pool; members that burn least go first. */
 	/** What the pool still offers of an item or any member of a tag or list. */
 	available(pool, id) {
 		return memberIds(id, this.index).reduce((sum, member) => sum + (pool.get(member) ?? 0), 0);
@@ -389,6 +385,7 @@ class Query {
 		return { total: free, text: have.text ? `${have.text}, ${reserved}` : reserved };
 	}
 
+	/** Takes `need` of an item or of any members of a tag or list from the pool; members that burn least go first. */
 	reserve(pool, id, need) {
 		if (id.startsWith('potion:')) return false;
 		const fuels = this.index.fuels;
@@ -453,12 +450,8 @@ const SOURCE_NODES = 64;
 const SPECIAL_TOOL_FLAGS = /[sh]/;
 
 /**
- * The gated raw sources an unmet requirement comes from: blocks to mine that need a tool tier not held, generate in
- * a depth band or only in another dimension, and mobs that spawn only away from here. A requirement that some path
- * already reaches with held tools (logs, stone, a cow) reports nothing; the gate is the hidden prerequisite. Every
- * gated source is listed in stable game-data order and none is picked. Recipes are followed through unmet inputs;
- * trades, loot, unpacking a stored block, recipes that need the item itself, stations, fuel and silk-touch or
- * shears drops are not. Mobs count only where an item has no mine or craft source.
+ * The gated raw sources an unmet requirement comes from: blocks that need a tool tier not held, generate in a depth band or only in
+ * another dimension, and mobs that spawn only away from here. A requirement that some path already reaches with held tools reports nothing.
  */
 export function howtoSources(ids, holdings = howtoHoldings(), { index = howtoIndex(), visited = null, trace = null } = {}) {
 	const query = new Query(index, holdings), memo = new Map();
@@ -559,11 +552,7 @@ const ARMOR_PIECES = { helmet: 'head', chestplate: 'chest', leggings: 'legs', bo
 
 /**
  * Net requirements for unmet needs ([{ id, count }]): what is still missing after held items, and what each missing
- * item needs in turn. Equivalent recipe inputs share a demand; different recipes remain conditional branches.
- * Trades, loot, unpacking and silk touch are not expanded. Station construction cycles are excluded only when the
- * station is unavailable. Block, mob and block-use sources end their branch with source facts. A mining tool that is not held becomes a need of its own, and a mob found
- * only in an unvisited dimension adds that dimension's entry items. Quantities follow recipe yields and are netted
- * once across all needs. Rows run from the needs down to their sources; nothing is chosen.
+ * item needs in turn. Quantities follow recipe yields and are netted once across all needs; nothing is chosen.
  */
 export function howtoChain(needs, holdings = howtoHoldings(), { index = howtoIndex(), visited = null, shown = [], path = [] } = {}) {
 	const query = new Query(index, holdings);
@@ -764,7 +753,7 @@ function mineText(route, holdings, index, visited) {
 	const place = generated ? worldgenPlace(index.worldgen[generated], visited) : '';
 	const seen = route.blocks.map(block => holdings.stations.get(block)).filter(row => row?.kind === 'visible' && row.distance !== null).sort((a, b) => a.distance - b.distance)[0];
 	// An Overworld ore is first taken where it shows (cave walls, ravines, cliffs) and only then dug for at its band: the
-	// band alone read as "dig to y16" (19 Nov round: the plan line arrived 0.1-0.2 min before each blind dig_to y16).
+	// band alone read as "dig to y16".
 	const approach = generated && /_ore$/.test(generated) && index.worldgen[generated].d.includes('overworld') && place ? ' exposed/cave first, else' : '';
 	// Keep alternative generation bands: the first band is data order, not a ranking of the fastest source.
 	return `mine ${blocks.slice(0, 2).join('|')}${tool && !tool.met ? ` needs ${tool.id}+` : ''}${approach}${place}${seen ? ` seen ${seen.distance}m` : ''}`;

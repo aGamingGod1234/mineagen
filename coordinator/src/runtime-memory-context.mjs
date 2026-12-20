@@ -33,7 +33,7 @@ export class RuntimeMemoryContext {
 		for (const method of ['observe', 'noteDispatch', 'noteProgress', 'noteResult', 'lessonsFor', 'markShown', 'flush']) if (experience !== null && typeof experience?.[method] !== 'function') throw new TypeError(`experience.${method} is required`);
 		this.#experience = experience;
 	}
-	/** Summary options with this agent's matching lessons; without experience, exactly today's options. */
+	/** Summary options with this agent's matching lessons; without experience, just the recovery death. */
 	async #summaryOptions(agentId, recoveryDeath) {
 		if (this.#experience === null) return { recoveryDeath };
 		const { entries } = await this.#experience.lessonsFor(agentId);
@@ -245,7 +245,7 @@ export class RuntimeMemoryContext {
 			const pending = Promise.resolve(this.#taskPending.get(agentId)).catch(() => {}).then(async () => {
 				const changed = await this.#tasks.recordReceipt(scope, { ...terminal, observedAtEpochMs: source.observedAtEpochMs });
 				const current = this.#contexts.get(agentId);
-				// As on main, this refresh passes no recovery death; experience adds only its lessons.
+				// This refresh passes no recovery death; experience adds only its lessons.
 				if (changed && current?.worldId === scope.worldId && current?.dimension === scope.dimension) this.#taskContexts.set(agentId, this.#experience === null
 					? await this.#tasks.summary({ agentId, ...current }) : await this.#tasks.summary({ agentId, ...current }, await this.#summaryOptions(agentId, null)));
 			});

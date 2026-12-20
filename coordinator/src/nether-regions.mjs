@@ -1,13 +1,7 @@
 // Where a player looks for a Nether fortress: the vanilla structure grid both Nether complexes share, offered as facts
 // and the nearest unchecked regions. The model chooses where to go; nothing here moves the player.
-//
-// Vanilla 26.1.2 data and code (worldgen/structure_set/nether_complexes.json, RandomSpreadStructurePlacement,
-// ChunkGenerator.createStructures, NetherFortressStructure, NetherFortressPieces, worldgen/structure/bastion_remnant.json):
-// random_spread spacing 27 chunks, separation 4, so each 432-block region (cells from chunk 0, 27, 54...) gets one start
-// in its first 23 chunks (368 blocks) per axis; fortress weight 2, bastion 3, and a bastion that cannot start (basalt
-// deltas are not in has_structure/bastion_remnant) falls back to the fortress, which every Nether biome allows.
-// Fortress pieces stay within 112 blocks of the start piece and the fortress is moved to start at y 48-70; a bastion's
-// pieces stay within 80 blocks of its start. dimension_type/the_nether.json ends the fog at 96 blocks.
+// Vanilla nether_complexes.json: random_spread spacing 27 chunks, separation 4, so each 432-block region gets one start
+// in its first 23 chunks (368 blocks) per axis. Fortress pieces stay within 112 blocks of the start; the fog ends at 96.
 import { headingOf, sightingKind } from './search-coverage.mjs';
 
 export const REGION_BLOCKS = 432;
@@ -18,9 +12,8 @@ const WINDOW = 2;
 // Start ground within this of where the player stood counts as seen: the 96-block fog plus a structure's spread.
 export const CHECKED_BLOCKS = 140;
 const GROUND_STEP = 32;
-// Blocks only these structures generate in the Nether: nether bricks only in fortresses (no bastion, ruined portal or
-// fossil template holds them); gilded blackstone only in bastions. Polished blackstone bricks also come from nether
-// ruined portals (stone bricks replaced by blackstone), so only a large seen cluster of them counts.
+// Blocks only these structures generate in the Nether: nether bricks only in fortresses, gilded blackstone only in
+// bastions. Polished blackstone bricks also come from nether ruined portals, so only a large seen cluster of them counts.
 const FORTRESS_BLOCK = /(^|:)nether_brick/;
 const BASTION_BLOCK = /(^|:)gilded_blackstone$/;
 const BASTION_LARGE_BLOCK = /(^|:)(cracked_)?polished_blackstone_bricks$/;
@@ -74,8 +67,6 @@ export function knownRegions(sightings, position) {
 /**
  * Regions near the player with no seen structure, by the average distance to their start ground the player has not
  * yet seen (farther than {@link CHECKED_BLOCKS} from everywhere it stood), with the nearest such spot as the target.
- * Measured on 30 surveyed seeds (/locate ground truth), following this order re-read as the player walks reached a
- * fortress in sight sooner than region middles or a straight line on a random heading.
  */
 export function searchRegions(position, known, limit = SEARCH_ROWS, trail = []) {
 	const here = regionOf(position.x, position.z), stood = [...trail, position], rows = [];
@@ -103,9 +94,8 @@ const span = ({ rx, rz }) => `x ${rx * REGION_BLOCKS}..${rx * REGION_BLOCKS + RE
 const minutes = (blocks) => Math.max(0.1, Math.round(blocks / WALK_SPEED / 6) / 10);
 
 /**
- * In the Nether while blaze rods are still to get and no fortress is known: the shared grid of fortresses and bastions,
- * the regions already known to hold a bastion, and the regions with nothing seen yet, each with its nearest unseen start
- * ground, straight-line distance and walking minutes. Null otherwise.
+ * In the Nether while blaze rods are still to get and no fortress is known: the shared grid, the regions known to hold a
+ * bastion, and the regions with nothing seen yet, each with its nearest unseen start ground. Null otherwise.
  */
 export function fortressSearchOption({ observation = null, known = null, position = null, open = '' } = {}) {
 	if (observation?.world?.dimension !== 'minecraft:the_nether' || position === null || !BLAZE_NEEDS.test(open)) return null;

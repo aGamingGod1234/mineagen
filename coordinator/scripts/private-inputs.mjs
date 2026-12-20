@@ -7,9 +7,8 @@ import test from 'node:test';
 const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
 const ARCHIVE_MANIFEST = 'rundata-manifest.json';
 
-// ARENA_PRIVATE_INPUTS names the private archive root, which also holds docs/ (friction entries, run evidence). Its
-// recordings keep repository-relative paths (coordinator/test/fixtures/...) either directly under the root or in the
-// one subfolder that carries the archive's rundata-manifest.json. Two such subfolders are an error, never a guess.
+// ARENA_PRIVATE_INPUTS names the private archive root. Its recordings keep repository-relative paths either directly under
+// the root or in the one subfolder that carries the archive's rundata-manifest.json. Two such subfolders are an error, never a guess.
 export function recordingsRoot(root = process.env.ARENA_PRIVATE_INPUTS) {
  if (!root) return null;
  const resolved = path.resolve(root);
@@ -56,9 +55,8 @@ export function manifestEntries() {
  return manifestCache;
 }
 
-// The inputs a selection lacks here, as npm test (run-public-suite.mjs) decides: with no archive, every input must be in
-// the checkout; with the archive, a selection marked source checkout still needs the checkout's own files or Git
-// objects, and any other selection is the archive's to supply (a missing recording then fails, never skips).
+// The inputs a selection lacks here, as npm test (run-public-suite.mjs) decides: with no archive, every input must be in the
+// checkout; with the archive, a selection marked source checkout still needs the checkout's own files, and any other is the archive's.
 export function unavailableInputs(entry, archive = process.env.ARENA_PRIVATE_INPUTS) {
  if (archive && entry.source !== 'checkout') return [];
  return entry.inputs.filter((input) => {
@@ -86,13 +84,8 @@ export function privateTest(title, ...rest) {
 }
 
 /**
- * The first statement of a test module whose whole selection (test '*') needs private inputs it loads while the module
- * evaluates: `await privateModule(import.meta.url);`. With the inputs here it returns at once. Without them, run as its
- * own process (node --test runs each file so), it reports one skipped test and holds the module there, so nothing after
- * it reads the missing inputs, and the process exits 0 instead of Node's 13 for the held await. Imported any other way
- * (--test-isolation=none, or from another module), holding would stall the rest of the run, so it throws instead.
- * suppliedBy: the value of the module's own input override, such as DECISION_EVAL_FIXTURE_DIR; when set, the module
- * runs on that input whatever the manifest inputs are.
+ * The first statement of a test module whose whole selection needs private inputs: `await privateModule(import.meta.url);`.
+ * Without them, run as its own process, it reports one skipped test and holds the module; imported any other way it throws.
  */
 export function privateModule(moduleUrl, { entry = null, suppliedBy = null } = {}) {
  // A module pointed at another corpus by its own override (DECISION_EVAL_FIXTURE_DIR) reads that instead: no skip.

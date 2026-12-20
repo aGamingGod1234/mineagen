@@ -88,8 +88,8 @@ test('death-cut Codex turns are metered by the thread counter read after them, a
 	const codex = { provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', serviceTier: 'default' };
 	const counter = (input) => ({ input, output: 10, reasoning: 0, cached: 0, cacheWrite: 0 });
 	const turn = (status, start, end, threadId = 't1') => ({ threadId, outcome: status === 'available' ? 'success' : 'error', usage: { status, start, end } });
-	// The live run that falsely hit its cap: each death cancelled a turn before any usage update, then the next turn
-	// on the same thread read the counter again (start equal to the cut turn's start, so nothing was lost).
+	// Each death cancels a turn before any usage update; the next turn on the same thread reads the counter again
+	// (start equal to the cut turn's start, so nothing was lost).
 	const rows = [turn('baseline_unknown', null, counter(100)), turn('available', counter(100), counter(200))];
 	for (let death = 0; death < 9; death += 1) rows.push(turn('missing', counter(200), null), turn('available', counter(200), counter(200)));
 	assert.equal(unmeteredProviderCalls([], rows), 0);

@@ -1036,7 +1036,7 @@ test('cancelling a batch while machines are preparing deletes them at once witho
 			async create() { return { id: 'vm-prep' }; },
 			async prepare() {
 				setTimeout(() => controller.abort(), 10);
-				return new Promise(() => {}); // Never resolves.
+				return new Promise(() => {});
 			},
 			async start() { throw new Error('should not start'); },
 			async poll() { return 'running'; },
@@ -1187,7 +1187,7 @@ test('windowsPool deletes a batch folder whose claim made it but never answered'
 	assert.deepEqual(scripts, ['claim', 'other', 'clean'], 'the folder the claim may have made is deleted');
 });
 
-}); // end concurrent room-batch unit tests
+});
 
 // The warm pool against a fake boat: sandboxes are files, exec runs the script here with HOME at the sandbox's own folder.
 const FAKE_BOAT = `import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -1445,7 +1445,7 @@ console.log(JSON.stringify(await store.take(['m1', 'm2'], { batch: String(proces
 		const store = leaseStore({ dir });
 		// Every racer has exited: their leases are stale and the next batch breaks them.
 		assert.equal(await store.take(['m1']), 'm1');
-		// A live process keeps its lease whatever its heartbeat says: breaking it put two batches on one machine.
+		// A live process keeps its lease whatever its heartbeat says.
 		await writeFile(path.join(dir, 'leases/m2.json'), JSON.stringify({ token: 'x', pid: process.pid, heartbeatAt: Date.now() - 10 * 60_000 }));
 		await writeFile(path.join(dir, 'leases/m3.json'), JSON.stringify({ token: 'y', pid: process.pid, heartbeatAt: Date.now() }));
 		assert.equal(await leaseStore({ dir }).take(['m3', 'm2']), null, 'a live process keeps its lease even with no heartbeat for 10 min (older code wrote no start time)');
@@ -1503,7 +1503,7 @@ test('extra starts check the wallet\'s start windows, keep the reserve, and say 
 	for (const [flag, env, want] of [[true, undefined, true], [undefined, '1', true], [undefined, 'on', true], [undefined, ' TRUE ', true], [undefined, '0', false], [undefined, '', false], [undefined, 'false', false], [undefined, undefined, false]]) assert.equal(extraStartsWanted(flag, env), want, `flag ${flag} env ${env}`);
 
 	const logged = () => { const lines = []; return { lines, log: line => lines.push(line) }; };
-	// The plan's day window is full: off refuses a new machine, as before.
+	// The plan's day window is full: off refuses a new machine.
 	const full = await fakeBoat({ FAKE_BOAT_LIMITS: limitsJson({ dayUsed: 104 }) });
 	try {
 		await assert.rejects(warm(full).create(), /the day sandbox start limit has 0 starts left, keeping 5 in reserve/);
@@ -2351,7 +2351,7 @@ test('an exit-code room (no rows file) is judged by its exit code and own JSON, 
 	} finally { await rm(out, { recursive: true, force: true }); }
 });
 
-}); // end concurrent warm boat pool tests
+});
 
 test('a new machine gets its first room only once its image has fully arrived', { skip: process.platform === 'win32' }, async () => {
 	const savedPoll = process.env.ROOM_BATCH_HYDRATE_POLL_MS;

@@ -14,10 +14,8 @@ const INVALID_PARAMS = -32602;
 const INTERNAL_ERROR = -32603;
 
 /**
- * Serves the exact native Minecraft tool set to Claude Code over loopback MCP
- * (Streamable HTTP, JSON responses). Codex receives the same tools as app-server
- * dynamic tools; each Claude agent gets its own bearer token so a process can only
- * reach the body it was launched for.
+ * Serves the exact native Minecraft tool set to Claude Code over loopback MCP (Streamable HTTP, JSON responses).
+ * Each Claude agent gets its own bearer token so a process can only reach the body it was launched for.
  */
 export class ClaudeToolServer {
 	#routes = new Map();
@@ -84,8 +82,7 @@ export class ClaudeToolServer {
 
 	async #handle(request, response) {
 		// Every error after the id is known echoes it: Claude Code matches responses by id, and an unmatched
-		// error leaves the call hanging until MCP_TOOL_TIMEOUT. Only an unreadable body or one without a
-		// usable id is answered with a null id.
+		// error leaves the call hanging until MCP_TOOL_TIMEOUT.
 		let id = null;
 		try {
 			if (new URL(request.url ?? '/', 'http://127.0.0.1').pathname !== MCP_PATH) return send(response, 404);
