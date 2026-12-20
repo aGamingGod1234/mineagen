@@ -556,8 +556,7 @@ public final class AgentCommands {
 			} else {
 				var draft = submission.pendingDraft().orElseThrow();
 				String name = manager(context).displayName(manager(context).registry().require(draft.agentId()));
-				// Not a confirmed result: the server may still refuse the draft, so nothing is recorded for the Control
-				// Center rather than a green success. The draft's later outcome still reaches chat only.
+				// Not a confirmed result (the draft may still be refused), so nothing is recorded for the Control Center.
 				String interpreting = "The coordinator is interpreting the goal for " + name
 						+ ". It will " + operationName + " automatically after server validation.";
 				context.getSource().sendSuccess(() -> Component.literal(interpreting), false);
@@ -777,7 +776,7 @@ public final class AgentCommands {
 		return COMMAND_FAILURE.create("INTERNAL_ERROR: " + operation + " failed; see the server log");
 	}
 
-	/** Sends {@code message} to chat as today and records it as the accepted result the Control Center shows. */
+	/** Sends {@code message} to chat and records it as the accepted result the Control Center shows. */
 	private static void succeed(CommandContext<CommandSourceStack> context, String message) {
 		context.getSource().sendSuccess(() -> Component.literal(message), false);
 		AgentControlSync.recordResult(context.getSource(), true, message);

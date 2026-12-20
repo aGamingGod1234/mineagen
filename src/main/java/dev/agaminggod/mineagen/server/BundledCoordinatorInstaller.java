@@ -814,8 +814,7 @@ final class BundledCoordinatorInstaller {
 	}
 
 	private static boolean linked(Path path) throws IOException {
-		// The Windows provider exposes non-symlink reparse points (including junctions) as isOther.
-		// Basic attributes are supported on every provider; failures must propagate, never imply safety.
+		// Windows exposes non-symlink reparse points (including junctions) as isOther; failures must propagate.
 		BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
 		return attributes.isSymbolicLink() || attributes.isOther();
 	}

@@ -53,8 +53,7 @@ final class BoatControl {
 						AgentServerRuntime.reloadProviderCredentials(server);
 					}
 					say(player, "Signing out of boat...");
-					// Off the server thread: revoking is a network call. It waits for the runner to delete its machine
-					// first, because the runner reads the access token that sign-out removes.
+					// Off the server thread (a network call); the runner deletes its machine first, as it needs the token.
 					CompletableFuture.runAsync(() -> {
 						long deadline = System.currentTimeMillis() + 90_000L;
 						while (BoatAccount.machineActive(root) && System.currentTimeMillis() < deadline) {

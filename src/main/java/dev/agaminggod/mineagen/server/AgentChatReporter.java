@@ -130,9 +130,8 @@ public final class AgentChatReporter {
 	}
 
 	/**
-	 * The coordinator's step line for the action bar, or null. It carries model-written text, so it passes the same
-	 * credential and technical-detail filter as chat; a line the filter would replace is not shown at all. The
-	 * goal-prompt check is left out: the bar reaches only operators and the owner, who set the goal.
+	 * The coordinator's step line for the action bar. Model-written, so it passes chat's credential filter (a replaced line
+	 * is dropped); no goal-prompt check, since only operators and the owner see the bar.
 	 */
 	static String stepLine(MinecraftServer server, AgentRecord record) {
 		String step = AgentServerRuntime.stepStatus(server, record.agentId());
@@ -141,11 +140,7 @@ public final class AgentChatReporter {
 		return safe.endsWith("redacted.") || safe.equals("Technical details hidden.") || safe.equals("No details.") ? null : safe;
 	}
 
-	/**
-	 * Operator-facing notice that must always reach chat: it bypasses automatic-progress
-	 * and reason-code filtering because it tells players why an agent cannot think
-	 * at all (provider CLI missing, broken or signed out). Unknown agents are logged only.
-	 */
+	/** Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. */
 	public static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message) {
 		Objects.requireNonNull(manager, "manager must not be null");
 		if (manager.server() != null && defer(manager.server(), () -> notice(manager, record, severity, code, message))) return;
