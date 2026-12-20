@@ -16,7 +16,7 @@ final class PovContainerScreens {
 	private PovContainerScreens() {
 	}
 
-	/** Same screen MenuScreens.create would build, minus the containerMenu assignment and setScreen. */
+	/** What MenuScreens.create would build, minus the containerMenu assignment and setScreen. */
 	static <T extends AbstractContainerMenu> Screen create(MenuType<T> type, int containerId, Inventory inventory, Component title) {
 		MenuScreens.ScreenConstructor<T, ?> constructor = MenuScreensInvoker.mineagen$getConstructor(type);
 		if (constructor == null) return null;
@@ -36,7 +36,7 @@ final class PovContainerScreens {
 		try {
 			for (int index = 0; index < data.size(); index++) menu.setData(index, data.get(index));
 		} catch (IndexOutOfBoundsException ignored) {
-			// The client menu exposes no data slot count; extra server values are simply not shown.
+			// The client menu exposes no data slot count; extra server values are not shown.
 		}
 	}
 }

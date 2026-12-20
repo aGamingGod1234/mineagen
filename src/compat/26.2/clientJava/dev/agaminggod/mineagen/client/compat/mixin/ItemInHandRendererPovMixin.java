@@ -25,10 +25,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * First-person hands during an agent view are the agent's. Before 26.3 ItemInHandRenderer both reads the player and
- * draws the arms: each arm draw takes the agent as its player (swing, item use, scoping, main arm come from it), the
- * view, bob, attack swing and arm skin are read from the agent, and the arm draws are skipped while the agent is
- * unavailable or free look hides the hands. The 26.3 split of this class is handled by its own mixins.
+ * First-person hands during an agent view are the agent's. Before 26.3 this class both reads the player and draws the arms:
+ * each arm draw takes the agent as its player, skipped while the agent is unavailable or free look hides the hands.
  */
 @Mixin(ItemInHandRenderer.class)
 abstract class ItemInHandRendererPovMixin {
@@ -101,8 +99,8 @@ abstract class ItemInHandRendererPovMixin {
 		return mineagen$bob(original, 1.0F, false);
 	}
 
-	// Vanilla lerps the two fields itself, so each field read answers with the bob at its end of the tick.
-	// Before the first seeded tick the agent's own look is the bob, so the operator's value never tilts the hands.
+	// Vanilla lerps the two fields itself, so each read answers with the bob at its end of the tick;
+	// before the first seeded tick the agent's own look is the bob, so the operator's value never tilts the hands.
 	private static float mineagen$bob(float original, float tickEnd, boolean pitch) {
 		AbstractClientPlayer agent = PovClient.agentPlayer();
 		if (agent == null) return original;
@@ -111,7 +109,7 @@ abstract class ItemInHandRendererPovMixin {
 		return pitch ? hands.xBob(tickEnd) : hands.yBob(tickEnd);
 	}
 
-	// The bare arm and the map hands draw the local player's skin and sleeves; during an agent view they are the agent's.
+	// The bare arm and map hands draw the local player's skin and sleeves; during an agent view they are the agent's.
 	@WrapOperation(method = "renderPlayerArm", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/AbstractClientPlayer;getSkin()Lnet/minecraft/world/entity/player/PlayerSkin;"))
 	private PlayerSkin mineagen$povArmSkin(AbstractClientPlayer player, Operation<PlayerSkin> original) {
 		AbstractClientPlayer agent = PovClient.isActive() ? PovClient.agentPlayer() : null;
@@ -151,8 +149,8 @@ abstract class ItemInHandRendererPovMixin {
 		return agent == null ? original.call(player, part) : agent.isModelPartShown(part);
 	}
 
-	// Hand selection (bow, crossbow, charged crossbow, item in use) keeps vanilla's logic on the agent's items; before 26.3
-	// the item-in-use part of it is its own method.
+	// Hand selection keeps vanilla's logic on the agent's items;
+	// before 26.3 its item-in-use part is its own method.
 	@WrapOperation(method = {"evaluateWhichHandsToRender", "tick"}, at = @At(value = "INVOKE",
 			target = "Lnet/minecraft/client/player/LocalPlayer;getMainHandItem()Lnet/minecraft/world/item/ItemStack;"))
 	private static ItemStack mineagen$povMainHandItem(LocalPlayer player, Operation<ItemStack> original) {
@@ -187,8 +185,8 @@ abstract class ItemInHandRendererPovMixin {
 		return source == null ? original.call(player) : source.getUsedItemHand();
 	}
 
-	// LocalPlayer.handsBusy comes from local boat input, which the agent never has; the boat's synced
-	// paddle state is what its rowing looks like from here.
+	// LocalPlayer.handsBusy comes from local boat input, which the agent never has;
+	// the boat's synced paddle state shows its rowing.
 	@WrapOperation(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/LocalPlayer;isHandsBusy()Z"))
 	private boolean mineagen$povHandsBusy(LocalPlayer player, Operation<Boolean> original) {
 		if (!PovClient.isActive()) return original.call(player);
@@ -197,10 +195,8 @@ abstract class ItemInHandRendererPovMixin {
 				&& (boat.getPaddleState(AbstractBoat.PADDLE_LEFT) || boat.getPaddleState(AbstractBoat.PADDLE_RIGHT));
 	}
 
-	// The agent entity's own swap ticker runs client-side like vanilla's (Player.tick advances it and resets
-	// it on an item change). The streamed attack strength is not usable here: ServerPlayer.swing resets it
-	// on every swing, so it would keep the tool lowered for as long as the agent mines. The one-off dip
-	// after a hit is therefore not reproduced; the never-ticked stand-in simply reports a raised hand.
+	// The agent entity's own swap ticker runs client-side like vanilla's. The streamed attack strength is unusable:
+	// ServerPlayer.swing resets it every swing, so it would keep the tool lowered while mining.
 	@WrapOperation(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/player/LocalPlayer;getItemSwapScale(F)F"))
 	private float mineagen$povItemSwapScale(LocalPlayer player, float partialTick, Operation<Float> original) {
 		if (!PovClient.isActive()) return original.call(player, partialTick);

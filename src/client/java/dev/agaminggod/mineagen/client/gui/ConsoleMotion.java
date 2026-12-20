@@ -1,16 +1,12 @@
 package dev.agaminggod.mineagen.client.gui;
 
-/**
- * One eased value that follows a target at a fixed speed, advanced by real frame time. Widgets keep one per
- * animated property (hover, selection, a sliding highlight); a new widget starts at its target, so rebuilding a
- * screen never replays motion.
- */
+/** One eased value following a target at a fixed speed; a new widget starts at its target, so rebuilds never replay motion. */
 public final class ConsoleMotion {
 	private float value;
 	private long lastNanos;
 	private boolean started;
 
-	/** Moves toward {@code target}, covering the full 0..1 range in {@code durationMs}; returns the eased value. */
+	/** Covers the full 0..1 range in {@code durationMs}; returns the eased value. */
 	public float toward(float target, int durationMs) {
 		long now = System.nanoTime();
 		if (!started) {
@@ -26,7 +22,7 @@ public final class ConsoleMotion {
 		return value;
 	}
 
-	/** Raw linear value, for positions that should ease with {@link #smooth(float)}. */
+	/** Raw linear value, for positions that ease with {@link #smooth(float)}. */
 	public float value() {
 		return value;
 	}

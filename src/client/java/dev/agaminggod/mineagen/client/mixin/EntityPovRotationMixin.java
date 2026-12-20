@@ -8,9 +8,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * Camera alignment and crosshair picking read getViewXRot/getViewYRot. For the POV target they return
- * the exact server pose (spectating) or the local predicted look (takeover). Living entities override
- * getViewYRot, see LivingEntityPovRotationMixin; this one covers pitch and the signal-lost marker.
+ * For the POV target getViewXRot/getViewYRot return the server pose (spectating) or the predicted look (takeover).
+ * LivingEntityPovRotationMixin covers living yaw; this covers pitch and the signal-lost marker.
  */
 @Mixin(Entity.class)
 abstract class EntityPovRotationMixin {

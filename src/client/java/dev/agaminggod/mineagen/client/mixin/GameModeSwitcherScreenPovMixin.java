@@ -7,11 +7,7 @@ import net.minecraft.world.level.GameType;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/**
- * The F3+F4 switcher changes the operator's own body, so it must compare against the operator's real
- * mode, not the viewed agent's one that getPlayerMode reports during a session. Both reads are covered:
- * the default selection in the constructor (before the screen is even set) and the send-or-skip check.
- */
+/** The F3+F4 switcher changes the operator's own body, so both its reads compare against the operator's real mode. */
 @Mixin(GameModeSwitcherScreen.class)
 abstract class GameModeSwitcherScreenPovMixin {
 	@ModifyExpressionValue(method = {"getDefaultSelected",

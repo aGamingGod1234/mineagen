@@ -13,11 +13,7 @@ import net.minecraft.world.level.material.Fluid;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/**
- * Before 26.3 the in-block, underwater and fire overlays read the local player inside ScreenEffectRenderer.submit.
- * During an agent view the camera is the agent, so they read the agent instead and draw nothing while it is
- * unavailable (signal lost or dead); a spectating agent shows no fluid or fire overlay, as vanilla's own check does.
- */
+/** During an agent view the in-block, underwater and fire overlays read the agent and draw nothing without one. */
 @Mixin(ScreenEffectRenderer.class)
 abstract class ScreenEffectRendererPovMixin {
 	@WrapOperation(method = "submit", at = @At(value = "INVOKE",
