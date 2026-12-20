@@ -506,6 +506,10 @@ public final class TravelVerification {
 			check(TravelBuilder.blockSlot(player) == 23 && TravelBuilder.blocksOnHotbar(player) == 0,
 					"a main-inventory stack is available for building with an empty block hotbar");
 			check(TravelBuilder.blocksOffHotbar(player) == 64, "carried block count includes the main inventory");
+			inventory.setItem(4, carriedStack(net.minecraft.world.item.Items.COBBLESTONE, 1.0F, bindings).copyWithCount(10));
+			check(TravelBuilder.blockSlot(player) == 23, "a bigger main-inventory stack of another block still beats a small hotbar one");
+			inventory.setItem(3, carriedStack(net.minecraft.world.item.Items.NETHERRACK, 1.0F, bindings).copyWithCount(20));
+			check(TravelBuilder.blockSlot(player) == 3, "a part-used hotbar stack of the same block is built from before a full main-inventory one");
 		} catch (ReflectiveOperationException failure) {
 			throw new AssertionError("travel carried-supply fixture failed", failure);
 		} finally {

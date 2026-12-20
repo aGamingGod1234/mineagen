@@ -2327,19 +2327,21 @@ public final class ServerTravelController implements ServerController {
 
 	/**
 	 * As {@link #select(ServerPlayer, int, long)}; a build move's ({@code blocks}) stack from the main inventory goes to a
-	 * spare hotbar slot (an empty one, then a plain item) rather than over the held item, so the blocks stay on the hotbar
-	 * for the lava plug and seal, which take blocks only from there, and the sword stays in its slot.
+	 * spare hotbar slot (an empty one, then a plain item other than the held one; food, buckets and other kept items
+	 * last) rather than over the held item, so the blocks stay on the hotbar for the lava plug and seal, which take blocks
+	 * only from there, and the sword stays in its slot. What they push out is given back afterwards unless it was nothing
+	 * or an unneeded plain item.
 	 */
 	private int select(ServerPlayer player, int slot, long nowEpochMs, boolean blocks) {
 		if (slot >= 9) {
 			// Same vanilla number-key swap as select_tool; no empty hotbar slot is required.
-			int hotbar = blocks ? dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.spare(player.getInventory())
+			int hotbar = blocks ? dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.blocks(player.getInventory(), digSlot.held())
 					: dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.slot(player.getInventory());
-			boolean gear = dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.kind(player.getInventory().getItem(hotbar))
-					== dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.TOOL;
+			boolean giveBack = dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.givesBack(
+					dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.buildKind(player.getInventory().getItem(hotbar)), hotbar, digSlot.held());
 			var refused = dev.agaminggod.mineagen.server.runtime.AdvancedInteractionService.swapIntoHotbar(player, slot, hotbar);
 			if (refused != null) return -1;
-			if (blocks) digSlot.placing(player.getInventory(), slot, hotbar, gear);
+			if (blocks) digSlot.placing(player.getInventory(), slot, hotbar, giveBack);
 			else digSlot.swapped(player.getInventory(), slot, hotbar);
 			slot = hotbar;
 		}

@@ -1,5 +1,10 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import static dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.KEPT;
+import static dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.OTHER;
+import static dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.TOOL;
+
+import dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -231,15 +236,37 @@ public final class DigSlotVerification {
 		check(dig.restore(inventory, untouched) && inventory.getItem(PLAIN).is(Items.COBBLESTONE) && inventory.getItem(BACKPACK_PICK).is(Items.NETHERRACK)
 				&& inventory.getSelectedSlot() == SWORD, "blocks over a plain item stay on the hotbar");
 
-		// Only gear on the hotbar, so the blocks had to go over the sword: the sword comes back as after a dig.
+		// A full hotbar of gear (the unit fixture cannot tell gear from plain items, so the kinds are given): the picker
+		// sends the blocks over the held sword, which is given back once the blocks are done.
 		inventory.clearContent();
-		inventory.setItem(SWORD, new ItemStack(Items.IRON_SWORD));
+		for (int slot = 0; slot < 9; slot++) inventory.setItem(slot, new ItemStack(Items.IRON_SWORD));
 		inventory.setItem(BACKPACK_PICK, new ItemStack(Items.COBBLESTONE, 32));
 		inventory.setSelectedSlot(SWORD);
-		build(inventory, dig, swap, BACKPACK_PICK, SWORD, true);
+		int[] gear = {TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL};
+		pick(inventory, dig, swap, gear, SWORD);
 		inventory.getItem(SWORD).shrink(3);
 		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(BACKPACK_PICK).getCount() == 29,
 				"blocks that had to go over the sword give it back");
+
+		// A held plain item (an empty bucket, here netherrack) with another plain item on slot 8: the blocks take slot 8,
+		// the held item never moves, and the slot-8 item stays in the main inventory.
+		inventory.clearContent();
+		inventory.setItem(SWORD, new ItemStack(Items.NETHERRACK));
+		for (int slot = 1; slot < 8; slot++) inventory.setItem(slot, new ItemStack(Items.IRON_SWORD));
+		inventory.setItem(8, new ItemStack(Items.DIRT, 1));
+		inventory.setItem(BACKPACK_PICK, new ItemStack(Items.COBBLESTONE, 32));
+		inventory.setSelectedSlot(SWORD);
+		pick(inventory, dig, swap, new int[] {OTHER, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, OTHER}, 8);
+		check(dig.restore(inventory, untouched) && inventory.getItem(SWORD).is(Items.NETHERRACK) && inventory.getItem(8).is(Items.COBBLESTONE)
+				&& inventory.getItem(BACKPACK_PICK).is(Items.DIRT) && inventory.getSelectedSlot() == SWORD, "a held plain item is skipped for another plain slot");
+
+		// A held plain item (bread) and gear everywhere else: the blocks go over the held item, which comes back.
+		inventory.setItem(8, new ItemStack(Items.IRON_SWORD));
+		inventory.setItem(BACKPACK_PICK, new ItemStack(Items.COBBLESTONE, 32));
+		pick(inventory, dig, swap, new int[] {KEPT, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL, TOOL}, SWORD);
+		inventory.getItem(SWORD).shrink(3);
+		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.NETHERRACK) && inventory.getItem(BACKPACK_PICK).getCount() == 29
+				&& inventory.getSelectedSlot() == SWORD, "a held plain item the blocks had to cover comes back");
 
 		// A dig's pickaxe from the pack broke, and the build then filled that emptied slot with blocks: the sword comes back.
 		backpackDig(inventory, dig, swap);
@@ -265,13 +292,24 @@ public final class DigSlotVerification {
 		build(inventory, dig, swap, source, hotbar, false);
 	}
 
-	/** As above; {@code gear}: the hotbar slot held a weapon or tool before the swap. */
-	private static void build(Inventory inventory, DigSlot dig, DigSlot.Swap swap, int source, int hotbar, boolean gear) {
+	/** As above; {@code giveBack}: what the swap pushes out of the hotbar slot is given back afterwards. */
+	private static void build(Inventory inventory, DigSlot dig, DigSlot.Swap swap, int source, int hotbar, boolean giveBack) {
 		dig.switching(inventory);
 		swap.swap(source, hotbar);
-		dig.placing(inventory, source, hotbar, gear);
+		dig.placing(inventory, source, hotbar, giveBack);
 		dig.chose(hotbar);
 		inventory.setSelectedSlot(hotbar);
+	}
+
+	/**
+	 * Travel's build move with the real slot choice: {@code kinds} stand in for the hotbar's items, the picked slot must be
+	 * {@code expected}, and the give-back flag comes from {@link HotbarSwapTarget#givesBack}.
+	 */
+	private static void pick(Inventory inventory, DigSlot dig, DigSlot.Swap swap, int[] kinds, int expected) {
+		dig.switching(inventory);
+		int hotbar = HotbarSwapTarget.blocks(dig.held(), kinds);
+		check(hotbar == expected, "the build picker chose slot " + hotbar + ", expected " + expected);
+		build(inventory, dig, swap, BACKPACK_PICK, hotbar, HotbarSwapTarget.givesBack(kinds[hotbar], hotbar, dig.held()));
 	}
 
 	/** Sword held in hotbar slot 0, a pickaxe in the main inventory: travel swaps it in and selects it. */

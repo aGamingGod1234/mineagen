@@ -16,8 +16,8 @@ import net.minecraft.world.item.ItemStack;
  * while the slot still holds what travel brought there, or nothing if that pickaxe broke, or, once it broke, only
  * items the dig picked up since (they move to the item's old main-inventory slot);</li>
  * <li>a build move's blocks from the main inventory go to a spare hotbar slot and stay there, since the lava plug and
- * seal take blocks only from the hotbar; only gear they had to push out (no empty or plain slot left) is given back, as
- * above, and blocks swapped into a slot a dig emptied count as what travel brought;</li>
+ * seal take blocks only from the hotbar; what they had to push out when no empty or unneeded plain slot was left (the
+ * held item, gear, food, a bucket) is given back, as above, and blocks swapped into a slot a dig emptied count as what travel brought;</li>
  * <li>the selection returns to the slot held before travel's first switch, while it is still travel's own choice.</li>
  * </ul>
  * A fight, a reflex or the model that changed either in between keeps its change.
@@ -60,13 +60,19 @@ final class DigSlot {
 
 	/**
 	 * Travel swapped a block stack from main-inventory slot {@code source} into spare hotbar slot {@code hotbar} to build.
-	 * The blocks stay on the hotbar: an empty slot or a plain item pushed out is not given back. Pushed-out {@code gear}
-	 * (a weapon, tool or other damageable item, when no empty or plain slot was left) is remembered as a dig's swap is,
-	 * and a swap into the slot an earlier swap emptied (its pickaxe broke) records the blocks as what travel brought there.
+	 * The blocks stay on the hotbar: an empty slot or an unneeded plain item pushed out is not given back. An item to
+	 * {@code giveBack} (the held item, gear, food, a bucket: when no empty or unneeded plain slot was left) is remembered
+	 * as a dig's swap is, and a swap into the slot an earlier swap emptied (its pickaxe broke) records the blocks as what
+	 * travel brought there.
 	 */
-	void placing(Inventory inventory, int source, int hotbar, boolean gear) {
+	void placing(Inventory inventory, int source, int hotbar, boolean giveBack) {
 		if (held < 0) return;
-		if (hotbar == home || home < 0 && gear) swapped(inventory, source, hotbar);
+		if (hotbar == home || home < 0 && giveBack) swapped(inventory, source, hotbar);
+	}
+
+	/** The slot held before travel's first switch since the last put-back, or -1. */
+	int held() {
+		return held;
 	}
 
 	/** Travel selected this hotbar slot, for digging or for its own later build moves. */

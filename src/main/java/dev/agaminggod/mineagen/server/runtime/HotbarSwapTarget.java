@@ -12,6 +12,8 @@ import net.minecraft.world.item.Items;
  */
 public final class HotbarSwapTarget {
 	public static final int EMPTY = 0, WATER_BUCKET = 1, TOOL = 2, OTHER = 3;
+	/** {@link #blocks} only: a plain item a reflex or a later step needs from the hotbar (food, a bucket, a totem, a pearl, an eye). */
+	public static final int KEPT = 4;
 
 	private HotbarSwapTarget() {
 	}
@@ -28,6 +30,43 @@ public final class HotbarSwapTarget {
 		int[] kinds = new int[9];
 		for (int slot = 0; slot < 9; slot++) kinds[slot] = kind(inventory.getItem(slot));
 		return spare(inventory.getSelectedSlot(), kinds);
+	}
+
+	/**
+	 * Where travel's build blocks from the main inventory go. They stay on the hotbar (the lava plug and seal take blocks
+	 * only from there), so the slot is not given back unless {@link #givesBack} says so; {@code held} is the slot held
+	 * before travel's first switch.
+	 */
+	public static int blocks(Inventory inventory, int held) {
+		int[] kinds = new int[9];
+		for (int slot = 0; slot < 9; slot++) kinds[slot] = buildKind(inventory.getItem(slot));
+		return blocks(held >= 0 && held < 9 ? held : inventory.getSelectedSlot(), kinds);
+	}
+
+	/** {@link #kind}, with a plain item that reflexes eat, place or throw from the hotbar marked {@link #KEPT}. */
+	public static int buildKind(ItemStack stack) {
+		int kind = kind(stack);
+		if (kind != OTHER) return kind;
+		if (stack.get(DataComponents.FOOD) != null || stack.is(Items.TOTEM_OF_UNDYING) || stack.is(Items.ENDER_PEARL) || stack.is(Items.ENDER_EYE)
+				|| net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().endsWith("bucket")) return KEPT;
+		return kind;
+	}
+
+	/**
+	 * An empty slot; then a plain item other than the held one; then the held slot; then a tool; then a kept item (food,
+	 * a bucket, a totem, a pearl, an eye); the water bucket only when every slot holds one.
+	 */
+	public static int blocks(int held, int[] kinds) {
+		for (int slot = 0; slot < 9; slot++) if (kinds[slot] == EMPTY) return slot;
+		for (int slot = 0; slot < 9; slot++) if (kinds[slot] == OTHER && slot != held) return slot;
+		if (kinds[held] != WATER_BUCKET) return held;
+		for (int want : new int[] {TOOL, KEPT}) for (int slot = 0; slot < 9; slot++) if (kinds[slot] == want) return slot;
+		return held;
+	}
+
+	/** Whether the item a build move's blocks pushed out of a {@link #blocks} slot ({@code kind}, at {@code slot}) goes back afterwards: anything but nothing or an unneeded plain item, and always the held item. */
+	public static boolean givesBack(int kind, int slot, int held) {
+		return kind != EMPTY && (kind != OTHER || slot == held);
 	}
 
 	public static int kind(ItemStack stack) {
