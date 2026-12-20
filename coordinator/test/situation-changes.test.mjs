@@ -21,7 +21,6 @@ function observation({ dimension = OVERWORLD, biome = 'minecraft:plains', dayTim
 	};
 }
 
-/** Delivers each wake in order and returns the changed line of each one. */
 function replay(samples, tracker = new SituationChangeTracker()) {
 	return samples.map(({ at, delivered = true, ...options }) => {
 		const { event, trigger, hpReported, lavaReported, strategyTopic, ...facts } = options;

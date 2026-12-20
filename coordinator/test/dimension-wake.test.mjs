@@ -6,7 +6,6 @@ import { parseArenaScript } from '../src/arena-script/parser.mjs';
 import { ArenaScriptEngine } from '../src/arena-script/program-engine.mjs';
 import { buildNativeEventInput, classifyObservationTrigger, mergePlannerRequest, NEW_CONTEXT_EVENT_INSTRUCTION } from '../src/dynamic-main.mjs';
 
-// A Nether arrival also lists its dangers and the armed reflexes that sense them (danger-contexts.mjs).
 const NETHER_ENTRY = 'Entered the Nether: contexts lists its dangers and armed reflexes.';
 import { NativeProgramExecutor } from '../src/native-program-executor.mjs';
 import { FakePlanner, RecordingGoalSupervisor, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
@@ -31,7 +30,6 @@ function observation(sequence, { dimension = OVERWORLD, attention = true, health
 }
 
 const record = { agentId: 'agent-a', goalRevision: 1, provider: 'codex', model: 'test', reasoningEffort: 'low' };
-/** Runs a one-wait program, feeds it an overworld-to-Nether sample, and reports the decisions and body state. */
 async function portalDuringProgram({ policy, filter, trigger, priority }) {
 	let done;
 	const body = new Promise((resolve) => { done = resolve; });
@@ -80,7 +78,6 @@ test('a dimension edge is its own ordinary trigger; danger in the same sample ke
 	const moved = { previousPlayer: { health: 20 }, dimensionChanged: true };
 	assert.deepEqual(classifyObservationTrigger({ attention: true, changedFacts: ['world.dimension'] }, { player: { health: 20 } }, moved),
 		{ attention: true, priority: 'ordinary', trigger: 'dimension_changed' });
-	// Even a quiet sample (attention false) that crosses dimensions is attention.
 	assert.equal(classifyObservationTrigger({ attention: false }, { player: { health: 20 } }, moved).trigger, 'dimension_changed');
 	assert.deepEqual(classifyObservationTrigger({ attention: true, changedFacts: ['world.dimension'] }, { player: { health: 12 } }, moved),
 		{ attention: true, priority: 'urgent', trigger: 'damage' });
@@ -107,7 +104,6 @@ test('programs: the dimension edge notifies past reassessWhen; the authored poli
 		assert.deepEqual(await portalDuringProgram({ policy: 'pause_and_notify', filter, trigger: 'dimension_changed', priority: 'ordinary' }),
 			{ decisions: ['dimension_changed'], engineState: 'ENDED', cancelled: true }, `pause filter=${filter}`);
 	}
-	// Damage taken while crossing: the authored danger policy applies and the routine pauses.
 	const danger = await portalDuringProgram({ policy: 'pause_and_notify', filter: true, trigger: 'damage', priority: 'urgent' });
 	assert.deepEqual(danger.decisions, ['damage']);
 	assert.equal(danger.cancelled, true);

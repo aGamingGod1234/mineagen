@@ -934,7 +934,6 @@ test('pearlHuntLine names the nearest walkable enderman within 16 m while pearls
 	assert.equal(pearlHuntLine({ observation: observation([enderman(17, 50)]), position, open }), null);
 	assert.equal(pearlHuntLine({ observation: { ...observation([enderman(6, 50)]), currentAction: { active: true, actionType: 'travel_to' } }, position, open }),
 		'enderman 6 m, level, calm; pearls 1/15 open; your travel_to is still running and does not stop for it');
-	// No open pearl need, enough pearls held, or an unknown inventory: no line.
 	assert.equal(pearlHuntLine({ observation: observation([enderman(7, 50)]), position, open: 'has:minecraft:blaze_rod*6' }), null);
 	assert.equal(pearlHuntLine({ observation: observation([enderman(7, 50)], [{ itemId: 'minecraft:ender_pearl', count: 15 }]), position, open }), null);
 	assert.equal(pearlHuntLine({ observation: { entities: [enderman(7, 50)], inventory: { items: [] }, continuity: { rememberedSections: ['inventory'] } }, position, open }), null);

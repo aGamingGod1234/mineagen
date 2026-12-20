@@ -8,7 +8,6 @@ import { nextKitStep } from '../src/kit-habit.mjs';
 const body = (items, { dimension = 'minecraft:overworld', health = 20 } = {}) => ({ world: { dimension }, player: { health },
 	inventory: { selectedSlot: 0, items: items.map(([id, count, slot]) => ({ itemId: `minecraft:${id}`, count, slot })) } });
 const WOOD = [['oak_planks', 12, 11], ['crafting_table', 1, 12]];
-// The route's kit done: iron pickaxe, 2 buckets, flint and steel, one shield in the off hand.
 const KIT = [['iron_pickaxe', 1, 'mainhand'], ['bucket', 2, 13], ['flint_and_steel', 1, 14], ['shield', 1, 'offhand']];
 const WORN = [['iron_chestplate', 1, 'chest'], ['iron_boots', 1, 'feet']];
 const SPARE = { kind: 'craft', itemId: 'minecraft:shield', count: 2 };
@@ -17,14 +16,12 @@ test('a spare shield is made from iron left once the chestplate and boots are on
 	assert.deepEqual(nextKitStep(body([...KIT, ...WORN, ['iron_ingot', 1, 10], ...WOOD])), SPARE);
 	// In the Nether the spare waits: the shield in hand is what blocks there, and iron is for the trip home.
 	assert.equal(nextKitStep(body([...KIT, ...WORN, ['iron_ingot', 1, 10], ...WOOD], { dimension: 'minecraft:the_nether' })), null);
-	// Two shields held: no third.
 	assert.equal(nextKitStep(body([...KIT, ['shield', 1, 15], ...WORN, ['iron_ingot', 3, 10], ...WOOD])), null);
 	// The route's armour not on yet: its iron is not spent on a spare (the chestplate and boots come first).
 	assert.equal(nextKitStep(body([...KIT, ['iron_ingot', 3, 10], ...WOOD])), null);
 	assert.equal(nextKitStep(body([...KIT, WORN[0], ['iron_ingot', 3, 10], ...WOOD])), null);
 	// No iron beyond the kit's own: no spare (a missing bucket keeps its 3).
 	assert.equal(nextKitStep(body([['iron_pickaxe', 1, 'mainhand'], ['bucket', 1, 13], ['flint_and_steel', 1, 14], ['shield', 1, 'offhand'], ...WORN, ['iron_ingot', 3, 10], ...WOOD])), null);
-	// No wood for its planks: nothing gathered for it.
 	assert.equal(nextKitStep(body([...KIT, ...WORN, ['iron_ingot', 1, 10], ['crafting_table', 1, 12]])), null);
 });
 
