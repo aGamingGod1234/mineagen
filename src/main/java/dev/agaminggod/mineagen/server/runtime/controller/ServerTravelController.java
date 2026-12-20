@@ -2315,7 +2315,6 @@ public final class ServerTravelController implements ServerController {
 	}
 
 
-	private int selectedSlot = -1;
 	private final DigSlot digSlot = new DigSlot();
 
 	/** Selects a hotbar slot, crouched and still: every build move holds sneak so its pauses never slide off an edge. */
@@ -2325,9 +2324,9 @@ public final class ServerTravelController implements ServerController {
 			int hotbar = dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget.slot(player.getInventory());
 			var refused = dev.agaminggod.mineagen.server.runtime.AdvancedInteractionService.swapIntoHotbar(player, slot, hotbar);
 			if (refused != null) return -1;
+			digSlot.swapped(player.getInventory(), slot, hotbar);
 			slot = hotbar;
 		}
-		selectedSlot = slot;
 		digSlot.chose(slot);
 		apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), true, false, false, nowEpochMs);
 		return slot;
@@ -2344,7 +2343,7 @@ public final class ServerTravelController implements ServerController {
 		if (motor == null) motor = AgentInputStates.MotorState.initial(player.getYRot(), player.getXRot());
 		AgentInputStates.MotorStep step = AgentInputStates.stepMotor(motor, target, nowEpochMs);
 		motor = step.state();
-		int slot = selectedSlot >= 0 ? selectedSlot : player.getInventory().getSelectedSlot();
+		int slot = digSlot.inputSlot(player.getInventory());
 		// Crouched on magma, as a player steps carefully across it: vanilla magma does not burn a sneaking body.
 		boolean onMagma = onMagma(player);
 		MinecraftNavigationWorld seen = new MinecraftNavigationWorld(player.level(), player);
@@ -2361,9 +2360,10 @@ public final class ServerTravelController implements ServerController {
 		return BrinkGuard.onMagma(player);
 	}
 
-	/** Lets go of the controls. A slot travel switched to for digging goes back to what the player held, unless something else changed it. */
+	/** Lets go of the controls: travel forgets its slot choice, and gives back what a dig took where nothing else changed it (see DigSlot). */
 	private void releaseInput(ServerPlayer player) {
-		if (digSlot.restore(player.getInventory())) selectedSlot = -1;
+		digSlot.restore(player.getInventory(), (source, hotbar) ->
+				dev.agaminggod.mineagen.server.runtime.AdvancedInteractionService.swapIntoHotbar(player, source, hotbar) == null);
 		motor = null;
 		if (lease == null) return;
 		try {
