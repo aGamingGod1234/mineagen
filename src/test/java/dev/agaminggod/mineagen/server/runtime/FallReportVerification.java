@@ -1,9 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime;
 
-/**
- * Wave-2 drop-ahead: an action result says the fall that happened while it ran. In final-3 a 40-tick forward jump
- * dropped the body 9 blocks for 7 health and its result read only "Control segment completed".
- */
+/** An action result says the fall that happened while it ran, not only "Control segment completed". */
 public final class FallReportVerification {
 	private static int assertions;
 

@@ -222,7 +222,7 @@ public final class TargetSightlineVerification {
 			set(player, Entity.class, "eyeHeight", 1.62F);
 			set(player, Entity.class, "bb", new AABB(eye.x - .3D, 0D, .2D, eye.x + .3D, 1.8D, .8D));
 			var target = (ServerPlayer) unsafe.allocateInstance(ServerPlayer.class);
-			target.setId(1006); // 26.3 assigns entity IDs in the constructor, which Unsafe allocation skips.
+			target.setId(1006);
 			for (double[] dimensions : new double[][]{{.9D, .9D}, {.4D, .7D}, {1.4D, .9D}}) {
 				double width = dimensions[0], height = dimensions[1], grassDistance = outline.maxZ - eye.z;
 				double front = eye.z + Math.max(grassDistance + .05D,

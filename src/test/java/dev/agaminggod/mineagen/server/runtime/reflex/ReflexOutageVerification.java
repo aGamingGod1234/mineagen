@@ -20,9 +20,8 @@ import net.minecraft.server.dedicated.DedicatedServer;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Issues 326 and 338. A coordinator outage keeps the coordinator's default survival rules armed and drops only the model's
- * rules; a removed agent's rules are evicted quietly instead of failing every tick, and never break disconnect cleanup for
- * the other agents.
+ * A coordinator outage keeps the coordinator's default survival rules armed and drops only the model's rules; a removed
+ * agent's rules are evicted quietly and never break disconnect cleanup for the other agents.
  */
 public final class ReflexOutageVerification {
 	private static int assertions;
@@ -84,10 +83,7 @@ public final class ReflexOutageVerification {
 		check(!scheduler.anySuppressed(), "no rule stays put down for a model command that the outage cancelled");
 	}
 
-	/**
-	 * A coordinator outage longer than the defaults' hour-long lifetime: the kept fire, fall and creeper reflexes still fire
-	 * after the hour, and a coordinator that comes back gives them a fresh hour from its resend.
-	 */
+	/** Kept defaults still fire past their hour-long lifetime in a long outage; a coordinator that comes back gives them a fresh hour. */
 	private static void schedulerKeepsDefaultsPastTheirLifetimeThroughALongOutage(List<ReflexSpec.Rule> defaults) {
 		long hour = 3_600_000L / 50L;
 		ReflexScheduler scheduler = new ReflexScheduler();
@@ -127,7 +123,6 @@ public final class ReflexOutageVerification {
 		check(!status.has("firing"), "no firing runs after the outage");
 		for (int tick = 0; tick < 20; tick++) fixture.engine.tick();
 		check(rules(fixture.engine.status(agent)) == 16, "the defaults stay armed while the coordinator is away");
-		// Reconnect: the coordinator's full set replaces the kept one.
 		fixture.engine.update(agent, 1, withModelRule(), false);
 		check(rules(fixture.engine.status(agent)) == 17 && fixture.engine.status(agent).get("revision").getAsLong() == 1L,
 				"a reconnecting coordinator's set replaces the kept defaults");

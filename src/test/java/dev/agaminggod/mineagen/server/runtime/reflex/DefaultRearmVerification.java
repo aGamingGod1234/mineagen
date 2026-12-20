@@ -6,8 +6,8 @@ import com.google.gson.JsonParser;
 import java.util.Map;
 
 /**
- * Real scheduler and the End's edge step-away default; the dragon's charges and the step's result are simulated, without
- * Minecraft. Four charges the step could not dodge used to switch it off for the rest of the game.
+ * Real scheduler and the End's edge step-away default, with the dragon's charges and the step's result simulated: four
+ * charges the step could not dodge rest it rather than switch it off for the rest of the game.
  */
 public final class DefaultRearmVerification {
 	private static final String THROW = "default-end-throw";
@@ -81,7 +81,6 @@ public final class DefaultRearmVerification {
 		return scheduler;
 	}
 
-	/** Four charges, each starting the rule and failing (the bot was hit while stepping); returns the tick after. */
 	private static long failFour(ReflexScheduler scheduler, String id, long tick) {
 		for (int i = 0; i < ReflexScheduler.MAX_FAILURES_IN_A_ROW; i++) {
 			scheduler.step(tick, sense(id, false), ReflexScheduler.ActionStatus.RUNNING, "", false);

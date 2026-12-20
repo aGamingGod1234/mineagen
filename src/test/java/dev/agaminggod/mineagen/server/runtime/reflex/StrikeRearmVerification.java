@@ -6,8 +6,8 @@ import com.google.gson.JsonParser;
 import java.util.Map;
 
 /**
- * Real scheduler and the End's head-strike default; the perched dragon and the head fight's result are simulated, without
- * Minecraft. Four instant "no seen route" failures used to switch the strike off for the rest of the game.
+ * Real scheduler and the End's head-strike default, with the perched dragon and the head fight simulated: four instant
+ * "no seen route" failures rest the strike rather than switch it off for the rest of the game.
  */
 public final class StrikeRearmVerification {
 	private static final String STRIKE = "default-perch-strike";
@@ -62,7 +62,7 @@ public final class StrikeRearmVerification {
 			// Strike rest off: it falls back to the minute every coordinator default rests.
 			System.setProperty("mineagen.end.strikeRearm", "false");
 			check(ReflexScheduler.rearmTicks(strike) == ReflexScheduler.DEFAULT_REARM_TICKS, "strike rest off: the default minute");
-			// Both off keeps the old behaviour: off for the rest of the game.
+			// Both off: off for the rest of the game.
 			System.setProperty("mineagen.reflex.defaultRearm", "false");
 			check(ReflexScheduler.rearmTicks(strike) == 0L, "off: no rest");
 			scheduler = scheduler();
@@ -88,7 +88,6 @@ public final class StrikeRearmVerification {
 		return scheduler;
 	}
 
-	/** Four firings that each fail at once (no seen route to the head), one second apart; returns the tick after. */
 	private static long failFour(ReflexScheduler scheduler, long tick) {
 		for (int i = 0; i < ReflexScheduler.MAX_FAILURES_IN_A_ROW; i++) {
 			check(STRIKE.equals(scheduler.step(tick, perched(true), ReflexScheduler.ActionStatus.RUNNING, "", false).started()), "strike " + i + " starts at " + tick);

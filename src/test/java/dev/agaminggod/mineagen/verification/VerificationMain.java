@@ -127,8 +127,8 @@ public final class VerificationMain {
 			failure = verificationFailure;
 			throw verificationFailure;
 		} finally {
-			// Minecraft's IO pool keeps an idle non-daemon worker alive for 60 s, which held this JVM open for a minute after
-			// the last check. A real server shuts these executors down when it stops; do the same here.
+			// Minecraft's IO pool keeps an idle non-daemon worker alive for 60 s; shut its executors down as a real server does,
+			// or this JVM stays open a minute after the last check.
 			try {
 				net.minecraft.util.Util.shutdownExecutors();
 			} catch (Throwable shutdownFailure) {

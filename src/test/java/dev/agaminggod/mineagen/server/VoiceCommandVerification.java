@@ -52,9 +52,8 @@ public final class VoiceCommandVerification {
 		AgentCommands.register(dispatcher);
 		var operator = source(null, PermissionSet.ALL_PERMISSIONS);
 		var nonOperator = source(null, PermissionSet.NO_PERMISSIONS);
-		// A same-named mod literal would merge into this same node object: Brigadier copies its command over
-		// the stub and adds its children, so the node must still carry the stub command and no children. A merge
-		// never changes the requirement; checking it only pins that this is still the stand-in node.
+		// A same-named mod literal would merge into this node (Brigadier copies its command over the stub and adds its
+		// children), so the node must still carry the stub command and no children.
 		check(dispatcher.getRoot().getChild("spectate") == vanillaSpectate
 						&& vanillaSpectate.getCommand() == vanillaSpectateCommand
 						&& vanillaSpectate.getChildren().isEmpty()
