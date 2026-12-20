@@ -37,6 +37,7 @@ import { failureChange, failureFacts, isFailureResult, triedText } from './failu
 import { classifyBodyFailure, composeTwoCallView } from './two-call-llm-wrap.mjs';
 import { DugStairs, PlacedWorkstations } from './resource-facts.mjs';
 import { howto, howtoHoldings } from './howto.mjs';
+import { manualTableDrop, recoverTable } from './table-recovery.mjs';
 import { getSwitch } from './switches.mjs';
 import { eyePickupEnabled, usesItem, flightKeys, pickUpThrownEye, eyePickupLine, EYE_PICKUP_MS } from './eye-pickup.mjs';
 import { eyesHeld } from './find-eyes.mjs';
@@ -3949,6 +3950,32 @@ export class NativeToolRuntime {
 			} else outcome = settled.value;
 		}
 		if (planCount !== null && outcome !== null && typeof outcome === 'object') outcome = { ...outcome, countMode: planCount };
+		if (tool.actionType === 'break_block' && blockingRun && programCommand === null && active.dimension === 'minecraft:the_nether'
+			&& getSwitch('nether.tableRecovery').value) {
+			const uuid = manualTableDrop(request.tool, sequenceIndex, outcome);
+			if (uuid) {
+				const stopped = () => this.#executionEpoch(record.agentId) !== executionEpoch || blockingRun.interruptedBy !== null;
+				let step = request.tool.actions?.length ?? 1;
+				try {
+					request.extendLease?.(8000);
+					const recovery = await recoverTable(uuid, {
+						stopped,
+						observe: async () => {
+							const facts = await this.#observe(record, { includeMetadata: false, deliver: false, lean: true });
+							return facts.freshness?.fresh ? facts.observation : null;
+						},
+						act: (actionType, args) => this.#executeAction(request, record,
+							normalizeMinecraftToolCall('act', { actionType, arguments: args }), step++),
+					});
+					if (recovery?.state === 'RUNNING') return recovery;
+					if (recovery) outcome = { ...outcome, tableRecovery: recovery.reasonCode };
+				} catch (error) {
+					if (stopped()) throw error;
+					this.#trace('native_table_recovery_failed', { agentId: record.agentId, actionId, reasonCode: error?.code ?? 'ACTION_ERROR' });
+				}
+				if (blockingRun.interruptedBy !== null) return { ...outcome, state: 'INTERRUPTED', interruptedBy: blockingRun.interruptedBy };
+			}
+		}
 		// Intermediate turns/moves in an already authored batch need no decision sample.
 		// Sequences sample after their final step; programs still refresh before evaluating code.
 		if (sampleAfter && ['look_at', 'move_to'].includes(tool.actionType) && request.hasQueuedBodyAction?.() === true) {
