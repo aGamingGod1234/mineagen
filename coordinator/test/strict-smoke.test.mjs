@@ -46,8 +46,7 @@ async function mockedRun(fault = 'none') {
         return audit;
       },
       // The no-goal window must also cover launcher start and the observer attaching on a loaded Windows runner. The
-      // no-gameplay fixture does start a goal but has no game to sample, so its window must end before the observer's
-      // sampler-stall limit after that start: at 12 s it reported "Sampler stalled", an integrity error, and FAIL.
+      // no-gameplay window must end before the observer's sampler-stall limit after its goal starts.
       timeoutMs: fault === 'no-goal' ? 12000 : fault === 'no-gameplay' ? SAMPLER_GAP_MS - 2000 : 15000,
       spawnLauncher(command, args, launch) {
         const matrixFile = args[args.indexOf('-MatrixPath') + 1];

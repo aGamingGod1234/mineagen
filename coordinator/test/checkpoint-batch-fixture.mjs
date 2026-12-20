@@ -6,8 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 
 // Drives scripts/quality/checkpoint-batch.mjs end to end against a fake boat CLI (BOAT_BIN): each "machine" is a folder
-// used as HOME, ssh runs the command there, scp copies files, delete marks the machine gone. The fake game writes a
-// report and a run folder holding the game's own copy of the sign-in, the way the coordinator's workspace does.
+// used as HOME, ssh runs the command there, scp copies files, delete marks the machine gone.
 export const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const script = path.join(repo, 'scripts/quality/checkpoint-batch.mjs');
 

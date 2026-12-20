@@ -45,9 +45,8 @@ export function isCodexAllowanceError(info) {
 }
 
 /**
- * The error for a failed Codex turn (turn/completed with status failed). It keeps the provider's typed codexErrorInfo and
- * names the two failures no retry can fix soon: RATE_LIMITED (allowance used up) and PROVIDER_NOT_AUTHENTICATED (the
- * login expired or was revoked). Anything else stays TURN_FAILED.
+ * The error for a failed Codex turn. It keeps the provider's typed codexErrorInfo and names the two failures no retry
+ * can fix soon: RATE_LIMITED and PROVIDER_NOT_AUTHENTICATED. Anything else stays TURN_FAILED.
  */
 export function codexTurnError(turnError, fallbackMessage) {
 	const info = turnError?.codexErrorInfo ?? null;
@@ -122,9 +121,8 @@ export function resolveCodexLaunch(config, dependencies = {}) {
 }
 
 /**
- * resolveCodexLaunch for callers on the event loop. When the launch would reach the Windows package lookup
- * (no npm entrypoint and no complete private desktop cache), that PowerShell query runs asynchronously first
- * and its result is passed in, so resolveCodexLaunch never falls back to spawnSync. The launch is identical.
+ * resolveCodexLaunch for callers on the event loop: the Windows package lookup runs asynchronously first and its
+ * result is passed in, so resolveCodexLaunch never falls back to spawnSync. The launch is identical.
  */
 export async function resolveCodexLaunchAsync(config, dependencies = {}) {
 	const discovery = pendingWindowsPackageDiscovery(config, dependencies);
@@ -167,9 +165,8 @@ export function codexNpmEntrypoint(environment, { platform = process.platform, e
 }
 
 /**
- * Asynchronous twin of the PowerShell package lookup used by resolveCodexLaunch, so callers
- * on the event loop (the CLI health probe) can pass the result as `windowsPackageLocations`
- * and never block on spawnSync.
+ * Asynchronous twin of the PowerShell package lookup used by resolveCodexLaunch, so callers on the event loop
+ * (the CLI health probe) can pass the result as `windowsPackageLocations` and never block on spawnSync.
  */
 export function discoverCodexWindowsPackageLocations(environment, { execFile = nodeExecFile, signal } = {}) {
 	return new Promise((resolve) => {
@@ -378,9 +375,7 @@ export class CodexStdioTransport extends EventEmitter {
 	}
 
 	/**
-	 * Resolves the launch ahead of start() without blocking the event loop: on Windows without an npm entrypoint
-	 * or a cached desktop runtime, the PowerShell package lookup runs asynchronously here. The next start() for
-	 * the same configuration then spawns at once with that launch, so start() keeps spawning synchronously and
+	 * Resolves the launch ahead of start() without blocking the event loop, so start() keeps spawning synchronously and
 	 * never reaches the spawnSync fallback. stop() aborts a lookup in flight and this rejects TRANSPORT_STOPPED.
 	 */
 	async prepareLaunch({ signal } = {}) {

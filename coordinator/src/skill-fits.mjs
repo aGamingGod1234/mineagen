@@ -10,7 +10,7 @@ import { IRON_KIT_ITEMS, ironTripArmourEnabled, kitHabitEnabled, missingNetherEq
 
 export const SKILL_FITS_BYTES = 240;
 // fight_until's default area radius; barter_until looks for piglins within 32 blocks (it walks that far to one), cast_obsidian for lava within 16.
-// Off switch for the eyes-in-hand route below (26 Nov): MINEAGEN_EYES_HOLD=0 (or off) restores the count-and-go-back route.
+// Off switch for the eyes-in-hand route below: MINEAGEN_EYES_HOLD=0 (or off) restores the count-and-go-back route.
 const EYES_HOLD = () => getSwitch('route.eyesHold').value;
 const FIGHT_RANGE = 24;
 const BARTER_RANGE = 32;
@@ -32,8 +32,7 @@ function blazeSpawnerDistance(o, sightings) {
 
 /**
  * needs: the plan's open counted needs in plan order, { id, have, need } (have < need). sightings: remembered source rows
- * (kind spawner with mob or nether). lavaPools: remembered still lava ({ dimension, x, y, z, sources, cells }).
- * Returns at most one line, or null when no goal skill fits.
+ * (kind spawner with mob or nether). lavaPools: remembered still lava. Returns at most one line, or null when no goal skill fits.
  */
 export function skillFitsLine({ observation: o = null, needs = [], sightings = [], lavaPools = [] } = {}) {
 	if (!live(o) || !Array.isArray(o.inventory?.items) || remembered(o, 'inventory') || !needs.length) return null;
@@ -112,16 +111,12 @@ function live(o) { return o?.ready === true && o.player?.dead !== true && o.cont
 function remembered(o, section) { return o.continuity?.rememberedSections?.includes(section) === true; }
 function tier(id) { return ['wooden', 'golden', 'stone', 'copper', 'iron', 'diamond', 'netherite'].indexOf(id.slice(10).split('_')[0]); }
 
-// The usual route to beat the game, as data: each stage is done when its plan check holds (plan-checks.mjs, placements
-// included), and the first stage not done is the usual next step. One wake line that suggests; it names a step the model
-// may take or ignore, and starts nothing.
+// The usual route to beat the game, as data: each stage is done when its plan check holds (plan-checks.mjs), and the
+// first stage not done is the usual next step. It names a step the model may take or ignore, and starts nothing.
 export const ROUTE_BYTES = 220;
 export const PORTAL_ENTRY_NEXT = 'enter the Nether through the lit portal now';
 // The food floor (stock.foodFloor): a minimum, never a cap. FOOD_FLOOR_PORTAL covers the trip from the last surface
-// stock to the dragon; FOOD_FLOOR_DESCENT adds one mining trip. From the 8 fresh games of 25 Nov (1 Hz samples): damage
-// 28 HP/h on the surface, 21 underground, 61-72 in the Nether; healing 1 HP costs 1.5 hunger+saturation points (6
-// exhaustion), plus ~6 points/h for moving, mining and fighting. Nether 90 min + stronghold walk 45 min + End 20 min
-// at the Nether rate is ~205 points, x1.25 = 256 (17 cooked beef). A mining trip (~100 min at 21 HP/h) adds ~64.
+// stock to the dragon; FOOD_FLOOR_DESCENT adds one mining trip. Healing 1 HP costs 1.5 hunger+saturation points.
 export const FOOD_FLOOR_PORTAL = 256;
 export const FOOD_FLOOR_DESCENT = 320;
 // Logs (planks count a quarter) carried down and into the Nether: table, sticks, two shields and one rebuild after a death,
@@ -131,8 +126,7 @@ const woodFloor = f => WOOD_FLOOR + (f.count(/^minecraft:(coal|charcoal)$/) >= 3
 export const foodFloorOn = (environment = process.env) => getSwitch('stock.foodFloor', environment).value;
 const ENTRY_FOOD = 'food stocks are optional unless health or hunger is low';
 const ENTRY_KIT = 'offhand shield, full iron or better, and 16 cooked food or 128 food points before crossing';
-// portal.door: at a lit portal the bot crosses with the food it carries. On 6 Dec 14 of 14 first frames were left within
-// 18 minutes for the food floors, 5 of 6 bots already in full iron with a shield; the iron and shield stay required.
+// portal.door: at a lit portal the bot crosses with the food it carries; the iron and shield stay required.
 export const doorOn = (environment = process.env) => getSwitch('portal.door', environment).value;
 const ENTRY_DOOR = 'offhand shield, full iron or better; cross with the food carried, no quota, no hunt';
 const ENTRY_DOOR_FOOD = 'cross with the food carried, no quota, no hunt';
@@ -147,12 +141,8 @@ const byPortal = (a, near) => Math.hypot(a.x - near.x, Number.isFinite(a.y) && N
 const USE_BED = 'interact_block it until "Respawn point set" (by day too), keep it';
 
 /**
- * C33: the respawn bed by the Overworld portal. In rounds 4 to 6, 17 Nether deaths respawned 50 to 576 blocks from the
- * portal and took about 557 minutes to get back, more than the 362 spent there. Offered at every lit-portal visit while
- * the respawn is not set by the portal, not only before the first entry, on purpose: a respawn far from the portal
- * costs the same walk back after any death, first trip or tenth. Only from what is in reach (portalBedSource), never a
- * wool search. lit: the portal is lit (frame: its cell when known); before lighting the bed is only made ready. Returns
- * { step: [next, why] } or { skip: reason }.
+ * The respawn bed by the Overworld portal, so a Nether death does not mean a long walk back. Only from what is in reach
+ * (portalBedSource), never a wool search. Returns { step: [next, why] } or { skip: reason }.
  */
 function portalBed(o, known, { lit, frame = null }) {
 	const at = o.position ?? o.player?.position ?? o.player;
@@ -177,23 +167,21 @@ function portalBed(o, known, { lit, frame = null }) {
 		`${source.held} held, no wool search; skip if they leave`] };
 }
 
-// Hunger at or under this (of 20) makes food part of the step (health stops regenerating under 18). The 7 gate2 games
-// that held a bucket and flint and steel had hunger 19-20 at the time, and all of them went hunting instead of to lava.
+// Hunger at or under this (of 20) makes food part of the step (health stops regenerating under 18).
 const HUNGRY = 14;
 const FOOD = /^minecraft:(cooked_(beef|porkchop|mutton|chicken|rabbit|cod|salmon)|bread|baked_potato|golden_carrot|pumpkin_pie|rabbit_stew|mushroom_stew|beetroot_soup)$/;
 // Raw meat and fish count as carried food for the spawn food step (any of it eaten restores hunger).
 const RAW_FOOD = /^minecraft:(beef|porkchop|mutton|chicken|rabbit|cod|salmon)$/;
 // Anything a player eats from the inventory without crafting: what 'food held' counts everywhere in the route line.
 const EDIBLE = new RegExp(`${FOOD.source}|${RAW_FOOD.source}|^minecraft:(apple|carrot|potato|sweet_berries|glow_berries|melon_slice|beetroot|cookie|dried_kelp)$`);
-// About 4 raw meat from one animal at spawn: batch 1 ended 14 of 24 runs by health with no food carried (health comes back
-// only at hunger 18+).
+// About 4 raw meat from one animal at spawn (health comes back only at hunger 18+).
 const MEAT = 4;
 const MEAT_STOCK = 8;
 const MEATS = ['beef', 'porkchop', 'mutton', 'chicken', 'rabbit', 'cod', 'salmon'];
 const COOKED_MEAT = /^minecraft:cooked_(beef|porkchop|mutton|chicken|rabbit|cod|salmon)$/;
 const ANIMAL_MEAT = { cow: 'beef', pig: 'porkchop', sheep: 'mutton', chicken: 'chicken', rabbit: 'rabbit' };
 // What one item is worth to the floor: its saturation plus the hunger the bar can take when the eat reflex fires (it
-// eats below 18, so at most 3; health regrows only at 18+). So every food counts, cooked meat about 3 times raw.
+// eats below 18, so at most 3; health regrows only at 18+).
 const FOOD_POINTS = Object.freeze({ cooked_beef: 15.8, cooked_porkchop: 15.8, golden_carrot: 17.4, rabbit_stew: 15, cooked_mutton: 12.6, cooked_salmon: 12.6,
 	cooked_chicken: 10.2, mushroom_stew: 10.2, beetroot_soup: 10.2, pumpkin_pie: 7.8, bread: 9, baked_potato: 9, cooked_cod: 9, cooked_rabbit: 9,
 	carrot: 6.6, apple: 5.4, beef: 4.8, porkchop: 4.8, rabbit: 4.8, mutton: 3.2, chicken: 3.2, melon_slice: 3.2, sweet_berries: 2.4, glow_berries: 2.4,
@@ -202,10 +190,7 @@ const foodPoints = items => Math.round(items.reduce((sum, i) => sum + (FOOD_POIN
 const NETHER_FOOD_COUNT = 16;
 export const NETHER_FOOD_POINTS = 128;
 // The food carried back through the portal after a death past the portal stage or on a return trip (back): with
-// kit.netherEntry on it is the kit's own number, so the route and both portal gates ask for one amount. Before, every
-// death past the portal put a 256-point hunt right after the wooden pickaxe, and the stock gate sent a bot the kit check
-// had passed at 128 back out for 256 (issue #336). The first trip keeps FOOD_FLOOR_PORTAL (and FOOD_FLOOR_DESCENT before
-// going down): #287 raised the food carried into the first Nether trip from 79-150 to 253-273 points.
+// kit.netherEntry on it is the kit's own number, so the route and both portal gates ask for one amount.
 const portalFloor = (f, back) => back && f.netherKit ? NETHER_FOOD_POINTS : FOOD_FLOOR_PORTAL;
 const portalFoodHeld = (f, back) => back && f.netherKit ? f.kitFoodHeld : f.foodPoints >= FOOD_FLOOR_PORTAL;
 
@@ -237,8 +222,7 @@ function meatInView(o) {
 }
 
 /**
- * Whether a finished obtain or find says the food stock has no source here: an obtain of cooked meat that failed or ran
- * out of time, or a find for a meat animal that searched its whole range or budget. A danger, low-health or cancelled
+ * Whether a finished obtain or find says the food stock has no source here. A danger, low-health or cancelled
  * stop is not one (the source may still be there), nor a failed observation.
  */
 export function foodStockHandback(tool, result) {
@@ -250,8 +234,7 @@ export function foodStockHandback(tool, result) {
 
 /**
  * Whether a finished obtain says the trip's wood has no source here: an obtain of logs or planks that failed or ran out
- * of time (no tree in reach, or no way up to one from under cover). The trip then goes down with the wood it has, as a
- * player who finds no tree nearby does; the obtain helper still fetches a log later if a craft needs one.
+ * of time. The trip then goes down with the wood it has, as a player who finds no tree nearby does.
  */
 export function woodStockHandback(tool, result) {
 	if (tool?.kind !== 'obtain' || !['FAILED', 'TIMED_OUT'].includes(result?.state) || result.reasonCode === 'OBSERVATION_UNAVAILABLE') return false;
@@ -268,7 +251,7 @@ function nearbyMeat(o) {
 }
 
 // The floor's step: the cooked meat that brings the carried points to the floor, raised to every animal of that kind in
-// view (one meat each at least), so a herd at hand is taken in one go rather than met again on a later trip.
+// view, so a herd at hand is taken in one go rather than met again on a later trip.
 function stockFloorNext(f, floor, where) {
 	const exact = meat => f.count(new RegExp('^minecraft:' + meat + '$'));
 	const raw = MEATS.find(meat => exact(meat) > 0);
@@ -286,8 +269,7 @@ function stockFloorNext(f, floor, where) {
 
 /**
  * stock.portalGate's obtain for the floor's "look for" step (no meat animal in view): the cooked meat held most (cooked
- * beef when none), counted up to the floor. In room ai-stock-portal-25 two on-arm bots walked in at 158 and 237 of 256
- * under that step, which named no item for the gate to run. Returns { item, count }.
+ * beef when none), counted up to the floor.
  */
 export function portalSearchStock(o, floor = FOOD_FLOOR_PORTAL) {
 	const items = Array.isArray(o?.inventory?.items) ? o.inventory.items.filter(i => i?.count > 0) : [];
@@ -332,43 +314,33 @@ function armourStep(f) {
 	const next = missing.find(piece => !f.count(piece.part));
 	if (!next) return null;
 	// Before the kit is done, only from iron it leaves (the kit habit's rule); after it, the step mines its own. A re-kit
-	// after a death mines its own too: the buckets and light it lost are not needed to go back through a lit portal.
+	// after a death mines its own too.
 	const kept = f.rekit === true ? 0 : f.kitOther;
 	if (kept > 0 && f.iron - kept < next.iron) return null;
 	return [`obtain ${next.id}, then equip_item it to ${next.slot}`, `iron ${f.iron} held${kept > 0 ? `, ${kept} kept for the rest of the kit` : f.rekit === true ? '' : ', kit made'}; ${next.id} takes ${next.iron}, no ${next.slot} armour worn`];
 }
 const ROUTE = [
-	// Food at spawn from the nearest passive animal. Optional: once the first pickaxe is made (a seed with no animal in view
-	// moves on), the portal is lit or the Nether visited, the route no longer holds it up. held: any food carried ends it too (eating it down to one piece keeps it ended; all of it eaten before a pickaxe brings it back).
-	// rekit: the row's done-condition in a re-kit after a death past the portal stage (routeLine diedSincePortal), where
-	// the lit frame and the visit no longer say the kit is held; false: only its held fact ends it there.
+	// Food at spawn from the nearest passive animal. Optional: once the first pickaxe is made, the portal is lit or the Nether
+	// visited, the route no longer holds it up.
+	// rekit: the row's done-condition in a re-kit after a death past the portal stage; false: only its held fact ends it there.
 	{ id: 'food', done: 'tool:pickaxe:wooden+ | frame:lit | visited:minecraft:the_nether', rekit: 'tool:pickaxe:wooden+', held: f => f.food >= 1 || !f.foodNeeded,
 		next: f => [`obtain beef count ${MEAT} (or porkchop, mutton or chicken from the nearest animal; skip if none in view)`, 'no food held, health regrows only at hunger 18+'] },
 	{ id: 'wood', done: 'tool:pickaxe:wooden+', next: f => [`obtain wooden_pickaxe`, f.wood ? `${f.wood} logs/planks held` : 'no tools yet'] },
-	// R6G5: food after casting meant a 95-block climb. Bite before stone/furnace acquisition can enter a mine.
-	// Released by a food obtain or animal find that came back without a source this life, or, while health and hunger are
-	// above 14, by half the stock held with nothing to cook and no animal in view: held as a hard quota it headed the route
-	// for 31 minutes of one game and hid the stone, iron and kit steps. A hand-back releases it at any hunger: with no food
-	// to eat, hunger only falls, and the later rows carry the low-hunger restock suffix instead.
-	// Surface preparation only: down a mine there is no animal to hunt, and the line would send the body back up.
-	// A hand-back releases it only until an animal comes into view again: released for the whole life, it let the body go
-	// down with nothing to eat (all 29 food climbs of the 19 Nov round had no food held).
-	// stock.foodFloor: a points minimum over every food, released only underground (no climb back for it) or by a hand-back
-	// while no animal is in view; it is not ended by the Nether visit, and a re-kit after a death takes it again.
+	// Food before stone and furnace, so the bite does not mean a climb back out of a mine. Surface preparation only: down a
+	// mine there is no animal to hunt. stock.foodFloor: a points minimum over every food, not ended by the Nether visit.
 	{ id: 'food_stock', done: 'visited:minecraft:the_nether', rekit: false, next: stockFoodNext,
 		held: f => f.floorOn ? (f.rekit === true ? portalFoodHeld(f, true) : f.foodPoints >= FOOD_FLOOR_DESCENT) || f.below || f.foodHandedBack && f.nearbyMeat === null : f.cookedMeat >= MEAT_STOCK || f.below || f.foodHandedBack && f.nearbyMeat === null || !f.foodNeeded && f.cookedMeat >= MEAT && f.rawMeat === 0 && f.nearbyMeat === null },
 	{ id: 'stone', done: 'tool:pickaxe:stone+', next: () => ['obtain stone_pickaxe', 'wooden pickaxe, no stone tools'] },
 	{ id: 'furnace', done: 'has:minecraft:furnace*1 | has:minecraft:iron_ingot*3 | tool:pickaxe:iron+', next: f => ['obtain furnace', `stone tools, ${f.count(/^minecraft:cobblestone$/)} cobblestone`] },
 	// One trip down for the whole kit, as a player goes: the wood its crafts and smelting take is carried down first
-	// (the obtain helper climbs back to the surface for any log it lacks underground), then all of its iron in one
-	// obtain. Per item, each craft that ran out of planks underground was a climb, and each item's iron another descent.
+	// (the obtain helper climbs back to the surface for any log it lacks underground), then all of its iron in one obtain.
 	{ id: 'trip_wood', done: 'frame:lit | visited:minecraft:the_nether', held: f => f.below || f.woodHandedBack || f.tripLogs === 0 && (!f.floorOn || f.woodLogs >= woodFloor(f)),
 		next: f => [`obtain log count ${f.logs + (f.floorOn ? Math.max(f.tripLogs, Math.ceil(woodFloor(f) - f.woodLogs)) : f.tripLogs)} before going down`, `wood for the kit's crafts and smelting, so the trip needs no climb back; ${f.wood} logs/planks held`] },
 	{ id: 'iron_trip', done: 'frame:lit | visited:minecraft:the_nether', held: f => f.kitIron <= f.ingots,
 		next: f => f.ironLevel ? ['dig_to stairs_up y:16 and mine seen ore on the way', 'the deep mine has no iron in sight']
 			: [`obtain iron_ingot count ${f.kitIron} in one trip, then craft the kit`, `kit iron ${f.kitIron}: ${f.kitParts}; ${f.iron} iron held`] },
 	{ id: 'iron_pickaxe', done: 'tool:pickaxe:iron+', next: f => ['obtain iron_pickaxe', f.iron ? `stone tools, ${f.iron}/3 iron held` : 'stone tools, no iron yet'] },
-	// Skeletons killed 8 of 12 scripted deaths; a shield in the off hand blocks their arrows.
+	// A shield in the off hand blocks skeleton arrows.
 	// A shield lost after the portal is lit (or the Nether visited) no longer holds the route back.
 	{ id: 'shield', done: 'offhand:minecraft:shield | frame:lit | visited:minecraft:the_nether', rekit: 'offhand:minecraft:shield', next: f => f.count(/^minecraft:shield$/) ? ['equip_item shield to offhand', 'shield held, not in the off hand']
 		: ['obtain shield, then equip_item it to offhand', `iron ${f.iron} held, shield takes 1`] },
@@ -385,39 +357,31 @@ const ROUTE = [
 		return [`obtain ${first}${missing.length > 1 ? `, then ${missing.slice(1).join(', ')}` : ''}`, `iron ${f.iron} held, ${need} needed for ${missing.join(', ')}`];
 	} },
 	// Armour once the kit is made, before the portal: the Nether and the nights after the kit are where it keeps the body
-	// alive (the day's games died at night with none). Before the kit is done it is made only from iron the kit leaves.
+	// alive. Before the kit is done it is made only from iron the kit leaves.
 	{ id: 'armour', done: 'frame:lit | visited:minecraft:the_nether', rekit: false, held: f => armourStep(f) === null, next: armourStep },
 	// Without a diamond pickaxe the frame is cast in place: build nether_portal does it beside a seen lava pool.
 	{ id: 'portal', done: 'frame:lit | visited:minecraft:the_nether', next: f => {
 		const kit = `plain blocks ${f.blocks}/${CAST_BLOCKS}, lava pools seen ${f.pools}`;
 		if (f.count(/^minecraft:obsidian$/) >= 10) return ['build nether_portal', `${f.count(/^minecraft:obsidian$/)} obsidian held`];
-		// obtain fills a carried bucket at the nearest water; gate games that read "fill a bucket with water" asked obtain for
-		// water_bucket (then refused) or climbed to the surface for it.
+		// obtain fills a carried bucket at the nearest water.
 		if (!f.count(/^minecraft:water_bucket$/)) return [`obtain water_bucket, then ${f.pools ? 'build nether_portal beside the lava pool' : 'find block minecraft:lava and build nether_portal beside it'}`, kit];
 		if (!f.pools) return ['find block minecraft:lava, then build nether_portal beside the pool (casts the frame with your buckets, lights it)', `water bucket held, ${kit}`];
 		return ['build nether_portal beside the lava pool (casts the frame with your buckets and lights it)', `water bucket held, ${kit}`];
 	} },
 ];
 
-// Step 2 item 5 (instincts arm): the weapon habit is a route step, because a reflex cannot craft. Wooden and golden do not
-// count; a lit portal or a Nether visit ends it, as it does the shield.
+// The weapon habit is a route step, because a reflex cannot craft. Wooden and golden do not count; a lit portal or a
+// Nether visit ends it, as it does the shield.
 const WEAPON = { id: 'weapon', done: 'tool:sword:stone+ | tool:axe:stone+ | frame:lit | visited:minecraft:the_nether', rekit: 'tool:sword:stone+ | tool:axe:stone+',
 	next: () => ['obtain stone_sword', 'no stone-or-better sword or axe; defend and fights swing the best one held'] };
 const INSTINCT_ROUTE = ROUTE.flatMap(row => row.id === 'stone' ? [row, WEAPON] : [row]);
-// EV-KIT-4: the kit a death past the portal stage takes and the route asks for again before the body goes (back) in. In
-// the checkpoint round, the 108 first deaths were all at armour 15 and 89 of the 136 later ones at armour 0: a lit frame or
-// a Nether visit ended the shield and armour rows for good, and a known portal sent the respawn straight back. The trip's
-// one-obtain iron and wood rows stay out: they plan the buckets and light a lit portal does not need. The cooked-meat
-// quota stays out as well: held as a quota it once headed the route for 31 minutes and hid the kit steps. Food is the
-// hunger check the portal return already makes, carried on each re-kit line.
+// The kit a death past the portal stage takes and the route asks for again before the body goes (back) in: a lit frame
+// or a Nether visit no longer ends the shield and armour rows. The trip's iron and wood rows stay out.
 const REKIT = new Set(['food', 'wood', 'stone', 'weapon', 'furnace', 'iron_pickaxe', 'shield', 'armour']);
 
 /**
  * The deaths counted at the portal stage, for routeLine diedSincePortal (died = deaths > the mark): the count while the
- * body stands alive in the Nether, else the count when the portal stage is first seen (a lit frame, or a visit from before
- * this view, such as a staged save's advancement). mark: the previous mark (null before the stage); deaths: the death
- * count so far; observation: a live sample; known: plan-check facts. Not saved: after a restart it starts again from
- * the restored count.
+ * body stands alive in the Nether, else the count when the portal stage is first seen.
  */
 export function portalDeathMark(mark, deaths, observation, known) {
 	if (!Number.isSafeInteger(deaths)) return mark ?? null;
@@ -427,13 +391,13 @@ export function portalDeathMark(mark, deaths, observation, known) {
 	return (known?.frames ?? []).some(f => f?.lit === true) || (known?.visitedDimensions ?? []).includes('minecraft:the_nether') || entered ? deaths : null;
 }
 
-// Step 2 item 6 (instincts arm): the eat reflex reads only the hotbar and offhand (ReflexActions.lacks), so food in the
-// main inventory is food the body cannot eat in a fight. Rows with no slot facts count as in reach.
+// The eat reflex reads only the hotbar and offhand (ReflexActions.lacks), so food in the main inventory is food the body
+// cannot eat in a fight. Rows with no slot facts count as in reach.
 const outOfReach = item => item.slot !== 'mainhand' && item.slot !== 'offhand'
 	&& (item.hotbar === false || Number.isInteger(item.slot) && item.slot >= 9 && item.hotbar !== true);
 
-// The default eat reflex does not top up (hunger 14+) on these, or on a golden apple above health 8 (ReflexActions.topUpLacks,
-// both arms), so food like this in the hotbar does not put food in its reach.
+// The default eat reflex does not top up (hunger 14+) on these, or on a golden apple above health 8 (ReflexActions.topUpLacks),
+// so food like this in the hotbar does not put food in its reach.
 const TOP_UP_SKIPPED = /^minecraft:(rotten_flesh|spider_eye|poisonous_potato|pufferfish|suspicious_stew|chorus_fruit|chicken)$/;
 const HEALING_FOOD = /^minecraft:(enchanted_)?golden_apple$/;
 // Every vanilla item with a food component, as the eat reflex reads them (ReflexActions.Held.food): EDIBLE plus the foods
@@ -459,17 +423,8 @@ function foodSource(o) {
 	return meat ? `obtain ${meat} count ${MEAT} from the animal in view` : null;
 }
 
-/**
- * The usual next step toward beating the game from the player's state, or null without a live sample. observation: the
- * newest live sample; known: plan-checks facts (visited dimensions, lit frames, lava pools, placements); evaluate: the
- * plan-check evaluator (evaluatePlanCheck); memory: scoped, contradiction-aware source facts from LiveTaskViews;
- * foodHandedBack: a food hand-back this life (foodStockHandback) released the cooked-meat stock; woodHandedBack: a wood
- * hand-back this life (woodStockHandback) released the trip's wood step; diedSincePortal: the body died after it last
- * stood in the Nether, or after the portal stage was first seen (a lit frame or a visit), so the kit comes back first.
- */
 // route.forestPearls sends the body into enderman fights only when it is fit for one: health 16+, a sword or axe, food
-// carried or hunger 18+, and iron or better armour worn: a chestplate, or two pieces. 27 Nov model games with blocks
-// counted in place of armour hunted with stone swords and no armour and died 12 times to main's 2 (enderman 4 v 1).
+// carried or hunger 18+, and iron or better armour worn: a chestplate, or two pieces.
 const IRON_ARMOUR = /^minecraft:(iron|diamond|netherite)_(helmet|chestplate|leggings|boots)$/;
 export function forestFit(o, items, count) {
 	const health = o?.player?.health, hunger = o?.player?.foodLevel;
@@ -480,6 +435,10 @@ export function forestFit(o, items, count) {
 	return worn.some(i => i.slot === 'chest') || worn.length >= 2;
 }
 
+/**
+ * The usual next step toward beating the game from the player's state, or null without a live sample. diedSincePortal:
+ * the body died after it last stood in the Nether, or after the portal stage was first seen, so the kit comes back first.
+ */
 export function routeLine({ observation: o = null, known = null, memory = null, foodHandedBack = false, woodHandedBack = false, kitHandedBack = new Set(), diedSincePortal = false, evaluate, instincts = false, environment = process.env } = {}) {
 	if (!live(o) || !Array.isArray(o.inventory?.items) || remembered(o, 'inventory') || known === null || typeof evaluate !== 'function') return null;
 	const items = o.inventory.items.filter(i => i?.count > 0);
@@ -524,8 +483,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 	// Planned only when the route reaches the step: a whole-kit obtain plan per wake is not free.
 	Object.defineProperty(facts, 'tripLogs', { get: () => tripLogs(o, { items: [...kit.items, ...armourForTrip] }) });
 	// kit.tripOverrule: an iron kit obtain down a mine is followed by the kit habit's iron trip (kit-habit.mjs nextKitStep,
-	// topUp), which no line named. The note names it, its price and the skip; it goes after the route's byte cap so a clip
-	// never drops the skip. Price from the 31 games of 6 and 7 Dec: 86 trips, 160 min, 49 of them mined no iron.
+	// topUp), which no line named. The note goes after the route's byte cap so a clip never drops the skip.
 	const tripNote = next => {
 		if (!tripOverruleEnabled(environment) || !kitHabitEnabled(environment) || !ironTripArmourEnabled(environment)) return '';
 		const item = /^obtain ([a-z_]+)/.exec(next)?.[1];
@@ -569,8 +527,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 			`${raw} raw ${meat} held: cook it here, no hunt (food ${facts.foodPoints} points)`);
 	};
 	// portal.door at a lit portal: no floor and no wood errand. Raw meat carried is cooked when a furnace is at hand; with no
-	// food at all, one try at the meat animals already in view (the portal gate caps it at 6 minutes), then the crossing.
-	// A failed cook or hunt (foodHandedBack) lets go at once.
+	// food at all, one try at the meat animals already in view, then the crossing.
 	const doorStock = () => {
 		if (facts.foodHandedBack) return null;
 		if (food > 0) return cookHeldRaw();
@@ -581,7 +538,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		return line(`obtain cooked_${meat} count ${n} using a furnace, taking only the ${animal} in view, before entering the portal`,
 			'no food held: one try at the animals in view, then cross');
 	};
-	// Instincts arm: food first in every dimension (C27), before more resource travel.
+	// Instincts arm: food first in every dimension, before more resource travel.
 	let foodNote = '';
 	if (instincts === true) {
 		const food = items.filter(i => EDIBLE.test(i.itemId ?? ''));
@@ -624,9 +581,8 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		return line('kill the ender_dragon: break the end crystals first', 'in the End');
 	}
 	if (dimension === 'minecraft:the_nether') {
-		// Standing in a warped forest with pearls short, the hunt here comes first: 26 Nov games named the fortress on
-		// 954 of 1,038 pearls-short Nether wakes and walked out of forests after short hunts. The fortress follows.
-		// Only when fit to fight (forestFit): the 26 Nov games that hunted hurt, unarmed or hungry died 4 times to 0.
+		// Standing in a warped forest with pearls short, the hunt here comes first; the fortress follows.
+		// Only when fit to fight (forestFit).
 		if (rodsShort > 0 && blazeSpawnerDistance(o, memory?.known?.sightings ?? []) !== null)
 			return line(`hold the spawner with fight_until for ${rodsPlanned} blaze_rods before switching to pearls`, planFacts);
 		if (pearlsShort > 0 && o.world?.biome === 'minecraft:warped_forest' && o.world?.reducedDebugInfo !== true && getSwitch('route.forestPearls').value && forestFit(o, items, count))
@@ -662,13 +618,10 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		// A death since the visit lost the kit: it comes back before the portal return or the rebuild below.
 		const again = rekit();
 		if (again !== null) return again;
-		// Eyes in hand: no trip back to the Nether until they are set. A player follows the eyes to the stronghold, finds the
-		// portal room and sets every eye before counting what is still short, since a portal often comes with eyes already
-		// set and a found stronghold makes the return a single trip. Eight eyes-to-dragon games (26 Nov): three went back
-		// at 9-11 eyes before seeing the stronghold and one after it (three of the four died in the Nether, none came back with
-		// more); the two that reached the End never turned back.
+		// Eyes in hand: no trip back to the Nether until they are set. A player follows the eyes to the stronghold and sets every
+		// eye before counting what is still short, since a portal often comes with eyes already set.
 		if (EYES_HOLD() && eyesHeld > 0 && (rodsMissing > 0 || pearlsMissing > 0)) {
-			// Hungry or hurt with little food: the search stops on low health, so food comes first, as on the old route.
+			// Hungry or hurt with little food: the search stops on low health, so food comes first.
 			if (foodAdviceNeeded(o) && food < 10) return line(`obtain cooked_beef count ${20 - food} before going on (food ${food}/10)`, eyeFacts);
 			// No stone pickaxe left (worn out): the search digs down through stone, so the pickaxe comes first.
 			const tool = ROUTE.find(row => (row.id === 'wood' || row.id === 'stone') && !done(row));
@@ -707,8 +660,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		if (craft > 0 && !portalOpen) return line(`craft ${craft} spare ender_eyes from the pearls and blaze powder held, then find structure stronghold`, `${eyeFacts}; throws break 1 in 5`);
 		return line(`find structure stronghold follows thrown eyes and digs down; then find block end_portal_frame walks passages; resume after danger${first}`, eyeFacts);
 	}
-	// Round1 games6/8 lit portals, then spent the rest of the game on optional surface preparation; the portal bed is the
-	// one step allowed there, and only from what is in reach.
+	// After a lit portal, the portal bed is the one surface preparation step allowed, and only from what is in reach.
 	if (ok('frame:lit')) {
 		const again = rekit();
 		if (again !== null) return again;
@@ -725,9 +677,8 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		// Checked before lighting too: the sheep or wool in view now may be gone once the portal is lit.
 		const bed = stage.id === 'portal' ? portalBed(o, known, { lit: false }) : null;
 		const [next, why] = bed?.step ? [`before lighting the portal, ${bed.step[0]}`, bed.step[1]] : stage.next(facts);
-		// Food on the way when hungry, once the stone tools are made: a full hunger bar needs no hunt.
-		// Down a mine, food carried is eaten there (the eat reflex) rather than hunted: the hunt is a climb back up, so it is
-		// named only once the food is gone.
+		// Food on the way when hungry, once the stone tools are made. Down a mine, food carried is eaten there (the eat reflex)
+		// rather than hunted: the hunt is a climb back up, so it is named only once the food is gone.
 		const restock = !['food', 'food_stock', 'wood', 'stone'].includes(stage.id) && foodNote === '' && (facts.below ? food === 0 : food < 10) && foodAdviceNeeded(o) ? `; low hunger/health, food ${food} held: obtain cooked_beef on the way` : '';
 		return line(`${next}${restock}`, why) + tripNote(next);
 	}
@@ -741,12 +692,8 @@ function belowGround(o) {
 	return o.world?.dimension === 'minecraft:overworld' && Number.isFinite(at?.y) && at.y < MINE_Y && o.player?.skyOpen !== true;
 }
 
-// The iron kit the portal route still needs from what is held: an iron pickaxe (3 iron), a shield (1), two buckets (3
-// each, a filled one counts; none once a frame's 10 obsidian is carried) and flint and steel (1).
-// Armour the route makes after the kit: the chestplate and boots, 8 of 20 armour points for 12 iron (a helmet gives the
-// boots' 2 points for 5 iron), in the kit habit's own order of points per iron (kit-habit.mjs ARMOUR). The kit habit
-// spends only iron beyond the kit's 11 and the trip mined exactly that, so no armour ever came: the iron-kit room's 26
-// lanes wore none in 55 min, and the day's from-scratch games died at night with none.
+// Armour the route makes after the kit: the chestplate and boots, in the kit habit's own order of points per iron
+// (kit-habit.mjs ARMOUR). The kit habit spends only iron beyond the kit's 11, so armour needs its own step.
 export const KIT_ARMOUR = Object.freeze([
 	{ id: 'iron_chestplate', slot: 'chest', iron: 8, part: /^minecraft:[a-z_]+_chestplate$/ },
 	{ id: 'iron_boots', slot: 'feet', iron: 4, part: /^minecraft:[a-z_]+_boots$/ },
@@ -760,16 +707,15 @@ export function kitLeft(count) {
 	const buckets = count(/^minecraft:obsidian$/) >= 10 ? 0 : Math.max(0, 2 - count(/^minecraft:(bucket|water_bucket|lava_bucket)$/));
 	if (buckets > 0) items.push({ id: 'bucket', count: count(/^minecraft:bucket$/) + buckets, iron: 3 * buckets, name: `${buckets} bucket${buckets > 1 ? 's' : ''} ${3 * buckets}` });
 	if (!count(/^minecraft:flint_and_steel$/)) items.push({ id: 'flint_and_steel', count: 1, iron: 1, name: 'flint_and_steel 1' });
-	// Armour is not in the trip: mining its 12 iron with the kit's 11 held the iron pickaxe back (19 to 11 of 26 lanes,
-	// median 18.6 to 29.2 min). It is its own step once the kit is made (the armour row).
+	// Armour is not in the trip: mining its 12 iron with the kit's 11 held the iron pickaxe back. It is its own step once the
+	// kit is made (the armour row).
 	const other = items.reduce((n, item) => n + item.iron, 0);
 	return { items, iron: other, other, parts: items.map(item => item.name).join(', ') };
 }
 
 
 // Logs the rest of the kit still takes from what is held, by obtain's own planner over the whole kit at once: sticks, the
-// shield's planks, a table when none is carried, and plank fuel for smelting its iron unless coal is held or in view. The
-// next pickaxe's sticks stay kept back as obtain keeps them (keepPickaxeMakings).
+// shield's planks, a table when none is carried, and plank fuel for smelting its iron unless coal is held or in view.
 function tripLogs(o, kit) {
 	if (kit.items.length === 0) return 0;
 	try {

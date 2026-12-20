@@ -17,7 +17,6 @@ test('damaging projectile warnings return a blocking tool to the model', () => {
 	assert.equal(nativeSteerInterruption({ observation: { incomingProjectiles: [row] } }), null);
 });
 
-// A11 C1/D1/F1: ghast and blaze fireballs and skeleton arrows were ordinary, so a blocking wait sat through them.
 test('a new damaging flight of any kind is urgent attention; harmless or already-reported flights stay ordinary', () => {
 	for (const type of ['minecraft:arrow', 'minecraft:fireball', 'minecraft:small_fireball', 'minecraft:trident']) {
 		for (const fresh of [{ new: true }, { imminentNew: true }]) {

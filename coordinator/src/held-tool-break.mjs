@@ -1,7 +1,5 @@
-// A held tool breaking is something a player sees and hears (the break sound and particles, the hand going empty). The
-// observation has no break event, so it is read from two consecutive inventories: a damageable stack in a hand at its last
-// uses is gone from that hand, and from the inventory, while the selected hotbar slot stayed the same. The facts name what
-// broke and the tools of the same kind still held; they never choose one.
+// The observation has no break event, so a held tool breaking is read from two consecutive inventories: a damageable stack
+// in a hand at its last uses is gone from that hand, and from the inventory, while the selected hotbar slot stayed the same.
 
 /** One mining block or hit costs one or two uses, and a result is published after every action. */
 const LAST_USES = 3;

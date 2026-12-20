@@ -5,9 +5,7 @@ import { PROVIDER_REGISTRY } from './provider-registry.mjs';
 
 /**
  * Finds which provider CLIs this machine has, which account each is signed in to, and which models, reasoning
- * levels and speed tiers each offers. Installed/version/signed-in come from the provider CLI health probe; the
- * account comes from each CLI's own status command; models come from the provider catalogs (Codex model/list,
- * Claude's stored list). Nothing here starts a model call.
+ * levels and speed tiers each offers. Nothing here starts a model call.
  */
 
 export const DEFAULT_DISCOVERY_INTERVAL_MS = 10 * 60_000;

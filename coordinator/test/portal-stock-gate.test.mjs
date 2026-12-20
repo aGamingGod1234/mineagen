@@ -5,9 +5,8 @@ import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { immutableGoalSpec } from './fixtures/dynamic-main-fixture.mjs';
 
-// stock.portalGate: room ai-stock-portal of 26 Nov, an on-arm bot saw "obtain cooked_porkchop count 9 ... before entering
-// the portal (food 126/256)" and walked into the portal with 8 steaks. A walk into the portal while the route still asks
-// for the stock now runs that obtain instead, twice per life at most.
+// stock.portalGate: a walk into the portal while the route still asks for the stock runs that obtain instead, twice per
+// life at most.
 
 const record = { agentId: 'stock-gate', provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', goalRevision: 1 };
 const PORTAL = { dimension: 'minecraft:overworld', x: 104, y: 64, z: 695, lit: true };
@@ -115,7 +114,6 @@ test('two searches that find no food release the portal until the next life', as
 });
 
 test('after a death, a walk the Nether kit check passed is not turned again for food; the first trip and wood still are', async t => {
-	// #336: the kit check passed a walk at 128 points, then the stock gate turned the same walk for another hunt.
 	const o = sample();
 	o.sighted = { portalFrames: [PORTAL] };
 	o.inventory.items = [...Object.entries({ head: 'iron_helmet', chest: 'iron_chestplate', legs: 'iron_leggings', feet: 'iron_boots', offhand: 'shield' })
@@ -124,7 +122,7 @@ test('after a death, a walk the Nether kit check passed is not turned again for 
 	await food.step(walk(104.5, 695.5));
 	assert.equal(food.walksToPortal(), 1);
 	assert.equal(food.traces.some(row => row.event === 'native_portal_stock_turned'), false);
-	// The first trip's 256-point floor turns the walk as before (#287 raised the food carried into the first trip).
+	// The first trip's 256-point floor turns the walk.
 	const first = await harness(t, { observation: () => structuredClone(o), stock: () => ({ ...STOCK, floor: 256 }) });
 	const turnedFirst = await first.step(walk(104.5, 695.5));
 	assert.equal(first.walksToPortal(), 0);
@@ -133,7 +131,7 @@ test('after a death, a walk the Nether kit check passed is not turned again for 
 	const turned = await wood.step(walk(104.5, 695.5));
 	assert.equal(wood.walksToPortal(), 0);
 	assert.equal(turned.stockedTool?.arguments.item, 'log');
-	// The kit short of food still turns the walk itself (its own obtain), as before.
+	// The kit short of food still turns the walk itself (its own obtain).
 	o.inventory.items[5].count = 2;
 	const short = await harness(t, { observation: () => structuredClone(o) });
 	const kit = await short.step(walk(104.5, 695.5));
@@ -142,8 +140,6 @@ test('after a death, a walk the Nether kit check passed is not turned again for 
 });
 
 test('a kit check that let go still short of food after two failed hunts does not skip the 128-point stock gate', async t => {
-	// Codex review on #363: the shortage release returned the same "kit ready" as a met check, so a stock step re-armed by
-	// an animal in view was skipped and the body walked in short.
 	const o = sample();
 	o.sighted = { portalFrames: [PORTAL] };
 	o.inventory.items = [...Object.entries({ head: 'iron_helmet', chest: 'iron_chestplate', legs: 'iron_leggings', feet: 'iron_boots', offhand: 'shield' })
@@ -163,7 +159,7 @@ test('a walk into the lit portal below the minimum runs the stock obtain instead
 	assert.match(result.stockedFirst, /^Stock first at the portal: obtain cooked_porkchop count 9 /);
 	assert.equal(h.traces.filter(row => row.event === 'native_portal_stock_turned').length, 1);
 	assert.ok(h.commands.some(row => row.type === 'action_command'), 'the obtain sent its own body steps');
-	// The planner's lease was sized for the walk; the room's turned obtains were cancelled 20 s in until it was extended.
+	// The planner's lease was sized for the walk; it is extended so the turned obtain is not cancelled.
 	assert.ok(h.leases.some(ms => ms >= 360_000), JSON.stringify(h.leases));
 	// The food hand-back reads the obtain that ran; the model is not shown it.
 	assert.equal(result.stockedTool?.kind, 'obtain');
@@ -197,8 +193,6 @@ test('a walk elsewhere, a met minimum and the off arm all walk as asked', async 
 });
 
 test('the floor\'s look-for step at the portal gives the gate the meat held, and a short gate hunt lets the next walk in', async () => {
-	// Room ai-stock-portal-25, 27 Nov: on-arm bots walked in at 158 and 237 of 256 under "look for cows/pigs/sheep/chickens
-	// nearby", a step that named no item for the gate; and a gate hunt that came back short did not release the step.
 	const spec = immutableGoalSpec('beat the game', { type: 'entity_killed_by_agent', entityType: 'minecraft:ender_dragon', afterGoalStart: true });
 	const r = { agentId: 'stock-view', currentGoal: 'beat the game', currentGoalSpec: spec, goalRevision: 1 };
 	const views = new LiveTaskViews();
@@ -214,8 +208,7 @@ test('the floor\'s look-for step at the portal gives the gate the meat held, and
 });
 
 test('the re-kit after a death holds the walk back for food, not for the rest of the kit', async () => {
-	// Review of PR 287: the re-kit asks for the food minimum "before going back", which the gate did not read, so a
-	// respawned bot could walk into the Nether short.
+	// The re-kit asks for the food minimum "before going back"; the gate reads it.
 	const spec = immutableGoalSpec('beat the game', { type: 'entity_killed_by_agent', entityType: 'minecraft:ender_dragon', afterGoalStart: true });
 	const r = { agentId: 'stock-rekit', currentGoal: 'beat the game', currentGoalSpec: spec, goalRevision: 1 };
 	const it = (id, count = 1) => ({ itemId: `minecraft:${id}`, count });

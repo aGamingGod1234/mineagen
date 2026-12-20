@@ -515,7 +515,7 @@ test('a stale bell row in a newer sample does not revive a bell withdrawn by lat
 	assert.deepEqual(whats(50), ['minecraft:bell'], 'a newer crosshair hit still revives it');
 });
 
-// Live run 2: no plan, strip mining with a stone pickaxe, memory full but never shown.
+// A live run: no plan, strip mining with a stone pickaxe, memory full but never shown.
 
 const run2 = { agentId: 'run2', currentGoal: 'beat the game.', goalRevision: 1, provider: 'codex', model: 'm', reasoningEffort: 'low' };
 const run2Sample = (at, items, extra = {}) => ({ ready: true, observedAtEpochMs: at, position: { x: 76, y: 16, z: -640 }, player: { dead: false },

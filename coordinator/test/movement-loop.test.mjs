@@ -7,7 +7,7 @@ import { FakePlanner, eventually, start, resolveNativeSteerInput } from './fixtu
 
 const cells = (...points) => points.map(([x, z]) => `${x},64,${z}`);
 const square = [[1.5, 0.5], [1.5, 1.5], [0.5, 1.5], [0.5, 0.5]];
-// The body's own ground walk, and the impulse a hit leaves in the sample that reports it (as in the skeleton capture).
+// The body's own ground walk, and the impulse a hit leaves in the sample that reports it.
 const walking = { velocity: { x: 0.1, y: -0.078, z: 0 }, onGround: true };
 const impulse = { velocity: { x: 0.3, y: 0.36, z: 0.3 } };
 
@@ -95,7 +95,7 @@ test('being knocked back and forth between two blocks by hits is not a movement 
 		let at = 1_000;
 		for (let hit = 0; hit < 8; hit += 1) {
 			const [from, to] = hit % 2 === 0 ? [0.4, 1.6] : [1.6, 0.4];
-			// The damage tick still shows the old block; the shove shows in the next sample, as in the skeleton capture.
+			// The damage tick still shows the old block; the shove shows in the next sample.
 			await run.observe(at += 2_000, from, 0.5, 17, 'mob_attack by zombie');
 			await run.observe(at + 300, to, 0.5, 17, 'mob_attack by zombie');
 			await run.observe(at + 1_500, to, 0.5, 20);

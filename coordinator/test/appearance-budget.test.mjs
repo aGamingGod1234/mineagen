@@ -98,7 +98,7 @@ function apply(previous, payload) {
 	return observation;
 }
 
-// Frozen reference measurements from 9d44450c and Sol's exact custom-name constructors.
+// Frozen reference measurements.
 const baseline = { 4: [6144, 1200, 2520, 1200, 1200, 2511], 8: [7084, 1200, 3465, 1200, 1200, 3451], 16: [8960, 1200, 5358, 1200, 1200, 5325] };
 for (const count of [4, 8, 16]) test(`${count} named hostile endermen fit base across fresh, stable, moving, transition, cleared and reacquired wakes`, t => {
 	t.mock.method(Date, 'now', () => 1791849600000);
@@ -110,9 +110,8 @@ for (const count of [4, 8, 16]) test(`${count} named hostile endermen fit base a
 		assert.ok(Buffer.byteLength(encoded) <= baseline[count][stage], `stage ${stage}: ${Buffer.byteLength(encoded)} > ${baseline[count][stage]} base bytes`);
 		previous = apply(previous, decode(encoded));
 		const rawFacts = decode(raw);
-		// Encoding projects HUD facts into independent observation sections (menu-danger); stack fingerprints and
-		// own-inventory menu slots are named for inspect instead of repeated; item tags are listed once per itemId and
-		// measured distances/velocity show 3 decimals.
+		// Encoding projects HUD facts into independent observation sections; stack fingerprints and own-inventory menu slots
+		// are named for inspect instead of repeated; item tags are listed once per itemId.
 		assert.deepEqual(expand(previous), roundModelNumbers(presentItemTags(presentRequestableInventoryDetail({ ...(rawFacts.hud ?? {}), ...rawFacts.observation }))), `stage ${stage}: exact retained facts`);
 		assert.equal(previous.entities.length, count);
 		for (const row of expand(previous).entities) assert.deepEqual(row.appearance, observation.entities.find(source => source.uuid === row.uuid).appearance);

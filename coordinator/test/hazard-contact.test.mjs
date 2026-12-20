@@ -89,7 +89,7 @@ test('only a lava or fire contact event carries the hazard line, and it never sa
 	const generic = 'Update. Use fresh facts for the goal. Keep authorised routines; answer program decisions.';
 	// Keep the contact line within its original absolute byte budget, even when the generic line gets shorter.
 	assert.ok(Buffer.byteLength(HAZARD_CONTACT_INSTRUCTION) <= 239);
-	// Live d8-nether-a/b: a blaze fireball's fire block under the feet is not lava; its line names the fire block.
+	// A blaze fireball's fire block under the feet is not lava; its line names the fire block.
 	const inFire = { player: { ...inLava.player, inLava: false, hazard: 'fire', onFire: true, harm: { source: 'minecraft:in_fire', ongoing: true, exits: EXITS } } };
 	for (const trigger of ['fire', 'damage', 'threat']) {
 		const input = buildNativeEventInput({ currentGoal: 'Find a fortress.' }, { event: 'observation', trigger, observation: inFire });
@@ -137,8 +137,6 @@ test('mine accepts acceptLavaRisk without growing its schema', () => {
 	assert.equal(normalizeMinecraftToolCall('mine', { x: 1, y: 70, z: 0, expectedBlockId: 'minecraft:netherrack' }).arguments.acceptLavaRisk, undefined);
 	assert.throws(() => validateAction({ type: 'break_block', x: 1, y: 70, z: 0, expectedBlockId: 'minecraft:netherrack', timeoutMs: 15_000, acceptLavaRisk: 'yes' }));
 	const mine = MINECRAFT_DYNAMIC_TOOLS.find((tool) => tool.name === 'mine');
-	// Measured on main c6327e81: 1,090 bytes. The new field is paid for by trimming the description.
-	// 1,081 -> 1,271: vein:true and maxBlocks (mine_vein), a whole tree or ore vein in one call instead of one per block.
 	assert.ok(Buffer.byteLength(JSON.stringify(mine)) <= 1_271, 'mine schema bytes must not grow');
 });
 
@@ -184,7 +182,6 @@ const lava = (eventSequence) => ({ agentId: 'agent-a', payload: { goalRevision: 
 	observation: { player: { x: 0, y: 66, z: 0, health: 14, fire: true, inLava: true, hazard: 'lava', fireTicks: 300, exits: EXITS } } } });
 const dry = (eventSequence) => ({ agentId: 'agent-a', payload: { goalRevision: 1, eventSequence, observation: { player: { x: 0, y: 66, z: 2, inLava: false } } } });
 
-// Whole-stack review b1: an older folded hit must not overwrite the later contact on reissue.
 test('folded arrow hit then lava contact: reissued turn shows the latest lava facts', async () => {
 	const { planner, traces, run } = await launch({ fixedClock: true });
 	try {
@@ -302,8 +299,7 @@ test('magma damage during a model call steers and never cancels', async () => {
 	}
 });
 
-// Integration with q-danger: a lava hit folded while a tool ran is flushed when the model asks for its next tool, so it
-// rides on that tool's result. Cancelling there would throw away a call that already reached a tool boundary.
+// Cancelling there would throw away a call that already reached a tool boundary.
 test('a folded lava hit flushed at a tool boundary steers and never cancels', async () => {
 	const { planner, traces, run } = await launch({ holdToolInFirstTurn: true });
 	try {
@@ -354,8 +350,8 @@ for (const observedFirst of [true, false]) {
 	});
 }
 
-// d24, q-km92y2 (Sol, 419cfd23): player.lavaFlow named the flow 2.95 s before contact, classified as ordinary attention
-// while the model sat in a 4.5 s call; the contact reissue came with 16 HP left and 2.5 s to live.
+// player.lavaFlow named the flow 2.95 s before contact, classified as ordinary attention while the model sat in a
+// 4.5 s call.
 const FLOW = { from: '-11,-51,97', at: '-9,-51,97', inS: 3 };
 const flowing = (eventSequence, lavaFlow = FLOW) => ({ agentId: 'agent-a', payload: { goalRevision: 1, eventSequence, attention: true, changedFacts: ['blocks.-11,-51,97'],
 	observation: { player: { x: -8.3, y: -52, z: 97.5, health: 20, inLava: false, lavaFlow } } } });

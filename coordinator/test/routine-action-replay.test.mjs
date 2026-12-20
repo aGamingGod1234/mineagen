@@ -15,9 +15,7 @@ const config = {
 const payloadOf = input => decodeModelFacts(JSON.parse(encodeNativeEventInput(input).split('\n')[1]));
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
 
-// Derived contract variants of the recorded low-health moment. The source observations
-// remain immutable in the fixture. Only the declared state below changes, with the
-// observed action handle replaced by the handle emitted by real tool execution.
+// Derived contract variants of the recorded low-health moment; the source observations remain immutable in the fixture.
 const variants = [
 	{ id: 'routine-travel-damage', type: 'navigate_to' },
 	{ id: 'routine-fight-damage', type: 'fight_target' },

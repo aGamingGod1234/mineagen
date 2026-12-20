@@ -1,6 +1,5 @@
-// One line of what a player sees in the first second after a dimension change: the portal behind them (the way
-// back), the nearest seen lava, an open drop beside the feet and hostile mobs in view. Only observed facts; it names
-// no response. It rides on the wake that first reports the dimension change (the changed line), nowhere else.
+// One line of what a player sees in the first second after a dimension change: the portal behind them, the nearest seen
+// lava, an open drop beside the feet and hostile mobs in view. It rides on the wake that first reports the change.
 
 const LAVA_RANGE = 16;
 const HOSTILE_RANGE = 32;

@@ -30,8 +30,7 @@ const WOOL = /^minecraft:(\w+)_wool$/;
 
 /**
  * A bed for the Overworld portal from what is in reach right now, never from a search: a bed held or in view, or one
- * colour of wool reaching 3 from wool held, wool blocks in view and adult unsheared sheep in view (one wool each; a sheep
- * of unknown colour does not count). Unlike quickBedSource, a portal in view does not hide it.
+ * colour of wool reaching 3 from wool held, wool blocks in view and adult unsheared sheep in view.
  * Returns { kind: 'held', itemId } | { kind: 'seen', block } | { kind: 'wool' | 'gather', colour, held, blocks, sheep } | null.
  */
 export function portalBedSource(o) {

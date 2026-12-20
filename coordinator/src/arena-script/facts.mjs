@@ -18,10 +18,8 @@ let deepestFact = -1;
 const PROJECTIONS = new WeakMap();
 // Whether a validated subtree projects without the player/inventory context (no nested "world" record to mask).
 const CONTEXT_FREE = new WeakMap();
-// Observation facts include geometry and derived position/menu aliases. Their
-// structural allowance follows the existing bounded fact-byte envelope, rather
-// than the smaller limits for arbitrary script-authored values. Only this
-// module's validated, immutable trees receive the unforgeable fast-path brand.
+// Observation facts include geometry and derived position/menu aliases, so their structural allowance follows the
+// bounded fact-byte envelope rather than the smaller limits for script-authored values.
 const TRUST_LIMITS = Object.freeze({ depth: 256, nodes: MAX_LINE_BYTES * 2, keys: MAX_LINE_BYTES * 2, stringBytes: 16_384, factBytes: MAX_LINE_BYTES * 2, arrayLength: 256 });
 const EMPTY_FACT_STATS = Object.freeze({ nodes: 0, keys: 0, bytes: 0, depth: -1 });
 
@@ -114,10 +112,8 @@ export function createInterpreterFacts(observation = {}, previousFacts = null) {
 		world: freezeRecord({ items: worldItems, entities: worldEntities, blocks: worldBlocks, state: worldState, menu }),
 		inventory: freezeRecord({ items: inventoryItems, tagCounts: inventoryTagCounts, state: inventoryState }),
 	});
-	// Every subtree above is this module's own validated, frozen copy (or an equal one reused from the previous facts),
-	// so it is not copied and validated a second time. Only the depth differs: each copy counted from its own root,
-	// while a whole-tree copy counts from this one. A tree past that limit still takes the copy, which throws as before.
-	// (Fixed containers reach depth 4: a row's tags and position.)
+	// Every subtree above is this module's own validated, frozen copy, so it is not copied again.
+	// A tree past the depth limit still takes the copy, which throws.
 	if (deepestFact > TRUST_LIMITS.depth) copyFactData(validated, 'interpreter facts');
 	return projectFactTree(validated, previous);
 }
@@ -167,10 +163,8 @@ function projectFactTree(data, previousFacts) {
 }
 
 /**
- * The same projection as projectValidatedData over the whole tree, one domain at a time with the context that walk
- * gives it: the root's reduced flag, the inventory's own, and the raw player and inventory as context. A domain whose
- * validated input is the very one the previous facts projected, in the same context, keeps that projection. The world
- * state changes with every sample's clock, so it is always projected.
+ * projectValidatedData over the whole tree, one domain at a time. A domain whose validated input and context are the
+ * previous facts' keeps that projection; the world state changes with every sample's clock, so it is always projected.
  */
 function projectDomains(data, memo, rootReduced) {
 	const world = { reduced: rootReduced || data.world.state?.reducedDebugInfo === true, player: data.player, inventory: data.inventory };
@@ -237,7 +231,7 @@ function projectValidatedData(value, context, kind = '') {
 	const inventoryContext = value.inventory ?? context.inventory;
 	const entryContext = reduced === context.reduced && playerContext === context.player && inventoryContext === context.inventory
 		? context : { reduced, player: playerContext, inventory: inventoryContext };
-	// Built in key order without the hidden clock fields, which were projected and then deleted before: the same record.
+	// Built in key order without the hidden clock fields.
 	const built = Object.create(null);
 	for (const key of Object.keys(value)) {
 		if (HIDDEN_CLOCK_FIELDS.has(key)) continue;
@@ -256,7 +250,7 @@ function projectValidatedData(value, context, kind = '') {
 			const maximum = Number.isFinite(original.maxAir) && original.maxAir > 0 ? original.maxAir : 300;
 			const bubbles = Math.max(0, Math.min(10, Math.ceil((original.air - 2) * 10 / maximum)));
 			if (original.underWater === true || original.air < maximum) record.airBubbles = bubbles;
-			// Preserve the legacy guard API as HUD-derived coarse ticks, never the hidden air counter.
+			// Preserve the guard API's air as HUD-derived coarse ticks, never the hidden air counter.
 			record.air = bubbles * 30;
 		}
 		if (Array.isArray(original.effects)) record.effects = original.effects;
@@ -512,7 +506,7 @@ function freezeRecord(values) { return Object.freeze(Object.assign(Object.create
 
 /**
  * reuseEqual against the validated input the previous facts were projected from, so an unchanged domain keeps its
- * projection, else against the previous public facts as before.
+ * projection, else against the previous public facts.
  */
 function reuseDomain(previousPublic, previousInput, next) {
 	const reused = previousInput === undefined ? next : reuseEqual(previousInput, next);

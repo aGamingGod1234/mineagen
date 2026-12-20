@@ -6,11 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 await privateModule(import.meta.url, { suppliedBy: process.env.DECISION_EVAL_FIXTURE_DIR });
 
-// Consistency invariants for the decision-eval train fixtures (q8 review P2-4). An observation states the inventory
-// several times over (items, held item, tag counts, the inventory menu page, hotbar flags) and entities with a
-// position and a box. A derived case edits recorded state, so every restatement the edit touches must still agree, in
-// the case observation and in every earlier observation. Real recorded cases must pass the same rules.
-// DECISION_EVAL_FIXTURE_DIR points the checks at another train directory (for example an older corpus).
+// Consistency invariants for the decision-eval train fixtures: a derived case edits recorded state, so every restatement
+// the edit touches must still agree. DECISION_EVAL_FIXTURE_DIR points the checks at another train directory.
 
 const trainDir = process.env.DECISION_EVAL_FIXTURE_DIR
 	?? privateInput('coordinator/test/fixtures/decision-eval/train');
@@ -159,8 +156,7 @@ test('the checks catch the contradictions the review found', () => {
 
 
 // Vitals restated in one observation: air and its seconds (the game reports airSecondsLeft = air / 20 only under water),
-// bounded health, food and saturation. Between observations at most 5 s apart, air never drops while above water and
-// drains at most 20 per second while under water.
+// bounded health, food and saturation.
 export function vitalsContradictions(o) {
 	const p = o.player ?? {};
 	const problems = [];
