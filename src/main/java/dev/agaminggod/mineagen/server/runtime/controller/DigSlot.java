@@ -1,5 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import java.util.HashMap;
+import java.util.Map;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -10,7 +12,8 @@ import net.minecraft.world.item.ItemStack;
  * player gets back what it held, the way a player swaps back to the sword after mining through:
  * <ul>
  * <li>an item that a pickaxe from the main inventory pushed out of its hotbar slot is swapped back into that slot,
- * while the slot still holds what travel brought there (or nothing, if that pickaxe broke);</li>
+ * while the slot still holds what travel brought there, or nothing if that pickaxe broke, or, once it broke, only
+ * items the dig picked up since (they move to the item's old main-inventory slot);</li>
  * <li>the selection returns to the slot held before the first dig switch, while it is still travel's own choice.</li>
  * </ul>
  * A fight, a reflex or the model that changed either in between keeps its change.
@@ -27,10 +30,15 @@ final class DigSlot {
 	private int home = -1;
 	private ItemStack displaced = ItemStack.EMPTY;
 	private Item brought;
+	/** Item counts across the whole inventory at travel's first dig switch: what the player carried before travel dug. */
+	private Map<Item, Integer> before = Map.of();
 
 	/** Travel is about to switch slots to dig; the first switch since the last put-back remembers the held slot. */
 	void switching(Inventory inventory) {
-		if (held < 0) held = inventory.getSelectedSlot();
+		if (held < 0) {
+			held = inventory.getSelectedSlot();
+			before = counts(inventory);
+		}
 	}
 
 	/**
@@ -62,7 +70,7 @@ final class DigSlot {
 		boolean gave = false;
 		if (home >= 0 && !displaced.isEmpty()) {
 			ItemStack now = inventory.getItem(home);
-			if ((now.isEmpty() || now.getItem() == brought) && !ItemStack.matches(now, displaced)) {
+			if ((now.isEmpty() || now.getItem() == brought || pickedUpAfterBreak(inventory, now)) && !ItemStack.matches(now, displaced)) {
 				for (int slot = 9; slot < 36; slot++) {
 					if (ItemStack.matches(inventory.getItem(slot), displaced)) {
 						gave = swap.swap(slot, home);
@@ -81,6 +89,28 @@ final class DigSlot {
 		home = -1;
 		displaced = ItemStack.EMPTY;
 		brought = null;
+		before = Map.of();
 		return gave;
+	}
+
+	/**
+	 * The slot holds a stack only travel's dig can have put there: the pickaxe it brought is gone from the whole inventory
+	 * (it broke), and every item of that stack is new since the first dig switch (picked up while digging). A stack the
+	 * model or a fight moved there from elsewhere in the inventory was already counted, so it stays.
+	 */
+	private boolean pickedUpAfterBreak(Inventory inventory, ItemStack now) {
+		if (brought == null) return false;
+		Map<Item, Integer> current = counts(inventory);
+		if (current.getOrDefault(brought, 0) > 0) return false;
+		return current.getOrDefault(now.getItem(), 0) - before.getOrDefault(now.getItem(), 0) >= now.getCount();
+	}
+
+	private static Map<Item, Integer> counts(Inventory inventory) {
+		Map<Item, Integer> counts = new HashMap<>();
+		for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+			ItemStack stack = inventory.getItem(slot);
+			if (!stack.isEmpty()) counts.merge(stack.getItem(), stack.getCount(), Integer::sum);
+		}
+		return counts;
 	}
 }

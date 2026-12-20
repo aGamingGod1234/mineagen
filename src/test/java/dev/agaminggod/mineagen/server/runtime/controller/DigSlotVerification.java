@@ -31,7 +31,7 @@ public final class DigSlotVerification {
 		Inventory inventory = inventory();
 		Map<Holder.Reference<Item>, DataComponentMap> bindings = new LinkedHashMap<>();
 		try {
-			for (Item item : List.of(Items.IRON_SWORD, Items.IRON_PICKAXE, Items.STONE_PICKAXE)) bind(item, bindings);
+			for (Item item : List.of(Items.IRON_SWORD, Items.IRON_PICKAXE, Items.STONE_PICKAXE, Items.NETHERRACK)) bind(item, bindings);
 			verifySelection(inventory);
 			verifyBackpackPickaxe(inventory);
 		} finally {
@@ -140,6 +140,36 @@ public final class DigSlotVerification {
 				"after a spare pickaxe took over the slot the sword still comes back");
 		inventory.setItem(BACKPACK_PICK, ItemStack.EMPTY);
 		inventory.setItem(SPARE_PICK, ItemStack.EMPTY);
+
+		// The pickaxe broke and the emptied slot filled with a block the bot then picked up while digging on by hand: the
+		// sword still comes back, and the picked-up block moves to the sword's old main-inventory slot.
+		backpackDig(inventory, dig, swap);
+		inventory.setItem(SWORD, new ItemStack(Items.NETHERRACK));
+		check(dig.restore(inventory, swap) && inventory.getItem(SWORD).is(Items.IRON_SWORD) && inventory.getItem(BACKPACK_PICK).is(Items.NETHERRACK)
+				&& inventory.getSelectedSlot() == SWORD, "after the pickaxe broke a block picked up into its slot moves out and the sword comes back");
+
+		// The pickaxe broke, but the block now in the slot was carried before the dig (the model moved it there): it stays.
+		inventory.clearContent();
+		inventory.setItem(SWORD, new ItemStack(Items.IRON_SWORD));
+		inventory.setItem(BACKPACK_PICK, new ItemStack(Items.IRON_PICKAXE));
+		inventory.setItem(SPARE_PICK, new ItemStack(Items.NETHERRACK));
+		inventory.setSelectedSlot(SWORD);
+		dig.switching(inventory);
+		swap.swap(BACKPACK_PICK, SWORD);
+		dig.swapped(inventory, BACKPACK_PICK, SWORD);
+		dig.chose(SWORD);
+		inventory.setItem(SWORD, inventory.getItem(SPARE_PICK));
+		inventory.setItem(SPARE_PICK, ItemStack.EMPTY);
+		check(!dig.restore(inventory, refused) && inventory.getItem(SWORD).is(Items.NETHERRACK) && inventory.getItem(BACKPACK_PICK).is(Items.IRON_SWORD),
+				"a block carried before the dig and moved into the slot stays");
+
+		// A new block in the slot while the brought pickaxe is still in the inventory (the model moved it): nothing is swapped.
+		backpackDig(inventory, dig, swap);
+		inventory.setItem(SPARE_PICK, inventory.getItem(SWORD));
+		inventory.setItem(SWORD, new ItemStack(Items.NETHERRACK));
+		check(!dig.restore(inventory, refused) && inventory.getItem(SWORD).is(Items.NETHERRACK) && inventory.getItem(BACKPACK_PICK).is(Items.IRON_SWORD),
+				"a new block beside a pickaxe that did not break stays");
+		inventory.clearContent();
 
 		// Something else put a different item into that hotbar slot: it stays, and the sword stays where it is.
 		backpackDig(inventory, dig, swap);
