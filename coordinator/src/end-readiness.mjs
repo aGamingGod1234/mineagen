@@ -1,7 +1,5 @@
-// End readiness (late-game wall, order 11b): what the End fight wants carried, and the fixes in reach now. A note on the
-// route line, never its head: no fresh game ever carried a bow into the End, and staged End starts died to breath and
-// falls. Only fixes whose inputs are held or in view are named (the in-reach gate); an obtain of a kit item that handed
-// back this life drops that fix (the release), so the note never holds the route.
+// End readiness: what the End fight wants carried, and the fixes in reach now. A note on the route line, never its head.
+// Only fixes whose inputs are held or in view are named; a fix whose obtain handed back this life is dropped.
 
 const id = value => String(value ?? '').replace(/^minecraft:/, '');
 const ARMOUR_SLOTS = new Set(['head', 'chest', 'legs', 'feet']);
@@ -41,8 +39,7 @@ export const END_HOTBAR_KEEP = /_pickaxe$|_sword$|_axe$|_shovel$|shield$|bucket$
 
 /**
  * The select_tool move that puts a water bucket from slots 9-35 on the hotbar, or null when one is already in reach,
- * none is held or no slot can take it. Never the selected slot; an empty slot first, then a junk item, then any item
- * the keep pattern does not protect.
+ * none is held or no slot can take it. Never the selected slot.
  */
 export function bucketHotbarMove(o, { keep = END_HOTBAR_KEEP, junk = [] } = {}) {
 	const where = waterBucketPlace(o);

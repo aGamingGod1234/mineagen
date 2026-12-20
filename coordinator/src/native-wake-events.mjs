@@ -37,10 +37,8 @@ export function owedWakeEvents(request) {
 	return eventsOf(request);
 }
 
-// A merge changes the wake boundary, not which facts are owed. Keep each original envelope until the
-// containing request is delivered. Identical envelopes can recur when a rejected delivery is requeued.
-// Only a routine heartbeat (no attention: event and trigger 'observation') is owed solely for its retained failure.
-// Every attention envelope, urgent or not (low health, healing, threats, sightings), keeps its own facts.
+// A merge changes the wake boundary, not which facts are owed. Only a routine heartbeat (no attention: event and trigger
+// 'observation') is owed solely for its retained failure; every attention envelope keeps its own facts.
 function failureOnlyKey(event) {
 	const last = event?.observation?.lastResult;
 	if (event?.event !== 'observation' || event.trigger !== 'observation' || event.dangerSummary !== undefined
