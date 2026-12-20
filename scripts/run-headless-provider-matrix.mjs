@@ -207,9 +207,14 @@ export async function runMatrix(options) {
 				coordinator = start(process.execPath, [path.join(coordinatorRoot, 'coordinator/src/dynamic-main.mjs'), '--config', configFile], path.join(coordinatorRoot, 'coordinator'), path.join(directory, 'traces/dynamic'), env);
 				const prepareSpawn = async () => {
 					// The spawn is read only after the server saves: level.dat holds the blank spawn (0, 0, 0) until just after "Done".
-					const rcon = new HeadlessRconClient({ port: ports.rcon, password: secret });
+					// RCON opens just after "Done": retry a refused connection for a few seconds rather than fail the start.
+					let rcon;
+					for (const deadline = Date.now() + 15_000; ; await sleep(250)) {
+						rcon = new HeadlessRconClient({ port: ports.rcon, password: secret });
+						try { await rcon.connect(); break; }
+						catch (e) { await rcon.close().catch(() => {}); if (!/ECONNREFUSED/.test(e.message) || Date.now() > deadline) throw e; }
+					}
 					try {
-						await rcon.connect();
 						world.savedSpawn = await readSavedWorldSpawn({ rcon, levelDat: path.join(serverDirectory, worldId, 'level.dat') });
 						world.spawnLoading = await prepareSpawnChunk({ rcon, spawn: scenario.world.spawn.policy === 'surface' ? scenario.world.spawn : world.savedSpawn });
 					} finally { await rcon.close(); }

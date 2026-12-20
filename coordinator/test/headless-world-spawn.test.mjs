@@ -71,3 +71,8 @@ test('spawn read refuses a save the server did not confirm and never reads the f
 		read: async () => { reads++; return saved([modern()]); } }), /did not confirm saving/);
 	assert.equal(reads, 0);
 });
+
+test('spawn read refuses the blank spawn 0 0 0 even after a confirmed save', async () => {
+	await assert.rejects(() => readSavedWorldSpawn({ levelDat: 'w/level.dat', rcon: { command: async () => ({ text: 'Saved the game' }) },
+		read: async () => saved([tag(3, 'SpawnX', int(0)), tag(3, 'SpawnY', int(0)), tag(3, 'SpawnZ', int(0))]) }), /blank spawn 0 0 0/);
+});

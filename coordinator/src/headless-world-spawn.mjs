@@ -70,7 +70,11 @@ export function parseSavedWorldSpawn(compressed) {
 export async function readSavedWorldSpawn({ rcon, levelDat, read = readFile }) {
 	const reply = await rcon.command('save-all');
 	if (!/\bSaved the game\b/i.test(String(reply?.text ?? reply))) throw new Error('NATURAL_SPAWN_EVIDENCE: the server did not confirm saving the world before the spawn read');
-	return parseSavedWorldSpawn(await read(levelDat));
+	const spawn = parseSavedWorldSpawn(await read(levelDat));
+	// (0, 0, 0) is the blank spawn, inside stone in any normal world: the save did not reach the file (a failed disk write
+	// still answers "Saved the game"), so refuse it rather than start the player buried.
+	if (spawn.x === 0 && spawn.y === 0 && spawn.z === 0) throw new Error('NATURAL_SPAWN_EVIDENCE: level.dat still holds the blank spawn 0 0 0 after the save');
+	return spawn;
 }
 
 export async function prepareSpawnChunk({ rcon, spawn, timeoutMs = 120_000, now = Date.now, poll = () => new Promise((resolve) => setTimeout(resolve, 50)) }) {
@@ -114,6 +118,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 			options[args[index]] = args[index + 1];
 		}
 		let savedSpawn, spawnLoading;
+		// Without RCON the file is read as it is: only safe for a stopped world, since a live new world may still hold the blank spawn.
 		if (args.length === 0) savedSpawn = parseSavedWorldSpawn(await readFile(levelDat));
 		else {
 			if (!options['--password-file'] || !options['--rcon-port']) throw new Error('Spawn readiness requires the isolated RCON connection');

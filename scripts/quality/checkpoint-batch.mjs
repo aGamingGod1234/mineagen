@@ -166,6 +166,13 @@ const recordingKit = plan.recording ? (() => {
 	}
 	return kit.map(name => path.join(plan.recording, name));
 })() : null;
+// A launcher from #444 up to #458 reads a new world's spawn before the server has written it, which started 4 of 10 fresh
+// games at y 0 inside stone (20 Dec). An A/B with such an arm would compare buried starts against clean ones.
+if (Object.values(plan.savepoints).some(point => point.fresh)) for (const [name, arm] of Object.entries(plan.arms)) {
+	let launcher = '';
+	try { launcher = execFileSync('git', ['-C', arm.root, 'show', `${arm.ref}:scripts/run-headless-provider-matrix.mjs`], { encoding: 'utf8', maxBuffer: 1 << 24, stdio: ['ignore', 'pipe', 'ignore'] }); } catch {}
+	if (launcher.includes("'World level.dat'")) throw new Error(`arm ${name}: its launcher at ${arm.ref} reads a fresh world's spawn before the server saves it (buried starts); merge main into it first`);
+}
 const keepsWorlds = plan.keepWorld === true || Boolean(recordingKit);
 if (/^rbpool/.test(plan.name ?? '')) throw new Error('plan.name must not start with rbpool: the warm-pool guard deletes unleased rbpool machines');
 if (args.includes('--dry-run')) {
