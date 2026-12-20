@@ -853,6 +853,7 @@ export class SharedCodexAgent {
 			created = createNativeTurnCollector({
 				paceEmptyTurns: this.#paceEmptyTurns,
 				endTurnAtStepStart: this.#endTurnAtStepStart,
+				onTurnEndedEarly: () => { if (this.#active?.collector === created) this.#active.interrupted = true; },
 				callLog,
 				transport: this.#transport,
 				threadId,
@@ -1223,7 +1224,7 @@ export class SharedCodexAgent {
 				return executeTool(request);
 			});
 		} else {
-			steerPromise = submitSteer();
+			steerPromise = new Promise((resolve) => { resolve(submitSteer()); });
 		}
 		try {
 			const response = await steerPromise;
@@ -1494,7 +1495,7 @@ function appendNativeSteer(response, text) {
 	}] };
 }
 
-function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurnAtStart = false, callLog: initialCallLog = null, transport, threadId, agentId, goalRevision, executeTool, onVerbose, usageStart = null, usagePreviousEnd = null, interruptedTurns = 0, onUsageTotal = () => {}, observationViews = new ModelObservationViews(), isRouteCurrent = () => true, onInputObserved = () => {}, onAgentMessage = () => {}, onProviderActivity = () => {}, onToolResult = async () => false, onToolExecutionStart = () => {}, onToolExecutionEnd = () => {}, onToolTiming = () => {} }) {
+function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurnAtStart = false, onTurnEndedEarly = () => {}, callLog: initialCallLog = null, transport, threadId, agentId, goalRevision, executeTool, onVerbose, usageStart = null, usagePreviousEnd = null, interruptedTurns = 0, onUsageTotal = () => {}, observationViews = new ModelObservationViews(), isRouteCurrent = () => true, onInputObserved = () => {}, onAgentMessage = () => {}, onProviderActivity = () => {}, onToolResult = async () => false, onToolExecutionStart = () => {}, onToolExecutionEnd = () => {}, onToolTiming = () => {} }) {
 	const liveMessages = new Map();
 	let expectedTurnId = null;
 	let bufferedEvents = [];
@@ -1569,6 +1570,8 @@ function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurn
 	// further events ride that result or the next turn.
 	let midCallSteered = false;
 	let deferredModelSteer = null;
+	// Set once the coordinator decides to end this turn itself: a steer arriving after that would be acked and never read.
+	let turnEnding = false;
 	const steerWaiters = new Set();
 	const takeSteer = (control) => {
 		const pending = deferredModelSteer;
@@ -1695,6 +1698,7 @@ function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurn
 					else if (toolControl !== null) toolControl.responseStarted = true;
 					// The model never reads a result whose turn ends here, so its views stay uncommitted.
 					const endTurn = endTurnAtStart && shouldEndTurnAtStepStart({ result: resultForMetadata, steered, otherToolsUnfinished: unfinishedTools, steerQueued: deferredModelSteer !== null || midCallSteered });
+					if (endTurn) turnEnding = true;
 					try { await respond(id, response, measurementMetadata(resultForMetadata)); }
 					catch (error) {
 						for (const waiter of steered?.waiters ?? []) waiter.reject(error);
@@ -1703,10 +1707,11 @@ function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurn
 					providerEvent('native_provider_tool_result_sent', { callId: params.callId });
 					midCallSteered = false;
 					published = true;
-					if (endTurn) {
+					if (endTurn && !settled) {
+						onTurnEndedEarly();
 						providerEvent('native_turn_ended_at_step_start', { callId: params.callId });
 						void transport.request('turn/interrupt', { threadId, turnId: expectedTurnId }).catch(() => {});
-					} else if (!settled) commitPresented();
+					} else if (!endTurn && !settled) commitPresented();
 					if (steered !== null) {
 						steered.commit?.();
 						for (const waiter of steered.waiters) waiter.resolve({ turnId: expectedTurnId });
@@ -1850,7 +1855,7 @@ function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurn
 	return {
 		promise,
 		steerActiveTool(build, onInterrupt = null) {
-			if (settled || completionStatus !== null) return Promise.reject(new CodexProtocolError('TURN_NOT_ACTIVE', 'Codex turn ended before steering'));
+			if (settled || completionStatus !== null || turnEnding) return Promise.reject(new CodexProtocolError('TURN_NOT_ACTIVE', 'Codex turn ended before steering'));
 			const control = activeBodyControl;
 			const bodyPending = control !== null && !control.responseStarted;
 			if (!bodyPending && !midCallSteered) return null;
@@ -1872,7 +1877,10 @@ function createNativeTurnCollector({ paceEmptyTurns, endTurnAtStepStart: endTurn
 			try { onInterrupt?.(); } catch { /* the tool result still carries the queued event */ }
 			return delivered;
 		},
-		noteMidCallSteer() { midCallSteered = true; },
+		noteMidCallSteer() {
+			if (turnEnding) throw new CodexProtocolError('TURN_NOT_ACTIVE', 'Codex turn is ending after a started step');
+			midCallSteered = true;
+		},
 		rejectMidCallSteer() { midCallSteered = false; },
 		setTurnId(value) {
 			expectedTurnId = value;

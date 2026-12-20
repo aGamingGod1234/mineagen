@@ -10,6 +10,8 @@ const gate = () => { let resolve; const promise = new Promise((done) => { resolv
 const SWITCH = 'MINEAGEN_CODEX_END_TURN_AT_STEP_START';
 const STARTED = { state: 'RUNNING', actionId: 'step-1', step: { verb: 'travel_to', started: true, next: 'End your turn: the step runs on its own.' } };
 const STEP_ARGS = { verb: 'travel_to', target: { x: 10, y: 64, z: 10 }, why: 'Walk to the tree line.' };
+// obtain is a blocking tool: a steer that arrives while it runs is added to its result.
+const BLOCKING_ARGS = { verb: 'obtain', target: { item: 'minecraft:stone_pickaxe' }, why: 'Get a pickaxe.' };
 
 class Transport extends EventEmitter {
 	requests = []; responses = []; sequence = 0;
@@ -21,12 +23,15 @@ class Transport extends EventEmitter {
 		if (method === 'thread/start') return { thread: { id: 'thread' } };
 		if (method === 'turn/start') return { turn: { id: `turn-${++this.sequence}` } };
 		if (method === 'turn/interrupt') return {};
+		if (method === 'turn/steer') return { turnId: params.expectedTurnId };
 		throw new Error(method);
 	}
 	async respond(id, response) { this.responses.push({ id, response }); }
 	call(id, tool, args = {}) { this.emit('serverRequest', { id, method: 'item/tool/call', params: { threadId: 'thread', turnId: `turn-${this.sequence}`, callId: id, tool, arguments: args } }); }
 	complete(status = 'completed') { this.emit('notification', { method: 'turn/completed', params: { threadId: 'thread', turn: { id: `turn-${this.sequence}`, status } } }); }
 	interrupts() { return this.requests.filter((row) => row.method === 'turn/interrupt').map((row) => row.params); }
+	steers() { return this.requests.filter((row) => row.method === 'turn/steer'); }
+	text(id) { return this.responses.find((row) => row.id === id)?.response.contentItems.map((item) => item.text).join('\n'); }
 }
 
 // The agent reads the switch when it is created, from the coordinator's own environment.
@@ -126,4 +131,100 @@ test('switch on: a step that starts while another tool is still running does not
 	await flush(); await flush();
 	h.transport.complete();
 	assert.equal((await promise).toolCalls, 2);
+});
+
+const notActive = (error) => error?.code === 'TURN_NOT_ACTIVE';
+const facts = () => ({ freshness: { fresh: true }, observation: { world: { worldId: 'fixture', dimension: 'minecraft:overworld' }, player: { dead: false, health: 20 }, blocks: Array.from({ length: 20 }, (_, x) => ({ x, blockId: 'minecraft:stone' })) } });
+
+// Turn 1 starts a step whose result carries the facts; turn 2 observes the same facts.
+async function secondLook(t, switchOn) {
+	const h = await harness(t, switchOn);
+	const first = await act(h, async () => ({ ...STARTED, postAction: facts() }));
+	h.transport.call('step', 'wait', { durationMs: 1 });
+	await flush(); await flush();
+	h.transport.complete(switchOn ? 'interrupted' : 'completed');
+	await first.promise;
+	const second = await act(h, async () => ({ state: 'SUCCEEDED', postAction: facts() }));
+	h.transport.call('look', 'wait', { durationMs: 1 });
+	await flush(); await flush();
+	h.transport.complete();
+	await second.promise;
+	return { lookText: h.transport.text('look') };
+}
+
+test('switch on: a steer waiting on the running step rides on its result and the turn is left to the model', async (t) => {
+	const h = await harness(t, true);
+	const step = gate();
+	t.after(() => step.resolve());
+	const { promise } = await act(h, async () => { await step.promise; return STARTED; });
+	h.transport.call('step', 'do_step', BLOCKING_ARGS);
+	await flush();
+	const steer = h.agent.steer('urgent event: a zombie is 3 blocks away', { goalRevision: 1 });
+	await flush();
+	step.resolve();
+	await steer;
+	await flush(); await flush();
+	assert.match(h.transport.text('step'), /a zombie is 3 blocks away/);
+	assert.deepEqual(h.transport.interrupts(), []);
+	h.transport.complete();
+	await promise;
+});
+
+test('switch on: a steer sent to the model mid-call keeps the turn open for its reply', async (t) => {
+	const h = await harness(t, true);
+	const { promise } = await act(h, async () => STARTED);
+	await h.agent.steer('urgent event: a zombie is 3 blocks away', { goalRevision: 1 });
+	assert.equal(h.transport.steers().length, 1);
+	h.transport.call('step', 'do_step', STEP_ARGS);
+	await flush(); await flush();
+	assert.deepEqual(h.transport.interrupts(), []);
+	h.transport.complete();
+	await promise;
+});
+
+test('switch on: a steer arriving while the ending step result is being sent is refused, not acked', async (t) => {
+	const h = await harness(t, true);
+	const sending = gate();
+	t.after(() => sending.resolve());
+	const respond = h.transport.respond.bind(h.transport);
+	let entered = false;
+	h.transport.respond = async (id, response) => { entered = true; await sending.promise; return respond(id, response); };
+	const { promise } = await act(h, async () => STARTED);
+	h.transport.call('step', 'do_step', STEP_ARGS);
+	await flush(); await flush();
+	assert.equal(entered, true);
+	await assert.rejects(h.agent.steer('urgent event: a zombie is 3 blocks away', { goalRevision: 1 }), notActive);
+	sending.resolve();
+	await flush(); await flush();
+	assert.equal(h.transport.interrupts().length, 1);
+	assert.equal(h.transport.steers().length, 0);
+	h.transport.complete('interrupted');
+	await promise;
+});
+
+test('switch on: a steer whose input was still being built when the turn ended is refused, not sent', async (t) => {
+	const h = await harness(t, true);
+	const built = gate();
+	t.after(() => built.resolve());
+	const { promise } = await act(h, async () => STARTED);
+	const steer = h.agent.steer(async () => { await built.promise; return 'urgent event: a zombie is 3 blocks away'; }, { goalRevision: 1 });
+	void steer.catch(() => {});
+	await flush();
+	h.transport.call('step', 'do_step', STEP_ARGS);
+	await flush(); await flush();
+	assert.equal(h.transport.interrupts().length, 1);
+	built.resolve();
+	await assert.rejects(steer, notActive);
+	assert.equal(h.transport.steers().length, 0);
+	h.transport.complete('interrupted');
+	await promise;
+});
+
+test('switch on: facts in a result the model never read are sent again in full next time', async (t) => {
+	const off = await secondLook(t, false);
+	const on = await secondLook(t, true);
+	// Off, the model read turn 1, so turn 2 sends only the changes against it. On, it never read turn 1.
+	assert.match(off.lookText, /"mode":"changes"/);
+	assert.doesNotMatch(on.lookText, /"mode":"changes"/);
+	assert.match(on.lookText, /minecraft:stone/);
 });
