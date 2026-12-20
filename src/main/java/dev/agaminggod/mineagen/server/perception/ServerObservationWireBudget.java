@@ -22,20 +22,14 @@ public final class ServerObservationWireBudget {
 		return fit(source.deepCopy(), sectionTotals(source), fitsCompleteEnvelope, true);
 	}
 
-	/**
-	 * Fits {@code owned} in place and returns it without copying. The caller hands the tree over: it must not use,
-	 * share or retain it afterwards, and the predicate must not retain it either.
-	 */
+	/** Fits {@code owned} in place without copying; the caller and predicate must not use or retain the tree afterwards. */
 	public static Fitted fitOwned(JsonObject owned, Predicate<JsonObject> fitsCompleteEnvelope) {
 		Objects.requireNonNull(owned, "owned must not be null");
 		Objects.requireNonNull(fitsCompleteEnvelope, "fitsCompleteEnvelope must not be null");
 		return fit(owned, sectionTotals(owned), fitsCompleteEnvelope, false);
 	}
 
-	/**
-	 * O(N) byte-exact budget fitter for callers whose wire limit is a byte count measured by {@code measureBytes}.
-	 * Preserves the exact reduction order and retained prefix lengths of {@link #fitOwned(JsonObject, Predicate)}.
-	 */
+	/** O(N) byte-exact fitter with the same reduction order and retained prefixes as {@link #fitOwned(JsonObject, Predicate)}. */
 	public static Fitted fitOwned(JsonObject owned, ToIntFunction<JsonObject> measureBytes, int maxBytes) {
 		Objects.requireNonNull(owned, "owned must not be null");
 		Objects.requireNonNull(measureBytes, "measureBytes must not be null");
@@ -129,10 +123,9 @@ public final class ServerObservationWireBudget {
 			elemSizes[i] = sz;
 			arrayContentBytes += sz + (i > 0 ? 1 : 0);
 		}
-		// Base bytes without the tail [1..originalSize-1], plus generous slack for omittedByWire field addition (~24 B).
+		// Base bytes without the tail, plus slack for the omittedByWire field (~24 B).
 		int restBytes = bytesBox[0] - arrayContentBytes;
 		int estimatedMin = restBytes + elemSizes[0];
-		// Quick check: if keeping only 1 element is still way above maxBytes, drop straight to 1 element.
 		if (estimatedMin > maxBytes + 32) {
 			for (int i = originalSize - 1; i >= 1; i--) values.remove(i);
 			refreshCoverage(totals, root);
@@ -140,7 +133,6 @@ public final class ServerObservationWireBudget {
 			reductions.add(reduction);
 			return bytesBox[0] <= maxBytes;
 		}
-		// Compute exact target prefix k in O(N) using cumulative element byte sizes.
 		int prefix = elemSizes[0];
 		int target = 1;
 		for (int i = 1; i < originalSize - 1; i++) {
@@ -152,19 +144,18 @@ public final class ServerObservationWireBudget {
 				break;
 			}
 		}
-		// Save dropped tail only for exact verification adjustment (typically 0-2 elements due to coverage metadata growth).
+		// Dropped tail, kept for the exact adjustment below (usually 0-2 elements as coverage metadata grows).
 		JsonElement[] tailSaved = new JsonElement[originalSize - target];
 		for (int i = target; i < originalSize; i++) tailSaved[i - target] = values.get(i);
 		for (int i = originalSize - 1; i >= target; i--) values.remove(i);
 		refreshCoverage(totals, root);
 		int actual = measureBytes.applyAsInt(root);
-		// Fine-tune downward if adding omittedByWire pushed us slightly over maxBytes.
+		// Adding omittedByWire can push slightly over maxBytes; dropping coverage digits can free room for one more.
 		while (actual > maxBytes && values.size() > 1) {
 			values.remove(values.size() - 1);
 			refreshCoverage(totals, root);
 			actual = measureBytes.applyAsInt(root);
 		}
-		// Fine-tune upward if dropping coverage digits freed room for another element.
 		while (actual <= maxBytes && values.size() < originalSize - 1) {
 			int nextIdx = values.size();
 			if (nextIdx < target) break;

@@ -1,5 +1,4 @@
-// obtain {item, count}: gets an item into the inventory by its whole chain, as a player would. Each round reads a fresh
-// observation, re-plans from what is held (obtain-plan.mjs) and makes one move; finding a source is locate().
+// obtain {item, count}: each round reads a fresh observation, re-plans from what is held (obtain-plan.mjs) and makes one move.
 import { appendFileSync } from 'node:fs';
 import { howtoIndex } from './howto.mjs';
 import { DAMAGE_STOPS, FIGHT_STOPS, DISCARD, LIFE_SAFETY_STOPS, MAX_FIND_TIMEOUT_MS, UNREACHED, UNREACHED_SPOT, caveLog, hostileIsDanger, sameVein } from './find-search.mjs';
@@ -16,13 +15,11 @@ export const OBTAIN_DEFAULT_TIMEOUT_MS = 900_000;
 export const OBTAIN_MAX_TIMEOUT_MS = 1_800_000;
 const MAX_ROUNDS = 160;
 const LOW_HEALTH = 6;
-// At or under this a non-food obtain stops to recover (eat or regenerate, fork-rule.mjs) before its next move: the heal
-// nudge's line and gather's own floor. Recovery lasts at most RECOVER_MS and resumes at EAT_RESUME_HEALTH once it ate.
+// At or under this a non-food obtain stops to recover (eat or regenerate, fork-rule.mjs) before its next move.
 const RECOVER_AT = 8;
 const RECOVER_MS = 90_000;
 const EAT_RESUME_HEALTH = 12;
-// Food is what a player at low health goes to get: the low-health line does not stop an obtain for one of these. Only
-// food taken straight from an animal or plant: a crafted or smelted food's chain mines, smelts and travels like any other.
+// Only food taken straight from an animal or plant: the low-health line does not stop an obtain for one of these.
 const FOODS = new Set(['beef', 'porkchop', 'mutton', 'chicken', 'rabbit', 'cod', 'salmon', 'apple', 'carrot', 'potato',
 	'sweet_berries', 'glow_berries', 'melon_slice', 'beetroot']);
 // MINEAGEN_OBTAIN_COSTS=off plans without chests, the seen-source cost model and the one-trip kit iron.
@@ -38,8 +35,8 @@ const freeSlots = (o) => {
 	return 36 - used.size;
 };
 const EDGE_REDO = 'dug down beside a drop to water; fill again from here';
-// Food a trip below ground is stocked with, in hunger points: one full bar (20), about a quarter hour's eating. Food the
-// trip lacks is counted in bread-sized items (5 points) for a chest's value; 4 bread held is a full bar and none is short.
+// Food a trip below ground is stocked with, in hunger points: one full bar (20), about a quarter hour's eating.
+// Food the trip lacks is counted in bread-sized items (5 points); 4 bread held is a full bar.
 const TRIP_HUNGER = 20;
 const NUTRITION = { bread: 5, baked_potato: 5, cooked_beef: 8, cooked_porkchop: 8, cooked_mutton: 6, cooked_chicken: 6, cooked_salmon: 6, cooked_cod: 5,
 	cooked_rabbit: 5, golden_carrot: 6, apple: 4, carrot: 3, potato: 1, beetroot: 1, beef: 3, porkchop: 3, mutton: 2, chicken: 2, rabbit: 3, cod: 2, salmon: 2,
@@ -65,14 +62,13 @@ const COAL_FUEL_TRIES = 2;
 const COAL_SEARCH_MS = 90_000;
 // Leaves under the feet (a spawn on a tree canopy) are broken one at a time until the body stands on the ground.
 const CANOPY_BREAKS = 8;
-// Leaves hide the column under them, so the drop off a canopy is judged by the ground seen round the tree: the lowest
-// natural ground within CANOPY_REACH blocks, seen looking out over each side. A fall of CANOPY_FALL costs 2 health.
+// Leaves hide the column under them, so the drop off a canopy is judged by the ground seen round the tree.
+// A fall of CANOPY_FALL costs 2 health.
 const CANOPY_REACH = 8;
 const CANOPY_FALL = 5;
 // A drop the body could not walk to that is this close underground is dug to (pick-up stops meaning no standing spot).
 const DROP_DIG = 4;
-// Mining stops that say the ore is out of reach from where the body got to: it and its vein leave obtain's picks and
-// find's sightings. A worn or missing tool, or danger, says nothing about reach: a new tool mines the same vein.
+// Mining stops that say the ore is out of reach; a worn or missing tool, or danger, says nothing about reach.
 const OUT_OF_REACH = new Set(['NOTHING_MINED', 'INVALID_VEIN_TARGET', 'NO_STANCE', 'PATH_BLOCKED', 'NO_STANDABLE_PATH', 'NO_ROUTE', 'NO_PROGRESS', 'NO_SEEN_ROUTE']);
 const TOOL_STOPS = new Set(['TOOL_WORN', 'NO_TOOL']);
 export const HAND_SPEED_STONE = /building cannot continue: minecraft:(?:stone|deepslate|andesite|diorite|granite|tuff|cobblestone|cobbled_deepslate|calcite|dripstone_block)(?: at -?\d+,-?\d+,-?\d+)? takes \d/;
@@ -86,16 +82,14 @@ const WET_STONE_WALK = 16;
 const WET_STONE_MOVES = 3;
 const UNREACHED_DROP = new Set(['PATH_BLOCKED', 'NO_STANDABLE_PATH', 'NO_ROUTE', 'NO_PROGRESS', 'ITEM_PICKUP_TIMED_OUT', 'NO_SEEN_ROUTE']);
 const PLAIN_GROUND = /^(grass_block|dirt|coarse_dirt|podzol|mycelium|rooted_dirt|mud|moss_block|pale_moss_block|clay|sand|red_sand|gravel|snow_block|snow|stone|andesite|diorite|granite|tuff|deepslate|calcite|dripstone_block|sandstone|red_sandstone|terracotta|[a-z_]+_terracotta|packed_ice)$/;
-// Furnace fuel a body burns, in smelts per item from the game's burn times (coal 8, a plank or log 1.5); never a tool
-// or a workstation, which burn too.
+// Furnace fuel a body burns, in smelts per item from the game's burn times (coal 8, a plank or log 1.5); never a tool or a workstation.
 const FUEL_GROUPS = [['coal'], ['charcoal'], '#planks', '#logs_that_burn'];
 const id = (value) => `minecraft:${String(value).replace(/^minecraft:/, '')}`;
 const bare = (value) => String(value ?? '').replace(/^minecraft:/, '');
 const TOOL_TIERS = ['wooden', 'golden', 'stone', 'copper', 'iron', 'diamond', 'netherite'];
 const STONE_BLOCKS = /^(stone|deepslate|cobblestone|cobbled_deepslate|andesite|diorite|granite|tuff)$/;
 const ORE_BLOCKS = /_ore$/;
-// Items no recipe or drop gives: a player fills an empty bucket at a source of the fluid. Lava is left to build
-// nether_portal, which scoops it from a pool it has judged safe to stand by.
+// Lava is left to build nether_portal, which scoops it from a pool it has judged safe to stand by.
 const FILLS = Object.freeze({ water_bucket: 'water' });
 // Sources tried before obtain hands back stuck: each try is another source, or the same one found again from elsewhere.
 const FILL_TRIES = 4;
@@ -111,8 +105,7 @@ const SPARE_BLOCKS = 24;
 // A walk to water goes in legs of FILL_LEG_MS, up to FILL_WALK_MS in all, and checks for water in reach after each
 // (obtain.fillLegs off: one leg of the whole FILL_WALK_MS).
 const FILL_WALK_MS = 90_000, FILL_LEG_MS = FILL_LEGS ? 10_000 : FILL_WALK_MS, FILL_LEG_MIN_MS = 3_000;
-// The walker's own stuck check (travel's STALL_MS and PROGRESS_STEP) starts over each leg, so the legs keep it across
-// the whole walk: no closer by this much for this long and the water counts as out of reach (NO_ROUTE).
+// The walker's own stuck check (travel's STALL_MS and PROGRESS_STEP) starts over each leg, so the legs keep it across the whole walk.
 const FILL_STALL_MS = 60_000, FILL_PROGRESS = 2;
 // After a fill, a walk back out of the water to a dry spot from before a find search goes only this many blocks.
 const DRY_WALK = 32;
@@ -139,8 +132,7 @@ export function waterBelowEdge(o) {
 	const [dx, dz] = steps[drop.dir];
 	// Away from the drop: without a water bucket a shaft goes down as two-column stairs, and these cut into the wall behind.
 	const away = { E: 'west', S: 'north', W: 'east', N: 'south' }[drop.dir];
-	// drop is ceil(feet - water surface); a source's surface stands 0.89 above its cell, a flow's lower. Feet on a block top
-	// (67.0) or a part block (farmland 67.94, a slab 67.5) both name the cell the surface is in.
+	// drop is ceil(feet - water surface); a source's surface stands 0.89 above its cell, a flow's lower.
 	return { x: Math.floor(at.x) + dx * (drop.at + 1), y: Math.floor(at.y - drop.drop + 0.11), z: Math.floor(at.z) + dz * (drop.at + 1), away };
 }
 
@@ -152,17 +144,13 @@ function fillTrace(row) {
 }
 
 function knownBlocks(o) {
-	// seenResources (seen-resources.mjs): placed blocks seen so far (a village's cobblestone, a house's planks), nearest
-	// first. Remembered ore is rememberedOre's to use; here only what perception never listed as terrain or ore.
+	// seenResources (seen-resources.mjs): placed blocks seen so far, nearest first. Remembered ore is rememberedOre's to use.
 	return [...(o.blocks ?? []), ...(o.world?.landmarks ?? o.landmarks ?? []), ...(o.routeMemory?.seenResources ?? []),
 		...(o.seenResources ?? []).filter((row) => row.kind === 'block' && row.placed === true).map((row) => ({ ...row, blockId: row.id }))]
 		.filter((row) => row && typeof row.blockId === 'string' && [row.x, row.y, row.z].every(Number.isSafeInteger));
 }
 
-/**
- * Raw iron to mine beyond this plan's own while at the ore: the iron the route's kit (kitLeft) still lacks, less the
- * iron held and what this plan already mines. 0 unless this plan mines raw iron in the Overworld.
- */
+/** Raw iron to mine beyond this plan's own while at the ore: the iron the route's kit (kitLeft) still lacks. */
 export function kitIronExtra(o, plan) {
 	if ((o?.world?.dimension ?? 'minecraft:overworld') !== 'minecraft:overworld') return 0;
 	const mining = plan.needs.filter((need) => need.kind === 'mine' && need.accept.includes('raw_iron')).reduce((n, need) => n + need.count, 0);
@@ -172,7 +160,6 @@ export function kitIronExtra(o, plan) {
 	return Math.max(0, kitLeft(count).iron - count(/^minecraft:(iron_ingot|raw_iron)$/) - mining);
 }
 
-/** Iron (ingots and raw) the route's kit still lacks beyond what is held. */
 export function kitIronShort(o) {
 	const items = (o?.inventory?.items ?? []).filter((row) => row?.count > 0);
 	const count = (re) => items.filter((row) => re.test(row.itemId ?? '')).reduce((n, row) => n + row.count, 0);
@@ -186,10 +173,7 @@ export function gearOf(o) {
 	return { armor: Number.isFinite(o?.player?.armor) ? o.player.armor : 0, weapon: Math.max(-1, ...weapons) };
 }
 
-/**
- * The loot ledger for a world: the same one while the world is the same or unknown (a sample without a world id), a new
- * one once a known, different world is seen (a replacement server's chests and villages are new).
- */
+/** A new loot ledger once a known, different world is seen (a replacement server's chests and villages are new). */
 export function lootLedger(ledger, worldId) {
 	if (!ledger || (worldId !== null && ledger.worldId != null && ledger.worldId !== worldId)) return { opened: [], searched: [], structures: [], misses: {}, doors: [], worldId };
 	if (worldId !== null) ledger.worldId ??= worldId;
@@ -202,8 +186,7 @@ const KEPT_STRUCTURES = 16;
 const DOOR_VISITS = 6;
 const DOOR = /^(minecraft:)?[a-z_]+_door$/;
 const HOUSE_REACH = 8;
-// Looking into one house, all in: plan, walk to the door, open it, step in, look, shut it: about 34 s, in the planner's
-// cost units of about 5 s.
+// Looking into one house, all in: about 34 s, in the planner's cost units of about 5 s.
 const HOUSE_LOOK = 6;
 const HOSTILE_MOB = /^(zombie|zombie_villager|husk|drowned|skeleton|stray|bogged|spider|cave_spider|creeper|witch|pillager|vindicator|evoker|ravager|slime|enderman)$/;
 // The server's hostility flag counts too, except on a village's own (a golem defends, villagers and cats are harmless).
@@ -211,7 +194,6 @@ const VILLAGE_FOLK = /^(villager|iron_golem|wandering_trader|trader_llama|cat|sn
 const hostileMob = (row) => HOSTILE_MOB.test(bare(row?.type ?? '')) || (row?.hostile === true && !VILLAGE_FOLK.test(bare(row?.type ?? '')));
 const CONTAINER = /^(minecraft:)?(chest|trapped_chest|barrel)$/;
 const CONTAINER_SCREEN = /generic_9x|shulker_box/;
-/** A loot ledger key: the cell in its dimension. */
 export const lootKey = (row, dimension) => `${dimension ?? 'minecraft:overworld'}|${Math.floor(row.x)},${Math.floor(row.y)},${Math.floor(row.z)}`;
 const DOOR_KINDS = ['oak', 'spruce', 'birch', 'acacia', 'dark_oak', 'jungle', 'mangrove', 'cherry', 'pale_oak'].map((kind) => `minecraft:${kind}_door`);
 export function rememberStructures(looted, o) {
@@ -224,10 +206,7 @@ export function rememberStructures(looted, o) {
 	}
 }
 
-/**
- * Where each seen id is, for the planner's price of the way to it (obtain-plan.mjs approachCost): per short id, the
- * known places with { distance, across, drop, enclosed, count }. enclosed: a row the perception marks as not open to a walk.
- */
+/** Where each seen id is, for the planner's price of the way to it (obtain-plan.mjs approachCost). */
 export function seenPlaces(o) {
 	const at = bodyAt(o);
 	const places = new Map();
@@ -241,8 +220,7 @@ export function seenPlaces(o) {
 		list.push({ distance: Math.hypot(across, drop), across, drop, enclosed: row.enclosed === true || row.hidden === true, count: Number.isFinite(row.count) ? row.count : count });
 		places.set(key, list);
 	};
-	// The same rows seenIds counts (knownBlocks: remembered ore stays rememberedOre's), so a place is priced only
-	// for a source the plan counts as seen.
+	// The same rows seenIds counts, so a place is priced only for a source the plan counts as seen.
 	for (const row of knownBlocks(o)) add(row.blockId, row);
 	for (const row of o.entities ?? []) if (row?.type && row.type !== 'minecraft:item' && row.alive !== false) add(row.type, row);
 	return places;
@@ -266,7 +244,6 @@ function nearStation(o, kind, placed, removed = new Set()) {
 	return [...ours, ...rows.sort((a, b) => eyeDistance(body, a) - eyeDistance(body, b))][0] ?? null;
 }
 
-/** Inventory slot (0-35) of the fullest stack of any id in members, skipping one slot. */
 function slotOf(o, members, skip = null) {
 	const selected = o.inventory?.selectedSlot;
 	const rows = (o.inventory?.items ?? []).map((row) => ({ ...row, slotIndex: Number.isSafeInteger(row.slot) ? row.slot : row.slot === 'mainhand' && Number.isSafeInteger(selected) ? selected : null }))
@@ -274,23 +251,18 @@ function slotOf(o, members, skip = null) {
 	return rows.sort((a, b) => b.count - a.count)[0] ?? null;
 }
 
-// Body stops that mean danger to answer now: damage, and every life-safety stop. A hostile far off that merely ended a
-// walk leg is not one, unless it shoots: judged from the threat rows of a sample taken after the stop, never its wording.
+// A hostile far off that merely ended a walk leg is not danger unless it shoots: judged from threat rows, never its wording.
 export function isDanger(result, observation) {
 	const code = result?.reasonCode;
 	if (DAMAGE_STOPS.has(code) || LIFE_SAFETY_STOPS.has(code)) return true;
-	// A reflex kept the body for minutes (the mod's REFLEX_HOLD_LIMIT_MS): retrying the leg would hand it straight back to
-	// the same reflex for another 2 minutes, so the run stops and the model hears why.
+	// A reflex kept the body for minutes (the mod's REFLEX_HOLD_LIMIT_MS): retrying the leg would hand it straight back to the same reflex.
 	if (code === 'HELD_BY_REFLEX') return true;
 	return code === 'HOSTILE_NEAR' && hostileIsDanger(observation);
 }
 
 const RANGED_KINDS = new Set(['skeleton', 'stray', 'bogged', 'parched', 'pillager', 'witch', 'blaze', 'ghast', 'breeze', 'drowned'].map(id));
 
-/**
- * A mob to hunt seen (not heard or remembered) within the hunt's reach and about the body's height: under cover it is
- * fought there. A cow heard through a cave ceiling still means climbing out to the surface first.
- */
+/** A mob to hunt seen (not heard or remembered) within the hunt's reach and about the body's height: under cover it is fought there. */
 function huntHere(need, o, budget) {
 	const at = bodyAt(o);
 	if (!at || o.continuity?.rememberedSections?.includes('entities')) return false;
@@ -299,14 +271,10 @@ function huntHere(need, o, budget) {
 		&& [row.x, row.y, row.z].every(Number.isFinite) && !unreachedHerd(budget, row) && Math.abs(row.y - at.y) <= 4 && Math.hypot(row.x - at.x, row.z - at.z) <= HUNT_RADIUS);
 }
 
-/**
- * The sample with the hunted kind's own rows left out, so a walk-up stop for the quarry alone is not danger. Unchanged
- * with no quarry, or with no threat rows to tell the kinds apart (unknown stays danger).
- */
+/** The sample with the hunted kind's own rows left out, so a walk-up stop for the quarry alone is not danger. */
 function withoutQuarry(o, quarry) {
 	if (quarry === null || o === null || threatRows(o) === null) return o;
-	// The hunted mob itself is left out by its id. Others of its kind are left out too, except an archer drawing on the body
-	// (a second skeleton on a bone hunt), which stays danger. With no id known, the hunted kind's archers stay danger too.
+	// Others of its kind are left out too, except an archer drawing on the body (a second skeleton on a bone hunt), which stays danger.
 	const drawing = (row) => RANGED_KINDS.has(row.type) && (row.targeting === true || (Array.isArray(row.signals) && row.signals.includes('targeting')));
 	const other = (row) => !(quarry.id !== null && (row?.stableId ?? row?.uuid) === quarry.id) && (row?.type !== quarry.type || drawing(row));
 	return { ...o, player: { ...o.player, ...(Array.isArray(o.player?.threats) ? { threats: o.player.threats.filter(other) } : {}) },
@@ -314,10 +282,7 @@ function withoutQuarry(o, quarry) {
 		...(Array.isArray(o.entities) ? { entities: o.entities.filter(other) } : {}) };
 }
 
-/**
- * A hostile on the body now, by obtain's one rule (hostileIsDanger: one within 10 blocks, or a ranged mob after it),
- * named for the model. A sample with no threat rows is judged by its entity rows alone: no stop says a hostile is near.
- */
+/** A hostile on the body now, by obtain's one rule (hostileIsDanger: one within 10 blocks, or a ranged mob after it). */
 function hostileOn(o) {
 	if (!hostileIsDanger(threatRows(o) === null ? { ...o, player: { ...o?.player, threats: [] } } : o)) return null;
 	const at = o?.player ?? {};
@@ -333,27 +298,21 @@ const overlapsBody = (body, cell) => cell.x < body.x + 0.3 && cell.x + 1 > body.
 
 const FACES = [['up', 0, -1, 0], ['down', 0, 1, 0], ['north', 0, 0, 1], ['south', 0, 0, -1], ['west', 1, 0, 0], ['east', -1, 0, 0]];
 
-/**
- * Cells within reach, outside the body, to place a block in, best first. A sample lists few blocks underground (six in a
- * dug pit), so a cell not seen as solid is a candidate too.
- */
+/** A sample lists few blocks underground (six in a dug pit), so a cell not seen as solid is a candidate too. */
 // Full-cube block items: faces judged for one hold for a crafting table, furnace or sand placed the same way.
 const FULL_CUBE_BASIS = /^(cobblestone|cobbled_deepslate|stone|deepslate|andesite|diorite|granite|tuff|blackstone|dirt|netherrack|end_stone|crafting_table|furnace|sand|red_sand|gravel|[a-z_]+_(planks|log|wood|stem|hyphae))$/;
 
 export function placementCells(o, tried = new Set(), { ground = false, trail = [] } = {}) {
 	const body = bodyAt(o);
 	if (body === null) return [];
-	// Cells the body itself stood in a moment ago are known air over a solid floor: the surest place, even where a
-	// sample lists almost no blocks (a dug tunnel).
+	// Cells the body itself stood in a moment ago are known air over a solid floor: the surest place.
 	const feetNow = `${Math.floor(body.x)},${Math.floor(body.y + 0.01)},${Math.floor(body.z)}`;
 	const stood = [...new Set(trail)].filter((key) => key !== feetNow && !tried.has(key)).map((key) => { const [x, y, z] = key.split(',').map(Number); return { x, y, z }; })
 		.filter((cell) => eyeDistance(body, cell) <= REACH - 0.4 && !overlapsBody(body, cell) && !(o.blocks ?? []).some((row) => row.x === cell.x && row.y === cell.y && row.z === cell.z && row.replaceable !== true))
 		.map((cell) => ({ ...cell, face: 'up', score: -1 + Math.abs(Math.hypot(cell.x + 0.5 - body.x, cell.z + 0.5 - body.z) - 1.6) * 0.1 }));
 	const at = new Map((o.blocks ?? []).map((row) => [`${row.x},${row.y},${row.z}`, row]));
 	const solid = (row) => row !== undefined && row.replaceable !== true && !/(water|lava|air)$/.test(row.blockId);
-	// Each seen block row lists the faces the body can click now to place into the cell beside it (placeableFaces). A cell
-	// whose seen supports all list no face toward it fails NO_PLACEMENT_SUPPORT; a row without the list says nothing.
-	// The lists are judged for the held block item (a held sapling lists no face on stone): only a full-cube basis counts.
+	// The faces rows list (placeableFaces) are judged for the held block item (a held sapling lists no face on stone): only a full-cube basis counts.
 	const basis = o.coverage?.sections?.blocks;
 	const fullCube = basis?.placeableFacesStandIn === true || FULL_CUBE_BASIS.test(bare(basis?.placeableFacesFor));
 	const lists = fullCube && !(o.continuity?.rememberedSections ?? []).includes('blocks');
@@ -400,7 +359,6 @@ export function placementCell(o, tried = new Set(), options = {}) {
 const BIOME_LOGS = [[/cherry/, 'cherry_log'], [/mangrove/, 'mangrove_log'], [/jungle|bamboo/, 'jungle_log'], [/savanna/, 'acacia_log'],
 	[/dark_forest/, 'dark_oak_log'], [/pale_garden/, 'pale_oak_log'], [/birch/, 'birch_log'], [/taiga|snowy|grove|old_growth/, 'spruce_log']];
 
-/** The block find searches for: the need's own block, or for any log the one this biome grows (oak elsewhere). */
 export function searchBlock(need, o) {
 	if (need.blocks.length === 1 || !need.blocks.every((block) => /_(log|stem)$/.test(block))) return need.blocks[0];
 	const biome = bare(o?.world?.biome ?? '');
@@ -408,8 +366,7 @@ export function searchBlock(need, o) {
 	return need.blocks.includes(grown) ? grown : need.blocks[0];
 }
 
-// A flood rejects an approach, never the ore or its vein. Keep only recent failures at the current
-// footing; movement, an observed footing change, a world change or expiry makes it worth reconsidering.
+// A flood rejects an approach, never the ore or its vein. Keep only recent failures at the current footing.
 const FLOODED_APPROACH_MS = 10 * 60_000;
 const FLOODED_APPROACH_LIMIT = 32;
 function approachContext(o) {
@@ -452,18 +409,14 @@ function inView(need, o, budget) {
 		&& !(budget?.topUp && budget.veins?.has(`${row.x},${row.y},${row.z}`))
 		&& !caveLog(row.blockId, row.y, o?.world?.dimension, at.y) && !floodedApproach(budget, row));
 	const vein = ore && budget?.unreached?.length > 0 ? sameVein(budget.unreached, rows) : new Set();
-	// An ore whose way there (a long dig down) costs more than finding another is not a source to walk at (obtain-plan
-	// seenRowCost against searchCost, the planner's own prices).
+	// An ore whose way there (a long dig down) costs more than finding another is not a source to walk at.
 	const worthIt = (row) => !ore || !OBTAIN_COSTS || seenRowCost({ ...row, id: row.blockId }, o) <= searchCost(row.blockId);
 	return rows.filter((row) => !vein.has(row) && worthIt(row))
 		.map((row) => ({ x: row.x, y: row.y, z: row.z, blockId: row.blockId, d: Math.hypot(row.x + 0.5 - at.x, (row.y - at.y) * 1.5, row.z + 0.5 - at.z) }))
 		.filter((row) => row.d <= radius).sort((a, b) => a.d - b.d)[0] ?? null;
 }
 
-/**
- * An ore of the need the body saw earlier and has not failed at, cheapest first, while going back to it costs less than
- * finding one fresh (obtain-plan's seenRowCost against searchCost). Never one a search already found unreachable.
- */
+/** An ore of the need the body saw earlier and has not failed at, while going back to it costs less than finding one fresh. */
 function rememberedOre(need, o, budget, missed = []) {
 	if (need.kind === 'kill' || !need.blocks?.some((block) => ORE_BLOCKS.test(block))) return null;
 	const at = bodyAt(o);
@@ -493,10 +446,7 @@ function pricedOutOres(need, o) {
 const unreachedHerd = (budget, row) => (budget?.herds ?? []).some((herd) => Math.hypot(herd.x - row.x, herd.z - row.z) <= HUNT_RADIUS
 	&& !(Number.isFinite(herd.y) && Number.isFinite(row.y) && Math.abs(herd.y - row.y) > 8));
 
-/**
- * Where a source of the need is: { x, y, z, blockId } for a block, { x, y, z, mob } for a mob, or null with the
- * search's own result in budget.lastSearch. What is in view comes first; anything else is find's search (body.search).
- */
+/** Where a source of the need is, or null with the search's own result in budget.lastSearch. What is in view comes first. */
 export async function locate(need, body, { budget, timeoutMs }) {
 	const o = await body.observe();
 	const seen = inView(need, o, budget);
@@ -520,8 +470,7 @@ export async function locate(need, body, { budget, timeoutMs }) {
 	if (result?.reasonCode !== 'FIND_SEEN' || !at || ![at.x, at.y, at.z].every(Number.isFinite) || budget.failed.has(`${at.x},${at.y},${at.z}`)) return null;
 	if (need.kind === 'kill') {
 		if (unreachedHerd(budget, at)) return null;
-		// The found mob's identity from a fresh look (its row nearest the sighting), so a hunt's walk-up can tell it apart
-		// from others of its kind.
+		// The found mob's identity from a fresh look, so a hunt's walk-up can tell it apart from others of its kind.
 		const near = ((await body.observe()).entities ?? []).filter((row) => row?.type === at.id && typeof row.stableId === 'string' && [row.x, row.z].every(Number.isFinite))
 			.map((row) => ({ row, d: Math.hypot(row.x - at.x - 0.5, row.z - at.z - 0.5) })).filter(({ d }) => d <= 4).sort((a, b) => a.d - b.d)[0]?.row;
 		return { x: at.x + 0.5, y: at.y, z: at.z + 0.5, mob: at.id, ...(near ? { stableId: near.stableId } : {}) };
@@ -538,8 +487,7 @@ export async function locate(need, body, { budget, timeoutMs }) {
 export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TIMEOUT_MS }, rawBody, { index = howtoIndex(), now = Date.now, locate: find = locate, placed = [], loads = [], approaches = [], looted = { opened: [], searched: [], structures: [], misses: {} } } = {}) {
 	looted.misses ??= {};
 	looted.doors ??= [];
-	// The deadline holds everywhere: every body call's own timeout and a wait's duration end by it, and past it nothing
-	// more is dispatched (cleanup alone gets a short grace to pick up what was placed).
+	// The deadline holds everywhere: past it nothing more is dispatched (cleanup alone gets a short grace to pick up what was placed).
 	const deadline = now() + timeoutMs;
 	const CLEANUP_GRACE_MS = 30_000;
 	let cleaning = false, checkingCleanup = false, cleanupObservationFailed = false;
@@ -551,8 +499,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	};
 	// An action still running when danger interrupted (the runtime keeps it for the model) is handed back with its handle.
 	let running = null, danger = null, fillToolStop = null, capacityStop = null, nightStop = null, walkingOn = false;
-	// The fork the coordinator stopped this run for ({reasonCode, message}), unless obtain found danger of its own: the
-	// run then ends with the fork's code, and the legs it cut short are not read as danger.
+	// The fork the coordinator stopped this run for ({reasonCode, message}); the legs it cut short are not read as danger.
 	const forkStop = () => (danger === null ? rawBody.forkStop?.() ?? null : null);
 	// danger came from a leg's own LOW_HEALTH stop: it halts the run like danger but is handed back as LOW_HEALTH.
 	let lowLeg = false;
@@ -572,8 +519,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	const trail = [];
 	// The last place the body stood out of the water: the way back out once a bucket is filled.
 	let lastDry = null;
-	// lastDry is from before a find search: only obtain's own observes refresh it, and a search's legs can carry the body
-	// hundreds of blocks from it. Other moves (a walk to water) start from a spot observed, so it stays a way back.
+	// lastDry is from before a find search: a search's legs can carry the body hundreds of blocks from it.
 	let dryBeforeSearch = false;
 	const observe = async () => {
 		let o;
@@ -592,8 +538,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		}
 		return o;
 	};
-	// Once danger (or a fork) stopped the body, nothing more is dispatched: every loop (search legs, digging) ends at its
-	// next move.
+	// Once danger (or a fork) stopped the body, nothing more is dispatched: every loop ends at its next move.
 	const halted = () => ({ state: 'INTERRUPTED', reasonCode: forkStop()?.reasonCode ?? 'DANGER' });
 	const expired = { state: 'TIMED_OUT', reasonCode: 'OBTAIN_TIMEOUT' };
 	const unavailable = { state: 'FAILED', reasonCode: 'OBSERVATION_UNAVAILABLE' };
@@ -611,7 +556,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		// A fresh observation yields: preserve cancellation and the deadline before dispatching after it.
 		if (danger !== null || rawBody.interrupted() || rawBody.stopped()) return halted();
 		if (left() <= 0) return expired;
-		// A walk to water already under way keeps on as its next leg when night falls, as the one long walk did.
+		// A walk to water already under way keeps on as its next leg when night falls.
 		const night = type === undefined || walkingOn ? null : nightMoveStop(o, type, args, { openSky: typeof rawBody.openSky === 'function' ? rawBody.openSky() : null });
 		if (night !== null) { nightStop = night; step(`not now: ${night}`); return nightRefused; }
 		if (blazeBlocksErrand(o) === null) return null;
@@ -632,8 +577,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	const body = { ...rawBody, observe, interrupted: () => danger !== null || rawBody.interrupted(), stopped: () => rawBody.stopped() || left() <= 0 || fillToolStop !== null || capacityStop !== null || nightStop !== null || cleanupObservationFailed,
 		act: (type, args) => type === 'dig_to' ? withMiningRoom(() => guard(() => rawBody.act(type, cap(args)), true, type, args)) : guard(() => rawBody.act(type, cap(args)), ['travel_to', 'navigate_to', 'dig_to', 'mine_vein'].includes(type), type, args),
 		mine: (args) => withMiningRoom(() => guard(() => rawBody.mine(cap(args)))),
-		// Night check for these too: a walk to a point, and gather's own walks between trees or blocks,
-		// which can reach the whole gather radius (32 blocks) on open ground.
+		// Night check for these too: gather's own walks can reach the whole gather radius (32 blocks) on open ground.
 		moveTo: (args) => guard(() => rawBody.moveTo(cap(args)), true, 'travel_to', args),
 		gather: (args) => guard(() => rawBody.gather(cap(args)), true, 'travel_to', { distance: Number.isFinite(args?.radius) ? args.radius : GATHER_WALK }),
 		// find's search, inside obtain's time; its danger stop is obtain's danger, its leg still running is handed back.
@@ -660,15 +604,13 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	const target = fluid !== null ? { ids: [asked], label: asked } : resolveObtainItem(item, index);
 	if (target.ids.length === 0) return { state: 'FAILED', reasonCode: 'NO_SUCH_ITEM', message: `No item named ${item} in the game data${target.candidates?.length ? `; did you mean ${target.candidates.slice(0, 5).join(', ')}?` : ''}` };
 	const startedAt = now();
-	// placed is the caller's list, kept across calls: a call that danger interrupted leaves its stations to the next.
-	// loads, the same: furnaces a smelt loaded and danger left before the output was taken; the next call takes that output first.
+	// placed and loads are the caller's, kept across calls: a call that danger interrupted leaves its stations and furnace output to the next.
 	const everPlaced = [], removed = new Set(placed.filter((station) => station.drop).map((station) => `${station.x},${station.y},${station.z}`));
 	// Why the body is still in the water after a fill (the walk back out failed or had nowhere to go), or null.
 	let wet = null;
 	const log = [];
 	const failures = new Map();
-	// Blocks and mobs of needs out of tries: seen, but no source the body reached. The plan no longer counts them as
-	// seen, so it turns to another way (planks for fuel when the coal ore it saw stays out of reach).
+	// Blocks and mobs of needs out of tries: the plan no longer counts them as seen, so it turns to another way.
 	const spent = new Set();
 	const budget = { failed: new Set(), dug: 0, herds: [], approaches, veins: new Set(), passed: new Set(), doorsSkipped: [] };
 	const rememberFlood = (result, source, o) => {
@@ -697,8 +639,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		let result;
 		try { result = await body.act(type, args); }
 		catch (error) {
-			// A move the tool refuses comes back from the production body as a FAILED result (native-tool-runtime's obtain
-			// run); a body that throws the refusal instead is taken the same way, so the step's why names it.
+			// A move the tool refuses comes back as a FAILED result; a body that throws the refusal instead is taken the same way.
 			if (error?.code !== 'INVALID_MINECRAFT_TOOL_ARGUMENTS') throw error;
 			result = { state: 'FAILED', reasonCode: error.code, message: String(error?.message ?? error).slice(0, 300) };
 		}
@@ -722,8 +663,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		}
 		const o = await rawBody.observe().catch(() => null);
 		if (o) { held = heldCounts(o); have = target.ids.reduce((sum, member) => sum + (held.get(member) ?? 0), 0); }
-		// The ending is decided after cleanup, from what is true now: danger, damage or death during cleanup, health at or
-		// under the low-health line, or the item lost, is never reported as obtained.
+		// The ending is decided after cleanup, from what is true now: danger, damage, low health or the item lost is never reported as obtained.
 		const health = o?.player?.health;
 		const hurt = (lowLeg ? null : danger) ?? bodyDanger(o) ?? (o?.player?.dead || Number.isFinite(health) && health <= 0 ? 'died'
 			: Number.isFinite(health) && Number.isFinite(before) && health < before ? `health ${before} -> ${health} while picking up the stations` : null);
@@ -769,16 +709,14 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				if (cleanupStopped(o)) return;
 				const at = bodyAt(o);
 				const dimension = o.world?.dimension ?? null;
-				// A station in another dimension or out of walking reach (after a death, a long trip) is given up for good:
-				// going back for it costs more than a new one.
+				// A station in another dimension or out of walking reach is given up for good: going back for it costs more than a new one.
 				if (at === null || station.dimension && dimension && station.dimension !== dimension
 					|| Math.hypot(station.x + 0.5 - at.x, station.y - at.y, station.z + 0.5 - at.z) > STATION_WALK) {
 					step(`leave the ${station.kind} at ${station.x},${station.y},${station.z}: out of reach`);
 					placed.splice(placed.indexOf(station), 1);
 					continue;
 				}
-				// A sample lists few blocks (none behind the body in a tunnel), so a station not listed may still stand:
-				// go back and break it; break_block's expected block says whether it was there.
+				// A sample lists few blocks (none behind the body in a tunnel), so a station not listed may still stand: go back and break it.
 				if (eyeDistance(at, station) > REACH) {
 					await body.moveTo({ x: station.x + 0.5, y: station.y, z: station.z + 0.5, tolerance: 2, timeoutMs: 20_000 });
 					const fresh = await body.observe();
@@ -844,8 +782,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					if (fresh.continuity?.rememberedSections?.includes('inventory') || !Array.isArray(fresh.inventory?.items)
 						|| (heldCounts(fresh).get(station.kind) ?? 0) <= heldBefore) {
 						step(`leave the ${station.kind} drop at ${station.x},${station.y},${station.z}: not confirmed in inventory`);
-						// A drop out of sight (a furnace broken 2 blocks up fell where no sample showed it) is no reason to leave
-						// the other stations standing: pick them up, then look for this drop once more on the second pass.
+						// A drop out of sight is no reason to leave the other stations standing: pick them up, then look for this drop once more.
 						if (getSwitch('obtain.cleanupGoOn', process.env).value) continue;
 						return;
 					}
@@ -882,8 +819,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			if (result?.state !== 'SUCCEEDED') budget.failed.add(drop.stableId);
 		}
 	};
-	// An ore the body could not reach: it and the cells of its vein the body knows go out of obtain's picks
-	// (budget.unreached) and out of find's sightings (missPlace), or another search points straight back at it.
+	// An ore the body could not reach leaves obtain's picks (budget.unreached) and find's sightings (missPlace), or another search points straight back at it.
 	const outOfReach = async (need, where) => {
 		const cell = { x: where.x, y: where.y, z: where.z };
 		(budget.unreached ??= []).push(cell);
@@ -902,19 +838,16 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		const minedCount = Number(/mined: (\d+)/.exec(String(mined?.message ?? ''))?.[1] ?? 0);
 		if (have >= total || have - heldBefore >= minedCount) return;
 		step(`into the mined ${bare(where.blockId)} pocket at ${where.x},${where.y},${where.z} for its drops`);
-		// Into the pocket itself, not its rim: drops at the bottom of a narrow pocket lie behind its wall from the rim and never
-		// show in sight. Never into a pocket with lava or water known in it or under it.
+		// Into the pocket itself, not its rim: drops at the bottom of a narrow pocket lie behind its wall from the rim.
 		const before = await body.observe();
 		const rim = bodyAt(before);
-		// Only what the body would land in or on counts: the first known block down the pocket's column (a sample never
-		// lists air). Water further down, under the pocket's solid floor, is no reason to stay out.
+		// Only the first known block down the pocket's column counts (a sample never lists air): water under its solid floor is no reason to stay out.
 		const below = knownBlocks(before).filter((row) => row.x === where.x && row.z === where.z && row.y <= where.y && row.y >= where.y - 4
 			&& !ORE_BLOCKS.test(bare(row.blockId)))
 			.sort((a, b) => b.y - a.y)[0];
 		const wet = below !== undefined && /(^|:)(lava|water)$/.test(below.blockId);
 		if (wet || rim === null) { await pickUpNear(where, need.accept, 6); return; }
 		// navigate_to: travel_to takes no tolerance under 1 block, which is the rim again.
-		// The pocket's floor is where the last of the vein was, one or two below its top cell: the first standable one.
 		for (let down = 0; down <= 2; down++) {
 			const went = await act('navigate_to', { x: where.x + 0.5, y: where.y - down, z: where.z + 0.5, tolerance: 0.4, timeoutMs: 20_000 });
 			if (went?.state === 'SUCCEEDED' || went?.reasonCode !== 'NO_STANDABLE_PATH' || body.interrupted() || body.stopped()) break;
@@ -922,7 +855,6 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (body.interrupted() || body.stopped()) return;
 		await pickUpNear(where, need.accept, 6);
 	};
-	// A table or furnace to use: one in reach, else one within walking reach (walk to it), else place the held one.
 	const ensureStation = async (kind) => {
 		let o = await body.observe();
 		const near = nearStation(o, kind, placed, removed);
@@ -983,7 +915,6 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (result?.reasonCode === 'DESTINATION_FULL' && await makeRoom(keep) > 0) result = await once();
 		return result?.state === 'SUCCEEDED';
 	};
-	// Q-drops up to ROOM_STACKS junk stacks (never one in keep), one fresh sample per drop; returns how many it dropped.
 	const makeRoom = async (keep, fits = null) => {
 		const dropped = [];
 		while (dropped.length < ROOM_STACKS && !body.interrupted() && !body.stopped()) {
@@ -1040,8 +971,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (!wait) return true;
 		return (await collect(load)) > 0;
 	};
-	// Waits out a load and takes its output (up to 4 takes); the load stays listed while output is still in the furnace
-	// and danger or the deadline cut the wait short, for the next call to take. Returns how many came out.
+	// The load stays listed while output is still in the furnace and danger or the deadline cut the wait short, for the next call to take.
 	const collect = async (load) => {
 		let collected = 0;
 		for (let wait = 0; wait < 4 && collected < load.want; wait++) {
@@ -1097,8 +1027,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	const pickaxeToHotbar = async () => {
 		const o = await body.observe();
 		const selected = o.inventory?.selectedSlot;
-		// Healthy before about to break, then the best tier, then the most uses left, then the one in hand: a near-broken
-		// pickaxe earlier in the inventory never replaces a sound one in hand.
+		// A near-broken pickaxe earlier in the inventory never replaces a sound one in hand.
 		const uses = (row) => (row.maxDamage > 0 ? row.maxDamage - (row.damage ?? 0) : Infinity);
 		const rows = (o.inventory?.items ?? []).filter((row) => /_pickaxe$/.test(row.itemId ?? '') && uses(row) > 3)
 			.map((row) => ({ ...row, uses: uses(row), rank: TOOL_TIERS.indexOf(bare(row.itemId).split('_')[0]), slotIndex: Number.isSafeInteger(row.slot) ? row.slot : row.slot === 'mainhand' ? selected : null }))
@@ -1110,8 +1039,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		const into = best.slotIndex < 9 ? best.slotIndex : Number.isSafeInteger(selected) ? selected : 0;
 		await act('select_tool', { sourceSlot: best.slotIndex, hotbarSlot: into, expectedItemId: best.itemId, minRemainingDurability: 3 });
 	};
-	// Trees and animals live on the surface: from down a mine, go back up the way the body came, or stair straight up,
-	// before looking for them. Up is open sky over the body: altitude alone (a retrace ending under an overhang) is not.
+	// Up is open sky over the body: altitude alone (a retrace ending under an overhang) is not.
 	const up = (o) => bodyAt(o) !== null && o.player?.skyOpen !== false;
 	const surfaceFirst = async (need) => {
 		if (!(need.kind === 'kill' || need.blocks.some((block) => /_(log|stem)$/.test(block)))) return null;
@@ -1211,8 +1139,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (covered !== null) { noSurface = `no way up to the surface for ${need.accept[0]}: ${covered}`; return noSurface; }
 		if (need.kind === 'mine' && need.blocks.some((block) => ORE_BLOCKS.test(block) || STONE_BLOCKS.test(block))) await pickaxeToHotbar();
 		const logs = need.kind === 'mine' && need.blocks.length > 0 && need.blocks.every((block) => /_(log|stem)$/.test(block));
-		// stock.foodFloor: a full pack of stone leaves food, log and mob drops on the ground. Mining drops junk as it goes; a
-		// gather that is not stone makes its room before it starts.
+		// stock.foodFloor: a full pack of stone leaves food, log and mob drops on the ground, so a gather that is not stone makes its room first.
 		if (getSwitch('stock.foodFloor').value && !need.blocks?.some((block) => ORE_BLOCKS.test(block) || STONE_BLOCKS.test(block))) {
 			const roomy = (sample) => { const free = freeSlots(sample); return free === null ? null : free >= GATHER_ROOM; };
 			if (roomy(await body.observe()) === false) await makeRoom(new Set([...materialsKeep, ...need.accept.map(bare), ...OBTAIN_STATIONS]), roomy);
@@ -1230,8 +1157,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			if (at && Math.hypot(mob.x - at.x, mob.z - at.z) > 12) {
 				const where = `${Math.floor(mob.x)},${Math.floor(mob.y)},${Math.floor(mob.z)}`;
 				step(`walk to the ${bare(mob.mob)} at ${where}`);
-				// A hostile quarry stops the walk itself once it is close (HOSTILE_NEAR): that is the hunt's arrival. A hostile
-				// of another kind near the body still stops it as danger.
+				// A hostile quarry stops the walk itself once it is close (HOSTILE_NEAR): that is the hunt's arrival.
 				quarry = { type: id(mob.mob), id: typeof mob.stableId === 'string' ? mob.stableId : null };
 				let walked;
 				try { walked = await act('travel_to', { x: Math.floor(mob.x) + 0.5, z: Math.floor(mob.z) + 0.5, tolerance: 5, timeoutMs: 90_000 }); }
@@ -1245,15 +1171,13 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				}
 			}
 			step(`hunt ${bare(mob.mob)} for ${need.count} ${need.accept[0]}`);
-			// fight_until's default fleeAtHealth (6) refuses a hunt for food at once at low health. For food it bails at the
-			// next hit instead: any damage still ends the hunt (LOW_HEALTH_BAILOUT is a damage stop, so obtain hands back).
+			// fight_until's default fleeAtHealth (6) refuses a hunt for food at once at low health; for food it bails at the next hit instead.
 			const health = (await body.observe()).player?.health;
 			if (food && foodFlee === null && Number.isFinite(health) && health <= LOW_HEALTH) foodFlee = Math.max(0.5, health - 1);
 			const flee = foodFlee !== null ? { fleeAtHealth: foodFlee } : {};
 			const underCover = (await body.observe()).player?.skyOpen === false;
 			const fought = await act('fight_until', { mob: mob.mob, untilItem: id(need.accept[0]), untilCount: total, radius: 24, timeoutMs: 180_000, ...flee });
-			// A hunt under cover that ended without the item, not for danger: the next round climbs out instead of trying the same
-			// mob again. The mark keeps its height: a mob on the surface above the spot is another hunt.
+			// A hunt under cover that ended without the item, not for danger: the next round climbs out instead of trying the same mob again.
 			if (underCover && fought?.state !== 'SUCCEEDED' && fought?.state !== 'INTERRUPTED' && !body.interrupted()) budget.herds.push({ x: mob.x, z: mob.z, y: mob.y });
 			return fought?.state === 'SUCCEEDED' ? null : `fight_until ${bare(mob.mob)}: ${fought?.reasonCode ?? 'failed'}`;
 		}
@@ -1279,8 +1203,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		const stoneOnly = need.blocks.every((block) => STONE_BLOCKS.test(block));
 		const searchMs = coalShort && need.accept.includes('coal') ? Math.min(COAL_SEARCH_MS, left()) : left();
 		let where = stoneOnly ? inView(need, await body.observe(), budget) : await find(need, body, { budget, timeoutMs: searchMs });
-		// Nothing in view: look round once before digging. Whatever it shows that drops the item (a village's cobblestone, a
-		// house's planks) becomes a block of this need.
+		// Nothing in view: look round once before digging; whatever it shows that drops the item becomes a block of this need.
 		if (!where && stoneOnly && typeof body.look === 'function' && !budget.lookedRound && left() >= 10_000) {
 			budget.lookedRound = true;
 			step('look round before digging');
@@ -1294,8 +1217,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			where = inView(need, after, budget);
 		}
 		if (!where && budget.lastSearch?.reasonCode === 'OBTAIN_APPROACH_FLOODED') {
-			// A remembered flood cannot authorize the same approach. Use the existing relocation,
-			// and require fresh evidence that it changed this context before selecting the ore again.
+			// A remembered flood cannot authorize the same approach: require fresh evidence that it changed before selecting the ore again.
 			const before = await body.observe();
 			danger ??= bodyDanger(before) ?? hostileOn(before);
 			if (body.interrupted() || body.stopped()) return 'relocation stopped';
@@ -1351,8 +1273,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				step(`search stopped: the pickaxe is worn (${String(budget.lastSearch.message ?? '').slice(0, 120)})`);
 				return null;
 			}
-			// find stops at its first sighting, which can be one obtain already failed at (out of reach inside rock, or a
-			// vein it already took that a survey still lists): search again from new ground, not from here.
+			// find stops at its first sighting, which can be one obtain already failed at: search again from new ground, not from here.
 			if (budget.lastSearch?.reasonCode === 'FIND_SEEN') await moveOff(need);
 			else if (budget.lastSearch?.reasonCode === 'FIND_BLOCKED' && WET_STOP.test(String(budget.lastSearch.message ?? ''))) {
 				await moveOff(need);
@@ -1361,19 +1282,16 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		}
 		let o = await body.observe();
 		const at = bodyAt(o);
-		// Ores and stone: go to the block, then take the whole vein; the body collects what drops beside it.
 		if (ORE_BLOCKS.test(bare(where.blockId)) || STONE_BLOCKS.test(bare(where.blockId)) && need.blocks.length > 0 && !need.chance) {
 			const stops = [];
 			if (at && eyeDistance(at, where) > REACH) {
 				step(`go to the ${bare(where.blockId)} at ${where.x},${where.y},${where.z}`);
-				// A remembered ore out of view is walked toward until it shows (stopWhenSeen), aimed at the cell over it: aimed at the
-				// ore itself, travel can tunnel round to a cell 2 off with the ore behind rock.
+				// Aimed at the ore itself, travel can tunnel round to a cell 2 off with the ore behind rock: aim at the cell over it.
 				const went = await act('travel_to', where.remembered
 					? { x: where.x + 0.5, y: where.y + 1, z: where.z + 0.5, tolerance: 2, stopWhenSeen: id(where.blockId), timeoutMs: 120_000 }
 					: { x: where.x + 0.5, y: where.y, z: where.z + 0.5, tolerance: 2, timeoutMs: 120_000 });
 				if (went?.state !== 'SUCCEEDED') { stops.push(went?.reasonCode); body.note(`walk stopped: ${went?.reasonCode ?? went?.state} ${String(went?.message ?? '').slice(0, 140)}`); }
-				// The walk stops at the first block of the id in sight, which need not be the remembered one: the ore in view
-				// is the one to take (its cell is in the receipt), not the old cell further on behind rock.
+				// The walk stops at the first block of the id in sight, which need not be the remembered one: the ore in view is the one to take.
 				const sighted = where.remembered && went?.reasonCode === 'TARGET_SEEN' ? /seen at (-?\d+),\s*(-?\d+),\s*(-?\d+)/.exec(String(went?.message ?? '')) : null;
 				if (sighted !== null) {
 					const cell = { x: Number(sighted[1]), y: Number(sighted[2]), z: Number(sighted[3]) };
@@ -1422,8 +1340,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					await act('dig_to', { pattern: 'tunnel', x: where.x, z: where.z, maxBlocks: 6, stopWhenSeen: id(where.blockId), throughCaves: 'small', timeoutMs: 30_000 });
 					mined = await body.mine({ x: where.x, y: where.y, z: where.z, vein: true, maxBlocks: 24, timeoutMs: 90_000 });
 				}
-				// Every block in reach under the feet and no stance mine_vein could see or reach: step back the way the body
-				// faced from and try once more from there, as a player steps off an ore to mine it.
+				// No stance mine_vein could see or reach: step back the way the body faced from and try once more, as a player steps off an ore to mine it.
 				if (mined?.reasonCode === 'VEIN_UNDER_BODY' && !body.interrupted() && !body.stopped()) {
 					const facing = (await body.observe()).player?.yaw ?? 0;
 					step(`step off the ${bare(where.blockId)} at ${where.x},${where.y},${where.z} and mine it from beside`);
@@ -1437,8 +1354,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				}
 				await pickUpNear(where, need.accept, 6);
 				if (mined?.state === 'SUCCEEDED' && !body.interrupted() && !body.stopped()) await veinRest(need, where, total, heldBefore, mined);
-				// A pickup that walked down into the mined pocket (or a vein that ended in it) leaves the body in a hole: stairs
-				// back up to the level it mined from, cut into the pocket's wall as a player does.
+				// A pickup that walked down into the mined pocket leaves the body in a hole: stairs back up to the level it mined from.
 				const after = bodyAt(await body.observe());
 				if (level !== null && after !== null && after.y < level - 0.5 && !body.interrupted() && !body.stopped()) {
 					step(`climb back out of the pocket to y${Math.floor(level)}`);
@@ -1488,8 +1404,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		}
 		return `gather ${need.blocks[0]}: ${gathered?.reasonCode ?? 'failed'}`;
 	};
-	// A chest the body knows of, or a structure whose chests it looks for. Opened chests and searched structures stop being
-	// sources, so the next plan prices what is left (often mining).
+	// Opened chests and searched structures stop being sources, so the next plan prices what is left (often mining).
 	const lootNeed = async (need) => {
 		const why = await lootOnce(need);
 		if (why !== null && why !== 'stopped') fail('loot');
@@ -1504,8 +1419,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			|| looted.doors.some((d) => (d.dimension ?? null) === (source.dimension ?? d.dimension ?? null) && Math.hypot(d.x - at.x, d.z - at.z) < 2 && Math.abs(d.y - at.y) < 2)) return null;
 		return { x: at.x, y: at.y, z: at.z, blockId: at.id };
 	};
-	// A house's price for the plan: its building kind (the nearest job block within a house's reach of the door, else an
-	// ordinary house), what that kind holds for the plan (planned.lootValue), and the walk plus the look inside.
+	// A house's price for the plan: what its building kind holds for the plan (planned.lootValue), and the walk plus the look inside.
 	const housePrice = (door, jobs, at, need) => {
 		const near = jobs.filter((row) => Math.hypot(row.x - door.x, row.z - door.z) <= HOUSE_REACH && Math.abs(row.y - door.y) <= 3)
 			.sort((a, b) => Math.hypot(a.x - door.x, a.z - door.z) - Math.hypot(b.x - door.x, b.z - door.z))[0];
@@ -1515,8 +1429,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		const cost = (at ? Math.hypot(door.x + 0.5 - at.x, door.z + 0.5 - at.z) : 0) / 20 + HOUSE_LOOK;
 		return { job, saving, cost, gain: saving - cost };
 	};
-	// Everything the current plan still needs (every need's items, every craft's output, the target), the visit's own
-	// first: an open chest gives what any of them asks for.
+	// Everything the current plan still needs, the visit's own first: an open chest gives what any of them asks for.
 	const planWanted = (need) => [...new Set([...need.accept, ...(lastPlan?.needs ?? []).flatMap((n) => n.accept), ...(lastPlan?.ops ?? []).flatMap((op) => op.outputs), ...target.ids].map(bare))];
 	const lootOnce = async (need) => {
 		const source = need.sources?.[0];
@@ -1540,15 +1453,13 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			const inSight = lootSources(await body.observe(), { opened: new Set([...looted.opened, ...budget.failed]), searched: new Set([...looted.searched, ...budget.passed]), structures: looted.structures, partial: new Set(looted.partial ?? []) })
 				.find((row) => row.kind === 'chest');
 			chest = inSight ?? null;
-			// A village's chests stand inside its houses, out of sight from the street: look in through the doors, nearest
-			// first, as a player walks into each house.
+			// A village's chests stand inside its houses, out of sight from the street: look in through the doors, nearest first.
 			const reach = structureReach(source.name);
 			const known = () => body.observe().then((o) => [...(Array.isArray(o.seenResources) ? o.seenResources.map((row) => ({ ...row, blockId: row.id })) : []), ...knownBlocks(o)]);
 			for (let tries = 0; chest === null && tries < DOOR_VISITS && left() > 20_000; tries++) {
 				const rows = await known();
 				const at = bodyAt(await body.observe());
-				// Each house priced like any source: what its kind of building (the job block by its door) holds for this plan,
-				// chests it may lack included, against the walk and the look inside. The best first; none once none pays.
+				// Each house priced like any source, against the walk and the look inside. The best first; none once none pays.
 				const jobs = rows.filter((row) => JOB_BLOCK.test(row.blockId ?? '') && [row.x, row.y, row.z].every(Number.isFinite));
 				const priced = rows.filter((row) => DOOR.test(row.blockId ?? '') && [row.x, row.y, row.z].every(Number.isFinite)
 					&& Math.hypot(row.x - source.x, row.z - source.z) <= reach && !looted.doors.some((d) => sameDoor(d, row)) && !budget.doorsSkipped.some((d) => sameDoor(d, row)))
@@ -1559,16 +1470,14 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				const door = best?.row ?? await doorInSight(source, reach);
 				if (!door) break;
 				if (best) step(`house by the ${best.job} door at ${cellKey(door)}: ${best.saving.toFixed(1)} saved for ${best.cost.toFixed(1)}`);
-				// A house counts as looked into (for good) only once the body stood in its doorway; one it never entered (no way
-				// there, a hostile by the door) is passed over for this call only.
+				// A house counts as looked into (for good) only once the body stood in its doorway; one it never entered is passed over for this call only.
 				const doorAt = { x: door.x, y: door.y, z: door.z, dimension };
 				budget.doorsSkipped.push(doorAt);
 				step(`look into the house through the door at ${cellKey(door)}`);
 				if (!(await walk(door, 2))) { if (body.interrupted() || body.stopped()) return 'stopped'; continue; }
 				// The way in is away from where the body stands outside the door.
 				const from = bodyAt(await body.observe()) ?? { x: door.x + 0.5, z: door.z + 1.5 };
-				// A hostile in or by the house (seen before the door opens, and again once it shows the room): not a house to
-				// walk into; shut it again and try the next.
+				// A hostile in or by the house: not a house to walk into; shut it again and try the next.
 				const hostileByDoor = async () => {
 					const near = ((await body.observe()).entities ?? []).filter((row) => row?.alive !== false && [row.x, row.z].every(Number.isFinite)
 						&& Math.hypot(row.x - door.x - 0.5, row.z - door.z - 0.5) <= HOUSE_REACH);
@@ -1580,13 +1489,11 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				await act('set_door', { x: door.x, y: door.y, z: door.z, open: true });
 				inside = await hostileByDoor();
 				if (inside) { await act('set_door', { x: door.x, y: door.y, z: door.z, open: false }); step(`a ${bare(inside.type)} by the door at ${cellKey(door)}: not going in`); continue; }
-				// Through the doorway: two blocks past the door on the far side from where the body stands (travel's tolerance
-				// is at least a block, so a target in the doorway itself can stop outside).
+				// Two blocks past the door: travel's tolerance is at least a block, so a target in the doorway itself can stop outside.
 				const dx = door.x + 0.5 - from.x, dz = door.z + 0.5 - from.z;
 				const axisX = Math.abs(dx) >= Math.abs(dz);
 				const into = { x: Math.floor(door.x) + 0.5 + (axisX ? 2 * Math.sign(dx || 1) : 0), z: Math.floor(door.z) + 0.5 + (axisX ? 0 : 2 * Math.sign(dz || 1)) };
-				// travel_to settles within a block across, at any height (a house up a step stays out of sight): navigate_to
-				// takes the body into the doorway cell itself, then a step inside.
+				// travel_to settles within a block across, at any height (a house up a step stays out of sight): navigate_to takes the body into the doorway cell itself.
 				const inDoorway = await act('navigate_to', { x: Math.floor(door.x) + 0.5, y: Math.floor(door.y), z: Math.floor(door.z) + 0.5, tolerance: 0.6, sprint: false, timeoutMs: 10_000 });
 				if (inDoorway?.state === 'SUCCEEDED') looted.doors.push(doorAt);
 				if (body.interrupted() || body.stopped()) return 'stopped';
@@ -1634,8 +1541,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			budget.failed.add(cellKey(chest));
 			return `no way to the chest at ${cellKey(chest)}: ${lastFailure ?? 'walk failed'}`;
 		}
-		// travel_to counts arrival within 3 blocks of height: a chest on a house floor up a step can be out of sight from
-		// there. navigate_to keeps height: beside the chest, inside its reach.
+		// travel_to counts arrival within 3 blocks of height, so a chest up a step can be out of sight: navigate_to keeps height.
 		{
 			const at = bodyAt(await body.observe());
 			if (at && (Math.abs(at.y - chest.y) > 1 || eyeDistance(at, chest) > REACH - 0.5))
@@ -1694,8 +1600,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		return `${need.accept[0]} did not drop in 24 breaks`;
 	};
 
-	// A filled bucket: a scoop at the sources in reach, else a walk into reach of the nearest one known (in view, else
-	// find's search), then a scoop there. Returns null once the bucket filled, else why not.
+	// A scoop at the sources in reach, else a walk into reach of the nearest one known; null once the bucket filled, else why not.
 	const fillAt = async () => {
 		const seenRows = async (o) => {
 			const near = typeof body.blocksNear === 'function' ? await body.blocksNear() : [];
@@ -1708,8 +1613,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				.map((row) => ({ x: row.x, y: row.y, z: row.z, d: eyeDistance(at, row) })).sort((a, b) => a.d - b.d);
 		};
 		const cell = (row) => `${row.x},${row.y},${row.z}`;
-		// What the rows seen now say of a cell: true a source of the fluid, false its flow, null no row of it with a level
-		// (unseen, or a landmark). The bucket takes a source only: aimed at a flow its ray passes on to what lies behind.
+		// The bucket takes a source only: aimed at a flow its ray passes on to what lies behind.
 		const sourceAt = (rows, at) => {
 			const levels = rows.filter((row) => row.blockId === id(fluid) && row.x === at.x && row.y === at.y && row.z === at.z && row.state?.level !== undefined);
 			return levels.length === 0 ? null : levels.every((row) => String(row.state.level) === '0');
@@ -1836,8 +1740,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				const rows = await seenRows(o);
 				return (await sources(o, rows)).some((row) => row.d <= REACH + 0.5) || ownCells(o, rows).length > 0 || eyeDistance(after, source) <= REACH + 0.5;
 			};
-			// In legs, with a look for water in reach after each: a player walking to water seen far off scoops the first that
-			// comes within reach, rather than crossing a lake toward the far bank it saw.
+			// A player walking to water seen far off scoops the first that comes within reach, rather than crossing a lake toward the far bank.
 			const walkEnds = now() + FILL_WALK_MS;
 			let closest = eyeDistance(at, source), closerAt = now();
 			for (let leg = 0; ; leg += 1) {
@@ -1856,8 +1759,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					break;
 				}
 			}
-			// Tool exhaustion says nothing about the source's reachability. Leave recovery to the model;
-			// the next loop still checks cancellation, danger and fresh inventory before handing back.
+			// Tool exhaustion says nothing about the source's reachability: leave recovery to the model.
 			if (TOOL_STOPS.has(walked?.reasonCode)) { fillToolStop = walked; return 'stopped'; }
 			if (after !== null && Math.floor(after.y) - source.y >= 3 && flatDistance(after, source) <= REACH && !(await reaches())) {
 				step(`dig down to the ${fluid} at ${cell(source)}`);
@@ -1866,8 +1768,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				o = await body.observe();
 				after = bodyAt(o);
 			}
-			// A walk that ends at an edge over water below (beyond the 7-high block sample, so no row lists it): a player digs down
-			// beside the drop until the water is in reach. Once per obtain, and not after a walk a mob or damage stopped.
+			// A walk that ends at an edge over water below (beyond the 7-high block sample): a player digs down beside the drop until the water is in reach.
 			const stoppedBy = ['HOSTILE_NEAR', ...DAMAGE_STOPS].includes(walked?.reasonCode);
 			const edge = FILL_EDGE && !budget.edgeDug && !stoppedBy && after !== null && fluid === 'water' && !(await reaches()) ? waterBelowEdge(o) : null;
 			if (process.env.MINEAGEN_FILL_TRACE) fillTrace({ at: after, walked: walked?.reasonCode ?? walked?.state ?? null, source, edges: o.player?.edges ?? null, edge,
@@ -1885,14 +1786,12 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				fillTrace({ dug: dug?.reasonCode ?? dug?.state ?? null, at: after, scooped: filled });
 				if (filled === true) return null;
 				if (filled === 'stopped' || filled === 'no empty bucket held') return filled;
-				// The pool's own rows are in the block sample from down here: the next round picks a source among them, and the
-				// far sighting this walk aimed at is not marked out by a dig that changed where the body stands.
+				// The pool's own rows are in the block sample from down here: the next round picks a source among them.
 				return EDGE_REDO;
 			}
 			if (after === null || !(await reaches())) {
 				budget.failed.add(cell(source));
-				// Out of find's sightings too, else the next search stops at the same spot; only that spot, not the water joined
-				// to it, which can be a whole lake or sea with reachable shore elsewhere.
+				// Out of find's sightings too, else the next search stops at the same spot; only that spot, not the water joined to it.
 				if (fluid === 'water' && !['HOSTILE_NEAR', ...DAMAGE_STOPS].includes(walked?.reasonCode)) body.missPlace?.({ x: source.x, y: source.y, z: source.z }, UNREACHED_SPOT);
 				return `could not get within reach of the ${fluid} at ${cell(source)} (${walked?.reasonCode ?? walked?.state ?? 'no move'})`;
 			}
@@ -1900,8 +1799,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		// The sighting itself is tried too, though no sample lists it as a source now (seen once, from afar).
 		const filled = await scoop(o, source);
 		if (filled === true) return null;
-		// The walk stopped at other water in reach and none of it filled: the far sighting is the same long walk's end, so it
-		// is out too, or the next search points straight back at it.
+		// The far sighting is the same long walk's end, so it is out too, or the next search points straight back at it.
 		if (typeof filled === 'string' && filled !== 'stopped' && filled !== 'no empty bucket held' && !budget.failed.has(cell(source))) {
 			budget.failed.add(cell(source));
 			if (fluid === 'water') body.missPlace?.({ x: source.x, y: source.y, z: source.z }, UNREACHED_SPOT);
@@ -1915,9 +1813,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		return filled ?? `no ${fluid} source in reach`;
 	};
 
-	// Low health on a non-food obtain: eat carried food or let health regenerate (fork-rule.mjs), judged again on each fresh
-	// sample. Returns null once health is back at the resume line, 'stopped' when danger, an interruption or cancellation
-	// ended it, else the fork that hands the choice back.
+	// Low health on a non-food obtain: eat carried food or let health regenerate (fork-rule.mjs), judged again on each fresh sample.
 	const recover = async () => {
 		const began = now(), until = Math.min(deadline, began + RECOVER_MS);
 		let ate = false, last = null;
@@ -1995,8 +1891,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		// This sample can satisfy the inventory goal and report danger at the same time.
 		const unsafe = bodyDanger(o);
 		if (unsafe !== null) { danger ??= unsafe; continue; }
-		// On a kit-iron trip (an iron tool's call that took on the rest of the kit's iron), the target alone does not end
-		// it: the kit's iron still short is mined from ore at hand first, while raw-iron tries and time are left.
+		// On a kit-iron trip the target alone does not end it: the kit's iron still short is mined from ore at hand first.
 		const kitShort = kitTrip ? kitIronShort(o) : 0;
 		// "At the ore": only while iron ore is in view or known within reach, never a fresh search after the target is held.
 		const topUp = have >= count && kitShort > 0 && (failures.get('need:raw_iron') ?? 0) < 5 && left() > 60_000
@@ -2039,25 +1934,20 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		coalShort = coalFirst && !seen.has('coal_ore') && !seen.has('deepslate_coal_ore');
 		try {
 			rememberStructures(looted, o);
-			// Three loot steps that came to nothing (no way in, no chest found, a menu that would not open): chests drop out
-			// of this call's plans, so the other ways are planned again rather than a stuck loot need.
+			// Three loot steps that came to nothing: chests drop out of this call's plans, so the other ways are planned again.
 			const loot = !OBTAIN_COSTS || (failures.get('loot') ?? 0) >= 3 ? [] : lootSources(o, { opened: new Set([...looted.opened, ...budget.failed]), searched: new Set([...looted.searched, ...budget.passed]), structures: looted.structures, partial: new Set(looted.partial ?? []) });
 			const places = OBTAIN_COSTS ? seenPlaces(o) : null;
-			// The food the trip down still lacks: a village's bread is then worth the visit before the trip, not after; with a
-			// full bar's worth held, none is.
+			// The food the trip down still lacks: a village's bread is then worth the visit before the trip, not after.
 			const foodShort = OBTAIN_COSTS ? tripFoodShort(counts) : 0;
 			plan = planObtain(goal, { held, seen, stations, index, coalFirst, dimension: o.world?.dimension, loot, gear: gearOf(o), places, food: foodShort });
 			lastPlan = plan;
-			// What the plan weighed, once per change: the loot it knew of and the way each need takes.
 			const weighed = `plan: ${plan.needs.map((need) => `${need.kind} ${need.count} ${need.accept[0]}`).join(', ') || 'crafts only'}; loot known: ${loot.length === 0 ? 'none' : loot.slice(0, 3).map((row) => `${row.kind === 'chest' ? 'chest' : row.name} ${Math.round(row.distance)}m`).join(', ')}`;
 			if (weighed !== lastWeighed) { lastWeighed = weighed; step(weighed); }
-			// At the ore for an iron tool, the rest of the route's kit iron comes in the same trip: a second trip down for
-			// the shield's, buckets' and flint and steel's iron costs the whole descent again.
+			// At the ore for an iron tool, the rest of the route's kit iron comes in the same trip: a second trip down costs the whole descent again.
 			const extra = OBTAIN_COSTS && !topUp ? kitIronExtra(o, plan) : 0;
 			if (extra > 0) kitTrip = true;
 			if (extra > 0) plan = planObtain({ ...goal, also: [{ ids: ['raw_iron'], count: extra }] }, { held, seen, stations, index, coalFirst, dimension: o.world?.dimension, loot, gear: gearOf(o), places, food: foodShort });
-			// The wood kept back for the next pickaxes never sends the body up for wood from under cover: there it is spent
-			// on what this call needs (a table, sticks, a shield). On the surface a log is near and the reserve holds.
+			// The wood kept back for the next pickaxes never sends the body up for wood from under cover: there it is spent on what this call needs.
 			const woodNeed = (candidate) => candidate.accept.some((member) => /(_log|_wood|_planks|^stick)$/.test(bare(member)));
 			if (held !== counts && o.player?.skyOpen === false && plan.needs.some(woodNeed)) {
 				const full = planObtain(goal, { held: counts, seen, stations, index, coalFirst, dimension: o.world?.dimension, loot, gear: gearOf(o), places });
@@ -2083,16 +1973,13 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (plan.unreachable.length > 0) return end('FAILED', 'NO_WAY', `No way the body can make ${plan.unreachable.join(', ')} from the game data (no recipe at a table or furnace, block in this dimension or supported mob)`);
 		// Surface sources (trees, gravel, animals) before stone, stone before ore: the body is on the surface first.
 		const depth = (candidate) => candidate.kind === 'kill' || candidate.kind === 'loot' ? 0 : candidate.blocks.some((block) => ORE_BLOCKS.test(block)) ? 2 : candidate.blocks.every((block) => STONE_BLOCKS.test(block)) ? 1 : 0;
-		// A need that failed waits until the others have had their turn: gravel missed on the surface is often in the tunnels
-		// dug for iron. A loot visit's misses count apart: three empty chests must not use up the tree's tries.
+		// A need that failed waits until the others have had their turn: gravel missed on the surface is often in the tunnels dug for iron.
 		const needKey = (candidate) => `${candidate.kind === 'loot' ? 'loot-need' : 'need'}:${candidate.accept[0]}`;
 		const tries = (candidate) => failures.get(needKey(candidate)) ?? 0;
 		// Ore gets more tries than a surface source: each try is another vein, and the deadline still bounds them.
 		const triesLeft = (candidate) => tries(candidate) < (depth(candidate) === 2 ? 5 : 3);
-		// A need still to gather (its tool held, tries left) that brings more of any of these items.
 		const gathering = (members) => plan.needs.some((need) => !need.tool && triesLeft(need) && need.accept.some((accepted) => members.includes(accepted)));
-		// Every craft and smelt possible now, crafts first (planks for fuel before the load), each in dependency order;
-		// stations count as ready when held or near.
+		// Every craft and smelt possible now, crafts first (planks for fuel before the load), each in dependency order.
 		const stationReady = (op) => op.station === 'inventory' || stations[op.station] || (held.get(op.station) ?? 0) > 0;
 		const smeltReady = (op) => {
 			const n = readyTimes(op, held, index);

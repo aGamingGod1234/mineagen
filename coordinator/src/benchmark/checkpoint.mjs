@@ -117,10 +117,7 @@ const bedFixture = (ow, [x, y, z]) => ({
 	finalCommand: `execute in ${ow} run spawnpoint {agent} ${x} ${y} ${z}`,
 });
 
-/**
- * A prepared player's respawn: a bed placed and used in the Overworld, its foot at x,y,z and its head one block east.
- * The spawn is set by a vanilla bed interaction, without a forced spawn. With {@code item}, a spare bed goes in the bag.
- */
+/** The spawn is set by a vanilla bed interaction, without a forced spawn. With {@code item}, a spare bed goes in the bag. */
 export function withBedSpawn(checkpoint, [x, y, z], { item = false } = {}) {
 	const setup = checkpoint.setup, ow = DIMS.overworld;
 	const previous = checkpoint.bedSpawn?.dimension === ow ? checkpoint.bedSpawn.position : null;
@@ -163,19 +160,13 @@ export const ROUTE_BREAK_BLOCKS = 16;
 /** A vanilla RCON command is read into a 1,460-byte buffer: each route command stays well under it. */
 const ROUTE_COMMAND_CHARS = 1200;
 
-/**
- * Start on the standing ground nearest the saved height, not on the highest ground of the cave scan.
- * A carried walk ends where the body stood, so retrace can join it from there.
- */
+/** Start on the standing ground nearest the saved height: a carried walk ends where the body stood, so retrace can join it. */
 export function withSavedFloorStart(checkpoint) {
 	checkpoint.setup.startNearSavedY = true;
 	return checkpoint;
 }
 
-/**
- * The walked way home a save point carries: the body's sampled positions from the portal it came through to the milestone,
- * filled in between samples so consecutive footsteps join, as mineagen route commands that run once the body exists.
- */
+/** The walked way home a save point carries, filled in between samples so consecutive footsteps join. */
 export function withRoute(checkpoint, samples, { maxFootsteps = 4096 } = {}) {
 	const index = checkpoint.sampleIndex, dimension = samples[index]?.dimension;
 	if (!dimension) throw new Error('No milestone sample for the route');

@@ -16,10 +16,7 @@ public final class InventoryRoom {
 				() -> player.getInventory().getFreeSlot());
 	}
 
-	/**
-	 * Vanilla Inventory#add: a stack with room or an empty main slot takes the item; with neither, a player with
-	 * infinite materials (creative) still accepts it and the drop is consumed. Only otherwise does it stay on the ground.
-	 */
+	/** Vanilla Inventory#add: a slot with room or an empty main slot takes it, and a creative player always does. */
 	static boolean canTake(boolean infiniteMaterials, java.util.function.IntSupplier slotWithRoom, java.util.function.IntSupplier freeSlot) {
 		return infiniteMaterials || slotWithRoom.getAsInt() >= 0 || freeSlot.getAsInt() >= 0;
 	}

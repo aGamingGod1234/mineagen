@@ -15,12 +15,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * mine_vein's pure choices, over the block ids the body knows (seen, touched or remembered; never hidden contents):
- * which blocks belong to the tree or ore vein it was pointed at, where a player stands to fell a tree, what is in reach
- * from there, and what must never be broken. A tree is felled the way a player does it in one go: from beside the
- * trunk the two lowest trunk cells are cut, the body steps into the trunk's column, and every log above is cut looking
- * up through it, so each next log is in plain sight. A tree whose seen logs cannot all be reached that way is refused
- * before any swing, so the action never leaves floating logs it already knew about.
+ * mine_vein's pure choices over known block ids. A tree is felled as a player does (cut the two lowest trunk cells from
+ * beside it, step in, cut upward); one whose seen logs cannot all be reached is refused, so none are left floating.
  */
 public final class VeinPlan {
 	private VeinPlan() {
@@ -39,10 +35,7 @@ public final class VeinPlan {
 
 	public enum Kind { TREE, VEIN }
 
-	/**
-	 * The family a block id belongs to: a natural log or woody fungus stem (one species), or an ore with its deepslate twin
-	 * ({@code minecraft:deepslate_iron_ore} mines with {@code minecraft:iron_ore}). Null for anything else.
-	 */
+	/** A log or stem's species, or an ore with its deepslate twin (deepslate_iron_ore mines with iron_ore); else null. */
 	public static String family(String blockId) {
 		if (blockId == null) return null;
 		int colon = blockId.indexOf(':');
@@ -67,10 +60,7 @@ public final class VeinPlan {
 		return blockId != null && blockId.endsWith("_leaves");
 	}
 
-	/**
-	 * Every known block of {@code family} connected to the seeds through the 26 neighbours (trees and veins touch
-	 * corner to corner), breadth first, seeds first. Seeds need not be of the family (a cell already broken).
-	 */
+	/** Known {@code family} blocks connected to the seeds through all 26 neighbours (trees touch corner to corner). */
 	static List<BlockPos> component(Collection<BlockPos> seeds, String family, Function<BlockPos, String> known, int limit) {
 		LinkedHashSet<BlockPos> found = new LinkedHashSet<>();
 		Set<BlockPos> visited = new java.util.HashSet<>(seeds);
@@ -101,7 +91,6 @@ public final class VeinPlan {
 		return new Vec3(base.getX() + 0.5D, base.getY() + EYE, base.getZ() + 0.5D);
 	}
 
-	/** The eye of a body standing in {@code feet}, centred. */
 	static Vec3 eyeAt(BlockPos feet) {
 		return new Vec3(feet.getX() + 0.5D, feet.getY() + EYE, feet.getZ() + 0.5D);
 	}
@@ -123,10 +112,7 @@ public final class VeinPlan {
 		return out;
 	}
 
-	/**
-	 * The standing cell beside the trunk base (same level, one of four sides) whose feet and head cells are seen open
-	 * and whose floor is seen solid, nearest the body; null when none is known.
-	 */
+	/** The nearest seen-open, seen-floored stance beside the trunk base on its level; null when none is known. */
 	static BlockPos stance(BlockPos base, Vec3 feet, Predicate<BlockPos> open, Predicate<BlockPos> floor) {
 		BlockPos best = null;
 		for (Direction side : Direction.Plane.HORIZONTAL) {
@@ -137,22 +123,14 @@ public final class VeinPlan {
 		return best;
 	}
 
-	/**
-	 * A cell the body stands on or that lies under it: breaking it can drop the body (into a cave, lava, or just a
-	 * fall). Never broken by mine_vein.
-	 */
+	/** A cell under the body, which mine_vein never breaks: it can drop the body into a cave, lava or a fall. */
 	static boolean underBody(AABB body, BlockPos cell) {
 		return cell.getY() < Math.floor(body.minY + 1.0E-4D)
 				&& cell.getX() + 1 > body.minX && cell.getX() < body.maxX
 				&& cell.getZ() + 1 > body.minZ && cell.getZ() < body.maxZ;
 	}
 
-	/**
-	 * Where to stand to mine vein blocks that lie under the body: a seen standing cell (open feet and head over a solid,
-	 * non-vein floor) one or two steps from {@code feet} at the same level, from whose eye at least one of {@code under}
-	 * is in reach; the one nearest the body first, null when none is known. A player steps off an ore in the floor and
-	 * mines it from beside; never standing on it is what keeps the body from dropping into whatever lies below.
-	 */
+	/** A seen stance one or two steps off that reaches a vein block under the body: a player steps off floor ore. */
 	static BlockPos stepOff(BlockPos feet, Vec3 at, Collection<BlockPos> under, Predicate<BlockPos> open, Predicate<BlockPos> floor, double range) {
 		return stepOff(feet, at, under, open, floor, range, Set.of());
 	}
@@ -167,8 +145,7 @@ public final class VeinPlan {
 			BlockPos cell = feet.offset(dx, 0, dz);
 			if (tried.contains(cell)) continue;
 			if (under.contains(cell.below()) || !open.test(cell) || !open.test(cell.above()) || !floor.test(cell.below())) continue;
-			// Two steps away only through a cell between that is walkable itself (open feet and head over a floor): never a
-			// stance behind a wall, and never one across a gap the walk would have to jump.
+			// Two steps away only through a walkable cell between: never behind a wall or across a gap.
 			if (steps == 2) {
 				BlockPos mid = Math.abs(dx) == 2 ? feet.offset(dx / 2, 0, 0) : Math.abs(dz) == 2 ? feet.offset(0, 0, dz / 2) : null;
 				Predicate<BlockPos> walkable = between -> open.test(between) && open.test(between.above()) && (floor.test(between.below()) || under.contains(between.below()));

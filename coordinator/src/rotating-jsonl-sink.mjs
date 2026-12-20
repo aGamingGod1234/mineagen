@@ -41,8 +41,7 @@ export class RotatingJsonlSink {
 
 	async append(encoded, options, { waitForIdle = false } = {}) {
 		if (waitForIdle) while (this.#appending) await this.#idle;
-		// Queue timeouts cannot cancel filesystem I/O. Keep ownership until it really
-		// settles; later rows are best-effort failures instead of racing rotation.
+		// Queue timeouts cannot cancel filesystem I/O: keep ownership until it really settles.
 		if (this.#appending) throw new Error('JSONL sink append is still in progress');
 		this.#appending = true;
 		let release;

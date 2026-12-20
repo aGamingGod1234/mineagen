@@ -13,11 +13,9 @@ import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.LavaFluid;
 
 /**
- * The ground along the view heading as the player knows it ({@link SeenTerrain}: seen now or remembered, lava opaque):
- * the first edge within {@link #RANGE} blocks whose drop could hurt ({@link #HURTFUL_DROP} blocks or more), or whose
- * bottom is not known. Shorter steps down and one block up are followed; a wall, an unseen
- * cell at body height or fluid at foot level ends the walk without a fact. Called once when a control result is built,
- * never per tick. A cliff a player looking ahead could see is reported; one out of sight is not.
+ * The first edge along the view heading within {@link #RANGE} whose drop could hurt or whose bottom is unknown, from
+ * the ground as the player knows it ({@link SeenTerrain}). A wall, an unseen cell at body height or fluid at foot level
+ * ends the walk without a fact, so a cliff out of sight is not reported.
  */
 public final class DropAhead {
 	/** Blocks along the heading: about what a 40-tick walk covers. */
@@ -52,10 +50,7 @@ public final class DropAhead {
 
 	static final VoidProbe NO_VOID = (x, y, z) -> false;
 
-	/**
-	 * An edge {@code at} whole blocks of ground ahead, dropping {@code drop} blocks (at least that far when
-	 * {@code atLeast}: the bottom is not known), landing in {@code into} ("water", "lava", "void": nothing down to the world's bottom) or null.
-	 */
+	/** An edge {@code at} blocks ahead dropping {@code drop} (at least, when {@code atLeast}), landing {@code into} "water", "lava", "void" or null. */
 	record Drop(int at, int drop, boolean atLeast, String into) {
 		JsonObject json() {
 			JsonObject json = new JsonObject();
@@ -67,7 +62,7 @@ public final class DropAhead {
 		}
 	}
 
-	/** Walks the heading {@code yaw} from feet position (x, y, z); null when no hurtful or unmeasured edge is known. */
+	/** Walks the heading {@code yaw} from the feet; null when no hurtful or unmeasured edge is known. */
 	static Drop scan(Cells cells, double x, double y, double z, float yaw, int range) {
 		return scan(cells, x, y, z, yaw, range, NO_VOID);
 	}
@@ -104,8 +99,7 @@ public final class DropAhead {
 								: new Drop(at, (int) Math.floor(floor - (body - down) + EPSILON), true, null);
 					}
 					case UNKNOWN -> {
-						// Known open down to the top of this unseen cell: at least that deep, bottom unknown. Nothing known
-						// below the ground cell ahead is no fact at all.
+						// Known open down to this unseen cell: at least that deep. Nothing known below the ground ahead is no fact.
 						int known = (int) Math.floor(floor - (body - down + 1) + EPSILON);
 						if (known < 1) return null;
 						drop = voids.empty(cx, body - down, cz) ? voidDrop(at, floor, cells) : new Drop(at, known, true, null);
@@ -140,7 +134,7 @@ public final class DropAhead {
 		return cells.at(x, body, z).kind() == Kind.OPEN && cells.at(x, body + 1, z).kind() == Kind.OPEN;
 	}
 
-	/** The drop ahead of the body's view heading as known now, or null. Server thread only. */
+	/** Server thread only. */
 	public static JsonObject facts(ServerPlayer player) {
 		if (!player.onGround()) return null;
 		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
@@ -150,10 +144,7 @@ public final class DropAhead {
 		return drop == null ? null : drop.json();
 	}
 
-	/**
-	 * A known hurtful drop within {@link #APPROACH_RANGE} blocks along the way the body is moving on the ground (walking,
-	 * sprinting or carried by a hit), or null. Sneaking stops a player at edges, so a crouched body approaches nothing.
-	 */
+	/** A known hurtful drop within {@link #APPROACH_RANGE} along the body's ground motion; a sneaking body approaches nothing. */
 	public static JsonObject approachFacts(ServerPlayer player) {
 		if (!player.onGround() || player.isCrouching()) return null;
 		var motion = player.getDeltaMovement();
@@ -165,20 +156,14 @@ public final class DropAhead {
 		return drop == null ? null : drop.json();
 	}
 
-	/**
-	 * Every field an authored condition can read from an approach fact, including distance thresholds;
-	 * null when there is no drop ahead. Sample identity is separate from model attention.
-	 */
+	/** Every field an authored condition can read from an approach fact; null when there is no drop ahead. */
 	public static String geometryKey(JsonObject facts) {
 		if (facts == null) return null;
 		return facts.get("at").getAsInt() + ":" + facts.get("drop").getAsInt() + (facts.has("atLeast") && facts.get("atLeast").getAsBoolean() ? "+" : "")
 				+ (facts.has("into") ? ":" + facts.get("into").getAsString() : "");
 	}
 
-	/**
-	 * Whether an approach fact describes a landing that can hurt: a fluid landing cancels fall damage
-	 * ({@link FallDanger}), but lava burns, and an edge whose bottom is not known stays a possible harm.
-	 */
+	/** A fluid landing cancels fall damage, but lava burns and an unknown bottom stays a possible harm. */
 	public static boolean hurtful(JsonObject facts) {
 		return facts != null && !(facts.has("into") && "water".equals(facts.get("into").getAsString()));
 	}
@@ -245,7 +230,6 @@ public final class DropAhead {
 		}
 	}
 
-	/** "; ahead {...}" for a result message, or "" when nothing is known ahead. */
 	public static String describe(ServerPlayer player) {
 		JsonObject facts = facts(player);
 		return facts == null ? "" : "; ahead " + facts;

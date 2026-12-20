@@ -45,7 +45,7 @@ test('a running program keeps its deadline through a single-player pause and tim
 });
 
 test('a program sampling the world asks for no sample while the game is paused, and samples again after', async (t) => {
-	// A paused server answers no inspection; one asked for during the pause timed out after 10 s and failed the program.
+	// A paused server answers no inspection; one asked for during the pause would time out after 10 s and fail the program.
 	const path = await mkdtemp(join(bulkTempRoot, 'server-pause-sampling-'));
 	t.after(() => rm(path, { recursive: true, force: true }));
 	const registry = new AgentRegistry(), bridge = new FakeBridge(), planner = new FakePlanner(registry), provider = new FakeProvider();

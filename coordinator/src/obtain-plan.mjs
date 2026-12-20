@@ -1,11 +1,10 @@
 // obtain: what still has to be gathered and crafted to hold N of an item, worked out from the game's own data
-// (config/howto-index.json); re-made from a fresh inventory before every move, so it never runs a stale list.
+// (config/howto-index.json); re-made from a fresh inventory before every move.
 import { howtoIndex, resolveHowtoTopic } from './howto.mjs';
 import { chestYield, lootYields } from './loot-sources.mjs';
 import { getSwitch } from './switches.mjs';
 
-// Stations the body can use: crafting in the inventory grid or at a table, smelting in a furnace. Blast furnaces,
-// smokers and campfires smelt the same things slower or need more, stonecutters and smithing are out of scope.
+// Blast furnaces, smokers and campfires smelt the same things slower or need more; stonecutters and smithing are out of scope.
 const STATIONS = new Set(['inventory', 'crafting_table', 'furnace']);
 const SMELT_TICKS = 200;
 const PLANK_FUEL_TICKS = 300;
@@ -128,7 +127,6 @@ export function keepPickaxeMakings(held, ids = [], index = howtoIndex(), environ
 	if (ids.length > 0 && ids.every(pickaxe)) return held;
 	if (![...held].some(([id, n]) => pickaxe(id) && n > 0)) return held;
 	// kit.shieldPlanks: a shield keeps back one pickaxe's sticks, and none while a spare pickaxe that mines iron is held.
-	// Eight sticks' worth could keep back the planks the shield itself needs.
 	const shield = ids.length > 0 && ids.every((id) => short(id) === 'shield') && getSwitch('kit.shieldPlanks', environment).value;
 	if (shield && [...held].reduce((sum, [id, n]) => sum + (/^(stone|copper|iron|golden|diamond|netherite)_pickaxe$/.test(id) ? n : 0), 0) >= 2) return held;
 	const spare = shield ? 2 : SPARE_STICKS;
@@ -164,7 +162,6 @@ class Costs {
 		this.loot = loot; this.gear = gear; this.yields = yields; this.places = places;
 	}
 
-	/** Cost of a source seen here: its work plus the cheapest way to a known place of it; base when it is not seen. */
 	seenCost(id, base) {
 		if (!this.seen.has(id)) return base;
 		const rows = this.places?.get(id);
@@ -401,7 +398,6 @@ export function planObtain({ ids, count, also = [] }, { held = new Map(), seen =
 	}
 	resolveStations();
 	// A partial held input can make a recipe look cheap while its remainder, fuel or station is unavailable.
-	// Retry pricing without consumable discounts; actual held materials still satisfy demand.
 	const alternativeCosts = new Map([...held].filter(([id]) => EQUIPMENT.test(id) || STATIONS.has(id)));
 	if (unreachable.size > 0 && costHeld === held && alternativeCosts.size < held.size) {
 		return planObtain({ ids, count, also }, { held, seen, stations, index, coalFirst, dimension, costHeld: alternativeCosts, loot, gear, yields, places, food });

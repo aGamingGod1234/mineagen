@@ -37,10 +37,8 @@ const SIGN_IN = {
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Backends: the same five calls over boat's REST API or the `boat` command-line tool.
 
-/** REST backend. The token file is re-read on every call: the mod is the one process that refreshes the token. */
+/** The token file is re-read on every call: the mod is the one process that refreshes the token. */
 export function restBackend({ tokenFile, apiBase = 'https://boat.dev/api/v1', fetchImpl = globalThis.fetch }) {
 	const call = async (method, route, body, { idempotencyKey, headers = {} } = {}) => {
 		const token = (await readFile(tokenFile, 'utf8')).trim();
@@ -154,8 +152,6 @@ export function backendFromEnvironment(env = process.env) {
 	throw new Error('Runs on boat, but boat is not signed in: sign in with boat in the agent control screen');
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// What the machine is given.
 
 /** Points every PC path in the coordinator config at the machine's session folder (tmpfs). */
 export function remoteConfig(config) {
@@ -268,8 +264,6 @@ export function relayUrl(hostedUrl, route) {
 	return url.toString();
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// The control socket.
 
 class Control {
 	#ws; #waiters = []; #onText;
@@ -310,8 +304,6 @@ class Control {
 	close() { try { this.#ws.close(); } catch {} }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// The session.
 
 function installIdentity(env) {
 	const value = env.MINEAGEN_BOAT_INSTALL_ID || sha256(`${os.hostname()}|${COORDINATOR_ROOT}`).slice(0, 10);
@@ -476,7 +468,6 @@ export async function runBoatCoordinator({ argv = process.argv.slice(2), env = p
 
 	try {
 		await status();
-		// 1. Sweep this install's leftovers.
 		const sweep = async (filter, why) => {
 			for (const leftover of (await boat.list()).filter(filter)) {
 				log('sweep', { machine: leftover.id, state: leftover.state, why });
@@ -485,7 +476,6 @@ export async function runBoatCoordinator({ argv = process.argv.slice(2), env = p
 		};
 		await sweep(entry => entry.name?.startsWith(`${NAME_PREFIX}${install}-`), 'leftover');
 		if (finished) return await settle(await finished);
-		// 2. Create the machine.
 		const key = randomBytes(32).toString('base64url');
 		const relaySource = await readFile(path.join(COORDINATOR_ROOT, 'src/boat-relay.mjs'), 'utf8');
 		const t0 = Date.now();
@@ -508,7 +498,6 @@ export async function runBoatCoordinator({ argv = process.argv.slice(2), env = p
 		keepAlive = setInterval(() => {
 			boat.extend(machine.id, TTL_SECONDS).catch(error => log('extend-failed', { message: error.message }));
 		}, EXTEND_EVERY_MS);
-		// 3. Wait for the machine.
 		const readyBy = Date.now() + READY_TIMEOUT_MS;
 		for (;;) {
 			const state = await boat.state(machine.id).catch(() => 'unknown');
@@ -520,7 +509,7 @@ export async function runBoatCoordinator({ argv = process.argv.slice(2), env = p
 		if (!machine.url) machine.url = await boat.host(machine.id, WS_PORT);
 		reaperHandle?.update({ url: machine.url });
 		log('machine-ready', { machine: machine.id, ms: Date.now() - t0 });
-		// 4. Control socket (the relay answers once the setup script has started it): install, then start.
+		// The relay answers once the setup script has started the control socket.
 		const mirrorFiles = new Map();
 		const onControlText = text => {
 			if (text.startsWith('file:')) {
@@ -558,11 +547,10 @@ export async function runBoatCoordinator({ argv = process.argv.slice(2), env = p
 		};
 		await control.request(`start:${Buffer.from(JSON.stringify(payload)).toString('base64')}`, ['started'], 60_000);
 		log('coordinator-started', { ms: Date.now() - t0, signIns: sent.map(entry => entry.provider), consent });
-		// 5. Bridge connections.
 		dialer = dialRelay({ url: relayUrl(machine.url, '/bridge'), key, bridgePort, bridgeHost: config.bridge?.host ?? '127.0.0.1' });
 		phase = 'running';
 		await status({ readyMs: Date.now() - t0 });
-		// 6. Live until told to stop; a lost control socket is retried, a lost machine ends the session.
+		// A lost control socket is retried, a lost machine ends the session.
 		while (!finished) {
 			await new Promise(resolve => { const timer = setTimeout(() => { wakeLoop = null; resolve(); }, 5_000); wakeLoop = () => { clearTimeout(timer); wakeLoop = null; resolve(); }; });
 			if (finished) break;

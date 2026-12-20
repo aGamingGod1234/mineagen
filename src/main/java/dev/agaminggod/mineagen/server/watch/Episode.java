@@ -5,10 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * One dangerous episode for one agent: what was really there (opened by {@link EpisodeTracker}), what the system knew
- * (filled by {@link Watcher} while it is open) and, once closed, its outcome and diagnosis. Server thread only.
- */
+/** One dangerous episode: what was there, what the system knew, and once closed its outcome and diagnosis. Server thread only. */
 public final class Episode {
 	public record Firing(String rule, long atMs, String result) {
 	}

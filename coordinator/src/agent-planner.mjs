@@ -944,8 +944,7 @@ function safeRetryReason(value) {
 	catch { return 'ERROR'; }
 }
 
-// Goal translation is a small structured task: Claude agents translate on Sonnet 5.5 at medium effort. Codex agents
-// translate on their own model at low effort, so a game keeps one model profile; other agents fall back to gpt-6-sol low.
+// Goal translation is a small structured task. Codex agents translate on their own model at low effort, so a game keeps one model profile.
 export function goalSpecTranslatorProfile(record, translatorId, lowEffortSupported = null) {
 	if (record.provider === 'claude') {
 		return { ...record, agentId: translatorId, provider: 'claude', model: 'claude-sonnet-5-5', reasoningEffort: 'medium', serviceTier: 'priority' };
@@ -998,7 +997,6 @@ export function nativeToolLeaseMs(tool, fallbackMs) {
 		const counted = countSkillDurationMs(action);
 		if (counted !== null) return total + counted;
 		const declared = args.timeoutMs ?? (args.untilDead === true ? 20_000 : undefined) ?? args.durationMs ?? (Number.isSafeInteger(args.ticks) ? args.ticks * 50 : fallbackMs);
-		// collect:true walks to the kill's drops for up to 15 s after the fight or volley ends.
 		const collectMs = args.collect === true ? COLLECT_MS : 0;
 		return total + (Number.isSafeInteger(declared) && declared > 0 ? declared : fallbackMs) + collectMs;
 	}, 0);

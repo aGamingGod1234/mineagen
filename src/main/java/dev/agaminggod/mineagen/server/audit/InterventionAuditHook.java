@@ -31,12 +31,7 @@ public final class InterventionAuditHook {
 	private InterventionAuditHook() {
 	}
 
-	/**
-	 * Fabric SERVER_STARTING. Freshness comes from the world directory observed at mod initialization, before Minecraft's
-	 * Main opened it: it must have held no saved state, be the directory this server uses, and since then gained only
-	 * what Main writes for a new world (the session lock and the first level.dat). Anything else, or no observation,
-	 * is not fresh.
-	 */
+	/** Freshness comes from the world directory as observed at mod init, before Main opened it ({@link StartupWorldProvenance}). */
 	public static synchronized void serverStarting(MinecraftServer server) {
 		AgentInterventionAudit.World world;
 		try {
@@ -55,7 +50,6 @@ public final class InterventionAuditHook {
 		AUDITS.put(server, new AgentInterventionAudit(System.currentTimeMillis(), world));
 	}
 
-	/** Fabric SERVER_STARTED: mods, selected data packs and overworld generation must be the certified baseline. */
 	public static void serverStarted(MinecraftServer server) {
 		guard(server, "check the content baseline", () -> {
 			java.util.Map<String, java.util.Optional<String>> mods = new java.util.HashMap<>();
@@ -110,10 +104,7 @@ public final class InterventionAuditHook {
 		guard(server, "record a player join", () -> checkPlayer(server, AgentManager.get(server).records(), player));
 	}
 
-	/**
-	 * Only a managed agent body (Carpet's fake-player class with the agent's own offline UUID and name) is not
-	 * outside help; a real connection with the same name or UUID is.
-	 */
+	/** Only a Carpet fake player with the agent's own offline UUID and name is not outside help. */
 	private static void checkPlayer(MinecraftServer server, List<AgentRecord> records, net.minecraft.server.level.ServerPlayer player) {
 		for (AgentRecord record : records) {
 			if (dev.agaminggod.mineagen.server.OfflineAgentPlayers.isManagedFakePlayer(player, record.agentId(), record.profile())) return;
@@ -148,10 +139,7 @@ public final class InterventionAuditHook {
 		}
 	}
 
-	/**
-	 * One token per parsed node across the context chain: a literal as its text, an argument as {@code <name:raw>}.
-	 * Null when the input does not parse to an executable command, which then runs nothing.
-	 */
+	/** Null when the input does not parse to an executable command, which then runs nothing. */
 	public static List<String> nodePath(ParseResults<CommandSourceStack> parse, String input) {
 		if (parse.getReader().canRead() || !parse.getExceptions().isEmpty()) return null;
 		String text = parse.getReader().getString();

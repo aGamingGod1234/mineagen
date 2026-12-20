@@ -217,7 +217,7 @@ test('Java observation, perception and receipt serializers emit only keys allowe
 			assertAllowed(javaKeys(source, method, receiver, dynamic), allowedKeys(schema), `${file} ${method} ${receiver} -> ${schema}`);
 		}
 	}
-	// Prove the same guard catches both historical failures, independently of hand-written JSON fixtures.
+	// Prove the same guard catches both failures, independently of hand-written JSON fixtures.
 	for (const [file, receiver, schema, key] of [
 		['ThreatPerception.java', 'value', 'threatsObservation/entry', 'targetable'],
 		['ProjectilePerception.java', 'row', 'incomingProjectileObservation/row', 'shieldBlockable'],

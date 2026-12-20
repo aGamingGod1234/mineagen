@@ -23,7 +23,6 @@ test('strategy knowledge is an on-demand capabilities section with bounded whole
 	for (const args of [{ section: 'strategy', topic: 'cheats' }, { section: 'strategy', topic: 'water', offset: 0 }, { section: 'program', topic: 'water' }]) {
 		assert.throws(() => normalizeMinecraftToolCall('capabilities', args), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
 	}
-	// The stronghold search asked for topic "stronghold", failed, and never read The End.
 	for (const [asked, topic] of [['stronghold', 'end'], ['The End', 'end'], ['eye_of_ender', 'end'], ['blaze', 'nether']]) {
 		assert.deepEqual(normalizeMinecraftToolCall('capabilities', { section: 'strategy', topic: asked }), { kind: 'capabilities', section: 'strategy', topic });
 	}

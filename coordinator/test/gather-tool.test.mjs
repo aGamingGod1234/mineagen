@@ -109,6 +109,5 @@ test('gather looks at the sample the server publishes with each break instead of
 	const result = await runtime.execute({ agentId: 'agent-g', goalRevision: 3, turnId: 'turn-1', callId: 'call-1', tool }, record());
 	assert.equal(result.reasonCode ?? result.result?.reasonCode, 'GATHER_DONE', JSON.stringify(result).slice(0, 600));
 	assert.equal(breaks, 5);
-	// Only the first look, which follows no break.
 	assert.equal(requests, 1, `${requests} observation requests for ${breaks} breaks`);
 });

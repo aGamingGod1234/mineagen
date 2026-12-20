@@ -19,9 +19,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * One operator's view of one agent. The agent's {@code ServerPlayer} is never stored for use:
- * connected respawns replace that object, so the runtime re-resolves it every tick and this
- * class only keeps an identity token to notice the replacement.
+ * One operator's view of one agent. The agent's {@code ServerPlayer} is never kept for use: a respawn replaces it, so
+ * only an identity token is kept to notice the replacement.
  */
 public final class PovSession {
 	static final int MAX_NOTABLE_EVENTS = 6;
@@ -96,10 +95,8 @@ public final class PovSession {
 	public String agentSelector() { return agentSelector; }
 	public PovMode mode() { return mode; }
 	public boolean takeover() { return mode == PovMode.TAKEOVER; }
-	/** The level the operator started in; leaving the session puts the body back there. */
 	ResourceKey<Level> homeDimension() { return homeDimension; }
 	ResourceKey<Level> bodyDimension() { return bodyDimension; }
-	/** True while a spectator's body waits in the agent's level instead of at home. */
 	boolean following() { return home != null; }
 	long startedAtEpochMs() { return startedAtEpochMs; }
 	PovStatePublisher publisher() { return publisher; }
@@ -116,10 +113,7 @@ public final class PovSession {
 	Optional<PovTakeoverSummary.Snapshot> startSnapshot() { return Optional.ofNullable(startSnapshot); }
 	Optional<PovTakeoverSummary.Snapshot> latestSnapshot() { return Optional.ofNullable(latestSnapshot); }
 
-	/**
-	 * Records the lifecycle intent after the takeover's own stop. Death and respawn keep the goal
-	 * revision, so any other change means someone else stopped, steered or replaced the goal.
-	 */
+	/** Death and respawn keep the goal revision, so any other change means someone else changed the goal. */
 	void initialLifecycle(boolean resumeOnExit, long revision) {
 		this.resumeOnExit = resumeOnExit;
 		this.expectedRevision = revision;
@@ -131,17 +125,13 @@ public final class PovSession {
 		expectedRevision = revision;
 	}
 
-	/** Returns the distance the operator's body moved since the previous tick. */
 	double operatorMoved(Vec3 position) {
 		double distance = Math.sqrt(position.distanceToSqr(lastOperatorPosition));
 		lastOperatorPosition = position;
 		return distance;
 	}
 
-	/**
-	 * Where the body stood and what it could do before a spectator first followed the agent out of its level. The
-	 * first departure is kept: later hops between the agent's levels do not overwrite it.
-	 */
+	/** The body before its first departure; later hops between the agent's levels do not overwrite it. */
 	record Home(Vec3 position, float yaw, float pitch, boolean invulnerable, boolean mayfly, boolean flying) {
 		Home {
 			Objects.requireNonNull(position, "position must not be null");
@@ -152,26 +142,19 @@ public final class PovSession {
 		if (home == null) home = Objects.requireNonNull(departure, "departure must not be null");
 	}
 
-	/** Ends following and returns where the body left from, or null when it never left. */
 	Home takeHome() {
 		Home departure = home;
 		home = null;
 		return departure;
 	}
 
-	/**
-	 * The session itself moved the body: the new level and position become the baseline, so the move is not read as
-	 * the operator changing dimension or being teleported.
-	 */
+	/** A session-made move becomes the baseline, so it is not read as the operator changing dimension or teleporting. */
 	void bodyMovedBySession(ResourceKey<Level> level, Vec3 position) {
 		bodyDimension = Objects.requireNonNull(level, "level must not be null");
 		lastOperatorPosition = Objects.requireNonNull(position, "position must not be null");
 	}
 
-	/**
-	 * Notes the agent entity seen this tick. A replaced entity (respawn) or a long jump (teleport)
-	 * advances the look-reset sequence so a predicting client re-seeds its view from the server.
-	 */
+	/** A replaced entity or a long jump advances the look-reset sequence so a predicting client re-seeds its view. */
 	void observeAgent(Object identity, Vec3 position, double jumpBlocks) {
 		boolean replaced = agentIdentity != null && agentIdentity != identity;
 		boolean jumped = lastAgentPosition != null && position.distanceToSqr(lastAgentPosition) > jumpBlocks * jumpBlocks;
@@ -228,9 +211,8 @@ public final class PovSession {
 	}
 
 	/**
-	 * Body damage since a takeover began, as health plus absorption. ALLOW_DAMAGE records the
-	 * value before a hit and AFTER_DAMAGE adds the drop, so armor, absorption and resistance are
-	 * already applied and healing between hits is never subtracted.
+	 * Health plus absorption lost since the takeover began, read before (ALLOW_DAMAGE) and after (AFTER_DAMAGE) each hit,
+	 * so armour and resistance are applied and healing between hits is never subtracted.
 	 */
 	static final class BodyDamage {
 		static final double EXIT_THRESHOLD = 4.0D;
@@ -263,7 +245,6 @@ public final class PovSession {
 		}
 	}
 
-	/** What the takeover does to the agent's lifecycle at start; see the design's decision table. */
 	record LifecyclePlan(boolean stopOnStart, boolean resumeOnExit) {
 		static LifecyclePlan forTakeover(AgentLifecycleState state, boolean resumeAfterRespawn) {
 			Objects.requireNonNull(state, "state must not be null");
@@ -278,7 +259,6 @@ public final class PovSession {
 		}
 	}
 
-	/** What happens to the agent's lifecycle when the takeover ends. */
 	enum ExitLifecycle {
 		NONE,
 		RESUME,
@@ -294,10 +274,7 @@ public final class PovSession {
 		}
 	}
 
-	/**
-	 * Items the agent picked up, from the vanilla "picked up" statistic sampled while the agent is
-	 * present. Only increases count, so a reloaded or replaced counter never produces negative gains.
-	 */
+	/** Items picked up, from the vanilla statistic; only increases count, so a replaced counter never goes negative. */
 	static final class PickupTally {
 		private final Map<String, Integer> previous = new HashMap<>();
 		private final Map<String, Integer> gained = new LinkedHashMap<>();

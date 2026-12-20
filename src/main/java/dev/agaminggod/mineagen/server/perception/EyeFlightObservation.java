@@ -9,9 +9,8 @@ import net.minecraft.world.entity.projectile.EyeOfEnder;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Remembers what the thrower saw of their own eye of ender: where it was thrown from, where it was last seen and how it
- * ended. A player simply watches the four-second flight; the model may still be thinking, so the sight becomes one
- * perception event on its next wake. Only seen positions are kept; the eye's hidden target is never read.
+ * What the thrower saw of their own eye of ender: where it was thrown from, last seen and how it ended, as one
+ * perception event on the model's next wake. Only seen positions are kept; the eye's hidden target is never read.
  */
 public final class EyeFlightObservation {
 	private static final String[] COMPASS = { "south", "southwest", "west", "northwest", "north", "northeast", "east", "southeast" };
@@ -101,10 +100,7 @@ public final class EyeFlightObservation {
 		PlayerObservationEvents.eyeFlight(flight.player, event, eye.level().dimension().identifier().toString());
 	}
 
-	/**
-	 * Ticks an eye must stay in view before "level" is a finding. A far eye climbs past +1 block within about 11 ticks
-	 * and a near one sinks past -0.5 within about 8, so a shorter sighting that stayed level says nothing about distance.
-	 */
+	/** Ticks in view before "level" is a finding: a far eye climbs past +1 in ~11 ticks, a near one sinks past -0.5 in ~8. */
 	static final int LEVEL_JUDGED_TICKS = 15;
 	/** Vanilla removes an eye after 80 ticks of life; a sighting this long saw essentially the whole flight. */
 	static final int FULL_FLIGHT_TICKS = 75;
@@ -131,8 +127,7 @@ public final class EyeFlightObservation {
 				event.addProperty("yaw", Math.round(yaw * 10.0D) / 10.0D);
 				event.addProperty("heading", COMPASS[Math.floorMod((int) Math.round(yaw / 45.0D), COMPASS.length)]);
 			}
-			// An eye lost from view before its ending was seen travelled further than its seen part: that length says nothing
-			// about distance to the stronghold, so only the flag is given (live: "Eye travelled only 1.9 blocks: anchor nearby").
+			// An eye lost from view early travelled further than its seen part, so that length says nothing; only flag it.
 			if ("unseen".equals(outcome) && seenUntilTick < FULL_FLIGHT_TICKS) event.addProperty("lostFromView", true);
 			else event.addProperty("flewBlocks", Math.round(horizontal * 10.0D) / 10.0D);
 			// It climbs while far from its destination and sinks toward it when close. Thrown from mid-body height, a sinking
@@ -206,10 +201,7 @@ public final class EyeFlightObservation {
 		}
 	}
 
-	/**
-	 * Where two bearing lines meet ahead of both throw points, or null when they are nearly parallel or meet behind one.
-	 * A player does this on paper from two throws; each eye heads for the same stronghold start.
-	 */
+	/** Where two bearing lines meet ahead of both throw points, or null when nearly parallel or meeting behind one. */
 	static double[] cross(double ax, double az, double[] a, double bx, double bz, double[] b) {
 		double denominator = a[0] * b[1] - a[1] * b[0];
 		if (Math.abs(denominator) < Math.sin(Math.toRadians(MIN_CROSS_DEGREES))) return null;

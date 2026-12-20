@@ -2,10 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkedSearchBody, searchFor } from './helpers/checked-body.mjs';
 
-// find's surface sweep: its walk legs ({yaw, distance, build:false}), the look round after every leg, searches under a
-// roof for things seen only from the surface, and blocks that never generate in the body's dimension.
 
-/** A scripted body. travel(args, player) answers each travel_to; dig(args, player) each dig_to. */
+/** travel(args, player) answers each travel_to; dig(args, player) each dig_to. */
 function body({ player, dimension = 'minecraft:overworld', blocks = [], travel = () => ({ result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' } }),
 	dig = () => ({ result: { state: 'FAILED', reasonCode: 'NO_TOOL' } }), openSky = null } = {}) {
 	let observation = { player: { yaw: 0, health: 20, ...player }, world: { dimension, biome: 'minecraft:plains' }, blocks,
@@ -47,12 +45,10 @@ test('K1: a build leg that gets through builds on; no doomed walk legs between b
 	const builds = legs.filter((call) => call.args.build === true);
 	const spentAt = legs.findIndex((call, index) => index > firstBuild && builds.slice(0, legs.slice(0, index).filter((c) => c.args.build).length)
 		.reduce((sum, c) => sum + c.args.distance, 0) >= 64);
-	// Metric: build:false NO_ROUTE legs once building started and before the 64-block budget was spent. Pass bar: 0.
 	const doomed = legs.slice(firstBuild, spentAt === -1 ? legs.length : spentAt).filter((call) => call.args.build === false).length;
 	assert.equal(doomed, 0, `walk legs between build legs: ${legs.map((call) => (call.args.build ? 'B' : 'w')).join('')}`);
 	assert.ok(builds.reduce((sum, call) => sum + call.args.distance, 0) <= 64, 'the construction budget holds');
 	assert.ok(builds.every((call) => call.args.yaw === builds[0].args.yaw), 'building goes on along one heading');
-	// Survey once per new cell: no look from the cell the previous look was taken in.
 	const looks = fake.calls.filter((call) => call.look !== undefined).map((call) => call.look);
 	assert.equal(looks.filter((cell, index) => index > 0 && cell === looks[index - 1]).length, 0, `looks: ${looks.join(' ')}`);
 });

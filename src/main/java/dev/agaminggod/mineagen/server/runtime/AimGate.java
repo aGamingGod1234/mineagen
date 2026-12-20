@@ -3,9 +3,8 @@ package dev.agaminggod.mineagen.server.runtime;
 import net.minecraft.util.Mth;
 
 /**
- * Holds a block interaction (placing, opening a crafting table) until the agent's actual view has turned onto the
- * target and stayed there briefly, like a player who looks before clicking. The turn itself is driven by the normal
- * agent input path, which may rate-limit rotation; this gate only observes the real yaw and pitch.
+ * Holds a block interaction until the agent's real view has turned onto the target and settled, like a player who
+ * looks before clicking. It only observes yaw and pitch; the normal input path does the turning.
  */
 final class AimGate {
 	/** Close enough that the crosshair sits on the target face. */

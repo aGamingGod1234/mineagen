@@ -3,11 +3,8 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import java.util.UUID;
 
 /**
- * roof:true in a warped-forest hunt (WarpedForestHunt): a shelter is built only on real contact, a calm enderman within
- * CONTACT_RANGE that has stayed in view CONTACT_MS (a glimpse across the forest is not one), and a shelter already built
- * and still standing nearby is walked back into instead of building another. Live round 5 built 3 shelters for 1 kill.
- * The contact is the fight's first target through the build. The body keeps blocks for its low-health perch: a shelter
- * starts only with the shelter's blocks plus the perch's.
+ * roof:true in a warped-forest hunt: a shelter is built only once a calm enderman has stayed in view nearby, and a
+ * standing one is reused.
  */
 final class ForestRoof {
 	static final double CONTACT_RANGE = 12.0D;
@@ -18,7 +15,6 @@ final class ForestRoof {
 	private UUID contact;
 	private long since;
 
-	/** Whether this contact builds a shelter now. */
 	static boolean build(boolean roofWanted, boolean roofed, boolean building, int roofBuilds, double distance, long inViewMs, boolean angry) {
 		return roofWanted && !roofed && !building && roofBuilds < MAX_ROOFS && !angry && distance <= CONTACT_RANGE && inViewMs >= CONTACT_MS;
 	}

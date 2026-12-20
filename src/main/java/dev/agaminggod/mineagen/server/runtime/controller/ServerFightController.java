@@ -38,37 +38,9 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
- * Model-chosen fight_target: selects the best hotbar weapon (visible slot change), turns with the eased
- * player turn, closes to reach, swings only at a full attack charge and steps back briefly after each hit.
- * It ends when the named target dies or is gone. Only when the model opted in (continueWithAttackers:true, or a
- * targetPolicy, which is its own selection rule) does it continue to the next mob already attacking the agent (never a
- * creeper). It also ends at the optional model-chosen fleeAtHealth bail-out, or timeout.
- * The hit itself is the same server call the attack action uses (player.attack + swing).
- *
- * <p>Reachability is checked honestly and early: at the start, when the target moves away from the planned spot and
- * when the approach stalls, a bounded path search (at most once a second, within one combat allowance all fights share
- * per tick) looks for a route to any cell within melee reach of the target, walking, jumping one block and dropping up
- * to three like the path planner. It searches only terrain the player knows: in view now, touched, or seen in the last
- * 10 s as it looked then ({@link dev.agaminggod.mineagen.server.perception.SeenTerrain}). When the whole walkable
- * area was seen and none of it reaches, the fight fails at once (TARGET_UNREACHABLE) with the geometry and the ranged
- * options on both sides. When that area runs on into unseen terrain or past the search box, the approach carries on
- * toward the target until a repeated stall (or 5 s without progress), then returns NO_SEEN_ROUTE with observed
- * melee positions and ranged options. An unchanged zero-hit retry within 5 s returns those prior facts immediately.
- * Without a no-seen-route answer the 5 s clock ends
- * it as APPROACH_BLOCKED, never as unreachable. A check is dropped
-
- * once the target has a clear hit within reach, and a negative answer is only used while target, terrain and standing area match it.
- * With a route, the approach follows it to the model's target. A stalled approach (no ground gained while pressing forward) reports the refused step, the block in the way and the
- * headroom. Results name any target the model did not name itself (follow-through or policy switch) by uuid.
- *
- * <p>Retargeting stays the model's choice: replaceAction with a new fight_target switches targets and inherits the
- * cancelled fight's weapon slot and swing timing (a short handoff, so the stance carries over), and the optional
- * model-chosen targetPolicy (highest_risk or nearest_attacker) re-evaluates attackers twice a second with
- * hysteresis (see {@link CombatPlanning#policyRetarget}).
- *
- * <p>Follow-through and policy switching only consider mobs. Players (other agents included) are only ever switched to
- * when the model passed includePlayers:true; creative and spectator players never are. A stray sweep, arrow or thorns
- * hit from another player therefore never starts a player fight the model did not choose.
+ * Model-chosen fight_target: picks the best hotbar weapon, closes to reach and swings only at full charge until the
+ * target dies, the fleeAtHealth bail-out or timeout. A stall ends as APPROACH_BLOCKED; only a finished search over seen
+ * terrain reports TARGET_UNREACHABLE or NO_SEEN_ROUTE.
  */
 public final class ServerFightController implements ServerController {
 	static final double MAX_CHASE_DISTANCE = 32.0D;
@@ -88,7 +60,7 @@ public final class ServerFightController implements ServerController {
 	static final double OFF_ROUTE_BLOCKS = 3.0D;
 	/** A route cell counts as reached within this horizontal distance of its centre. */
 	static final double ROUTE_CELL_REACHED = 0.4D;
-	/** The footwork runs within this far beyond the swing's reach; further out the approach walks as before. */
+	/** The footwork runs within this far beyond the swing's reach; further out the approach just walks. */
 	static final double FOOTWORK_RANGE = 4.0D;
 	/** A shot hitting within this is side-stepped (a step takes about half of it). */
 	static final double DODGE_SECONDS = 1.0D;
@@ -137,10 +109,7 @@ public final class ServerFightController implements ServerController {
 	private String reachFacts = "; melee cells: not checked";
 
 	private LivingEntity target;
-	/**
-	 * What the swings and the approach aim at: the target itself, or the model's chosen part of a multipart mob (the
-	 * Ender Dragon is hit through its parts, as a player's crosshair meets them). Life, kills and health stay the mob's.
-	 */
+	/** The target, or the model's chosen part of a multipart mob: the dragon is hit through its parts. */
 	private net.minecraft.world.entity.Entity strike;
 	private String targetType;
 	/** Null for the model's own target; "follow-through" or the policy name for one the controller switched to. */
@@ -161,10 +130,7 @@ public final class ServerFightController implements ServerController {
 	}
 	private final boolean sneak;
 	private final boolean shield;
-	/**
-	 * Run as one engagement of a count fight (fight_until engine): the engine picks every target with the model's
-	 * targetPolicy, continueWithAttackers, includePlayers and protection, so this fight never switches on its own.
-	 */
+	/** One engagement of a count fight: the engine picks every target, so this fight never switches on its own. */
 	private boolean engineTargets;
 	/** The offhand shield broke (or left the offhand) during this fight; the fight goes on without it. */
 	private boolean shieldBroke;
@@ -233,15 +199,10 @@ public final class ServerFightController implements ServerController {
 	private java.util.function.BiPredicate<ServerPlayer, net.minecraft.world.entity.Entity> collectFilter;
 	private KillDropCollector collector;
 	private TickResult collectEnd;
-	/** collect:false or unset (ExamplePlayer, Oct 29): after the fight, walk to its seen drops only with no hostile within 16 blocks, then back. */
+	/** collect:false or unset: after the fight, walk to its seen drops only with no hostile within 16 blocks, then back. */
 	private java.util.function.BiPredicate<ServerPlayer, net.minecraft.world.entity.Entity> clearFilter;
 	private Vec3 clearReturn;
-	/**
-	 * A kill whose drop the body did not see (it died out of view: above the head after a crit jump, past the shield):
-	 * where it died, the tick it died and the result to finish with once the drop look ends. A player knows a blaze drops
-	 * its rod where it dies and looks there. Real games (22 Nov checkpoints): a rod lay in view one observation after a
-	 * kill whose result said "none from minecraft:blaze", and the bot walked on without it.
-	 */
+	/** Where an unseen kill died: a player knows a blaze drops its rod where it dies and looks there. */
 	private Vec3 dropLookAt;
 	private long dropLookKillTick, dropLookUntilTick;
 	private TickResult dropLookEnd;
@@ -259,7 +220,7 @@ public final class ServerFightController implements ServerController {
 	private Vec3 fireExit;
 	private int blazeWaitTicks;
 	private long lastVisibleTargetTick = Long.MIN_VALUE / 2L;
-	/** The last tick this fight saw its target alive; a reflex pause can hide the death tick (1b diagnosis). */
+	/** The last tick this fight saw its target alive; a reflex pause can hide the death tick. */
 	private long targetAliveTick = Long.MIN_VALUE / 2L;
 	private final java.util.Set<UUID> witnessedDrops = new java.util.LinkedHashSet<>();
 	private final ObservedProgress observedProgress = new ObservedProgress();
@@ -311,7 +272,6 @@ public final class ServerFightController implements ServerController {
 		this(target, desiredRange, fleeAtHealth, continueWithAttackers, targetPolicy, includePlayers, pursue, false, false, timeoutMs, startedAt);
 	}
 
-	/** The model chooses crouching and offhand shielding between swings; both default to released. */
 	public ServerFightController(LivingEntity target, Double desiredRange, Float fleeAtHealth, boolean continueWithAttackers,
 			CombatPlanning.TargetPolicy targetPolicy, boolean includePlayers, boolean pursue, boolean sneak, boolean shield,
 			long timeoutMs, long startedAt) {
@@ -376,8 +336,7 @@ public final class ServerFightController implements ServerController {
 		boolean blazeWait = blazeFight && (shield && !shieldBroke
 				|| dev.agaminggod.mineagen.server.runtime.reflex.ReflexEngine.fightHoldsShield(player)
 				|| HazardExits.fireResistant(player));
-		// A planned one-block step up or down leaves the deck on purpose: the level hold would stop it at the lip. The hold
-		// is let go only on a grounded tick that takes the step (below) and through the airborne ticks after it.
+		// A planned step up or down leaves the deck on purpose: the level hold lets go until the body lands.
 		if (blazeStepTo != null && (!blazeWait || player.onGround())) blazeStepTo = null;
 		BrinkGuard.keepLevel(player, this, blazeFight && blazeStepTo == null, blazeWait && blazeStepTo == null);
 		keepBlazeRouteLevel = blazeWait;
@@ -421,9 +380,7 @@ public final class ServerFightController implements ServerController {
 			clock.killed();
 		}
 		if (shield && !shieldBroke && !(player.getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem)) {
-			// No shield at the start (it broke on fireballs in an earlier call): fight on unshielded, as after a mid-fight
-			// break. Failing here left a caller that repeats shield:true standing idle among blazes (blaze spawner rooms:
-			// 7 of 27 deaths on main).
+			// No shield at the start: fight on unshielded, as after a mid-fight break.
 			shieldMissing = !shieldChecked;
 			shieldBroke = true;
 		}
@@ -469,8 +426,7 @@ public final class ServerFightController implements ServerController {
 		Vec3 eye = player.getEyePosition();
 		approachYaw = player.getYRot();
 		AABB box = strike.getBoundingBox();
-		// An enderman is hit in the legs, as players do: a view near its eyes inside 4 blocks is a stare, and vanilla
-		// then teleports it away mid-fight. The swing still has to clear the real hitbox.
+		// Hit an enderman in the legs: a view near its eyes within 4 blocks is a stare, and it teleports away.
 		AABB aimBox = McCompat.isEnderman(strike) ? box.setMaxY(box.minY + 1.2D) : box;
 		var heldRange = player.getAttackRangeWith(player.getMainHandItem());
 		boolean inReach = heldRange.isInRange(player, box, 0.0D);
@@ -482,8 +438,7 @@ public final class ServerFightController implements ServerController {
 		var perchedDragon = DragonPerchSafety.perched(strike);
 		perchZones = perchedDragon == null ? null : DragonPerchSafety.zones(player, perchedDragon);
 		if (perchZones != null) {
-			// A breath placed or begun moves the safe spots: search again.
-			// Where the breath is, not only how many: a predicted cloud replaced by the live one moves the safe spots too.
+			// Where the breath is, not only how many clouds, moves the safe spots: search again.
 			int breathKey = perchZones.breath().stream().mapToInt(c -> java.util.Objects.hash(Math.round(c.x()), Math.round(c.y()), Math.round(c.z()))).sum();
 			if (breathKey != perchBreathSeen) { perchBreathSeen = breathKey; recheckRequested = true; lastReachTick = Long.MIN_VALUE / 2; }
 			// Inside the head, neck, wings or breath (standing, or knocked up into them): no swing from here, walk to a safe spot.
@@ -502,8 +457,7 @@ public final class ServerFightController implements ServerController {
 		}
 		if (pursue && !blazeWait && clock.observe(distance) >= SwimPlanning.unreachableTicks(
 				SwimPlanning.floatJump(player.isInWater(), player.onGround(), player.isUnderWater()), UNREACHABLE_TICKS)) {
-			// In water the approach is a swim, which is slower and bobs; it gets a fair (10 s) attempt first. Running out
-			// of time proves no route is missing: only a finished check's UNREACHABLE says that.
+			// A swim gets a fair (10 s) attempt. Timing out does not prove there is no route; only UNREACHABLE does.
 			String waited = String.format(Locale.ROOT, "No hit or approach for %d seconds%s; ", clock.ticks() / 20,
 					player.isInWater() ? " while swimming" : "");
 			if (unseenRoute != null) return finish(player, TickResult.failed("NO_SEEN_ROUTE", waited
@@ -542,8 +496,7 @@ public final class ServerFightController implements ServerController {
 				weaponReady,
 				backoffTicks));
 		backoffTicks = step.backoffTicks();
-		// The route is the safety check on it (drops of at most three, no hazards) plus the knockback margin for the
-		// next step; off it the two-cell probe holds.
+		// On the route only the knockback margin is added (the route is already safe); off it the two-cell probe holds.
 		routeRefusal = null;
 		boolean inWater = player.isInWater();
 		int food = player.getFoodData().getFoodLevel();
@@ -563,15 +516,13 @@ public final class ServerFightController implements ServerController {
 				: safeForward(player, step.forward(), yaw, yawError);
 		float strafe = footwork == null ? 0.0F : footwork.strafe();
 		if (perchZones != null && forward != 0.0F && !perchZones.unsafe(player.getX(), player.getY(), player.getZ())) {
-			// A step (forward, or the step back after a swing) that would carry a safe body into the head, neck, wings or
-			// breath is not taken.
+			// No step that would carry a safe body into the head, neck, wings or breath.
 			double rad = Math.toRadians(yaw), way = Math.signum(forward) * 0.6D;
 			if (perchZones.unsafe(player.getX() - Math.sin(rad) * way, player.getY(), player.getZ() + Math.cos(rad) * way)) forward = 0.0F;
 		}
 		if (blazeFight) {
 			if (blazeWait) {
-				// A hovering blaze sinks to the player's level but, seeing the player, never comes nearer (BlazeApproach):
-				// walk to a seen spot in reach, this deck or one block up or down, never toward its height.
+				// A blaze that sees the player never comes nearer: walk to a seen spot in reach, this deck or one block up or down.
 				backoffTicks = 0;
 				if (waypoint != null) {
 					// Walk the route sideways or backwards while the shield stays toward the blaze.
@@ -609,8 +560,7 @@ public final class ServerFightController implements ServerController {
 			} else fireExit = null;
 		}
 		if (blazeWait && !step.attack() && BrinkGuard.needsFooting(player)) pitch = AgentInputStates.turnPitch(player.getXRot(), 40.0F);
-		// Swimming approach: stay afloat (or sink toward a target clearly below) and sprint-swim along the aim while
-		// submerged, so the view pitch toward the target steers the swim up or down like a player's.
+		// Swimming: stay afloat or sink toward a target clearly below; the view pitch steers the swim like a player's.
 		boolean blazeStepJump = blazeWait && pursue && BlazeApproach.stepJump(CombatMoveText.feet(player).y(), waypoint,
 				forward != 0.0F || strafe != 0.0F, waypoint == null ? Double.MAX_VALUE
 						: CombatMoveText.horizontal(player.position(), waypoint.position().x() + 0.5D, waypoint.position().z() + 0.5D),
@@ -622,8 +572,7 @@ public final class ServerFightController implements ServerController {
 				|| (waypoint != null && forward > 0.0F && MeleeReach.jumpFor(waypoint.traversal(),
 						CombatMoveText.horizontal(player.position(), waypoint.position().x() + 0.5D, waypoint.position().z() + 0.5D),
 						player.onGround())));
-		// By a perched dragon a jump lifts the body into its neck, head or wing boxes (they start about 2 above the
-		// ground): only a route's step-up whose top stays clear of them.
+		// By a perched dragon a jump lifts the body into its neck, head or wings: only a route step-up that stays clear.
 		if (jump && perchZones != null && (footwork != null && footwork.jump() || waypoint == null
 				|| perchZones.unsafe(player.getX(), player.getY() + DragonPerchSafety.JUMP_RISE, player.getZ()))) jump = false;
 		// Sprint follows the movement actually applied: a vanilla client drops it without forward input.
@@ -634,11 +583,8 @@ public final class ServerFightController implements ServerController {
 		boolean shielding = shield && !shieldBroke && nearTarget || dev.agaminggod.mineagen.server.runtime.reflex.ReflexEngine.fightHoldsShield(player)
 				&& player.getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem;
 		Map<LivingEntity, Float> calm = step.attack() ? calmNeutralsBeside(player) : Map.of();
-		// A sword sweep hurts calm piglins beside the target and turns the whole group on the body (three of three barter
-		// room deaths beside a hoglin): hold the swing until none stands in the sweep, as a player does.
-		// Vanilla sweeps only on a charged sword swing from the ground that is neither a sprint hit nor a crit. The sprint
-		// counts only when the body is sprinting and this tick's input keeps it so: input that stops the sprint turns the
-		// swing into a sweeping one (a barter-room death came that way).
+		// A sword sweep angers calm piglins beside the target: hold the swing while one is in it. Vanilla sweeps only on a
+		// charged, grounded sword swing that is neither a sprint hit nor a crit, so input that stops the sprint makes a sweep.
 		boolean sprintHit = player.isSprinting() && sprint && !sneak;
 		boolean sweepLands = player.getMainHandItem().is(net.minecraft.tags.ItemTags.SWORDS) && player.getAttackStrengthScale(0.5F) > 0.9F
 				&& player.onGround() && !sprintHit;
@@ -700,11 +646,7 @@ public final class ServerFightController implements ServerController {
 		return fireExit;
 	}
 
-	/**
-	 * This tick's footwork (see {@link FightMotion}) from what the player sees and feels: its own recharge, the target's
-	 * reach, the footing on each key's side (the flee probe with the knockback margin), a lethal drop behind within a
-	 * hit's push and a projectile about to hit that the raised shield does not face.
-	 */
+	/** This tick's footwork ({@link FightMotion}) from what the player sees and feels. */
 	private FightMotion.Move footwork(ServerPlayer player, float yaw, float yawError, float strength, boolean canHit,
 			boolean shielding, int food) {
 		if (motion == null) motion = new FightMotion(player.getId() * 31 + target.getId());
@@ -729,10 +671,8 @@ public final class ServerFightController implements ServerController {
 		boolean lowHealth = player.getHealth() <= Math.max(6.0F, fleeLine + 4.0F);
 		boolean headroom = CombatPlanning.open(view, feet.above(2))
 				&& FightingPosition.footingAround(view, player.getX(), player.getZ(), feet.y(), EDGE_JUMP_CLEARANCE);
-		// Vanilla crits need a living target (a dragon part is not one; Player.canCriticalAttack). Against a mob that
-		// closes to melee, the sprint hit's knockback is worth more than x1.5: a crit jump leaves it in contact (live
-		// footwork check: three zombies cost 20-24 health with crit jumps, against 14.5-17 standing still). Crits are
-		// for targets with no melee or that knockback barely moves.
+		// Vanilla crits need a living target (Player.canCriticalAttack). Against a mob that closes to melee a sprint hit's
+		// knockback beats x1.5, so crits are for targets with no melee or that knockback barely moves.
 		boolean critTarget = !part && strike instanceof LivingEntity living && (mobReach == 0.0D
 				|| living.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.KNOCKBACK_RESISTANCE) >= 0.5D);
 		boolean descending = !player.onGround() && player.fallDistance > 0.0D && player.getDeltaMovement().y < 0.0D;
@@ -767,8 +707,7 @@ public final class ServerFightController implements ServerController {
 				safeStep(view, player, feet, yaw - 90.0F), safeStep(view, player, feet, yaw + 90.0F),
 				brink, dodge, canSprint));
 		if (brink != 0) brinkTicks++;
-		// Within reach of a lip (footing missing or unseen that near): step inland first, as a player under fire does
-		// (live footwork check: a body 0.4 from the blaze yard's unseen edge was knocked off by a fireball).
+		// Within reach of a lip (footing missing or unseen that near): step inland first, as a player under fire does.
 		double[] inland = FightingPosition.inlandFrom(view, player.getX(), player.getZ(), feet.y(), LIP_REACH);
 		if (inland != null) {
 			float[] keys = BrinkGuard.keysToward(yaw, inland[0], inland[1]);
@@ -805,12 +744,7 @@ public final class ServerFightController implements ServerController {
 		return text.toString();
 	}
 
-	/**
-	 * Approach and step-back only move while facing the target (forward scaled by the remaining turn) and only
-	 * onto safe footing: the same two-cell probe flee uses, so a fight on a ravine edge or beside lava holds
-	 * position instead of walking off or across it. With a mob within knockback range it also keeps a margin
-	 * from lava and damaging drops beside the next cell and under the edge the body overhangs.
-	 */
+	/** Moves only while facing the target and onto safe footing (flee's probe, plus a knockback margin near mobs). */
 	private float safeForward(ServerPlayer player, float forward, float yaw, float yawError) {
 		float aligned = CombatPlanning.alignedForward(forward, yawError);
 		if (aligned == 0.0F) return 0.0F;
@@ -820,11 +754,7 @@ public final class ServerFightController implements ServerController {
 				? aligned : 0.0F;
 	}
 
-	/**
-	 * Forward along the planned route, held while a mob within knockback range makes the next step pass lava or a
-	 * damaging drop (body overhang or beside the next cell). Legal gap jumps stay legal. A held step that stalls ends
-	 * the fight as APPROACH_BLOCKED naming the refused cell, so the model decides how to take that risk.
-	 */
+	/** Forward along the route, held when a nearby mob could knock the next step into lava or a damaging drop. */
 	private float routeForward(ServerPlayer player, PathNode waypoint, float forward, float yawError) {
 		float aligned = CombatPlanning.alignedForward(forward, yawError);
 		margin = CombatMoveText.knockbackMargin(player);
@@ -845,11 +775,7 @@ public final class ServerFightController implements ServerController {
 		return this;
 	}
 
-	/**
-	 * Starts, advances and reads the reachability check, all of it (the view, the reach cells, the search and checking
-	 * the answer still holds) within the tick's one shared combat allowance. Returns a TARGET_UNREACHABLE or
-	 * NO_SEEN_ROUTE result when the fight should end there, otherwise null.
-	 */
+	/** Runs the reachability check within the tick's shared combat allowance; a non-null result ends the fight. */
 	private TickResult advanceReach(ServerPlayer player, boolean inReach, double distance) {
 		if (inReach) {
 			// In reach now: a check still running was searched for where the target used to be.
@@ -1011,10 +937,7 @@ public final class ServerFightController implements ServerController {
 		return null;
 	}
 
-	/**
-	 * Target spot, standing area and what the player knows of the cells the check read are as they were: a negative
-	 * answer still applies.
-	 */
+	/** Target spot, standing area and the cells the check read are as they were: a negative answer still applies. */
 	private boolean stillHolds(ServerPlayer player, ReachCheck check) {
 		if (strike.position().distanceTo(check.targetPosition) > STALE_TARGET_MOVE || !check.view.unchanged()) return false;
 		GridPosition now = standingCell(check.view, player.position());
@@ -1037,10 +960,7 @@ public final class ServerFightController implements ServerController {
 		return null;
 	}
 
-	/**
-	 * The next cell of the approach route, advancing past cells already reached (each one is progress). Drops the
-	 * route and asks for a fresh check when the body left it, the cell stopped being walkable, or it ran out.
-	 */
+	/** The next route cell past those reached; drops the route for a fresh check when it no longer holds. */
 	private PathNode routeWaypoint(ServerPlayer player) {
 		if (route == null) return null;
 		if (player.onGround()) {
@@ -1072,11 +992,7 @@ public final class ServerFightController implements ServerController {
 		return null;
 	}
 
-	/**
-	 * Watches a wanted approach for net progress. The first stall since the last progress asks for a fresh
-	 * reachability check (whose answer may be "unreachable", which ends the fight there); a second one ends it as
-	 * APPROACH_BLOCKED with the refused step, the block in the way and the headroom.
-	 */
+	/** The first stall since progress asks for a fresh reachability check; a second ends the fight as APPROACH_BLOCKED. */
 	private TickResult observeStall(ServerPlayer player, boolean approaching, float yaw) {
 		if (clock.ticks() == 0) stalls = 0;
 		CombatStallDetector.Stall stall = stallDetector.observe(player.getX(), player.getY(), player.getZ(),
@@ -1102,10 +1018,7 @@ public final class ServerFightController implements ServerController {
 				+ kills() + remainingThreats(player), progress(player));
 	}
 
-	/**
-	 * Next attacker after the target dies: the nearest one (never a creeper), or under highest_risk the riskiest.
-	 * Players count only while they are actively attacking the agent.
-	 */
+	/** Next attacker after the target dies: the nearest (never a creeper), or the riskiest under highest_risk. */
 	private LivingEntity nextAttacker(ServerPlayer player) {
 		List<LivingEntity> hostiles = nearbyHostiles(player);
 		if (targetPolicy != CombatPlanning.TargetPolicy.NAMED) {
@@ -1137,11 +1050,7 @@ public final class ServerFightController implements ServerController {
 		clock.switched(player.distanceTo(strike));
 	}
 
-	/**
-	 * A blaze fight holding the deck for a hovering target while another attacker hits from inside sword reach (live d41
-	 * platform runs, batch 4: the named blaze hovered 3.6 blocks off while a second punched from 0.6 blocks until the body
-	 * died): a player swings at the one in reach. The fight then names that attacker; its result says so.
-	 */
+	/** Holding the deck for a hovering blaze while another attacker hits from sword reach: swing at the one in reach. */
 	private void strikeAttackerInReach(ServerPlayer player) {
 		if (strike != target) return;
 		var range = player.getAttackRangeWith(player.getMainHandItem());
@@ -1160,9 +1069,8 @@ public final class ServerFightController implements ServerController {
 	}
 
 	/**
-	 * Every tick: a mob this fight is not on hurt the body from inside sword reach within {@link CombatPlanning#HIT_ANSWER_TICKS}
-	 * ({@link CombatPlanning#answerHit}): the fight turns to it at once and names it. Arrows credit their shooter, which
-	 * stands out of reach, so a shot never pulls the fight toward a shooter.
+	 * A mob this fight is not on that hurt the body from sword reach: turn to it at once ({@link CombatPlanning#answerHit}).
+	 * Arrows credit their shooter, who stands out of reach, so a shot never pulls the fight toward it.
 	 */
 	private void answerHit(ServerPlayer player) {
 		if (strike != target) return;
@@ -1196,10 +1104,7 @@ public final class ServerFightController implements ServerController {
 				|| RiskAssessment.attackedRecently(player, hostile);
 	}
 
-	/**
-	 * Candidates for follow-through and policy switches: hostile mobs and creatures actively attacking the agent.
-	 * Players only when the model opted in with includePlayers (never creative or spectator players).
-	 */
+	/** Hostile mobs and creatures attacking the agent; players only with includePlayers (never creative or spectator). */
 	private List<LivingEntity> nearbyHostiles(ServerPlayer player) {
 		return player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(CombatPlanning.THREAT_RANGE),
 				entity -> entity != target && entity != player && switchable(entity, includePlayers)
@@ -1251,11 +1156,7 @@ public final class ServerFightController implements ServerController {
 		return switchedBy == null ? targetType : targetType + " " + target.getUUID() + " (" + switchedBy + ")";
 	}
 
-	/** "; kills: 2x minecraft:zombie (7 hits)" once anything died, so every result reports the whole fight. */
-	/**
-	 * Calm neutral mobs (zombified piglins, endermen, piglins...) where a sword sweep from this swing lands: within a block
-	 * of the struck box and 3 of the player (Player.doSweepAttack). Health before the swing tells which the swing hurt.
-	 */
+	/** Calm neutrals in this swing's sweep (Player.doSweepAttack), with health before the swing to tell who it hurt. */
 	private Map<LivingEntity, Float> calmNeutralsBeside(ServerPlayer player) {
 		Map<LivingEntity, Float> calm = new java.util.IdentityHashMap<>();
 		for (LivingEntity mob : player.level().getEntitiesOfClass(LivingEntity.class, strike.getBoundingBox().inflate(1.0D, 0.25D, 1.0D),
@@ -1267,10 +1168,7 @@ public final class ServerFightController implements ServerController {
 		return calm;
 	}
 
-	/**
-	 * True when a sword swing now would sweep a calm neutral: the swing waits for it to step clear, for at most
-	 * MAX_SWEEP_HOLD_TICKS in a row, so a fight in a crowd of calm mobs still lands its hits.
-	 */
+	/** A sweep over a calm neutral waits for it to step clear, at most MAX_SWEEP_HOLD_TICKS in a row. */
 	public static boolean holdSwingForSweep(boolean sweepLands, int calmNeutralsInSweep, long heldTicks) {
 		return sweepLands && calmNeutralsInSweep > 0 && heldTicks < MAX_SWEEP_HOLD_TICKS;
 	}
@@ -1328,10 +1226,7 @@ public final class ServerFightController implements ServerController {
 				: new TickResult(end.state(), end.reasonCode(), end.message() + "; collect: no drop was seen to collect", end.progress()));
 	}
 
-	/**
-	 * The drop look ({@link #dropLookAt}): turn toward where the target died, then down under it where its drop falls,
-	 * for {@link #DROP_LOOK_TICKS}; a drop of the kill's age now seen there is witnessed and collected as one seen at the kill.
-	 */
+	/** The drop look: turn to where an unseen kill died, then under it, for {@link #DROP_LOOK_TICKS}. */
 	private TickResult tickDropLook(ServerPlayer player, long nowEpochMs) {
 		// Lava entered during the look (knockback off the deck after the kill) ends it, as in the fight itself.
 		String hazardCode = hazard.observe(player);
@@ -1368,9 +1263,8 @@ public final class ServerFightController implements ServerController {
 	}
 
 	/**
-	 * What a kill dropped, as the player watching it sees it: the items that just appeared at the body, and whether
-	 * one is falling into lava or fire, where it burns (a blaze shot down over a lava room loses its rod). Loot rolls
-	 * can drop nothing (a blaze rod is 0-1 per player kill), which reads as "none from" the mob.
+	 * What a kill dropped, as a watching player sees it, and whether a drop falls into lava or fire. A blaze rod is 0-1 per
+	 * kill, so "none from" the mob is a normal roll.
 	 */
 	private void noteDrops(ServerPlayer player, LivingEntity dead) {
 		dev.agaminggod.mineagen.server.perception.ObservationVisibility.Frame sight =
@@ -1391,11 +1285,8 @@ public final class ServerFightController implements ServerController {
 	}
 
 	/**
-	 * How old a drop at the corpse may be and still be this kill's: {@link #DROP_AGE_TICKS}, plus the ticks since the
-	 * fight last saw the target alive. A reflex pause (default-defend took the body while the target died) delays the
-	 * fight's next look, and a fixed 5-tick age then dropped the kill's own loot as old (rounds 4-6: 8 "none from" in
-	 * paused kills against 4.6 expected from loot rolls). Capped at 3 s, so a long pause does not pass off older items
-	 * at the corpse (blast debris, thrown junk) as its loot; unknown (died before the first look) keeps 5.
+	 * Max age of a corpse drop that is still this kill's: {@link #DROP_AGE_TICKS} plus ticks since the target was last seen
+	 * alive (a reflex pause delays the look), capped at 3 s so older items are not passed off as its loot.
 	 */
 	static int dropAgeLimit(long now, long aliveTick) {
 		if (aliveTick < 0L || now < aliveTick) return DROP_AGE_TICKS;
@@ -1505,8 +1396,7 @@ public final class ServerFightController implements ServerController {
 		if (!dev.agaminggod.mineagen.server.perception.ObservationVisibility.canSeeEntity(player, strike)) return "; melee cells: target out of view";
 		if (reachFactsCurrent(player)) return lastReach.verdict == null ? reachFacts
 				: describeReach(player, lastReach, lastReach.verdict, lastReach.plan);
-		// A hovering target can move less than the approach's replan threshold. Refresh the small reach box once
-		// at the stop so reported positions fit its current height, rather than repeating obsolete positions.
+		// Refresh the reach box at the stop: a hovering target may move less than the replan threshold.
 		ObservedTerrain view = ObservedTerrain.of(player);
 		AABB box = strike.getBoundingBox();
 		MeleeReach.ReachCells cells = reachCells(player, view, box,
@@ -1621,7 +1511,7 @@ public final class ServerFightController implements ServerController {
 		return this;
 	}
 
-	/** Who may Q-drop junk so a drop fits (1b); null leaves a drop the inventory has no room for. */
+	/** Who may Q-drop junk so a drop fits; null leaves a drop the inventory has no room for. */
 	public ServerFightController makingRoom(java.util.function.Predicate<ServerPlayer> mayDrop) {
 		this.mayDrop = mayDrop;
 		return this;
@@ -1661,10 +1551,7 @@ public final class ServerFightController implements ServerController {
 		}
 	}
 
-	/**
-	 * Blaze rods are only kept by a body that lives: holding one against a blaze, a fight with a flee line under half health
-	 * backs out at half health instead. No flee line (a cornered stand's fight) or 0 (the model's "fight on") stays as given.
-	 */
+	/** Holding blaze rods against a blaze, a flee line under half health backs out at half; none or 0 stays as given. */
 	static final float ROD_FLEE_HEALTH = 10.0F;
 
 	/** The caller answers low health itself (the spawner hold's defend): its flee line stays as given with rods in hand. */

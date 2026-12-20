@@ -15,10 +15,9 @@ import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The nether portal frame a player would judge by eye from the obsidian it currently sees: which frame cells (corners
- * optional) already hold obsidian, what is seen in each missing one, and what fills the interior. A 4x5 frame is taller
- * than the block rows' vertical window and holds more obsidian than their per-type cap, so without this the agent cannot
- * see its own frame whole. Only cells in the current view count; unseen cells stay "unseen". It never places anything.
+ * The nether portal frame a player judges by eye from the obsidian in view: which frame cells hold obsidian, what is
+ * in each missing one and the interior. A 4x5 frame overflows the block rows' window and per-type cap, so without this
+ * the agent cannot see its own frame whole. Unseen cells stay "unseen"; it never places anything.
  */
 public final class PortalFrameSight {
 	static final int RADIUS = 8;
@@ -91,10 +90,7 @@ public final class PortalFrameSight {
 		return sides;
 	}
 
-	/**
-	 * The candidate frame best matching the seen obsidian: most frame obsidian, then fewest missing cells, then nearest.
-	 * Interiors holding obsidian are not frames. Returns null below {@link #MIN_FRAME_OBSIDIAN} or on a single side.
-	 */
+	/** The frame best matching the seen obsidian (most obsidian, fewest missing, nearest); null below {@link #MIN_FRAME_OBSIDIAN} or on one side. */
 	public static Fit best(List<Cell> seenObsidian, Sight sight, Cell eye) {
 		Set<Cell> obsidian = new HashSet<>(seenObsidian);
 		Set<List<Integer>> tried = new HashSet<>();

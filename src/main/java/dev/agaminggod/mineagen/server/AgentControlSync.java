@@ -118,18 +118,14 @@ public final class AgentControlSync {
 	}
 
 	/**
-	 * Records what happened to a control command a player ran, for that player's next snapshot. Chat output is
-	 * unchanged; this only lets the Control Center show the same answer. Console sources are ignored.
-	 * It sends no snapshot itself: the client pairs every snapshot with its oldest outstanding request, so an unasked
-	 * one would acknowledge the wrong command. The Control Center requests a snapshot right after each command, and
-	 * that request reaches the server after the command, so the result rides the snapshot the client asked for.
+	 * Keeps a player's command result for their next snapshot. It sends no snapshot itself: the client pairs each snapshot
+	 * with its oldest outstanding request, so an unasked one would acknowledge the wrong command.
 	 */
 	public static void recordResult(net.minecraft.commands.CommandSourceStack source, boolean accepted, String message) {
 		if (source == null || !(source.getEntity() instanceof ServerPlayer player)) return;
 		storeResult(player.getUUID(), accepted, message);
 	}
 
-	/** Stores {@code playerId}'s newest result under the next sequence number and returns it. */
 	static AgentControlResult storeResult(UUID playerId, boolean accepted, String message) {
 		AgentControlResult result = new AgentControlResult(RESULT_SEQUENCE.incrementAndGet(), accepted, message == null ? "" : message);
 		LATEST_RESULTS.put(playerId, result);
@@ -189,7 +185,7 @@ public final class AgentControlSync {
 		}
 	}
 
-	/** The roster as a viewer gets it, each agent marked while its finished goal waits for confirmation (issue 340). */
+	/** The roster as a viewer gets it, each agent marked while its finished goal waits for confirmation. */
 	static AgentControlSnapshot controlSnapshot(
 			boolean canControl, boolean automationAvailable, String automationStatus, long revision,
 			List<AgentRecord> records, List<AgentControlModelOption> catalog,

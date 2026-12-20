@@ -172,22 +172,17 @@ public final class BridgeEnvelopeCodec {
 		return encodeFrame(envelope).utf8();
 	}
 
-	/** Returns the exact UTF-8 wire size, including the newline frame delimiter. */
+	/** Includes the newline frame delimiter. */
 	public int encodedBytes(BridgeEnvelope envelope) {
 		return encodedFrameUnchecked(envelope).byteLength();
 	}
 
-	/** Returns the exact UTF-8 JSON line size, excluding the newline frame delimiter. */
+	/** Excludes the newline frame delimiter. */
 	public int encodedLineBytes(BridgeEnvelope envelope) {
 		return encodedFrameUnchecked(envelope).byteLength() - 1;
 	}
 
-	/**
-	 * Returns an exact UTF-8 JSON line size for a transient payload probe without allocating an
-	 * envelope, defensive payload copy, or disposable newline frame. The metadata values are owned
-	 * by the caller for the duration of this call; callers that need envelope validation should use
-	 * {@link #encodedLineBytes(BridgeEnvelope)} instead.
-	 */
+	/** Sizes a payload probe without building an envelope; it skips envelope validation. */
 	int encodedLineBytesForPayload(
 			int protocolVersion,
 			String serverInstanceId,
@@ -245,7 +240,6 @@ public final class BridgeEnvelopeCodec {
 		registryEntryBytes(payload);
 	}
 
-	/** Keeps only a small legacy-hello candidate and one current registry entry in serialized form. */
 	void writeRegistrySnapshot(BridgeEnvelope header, int count, Iterable<JsonObject> records,
 			Supplier<String> nextId, OutputStream output) throws IOException {
 		if (count < 0 || count > MAX_REGISTRY_AGENTS) throw new BridgeProtocolException("REGISTRY_CAP_EXCEEDED", "Registry exceeds configured protocol capacity");
@@ -295,7 +289,6 @@ public final class BridgeEnvelopeCodec {
 		return bytes;
 	}
 
-	/** Stream one logical message completely before the writer takes the next publication. */
 	void writePublication(BridgeEnvelope envelope, boolean registryFragments, Supplier<String> nextId, OutputStream output) throws IOException {
 		long publicationBytes = publicationBytes(envelope, registryFragments);
 		if ("hello_ack".equals(envelope.type()) && registryFragments && publicationBytes - 1 > MAX_LINE_BYTES) {

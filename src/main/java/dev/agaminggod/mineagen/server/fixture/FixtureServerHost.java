@@ -66,11 +66,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Test-only warm JVM host for provider-free practice rooms. Activated only when
- * {@code -Dmineagen.fixtureHostPort=<port>} is set; completely dormant in normal servers.
- *
- * <p>Boots Fabric, mixins, registries and Minecraft bootstrap once, then starts and stops
- * isolated {@link DedicatedServer} instances on demand over an authenticated loopback TCP socket.
+ * Test-only warm JVM host for practice rooms, active only with {@code -Dmineagen.fixtureHostPort}: boots once, then
+ * starts and stops isolated {@link DedicatedServer} instances on request over an authenticated loopback socket.
  */
 public final class FixtureServerHost {
 	public static final String PORT_PROPERTY = "mineagen.fixtureHostPort";
@@ -114,10 +111,7 @@ public final class FixtureServerHost {
 		return discarding || discardOnStop;
 	}
 
-	/**
-	 * Invoked by {@code FixtureHostMainMixin} right after Bootstrap and Fabric mod initialization.
-	 * Returns {@code false} when not configured so normal server startup runs unchanged.
-	 */
+	/** Returns {@code false} when not configured, so normal server startup runs unchanged. */
 	public static boolean runIfConfigured() {
 		String rawPort = System.getProperty(PORT_PROPERTY);
 		if (rawPort == null || rawPort.isBlank()) return false;
@@ -665,10 +659,7 @@ public final class FixtureServerHost {
 		}
 	}
 
-	/**
-	 * Replays the Fabric loaded-mods header into each run's server.log so harnesses that audit
-	 * active server mods (such as Lithium) see the exact mod list on warm-reused runs too.
-	 */
+	/** Replays the loaded-mods header into each run's server.log, so mod audits work on warm-reused runs too. */
 	private static String buildModHeader() {
 		List<ModContainer> mods = new ArrayList<>(FabricLoader.getInstance().getAllMods());
 		mods.sort(Comparator.comparing(m -> m.getMetadata().getId()));

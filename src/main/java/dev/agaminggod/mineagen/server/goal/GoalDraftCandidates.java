@@ -9,9 +9,8 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * The identifiers a goal translation may use. A request that names its object keeps the identifiers its own words give.
- * A request that names none ("get two more", "get my gear back") refers back, so the server offers what it knows the
- * request can refer to: the identifiers of the current goal, then the items carried at the last death.
+ * The identifiers a goal translation may use. A request that names no object ("get two more") gets the current goal's
+ * identifiers, then the items carried at the last death.
  */
 public final class GoalDraftCandidates {
 	public static final int MAX_CANDIDATES = 64;

@@ -1,10 +1,6 @@
 package dev.agaminggod.mineagen.server.fixture;
 
-/**
- * Pure-JDK runtime flag indicating whether the test-only warm fixture host is active in this JVM.
- * Kept separate from {@link FixtureServerHost} so standalone classes like {@code DurableActionJournal}
- * can query it without pulling Minecraft classes onto minimal verification classpaths.
- */
+/** Whether the test-only warm fixture host is active; pure JDK so classes can read it without Minecraft on the classpath. */
 public final class FixtureHostState {
 	private static volatile boolean active;
 

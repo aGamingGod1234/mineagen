@@ -11,11 +11,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.state.BlockState;
 
-/**
- * Checks a body action's path or target against the real world when it starts: a route that crosses or skirts lava
- * or fire or descends more than a safe fall, a broken block that lets lava or water in, a portal arrival next to lava
- * or a drop. Each finding is one hazard; the caller writes it as a forecast line. Read-only.
- */
+/** Checks a starting body action's route or target against the real world for hazards. Read-only. */
 final class Forecasts {
 	record Hazard(String kind, BlockPos block, double distance, String detail) {
 	}

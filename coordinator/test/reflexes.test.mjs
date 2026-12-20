@@ -95,12 +95,10 @@ test('protocol carries reflex_update and the observation reflex status', () => {
 	const payload = validateProtocolV2Payload('reflex_update', { revision: 2, rules: normalizeReflexEntries([SHIELD]), yield: false });
 	assert.equal(payload.rules[0].id, 'blaze-shield');
 	assert.throws(() => validateProtocolV2Payload('reflex_update', { revision: 2, rules: [], yield: false, extra: 1 }));
-	// A full set: every rule the model may arm plus the defaults.
 	const full = normalizeReflexEntries(Array.from({ length: MAX_REFLEXES }, (_, index) => ({ ...SHIELD, id: `rule-${index}` }))).concat(DEFAULT_REFLEXES);
 	assert.equal(validateProtocolV2Payload('reflex_update', { revision: 3, rules: full, yield: false }).rules.length, MAX_REFLEXES + DEFAULT_REFLEXES.length);
 	assert.match(readFileSync(new URL('../../src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexSpec.java', import.meta.url), 'utf8'),
 		new RegExp(`MAX_RULES = ${MAX_REFLEX_RULES};`), 'the mod accepts the same full set');
-	// Both wire bounds cap at the mod's 33, one more rule is refused, and the full set (with the End's own defaults) fits.
 	assert.equal(MAX_REFLEX_RULES, 34);
 	assert.ok(MAX_REFLEXES + DEFAULT_REFLEXES.length + DIMENSION_REFLEXES['minecraft:the_end'].length <= MAX_REFLEX_RULES);
 	const over = Array.from({ length: MAX_REFLEX_RULES + 1 }, (_, index) => ({ ...full[0], id: `rule-${index}` }));

@@ -23,12 +23,8 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ArrowItem;
 
 /**
- * use_ranged with {@code untilDead:true}: the model's one named target is shot again and again, as a player holds
- * right-click, re-aims and looses, each arrow a normal {@link ServerRangedUseController} shot (same aim, draw, hold and
- * arrow watch). It stops when the target dies, at the model's timeout, when the target stays out of sight (or every
- * shot is refused) for {@link #SIGHT_LOSS_MS}, at the model's fleeAtHealth, on newly entering lava or fire (the
- * {@link HazardEntry} rule every action uses), when arrows run out, or when the model cancels. The result lists every
- * arrow and the kill; with {@code collect:true} a kill is followed by {@link KillDropCollector}.
+ * use_ranged with {@code untilDead:true}: repeated {@link ServerRangedUseController} shots at one target, as a player
+ * holds right-click and re-aims, until the kill or a stop.
  */
 public final class ServerRangedVolleyController implements ServerTransactionAdapter.ActiveTransaction {
 	public static final long DEFAULT_TIMEOUT_MS = 20_000L;
@@ -162,8 +158,7 @@ public final class ServerRangedVolleyController implements ServerTransactionAdap
 		} else {
 			dryShots++;
 			refusal = result.reasonCode();
-			// The shot's own reason (a held draw, redraws after a raised shield, an obstruction) is what tells a live
-			// 0-arrow volley apart; the code alone did not (d41 big6: 82 of 157 fortress volleys loosed nothing).
+			// The shot's own reason, not its code, tells a live 0-arrow volley apart.
 			String why = result.message() == null ? "" : result.message().replace("No newly spawned owned arrow was observed before timeout", "").trim();
 			arrows.add("no arrow: " + result.reasonCode() + (why.isEmpty() ? "" : " (" + (why.length() > 120 ? why.substring(0, 120) + "..." : why) + ")"));
 		}

@@ -123,19 +123,13 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 	/** A jump this large in one tick is a teleport (or a fresh entity), not motion to lead. */
 	static final double TELEPORT_SQR = 4.0D * 4.0D;
 
-	/**
-	 * The target's motion over the last tick as seen (blocks per tick): its position against where it was drawn a tick
-	 * ago. Dragon parts are moved by the dragon and keep their own previous positions. Zero for a still target.
-	 */
+	/** The target's seen motion over the last tick (blocks per tick); dragon parts keep their own previous positions. */
 	static net.minecraft.world.phys.Vec3 observedMotion(Entity target) {
 		net.minecraft.world.phys.Vec3 motion = target.position().subtract(target.xo, target.yo, target.zo);
 		return motion.lengthSqr() > TELEPORT_SQR || motion.lengthSqr() < MOVING_SQR ? net.minecraft.world.phys.Vec3.ZERO : motion;
 	}
 
-	/**
-	 * Without fixed aim fields the bow aims as a practised archer does: ahead of a moving target by its motion over the
-	 * arrow's flight, and above it by the arrow's drop over that range.
-	 */
+	/** Without fixed aim fields, aim ahead of a moving target by its motion over the flight and above it for the drop. */
 	private net.minecraft.world.phys.Vec3 ballisticAim(ServerPlayer player, net.minecraft.world.phys.Vec3 point,
 			net.minecraft.world.phys.Vec3 motion, int ticks) {
 		Shot shot = shot(player, target, point, motion, ticks);
@@ -153,8 +147,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 		Shot initial = solveShot(player, point, motion, speed);
 		if (initial == null) return null;
 		if (RangedShotCheck.blockBefore(player, target, point, initial.lead(), initial.aim(), speed) == null) return steadiest(player, target, initial, motion, speed);
-		// A visible centre can send the lower arrow launch into a sill. Aim through the visible upper
-		// body of the SAME target, as a player shooting through an eye-height window does.
+		// A visible centre can send the lower launch into a sill: aim through the visible upper body of the same target.
 		var box = target.getBoundingBox();
 		for (double height : new double[] {0.9D, 0.75D, 0.6D}) {
 			var sample = new net.minecraft.world.phys.Vec3(box.getCenter().x, box.minY + box.getYsize() * height, box.getCenter().z);
@@ -207,11 +200,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 		}
 	}
 
-	/**
-	 * A held draw's blocked line, named without the list of other clear targets. That list scans every entity within 128
-	 * blocks and solves an arc to each, so a draw held behind cover builds it once, for the timeout report that uses it,
-	 * instead of on every tick it waits.
-	 */
+	/** A held draw's blocked line, without the clear-target list: that list solves an arc to every entity in 128 blocks. */
 	private static final class ObstructedSight extends RuntimeException {
 		ObstructedSight(String message) { super(message, null, false, false); }
 	}
@@ -221,8 +210,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 		try {
 			return visibleCentre(player, target, dev.agaminggod.mineagen.server.runtime.TargetSightline.rangedEntity(player, target));
 		} catch (AgentDomainException exception) {
-			// The archer sees what the arrow would meet: lines to the body's centre and top. A see-through blocker
-			// (iron bars, glass panes) is named first, since the target looks open behind it.
+			// Lines to the body's centre and top; a see-through blocker (iron bars, glass panes) is named first.
 			net.minecraft.world.phys.AABB box = target.getBoundingBox();
 			net.minecraft.core.BlockPos named = null;
 			boolean seeThrough = false;
@@ -322,8 +310,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 		if (!released && (!target.isAlive() || target.level() != player.level())) {
 			return finish(ServerTransactionAdapter.TickResult.failed("TARGET_UNAVAILABLE", "Ranged target is no longer alive"));
 		}
-		// Mid-draw, a target that slips behind cover (a blaze sinking below its platform edge or a window frame) is
-		// waited for with the bow held, as a player holds the draw until it shows again; the timeout ends the wait.
+		// A target that slips behind cover mid-draw is waited for with the bow held, until it shows or the timeout ends it.
 		boolean holding = false;
 		if (!released && !ObservationVisibility.frame(player.level(), player).hasLineOfSight(target)) {
 			String code = "TARGET_NOT_VISIBLE", message = "Lost sight of the ranged target before release";
@@ -335,8 +322,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 			holding = true;
 		}
 		if (!released && !holding) {
-			// Draw while turning, as a player does; a snap onto the aim point read as a camera jump to spectators. A
-			// ballistic aim is re-solved each tick for the power the draw will have at release.
+			// Draw while turning, as a player does. A ballistic aim is re-solved each tick for the power at release.
 			net.minecraft.world.phys.Vec3 aim = null;
 			try { aim = currentAim(nowEpochMs); }
 			catch (ObstructedSight obstructed) { hold("TARGET_OBSTRUCTED", obstructed.getMessage(), true, elapsed); holding = true; }
@@ -363,8 +349,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 			}
 			ItemStack inHand = player.getItemInHand(hand);
 			if (inHand.getItem() instanceof BowItem && canStartBowUse(!player.getProjectile(inHand).isEmpty(), player.hasInfiniteMaterials())) {
-				// The agent's own reflex (a raised shield against a fireball) ended the draw while this shot was paused. As
-				// a player lowers the shield and draws again, the shot restarts from an empty draw inside its timeout.
+				// The body's own shield reflex ended the draw while this shot was paused: draw again from empty, inside the timeout.
 				redraws++;
 				started = false;
 				aimSettled = false;
@@ -388,8 +373,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 			useConfirmation = useConfirmation.observeUsing(true);
 			useTimer.observeStarted(true, nowEpochMs);
 		}
-		// Released once the bow has been drawn the requested game ticks (what sets vanilla arrow power), not wall-clock
-		// time: a lagging server would otherwise loose a weaker arrow than the aim was solved for.
+		// Release on held game ticks, which set vanilla arrow power: wall time on a lagging server looses a weaker arrow.
 		if (!released && aimSettled && player.getTicksUsingItem() >= drawTicks) {
 			player.releaseUsingItem();
 			released = true;
@@ -411,7 +395,6 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 		return ServerTransactionAdapter.TickResult.running();
 	}
 
-	/** The named target this shot aims at. */
 	public Entity target() {
 		return target;
 	}
@@ -441,11 +424,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 		));
 	}
 
-	/**
-	 * How the bow allowed for drop and motion, as the archer knows it: the aim point (straight above where it expected
-	 * the target), so a hand-chosen aim can start from it. With fixed aim fields, where that point's arc passes the
-	 * target at its range.
-	 */
+	/** How the bow allowed for drop and motion, so a hand-chosen aim can start from it. */
 	private String aimNote() {
 		if (explicitAim) return fixedAimNote();
 		if (lastAim == null || lastTargetPoint == null) return "";
@@ -572,11 +551,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 		return newest;
 	}
 
-	/**
-	 * Follows the loosed arrow the way the shooter sees it: its closest pass to the target (how far above, below, left or
-	 * right), whether it struck the target or stuck in a block, and whether the target broke or flashed hurt. Only flight
-	 * the shooter could see counts; the watch ends after {@link #MAX_WATCH_TICKS} ticks.
-	 */
+	/** Follows the loosed arrow as the shooter sees it, for at most {@link #MAX_WATCH_TICKS} ticks. */
 	static final class ArrowWatch {
 		static final int MAX_WATCH_TICKS = 60;
 		/** Ticks an arrow shot at an End crystal is followed past sight for the crystal's blast (an arrow covers ~60 blocks). */
@@ -616,12 +591,9 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 			ArrowImpactReceipt impact = (ArrowImpactReceipt) arrow;
 			if (impact.mineagen$struck(target)) return impact.mineagen$destroyed(target)
 					? "it struck the target, which broke or died" : "it struck the target";
-			// Stop before reading another hidden position or outcome. Seeing an earlier flight segment
-			// does not authorize following the arrow through a wall or behind the shooter's view.
+			// Stop at a hidden arrow: an earlier seen segment does not let the shooter follow it through a wall.
 			if (!ObservationVisibility.canSeeEntity(player, arrow)) {
-				// An End crystal's blast is seen and heard from far off: a shot that leaves sight over a pillar's top edge is
-				// still judged by whether the crystal it flew at blows up in the next moments. Without this the bot kept a
-				// crystal its own arrow had broken as standing (dragon room: 2 of 20 runs chased one for over 10 minutes).
+				// An End crystal's blast is seen from far off: an arrow lost over a pillar is judged by whether its crystal blows.
 				if (target instanceof net.minecraft.world.entity.boss.enderdragon.EndCrystal && !force && ticks < MAX_WATCH_TICKS) {
 					if (sightLostAt < 0) sightLostAt = ticks;
 					if (!target.isAlive()) return "the target broke or died (something else did it; your arrow impact not confirmed)";
@@ -694,10 +666,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 		}
 	}
 
-	/**
-	 * The closest pass of an arrow as the shooter sees it: distance from the target's box, and the offset from its centre
-	 * above/below and left/right of the shooter's line of sight.
-	 */
+	/** An arrow's closest pass: distance from the target's box, and offset above/below and left/right of the sightline. */
 	static String describePass(net.minecraft.world.phys.Vec3 eye, net.minecraft.world.phys.Vec3 point, net.minecraft.world.phys.Vec3 center, double distance) {
 		if (distance <= 0.05D) return "; it reached the target's body (no damage seen: deflected or immune)";
 		net.minecraft.world.phys.Vec3 offset = point.subtract(center);
@@ -712,10 +681,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 				distance, Math.abs(offset.y), offset.y >= 0 ? "above" : "below", Math.abs(lateral), lateral >= 0 ? "right" : "left");
 	}
 
-	/**
-	 * Vanilla scatter at this range: every player arrow leaves up to {@link BowBallistics#SPREAD} radians off the aim on
-	 * each axis, so a pass inside it says nothing about the aim.
-	 */
+	/** A pass inside vanilla's scatter ({@link BowBallistics#SPREAD} radians per axis) says nothing about the aim. */
 	static String spread(double range, double pass) {
 		double scatter = BowBallistics.SPREAD * range;
 		return String.format(java.util.Locale.ROOT, "; arrows scatter up to %.1f blocks each way at %.0f blocks%s", scatter, range,
@@ -723,9 +689,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 	}
 
 	private static int globalEntityIdBaseline(ServerLevel level) {
-		// Entity IDs are allocated monotonically in the Entity constructor. A never-spawned
-		// sentinel therefore establishes a process-global boundary without loading chunks:
-		// every entity that already exists, including an unloaded arrow, has a lower ID.
+		// IDs only grow, so a never-spawned sentinel's ID is above every existing entity's, without loading chunks.
 		return new ItemEntity(level, 0.0D, 0.0D, 0.0D, ItemStack.EMPTY).getId();
 	}
 
