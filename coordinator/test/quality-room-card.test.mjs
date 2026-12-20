@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { parseCommands, runQueue } from '../../scripts/quality/lib/room-batch-core.mjs';
+import { freezeRoomRules, parseCommands, runQueue } from '../../scripts/quality/lib/room-batch-core.mjs';
 import { runBatch } from '../../scripts/quality/lib/room-batch-run.mjs';
 import { cardLine, cardWatch, interleaveCopies, roomCardProblems } from '../../scripts/quality/lib/room-card.mjs';
 import { cardHash, judgeSequence, makeRule } from '../../scripts/quality/lib/sequential.mjs';
@@ -316,6 +316,8 @@ test('the live verdict judges an exit-code room by its own pass rule, as the bat
 		const names = ['cover-r1', 'cover-r2'];
 		const text = names.map(name => `@${name} node scripts/quality/test-enderman-live.mjs $OUT`).join('\n');
 		await mkdir(out);
+		// The batch froze those rules when it started, as room-batch does.
+		await freezeRoomRules(out);
 		await writeFile(path.join(out, 'commands.txt'), text);
 		const rooms = parseCommands(text, ['new', 'old']);
 		// Both arms exit 0 with no death record: no result, never a tie of two passes.

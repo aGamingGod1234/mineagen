@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { cardHash, cardProblems, clopperPearsonUpper, correlatedPair, decide, fixedSampleSize, independentPair, isLook, judgeSequence, makeRule, operating, pairOutcome, signTestP, thetaForBar } from '../../scripts/quality/lib/sequential.mjs';
-import { parseCommands, topUp } from '../../scripts/quality/lib/room-batch-core.mjs';
+import { fileURLToPath } from 'node:url';
+import { cardHash, cardProblems, clopperPearsonUpper, correlatedPair, countedOutcome, decide, fixedSampleSize, independentPair, isLook, judgeSequence, makeRule, operating, pairOutcome, signTestP, thetaForBar, withUnknownRuns } from '../../scripts/quality/lib/sequential.mjs';
+import { freezeRoomRules, parseCommands, topUp } from '../../scripts/quality/lib/room-batch-core.mjs';
 import { fisher } from '../../scripts/quality/lib/benchmark-score.mjs';
 import { backtest, commandRooms, gamePairs, planText, readLock, readPairs, roomPairs, rowPairs, shuffled, writeLock } from '../../scripts/quality/verdict.mjs';
 
@@ -116,20 +117,23 @@ test('planText states the false-pass chance, the expected runs and the one-time 
 	assert.match(planText(card({ perRun: { minutes: 60, calls: 300 }, budget: { calls: 1000 } })).text, /WARNING/);
 });
 
-test('roomPairs: arms of one room copy pair row by row; an invalid row leaves its pair unknown', () => {
+test('roomPairs: arms of one room copy pair row by row; an invalid new-arm row is a fail, a lost copy is unknown', () => {
 	const runs = [
 		{ room: 'a', copy: 1, arm: 'new', verdict: 'PASS' }, { room: 'a', copy: 1, arm: 'old', verdict: 'FAIL' },
 		{ room: 'a', copy: 2, arm: 'new', verdict: 'INVALID' }, { room: 'a', copy: 2, arm: 'old', verdict: 'PASS' },
 		{ room: 'b', copy: 1, arm: 'new', verdict: 'PASS', deaths: 0 }, { room: 'b', copy: 1, arm: 'old', verdict: 'PASS', deaths: 2 },
 	];
-	// Planned order: copy 1 of every room, then copy 2.
-	assert.deepEqual(roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } }).map(p => [p.key, p.outcome]), [['a.c1#1', 1], ['b.c1#1', 0], ['a.c2#1', null]]);
+	// Planned order: copy 1 of every room, then copy 2. a.c2's new arm is INVALID beside an old PASS: a fail, so a loss.
+	assert.deepEqual(roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } }).map(p => [p.key, p.outcome]), [['a.c1#1', 1], ['b.c1#1', 0], ['a.c2#1', -1]]);
 	assert.deepEqual(roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'count', field: 'deaths', better: 'lower' } }).map(p => p.outcome), [null, 1, null]);
 	// While the batch plays, a planned copy not yet home ends the reading; once it ended, that copy is a lost pair.
 	const playing = roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, plan: { names: ['a.c1', 'b.c1', 'c.c1', 'a.c2'], ended: false } });
 	assert.deepEqual([playing.map(p => p.key), playing.pending], [['a.c1#1', 'b.c1#1'], 'c.c1']);
 	const ended = roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' }, plan: { names: ['a.c1', 'b.c1', 'c.c1', 'a.c2'], ended: true } });
-	assert.deepEqual(ended.map(p => [p.key, p.outcome]), [['a.c1#1', 1], ['b.c1#1', 0], ['c.c1#1', null], ['a.c2#1', null]]);
+	assert.deepEqual(ended.map(p => [p.key, p.outcome]), [['a.c1#1', 1], ['b.c1#1', 0], ['c.c1#1', null], ['a.c2#1', -1]]);
+	// A row the new arm never wrote beside an old row is an unknown run of the new arm, counted at its worst.
+	const short = [{ room: 'r', copy: 1, arm: 'new', verdict: 'PASS' }, { room: 'r', copy: 1, arm: 'old', verdict: 'FAIL' }, { room: 'r', copy: 1, arm: 'old', verdict: 'PASS' }, { room: 'r', copy: 1, arm: 'old', verdict: 'FAIL' }];
+	assert.deepEqual(roomPairs(short, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } }).map(p => [p.key, p.newOnlyUnknown, p.outcome]), [['r.c1#1', false, 1], ['r.c1#2', true, -1], ['r.c1#3', true, 0]]);
 	// A time card on rooms must say which row field it measures; deaths are never read as a time.
 	assert.throws(() => roomPairs(runs, { newArm: 'new', oldArm: 'old', metric: { kind: 'time' } }), /metric.field/);
 });
@@ -168,13 +172,20 @@ test('rowPairs: rows of one key pair in file order, copy 1 of every key first; o
 	const rows = [{ arm: 'old', key: 'x', copy: 2, outcome: 0 }, { arm: 'new', key: 'x', copy: 2, outcome: 1 }, { arm: 'new', key: 'y', outcome: 1 }, { arm: 'old', key: 'y', outcome: 1 }, { arm: 'new', key: 'x', outcome: 'PASS' }, { arm: 'old', key: 'x', outcome: 'FAIL' }];
 	assert.deepEqual(rowPairs(rows, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } }).map(p => [p.key, p.outcome]), [['x#1#1', 1], ['y#1#1', 0], ['x#2#1', 1]]);
 	const pass = (n, o) => rowPairs([{ arm: 'new', key: 'k', outcome: n }, { arm: 'old', key: 'k', outcome: o }], { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } })[0].outcome;
-	// INVALID, a string "false", LOST or a typo is unknown, never a pass.
-	assert.deepEqual([pass('INVALID', false), pass('false', 0), pass('LOST', 'PASS'), pass(true, 0), pass(0, 1)], [null, null, null, 1, -1]);
+	// INVALID, a string "false", LOST or a typo is unknown, never a pass: on the new arm alone a fail (a tie beside an old
+	// fail, a loss beside an old pass), on the old arm alone or on both no pair.
+	assert.deepEqual([pass('INVALID', false), pass('false', 0), pass('LOST', 'PASS'), pass(true, 0), pass(0, 1)], [0, 0, -1, 1, -1]);
+	assert.deepEqual([pass(true, 'INVALID'), pass(false, 'LOST'), pass('INVALID', 'LOST')], [null, null, null]);
+	// On a count the unknown new run is worse than any count: a loss.
 	const count = (n, o) => rowPairs([{ arm: 'new', key: 'k', value: n }, { arm: 'old', key: 'k', value: o }], { newArm: 'new', oldArm: 'old', metric: { kind: 'count', better: 'lower' } })[0].outcome;
-	assert.deepEqual([count('INVALID', 2), count(1, 2), count(null, 2)], [null, 1, null]);
+	assert.deepEqual([count('INVALID', 2), count(1, 2), count(null, 2), count(0, 'INVALID')], [-1, 1, -1, null]);
+	const kills = (n, o) => rowPairs([{ arm: 'new', key: 'k', value: n }, { arm: 'old', key: 'k', value: o }], { newArm: 'new', oldArm: 'old', metric: { kind: 'count', better: 'higher' } })[0].outcome;
+	assert.deepEqual([kills('INVALID', 0), kills(1, 0)], [-1, 1]);
 	// For a time, an explicit null is "never reached" (a real result); a missing value is unknown.
 	const time = (n, o) => rowPairs([{ arm: 'new', key: 'k', value: n }, { arm: 'old', key: 'k', ...(o === undefined ? {} : { value: o }) }], { newArm: 'new', oldArm: 'old', metric: { kind: 'time' } })[0].outcome;
 	assert.deepEqual([time(4, null), time(null, 4), time(null, null), time(4, undefined)], [1, -1, 0, null]);
+	// An unknown new time is never reached: a loss beside an old time, a tie beside an old never reached.
+	assert.deepEqual([time('LOST', 4), time('LOST', null)], [-1, 0]);
 });
 
 test('backtest: replays recorded pairs in order and shuffled, and counts the runs saved', async () => {
@@ -338,6 +349,7 @@ test('a room batch: a copy that could not be set up is not home until its retry 
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'verdict retry '));
 	try {
 		await writeFile(path.join(dir, 'commands.txt'), [1, 2, 3, 4, 5, 6].map(c => `@R.c${c} node scripts/quality/test-enderman-live.mjs $OUT`).join('\n'));
+		await freezeRoomRules(dir);
 		const home = async (copy, done) => { await mkdir(path.join(dir, 'rooms', `R.c${copy}`), { recursive: true }); await writeFile(path.join(dir, 'rooms', `R.c${copy}`, 'done.json'), JSON.stringify({ room: `R.c${copy}`, ...done })); };
 		const won = { arms: { new: { exit: 0 }, old: { exit: 1 } } }, lost = { arms: { new: { exit: 1 }, old: { exit: 0 } } };
 		// As lib/room-batch-remote.mjs writes it: the error on the room and on every arm, nothing played.
@@ -373,6 +385,7 @@ test('a room batch: a replay of a room named without .cN is never read as a plan
 		try {
 			const lines = ['A', 'B', 'C', 'D'].map(room => `${labelled ? `@${room} ` : ''}node ${EXIT_FIXTURE} $OUT`);
 			await writeFile(path.join(dir, 'commands.txt'), lines.join('\n'));
+			await freezeRoomRules(dir);
 			const rooms = parseCommands(lines.join('\n'), ['new', 'old']);
 			const first = rooms[0].room;
 			// The batch's own --valid naming: the first room's new arm came back invalid, so it is played again.
@@ -383,7 +396,8 @@ test('a room batch: a replay of a room named without .cN is never read as a plan
 			assert.equal(replay, `${first}.c1`, 'the batch names the replay as copy 1 of the room');
 			const read = async () => (await readPairs(dir, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } })).map(pair => `${pair.key}:${pair.outcome}`);
 			const before = await read();
-			assert.deepEqual(before, [`${first}#1:null`, ...rooms.slice(1).map(room => `${room.room}#1:1`)]);
+			// The first room's new arm was killed beside an old pass: a fail, so a loss, never a dropped pair.
+			assert.deepEqual(before, [`${first}#1:-1`, ...rooms.slice(1).map(room => `${room.room}#1:1`)]);
 			// The replay comes home as a loss while the batch plays: the reading stops at it, it never goes in at the room's place.
 			await roomHome(dir, replay, lostPair);
 			const playing = await read();
@@ -412,6 +426,7 @@ test('a room batch: a finishRun fixture that crashed before writing rows is unkn
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'verdict crash '));
 	try {
 		await writeFile(path.join(dir, 'commands.txt'), [`@build BUILD_ONLY=carve node ${ROWS_FIXTURE} $OUT`, `@ender node ${EXIT_FIXTURE} $OUT`].join('\n'));
+		await freezeRoomRules(dir);
 		await writeFile(path.join(dir, 'batch.json'), JSON.stringify({ rooms: ['build', 'ender'] }));
 		// build: the new arm passed with finishRun rows; the old arm crashed (exit 1) before writing any.
 		await roomHome(dir, 'build', { new: { exit: 0 }, old: { exit: 1 } });
@@ -470,6 +485,8 @@ test('a room batch: a ROOM-rN copy is judged under its room\'s own bar, as a ROO
 			await mkdir(batch);
 			const names = [1, 2].map(n => `cover${style}${n}`);
 			await writeFile(path.join(batch, 'commands.txt'), names.map(name => `@${name} node ${EXIT_FIXTURE} $OUT`).join('\n'));
+			// Frozen when the batch starts, from the plan.json beside it, as room-batch.mjs does.
+			await freezeRoomRules(batch);
 			await writeFile(path.join(batch, 'batch.json'), JSON.stringify({ rooms: names }));
 			// Both arms exit 0 with no death record: no result, never a tie of two passes.
 			for (const name of names) await roomHome(batch, name, { new: { exit: 0 }, old: { exit: 0 } });
@@ -517,4 +534,214 @@ test('a count where lower is better: the rule and the plan model a drop from bas
 	assert.match(plan.text, /90% of runs with the counted event on the old arm down to at most 65% on the new/);
 	// Higher-is-better counts and pass cards are unchanged.
 	assert.equal(makeRule(card({ metric: { kind: 'count', field: 'kills', better: 'higher' }, base: 0.9, bar: 0.05 })).theta1, makeRule(card({ base: 0.9, bar: 0.05 })).theta1);
+});
+
+const verdictCli = async () => {
+	const { execFile } = await import('node:child_process');
+	const cli = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'quality', 'verdict.mjs');
+	return args => new Promise(resolve => execFile(process.execPath, [cli, ...args], { timeout: 60_000 }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
+};
+// The reviewer's rest-wool batch: in every copy the new arm exits 0 alive with the bed never setting the spawn, and the
+// old arm exits 0 dead. Under the rule with passWhen bedSpawnSet both fail (ties); under the rule before it, survival
+// alone, the new arm wins every pair.
+const REST_FIXTURE = 'scripts/quality/test-rest-live.mjs';
+const restCopies = Array.from({ length: 8 }, (_, i) => `rest-wool-1.c${i + 1}`);
+async function restBatch(batch, { ended = true, home = restCopies } = {}) {
+	await mkdir(batch, { recursive: true });
+	await writeFile(path.join(batch, 'commands.txt'), restCopies.map(name => `@${name} SEEDS=1 CASES=wool node ${REST_FIXTURE} $OUT`).join('\n'));
+	const sha = await freezeRoomRules(batch);
+	if (ended) await writeFile(path.join(batch, 'batch.json'), JSON.stringify({ rooms: restCopies, roomRules: sha }));
+	for (const name of home) {
+		await roomHome(batch, name, { new: { exit: 0 }, old: { exit: 0 } });
+		for (const [arm, alive] of [['new', true], ['old', false]]) {
+			await mkdir(path.join(batch, 'rooms', name, arm), { recursive: true });
+			await writeFile(path.join(batch, 'rooms', name, arm, 'summary.json'), JSON.stringify({ alive, bedSpawnSet: 0 }));
+		}
+	}
+	return sha;
+}
+const restCard = extra => card({ base: 0.2, bar: 0.4, minPairs: 4, wave: 1, maxPairs: 20, ...extra });
+
+test('a room batch: an exit-code room is judged by the pass rules the batch froze when it started, never the reading checkout\'s', async () => {
+	const { readFile, unlink } = await import('node:fs/promises');
+	const { roomMeta } = await import('../../scripts/quality/lib/room-batch-run.mjs');
+	const run = await verdictCli();
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'verdict frozen rules '));
+	try {
+		const current = JSON.parse(await readFile(fileURLToPath(new URL('../../scripts/quality/benchmark-rooms.json', import.meta.url)), 'utf8')).rooms.find(room => room.room === 'rest-wool-1');
+		assert.deepEqual(current.passWhen, { field: 'bedSpawnSet', min: 1 }, 'the room this test is built on still needs the bed to set the spawn');
+		const cardFile = path.join(dir, 'card.json');
+		await writeFile(cardFile, JSON.stringify(restCard()));
+		// A batch started under this checkout's rules: both arms fail every copy, so the new arm cannot be ahead.
+		const batch = path.join(dir, 'batch');
+		await restBatch(batch);
+		// What the merge reads (roomMeta) is what the batch froze.
+		const { frozenRoomRules } = await import('../../scripts/quality/lib/room-batch-core.mjs');
+		assert.deepEqual((await frozenRoomRules(batch)).rooms, await roomMeta(batch));
+		const outcomes = async () => (await readPairs(batch, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } })).map(pair => pair.outcome);
+		assert.deepEqual(await outcomes(), Array(8).fill(0));
+		// A later checkout with the rule as it was before passWhen (survival alone), where the merge's reader looks first:
+		// the reading does not move.
+		await writeFile(path.join(dir, 'plan.json'), JSON.stringify({ roomDefinitions: [{ ...current, passWhen: undefined }] }));
+		assert.deepEqual(await outcomes(), Array(8).fill(0));
+		const hopeless = await run(['judge', cardFile, batch, '--new', 'new', '--old', 'old']);
+		assert.deepEqual([hopeless.code, hopeless.stdout.split(':')[0]], [1, 'HOPELESS'], hopeless.stderr);
+		// A batch started under the older rule reads PASS, and keeps reading PASS once that rule is gone from the checkout.
+		const older = path.join(dir, 'older');
+		await restBatch(older);
+		await unlink(path.join(dir, 'plan.json'));
+		const pass = await run(['judge', cardFile, older, '--new', 'new', '--old', 'old']);
+		assert.deepEqual([pass.code, pass.stdout.split(':')[0]], [0, 'PASS'], pass.stderr);
+		await rm(path.join(older, 'verdict-lock.json'));
+		assert.deepEqual((await readPairs(older, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } })).map(pair => pair.outcome), Array(8).fill(1));
+		// Frozen rules changed after the start are refused: against their own hash, and against the hash batch.json names.
+		const frozenFile = path.join(older, 'room-rules.json');
+		const frozen = JSON.parse(await readFile(frozenFile, 'utf8'));
+		await writeFile(frozenFile, JSON.stringify({ ...frozen, rooms: { ...frozen.rooms, 'rest-wool-1': current } }));
+		const edited = await run(['judge', cardFile, older, '--new', 'new', '--old', 'old']);
+		assert.deepEqual([edited.code, /does not match its own sha256/.test(edited.stderr)], [4, true], edited.stderr);
+		const { roomRulesHash } = await import('../../scripts/quality/lib/room-batch-core.mjs');
+		const swapped = { ...frozen.rooms, 'rest-wool-1': current };
+		await writeFile(frozenFile, JSON.stringify({ ...frozen, rooms: swapped, sha256: roomRulesHash(swapped) }));
+		const resealed = await run(['judge', cardFile, older, '--new', 'new', '--old', 'old']);
+		assert.deepEqual([resealed.code, /not the one batch.json names/.test(resealed.stderr)], [4, true], resealed.stderr);
+		// A batch with frozen rules takes no others.
+		await writeFile(frozenFile, JSON.stringify(frozen));
+		await writeFile(path.join(dir, 'rules.json'), JSON.stringify({ rooms: [current] }));
+		const other = await run(['judge', cardFile, older, '--new', 'new', '--old', 'old', '--room-rules', path.join(dir, 'rules.json')]);
+		assert.deepEqual([other.code, /drop --room-rules/.test(other.stderr)], [4, true], other.stderr);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a room batch from before frozen rules: exit-code rooms are refused unless --room-rules names the rules; rows-only folders read as before', async () => {
+	const { unlink, readFile } = await import('node:fs/promises');
+	const run = await verdictCli();
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'verdict unfrozen '));
+	try {
+		const cardFile = path.join(dir, 'card.json');
+		await writeFile(cardFile, JSON.stringify(restCard()));
+		const batch = path.join(dir, 'batch');
+		await restBatch(batch);
+		await unlink(path.join(batch, 'room-rules.json'));
+		await writeFile(path.join(batch, 'batch.json'), JSON.stringify({ rooms: restCopies }));
+		const refused = await run(['judge', cardFile, batch, '--new', 'new', '--old', 'old']);
+		assert.deepEqual([refused.code, /has no room-rules.json/.test(refused.stderr), /--room-rules FILE/.test(refused.stderr)], [4, true, true], refused.stderr);
+		await assert.rejects(stat(path.join(batch, 'verdict-lock.json')), 'a refused reading locks nothing');
+		const backtested = await run(['backtest', cardFile, batch, '--new', 'new', '--old', 'old', '--orders', '5']);
+		assert.equal(backtested.code, 4);
+		// Named by the reader: judged by those rules, with a note.
+		const current = JSON.parse(await readFile(fileURLToPath(new URL('../../scripts/quality/benchmark-rooms.json', import.meta.url)), 'utf8')).rooms.find(room => room.room === 'rest-wool-1');
+		await writeFile(path.join(dir, 'plan.json'), JSON.stringify({ roomDefinitions: [current] }));
+		const named = await run(['judge', cardFile, batch, '--new', 'new', '--old', 'old', '--room-rules', path.join(dir, 'plan.json')]);
+		assert.deepEqual([named.code, named.stdout.split(':')[0], /judged by the rules in/.test(named.stderr)], [1, 'HOPELESS', true], named.stderr);
+		// The locked verdict stands when a later reading cannot be made.
+		const later = await run(['judge', cardFile, batch, '--new', 'new', '--old', 'old']);
+		assert.deepEqual([later.code, later.stdout.split(':')[0], /could not be made/.test(later.stderr)], [1, 'HOPELESS', true], later.stderr);
+		// No exit-code run: a folder of finishRun rooms needs no rules (a crashed one is INVALID whatever its rule).
+		const rows = path.join(dir, 'rows');
+		await mkdir(rows);
+		await writeFile(path.join(rows, 'commands.txt'), `@build BUILD_ONLY=carve node ${ROWS_FIXTURE} $OUT`);
+		await writeFile(path.join(rows, 'batch.json'), JSON.stringify({ rooms: ['build'] }));
+		await roomHome(rows, 'build', { new: { exit: 0 }, old: { exit: 1 } });
+		await mkdir(path.join(rows, 'rooms', 'build', 'new'), { recursive: true });
+		await writeFile(path.join(rows, 'rooms', 'build', 'new', 'result.json'), JSON.stringify([{ name: 'carve', pass: true }]));
+		await writeFile(path.join(rows, 'rooms', 'build', 'new', 'result-summary.json'), JSON.stringify({ planned: 1, status: 'PASS' }));
+		assert.deepEqual((await readPairs(rows, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } })).map(pair => [pair.key, pair.newKnown, pair.oldKnown, pair.outcome]), [['build#1', true, false, null]]);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a build that makes most of its own runs unknown cannot PASS: a new-arm run alone unknown counts as a fail', async () => {
+	const run = await verdictCli();
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'verdict one-sided '));
+	try {
+		// The reviewer's repro: 46 keys; the old arm FAILs every one; the new arm is INVALID in 40 and PASSes 6.
+		const cardFile = path.join(dir, 'card.json'), rows = path.join(dir, 'rows.json');
+		await writeFile(cardFile, JSON.stringify(restCard({ maxPairs: 46 })));
+		const keys = Array.from({ length: 46 }, (_, i) => `k${String(i + 1).padStart(2, '0')}`);
+		const passing = new Set(keys.filter((_, i) => i % 8 === 7 || i === 45));
+		assert.equal(passing.size, 6);
+		await writeFile(rows, JSON.stringify(keys.flatMap(key => [{ arm: 'new', key, outcome: passing.has(key) ? 'PASS' : 'INVALID' }, { arm: 'old', key, outcome: 'FAIL' }])));
+		const judged = await run(['judge', cardFile, rows, '--new', 'new', '--old', 'old']);
+		assert.notEqual(judged.code, 0, judged.stdout);
+		assert.match(judged.stdout, /^(FAIL|WORSE|HOPELESS):/);
+		assert.match(judged.stdout, /^6 of the pairs read count the new arm's run as its worst result \(a fail\)/m);
+		// backtest reads the same pairs the same way, in planned order and shuffled: 40 fails beside old fails are ties.
+		const pairs = await readPairs(rows, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } });
+		const replay = backtest(restCard({ maxPairs: 46 }), pairs, { orders: 50, seed: 3 });
+		assert.deepEqual([replay.allPairs.newUnknownAsWorst, replay.allPairs.ties, replay.allPairs.wins, replay.countedPairs], [40, 40, 6, 46]);
+		assert.equal(replay.inPlannedOrder.verdict, judged.stdout.split(':')[0]);
+		assert.notEqual(replay.inPlannedOrder.verdict, 'PASS');
+		assert.ok((replay.shuffled.verdicts.PASS ?? 0) <= 2, `shuffled PASS ${replay.shuffled.verdicts.PASS}`);
+		// In a planned order that puts the 6 wins first, the rule stops at PASS after 6 pairs before it reads any unknown
+		// run, as it would if those 40 runs had been scored fails: a sequential rule judges what it has read, and its
+		// false-pass rate is over the planned order, which no result chooses.
+		const winsFirst = [...keys.filter(key => passing.has(key)), ...keys.filter(key => !passing.has(key))];
+		const ordered = rowPairs(winsFirst.flatMap(key => [{ arm: 'new', key, outcome: passing.has(key) ? 'PASS' : 'INVALID' }, { arm: 'old', key, outcome: 'FAIL' }]), { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } });
+		assert.deepEqual([judgeSequence(makeRule(restCard({ maxPairs: 46 })), ordered.map(pair => pair.outcome)).verdict, judgeSequence(makeRule(restCard({ maxPairs: 46 })), winsFirst.map(key => (passing.has(key) ? 1 : 0))).verdict], ['PASS', 'PASS']);
+		// The old arm alone unknown is no pair, never a win: 40 old-arm INVALIDs and 6 new-arm wins read as before.
+		await writeFile(rows, JSON.stringify(keys.flatMap(key => [{ arm: 'new', key, outcome: passing.has(key) ? 'PASS' : 'FAIL' }, { arm: 'old', key, outcome: passing.has(key) ? 'FAIL' : 'INVALID' }])));
+		const oldUnknown = await readPairs(rows, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } });
+		assert.deepEqual([oldUnknown.filter(pair => pair.outcome === null).length, oldUnknown.filter(pair => pair.outcome === 1).length], [40, 6]);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a mistyped --new arm is refused while a batch still plays, never read as a string of losses', async () => {
+	const run = await verdictCli();
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'verdict typo playing '));
+	try {
+		const cardFile = path.join(dir, 'card.json');
+		await writeFile(cardFile, JSON.stringify(restCard()));
+		const batch = path.join(dir, 'batch');
+		await restBatch(batch, { ended: false, home: restCopies.slice(0, 6) });
+		const right = await readPairs(batch, { newArm: 'new', oldArm: 'old', metric: { kind: 'pass' } });
+		assert.deepEqual([right.length, right.pending, right.missingArms], [6, 'rest-wool-1.c7', undefined]);
+		const typo = await run(['judge', cardFile, batch, '--new', 'neww', '--old', 'old']);
+		assert.deepEqual([typo.code, /no scored run for --new neww/.test(typo.stderr)], [4, true], typo.stdout + typo.stderr);
+		await assert.rejects(stat(path.join(batch, 'verdict-lock.json')), 'nothing locked');
+		const rows = path.join(dir, 'rows.json');
+		await writeFile(rows, JSON.stringify([{ arm: 'new', key: 'a', outcome: 1 }, { arm: 'old', key: 'a', outcome: 0 }]));
+		assert.deepEqual(rowPairs(JSON.parse(await (await import('node:fs/promises')).readFile(rows, 'utf8')), { newArm: 'neww', oldArm: 'old', metric: { kind: 'pass' } }).missingArms, ['neww']);
+	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('unknown runs in the plan: counting a new-arm unknown at its worst never raises the false-pass chance', () => {
+	for (const base of [0.1, 0.5, 0.8]) for (const rho of [0, 0.4]) {
+		const rule = makeRule(card({ base, bar: 0.25, maxPairs: 30, minPairs: 4, wave: 1 }));
+		const clean = operating(rule, correlatedPair(base, base, rho)).PASS;
+		for (const u of [0.05, 0.3]) for (const oldGood of [base, 1]) {
+			const flaky = operating(rule, withUnknownRuns(correlatedPair(base, base, rho), u, oldGood)).PASS;
+			assert.ok(flaky <= clean + 1e-9 && flaky <= 0.05, `base ${base} rho ${rho} u ${u}: ${flaky} v ${clean}`);
+			// At the bar too, unknown runs only take passes away.
+			assert.ok(operating(rule, withUnknownRuns(correlatedPair(base, Math.min(1, base + 0.25), rho), u, oldGood)).PASS <= operating(rule, correlatedPair(base, Math.min(1, base + 0.25), rho)).PASS + 1e-9);
+		}
+	}
+	// The model matches what the rule reads: an unknown new run beside an old pass loses, beside an old fail ties.
+	const model = withUnknownRuns({ pWin: 0.4, pLoss: 0.1 }, 0.1, 0.2);
+	assert.ok(Math.abs(model.pWin - 0.36) < 1e-12 && Math.abs(model.pLoss - 0.11) < 1e-12, JSON.stringify(model));
+	const plain = planText(card()), flaky = planText(card({ unknownShare: 0.2 }));
+	assert.match(plain.text, /a new-arm run that is unknown counts as its worst result \(a fail\)/);
+	assert.match(plain.text, /assume every run is scored/);
+	assert.match(flaky.text, /assume 20% of each arm's runs come back unknown/);
+	assert.ok(flaky.atBar.PASS < plain.atBar.PASS && flaky.none.PASS <= plain.none.PASS);
+	assert.match(flaky.text, /\(50 pairs played for 40 counted\)/);
+	for (const unknownShare of [1, -0.1, '0.1']) assert.ok(cardProblems(card({ unknownShare })).some(problem => /unknownShare/.test(problem)), String(unknownShare));
+	assert.deepEqual(cardProblems(card({ unknownShare: 0 })), []);
+});
+
+test('blanking any of the new arm\'s results never turns a reading into a PASS it would not give with them scored', () => {
+	let seed = 11;
+	const random = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+	const metric = { kind: 'pass' };
+	let blankedPasses = 0;
+	for (let trial = 0; trial < 3000; trial++) {
+		const rule = makeRule(card({ base: 0.2, bar: 0.3, maxPairs: 30, minPairs: 1 + Math.floor(random() * 6), wave: 1 + Math.floor(random() * 3) }));
+		const pNew = random(), pOld = random(), share = random();
+		const runs = Array.from({ length: 30 }, () => ({ n: random() < pNew, o: random() < pOld, blank: random() < share }));
+		const scored = runs.map(run => countedOutcome(metric, run.n, run.o));
+		const blanked = runs.map(run => countedOutcome(metric, run.blank ? undefined : run.n, run.o));
+		blanked.forEach((outcome, i) => assert.ok(outcome <= scored[i]));
+		const verdict = judgeSequence(rule, blanked).verdict;
+		if (verdict === 'PASS') { blankedPasses++; assert.equal(judgeSequence(rule, scored).verdict, 'PASS', JSON.stringify({ runs })); }
+	}
+	assert.ok(blankedPasses > 50, `the check saw ${blankedPasses} passes`);
 });
