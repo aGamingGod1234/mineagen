@@ -299,6 +299,16 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			if (pr?.present) trace.push({ t: now() - t0, gameTime: pr.gameTime, pos: pr.pos, health: pr.health, fire: pr.fire, lavaFeet: pr.lavaFeet, lavaHead: pr.lavaHead, alive: pr.alive });
 			await s.clock.sleep(spot.traceMs);
 		} })() : null;
+		// watch: { ms, commands }: operator commands read this often during play (game time), kept on the row (row.watch) each time a
+		// reply changes, with its time from play start: what the body holds while a call runs, a block that opens, and so on.
+		const watched = [];
+		const watcher = Number.isFinite(spot.watch?.ms) && Array.isArray(spot.watch?.commands) ? (async () => { let last = null; while (sampling) {
+			const replies = [];
+			for (const text of spot.watch.commands) replies.push(String(await s.command(text).catch(error => `error: ${error?.message ?? error}`)).slice(0, 600));
+			const key = JSON.stringify(replies);
+			if (key !== last) { watched.push({ t: now() - t0, replies }); last = key; }
+			await s.clock.sleep(spot.watch.ms);
+		} })() : null;
 		const budgetMs = spot.budgetMs ?? 900_000;
 		for (const [callIndex, call] of (spot.calls ?? []).entries()) {
 			// atMs: the call is sent this long after play starts (game time), as the recorded model sent it; a call already
@@ -405,7 +415,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		}
 		// holdMs: the spot keeps watching (reflexes on, no call) until this long after play starts, or a death.
 		while (!row.ended && Number.isFinite(spot.holdMs) && now() - t0 < spot.holdMs && (await deaths()) === deathsBefore) await s.clock.sleep(500);
-		sampling = false; await sampler; await tracer;
+		sampling = false; await sampler; await tracer; await watcher;
 		row.handBacks = row.calls.filter((entry) => entry.reasonCode === 'FIND_DANGER').length;
 		row.seconds = Math.round((now() - t0) / 1000);
 		row.wallSeconds = Math.round((Date.now() - wall0) / 1000);
@@ -463,6 +473,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		}
 		await writeFile(path.join(dir, 'trail.json'), JSON.stringify(trail));
 		if (trace.length) await writeFile(path.join(dir, 'trace.json'), JSON.stringify(trace));
+		if (watched.length) row.watch = watched;
 		console.log(`[${spot.name}] ${findSpotLabel(row)} in ${row.foundAtS ?? row.seconds}s walked=${row.path.walked} net=${row.path.net} farthest=${row.path.farthest} descended=${row.path.descended} damageTaken=${row.damageTaken ?? "unknown"} deaths=${row.deaths} handBacks=${row.handBacks} lavaSamples=${row.lavaSamples}`);
 	} catch (error) {
 		row.error = String(error?.stack ?? error).slice(0, 1200);
