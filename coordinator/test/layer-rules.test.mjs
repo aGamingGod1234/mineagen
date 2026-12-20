@@ -4,9 +4,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// The layer rules in ARCHITECTURE.md ("The five layers"), checked as ratchets: today's exceptions are listed, nothing new
-// may join them, and an exception that is gone must leave the list, so each list only shrinks. The line caps fail only
-// when a file grows past them.
+// The layer rules in ARCHITECTURE.md ("The five layers"), checked as ratchets: today's exceptions are listed and nothing
+// new may join them. A listed exception that is gone, or a file well under its cap, only prints a reminder to trim the
+// list: several open changes clear entries at once, and failing on that side would turn main red when two land together.
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const JAVA = 'src/main/java/dev/agaminggod/mineagen/';
@@ -19,15 +19,24 @@ function javaFiles(dir) {
 }
 
 // A mob range, health level or food level set from a number belongs to the danger sense. A controller may keep its own
-// name for one only as an alias read from there. Danger levels are found by name, and every number constant in
+// name for one only as an alias read from there. Danger levels are found by name. In the body's code (controllers and
+// reflexes) a range, closeness, hit count, chaser or contact distance counts too, and every number constant in
 // SurvivalPerception, which still sets its own health levels and threat range, counts as one.
 //
-// The constant reader blanks out comments and strings, then takes a `static final` field of a number type, with its modifiers in any
-// order and annotations between them, whose value is made of decimal or hex numbers alone (casts and arithmetic
-// allowed). Known limits, with no instance in the tree on 21 Dec 2026: binary numbers (0b110), hex floats (0x1.8p2),
-// interface fields (static and final without saying so), and a constant set inside an instance initializer.
+// The constant reader blanks out comments and strings, then takes a `static final` field of a number type, with its
+// modifiers in any order and annotations between them, whose value is made of decimal or hex numbers alone (casts and
+// arithmetic allowed). Known limits: binary numbers (0b110), hex floats (0x1.8p2), bit shifts (1 << 4), a constant
+// given its value in a static initializer, and interface fields (static and final without saying so). On 21 Dec 2026 the
+// tree had no danger level written any of these ways; its one number interface field is GoalPredicate's item id limit.
 const LEVEL_NAME = /HOSTILE|THREAT|DANGER|HEALTH|FOOD|HUNGER|CREEPER|MOB|BLAZE|WITHER|ENDERMAN|HURT|NEAR/;
+const BODY_LEVEL_NAME = /RANGE|CLOSE|HIT|CHASER|CONTACT/;
+const BODY = 'server/runtime/';
 const ALL_LEVELS = new Set(['server/perception/SurvivalPerception.java']);
+
+/** True when a number constant of this name in this file is a danger level, unless NOT_LEVELS says otherwise. */
+function namesLevel(path, name) {
+	return LEVEL_NAME.test(name) || ALL_LEVELS.has(path) || path.startsWith(BODY) && BODY_LEVEL_NAME.test(name);
+}
 const TYPE = '(?:double|float|int|long|short|byte)';
 const FIELD = new RegExp(`((?:(?:\\b(?:public|protected|private|static|final|transient|volatile)\\b|@[\\w.]+(?:\\s*\\([^)]*\\))?)\\s+)+)${TYPE}\\s+([^;{}]+);`, 'g');
 const NUMBER = /0[xX][0-9a-fA-F_]+[lL]?|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?[dDfFlL]?/g;
@@ -96,13 +105,43 @@ const NOT_LEVELS = new Map([
 	['server/perception/SurvivalPerception.java#COOLDOWN_TICKS', 'a wait between signals'],
 	['server/perception/SurvivalPerception.java#HOLD_TICKS', 'how long a signal must hold'],
 	['server/perception/SurvivalPerception.java#MAX_FOOD_LEVEL', 'the game\'s food maximum'],
+	['server/perception/ThreatDamage.java#CREEPER_RADIUS', 'the game\'s creeper blast radius'],
 	['server/perception/ThreatDamage.java#MOB_SHOT_SPEED', 'the game\'s arrow speed for a mob shot'],
 	['server/runtime/FallReport.java#HURTFUL_DROP', 'the game\'s fall damage height'],
+	['server/runtime/ServerBarterController.java#DROP_RANGE', 'how far barter drops are picked up'],
+	['server/runtime/ServerBarterController.java#PIGLIN_RANGE', 'how far piglins and their drops are looked for'],
+	['server/runtime/ServerBarterController.java#SEEK_RANGE', 'how far the body walks to a calm piglin'],
+	['server/runtime/ServerBarterController.java#THROW_RANGE', 'how near a piglin must be to throw gold to it'],
+	['server/runtime/controller/CombatPlanning.java#DEFAULT_FIGHT_RANGE', 'the swing reach in a fight'],
+	['server/runtime/controller/CombatPlanning.java#HIT_ANSWER_TICKS', 'how recent a hit is answered at once'],
 	['server/runtime/controller/CombatPlanning.java#NEAREST_SWITCH_MARGIN', 'how much nearer a new target must be to switch'],
+	['server/runtime/controller/CombatPlanning.java#TARGET_HITTING_TICKS', 'how recent a hit counts as fighting back'],
+	['server/runtime/controller/CorneredStand.java#RANGED_WINDOW_MS', 'a time window'],
 	['server/runtime/controller/EndermanGaze.java#NEAR_LIMIT', 'a look angle'],
+	['server/runtime/controller/EndermanGaze.java#RANGE', 'twice the game\'s enderman stare distance'],
+	['server/runtime/controller/ForestRoof.java#CONTACT_MS', 'how long a mob must stay in view'],
+	['server/runtime/controller/ForestRoof.java#REUSE_RANGE', 'how near a built shelter is reused'],
+	['server/runtime/controller/HuntHop.java#CLOSER_BY', 'how much nearer a search step must be'],
+	['server/runtime/controller/RangedShotCheck.java#HIT_MARGIN', 'the game\'s arrow hit margin'],
+	['server/runtime/controller/ServerBuildController.java#CAST_FETCH_RANGE', 'how far lava is looked for'],
+	['server/runtime/controller/ServerBuildController.java#CAST_LAVA_RANGE', 'how far lava is looked for'],
+	['server/runtime/controller/ServerDigController.java#LAVA_NEAR', 'how near seen lava is, a physical fact the body owns'],
+	['server/runtime/controller/ServerFightController.java#FOOTWORK_RANGE', 'fight footwork distance'],
 	['server/runtime/controller/ServerFightUntilController.java#HEARD_NEAR', 'how near a sound is the fight\'s own'],
 	['server/runtime/controller/ServerFightUntilController.java#HURT_TURN_TICKS', 'how long a hit is remembered for turning'],
+	['server/runtime/controller/ServerFightUntilController.java#SIGHT_RANGE', 'how far seen endermen are remembered'],
+	['server/runtime/controller/ServerFightUntilController.java#TELEPORT_RANGE', 'the game\'s enderman teleport distance'],
+	['server/runtime/controller/ServerRestController.java#MONSTER_REST_RANGE', 'the game\'s monsters-nearby distance for sleep'],
+	['server/runtime/controller/ServerTravelController.java#SIGHT_RANGE', 'how far a look ray reaches'],
+	['server/runtime/controller/ServerVeinController.java#PIGLIN_GUARD_RANGE', 'the game\'s piglin gold-guard distance'],
+	['server/runtime/controller/SpawnerHold.java#BOLD_RANGE', 'how far a rod may lie from the cell'],
+	['server/runtime/controller/SpawnerHold.java#COLLECT_RANGE', 'how far rods are walked to'],
+	['server/runtime/controller/SpawnerHold.java#HIT_RATE_TICKS', 'a time window'],
+	['server/runtime/controller/SpawnerKillBox.java#CLOSE_ENOUGH', 'how near a walk point counts as reached'],
+	['server/runtime/controller/SpawnerKillBox.java#SHIELDED_PICKUP_RANGE', 'how far a pickup walks out with a shield'],
 	['server/runtime/controller/SwimPlanning.java#AQUATIC_THREAT_WATER_PENALTY_DEGREES', 'a steering angle'],
+	['server/runtime/controller/WarpedForestHunt.java#FOREST_RANGE', 'how far a search may lead'],
+	['server/runtime/controller/WarpedForestHunt.java#LAVA_NEAR', 'how near seen lava is, a physical fact the body owns'],
 	['server/watch/EpisodeTracker.java#CLOSE_CALL_HEALTH', 'a danger log metric for people reviewing runs, not play'],
 	['server/watch/ProgressWatch.java#NEAR_CANDIDATES', 'a list length'],
 ]);
@@ -114,27 +153,40 @@ const DANGER_LEVELS_OUTSIDE = new Set([
 	'server/perception/SurvivalPerception.java#HURT_MISSING',
 	'server/perception/SurvivalPerception.java#LOW_FRACTION',
 	'server/perception/SurvivalPerception.java#SAFE_RANGE',
-	'server/perception/ThreatDamage.java#CREEPER_RADIUS',
 	'server/runtime/ServerBarterController.java#DANGER_NEAR_PIGLIN',
 	'server/runtime/ServerBarterController.java#HOSTILE_RANGE',
 	'server/runtime/ServerBarterController.java#LOW_HEALTH',
 	'server/runtime/ServerCastObsidianController.java#HOSTILE_RANGE',
 	'server/runtime/ServerCastObsidianController.java#LOW_HEALTH',
 	'server/runtime/controller/CombatPlanning.java#CREEPER_SAFE_DISTANCE',
+	'server/runtime/controller/CombatPlanning.java#KNOCKBACK_RANGE',
 	'server/runtime/controller/CombatPlanning.java#THREAT_RANGE',
+	'server/runtime/controller/CorneredStand.java#CLOSE_STEP',
+	'server/runtime/controller/CorneredStand.java#CONTACT',
 	'server/runtime/controller/CorneredStand.java#HEALTH_PER_THREAT',
 	'server/runtime/controller/CorneredStand.java#LOW_HEALTH',
 	'server/runtime/controller/CorneredStand.java#NEAR',
+	'server/runtime/controller/ForestRoof.java#CONTACT_RANGE',
+	'server/runtime/controller/KillDropCollector.java#CLEAR_RANGE',
 	'server/runtime/controller/ServerBuildController.java#HOSTILE_RANGE',
+	'server/runtime/controller/ServerDigController.java#CLOSED_TOTAL',
+	'server/runtime/controller/ServerDigController.java#DIG_CLOSE',
 	'server/runtime/controller/ServerDigController.java#DROP_HEALTH_LEFT',
 	'server/runtime/controller/ServerDigController.java#HOSTILE_RANGE',
-	'server/runtime/controller/ServerDigController.java#LAVA_NEAR',
 	'server/runtime/controller/ServerDigController.java#LOW_FOOD',
 	'server/runtime/controller/ServerDigController.java#LOW_HEALTH',
+	'server/runtime/controller/ServerEscapeController.java#SHOOTER_RANGE',
+	'server/runtime/controller/ServerEscapeController.java#STAND_RANGE',
 	'server/runtime/controller/ServerFightController.java#ROD_FLEE_HEALTH',
 	'server/runtime/controller/ServerFightUntilController.java#BLAZE_SHOT_RANGE',
+	'server/runtime/controller/ServerFightUntilController.java#CHARGE_RANGE',
 	'server/runtime/controller/ServerFightUntilController.java#DEFAULT_FLEE_AT_HEALTH',
+	'server/runtime/controller/ServerFightUntilController.java#ENDER_HOLD_RANGE',
+	'server/runtime/controller/ServerFightUntilController.java#SPAWNER_RANGE',
 	'server/runtime/controller/ServerFightUntilController.java#STARE_MIN_HEALTH',
+	'server/runtime/controller/ServerFightUntilController.java#STARE_RANGE',
+	'server/runtime/controller/ServerFleeController.java#CONTACT',
+	'server/runtime/controller/ServerFleeController.java#DEAD_END_CHASER',
 	'server/runtime/controller/ServerFleeController.java#OUTRUN_HURT',
 	'server/runtime/controller/ServerFleeController.java#PINNED_HEALTH',
 	'server/runtime/controller/ServerFleeController.java#STUCK_HEALTH',
@@ -143,13 +195,16 @@ const DANGER_LEVELS_OUTSIDE = new Set([
 	'server/runtime/controller/ServerTravelController.java#DEFAULT_MIN_HEALTH',
 	'server/runtime/controller/ServerTravelController.java#HOSTILE_CLOSE',
 	'server/runtime/controller/ServerTravelController.java#SPRINT_FOOD',
+	'server/runtime/controller/ServerTravelController.java#TARGETING_RANGE',
 	'server/runtime/controller/ServerVeinController.java#HOSTILE_RANGE',
 	'server/runtime/controller/SpawnerHold.java#BLAZE_CLEAR',
 	'server/runtime/controller/SpawnerHold.java#BOLD_BLAZE_CLEAR',
 	'server/runtime/controller/SpawnerHold.java#BOLD_HEALTH',
 	'server/runtime/controller/SpawnerHold.java#BOX_BURN_RETREAT_HEALTH',
 	'server/runtime/controller/SpawnerHold.java#BOX_RETREAT_HEALTH',
+	'server/runtime/controller/SpawnerHold.java#BREACH_HITS',
 	'server/runtime/controller/SpawnerHold.java#COLLECT_HEALTH',
+	'server/runtime/controller/SpawnerHold.java#DEFEND_RANGE',
 	'server/runtime/controller/SpawnerHold.java#EAT_BLAZE_CLEAR',
 	'server/runtime/controller/SpawnerHold.java#EAT_HEALTH',
 	'server/runtime/controller/SpawnerHold.java#EAT_HUNGER',
@@ -160,17 +215,40 @@ const DANGER_LEVELS_OUTSIDE = new Set([
 	'server/runtime/controller/SpawnerHold.java#MELEE_BLAZE',
 	'server/runtime/controller/SpawnerHold.java#TURTLE_HEALTH',
 	'server/runtime/controller/SpawnerHold.java#WITHER_CLEAR',
+	'server/runtime/controller/TravelStops.java#CLOSE',
 	'server/runtime/controller/TravelStops.java#ENDERMAN_SAFE_HITS',
+	'server/runtime/controller/TravelStops.java#LONE_RANGE',
+	'server/runtime/controller/TravelStops.java#MINOR_HIT',
+	'server/runtime/controller/TravelStops.java#SAFE_HITS',
 	'server/runtime/controller/WarpedForestHunt.java#DANGER_KEEP',
-	'server/runtime/controller/WarpedForestHunt.java#LAVA_NEAR',
+	'server/runtime/reflex/ReflexActions.java#CHASE_RANGE',
+	'server/runtime/reflex/ReflexActions.java#CLOSING_RANGE',
 	'server/runtime/reflex/ReflexActions.java#CREEPER_CLEAR',
 	'server/runtime/reflex/ReflexActions.java#CREEPER_HANDOVER',
 	'server/runtime/reflex/ReflexActions.java#CREEPER_RANGE',
+	'server/runtime/reflex/ReflexActions.java#CROWD_RANGE',
+	'server/runtime/reflex/ReflexActions.java#GUARD_RANGE',
 	'server/runtime/reflex/ReflexActions.java#HEALING_FOOD_HEALTH',
+	'server/runtime/reflex/ReflexActions.java#HOLD_CLOSE_RANGE',
+	'server/runtime/reflex/ReflexActions.java#HOLD_DRAGON_RANGE',
 	'server/runtime/reflex/ReflexActions.java#HOLD_ENDERMAN_RANGE',
+	'server/runtime/reflex/ReflexActions.java#PACK_HIT',
+	'server/runtime/reflex/ReflexActions.java#PACK_RANGE',
+	'server/runtime/reflex/ReflexActions.java#ROOFLESS_SHOOTER_RANGE',
+	'server/runtime/reflex/ReflexActions.java#SPAWNER_ACTIVATION_RANGE',
+	'server/runtime/reflex/ReflexActions.java#SPAWNER_RANGE',
+	'server/runtime/reflex/ReflexActions.java#STRIKE_RANGE',
 	'server/runtime/reflex/ReflexActions.java#TOP_UP_HUNGER',
+	'server/runtime/reflex/ReflexActions.java#WATCHER_RANGE',
+	'server/runtime/reflex/ReflexActions.java#WEAK_HITS',
 	'server/runtime/reflex/ReflexEngine.java#HARM_HEALTH',
+	'server/runtime/reflex/ReflexEngine.java#PACE_RANGE',
+	'server/runtime/reflex/ReflexSensors.java#CROSSBOW_RANGE',
+	'server/runtime/reflex/ReflexSensors.java#DRAGON_CHARGE_RANGE',
+	'server/runtime/reflex/ReflexSensors.java#DRAGON_PERCH_RANGE',
+	'server/runtime/reflex/ReflexSensors.java#DRAW_RANGE',
 	'server/runtime/reflex/ReflexSensors.java#OWED_MIN_HEALTH',
+	'server/runtime/reflex/ShelterHold.java#SHOOTER_RANGE',
 ]);
 
 test('the constant reader takes the constant forms it claims and skips the rest', () => {
@@ -185,6 +263,14 @@ test('the constant reader takes the constant forms it claims and skips the rest'
 	assert.deepEqual(numberConstants(text), ['A_RANGE', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'T']);
 });
 
+test('a new controller or reflex constant named like a known danger level counts as one', () => {
+	const names = ['DIG_CLOSE', 'CLOSE', 'LONE_RANGE', 'SAFE_HITS', 'MINOR_HIT', 'SHOOTER_RANGE', 'STAND_RANGE', 'CLEAR_RANGE',
+		'DEAD_END_CHASER', 'ENDER_HOLD_RANGE', 'DEFEND_RANGE', 'CONTACT_RANGE', 'LOW_HEALTH', 'HOSTILE_RANGE'];
+	for (const dir of ['server/runtime/controller/', 'server/runtime/reflex/']) {
+		assert.deepEqual(names.filter((name) => !namesLevel(`${dir}NewController.java`, name)), [], dir);
+	}
+});
+
 test('no new mob range, health level or food level is set from a number outside the danger sense', () => {
 	const found = new Set();
 	for (const file of javaFiles(join(ROOT, JAVA))) {
@@ -192,13 +278,13 @@ test('no new mob range, health level or food level is set from a number outside 
 		if (path === DANGER_SENSE) continue;
 		for (const name of numberConstants(readFileSync(file, 'utf8'))) {
 			const key = `${path}#${name}`;
-			if ((LEVEL_NAME.test(name) || ALL_LEVELS.has(path)) && !NOT_LEVELS.has(key)) found.add(key);
+			if (namesLevel(path, name) && !NOT_LEVELS.has(key)) found.add(key);
 		}
 	}
 	const added = [...found].filter((key) => !DANGER_LEVELS_OUTSIDE.has(key)).sort();
 	assert.deepEqual(added, [], 'set it in the danger sense (server/perception/ThreatPerception.java) and read it from there');
 	const gone = [...DANGER_LEVELS_OUTSIDE].filter((key) => !found.has(key)).sort();
-	assert.deepEqual(gone, [], 'no longer set from a number here: delete these lines from DANGER_LEVELS_OUTSIDE');
+	if (gone.length > 0) console.warn(`No longer set from a number here; delete these lines from DANGER_LEVELS_OUTSIDE:\n  ${gone.join('\n  ')}`);
 });
 
 // The two coordinator plumbing files, which keep collecting game decisions. A change that must grow one raises its cap
@@ -213,7 +299,7 @@ const LINE_CAPS = {
 test('the coordinator plumbing files do not grow', () => {
 	for (const [path, cap] of Object.entries(LINE_CAPS)) {
 		const lines = readFileSync(join(ROOT, path), 'utf8').split('\n').length - 1;
-		assert.ok(lines <= cap, `${path} has ${lines} lines, over its cap of ${cap}: move the new behaviour into its own module, or raise the cap here with the reason`);
+		assert.ok(lines <= cap, `${path} has ${lines} lines, over its cap of ${cap}. A change that grows this file moves the new lines into their own module, or raises the cap here in the same change with a one-line reason`);
 		if (lines < cap - SLACK) console.warn(`${path} has ${lines} lines, more than ${SLACK} under its cap of ${cap}: lower the cap to ${lines}`);
 	}
 });
