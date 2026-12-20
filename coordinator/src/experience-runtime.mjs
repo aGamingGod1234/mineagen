@@ -2,7 +2,6 @@ import { ExperienceStore, experienceHash } from './experience-store.mjs';
 import { LESSON_RULES, MOBS, deathLessons, failureLessons, lessonEntry, situationScore } from './experience-lessons.mjs';
 import { actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
 
-// The coordinator's own review of deaths and failures, and the read path back into the model's task memory summary.
 // No model call: the review matches a short recent history against a fixed set of lesson rules.
 
 const HISTORY_MS = 60_000;
@@ -16,7 +15,6 @@ const runningUntil = (actionType, args, at) => at + actionLeaseTimeoutMs(request
 const DEATH_RESULT_MS = 2_000;
 export const MAX_SHOWN_LESSONS = 3;
 
-/** Builds the experience runtime from settings (experienceSettings(env)), or null when experience is off. */
 export function createExperience(settings, { trace = null, store = null } = {}) {
 	if (settings === null || settings === undefined) return null;
 	let runtime = null;
@@ -85,7 +83,6 @@ export function sampleOf(observation, at) {
 		...(Number.isFinite(player.armor) ? { armor: player.armor } : {}),
 		...(edible === null ? {} : { edible }),
 		...(player.inLava === true ? { inLava: true } : {}),
-		// Lava touched, seen within a few blocks lately, or heard close by.
 		...(player.inLava === true || player.lavaSeen != null || Number.isFinite(player.heardLava?.distance) && player.heardLava.distance <= 12 || lavaInView(observation, player) ? { lavaNear: true } : {}),
 		...(typeof player.lastAttacker?.type === 'string' ? { attacker: player.lastAttacker.type.replace(/^minecraft:/, '') } : {}),
 		hostiles: Object.fromEntries([...hostiles].sort((a, b) => a[1] - b[1]).slice(0, 4)),
@@ -162,15 +159,11 @@ export class ExperienceRuntime {
 		while (agent.running.size > 16) agent.running.delete(agent.running.keys().next().value);
 	}
 
-	/**
-	 * A body progress event for a dispatched action: evidence that the body started it. An observed currentAction is not
-	 * enough: an accepted action can still end before its first tick (a death, a hazard stop) and report executionStarted false.
-	 */
+	/** An observed currentAction is not enough: an accepted action can still end before its first tick and report executionStarted false. */
 	noteProgress(agentId, { actionId } = {}) {
 		try { const entry = typeof actionId === 'string' ? this.#agents.get(agentId)?.running.get(actionId) : undefined; if (entry) entry.started = true; } catch (error) { this.#fail('progress', error); }
 	}
 
-	/** Feeds one terminal action result; a failure pattern that crosses its rule's bar records a lesson. */
 	async noteResult(agentId, result, at = undefined) {
 		try { await this.#noteResult(agentId, result, at); } catch (error) { this.#fail('result', error); }
 	}
@@ -187,8 +180,7 @@ export class ExperienceRuntime {
 		at ??= agent.clock ?? Date.now();
 		const started = agent.running.get(actionId);
 		agent.running.delete(actionId);
-		// A result for an action the last death ended belongs to that life, whenever it arrives; so does any other result
-		// stamped within moments of that death that was not sent after it.
+		// A result for an action the last death ended belongs to that life, whenever it arrives; so does any other result stamped within moments of that death that was not sent after it.
 		if (typeof actionId === 'string' && agent.ended.has(actionId)) return;
 		if (agent.lastDeathAt !== null && at <= agent.lastDeathAt + DEATH_RESULT_MS && !(started && started.at >= agent.lastDeathAt)) return;
 		const type = actionType ?? started?.actionType;
@@ -211,8 +203,7 @@ export class ExperienceRuntime {
 		if (agent.game === null) return;
 		const when = diedAt ?? at;
 		const cause = classifyDeath(death.cause);
-		// A dispatch counts as running only once the body reported progress on it: the server can still reject it, with
-		// executionStarted false, after this review.
+		// Running only once the body reported progress: the server can still reject it, with executionStarted false, after this review.
 		const running = [...agent.running.values()].filter((entry) => entry.started && entry.at <= when && entry.until >= when).map((entry) => entry.actionType);
 		const history = agent.latest && agent.latest !== agent.samples.at(-1) ? [...agent.samples, agent.latest] : agent.samples;
 		const context = { cause, dimension: typeof death.dimensionId === 'string' ? death.dimensionId.replace(/^minecraft:/, '') : agent.latest?.dimension,
@@ -221,8 +212,7 @@ export class ExperienceRuntime {
 			results: agent.results.filter((result) => result.at <= when || result.reasonCode === 'AGENT_DEAD' && result.executionStarted !== false && result.at <= when + DEATH_RESULT_MS), at: when };
 		const lessons = deathLessons(context);
 		const game = agent.game;
-		// History before a death does not describe the next life. Cleared before any await, so history gathered while the
-		// store loads (possibly in another world) survives.
+		// Cleared before any await, so history gathered while the store loads (possibly in another world) survives.
 		agent.ended = new Set([...agent.ended, ...agent.running.keys()].slice(-64));
 		agent.samples = []; agent.latest = null; agent.results = []; agent.running.clear(); agent.lastDeathAt = when;
 		await this.#ready;
@@ -256,10 +246,7 @@ export class ExperienceRuntime {
 		} catch (error) { this.#fail('shown', error); }
 	}
 
-	/**
-	 * The lessons to show now, at most MAX_SHOWN_LESSONS: `ids` best match first, and `entries` (task memory lesson
-	 * entries) worst first, because the summary's byte trim drops lessons from the front. Side-effect free.
-	 */
+	/** `entries` go worst first, because the summary's byte trim drops lessons from the front. */
 	async lessonsFor(agentId, options = {}) {
 		try { return await this.#lessonsFor(agentId, options); } catch (error) { this.#fail('read', error); return { entries: [], ids: [] }; }
 	}

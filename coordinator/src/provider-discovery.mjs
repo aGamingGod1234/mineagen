@@ -3,10 +3,7 @@ import { execFile as nodeExecFile } from 'node:child_process';
 
 import { PROVIDER_REGISTRY } from './provider-registry.mjs';
 
-/**
- * Finds which provider CLIs this machine has, which account each is signed in to, and which models, reasoning
- * levels and speed tiers each offers. Nothing here starts a model call.
- */
+/** Finds which provider CLIs this machine has and what each offers. Nothing here starts a model call. */
 
 export const DEFAULT_DISCOVERY_INTERVAL_MS = 10 * 60_000;
 const ACCOUNT_TIMEOUT_MS = 15_000;
@@ -115,10 +112,7 @@ export function parseClaudeRateLimitEvent(message) {
 }
 const CLAUDE_WINDOW_MINS = Object.freeze({ five_hour: 300, seven_day: 10_080, seven_day_opus: 10_080, seven_day_sonnet: 10_080, seven_day_overage_included: 10_080 });
 
-/**
- * Builds the catalog's providers section from CLI health, accounts and the combined model catalog.
- * A provider whose CLI is known to be missing or signed out keeps its row (so the table can say so) but no models.
- */
+/** A provider whose CLI is known to be missing or signed out keeps its row (so the table can say so) but no models. */
 export function buildProviderRows({ catalogModels = [], health = {}, accounts = {}, checkedAt = 0, limits = {} } = {}) {
 	return Object.values(PROVIDER_REGISTRY).map((entry) => {
 		const probe = health[entry.id] ?? null;
@@ -159,10 +153,7 @@ export function buildProviderRows({ catalogModels = [], health = {}, accounts = 
 	});
 }
 
-/**
- * Rescans on start, every `intervalMs` and on request. Account readers run the CLIs' read-only status commands;
- * a failed reader leaves that provider's account unknown and never fails the scan.
- */
+/** A failed account reader leaves that provider's account unknown and never fails the scan. */
 export class ProviderDiscovery {
 	#cliHealth;
 	#accountReaders;
@@ -245,7 +236,7 @@ export function runStatusCommand(command, args, { environment, execFile = nodeEx
 	});
 }
 
-/** Account readers for the CLIs that expose one. Codex reads its account through the running app-server. */
+/** Codex reads its account through the running app-server. */
 export function createAccountReaders({ environments = {}, executables = {}, codexService = null, execFile = nodeExecFile } = {}) {
 	const run = (provider, args) => runStatusCommand(executables[provider] ?? provider, args, { environment: environments[provider] ?? process.env, execFile });
 	return {

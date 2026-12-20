@@ -1,10 +1,7 @@
-/**
- * A running blaze fight_until in the Nether is the body's spawner hold. The model's first cancel or replace of a hold is refused,
- * and the same call repeated within CONFIRM_MS goes through. Only the model's own cancelAction and replaceAction are gated.
- */
+/** The model's first cancel or replace of a blaze spawner hold is refused; the same call repeated within CONFIRM_MS goes through. */
 export const CONFIRM_MS = 60_000;
 
-/** True for a blaze fight_until the mod may run as a spawner hold. An explicit bow or roof:false uses the ordinary fight. */
+/** An explicit bow or roof:false uses the ordinary fight. */
 export function blazeHold(active) {
 	const args = active?.arguments ?? {};
 	return active?.actionType === 'fight_until' && /^(?:minecraft:)?blaze$/.test(args.mob)

@@ -26,10 +26,7 @@ const MAX_OBSERVED_BLOCKS = 128;
 const MAX_OBSERVED_ENTITIES = 64;
 const SOLID_EXCEPTIONS = new Set(['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air', 'minecraft:water', 'minecraft:lava']);
 
-/**
- * Authoritative, wall-clock-independent Minecraft-like world used by the benchmark.
- * Physics is deliberately small; production action breadth belongs to the bridge/runtime.
- */
+/** Physics is deliberately small; production action breadth belongs to the bridge/runtime. */
 export class VirtualWorld extends EventEmitter {
 	#dimension;
 	#worldId;
@@ -342,8 +339,7 @@ export class VirtualWorld extends EventEmitter {
 			senderId: sender,
 			recipientId: recipient,
 			message: text,
-			// Sending alone is not evidence that another coordinator woke or processed it. Only the recipient runtime can
-			// set these, through acknowledgeDirectMessage.
+			// Sending alone is not evidence that another coordinator woke or processed it; only acknowledgeDirectMessage sets these.
 			wakeAcknowledged: false,
 			processed: false,
 		});
@@ -352,10 +348,7 @@ export class VirtualWorld extends EventEmitter {
 		return event;
 	}
 
-	/**
-	 * Records the recipient runtime's acknowledgement of one sent direct message: 'wake' (its coordinator admitted the message
-	 * and woke for it) or 'processed'. Flags only move forward, and processing requires the wake of the same goal revision.
-	 */
+	/** Flags only move forward, and processing requires the wake of the same goal revision. */
 	acknowledgeDirectMessage(eventId, { sourceId, recipientId, goalRevision, stage } = {}) {
 		if (!['wake', 'processed'].includes(stage)) throw new TypeError('stage must be wake or processed');
 		if (!Number.isSafeInteger(goalRevision) || goalRevision < 0) throw new TypeError('goalRevision must be a non-negative safe integer');
@@ -1047,8 +1040,7 @@ function conversationText(value) {
 	if ([...value].length > MAX_CONVERSATION_LENGTH) throw Object.assign(new RangeError(`MESSAGE_TOO_LARGE: message exceeds ${MAX_CONVERSATION_LENGTH} code points`), { code: 'MESSAGE_TOO_LARGE' });
 	return value;
 }
-// Only the fixture recipes are modeled. count asks for at least that many items: a request within one batch
-// crafts one batch, a larger one stacks more batches, as the production crafting transaction does.
+// Only the fixture recipes are modeled; a larger count stacks more batches, as the production crafting transaction does.
 export function simulatorCraftRecipe(recipeId) {
 	const recipes = {
 		'minecraft:planks': { output: 'minecraft:oak_planks', count: 4, inputs: { 'minecraft:oak_log': 1 } },
@@ -1064,15 +1056,13 @@ export function simulatorCraftRecipe(recipeId) {
 	};
 	return Object.hasOwn(recipes, recipeId) ? recipes[recipeId] : null;
 }
-/** The selected hotbar slot: the last one selected, else the hotbar stack of the held item, else slot 0. */
 function selectedHotbarSlot(player) {
 	if (Number.isInteger(player.selectedSlot)) return player.selectedSlot;
 	const held = player.inventory.items.find((item) => item.itemId === player.selectedItem && item.count > 0 && Number.isInteger(item.slot) && item.slot <= 8);
 	return held ? held.slot : 0;
 }
 /**
- * Whether the server would let this body mine the block from where it stands: a port of the server's
- * TargetSightline.block (BreakSightline.visiblePoint with the eye as the missed aim) for full-cube blocks.
+ * A port of the server's TargetSightline.block (BreakSightline.visiblePoint with the eye as the missed aim) for full-cube blocks.
  * Candidates follow the server's order: block center, each face's nearest point and 3x3 grid, then exposed regions.
  */
 function blockVisibleWithinReach(player, block, isOccluding) {
@@ -1239,7 +1229,6 @@ function cubeShadow(cell, eye, axis, u, v, plane) {
 	hull.pop();
 	return hull;
 }
-/** A convex polygon minus a convex shadow, as convex pieces. */
 function subtractConvex(polygon, shadow) {
 	const outside = [];
 	let inside = polygon;
@@ -1317,8 +1306,7 @@ function cubeClip(from, to, cell) {
 	return found ? { ...cell, location: addVector(from, scaleVector(vector, scale)) } : null;
 }
 function withinBlockReach(player, block) {
-	// Standing eye position and vanilla default block reach; custom attributes/poses
-	// are outside this small simulator's model.
+	// Standing eye position and vanilla default block reach; custom attributes/poses are outside this simulator's model.
 	const eye = { x: player.position.x, y: player.position.y + 1.62, z: player.position.z };
 	const nearest = Object.fromEntries(['x', 'y', 'z'].map(axis => [axis, Math.max(block[axis], Math.min(eye[axis], block[axis] + 1))]));
 	return distance(eye, nearest) <= (player.gameMode === 'creative' ? 5 : 4.5);
@@ -1329,8 +1317,7 @@ function aggregateInventoryTags(inventory) {
 	return counts;
 }
 function refreshInventoryTags(inventory, counts = aggregateInventoryTags(inventory)) {
-	// Publish current positive facts before known-zero history, using code-unit tag
-	// order within each group. Omitted keys stay unknown; inventory items stay intact.
+	// Publish current positive facts before known-zero history; omitted keys stay unknown.
 	const tags = Object.keys(counts);
 	const positive = tags.filter(tag => counts[tag] > 0).sort();
 	const zero = tags.filter(tag => counts[tag] === 0).sort();

@@ -1,4 +1,3 @@
-// The danger-first line of a wake: what a player standing here takes in at a glance before anything else.
 // Built only from facts the body already observes; it states facts and never picks a move.
 
 const COMPASS = ['S', 'SW', 'W', 'NW', 'N', 'NE', 'E', 'SE'];

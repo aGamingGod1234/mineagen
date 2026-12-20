@@ -1,19 +1,14 @@
-// Every model call re-reads the whole provider conversation. Past this many context tokens a provider session is
-// replaced by a fresh one that starts with this short carry-over.
+// Every model call re-reads the whole provider conversation, so past this many tokens a fresh session starts with a short carry-over.
 export const DEFAULT_CONTEXT_ROTATION_TOKENS = 64_000;
 // The event's now header carries intent, the unresolved failure and the last effect; older calls repeat it.
 const CARRY_OVER_TOOL_CALLS = 6;
 const CARRY_OVER_CONVERSATION = 6;
-// A fresh context has lost every manual topic read before it. Each topic's own Fields line is restated, newest first,
-// within this many bytes (heading included).
+// Each manual topic's own Fields line is restated, newest first, within this many bytes (heading included).
 export const CARRY_OVER_MANUAL_BYTES = 2_000;
 const CARRY_OVER_MANUAL_TOPICS = 32;
 const TERMINAL_RESULT_STATES = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
 
-/**
- * One-line tool digests for a fresh or resumed context. A running action's ID can be cancelled, and the
- * newest finished action's ID can still be replaced, so both keep it; older finished IDs are dropped.
- */
+/** A running action's ID can be cancelled and the newest finished one replaced, so both keep it; older finished IDs are dropped. */
 export class ToolDigests {
 	#entries = [];
 	#limit;
@@ -50,7 +45,7 @@ export class ToolDigests {
 		if (typeof value.actionId !== 'string' || !TERMINAL_RESULT_STATES.has(value.state) && value.state !== 'UNKNOWN_ACTION') return;
 		const actionId = `actionId=${JSON.stringify(value.actionId)}`;
 		this.#handles.running.delete(actionId);
-		// Old starts must no longer render as current RUNNING handles, even inside the recent window.
+		// Old starts must not render as current RUNNING handles, even inside the recent window.
 		for (const entry of this.#entries) if (entry.actionId === actionId) entry.actionId = null;
 		if (value.state === 'UNKNOWN_ACTION') {
 			if (this.#handles.terminal?.actionId === actionId) this.#handles.terminal = null;
