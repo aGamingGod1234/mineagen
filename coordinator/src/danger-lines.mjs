@@ -37,9 +37,8 @@ const FIGHT_STEER_HEALTH_BANDS = Object.freeze([14, 10, 6]);
 const FIGHT_UNTIL_DEFAULT_FLEE_AT_HEALTH = 6;
 
 /**
- * The health bands that cut a running fight. A fight with a bail-out line hands back by itself there, so its hits are
- * absorbed down to max(line, 6), and only that line cuts. fight_target without fleeAtHealth never bails out
- * (CombatPlanning.shouldBailOut), so it keeps every band.
+ * A fight with a bail-out line hands back by itself there, so only that line cuts. fight_target without fleeAtHealth
+ * never bails out (CombatPlanning.shouldBailOut), so it keeps every band.
  */
 function fightSteerBands(running) {
 	const given = running.arguments?.fleeAtHealth;
@@ -158,10 +157,7 @@ export function survivalFactLine(observation, { newContext = false } = {}) {
 	if (!newContext && world.dayPhase === 'sunset' && player.skyOpen === true) return 'Live Minecraft event: sunset under open sky. Account for night before exposed travel: choose nearby shelter, light, sleep or defensible local work according to gear and food. Take the chosen preparation action from these fresh facts.';
 	return null;
 }
-/**
- * The lead line states the one fact each danger needs (time left, where it ends, what hits when); the model picks the
- * response.
- */
+/** The one fact each danger needs (time left, where it ends, what hits when); the model picks the response. */
 export function dangerFactLine(trigger, player) {
 	if (player == null || typeof player !== 'object') return null;
 	if (trigger === 'suffocation' && player.suffocating === true) {
@@ -191,14 +187,13 @@ export function dangerFactLine(trigger, player) {
 	}
 	return null;
 }
-// A dodge or a fight is chosen from the danger line alone; the edge beside the body is what turns a hit into a fall.
+// The edge beside the body is what turns a hit into a fall.
 // LivingEntity.knockback(0.4) lifts the body off the ground and carries it about 3 blocks. Fall damage is the drop minus 3, unarmoured.
 export function edgeNote(player) {
 	return dropNote(player) + standNote(player);
 }
 function dropNote(player) {
 	const footing = player?.footing;
-	// A drop within knockback reach but not beside the feet carries its distance.
 	const where = Number.isFinite(footing?.distance) && footing.distance > 0 ? `${footing.distance} blocks from you` : 'beside you';
 	if (footing?.into === 'void' && Number.isFinite(footing.yaw)) return ` Void edge ${where} at yaw ${footing.yaw}.`;
 	if (Number.isFinite(footing?.drop) && footing.drop >= 4 && footing.into !== 'water' && Number.isFinite(footing.yaw)) {
@@ -250,7 +245,6 @@ export function isConfirmationContextTool(tool) {
 		|| (tool.kind === 'action' && tool.actionType === 'chat');
 }
 
-// Passive animals that drop food, and dropped items worth picking up to eat.
 const FOOD_ANIMALS = new Set(['minecraft:cow', 'minecraft:mooshroom', 'minecraft:pig', 'minecraft:sheep', 'minecraft:chicken', 'minecraft:rabbit',
 	'minecraft:cod', 'minecraft:salmon', 'minecraft:hoglin']);
 const FOOD_ITEM = /^minecraft:(?:cooked_)?(?:beef|porkchop|mutton|chicken|rabbit|cod|salmon)$|^minecraft:(?:apple|golden_apple|enchanted_golden_apple|bread|carrot|golden_carrot|potato|baked_potato|beetroot|melon_slice|sweet_berries|glow_berries|cookie|pumpkin_pie|mushroom_stew|rabbit_stew|beetroot_soup|dried_kelp)$/;
@@ -260,8 +254,8 @@ const LOW_HEALTH_POINTS = 6;
 const RECOVERED_FRACTION = 0.7;
 // Starving on Hard drains one point at a time; only a real further drop wakes again.
 const FURTHER_DROP_POINTS = 2;
-// With a task, low health and food in reach gets one urgent nudge at 4 hearts (or 40%), then again only after 2+ more
-// health is lost or new food comes into reach, never more often than every 10 s.
+// Low health with food in reach gets one urgent nudge at 4 hearts (or 40%), then again only after 2+ more health is lost
+// or new food comes into reach, never more often than every 10 s.
 const HEAL_NUDGE_POINTS = 8;
 const HEAL_NUDGE_FRACTION = 0.4;
 // Low-health wakes obtain's own recovery answers (see the fold at the step-fold point).
@@ -271,10 +265,7 @@ const MAX_SEEN_FOOD = 64;
 // Events that carry healing facts (and options) even when the caller passed none.
 export const HEALING_EVENT_TRIGGERS = new Set(['low_health_food', 'low_health_idle', 'heal_opportunity', 'low_health', 'fire', 'lava']);
 
-/**
- * Whether low health should wake an agent with no task, and the health level to remember. One wake per level: it
- * rearms only after the agent recovers to 70% or loses 2+ more health.
- */
+/** One wake per level: it rearms only after the agent recovers to 70% or loses 2+ more health. */
 export function lowHealthWake(observation, wokenAtHealth = null) {
 	const player = observation?.player;
 	const health = Number.isFinite(player?.health) ? player.health : null;
@@ -290,7 +281,6 @@ export function lowHealthWake(observation, wokenAtHealth = null) {
 	return { wake: true, health };
 }
 
-/** A low body that is ours to wake: alive, survival or adventure, not taken over, at or below the given level. */
 export function lowEligibleBody(player, points, fraction) {
 	const health = Number.isFinite(player?.health) ? player.health : null;
 	if (health === null || player.dead === true || health <= 0 || player.operatorControlled === true || ['creative', 'spectator'].includes(player.gameMode)) return false;
@@ -298,7 +288,6 @@ export function lowEligibleBody(player, points, fraction) {
 	return health <= Math.max(points, maxHealth * fraction);
 }
 
-/** Stable keys of the food in reach: carried best food, then drops, animals and ripe plants in view. */
 export function foodSourceKeys(facts) {
 	const sources = facts?.foodSources ?? {};
 	return [
@@ -317,10 +306,7 @@ function rememberFood(seen, keys) {
 	return [...new Set([...seen, ...keys])].slice(-MAX_SEEN_FOOD);
 }
 
-/**
- * The no-task heal wake (lowHealthWake) plus food that comes into reach after it: a drop thrown to the agent or an
- * animal walking up is a chance the model has not seen yet, so it wakes once more for each new source while still low.
- */
+/** A drop thrown to the agent or an animal walking up is a chance the model has not seen yet: one more wake per new source. */
 export function healWakeVerdict(observation, latch = null) {
 	const verdict = lowHealthWake(observation, latch?.health ?? null);
 	if (verdict.health === null) return { wake: false, latch: null };
@@ -332,10 +318,7 @@ export function healWakeVerdict(observation, latch = null) {
 	return { wake, latch: { health: verdict.health, seenFood: rememberFood(seen, keys) } };
 }
 
-/**
- * With a task: whether low health with reachable food should raise one urgent attention edge. Fires at 4 hearts
- * (or 40%) while safe and able to eat, then again only after 2+ more health is lost or new food comes into reach.
- */
+/** With a task: whether low health with reachable food should raise one urgent attention edge. */
 export function healNudgeVerdict(observation, latch = null, nowMs = null) {
 	const player = observation?.player ?? {};
 	const maxHealth = Number.isFinite(player.maxHealth) && player.maxHealth > 0 ? player.maxHealth : 20;
@@ -344,8 +327,7 @@ export function healNudgeVerdict(observation, latch = null, nowMs = null) {
 	const facts = healingFacts(observation);
 	const keys = foodSourceKeys(facts);
 	if (keys.length === 0 || !canEatNow(facts)) return { nudge: false, latch };
-	// Only food that changes what the agent can eat right now repeats the nudge: carried food or a new drop. Animals
-	// and crops passing by while walking are already in the first nudge's options and would repeat it every 10 s.
+	// Only carried food or a new drop repeats the nudge: animals and crops passing by would repeat it every 10 s.
 	const ownKeys = keys.filter((key) => key.startsWith('carried:') || key.startsWith('drop:'));
 	const seen = latch?.seenFood ?? [];
 	const lower = latch === null || player.health <= latch.health - FURTHER_DROP_POINTS;
@@ -355,16 +337,12 @@ export function healNudgeVerdict(observation, latch = null, nowMs = null) {
 	return { nudge: true, options: facts.options.length, latch: { health: player.health, seenFood: rememberFood(seen, ownKeys), atMs: nowMs } };
 }
 
-/**
- * Concrete ways to get food now, nearest first, as the native calls that do it. They are facts about reach, not a plan:
- * the model chooses whether and which.
- */
+/** Facts about reach, not a plan: the model chooses whether and which. */
 export function healingOptions(facts) {
 	const options = [];
 	const away = (distance) => (Number.isFinite(distance) ? ` ${distance} blocks away` : '');
 	const carried = carriedFoodToEat(facts);
 	// The same calls obtain's recovery makes (fork-rule.mjs eatCalls): the one eat path.
-	// use_item's optional expectedItemId is left out of the text (the item is named once already); select_tool needs its own.
 	const calls = carried ? eatCalls(carried) : null;
 	if (calls) options.push(`eat carried ${carried.itemId}: ${calls.map(({ actionType, arguments: args }) => `${actionType} ${Object.entries(args)
 		.filter(([key]) => actionType !== 'use_item' || key !== 'expectedItemId').map(([key, value]) => `${key}:${value}`).join(',')}`).join(', then ')}`);
@@ -376,7 +354,7 @@ export function healingOptions(facts) {
 	return options;
 }
 
-/** Reference to the approaching threat that reaches contact range soonest. Its ETA and risks remain in player.threats. */
+/** The threat that reaches contact range soonest; its ETA and risks remain in player.threats. */
 export function threatOutlook(observation) {
 	const threats = Array.isArray(observation?.player?.threats) ? observation.player.threats : [];
 	const soonest = threats.filter((threat) => threat?.approaching === true && Number.isFinite(threat.etaSeconds))
@@ -387,8 +365,8 @@ export function threatOutlook(observation) {
 	return `${soonest.type} ${soonest.uuid} is ${soonest.distance} blocks away closing at ${soonest.closingSpeed} blocks/s: contact range in ${soonest.etaSeconds} s (risk ${soonest.risk} now${then}).`;
 }
 
-// Upper bound at the current food/saturation, not promised recovery: saturation is spent by healing and damage can
-// outpace it. Peaceful has an additional player regeneration path, so leave that rate unknown here.
+// Upper bound at the current food/saturation, not promised recovery. Peaceful has an additional player regeneration
+// path, so leave that rate unknown here.
 function regenerationRateMax(player, world) {
 	const enabled = naturalRegeneration(player, world);
 	if (enabled === false) return 0;
@@ -411,7 +389,6 @@ export function compactHealingForEvent(source, hazardContact) {
 	};
 }
 
-/** The facts a no-task low-health turn needs: health, hunger, carried food and the nearest food sources in view. */
 export function healingFacts(observation) {
 	const player = observation?.player ?? {};
 	const list = (value) => (Array.isArray(value) ? value : []);
@@ -443,10 +420,7 @@ export function healingFacts(observation) {
 	return { ...facts, ...(burn === null ? {} : { burn }), options: healingOptions(facts) };
 }
 
-/**
- * Burn left and its raw cost: on_fire deals 1 HP each second through armour (Resistance and Fire Protection still
- * reduce it; lava itself hurts about 8 HP/s while the body stays in it). Null when not burning.
- */
+/** on_fire deals 1 HP each second through armour (Resistance and Fire Protection still reduce it). Null when not burning. */
 export function burnFacts(player) {
 	if (!(Number.isFinite(player?.fireTicks) && player.fireTicks > 0)) return null;
 	const seconds = Math.ceil(player.fireTicks / 20);
@@ -454,7 +428,6 @@ export function burnFacts(player) {
 	const protectedTicks = resistance == null ? 0 : Number.isFinite(resistance.duration) && resistance.duration >= 0 ? resistance.duration : Infinity;
 	return { seconds, rawDamage: Math.floor(Math.max(0, player.fireTicks - protectedTicks) / 20) };
 }
-/** Code and bounded reason of a rejected input, for its trace row. */
 export function rejectionTraceFields(error, fallbackCode) {
 	return { code: sanitizeDiagnosticErrorCode(error, { fallback: fallbackCode }), reason: sanitizeDiagnosticErrorMessage(error, { maxBytes: 512 }) };
 }

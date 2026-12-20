@@ -1,6 +1,5 @@
 // The seen-resource model: every source the body has actually seen, with the nearest seen position, kept across calls.
-// obtain and find plan from it, as a player weighs "the cobblestone is right there" against digging. Rows are plain objects:
-// { id, kind: 'block'|'container'|'mob', x, y, z, count, distance, seenAt, source, dimension, placed, opened?, stableId?, health? }
+// Rows: { id, kind: 'block'|'container'|'mob', x, y, z, count, distance, seenAt, source, dimension, placed, opened?, stableId?, health? }
 
 /** A remembered row is dropped after this long unseen, or when the body is this far from it. */
 export const RESOURCE_TTL_MS = 30 * 60_000;
@@ -29,7 +28,6 @@ function list(value) {
 	return [];
 }
 
-/** The body's eye-ish position and dimension from an observation, or null. */
 function bodyOf(observation) {
 	const p = observation?.player ?? {};
 	const x = p.x ?? observation?.position?.x, y = p.y ?? observation?.position?.y, z = p.z ?? observation?.position?.z;
@@ -83,7 +81,6 @@ export function observedResources(observation, { now = Date.now() } = {}) {
 	return out;
 }
 
-/** An empty memory for one agent. */
 export function newResourceMemory() {
 	return { rows: new Map() };
 }

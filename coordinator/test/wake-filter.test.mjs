@@ -238,7 +238,6 @@ test('paused game time and reflex-held time do not count toward a stall', () => 
 	const events = (s) => (s >= 90 ? [{ seq: 4, outcome: 'done', ms: 60_000 }, { seq: 5, outcome: 'started', ms: 90_000 }] : [{ seq: 3, outcome: 'done', ms: 5_000 }]);
 	assert.equal(loopNotes(fight, 'obtain', 0, 210, { events }), null);
 	assert.deepEqual(loopNotes(fight, 'obtain', 240, 240, { events }), { s: 240, stalledMs: 180_000, notes: 9, stop: true });
-	// Without a clock there is no stall.
 	assert.equal(new WakeFilter().stalled('a', 'obtain', 'movement_loop', sample()), null);
 	// A clock that switches base (game ticks to wall time) starts over rather than mixing them.
 	const mixed = new WakeFilter();

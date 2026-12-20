@@ -83,7 +83,6 @@ test('a non-expandable sibling keeps the known prerequisite chain visible', asyn
   assert.match(header.plan, /@inventory<-inputs held/);
   assert.doesNotMatch(header.plan, /raw_iron 0\/3/, 'held ingots need no extra ore');
  }
- // An OR check does not turn its independent alternatives into simultaneous requirements.
  await views.operate(record, { operation: 'replace', plan: { steps: [step('either', 'tool:pickaxe:iron+ | has:minecraft:bucket*1')] } });
  assert.equal((await views.operate(record, { operation: 'read' })).prerequisites, undefined);
 });
@@ -188,7 +187,6 @@ test('full game: checked Nether access keeps portal sources instead of inventing
  assert.match(views.continuity(record).options, /step nether: Nether access; casting needs no diamond pick/);
  assert.match(views.continuity(record).options, /obsidian:.*water.*lava source/);
  assert.doesNotMatch(views.continuity(record).options, /diamond: seen/);
- // An unrelated checked world outcome does not invent a new tool tier either.
  await views.operate(record, { operation: 'replace', plan: { steps: [step('dragon', 'killed:minecraft:ender_dragon')] } });
  assert.equal(views.continuity(record).options, undefined);
 });

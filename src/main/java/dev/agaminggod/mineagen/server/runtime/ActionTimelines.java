@@ -4,10 +4,7 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * Wall clock and server tick marks of recent actions, kept for latency tracing only. They travel beside a terminal
- * result and are never part of its identity, so a result rebuilt from the durable journal simply lacks them.
- */
+/** Wall clock and tick marks of recent actions, for latency tracing only; never part of a result's identity. */
 public final class ActionTimelines {
 	private static final int CAPACITY = 256;
 	private static final Map<String, Timeline> RECENT = new LinkedHashMap<>() {

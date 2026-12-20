@@ -25,10 +25,7 @@ export function facesToward(cell, from) {
 	return [...first, ...all.filter((face) => !first.includes(face))];
 }
 
-/**
- * Opens the chest at cell, takes every stack of `wanted` (bare ids) or LOOT_KEEP, closes it. Returns { ok, taken, why }.
- * The close is sent even when a stop cut the taking short; closed: false when it did not land.
- */
+/** Returns { ok, taken, why }. The close is sent even when a stop cut the taking short; closed: false when it did not land. */
 export async function lootChest(body, cell, { wanted = [], heldItem = 'minecraft:air', from = null } = {}) {
 	const take = (id) => wanted.includes(bare(id)) || LOOT_KEEP.test(bare(id));
 	// The face toward the eye first (the top only from above), then the others: a chest's top under a roof or a wall

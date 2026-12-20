@@ -68,7 +68,6 @@ test('compact instructions keep decision, danger, recovery and verification rule
 		/Default minecraft:inventory\/containerId0 exists during ordinary gameplay and does not block it/,
 		/action:<actionType> or tool:<name> for semantics and examples/,
 	]) assert.match(skill, rule);
-	// The program, guard and watcher rules live in control topic programs, which the skill points to.
 	assert.match(skill, /ArenaScript programs, queued successors, standing guards and watchers are in control topic programs/);
 	const programs = minecraftCapabilities({ section: 'control', topic: 'programs' }).reference;
 	for (const rule of [/after:"reconsider"/, /Default unhandled damage\/fire\/lava\/suffocation\/hazardous-fall policy pauses unrelated work/, /Plan as a program/, /tryResult\(player\.action\(args\)/]) {
@@ -160,7 +159,6 @@ test('survival guidance: always-loaded first-call rule and default reflexes, det
 	const skill = await readFile(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md', import.meta.url), 'utf8');
 	assert.match(agent, /Sixteen reflexes are on from spawn, each respawn and dimension change/);
 	assert.match(agent, /When danger already acts on you and no reflex handles it, your first call is the escape or the defence itself, not a lookup\./);
-	// The full teaching is in the control reference survival topic.
 	const survival = minecraftCapabilities({ section: 'control', topic: 'survival' }).reference;
 	assert.match(survival, /While safe, arm reflexes before exposed work/);
 	assert.match(survival, /standing guard for a larger escape program authored from current facts/);
@@ -206,12 +204,10 @@ test('reflex guidance does not limit authoring to rules the defaults miss', asyn
 	}
 	assert.match(agent, /Add rules for any danger they miss \(control topic tool:reflexes\)/);
 	assert.match(skill, /Arm live-authored reflexes on the first body call/);
-	// The cues against churn and re-arming stay.
 	assert.match(skill, /Keep working rules, and revise failed rules by the same id/);
 	assert.match(survival, /Keep working definitions unchanged; add missing protection/);
 	assert.match(survival, /A new program keeps the rules already armed/);
 	assert.match(reflexes, /Keep working rules across programs/);
-	// The real limits stay.
 	assert.match(minecraftCapabilities({ section: 'control', topic: 'programs' }).reference, /standing\.template guards are outside/);
 	assert.match(reflexes, /Author every rule live; no saved or named sets/);
 });

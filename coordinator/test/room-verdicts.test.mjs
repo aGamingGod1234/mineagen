@@ -24,7 +24,6 @@ test('a room with no find call is judged on deaths and damage, not on a find it 
 	assert.equal(verdict.pass, true);
 	assert.match(verdict.passReason, /no find call/);
 	assert.equal(await exitOf([{ name: spot.name, ...row, ...verdict }]), 0);
-	// The same room hurt or killed fails, with the reason.
 	assert.match(findSpotVerdict(spot, { ...row, damageTaken: 3 }).failReason, /3 HP damage/);
 	assert.match(findSpotVerdict(spot, { ...row, deaths: 1 }).failReason, /1 deaths/);
 	// A search still needs its sighting, from the last find call even when an act follows it.
@@ -80,7 +79,6 @@ test('a room with no find call that never played cannot pass on standing still',
 	const search = { calls: [{ name: 'do_step', arguments: { verb: 'find' } }] };
 	const threw = { ...still, calls: [{ call: 'do_step', verb: 'find', state: 'ERROR', reasonCode: 'ERROR' }] };
 	assert.equal(roomVerdict({ ...threw, ...findSpotVerdict(search, threw) }).verdict, 'INVALID');
-	// A measured miss stays a FAIL even when a call errored.
 	const hurt = { deaths: 1, damageTaken: 20, calls: [act('ERROR', 'INVALID_ARGUMENTS')], ended: 'death or lost observations' };
 	assert.equal(roomVerdict({ ...hurt, ...findSpotVerdict(spot, hurt) }).verdict, 'FAIL');
 });
@@ -171,7 +169,6 @@ test('find-live labels and repeats only find calls as searches', () => {
 	assert.match(findSpotLabel({ found: null, pass: false, failReason: '1 deaths' }), /^FAIL \(1 deaths\)/);
 	assert.equal(findSpotLabel({ found: false, pass: false }), 'NOT FOUND');
 	const spot = { repeat: true };
-	// A finished non-find call never spins until the budget runs out.
 	assert.equal(shouldRepeat(climb, { state: 'SUCCEEDED', reasonCode: 'OPEN_SKY' }, spot), false);
 	assert.equal(shouldRepeat(climb, { state: 'FAILED', reasonCode: 'OPEN_SKY' }, spot), false);
 	assert.equal(shouldRepeat(climb, { state: 'FAILED', reasonCode: 'DANGER' }, { repeat: true, repeatOn: ['DANGER'] }), true);
@@ -197,7 +194,6 @@ test('one invalid room cannot hide 13 passing rooms: the arm reports pass, fail 
 	assert.deepEqual(summary.rooms[7], { name: 'breath#7', verdict: 'INVALID', reason: 'not exercised: body not placed on the room cell (12 blocks off)' });
 	assert.match(summary.line, /^13 pass, 0 fail, 1 invalid of 14 planned; valid rooms PASS; status INVALID \| breath#7 INVALID: not exercised/);
 	assert.equal(await exitOf(rows), 2);
-	// A measured failure is never hidden behind an invalid room either.
 	assert.equal(await exitOf([{ pass: true }, { pass: false, failReason: 'body died' }, { error: 'TIMEOUT ready' }]), 1);
 	// Each room counts once: an errored room is invalid, not also failed; a room with no verdict is counted as invalid.
 	const once = fixtureSummary([{ pass: false, error: 'Error: agent never registered' }, { startedAt: 1 }, { pass: true }]);
@@ -212,7 +208,6 @@ test('a room marked pass whose reflex yielded to the model command reports FAIL;
 	assert.equal(hold.verdict, 'FAIL');
 	assert.match(hold.reason, /end-breath yielded after 0\.65 s/);
 	assert.deepEqual(roomVerdict({ pass: true, reflexHold: hold }), { verdict: 'FAIL', reason: hold.reason });
-	// A room may say how long the rule had to hold before a yield is fine.
 	assert.equal(reflexHold(yielded, { id: 'end-breath', holdMs: 500 }).verdict, 'PASS');
 	assert.equal(reflexHold({ events: [{ seq: 4, id: 'end-breath', outcome: 'done', ms: 4000 }] }, { id: 'end-breath' }).verdict, 'PASS');
 	assert.equal(reflexHold({ events: [], firing: { id: 'end-breath' } }, { id: 'end-breath' }).verdict, 'PASS', 'still firing at the end');
@@ -233,7 +228,6 @@ test('deaths come from the vanilla counter: "has 1 [deaths]" is one death, and r
 	assert.equal(await read(), null);
 	assert.equal(await deathCounter(async () => 'Probe has 1 [deaths]', 'Probe'), null, 'the qo_death reader keeps its own objective');
 	assert.deepEqual(deathEvidence(0, 1), { before: 0, after: 1, valid: true, deaths: 1 });
-	// Command refused for a stale revision: no fight ran.
 	assert.equal(refusedBeforeRunning({ state: 'FAILED', reasonCode: 'STALE_REVISION' }), true);
 	assert.equal(refusedBeforeRunning({ state: 'FAILED', reasonCode: 'TARGET_LOST' }), false);
 	const counter = terminalCounter();
@@ -252,7 +246,7 @@ test('a repeated refused receipt is one refusal, and a conflicting receipt for i
 });
 
 test('no live fixture reads the deaths scoreboard with a trailing-number parse', async () => {
-	// `number(reply) || 0` reads "Probe has 1 [deaths]" as NaN and then 0: every death disappeared.
+	// `number(reply) || 0` reads "Probe has 1 [deaths]" as NaN and then 0.
 	for (const name of (await readdir(quality)).filter(file => file.endsWith('.mjs'))) {
 		const text = await readFile(path.join(quality, name), 'utf8');
 		assert.doesNotMatch(text, /number\(await s\.command\(`scoreboard players get \$\{\w+\} deaths`\)\)/, `${name} parses the deaths reply as a trailing number`);
@@ -280,7 +274,6 @@ test('boot() proposes the survival the goal text asks for and follows a revision
 	assert.equal(surviveTicks('Survive for 36000 seconds.'), 720000);
 	assert.equal(surviveTicks('survive 2 minutes'), 2400);
 	assert.equal(surviveTicks('Find lava.'), null);
-	// The default 24000 fell short of a 36000 s goal, the mod refused the proposal, and goal_control never arrived.
 	assert.equal(proposedGoalTicks('Survive for 36000 seconds.'), 720000);
 	assert.equal(proposedGoalTicks('Survive for 600 seconds.', 2_000_000), 2_000_000, 'a longer goalTicks still proves the text');
 	assert.equal(proposedGoalTicks('Find lava.', 30000), 30000);

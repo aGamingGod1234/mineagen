@@ -28,7 +28,7 @@ public final class BlockPlacementPostcondition {
 		return timedOut ? Decision.TIMED_OUT : Decision.WAITING;
 	}
 
-	/** Preserves the original block-id-only contract for callers without ownership tracking. */
+	/** Block id only, for callers without ownership tracking. */
 	public static Decision evaluate(
 			String initialBlockId,
 			String currentBlockId,

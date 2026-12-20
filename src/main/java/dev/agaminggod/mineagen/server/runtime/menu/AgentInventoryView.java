@@ -7,9 +7,8 @@ import java.util.WeakHashMap;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Agents whose own inventory screen is open because the agent itself is using it (crafting in the 2x2 grid).
- * Vanilla servers never learn when a client opens its inventory, so the action marks it here and the POV
- * publisher mirrors the inventory screen to spectators while the mark is set. Server thread only.
+ * Agents using their own inventory screen (the 2x2 grid). Vanilla servers never learn when a client opens it, so the
+ * action marks it here for the POV publisher to mirror to spectators. Server thread only.
  */
 public final class AgentInventoryView {
 	private static final Set<ServerPlayer> OPEN = Collections.newSetFromMap(new WeakHashMap<>());

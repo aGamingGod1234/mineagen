@@ -332,10 +332,7 @@ public final class GoalCompletionVerifier {
 		throw new IllegalStateException("Unsupported stored goal predicate: " + predicate.getClass().getName());
 	}
 
-	/**
-	 * Claims one distinct kill for this leaf. Post-start kills are a subset of all kills, so the leaves of one entity
-	 * type are satisfiable exactly when the post-start leaves fit the post-start kills and all leaves fit all kills.
-	 */
+	/** Claims one distinct kill for this leaf: post-start leaves must fit post-start kills, and all leaves all kills. */
 	private static Evaluation killLeaf(
 			UUID goalId,
 			GoalPredicate.EntityKilledByAgent killed,

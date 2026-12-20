@@ -46,7 +46,6 @@ test('K5: the next action after a watched find leg starts with no fake time pass
 	assert.ok(leg >= 0, 'the search walks one floor leg');
 	const next = sent[leg + 1];
 	assert.ok(next !== undefined, `an action follows the leg (${result.reasonCode})`);
-	// Metric: fake ms between the leg's result and the next action command. Pass bar: 0.
 	assert.equal(next.at - sent[leg].endedAt, 0, `the next action waited ${next.at - sent[leg].endedAt} ms of the watcher's sleep`);
 });
 

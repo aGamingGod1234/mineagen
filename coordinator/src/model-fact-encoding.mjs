@@ -55,10 +55,7 @@ const REFERENCE_FIELDS = ['reference', 'topics', 'actions', 'controlConditions',
 const observationIdentity = observation => typeof observation?.world?.worldId === 'string' && typeof observation?.world?.dimension === 'string'
  ? JSON.stringify([observation.world.worldId, observation.world.dimension, observation.player?.dead === true, observation.continuity?.phase ?? null]) : null;
 
-/**
- * Raw float noise in measured readings is about 4% of an event. These measured keys are shown to 3 decimals when they
- * carry five or more; requested endpoints, tolerances, progress and every other number stay exact.
- */
+/** Measured keys shown to 3 decimals when they carry five or more; every other number stays exact. */
 const ROUNDED_MEASUREMENTS = new Set(['distance', 'bearing', 'elevation', 'attackCooldown']);
 const roundMeasurement = value => {
  if (typeof value !== 'number' || !Number.isFinite(value) || Number.isInteger(value * 10_000)) return value;
@@ -104,7 +101,6 @@ export function encodeModelFacts(value) {
   }
   return cached;
  };
- // Single bottom-up pass computes exact JSON strings for every subtree once instead of re-stringifying leaves at every depth.
  const countBottomUp = (current, isRoot) => {
   if (current === null) return 'null';
   const t = typeof current;
@@ -211,8 +207,7 @@ export function encodeModelFacts(value) {
      }
      if (representable) {
       const optionalSet = optional.length === 0 ? null : new Set(optional);
-      // Reuse packed children, including dictionary-backed/literal rows. Packing
-      // those children again doubles recursive work at every nested row level.
+      // Reuse packed children: packing them again doubles recursive work at every nested row level.
       const cells = new Array(len);
       for (let index = 0; index < len; index += 1) {
        const row = rows[index];
@@ -292,8 +287,7 @@ export function encodeModelFacts(value) {
   const encoded = { format: MODEL_FACT_FORMAT, values, data };
   return wrappedAlready || bytes(encoded) + 128 < originalBytes ? encoded : value;
  }
- // Packing rows may bypass a whole-record reference. Retain only definitions
- // reachable from the final data, rather than sending unused dictionary entries.
+ // Packing rows may bypass a whole-record reference: retain only definitions reachable from the final data.
  const used = new Set();
  const visit = current => {
   if (isRefObject(current)) {
@@ -384,7 +378,6 @@ export class ModelObservationViews {
  forgetEventView() { this.reset(); }
  /** A turn that may not have reached the model must not become the baseline for omitted event fields. */
  forgetEventMetadata() { this.#eventMetadata = null; }
- /** Omits now, situation, goal, goalSpec and taskMemory when they equal the previous event delivered in this same provider context. */
  retainEventMetadata(value, { keep = [] } = {}) {
   const identity = observationIdentity(value.observation);
   const previous = this.#eventMetadata;
@@ -410,8 +403,7 @@ export class ModelObservationViews {
 
  prepare(value, tool, { minRetainedMetadataBytes = 0 } = {}) {
   if (tool.kind === 'capabilities') return this.#prepareReference(value, tool);
-  // Only the final fresh sample is a view. Per-step observations remain
-  // historical receipts, even when a sequence stopped on a failed action.
+  // Only the final fresh sample is a view; per-step observations remain historical receipts.
   const nested = (tool.kind === 'action' || tool.kind === 'sequence') && record(value?.postAction);
   const sample = nested ? value.postAction : tool.kind === 'observe' ? value : null;
   if (!record(sample?.observation)) return { value, commit() {} };
@@ -430,8 +422,7 @@ export class ModelObservationViews {
   const id = `observation-${this.#session}-${sequence}`;
   const identity = observationIdentity(observation);
   const eligible = identity !== null && snapshot.freshness?.fresh === true && observation.player?.dead !== true && observation.continuity?.phase !== 'dead';
-  // An action or sequence that names no view gets changes against the newest view delivered in this provider context;
-  // the chain returns to a full snapshot every few replies. observe and view:"full" stay complete.
+  // An action or sequence that names no view gets changes against the newest delivered view; observe and view:"full" stay complete.
   const defaultChanges = nested && tool.view === undefined && tool.afterObservationId === undefined;
   const baseId = defaultChanges ? this.#latestViewId : tool.afterObservationId;
   const previous = this.#history.get(baseId) ?? null;
@@ -460,8 +451,7 @@ export class ModelObservationViews {
   const commit = baseline => {
    if (committed || generation !== this.#generation) return;
    committed = true;
-   // Sibling replies may finish delivery in either order. Keep each exact
-   // delivered view, but an older callback must not reset newer context.
+   // Sibling replies may finish delivery in either order: an older callback must not reset newer context.
    if (sequence > this.#committedSequence) {
     if (baseline === null || this.#baseline !== null && this.#baseline.identity !== baseline.identity) this.reset();
     this.#committedSequence = sequence;
@@ -481,8 +471,7 @@ export class ModelObservationViews {
    commit: () => commit(eligible ? next : null), commitWithoutView: () => commit(null) };
  }
  #prepareReference(value, tool) {
-  // How-to replies depend on current holdings. Only static documentation is reusable;
-  // execution settings, task memory and runtime availability are returned every time.
+  // How-to replies depend on current holdings: only static documentation is reusable.
   if (!record(value) || tool.section === 'howto' || value.state !== undefined) return { value, commit() {} };
   const reference = Object.fromEntries(REFERENCE_FIELDS.filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]]));
   if (bytes(reference) < 512) return { value, commit() {} };
@@ -534,8 +523,8 @@ export function presentInventoryTagCounts(observation) {
 const ITEM_TAGS_NOTE = 'sum items[].count for each tag in itemTags[items[].itemId]';
 
 /**
- * Item tags belong to the item type, like blockTags for blocks: list each itemId's tags once in observation.itemTags
- * instead of on every inventory and ground-item row. Rows whose itemId has differing tag lists keep their own tags.
+ * Item tags belong to the item type: each itemId's tags are listed once in observation.itemTags; rows whose itemId has
+ * differing tag lists keep their own tags.
  */
 export function presentItemTags(observation) {
  if (!record(observation) || Object.hasOwn(observation, 'itemTags')) return observation;
@@ -564,10 +553,7 @@ export function presentItemTags(observation) {
 const INVENTORY_MENU = 'minecraft:inventory';
 const EMPTY_ITEM = 'minecraft:air';
 
-/**
- * Routine observations leave out each item's stack fingerprint and the slot rows of the player's own inventory menu,
- * which repeat inventory.items under menu slot numbers. Both stay one inspect call away, and a note in place says so.
- */
+/** Leaves out stack fingerprints and the inventory menu's slot rows; both stay one inspect call away, and a note in place says so. */
 export function presentRequestableInventoryDetail(observation) {
  if (!record(observation)) return observation;
  let result = observation;
@@ -587,12 +573,10 @@ export function presentRequestableInventoryDetail(observation) {
  return result;
 }
 
-/** True when the observation carries the compact heard section, which replaces raw sound perception events. */
 export function hasHeardSection(observation) {
  return Array.isArray(observation?.heard) || Array.isArray(observation?.player?.heard);
 }
 
-/** Drops raw sound events from perception when heard already reports them; a no-op without heard. */
 export function withoutHeardSoundEvents(perception, observation) {
  if (!hasHeardSection(observation) || !record(perception) || !Array.isArray(perception.events)) return perception;
  const events = perception.events.filter(event => event?.type !== 'sound');
@@ -609,10 +593,7 @@ export function presentHeardSounds(value) {
  return result;
 }
 
-/**
- * player.threat is the most pressing row of threats, sent twice. When the threats row with its uuid holds exactly the
- * same facts (stableId is the uuid again), name the row instead of repeating it.
- */
+/** player.threat is the most pressing row of threats, sent twice: name the row when it holds exactly the same facts. */
 export function withoutDuplicatePlayerThreat(observation) {
  const threat = observation?.player?.threat;
  if (!record(threat) || !Array.isArray(observation.threats) || typeof threat.uuid !== 'string') return observation;
@@ -655,7 +636,6 @@ export function encodeNativeEventInput(input, views = null) {
 
   const projectedHud = record(value.hud);
   if (projectedHud) {
-   // Independent sections use the same exact-view delta contract as running action distance and damage.
    // Keep the volatile body separate so movement cannot invalidate stable threat, sky, health or menu facts.
    value.observation = { ...value.hud, ...value.observation };
    delete value.hud;
@@ -679,8 +659,7 @@ export function encodeNativeEventInput(input, views = null) {
   const eventView = typeof views?.prepareEvent === 'function' ? views.prepareEvent(retained) : retained;
   // Both fresh facts and changed sections must lead work and menu details, not merely the unencoded input.
   const { observation, observationView, doing, goalNow, skillFits, danger, ...metadata } = eventView;
-  // The goal counts and the danger glance are the wake's first lines, ahead of the fresh facts they summarise.
-  // A danger wake (dynamic-main omittedForDanger) puts the decision summary ahead of the facts.
+  // A danger wake (wake-input omittedForDanger) puts the decision summary ahead of the facts.
   const presented = typeof observation?.omittedForDanger === 'string' ? {
    ...(danger === undefined ? {} : { danger }),
    ...Object.fromEntries(DANGER_LEAD_FIELDS.filter(key => Object.hasOwn(metadata, key)).map(key => [key, metadata[key]])),
@@ -705,8 +684,7 @@ export function encodeNativeEventInput(input, views = null) {
  } catch { return input; }
 }
 
-// Each historical envelope has its own private receipt identity. Keep it in provider bookkeeping, never model text;
-// remove duplicate transport fields using the same schema as ordinary tool replies.
+// Each historical envelope's receipt identity stays in provider bookkeeping, never model text.
 function presentEventReceipts(value) {
  if (!record(value)) return value;
  let next = value;

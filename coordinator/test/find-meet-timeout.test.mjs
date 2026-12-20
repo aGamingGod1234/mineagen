@@ -38,12 +38,11 @@ test('K7: a mob that never comes into reach holds a search at most 8 s', async (
 	});
 	const result = await searchFor({ block: 'minecraft:lava' }, body);
 	assert.equal(result.reasonCode, 'FIND_SEEN', result.message);
-	// Metric: body time stood for a mob that never came. Pass bar: at most 8 s; find's leg floor is 5 s.
+	// find's leg floor is 5 s.
 	assert.ok(stood !== null && stood <= 8_000, `stood ${stood} ms for a mob that never came`);
 });
 
-// MEET_MS covers the wait and the fight: a zombie that arrives after 3-4 s and needs about 5 s to kill times the 8 s out
-// alive and in reach. That is no mob that never came: the search fights it on for a whole fight.
+// A zombie that arrives after 3-4 s and needs about 5 s to kill times the 8 s meet out alive and in reach.
 test('K7: a mob that came late and timed the meet out in reach is fought on, not walked away from', async () => {
 	const zombie = { uuid: ZOMBIE, stableId: ZOMBIE, type: 'minecraft:zombie', distance: 10, targeting: true, lineOfSight: true, signals: ['targeting'] };
 	let observation = {

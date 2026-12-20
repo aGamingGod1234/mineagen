@@ -59,7 +59,6 @@ export function producedJavaScriptCodes(source) {
 	return new Set(codes.keys());
 }
 
-/** Map of code -> producer sites in the Java server and the coordinator. */
 export function producedResultCodes(repositoryRoot) {
 	const codes = new Map();
 	scan(walk(path.join(repositoryRoot, 'src', 'main', 'java'), '.java'), JAVA_PRODUCER, JAVA_LITERAL, ';', repositoryRoot, codes);

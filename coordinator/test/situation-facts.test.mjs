@@ -16,7 +16,6 @@ const OVERWORLD = { dimension: 'minecraft:overworld', worldId: 'w', gameTime: 10
 const item = (itemId, slot, count = 1) => ({ itemId, count, slot });
 const NO_FOOD = { items: 0, nutrition: 0 };
 const observation = ({ world = OVERWORLD, player = { health: 20, skyOpen: true }, items = [], food = NO_FOOD } = {}) => ({ world, player, inventory: { items, ...(food === null ? {} : { food }) } });
-/** A minimal wire observation the adapter accepts, for adapter-level checks. */
 const wireOf = ({ player = {}, inventory = { items: [], selectedItem: 'minecraft:air' } } = {}) => ({ ready: true, position: { x: 0, y: 64, z: 0 }, view: { yaw: 0, pitch: 0 }, player: { health: 20, ...player },
 	inventory, entities: [], blocks: [], items: [], world: OVERWORLD });
 
@@ -226,7 +225,6 @@ async function mainEventBuilder() {
 	try { source = execFileSync('git', ['show', `${BASE_COMMIT}:coordinator/src/dynamic-main.mjs`], { cwd: SOURCE_DIRECTORY, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }); }
 	catch { return null; }
 	const file = path.join(SOURCE_DIRECTORY, `.situation-base-${process.pid}.mjs`);
-	// This comparison calls only the historical event builder, never its provider factory.
 	// Drop retired adapter/generator imports; the measured historical event builder is unchanged.
 	source = source.replace(/^import \{ AntigravityProviderService \} from '\.\/antigravity-service\.mjs';\r?\n/m, '');
 	source = source.replace(/^import \{ generateDirectorScript \} from '\.\/director-script-generator\.mjs';\r?\n/m, '');
@@ -342,7 +340,7 @@ test('item rows leave out a displayName that is the id in title case and a hotba
 	assert.equal(rows.find((item) => item.itemId === 'minecraft:cobblestone').hotbar, undefined);
 	assert.equal(rows.find((item) => item.itemId === 'minecraft:porkchop').displayName, 'Raw Porkchop');
 	assert.equal(rows.find((item) => item.itemId === 'minecraft:stick').displayName, 'Renamed Stick');
-	// Names that are not defaults keep everything, so the event is the same shape as before; smaller with defaults.
+	// Names that are not defaults keep everything; with defaults the event is smaller.
 	assert.ok(Buffer.byteLength(input, 'utf8') < before);
 	// One short row cannot pay for the note: nothing changes and no note is added.
 	const one = payloadOf(encoded([row('minecraft:oak_planks', 'mainhand', 'Oak Planks', 3)]));

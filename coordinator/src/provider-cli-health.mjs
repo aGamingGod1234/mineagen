@@ -52,10 +52,7 @@ export const PROVIDER_CLI = Object.freeze({
 	}),
 });
 
-/**
- * Checks, in order, that a provider CLI is installed, starts (`--version`) and is signed in, using the same launch
- * resolution and child environment as the agent processes, so PATH, npm entrypoints and credentials match.
- */
+/** Uses the same launch resolution and child environment as the agent processes, so PATH, npm entrypoints and credentials match. */
 export async function probeProviderCli(provider, options = {}) {
 	const spec = PROVIDER_CLI[provider];
 	if (spec === undefined) throw new TypeError(`provider must be one of ${Object.keys(PROVIDER_CLI).join(', ')}`);
@@ -76,7 +73,6 @@ export async function probeProviderCli(provider, options = {}) {
 	const launch = await resolveLaunch(provider, config, { platform, env: environment, existsSync, execPath, execFile, windowsPackageLocations: options.windowsPackageLocations, spawnSync: options.spawnSync });
 	const base = { provider, executable: launch.entrypoint ?? launch.command, version: null, checkedAtEpochMs };
 
-	// (a) installed: the resolved command must be a real file (bare names are searched on PATH).
 	const located = findExecutableOnPath(launch.command, environment, { platform, existsSync });
 	if (located === null) {
 		const explicit = path.isAbsolute(launch.command) || /[\\/]/.test(launch.command);
@@ -95,7 +91,6 @@ export async function probeProviderCli(provider, options = {}) {
 	// A Node-run npm entrypoint is more useful to show than node.exe itself.
 	base.executable = launch.entrypoint ?? located;
 
-	// (b) working: the CLI must at least report its version within the deadline.
 	const versionRun = await runCommand(execFile, located, [...launch.args, '--version'], { environment, timeoutMs });
 	if (!versionRun.ok) {
 		// The file was there a moment ago; ENOENT now means nothing runnable is installed after all.
@@ -104,7 +99,7 @@ export async function probeProviderCli(provider, options = {}) {
 	}
 	base.version = parseVersion(versionRun.stdout) ?? parseVersion(versionRun.stderr);
 
-	// (c) authenticated: an API credential in the child environment counts as signed in.
+	// An API credential in the child environment counts as signed in.
 	const credential = spec.credentialVariables.find((name) => environmentValue(environment, name) !== null);
 	if (credential !== undefined) {
 		return health({ ...base, status: 'ok', message: null, details: `authenticated through ${credential}` });
@@ -135,8 +130,7 @@ async function resolveLaunch(provider, config, dependencies) {
 		case 'codex': {
 			// Only the entrypoint prefix matters here; the app-server arguments are stripped again below.
 			const launchConfig = { ...config, model: 'probe', reasoningEffort: 'probe', serviceTier: 'probe' };
-			// Without an npm entrypoint resolveCodexLaunch discovers the desktop app through a synchronous
-			// PowerShell call; run that lookup asynchronously first so the probe never blocks the event loop.
+			// resolveCodexLaunch discovers the desktop app through a synchronous PowerShell call: run that lookup asynchronously first.
 			const { platform, env, existsSync, execFile } = dependencies;
 			const windowsPackageLocations = dependencies.windowsPackageLocations
 				?? (platform === 'win32' && codexNpmEntrypoint(env, { platform, existsSync }) === null
@@ -263,10 +257,7 @@ function unknownHealth(provider, checkedAtEpochMs, details) {
 	return health({ provider, status: 'unknown', message: null, executable: null, version: null, checkedAtEpochMs, details });
 }
 
-/**
- * Caches probe results per provider and shares in-flight probes so a burst of agent
- * launches (or a reconnect) runs each CLI at most once per window. Never throws.
- */
+/** Shares in-flight probes so a burst of agent launches runs each CLI at most once per window. Never throws. */
 export class ProviderCliHealthMonitor {
 	#probe;
 	#now;
