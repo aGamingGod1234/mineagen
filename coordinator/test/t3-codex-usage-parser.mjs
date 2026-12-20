@@ -1,7 +1,5 @@
-// T3 Code's Codex usage parser, copied from T3 Code (Nightly) resources/app.asar
-// (src/provider/Drivers/codexUsage.ts: readCodexTokenUsage, advanceCodexUsage, parseCodexLine, parseCodexRecord,
-// codexSpeed; src/usage totalTokens, parseTimestampMs). The Effect Schema check on CodexTokenUsage is written out
-// as the same integer and filter conditions. Used to prove that the usage mirror's files are accepted.
+// T3 Code's Codex usage parser, copied from T3 Code (src/provider/Drivers/codexUsage.ts and src/usage).
+// Used to prove that the usage mirror's files are accepted.
 
 const CODEX_USAGE_FIELDS = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens', 'total_tokens'];
 const FORK_COPY_MAX_GAP_MS = 1e3;

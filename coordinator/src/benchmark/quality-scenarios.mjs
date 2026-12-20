@@ -317,9 +317,8 @@ export async function applyQualitySetup(value, command, agent, { sleep = default
 		}
 		if(!setup.generality) for(const text of setup.finalCommands??[]) await run(text);
 		if(!setup.generality && setup.freezeUntilGoalStart) {
-			// A frozen world publishes no new observation, so the model would plan from the pre-setup one
-			// (wrong position, no gear, no task). Step the prepared player through observation ticks and
-			// confirm the final pose before the goal is released.
+			// A frozen world publishes no new observation, so the model would plan from the pre-setup one.
+			// Step the prepared player through observation ticks and confirm the final pose before the goal is released.
 			const posOf = async () => String((await command(`data get entity ${agent} Pos`)).text).match(/\[\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?\]/)?.slice(1).map(Number);
 			const before = await posOf();
 			for (let i = 0; i < 3; i++) { await run('tick step 1'); await sleep(100); }
@@ -404,7 +403,6 @@ export async function activateQualitySetup(receipt, command, {stage='goal-start'
 
 // Flood-fill the bounded indoor space at the player's feet. A solid roof and
 // enclosing walls are required; one two-block-high doorway may lead outdoors.
-// Action traces separately establish that the player built or dug the shelter.
 export async function sampleQualityShelter(command, agent) {
  const nonSolid = ['#minecraft:replaceable', '#minecraft:leaves', '#minecraft:flowers', '#minecraft:crops', '#minecraft:rails', '#minecraft:buttons', '#minecraft:pressure_plates', '#minecraft:climbable', '#minecraft:signs', '#minecraft:wall_signs', '#minecraft:banners', '#minecraft:doors[open=true]', '#minecraft:trapdoors[open=true]', ...['air','cave_air','void_air','water','lava','fire','soul_fire','torch','wall_torch','soul_torch','soul_wall_torch','redstone_torch','redstone_wall_torch','redstone_wire','tripwire','tripwire_hook','lever','cobweb','nether_portal','end_portal','end_gateway'].map(b=>`minecraft:${b}`)];
  const solidCache = new Map(), insideCache = new Map();

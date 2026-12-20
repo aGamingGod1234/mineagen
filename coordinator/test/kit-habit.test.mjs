@@ -26,7 +26,7 @@ test('after a respawn with iron and wood back in hand, the body crafts the shiel
 
 test('armour comes only from iron the route does not still need', () => {
 	assert.equal(ironReserved([item('stone_pickaxe', 'mainhand')], { environment: { MINEAGEN_REKIT: 'off' } }), 3 + 1 + 6 + 1);
-	// kit.rekit: the second bucket's iron waits for the chestplate (fresh game g5: 13 iron carried, no armour).
+	// kit.rekit: the second bucket's iron waits for the chestplate.
 	assert.equal(ironReserved([item('stone_pickaxe', 'mainhand')]), 3 + 1 + 3 + 1);
 	assert.equal(ironReserved([item('stone_pickaxe', 'mainhand'), item('iron_chestplate', 'chest')]), 3 + 1 + 6 + 1);
 	assert.equal(ironReserved([...ironKit, item('shield', 'offhand')]), 0);
@@ -165,8 +165,7 @@ test('MINEAGEN_KIT_HABIT=off is the only way to turn it off', () => {
 	assert.equal(kitHabitEnabled({ MINEAGEN_KIT_HABIT: 'on' }), true);
 });
 
-// The route's trip now mines the kit's armour iron too (skill-fits KIT_ARMOUR, 23 in all). With all of it held after the
-// trip, the iron beyond the rest of the kit's is exactly the chestplate and the boots, in the habit's own order.
+// The route's trip mines the kit's armour iron too (skill-fits KIT_ARMOUR, 23 in all).
 test('the trip\'s armour iron becomes a chestplate and then boots, never the buckets\' iron', () => {
 	const tools = [item('stone_pickaxe', 'mainhand'), item('crafting_table', 5), item('oak_planks', 6, 16), item('stick', 7, 4)];
 	const after = (extra, ingots) => nextKitStep(sample([...tools, item('shield', 'offhand'), ...extra, item('iron_ingot', 1, ingots)]));

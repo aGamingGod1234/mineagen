@@ -7,15 +7,14 @@ import { NativeProgramExecutor } from '../src/native-program-executor.mjs';
 import { FakePlanner, RecordingGoalSupervisor, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
 // A held tool breaking (the sound and particles a player sees and hears) reaches the model while a program runs, with
-// what broke and the tools of the same kind still held. Nothing swaps the tool: the model decides (live f734: a program kept
-// selecting the empty slot 7 and mined bare-handed for 3.5 min while an iron pickaxe sat in slot 5).
+// what broke and the tools of the same kind still held. Nothing swaps the tool: the model decides.
 
 const CONFIG = { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } };
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const wake = (request) => JSON.parse(request.input.split('\n')[1]);
 
 const tool = (slot, itemId, damage, maxDamage) => ({ slot, itemId, count: 1, damage, maxDamage });
-/** The f734 inventory: a stone pickaxe at its last use held from hotbar slot 7. */
+/** A stone pickaxe at its last use held from hotbar slot 7. */
 function inventory({ held = tool('mainhand', 'minecraft:stone_pickaxe', 130, 131), selectedSlot = 7 } = {}) {
 	return { selectedSlot, selectedItem: held?.itemId ?? 'minecraft:air', tagCounts: {}, items: [
 		...(held === null ? [] : [held]), tool('offhand', 'minecraft:shield', 0, 336), { slot: 1, itemId: 'minecraft:cobblestone', count: 64 },

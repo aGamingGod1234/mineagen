@@ -1,6 +1,5 @@
 // The working intent each wake shows: one model-authored commitment (taskPlan intent) plus the facts
-// that support or contradict it. It is the single owner of "next": plan progress and other references
-// point at intent.step instead of naming their own. Facts annotate validity; they never pick a replacement.
+// that support or contradict it. It is the single owner of "next"; facts annotate validity, they never pick a replacement.
 
 const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
 // A cancellation is the model's or the lifecycle's choice, not a failed attempt.
@@ -96,10 +95,8 @@ export function dependentChain(plan, id) {
 }
 
 /**
- * `since` has the shape of a fact lifecycle's since(mark): { deaths, dimension?: { from, to }, restarted? },
- * measured from when the intent was written. Slots for parallel work: `orders` is a standing-orders summary
- * ({ active: [ids], lastFired: text }) shown as-is; `annotate(intent, { contradicted, since, evidence })` lets a
- * shared provenance layer word validity. Neither may choose a replacement intent.
+ * `since` ({ deaths, dimension?, restarted? }) is measured from when the intent was written. `orders` (a standing-orders
+ * summary) is shown as-is and `annotate` lets a shared provenance layer word validity; neither may choose a replacement intent.
  */
 export function composeContinuityHeader({ goal, intent = null, evidence = null, since = null, progress = null, route = null, stepProgress = null, repeats = null, search = null, hunt = null, options = null, craft = null, known = null, mining = null, light = null, up = null, sleep = null, casting = null, frame = null, tools = null, results = [], running = null, effect = null, orders = null, guardInstalled = undefined, guardCoverage = null, guardThreatsNear = 0, guardThreatsTargeting = 0, annotate = null }) {
 	// The event's own goal field carries the goal; the header starts at the intent.
@@ -139,7 +136,7 @@ export function composeContinuityHeader({ goal, intent = null, evidence = null, 
 	if (typeof stepProgress === 'string' && stepProgress.length) header.progress = stepProgress;
 	if (typeof repeats === 'string' && repeats.length) header.repeats = repeats;
 	if (typeof search === 'string' && search.length) header.search = search;
-	// A near enderman (within walking height, no path check) while pearls are open, beside the plan line: a fact to weigh against travel, never an order.
+	// A near enderman while pearls are open, beside the plan line: a fact to weigh against travel, never an order.
 	if (typeof hunt === 'string' && hunt.length) header.hunt = hunt;
 	if (typeof craft === 'string' && craft.length) header.craft = craft;
 	// Ways to get what the first unfinished step lacks, beside the plan line that names that step.

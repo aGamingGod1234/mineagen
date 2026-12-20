@@ -448,7 +448,7 @@ test('guidance tells the model to loop bulk work, reuse facts, stop polling and 
 });
 
 test('integration-dependent guidance names the merged situation and exploration fields', () => {
-	// Moved from AGENTS.md into the control reference's cave travel topic (read on demand).
+	// Lives in the control reference's cave travel topic (read on demand).
 	const travel = minecraftCapabilities({ section: 'control', topic: 'travel' }).reference;
 	assert.match(travel, /exploreFrontier coverage shows headings walked or surveyed; unvisited headings add new ground; a negative travel\.feetDy means you went down, not covering ground\./);
 	assert.doesNotMatch(IN_GAME_AGENT_INSTRUCTIONS + travel, /travel\.netDy/);
@@ -864,7 +864,7 @@ test('a survey drops bulk-terrain block searches the server refuses when somethi
 	assert.deepEqual(look.survey.include, ['caves', 'blocks:minecraft:lava']);
 	assert.match(toolAdjustments(look)['survey.include'], /dropped blocks:minecraft:water/);
 	assert.deepEqual(normalizeMinecraftToolCall('survey', { include: ['blocks:minecraft:water'] }).include, ['blocks:minecraft:water'], 'a survey of only bulk terrain still gets the server reason');
-	// A vanilla block named without its namespace is that block (gpt-6.2-sol, 19 Nov: 11 surveys and lookArounds lost to it).
+	// A vanilla block named without its namespace is that block.
 	const bare = normalizeMinecraftToolCall('lookAround', { centerYaw: 0, pitch: 0, steps: 4, ticksPerStep: 2, survey: { include: ['caves', 'blocks:lava', 'blocks:water'] } });
 	assert.deepEqual(bare.survey.include, ['caves', 'blocks:minecraft:lava']);
 	assert.match(toolAdjustments(bare)['survey.include'], /^read blocks:lava, blocks:water as minecraft: ids; dropped blocks:minecraft:water/);
@@ -971,8 +971,7 @@ test('dig continuation choices validate through act and native travel without en
 	const act = MINECRAFT_DYNAMIC_TOOLS.find(tool => tool.name === 'act').description;
 	assert.match(act, /throughCaves:"small" default/);
 	assert.match(act, /default \[\]/);
-	// d41-fixall text gate: Terra tunnelled away from a lava pool it was told to use with sealFluids:true, and dug a new
-	// staircase instead of resuming a timed-out retrace; neither choice is advertised to the model any more.
+	// Neither sealFluids nor resuming a timed-out retrace is advertised to the model.
 	assert.doesNotMatch(act, /sealFluids/);
 	assert.doesNotMatch(MINECRAFT_DYNAMIC_TOOLS.find(tool => tool.name === 'travelTo').description, /resume from here/);
 });
@@ -1002,8 +1001,8 @@ test('do_step maps each verb to the call it runs and rejects a step it cannot ru
 	rejects({ verb: 'fly', target: {}, why: 'x' });
 	rejects({ verb: 'dig_to', target: { y: 16 } });
 	rejects({ verb: 'dig_to', target: { y: 16 }, why: 'two\nlines' });
-	// Harmless slips cost no call (gpt-6.2-sol, 19 Nov: 50 of 917 calls lost to them): a background flag the verb already
-	// decides is dropped, an over-long why is cut at a word, and vein:true on a mine step says what it does anyway.
+	// Harmless slips cost no call: a background flag the verb already decides is dropped, an over-long why is cut at a
+	// word, and vein:true on a mine step says what it does anyway.
 	const long = normalizeMinecraftToolCall('do_step', { verb: 'dig_to', target: { y: 16 }, why: `${'word '.repeat(30)}end`, background: true });
 	assert.ok(Array.from(long.step.why).length <= 100 && long.step.why.endsWith('…'), long.step.why);
 	assert.equal(long.background, undefined);

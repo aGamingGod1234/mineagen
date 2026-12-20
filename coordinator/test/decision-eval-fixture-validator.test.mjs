@@ -256,16 +256,15 @@ export function rubricViewContradictions(c) {
 	return problems;
 }
 
-// Pre-existing q8 cases whose hard-good alternatives credit a shot with no bow or arrows carried, or a water bucket
-// that is not carried. Reported to the corpus owner as follow-ups. Only these exact case diagnostics are exempt: any
-// other diagnostic, in these cases or any other, fails, and a listed diagnostic that disappears must be removed here.
+// Cases whose hard-good alternatives credit a shot with no bow or arrows carried, or a water bucket that is not
+// carried. Only these exact case diagnostics are exempt; a listed diagnostic that disappears must be removed here.
 const WATER_NOT_CARRIED = ['good[1] uses minecraft:water_bucket, which is not carried'];
 const SHOOTS_WITHOUT_BOW = (index) => [`good[${index}] shoots without a bow or crossbow`, `good[${index}] shoots without arrows`, `good[${index}] shoots without a held bow`];
 const KNOWN_INFEASIBLE_GOODS = {
 	};
 
-// Existing q8 cases exposed by the new quantity/coordinate checks. Only these exact diagnostics are exempt;
-// other errors in these cases and all new cases still fail. No legacy fixture is changed by this review fix.
+// Cases the quantity/coordinate checks flag. Only these exact diagnostics are exempt;
+// other errors in these cases and all new cases still fail.
 const LEGACY_UNBOUNDED = new Set(['failed-interaction-retry-11', 'wrong-tool-01', 'wrong-tool-02', 'wrong-tool-03', 'wrong-tool-04', 'wrong-tool-05']);
 const legacyBoundError = (c, message) => LEGACY_UNBOUNDED.has(c.id) && /does not bound crafting quantity|does not constrain the craft to a recorded table position/.test(message);
 
@@ -383,7 +382,7 @@ function craftMutation(id, matcher, crafts) {
  return c;
 }
 for (const [form, matcher] of Object.entries(CRAFT_MATCHERS)) test(`legacy matcher fast path normalizes ${form} action matchers`, () => {
- // Sol's exact two-craft case, plus a feasible multi-yield control for each syntax.
+ // A two-craft case, plus a feasible multi-yield control for each syntax.
  const bad = craftMutation('late-stage-next-step-06', matcher, [['minecraft:flint_and_steel', 1], ['minecraft:flint_and_steel', 1]]);
  assert.equal(matchValue(matcher, 'craft_inventory'), true);
  assert.match(fastInfeasibleGoods(bad).join(), /sequence step 1:.*without/);

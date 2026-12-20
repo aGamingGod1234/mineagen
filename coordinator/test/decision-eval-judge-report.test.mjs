@@ -219,7 +219,7 @@ test('judge verdicts are keyed by case, accepted trajectory, rubric and judge mo
 privateTest('the judge sees the night clock, the bed and the ray target: a night bed and a day grass block give different prompts', async () => {
 	const { buildJudgePrompt, entityLabels, judgeCacheKey, projectAnswer, projectSituation, JUDGE_PROJECTION_VERSION } = await import('../src/decision-eval/judge.mjs');
 	const caseDef = JSON.parse(await readFile(privateInputUrl('coordinator/test/fixtures/decision-eval/train/plan-prerequisite-gap.json'), 'utf8')).cases.find((c) => c.id === 'plan-prerequisite-gap-04');
-	// Review r3 audit row 34: the accepted answer replaces the running wait with using the bed at night.
+	// The accepted answer replaces the running wait with using the bed at night.
 	const sample = { calls: [{ name: 'replaceAction', args: { actionId: caseDef.state.observation.currentAction?.actionId ?? 'a', goalRevision: 1, actionType: 'interact_block', arguments: { x: 58, y: 72, z: 426, face: 'up', hand: 'main', expectedItemId: 'minecraft:air' } } }] };
 	const prompt = (c) => { const view = entityLabels(c); return buildJudgePrompt({ rubric: c.expect.judge.rubric, situation: projectSituation(c, view), answers: [{ id: 'A1', ...projectAnswer(sample, view.labels, c) }] }); };
 	const night = prompt(caseDef);

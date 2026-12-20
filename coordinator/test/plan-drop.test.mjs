@@ -63,7 +63,6 @@ test('translator prompt offers the tag form and the tool schema stays within its
  assert.match(prompt, /has:#minecraft:logs\*1/);
  assert.match(prompt, /Preserve quantities explicitly requested by the user/);
  const { TASK_PLAN_SCHEMA } = await import('../src/live-task-view.mjs');
- // +36 B: the stage check terms (y<=N, lava:N, frame:N, crystals<=N) in the check description; +11 B: spawn:bed.
  assert.ok(Buffer.byteLength(JSON.stringify(TASK_PLAN_SCHEMA)) <= 1428);
  assert.match(TASK_PLAN_SCHEMA.properties.steps.items.properties.check.description, /#tag/);
 });

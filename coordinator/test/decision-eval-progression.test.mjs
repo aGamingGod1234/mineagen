@@ -7,8 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { gradeSample } from '../src/decision-eval/grade.mjs';
 await privateModule(import.meta.url);
 
-// Progression families (q9): the hard predicates decide only the unambiguous outcomes. These checks pin what they
-// decide on the committed cases with canonical calls: the stage's obvious next step is good, idling is bad, and a
+// The hard predicates decide only the unambiguous outcomes: the stage's obvious next step is good, idling is bad, and a
 // plausible alternative stays with the judge.
 const trainDir = privateInput('coordinator/test/fixtures/decision-eval/train');
 const FAMILIES = ['progression-next-milestone', 'progression-efficiency', 'nether-fortress-search', 'blaze-fight', 'enderman-pearl-hunt',

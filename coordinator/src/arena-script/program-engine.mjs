@@ -26,8 +26,7 @@ export class ArenaScriptEngine {
 
 	/**
 	 * `planAfterAbandonedBase`: once an interrupt handler that cancelled the base command drains, ask the model what
-	 * follows (program_exhausted). The legacy manager has no other way out of that idle state; the native executor
-	 * reports it itself as PROGRAM_IDLE, so it leaves this off.
+	 * follows (program_exhausted). The native executor reports it itself as PROGRAM_IDLE, so it leaves this off.
 	 */
 	constructor({ dispatch, cancel, requestModel, inspect = null, trace = () => {}, planAfterAbandonedBase = false } = {}) {
 		if (typeof dispatch !== 'function' || typeof cancel !== 'function' || typeof requestModel !== 'function') throw new TypeError('ArenaScriptEngine callbacks dispatch, cancel, and requestModel are required');
@@ -78,9 +77,8 @@ export class ArenaScriptEngine {
 		// The agent can waive repeated ordinary perception during a chosen leg.
 		// All fresh facts and watcher edges above remain live; urgency bypasses it.
 		const survival = priority === URGENT_PRIORITY && SURVIVAL_TRIGGERS.has(trigger);
-		// A threat is treated like damage: the model is always notified, because the server latch raises each
-		// signal once. A watcher that already reacted keeps its handler's fight/flee running (#requestModel never
-		// suspends a watcher-owned action); an unhandled threat pauses the routine.
+		// A threat is treated like damage: the model is always notified, because the server latch raises each signal once.
+		// A watcher that already reacted keeps its handler's fight/flee running; an unhandled threat pauses the routine.
 		const contextEdge = CONTEXT_TRIGGERS.has(trigger);
 		if (attention && (edges === 0 || survival || contextEdge) && (priority === URGENT_PRIORITY || contextEdge || this.#vm.shouldReassess(this.#facts))) this.#requestModel(null, { priority, trigger });
 		this.#requestExhaustedContinuation();
@@ -418,9 +416,8 @@ export class ArenaScriptEngine {
 		// Release unrelated input on danger, including escalation of an older request.
 		// An authored defensive handler retains its action; the runtime invents none.
 		const policy = survival ? this.#program.compiled.survivalPolicy ?? 'pause_and_notify' : this.#program.compiled.unhandledPolicy;
-		// An interrupt's exact cancellation may still be awaiting its receipt;
-		// preserve the authored handler that owns that transition as well.
-		// A context edge can arrive with a watcher edge, so an authored handler's action is kept as it is for danger.
+		// An interrupt's exact cancellation may still be awaiting its receipt; preserve the authored handler that owns that
+		// transition. A context edge can arrive with a watcher edge, so a handler's action is kept as it is for danger.
 		const ownedByHandler = (survival || CONTEXT_TRIGGERS.has(trigger)) && (this.#active?.authority || this.#cancelling?.kind === 'watcher');
 		if (policy === 'pause_and_notify' && !this.#watcherDecision && !ownedByHandler) this.#suspendUnhandledAttention();
 		if (this.#pendingRequest) {

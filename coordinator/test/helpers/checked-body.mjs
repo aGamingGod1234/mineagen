@@ -1,19 +1,6 @@
-// A fake body checks every move the way the production body does before it runs it, so a move the game refuses (a
-// travel_to tolerance of 0.5, where the schema's minimum is 1) fails its unit test instead of failing in a game.
-// Twice on 22 Nov a refused move passed every test: the runtime rejects it before dispatch, so a fake that accepts
-// anything never sees it.
-//
-// Two production bodies drive the helpers, and they check different calls (coordinator/src/native-tool-runtime.mjs):
-// - the search body (#searchBody: find, night cover, search danger, eyes, portal room) normalizes act through
-//   normalizeMinecraftToolCall('act'), except escape, which it sends as is (the bridge then validates it against
-//   the action schema), and builds look as a lookAround;
-// - the obtain body (#executeObtain: obtain, kit habit, loot) normalizes act, mine, moveTo and gather, and closes a
-//   menu as act menu_close; its look is the search body's.
-// The wrap only checks: the fake still gets the raw arguments, so tests that assert on what was sent stay as they are.
-// A move assigned to a wrapped body later is wrapped as it is assigned. Tests import searchFor, runObtain, keepKit,
-// lootChest, followEyes, findPortalRoom and pickUpThrownEye from here, not from src, so every call wraps the body it is given (test/checked-body-coverage.test.mjs).
-// A refused move rejects, and it is also recorded, so a runner that swallows the throw (production obtain turns it
-// into a FAILED result) still fails the test file when its tests end.
+// A fake body checks every move the way the production body does (coordinator/src/native-tool-runtime.mjs), so a move
+// the game refuses fails its unit test instead of failing in a game. The wrap only checks: the fake still gets the raw arguments.
+// Tests import searchFor, runObtain, keepKit, lootChest, followEyes, findPortalRoom and pickUpThrownEye from here, not from src.
 import { after } from 'node:test';
 import { normalizeMinecraftToolCall } from '../../src/native-minecraft-tools.mjs';
 import { validateAction } from '../../src/schema.mjs';
@@ -70,10 +57,8 @@ function checkLook(args, allowRefusals) {
 
 const CHECKS = Symbol('checks');
 
-// Each method becomes an accessor, so a move a test assigns later (body.act = async (...) => ...), or one the fake did
-// not have when it was wrapped, is checked too; a spread copy of the body ({ ...body }) copies the checked function.
-// A function carries the checks already on it, so wrapping again is a no-op, and wrapping as the other body kind adds
-// that kind's checks.
+// Each method becomes an accessor, so a move a test assigns later (body.act = async (...) => ...) is checked too.
+// A function carries the checks already on it, so wrapping again is a no-op.
 function wrap(body, key, tag, checker) {
 	const checked = (fn) => {
 		if (typeof fn !== 'function' || fn[CHECKS]?.has(tag)) return fn;

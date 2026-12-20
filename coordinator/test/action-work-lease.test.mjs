@@ -36,9 +36,7 @@ class LeaseClock {
 
 /**
  * One body action through the production coordinator: a background start_action (what do_step travel_to, dig_to and
- * build become) or a foreground act the turn waits on. The model's turn stays open but makes no further call, the mod
- * sends no heartbeat and no result, and only the goal supervisor's timers move. Returns the action_cancel messages
- * sent by each checkpoint.
+ * build become) or a foreground act; only the goal supervisor's timers move. Returns each checkpoint's action_cancel messages.
  */
 async function bodyAction(t, { kind = 'start_action', actionType, actionArguments, step, checkpoints }) {
 	const directory = await mkdtemp(join(tmpdir(), 'action-work-lease-'));

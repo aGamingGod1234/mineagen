@@ -16,8 +16,7 @@ function wire(extra = {}) {
 }
 const record = () => ({ agentId: 'agent-a', provider: 'claude', model: 'claude-opus-5-5', reasoningEffort: 'low', serviceTier: 'standard', goalRevision: 3, currentGoal: 'beat the game' });
 
-// Recorded (6 Dec game 7): the AI switched the air reflex off, drowned 23 s later, and drowned twice more in later
-// lives with no air reflex; every rule set sent after the switch-off lacked it. A switch-off lasts until the next respawn.
+// A switch-off of the air reflex lasts until the next respawn.
 async function lifeAfterSwitchOff() {
 	const sent = [];
 	let sequence = 1;

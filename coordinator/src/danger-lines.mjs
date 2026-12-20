@@ -1,4 +1,4 @@
-// Danger lines: fight steering, the danger and survival fact lines, and the healing facts a wake shows (moved from dynamic-main.mjs).
+// Danger lines: fight steering, the danger and survival fact lines, and the healing facts a wake shows.
 import { visibleObservation } from './player-visible-facts.mjs';
 import { sanitizeDiagnosticErrorCode, sanitizeDiagnosticErrorMessage } from './diagnostic-sanitizer.mjs';
 import { carriedFoodToEat, eatCalls, naturalRegeneration } from './fork-rule.mjs';
@@ -77,13 +77,8 @@ function steerHealth(request) {
 }
 
 /**
- * Whether a danger steer should cut the agent's running fight short. A fight the model chose already answers hits
- * from the mob it is fighting, so those hits reach the model with the next steer instead of interrupting the fight
- * every two seconds. Anything new still interrupts: hazards, projectiles, escalating threats, an attacker outside the
- * fight, an unknown attacker, or health falling into a lower band (14, 10, 6) since the fight started or last cut. A
- * fight with a bail-out line absorbs those bands down to max(fleeAtHealth, 6), and only that line cuts (fightSteerBands).
- * Pure: returns { interruption, absorbed, cut }. The caller stores `cut` as the new reference only when it actually
- * interrupts, so evaluating the same steer twice gives the same answer.
+ * Whether a danger steer should cut the agent's running fight short. A fight the model chose already answers hits from
+ * the mob it is fighting; anything new still interrupts. The caller stores `cut` as the new reference only when it interrupts.
  */
 export function fightSteerDecision(request, running, state = null) {
 	const interruption = nativeSteerInterruption(request);
@@ -120,8 +115,7 @@ export const FIRE_CONTACT_INSTRUCTION = 'Live Minecraft event: standing in fire.
 export const BURNING_INSTRUCTION = 'Live Minecraft event: burn continues after exit. Move clear of nearby fire/lava first. Water/rain extinguish; fire resistance blocks damage. Burn time unknown; food in healing.';
 export const DANGER_DECISION_TRIGGERS = new Set(['damage', 'threat', 'lava', LAVA_FLOW_TRIGGER, 'fire', 'suffocation', 'fall', 'drowning', 'cloud', 'projectile', 'defensive_handler_completed']);
 const at = (cell) => [cell?.x, cell?.y, cell?.z].every(Number.isFinite) ? `${cell.x},${cell.y},${cell.z}` : null;
-// The threat line names what a player could do with what the body carries, in no preferred order. d41 deck c4/c5:
-// the line listed melee, flight and cover but never the bow, and the model never drew a carried bow from inside a shelter.
+// The threat line names what a player could do with what the body carries, in no preferred order.
 const RANGED_AMMO = new Set(['minecraft:arrow', 'minecraft:spectral_arrow', 'minecraft:tipped_arrow']);
 export function carriedCombatOptions(observation) {
 	const items = observation?.continuity?.rememberedSections?.includes('inventory') || !Array.isArray(observation?.inventory?.items) ? null
@@ -151,7 +145,7 @@ export function survivalFactLine(observation, { newContext = false } = {}) {
 		if (lowEligibleBody(player, 10, 0.5)) return `Live Minecraft event: nearby attacker and low health. Choose flee_from, reachable cover or digging in (a 1x1 hole 2 deep with one block over it is fully enclosed; dirt breaks by hand in under 1 s) now; break contact before eating. At fleeAtHealth, a pursuing fight attempts a bounded retreat; read its actual outcome. Use player.threats UUIDs and observed footing.${edgeNote(player)}`;
 		const calm = asArray(observation.entities).filter(entity => ['minecraft:piglin', 'minecraft:zombified_piglin'].includes(entity.type) && entity.hostile === false && entity.targetingAgent !== true && entity.alive !== false && entity.distance <= 4);
 		if (calm.some(entity => entity.type === 'minecraft:piglin')) return `Live Minecraft event: nearby attacker beside a calm piglin. Sword sweeps can provoke its group despite worn gold. Choose separation or cover now, or a held axe with attack when in reach; fight_target selects its own hotbar weapon. Use the hostile target UUID, not the calm piglin.${edgeNote(player)}`;
-		// Run d9-nether-e: a fight_target sweep at a blaze hurt a calm zombified piglin 1.3 m away; it killed the agent 13 s later.
+		// A fight_target sweep at an attacker can hurt a calm zombified piglin beside it, which then fights back.
 		if (calm.length) return `Live Minecraft event: nearby attacker beside a calm zombified piglin ${Math.round(Math.min(...calm.map(entity => entity.distance)) * 10) / 10}m away. A sword sweep or stray hit makes it and every zombified piglin within 35 blocks hostile. Choose separation or cover now, or a held axe with attack when in reach; fight_target selects its own hotbar weapon. Use the hostile target UUID, not the calm one.${edgeNote(player)}`;
 		return `Live Minecraft event: nearby threat (player.threats). Options with current gear and footing, in no order: ${carriedCombatOptions(observation)}. After blocked flight or a failed cover search, build cover or open a different exit before exposed work. Flee creepers; break contact at low health before eating. Use the reported target UUID. That call can carry reflexes for the next shots, burning or low health.${edgeNote(player)}`;
 	}
@@ -165,8 +159,8 @@ export function survivalFactLine(observation, { newContext = false } = {}) {
 	return null;
 }
 /**
- * A11: drowning, cloud and projectile wakes read "Update; answer program decisions." with the danger only in JSON.
- * The lead line states the one fact each needs (time left, where it ends, what hits when); the model picks the response.
+ * The lead line states the one fact each danger needs (time left, where it ends, what hits when); the model picks the
+ * response.
  */
 export function dangerFactLine(trigger, player) {
 	if (player == null || typeof player !== 'object') return null;
@@ -198,8 +192,7 @@ export function dangerFactLine(trigger, player) {
 	return null;
 }
 // A dodge or a fight is chosen from the danger line alone; the edge beside the body is what turns a hit into a fall.
-// LivingEntity.knockback(0.4): about 0.4 blocks/tick away from the hitter and 0.4 up, so the body leaves the ground
-// (sneak's edge stop only holds a grounded body) and carries about 3 blocks. Fall damage is the drop minus 3, unarmoured.
+// LivingEntity.knockback(0.4) lifts the body off the ground and carries it about 3 blocks. Fall damage is the drop minus 3, unarmoured.
 export function edgeNote(player) {
 	return dropNote(player) + standNote(player);
 }
@@ -220,8 +213,7 @@ function dropNote(player) {
 const RANGED_THREAT = /^minecraft:(blaze|ghast|skeleton|stray|bogged|pillager|piglin)$/;
 /**
  * FightingPosition (mod): the nearest seen cell with no open drop within a hit's push, and the nearest such cell with a
- * roof and 2+ full-block walls. Runs d9-nether-d, d11-nether-a/g were knocked off fortress bridges (one at full health)
- * and every blaze death of 2026-10-21 was spent placing cover one block per turn in the open.
+ * roof and 2+ full-block walls.
  */
 export function standNote(player) {
 	const stand = player?.stand;
@@ -281,9 +273,7 @@ export const HEALING_EVENT_TRIGGERS = new Set(['low_health_food', 'low_health_id
 
 /**
  * Whether low health should wake an agent with no task, and the health level to remember. One wake per level: it
- * rearms only after the agent recovers to 70% or loses 2+ more health. Takeover, creative/spectator and death never
- * wake, nor does a body that is already regenerating (food bar 18+) with no food carried or in view to add.
- * `health: null` clears the memory.
+ * rearms only after the agent recovers to 70% or loses 2+ more health.
  */
 export function lowHealthWake(observation, wokenAtHealth = null) {
 	const player = observation?.player;
@@ -330,7 +320,6 @@ function rememberFood(seen, keys) {
 /**
  * The no-task heal wake (lowHealthWake) plus food that comes into reach after it: a drop thrown to the agent or an
  * animal walking up is a chance the model has not seen yet, so it wakes once more for each new source while still low.
- * `latch` is { health, seenFood } or null; the result's latch is null once the body recovered.
  */
 export function healWakeVerdict(observation, latch = null) {
 	const verdict = lowHealthWake(observation, latch?.health ?? null);
@@ -345,8 +334,7 @@ export function healWakeVerdict(observation, latch = null) {
 
 /**
  * With a task: whether low health with reachable food should raise one urgent attention edge. Fires at 4 hearts
- * (or 40%) while safe and able to eat, then again only after 2+ more health is lost or new food comes into reach,
- * at most every 10 s; recovering to 70% resets it. `latch` is { health, seenFood, atMs } or null.
+ * (or 40%) while safe and able to eat, then again only after 2+ more health is lost or new food comes into reach.
  */
 export function healNudgeVerdict(observation, latch = null, nowMs = null) {
 	const player = observation?.player ?? {};
@@ -388,10 +376,7 @@ export function healingOptions(facts) {
 	return options;
 }
 
-/**
- * Reference to the approaching threat that reaches contact range soonest. Its ETA and risks remain in player.threats.
- * Null when nothing approaches.
- */
+/** Reference to the approaching threat that reaches contact range soonest. Its ETA and risks remain in player.threats. */
 export function threatOutlook(observation) {
 	const threats = Array.isArray(observation?.player?.threats) ? observation.player.threats : [];
 	const soonest = threats.filter((threat) => threat?.approaching === true && Number.isFinite(threat.etaSeconds))
