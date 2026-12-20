@@ -42,7 +42,8 @@ export async function coordinatorFingerprint(root) {
 	const visit = async directory => {
 		for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
 			const file = path.join(directory, entry.name);
-			if (entry.isDirectory()) await visit(file);
+			// Python writes its bytecode cache beside the voice worker the first time it runs; that is not source.
+			if (entry.isDirectory()) { if (entry.name !== '__pycache__') await visit(file); }
 			else fingerprint.update(path.relative(root, file).replaceAll(path.sep, '/') + '\0').update(await readFile(file));
 		}
 	};
