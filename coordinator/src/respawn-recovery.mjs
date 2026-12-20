@@ -26,7 +26,6 @@ export function deathCause(death) {
 	return cause.replace(/^\S+ (was )?/, '') || 'unknown cause';
 }
 
-/** The nearest seen portal block of this id in the sample, with its flat distance from the player. */
 export function portalInView(observation, blockId) {
 	const at = observation?.position ?? observation?.player;
 	if (!finite(at) || observation?.continuity?.rememberedSections?.includes('blocks')) return null;

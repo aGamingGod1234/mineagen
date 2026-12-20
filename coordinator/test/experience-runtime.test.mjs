@@ -61,10 +61,8 @@ test('every rule renders advice without digits beyond its evidence counts', () =
 test('a death review in one game becomes a lesson the model sees in a later game when the situation returns', () => withDirectory(async (directory) => {
 	await playSkeletonDeath(directory);
 	const later = new RuntimeMemoryContext({ taskMemory: new TaskMemoryStore({ directory: null }), experience: experience(directory, { MINEAGEN_WORLD_SEED_HASH: 'seed-two' }) });
-	// No skeleton in view: the lesson stays out of the summary.
 	later.observe(record, observation('world-two', T0 + 100_000, { hostiles: ['zombie'] }));
 	assert.deepEqual((await later.taskContext(record)).lessons, []);
-	// A skeleton in view: the carried lesson is in all three summary paths.
 	later.observe(record, observation('world-two', T0 + 101_000, { hostiles: ['skeleton'] }));
 	await later.flush();
 	const peeked = later.peekTaskContext(record).lessons;

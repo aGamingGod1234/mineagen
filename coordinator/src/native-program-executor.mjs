@@ -205,7 +205,7 @@ export class NativeProgramExecutor {
 
 	/**
 	 * Moves the program's deadline out by time a reflex held the body (its action paused, not running). Bounded to the
-	 * program's own timeoutMs in total. Returns the credited milliseconds.
+	 * program's own timeoutMs in total.
 	 */
 	extendDeadline(agentId, programId, ms) {
 		const run = this.#runs.get(agentId);
@@ -827,6 +827,7 @@ function canonicalCommand(command) {
 	return Object.freeze({ ...command, action: Object.freeze({ type: validatedType, arguments: Object.freeze(normalized) }) });
 }
 
+// A continue may cover up to two hearts, one second of air, or two blocks of approach from the notified facts.
 const CONTINUE_HEALTH_DROP_LIMIT = 4;
 const CONTINUE_AIR_DROP_LIMIT = 20;
 const CONTINUE_THREAT_DISTANCE_LIMIT = 2;
@@ -842,12 +843,11 @@ const REPLY_THREAT_RANGE = 16;
 const nearOrTargeting = (threat) => threat.targeting === true || threat.swelling === true || !Number.isFinite(threat.distance)
 	|| threat.distance <= REPLY_THREAT_RANGE;
 // A shot in flight lands or misses within a second, well inside any reply's latency; only its shooter is a danger a
-// reply can answer. A blaze volley is three new projectiles every few seconds, so counting them bounced every reply.
+// reply can answer.
 const PROJECTILE_TYPE = /(?:arrow|trident|fireball|wither_skull|shulker_bullet|llama_spit|wind_charge|firework_rocket|snowball|egg|potion)$/i;
 const isProjectile = (threat) => PROJECTILE_TYPE.test(threat.type ?? '');
 // Shown threats whose hits set the player on fire: catching fire from them is that shown danger landing its hit.
 const FIRE_SHOOTER_TYPE = /(?:blaze|ghast|fireball)$/i;
-// A continue may cover up to two hearts, one second of air, or two blocks of approach from the notified facts.
 const HOSTILE_ENTITY_TYPE = /(?:zombie|skeleton|creeper|spider|enderman|witch|pillager|vindicator|evoker|ravager|phantom|guardian|blaze|ghast|wither|warden|hoglin|piglin|silverfish|endermite|slime|magma_cube|shulker|vex|breeze|drowned|husk|stray|bogged|illusioner|giant|dragon|zoglin|(?:spectral_)?arrow|trident|fireball|wither_skull|shulker_bullet|llama_spit|wind_charge|projectile|tnt|firework_rocket)/i;
 
 function urgentFactsSnapshot(observation) {
