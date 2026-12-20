@@ -20,22 +20,42 @@ function javaFiles(dir) {
 
 // A mob range, health level or food level set from a number belongs to the danger sense. A controller may keep its own
 // name for one only as an alias read from there. Danger levels are found by name. In the body's code (controllers and
-// reflexes) a range, closeness, hit count, chaser or contact distance counts too, and every number constant in
-// SurvivalPerception, which still sets its own health levels and threat range, counts as one.
+// reflexes) a range, closeness, hit count, chaser, contact, crowd, melee, recovery or survival margin counts too, every
+// number constant in SurvivalPerception, which still sets its own health levels and threat range, counts as one, and so
+// does each level in COUNTED_LEVELS.
 //
 // The constant reader blanks out comments and strings, then takes a `static final` field of a number type, with its
 // modifiers in any order and annotations between them, whose value is made of decimal or hex numbers alone (casts and
 // arithmetic allowed). Known limits: binary numbers (0b110), hex floats (0x1.8p2), bit shifts (1 << 4), a constant
-// given its value in a static initializer, and interface fields (static and final without saying so). On 21 Dec 2026 the
+// given its value in a static initializer, interface fields (static and final without saying so), and numbers written
+// inline in code rather than as a constant, which are not read at all. On 21 Dec 2026 the
 // tree had no danger level written any of these ways; its one number interface field is GoalPredicate's item id limit.
 const LEVEL_NAME = /HOSTILE|THREAT|DANGER|HEALTH|FOOD|HUNGER|CREEPER|MOB|BLAZE|WITHER|ENDERMAN|HURT|NEAR/;
-const BODY_LEVEL_NAME = /RANGE|CLOSE|HIT|CHASER|CONTACT/;
+const BODY_LEVEL_NAME = /RANGE|CLOSE|HIT|CHASER|CONTACT|CROWD|OUTNUMBER|MELEE|RECOVER|SURVIVE/;
 const BODY = 'server/runtime/';
 const ALL_LEVELS = new Set(['server/perception/SurvivalPerception.java']);
+// Danger levels whose names say so in none of those words, found by reading where the code uses them (21 Dec 2026).
+const COUNTED_LEVELS = new Set([
+	'server/runtime/controller/CombatBailout.java#SEPARATION',
+	'server/runtime/controller/CorneredStand.java#MELEE',
+	'server/runtime/controller/CorneredStand.java#OUTNUMBERED',
+	'server/runtime/controller/LedgeFetch.java#CROWD_RADIUS',
+	'server/runtime/controller/LedgeFetch.java#TURN_BACK_LOSS',
+	'server/runtime/controller/ServerFightUntilController.java#RECOVER_DONE',
+	'server/runtime/controller/ServerFightUntilController.java#RECOVER_MARGIN',
+	'server/runtime/controller/SpawnerHold.java#TURTLE_DONE',
+	'server/runtime/controller/ThrowPreview.java#LANDING_COMPANY_RADIUS',
+	'server/runtime/controller/TravelStops.java#MINOR_TOTAL',
+	'server/runtime/reflex/ReflexActions.java#CROWD',
+	'server/runtime/reflex/ReflexActions.java#SHIELD_SHOOTERS',
+	'server/runtime/reflex/ReflexActions.java#SURVIVE_MARGIN',
+	'server/runtime/reflex/ReflexSensors.java#DRAGON_PASS_BLOCKS',
+]);
 
 /** True when a number constant of this name in this file is a danger level, unless NOT_LEVELS says otherwise. */
 function namesLevel(path, name) {
-	return LEVEL_NAME.test(name) || ALL_LEVELS.has(path) || path.startsWith(BODY) && BODY_LEVEL_NAME.test(name);
+	return LEVEL_NAME.test(name) || ALL_LEVELS.has(path) || COUNTED_LEVELS.has(`${path}#${name}`)
+		|| path.startsWith(BODY) && BODY_LEVEL_NAME.test(name);
 }
 const TYPE = '(?:double|float|int|long|short|byte)';
 const FIELD = new RegExp(`((?:(?:\\b(?:public|protected|private|static|final|transient|volatile)\\b|@[\\w.]+(?:\\s*\\([^)]*\\))?)\\s+)+)${TYPE}\\s+([^;{}]+);`, 'g');
@@ -118,7 +138,7 @@ const NOT_LEVELS = new Map([
 	['server/runtime/controller/CombatPlanning.java#TARGET_HITTING_TICKS', 'how recent a hit counts as fighting back'],
 	['server/runtime/controller/CorneredStand.java#RANGED_WINDOW_MS', 'a time window'],
 	['server/runtime/controller/EndermanGaze.java#NEAR_LIMIT', 'a look angle'],
-	['server/runtime/controller/EndermanGaze.java#RANGE', 'twice the game\'s enderman stare distance'],
+	['server/runtime/controller/EndermanGaze.java#RANGE', 'the game\'s 64-block enderman stare distance'],
 	['server/runtime/controller/ForestRoof.java#CONTACT_MS', 'how long a mob must stay in view'],
 	['server/runtime/controller/ForestRoof.java#REUSE_RANGE', 'how near a built shelter is reused'],
 	['server/runtime/controller/HuntHop.java#CLOSER_BY', 'how much nearer a search step must be'],
@@ -129,6 +149,10 @@ const NOT_LEVELS = new Map([
 	['server/runtime/controller/ServerFightController.java#FOOTWORK_RANGE', 'fight footwork distance'],
 	['server/runtime/controller/ServerFightUntilController.java#HEARD_NEAR', 'how near a sound is the fight\'s own'],
 	['server/runtime/controller/ServerFightUntilController.java#HURT_TURN_TICKS', 'how long a hit is remembered for turning'],
+	['server/runtime/controller/ServerFightUntilController.java#MELEE_SEGMENT_MS', 'how long one engagement runs before it is chosen again'],
+	['server/runtime/controller/ServerFightUntilController.java#RECOVER_GAP_MS', 'a wait between recoveries'],
+	['server/runtime/controller/ServerFightUntilController.java#RECOVER_MS', 'how long a recovery may last'],
+	['server/runtime/controller/ServerFightUntilController.java#RECOVER_RADIUS', 'how far a recovery looks for a better cell'],
 	['server/runtime/controller/ServerFightUntilController.java#SIGHT_RANGE', 'how far seen endermen are remembered'],
 	['server/runtime/controller/ServerFightUntilController.java#TELEPORT_RANGE', 'the game\'s enderman teleport distance'],
 	['server/runtime/controller/ServerRestController.java#MONSTER_REST_RANGE', 'the game\'s monsters-nearby distance for sleep'],
@@ -142,6 +166,9 @@ const NOT_LEVELS = new Map([
 	['server/runtime/controller/SwimPlanning.java#AQUATIC_THREAT_WATER_PENALTY_DEGREES', 'a steering angle'],
 	['server/runtime/controller/WarpedForestHunt.java#FOREST_RANGE', 'how far a search may lead'],
 	['server/runtime/controller/WarpedForestHunt.java#LAVA_NEAR', 'how near seen lava is, a physical fact the body owns'],
+	['server/runtime/reflex/ReflexActions.java#MELEE_INLAND_TICKS', 'how long a step in off an edge may take'],
+	['server/runtime/reflex/ReflexActions.java#MELEE_SHOVE', 'how far a melee hit shoves the body'],
+	['server/runtime/reflex/ReflexActions.java#RECOVERY_TICKS', 'the game\'s attack cooldown'],
 	['server/watch/EpisodeTracker.java#CLOSE_CALL_HEALTH', 'a danger log metric for people reviewing runs, not play'],
 	['server/watch/ProgressWatch.java#NEAR_CANDIDATES', 'a list length'],
 ]);
@@ -153,14 +180,19 @@ const DANGER_LEVELS_OUTSIDE = new Set([
 	'server/perception/SurvivalPerception.java#HURT_MISSING',
 	'server/perception/SurvivalPerception.java#LOW_FRACTION',
 	'server/perception/SurvivalPerception.java#SAFE_RANGE',
+	'server/runtime/controller/CombatBailout.java#SEPARATION',
 	'server/runtime/controller/CombatPlanning.java#CREEPER_SAFE_DISTANCE',
 	'server/runtime/controller/CombatPlanning.java#KNOCKBACK_RANGE',
 	'server/runtime/controller/CombatPlanning.java#THREAT_RANGE',
 	'server/runtime/controller/CorneredStand.java#CLOSE_STEP',
 	'server/runtime/controller/CorneredStand.java#CONTACT',
+	'server/runtime/controller/CorneredStand.java#MELEE',
 	'server/runtime/controller/CorneredStand.java#NEAR',
+	'server/runtime/controller/CorneredStand.java#OUTNUMBERED',
 	'server/runtime/controller/ForestRoof.java#CONTACT_RANGE',
 	'server/runtime/controller/KillDropCollector.java#CLEAR_RANGE',
+	'server/runtime/controller/LedgeFetch.java#CROWD_RADIUS',
+	'server/runtime/controller/LedgeFetch.java#TURN_BACK_LOSS',
 	'server/runtime/controller/ServerDigController.java#CLOSED_TOTAL',
 	'server/runtime/controller/ServerDigController.java#DROP_HEALTH_LEFT',
 	'server/runtime/controller/ServerEscapeController.java#SHOOTER_RANGE',
@@ -170,6 +202,8 @@ const DANGER_LEVELS_OUTSIDE = new Set([
 	'server/runtime/controller/ServerFightUntilController.java#CHARGE_RANGE',
 	'server/runtime/controller/ServerFightUntilController.java#DEFAULT_FLEE_AT_HEALTH',
 	'server/runtime/controller/ServerFightUntilController.java#ENDER_HOLD_RANGE',
+	'server/runtime/controller/ServerFightUntilController.java#RECOVER_DONE',
+	'server/runtime/controller/ServerFightUntilController.java#RECOVER_MARGIN',
 	'server/runtime/controller/ServerFightUntilController.java#SPAWNER_RANGE',
 	'server/runtime/controller/ServerFightUntilController.java#STARE_MIN_HEALTH',
 	'server/runtime/controller/ServerFightUntilController.java#STARE_RANGE',
@@ -197,11 +231,14 @@ const DANGER_LEVELS_OUTSIDE = new Set([
 	'server/runtime/controller/SpawnerHold.java#LEDGE_BLAZE_RANGE',
 	'server/runtime/controller/SpawnerHold.java#LEDGE_HEALTH',
 	'server/runtime/controller/SpawnerHold.java#MELEE_BLAZE',
+	'server/runtime/controller/SpawnerHold.java#TURTLE_DONE',
 	'server/runtime/controller/SpawnerHold.java#TURTLE_HEALTH',
 	'server/runtime/controller/SpawnerHold.java#WITHER_CLEAR',
+	'server/runtime/controller/ThrowPreview.java#LANDING_COMPANY_RADIUS',
 	'server/runtime/controller/TravelStops.java#ENDERMAN_SAFE_HITS',
 	'server/runtime/controller/TravelStops.java#LONE_RANGE',
 	'server/runtime/controller/TravelStops.java#MINOR_HIT',
+	'server/runtime/controller/TravelStops.java#MINOR_TOTAL',
 	'server/runtime/controller/TravelStops.java#SAFE_HITS',
 	'server/runtime/controller/WarpedForestHunt.java#DANGER_KEEP',
 	'server/runtime/reflex/ReflexActions.java#CHASE_RANGE',
@@ -209,6 +246,7 @@ const DANGER_LEVELS_OUTSIDE = new Set([
 	'server/runtime/reflex/ReflexActions.java#CREEPER_CLEAR',
 	'server/runtime/reflex/ReflexActions.java#CREEPER_HANDOVER',
 	'server/runtime/reflex/ReflexActions.java#CREEPER_RANGE',
+	'server/runtime/reflex/ReflexActions.java#CROWD',
 	'server/runtime/reflex/ReflexActions.java#CROWD_RANGE',
 	'server/runtime/reflex/ReflexActions.java#GUARD_RANGE',
 	'server/runtime/reflex/ReflexActions.java#HEALING_FOOD_HEALTH',
@@ -218,9 +256,11 @@ const DANGER_LEVELS_OUTSIDE = new Set([
 	'server/runtime/reflex/ReflexActions.java#PACK_HIT',
 	'server/runtime/reflex/ReflexActions.java#PACK_RANGE',
 	'server/runtime/reflex/ReflexActions.java#ROOFLESS_SHOOTER_RANGE',
+	'server/runtime/reflex/ReflexActions.java#SHIELD_SHOOTERS',
 	'server/runtime/reflex/ReflexActions.java#SPAWNER_ACTIVATION_RANGE',
 	'server/runtime/reflex/ReflexActions.java#SPAWNER_RANGE',
 	'server/runtime/reflex/ReflexActions.java#STRIKE_RANGE',
+	'server/runtime/reflex/ReflexActions.java#SURVIVE_MARGIN',
 	'server/runtime/reflex/ReflexActions.java#TOP_UP_HUNGER',
 	'server/runtime/reflex/ReflexActions.java#WATCHER_RANGE',
 	'server/runtime/reflex/ReflexActions.java#WEAK_HITS',
@@ -228,6 +268,7 @@ const DANGER_LEVELS_OUTSIDE = new Set([
 	'server/runtime/reflex/ReflexEngine.java#PACE_RANGE',
 	'server/runtime/reflex/ReflexSensors.java#CROSSBOW_RANGE',
 	'server/runtime/reflex/ReflexSensors.java#DRAGON_CHARGE_RANGE',
+	'server/runtime/reflex/ReflexSensors.java#DRAGON_PASS_BLOCKS',
 	'server/runtime/reflex/ReflexSensors.java#DRAGON_PERCH_RANGE',
 	'server/runtime/reflex/ReflexSensors.java#DRAW_RANGE',
 	'server/runtime/reflex/ReflexSensors.java#OWED_MIN_HEALTH',
