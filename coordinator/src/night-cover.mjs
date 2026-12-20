@@ -1,6 +1,4 @@
-// Night as a player without armour plays it: off the surface by dusk, back out at dawn. From-scratch games on main
-// (22 Nov, 16 games): 10 of 14 deaths were surface mobs at night, and in each the body had walked or climbed up into the
-// dark for a search (water for a bucket, gravel, logs, sheep) or respawned at night into the same pack.
+// Night as a player without armour plays it: off the surface by dusk, back out at dawn.
 const DAY_TICKS = 24_000;
 import { getSwitch } from './switches.mjs';
 /** Mobs spawn on open ground from dusk; sunrise burns zombies and skeletons from about here. */
@@ -51,7 +49,7 @@ const SKY_MARGIN = 4;
 /**
  * A move that takes the body up out of cover: a retrace back toward the open sky it came down from, stairs with no
  * height (they run to the surface), or a climb that rises past a pocket's depth or ends near the known open sky.
- * Review of #117: obtain's stairs out of the pocket a vein left (a few blocks, deep underground) stay allowed.
+ * obtain's stairs out of the pocket a vein left (a few blocks, deep underground) stay allowed.
  */
 function climbsUp(actionType, args, at, openSky) {
 	if (WALKS.has(actionType) && args?.retrace === true) return true;
@@ -75,7 +73,6 @@ function walkLength(args, at) {
  * refused (breath and cover come first), nor anything in full iron or outside the Overworld.
  */
 export function nightMoveStop(observation, actionType, args = {}, { environment = process.env, openSky = null } = {}) {
-	// MINEAGEN_NIGHT_COVER=off restores the old behaviour, for room A/Bs on one code bundle.
 	if (!getSwitch('night.cover', environment).value) return null;
 	const phase = nightFor(observation);
 	if (phase === null || !(WALKS.has(actionType) || actionType === 'dig_to')) return null;
@@ -114,9 +111,8 @@ function errandOf(tool) {
 
 /**
  * respawn.restFirst: a body that respawned at night with no armour on open ground rests (a dug, roofed hole) before its
- * first errand, the way a player does. Fresh games on main (8 games, 42 deaths): 5 deaths came out of a night respawn
- * that went straight back out (a sheep hunt, a pickaxe, a walk) beside the mobs that had just killed it, the model
- * ignoring the respawn line's "rest first". Fights, flight, eating, shields and rest itself pass untouched.
+ * first errand, the way a player does, instead of going straight back out beside the mobs that had just killed it.
+ * Fights, flight, eating, shields and rest itself pass untouched.
  */
 export function restsFirst(observation, tool, { environment = process.env } = {}) {
 	if (!getSwitch('respawn.restFirst', environment).value) return false;
