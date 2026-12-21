@@ -806,7 +806,8 @@ export class ProviderService extends EventEmitter {
 			sequence: ++this.#failureSequence,
 			failureCode: boundedFailureCode(error),
 			fallbackMode,
-			nextProbeAtEpochMs: !AUTOMATIC_RECOVERY_BOUNDARIES.has(boundary) || now === null
+			// A Codex route refusal comes from a setting read once at start: probing again could only fail the same way.
+			nextProbeAtEpochMs: !AUTOMATIC_RECOVERY_BOUNDARIES.has(boundary) || now === null || error?.code === 'CODEX_ROUTE_REFUSED'
 				? null
 				: now + Math.min(30_000, 1_000 * (2 ** Math.min(5, failureCount - 1))),
 		};
