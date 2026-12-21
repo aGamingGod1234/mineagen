@@ -197,23 +197,23 @@ export function codexRoute({ env = process.env, readFile = readFileSync, home = 
 		}
 		if (!hasTable) {
 			return { kind: 'none', dropped: true, reason: elsewhere
-				? `the Codex config defines model_provider "${provider}" with dotted keys or an inline table; write it as a [model_providers.${provider}] table`
-				: `the Codex config names model_provider "${provider}" but has no [model_providers.${provider}] table` };
+				? 'the Codex config defines its model_provider with dotted keys or an inline table; write it as a [model_providers.<name>] table'
+				: 'the Codex config names a model_provider but has no [model_providers.<name>] table for it' };
 		}
 		// A provider table without a base_url sends calls to the provider's own address: that is no relay.
 		if (!usableUrl(baseUrl)) {
-			return { kind: 'none', dropped: true, reason: `the [model_providers.${provider}] table names no base_url this reader can use, so its calls would go to the provider's own address` };
+			return { kind: 'none', dropped: true, reason: 'the [model_providers.<name>] table names no base_url this reader can use, so its calls would go to the provider\'s own address' };
 		}
 		// Codex starts with an allowlisted environment, so a key the table names through env_key would never reach it. The
 		// key is written into the owner-only private config instead, as the bearer token Codex would have sent.
 		if (envHeaders) {
-			return { kind: 'none', dropped: true, reason: `the [model_providers.${provider}] table takes header values from the environment (env_http_headers), which the private Codex config cannot carry; write them in http_headers` };
+			return { kind: 'none', dropped: true, reason: 'the [model_providers.<name>] table takes header values from the environment (env_http_headers), which the private Codex config cannot carry; write them in http_headers' };
 		}
 		if (envKeyLine >= 0) {
 			const key = typeof envKey === 'string' ? env[envKey] : undefined;
 			if (hasToken) lines.splice(envKeyLine, 1);
 			else if (typeof key !== 'string' || key.trim() === '') {
-				return { kind: 'none', dropped: true, reason: `the [model_providers.${provider}] table takes its key from env_key, and that variable is not set` };
+				return { kind: 'none', dropped: true, reason: 'the [model_providers.<name>] table takes its key from env_key, and that variable is not set' };
 			} else lines[envKeyLine] = `experimental_bearer_token = ${JSON.stringify(key.trim())}`;
 		}
 		return { kind: 'relay', provider, baseUrl,
@@ -251,7 +251,7 @@ export function describeCodexRoute(route) {
 export function codexRoutePlan({ env = process.env, mode = env.MINEAGEN_CODEX_ROUTE, read = codexRoute } = {}) {
 	const asked = typeof mode === 'string' ? mode.trim().toLowerCase() : '';
 	if (!['', 'required', 'direct'].includes(asked)) {
-		const refusal = `Codex launch refused: MINEAGEN_CODEX_ROUTE must be unset, "required" or "direct", not ${JSON.stringify(mode)}`;
+		const refusal = 'Codex launch refused: MINEAGEN_CODEX_ROUTE must be unset, "required" or "direct"';
 		return { route: null, codexConfig: null, refusal, line: refusal };
 	}
 	const route = read({ env });
@@ -305,7 +305,7 @@ export function codexExecRoute(route) {
 			environment[RELAY_KEY_VARIABLE] = statement.value;
 			args.push('-c', `model_providers.${provider}.env_key=${JSON.stringify(RELAY_KEY_VARIABLE)}`);
 		} else if (field === 'http_headers') {
-			if (full.length !== 4 || typeof statement.value !== 'string') return { refusal: `write the relay's headers as a [model_providers.${provider}.http_headers] table of strings` };
+			if (full.length !== 4 || typeof statement.value !== 'string') return { refusal: 'write the relay\'s headers as a [model_providers.<name>.http_headers] table of strings' };
 			const variable = `MINEAGEN_CODEX_RELAY_HEADER_${Object.keys(environment).filter((key) => key.startsWith('MINEAGEN_CODEX_RELAY_HEADER_')).length}`;
 			environment[variable] = statement.value;
 			args.push('-c', `model_providers.${provider}.env_http_headers.${full[3]}=${JSON.stringify(variable)}`);

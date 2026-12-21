@@ -57,11 +57,11 @@ test('the route plan: players are never refused, our runners are refused with no
 	assert.equal(plan('direct', none).refusal, null);
 	assert.match(plan('direct', none).line, /^codex route: direct sign-in \(MINEAGEN_CODEX_ROUTE=direct\)/);
 	// A relay setting the config names but this reader cannot carry is never dropped silently: a player gets one warning.
-	const dropped = { kind: 'none', dropped: true, reason: 'the [model_providers.pool] table takes its key from env_key, and that variable is not set' };
+	const dropped = { kind: 'none', dropped: true, reason: 'the [model_providers.<name>] table takes its key from env_key, and that variable is not set' };
 	assert.equal(plan(undefined, dropped).refusal, null);
-	assert.equal(plan(undefined, dropped).line, 'codex route: warning: the relay setting cannot be carried (the [model_providers.pool] table takes its key from env_key, and that variable is not set); Codex plays on its own sign-in, straight to the provider');
+	assert.equal(plan(undefined, dropped).line, 'codex route: warning: the relay setting cannot be carried (the [model_providers.<name>] table takes its key from env_key, and that variable is not set); Codex plays on its own sign-in, straight to the provider');
 	assert.match(plan('direct', dropped).line, /^codex route: direct sign-in \(MINEAGEN_CODEX_ROUTE=direct\): the relay setting cannot be carried \(/);
-	assert.match(plan('required', dropped).refusal, /^Codex launch refused: no relay setting \(the \[model_providers\.pool\] table takes its key/);
+	assert.match(plan('required', dropped).refusal, /^Codex launch refused: no relay setting \(the \[model_providers\.<name>\] table takes its key/);
 	// What the reader marks as dropped: a named route it cannot carry, never a config that names none.
 	const read = (config) => codexRoute({ env: { CODEX_HOME: '/codex-home' }, readFile: () => config });
 	assert.equal(read('model = "m"\n').dropped, undefined);
@@ -81,6 +81,15 @@ test('the route plan: players are never refused, our runners are refused with no
 	}
 	// A mistyped mode is refused rather than read as a player.
 	assert.match(plan('requird', relay).refusal, /MINEAGEN_CODEX_ROUTE must be unset, "required" or "direct"/);
+	// No config or environment value is printed: a key pasted into the wrong field can look like a name.
+	for (const secret of ['sk-pasted-secret', 'pastedSecret123', 'PASTED_SECRET_KEY']) {
+		assert.ok(!plan(secret, relay).refusal.includes(secret), `route ${secret}`);
+		for (const config of [`model_provider = "${secret}"\n`, `model_provider = "${secret}"\nmodel_providers.${secret}.base_url = "http://h/v1"\n`, `model_provider = "${secret}"\n[model_providers.${secret}]\nname = "p"\n`]) {
+			const route = read(config);
+			assert.equal(route.dropped, true, config);
+			assert.ok(!plan(undefined, route).line.includes(secret) && !plan('required', route).refusal.includes(secret), config);
+		}
+	}
 });
 
 test('a relay that names its key through env_key keeps it: the key goes into the private config as the token', () => {
@@ -167,6 +176,8 @@ test('MINEAGEN_CODEX_ROUTE=required refuses Codex agents only: a Claude-only coo
 	const service = new CodexService({ cwd: root, environment: { CODEX_HOME: emptySignIn } }, { transport, minecraftWorkspace: codexWorkspace(workspace) });
 	// The code makes the refusal terminal for the goal and stops the startup probe; losing it brings back endless retries.
 	await assert.rejects(service.start(), { code: 'CODEX_ROUTE_REFUSED', message: /Codex launch refused: no relay setting/ });
+	// Creating an agent on a game's transport (it sets the environment) is refused the same way.
+	await assert.rejects(service.createAgent({ agentId: 'refused-live', model: 'm', reasoningEffort: 'high' }, { controlProtocol: 'native_tools' }), { code: 'CODEX_ROUTE_REFUSED', message: /Codex launch refused: no relay setting/ });
 	assert.equal(launches, 0);
 	// A transport with no environment to set starts without the workspace; creating the agent is then refused, with the code.
 	const bare = { on() {}, start: async () => {}, stop: async () => {}, request: async (method) => (method === 'model/list' ? { data: [{ id: 'm', model: 'm', supportedReasoningEfforts: ['high'], serviceTiers: [] }] } : {}), notify() {} };
