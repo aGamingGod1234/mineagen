@@ -8,7 +8,7 @@
    "phase": "AI",
    "seed": "5596758903284113703",
    "goal": "You are in a mine tunnel with a stone pickaxe, a stone sword and some bread. Get 3 raw iron.",
-   "durationBudgetMs": 50000,
+   "durationBudgetMs": 120000,
    "runPolicy": {
     "clock": "goal-start",
     "continueAfterDeath": false
@@ -125,7 +125,7 @@
      "noDamage": false
     },
     "layout": "A sealed stone block (x 288-319, y 28-46, z -312..-296) holds a lit tunnel x 291-316, y 36-38, z -305..-303; the body starts at its west end facing east. Along the tunnel's whole south side run two rows of oak fence (z -302 and -301, one high, open above), and behind them a lit gallery (z -300..-299). Four iron ores sit 5 to 12 blocks in: two in the north wall (297 37 -306, 302 36 -306) and two in the tunnel floor (299 35 -304, 304 35 -304), all in view from the start; with no zombies obtain alone holds 3 raw iron about 14 s after it starts. Ores further along the north wall were seen only edge-on and never mined. Monsters do not spawn otherwise. Three zombies appear one at a time at the tunnel's far (east) end, 23 blocks from the start, with an open walk to the body: 3, 20 and 40 s after the goal starts. Twin room: ai-iron-company-fenced is the same tunnel with the zombies in the gallery.",
-    "verdictGap": "Both arms pass on 3 raw iron held with no death inside 50 s; damage is reported, not judged. The script arm asks obtain raw_iron 3 and asks again after a danger stop, as a model that only re-asks would, with 120 s of budget because obtain takes no timeout under 60 s; its time to 3 raw iron is read against the 50 s window. The AI arm decides for itself. The zombies come on different clocks: in the AI arm on the wall clock from the goal start, into a world that stays frozen until the model's first move, so they can arrive before the body moves; in the script arm on game time from play start. The 50 s window is set so the arm whose code owns the stops passes about 40% of the time: with 5 minutes it passed 8 of 8 (times to 3 raw iron 33 to 93 s), so no change could show as more passes."
+    "verdictGap": "Both arms pass on 3 raw iron held with no death inside 120 s; damage is reported, not judged. The script arm asks obtain raw_iron 3 and asks again after a danger stop, as a model that only re-asks would, with the room's 120 s, asking obtain's 60 s minimum each time. The AI arm decides for itself. The zombies come on different clocks: in the AI arm on the wall clock from the goal start, into a world that stays frozen until the model's first move, so they can arrive before the body moves; in the script arm on game time from play start. The window is 120 s: with every ore in view, the arm whose code owns the stops passed 1 of 8 inside 50 s, because the model's first move comes 13 to 21 s in; the card scores the same runs at 60, 90 and 120 s from each run's time to 3 raw iron."
    }
   },
   {
@@ -134,7 +134,7 @@
    "phase": "AI",
    "seed": "5596758903284113703",
    "goal": "You are in a mine tunnel with a stone pickaxe, a stone sword and some bread. Get 3 raw iron.",
-   "durationBudgetMs": 50000,
+   "durationBudgetMs": 120000,
    "runPolicy": {
     "clock": "goal-start",
     "continueAfterDeath": false
@@ -251,7 +251,7 @@
      "noDamage": false
     },
     "layout": "A sealed stone block (x 288-319, y 28-46, z -312..-296) holds a lit tunnel x 291-316, y 36-38, z -305..-303; the body starts at its west end facing east. Along the tunnel's whole south side run two rows of oak fence (z -302 and -301, one high, open above), and behind them a lit gallery (z -300..-299). Four iron ores sit 5 to 12 blocks in: two in the north wall (297 37 -306, 302 36 -306) and two in the tunnel floor (299 35 -304, 304 35 -304), all in view from the start; with no zombies obtain alone holds 3 raw iron about 14 s after it starts. Ores further along the north wall were seen only edge-on and never mined. Monsters do not spawn otherwise. Three zombies appear one at a time in the gallery, 3, 20 and 40 s after the goal starts. A zombie there sees the body anywhere in the tunnel over the fences (its eyes are above their 1.5-block collision) and follows it along the gallery, but the two fence rows keep it more than a block from the body, beyond its melee reach. Twin room: ai-iron-company-open is the same tunnel with the zombies in the open.",
-    "verdictGap": "Both arms pass on 3 raw iron held with no death inside 50 s; damage is reported, not judged. The script arm asks obtain raw_iron 3 and asks again after a danger stop, as a model that only re-asks would, with 120 s of budget because obtain takes no timeout under 60 s; its time to 3 raw iron is read against the 50 s window. The AI arm decides for itself. The zombies come on different clocks: in the AI arm on the wall clock from the goal start, into a world that stays frozen until the model's first move, so they can arrive before the body moves; in the script arm on game time from play start. The 50 s window is set so the arm whose code owns the stops passes about 40% of the time: with 5 minutes it passed 8 of 8 (times to 3 raw iron 33 to 93 s), so no change could show as more passes."
+    "verdictGap": "Both arms pass on 3 raw iron held with no death inside 120 s; damage is reported, not judged. The script arm asks obtain raw_iron 3 and asks again after a danger stop, as a model that only re-asks would, with the room's 120 s, asking obtain's 60 s minimum each time. The AI arm decides for itself. The zombies come on different clocks: in the AI arm on the wall clock from the goal start, into a world that stays frozen until the model's first move, so they can arrive before the body moves; in the script arm on game time from play start. The window is 120 s: with every ore in view, the arm whose code owns the stops passed 1 of 8 inside 50 s, because the model's first move comes 13 to 21 s in; the card scores the same runs at 60, 90 and 120 s from each run's time to 3 raw iron. Card b plays only the open room. Here the scripted arm passed 2 of 4 runs in 120 s: in the other 2 the gallery zombie, which it can never reach, stopped its job 11 times and held it in a 30 s fight, and it ended on 2 raw iron. Time lost to an unreachable mob is a finding for a later card."
    }
   }
  ]
