@@ -3,7 +3,8 @@ import test from 'node:test';
 import { AgentRegistry } from '../src/agent-registry.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
-import { EPISODE_GAP_MS, JOB_DANGER_EVENT, JOB_ENDED_EVENT, JOB_NIGHT_EVENT, JOB_RESULT_BYTES, MAX_DANGER_STOPS, SkillJobs, jobResultView, mobStop } from '../src/skill-jobs.mjs';
+import { EPISODE_GAP_MS, JOB_DANGER_EVENT, JOB_ENDED_EVENT, JOB_NIGHT_EVENT, JOB_RESULT_BYTES, MAX_DANGER_STOPS, SkillJobs, jobResultView, mobSteer, mobStop } from '../src/skill-jobs.mjs';
+import { LAVA_FLOW_TRIGGER } from '../src/observation-facts.mjs';
 import { protectedNativeWake } from '../src/native-wake-events.mjs';
 import { buildNativeEventInput } from '../src/wake-input.mjs';
 import { FakePlanner, eventually, factToWireObservation, immutableGoalSpec, start } from './fixtures/dynamic-main-fixture.mjs';
@@ -342,7 +343,8 @@ test('modelOwnsJobStops on: a mob stop wakes the model once per episode and the 
 		const receipt = await h.jobs.start({}, RECORD, OBTAIN, op.operation);
 		assert.deepEqual(h.disarmed, ['agent-a'], 'an armed danger cut is dropped: the model is woken instead');
 		assert.equal(typeof h.run.ownStop, 'function');
-		assert.equal(h.jobs.wakeStarted('agent-a', { nativeEvent: { event: 'observation', trigger: 'damage' } }), false, 'no cut for a danger wake');
+		const zombieHit = { nativeEvent: { event: 'observation', trigger: 'damage', observation: { player: { health: 15, lastAttacker: { uuid: 'z', type: 'minecraft:zombie', distance: 2 } } } } };
+		assert.equal(h.jobs.wakeStarted('agent-a', zombieHit), false, 'no cut for a mob\'s danger wake');
 		assert.equal(h.run.ownStop('danger', 'TRAVEL_DAMAGED: hit by a mob', 'TRAVEL_DAMAGED', 'Stopped: took damage from a mob (minecraft:zombie)'), true);
 		assert.equal(h.events.length, 1);
 		assert.equal(h.events[0].event, JOB_DANGER_EVENT);
@@ -377,6 +379,29 @@ test('modelOwnsJobStops on: past the cap of mob stops the job stops for the next
 		await h.jobs.start({}, RECORD, OBTAIN, op.operation);
 		for (let index = 0; index < MAX_DANGER_STOPS; index += 1) assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', ''), true);
 		assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', ''), false);
+		op.release({ state: 'INTERRUPTED', reasonCode: 'DANGER' });
+		await eventually(() => h.events.some(({ event }) => event === JOB_ENDED_EVENT));
+	});
+});
+
+test('mob steers: a hostile, its arrow, a creeper, a hit with an attacker; not lava, fire, air, a fall, a cloud or a hit from nothing', () => {
+	const wake = (trigger, player = {}, extra = {}) => ({ nativeEvent: { event: 'observation', trigger, observation: { player }, ...extra } });
+	const attacker = { lastAttacker: { uuid: 'z', type: 'minecraft:zombie', distance: 2 } };
+	for (const request of [wake('damage', attacker), wake('threat'), wake('projectile'), wake('threat', { threats: [{ type: 'minecraft:creeper', swelling: true }] })]) assert.equal(mobSteer(request), true, JSON.stringify(request));
+	for (const trigger of ['lava', LAVA_FLOW_TRIGGER, 'fire', 'drowning', 'suffocation', 'fall', 'cloud']) assert.equal(mobSteer(wake(trigger, attacker)), false, trigger);
+	assert.equal(mobSteer(wake('damage')), false, 'a hit with no attacker');
+	assert.equal(mobSteer(wake('damage', { ...attacker, inLava: true })), false, 'a hit in lava');
+	assert.equal(mobSteer(wake('damage', { ...attacker, onFire: true })), false, 'a hit while burning');
+	assert.equal(mobSteer(wake('threat', {}, { mergedEvents: [{ event: 'observation', trigger: 'lava' }] })), false, 'lava merged in still cuts');
+});
+
+test('modelOwnsJobStops on: a wake for lava, fire, air or a fall starting a turn still cuts the job', async () => {
+	await withSwitches({ jobs: true, owns: true }, async () => {
+		const h = harness();
+		const op = pending();
+		await h.jobs.start({}, RECORD, OBTAIN, op.operation);
+		assert.equal(h.jobs.wakeStarted('agent-a', { nativeEvent: { event: 'observation', trigger: 'lava', observation: { player: { inLava: true } } } }), true);
+		assert.equal(h.interrupts.at(-1), null, 'a danger interruption, as for a blocking call');
 		op.release({ state: 'INTERRUPTED', reasonCode: 'DANGER' });
 		await eventually(() => h.events.some(({ event }) => event === JOB_ENDED_EVENT));
 	});
@@ -545,7 +570,8 @@ test('game: background jobs on, stops the model\'s: a hit starts a turn within 1
 			assert.equal(game.traces.some(({ event }) => event === 'skill_job_ended'), false);
 			// The danger steer into the open turn does not cut the job.
 			const steered = game.planner.steers.length;
-			game.run.bridge.emit('observation', { agentId: 'agent-a', payload: { ...factToWireObservation({ player: { x: 0, y: 64, z: 0, health: 12 }, inventory: { selectedSlot: 0, items: [] }, blocks: TREE }, 1, 900, true, 1, ['player.health']), observedAtEpochMs: Date.now() } });
+			const zombie = { uuid: 'zombie-1', type: 'minecraft:zombie', distance: 2 };
+			game.run.bridge.emit('observation', { agentId: 'agent-a', payload: { ...factToWireObservation({ player: { x: 0, y: 64, z: 0, health: 12, lastAttacker: zombie }, inventory: { selectedSlot: 0, items: [] }, blocks: TREE }, 1, 900, true, 1, ['player.health']), observedAtEpochMs: Date.now() } });
 			await eventually(() => game.planner.steers.length > steered);
 			const dangerSteer = game.planner.steers.slice(steered).find((steer) => typeof steer.onInterrupt === 'function');
 			assert.ok(dangerSteer !== undefined, 'the hit is steered into the open turn as danger');
@@ -673,5 +699,24 @@ test('runtime: a habit\'s turned obtain stays blocking with jobs on, as an order
 			await runtime.dispose(record.agentId, 'test_complete');
 			if (before === undefined) delete process.env.MINEAGEN_PORTAL_STOCK_GATE; else process.env.MINEAGEN_PORTAL_STOCK_GATE = before;
 		}
+	});
+});
+
+test('game: stops the model\'s, a burn in lava while the job runs still cuts it for danger', async () => {
+	await withSwitches({ jobs: true, owns: true }, async () => {
+		const game = await launch();
+		try {
+			const receipt = await game.obtained();
+			assert.equal(receipt.state, 'RUNNING');
+			await eventually(() => game.legs().length === 1);
+			// An interrupted turn ends, as the real planner's does.
+			game.planner.interrupt = async () => { game.endTurns(); };
+			game.run.bridge.emit('observation', { agentId: 'agent-a', payload: { ...factToWireObservation({ player: { x: 0, y: 64, z: 0, health: 12, inLava: true }, inventory: { selectedSlot: 0, items: [] }, blocks: TREE }, 1, 900, true, 1, ['player.health']), observedAtEpochMs: Date.now() } });
+			// The burn reaches the model as a steer or a reissued turn (a hazard mid-call); either way the job is cut.
+			await eventually(() => game.traces.some(({ event, jobId }) => event === 'skill_job_ended' && jobId === receipt.jobId));
+			const ended = game.traces.find(({ event, jobId }) => event === 'skill_job_ended' && jobId === receipt.jobId);
+			assert.equal(ended.reasonCode, 'DANGER', 'cut for danger, as the blocking call was');
+			assert.equal(game.traces.some(({ event }) => event === 'skill_job_own_stop'), false, 'not taken as a mob stop');
+		} finally { await game.stop(); }
 	});
 });

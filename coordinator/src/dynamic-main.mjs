@@ -2504,7 +2504,7 @@ export class DynamicCoordinator extends EventEmitter {
 		work.steerQueued = mergePlannerRequest(work.steerQueued, request);
 		const interruption = this.#steerInterruptionFor(work, request);
 		if (work.steerPromise !== null) {
-			if (interruption) this.#interruptForSteer(work);
+			if (interruption) this.#interruptForSteer(work, request);
 			return;
 		}
 		const steering = this.#drainNativeSteering(work);
@@ -2619,7 +2619,7 @@ export class DynamicCoordinator extends EventEmitter {
 					agentId: work.agentId,
 					goalRevision: work.goalRevision,
 					input: buildInput,
-					onInterrupt: interruption ? () => this.#interruptForSteer(work) : null,
+					onInterrupt: interruption ? () => this.#interruptForSteer(work, deliveryRequest) : null,
 					onDiscard: () => {
 						buildInput.discarded = true;
 						this.#restoreNativeConversation(deliveryRequest);
@@ -2684,11 +2684,11 @@ export class DynamicCoordinator extends EventEmitter {
 		return decision.interruption;
 	}
 
-	#interruptForSteer(work) {
+	#interruptForSteer(work, request) {
 		// The band reference moves only when a fight is really cut short.
 		if (work.fightSteerCut != null) work.fightSteerState = work.fightSteerCut;
 		const armNext = TOOL_BOUNDARY_STEER_PROVIDERS.includes(this.#registry.get(work.agentId)?.provider);
-		return this.#nativeRuntime.interruptBlockingTool(work.agentId, armNext ? { armNext } : undefined);
+		return this.#nativeRuntime.interruptBlockingTool(work.agentId, { armNext, steer: request });
 	}
 
 	async #settleNativeSteering(work) {

@@ -4,6 +4,7 @@ import { actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-sup
 import { nativeSteerInterruption } from './danger-lines.mjs';
 import { STALL_STOP_CODE } from './wake-filter.mjs';
 import { SEARCH_LOW_HEALTH } from './search-danger.mjs';
+import { LAVA_FLOW_TRIGGER } from './observation-facts.mjs';
 import { MAX_TOOL_RESULT_BYTES, toolResultContent } from './native-minecraft-tools.mjs';
 
 /**
@@ -17,8 +18,8 @@ import { MAX_TOOL_RESULT_BYTES, toolResultContent } from './native-minecraft-too
  * is. A death or a new goal (the runtime's dispose) ends it with no wake.
  *
  * skills.modelOwnsJobStops: obtain's and find's own stops for a mob and for night no longer end the job. The model is
- * woken once per episode with the fact (danger urgent, night ordinary) and the job goes on; the danger steer does not
- * cut it either. Lava, air, a reflex that held the body, and any stop at low health (find's SEARCH_LOW_HEALTH) still end it.
+ * woken once per episode with the fact (danger urgent, night ordinary) and the job goes on; a mob's danger steer does
+ * not cut it either (lava, fire, air, a fall or a cloud still does). Lava, air, a reflex that held the body, and any stop at low health (find's SEARCH_LOW_HEALTH) still end it.
  */
 export const JOB_ENDED_EVENT = 'skill_job_ended';
 export const JOB_DANGER_EVENT = 'skill_job_danger';
@@ -49,6 +50,26 @@ export const JOB_RESULT_BYTES = 4_096;
 /** The job's result as the call would have shown it (failure facts presented, sizes capped), within JOB_RESULT_BYTES. */
 export function jobResultView(result) {
 	return JSON.parse(toolResultContent(result, true, MAX_TOOL_RESULT_BYTES - JOB_RESULT_BYTES).contentItems[0].text);
+}
+
+// Danger no mob makes: these still cut a job whose stops the model owns, as they cut a blocking call.
+const PLACE_TRIGGERS = new Set(['lava', LAVA_FLOW_TRIGGER, 'fire', 'drowning', 'suffocation', 'fall', 'cloud']);
+
+/**
+ * A danger wake or steer the model owns with skills.modelOwnsJobStops on: every event in it is a mob's (a hostile, its
+ * projectile, a creeper, a drawn bow, a hit with an attacker). Lava, fire, air, a fall or a cloud, or a hit with no
+ * attacker or in lava or fire, is not: that still cuts the job.
+ */
+export function mobSteer(request) {
+	const top = request?.nativeEvent ?? null;
+	const events = [top, ...(Array.isArray(top?.mergedEvents) ? top.mergedEvents : [])].filter((event) => event !== null && typeof event === 'object');
+	if (events.length === 0) return !PLACE_TRIGGERS.has(request?.trigger);
+	return events.every((event) => {
+		const trigger = event.event === 'program_attention' ? event.status?.decision?.trigger ?? event.trigger : event.trigger ?? (event === top ? request?.trigger : undefined);
+		if (PLACE_TRIGGERS.has(trigger)) return false;
+		const player = (event.observation ?? (event === top ? request?.observation : null))?.player ?? {};
+		return trigger !== 'damage' || typeof player.lastAttacker?.type === 'string' && player.inLava !== true && player.onFire !== true;
+	});
 }
 
 /** The mob stops the model owns with skills.modelOwnsJobStops on: a hostile near, a mob's hit, a blaze in sight. */
@@ -140,10 +161,10 @@ export class SkillJobs {
 			+ `or cancelAction ${job.jobId} to stop it; fight, flee and escape stop it themselves`);
 	}
 
-	/** A turn is starting for this wake. With the stops not the model's, danger cuts the job as the danger steer cuts a blocking call. */
+	/** A turn is starting for this wake. Danger cuts the job as the danger steer cuts a blocking call, unless the model owns it (a mob's). */
 	wakeStarted(agentId, request) {
 		const job = this.#jobs.get(agentId);
-		if (job === undefined || job.owns || job.settled || nativeSteerInterruption(request) !== 'danger') return false;
+		if (job === undefined || job.settled || nativeSteerInterruption(request) !== 'danger' || job.owns && mobSteer(request)) return false;
 		return this.#deps.interrupt(agentId);
 	}
 

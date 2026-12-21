@@ -23,7 +23,7 @@ import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolAdjustments, toolResultContent, UNSEARCHABLE_BLOCKS, withAdjustments } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
 import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget } from './gather-targets.mjs';
-import { SkillJobs } from './skill-jobs.mjs';
+import { SkillJobs, mobSteer } from './skill-jobs.mjs';
 export { gatherStepTimeout } from './gather-targets.mjs';
 // Slots per menu page obtain's loot step asks for: one chest row.
 const MENU_PAGE = 9;
@@ -237,7 +237,7 @@ export class NativeToolRuntime {
 	#jobs = new SkillJobs({ blockingRun: (record, operation) => this.#withBlockingToolRun(record, operation), epoch: (agentId) => this.#executionEpoch(agentId),
 		latest: (agentId) => this.#observations.get(agentId), steps: this.#steps, orders: this.#orders, action: (agentId) => this.#actions.get(agentId),
 		cancel: (record, actionId, by) => this.#cancelAction(record, { kind: 'cancel_action', actionId, goalRevision: record.goalRevision }, { by }),
-		interrupt: (agentId, options) => this.interruptBlockingTool(agentId, options), disarm: (agentId) => this.disarmBlockingInterrupt(agentId),
+		interrupt: (agentId, options) => this.interruptBlockingTool(agentId, options), disarm: (agentId) => { if (this.#armedDangerInterrupts.get(agentId) === true) this.disarmBlockingInterrupt(agentId); },
 		workStarted: (...args) => this.#onWorkStarted(...args), onEvent: (...args) => this.#onProgramEvent(...args), now: () => this.#stepNow(), trace: (...args) => this.#trace(...args) });
 	// The admitted background do_step per agent: its intent's action id, the leg running now and its until sighting.
 	#stepRuns = new Map();
@@ -253,7 +253,7 @@ export class NativeToolRuntime {
 	#resources = new Map();
 	// Agents whose next blocking body tool starts already interrupted: a danger steer is waiting for a tool boundary the
 	// model has not reached, so the tool it issues next was chosen without the danger (see interruptBlockingTool).
-	#armedDangerInterrupts = new Set();
+	#armedDangerInterrupts = new Map();
 	#communications = new Map();
 	#standing;
 	#standingFiring = new Map();
@@ -854,7 +854,7 @@ export class NativeToolRuntime {
 	 * Stops the running blocking tool for danger, or, given forkStop {reasonCode, message}, for that fork: the run is
 	 * interruptedBy 'fork' and obtain ends with the stop's own code and line instead of DANGER.
 	 */
-	interruptBlockingTool(agentId, { armNext = false, forkStop = null } = {}) {
+	interruptBlockingTool(agentId, { armNext = false, forkStop = null, steer } = {}) {
 		if (forkStop === null) {
 			this.#wakeProgramWaits(agentId, 'danger');
 			// Advice must yield to danger before the asynchronous action interruption marker catches up.
@@ -862,10 +862,11 @@ export class NativeToolRuntime {
 			if (action?.actionType === 'cast_obsidian') action.suppressCastResumeAdvice = true;
 		}
 		const run = this.#blockingToolRuns.get(agentId);
-		// A background job whose stops the model owns (skill-jobs.mjs) woke the model instead: the steer does not cut it.
-		if (forkStop === null && run?.ownStop !== undefined) return false;
+		// A background job whose stops the model owns (skill-jobs.mjs) woke the model for a mob instead: that steer does not cut it.
+		const mob = forkStop === null && steer !== undefined && mobSteer(steer);
+		if (mob && run?.ownStop !== undefined) return false;
 		if (run === undefined) {
-			if (armNext && forkStop === null) this.#armedDangerInterrupts.add(agentId);
+			if (armNext && forkStop === null) this.#armedDangerInterrupts.set(agentId, mob);
 			return false;
 		}
 		// Danger outranks a fork: it replaces an earlier fork stop, and a later fork stop leaves it standing.
