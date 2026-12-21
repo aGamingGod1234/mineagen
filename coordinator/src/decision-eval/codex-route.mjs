@@ -213,7 +213,7 @@ export function codexRoute({ env = process.env, readFile = readFileSync, home = 
 			const key = typeof envKey === 'string' ? env[envKey] : undefined;
 			if (hasToken) lines.splice(envKeyLine, 1);
 			else if (typeof key !== 'string' || key.trim() === '') {
-				return { kind: 'none', dropped: true, reason: `the [model_providers.${provider}] table takes its key from env_key ${typeof envKey !== 'string' ? '(unreadable)' : /^[A-Za-z_][A-Za-z0-9_]*$/.test(envKey) ? envKey : '(not a variable name)'}, which is not set` };
+				return { kind: 'none', dropped: true, reason: `the [model_providers.${provider}] table takes its key from env_key, and that variable is not set` };
 			} else lines[envKeyLine] = `experimental_bearer_token = ${JSON.stringify(key.trim())}`;
 		}
 		return { kind: 'relay', provider, baseUrl,
