@@ -1,6 +1,6 @@
 import { gradeSample } from '../../src/decision-eval/grade.mjs';
 import { ACTION_FIELDS, OPTIONAL_ACTION_FIELDS } from '../../src/constants.mjs';
-import { minecraftCapabilities } from '../../src/native-minecraft-tools.mjs';
+import { STEP_ONLY_ACTIONS, minecraftCapabilities } from '../../src/native-minecraft-tools.mjs';
 import { buildContext, canonicalCall, evaluatePredicate } from '../../src/decision-eval/predicates.mjs';
 
 const LIMIT = minecraftCapabilities().limits.sequenceActions;
@@ -72,7 +72,10 @@ export function candidateActions(c, recipes) {
   }
  }
  const represented = new Set([...actions.values()].map(a => a.actionType));
- for (const type of Object.keys(ACTION_FIELDS)) if (!represented.has(type)) throw new Error(`universe lacks a production-valid ${type} candidate`);
+ // A step-only action (escape) is not an act or sequence call, so it has no candidate here. The search never tries do_step;
+ // a good rule that would accept one is refused earlier by validateClosedGoods (closed-progression-good.mjs), which certifies
+ // only exact act and sequence calls on every case this search covers.
+ for (const type of Object.keys(ACTION_FIELDS)) if (!STEP_ONLY_ACTIONS.has(type) && !represented.has(type)) throw new Error(`universe lacks a production-valid ${type} candidate`);
  return [...actions.values()];
 }
 
