@@ -7,6 +7,7 @@ import { chmod, copyFile, cp, link, mkdir, readFile, readdir, readlink, symlink,
 import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { codexRoutePlan } from '../coordinator/src/decision-eval/codex-route.mjs';
 import { normalizeHeadlessMatrix } from '../coordinator/src/headless-matrix.mjs';
 import { prepareSpawnChunk, readSavedWorldSpawn } from '../coordinator/src/headless-world-spawn.mjs';
 import { HeadlessRconClient } from '../coordinator/src/headless-rcon.mjs';
@@ -24,6 +25,11 @@ export function serverJvmArgs(value = process.env.ARENA_HEADLESS_SERVER_JVM_ARGS
 /** Our runs refuse a Codex game with no relay setting; a launch that copies a chosen sign-in sets MINEAGEN_CODEX_ROUTE=direct. */
 export function codexRouteEnvironment(provider, env = process.env) {
 	return provider === 'codex' ? { MINEAGEN_CODEX_ROUTE: env.MINEAGEN_CODEX_ROUTE || 'required' } : {};
+}
+
+/** The reason a Codex game launched now would be refused, else null: checked before the server starts, so it ends at once. */
+export function codexRouteRefusal(provider, env = process.env) {
+	return provider === 'codex' ? codexRoutePlan({ env, mode: codexRouteEnvironment(provider, env).MINEAGEN_CODEX_ROUTE }).refusal : null;
 }
 
 // A server template that carries the ServerReplay mod records every player. The agent is a Carpet fake player, which
@@ -170,6 +176,8 @@ export async function runMatrix(options) {
 			};
 			let server, coordinator, failure = null, cleanupFailure = null, runnerReport = null, recording = false, recorder = null, recordingReport = null;
 			try {
+				const routeRefusal = codexRouteRefusal(scenario.provider);
+				if (routeRefusal) throw new Error(routeRefusal);
 				await copyTemplateTree(template, serverDirectory, { filter: entry => !/^mineagen-.*\.jar$/i.test(path.basename(entry)) });
 				await mkdir(path.join(serverDirectory, 'mods'), { recursive: true });
 				await copyFile(jar, path.join(serverDirectory, 'mods', path.basename(jar)));

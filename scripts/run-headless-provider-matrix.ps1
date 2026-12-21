@@ -708,6 +708,11 @@ function Invoke-Scenario($Scenario, [string] $Project, [string] $RunDirectory, [
 	try {
 	$setupStarted = $true
 	New-Item -ItemType Directory -Path $scenarioDirectory -Force | Out-Null
+	# A Codex game the coordinator would refuse for having no relay setting is refused here, before the server starts.
+	if ([string] $Scenario.provider -eq 'codex') {
+		$routeRefusal = & $Node (Join-Path $PSScriptRoot 'codex-route-check.mjs') | Out-String
+		if ($LASTEXITCODE -ne 0) { throw $routeRefusal.Trim() }
+	}
 	$serverDirectory = Join-Path $scenarioDirectory 'server'
 	if ($naturalWorld) {
 		if (@(Get-ChildItem -LiteralPath $Template -Recurse -File -Filter 'level.dat').Count -gt 0) { throw 'Natural evaluations require a clean server template without saved worlds' }
