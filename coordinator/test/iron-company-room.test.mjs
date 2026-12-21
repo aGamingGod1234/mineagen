@@ -77,6 +77,12 @@ test('the open zombies walk the tunnel; the fenced ones see the body from a gall
 	// Two one-high fence rows along the tunnel's whole length (one row leaves the bot inside a zombie's reach), the
 	// space above them open so the zombie sees over, and the gallery as long as the tunnel, so nothing walks around.
 	assert.ok(air >= 0 && fence > air, 'tunnel, fence space and gallery opened first, then the two fence rows at floor level');
-	// No ore in the fence or gallery side: mining one cannot open a way through.
-	for (const c of commands.filter(c => c.endsWith('minecraft:iron_ore'))) assert.match(c, / -306 minecraft:iron_ore$/, c);
+	// No ore in the fence or gallery side: mining one cannot open a way through. Each sits in the north wall (z -306) or the
+	// floor of the body's side (y 35, z -305..-303), 12 blocks or less from the start, where obtain sees it face-on.
+	const ores = commands.filter(c => c.endsWith('minecraft:iron_ore')).map(c => c.split(' ').slice(1, 4).map(Number));
+	assert.equal(ores.length, 4);
+	for (const [x, y, z] of ores) {
+		assert.ok(z === -306 || (y === 35 && z >= -305 && z <= -303), `${x} ${y} ${z}`);
+		assert.ok(x - 292.5 <= 12, `${x} ${y} ${z}`);
+	}
 });

@@ -36,8 +36,8 @@
    "setblock 313 39 -300 minecraft:glowstone",
    "setblock 297 37 -306 minecraft:iron_ore",
    "setblock 302 36 -306 minecraft:iron_ore",
-   "setblock 311 37 -306 minecraft:iron_ore",
-   "setblock 315 36 -306 minecraft:iron_ore",
+   "setblock 299 35 -304 minecraft:iron_ore",
+   "setblock 304 35 -304 minecraft:iron_ore",
    "tp Probe 292.5 36 -304.5 -90 0"
   ],
   "after": {
@@ -130,8 +130,8 @@
    "setblock 313 39 -300 minecraft:glowstone",
    "setblock 297 37 -306 minecraft:iron_ore",
    "setblock 302 36 -306 minecraft:iron_ore",
-   "setblock 311 37 -306 minecraft:iron_ore",
-   "setblock 315 36 -306 minecraft:iron_ore",
+   "setblock 299 35 -304 minecraft:iron_ore",
+   "setblock 304 35 -304 minecraft:iron_ore",
    "tp Probe 292.5 36 -304.5 -90 0"
   ],
   "after": {
