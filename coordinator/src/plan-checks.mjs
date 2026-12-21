@@ -197,7 +197,22 @@ function frameEvidence(f) {
   if (seen === undefined || seen === 'obsidian') evidence.set(key, true);
   else if (seen !== 'unseen') evidence.set(key, false);
  }
+ // The inside is seen too: a frame fit never holds obsidian inside, so an inside cell in view is not obsidian (past the
+ // sight's cap it can read "obsidian" among blocked cells). With no inside cell unseen, every inside cell is in view.
+ // This reaches another remembered frame built on those blocks, such as a frame since enlarged over its old top.
+ const inside = new Set(frameInteriorKeys(f));
+ if (!(f.unseenInterior > 0)) for (const key of inside) evidence.set(key, false);
+ for (const c of Array.isArray(f.blocked) ? f.blocked : []) {
+  const key = Array.isArray(c) ? `${c[0]},${c[1]},${c[2]}` : null;
+  if (inside.has(key) && typeof c[3] === 'string' && c[3] !== 'unseen') evidence.set(key, c[3] === 'obsidian');
+ }
  return { keys, evidence };
+}
+
+function frameInteriorKeys(f) {
+ const [width, height] = f.interior, alongX = f.axis === 'x', u = alongX ? f.x : f.z, plane = alongX ? f.z : f.x, keys = [];
+ for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) keys.push(alongX ? `${u + i},${f.y + j},${plane}` : `${plane},${f.y + j},${u + i}`);
+ return keys;
 }
 
 function rememberFrameCells(known, f, dimension, row) {

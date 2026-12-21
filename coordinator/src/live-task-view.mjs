@@ -854,7 +854,8 @@ export class LiveTaskViews {
   if (kitAccess) return kitAccess;
   const ids = step && step.status !== 'complete' ? stepNeeds(step, state).filter(Boolean).map(need => need.id) : [];
   const pearls = { observation: deadSample(state.observation) ? null : state.observation, pearls: pearlTarget(step?.check) };
-  if (ids.length) return needOptions({ ids, chainKey: requirementChain(step, state, { counted: true })?.key ?? null, position, known, placed, items, frames, remembered, ...pearls });
+  // Obsidian a step asks to carry or craft with needs its sources: only Nether access (above) goes into the remembered frame.
+  if (ids.length) return needOptions({ ids, chainKey: requirementChain(step, state, { counted: true })?.key ?? null, position, known, placed, items, frames, ...pearls });
   const access = nether(step) ?? (stage ? openNether() : null);
   if (access) return access;
   // A plan with every step done needs nothing.
@@ -866,7 +867,7 @@ export class LiveTaskViews {
   if (step && step.id !== intent?.step) sources.push([`step ${step.id}`, `${step.label} ${step.detail}`]);
   for (const [basis, text] of sources) {
    const resources = textResources(text);
-   if (resources.length) return needOptions({ resources, basis, position, known, placed, items, frames, remembered, ...pearls });
+   if (resources.length) return needOptions({ resources, basis, position, known, placed, items, frames, ...pearls });
   }
   // A plan whose unmet outcome has no known source must not silently acquire a different equipment goal.
   if (step?.check) return null;

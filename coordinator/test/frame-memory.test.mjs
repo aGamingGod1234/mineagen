@@ -5,6 +5,7 @@ import { privateInputUrl, privateTest } from '../scripts/private-inputs.mjs';
 import { emptyKnown, evaluatePlanCheck, rememberPlanFacts, restoreKnown } from '../src/plan-checks.mjs';
 import { framesInView, needOptions, netherReadiness, obsidianOptions, portalAtHand, rememberedFrame } from '../src/need-sources.mjs';
 import { frameLine } from '../src/wake-body-facts.mjs';
+import { LiveTaskViews } from '../src/live-task-view.mjs';
 
 // memory.frameCells (on by default): a remembered portal frame keeps each block; a block out of sight is unknown, not gone.
 const ON = {}, OFF = { MINEAGEN_MEMORY_FRAME_CELLS: 'off' };
@@ -137,6 +138,26 @@ test('a sighting that does not add up keeps the old whole-row reading', () => {
  assert.equal(frameRow(known).cells, undefined);
 });
 
+test('a frame enlarged over its old top: the clear inside the new fit sees the old top gone and puts the old portal out', () => {
+ const known = emptyKnown();
+ rememberPlanFacts(known, look(all(), { lit: true }), ON);
+ // The top raised by one: a 2x4 fit at the same corner, whole, its inside (the old top included) clear and in view.
+ const tall = { ...CORNER, interior: [2, 4] };
+ rememberPlanFacts(known, look(all('obsidian', frameOf(tall)), { corner: tall, at: 2 }), ON);
+ assert.equal(frameRow(known).obsidian, 8);
+ assert.equal(frameRow(known).lit, false);
+ assert.ok(TOP.every(key => !frameRow(known).cells.includes(key)));
+ assert.equal(evaluatePlanCheck('frame:lit', look({}, { at: 3 }), known).ok, false);
+ // An inside cell out of view says nothing; one seen holding a block does.
+ const again = emptyKnown();
+ rememberPlanFacts(again, look(all(), { lit: true }), ON);
+ const partly = look(all('obsidian', frameOf(tall)), { corner: tall, at: 2, unseenInterior: 7 });
+ partly.sighted.portalFrames[0].blocked = [[10, 67, 20, 'dirt']];
+ rememberPlanFacts(again, partly, ON);
+ assert.equal(frameRow(again).obsidian, 9);
+ assert.ok(frameRow(again).cells.includes(TOP[1]) && !frameRow(again).cells.includes(TOP[0]));
+});
+
 test('a block seen gone while the frame is read under another fit still leaves the remembered frame', () => {
  for (const lit of [false, true]) {
  const known = emptyKnown();
@@ -145,7 +166,7 @@ test('a block seen gone while the frame is read under another fit still leaves t
  const tall = { ...CORNER, interior: [2, 4] }, tallCells = frameOf(tall);
  const seen = Object.fromEntries(tallCells.filter(key => FRAME.includes(key)).map(key => [key, 'obsidian']));
  seen[BOTTOM[1]] = 'air';
- rememberPlanFacts(known, look(seen, { corner: tall, at: 2 }), ON);
+ rememberPlanFacts(known, look(seen, { corner: tall, at: 2, unseenInterior: 8 }), ON);
  assert.equal(frameRow(known).obsidian, 9);
  assert.ok(!frameRow(known).cells.includes(BOTTOM[1]));
  assert.equal(known.frames.length, 2);
@@ -243,4 +264,27 @@ test('the obsidian options count what the remembered frame still needs; off, the
  assert.equal(rememberedFrame(away, old, OFF), null);
  assert.equal(options(away, old, OFF), needOptions({ resources: ['obsidian'], position: away.position, items: [], frames: [], cap: 4000 }));
  assert.match(options(away, old, OFF), /^obsidian: est\. minutes to 10 more frame obsidian from here/);
+});
+
+test('in the wake options, only Nether access goes into the remembered frame; obsidian to carry keeps its sources', async () => {
+ const step = (check, id = 'need', dependsOn = []) => ({ id, label: id, kind: 'milestone', status: 'pending', dependsOn, detail: '', evidence: null, check });
+ const record = { agentId: 'f1', currentGoal: 'beat the game.', goalRevision: 1 };
+ const seen = (o) => ({ ...o, player: { dead: false } });
+ // The live views read the process environment: hold the switch on (its default) for this test.
+ const before = process.env.MINEAGEN_MEMORY_FRAME_CELLS;
+ process.env.MINEAGEN_MEMORY_FRAME_CELLS = 'on';
+ try {
+ // Carried obsidian: a finished frame nearby does not put any in the inventory.
+ const carry = new LiveTaskViews();
+ carry.suggest(record.agentId, record.currentGoal, { steps: [step('has:minecraft:obsidian*10')] });
+ await carry.observe(record, seen(look(all())));
+ assert.match(carry.continuity(record).options ?? '', /^obsidian: est\. minutes to 10 more frame obsidian from here/);
+ // A frame step with one block seen gone: one more, for that frame.
+ const frame = new LiveTaskViews();
+ frame.suggest(record.agentId, record.currentGoal, { steps: [step('frame:10'), step('in:minecraft:the_nether', 'nether', ['need'])] });
+ await frame.observe(record, seen(look({ ...all(), [TOP[0]]: 'air' })));
+ assert.match(frame.continuity(record).options ?? '', /^\(step nether: Nether access[^)]*\) obsidian: est\. minutes to 1 more obsidian for the remembered frame .*cheapest first: frame in view /);
+ } finally {
+  if (before === undefined) delete process.env.MINEAGEN_MEMORY_FRAME_CELLS; else process.env.MINEAGEN_MEMORY_FRAME_CELLS = before;
+ }
 });
