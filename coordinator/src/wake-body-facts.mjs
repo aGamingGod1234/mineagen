@@ -190,10 +190,13 @@ export function castingLine(o, { goal = '' } = {}) {
 
 export const FRAME_LINE_BYTES = 560;
 
-/** The seen portal frame nearest completion (sighted.portalFrames), read back as cells; never a build order. */
-export function frameLine(o) {
+/**
+ * The seen portal frame nearest completion (sighted.portalFrames), read back as cells; never a build order. frames:
+ * those rows as memory holds them (need-sources framesInView), when the caller has memory.
+ */
+export function frameLine(o, frames = o?.sighted?.portalFrames) {
 	if (!live(o) || ['blocks', 'sighted'].some(section => o.continuity?.rememberedSections?.includes(section))) return null;
-	const f = Array.isArray(o.sighted?.portalFrames) ? o.sighted.portalFrames[0] : null;
+	const f = Array.isArray(frames) ? frames[0] : null;
 	if (!f || !Array.isArray(f.interior) || !Array.isArray(f.missing) || !Array.isArray(f.blocked)) return null;
 	const [w, h] = f.interior, alongX = f.axis === 'x';
 	const span = alongX ? `x${f.x}..${f.x + w - 1} y${f.y}..${f.y + h - 1} z${f.z}` : `x${f.x} y${f.y}..${f.y + h - 1} z${f.z}..${f.z + w - 1}`;

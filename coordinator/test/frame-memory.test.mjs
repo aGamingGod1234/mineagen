@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { privateInputUrl, privateTest } from '../scripts/private-inputs.mjs';
 import { emptyKnown, evaluatePlanCheck, rememberPlanFacts, restoreKnown } from '../src/plan-checks.mjs';
+import { framesInView, netherReadiness, obsidianOptions, portalAtHand } from '../src/need-sources.mjs';
+import { frameLine } from '../src/wake-body-facts.mjs';
 
 // memory.frameCells: a remembered portal frame keeps each block; a block out of sight is unknown, not gone.
 const ON = { MINEAGEN_MEMORY_FRAME_CELLS: 'on' }, OFF = {};
@@ -169,4 +171,41 @@ privateTest('recorded frame sightings: from the first full view the finished fra
  assert.deepEqual(on, { after: on.after, unmet: 0, disagree: 0 });
  // Without the switch the same game reads the finished frame short: the fault this switch removes.
  assert.ok(off.unmet > 0);
+});
+
+test('a portal at hand reads the remembered frame: a partial look at a finished frame with nothing held still completes it', () => {
+ for (const [environment, atHand] of [[ON, true], [OFF, false]]) {
+  const known = emptyKnown();
+  rememberPlanFacts(known, look(all()), environment);
+  const o = look(all('obsidian', [...BOTTOM, ...LEFT, ...RIGHT.slice(0, 2)]), { at: 2 });
+  o.inventory.items = [{ itemId: 'minecraft:flint_and_steel', count: 1 }];
+  rememberPlanFacts(known, o, environment);
+  assert.equal(portalAtHand(o, known, environment), atHand, JSON.stringify(environment));
+  // Nether facts follow the same reading: they come only once a portal is at hand.
+  assert.equal(netherReadiness(o, known, environment) !== null, atHand);
+  const site = obsidianOptions({ position: o.position, items: o.inventory.items, frames: framesInView(o, known, environment), cap: 4000 });
+  assert.match(site, atHand ? /frame 10\/10/ : /frame 7\/10/);
+  // The wake's frame line: the blocks out of view are the remembered obsidian, not missing ones.
+  const line = frameLine(o, framesInView(o, known, environment));
+  assert.match(line, atHand ? /obsidian 10\/10; complete, interior clear/ : /obsidian 7\/10; missing .* unseen/);
+ }
+});
+
+test('the frames in view keep a block seen gone short, and a remembered lit frame stays lit', () => {
+ const known = emptyKnown();
+ rememberPlanFacts(known, look(all()), ON);
+ rememberPlanFacts(known, look({ ...all(), [TOP[0]]: 'air' }, { at: 2 }), ON);
+ const glance = look(all('obsidian', BOTTOM), { at: 3 });
+ rememberPlanFacts(known, glance, ON);
+ assert.equal(framesInView(glance, known, ON)[0].obsidian, 9);
+ assert.equal(portalAtHand(glance, known, ON), false);
+ const lit = emptyKnown();
+ rememberPlanFacts(lit, look(all(), { lit: true }), ON);
+ const behind = look(all('obsidian', BOTTOM), { at: 2, unseenInterior: 6 });
+ rememberPlanFacts(lit, behind, ON);
+ assert.equal(framesInView(behind, lit, ON)[0].lit, true);
+ assert.equal(portalAtHand(behind, lit, ON), true);
+ // Off, or with no memory, the frames are this look's own rows.
+ assert.equal(framesInView(behind, lit, OFF), behind.sighted.portalFrames);
+ assert.equal(framesInView(behind, null, ON), behind.sighted.portalFrames);
 });

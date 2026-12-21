@@ -563,9 +563,9 @@ const FOOD = RESOURCES.find((row) => row.name === 'food').ids;
 const WORN = new Set(['head', 'chest', 'legs', 'feet']);
 
 /** No carried counts: they read as a checklist and sent the model away from a lit portal to gather. */
-export function netherReadiness(observation) {
+export function netherReadiness(observation, known = null, environment = process.env) {
 	const items = observation?.inventory?.items;
-	if (!Array.isArray(items) || !portalAtHand(observation)) return null;
+	if (!Array.isArray(items) || !portalAtHand(observation, known, environment)) return null;
 	const food = items.reduce((sum, item) => sum + (item?.count > 0 && item.itemId !== 'minecraft:wheat' && FOOD.test(short(item.itemId ?? '')) ? item.count : 0), 0);
 	const worn = items.filter((item) => WORN.has(item?.slot) && /_(helmet|chestplate|leggings|boots)$/.test(item.itemId ?? '')).length;
 	const gold = items.some((item) => WORN.has(item?.slot) && /^minecraft:golden_(helmet|chestplate|leggings|boots)$/.test(item.itemId ?? ''));
@@ -746,12 +746,30 @@ export function netherRouteOption({ observation = null, known = null, position =
 			: ' | option golden helmet: 5 gold ingots, 2 armour like iron, keeps ordinary piglins neutral; Nether gold ore gives 2-6 nuggets with any pickaxe (9 = 1 ingot), mined where no piglin is within 16');
 }
 
+/**
+ * The portal frames in view as memory holds them (switch memory.frameCells): a frame block out of sight keeps what was
+ * last seen there, so a partial look no longer reads a finished frame as short. Off, the frames as this look saw them.
+ */
+export function framesInView(observation, known = null, environment = process.env) {
+	const frames = Array.isArray(observation?.sighted?.portalFrames) ? observation.sighted.portalFrames : [];
+	if (!getSwitch('memory.frameCells', environment).value || !Array.isArray(known?.frames)) return frames;
+	const dimension = observation?.world?.dimension;
+	return frames.map((frame) => {
+		const kept = known.frames.find((row) => row?.dimension === dimension && row.x === frame?.x && row.y === frame?.y && row.z === frame?.z && row.axis === frame?.axis
+			&& (!Array.isArray(row.cells) || String(row.interior) === String(frame?.interior)));
+		if (!kept || !(kept.obsidian > (frame.obsidian ?? 0) || (kept.lit === true && frame.lit !== true))) return frame;
+		const cells = new Set(Array.isArray(kept.cells) ? kept.cells : []);
+		const missing = Array.isArray(frame.missing) ? frame.missing.filter((cell) => !cells.has(`${cell?.[0]},${cell?.[1]},${cell?.[2]}`)) : frame.missing;
+		return { ...frame, obsidian: Math.max(frame.obsidian ?? 0, kept.obsidian), lit: frame.lit === true || kept.lit === true, missing };
+	});
+}
+
 /** A Nether portal is at hand: a lit frame in view, or held plus framed obsidian completes one. */
-export function portalAtHand(observation) {
+export function portalAtHand(observation, known = null, environment = process.env) {
 	const items = observation?.inventory?.items;
 	if (!Array.isArray(items)) return false;
 	const obsidian = items.reduce((sum, item) => sum + (item?.itemId === 'minecraft:obsidian' && item.count > 0 ? item.count : 0), 0);
-	const frame = Array.isArray(observation?.sighted?.portalFrames) ? observation.sighted.portalFrames[0] : null;
+	const frame = framesInView(observation, known, environment)[0] ?? null;
 	const framed = Number.isFinite(frame?.obsidian) ? frame.obsidian : 0;
 	const needed = Number.isFinite(frame?.needed) ? frame.needed : 10;
 	return frame?.lit === true || obsidian + framed >= needed;

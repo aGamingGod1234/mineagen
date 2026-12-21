@@ -529,7 +529,7 @@ export const SWITCHES = Object.freeze([
 	// coordinator/src/plan-checks.mjs rememberPlanFacts: per observation that carries a portal frame sighting.
 	entry({ name: 'memory.frameCells', env: 'MINEAGEN_MEMORY_FRAME_CELLS', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
 		reason: 'Remembered portal frames keep each frame block: a block out of sight keeps what was last seen there, and only a block seen as air or another block lowers the count. Off, each sighting replaces the remembered frame, and a sighting counts only the obsidian in view. In 24 recorded full games 16 completed a frame, 8 of them unlit at the time; 6 of those 8 later read short (3 to 8 of 10) after a partial look, and in 1 the bot spent its last 40 minutes fetching obsidian for a frame it had finished, and never lit it.',
-		readers: ['coordinator/src/plan-checks.mjs rememberPlanFacts (per observation)'],
+		readers: ['coordinator/src/plan-checks.mjs rememberPlanFacts (per observation)', 'coordinator/src/need-sources.mjs framesInView (portalAtHand, netherReadiness, the obsidian options and the wake frame line, per view)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Recorded frame replay: from a frame\'s first full sighting it stays met through later partial views, a block seen removed still lowers it, and no sighting with every frame cell in view disagrees with memory; then default on.' } }),
 ]);
 
