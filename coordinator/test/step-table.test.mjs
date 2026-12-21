@@ -7,8 +7,8 @@ import path from 'node:path';
 import { readBatch, stepMinutes, stepTable, tableText } from '../../scripts/quality/step-table.mjs';
 
 const at = minute => minute === null ? null : { at: 1_797_000_000_000 + minute * 60_000, minute };
-function stage({ iron = 10, bucket = 20, flint = 30, nether = null, fortress = null, blaze = null, receipt = null, world = null, calls = 600 } = {}) {
-	return { measurementStatus: 'OBSERVED', game: { milestones: { iron_pickaxe: at(iron), bucket: at(bucket), flint_and_steel: at(flint), nether: at(nether), fortress: at(fortress), blaze_rod: at(blaze) },
+function stage({ iron = 10, bucket = 20, flint = 30, nether = null, fortress = null, blaze = null, pearl = null, receipt = null, world = null, calls = 600 } = {}) {
+	return { measurementStatus: 'OBSERVED', game: { milestones: { iron_pickaxe: at(iron), bucket: at(bucket), flint_and_steel: at(flint), nether: at(nether), fortress: at(fortress), blaze_rod: at(blaze), ender_pearl: at(pearl) },
 		portalLit: { receipt: at(receipt), world: at(world) }, modelUse: { calls } } };
 }
 
@@ -142,7 +142,7 @@ test('a game stopped once its question was answered is left out of "got past" fr
 		assert.deepEqual([table.stoppedAnswered, table.stoppedForStall], [1, 1]);
 		const text = tableText(table);
 		assert.match(text, /Stopped for a stall: 1 valid games/);
-		assert.match(text, /Stopped once their question was answered: 1 valid games/);
+		assert.match(text, /Stopped by their goal \(question answered or game won\): 1 valid games; left out of "got past" where they had not reached the next step \(Blaze rods 1\)/);
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -156,13 +156,61 @@ test('calls of attempts set aside by a stalled start are counted', async () => {
 		const second = path.join(dir, 'games', 'fresh-r1-main.stalled-2', 'raw');
 		await mkdir(second, { recursive: true });
 		const row = JSON.stringify({ event: 'native_model_call' });
-		await writeFile(path.join(second, 'quality-usage.jsonl.gz'), gzipSync(`${row}\n${row}\n{"event":"other"}\n`));
+		// Two loose rows, one call written twice (reconciled usage), and a row from before the goal started.
+		const call = id => JSON.stringify({ event: 'native_model_call', goalRevision: 1, modelCallId: id });
+		await writeFile(path.join(second, 'quality-usage.jsonl.gz'), gzipSync(`${row}\n${row}\n${call('c1')}\n${call('c1')}\n{"event":"native_model_call","goalRevision":0}\n{"event":"other"}\n`));
 		await writeFile(path.join(second, 'quality-usage.jsonl.1'), `${row}\n`);
 		await mkdir(path.join(dir, 'games', 'fresh-r1-main.stalled-3'), { recursive: true });
 		const [game] = readBatch(dir);
-		assert.deepEqual([game.calls, game.lastAttemptCalls, game.stalledAttempts, game.stalledWithoutCalls], [610, 600, 3, 1]);
+		assert.deepEqual([game.calls, game.lastAttemptCalls, game.stalledAttempts, game.stalledWithoutCalls], [611, 600, 3, 1]);
 		const table = stepTable([game]);
-		assert.equal(table.calls.total, 610);
+		assert.equal(table.calls.total, 611);
 		assert.match(tableText(table), /with 3 stalled-start attempts \(1 without usage records, not counted\)/);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a goal stop counts at a step only when the game reached the next one, whatever its prefix', async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'step-table-'));
+	try {
+		const dir = await batch(root, 'goal', [
+			// Pearls early from an enderman, then stopped on entering the Nether: not a miss at the Nether.
+			{ score: { known: true, deaths: 0, stopReason: 'QUESTION_ANSWERED: story/enter_the_nether' }, stage: stage({ world: 50, nether: 60, pearl: 40 }) },
+			{ score: { known: true, deaths: 0, stopReason: 'ENDED_EARLY:QUESTION_ANSWERED: story/enter_the_nether' }, stage: stage({ world: 50, nether: 60 }) },
+			{ score: { known: true, deaths: 0, stopReason: 'WALL_CLOCK_BUDGET' }, stage: stage({ world: 50, nether: 60, fortress: 80 }) },
+		]);
+		const table = stepTable(readBatch(dir));
+		const nether = table.rows.find(r => r.id === 'nether');
+		assert.deepEqual([nether.reached, nether.passed, nether.conversion, nether.answeredHere], [3, 1, 1, 2]);
+		// The answered games reached the portal and the Nether, so they count as getting past the portal.
+		assert.deepEqual(table.rows.find(r => r.id === 'portal_lit').conversion, 1);
+		assert.equal(table.stoppedAnswered, 2);
+		// The played-out game reached a fortress with no blaze rods: that is the first miss.
+		assert.equal(table.firstWeakStep, 'Fortress found');
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('deaths come from valid games only', async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'step-table-'));
+	try {
+		const dir = await batch(root, 'deaths', [
+			{ score: { known: true, deaths: 2, stopReason: 'WALL_CLOCK_BUDGET' }, stage: stage() },
+			{ score: { known: true, deaths: 5, stopReason: 'WALL_CLOCK_BUDGET' }, stage: { ...stage(), measurementStatus: 'INVALID' } },
+		]);
+		assert.equal(stepTable(readBatch(dir)).deaths, 2);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('each stop the scorer can keep valid has its place in the table', async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'step-table-'));
+	try {
+		const reasons = ['DRAGON_KILLED', 'verified goal completion', 'STALL: no progress for 20 min', 'spend cap reached: nightly cap 2900 model calls', 'WALL_CLOCK_BUDGET', null];
+		const dir = await batch(root, 'kinds', reasons.map(stopReason => ({ score: { known: true, deaths: 0, stopReason }, stage: stage() })));
+		const games = readBatch(dir);
+		assert.deepEqual(games.map(g => [g.answered, g.stall, g.cut]), [[true, false, false], [true, false, false], [false, true, false], [false, false, true], [false, false, false], [false, false, false]]);
+		const table = stepTable(games);
+		assert.deepEqual([table.stoppedAnswered, table.stoppedForStall, table.cutByCap], [2, 1, 1]);
+		// No game lit a portal: the 4 played-out games miss at flint and steel, the 2 won ones are left out there.
+		const flint = table.rows.find(r => r.id === 'flint_and_steel');
+		assert.deepEqual([flint.reached, flint.passed, flint.answeredHere, flint.conversion], [6, 0, 2, 0]);
 	} finally { await rm(root, { recursive: true, force: true }); }
 });

@@ -17,10 +17,14 @@
 //   late in the window had little time to be passed, so read a low conversion beside its median minute. Only the next
 //   step is checked: a game that skips one (the Nether with no bucket, through obsidian mined with a diamond pickaxe)
 //   reads as a miss at the step before it.
-// - A game stopped once its question was answered (a plan's stopWhen, QUESTION_ANSWERED) never played past its last
-//   reached step, so it is left out of "got past" from that step on; it still counts as reaching what it reached.
-//   Stall stops count as misses, as in the batch; the table says how many games stopped for a stall.
-// - Model calls: each game's own usage records (stage-score game.modelUse.calls, one per model call), every game
+// - A game its goal stopped (a plan's stopWhen answered its question, QUESTION_ANSWERED, or the game was won) never
+//   played on to the steps it had not reached: as in scoreGame, those are unobserved, not misses. Such a game counts
+//   toward "got past" at a step only when it reached the next step; otherwise it is left out of that step's conversion
+//   (the table says how many per step). What it reached still counts as reached.
+// - Stall stops count as misses, as in the batch; the table says how many games stopped for a stall. Spend-cap stops
+//   are valid and their unreached steps misses, as in the batch; the table says how many the cap cut short.
+// - Model calls: each game's own usage records (stage-score game.modelUse.calls, one per model call; read from a usage
+//   journal, one per modelCallId and goal revision 1 or later, as the scorer and long-run.mjs count them), every game
 //   counted, valid or not, since every call was spent, with the attempts a stalled start set aside (games/ID.stalled-N).
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
@@ -46,7 +50,11 @@ export const STEPS = [
 export const WEAK_BELOW = 0.8;
 
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'));
-/** Model calls of one game folder: its stage score's count, else the native_model_call rows of its usage journals. */
+/**
+ * Model calls of one game folder: its stage score's count, else its usage journals' native_model_call rows counted as
+ * the scorer counts them: a provider writes a call's row again once its usage is reconciled (same modelCallId), so one
+ * call per id, a row without an id one call; rows before the goal started (goalRevision 0) are not the game's.
+ */
 function folderCalls(dir) {
 	const file = path.join(dir, 'report', 'stage-score.json');
 	try { const calls = readJson(file).game?.modelUse?.calls; if (Number.isFinite(calls)) return calls; } catch {}
@@ -54,13 +62,19 @@ function folderCalls(dir) {
 	if (!existsSync(raw)) return null;
 	const journals = readdirSync(raw).filter(name => /^quality-usage\.jsonl(\.\d+)?(\.gz)?$/.test(name));
 	if (!journals.length) return null;
-	let calls = 0;
+	const ids = new Set();
+	let loose = 0;
 	for (const name of journals) {
 		const bytes = readFileSync(path.join(raw, name));
-		const text = (name.endsWith('.gz') ? gunzipSync(bytes) : bytes).toString('utf8');
-		calls += text.split('\n').filter(line => line.includes('"native_model_call"')).length;
+		for (const line of (name.endsWith('.gz') ? gunzipSync(bytes) : bytes).toString('utf8').split('\n')) {
+			if (!line.includes('"native_model_call"')) continue;
+			let row;
+			try { row = JSON.parse(line); } catch { continue; }
+			if (row?.event !== 'native_model_call' || (row.goalRevision !== undefined && !(row.goalRevision >= 1))) continue;
+			if (row.modelCallId != null) ids.add(row.modelCallId); else loose++;
+		}
 	}
-	return calls;
+	return ids.size + loose;
 }
 /** The attempts a stalled start set aside for one game: games/ID.stalled-N folders. */
 function stalledAttempts(dir, id) {
@@ -115,7 +129,7 @@ export function readBatch(dir) {
 			minutes: valid ? stepMinutes(stage) : null, calls: Number.isFinite(calls) ? calls : null,
 			deaths: valid && Number.isFinite(score.deaths) ? score.deaths : null,
 			// run-long's own cap writes SPEND_CAP; a round runner's operator stop writes "spend cap reached: ...".
-			cut: valid && kind === 'cap', stall: valid && kind === 'stall', answered: valid && String(score.stopReason ?? '').replace(/^ENDED_EARLY:/, '').startsWith('QUESTION_ANSWERED'),
+			cut: valid && kind === 'cap', stall: valid && kind === 'stall', answered: valid && kind === 'goal',
 			stalledAttempts: stalled.length, stalledWithoutCalls: stalled.filter(n => !Number.isFinite(n)).length, lastAttemptCalls: Number.isFinite(lastCalls) ? lastCalls : null,
 			playedMinutes: score?.playedMinutes ?? null };
 	});
@@ -124,13 +138,11 @@ export function readBatch(dir) {
 /** The table over valid games: per step, reached, got past (reached the next step too) and conversion. */
 export function stepTable(games) {
 	const valid = games.filter(game => game.valid);
-	// An answered game stopped at its last reached step: from there on it had no chance to get past.
-	const lastReached = game => STEPS.reduce((last, { id }, i) => game.minutes[id] !== null ? i : last, -1);
-	const openUntil = new Map(valid.map(game => [game, game.answered ? lastReached(game) : Infinity]));
 	const rows = STEPS.map(({ id, label }, i) => {
 		const next = STEPS[i + 1]?.id;
 		const reachedBy = valid.filter(game => game.minutes[id] !== null);
-		const judged = reachedBy.filter(game => i < openUntil.get(game));
+		// A game its goal stopped never played on to a step it had not reached: unobserved there, not a miss.
+		const judged = reachedBy.filter(game => !game.answered || !next || game.minutes[next] !== null);
 		const passed = next ? judged.filter(game => game.minutes[next] !== null).length : null;
 		return { id, label, reached: reachedBy.length, passed, answeredHere: reachedBy.length - judged.length,
 			conversion: next && judged.length ? passed / judged.length : null, medianMinute: median(reachedBy.map(game => game.minutes[id])) };
@@ -162,7 +174,10 @@ export function tableText(table) {
 	];
 	if (table.cutByCap) lines.push(`Cut short by the spend cap: ${table.cutByCap} valid games.`);
 	if (table.stoppedForStall) lines.push(`Stopped for a stall: ${table.stoppedForStall} valid games (counted as misses).`);
-	if (table.stoppedAnswered) lines.push(`Stopped once their question was answered: ${table.stoppedAnswered} valid games (left out of "got past" from their last reached step).`);
+	if (table.stoppedAnswered) {
+		const out = table.rows.filter(row => row.answeredHere).map(row => `${row.label} ${row.answeredHere}`).join(', ');
+		lines.push(`Stopped by their goal (question answered or game won): ${table.stoppedAnswered} valid games; left out of "got past" where they had not reached the next step${out ? ` (${out})` : ''}.`);
+	}
 	for (const game of table.invalid) lines.push(`Not counted: ${game.night}/${game.id}: ${game.why}`);
 	return lines.join('\n') + '\n';
 }
