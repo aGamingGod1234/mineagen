@@ -1755,6 +1755,29 @@ for (const [name, harm, reasonCode, said] of [
 	});
 }
 
+// A background job whose mob stops the model owns (skill-jobs.mjs skills.modelOwnsJobStops): a hostile seen between
+// legs wakes the model through ownStop and the run goes on, as a leg's own HOSTILE_NEAR does; an unowned one still ends it.
+test('the gravel re-break goes on past a hostile the model owns, and still hands back on one it does not', async () => {
+	for (const owned of [true, false]) {
+		const body = simulatedBody({ start: { iron_ingot: 1 } });
+		const observe = body.observe;
+		const placed = () => body.calls.filter(([type, args]) => type === 'place_block' && /gravel/.test(args.itemId)).length;
+		const skeleton = { uuid: 's', type: 'minecraft:skeleton', distance: 12, targeting: true, signals: ['targeting'] };
+		body.observe = async () => { const o = await observe(); return placed() >= 1 ? { ...o, player: { ...o.player, threats: [skeleton] } } : o; };
+		const asked = [];
+		body.ownStop = (kind, fact, code) => { asked.push([kind, code, fact]); return owned; };
+		const result = await runObtain({ item: 'flint_and_steel', count: 1 }, body, { now: (() => { let t = 0; return () => (t += 100); })() });
+		assert.ok(asked.some(([kind, code, fact]) => kind === 'danger' && code === 'HOSTILE_NEAR' && /skeleton 12 blocks away/.test(fact)), JSON.stringify(asked));
+		if (owned) {
+			assert.notEqual(result.reasonCode, 'DANGER', JSON.stringify(result));
+			assert.ok(placed() >= 2, `the re-break went on: ${placed()} gravel placed`);
+		} else {
+			assert.equal(result.reasonCode, 'DANGER', JSON.stringify(result));
+			assert.equal(placed(), 1);
+		}
+	}
+});
+
 test('script-first r2 seed 8: gravel gather could not take goes out of find\'s gravel sightings for the next obtain call', async () => {
 	for (const [reasonCode, marked] of [['PATH_BLOCKED', true], ['NO_TARGET', true], ['HOSTILE_NEAR', false], ['LOW_HEALTH', false]]) {
 		const body = simulatedBody({ start: { stone_pickaxe: 1 } });

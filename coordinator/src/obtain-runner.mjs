@@ -517,6 +517,12 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		}
 		return result;
 	};
+	// A hostile seen between legs: a background job whose stops the model owns (skill-jobs.mjs) wakes the model and goes
+	// on, as for a leg's HOSTILE_NEAR; otherwise the hostile ends the run as danger.
+	const hostileStop = (o) => {
+		const why = hostileOn(o);
+		return why !== null && rawBody.ownStop?.('danger', `HOSTILE_NEAR: ${why}`, 'HOSTILE_NEAR', why) === true ? null : why;
+	};
 	// The last cells the body stood in (feet), newest last: where a table or furnace surely fits.
 	const trail = [];
 	// The last place the body stood out of the water: the way back out once a bucket is filled.
@@ -1069,7 +1075,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	const moveOff = async (need) => {
 		const ore = need.blocks?.some((block) => ORE_BLOCKS.test(block));
 		const o = await body.observe();
-		danger ??= bodyDanger(o) ?? hostileOn(o);
+		danger ??= bodyDanger(o) ?? hostileStop(o);
 		if (body.interrupted() || body.stopped()) return;
 		if (ore && origin && (o.player?.underWater === true || o.player?.inWater === true)) {
 			step('out of the water first: back up the way the body came');
@@ -1194,7 +1200,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				if (body.interrupted() || body.stopped()) return 'stopped';
 				const after = await body.observe();
 				counts = heldCounts(after);
-				danger ??= bodyDanger(after) ?? hostileOn(after);
+				danger ??= bodyDanger(after) ?? hostileStop(after);
 				if (danger !== null) return 'stopped';
 				if (Number.isFinite(after?.player?.health) && after.player.health <= LOW_HEALTH) return why;
 				if (heldOf(need.accept.join('|'), counts, index) >= total) return null;
@@ -1221,12 +1227,12 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (!where && budget.lastSearch?.reasonCode === 'OBTAIN_APPROACH_FLOODED') {
 			// A remembered flood cannot authorize the same approach: require fresh evidence that it changed before selecting the ore again.
 			const before = await body.observe();
-			danger ??= bodyDanger(before) ?? hostileOn(before);
+			danger ??= bodyDanger(before) ?? hostileStop(before);
 			if (body.interrupted() || body.stopped()) return 'relocation stopped';
 			const moved = await moveOff(need);
 			if (body.interrupted() || body.stopped()) return 'relocation stopped';
 			const fresh = await body.observe();
-			danger ??= bodyDanger(fresh) ?? hostileOn(fresh);
+			danger ??= bodyDanger(fresh) ?? hostileStop(fresh);
 			if (body.interrupted() || body.stopped()) return 'relocation stopped';
 			if (moved?.state !== 'SUCCEEDED' || approaches.length > 0) {
 				approachStop = { reasonCode: TOOL_STOPS.has(moved?.reasonCode) ? moved.reasonCode : 'OBTAIN_STUCK',
@@ -1584,7 +1590,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		for (let attempt = 0; attempt < 24; attempt++) {
 			if (danger !== null || body.interrupted() || body.stopped()) return 'stopped';
 			const o = await body.observe();
-			danger ??= bodyDanger(o) ?? hostileOn(o);
+			danger ??= bodyDanger(o) ?? hostileStop(o);
 			if (danger !== null) return 'stopped';
 			const health = o?.player?.health;
 			if (Number.isFinite(health) && health <= LOW_HEALTH) return `health ${health}: stopped breaking ${block}`;
