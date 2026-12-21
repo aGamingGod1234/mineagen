@@ -256,7 +256,10 @@ test('a stop that gives up waiting leaves the job\'s end to wake the model, and 
 		const h = harness({ stopWaitMs: 20 });
 		const op = pending();
 		const receipt = await h.jobs.start({}, RECORD, OBTAIN, op.operation);
-		await assert.rejects(h.jobs.gate({ tool: { kind: 'cancel_action', actionId: receipt.jobId, goalRevision: 1 } }, RECORD), (error) => error.code === 'NATIVE_ACTION_IN_PROGRESS' && /still stopping/.test(error.message));
+		// The stop's wait timer is unref'd (it must not hold a stopping coordinator open); this keeps the test's loop alive.
+		const alive = setInterval(() => {}, 1_000);
+		try { await assert.rejects(h.jobs.gate({ tool: { kind: 'cancel_action', actionId: receipt.jobId, goalRevision: 1 } }, RECORD), (error) => error.code === 'NATIVE_ACTION_IN_PROGRESS' && /still stopping/.test(error.message)); }
+		finally { clearInterval(alive); }
 		assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', ''), true, 'the job\'s mob stops are the model\'s again');
 		op.release({ state: 'INTERRUPTED', reasonCode: 'JOB_STOPPED' });
 		await eventually(() => h.events.some(({ event }) => event === JOB_ENDED_EVENT));
