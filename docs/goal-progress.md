@@ -76,7 +76,7 @@ The 22 Dec row is the first nightly round: 4 games on 4 fresh random worlds with
 - 2 lit a portal, at minutes 128 and 141, and 1 went through, at minute 132. The other 2 held flint and steel for about two hours without lighting a portal.
 - There were 3 deaths: a 37-block fall and a zombie in the Overworld, and a fall in the Nether 5 minutes after the one game went through; that game lost its diamond pickaxe and iron armour there.
 
-No gap passes the noise rule, and with 4 games none could against these rounds: even 4 of 4 in the Nether against 4 of 10 would give p = 0.09. Against the 20 Dec afternoon round, the Nether count is 1 of 4 against 4 of 10, p = 1.0; against the evening round, 1 of 4 against 4 of 6, p = 0.52. The model refused 0 calls.
+No gap passes the noise rule; the closest is the portal, 2 of 4 against 5 of 6 in the evening round, p = 0.50. With 4 games the Nether count could not pass against either round: the most extreme results, 4 of 4 against the afternoon's 4 of 10 or 0 of 4 against the evening's 4 of 6, give p = 0.08. Against the 20 Dec afternoon round, the Nether count is 1 of 4 against 4 of 10, p = 1.0; against the evening round, 1 of 4 against 4 of 6, p = 0.52. The model refused 0 calls.
 
 Where things stand:
 
