@@ -410,8 +410,9 @@ test('gate seed 1 scripted: an ore in reach but behind a block is dug to and min
 const ticking = () => { let t = 0; return () => (t += 100); };
 
 // A background job whose mob stops the model owns (skill-jobs.mjs skills.modelOwnsJobStops): a zombie that stops the
-// vein (one behind a fence, say) says nothing about the ore, which is mined on the next round, not tunnelled away from.
-test('an ore whose vein a hostile the model owns stopped stays a pick: mined again, no tunnel off to new ground', async () => {
+// vein (one behind a fence, say) says nothing about the ore, which is mined on the next round, not tunnelled away from;
+// five such stops in a row are no five tries at iron either (the need's limit), so obtain does not give up on ore in view.
+test('an ore whose vein a hostile the model owns stopped stays a pick: mined again, no tunnel off, no tries spent', async () => {
 	for (const owned of [true, false]) {
 		const body = simulatedBody({ start: { stone_pickaxe: 1, furnace: 1, crafting_table: 1, stick: 2, oak_planks: 8 } });
 		const observe = body.observe;
@@ -422,7 +423,7 @@ test('an ore whose vein a hostile the model owns stopped stays a pick: mined aga
 		body.mine = async (args) => {
 			if (!args.vein) return mine(args);
 			veins.push(`${args.x},${args.y},${args.z}`);
-			if (veins.length === 1) { body.calls.push(['mine', args]); return { state: 'FAILED', reasonCode: 'HOSTILE_NEAR', message: 'minecraft:zombie at 4 blocks' }; }
+			if (veins.length <= 5) { body.calls.push(['mine', args]); return { state: 'FAILED', reasonCode: 'HOSTILE_NEAR', message: 'minecraft:zombie at 4 blocks' }; }
 			return mine(args);
 		};
 		body.ownStop = () => owned;

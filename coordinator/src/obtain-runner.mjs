@@ -508,6 +508,8 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	let quarry = null;
 	// Leg results whose danger stop the model owned (the run went on): they say nothing about the place they stopped at.
 	const ownedStops = new WeakSet();
+	// The last mine stopped by a mob stop the model owned: that round is not one of the need's tries.
+	let ownedMine = false;
 	const seen = async (promise) => {
 		const result = await promise;
 		if (result?.state === 'RUNNING' && typeof result.actionId === 'string') running = result;
@@ -1373,6 +1375,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					step(`climb back out of the pocket to y${Math.floor(level)}`);
 					await act('dig_to', { pattern: 'stairs_up', y: Math.floor(level), maxBlocks: 12, throughCaves: 'small', timeoutMs: 30_000 });
 				}
+				ownedMine = ownedStops.has(mined);
 				return mined?.state === 'SUCCEEDED' ? null : `mine ${bare(where.blockId)}: ${mined?.reasonCode ?? 'failed'}`;
 			}
 		} else if (at && !where.dug && flatDistance(at, where) > 8) {
@@ -2056,12 +2059,14 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		const together = plan.needs.filter((other) => other.kind === need.kind && !other.tool && (other.blocks.some((block) => need.blocks.includes(block)) || other.mobs.some((mob) => need.mobs.includes(mob))));
 		const merged = together.length < 2 ? need : { ...need, count: together.reduce((sum, other) => sum + other.count, 0),
 			accept: [...new Set([...need.accept, ...together.flatMap((other) => other.accept)])], blocks: [...new Set([...need.blocks, ...together.flatMap((other) => other.blocks)])] };
+		ownedMine = false;
 		const why = await gatherNeed(merged);
 		if (capacityStop === null && noSurface !== null && danger === null && !rawBody.interrupted()) return end('FAILED', 'NO_SOURCE', noSurface);
 		if (why !== null) {
 			failures.set(`why:${need.accept[0]}`, why);
 			step(why);
-			fail(needKey(need));
+			// A mob the model owned stopped the mine: the ore is still a pick (seen above), and this round is no try at it.
+			if (!ownedMine) fail(needKey(need));
 			if (!triesLeft(need)) for (const source of [...(need.blocks ?? []), ...(need.mobs ?? [])]) spent.add(source);
 		}
 	}
