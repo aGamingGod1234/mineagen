@@ -527,10 +527,10 @@ export const SWITCHES = Object.freeze([
 		readers: ['coordinator/src/skill-jobs.mjs SkillJobs.start (per obtain or find call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Paired full games with skills.backgroundJobs on, this on against off: deaths to mobs and at night no higher and obtain and find time per item no worse; then default on.' } }),
 	// coordinator/src/plan-checks.mjs rememberPlanFacts: per observation that carries a portal frame sighting.
-	entry({ name: 'memory.frameCells', env: 'MINEAGEN_MEMORY_FRAME_CELLS', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+	entry({ name: 'memory.frameCells', env: 'MINEAGEN_MEMORY_FRAME_CELLS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Remembered portal frames keep each frame block: a block out of sight keeps what was last seen there, and only a block seen as air or another block lowers the count. Off, each sighting replaces the remembered frame, and a sighting counts only the obsidian in view. In 24 recorded full games 16 completed a frame, 8 of them unlit at the time; 6 of those 8 later read short (3 to 8 of 10) after a partial look, and in 1 the bot spent its last 40 minutes fetching obsidian for a frame it had finished, and never lit it.',
-		readers: ['coordinator/src/plan-checks.mjs rememberPlanFacts (per observation)', 'coordinator/src/need-sources.mjs framesInView (portalAtHand, netherReadiness, the obsidian options and the wake frame line, per view)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'Recorded frame replay: from a frame\'s first full sighting it stays met through later partial views, a block seen removed still lowers it, and no sighting with every frame cell in view disagrees with memory; then default on.' } }),
+		readers: ['coordinator/src/plan-checks.mjs rememberPlanFacts (per observation)', 'coordinator/src/need-sources.mjs framesInView (portalAtHand, netherReadiness, the obsidian options and the wake frame line, per view)', 'coordinator/src/need-sources.mjs rememberedFrame (the obsidian options, per view)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 22 Dec, after the recorded replay card (a finished frame stayed whole on 9 of 9 later looks, 0 of 60 sightings disagreed) and replay of every recorded game with a finished unlit frame. Make permanent once nightly games with it on show no frame read short while the bot held flint and steel by it, and no broken frame read whole.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

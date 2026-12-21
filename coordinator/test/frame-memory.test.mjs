@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { privateInputUrl, privateTest } from '../scripts/private-inputs.mjs';
 import { emptyKnown, evaluatePlanCheck, rememberPlanFacts, restoreKnown } from '../src/plan-checks.mjs';
-import { framesInView, netherReadiness, obsidianOptions, portalAtHand } from '../src/need-sources.mjs';
+import { framesInView, needOptions, netherReadiness, obsidianOptions, portalAtHand, rememberedFrame } from '../src/need-sources.mjs';
 import { frameLine } from '../src/wake-body-facts.mjs';
 
-// memory.frameCells: a remembered portal frame keeps each block; a block out of sight is unknown, not gone.
-const ON = { MINEAGEN_MEMORY_FRAME_CELLS: 'on' }, OFF = {};
+// memory.frameCells (on by default): a remembered portal frame keeps each block; a block out of sight is unknown, not gone.
+const ON = {}, OFF = { MINEAGEN_MEMORY_FRAME_CELLS: 'off' };
 const T0 = 1_800_000_000_000, OW = 'minecraft:overworld';
 // A 2x3 opening along x with its low inside corner at (10, 64, 20): 10 frame blocks.
 const CORNER = { x: 10, y: 64, z: 20, axis: 'x', interior: [2, 3] };
@@ -138,8 +138,9 @@ test('a sighting that does not add up keeps the old whole-row reading', () => {
 });
 
 test('a block seen gone while the frame is read under another fit still leaves the remembered frame', () => {
+ for (const lit of [false, true]) {
  const known = emptyKnown();
- rememberPlanFacts(known, look(all()), ON);
+ rememberPlanFacts(known, look(all(), { lit }), ON);
  // A 2x4 fit on the same bottom row shares the bottom and the lower sides; it sees a bottom block as air.
  const tall = { ...CORNER, interior: [2, 4] }, tallCells = frameOf(tall);
  const seen = Object.fromEntries(tallCells.filter(key => FRAME.includes(key)).map(key => [key, 'obsidian']));
@@ -148,6 +149,11 @@ test('a block seen gone while the frame is read under another fit still leaves t
  assert.equal(frameRow(known).obsidian, 9);
  assert.ok(!frameRow(known).cells.includes(BOTTOM[1]));
  assert.equal(known.frames.length, 2);
+ // A broken block puts a lit portal out: the frame no longer passes as lit or as 10 obsidian.
+ assert.equal(frameRow(known).lit, false, `lit ${lit}`);
+ assert.equal(evaluatePlanCheck('frame:lit', look({}, { at: 3 }), known).ok, false);
+ assert.equal(met(known, look({}, { at: 3 })).ok, false);
+ }
 });
 
 // A recorded game (private archive): the bot finished a 2x3 frame, then looked at it from beside and above until it left.
@@ -208,4 +214,33 @@ test('the frames in view keep a block seen gone short, and a remembered lit fram
  // Off, or with no memory, the frames are this look's own rows.
  assert.equal(framesInView(behind, lit, OFF), behind.sighted.portalFrames);
  assert.equal(framesInView(behind, null, ON), behind.sighted.portalFrames);
+});
+
+test('the obsidian options count what the remembered frame still needs; off, the line is the new-frame line it was', () => {
+ const options = (o, known, environment) => needOptions({ resources: ['obsidian'], position: o.position, items: o.inventory.items,
+  frames: framesInView(o, known, environment), remembered: rememberedFrame(o, known, environment), cap: 4000 });
+ const known = emptyKnown();
+ rememberPlanFacts(known, look(all()), ON);
+ // Walked away: no frame in view at all.
+ const away = { ...look({}, { at: 2 }), position: { x: 40, y: 64, z: 60 }, sighted: { portalFrames: [] } };
+ assert.match(options(away, known, ON), /^obsidian: none more needed: the remembered frame .*@10,64,20 has 10\/10/);
+ assert.doesNotMatch(options(away, known, ON), /more frame obsidian|a new frame/);
+ // One block seen gone: one more, for that frame, and its row ranks first ahead of any new-frame option.
+ rememberPlanFacts(known, look({ ...all(), [TOP[0]]: 'air' }, { at: 3 }), ON);
+ const short = options(away, known, ON);
+ assert.match(short, /^obsidian: est\. minutes to 1 more obsidian for the remembered frame .*@10,64,20 \(9\/10; a new frame elsewhere needs 10\) from here/);
+ assert.match(short, /cheapest first: remembered frame /);
+ // One obsidian held fills it.
+ const holding = { ...away, inventory: { items: [{ itemId: 'minecraft:obsidian', count: 1 }] } };
+ assert.match(options(holding, known, ON), /^obsidian: none more needed: .* has 9\/10, the 1 held complete it/);
+ // A lit frame is not one the obsidian goes to.
+ const lit = emptyKnown();
+ rememberPlanFacts(lit, look(all(), { lit: true }), ON);
+ assert.equal(rememberedFrame(away, lit, ON), null);
+ // Off: no remembered frame, and the line is exactly the line without one.
+ const old = emptyKnown();
+ rememberPlanFacts(old, look(all()), OFF);
+ assert.equal(rememberedFrame(away, old, OFF), null);
+ assert.equal(options(away, old, OFF), needOptions({ resources: ['obsidian'], position: away.position, items: [], frames: [], cap: 4000 }));
+ assert.match(options(away, old, OFF), /^obsidian: est\. minutes to 10 more frame obsidian from here/);
 });

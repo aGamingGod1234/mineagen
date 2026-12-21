@@ -13,7 +13,7 @@ import { composeContinuityHeader, dependentChain, inventoryEffect, rememberResul
 import { boundPlacements, functionalPlacement, placementAt, placementCellsInDimension, placementsForItems, prunePlacements, relevantPlacement, samePlacementBlock } from './plan-placement-memory.mjs';
 import { armorMaterialNeed, chainText, howtoChain, howtoHeldRecipe, howtoHoldings, howtoTopic } from './howto.mjs';
 import { fortressSearchOption } from './nether-regions.mjs';
-import { NETHER_OPTIONS_BYTES, SOURCE_BLOCKS, bedSpawnOption, descentRespawnFact, framesInView, knownLine, needOptions, needResources, netherReadiness, netherRouteOption, pearlHuntLine, pearlOptions, pearlSourceInView, pearlTarget, pearlsWanted, pickaxeTier, portalAtHand, progressionGoal, routeGoal, textResources } from './need-sources.mjs';
+import { NETHER_OPTIONS_BYTES, SOURCE_BLOCKS, bedSpawnOption, descentRespawnFact, framesInView, knownLine, needOptions, needResources, netherReadiness, netherRouteOption, pearlHuntLine, pearlOptions, pearlSourceInView, pearlTarget, pearlsWanted, pickaxeTier, portalAtHand, progressionGoal, rememberedFrame, routeGoal, textResources } from './need-sources.mjs';
 import { VILLAGE_POI, headingOf, sightingKind } from './search-coverage.mjs';
 import { FOOD_FLOOR_DESCENT, foodStockHandback, portalDeathMark, portalSearchStock, routeLine, skillFitsLine, woodStockHandback } from './skill-fits.mjs';
 import { KIT_ITEMS } from './end-readiness.mjs';
@@ -830,7 +830,7 @@ export class LiveTaskViews {
   const step = firstUnfinished(state), { position, known, placed } = memory;
   // Held items and a frame in view feed the obsidian estimates.
   const items = Array.isArray(state.observation?.inventory?.items) ? state.observation.inventory.items : [];
-  const frames = framesInView(state.observation, state.known);
+  const frames = framesInView(state.observation, state.known), remembered = rememberedFrame(state.observation, state.known);
   // A checked dimension milestone names access, not a mandatory next pickaxe tier. These are alternative sources
   // for the authored requirement; the model still chooses its route and preparation.
   const nether = (candidate) => {
@@ -839,7 +839,7 @@ export class LiveTaskViews {
    if (check.any || !check.terms.some(t => t.ok === false && ['in', 'visited'].includes(t.type) && t.id === 'minecraft:the_nether')) return null;
    // A frame also needs a light: without flint and steel or a fire charge, flint is the missing ingredient.
    const lit = (state.observation?.inventory?.items ?? []).some(item => ['minecraft:flint_and_steel', 'minecraft:fire_charge'].includes(item?.itemId) && item.count > 0);
-   const sources = needOptions({ resources: lit ? ['obsidian'] : ['obsidian', 'flint'], basis: `step ${candidate.id}: Nether access; casting needs no diamond pick`, position, known, placed, items, frames, cap: NETHER_OPTIONS_BYTES });
+   const sources = needOptions({ resources: lit ? ['obsidian'] : ['obsidian', 'flint'], basis: `step ${candidate.id}: Nether access; casting needs no diamond pick`, position, known, placed, items, frames, remembered, cap: NETHER_OPTIONS_BYTES });
    const kit = netherReadiness(state.observation, state.known) ?? (portalAtHand(state.observation, state.known) ? null : descentRespawnFact({ position, placed, items }));
    return kit === null ? sources : `${sources} | ${kit}`;
   };
@@ -854,7 +854,7 @@ export class LiveTaskViews {
   if (kitAccess) return kitAccess;
   const ids = step && step.status !== 'complete' ? stepNeeds(step, state).filter(Boolean).map(need => need.id) : [];
   const pearls = { observation: deadSample(state.observation) ? null : state.observation, pearls: pearlTarget(step?.check) };
-  if (ids.length) return needOptions({ ids, chainKey: requirementChain(step, state, { counted: true })?.key ?? null, position, known, placed, items, frames, ...pearls });
+  if (ids.length) return needOptions({ ids, chainKey: requirementChain(step, state, { counted: true })?.key ?? null, position, known, placed, items, frames, remembered, ...pearls });
   const access = nether(step) ?? (stage ? openNether() : null);
   if (access) return access;
   // A plan with every step done needs nothing.
@@ -866,7 +866,7 @@ export class LiveTaskViews {
   if (step && step.id !== intent?.step) sources.push([`step ${step.id}`, `${step.label} ${step.detail}`]);
   for (const [basis, text] of sources) {
    const resources = textResources(text);
-   if (resources.length) return needOptions({ resources, basis, position, known, placed, items, frames, ...pearls });
+   if (resources.length) return needOptions({ resources, basis, position, known, placed, items, frames, remembered, ...pearls });
   }
   // A plan whose unmet outcome has no known source must not silently acquire a different equipment goal.
   if (step?.check) return null;
