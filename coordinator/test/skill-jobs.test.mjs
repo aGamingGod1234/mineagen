@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AgentRegistry } from '../src/agent-registry.mjs';
+import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { EPISODE_GAP_MS, JOB_DANGER_EVENT, JOB_ENDED_EVENT, JOB_NIGHT_EVENT, JOB_RESULT_BYTES, MAX_DANGER_STOPS, SkillJobs, jobResultView, mobStop } from '../src/skill-jobs.mjs';
 import { protectedNativeWake } from '../src/native-wake-events.mjs';
@@ -630,5 +631,47 @@ test('game: a new goal ends a running job: its leg is cut, no more legs, no job 
 			assert.equal(await wakeFor(game, 'skill_job_ended'), null);
 			assert.equal(await wakeFor(game, 'skill_job_danger'), null);
 		} finally { await game.stop(); }
+	});
+});
+
+// The portal stock habit (system1/habits.mjs) turns a walk into the lit portal into its own obtain, and reads that
+// obtain's end: it must stay a blocking call with background jobs on, whether the walk came as an order or with after.
+test('runtime: a habit\'s turned obtain stays blocking with jobs on, as an order and after a predecessor', async () => {
+	await withSwitches({ jobs: true }, async () => {
+		const before = process.env.MINEAGEN_PORTAL_STOCK_GATE;
+		delete process.env.MINEAGEN_PORTAL_STOCK_GATE;
+		const record = { agentId: 'stock-gate', provider: 'codex', model: 'm', reasoningEffort: 'low', goalRevision: 1 };
+		const portal = { dimension: 'minecraft:overworld', x: 104, y: 64, z: 695, lit: true };
+		const sample = () => ({ ready: true, observedAtEpochMs: Date.now(), world: { worldId: 'w', dimension: 'minecraft:overworld' },
+			player: { x: 110.5, y: 64, z: 695.5, health: 20, foodLevel: 20, skyOpen: true, onGround: true }, position: { x: 110.5, y: 64, z: 695.5 },
+			inventory: { selectedSlot: 0, items: [{ itemId: 'minecraft:iron_sword', slot: 0, count: 1 }, { itemId: 'minecraft:cooked_beef', slot: 1, count: 8 }] }, blocks: [], items: [], entities: [] });
+		const stock = { line: 'usual next step: obtain cooked_porkchop count 9 before entering the portal', item: 'cooked_porkchop', count: 9, portals: [portal], worldId: 'w', deaths: 0 };
+		let runtime, n = 0;
+		runtime = new NativeToolRuntime({ registry: { get: () => record }, portalStock: () => stock, trace: () => {},
+			bridge: { send: async (type, agentId, payload) => {
+				const arrives = payload.actionType === 'travel_to' && Number.isFinite(payload.arguments?.x);
+				// The walk east is still under way when the portal walk is ordered after it.
+				const slow = payload.arguments?.x === 120.5;
+				if (type === 'action_command') setTimeout(() => runtime.onActionResult(record, { actionId: payload.actionId, goalRevision: 1,
+					state: arrives ? 'SUCCEEDED' : 'FAILED', reasonCode: arrives ? 'ARRIVED' : 'NO_ROUTE', executionStarted: true, physicalAttempted: true }), slow ? 100 : 1);
+			} },
+			requestObservation: async () => ({ observation: sample(), eventSequence: ++n + 1 }) });
+		runtime.updateObservation(record, sample(), { eventSequence: ++n + 1 });
+		let call = 0;
+		const execute = (tool) => runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: `t${++call}`, callId: `c${call}`, tool, extendLease: () => {} }, record);
+		try {
+			const ordered = await execute(normalizeMinecraftToolCall('do_step', { verb: 'travel_to', target: { x: 104.5, y: 64, z: 695.5, tolerance: 1 }, why: 'use the lit portal' }));
+			assert.equal(ordered.stockedTool?.kind, 'obtain', 'the walk was turned into the stock obtain');
+			assert.notEqual(ordered.reasonCode, 'JOB_STARTED', 'the habit read the obtain\'s own end');
+			const first = await execute(normalizeMinecraftToolCall('startAction', { actionType: 'travel_to', arguments: { x: 120.5, y: 64, z: 695.5, tolerance: 1 } }));
+			assert.equal(first.state, 'RUNNING');
+			const after = await execute(normalizeMinecraftToolCall('act', { actionType: 'travel_to', arguments: { x: 104.5, y: 64, z: 695.5, tolerance: 1 }, after: first.actionId }));
+			assert.equal(after.stockedTool?.kind, 'obtain', 'the walk after was turned too');
+			assert.notEqual(after.reasonCode, 'JOB_STARTED', 'the after path\'s turned obtain is blocking as well');
+			assert.notEqual(after.state, 'RUNNING');
+		} finally {
+			await runtime.dispose(record.agentId, 'test_complete');
+			if (before === undefined) delete process.env.MINEAGEN_PORTAL_STOCK_GATE; else process.env.MINEAGEN_PORTAL_STOCK_GATE = before;
+		}
 	});
 });

@@ -1593,7 +1593,7 @@ export class NativeToolRuntime {
 	async #executeAfterSuccess(request, record, lifecycleGeneration, predecessor) {
 		const before = this.#habits.beforeOrder('after', request, record);
 		const { turned } = typeof before?.then === 'function' ? await before : before;
-		const result = turned?.result ?? await this.#executeTool(turned?.request ?? request, record, lifecycleGeneration);
+		const result = turned?.result ?? await this.#executeTool(turned === null ? request : { ...turned.request, habitTurned: true }, record, lifecycleGeneration);
 		turned?.onResult?.(result);
 		if (result === null || typeof result !== 'object') return result;
 		const reply = { ...result, predecessor: { actionId: predecessor.actionId, actionType: predecessor.actionType, state: predecessor.state,
