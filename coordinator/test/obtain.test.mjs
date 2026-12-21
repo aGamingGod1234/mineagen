@@ -409,6 +409,32 @@ test('gate seed 1 scripted: an ore in reach but behind a block is dug to and min
 
 const ticking = () => { let t = 0; return () => (t += 100); };
 
+// A background job whose mob stops the model owns (skill-jobs.mjs skills.modelOwnsJobStops): a zombie that stops the
+// vein (one behind a fence, say) says nothing about the ore, which is mined on the next round, not tunnelled away from.
+test('an ore whose vein a hostile the model owns stopped stays a pick: mined again, no tunnel off to new ground', async () => {
+	for (const owned of [true, false]) {
+		const body = simulatedBody({ start: { stone_pickaxe: 1, furnace: 1, crafting_table: 1, stick: 2, oak_planks: 8 } });
+		const observe = body.observe;
+		const zombie = { uuid: '5f0c2a8e-1b7d-4c39-9e21-7a6b3d4c8f10', type: 'minecraft:zombie', distance: 4, targeting: true, lineOfSight: true, signals: ['targeting'] };
+		body.observe = async () => { const o = await observe(); return { ...o, player: { ...o.player, threats: [zombie] } }; };
+		const mine = body.mine;
+		const veins = [];
+		body.mine = async (args) => {
+			if (!args.vein) return mine(args);
+			veins.push(`${args.x},${args.y},${args.z}`);
+			if (veins.length === 1) { body.calls.push(['mine', args]); return { state: 'FAILED', reasonCode: 'HOSTILE_NEAR', message: 'minecraft:zombie at 4 blocks' }; }
+			return mine(args);
+		};
+		body.ownStop = () => owned;
+		const result = await runObtain({ item: 'raw_iron', count: 1 }, body, { now: ticking() });
+		if (!owned) { assert.equal(result.reasonCode, 'DANGER', JSON.stringify(result)); continue; }
+		assert.equal(result.state, 'SUCCEEDED', result.message);
+		assert.ok(veins.length >= 2 && veins[1] === veins[0], `the same ore mined again: ${veins.join(' | ')}`);
+		assert.equal(body.calls.some(([type, args]) => type === 'dig_to' && args.pattern === 'tunnel' && args.heading), false, 'no tunnel off to new ground');
+	}
+});
+
+
 test('gate seed 5 scripted: a raw iron drop past the tunnel end is dug to and picked up, not left for a second vein', async () => {
 	const body = simulatedBody({ start: { stone_pickaxe: 1, furnace: 1, crafting_table: 1, stick: 2, oak_planks: 8 } });
 	let drop = null, dug = false;

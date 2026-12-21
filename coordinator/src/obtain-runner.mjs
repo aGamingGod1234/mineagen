@@ -506,14 +506,18 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	let materialsKeep = new Set();
 	// The hostile kind a hunt is walking up to (a spider for string): its own approach stop is the arrival, not danger.
 	let quarry = null;
+	// Leg results whose danger stop the model owned (the run went on): they say nothing about the place they stopped at.
+	const ownedStops = new WeakSet();
 	const seen = async (promise) => {
 		const result = await promise;
 		if (result?.state === 'RUNNING' && typeof result.actionId === 'string') running = result;
 		// A background job whose stops the model owns (skill-jobs.mjs) wakes the model for a mob and goes on.
-		if (danger === null && forkStop() === null && isDanger(result, result?.reasonCode === 'HOSTILE_NEAR' ? withoutQuarry(await rawBody.observe().catch(() => null), quarry) : null)
-			&& rawBody.ownStop?.('danger', `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}`, result.reasonCode, result.message, result.actionId) !== true) {
-			danger = `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}`;
-			lowLeg = result.reasonCode === 'LOW_HEALTH';
+		if (danger === null && forkStop() === null && isDanger(result, result?.reasonCode === 'HOSTILE_NEAR' ? withoutQuarry(await rawBody.observe().catch(() => null), quarry) : null)) {
+			if (rawBody.ownStop?.('danger', `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}`, result.reasonCode, result.message, result.actionId) === true) ownedStops.add(result);
+			else {
+				danger = `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}`;
+				lowLeg = result.reasonCode === 'LOW_HEALTH';
+			}
 		}
 		return result;
 	};
@@ -1357,7 +1361,8 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				}
 				if (body.interrupted() || body.stopped()) return 'stopped';
 				if (mined?.state !== 'SUCCEEDED') {
-					if (!TOOL_STOPS.has(mined?.reasonCode)) budget.failed.add(`${where.x},${where.y},${where.z}`);
+					// A mob stop the model owned (skill-jobs.mjs) says nothing about the ore: it stays a pick for the next round.
+					if (!TOOL_STOPS.has(mined?.reasonCode) && !ownedStops.has(mined)) budget.failed.add(`${where.x},${where.y},${where.z}`);
 					if (OUT_OF_REACH.has(mined?.reasonCode)) await outOfReach(need, where);
 				}
 				await pickUpNear(where, need.accept, 6);
