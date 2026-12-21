@@ -26,7 +26,7 @@ const OBTAIN = Object.freeze({ kind: 'obtain', arguments: { item: 'oak_log', cou
 
 /** A SkillJobs with recording dependencies; the operation's result is released by hand. */
 function harness({ now = () => 0, health = 20 } = {}) {
-	const events = [], traces = [], cancels = [], interrupts = [], leases = [], disarmed = [], ended = [];
+	const events = [], traces = [], cancels = [], interrupts = [], leases = [], disarmed = [], ended = [], stopping = [];
 	const steps = new Map();
 	let action;
 	let runs = 0;
@@ -36,7 +36,7 @@ function harness({ now = () => 0, health = 20 } = {}) {
 		epoch: () => 1,
 		latest: () => ({ goalRevision: 1, observation: { player: { health } }, eventSequence: 7 }),
 		steps,
-		orders: { end: (agentId, id, ended_) => ended.push({ id, ...ended_ }) },
+		orders: { end: (agentId, id, ended_) => ended.push({ id, ...ended_ }), stopping: (agentId, id, by) => stopping.push({ id, by }) },
 		action: () => action,
 		cancel: async (record, actionId, by) => { cancels.push({ actionId, by }); action = undefined; return { state: 'CANCELLED' }; },
 		interrupt: (agentId, options) => { interrupts.push(options ?? null); run.interruptedBy = options?.forkStop ? 'fork' : 'danger'; run.forkStop = options?.forkStop ?? null; return true; },
@@ -50,7 +50,7 @@ function harness({ now = () => 0, health = 20 } = {}) {
 		trace: (event, fields) => traces.push({ event, ...fields }),
 	};
 	const jobs = new SkillJobs(deps);
-	return { jobs, deps, run, events, traces, cancels, interrupts, leases, disarmed, ended, steps, runs: () => runs, setAction: (value) => { action = value; } };
+	return { jobs, deps, run, events, traces, cancels, interrupts, leases, disarmed, ended, stopping, steps, runs: () => runs, setAction: (value) => { action = value; } };
 }
 
 /** An operation that waits until released with a result. */
@@ -145,6 +145,7 @@ test('while a job runs: reads and chat pass, other body orders are refused, canc
 		}
 		// cancelAction with the job's id: the job is stopped, its leg cancelled, and the call answers with the job's result.
 		h.setAction({ actionId: 'leg-1', goalRevision: 1 });
+		h.jobs.running('agent-a').entry = { orderId: 9 };
 		const gated = h.jobs.gate({ tool: { kind: 'cancel_action', actionId: receipt.jobId, goalRevision: 1 } }, RECORD);
 		assert.equal(typeof gated.then, 'function');
 		assert.equal(h.interrupts.at(-1).forkStop.reasonCode, 'JOB_STOPPED');
@@ -153,6 +154,7 @@ test('while a job runs: reads and chat pass, other body orders are refused, canc
 		assert.equal(answered.result.state, 'CANCELLED');
 		assert.equal(answered.result.job.result.reasonCode, 'JOB_STOPPED');
 		assert.deepEqual(h.cancels, [{ actionId: 'leg-1', by: 'model' }]);
+		assert.deepEqual(h.stopping, [{ id: 9, by: 'model' }], 'the order ledger puts the stop down to the model');
 		await new Promise((resolve) => setImmediate(resolve));
 		assert.equal(h.events.length, 0, 'the cancel reports the stop; no end wake follows');
 		assert.equal(h.jobs.running('agent-a'), null);
@@ -222,6 +224,26 @@ test('a death or a new goal ends the job with no wake and no lease left', async 
 		op.release({ state: 'FAILED' });
 		await new Promise((resolve) => setTimeout(resolve, 5));
 		assert.equal(h.events.length, 0, 'no stale wake');
+	});
+});
+
+test('an old job unwinding after a dispose leaves the next job, its step and its order alone', async () => {
+	await withSwitches({ jobs: true }, async () => {
+		const h = harness();
+		const first = pending();
+		h.steps.set('agent-a', { goalRevision: 1, orderId: 1 });
+		await h.jobs.start({}, RECORD, OBTAIN, first.operation);
+		h.jobs.dispose('agent-a');
+		const nextEntry = { goalRevision: 1, orderId: 2 };
+		h.steps.set('agent-a', nextEntry);
+		const second = pending();
+		const receipt = await h.jobs.start({}, RECORD, OBTAIN, second.operation);
+		first.release({ state: 'FAILED', reasonCode: 'NATIVE_ACTION_CANCELLED' });
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		assert.equal(h.jobs.running('agent-a').jobId, receipt.jobId);
+		assert.equal(h.steps.get('agent-a'), nextEntry);
+		assert.equal(h.ended.some(({ id }) => id === 2), false);
+		assert.equal(h.events.length, 0);
 	});
 });
 
@@ -503,6 +525,49 @@ test('game: a job that ends while the model\'s turn is still open reaches that t
 			assert.ok(carried !== null, JSON.stringify([...new Set(seen)]));
 			assert.equal(carried.job.jobId, receipt.jobId);
 			assert.equal(carried.job.result.reasonCode, 'DANGER', 'the open turn gets the job\'s own result');
+		} finally { await game.stop(); }
+	});
+});
+
+test('game: escape as a step while a job runs stops the job, then escapes; no end wake follows', async () => {
+	await withSwitches({ jobs: true }, async () => {
+		const game = await launch();
+		try {
+			const receipt = await game.obtained();
+			assert.equal(receipt.state, 'RUNNING');
+			await eventually(() => game.legs().length === 1);
+			const leg = game.legs()[0].payload.actionId;
+			let escaped = null;
+			game.call(normalizeMinecraftToolCall('do_step', { verb: 'escape' }), 'escape-1').then((value) => { escaped = value; }, (error) => { escaped = { error }; });
+			await eventually(() => game.legs().some(({ payload }) => payload.actionType === 'escape') || escaped?.error !== undefined);
+			assert.equal(escaped?.error, undefined, String(escaped?.error?.code ?? ''));
+			assert.ok(game.run.bridge.sent.some(({ type, payload }) => type === 'action_cancel' && payload.actionId === leg), 'the job\'s leg was cut');
+			await eventually(() => game.traces.some(({ event, jobId }) => event === 'skill_job_ended' && jobId === receipt.jobId));
+			assert.equal(game.traces.find(({ event }) => event === 'skill_job_ended').stoppedBy, 'escape');
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			assert.equal(await wakeFor(game, 'skill_job_ended'), null, 'the stop is the escape\'s to report');
+		} finally { await game.stop(); }
+	});
+});
+
+test('game: a new goal ends a running job: its leg is cut, no more legs, no job wake in the new goal', async () => {
+	await withSwitches({ jobs: true, owns: true }, async () => {
+		const game = await launch();
+		try {
+			const receipt = await game.obtained();
+			assert.equal(receipt.state, 'RUNNING');
+			await eventually(() => game.legs().length === 1);
+			const leg = game.legs()[0].payload.actionId;
+			game.endTurns();
+			game.run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'replace', goalRevision: 2, goal: 'Find stone.', goalSpec: immutableGoalSpec('Find stone.') } });
+			await eventually(() => game.run.bridge.sent.some(({ type, payload }) => type === 'action_cancel' && payload.actionId === leg));
+			const legsAtCut = game.legs().length;
+			game.observe();
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			assert.equal(game.legs().filter(({ payload }) => payload.goalRevision !== 2).length, legsAtCut, 'no leg for the old goal after the cut');
+			await eventually(() => game.traces.some(({ event, jobId, disposed }) => event === 'skill_job_ended' && jobId === receipt.jobId && disposed === true));
+			assert.equal(await wakeFor(game, 'skill_job_ended'), null);
+			assert.equal(await wakeFor(game, 'skill_job_danger'), null);
 		} finally { await game.stop(); }
 	});
 });
