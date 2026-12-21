@@ -999,6 +999,7 @@ export const BUILD_STRUCTURES = Object.freeze(['nether_portal', 'pillar', 'bridg
  * always obsidian), size (a pillar's height or a bridge's longest run, 1-64).
  */
 function buildArguments(target) {
+	target = buildPositionAsAt(target);
 	requireExactKeys(target, ['structure', 'at', 'materials', 'size', 'timeoutMs']);
 	const { structure } = target;
 	if (!BUILD_STRUCTURES.includes(structure)) invalid(`structure must be one of ${BUILD_STRUCTURES.join(', ')}`);
@@ -1023,6 +1024,21 @@ function buildArguments(target) {
 	}
 	if (target.timeoutMs !== undefined) args.timeoutMs = target.timeoutMs;
 	return args;
+}
+
+/**
+ * Every other verb takes its position as top-level x, y, z, so a build target written that way is read as at {x,y,z}.
+ * A partial position, or one that differs from a given at, is refused; at stays the form the schema shows.
+ */
+function buildPositionAsAt(target) {
+	const named = ['x', 'y', 'z'].filter(key => Object.hasOwn(target, key));
+	if (named.length === 0) return target;
+	if (named.length !== 3 || named.some(key => !Number.isFinite(target[key]))) invalid('build takes its position as at: {x,y,z}, or as top-level x, y and z, all three numbers');
+	const { x, y, z, ...rest } = target;
+	if (rest.at === undefined) return { ...rest, at: { x, y, z } };
+	const at = requireObject(rest.at);
+	if (at.x !== x || at.y !== y || at.z !== z) invalid('at and top-level x,y,z name different positions; give the position once, as at: {x,y,z}');
+	return rest;
 }
 
 /**
