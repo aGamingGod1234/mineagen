@@ -64,12 +64,6 @@
     "commands": [
      "summon minecraft:zombie 315.5 36 -304.5 {PersistenceRequired:1b}"
     ]
-   },
-   {
-    "delayMs": 30000,
-    "commands": [
-     "summon minecraft:zombie 315.5 36 -304.5 {PersistenceRequired:1b}"
-    ]
    }
   ],
   "calls": [
@@ -92,7 +86,7 @@
    "HOSTILE_NEAR"
   ],
   "expectCode": "OBTAINED",
-  "budgetMs": 300000,
+  "budgetMs": 50000,
   "finish": [
    "clear Probe minecraft:raw_iron 0"
   ]
@@ -162,12 +156,6 @@
     "commands": [
      "summon minecraft:zombie 308.5 36 -299.5 {PersistenceRequired:1b}"
     ]
-   },
-   {
-    "delayMs": 30000,
-    "commands": [
-     "summon minecraft:zombie 307.5 36 -299.5 {PersistenceRequired:1b}"
-    ]
    }
   ],
   "calls": [
@@ -190,7 +178,7 @@
    "HOSTILE_NEAR"
   ],
   "expectCode": "OBTAINED",
-  "budgetMs": 300000,
+  "budgetMs": 50000,
   "finish": [
    "clear Probe minecraft:raw_iron 0"
   ]

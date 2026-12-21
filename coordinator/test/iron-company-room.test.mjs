@@ -18,11 +18,11 @@ test('both iron-with-company rooms load, start without the iron and fail on a de
 	for (const room of rooms) {
 		normalizeQualitySetup(room.setup);
 		assert.equal(room.runPolicy.continueAfterDeath, false);
-		assert.equal(room.durationBudgetMs, 300000);
+		assert.equal(room.durationBudgetMs, 50000);
 		const inventoryNbt = JSON.stringify(room.setup.inventory.map(({ item, count }) => ({ id: item, count })));
 		const evaluator = new LadderEvaluator(parseSuccessCheck(room.successCheck), { goalStartAt: 0, goalStartTick: 0, budgetMs: room.durationBudgetMs });
 		assert.equal(evaluator.push({ at: 0, gameTime: 0, deathCounter: 0, health: 20, inventoryNbt }), null, room.name);
-		assert.ok(evaluator.push({ at: 60000, gameTime: 1200, deathCounter: 0, health: 20, inventoryNbt: '[{id:"minecraft:raw_iron",count:3}]' })?.pass, room.name);
+		assert.ok(evaluator.push({ at: 40000, gameTime: 800, deathCounter: 0, health: 20, inventoryNbt: '[{id:"minecraft:raw_iron",count:3}]' })?.pass, room.name);
 	}
 });
 
@@ -38,21 +38,22 @@ test('each stand-in plays the same world, kit and zombie as its AI room', () => 
 		assert.ok(room.setup.commands.includes('difficulty normal') && spot.difficulty === 'normal', room.name);
 		assert.equal(spot.time, room.setup.time);
 		assert.equal(spot.seed, room.seed);
+		assert.equal(spot.budgetMs, room.durationBudgetMs, room.name);
 		assert.ok(spot.setup.includes(`tp Probe ${room.setup.position.join(' ')} -90 0`), room.name);
 	}
 });
 
 test('the open zombies appear in the tunnel, the fenced ones behind the fence, the first within seconds', () => {
 	const [open, fenced] = rooms.map(r => summonAt(r.setup.afterStart));
-	assert.equal(open.length, 4);
-	assert.equal(fenced.length, 4);
+	assert.equal(open.length, 3);
+	assert.equal(fenced.length, 3);
 	const inTunnel = ([x, y, z]) => x >= 291 && x <= 317 && y === 36 && z >= -305 && z <= -302;
 	const inAlcove = ([x, y, z]) => x >= 306 && x <= 309 && y === 36 && z >= -301 && z <= -298;
 	for (const at of open) assert.ok(inTunnel(at) && !inAlcove(at), String(at));
 	for (const at of fenced) assert.ok(inAlcove(at) && !inTunnel(at), String(at));
 	// One zombie is on its way within seconds of the start: obtain alone holds 3 raw iron about 15 s after it starts.
-	// Each step's delay counts from the step before (runAfterStart): zombies at 3, 20, 40 and 70 s.
-	for (const room of rooms) assert.deepEqual(room.setup.afterStart.map(step => step.delayMs), [3000, 17000, 20000, 30000], room.name);
+	// Each step's delay counts from the step before (runAfterStart): zombies at 3, 20 and 40 s, inside the 50 s window.
+	for (const room of rooms) assert.deepEqual(room.setup.afterStart.map(step => step.delayMs), [3000, 17000, 20000], room.name);
 	const commands = rooms[1].setup.commands;
 	assert.ok(commands.includes('fill 306 36 -302 308 36 -302 minecraft:oak_fence'), 'one-high fence across the whole alcove mouth');
 	assert.ok(commands.includes('fill 306 36 -301 308 38 -299 minecraft:air'), 'alcove is three wide, the fence\'s width');
