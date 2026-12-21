@@ -798,7 +798,8 @@ export function rememberedFrames(observation, known = null, environment = proces
 	if (!getSwitch('memory.frameCells', environment).value) return null;
 	if (!Array.isArray(known?.frames)) return [];
 	const dimension = observation?.world?.dimension;
-	return known.frames.filter((row) => row?.dimension === dimension && row.lit !== true && [row.x, row.y, row.z, row.obsidian, row.needed].every(Number.isFinite));
+	// A row with no obsidian left is no frame to finish.
+	return known.frames.filter((row) => row?.dimension === dimension && row.lit !== true && [row.x, row.y, row.z, row.obsidian, row.needed].every(Number.isFinite) && row.obsidian > 0);
 }
 
 /** A Nether portal is at hand: a lit frame in view, or held plus framed obsidian completes one. */

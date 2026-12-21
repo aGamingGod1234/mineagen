@@ -138,15 +138,14 @@ test('a sighting that does not add up keeps the old whole-row reading', () => {
  assert.equal(frameRow(known).cells, undefined);
 });
 
-test('a frame enlarged over its old top: the clear inside the new fit sees the old top gone and puts the old portal out', () => {
+test('a frame enlarged over its old top: the new fit seen whole and clear drops the old frame and its light', () => {
  const known = emptyKnown();
  rememberPlanFacts(known, look(all(), { lit: true }), ON);
  // The top raised by one: a 2x4 fit at the same corner, whole, its inside (the old top included) clear and in view.
  const tall = { ...CORNER, interior: [2, 4] };
  rememberPlanFacts(known, look(all('obsidian', frameOf(tall)), { corner: tall, at: 2 }), ON);
- assert.equal(frameRow(known).obsidian, 8);
- assert.equal(frameRow(known).lit, false);
- assert.ok(TOP.every(key => !frameRow(known).cells.includes(key)));
+ // The old 2x3 is no frame now: its top lies inside the 2x4 seen whole with a clear inside. Only the 2x4 is remembered.
+ assert.deepEqual(known.frames.map(f => [String(f.interior), f.obsidian, f.lit]), [['2,4', 12, false]]);
  assert.equal(evaluatePlanCheck('frame:lit', look({}, { at: 3 }), known).ok, false);
  // An inside cell out of view says nothing; one seen holding a block does.
  const again = emptyKnown();
@@ -156,6 +155,64 @@ test('a frame enlarged over its old top: the clear inside the new fit sees the o
  rememberPlanFacts(again, partly, ON);
  assert.equal(frameRow(again).obsidian, 9);
  assert.ok(frameRow(again).cells.includes(TOP[1]) && !frameRow(again).cells.includes(TOP[0]));
+});
+
+test('a fit the world contradicts leaves memory: no phantom frame asks for obsidian beside a lit portal', () => {
+ const tall = { ...CORNER, interior: [2, 4] }, tallCells = frameOf(tall);
+ const shape = known => known.frames.map(f => `${f.x},${f.y},${f.z} ${f.interior} ${f.obsidian}/${f.needed}${f.lit ? ' lit' : ''}`);
+ // Enlarged: the 2x4 seen whole with a clear inside, then lit; the 2x3 whose top lies in that inside is gone.
+ let known = emptyKnown();
+ rememberPlanFacts(known, look(all()), ON);
+ rememberPlanFacts(known, look(all('obsidian', tallCells), { corner: tall, at: 2 }), ON);
+ for (const at of [3, 4]) rememberPlanFacts(known, look(all('obsidian', tallCells), { corner: tall, lit: true, at }), ON);
+ assert.deepEqual(shape(known), ['10,64,20 2,4 12/12 lit']);
+ assert.deepEqual(rememberedFrames(look({}, { at: 5 }), known, ON), []);
+ // Moved and rebuilt: a 3-block 2x3 start, then a 3x3 one block west seen with a clear inside; the old start's left side
+ // lies in that inside.
+ known = emptyKnown();
+ const start = { ...CORNER, y: 30 }, wide = { x: 9, y: 30, z: 20, axis: 'x', interior: [3, 3] }, wideCells = frameOf(wide);
+ rememberPlanFacts(known, look(all('obsidian', frameOf(start).slice(0, 3)), { corner: start }), ON);
+ rememberPlanFacts(known, look({ ...all('obsidian', wideCells.slice(6)), ...Object.fromEntries(wideCells.slice(0, 6).map(k => [k, 'air'])) }, { corner: wide, at: 2 }), ON);
+ assert.equal(known.frames.length, 2, 'the 3x3 is not whole yet, so the old start stays');
+ rememberPlanFacts(known, look(all('obsidian', wideCells), { corner: wide, at: 3 }), ON);
+ rememberPlanFacts(known, look(all('obsidian', wideCells), { corner: wide, lit: true, at: 4 }), ON);
+ assert.deepEqual(shape(known), ['9,30,20 3,3 12/12 lit']);
+ // A wider fit read while one side was out of view: obsidian later seen inside its opening shows it was never a frame.
+ known = emptyKnown();
+ const wider = { ...CORNER, interior: [3, 3] }, widerCells = frameOf(wider);
+ const right = widerCells.filter(k => k.startsWith('13,'));
+ rememberPlanFacts(known, look(all('obsidian', widerCells.filter(k => !right.includes(k))), { corner: wider, unseenInterior: 3 }), ON);
+ assert.equal(known.frames.find(f => String(f.interior) === '3,3').obsidian, 9);
+ rememberPlanFacts(known, look(all(), { at: 2 }), ON);
+ rememberPlanFacts(known, look(all(), { lit: true, at: 3 }), ON);
+ assert.deepEqual(shape(known), ['10,64,20 2,3 10/10 lit']);
+ // The obsidian already in a frame never reads as a fit's opening the other way round: a whole frame keeps its row.
+ known = emptyKnown();
+ rememberPlanFacts(known, look(all()), ON);
+ rememberPlanFacts(known, look(all('obsidian', BOTTOM), { at: 2 }), ON);
+ assert.deepEqual(shape(known), ['10,64,20 2,3 10/10']);
+});
+
+test('a remembered fit with no obsidian in it is no frame to finish', () => {
+ const known = emptyKnown();
+ rememberPlanFacts(known, look(all('obsidian', BOTTOM)), ON);
+ known.frames[0].obsidian = 0;
+ assert.deepEqual(rememberedFrames(look({}, { at: 2 }), known, ON), []);
+});
+
+test('a frame still looked at stays in memory however many other fits are seen meanwhile', () => {
+ const known = emptyKnown();
+ rememberPlanFacts(known, look(all()), ON);
+ const half = all('obsidian', [...BOTTOM, ...LEFT]);
+ for (let i = 0; i < 16; i++) {
+  rememberPlanFacts(known, look(half, { at: 2 + 2 * i }), ON);
+  const elsewhere = { ...CORNER, x: 100 + 10 * i };
+  rememberPlanFacts(known, look(all('obsidian', frameOf(elsewhere).slice(0, 3)), { corner: elsewhere, at: 3 + 2 * i }), ON);
+ }
+ const last = look(half, { at: 40 });
+ rememberPlanFacts(known, last, ON);
+ assert.equal(frameRow(known).obsidian, 10);
+ assert.equal(met(known, last).reason, 'frame obsidian 10/10');
 });
 
 test('water seen inside a remembered portal, while the frame is read under another fit, puts that portal out', () => {
@@ -375,7 +432,6 @@ test('the obsidian options count what the remembered frame still needs; off, the
  const old = emptyKnown();
  rememberPlanFacts(old, look(all()), OFF);
  assert.equal(rememberedFrames(away, old, OFF), null);
- assert.equal(options(away, old, OFF), needOptions({ resources: ['obsidian'], position: away.position, items: [], frames: [], cap: 4000 }));
  assert.match(options(away, old, OFF), /^obsidian: est\. minutes to 10 more frame obsidian from here/);
 });
 

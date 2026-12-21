@@ -252,6 +252,14 @@ function rememberFrameCells(known, f, dimension, row) {
  const held = new Set(previous?.cells ?? []);
  for (const [key, obsidian] of read.evidence) obsidian ? held.add(key) : held.delete(key);
  const cells = read.keys.filter(key => held.has(key));
+ // A remembered fit the world contradicts is no frame: obsidian seen inside its opening (a frame's opening never holds
+ // obsidian), or one of its blocks inside the opening of this frame, seen whole with its inside lit or seen clear.
+ const proven = cells.length === row.needed && (f.lit === true || !(f.unseenInterior > 0) && !(Array.isArray(f.blocked) && f.blocked.length));
+ const opening = proven ? new Set(frameInteriorKeys(f)) : null;
+ const kept = known.frames.filter(other => other.dimension !== dimension || !Array.isArray(other.cells) || !validInterior(other.interior)
+  || same(other) && String(other.interior) === String(interior)
+  || !(frameInteriorKeys(other).some(key => read.evidence.get(key) === true) || opening && frameCellKeys(other).some(key => opening.has(key))));
+ if (kept.length !== known.frames.length) { known.frames = kept; changed = true; }
  return { row: { ...row, obsidian: cells.length, interior, cells }, changed };
 }
 
@@ -290,7 +298,11 @@ function rememberStageFacts(known, o, dimension, environment) {
    row = kept.row; changed = kept.changed || changed;
    index = known.frames.findIndex(v => corner(v) && (!Array.isArray(v.cells) || String(v.interior) === String(row.interior)));
   }
-  if (index >= 0 && JSON.stringify(known.frames[index]) === JSON.stringify(row)) continue;
+  if (index >= 0 && JSON.stringify(known.frames[index]) === JSON.stringify(row)) {
+   // A frame in view stays among the newest rows, so fits seen elsewhere never push a frame still looked at out of memory.
+   if (kept && index < known.frames.length - 1) { known.frames.push(...known.frames.splice(index, 1)); changed = true; }
+   continue;
+  }
   if (index >= 0) known.frames.splice(index, 1);
   known.frames.push(row); known.frames.splice(0, Math.max(0, known.frames.length - MAX_REMEMBERED)); changed = true;
  }
