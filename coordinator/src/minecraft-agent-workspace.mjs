@@ -38,7 +38,8 @@ export function agentInstructions(text, environment = process.env) {
 	return text;
 }
 
-const permissionsConfig = (workspaceRoot) => `default_permissions = "minecraft"
+// codexConfig ({ top, tables }) adds a model route to the isolated config, as decision-eval does with the operator's relay.
+const permissionsConfig = (workspaceRoot, codexConfig = null) => `${codexConfig?.top ?? ''}default_permissions = "minecraft"
 
 [permissions.minecraft.filesystem]
 ":root" = "deny"
@@ -47,7 +48,7 @@ ${JSON.stringify(workspaceRoot)} = "read"
 
 [permissions.minecraft.network]
 enabled = false
-`;
+${codexConfig?.tables ?? ''}`;
 
 export class MinecraftAgentWorkspace {
 	#refresh = Promise.resolve();
@@ -62,7 +63,7 @@ export class MinecraftAgentWorkspace {
 	#codexHomeSecured = false;
 	#authSecured = false;
 
-	constructor({ root, templateRoot }, dependencies = {}) {
+	constructor({ root, templateRoot, codexConfig = null }, dependencies = {}) {
 		if (typeof root !== 'string' || root.trim().length === 0) {
 			throw new TypeError('minecraft agent workspace root must be a nonblank path');
 		}
@@ -73,6 +74,10 @@ export class MinecraftAgentWorkspace {
 		this.root = path.resolve(root);
 		this.templateRoot = path.resolve(templateRoot);
 		this.codexHome = path.join(this.root, '.codex-home');
+		if (codexConfig !== null && (typeof codexConfig?.top !== 'string' || typeof codexConfig?.tables !== 'string')) {
+			throw new TypeError('codexConfig must be { top, tables } TOML text');
+		}
+		this.codexConfig = codexConfig;
 		this.sourceCodexHome = typeof dependencies.sourceCodexHome === 'string' && dependencies.sourceCodexHome.trim() !== ''
 			? path.resolve(dependencies.sourceCodexHome)
 			: typeof process.env.CODEX_HOME === 'string' && process.env.CODEX_HOME.trim() !== ''
@@ -146,7 +151,7 @@ export class MinecraftAgentWorkspace {
 			await this.#securePrivate(isolatedAuth, false);
 			this.#authSecured = true;
 		}
-		await this.#replaceContent(permissionsConfig(workspaceRoot), path.join(this.codexHome, 'config.toml'), 0o600);
+		await this.#replaceContent(permissionsConfig(workspaceRoot, this.codexConfig), path.join(this.codexHome, 'config.toml'), 0o600);
 		const instructions = agentInstructions(await this.#readTemplate(AGENTS_TEMPLATE));
 		const skillInstructions = await this.#readTemplate(SKILL_TEMPLATE);
 		await this.#replace(AGENTS_TEMPLATE, path.join(workspaceRoot, AGENTS_TEMPLATE), instructions);

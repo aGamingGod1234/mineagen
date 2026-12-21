@@ -1,0 +1,221 @@
+// The route a decision-eval Codex run takes to the model. The runner starts Codex in an isolated home whose config.toml
+// it writes itself, so the operator's own provider setting (a relay pooling sign-ins, say) would be dropped and every
+// call would go straight to the provider on the copied sign-in. codexRoute() reads that setting so the runner can copy
+// it into the isolated home, and says when there is none, so a run can refuse instead of quietly going direct.
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+
+/**
+ * Splits TOML text into statements: { type: 'header', path, array, raw } for [a.b] and [[a.b]], and
+ * { type: 'pair', path, value, raw } for key = value, where raw is the exact source text (a multi-line string or array
+ * included, a trailing comment left out) and value is the decoded string for a one-line string value, else undefined.
+ * Throws a SyntaxError on text it cannot follow, so a caller fails closed rather than copying half a table.
+ */
+export function tomlStatements(text) {
+	const statements = [];
+	const n = text.length;
+	let i = 0;
+	const fail = (why) => { throw new SyntaxError(`${why} at character ${i}`); };
+	const spaces = () => { while (text[i] === ' ' || text[i] === '\t') i += 1; };
+	const comment = () => { if (text[i] === '#') while (i < n && text[i] !== '\n') i += 1; };
+	// Spaces, comments and line breaks: what may sit between statements, and between items of an array.
+	const fill = () => {
+		for (;;) {
+			const start = i;
+			spaces(); comment();
+			if (text[i] === '\r' && text[i + 1] === '\n') i += 1;
+			if (text[i] === '\n') i += 1;
+			if (i === start) return;
+		}
+	};
+	const endOfLine = () => {
+		spaces(); comment();
+		if (text[i] === '\r' && text[i + 1] === '\n') i += 1;
+		if (i < n && text[i] !== '\n') fail('expected the end of the line');
+		i += 1;
+	};
+	const string = () => {
+		const quote = text[i];
+		if (text.startsWith(quote.repeat(3), i)) {
+			let j = i + 3;
+			for (;;) {
+				if (j >= n) fail('a multi-line string never closes');
+				if (quote === '"' && text[j] === '\\') { j += 2; continue; }
+				if (text.startsWith(quote.repeat(3), j)) break;
+				j += 1;
+			}
+			// Up to two more quotes right before the closing three belong to the string.
+			let end = j + 3;
+			while (end < j + 5 && text[end] === quote) end += 1;
+			i = end;
+			return undefined;
+		}
+		let j = i + 1;
+		while (j < n && text[j] !== quote && text[j] !== '\n') j += quote === '"' && text[j] === '\\' ? 2 : 1;
+		if (text[j] !== quote) fail('a string never closes');
+		const raw = text.slice(i, j + 1);
+		i = j + 1;
+		if (quote === "'") return raw.slice(1, -1);
+		try { return JSON.parse(raw); } catch { return undefined; }
+	};
+	const keyPath = () => {
+		const parts = [];
+		for (;;) {
+			spaces();
+			if (text[i] === '"' || text[i] === "'") {
+				if (text.startsWith(text[i].repeat(3), i)) fail('a key cannot be a multi-line string');
+				const part = string();
+				if (typeof part !== 'string') fail('a quoted key this reader cannot decode');
+				parts.push(part);
+			} else {
+				const bare = /^[A-Za-z0-9_-]+/.exec(text.slice(i, i + 256));
+				if (bare === null) fail('expected a key');
+				parts.push(bare[0]);
+				i += bare[0].length;
+			}
+			spaces();
+			if (text[i] !== '.') return parts;
+			i += 1;
+		}
+	};
+	const value = () => {
+		const first = text[i];
+		if (first === '"' || first === "'") return string();
+		if (first === '[' || first === '{') {
+			const close = first === '[' ? ']' : '}';
+			i += 1;
+			for (;;) {
+				fill();
+				if (text[i] === close) { i += 1; return undefined; }
+				if (close === '}') {
+					keyPath();
+					if (text[i] !== '=') fail('expected = in an inline table');
+					i += 1; spaces();
+				}
+				value();
+				fill();
+				if (text[i] === ',') { i += 1; continue; }
+				if (text[i] === close) { i += 1; return undefined; }
+				fail(`expected , or ${close}`);
+			}
+		}
+		// A number, a boolean or a date: up to the end of the line, a comment, or the end of its array or table.
+		const start = i;
+		while (i < n && !',]}#\r\n'.includes(text[i])) i += 1;
+		while (i > start && (text[i - 1] === ' ' || text[i - 1] === '\t')) i -= 1;
+		if (i === start) fail('expected a value');
+		return undefined;
+	};
+	for (;;) {
+		fill();
+		if (i >= n) return statements;
+		const start = i;
+		if (text[i] === '[') {
+			const array = text[i + 1] === '[';
+			i += array ? 2 : 1;
+			const headerPath = keyPath();
+			if (text[i] !== ']' || (array && text[i + 1] !== ']')) fail('a table header never closes');
+			i += array ? 2 : 1;
+			statements.push({ type: 'header', path: headerPath, array, raw: text.slice(start, i) });
+		} else {
+			const pairPath = keyPath();
+			if (text[i] !== '=') fail('expected =');
+			i += 1; spaces();
+			const decoded = value();
+			statements.push({ type: 'pair', path: pairPath, value: decoded, raw: text.slice(start, i) });
+		}
+		endOfLine();
+	}
+}
+
+const under = (pathParts, prefix) => prefix.every((part, index) => pathParts[index] === part);
+
+/**
+ * { kind: 'relay', provider, baseUrl, config } when the operator's Codex config routes calls away from the provider's
+ * own address, else { kind: 'none', reason }. The two routes Codex honours from its config:
+ * - a model_provider (top level, or from the profile `profile` picks) with its [model_providers.<name>] table, copied
+ *   exactly as written with every sub-table ([model_providers.<name>.http_headers] and the like);
+ * - a top-level openai_base_url for the built-in provider (provider is then null).
+ * The OPENAI_BASE_URL variable is not a route: Codex 0.177 ignores it. config is { top, tables }: TOML text for the
+ * start and the end of the isolated config.toml. It may hold a bearer token: write it owner-only and never print it.
+ */
+export function codexRoute({ env = process.env, readFile = readFileSync, home = homedir() } = {}) {
+	const codexHome = typeof env.CODEX_HOME === 'string' && env.CODEX_HOME.trim() !== '' ? path.resolve(env.CODEX_HOME) : path.join(home, '.codex');
+	const file = path.join(codexHome, 'config.toml');
+	let text;
+	try { text = readFile(file, 'utf8'); } catch { return { kind: 'none', reason: `no Codex config at ${file}` }; }
+	let statements;
+	try { statements = tomlStatements(text); } catch (error) { return { kind: 'none', reason: `the Codex config is not TOML this reader can follow (${error.message})` }; }
+
+	const top = new Map();
+	const profileProviders = new Map();
+	let table = { path: [], array: false };
+	for (const statement of statements) {
+		if (statement.type === 'header') { table = statement; continue; }
+		const full = [...table.path, ...statement.path];
+		if (table.path.length === 0 && statement.path.length === 1) top.set(statement.path[0], statement.value);
+		if (!table.array && full.length === 3 && full[0] === 'profiles' && full[2] === 'model_provider') profileProviders.set(full[1], statement.value);
+	}
+	const profile = top.get('profile');
+	const fromProfile = typeof profile === 'string' && profileProviders.has(profile);
+	const provider = fromProfile ? profileProviders.get(profile) : top.get('model_provider');
+	// A provider this reader cannot decode (a \U escape, a non-string) is refused, not read as absent.
+	if ((fromProfile || top.has('model_provider')) && typeof provider !== 'string') {
+		return { kind: 'none', reason: 'the Codex config sets a model_provider this reader cannot decode' };
+	}
+	const usableUrl = (value) => { try { return typeof value === 'string' && /^https?:$/.test(new URL(value.trim()).protocol); } catch { return false; } };
+
+	if (typeof provider === 'string' && provider !== 'openai') {
+		const prefix = ['model_providers', provider];
+		const lines = [];
+		let inProvider = false, hasTable = false, elsewhere = false, baseUrl = null;
+		table = { path: [], array: false };
+		for (const statement of statements) {
+			if (statement.type === 'header') {
+				table = statement;
+				inProvider = statement.path.length >= 2 && under(statement.path, prefix);
+				if (inProvider) { lines.push(statement.raw); hasTable ||= statement.path.length === 2 && !statement.array; }
+				continue;
+			}
+			if (inProvider) {
+				lines.push(statement.raw);
+				if (table.path.length === 2 && statement.path.length === 1 && statement.path[0] === 'base_url' && typeof statement.value === 'string') baseUrl = statement.value;
+				continue;
+			}
+			// The provider written as dotted keys or an inline table, at the top or under [model_providers].
+			if (under([...table.path, ...statement.path], prefix)) elsewhere = true;
+		}
+		if (!hasTable) {
+			return { kind: 'none', reason: elsewhere
+				? `the Codex config defines model_provider "${provider}" with dotted keys or an inline table; write it as a [model_providers.${provider}] table`
+				: `the Codex config names model_provider "${provider}" but has no [model_providers.${provider}] table` };
+		}
+		// A provider table without a base_url sends calls to the provider's own address: that is no relay.
+		if (!usableUrl(baseUrl)) {
+			return { kind: 'none', reason: `the [model_providers.${provider}] table names no base_url this reader can use, so its calls would go to the provider's own address` };
+		}
+		return { kind: 'relay', provider, baseUrl,
+			config: { top: `model_provider = ${JSON.stringify(provider)}\n`, tables: `\n${lines.join('\n')}\n` } };
+	}
+	const openaiBaseUrl = top.get('openai_base_url');
+	if (top.has('openai_base_url') && !usableUrl(openaiBaseUrl)) return { kind: 'none', reason: 'the Codex config sets an openai_base_url this reader cannot use' };
+	if (usableUrl(openaiBaseUrl)) {
+		return { kind: 'relay', provider: null, baseUrl: openaiBaseUrl.trim(), config: { top: `openai_base_url = ${JSON.stringify(openaiBaseUrl.trim())}\n`, tables: '' } };
+	}
+	return { kind: 'none', reason: 'the Codex config names no model_provider and no openai_base_url' };
+}
+
+/** True when an isolated config.toml carries the route: its line first, its tables whole. */
+export const configCarriesRoute = (text, config) => text.startsWith(config.top) && text.includes(config.tables);
+
+/** One line naming the route, its host only (no path, no token): safe to print and to keep in a run file. */
+export function describeCodexRoute(route) {
+	const host = (url) => { try { return new URL(url).host; } catch { return 'an unreadable address'; } };
+	if (route?.kind === 'relay') {
+		const where = route.baseUrl ? host(route.baseUrl) : 'the provider default address';
+		return route.provider === null ? `relay at ${where} (openai_base_url)` : `relay "${route.provider}" at ${where}`;
+	}
+	if (route?.kind === 'direct') return 'direct sign-in (--direct-sign-in): calls go straight to the provider on the copied sign-in, not through any relay';
+	return `none: ${route?.reason ?? 'unknown'}`;
+}

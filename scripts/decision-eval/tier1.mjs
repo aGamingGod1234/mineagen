@@ -5,7 +5,7 @@
 //   node scripts/decision-eval/tier1.mjs [--build <checkout|commit>] [--samples 3] [--sample-offset 0]
 //        [--wording production|fresh-question|fresh|choose] [--out <dir>] [--baseline <file>] [--write-baseline]
 //        [--concurrency 24] [--cache-dir <dir>] [--judge-provider claude|codex] [--judge-model <id>]
-//        [--judge-effort <level>] [--judge-max-usd 20] [--keep-worktrees]
+//        [--judge-effort <level>] [--judge-max-usd 20] [--keep-worktrees] [--direct-sign-in]
 //
 // The cases are the families named in tier1.json, read from the private archive (ARENA_PRIVATE_INPUTS). Each build
 // renders every case with its own production code (run.mjs), the play model answers --samples times per case, and
@@ -34,7 +34,7 @@ const { values: args } = parseArgs({
 	options: {
 		build: { type: 'string', default: harnessRoot }, samples: { type: 'string', default: String(config.samples) }, 'sample-offset': { type: 'string', default: '0' },
 		wording: { type: 'string', default: 'production' }, out: { type: 'string' }, baseline: { type: 'string', default: path.join(here, 'tier1-baseline.json') },
-		'write-baseline': { type: 'boolean', default: false }, concurrency: { type: 'string', default: '24' }, 'cache-dir': { type: 'string' },
+		'write-baseline': { type: 'boolean', default: false }, 'direct-sign-in': { type: 'boolean', default: false }, concurrency: { type: 'string', default: '24' }, 'cache-dir': { type: 'string' },
 		'judge-provider': { type: 'string' }, 'judge-model': { type: 'string' }, 'judge-effort': { type: 'string' }, 'judge-max-usd': { type: 'string', default: '20' },
 		'keep-worktrees': { type: 'boolean', default: false }, help: { type: 'boolean', default: false },
 	},
@@ -74,7 +74,7 @@ try {
 	const runArgs = [path.join(build.root, RUNNER_SCRIPT), ...corpus.flatMap((entry) => ['--cases', entry]), '--split', 'train', '--ids', [...caseById.keys()].join(','),
 		'--samples', String(samples), '--sample-offset', String(sampleOffset), '--concurrency', String(concurrency),
 		'--provider', config.profile.provider, '--model', config.profile.model, '--effort', config.profile.effort, '--wording', args.wording,
-		'--cache-dir', cacheDir, '--out', runFile];
+		'--cache-dir', cacheDir, '--out', runFile, ...(args['direct-sign-in'] ? ['--direct-sign-in'] : [])];
 	const code = await new Promise((resolve) => {
 		const child = spawn(process.execPath, runArgs, { cwd: build.root, stdio: ['ignore', 'ignore', 'pipe'] });
 		let buffered = '';

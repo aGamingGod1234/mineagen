@@ -362,10 +362,13 @@ export function canonicalEncodedInput(text) {
 	return text.replace(/observation-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/g, 'observation-session-');
 }
 
-/** A dedicated Minecraft agent workspace whose preparation never copies the operator's Codex login. */
-export async function evalMinecraftWorkspace(root, { syncCodexAuth = false } = {}) {
+/**
+ * A dedicated Minecraft agent workspace whose preparation never copies the operator's Codex login, unless syncCodexAuth.
+ * codexConfig ({ top, tables }, from codexRoute()) puts a model route into its isolated Codex config.
+ */
+export async function evalMinecraftWorkspace(root, { syncCodexAuth = false, codexConfig = null } = {}) {
 	await mkdir(root, { recursive: true });
-	const workspace = new MinecraftAgentWorkspace({ root, templateRoot: MINECRAFT_TEMPLATE_ROOT });
+	const workspace = new MinecraftAgentWorkspace({ root, templateRoot: MINECRAFT_TEMPLATE_ROOT, codexConfig });
 	if (syncCodexAuth) return workspace;
 	const emptyCodexHome = path.join(root, '.empty-codex-home');
 	await mkdir(emptyCodexHome, { recursive: true });
