@@ -187,7 +187,7 @@ export function createClaudeAdapter({ model = DEFAULT_PLAY_PROFILE.model, effort
  * Codex through CodexService on the production app-server transport. One app-server serves every sample; each sample
  * is its own ephemeral thread. Raw tool arguments come from the transport's item/tool/call requests.
  */
-export function createCodexAdapter({ model, effort, serviceTier = 'default', root, planningTimeoutMs = 120_000, transport = null, minecraftWorkspace = null, viewSession = EVAL_VIEW_SESSION } = {}) {
+export function createCodexAdapter({ model, effort, serviceTier = 'default', root, planningTimeoutMs = 120_000, transport = null, minecraftWorkspace = null, viewSession = EVAL_VIEW_SESSION, route = null } = {}) {
 	let service = null;
 	// Codex call ids are unique per call, so raw arguments are kept by call id until the sample's executeTool asks.
 	const rawCalls = new Map();
@@ -196,8 +196,13 @@ export function createCodexAdapter({ model, effort, serviceTier = 'default', roo
 		provider: 'codex', model, effort, serviceTier, viewSession,
 		async start() {
 			await mkdir(root, { recursive: true });
-			// Codex threads need the operator's login, which production also copies into the dedicated workspace.
-			const workspace = minecraftWorkspace ?? await evalMinecraftWorkspace(path.join(root, 'minecraft-agent'), { syncCodexAuth: true });
+			// Codex threads need the operator's login, which production also copies into the dedicated workspace. That
+			// workspace writes its own Codex config, so the route (codexRoute(), or { kind: 'direct' } when asked for) is
+			// required: a relay's setting is copied in, and with none the run would quietly go straight to the provider.
+			if (minecraftWorkspace === null && !['relay', 'base-url', 'direct'].includes(route?.kind)) {
+				throw new Error(`Codex run refused: no relay setting (${route?.reason ?? 'no route given'}). Name a model_provider in the Codex config or set OPENAI_BASE_URL; --direct-sign-in uses the copied sign-in instead.`);
+			}
+			const workspace = minecraftWorkspace ?? await evalMinecraftWorkspace(path.join(root, 'minecraft-agent'), { syncCodexAuth: true, codexConfig: route.kind === 'relay' ? route.config : null });
 			const appServer = transport ?? new CodexStdioTransport(launchProfile);
 			appServer.on('serverRequest', (request) => {
 				if (request?.method !== 'item/tool/call') return;
