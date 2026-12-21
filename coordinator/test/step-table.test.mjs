@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import { readBatch, stepMinutes, stepTable, tableText } from '../../scripts/quality/step-table.mjs';
 
 const at = minute => minute === null ? null : { at: 1_797_000_000_000 + minute * 60_000, minute };
-function stage({ iron = 10, bucket = 20, flint = 30, nether = null, fortress = null, receipt = null, world = null, calls = 600 } = {}) {
-	return { measurementStatus: 'OBSERVED', game: { milestones: { iron_pickaxe: at(iron), bucket: at(bucket), flint_and_steel: at(flint), nether: at(nether), fortress: at(fortress), blaze_rod: null },
+function stage({ iron = 10, bucket = 20, flint = 30, nether = null, fortress = null, blaze = null, receipt = null, world = null, calls = 600 } = {}) {
+	return { measurementStatus: 'OBSERVED', game: { milestones: { iron_pickaxe: at(iron), bucket: at(bucket), flint_and_steel: at(flint), nether: at(nether), fortress: at(fortress), blaze_rod: at(blaze) },
 		portalLit: { receipt: at(receipt), world: at(world) }, modelUse: { calls } } };
 }
 
@@ -123,4 +124,45 @@ test('exactly 80% is not weak, and an even count takes the mean of the middle tw
 	assert.equal(table.firstWeakStep, 'Bucket');
 	const bucket = table.rows.find(r => r.id === 'bucket');
 	assert.equal(bucket.medianMinute, 35);
+});
+
+test('a game stopped once its question was answered is left out of "got past" from its last step', async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'step-table-'));
+	try {
+		const dir = await batch(root, 'answered', [
+			{ score: { known: true, deaths: 0, stopReason: 'QUESTION_ANSWERED: nether/obtain_blaze_rod' }, stage: stage({ world: 60, nether: 70, fortress: 90, blaze: 100 }) },
+			{ score: { known: true, deaths: 0, stopReason: 'STALL' }, stage: stage({ flint: null }) },
+		]);
+		const table = stepTable(readBatch(dir));
+		const row = id => table.rows.find(r => r.id === id);
+		assert.deepEqual([row('blaze_rod').reached, row('blaze_rod').passed, row('blaze_rod').conversion, row('blaze_rod').answeredHere], [1, 0, null, 1]);
+		assert.deepEqual([row('fortress').reached, row('fortress').passed, row('fortress').conversion], [1, 1, 1]);
+		// The stalled game is a miss at the bucket; the answered one is not a miss at blaze rods.
+		assert.equal(table.firstWeakStep, 'Bucket');
+		assert.deepEqual([table.stoppedAnswered, table.stoppedForStall], [1, 1]);
+		const text = tableText(table);
+		assert.match(text, /Stopped for a stall: 1 valid games/);
+		assert.match(text, /Stopped once their question was answered: 1 valid games/);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('calls of attempts set aside by a stalled start are counted', async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'step-table-'));
+	try {
+		const dir = await batch(root, 'stalled', [{ score: { known: true, deaths: 0, stopReason: 'WALL_CLOCK_BUDGET' }, stage: stage({ calls: 600 }) }]);
+		const first = path.join(dir, 'games', 'fresh-r1-main.stalled-1', 'report');
+		await mkdir(first, { recursive: true });
+		await writeFile(path.join(first, 'stage-score.json'), JSON.stringify({ game: { modelUse: { calls: 7 } } }));
+		const second = path.join(dir, 'games', 'fresh-r1-main.stalled-2', 'raw');
+		await mkdir(second, { recursive: true });
+		const row = JSON.stringify({ event: 'native_model_call' });
+		await writeFile(path.join(second, 'quality-usage.jsonl.gz'), gzipSync(`${row}\n${row}\n{"event":"other"}\n`));
+		await writeFile(path.join(second, 'quality-usage.jsonl.1'), `${row}\n`);
+		await mkdir(path.join(dir, 'games', 'fresh-r1-main.stalled-3'), { recursive: true });
+		const [game] = readBatch(dir);
+		assert.deepEqual([game.calls, game.lastAttemptCalls, game.stalledAttempts, game.stalledWithoutCalls], [610, 600, 3, 1]);
+		const table = stepTable([game]);
+		assert.equal(table.calls.total, 610);
+		assert.match(tableText(table), /with 3 stalled-start attempts \(1 without usage records, not counted\)/);
+	} finally { await rm(root, { recursive: true, force: true }); }
 });
