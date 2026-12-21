@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,10 +9,12 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { codexRoute, describeCodexRoute } from '../src/decision-eval/codex-route.mjs';
-import { createCodexAdapter } from '../src/decision-eval/runner.mjs';
+import { createCodexAdapter, routedWorkspace } from '../src/decision-eval/runner.mjs';
 import { MinecraftAgentWorkspace } from '../src/minecraft-agent-workspace.mjs';
+import { synthCase } from './fixtures/decision-eval-synth.mjs';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const runScript = path.join(repositoryRoot, 'scripts', 'decision-eval', 'run.mjs');
 // An invented relay setting in the operator's Codex config, with a stand-in token that must never be printed.
 const RELAY_CONFIG = `model_provider = "pool"
 model = "some-model"
@@ -26,6 +30,7 @@ requires_openai_auth = true
 [profiles.other]
 model = "x"
 `;
+const RELAY_TABLES = '\n[model_providers.pool]\nname = "pool"\nbase_url = "http://127.0.0.1:9/v1"\nwire_api = "responses"\nexperimental_bearer_token = "stand-in-token"\nrequires_openai_auth = true\n';
 
 async function codexHome(t, config) {
 	const home = await mkdtemp(path.join(os.tmpdir(), 'decision-eval-route-'));
@@ -33,25 +38,76 @@ async function codexHome(t, config) {
 	if (config !== null) await writeFile(path.join(home, 'config.toml'), config);
 	return home;
 }
+const ownerOnly = (file) => process.platform === 'win32' || (statSync(file).mode & 0o077) === 0;
 
-test('the route is read from the operator Codex config: a relay, OPENAI_BASE_URL, or none', async (t) => {
-	const relay = codexRoute({ env: { CODEX_HOME: await codexHome(t, RELAY_CONFIG) } });
+test('the route is read from the operator Codex config: a provider table, openai_base_url, or none', async (t) => {
+	const route = async (config, env = {}) => codexRoute({ env: { CODEX_HOME: await codexHome(t, config), ...env } });
+	const relay = await route(RELAY_CONFIG);
 	assert.equal(relay.kind, 'relay');
 	assert.equal(relay.provider, 'pool');
 	assert.equal(relay.baseUrl, 'http://127.0.0.1:9/v1');
 	assert.equal(relay.config.top, 'model_provider = "pool"\n');
-	assert.equal(relay.config.tables, '\n[model_providers.pool]\nname = "pool"\nbase_url = "http://127.0.0.1:9/v1"\nwire_api = "responses"\nexperimental_bearer_token = "stand-in-token"\nrequires_openai_auth = true\n');
+	assert.equal(relay.config.tables, RELAY_TABLES);
 	const line = describeCodexRoute(relay);
 	assert.equal(line, 'relay "pool" at 127.0.0.1:9');
 	assert.doesNotMatch(line, /stand-in-token/);
 
-	assert.deepEqual(codexRoute({ env: { CODEX_HOME: await codexHome(t, 'model = "m"\n'), OPENAI_BASE_URL: 'http://127.0.0.1:7/v1' } }), { kind: 'base-url', baseUrl: 'http://127.0.0.1:7/v1' });
-	assert.equal(codexRoute({ env: { CODEX_HOME: await codexHome(t, 'model = "m"\n') } }).kind, 'none');
-	assert.equal(codexRoute({ env: { CODEX_HOME: await codexHome(t, null) } }).kind, 'none');
-	// A provider named without its table, and a model_provider set only inside a profile, are no route.
-	assert.match(codexRoute({ env: { CODEX_HOME: await codexHome(t, 'model_provider = "pool"\n') } }).reason, /no \[model_providers\.pool\] table/);
-	assert.equal(codexRoute({ env: { CODEX_HOME: await codexHome(t, '[profiles.p]\nmodel_provider = "pool"\n') } }).kind, 'none');
-	assert.equal(codexRoute({ env: { CODEX_HOME: await codexHome(t, 'model_provider = "openai"\n') } }).kind, 'none');
+	// The provider table is copied exactly: its sub-tables (headers a relay may check) come along, a multi-line string
+	// keeps its blank and # lines, and an array of tables after it ([[hooks]], an operator setting) stays out.
+	const whole = await route([
+		'model_provider = "pool" # the relay',
+		'[model_providers.pool]',
+		'base_url = "http://127.0.0.1:9/v1"',
+		'note = """',
+		'  kept as written',
+		'',
+		'# not a comment',
+		'"""',
+		'query_params = { a = "1", b = ["x", "]"] }',
+		'[model_providers.pool.http_headers]',
+		'X-Relay-Key = "stand-in-token"',
+		'[[hooks]]',
+		'command = "x"',
+		'[model_providers.other]',
+		'base_url = "http://elsewhere/v1"',
+		'',
+	].join('\n'));
+	assert.equal(whole.kind, 'relay', whole.reason);
+	assert.equal(whole.config.tables, [
+		'',
+		'[model_providers.pool]',
+		'base_url = "http://127.0.0.1:9/v1"',
+		'note = """',
+		'  kept as written',
+		'',
+		'# not a comment',
+		'"""',
+		'query_params = { a = "1", b = ["x", "]"] }',
+		'[model_providers.pool.http_headers]',
+		'X-Relay-Key = "stand-in-token"',
+		'',
+	].join('\n'));
+	// A quoted header names the same table; a profile's model_provider wins when `profile` picks that profile.
+	assert.equal((await route('model_provider = "pool"\n[model_providers."pool"]\nbase_url = "http://127.0.0.1:9/v1"\n')).kind, 'relay');
+	const profiled = await route('profile = "p"\n[profiles.p]\nmodel_provider = "pool"\n[model_providers.pool]\nbase_url = "http://127.0.0.1:9/v1"\n');
+	assert.equal(profiled.provider, 'pool');
+	assert.equal(profiled.config.top, 'model_provider = "pool"\n');
+
+	// openai_base_url moves the built-in provider; the OPENAI_BASE_URL variable does not (Codex 0.177 ignores it).
+	const base = await route('openai_base_url = "http://127.0.0.1:7/v1"\n');
+	assert.deepEqual({ kind: base.kind, provider: base.provider, config: base.config }, { kind: 'relay', provider: null, config: { top: 'openai_base_url = "http://127.0.0.1:7/v1"\n', tables: '' } });
+	assert.equal(describeCodexRoute(base), 'relay at 127.0.0.1:7 (openai_base_url)');
+	assert.equal((await route('model = "m"\n', { OPENAI_BASE_URL: 'http://127.0.0.1:7/v1' })).kind, 'none');
+
+	assert.equal((await route('model = "m"\n')).kind, 'none');
+	assert.equal((await route(null)).kind, 'none');
+	assert.match((await route('model_provider = "pool"\n')).reason, /no \[model_providers\.pool\] table/);
+	assert.match((await route('model_provider = "pool"\nmodel_providers.pool.base_url = "http://h/v1"\n')).reason, /dotted keys or an inline table/);
+	assert.match((await route('model_provider = "pool"\n[model_providers]\npool = { base_url = "http://h/v1" }\n')).reason, /dotted keys or an inline table/);
+	// A model_provider inside a profile no `profile` picks is no route, nor is the built-in provider.
+	assert.equal((await route('[profiles.p]\nmodel_provider = "pool"\n[model_providers.pool]\nbase_url = "http://h/v1"\n')).kind, 'none');
+	assert.equal((await route('model_provider = "openai"\n')).kind, 'none');
+	assert.match((await route('model_provider = "pool\n')).reason, /not TOML this reader can follow/);
 });
 
 test("the relay setting is written into the test tool's private Codex config, owner-only", async (t) => {
@@ -71,10 +127,63 @@ test("the relay setting is written into the test tool's private Codex config, ow
 	assert.match(config, /^model_provider = "pool"\ndefault_permissions = "minecraft"\n\n\[permissions\.minecraft\.filesystem\]/);
 	assert.ok(config.endsWith(route.config.tables), 'the relay table closes the config');
 	assert.match(config, /\[permissions\.minecraft\.network\]\nenabled = false\n\n\[model_providers\.pool\]\n/);
-	if (process.platform !== 'win32') assert.equal((await import('node:fs')).statSync(path.join(prepared.codexHome, 'config.toml')).mode & 0o077, 0);
+	assert.ok(ownerOnly(path.join(prepared.codexHome, 'config.toml')));
 	// Without a route the private config is the permissions alone, as before.
 	const plain = await new MinecraftAgentWorkspace({ root: path.join(root, 'plain'), templateRoot }).prepare({ sourceCodexHome: emptySignIn });
 	assert.match(await readFile(path.join(plain.codexHome, 'config.toml'), 'utf8'), /^default_permissions = "minecraft"\n/);
+});
+
+// A stand-in Codex app-server: answers startup and keeps the environment the service launches Codex with.
+class FakeAppServer extends EventEmitter {
+	environment = null;
+	setEnvironment(environment) { this.environment = environment; }
+	async start() {}
+	async stop() {}
+	notify() {}
+	async request(method) {
+		if (method === 'model/list') return { data: [{ id: 'm', model: 'm', supportedReasoningEfforts: [{ reasoningEffort: 'low', description: 'low' }], serviceTiers: [] }], nextCursor: null };
+		return {};
+	}
+}
+
+test("the adapter starts Codex on a private config that carries the relay, and adds it for a build that writes none", async (t) => {
+	const operatorHome = await codexHome(t, RELAY_CONFIG);
+	const saved = { CODEX_HOME: process.env.CODEX_HOME, OPENAI_API_KEY: process.env.OPENAI_API_KEY, CODEX_API_KEY: process.env.CODEX_API_KEY };
+	process.env.CODEX_HOME = operatorHome;
+	delete process.env.OPENAI_API_KEY;
+	delete process.env.CODEX_API_KEY;
+	t.after(() => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
+	const root = await mkdtemp(path.join(os.tmpdir(), 'decision-eval-route-start-'));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const route = codexRoute({ env: { CODEX_HOME: operatorHome } });
+
+	// This build's workspace writes the route itself, so the read-back adds nothing.
+	const appServer = new FakeAppServer();
+	const adapter = createCodexAdapter({ model: 'm', effort: 'low', root, transport: appServer, route });
+	await adapter.start();
+	await adapter.stop();
+	const privateHome = appServer.environment?.CODEX_HOME;
+	assert.equal(typeof privateHome, 'string', 'Codex was launched with a private home');
+	assert.notEqual(path.resolve(privateHome), path.resolve(operatorHome));
+	const written = await readFile(path.join(privateHome, 'config.toml'), 'utf8');
+	assert.ok(written.startsWith(route.config.top), 'the relay line opens the private config');
+	assert.ok(written.endsWith(RELAY_TABLES), 'the relay table closes the private config');
+	assert.deepEqual(adapter.routeCheck, { added: false });
+
+	// A build from before the relay setting: its workspace ignores the route, so the read-back adds it before Codex starts.
+	const oldHome = path.join(root, 'old-build');
+	await mkdir(oldHome, { recursive: true });
+	const permissions = 'default_permissions = "minecraft"\n\n[permissions.minecraft.network]\nenabled = false\n';
+	const oldBuild = { prepare: async () => { await writeFile(path.join(oldHome, 'config.toml'), permissions); return { cwd: root, selectedCapabilityRoots: [], codexHome: oldHome }; } };
+	const checks = [];
+	const routed = routedWorkspace(oldBuild, oldHome, route, (check) => checks.push(check));
+	await routed.prepare();
+	assert.equal(await readFile(path.join(oldHome, 'config.toml'), 'utf8'), `model_provider = "pool"\n${permissions}${RELAY_TABLES}`);
+	assert.ok(ownerOnly(path.join(oldHome, 'config.toml')));
+	// Every prepare rewrites the build's config, and every read-back puts the route back.
+	await routed.prepare();
+	assert.deepEqual(checks, [{ added: true }, { added: true }]);
+	assert.ok((await readFile(path.join(oldHome, 'config.toml'), 'utf8')).startsWith('model_provider = "pool"\n'));
 });
 
 test('a Codex run without a relay setting is refused unless --direct-sign-in, and the route taken is printed', async (t) => {
@@ -85,15 +194,13 @@ test('a Codex run without a relay setting is refused unless --direct-sign-in, an
 	await assert.rejects(createCodexAdapter({ model: 'm', effort: 'low', root, transport: { on() {} }, route: { kind: 'none', reason: 'no Codex config' } }).start(), /no Codex config/);
 
 	// run.mjs: the refusal comes before any case is read or any call made (the case path does not exist).
-	const run = (home, extra = [], env = {}) => new Promise((resolve) => {
-		const childEnv = { ...process.env, CODEX_HOME: home, ...env };
-		delete childEnv.OPENAI_BASE_URL;
-		execFile(process.execPath, [path.join(repositoryRoot, 'scripts', 'decision-eval', 'run.mjs'), '--provider', 'codex', '--model', 'm', '--cases', path.join(root, 'missing.json'), ...extra],
-			{ env: childEnv, timeout: 60_000 }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stderr }));
+	const run = (home, extra = []) => new Promise((resolve) => {
+		execFile(process.execPath, [runScript, '--provider', 'codex', '--model', 'm', '--cases', path.join(root, 'missing.json'), ...extra],
+			{ env: { ...process.env, CODEX_HOME: home }, timeout: 60_000 }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stderr }));
 	});
 	const none = await run(await codexHome(t, 'model = "m"\n'));
 	assert.equal(none.code, 2);
-	assert.match(none.stderr, /Codex run refused: no relay setting \(the Codex config names no model_provider and OPENAI_BASE_URL is unset\)/);
+	assert.match(none.stderr, /Codex run refused: no relay setting \(the Codex config names no model_provider and no openai_base_url\)/);
 	assert.doesNotMatch(none.stderr, /Codex route:/);
 
 	const direct = await run(await codexHome(t, 'model = "m"\n'), ['--direct-sign-in']);
@@ -103,4 +210,27 @@ test('a Codex run without a relay setting is refused unless --direct-sign-in, an
 	const relay = await run(await codexHome(t, RELAY_CONFIG));
 	assert.match(relay.stderr, /Codex route: relay "pool" at 127\.0\.0\.1:9\n/);
 	assert.doesNotMatch(relay.stderr, /stand-in-token|refused/);
+});
+
+test('the run file names the route without its token, and a dry run with no route is not refused', async (t) => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'decision-eval-route-runfile-'));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const cases = path.join(root, 'cases.json');
+	await writeFile(cases, JSON.stringify([synthCase()]));
+	const run = (home, out) => new Promise((resolve) => {
+		execFile(process.execPath, [runScript, '--provider', 'codex', '--model', 'm', '--cases', cases, '--dry-run', '--out', out],
+			{ env: { ...process.env, CODEX_HOME: home }, timeout: 120_000 }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stderr }));
+	});
+	const relayOut = path.join(root, 'relay.json');
+	const relay = await run(await codexHome(t, RELAY_CONFIG), relayOut);
+	assert.equal(relay.code, 0, relay.stderr);
+	const relayFile = await readFile(relayOut, 'utf8');
+	assert.doesNotMatch(relayFile, /stand-in-token/);
+	// A dry run never starts Codex, so nothing was read back.
+	assert.deepEqual(JSON.parse(relayFile).config.codexRoute, { kind: 'relay', description: 'relay "pool" at 127.0.0.1:9', checked: null });
+
+	const noneOut = path.join(root, 'none.json');
+	const none = await run(await codexHome(t, 'model = "m"\n'), noneOut);
+	assert.equal(none.code, 0, none.stderr);
+	assert.equal(JSON.parse(await readFile(noneOut, 'utf8')).config.codexRoute.kind, 'none');
 });

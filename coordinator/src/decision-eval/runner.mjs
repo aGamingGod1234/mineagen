@@ -8,6 +8,7 @@ import { ClaudeProviderService, resolveClaudeLaunch } from '../claude-service.mj
 import { ClaudeToolServer } from '../claude-tool-server.mjs';
 import { buildCodexArgs, CodexStdioTransport, resolveCodexLaunchAsync } from '../codex-app-server.mjs';
 import { CodexService } from '../codex-service.mjs';
+import { configCarriesRoute, describeCodexRoute } from './codex-route.mjs';
 import { canonicalEncodedInput, evalMinecraftWorkspace, sha256 } from './render.mjs';
 import { buildContext, cannedChoice } from './match.mjs';
 import { codexTokens, estimateTokenCostUsd } from './pricing.mjs';
@@ -189,20 +190,26 @@ export function createClaudeAdapter({ model = DEFAULT_PLAY_PROFILE.model, effort
  */
 export function createCodexAdapter({ model, effort, serviceTier = 'default', root, planningTimeoutMs = 120_000, transport = null, minecraftWorkspace = null, viewSession = EVAL_VIEW_SESSION, route = null } = {}) {
 	let service = null;
+	// What the first read-back of the private Codex config found: { added } (see routedWorkspace), or null before it.
+	let routeCheck = null;
 	// Codex call ids are unique per call, so raw arguments are kept by call id until the sample's executeTool asks.
 	const rawCalls = new Map();
 	const launchProfile = { model, reasoningEffort: effort, serviceTier, cwd: root };
 	return {
 		provider: 'codex', model, effort, serviceTier, viewSession,
+		get routeCheck() { return routeCheck; },
 		async start() {
 			await mkdir(root, { recursive: true });
 			// Codex threads need the operator's login, which production also copies into the dedicated workspace. That
 			// workspace writes its own Codex config, so the route (codexRoute(), or { kind: 'direct' } when asked for) is
 			// required: a relay's setting is copied in, and with none the run would quietly go straight to the provider.
-			if (minecraftWorkspace === null && !['relay', 'base-url', 'direct'].includes(route?.kind)) {
-				throw new Error(`Codex run refused: no relay setting (${route?.reason ?? 'no route given'}). Name a model_provider in the Codex config or set OPENAI_BASE_URL; --direct-sign-in uses the copied sign-in instead.`);
+			if (minecraftWorkspace === null && !['relay', 'direct'].includes(route?.kind)) {
+				throw new Error(`Codex run refused: no relay setting (${route?.reason ?? 'no route given'}). Name a model_provider or openai_base_url in the Codex config; --direct-sign-in uses the copied sign-in instead.`);
 			}
-			const workspace = minecraftWorkspace ?? await evalMinecraftWorkspace(path.join(root, 'minecraft-agent'), { syncCodexAuth: true, codexConfig: route.kind === 'relay' ? route.config : null });
+			const built = minecraftWorkspace ?? await evalMinecraftWorkspace(path.join(root, 'minecraft-agent'), { syncCodexAuth: true, codexConfig: route.kind === 'relay' ? route.config : null });
+			const workspace = minecraftWorkspace === null && route.kind === 'relay'
+				? routedWorkspace(built, built.codexHome ?? path.join(root, 'minecraft-agent', '.codex-home'), route, (check) => { routeCheck ??= check; })
+				: built;
 			const appServer = transport ?? new CodexStdioTransport(launchProfile);
 			appServer.on('serverRequest', (request) => {
 				if (request?.method !== 'item/tool/call') return;
@@ -210,6 +217,9 @@ export function createCodexAdapter({ model, effort, serviceTier = 'default', roo
 			});
 			service = new CodexService({ cwd: root, planningTimeoutMs, serviceTier, launchProfile }, { transport: appServer, minecraftWorkspace: workspace, ...(viewSession === null ? {} : { observationViewSession: viewSession }) });
 			await service.start();
+			if (routeCheck !== null) {
+				console.error(`Codex route checked in this build's private Codex config: ${describeCodexRoute(route)}${routeCheck.added ? ' (added by the test tool: this build writes no relay setting of its own)' : ''}`);
+			}
 		},
 		async stop() { await service?.stop(); },
 		async open({ sampleId, recoverySummary, tap }) {
@@ -220,6 +230,34 @@ export function createCodexAdapter({ model, effort, serviceTier = 'default', roo
 			return { agent, close: async () => { for (const callId of seen) rawCalls.delete(callId); await service.removeAgent(sampleId); } };
 		},
 		sentInput() { return null; },
+	};
+}
+
+/**
+ * Wraps a build's workspace so every prepare() leaves the route in its private Codex config. An A/B runs each build's own
+ * workspace code, and a build from before the relay setting writes that config without it, so its arm would go straight
+ * to the provider. After each prepare the file is read back; when the build left the route out, it is added (the line
+ * first, the tables at the end) and read back again, and an arm whose file still lacks it is refused before Codex starts.
+ * onCheck gets { added } after each check.
+ */
+export function routedWorkspace(workspace, codexHome, route, onCheck = () => {}) {
+	const file = path.join(codexHome, 'config.toml');
+	return {
+		async prepare(...args) {
+			const prepared = await workspace.prepare(...args);
+			let text = await readFile(file, 'utf8');
+			const added = !configCarriesRoute(text, route.config);
+			if (added) {
+				text = `${text.startsWith(route.config.top) ? '' : route.config.top}${text}${text.includes(route.config.tables) ? '' : route.config.tables}`;
+				await writeFile(file, text, { mode: 0o600 });
+				await chmod(file, 0o600);
+				if (!configCarriesRoute(await readFile(file, 'utf8'), route.config)) {
+					throw new Error(`Codex run refused: this build's private Codex config at ${file} does not carry the relay setting, so its calls would go straight to the provider.`);
+				}
+			}
+			onCheck({ added });
+			return prepared;
+		},
 	};
 }
 

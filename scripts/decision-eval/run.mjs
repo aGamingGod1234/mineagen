@@ -80,7 +80,7 @@ const { codexRoute, describeCodexRoute } = await source('codex-route.mjs');
 const codexRouteTaken = provider !== 'codex' || fakeProvider !== null ? null : args['direct-sign-in'] ? { kind: 'direct' } : codexRoute();
 if (codexRouteTaken !== null) {
 	if (codexRouteTaken.kind === 'none' && !args['dry-run'] && !args['cache-report']) {
-		console.error(`Codex run refused: no relay setting (${codexRouteTaken.reason}). Name a model_provider in the Codex config or set OPENAI_BASE_URL, or pass --direct-sign-in to use the copied sign-in.`);
+		console.error(`Codex run refused: no relay setting (${codexRouteTaken.reason}). Name a model_provider or openai_base_url in the Codex config, or pass --direct-sign-in to use the copied sign-in.`);
 		process.exit(2);
 	}
 	console.error(`Codex route: ${describeCodexRoute(codexRouteTaken)}`);
@@ -312,6 +312,8 @@ if (!args['dry-run'] && renders.size === 0 && args['cache-report']) {
 	console.log(JSON.stringify({ cached: 0, missing: 0, missingFirst: 0, sampleCounts: Object.fromEntries(sampleCounts), cacheBuildKey, build }));
 	process.exit(0);
 }
+// What the adapter found when it read the arm's private Codex config back ({ added }), or null when Codex never started.
+let codexRouteCheck = null;
 if (!args['dry-run'] && renders.size > 0) {
 	// Sample-major order spreads each case's samples across the run, so later samples find the wake in the prompt cache.
 	const tasks = [];
@@ -338,6 +340,7 @@ if (!args['dry-run'] && renders.size > 0) {
 		? runner.createClaudeAdapter({ model, effort, root: runRoot, viewSession })
 		: runner.createCodexAdapter({ model, effort, root: runRoot, viewSession, route: codexRouteTaken });
 	if (tasks.length > 0) await adapter.start();
+	codexRouteCheck = adapter.routeCheck ?? null;
 	let done = 0;
 	if (cacheDir !== null) await mkdir(path.join(cacheDir, cacheBuildKey.slice(0, 24)), { recursive: true });
 	if (tasks.length > 0) try {
@@ -409,7 +412,7 @@ const run = {
 	schemaVersion: DECISION_EVAL_SCHEMA_VERSION, kind: 'decision-eval-run', startedAt, finishedAt: new Date().toISOString(), build,
 	config: { provider, model, effort, wording: args.wording, samples, sampleCounts: Object.fromEntries(sampleCounts), concurrency, split: args.split, quick: args.quick, casesPaths: files, casesSha256: setSha256, dryRun: args['dry-run'], budgetUsd: Number.isFinite(budgetUsd) ? budgetUsd : null, budgetLedger, maxCalls, probe: args.probe, runtime, cacheEpoch: args['cache-epoch'],
 		sampleOffset, viewSession: viewSession === null ? 'random' : 'eval-fixed', cacheBuildKey,
-		...(codexRouteTaken === null ? {} : { codexRoute: { kind: codexRouteTaken.kind, description: describeCodexRoute(codexRouteTaken) } }) },
+		...(codexRouteTaken === null ? {} : { codexRoute: { kind: codexRouteTaken.kind, description: describeCodexRoute(codexRouteTaken), checked: codexRouteCheck } }) },
 	renders: Object.fromEntries([...renders].map(([id, value]) => [id, { inputSha256: value.inputSha256, encodedSha256: value.encodedSha256, inputBytes: value.inputBytes, encodedBytes: value.encodedBytes, trigger: value.trigger, replay: value.replay, ...(value.triggerMismatch ? { triggerMismatch: value.triggerMismatch } : {}) }])),
 	results, summary,
 };
