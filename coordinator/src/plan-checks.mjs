@@ -1,6 +1,7 @@
 import { codePointLength } from './text-length.mjs';
 export { blockContradictionEvidence, observedBlocks } from './seen-resource-facts.mjs';
 import { deadSample } from './fact-provenance.mjs';
+import { getSwitch } from './switches.mjs';
 import { boundPlacements, functionalPlacement, placementsForItems, relevantPlacement } from './plan-placement-memory.mjs';
 
 const ID = '[a-z0-9_.-]+:[a-z0-9_./-]+';
@@ -68,7 +69,14 @@ export function restoreKnown(value, plan = null) {
  known.lavaPools = (Array.isArray(value?.lavaPools) ? value.lavaPools : []).filter(v => cell(v) && Number.isSafeInteger(v.sources) && v.sources > 0 && v.sources <= MAX_POOL_CELLS).slice(-MAX_REMEMBERED)
   .map(({ dimension, x, y, z, sources, cells }) => ({ dimension, x, y, z, sources, cells: (Array.isArray(cells) ? cells : []).filter(c => typeof c === 'string' && /^-?\d+,-?\d+,-?\d+$/.test(c)).slice(0, MAX_POOL_CELLS) }));
  known.frames = (Array.isArray(value?.frames) ? value.frames : []).filter(v => cell(v) && ['x', 'z'].includes(v.axis) && Number.isSafeInteger(v.obsidian) && Number.isSafeInteger(v.needed) && v.obsidian >= 0 && v.needed > 0)
-  .slice(-MAX_REMEMBERED).map(({ dimension, x, y, z, axis, obsidian, needed, lit }) => ({ dimension, x, y, z, axis, obsidian, needed, lit: lit === true }));
+  .slice(-MAX_REMEMBERED).map(({ dimension, x, y, z, axis, obsidian, needed, lit, interior, cells }) => {
+   const row = { dimension, x, y, z, axis, obsidian, needed, lit: lit === true };
+   // memory.frameCells rows carry their blocks; one that does not add up falls back to the count alone.
+   if (!validInterior(interior) || 2 * (interior[0] + interior[1]) !== needed || !Array.isArray(cells)) return row;
+   const frame = new Set(frameCellKeys({ x, y, z, axis, interior }));
+   if (cells.length > needed || !cells.every(c => typeof c === 'string' && CELL_KEY.test(c) && frame.has(c)) || new Set(cells).size !== cells.length) return row;
+   return { ...row, obsidian: cells.length, interior: [interior[0], interior[1]], cells: [...cells] };
+  });
  const c = value?.crystals;
  known.crystals = c && [c.standing, c.caged, c.broken].every(n => Number.isSafeInteger(n) && n >= 0) ? { standing: c.standing, caged: c.caged, broken: c.broken } : null;
  known.spawn = restoreSpawn(value?.spawn);
@@ -83,7 +91,7 @@ const STRUCTURES = { shipwreck: 'shipwreck', igloo: 'igloo', mineshaft: 'minesha
 // A spawner is a block, not a structure, but a fortress's blaze spawner is the place a rods stage is about.
 const SEEN_BLOCKS = new Set(['minecraft:spawner']);
 const SEEN_IDS = new Set([...Object.values(STRUCTURES).map(id => `minecraft:${id}`), ...SEEN_BLOCKS]);
-export function rememberPlanFacts(known, observation) {
+export function rememberPlanFacts(known, observation, environment = process.env) {
  let changed = false;
  const add = (key, id) => { if (typeof id === 'string' && new RegExp(`^${ID}$`).test(id) && !known[key].includes(id)) { known[key].push(id); changed = true; } };
  const dimension = observation.world?.dimension;
@@ -97,7 +105,7 @@ export function rememberPlanFacts(known, observation) {
   // Existential seen checks need one historical sighting per type and dimension, not every moving nearest surface.
   if (SEEN_IDS.has(id) && !known.structuresSeen.some(v => v.id === id && v.dimension === dimension)) { known.structuresSeen.push({ id, x: row.x, z: row.z, dimension }); changed = true; }
  }
- if (dimension && observation.ready === true && !deadSample(observation)) changed = rememberStageFacts(known, observation, dimension) || changed;
+ if (dimension && observation.ready === true && !deadSample(observation)) changed = rememberStageFacts(known, observation, dimension, environment) || changed;
  changed = rememberSpawn(known, observation) || changed;
  return changed;
 }
@@ -156,9 +164,71 @@ function unseenFromHere(f) {
   && (Array.isArray(f.missing) ? f.missing : []).every(c => c?.[3] === 'unseen');
 }
 
-function rememberStageFacts(known, o, dimension) {
+// A frame's blocks in PortalFrameSight.frameCells order (bottom and top pairs, then the sides); x/y/z is the interior's low corner.
+function frameCellKeys(f) {
+ const [width, height] = f.interior, alongX = f.axis === 'x', u = alongX ? f.x : f.z, plane = alongX ? f.z : f.x;
+ const at = (along, y) => alongX ? `${along},${y},${plane}` : `${plane},${y},${along}`;
+ const keys = [];
+ for (let i = 0; i < width; i++) keys.push(at(u + i, f.y - 1), at(u + i, f.y + height));
+ for (let j = 0; j < height; j++) keys.push(at(u - 1, f.y + j), at(u + width, f.y + j));
+ return keys;
+}
+const validInterior = v => Array.isArray(v) && v.length === 2 && v.every(n => Number.isSafeInteger(n) && n > 0 && n <= 32);
+const CELL_KEY = /^-?\d+,-?\d+,-?\d+$/;
+
+/**
+ * What one sighting shows of each frame block: true (obsidian), false (seen holding something else) or absent (not in
+ * view). Null when the row does not add up, so the caller keeps the whole-row behaviour.
+ */
+function frameEvidence(f) {
+ if (!validInterior(f.interior) || 2 * (f.interior[0] + f.interior[1]) !== f.needed || !Array.isArray(f.missing)) return null;
+ const keys = frameCellKeys(f), frame = new Set(keys), missing = new Map();
+ for (const c of f.missing) {
+  if (!Array.isArray(c) || ![c[0], c[1], c[2]].every(Number.isSafeInteger) || typeof c[3] !== 'string') return null;
+  const key = `${c[0]},${c[1]},${c[2]}`;
+  if (!frame.has(key) || missing.has(key)) return null;
+  missing.set(key, c[3]);
+ }
+ if (f.obsidian !== keys.length - missing.size) return null;
+ const evidence = new Map();
+ // Past the sight's obsidian cap a frame block can read "obsidian" in missing: it is there.
+ for (const key of keys) {
+  const seen = missing.get(key);
+  if (seen === undefined || seen === 'obsidian') evidence.set(key, true);
+  else if (seen !== 'unseen') evidence.set(key, false);
+ }
+ return { keys, evidence };
+}
+
+function rememberFrameCells(known, f, dimension, row) {
+ const read = frameEvidence(f);
+ if (!read) return null;
+ const interior = [f.interior[0], f.interior[1]];
+ const same = v => v.dimension === dimension && v.x === f.x && v.y === f.y && v.z === f.z && v.axis === f.axis;
+ // A block seen in this look counts for every remembered frame built on it, so a frame read under another fit still
+ // loses a block seen gone.
+ let changed = false;
+ for (const other of known.frames) {
+  if (other.dimension !== dimension || !Array.isArray(other.cells) || same(other) && String(other.interior) === String(interior)) continue;
+  const otherKeys = frameCellKeys(other), held = new Set(other.cells);
+  for (const key of otherKeys) {
+   const seen = read.evidence.get(key);
+   if (seen === true && !held.has(key)) { held.add(key); changed = true; }
+   if (seen === false && held.delete(key)) changed = true;
+  }
+  other.cells = otherKeys.filter(key => held.has(key)); other.obsidian = other.cells.length;
+ }
+ const previous = known.frames.find(v => same(v) && Array.isArray(v.cells) && String(v.interior) === String(interior));
+ const held = new Set(previous?.cells ?? []);
+ for (const [key, obsidian] of read.evidence) obsidian ? held.add(key) : held.delete(key);
+ const cells = read.keys.filter(key => held.has(key));
+ return { row: { ...row, obsidian: cells.length, interior, cells }, changed };
+}
+
+function rememberStageFacts(known, o, dimension, environment) {
  let changed = false;
  known.lavaPools ??= []; known.frames ??= []; known.crystals ??= null;
+ const cellsOn = getSwitch('memory.frameCells', environment).value === true;
  const remembered = section => o.continuity?.rememberedSections?.includes(section);
  const blocks = remembered('blocks') ? [] : (Array.isArray(o.blocks) ? o.blocks : []).filter(b => b?.visible !== false && [b.x, b.y, b.z].every(Number.isSafeInteger));
  for (const b of [...blocks, ...(remembered('sighted') ? [] : Array.isArray(o.sighted?.blocks) ? o.sighted.blocks : [])]) {
@@ -176,9 +246,16 @@ function rememberStageFacts(known, o, dimension) {
  }
  for (const f of remembered('sighted') ? [] : Array.isArray(o.sighted?.portalFrames) ? o.sighted.portalFrames : []) {
   if (![f?.x, f?.y, f?.z, f?.obsidian, f?.needed].every(Number.isSafeInteger) || !['x', 'z'].includes(f.axis)) continue;
-  const row = { dimension, x: f.x, y: f.y, z: f.z, axis: f.axis, obsidian: f.obsidian, needed: f.needed, lit: f.lit === true };
-  const index = known.frames.findIndex(v => v.dimension === dimension && v.x === f.x && v.y === f.y && v.z === f.z && v.axis === f.axis);
+  let row = { dimension, x: f.x, y: f.y, z: f.z, axis: f.axis, obsidian: f.obsidian, needed: f.needed, lit: f.lit === true };
+  const corner = v => v.dimension === dimension && v.x === f.x && v.y === f.y && v.z === f.z && v.axis === f.axis;
+  let index = known.frames.findIndex(corner);
   if (index >= 0 && known.frames[index].lit && !row.lit && unseenFromHere(f)) continue;
+  const kept = cellsOn ? rememberFrameCells(known, f, dimension, row) : null;
+  if (kept) {
+   // One remembered row per frame: the same corner with another opening size is another frame, unless that row predates cells.
+   row = kept.row; changed = kept.changed || changed;
+   index = known.frames.findIndex(v => corner(v) && (!Array.isArray(v.cells) || String(v.interior) === String(row.interior)));
+  }
   if (index >= 0 && JSON.stringify(known.frames[index]) === JSON.stringify(row)) continue;
   if (index >= 0) known.frames.splice(index, 1);
   known.frames.push(row); known.frames.splice(0, Math.max(0, known.frames.length - MAX_REMEMBERED)); changed = true;

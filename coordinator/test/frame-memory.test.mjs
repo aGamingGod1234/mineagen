@@ -1,0 +1,172 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { privateInputUrl, privateTest } from '../scripts/private-inputs.mjs';
+import { emptyKnown, evaluatePlanCheck, rememberPlanFacts, restoreKnown } from '../src/plan-checks.mjs';
+
+// memory.frameCells: a remembered portal frame keeps each block; a block out of sight is unknown, not gone.
+const ON = { MINEAGEN_MEMORY_FRAME_CELLS: 'on' }, OFF = {};
+const T0 = 1_800_000_000_000, OW = 'minecraft:overworld';
+// A 2x3 opening along x with its low inside corner at (10, 64, 20): 10 frame blocks.
+const CORNER = { x: 10, y: 64, z: 20, axis: 'x', interior: [2, 3] };
+const BOTTOM = ['10,63,20', '11,63,20'], TOP = ['10,67,20', '11,67,20'];
+const LEFT = ['9,64,20', '9,65,20', '9,66,20'], RIGHT = ['12,64,20', '12,65,20', '12,66,20'];
+// In the sight's order: bottom and top pairs along the opening, then the two sides row by row.
+const FRAME = [BOTTOM[0], TOP[0], BOTTOM[1], TOP[1], ...LEFT.flatMap((key, j) => [key, RIGHT[j]])];
+
+/**
+ * One sighting as PortalFrameSight writes it. `seen` maps a frame block to what is there ('obsidian', 'air', ...);
+ * a block left out is out of view. Obsidian in view counts; every other frame block is a missing row.
+ */
+function look(seen, { lit = false, unseenInterior, corner = CORNER, at = 1 } = {}) {
+ const [width, height] = corner.interior, cells = frameOf(corner);
+ const obsidian = cells.filter(key => seen[key] === 'obsidian');
+ const missing = cells.filter(key => seen[key] !== 'obsidian').map(key => [...key.split(',').map(Number), seen[key] ?? 'unseen']);
+ return { ready: true, observedAtEpochMs: T0 + at, world: { worldId: 'w', dimension: OW }, position: { x: 11, y: 64, z: 23 }, inventory: { items: [] },
+  sighted: { portalFrames: [{ ...corner, interior: [width, height], obsidian: obsidian.length, needed: cells.length, missing, blocked: [], lit, ...(unseenInterior ? { unseenInterior } : {}) }] } };
+}
+function frameOf({ x, y, z, axis, interior: [width, height] }) {
+ const at = (u, v) => axis === 'x' ? `${u},${v},${z}` : `${x},${v},${u}`, u = axis === 'x' ? x : z, keys = [];
+ for (let i = 0; i < width; i++) keys.push(at(u + i, y - 1), at(u + i, y + height));
+ for (let j = 0; j < height; j++) keys.push(at(u - 1, y + j), at(u + width, y + j));
+ return keys;
+}
+const all = (id = 'obsidian', keys = FRAME) => Object.fromEntries(keys.map(key => [key, id]));
+const frameRow = known => known.frames.find(f => f.x === CORNER.x && f.y === CORNER.y && f.z === CORNER.z && f.axis === CORNER.axis);
+const met = (known, o) => evaluatePlanCheck('frame:10', o, known);
+
+test('the authored geometry matches the frame the sight reports', () => {
+ assert.deepEqual(frameOf(CORNER), FRAME);
+ assert.equal(look(all()).sighted.portalFrames[0].obsidian, 10);
+});
+
+test('a finished frame stays 10/10 through partial views that see 10, 4, 10 and 7 of it', () => {
+ const known = emptyKnown();
+ rememberPlanFacts(known, look(all()), ON);
+ assert.equal(frameRow(known).obsidian, 10);
+ const views = [all(), all('obsidian', [...BOTTOM, ...LEFT.slice(0, 2)]), all(), all('obsidian', [...BOTTOM, ...LEFT, ...RIGHT.slice(0, 2)])];
+ for (const [i, seen] of views.entries()) {
+  const o = look(seen, { at: 2 + i });
+  rememberPlanFacts(known, o, ON);
+  assert.equal(frameRow(known).obsidian, 10, `view ${i}`);
+  const read = met(known, o);
+  assert.equal(read.ok, true, `view ${i}`);
+  assert.equal(read.reason, 'frame obsidian 10/10');
+ }
+ // The same looks without the switch: the last look becomes the frame.
+ const old = emptyKnown();
+ rememberPlanFacts(old, look(all()), OFF);
+ const reads = views.map((seen, i) => { const o = look(seen, { at: 2 + i }); rememberPlanFacts(old, o, OFF); return frameRow(old).obsidian; });
+ assert.deepEqual(reads, [10, 4, 10, 7]);
+ assert.equal(met(old, look(views[3])).ok, false);
+});
+
+test('a frame block seen as air or as another block lowers the count; seen obsidian again raises it', () => {
+ const known = emptyKnown();
+ rememberPlanFacts(known, look(all()), ON);
+ rememberPlanFacts(known, look({ ...all(), [TOP[0]]: 'air' }, { at: 2 }), ON);
+ assert.equal(frameRow(known).obsidian, 9);
+ assert.equal(met(known, look({}, { at: 3 })).ok, false);
+ // A glance that cannot see the gap does not refill it.
+ rememberPlanFacts(known, look(all('obsidian', BOTTOM), { at: 4 }), ON);
+ assert.equal(frameRow(known).obsidian, 9);
+ rememberPlanFacts(known, look({ ...all(), [TOP[0]]: 'air', [RIGHT[1]]: 'lava source' }, { at: 5 }), ON);
+ assert.equal(frameRow(known).obsidian, 8);
+ assert.deepEqual(frameRow(known).cells, FRAME.filter(key => key !== TOP[0] && key !== RIGHT[1]));
+ rememberPlanFacts(known, look(all(), { at: 6 }), ON);
+ assert.equal(frameRow(known).obsidian, 10);
+});
+
+test('obsidian a sighting lists among missing (past the sight cap) counts as there', () => {
+ const known = emptyKnown();
+ const o = look(all('obsidian', BOTTOM));
+ o.sighted.portalFrames[0].missing = o.sighted.portalFrames[0].missing.map(c => [c[0], c[1], c[2], 'obsidian']);
+ rememberPlanFacts(known, o, ON);
+ assert.equal(frameRow(known).obsidian, 10);
+});
+
+test('a lit frame keeps its protection: a look that sees none of its inside keeps it lit', () => {
+ const known = emptyKnown();
+ const read = o => ['frame:lit', 'frame:10'].map(check => evaluatePlanCheck(check, o, known).ok);
+ rememberPlanFacts(known, look(all(), { lit: true }), ON);
+ const edgeOn = look(all('obsidian', [...BOTTOM, ...LEFT]), { unseenInterior: 6, at: 2 });
+ assert.equal(rememberPlanFacts(known, edgeOn, ON), false);
+ assert.deepEqual(read(edgeOn), [true, true]);
+ // The inside seen as air: the portal is out, and the frame is still whole.
+ const out = look(all(), { unseenInterior: 3, at: 3 });
+ assert.equal(rememberPlanFacts(known, out, ON), true);
+ assert.deepEqual(read(out), [false, true]);
+ assert.equal(frameRow(known).lit, false);
+});
+
+test('remembered blocks survive a save and restore, and a partial view after it keeps 10/10', () => {
+ let known = emptyKnown();
+ rememberPlanFacts(known, look(all()), ON);
+ known = restoreKnown(JSON.parse(JSON.stringify(known)));
+ assert.deepEqual(frameRow(known).cells, FRAME);
+ assert.deepEqual(frameRow(known).interior, [2, 3]);
+ rememberPlanFacts(known, look(all('obsidian', BOTTOM), { at: 2 }), ON);
+ assert.equal(frameRow(known).obsidian, 10);
+ // Blocks that are not this frame's, or a count that disagrees with them, restore as the count alone.
+ const bad = restoreKnown({ frames: [{ ...frameRow(known), cells: ['0,0,0'] }] });
+ assert.equal(bad.frames[0].cells, undefined);
+ assert.equal(bad.frames[0].obsidian, 10);
+ const recount = restoreKnown({ frames: [{ ...frameRow(known), cells: FRAME.slice(0, 7), obsidian: 10 }] });
+ assert.equal(recount.frames[0].obsidian, 7);
+});
+
+test('switch off: rows and the changed flag are what they were before the switch', () => {
+ const known = emptyKnown();
+ assert.equal(rememberPlanFacts(known, look(all()), OFF), true);
+ assert.deepEqual(known.frames, [{ dimension: OW, x: 10, y: 64, z: 20, axis: 'x', obsidian: 10, needed: 10, lit: false }]);
+ assert.equal(rememberPlanFacts(known, look(all(), { at: 2 }), OFF), false);
+ assert.equal(rememberPlanFacts(known, look(all('obsidian', BOTTOM), { at: 3 }), OFF), true);
+ assert.deepEqual(known.frames, [{ dimension: OW, x: 10, y: 64, z: 20, axis: 'x', obsidian: 2, needed: 10, lit: false }]);
+ assert.deepEqual(restoreKnown(JSON.parse(JSON.stringify(known))).frames, known.frames);
+});
+
+test('a sighting that does not add up keeps the old whole-row reading', () => {
+ const known = emptyKnown();
+ rememberPlanFacts(known, look(all()), ON);
+ const odd = look(all('obsidian', BOTTOM), { at: 2 });
+ odd.sighted.portalFrames[0].obsidian = 5;
+ rememberPlanFacts(known, odd, ON);
+ assert.equal(frameRow(known).obsidian, 5);
+ assert.equal(frameRow(known).cells, undefined);
+});
+
+test('a block seen gone while the frame is read under another fit still leaves the remembered frame', () => {
+ const known = emptyKnown();
+ rememberPlanFacts(known, look(all()), ON);
+ // A 2x4 fit on the same bottom row shares the bottom and the lower sides; it sees a bottom block as air.
+ const tall = { ...CORNER, interior: [2, 4] }, tallCells = frameOf(tall);
+ const seen = Object.fromEntries(tallCells.filter(key => FRAME.includes(key)).map(key => [key, 'obsidian']));
+ seen[BOTTOM[1]] = 'air';
+ rememberPlanFacts(known, look(seen, { corner: tall, at: 2 }), ON);
+ assert.equal(frameRow(known).obsidian, 9);
+ assert.ok(!frameRow(known).cells.includes(BOTTOM[1]));
+ assert.equal(known.frames.length, 2);
+});
+
+// A recorded game (private archive): the bot finished a 2x3 frame, then looked at it from beside and above until it left.
+privateTest('recorded frame sightings: from the first full view the finished frame reads met, and every full view agrees', () => {
+ const rows = JSON.parse(fs.readFileSync(privateInputUrl('coordinator/test/fixtures/frame-memory/r4-sightings.json')));
+ const replay = env => {
+  let known = emptyKnown(), full = false, after = 0, unmet = 0, disagree = 0;
+  for (const o of rows) {
+   rememberPlanFacts(known, o, env);
+   known = restoreKnown(JSON.parse(JSON.stringify(known)));
+   const f = o.sighted.portalFrames[0], row = known.frames.find(v => v.x === f.x && v.y === f.y && v.z === f.z && v.axis === f.axis);
+   if (!f.missing.some(c => c[3] === 'unseen') && row.obsidian !== f.obsidian) disagree++;
+   if (full) { after++; if (!evaluatePlanCheck('frame:10', { ...o, inventory: { items: [] } }, known).ok) unmet++; }
+   full ||= f.obsidian === f.needed;
+  }
+  return { after, unmet, disagree };
+ };
+ assert.ok(rows.length >= 50);
+ const on = replay(ON), off = replay(OFF);
+ assert.ok(on.after >= 5);
+ assert.deepEqual(on, { after: on.after, unmet: 0, disagree: 0 });
+ // Without the switch the same game reads the finished frame short: the fault this switch removes.
+ assert.ok(off.unmet > 0);
+});
