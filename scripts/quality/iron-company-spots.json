@@ -48,7 +48,25 @@
   ],
   "afterStart": [
    {
-    "delayMs": 25000,
+    "delayMs": 3000,
+    "commands": [
+     "summon minecraft:zombie 315.5 36 -304.5 {PersistenceRequired:1b}"
+    ]
+   },
+   {
+    "delayMs": 17000,
+    "commands": [
+     "summon minecraft:zombie 315.5 36 -304.5 {PersistenceRequired:1b}"
+    ]
+   },
+   {
+    "delayMs": 20000,
+    "commands": [
+     "summon minecraft:zombie 315.5 36 -304.5 {PersistenceRequired:1b}"
+    ]
+   },
+   {
+    "delayMs": 30000,
     "commands": [
      "summon minecraft:zombie 315.5 36 -304.5 {PersistenceRequired:1b}"
     ]
@@ -128,9 +146,27 @@
   ],
   "afterStart": [
    {
-    "delayMs": 25000,
+    "delayMs": 3000,
     "commands": [
      "summon minecraft:zombie 307.5 36 -300.5 {PersistenceRequired:1b}"
+    ]
+   },
+   {
+    "delayMs": 17000,
+    "commands": [
+     "summon minecraft:zombie 306.5 36 -300.5 {PersistenceRequired:1b}"
+    ]
+   },
+   {
+    "delayMs": 20000,
+    "commands": [
+     "summon minecraft:zombie 308.5 36 -299.5 {PersistenceRequired:1b}"
+    ]
+   },
+   {
+    "delayMs": 30000,
+    "commands": [
+     "summon minecraft:zombie 307.5 36 -299.5 {PersistenceRequired:1b}"
     ]
    }
   ],

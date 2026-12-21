@@ -1,6 +1,6 @@
 {
  "version": 1,
- "description": "Iron with company: the AI-timing card rooms (switches skills.backgroundJobs and skills.modelOwnsJobStops). The model mines iron in a lit tunnel and a zombie turns up 25 s in, in the open or behind a fence where it sees the body but cannot reach it, as most mobs that stopped a real obtain never reached the bot. Played by room-batch.mjs --player model --ai-rooms scripts/quality/iron-company-rooms.json; each room's stand-in is the same tunnel played by obtain alone (scripts/quality/iron-company-spots.json, test-find-live.mjs).",
+ "description": "Iron with company: the AI-timing card rooms (switches skills.backgroundJobs and skills.modelOwnsJobStops). The model mines iron in a lit tunnel and zombies turn up 3, 20, 40 and 70 s in, in the open or behind a fence where it sees the body but cannot reach it, as most mobs that stopped a real obtain never reached the bot. Played by room-batch.mjs --player model --ai-rooms scripts/quality/iron-company-rooms.json; each room's stand-in is the same tunnel played by obtain alone (scripts/quality/iron-company-spots.json, test-find-live.mjs).",
  "scenarios": [
   {
    "id": "AI-IRON-COMPANY-OPEN",
@@ -97,7 +97,25 @@
     "mobs": [],
     "afterStart": [
      {
-      "delayMs": 25000,
+      "delayMs": 3000,
+      "commands": [
+       "summon minecraft:zombie 315.5 36 -304.5 {PersistenceRequired:1b}"
+      ]
+     },
+     {
+      "delayMs": 17000,
+      "commands": [
+       "summon minecraft:zombie 315.5 36 -304.5 {PersistenceRequired:1b}"
+      ]
+     },
+     {
+      "delayMs": 20000,
+      "commands": [
+       "summon minecraft:zombie 315.5 36 -304.5 {PersistenceRequired:1b}"
+      ]
+     },
+     {
+      "delayMs": 30000,
       "commands": [
        "summon minecraft:zombie 315.5 36 -304.5 {PersistenceRequired:1b}"
       ]
@@ -110,8 +128,8 @@
     "pass": {
      "noDamage": false
     },
-    "layout": "A sealed stone block (x 288-319, y 28-46, z -312..-296) holds a lit tunnel x 291-316, y 36-38, z -305..-303; the body starts at its west end facing east. Four iron ores sit in its walls at (297,37,-306), (302,36,-302), (311,37,-306) and (315,36,-302): 5 to 23 blocks in, so obtain mines on for most of a minute. 25 s after the goal starts one zombie appears at the far (east) end of the tunnel, 23 blocks from the start, with an open walk to the body. Monsters do not spawn otherwise. Twin room: ai-iron-company-fenced is the same tunnel with the zombie behind the fence.",
-    "verdictGap": "Both arms pass on 3 raw iron held with no death inside 5 minutes; damage is reported, not judged. The script arm asks obtain raw_iron 3 and asks again after a danger stop, as a model that only re-asks would; the AI arm decides for itself. The zombie arrives 25 s after play starts in the script arm and 25 s after the goal starts in the AI arm (the model's first call comes a few seconds after the goal start)."
+    "layout": "A sealed stone block (x 288-319, y 28-46, z -312..-296) holds a lit tunnel x 291-316, y 36-38, z -305..-303; the body starts at its west end facing east. Four iron ores sit in its walls at (297,37,-306), (302,36,-302), (311,37,-306) and (315,36,-302): 5 to 23 blocks in; obtain alone holds 3 raw iron about 15 s after it starts. Four zombies appear one at a time at the far (east) end of the tunnel, 23 blocks from the start, with an open walk to the body: 3, 20, 40 and 70 s after the goal starts, so one is on its way whenever the model starts mining. Monsters do not spawn otherwise. Twin room: ai-iron-company-fenced is the same tunnel with the zombies behind the fence.",
+    "verdictGap": "Both arms pass on 3 raw iron held with no death inside 5 minutes; damage is reported, not judged. The script arm asks obtain raw_iron 3 and asks again after a danger stop, as a model that only re-asks would; the AI arm decides for itself. The zombies arrive on the same clock in both arms, timed from the goal start in the AI arm and from the first call in the script arm; the model's first call comes some seconds after the goal start, so the AI arm meets the first zombie earlier in its own work."
    }
   },
   {
@@ -209,9 +227,27 @@
     "mobs": [],
     "afterStart": [
      {
-      "delayMs": 25000,
+      "delayMs": 3000,
       "commands": [
        "summon minecraft:zombie 307.5 36 -300.5 {PersistenceRequired:1b}"
+      ]
+     },
+     {
+      "delayMs": 17000,
+      "commands": [
+       "summon minecraft:zombie 306.5 36 -300.5 {PersistenceRequired:1b}"
+      ]
+     },
+     {
+      "delayMs": 20000,
+      "commands": [
+       "summon minecraft:zombie 308.5 36 -299.5 {PersistenceRequired:1b}"
+      ]
+     },
+     {
+      "delayMs": 30000,
+      "commands": [
+       "summon minecraft:zombie 307.5 36 -299.5 {PersistenceRequired:1b}"
       ]
      }
     ]
@@ -222,8 +258,8 @@
     "pass": {
      "noDamage": false
     },
-    "layout": "A sealed stone block (x 288-319, y 28-46, z -312..-296) holds a lit tunnel x 291-316, y 36-38, z -305..-303; the body starts at its west end facing east. Four iron ores sit in its walls at (297,37,-306), (302,36,-302), (311,37,-306) and (315,36,-302): 5 to 23 blocks in, so obtain mines on for most of a minute. 25 s after the goal starts one zombie appears in a lit alcove off the tunnel's north side behind a one-high oak fence (x 306-308, z -302): it sees the body over the fence (its eyes are above the fence's 1.5-block collision) and cannot reach it. Monsters do not spawn otherwise. Twin room: ai-iron-company-open is the same tunnel with the zombie in the open.",
-    "verdictGap": "Both arms pass on 3 raw iron held with no death inside 5 minutes; damage is reported, not judged. The script arm asks obtain raw_iron 3 and asks again after a danger stop, as a model that only re-asks would; the AI arm decides for itself. The zombie arrives 25 s after play starts in the script arm and 25 s after the goal starts in the AI arm (the model's first call comes a few seconds after the goal start)."
+    "layout": "A sealed stone block (x 288-319, y 28-46, z -312..-296) holds a lit tunnel x 291-316, y 36-38, z -305..-303; the body starts at its west end facing east. Four iron ores sit in its walls at (297,37,-306), (302,36,-302), (311,37,-306) and (315,36,-302): 5 to 23 blocks in; obtain alone holds 3 raw iron about 15 s after it starts. Four zombies appear one at a time (3, 20, 40 and 70 s after the goal starts, so one turns up whenever the model starts mining) in a lit alcove off the tunnel's south side behind a one-high oak fence (x 306-308, z -302): it sees the body over the fence (its eyes are above the fence's 1.5-block collision) and cannot reach the body. Monsters do not spawn otherwise. Twin room: ai-iron-company-open is the same tunnel with the zombies in the open.",
+    "verdictGap": "Both arms pass on 3 raw iron held with no death inside 5 minutes; damage is reported, not judged. The script arm asks obtain raw_iron 3 and asks again after a danger stop, as a model that only re-asks would; the AI arm decides for itself. The zombies arrive on the same clock in both arms, timed from the goal start in the AI arm and from the first call in the script arm; the model's first call comes some seconds after the goal start, so the AI arm meets the first zombie earlier in its own work."
    }
   }
  ]
