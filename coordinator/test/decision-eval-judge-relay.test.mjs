@@ -219,3 +219,45 @@ test('the judges start codex exec from the CLI alone, whatever app-server settin
 	assert.ok(!buildCodexExecConfigArgs(config).includes('model_supports_reasoning_summaries=true'));
 	assert.ok(!buildCodexExecConfigArgs(config).includes('app-server'));
 });
+
+test('relay values the command line cannot carry safely are refused: non-string token or header, odd keys, secrets in URLs', () => {
+	const base = 'model_provider = "pool"\n[model_providers.pool]\nbase_url = "http://h/v1"\n';
+	const refusal = (text) => judgeCodexRoute({ read: () => routeFrom(text) }).refusal ?? '';
+	assert.equal(routeFrom(base).kind, 'relay');
+	assert.equal(refusal(base), '');
+	assert.match(refusal(`${base}experimental_bearer_token = 5\n`), /relay token is not a string/);
+	assert.match(refusal(`${base}[model_providers.pool.http_headers]\nX-A = 5\n`), /http_headers\] table of strings/);
+	assert.match(refusal(`${base}"x.y" = "1"\n`), /key the Codex command line cannot carry/);
+	assert.match(refusal(`${base}[model_providers.pool.query_params]\nkey = "${TOKEN}"\n`), /query_params would put a secret on the command line/);
+	assert.match(refusal(`${base}query_params = { key = "${TOKEN}" }\n`), /query_params would put a secret/);
+	assert.match(refusal('model_provider = "pool"\n[model_providers.pool]\nbase_url = "http://user:pw@h/v1"\n'), /base_url holds a user, password or query/);
+	assert.match(refusal('model_provider = "pool"\n[model_providers.pool]\nbase_url = "http://:pw@h/v1"\n'), /base_url holds a user, password or query/);
+	assert.match(refusal('model_provider = "pool"\n[model_providers.pool]\nbase_url = "http://h/v1?key=abc"\n'), /base_url holds a user, password or query/);
+	assert.match(refusal('openai_base_url = "http://h/v1?key=abc"\n'), /openai_base_url holds a user, password or query/);
+	for (const text of [`${base}query_params = { key = "${TOKEN}" }\n`, 'openai_base_url = "http://h/v1?key=abc"\n']) assert.ok(!refusal(text).includes('abc') && !refusal(text).includes(TOKEN));
+});
+
+test('a generality worker hands its judge route to every judge call', async () => {
+	const job = { reserveUsd: 5, codexObserverCap: true, scenario: { id: 'T01', goal: 'g', objective: { type: 'health', minimum: 10 } }, repetition: 1, arm: 'B',
+		judge: { armProvider: 'claude', effort: 'medium', directSignIn: true }, options: { provider: 'claude', effort: 'low', out: '.' } };
+	const route = { kind: 'direct', args: [], environment: {}, line: 'direct' };
+	const seen = [];
+	let asked = null;
+	const run = await gatedSuiteRun(job, {
+		execute: async () => ({ runs: [{ artifacts: null, metrics: { modelCalls: 1 }, setup: null, gate: {} }] }),
+		judge: async ({ invoke }) => { await invoke({ round: 1, attempt: 1, prompt: 'p' }); return { costUsd: 0, unknownSpend: false }; },
+		invokeJudge: async (args) => { seen.push(args); return { text: '{}', costUsd: 0 }; },
+		readJudgeRoute: (options) => { asked = options; return route; },
+		gatewayFactory: async () => ({ close: async () => {} }), readText: async () => '' });
+	assert.equal(run.judge.costUsd, 0);
+	assert.deepEqual(asked, { direct: true, flag: '--judge-direct-sign-in yes' });
+	assert.equal(seen.length, 1);
+	assert.equal(seen[0].route, route);
+});
+
+test('compare makes every judge both stages need before it grades anything', async () => {
+	const source = await readFile(path.join(ROOT, 'scripts/decision-eval/compare.mjs'), 'utf8');
+	const makeAll = source.indexOf("for (const sample of samples) judgeFor(sample.provider ?? 'claude', options, judges);");
+	assert.ok(makeAll > 0 && makeAll < source.indexOf('await gradeEvidence(caseById, screen, options, judges)'));
+	assert.match(source.slice(source.indexOf('if (options.judge !== \'off\') for (const evidence of'), makeAll), /\[screen, confirmEvidence\]/);
+});

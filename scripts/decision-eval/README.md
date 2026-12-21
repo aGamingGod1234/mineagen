@@ -27,6 +27,13 @@ The play providers are Claude and Codex. With `--judge auto`, Claude players use
 Both use their existing CLI login; the judge needs access to the other provider. OpenCode players and judges
 are no longer supported. `--judge off` is a predicate diagnostic and cannot establish a passing gate.
 
+A Codex judge runs only through a relay named in the Codex config (a `model_provider` with its `base_url`, or
+`openai_base_url`); the judge reads that config and passes the relay on to each call. With no relay, the scripts that
+make a Codex judge (`compare.mjs`, `eval.mjs`, `tier1.mjs`, `choices.mjs`) stop before any model call and say why. Pass
+`--direct-sign-in` to judge on Codex's own sign-in instead, or `--judge off` where the script offers it. A relay whose
+settings would put a secret on the command line (an inline token or header, query parameters, a user, password or
+query in the URL) is refused too; keep the token in the provider's `env_key` and headers in `env_http_headers`.
+
 ## Run it
 
 From `coordinator/`:

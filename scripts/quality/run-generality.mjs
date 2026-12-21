@@ -60,13 +60,13 @@ async function worker(jobFile) {
  * The explicit observer mode shares estimated allowances across play, preparation and judging.
  * Codex estimates are not enforced provider bounds and may overrun R.
  */
-export async function gatedSuiteRun(job,{execute=runScenarios,judge=judgeTimeline,invokeJudge=invokeJudgeCli,gatewayFactory=startAnthropicGateway,readText=file=>file.endsWith('.jsonl')||file.endsWith('.jsonl.gz')?readJsonlText(file):readFile(file,'utf8')}={}) {
+export async function gatedSuiteRun(job,{execute=runScenarios,judge=judgeTimeline,invokeJudge=invokeJudgeCli,readJudgeRoute=invokeJudge===invokeJudgeCli?judgeCodexRoute:null,gatewayFactory=startAnthropicGateway,readText=file=>file.endsWith('.jsonl')||file.endsWith('.jsonl.gz')?readJsonlText(file):readFile(file,'utf8')}={}) {
 	const strict = isStrictBudget(job);
 	requireRunBudgetPolicy({ ...job.options, codexObserverCap: job.codexObserverCap });
 	if (strict) requireStrictGoal(job.scenario.goal);
 	const reserveUsd=job.reserveUsd, judgeProvider=job.judge.provider??(job.judge.armProvider==='claude'?'codex':'claude');
 	// A Codex judge goes through the relay or is refused here, before the game plays and spends.
-	const judgeRoute=!strict&&judgeProvider==='codex'&&invokeJudge===invokeJudgeCli?judgeCodexRoute({direct:job.judge.directSignIn===true,flag:'--judge-direct-sign-in yes'}):null;
+	const judgeRoute=!strict&&judgeProvider==='codex'&&readJudgeRoute?readJudgeRoute({direct:job.judge.directSignIn===true,flag:'--judge-direct-sign-in yes'}):null;
 	if(judgeRoute?.refusal) throw new Error(judgeRoute.refusal);
 	const playGate=new SpendGate({budgetUsd:reserveUsd});
 	if(!strict && !playGate.admit('judge-allowance',JUDGE_ALLOWANCE_USD,'judge allowance')) throw new Error(`Run reservation $${reserveUsd} cannot hold the judge allowance`);

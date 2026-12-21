@@ -267,6 +267,9 @@ export function codexRoutePlan({ env = process.env, mode = env.MINEAGEN_CODEX_RO
 }
 
 const BARE_KEY = /^[A-Za-z0-9_-]+$/;
+// A URL with a user, a password or a query can carry a secret, and Codex has no environment form for either.
+const urlCarriesSecret = (value) => { try { const url = new URL(value); return url.username !== '' || url.password !== '' || url.search !== ''; } catch { return false; } };
+const SECRET_ON_ARGV = 'would put a secret on the command line, which other users of the machine can read';
 export const RELAY_KEY_VARIABLE = 'MINEAGEN_CODEX_RELAY_KEY';
 
 /**
@@ -278,7 +281,10 @@ export const RELAY_KEY_VARIABLE = 'MINEAGEN_CODEX_RELAY_KEY';
 export function codexExecRoute(route) {
 	if (route?.kind !== 'relay') return { refusal: 'no relay setting' };
 	const args = [], environment = {};
-	for (const statement of tomlStatements(route.config.top)) args.push('-c', `${statement.path.join('.')}=${statement.valueRaw}`);
+	for (const statement of tomlStatements(route.config.top)) {
+		if (statement.path.at(-1) === 'openai_base_url' && urlCarriesSecret(statement.value)) return { refusal: `the relay's openai_base_url holds a user, password or query, which ${SECRET_ON_ARGV}` };
+		args.push('-c', `${statement.path.join('.')}=${statement.valueRaw}`);
+	}
 	let table = [];
 	for (const statement of tomlStatements(route.config.tables)) {
 		if (statement.type === 'header') {
@@ -290,6 +296,8 @@ export function codexExecRoute(route) {
 		const name = full.join('.');
 		if (!full.every((part) => BARE_KEY.test(part))) return { refusal: `the relay setting ${JSON.stringify(full)} has a key the Codex command line cannot carry` };
 		const [, provider, field] = full;
+		if (field === 'query_params') return { refusal: `the relay's query_params ${SECRET_ON_ARGV}` };
+		if (full.length === 3 && field === 'base_url' && urlCarriesSecret(statement.value)) return { refusal: `the relay's base_url holds a user, password or query, which ${SECRET_ON_ARGV}` };
 		if (full.length === 3 && field === 'experimental_bearer_token') {
 			if (typeof statement.value !== 'string') return { refusal: 'the relay token is not a string' };
 			environment[RELAY_KEY_VARIABLE] = statement.value;
