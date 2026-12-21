@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -136,4 +137,28 @@ test('scoreChoices runs independent classifiers concurrently while preserving cl
 	assert.equal(maxInFlight, 2, 'both independent classifiers overlapped');
 	assert.deepEqual(result.ledgers.map(l => l.config.provider), ['claude', 'codex']);
 	assert.deepEqual(result.rows[0].classifierLabels.map(l => l.by), ['claude:claude-opus-5-5', 'codex:gpt-6.1-sol']);
+});
+
+// The Claude classifier comes first, so a classifier built on first use would start a Claude call before the Codex one is refused.
+test('a Codex classifier with no relay is refused before the Claude classifier makes any call', { skip: process.platform === 'win32' && 'the stand-in claude is a shell script' }, async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'choices-order-'));
+	const bin = path.join(root, 'bin');
+	const calls = path.join(root, 'claude-calls.txt');
+	await mkdir(bin, { recursive: true });
+	await writeFile(path.join(bin, 'claude'), `#!/bin/sh\necho called >> '${calls}'\nexit 1\n`, { mode: 0o755 });
+	const previous = { CODEX_HOME: process.env.CODEX_HOME, PATH: process.env.PATH };
+	process.env.CODEX_HOME = path.join(root, 'empty-codex-home');
+	process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+	try {
+		const c = choiceCase();
+		const runs = { sol: [{ caseId: c.id, sample: 0, provider: 'codex', calls: [mine] }], claude: [{ caseId: c.id, sample: 0, provider: 'claude', calls: [flee] }] };
+		const classifiers = [{ provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' }, { provider: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }];
+		await assert.rejects(scoreChoices({ cases: [c], runs, classifiers }), /Codex judge refused/);
+		// A call already under way would land after the refusal; give it time to show.
+		await delay(1_000);
+		assert.equal(await readFile(calls, 'utf8').catch(() => ''), '', 'no Claude classifier call');
+	} finally {
+		for (const [key, value] of Object.entries(previous)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+		await rm(root, { recursive: true, force: true });
+	}
 });
