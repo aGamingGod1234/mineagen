@@ -392,6 +392,18 @@ export function obsidianOptions({ position, known = null, placed = [], items = [
 	for (const row of sightings) if (row.kind === 'portal' && /nether_portal$/.test(row.what)) add(reach(position, row), `lit portal ${where(position, row)} ~${round(reach(position, row))}`);
 	const pools = sightings.filter((row) => row.kind === 'lava');
 	const used = new Set();
+	// The chance a remembered pool holds `need` still sources: seen ones settle it, else the prior for its depth.
+	const usableOf = (row, need) => {
+		const seen = blocks.filter((block) => block.blockId === 'minecraft:lava' && near(block, row, 8, 8));
+		const still = seen.filter(isSource).length, flowing = seen.filter(isFlowing).length;
+		// Far sight reports a pool past 24 blocks only with 8+ seen blocks, so a count that large is a lake.
+		const usable = still >= need ? 1 : row.y <= FLOOR_Y + 5 ? FLOOR_USABLE : still === 0 && flowing > 0 ? 0
+			: row.y >= SURFACE_Y && !(row.count >= LARGE_POOL) ? SURFACE_USABLE : POOL_USABLE;
+		return { usable, still, flowing };
+	};
+	// cellsOn (memory.frameCells): a frame beside a pool is priced as that pool prices a new frame, less the blocks it has,
+	// so a part-built frame never hides the pool it stands by behind a dearer estimate.
+	const cellsOn = remembered !== null;
 	const cost = (site) => {
 		const beside = pools.filter((row) => near(row, site.at, FRAME_SITE_M, 16));
 		const seen = blocks.filter((block) => block.blockId === 'minecraft:lava' && (near(block, site.at, FRAME_SITE_M, 16) || beside.some((row) => near(block, row, 8, 8))));
@@ -407,32 +419,32 @@ export function obsidianOptions({ position, known = null, placed = [], items = [
 		const finish = walk + toCast * CAST_MIN + crying * (diamond ? CRYING_DIAMOND_MIN : CRYING_MIN) + (short > 0 ? floorFrom(site.at.y, water) + short * tripFrom(site.at.y) : 0);
 		// Lava too far below: a fresh frame cast at the floors under it is the same trip without the carrying.
 		const fresh = walk + floorFrom(site.at.y, water) + build(casts);
-		return { beside, checked, sources, frame, missing, crying, inCell, short, walk, fresh, estimate: Math.min(finish, fresh) };
+		const usable = cellsOn && short > 0 ? Math.max(0, ...beside.map((row) => usableOf(row, toCast - lavaBuckets - inCell).usable)) : 0;
+		const atPool = usable > 0 ? walk + toCast * CAST_MIN + crying * (diamond ? CRYING_DIAMOND_MIN : CRYING_MIN) + (1 - usable) * floorFrom(site.at.y, water) : Infinity;
+		const uses = Math.min(finish, atPool);
+		return { beside, checked, sources, frame, missing, crying, inCell, short, walk, fresh, usable, atPool, uses, estimate: Math.min(uses, fresh) };
 	};
-	const chosen = candidates.map((frame) => ({ frame, estimate: cost({ at: frame, frame }).estimate }))
+	// A remembered frame that only marks where to dig a new one (fresh at or under its estimate) is no frame to finish.
+	const chosen = candidates.map((frame) => ({ frame, ...cost({ at: frame, frame }) })).filter((row) => row.uses < row.fresh)
 		.sort((left, right) => left.estimate - right.estimate || (left.frame.needed - left.frame.obsidian) - (right.frame.needed - right.frame.obsidian))[0]?.frame ?? null;
 	remembered = chosen;
 	if (remembered && !sites.some((site) => same(site.frame, remembered))) sites.push({ at: remembered, ruined: false, frame: remembered, remembered: true });
 	const toFrame = remembered ? Math.max(0, remembered.needed - remembered.obsidian - heldObsidian) : null;
 	const framedAt = remembered ? `${where(position, remembered)} @${remembered.x},${remembered.y},${remembered.z}` : '';
 	for (const site of sites) {
-		const { beside, checked, sources, frame, crying, inCell, short, walk, fresh, estimate } = cost(site);
+		const { beside, checked, sources, frame, crying, inCell, short, walk, fresh, usable, atPool, estimate } = cost(site);
 		beside.forEach((row) => used.add(row));
 		const name = site.ruined ? 'ruined portal' : site.remembered ? 'remembered frame' : 'frame in view';
 		const state = frame ? `frame ${frame.obsidian}/${frame.needed}` : `frame unseen (~${PORTAL_MISSING} missing)`;
 		const lava = `${checked || !beside.length ? `${sources + inCell} lava source${sources + inCell === 1 ? '' : 's'} beside` : `lava beside not seen up close (~${PORTAL_SOURCES} source assumed)`}${crying ? `, ${crying} crying obsidian to break` : ''}`;
-		const rest = short > 0 ? (estimate === fresh ? `; new frame at y${FLOOR_Y} cheaper` : `; ${short} carried up from y${FLOOR_Y}`) : '';
+		const rest = short > 0 ? (estimate === fresh ? `; new frame at y${FLOOR_Y} cheaper` : estimate === atPool ? `; pool beside usable ~${Math.round(usable * 100)}%` : `; ${short} carried up from y${FLOOR_Y}`) : '';
 		add(estimate, `${name} ${where(position, site.at)} ~${round(estimate)} (walk ${round(walk)}, ${state}, ${lava}${rest})`);
 	}
 	// Each remembered lava pool away from frames: its chance of holding enough still sources weighs the fallback dig.
 	const sourcesNeeded = Math.max(0, casts - lavaBuckets);
 	for (const row of pools) {
 		if (used.has(row)) continue;
-		const seen = blocks.filter((block) => block.blockId === 'minecraft:lava' && near(block, row, 8, 8));
-		const still = seen.filter(isSource).length, flowing = seen.filter(isFlowing).length;
-		// Far sight reports a pool past 24 blocks only with 8+ seen blocks, so a count that large is a lake.
-		const usable = still >= sourcesNeeded ? 1 : row.y <= FLOOR_Y + 5 ? FLOOR_USABLE : still === 0 && flowing > 0 ? 0
-			: row.y >= SURFACE_Y && !(row.count >= LARGE_POOL) ? SURFACE_USABLE : POOL_USABLE;
+		const { usable, still, flowing } = usableOf(row, sourcesNeeded);
 		const walk = reach(position, row);
 		const estimate = walk + build(casts) + (1 - usable) * floorFrom(row.y, water);
 		const evidence = still >= sourcesNeeded ? `${still} still sources seen` : still === 0 && flowing > 0 ? 'only flowing seen' : `usable ~${Math.round(usable * 100)}%${still ? `, ${still} still seen` : ''}`;
@@ -781,9 +793,10 @@ export function framesInView(observation, known = null, environment = process.en
 	});
 }
 
-/** The unlit frames memory holds in this look's dimension (switch memory.frameCells); obsidianOptions picks the cheapest. */
+/** The unlit frames memory holds in this look's dimension; null with switch memory.frameCells off. obsidianOptions picks the cheapest. */
 export function rememberedFrames(observation, known = null, environment = process.env) {
-	if (!getSwitch('memory.frameCells', environment).value || !Array.isArray(known?.frames)) return [];
+	if (!getSwitch('memory.frameCells', environment).value) return null;
+	if (!Array.isArray(known?.frames)) return [];
 	const dimension = observation?.world?.dimension;
 	return known.frames.filter((row) => row?.dimension === dimension && row.lit !== true && [row.x, row.y, row.z, row.obsidian, row.needed].every(Number.isFinite));
 }

@@ -210,7 +210,7 @@ test('an unlit look that sees part of a remembered portal\'s inside clear puts i
  assert.equal(lit2x3().lit, true);
 });
 
-test('a far part-built frame ranks by its whole cost, walk included: a near lava pool stays cheapest', () => {
+test('a far part-built frame that only marks where to dig a new one is dropped: a near lava pool stays cheapest', () => {
  const known = emptyKnown();
  const far = { ...CORNER, x: 700 }, cells = frameOf(far);
  rememberPlanFacts(known, look(all('obsidian', cells.slice(0, 3)), { corner: far }), ON);
@@ -219,8 +219,23 @@ test('a far part-built frame ranks by its whole cost, walk included: a near lava
  assert.deepEqual(remembered.map(row => row.obsidian), [3]);
  const memory = { sightings: [{ what: 'minecraft:lava', kind: 'lava', x: 8, y: 30, z: 0 }], blocks: [] };
  const line = obsidianOptions({ position: o.position, known: memory, items: [], frames: framesInView(o, known, ON), remembered, cap: 4000 });
- assert.match(line, /^obsidian: est\. minutes to 7 more obsidian for the remembered frame 700m E .*\(3\/10; a new frame elsewhere needs 10\) from here/);
- assert.match(line, /cheapest first: lava 8m E .*; remembered frame 700m E [^~]*~\d+ \(walk 3, frame 3\/10/);
+ assert.match(line, /^obsidian: est\. minutes to 10 more frame obsidian from here.*cheapest first: lava 8m E /);
+ assert.doesNotMatch(line, /remembered frame/);
+});
+
+test('a part-built frame beside a deep pool costs no more than a new frame at that pool, less the blocks it has', () => {
+ const known = emptyKnown();
+ const deep = { ...CORNER, y: -54 };
+ rememberPlanFacts(known, look(all('obsidian', frameOf(deep).slice(0, 3)), { corner: deep }), ON);
+ const o = { ...look({}, { at: 2 }), position: { x: 11, y: -54, z: 23 }, sighted: { portalFrames: [] } };
+ // Three still sources seen of a floor pool: a new frame there is priced at ~14 on the deep floors' usable prior.
+ const lava = [14, 15, 16].map(x => ({ blockId: 'minecraft:lava', blockState: '{"level":"0"}', x, y: -55, z: 20 }));
+ const memory = { sightings: [{ what: 'minecraft:lava', kind: 'lava', x: 15, y: -55, z: 20 }], blocks: lava };
+ const line = obsidianOptions({ position: o.position, known: memory, items: [], frames: [], remembered: rememberedFrames(o, known, ON), cap: 4000 });
+ const pool = obsidianOptions({ position: o.position, known: memory, items: [], frames: [], cap: 4000 });
+ const at = (text, name) => Number(new RegExp(`${name} [^~]*~(\\d+)`).exec(text)?.[1]);
+ assert.match(line, /^obsidian: est\. minutes to 7 more obsidian for the remembered frame [^@]*@10,-54,20 \(3\/10;.*cheapest first: remembered frame [^~]*~\d+ \(walk <1, frame 3\/10, 3 lava sources beside; pool beside usable ~95%\)/);
+ assert.ok(at(line, 'remembered frame') < at(pool, 'lava'), `${at(line, 'remembered frame')} < ${at(pool, 'lava')}`);
 });
 
 test('the line heads with the remembered frame cheapest to finish, walk included, not the one with the fewest blocks missing', () => {
@@ -359,7 +374,7 @@ test('the obsidian options count what the remembered frame still needs; off, the
  // Off: no remembered frame, and the line is exactly the line without one.
  const old = emptyKnown();
  rememberPlanFacts(old, look(all()), OFF);
- assert.deepEqual(rememberedFrames(away, old, OFF), []);
+ assert.equal(rememberedFrames(away, old, OFF), null);
  assert.equal(options(away, old, OFF), needOptions({ resources: ['obsidian'], position: away.position, items: [], frames: [], cap: 4000 }));
  assert.match(options(away, old, OFF), /^obsidian: est\. minutes to 10 more frame obsidian from here/);
 });
