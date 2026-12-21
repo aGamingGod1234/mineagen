@@ -4,6 +4,7 @@ import { actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-sup
 import { nativeSteerInterruption } from './danger-lines.mjs';
 import { STALL_STOP_CODE } from './wake-filter.mjs';
 import { SEARCH_LOW_HEALTH } from './search-danger.mjs';
+import { MAX_TOOL_RESULT_BYTES, toolResultContent } from './native-minecraft-tools.mjs';
 
 /**
  * Background obtain and find (switch skills.backgroundJobs). The call starts the skill and returns RUNNING at once, so
@@ -41,6 +42,14 @@ export const MAX_DANGER_STOPS = 20;
 const STOP_WAIT_MS = 15_000;
 
 const codedError = (code, message) => Object.assign(new Error(message), { code });
+// A job's end result as the wake shows it: a quarter of a tool result's cap, so it still fits beside the owed history
+// (wake-input.mjs MAX_OWED_EVENT_BYTES, 16 KB) when the end wake is merged into a later one.
+export const JOB_RESULT_BYTES = 4_096;
+
+/** The job's result as the call would have shown it (failure facts presented, sizes capped), within JOB_RESULT_BYTES. */
+export function jobResultView(result) {
+	return JSON.parse(toolResultContent(result, true, MAX_TOOL_RESULT_BYTES - JOB_RESULT_BYTES).contentItems[0].text);
+}
 
 /** The mob stops the model owns with skills.modelOwnsJobStops on: a hostile near, a mob's hit, a blaze in sight. */
 export function mobStop(code, message = '') {
@@ -204,7 +213,7 @@ export class SkillJobs {
 			result = cancelled?.state === 'CANCELLED' ? { ...rest, stoppedLeg: { actionId: running.actionId, cancel: 'CANCELLED' } }
 				: { ...result, stoppedLeg: { actionId: running.actionId, cancel: cancelled?.state ?? null } };
 		}
-		this.#notify(job, JOB_ENDED_EVENT, 'ordinary', { state: result?.state ?? 'FAILED', result });
+		this.#notify(job, JOB_ENDED_EVENT, 'ordinary', { state: result?.state ?? 'FAILED', result: jobResultView(result) });
 	}
 
 	/** An own stop the model owns: wakes it once per episode and tells the skill to go on (true), or false to stop as before. */

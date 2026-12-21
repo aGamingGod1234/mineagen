@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AgentRegistry } from '../src/agent-registry.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
-import { EPISODE_GAP_MS, JOB_DANGER_EVENT, JOB_ENDED_EVENT, JOB_NIGHT_EVENT, MAX_DANGER_STOPS, SkillJobs, mobStop } from '../src/skill-jobs.mjs';
+import { EPISODE_GAP_MS, JOB_DANGER_EVENT, JOB_ENDED_EVENT, JOB_NIGHT_EVENT, JOB_RESULT_BYTES, MAX_DANGER_STOPS, SkillJobs, jobResultView, mobStop } from '../src/skill-jobs.mjs';
 import { protectedNativeWake } from '../src/native-wake-events.mjs';
 import { buildNativeEventInput } from '../src/wake-input.mjs';
 import { FakePlanner, eventually, factToWireObservation, immutableGoalSpec, start } from './fixtures/dynamic-main-fixture.mjs';
@@ -101,6 +101,23 @@ test('switch on: the call returns RUNNING at once, and the job\'s end wakes the 
 		assert.equal(h.steps.has('agent-a'), false, 'the step entry goes with the job');
 		assert.deepEqual(h.ended, [{ id: 4, result }], 'the order ends with the job');
 		assert.equal(h.jobs.running('agent-a'), null);
+	});
+});
+
+test('the end wake shows a failed job\'s failure facts as a tool result does, within its byte cap', async () => {
+	await withSwitches({ jobs: true }, async () => {
+		const h = harness();
+		const op = pending();
+		await h.jobs.start({}, RECORD, OBTAIN, op.operation);
+		const blocks = Array.from({ length: 600 }, (_, index) => ({ blockId: 'minecraft:stone', x: index, y: 60, z: 0 }));
+		op.release({ state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'no path to the tree', postAction: { observation: { blocks } } });
+		await eventually(() => h.events.length === 1);
+		const shown = h.events[0].job.result;
+		assert.equal(shown.state, 'FAILED');
+		assert.equal(shown.reasonCode, 'NO_ROUTE');
+		assert.equal(typeof shown.failure, 'object', 'failure facts presented as for a tool result');
+		assert.ok(Buffer.byteLength(JSON.stringify(shown), 'utf8') <= JOB_RESULT_BYTES);
+		assert.deepEqual(jobResultView({ state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'no path' }).failure.blockedBy, 'no path');
 	});
 });
 
