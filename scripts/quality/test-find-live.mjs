@@ -34,6 +34,8 @@
 // killMob (e.g. "minecraft:enderman"): the spot passes when the body kills one (the server's entity_killed) and does
 // not die; repeats stop at the kill. row.kills counts kills by type, row.pearlsHeld the ender pearls held at the end.
 // Production steering lives in run-incident.mjs; this body-only fixture cannot accept steer:true.
+// FIND_TRACE=1 (diagnosis): the runtime's own trace rows and the wakes it would send a model are written beside the
+// trail as runtime-trace.jsonl, each with t (ms from play start): a background job's stops, legs and end.
 // FIXTURE_TICK_RATE runs play faster: setup stays at 20 TPS and every deadline and wait during play is game time on the
 // fixture clock (s.clock), as is the runtime it drives, so a raised rate plays the same game. row.seconds is game
 // seconds, row.wallSeconds wall seconds, row.rates the rate asked for and reached.
@@ -133,7 +135,13 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		const commands = new Set();
 		const inspections = new InspectionClient({ send: (type, agentId, payload) => s.bridge.send(type, agentId, payload) });
 		s.bridge.on('inspection_result', message => { inspections.accept(message); });
+		const runtimeTrace = [];
+		const traceAt = () => (row.t0 === undefined ? null : s.clock.now() - row.t0);
 		const runtime = new NativeToolRuntime({
+			...(process.env.FIND_TRACE === '1' ? {
+				trace: (event, fields) => { runtimeTrace.push({ t: traceAt(), event, ...fields }); },
+				onProgramEvent: (_record, event) => { runtimeTrace.push({ t: traceAt(), event: 'model_wake', wake: event?.event, job: event?.job }); },
+			} : {}),
 			bridge: { send: async (type, agentId, payload) => {
 				if (type === 'reflex_update') row.reflexSends = [...(row.reflexSends ?? []), { revision: payload.revision, rules: payload.rules?.length ?? 0 }];
 				if (type === 'action_command') {
@@ -491,6 +499,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		}
 		await writeFile(path.join(dir, 'trail.json'), JSON.stringify(trail));
 		if (trace.length) await writeFile(path.join(dir, 'trace.json'), JSON.stringify(trace));
+		if (runtimeTrace.length) await writeFile(path.join(dir, 'runtime-trace.jsonl'), runtimeTrace.map(r => JSON.stringify(r)).join('\n') + '\n');
 		if (watched.length) row.watch = watched;
 		console.log(`[${spot.name}] ${findSpotLabel(row)} in ${row.foundAtS ?? row.seconds}s walked=${row.path.walked} net=${row.path.net} farthest=${row.path.farthest} descended=${row.path.descended} damageTaken=${row.damageTaken ?? "unknown"} deaths=${row.deaths} handBacks=${row.handBacks} lavaSamples=${row.lavaSamples}`);
 	} catch (error) {
