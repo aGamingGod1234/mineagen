@@ -54,7 +54,8 @@ function newestFirst(entry, eventSequence, observation) {
 // entries; every shortened entry keeps the mobs it listed, and a danger entry also its hits and health. A mob listed again
 // by a later shortened entry is folded into the row of the entry that listed it first.
 export const MAX_OWED_EVENT_BYTES = 16_384;
-const OWED_CORE_KEYS = ['event', 'trigger', 'eventSequence', 'notice', 'danger', 'dangerSinceLastUpdate', 'threatOutlook', 'healing', 'program'];
+// job: a background obtain or find's end or stop, whose result (already capped, skill-jobs.mjs) no later wake repeats.
+const OWED_CORE_KEYS = ['event', 'trigger', 'eventSequence', 'notice', 'danger', 'dangerSinceLastUpdate', 'threatOutlook', 'healing', 'program', 'job'];
 const OWED_CORE_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'lastResult', 'toolBroke', 'death', 'deathScreen', 'recovery', 'failureClass', 'stoppedOrder', 'world'];
 const OWED_DANGER_KEYS = ['combat', 'noRuleFor'];
 const OWED_THREAT_KEYS = ['threats', 'threatsOmitted'];

@@ -121,6 +121,22 @@ test('the end wake shows a failed job\'s failure facts as a tool result does, wi
 	});
 });
 
+test('a job\'s end merged with a long run of hits keeps its result when the owed history is shortened', () => {
+	const record = { agentId: 'agent-a', goalRevision: 1, currentGoal: 'Get wood.' };
+	const effects = Array.from({ length: 12 }, (_, index) => ({ id: `minecraft:effect_${index}`, amplifier: index, durationTicks: 1_000 + index }));
+	const result = jobResultView({ state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'no path to the tree', postAction: { observation: { blocks: Array.from({ length: 600 }, (_, index) => ({ blockId: 'minecraft:dirt', x: index, y: 61, z: 0 })) } } });
+	const ended = { event: JOB_ENDED_EVENT, trigger: JOB_ENDED_EVENT, eventSequence: 1, job: { jobId: 'job-1', verb: 'obtain', target: { item: 'oak_log', count: 2 }, state: 'FAILED', result },
+		observation: { eventSequence: 1, player: { x: 0, y: 64, z: 0, health: 20, effects } } };
+	const hits = Array.from({ length: 30 }, (_, index) => ({ event: 'observation', trigger: 'damage', eventSequence: index + 2,
+		observation: { eventSequence: index + 2, player: { x: 0, y: 64, z: 0, health: 19 - index % 10, lastAttacker: { type: 'minecraft:zombie' }, effects } } }));
+	const input = buildNativeEventInput(record, { event: 'observation', trigger: 'damage', eventSequence: 100, mergedEvents: [ended, ...hits], observation: { eventSequence: 100, player: { x: 0, y: 64, z: 0, health: 9 } } });
+	const payload = JSON.parse(input.slice(input.indexOf('\n') + 1));
+	const entry = payload.mergedEvents.find(({ event }) => event === JOB_ENDED_EVENT);
+	assert.equal(entry.shortened, true, 'the history went over its budget and the job\'s end was shortened');
+	assert.deepEqual(entry.job.result, result, 'its result survives');
+	assert.equal(entry.job.jobId, 'job-1');
+});
+
 test('switch on: a job that ends at once hands its result back in the call, with no wake', async () => {
 	await withSwitches({ jobs: true }, async () => {
 		const h = harness();
