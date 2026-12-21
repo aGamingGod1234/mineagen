@@ -91,7 +91,7 @@ export class SkillJobs {
 		const step = deps.steps.get(agentId);
 		const job = { jobId: `job-${randomUUID().slice(0, 8)}`, verb: tool.kind, target, tool, record, goalRevision: record.goalRevision,
 			entry: step?.goalRevision === record.goalRevision ? step : null, owns, settled: false, returned: false, disposed: false,
-			stoppedBy: null, result: undefined, error: undefined, dangerStops: 0, lastStop: {}, released: false, release: null };
+			stoppedBy: null, result: undefined, error: undefined, dangerStops: 0, dangerLeg: null, lastStop: {}, released: false, release: null };
 		// The job's own lease: the call's lease ends with the RUNNING receipt.
 		job.release = deps.workStarted(record, 'action', { timeoutMs: actionLeaseTimeoutMs(requestedActionTimeoutMs(tool)) });
 		// A danger steer armed for the next blocking tool was meant to cut it; with the model owning the stops it is woken instead.
@@ -99,7 +99,7 @@ export class SkillJobs {
 		this.#jobs.set(agentId, job);
 		job.done = deps.blockingRun(record, (run) => {
 			job.run = run;
-			if (owns) run.ownStop = (kind, fact, code = null, message = '') => this.#ownStop(job, kind, fact, code, message);
+			if (owns) run.ownStop = (kind, fact, code = null, message = '', leg = null) => this.#ownStop(job, kind, fact, code, message, leg);
 			// The call's lease ended with the RUNNING receipt: a longer trip (obtain's iron trip, a count skill) extends the job's.
 			return operation(run, { ...request, extendLease: (ms) => { if (!job.released) job.release?.extend?.(ms); } });
 		}).then((result) => { job.result = result; }, (error) => { job.error = error; }).then(() => this.#ended(job))
@@ -217,11 +217,15 @@ export class SkillJobs {
 	}
 
 	/** An own stop the model owns: wakes it once per episode and tells the skill to go on (true), or false to stop as before. */
-	#ownStop(job, kind, fact, code, message) {
+	#ownStop(job, kind, fact, code, message, leg = null) {
 		if (job.settled || job.disposed || job.stoppedBy !== null || !['danger', 'night'].includes(kind)) return false;
 		if (kind === 'danger') {
+			// One leg's stop seen twice (obtain's check, then find's) is one stop: the same answer, counted once.
+			if (typeof leg === 'string' && job.dangerLeg?.leg === leg) return job.dangerLeg.owned;
 			const health = this.#deps.latest(job.record.agentId)?.observation?.player?.health;
-			if (!mobStop(code, message) || job.dangerStops >= MAX_DANGER_STOPS || Number.isFinite(health) && health <= SEARCH_LOW_HEALTH) return false;
+			const owned = mobStop(code, message) && job.dangerStops < MAX_DANGER_STOPS && !(Number.isFinite(health) && health <= SEARCH_LOW_HEALTH);
+			if (typeof leg === 'string') job.dangerLeg = { leg, owned };
+			if (!owned) return false;
 			job.dangerStops += 1;
 		}
 		const now = this.#deps.now();

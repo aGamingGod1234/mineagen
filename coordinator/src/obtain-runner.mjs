@@ -511,7 +511,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (result?.state === 'RUNNING' && typeof result.actionId === 'string') running = result;
 		// A background job whose stops the model owns (skill-jobs.mjs) wakes the model for a mob and goes on.
 		if (danger === null && forkStop() === null && isDanger(result, result?.reasonCode === 'HOSTILE_NEAR' ? withoutQuarry(await rawBody.observe().catch(() => null), quarry) : null)
-			&& rawBody.ownStop?.('danger', `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}`, result.reasonCode, result.message) !== true) {
+			&& rawBody.ownStop?.('danger', `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}`, result.reasonCode, result.message, result.actionId) !== true) {
 			danger = `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}`;
 			lowLeg = result.reasonCode === 'LOW_HEALTH';
 		}

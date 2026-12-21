@@ -460,6 +460,10 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 	const withinReach = () => { const at = bodyAt(observation); return at === null ? 0 : within - Math.hypot(at.x - origin.x, at.z - origin.z); };
 	const legs = [];
 	let looks = 0, fights = 0, deepest = origin.y, last = origin;
+	// A mob stop the model owns (skill-jobs.mjs; the leg's id counts it once toward the job's cap). Under water the
+	// search hands back as before, without building: no model answers inside the air left.
+	const modelOwns = (fact, result) => observation?.player?.underWater !== true
+		&& body.ownStop?.('danger', fact, result?.reasonCode, result?.message, result?.actionId) === true;
 	const progress = (label) => body.progress?.({ label, legs: legs.length, looks, seconds: Math.round((body.now() - startedAt) / 1000) });
 	const moved = () => {
 		const at = bodyAt(observation) ?? last;
@@ -714,7 +718,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		if (stop === 'SEARCH_BOUNDARY') return handBack('FAILED', 'FIND_NOT_FOUND', `Searched to ${within} blocks from the start`);
 		const fork = outcome.seen && stop === 'HOSTILE_NEAR' ? searchDanger(observation)?.fork : undefined;
 		if (outcome.seen && (fork !== undefined || stop !== 'HOSTILE_NEAR') && DANGER.has(stop) && !(stop === 'LAVA_AHEAD' && profile.ids.has('minecraft:lava'))
-			&& body.ownStop?.('danger', `${stop}: ${String(outcome.result?.message ?? '').slice(0, 160)}`, stop, outcome.result?.message) !== true) {
+			&& !modelOwns(`${stop}: ${String(outcome.result?.message ?? '').slice(0, 160)}`, outcome.result)) {
 			return { state: 'FAILED', reasonCode: 'FIND_DANGER', find: { target: profile.label, seen: outcome.seen, covered: covered() },
 				message: `Stopped for danger: ${fork !== undefined ? `${fork} (${stop})` : stop}${outcome.result?.message ? ` (${String(outcome.result.message).slice(0, 200)})` : ''}; also seen: ${describe(outcome.seen)}` };
 		}
@@ -742,8 +746,10 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		const hit = HIT_STOPS.has(code) && /\bmob\b/.test(String(result?.message ?? ''));
 		const judged = code === 'HOSTILE_NEAR' || hit ? searchDanger(observation) : null;
 		if (hit && judged === null && Array.isArray(observation?.player?.threats) && observation.player.health > SEARCH_LOW_HEALTH) return null;
-		// With the stops the model's (skill-jobs.mjs), a mob the search would hand back for is the model's call: it fights or passes on.
-		if (judged?.fork !== undefined && body.ownStop?.('danger', `${judged.fork} (${code})`, code, result?.message) !== true) {
+		// With the stops the model's (skill-jobs.mjs), a mob the search would hand back for is the model's call: the search
+		// walks on, not fighting or walling in against a mob it judged unsafe, and the model is woken to choose.
+		if (judged?.fork !== undefined && modelOwns(`${judged.fork} (${code})`, result)) return null;
+		if (judged?.fork !== undefined) {
 			// A creeper close by is the model's to back away from or kill: hand back now, not walled in beside it.
 			if (creeperNear(observation) !== null) return handBack('FAILED', 'FIND_DANGER', `Stopped for danger: ${judged.fork} (${code}${result?.message ? `: ${String(result.message).slice(0, 200)}` : ''})`);
 			const walled = observation?.player?.underWater === true ? false : await cover();
@@ -784,7 +790,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			return null;
 		}
 		if (DANGER.has(code) && !(code === 'LAVA_AHEAD' && profile.ids.has('minecraft:lava'))) {
-			if (body.ownStop?.('danger', `${code}: ${String(result?.message ?? '').slice(0, 160)}`, code, result?.message) === true) return null;
+			if (modelOwns(`${code}: ${String(result?.message ?? '').slice(0, 160)}`, result)) return null;
 			// Never walled in on a stop for air, drowning or flooding, or under water: building spends the breath it has left.
 			const walled = BREATH_STOPS.has(code) || /drown/i.test(String(result?.message ?? '')) || observation?.player?.underWater === true ? false : await cover();
 			const back = handBack('FAILED', 'FIND_DANGER', `Stopped for danger: ${code}${result?.message ? ` (${String(result.message).slice(0, 200)})` : ''}${walled ? '; walled in where it stands' : ''}`);

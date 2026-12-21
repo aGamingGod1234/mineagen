@@ -280,6 +280,20 @@ test('an old job unwinding after a dispose leaves the next job, its step and its
 	});
 });
 
+test('modelOwnsJobStops on: one leg\'s stop seen twice (obtain, then find) counts once toward the cap', async () => {
+	await withSwitches({ jobs: true, owns: true }, async () => {
+		const h = harness();
+		const op = pending();
+		await h.jobs.start({}, RECORD, OBTAIN, op.operation);
+		for (let index = 0; index < MAX_DANGER_STOPS; index += 1) {
+			assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', '', `leg-${index}`), true);
+			assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', '', `leg-${index}`), true, 'the same leg again: the same answer');
+		}
+		assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', '', 'leg-next'), false, 'the cap counts legs');
+		assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', '', 'leg-next'), false);
+	});
+});
+
 test('modelOwnsJobStops on: a mob stop at low health still ends the job', async () => {
 	await withSwitches({ jobs: true, owns: true }, async () => {
 		const h = harness({ health: 6 });
