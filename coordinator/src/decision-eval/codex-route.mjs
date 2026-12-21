@@ -309,6 +309,9 @@ export function codexExecRoute(route) {
 			args.push('-c', `model_providers.${provider}.env_http_headers.${full[3]}=${JSON.stringify(variable)}`);
 		} else args.push('-c', `${name}=${statement.valueRaw}`);
 	}
+	// codex exec runs with --ignore-user-config, so no shell policy hides these from the shell commands the judge model
+	// runs. Keep the relay's token and header values out of them.
+	if (Object.keys(environment).length > 0) args.push('-c', `shell_environment_policy.exclude=${JSON.stringify(['MINEAGEN_CODEX_RELAY_*'])}`);
 	return { args, environment };
 }
 
@@ -322,8 +325,11 @@ export function judgeCodexRoute({ direct = false, env = process.env, read = code
 	const route = read({ env });
 	const exec = codexExecRoute(route);
 	if (exec.refusal) {
-		const why = route.kind === 'relay' ? exec.refusal : `no relay setting (${route.reason})`;
-		return { kind: 'none', refusal: `Codex judge refused: ${why}. Name a model_provider or openai_base_url in the Codex config, or pass ${flag} to judge on Codex's own sign-in.${otherwise ? ` ${otherwise}` : ''}` };
+		// A relay the config names but this route cannot carry is said so; only a config with none is told to name one.
+		const named = route.kind === 'relay' || route.dropped === true;
+		const why = named ? `the relay setting cannot be carried (${route.kind === 'relay' ? exec.refusal : route.reason})` : `no relay setting (${route.reason})`;
+		const fix = named ? 'Change the relay setting in the Codex config' : 'Name a model_provider or openai_base_url in the Codex config';
+		return { kind: 'none', refusal: `Codex judge refused: ${why}. ${fix}, or pass ${flag} to judge on Codex's own sign-in.${otherwise ? ` ${otherwise}` : ''}` };
 	}
 	return { kind: 'relay', args: exec.args, environment: exec.environment, line: `Codex judge route: ${describeCodexRoute(route)}` };
 }

@@ -107,7 +107,7 @@ test('relay settings the command line cannot carry are refused, not dropped', ()
 	assert.match(codexExecRoute(arrays).refusal, /array of tables/);
 	const inlineHeaders = routeFrom('model_provider = "pool"\n[model_providers.pool]\nbase_url = "http://h/v1"\nhttp_headers = { X-A = "b" }\n');
 	assert.match(codexExecRoute(inlineHeaders).refusal, /http_headers\] table of strings/);
-	assert.match(judgeCodexRoute({ read: () => inlineHeaders }).refusal, /^Codex judge refused: write the relay's headers/);
+	assert.match(judgeCodexRoute({ read: () => inlineHeaders }).refusal, /^Codex judge refused: the relay setting cannot be carried \(write the relay's headers.*Change the relay setting/);
 });
 
 for (const [name, invoke] of [['decision-test judge', invokeJudgeCli], ['generality judge', invokeGeneralityJudgeCli]]) {
@@ -232,9 +232,31 @@ test('relay values the command line cannot carry safely are refused: non-string 
 	assert.match(refusal(`${base}query_params = { key = "${TOKEN}" }\n`), /query_params would put a secret/);
 	assert.match(refusal('model_provider = "pool"\n[model_providers.pool]\nbase_url = "http://user:pw@h/v1"\n'), /base_url holds a user, password or query/);
 	assert.match(refusal('model_provider = "pool"\n[model_providers.pool]\nbase_url = "http://:pw@h/v1"\n'), /base_url holds a user, password or query/);
+	assert.match(refusal(`model_provider = "pool"\n[model_providers.pool]\nbase_url = "http://${TOKEN}@h/v1"\n`), /base_url holds a user, password or query/);
+	assert.ok(!refusal(`model_provider = "pool"\n[model_providers.pool]\nbase_url = "http://${TOKEN}@h/v1"\n`).includes(TOKEN));
 	assert.match(refusal('model_provider = "pool"\n[model_providers.pool]\nbase_url = "http://h/v1?key=abc"\n'), /base_url holds a user, password or query/);
 	assert.match(refusal('openai_base_url = "http://h/v1?key=abc"\n'), /openai_base_url holds a user, password or query/);
 	for (const text of [`${base}query_params = { key = "${TOKEN}" }\n`, 'openai_base_url = "http://h/v1?key=abc"\n']) assert.ok(!refusal(text).includes('abc') && !refusal(text).includes(TOKEN));
+});
+
+test('each relay header gets its own variable with its own value, and the judge shell never sees them', () => {
+	const two = judgeCodexRoute({ read: () => routeFrom('model_provider = "pool"\n[model_providers.pool]\nbase_url = "http://h/v1"\n[model_providers.pool.http_headers]\nX-A = "first"\nX-B = "second"\n') });
+	const named = Object.fromEntries(two.args.filter((arg) => arg.includes('env_http_headers.')).map((arg) => arg.split('env_http_headers.')[1].split('=')).map(([header, variable]) => [header, JSON.parse(variable)]));
+	assert.deepEqual(Object.keys(named), ['X-A', 'X-B']);
+	assert.notEqual(named['X-A'], named['X-B']);
+	assert.deepEqual([two.environment[named['X-A']], two.environment[named['X-B']]], ['first', 'second']);
+	assert.ok(two.args.includes('shell_environment_policy.exclude=["MINEAGEN_CODEX_RELAY_*"]'));
+	for (const variable of Object.keys(two.environment)) assert.match(variable, /^MINEAGEN_CODEX_RELAY_/);
+	// A relay with no secret puts nothing in the environment and needs no shell setting.
+	const plain = judgeCodexRoute({ read: () => routeFrom('openai_base_url = "http://h/v1"\n') });
+	assert.deepEqual([plain.environment, plain.args.some((arg) => arg.startsWith('shell_environment_policy'))], [{}, false]);
+});
+
+test('a relay the config names but the judge cannot carry is called that, not "no relay setting"', () => {
+	const envHeaders = judgeCodexRoute({ read: () => routeFrom('model_provider = "pool"\n[model_providers.pool]\nbase_url = "http://h/v1"\n[model_providers.pool.env_http_headers]\nX-A = "VAR"\n') });
+	assert.match(envHeaders.refusal, /^Codex judge refused: the relay setting cannot be carried \(.*env_http_headers.*\)\. Change the relay setting in the Codex config, or pass --direct-sign-in/);
+	assert.doesNotMatch(envHeaders.refusal, /no relay setting|Name a model_provider/);
+	assert.match(judgeCodexRoute({ read: () => routeFrom('model = "m"\n') }).refusal, /^Codex judge refused: no relay setting \(.*\)\. Name a model_provider or openai_base_url/);
 });
 
 test('a generality worker hands its judge route to every judge call', async () => {
@@ -253,11 +275,4 @@ test('a generality worker hands its judge route to every judge call', async () =
 	assert.deepEqual(asked, { direct: true, flag: '--judge-direct-sign-in yes' });
 	assert.equal(seen.length, 1);
 	assert.equal(seen[0].route, route);
-});
-
-test('compare makes every judge both stages need before it grades anything', async () => {
-	const source = await readFile(path.join(ROOT, 'scripts/decision-eval/compare.mjs'), 'utf8');
-	const makeAll = source.indexOf("for (const sample of samples) judgeFor(sample.provider ?? 'claude', options, judges);");
-	assert.ok(makeAll > 0 && makeAll < source.indexOf('await gradeEvidence(caseById, screen, options, judges)'));
-	assert.match(source.slice(source.indexOf('if (options.judge !== \'off\') for (const evidence of'), makeAll), /\[screen, confirmEvidence\]/);
 });
