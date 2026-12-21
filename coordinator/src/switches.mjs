@@ -516,6 +516,16 @@ export const SWITCHES = Object.freeze([
 		reason: 'The order ledger keeps each do_step the model began and files every one something else stopped (danger, night, an ore lead, a stall stop, an escape, a death or a failed turn) with who stopped it, why and how far it got; it outlives a failed turn, a session refresh and a death. The view then carries stoppedOrder, the oldest one the model has not named again, once it has begun 2 other steps without it (at most 5 minutes old, before a third; a walk refused at water or lava is a plain failure). In the 20 Dec games 387 plan orders were cut and 80 never picked up again, about 21 really dropped by a hand read of 15; a stopped order was echoed once and forgotten.',
 		readers: ['coordinator/src/order-ledger.mjs beginStep (per step), view (per view)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Interrupt rooms or a paired from-scratch set with it on against off: fewer stopped orders never picked up again and walk-backs to the drops no lower; then default on.' } }),
+	// coordinator/src/skill-jobs.mjs SkillJobs.start: per obtain or find call.
+	entry({ name: 'skills.backgroundJobs', env: 'MINEAGEN_SKILLS_BACKGROUND_JOBS', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+		reason: 'An obtain or find step returns RUNNING at once and runs on as a background job; its end wakes the model with the result the call would have returned, as a background step\'s end does. Off, the call holds the model until the job ends. 10 recorded games: these calls ran a median 86 s (up to 15 min), the model sat inside one for 589 of about 1,798 game-minutes and only 3 inputs reached it then, and 181 results of jobs past 30 s were dropped once the exec yield had ended the turn.',
+		readers: ['coordinator/src/skill-jobs.mjs SkillJobs.start (per obtain or find call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Paired full games, on against off: fewer dropped step results and more inputs reaching the model during obtain and find, with progress and deaths no worse; then default on.' } }),
+	// coordinator/src/skill-jobs.mjs SkillJobs.start: per obtain or find call, read with skills.backgroundJobs.
+	entry({ name: 'skills.modelOwnsJobStops', env: 'MINEAGEN_SKILLS_MODEL_OWNS_JOB_STOPS', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+		reason: 'With skills.backgroundJobs on, a background obtain or find no longer ends itself for a mob or for night (and the danger steer for a mob no longer cuts it): the model is woken once per episode with what happened (danger urgent, night ordinary) and decides whether to stop it, fight, flee or let it run. Lava, fire, air, falls, clouds, low-health and reflex-hold stops, and their steers, still end it. 10 recorded games: obtain and find stopped themselves 80 times for danger and 61 times for night, choices the model never made.',
+		readers: ['coordinator/src/skill-jobs.mjs SkillJobs.start (per obtain or find call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Paired full games with skills.backgroundJobs on, this on against off: deaths to mobs and at night no higher and obtain and find time per item no worse; then default on.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

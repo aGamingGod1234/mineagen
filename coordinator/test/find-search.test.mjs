@@ -2199,3 +2199,46 @@ test('kit gates: a lava find starting on the lake shore it filled its bucket at 
 	process.env.MINEAGEN_FIND_DRY_START = 'off';
 	try { assert.deepEqual(await run([{ blockId: 'minecraft:water', x: 334, y: 62, z: -9 }]), ['shaft']); } finally { delete process.env.MINEAGEN_FIND_DRY_START; }
 });
+
+// A background find whose mob stops the model owns (skill-jobs.mjs skills.modelOwnsJobStops): body.ownStop answers true.
+const zombieClose = { uuid: 'zombie-1', type: 'minecraft:zombie', distance: 3, targeting: true, lineOfSight: true };
+const unsafeZombie = () => sample({ player: { x: 0.5, y: 40, z: 0.5, yaw: 0, health: 14, skyOpen: false, threats: [zombieClose] },
+	inventory: { items: [{ itemId: 'minecraft:stone_sword', count: 1 }, { itemId: 'minecraft:cobblestone', count: 20 }] },
+	entities: [{ type: 'minecraft:zombie', hostile: true, uuid: 'zombie-1', stableId: 'zombie-1', x: 3.5, y: 40, z: 0.5 }] });
+const zombieLegs = () => [{ result: { state: 'FAILED', reasonCode: 'HOSTILE_NEAR', actionId: 'leg-1', message: 'Stopped: minecraft:zombie zombie-1 at 3,40,0' } },
+	{ result: { state: 'FAILED', reasonCode: 'LOW_HEALTH', actionId: 'leg-2', message: 'Health 7' } }];
+
+test('a mob stop the model owns: find walks on, never fighting or walling in against the mob it judged unsafe', async () => {
+	const off = fakeBody({ start: unsafeZombie(), frontier: { candidates: [], coverage: { headings: {} } }, acts: { dig_to: zombieLegs() } });
+	const before = await searchFor({ block: 'minecraft:iron_ore' }, off);
+	assert.equal(before.reasonCode, 'FIND_DANGER', 'switches off: the hand-back for the zombie');
+	assert.match(before.message, /HOSTILE_NEAR/);
+	const asked = [];
+	const body = fakeBody({ start: unsafeZombie(), frontier: { candidates: [], coverage: { headings: {} } }, acts: { dig_to: zombieLegs() } });
+	body.ownStop = (kind, fact, code, message, leg) => { asked.push({ kind, code, leg }); return code === 'HOSTILE_NEAR'; };
+	const result = await searchFor({ block: 'minecraft:iron_ore' }, body);
+	assert.equal(body.calls.some((call) => call.actionType === 'fight_target'), false, 'no fight with a mob judged unsafe');
+	assert.equal(body.calls.filter((call) => call.actionType === 'dig_to').length, 2, 'walked on to a second leg');
+	const second = body.calls.findLastIndex((call) => call.actionType === 'dig_to');
+	assert.equal(body.calls.slice(0, second).some((call) => call.actionType === 'build_shelter'), false, 'no sidestep shelter for the mob');
+	assert.equal(result.reasonCode, 'FIND_DANGER');
+	assert.equal(result.find.stopCode, 'LOW_HEALTH', 'the next stop that is not a mob still ends it');
+	assert.deepEqual(asked.filter(({ code }) => code === 'HOSTILE_NEAR'), [{ kind: 'danger', code: 'HOSTILE_NEAR', leg: 'leg-1' }], 'one leg, one stop asked');
+});
+
+test('a mob stop under water is handed back at once, unbuilt, even with the stops the model\'s', async () => {
+	const skeleton = { uuid: 'skeleton-1', type: 'minecraft:skeleton', distance: 8, targeting: true, lineOfSight: true };
+	const asked = [];
+	// The leg ends with the body sunk in water and a skeleton shooting at it.
+	const sink = { move: () => ({ inWater: true, underWater: true, air: 200, maxAir: 300, threats: [skeleton] }),
+		result: { state: 'FAILED', reasonCode: 'HOSTILE_NEAR', actionId: 'leg-1', message: 'Stopped: minecraft:skeleton skeleton-1 at 8,55,0' } };
+	const body = fakeBody({ start: sample({ player: { x: 0.5, y: 55, z: 0.5, yaw: 0, health: 20 },
+		inventory: { items: [{ itemId: 'minecraft:stone_sword', count: 1 }, { itemId: 'minecraft:cobblestone', count: 20 }] } }),
+	frontier: { candidates: [], coverage: { headings: {} } }, acts: { dig_to: [sink], travel_to: [sink] } });
+	body.ownStop = (kind, fact, code) => { asked.push(code); return true; };
+	const result = await searchFor({ block: 'minecraft:iron_ore' }, body);
+	assert.equal(result.reasonCode, 'FIND_DANGER');
+	assert.equal(body.calls.some((call) => call.actionType === 'build_shelter'), false, 'no shelter built under water');
+	assert.equal(body.calls.some((call) => call.actionType === 'fight_target'), false);
+	assert.deepEqual(asked.filter((code) => code === 'HOSTILE_NEAR'), [], 'under water the stop is not the model\'s');
+});
