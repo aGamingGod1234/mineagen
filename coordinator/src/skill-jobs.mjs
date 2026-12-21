@@ -214,7 +214,7 @@ export class SkillJobs {
 			try { await this.#deps.cancel(job.record, kept, by === 'model' ? 'model' : null); } catch { /* it ended on its own */ }
 		}
 		if (stale()) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while stopping the background job');
-		return { jobId: job.jobId, verb: job.verb, target: job.target, result: this.#shown(job) };
+		return { jobId: job.jobId, verb: job.verb, target: job.target, result: jobResultView(this.#shown(job)) };
 	}
 
 	#shown(job) {

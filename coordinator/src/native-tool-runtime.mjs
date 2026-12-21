@@ -866,7 +866,8 @@ export class NativeToolRuntime {
 		const mob = forkStop === null && steer !== undefined && mobSteer(steer);
 		if (mob && run?.ownStop !== undefined) return false;
 		if (run === undefined) {
-			if (armNext && forkStop === null) this.#armedDangerInterrupts.set(agentId, mob);
+			// A non-mob arming (lava, fire) is never turned into a mob's by a later steer: the job must still be cut.
+			if (armNext && forkStop === null) this.#armedDangerInterrupts.set(agentId, (this.#armedDangerInterrupts.get(agentId) ?? true) && mob);
 			return false;
 		}
 		// Danger outranks a fork: it replaces an earlier fork stop, and a later fork stop leaves it standing.

@@ -206,6 +206,20 @@ test('while a job runs: reads and chat pass, other body orders are refused, canc
 	});
 });
 
+test('a fight that stops a job gets its result within the byte cap, as the end wake does', async () => {
+	await withSwitches({ jobs: true }, async () => {
+		const h = harness();
+		const op = pending();
+		await h.jobs.start({}, RECORD, OBTAIN, op.operation);
+		const fight = h.jobs.gate({ tool: { kind: 'action', actionType: 'fight_target', arguments: {} } }, RECORD);
+		const blocks = Array.from({ length: 600 }, (_, index) => ({ blockId: 'minecraft:stone', x: index, y: 60, z: 0 }));
+		op.release({ state: 'INTERRUPTED', reasonCode: 'JOB_STOPPED', postAction: { observation: { blocks } } });
+		const stopped = await fight;
+		assert.equal(stopped.stoppedJob.result.reasonCode, 'JOB_STOPPED');
+		assert.ok(Buffer.byteLength(JSON.stringify(stopped.stoppedJob.result), 'utf8') <= JOB_RESULT_BYTES);
+	});
+});
+
 test('while a job runs: every fight or flight order stops it, as a step too; actionStatus answers for the job', async () => {
 	await withSwitches({ jobs: true }, async () => {
 		for (const tool of [{ kind: 'start_action', actionType: 'fight_until', arguments: {} }, { kind: 'start_action', actionType: 'use_ranged', arguments: {} },
@@ -712,6 +726,29 @@ test('runtime: a habit\'s turned obtain stays blocking with jobs on, as an order
 			await runtime.dispose(record.agentId, 'test_complete');
 			if (before === undefined) delete process.env.MINEAGEN_PORTAL_STOCK_GATE; else process.env.MINEAGEN_PORTAL_STOCK_GATE = before;
 		}
+	});
+});
+
+test('runtime: stops the model\'s, a lava steer armed before the job still cuts it when a mob\'s steer follows', async () => {
+	await withSwitches({ jobs: true, owns: true }, async () => {
+		const record = { agentId: 'agent-a', provider: 'codex', model: 'm', reasoningEffort: 'low', goalRevision: 1 };
+		const runtime = new NativeToolRuntime({ registry: { get: () => record }, trace: () => {}, bridge: { send: async () => {} } });
+		const lava = { nativeEvent: { event: 'observation', trigger: 'lava', observation: { player: { inLava: true } } } };
+		const zombie = { nativeEvent: { event: 'observation', trigger: 'damage', observation: { player: { lastAttacker: { uuid: 'z', type: 'minecraft:zombie', distance: 2 } } } } };
+		const cutBy = async () => runtime.skillJobs.start({}, record, OBTAIN, async (run) => ({ state: 'INTERRUPTED', reasonCode: run.interruptedBy ?? 'NOT_CUT' }));
+		try {
+			for (const [first, second] of [[lava, zombie], [zombie, lava]]) {
+				runtime.interruptBlockingTool(record.agentId, { armNext: true, steer: first });
+				runtime.interruptBlockingTool(record.agentId, { armNext: true, steer: second });
+				assert.equal((await cutBy()).reasonCode, 'danger', 'the lava arming survives the mob\'s steer and cuts the job at once');
+			}
+			// A mob's steer alone is the model's: the job is not cut.
+			runtime.interruptBlockingTool(record.agentId, { armNext: true, steer: zombie });
+			let release;
+			const held = runtime.skillJobs.start({}, record, OBTAIN, (run) => new Promise((resolve) => { release = () => resolve({ state: 'SUCCEEDED', reasonCode: run.interruptedBy ?? 'NOT_CUT' }); }));
+			assert.equal((await held).state, 'RUNNING');
+			release();
+		} finally { await runtime.dispose(record.agentId, 'test_complete'); }
 	});
 });
 
