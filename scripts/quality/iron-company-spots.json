@@ -89,6 +89,12 @@
   ],
   "expectCode": "OBTAINED",
   "budgetMs": 120000,
+  "watch": {
+   "ms": 500,
+   "commands": [
+    "clear Probe minecraft:raw_iron 0"
+   ]
+  },
   "finish": [
    "clear Probe minecraft:raw_iron 0"
   ]
@@ -183,6 +189,12 @@
   ],
   "expectCode": "OBTAINED",
   "budgetMs": 120000,
+  "watch": {
+   "ms": 500,
+   "commands": [
+    "clear Probe minecraft:raw_iron 0"
+   ]
+  },
   "finish": [
    "clear Probe minecraft:raw_iron 0"
   ]
