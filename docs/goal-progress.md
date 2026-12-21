@@ -34,7 +34,7 @@ Counts come from each game's milestone timeline and death records. A missing rec
 
 ## Status of full rounds (last round 2026-12-22)
 
-The last full round ran on 22 Dec, on main as of #516: the first of the nightly 4-game rounds. Before it, two rounds ran on 20 Dec, on main as of #455 and #458. The one before it ran on 6 Dec (issue #346). Shorter games and save-point games played between 19 Nov and 6 Dec are in [Evidence since 19 Nov](#evidence-since-19-nov); they do not add rows to this table.
+The last full round ran on 22 Dec, on main as of #516: the first of the nightly 4-game rounds. Before it, two rounds ran on 20 Dec, on main as of #455 and #458. Before those, a round ran on 6 Dec (issue #346). Shorter games and save-point games played between 19 Nov and 6 Dec are in [Evidence since 19 Nov](#evidence-since-19-nov); they do not add rows to this table.
 
 Full games from a fresh world:
 
@@ -74,9 +74,9 @@ The 22 Dec row is the first nightly round: 4 games on 4 fresh random worlds with
 
 - Every game got an iron pickaxe, a bucket and flint and steel, by minute 15 to 31, 18 to 51 and 35 to 51.
 - 2 lit a portal, at minutes 128 and 141, and 1 went through, at minute 132. The other 2 held flint and steel for about two hours without lighting a portal.
-- There were 3 deaths: a 37-block fall and a zombie in the Overworld, and a fall in the Nether 5 minutes after the one game went through, which lost its diamond pickaxe and iron armour.
+- There were 3 deaths: a 37-block fall and a zombie in the Overworld, and a fall in the Nether 5 minutes after the one game went through; that game lost its diamond pickaxe and iron armour there.
 
-Four games are too few to show a change. Against the 20 Dec afternoon round, the Nether count is 1 of 4 against 4 of 10, p = 1.0. The model refused 0 calls.
+No gap passes the noise rule, and with 4 games none could against these rounds: even 4 of 4 in the Nether against 4 of 10 would give p = 0.09. Against the 20 Dec afternoon round, the Nether count is 1 of 4 against 4 of 10, p = 1.0; against the evening round, 1 of 4 against 4 of 6, p = 0.52. The model refused 0 calls.
 
 Where things stand:
 
