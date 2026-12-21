@@ -181,7 +181,8 @@ test('P2-3: candidate-only comparisons need the same coverage; an outage or ungr
 		const small = [synthCase({ id: 'a0', family: 'fa' })];
 		const casesFile = await write('small.json', small);
 		const sample = (s, opts) => ({ ...row('c0', s, opts), caseId: 'a0', family: 'fa' });
-		const absolute = (file, out, judge = 'auto') => run(['--cases', casesFile, '--candidate', file, '--out', path.join(root, out), '--judge', judge, '--spot-check', '0']);
+		// A Claude player gets a Codex judge, which needs a relay or --direct-sign-in even when no answer reaches it.
+		const absolute = (file, out, judge = 'auto') => run(['--cases', casesFile, '--candidate', file, '--out', path.join(root, out), '--judge', judge, '--spot-check', '0', '--direct-sign-in']);
 		const outage = await absolute(await write('down.json', native([0, 1, 2].map((s) => sample(s, { error: true })), ['a0'])), 'down');
 		assert.equal(outage.code, 3, outage.stderr);
 		assert.equal((await report(root, 'down')).verdict, 'INCONCLUSIVE');

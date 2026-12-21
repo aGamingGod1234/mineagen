@@ -122,8 +122,9 @@ export function tomlStatements(text) {
 			const pairPath = keyPath();
 			if (text[i] !== '=') fail('expected =');
 			i += 1; spaces();
+			const valueStart = i;
 			const decoded = value();
-			statements.push({ type: 'pair', path: pairPath, value: decoded, raw: text.slice(start, i) });
+			statements.push({ type: 'pair', path: pairPath, value: decoded, raw: text.slice(start, i), valueRaw: text.slice(valueStart, i) });
 		}
 		endOfLine();
 	}
@@ -263,4 +264,58 @@ export function codexRoutePlan({ env = process.env, mode = env.MINEAGEN_CODEX_RO
 		: asked === 'direct' ? `codex route: direct sign-in (MINEAGEN_CODEX_ROUTE=direct): ${why}, calls go straight to the provider`
 			: route.dropped === true ? `codex route: warning: ${why}; Codex plays on its own sign-in, straight to the provider` : null;
 	return { route, codexConfig: route.kind === 'relay' ? route.config : null, refusal: null, line };
+}
+
+const BARE_KEY = /^[A-Za-z0-9_-]+$/;
+export const RELAY_KEY_VARIABLE = 'MINEAGEN_CODEX_RELAY_KEY';
+
+/**
+ * A relay route as `codex exec -c` overrides, for a launch that skips the user config (--ignore-user-config) and keeps
+ * the operator's own Codex home for its sign-in. { args, environment } or { refusal }. Secret values never go on the
+ * command line, which other users of the machine can read: the bearer token becomes env_key and each header value becomes
+ * env_http_headers, both naming variables in environment, which the launch adds to the child's environment.
+ */
+export function codexExecRoute(route) {
+	if (route?.kind !== 'relay') return { refusal: 'no relay setting' };
+	const args = [], environment = {};
+	for (const statement of tomlStatements(route.config.top)) args.push('-c', `${statement.path.join('.')}=${statement.valueRaw}`);
+	let table = [];
+	for (const statement of tomlStatements(route.config.tables)) {
+		if (statement.type === 'header') {
+			if (statement.array) return { refusal: `the relay table holds an array of tables (${statement.raw}), which the Codex command line cannot carry` };
+			table = statement.path;
+			continue;
+		}
+		const full = [...table, ...statement.path];
+		const name = full.join('.');
+		if (!full.every((part) => BARE_KEY.test(part))) return { refusal: `the relay setting ${JSON.stringify(full)} has a key the Codex command line cannot carry` };
+		const [, provider, field] = full;
+		if (full.length === 3 && field === 'experimental_bearer_token') {
+			if (typeof statement.value !== 'string') return { refusal: 'the relay token is not a string' };
+			environment[RELAY_KEY_VARIABLE] = statement.value;
+			args.push('-c', `model_providers.${provider}.env_key=${JSON.stringify(RELAY_KEY_VARIABLE)}`);
+		} else if (field === 'http_headers') {
+			if (full.length !== 4 || typeof statement.value !== 'string') return { refusal: `write the relay's headers as a [model_providers.${provider}.http_headers] table of strings` };
+			const variable = `MINEAGEN_CODEX_RELAY_HEADER_${Object.keys(environment).filter((key) => key.startsWith('MINEAGEN_CODEX_RELAY_HEADER_')).length}`;
+			environment[variable] = statement.value;
+			args.push('-c', `model_providers.${provider}.env_http_headers.${full[3]}=${JSON.stringify(variable)}`);
+		} else args.push('-c', `${name}=${statement.valueRaw}`);
+	}
+	return { args, environment };
+}
+
+/**
+ * The route a Codex judge (`codex exec`) takes: through the operator's relay, or refused. direct says the run judges on
+ * Codex's own sign-in on purpose (flag names the option that said so). { kind: 'relay' | 'direct', args, environment, line } or
+ * { kind: 'none', refusal }. line is safe to print: the host only, never a token.
+ */
+export function judgeCodexRoute({ direct = false, env = process.env, read = codexRoute, flag = '--direct-sign-in' } = {}) {
+	if (direct) return { kind: 'direct', args: [], environment: {}, line: `Codex judge route: direct sign-in (${flag}): judge calls go straight to the provider` };
+	const route = read({ env });
+	const exec = codexExecRoute(route);
+	if (exec.refusal) {
+		const why = route.kind === 'relay' ? exec.refusal : `no relay setting (${route.reason})`;
+		return { kind: 'none', refusal: `Codex judge refused: ${why}. Name a model_provider or openai_base_url in the Codex config, or pass ${flag} to judge on Codex's own sign-in.` };
+	}
+	return { kind: 'relay', args: exec.args, environment: exec.environment, line: `Codex judge route: ${describeCodexRoute(route)}` };
 }

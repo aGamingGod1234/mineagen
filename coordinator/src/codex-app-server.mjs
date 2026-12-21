@@ -95,6 +95,17 @@ export function buildCodexArgs(config) {
 	];
 }
 
+/**
+ * The app-server's -c settings for a one-shot `codex exec` (the rubric judges). codex exec 0.177 refuses a -c key it
+ * does not know, where the app-server only warns, so the session-only model_supports_reasoning_summaries is left out.
+ */
+export function buildCodexExecConfigArgs(config) {
+	const args = buildCodexArgs(config).slice(2);
+	const at = args.indexOf('model_supports_reasoning_summaries=true');
+	if (at > 0) args.splice(at - 1, 2);
+	return args;
+}
+
 // The longest step limit (obtain, 30 min) plus the margin the Claude tool timeout uses; a test ties it to every step limit.
 export const CODE_MODE_EXEC_YIELD_MS = 1_860_000;
 

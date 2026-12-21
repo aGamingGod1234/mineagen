@@ -9,6 +9,7 @@ import { terminateChildProcess, spawnOwnedProcess } from '../../coordinator/src/
 import { loadGeneralityFixtures, extractGeneralityMarkers, summarizeGenerality, buildGeneralityJudgeTimeline } from '../../coordinator/src/benchmark/generality-suite.mjs';
 import { parseJsonlDiagnostics } from '../../coordinator/src/benchmark/quality-metrics.mjs';
 import { judgeTimeline, invokeJudgeCli, JudgeAttemptError } from '../../coordinator/src/benchmark/generality-judge.mjs';
+import { judgeCodexRoute } from '../../coordinator/src/decision-eval/codex-route.mjs';
 import { SpendGate, startAnthropicGateway, codexJudgeWorstUsd } from '../../coordinator/src/benchmark/spend-gate.mjs';
 import { readArtifactReport, writeArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
 import { runScenarios, validateArmBuild, instrumentationFingerprint } from './run-scenarios.mjs';
@@ -16,7 +17,7 @@ import { SpendLedger, runSpendUsd, defaultRunReserveUsd, JUDGE_ALLOWANCE_USD, MI
 import { defaultJudgeModel, defaultModel } from '../../coordinator/src/default-models.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export function parseSuiteArgs(argv) {
-	const values = {}, accepted = new Set(['fixtures','split','scenarios','runs','arms','arm','concurrency','port-base','out','provider','model','effort','service-tier','judge-provider','judge-model','judge-effort','judge-executable','server-template','java','worker-job','max-play-cost-usd','max-total-cost-usd','expect-fixture-sha256','smoke-window-ms','run-reserve-usd','prior-spend-usd','ledger','codex-observer-cap']);
+	const values = {}, accepted = new Set(['fixtures','split','scenarios','runs','arms','arm','concurrency','port-base','out','provider','model','effort','service-tier','judge-provider','judge-model','judge-effort','judge-executable','server-template','java','worker-job','max-play-cost-usd','max-total-cost-usd','expect-fixture-sha256','smoke-window-ms','run-reserve-usd','prior-spend-usd','ledger','codex-observer-cap','judge-direct-sign-in']);
 	for(let i=0;i<argv.length;i++) { if(argv[i]==='--help') return {help:true}; const key=argv[i].replace(/^--/,''); if(!accepted.has(key)||!argv[i+1]||argv[i+1].startsWith('--')) throw new Error(`Invalid argument ${argv[i]}`); values[key]=argv[++i]; }
 	const runs=Number(values.runs??1), concurrency=Number(values.concurrency??3), portBase=Number(values['port-base']??26900);
 	if(!Number.isInteger(runs)||runs<1||runs>32||!Number.isInteger(concurrency)||concurrency<1||concurrency>4||!Number.isInteger(portBase)||portBase<1024||portBase+10*concurrency>65535) throw new Error('runs 1..32; concurrency 1..4; safe port block required');
@@ -33,12 +34,13 @@ export function parseSuiteArgs(argv) {
 	if(values['prior-spend-usd']!==undefined&&!(Number.isFinite(Number(values['prior-spend-usd']))&&Number(values['prior-spend-usd'])>=0)) throw new Error('Invalid --prior-spend-usd');
 	if(values['run-reserve-usd']!==undefined&&!(Number(values['run-reserve-usd'])>=MIN_SUITE_RESERVE_USD)) throw new Error(`Invalid --run-reserve-usd: a run needs at least $${MIN_SUITE_RESERVE_USD} for preparation, both judgments and some play`);
 	if(values['codex-observer-cap']!==undefined&&values['codex-observer-cap']!=='yes') throw new Error('--codex-observer-cap takes yes');
+	if(values['judge-direct-sign-in']!==undefined&&values['judge-direct-sign-in']!=='yes') throw new Error('--judge-direct-sign-in takes yes');
 	if((values.provider??'claude')==='codex'&&values['codex-observer-cap']!=='yes') throw new Error('Codex play cannot be metered per call; pass --codex-observer-cap yes to accept an observer estimate that may exceed the cap');
 	const arm=values.arm??'paired'; if(!['A','B','paired'].includes(arm)) throw new Error('arm A, B or paired');
 	const provider=values.provider??'claude'; if(!['claude','codex'].includes(provider)) throw new Error('provider claude or codex');
 	const effectiveJudgeProvider=judgeProvider??(provider==='claude'?'codex':'claude');
 	if(effectiveJudgeProvider==='claude'&&values['judge-effort']==='xhigh') throw new Error('Unsupported claude judge effort');
-	return { ...values, runs, concurrency, portBase, split, arm, provider, model:values.model??defaultModel(provider), effort:values.effort??'low', serviceTier:values['service-tier']??(provider==='codex'?'default':'priority'), fixtures:path.resolve(values.fixtures??path.join(ROOT,'scripts/quality/scenarios-train.json')), out:path.resolve(values.out), arms:path.resolve(values.arms), maxPlayCostUsd:Number(values['max-total-cost-usd']??values['max-play-cost-usd']??Infinity), runReserveUsd:values['run-reserve-usd']===undefined?null:Number(values['run-reserve-usd']), priorSpendUsd:values['prior-spend-usd']===undefined?null:Number(values['prior-spend-usd']), ledger:values.ledger?path.resolve(values.ledger):null, codexObserverCap:values['codex-observer-cap']==='yes' };
+	return { ...values, runs, concurrency, portBase, split, arm, provider, model:values.model??defaultModel(provider), effort:values.effort??'low', serviceTier:values['service-tier']??(provider==='codex'?'default':'priority'), fixtures:path.resolve(values.fixtures??path.join(ROOT,'scripts/quality/scenarios-train.json')), out:path.resolve(values.out), arms:path.resolve(values.arms), maxPlayCostUsd:Number(values['max-total-cost-usd']??values['max-play-cost-usd']??Infinity), runReserveUsd:values['run-reserve-usd']===undefined?null:Number(values['run-reserve-usd']), priorSpendUsd:values['prior-spend-usd']===undefined?null:Number(values['prior-spend-usd']), ledger:values.ledger?path.resolve(values.ledger):null, codexObserverCap:values['codex-observer-cap']==='yes', judgeDirectSignIn:values['judge-direct-sign-in']==='yes' };
 }
 export function suiteSchedule(ids,runs,arm='paired') {
 	return Array.from({length:runs},(_,i)=>ids.map((id,j)=>({id,repetition:i+1,arms:arm==='paired'?((i+j)%2?['B','A']:['A','B']):[arm]}))).flat();
@@ -63,6 +65,9 @@ export async function gatedSuiteRun(job,{execute=runScenarios,judge=judgeTimelin
 	requireRunBudgetPolicy({ ...job.options, codexObserverCap: job.codexObserverCap });
 	if (strict) requireStrictGoal(job.scenario.goal);
 	const reserveUsd=job.reserveUsd, judgeProvider=job.judge.provider??(job.judge.armProvider==='claude'?'codex':'claude');
+	// A Codex judge goes through the relay or is refused here, before the game plays and spends.
+	const judgeRoute=!strict&&judgeProvider==='codex'&&invokeJudge===invokeJudgeCli?judgeCodexRoute({direct:job.judge.directSignIn===true,flag:'--judge-direct-sign-in yes'}):null;
+	if(judgeRoute?.refusal) throw new Error(judgeRoute.refusal);
 	const playGate=new SpendGate({budgetUsd:reserveUsd});
 	if(!strict && !playGate.admit('judge-allowance',JUDGE_ALLOWANCE_USD,'judge allowance')) throw new Error(`Run reservation $${reserveUsd} cannot hold the judge allowance`);
 	const claudeProfile=model=>({provider:'claude',model,reasoningEffort:job.options.effort,serviceTier:'priority'});
@@ -89,7 +94,7 @@ export async function gatedSuiteRun(job,{execute=runScenarios,judge=judgeTimelin
 		const invoke=judgeProvider==='claude'?invokeJudge:async args=>{
 			const id=`judge-${args.round}-${args.attempt}`;
 			if(!judgeGate.admit(id,codexJudgeWorstUsd(args.prompt,judgeProfile),'judge')) throw new JudgeAttemptError('Evaluator spend cap: judge attempt refused before launch',{costUsd:0});
-			try { const result=await invokeJudge(args); judgeGate.settle(id,Number.isFinite(result.costUsd)?result.costUsd:null); return result; }
+			try { const result=await invokeJudge({...args,route:judgeRoute}); judgeGate.settle(id,Number.isFinite(result.costUsd)?result.costUsd:null); return result; }
 			catch(error) { judgeGate.settle(id,Number.isFinite(error.costUsd)?error.costUsd:null); throw error; }
 		};
 		try { run.judge=await judge({goal:job.scenario.goal,timeline:buildGeneralityJudgeTimeline(run.metrics,run.markers,protocolRows,{activatedAt:run.setup?.activatedAt}),...job.judge,invoke}); }
@@ -128,6 +133,11 @@ export async function suiteFingerprint() {
 export async function runSuite(options) {
 	requireRunBudgetPolicy(options);
 	if (isStrictBudget(options) && !Number.isFinite(options.maxPlayCostUsd)) throw new Error('Strict suite requires --max-total-cost-usd');
+	if (!isStrictBudget(options) && (options['judge-provider'] ?? (options.provider === 'claude' ? 'codex' : 'claude')) === 'codex') {
+		const route = judgeCodexRoute({ direct: options.judgeDirectSignIn === true, flag: '--judge-direct-sign-in yes' });
+		if (route.refusal) throw new Error(route.refusal);
+		console.error(route.line);
+	}
 	if(!options['port-base']) throw new Error('--port-base must explicitly reserve a port block');
 	const fixtures=await loadGeneralityFixtures(options.fixtures,options.split,options['expect-fixture-sha256']);
 	if(options.split==='heldout'){const relative=path.relative(path.dirname(options.fixtures),options.out);if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative)) throw new Error('Held-out outputs must stay inside the evaluator-only fixture directory');}
@@ -156,7 +166,7 @@ export async function runSuite(options) {
 			if(!await ledger.reserve(entry,reserveUsd,`${options.split} ${options.provider} ${arm} ${pair.id}-r${pair.repetition}`)) {report.failures.push({pairId:`${pair.id}-r${pair.repetition}`,arm,error:'Total spend budget reached before launch'});continue;}
 			const out=path.join(options.out,arm,`${pair.id}-r${pair.repetition}`); await mkdir(out,{recursive:true});
 			const jobFile=path.join(out,'job.json'), build=arms[arm];
-			const job={scenario,arm,reserveUsd,codexObserverCap:options.codexObserverCap,requireCapture:options.arm==='paired',repetition:pair.repetition,judge:{armProvider:options.provider,provider:options['judge-provider'],model:options['judge-model'],effort:options['judge-effort']??'medium',executable:options['judge-executable']},options:{...build,definitions:[{...scenario,spendCapUsd:playCapUsd,runReserveUsd:reserveUsd}],scenarios:[scenario.id],runs:1,repetition:pair.repetition,provider:options.provider,model:options.model,effort:options.effort,serviceTier:options.serviceTier,budget:scenario.durationBudgetMs,goalStartClock:true,portBase:options.portBase+slot*10,out,sourceCommit:build.commit,template:path.resolve(options['server-template']??path.join(ROOT,'runtime/server-template')),java:options.java??process.env.ARENA_HEADLESS_JAVA??path.join(process.env.JAVA_HOME??path.join(ROOT,'runtime/toolchains/temurin-25/jdk-25.0.3+9'),'bin/java.exe')}};
+			const job={scenario,arm,reserveUsd,codexObserverCap:options.codexObserverCap,requireCapture:options.arm==='paired',repetition:pair.repetition,judge:{armProvider:options.provider,provider:options['judge-provider'],model:options['judge-model'],effort:options['judge-effort']??'medium',executable:options['judge-executable'],directSignIn:options.judgeDirectSignIn===true},options:{...build,definitions:[{...scenario,spendCapUsd:playCapUsd,runReserveUsd:reserveUsd}],scenarios:[scenario.id],runs:1,repetition:pair.repetition,provider:options.provider,model:options.model,effort:options.effort,serviceTier:options.serviceTier,budget:scenario.durationBudgetMs,goalStartClock:true,portBase:options.portBase+slot*10,out,sourceCommit:build.commit,template:path.resolve(options['server-template']??path.join(ROOT,'runtime/server-template')),java:options.java??process.env.ARENA_HEADLESS_JAVA??path.join(process.env.JAVA_HOME??path.join(ROOT,'runtime/toolchains/temurin-25/jdk-25.0.3+9'),'bin/java.exe')}};
 			await writeFile(jobFile,JSON.stringify(job));
 			let run=null;
 			try { const exitCode=await launchWorker(jobFile,{timeoutMs:scenario.durationBudgetMs+12*60*1000}); run=await readArtifactReport(path.join(out,'suite-run.json')); run.workerExitCode=exitCode; report.runs.push(run); }
@@ -179,5 +189,5 @@ export async function runSuite(options) {
 	function checkpoint() { const snapshot=structuredClone(report); checkpoint.queue=(checkpoint.queue??Promise.resolve()).then(()=>writeArtifactReport(path.join(options.out,'results.json'),snapshot));return checkpoint.queue; }
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
-	try { const o=parseSuiteArgs(process.argv.slice(2)); if(o.help) console.log('run-generality.mjs --arms arms.json --arm paired|A|B --scenarios T01,T02 --runs 1 --concurrency 3 --out DIR [--split heldout --fixtures PRIVATE_FILE] [--judge-provider claude|codex] [--max-total-cost-usd N --ledger FILE --prior-spend-usd P --run-reserve-usd R]'); else if(o.workerJob) await worker(o.workerJob); else await runSuite(o); } catch(error) {console.error(error);process.exitCode=1;}
+	try { const o=parseSuiteArgs(process.argv.slice(2)); if(o.help) console.log('run-generality.mjs --arms arms.json --arm paired|A|B --scenarios T01,T02 --runs 1 --concurrency 3 --out DIR [--split heldout --fixtures PRIVATE_FILE] [--judge-provider claude|codex] [--judge-direct-sign-in yes] [--max-total-cost-usd N --ledger FILE --prior-spend-usd P --run-reserve-usd R]'); else if(o.workerJob) await worker(o.workerJob); else await runSuite(o); } catch(error) {console.error(error);process.exitCode=1;}
 }
