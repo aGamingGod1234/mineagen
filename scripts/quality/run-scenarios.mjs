@@ -93,14 +93,18 @@ export function parseArgs(argv) {
 // A sampler with no successful 1 Hz sample for this long is recorded as paused (dead player) or stalled, and logged.
 export const SAMPLER_GAP_MS = 10000;
 
+// A missed final sample is covered only when the last good one is at most this old: about two 1 Hz sample periods.
+export const FINAL_SAMPLE_GRACE_MS = 2000;
+
 /**
  * The observer error a missed final sample leaves, or null. A player gone at the final sample is no lost evidence when
  * the window simply ran out (the runner's TIMEOUT removes the player, and can do so before the sample lands) and the
- * last good sample is within the gap allowed mid-run; a death ends the run by its lifecycle, not by TIMEOUT.
+ * last good sample is within FINAL_SAMPLE_GRACE_MS of the end; an older one leaves the run's last seconds unseen (an
+ * item or a hit there), which is unknown. A death ends the run by its lifecycle, not by TIMEOUT.
  */
 export function finalSampleError(missed, runnerTermination) {
 	if (!missed) return null;
-	const covered = runnerTermination === 'TIMEOUT' && Number.isFinite(missed.lastSampleAt) && Number.isFinite(missed.endedAt) && missed.endedAt - missed.lastSampleAt <= SAMPLER_GAP_MS;
+	const covered = runnerTermination === 'TIMEOUT' && Number.isFinite(missed.lastSampleAt) && Number.isFinite(missed.endedAt) && missed.endedAt - missed.lastSampleAt <= FINAL_SAMPLE_GRACE_MS;
 	return covered ? null : `Final sample: ${missed.error}`;
 }
 // One observer poll still running after this is reported and no longer blocks the scan of the others.
@@ -542,7 +546,7 @@ export class Observer {
 			? (() => { try { return evaluateSamples(this.samples, { ...this.definition, goalStartAt: window.startedAt, protocolRows: this.protocol.rows }); } catch (error) { return { status: 'ERROR', pass: false, error: error.message }; } })() : null;
 		const runnerTermination = runner?.classification ?? report?.diagnostics ?? 'NO_REPORT';
 		// A final sample that missed the player is no lost evidence when the window simply ran out and the last good sample
-		// is within the gap allowed mid-run (SAMPLER_GAP_MS): the run keeps it as a note. Any other miss stays an error.
+		// is within FINAL_SAMPLE_GRACE_MS of the end: the run keeps it as a note. Any other miss stays an error.
 		const missed = this.finalSampleMissed;
 		const missedError = finalSampleError(missed, runnerTermination);
 		if (missedError) this.errors.push(missedError);

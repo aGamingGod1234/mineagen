@@ -259,7 +259,10 @@ export class SkillJobs {
 			const owned = mobStop(code, message) && job.dangerStops < MAX_DANGER_STOPS && !(Number.isFinite(health) && health <= SEARCH_LOW_HEALTH);
 			if (typeof leg === 'string') job.dangerLeg = { leg, owned };
 			if (!owned) return false;
-			job.dangerStops += 1;
+			// A stop with no leg (a hostile seen between legs, checked again on every retry) counts once per episode: one
+			// mob that stays near a retry loop must not use up the cap by itself. A leg's stop counts each time.
+			const last = job.lastStop.danger;
+			if (typeof leg === 'string' || last === undefined || this.#deps.now() - last >= EPISODE_GAP_MS.danger) job.dangerStops += 1;
 		}
 		const now = this.#deps.now();
 		const last = job.lastStop[kind];

@@ -979,8 +979,10 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		const now = searchDanger(observation);
 		const why = now?.fork ?? `health ${observation?.player?.health ?? '?'} with a ${bare(mob.type)} it fought and did not kill`;
 		// With the stops the model's (skill-jobs.mjs), a mob the fight did not end (one behind a fence it cannot reach) is
-		// the model's call too: the search goes on and the model is woken to choose. Low health still ends it (ownStop).
-		if (modelOwns(`${why} (fight ${outcome.result?.reasonCode ?? outcome.result?.state ?? 'ended'})`, { reasonCode: 'HOSTILE_NEAR', message: why })) return true;
+		// the model's call too: the search goes on and the model is woken to choose. Low health still ends it (ownStop), and
+		// so does a fight that ended in lava, fire or damage: that is no mob stop.
+		const fightCode = outcome.result?.reasonCode;
+		if (!LIFE_SAFETY_STOPS.has(fightCode) && !DAMAGE_STOPS.has(fightCode) && modelOwns(`${why} (fight ${outcome.result?.reasonCode ?? outcome.result?.state ?? 'ended'})`, { reasonCode: 'HOSTILE_NEAR', message: why })) return true;
 		const walled = observation?.player?.underWater === true ? false : await cover();
 		return handBack('FAILED', 'FIND_DANGER', `Stopped for danger: ${why} (fight ${outcome.result?.reasonCode ?? outcome.result?.state ?? 'ended'})${walled ? '; walled in where it stands' : ''}`);
 	};

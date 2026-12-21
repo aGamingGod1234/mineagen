@@ -435,6 +435,81 @@ test('an ore whose vein a hostile the model owns stopped stays a pick: mined aga
 	}
 });
 
+const ownedZombie = { uuid: '5f0c2a8e-1b7d-4c39-9e21-7a6b3d4c8f10', type: 'minecraft:zombie', distance: 4, targeting: true, lineOfSight: true, signals: ['targeting'] };
+
+// The smelt-while-mining gather (raw iron in the furnace while the next vein is mined) spends no try on a vein a mob the
+// model owns stopped either: with four real misses after it, ore's fifth try is still there and the sixth vein is mined.
+test('a vein a hostile the model owns stopped while the held iron smelts is no try at the iron', async () => {
+	for (const owned of [true, false]) {
+		const body = simulatedBody({ start: { stone_pickaxe: 1, furnace: 1, crafting_table: 1, raw_iron: 3, oak_planks: 10 } });
+		const observe = body.observe;
+		body.observe = async () => { const o = await observe(); o.blocks.push({ blockId: 'minecraft:iron_ore', x: 4, y: 64, z: 4 }); return { ...o, player: { ...o.player, threats: [ownedZombie] } }; };
+		body.moveTo = async (args) => body.act('travel_to', { x: args.x - 1.5, y: args.y, z: args.z });
+		const mine = body.mine;
+		let veins = 0;
+		body.mine = async (args) => {
+			if (!args.vein || ++veins > 5) return mine(args);
+			body.calls.push(['mine', args]);
+			// The first vein (the one mined while the iron smelts) a zombie stops; the next four miss for real.
+			return veins === 1 ? { state: 'FAILED', reasonCode: 'HOSTILE_NEAR', message: 'minecraft:zombie at 4 blocks' } : { state: 'FAILED', reasonCode: 'NO_TOOL', message: 'no pickaxe' };
+		};
+		body.ownStop = () => owned;
+		const result = await runObtain({ item: 'bucket', count: 2 }, body, { now: ticking() });
+		if (!owned) { assert.equal(result.reasonCode, 'DANGER', JSON.stringify(result)); continue; }
+		assert.equal(result.state, 'SUCCEEDED', `${result.reasonCode}: ${result.message}`);
+		const load = body.calls.findIndex(([type, args]) => type === 'furnace_transaction' && args.operation === 'load');
+		assert.ok(load >= 0 && load < body.calls.findIndex(([type]) => type === 'mine'), 'the first vein is mined while the iron smelts');
+		assert.equal(veins, 6, 'four real misses after the owned stop, then the vein');
+	}
+});
+
+// The flooded-approach relocation looks for a hostile before and after its move off, and so does the move off itself:
+// a hostile the model owns lets the relocation go on (here to its own stop: the approach did not change), one it does not ends it as danger.
+test('a flooded approach relocates past a hostile the model owns, and stops for danger on one it does not', async () => {
+	for (const owned of [true, false]) {
+		const o = { world: { worldId: 'flood-world', dimension: 'minecraft:overworld' },
+			player: { x: 27.5, y: 7, z: 181.5, health: 20, air: 300, maxAir: 300, onGround: true },
+			inventory: { selectedSlot: 0, items: [{ itemId: 'minecraft:stone_pickaxe', slot: 0, count: 1, remainingDurability: 100 }] },
+			blocks: [{ blockId: 'minecraft:deepslate_iron_ore', x: 24, y: 4, z: 172 }, { blockId: 'minecraft:stone', x: 27, y: 6, z: 181 }] };
+		const approaches = [], actions = [], asked = [];
+		let hostile = false;
+		const body = {
+			observe: async () => ({ ...structuredClone(o), ...(hostile ? { player: { ...o.player, threats: [ownedZombie] } } : {}) }),
+			stopped: () => false, interrupted: () => false, note: () => {},
+			// The walk to the ore floods (the remembered approach); the move off goes through.
+			act: async (type, args) => { actions.push({ type, args }); return actions.length === 1 ? { state: 'FAILED', reasonCode: 'TUNNEL_FLOODED', actionId: 'flood-terminal', executionStarted: true, physicalAttempted: true } : { state: 'SUCCEEDED' }; },
+			mine: async () => { throw new Error('must not mine through flood'); },
+			missPlace: () => {},
+			// The model owns mob stops only: the flood itself still ends the first call as danger.
+			ownStop: (kind, fact, code) => { asked.push([kind, code]); return owned && code === 'HOSTILE_NEAR'; } };
+		const run = () => runObtain({ item: 'raw_iron', timeoutMs: 60000 }, body, { approaches, now: () => 1000 });
+		assert.equal((await run()).reasonCode, 'DANGER');
+		assert.equal(approaches.length, 1, 'the flood is remembered');
+		// The next call relocates off the remembered approach with a zombie in view throughout.
+		hostile = true;
+		const result = await run();
+		assert.ok(asked.some(([kind, code]) => kind === 'danger' && code === 'HOSTILE_NEAR'), JSON.stringify(asked));
+		if (!owned) { assert.equal(result.reasonCode, 'DANGER', JSON.stringify(result)); continue; }
+		assert.equal(result.reasonCode, 'OBTAIN_STUCK', JSON.stringify(result));
+		assert.match(result.message, /Flooded ore approach relocation stopped/);
+		assert.ok(actions.at(-1).args.heading, 'the move off ran');
+	}
+});
+
+// The carried-gravel re-break looks for a hostile once more after its flint: one the model owns lets the flint count.
+test('carried gravel re-broken to flint is obtained past a hostile the model owns, and stops for danger on one it does not', async () => {
+	for (const owned of [true, false]) {
+		const body = carriedGravelBody();
+		const observe = body.observe;
+		body.observe = async () => { const o = await observe(); return body.inv.get('flint') > 0 ? { ...o, player: { ...o.player, threats: [ownedZombie] } } : o; };
+		body.ownStop = () => owned;
+		const result = await runObtain({ item: 'flint' }, body, { now: ticking() });
+		if (!owned) { assert.equal(result.reasonCode, 'DANGER', JSON.stringify(result)); continue; }
+		assert.equal(result.state, 'SUCCEEDED', JSON.stringify(result));
+		assert.equal(body.inv.get('flint'), 1);
+	}
+});
+
 
 test('gate seed 5 scripted: a raw iron drop past the tunnel end is dug to and picked up, not left for a second vein', async () => {
 	const body = simulatedBody({ start: { stone_pickaxe: 1, furnace: 1, crafting_table: 1, stick: 2, oak_planks: 8 } });

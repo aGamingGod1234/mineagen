@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { normalizeQualitySetup, runAfterStart } from '../src/benchmark/quality-scenarios.mjs';
-import { finalSampleError, Observer, SAMPLER_GAP_MS } from '../../scripts/quality/run-scenarios.mjs';
+import { FINAL_SAMPLE_GRACE_MS, finalSampleError, Observer, SAMPLER_GAP_MS } from '../../scripts/quality/run-scenarios.mjs';
 
 const base = { dimension: 'minecraft:overworld', position: [0, 64, 0], commands: [] };
 
@@ -51,7 +51,10 @@ test('a final sample that missed the player voids the run only when evidence may
 	const missed = { endedAt: 50000, lastSampleAt: 49200, error: 'Quality player disappeared during sampling' };
 	assert.equal(finalSampleError(null, 'TIMEOUT'), null);
 	assert.equal(finalSampleError(missed, 'TIMEOUT'), null);
-	assert.match(finalSampleError({ ...missed, lastSampleAt: 50000 - SAMPLER_GAP_MS - 1 }, 'TIMEOUT'), /^Final sample: Quality player disappeared/);
+	assert.equal(finalSampleError({ ...missed, lastSampleAt: 50000 - FINAL_SAMPLE_GRACE_MS }, 'TIMEOUT'), null);
+	// The run's last seconds unseen (an item or a hit there): unknown, even inside the mid-run gap allowance.
+	assert.match(finalSampleError({ ...missed, lastSampleAt: 50000 - FINAL_SAMPLE_GRACE_MS - 1 }, 'TIMEOUT'), /^Final sample: Quality player disappeared/);
+	assert.match(finalSampleError({ ...missed, lastSampleAt: 50000 - SAMPLER_GAP_MS }, 'TIMEOUT'), /^Final sample/);
 	assert.match(finalSampleError({ ...missed, lastSampleAt: null }, 'TIMEOUT'), /^Final sample/);
 	for (const end of ['DEAD', 'EVALUATOR_STOP', 'ERROR', 'NO_REPORT']) assert.match(finalSampleError(missed, end), /^Final sample/, end);
 });
