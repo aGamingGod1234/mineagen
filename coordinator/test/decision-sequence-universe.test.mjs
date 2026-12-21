@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { ACTION_FIELDS } from '../src/constants.mjs';
 import { canonicalCall } from '../src/decision-eval/predicates.mjs';
-import { STEP_ONLY_ACTIONS } from '../src/native-minecraft-tools.mjs';
+import { STEP_ONLY_ACTIONS, minecraftCapabilities } from '../src/native-minecraft-tools.mjs';
 import { candidateActions, concreteCounterexample } from './helpers/decision-sequence-universe.mjs';
 import { synthCase } from './fixtures/decision-eval-synth.mjs';
 
@@ -47,4 +47,15 @@ test('the concrete search tries multi-step sequences, not only single actions', 
 	const result = concreteCounterexample(c, RECIPES, () => ['no materials']);
 	assert.ok(result.stats.accepted > 0, 'a two-step sequence must be searched and graded good');
 	assert.ok(result.problems.length > 0);
+});
+
+// Each sequence shape the generator builds: a shape it stopped building would no longer be searched.
+const SHAPES = {
+	'two different actions in a row': { 'actions.length': 2, 'actions.0.actionType': 'select_item', 'actions.1.actionType': 'use_item' },
+	'the longest sequence the tool allows': { 'actions.length': minecraftCapabilities().limits.sequenceActions },
+	'the same non-craft action twice': { 'actions.length': 2, 'actions.0.actionType': 'wait', 'actions.1.actionType': 'wait' },
+};
+for (const [name, shape] of Object.entries(SHAPES)) test(`the concrete search tries ${name}`, () => {
+	const result = concreteCounterexample(publicCase([{ normalized: { kind: 'sequence', ...shape } }]), RECIPES, () => ['refused']);
+	assert.ok(result.stats.accepted > 0, name);
 });
