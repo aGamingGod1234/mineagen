@@ -4,7 +4,7 @@ import { actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-sup
 import { nativeSteerInterruption } from './danger-lines.mjs';
 import { STALL_STOP_CODE } from './wake-filter.mjs';
 import { SEARCH_LOW_HEALTH } from './search-danger.mjs';
-import { LAVA_FLOW_TRIGGER } from './observation-facts.mjs';
+import { LAVA_FLOW_TRIGGER, placeHurt } from './observation-facts.mjs';
 import { MAX_TOOL_RESULT_BYTES, toolResultContent } from './native-minecraft-tools.mjs';
 
 /**
@@ -58,7 +58,8 @@ const PLACE_TRIGGERS = new Set(['lava', LAVA_FLOW_TRIGGER, 'fire', 'drowning', '
 /**
  * A danger wake or steer the model owns with skills.modelOwnsJobStops on: every event in it is a mob's (a hostile, its
  * projectile, a creeper, a drawn bow, a hit with an attacker). Lava, fire, air, a fall or a cloud, or a hit with no
- * attacker or in lava or fire, is not: that still cuts the job.
+ * attacker, in lava or fire, or whose own source is a place (lastAttacker stays set 5 s, hurtBy names the last hit's
+ * source), is not: that still cuts the job.
  */
 export function mobSteer(request) {
 	const top = request?.nativeEvent ?? null;
@@ -68,7 +69,7 @@ export function mobSteer(request) {
 		const trigger = event.event === 'program_attention' ? event.status?.decision?.trigger ?? event.trigger : event.trigger ?? (event === top ? request?.trigger : undefined);
 		if (PLACE_TRIGGERS.has(trigger)) return false;
 		const player = (event.observation ?? (event === top ? request?.observation : null))?.player ?? {};
-		return trigger !== 'damage' || typeof player.lastAttacker?.type === 'string' && player.inLava !== true && player.onFire !== true;
+		return trigger !== 'damage' || typeof player.lastAttacker?.type === 'string' && player.inLava !== true && player.onFire !== true && !placeHurt(player);
 	});
 }
 

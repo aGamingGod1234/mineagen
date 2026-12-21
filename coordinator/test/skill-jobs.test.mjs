@@ -419,6 +419,10 @@ test('mob steers: a hostile, its arrow, a creeper, a hit with an attacker; not l
 	assert.equal(mobSteer(wake('damage')), false, 'a hit with no attacker');
 	assert.equal(mobSteer(wake('damage', { ...attacker, inLava: true })), false, 'a hit in lava');
 	assert.equal(mobSteer(wake('damage', { ...attacker, onFire: true })), false, 'a hit while burning');
+	assert.equal(mobSteer(wake('damage', { ...attacker, hurtBy: 'fall' })), false, 'a fall within 5 s of a zombie\'s hit');
+	assert.equal(mobSteer(wake('damage', { ...attacker, hurtBy: 'mob_attack by minecraft:zombie' })), true, 'the zombie\'s own hit');
+	assert.equal(mobSteer(wake('damage', { ...attacker, hurtBy: 'arrow' })), true, 'an arrow');
+	assert.equal(mobSteer(wake('damage', { ...attacker, harm: { source: 'minecraft:fall' } })), false, 'a fall shown as harm');
 	assert.equal(mobSteer(wake('threat', {}, { mergedEvents: [{ event: 'observation', trigger: 'lava' }] })), false, 'lava merged in still cuts');
 });
 
