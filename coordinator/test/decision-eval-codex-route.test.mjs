@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { statSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -13,6 +13,7 @@ import { createCodexAdapter, routedWorkspace } from '../src/decision-eval/runner
 import { CodexService } from '../src/codex-service.mjs';
 import { MinecraftAgentWorkspace } from '../src/minecraft-agent-workspace.mjs';
 import { synthCase } from './fixtures/decision-eval-synth.mjs';
+import { factToWireObservation } from './fixtures/dynamic-main-fixture.mjs';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const runScript = path.join(repositoryRoot, 'scripts', 'decision-eval', 'run.mjs');
@@ -257,4 +258,30 @@ test('the run file names the route without its token, and a dry run with no rout
 	const none = await run(await codexHome(t, 'model = "m"\n'), noneOut);
 	assert.equal(none.code, 0, none.stderr);
 	assert.equal(JSON.parse(await readFile(noneOut, 'utf8')).config.codexRoute.kind, 'none');
+});
+
+test('run.mjs starts Codex on the relay it printed: a public case that renders, with no codex to spawn', { skip: process.platform === 'win32' && 'a PATH with no codex is set up for POSIX' }, async (t) => {
+	// A case whose observation has attention set renders a prompt, so a real (non-dry) run reaches the adapter. With no
+	// codex on PATH the spawn fails, but only after the launch has written its private Codex config, which is read here.
+	const root = await mkdtemp(path.join(os.tmpdir(), 'decision-eval-route-rendered-'));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const cases = path.join(root, 'cases.json');
+	await writeFile(cases, JSON.stringify([{ id: 'a1', family: 'pub', causeClass: 'pub', split: 'train',
+		state: { observation: factToWireObservation({ player: { health: 12 } }, 1, 1, true, 1766300000000), agent: { goal: 'collect 10 oak logs' } },
+		expect: { good: [{ tool: 'moveTo' }] } }]));
+	const noCodex = path.join(root, 'no-codex');
+	await mkdir(noCodex);
+	const runRoot = path.join(root, 'run');
+	const home = await codexHome(t, RELAY_CONFIG);
+	const result = await new Promise((resolve) => {
+		execFile(process.execPath, [runScript, '--provider', 'codex', '--model', 'm', '--cases', cases, '--samples', '1', '--root', runRoot],
+			{ env: { ...process.env, PATH: noCodex, CODEX_HOME: home, OPENAI_API_KEY: '', CODEX_API_KEY: '' }, timeout: 120_000 }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stderr }));
+	});
+	assert.match(result.stderr, /Codex route: relay "pool" at 127\.0\.0\.1:9\n/, result.stderr);
+	assert.doesNotMatch(result.stderr, /stand-in-token/);
+	const runs = (await readdir(runRoot)).filter((name) => name.startsWith('codex-'));
+	assert.equal(runs.length, 1, `one Codex run folder: ${runs.join(', ')}`);
+	const config = await readFile(path.join(runRoot, runs[0], 'minecraft-agent', '.codex-home', 'config.toml'), 'utf8');
+	assert.ok(config.startsWith('model_provider = "pool"\n'), `the private config Codex was started on names the relay: ${JSON.stringify(config.slice(0, 40))}`);
+	assert.ok(config.includes(RELAY_TABLES), 'and carries its table');
 });
