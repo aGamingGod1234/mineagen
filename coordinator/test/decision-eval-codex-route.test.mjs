@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { codexRoute, describeCodexRoute } from '../src/decision-eval/codex-route.mjs';
 import { createCodexAdapter, routedWorkspace } from '../src/decision-eval/runner.mjs';
+import { CodexService } from '../src/codex-service.mjs';
 import { MinecraftAgentWorkspace } from '../src/minecraft-agent-workspace.mjs';
 import { synthCase } from './fixtures/decision-eval-synth.mjs';
 
@@ -108,6 +109,12 @@ test('the route is read from the operator Codex config: a provider table, openai
 	assert.equal((await route('[profiles.p]\nmodel_provider = "pool"\n[model_providers.pool]\nbase_url = "http://h/v1"\n')).kind, 'none');
 	assert.equal((await route('model_provider = "openai"\n')).kind, 'none');
 	assert.match((await route('model_provider = "pool\n')).reason, /not TOML this reader can follow/);
+	// A provider table with no base_url sends calls to the provider's own address: no relay, so refused (or run as direct).
+	assert.match((await route('model_provider = "pool"\n[model_providers.pool]\nname = "pool"\n')).reason, /names no base_url this reader can use/);
+	assert.equal((await route('model_provider = "pool"\n[model_providers.pool]\nbase_url = "not a url"\n')).kind, 'none');
+	// A provider or address the reader cannot decode is refused, not read as absent.
+	assert.match((await route('model_provider = "\\U0001F600"\nopenai_base_url = "http://127.0.0.1:7/v1"\n')).reason, /model_provider this reader cannot decode/);
+	assert.match((await route('openai_base_url = 7\n')).reason, /openai_base_url this reader cannot use/);
 });
 
 test("the relay setting is written into the test tool's private Codex config, owner-only", async (t) => {
@@ -133,31 +140,36 @@ test("the relay setting is written into the test tool's private Codex config, ow
 	assert.match(await readFile(path.join(plain.codexHome, 'config.toml'), 'utf8'), /^default_permissions = "minecraft"\n/);
 });
 
-// A stand-in Codex app-server: answers startup and keeps the environment the service launches Codex with.
+// A stand-in Codex app-server: answers startup, keeps the environment Codex is launched with, counts thread starts.
 class FakeAppServer extends EventEmitter {
 	environment = null;
+	threadStarts = 0;
 	setEnvironment(environment) { this.environment = environment; }
 	async start() {}
 	async stop() {}
 	notify() {}
 	async request(method) {
 		if (method === 'model/list') return { data: [{ id: 'm', model: 'm', supportedReasoningEfforts: [{ reasoningEffort: 'low', description: 'low' }], serviceTiers: [] }], nextCursor: null };
+		if (method === 'thread/start') { this.threadStarts += 1; return { thread: { id: `thread-${this.threadStarts}` } }; }
 		return {};
 	}
 }
 
-test("the adapter starts Codex on a private config that carries the relay, and adds it for a build that writes none", async (t) => {
+async function operatorRelay(t) {
 	const operatorHome = await codexHome(t, RELAY_CONFIG);
 	const saved = { CODEX_HOME: process.env.CODEX_HOME, OPENAI_API_KEY: process.env.OPENAI_API_KEY, CODEX_API_KEY: process.env.CODEX_API_KEY };
 	process.env.CODEX_HOME = operatorHome;
 	delete process.env.OPENAI_API_KEY;
 	delete process.env.CODEX_API_KEY;
 	t.after(() => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
+	return { operatorHome, route: codexRoute({ env: { CODEX_HOME: operatorHome } }) };
+}
+
+test('the adapter starts Codex only on a private config it has read back with the relay in it', async (t) => {
+	const { operatorHome, route } = await operatorRelay(t);
 	const root = await mkdtemp(path.join(os.tmpdir(), 'decision-eval-route-start-'));
 	t.after(() => rm(root, { recursive: true, force: true }));
-	const route = codexRoute({ env: { CODEX_HOME: operatorHome } });
 
-	// This build's workspace writes the route itself, so the read-back adds nothing.
 	const appServer = new FakeAppServer();
 	const adapter = createCodexAdapter({ model: 'm', effort: 'low', root, transport: appServer, route });
 	await adapter.start();
@@ -168,22 +180,34 @@ test("the adapter starts Codex on a private config that carries the relay, and a
 	const written = await readFile(path.join(privateHome, 'config.toml'), 'utf8');
 	assert.ok(written.startsWith(route.config.top), 'the relay line opens the private config');
 	assert.ok(written.endsWith(RELAY_TABLES), 'the relay table closes the private config');
-	assert.deepEqual(adapter.routeCheck, { added: false });
+	assert.equal(adapter.routeCheck, true);
+	assert.equal(adapter.route, route, 'the adapter reports the route it started on');
 
-	// A build from before the relay setting: its workspace ignores the route, so the read-back adds it before Codex starts.
+	// A transport that starts Codex without preparing its config first: the relay was never checked, so the run is refused.
+	const unchecked = { ...new FakeAppServer(), on() {}, start: async () => {}, stop: async () => {}, notify() {}, request: async (method) => new FakeAppServer().request(method) };
+	await assert.rejects(createCodexAdapter({ model: 'm', effort: 'low', root: path.join(root, 'unchecked'), transport: unchecked, route }).start(), /relay setting was never checked/);
+});
+
+test('a build that writes its private config without the relay is refused before any thread starts, with samples overlapping', async (t) => {
+	const { route } = await operatorRelay(t);
+	const root = await mkdtemp(path.join(os.tmpdir(), 'decision-eval-route-old-'));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	// What a build from before the relay fix does on every prepare: rewrite the private config with the permissions alone.
 	const oldHome = path.join(root, 'old-build');
 	await mkdir(oldHome, { recursive: true });
-	const permissions = 'default_permissions = "minecraft"\n\n[permissions.minecraft.network]\nenabled = false\n';
-	const oldBuild = { prepare: async () => { await writeFile(path.join(oldHome, 'config.toml'), permissions); return { cwd: root, selectedCapabilityRoots: [], codexHome: oldHome }; } };
-	const checks = [];
-	const routed = routedWorkspace(oldBuild, oldHome, route, (check) => checks.push(check));
-	await routed.prepare();
-	assert.equal(await readFile(path.join(oldHome, 'config.toml'), 'utf8'), `model_provider = "pool"\n${permissions}${RELAY_TABLES}`);
-	assert.ok(ownerOnly(path.join(oldHome, 'config.toml')));
-	// Every prepare rewrites the build's config, and every read-back puts the route back.
-	await routed.prepare();
-	assert.deepEqual(checks, [{ added: true }, { added: true }]);
-	assert.ok((await readFile(path.join(oldHome, 'config.toml'), 'utf8')).startsWith('model_provider = "pool"\n'));
+	const oldBuild = { prepare: async () => { await writeFile(path.join(oldHome, 'config.toml'), 'default_permissions = "minecraft"\n\n[permissions.minecraft.network]\nenabled = false\n'); return { cwd: root, selectedCapabilityRoots: [], codexHome: oldHome }; } };
+	const appServer = new FakeAppServer();
+	const service = new CodexService({ cwd: root, planningTimeoutMs: 5_000, serviceTier: 'default', launchProfile: { model: 'm', reasoningEffort: 'low', serviceTier: 'default', cwd: root } },
+		{ transport: appServer, minecraftWorkspace: routedWorkspace(oldBuild, oldHome, route) });
+	// Eight samples at once, as run.mjs runs them: every one is refused, and Codex never starts a thread.
+	const samples = await Promise.allSettled(Array.from({ length: 8 }, (_, index) => service.createAgent({ agentId: `sample-${index}`, provider: 'codex', model: 'm', reasoningEffort: 'low', serviceTier: 'default' }, { controlProtocol: 'native_tools' })));
+	await service.stop();
+	assert.deepEqual(samples.map((sample) => sample.status), Array(8).fill('rejected'));
+	for (const sample of samples) assert.match(String(sample.reason?.message), /writes its private Codex config without the relay setting/);
+	assert.equal(appServer.threadStarts, 0);
+	assert.equal(appServer.environment, null, 'Codex was never launched');
+	// The build's file is left as the build wrote it: nothing patches it.
+	assert.doesNotMatch(await readFile(path.join(oldHome, 'config.toml'), 'utf8'), /model_provider/);
 });
 
 test('a Codex run without a relay setting is refused unless --direct-sign-in, and the route taken is printed', async (t) => {

@@ -158,7 +158,13 @@ export function codexRoute({ env = process.env, readFile = readFileSync, home = 
 		if (!table.array && full.length === 3 && full[0] === 'profiles' && full[2] === 'model_provider') profileProviders.set(full[1], statement.value);
 	}
 	const profile = top.get('profile');
-	const provider = typeof profile === 'string' && profileProviders.has(profile) ? profileProviders.get(profile) : top.get('model_provider');
+	const fromProfile = typeof profile === 'string' && profileProviders.has(profile);
+	const provider = fromProfile ? profileProviders.get(profile) : top.get('model_provider');
+	// A provider this reader cannot decode (a \U escape, a non-string) is refused, not read as absent.
+	if ((fromProfile || top.has('model_provider')) && typeof provider !== 'string') {
+		return { kind: 'none', reason: 'the Codex config sets a model_provider this reader cannot decode' };
+	}
+	const usableUrl = (value) => { try { return typeof value === 'string' && /^https?:$/.test(new URL(value.trim()).protocol); } catch { return false; } };
 
 	if (typeof provider === 'string' && provider !== 'openai') {
 		const prefix = ['model_providers', provider];
@@ -185,11 +191,16 @@ export function codexRoute({ env = process.env, readFile = readFileSync, home = 
 				? `the Codex config defines model_provider "${provider}" with dotted keys or an inline table; write it as a [model_providers.${provider}] table`
 				: `the Codex config names model_provider "${provider}" but has no [model_providers.${provider}] table` };
 		}
+		// A provider table without a base_url sends calls to the provider's own address: that is no relay.
+		if (!usableUrl(baseUrl)) {
+			return { kind: 'none', reason: `the [model_providers.${provider}] table names no base_url this reader can use, so its calls would go to the provider's own address` };
+		}
 		return { kind: 'relay', provider, baseUrl,
 			config: { top: `model_provider = ${JSON.stringify(provider)}\n`, tables: `\n${lines.join('\n')}\n` } };
 	}
 	const openaiBaseUrl = top.get('openai_base_url');
-	if (typeof openaiBaseUrl === 'string' && openaiBaseUrl.trim() !== '') {
+	if (top.has('openai_base_url') && !usableUrl(openaiBaseUrl)) return { kind: 'none', reason: 'the Codex config sets an openai_base_url this reader cannot use' };
+	if (usableUrl(openaiBaseUrl)) {
 		return { kind: 'relay', provider: null, baseUrl: openaiBaseUrl.trim(), config: { top: `openai_base_url = ${JSON.stringify(openaiBaseUrl.trim())}\n`, tables: '' } };
 	}
 	return { kind: 'none', reason: 'the Codex config names no model_provider and no openai_base_url' };

@@ -4,6 +4,8 @@
 //   node scripts/decision-eval/eval.mjs --baseline <checkout|commit> [--candidate <checkout|commit>] [--quick | --preflight]
 //        [--split train|heldout] [--cases <file|dir>] [--expect-fixture-sha256 <hex|@file>] [--samples 3]
 //        [--confirm-samples 3] [--no-confirm] [--concurrency 32] [--out <dir>] [--cache-dir <dir>] [--cache-candidate]
+//        [--direct-sign-in] (Codex: let each arm run with no relay setting, as run.mjs --direct-sign-in; a build from
+//        before the relay fix is refused without it)
 //        [--judge auto|off] [--judge-max-usd 5] [--judge-provider claude|codex] [--judge-model <id>] [--judge-effort <level>]
 //        [--judge-waits n] [--judge-wait-minutes 20] [--budget-usd <x>] [--provider claude|codex] [--model <id>] [--effort low]
 //        [--ids a,b] [--sample-offset n] [--random-view-id] [--keep-worktrees] [--probe]
@@ -36,7 +38,7 @@ const { values: args } = parseArgs({
 		baseline: { type: 'string' }, candidate: { type: 'string' }, cases: { type: 'string', multiple: true }, split: { type: 'string', default: 'train' },
 		quick: { type: 'boolean', default: false }, preflight: { type: 'boolean', default: false }, 'expect-fixture-sha256': { type: 'string' }, samples: { type: 'string' }, 'confirm-samples': { type: 'string' }, 'confirm-reserve': { type: 'string', default: '0.3' }, 'cache-epoch': { type: 'string' }, probe: { type: 'boolean', default: false },
 		'import-cache': { type: 'string' }, 'import-runtime': { type: 'string' },
-		'no-confirm': { type: 'boolean', default: false }, concurrency: { type: 'string', default: '32' }, out: { type: 'string' }, 'cache-dir': { type: 'string' },
+		'no-confirm': { type: 'boolean', default: false }, 'direct-sign-in': { type: 'boolean', default: false }, concurrency: { type: 'string', default: '32' }, out: { type: 'string' }, 'cache-dir': { type: 'string' },
 		'cache-candidate': { type: 'boolean', default: false }, judge: { type: 'string', default: 'auto' }, 'judge-max-usd': { type: 'string', default: '5' },
 		'allow-same-family-judge': { type: 'boolean', default: false }, 'judge-provider': { type: 'string' }, 'judge-model': { type: 'string' }, 'judge-effort': { type: 'string' }, 'judge-concurrency': { type: 'string' }, 'judge-waits': { type: 'string' }, 'judge-wait-minutes': { type: 'string', default: '20' },
 		'budget-usd': { type: 'string' }, provider: { type: 'string', default: 'claude' }, model: { type: 'string' }, effort: { type: 'string', default: 'low' },
@@ -111,7 +113,7 @@ async function cleanup() {
 function runArm(build, { name, file, ids = null, count, offset = 0, cache, armConcurrency, extra = [] }) {
 	const runArgs = [path.join(build.root, RUNNER_SCRIPT), ...casePaths.flatMap((entry) => ['--cases', entry]), '--split', args.split,
 		...(args.quick ? ['--quick'] : []), ...((ids ?? selectedIds) === null ? [] : ['--ids', (ids ?? selectedIds).join(',')]), '--samples', String(count), '--sample-offset', String(offset),
-		'--concurrency', String(armConcurrency), '--provider', args.provider, ...(args.model ? ['--model', args.model] : []), '--effort', args.effort,
+		'--concurrency', String(armConcurrency), '--provider', args.provider, ...(args.model ? ['--model', args.model] : []), '--effort', args.effort, ...(args['direct-sign-in'] ? ['--direct-sign-in'] : []),
 		...(expectFixture === undefined ? [] : ['--expect-fixture-sha256', expectFixture]), ...(cache ? ['--cache-dir', cacheDir] : []),
 		...(args['cache-epoch'] ? ['--cache-epoch', args['cache-epoch']] : []),
 		...(args.probe ? ['--probe'] : []),

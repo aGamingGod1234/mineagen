@@ -312,7 +312,7 @@ if (!args['dry-run'] && renders.size === 0 && args['cache-report']) {
 	console.log(JSON.stringify({ cached: 0, missing: 0, missingFirst: 0, sampleCounts: Object.fromEntries(sampleCounts), cacheBuildKey, build }));
 	process.exit(0);
 }
-// What the adapter found when it read the arm's private Codex config back ({ added }), or null when Codex never started.
+// True when the adapter found the route in the private Codex config Codex started on; null when Codex never started.
 let codexRouteCheck = null;
 if (!args['dry-run'] && renders.size > 0) {
 	// Sample-major order spreads each case's samples across the run, so later samples find the wake in the prompt cache.
@@ -341,6 +341,12 @@ if (!args['dry-run'] && renders.size > 0) {
 		: runner.createCodexAdapter({ model, effort, root: runRoot, viewSession, route: codexRouteTaken });
 	if (tasks.length > 0) await adapter.start();
 	codexRouteCheck = adapter.routeCheck ?? null;
+	// The adapter's own route is the one Codex runs on: a run that printed one route and started on another stops here.
+	if (tasks.length > 0 && codexRouteTaken !== null && adapter.route?.kind !== codexRouteTaken.kind) {
+		await adapter.stop();
+		console.error(`Codex run refused: the route printed (${codexRouteTaken.kind}) is not the one Codex started on (${adapter.route?.kind ?? 'none'}).`);
+		process.exit(2);
+	}
 	let done = 0;
 	if (cacheDir !== null) await mkdir(path.join(cacheDir, cacheBuildKey.slice(0, 24)), { recursive: true });
 	if (tasks.length > 0) try {
