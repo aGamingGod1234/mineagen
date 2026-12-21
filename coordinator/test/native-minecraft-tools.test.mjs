@@ -924,6 +924,31 @@ test('build maps structure, at, materials and size to one background build actio
 	assert.equal(normalizeMinecraftToolCall('act', { actionType: 'build', arguments: { structure: 'pillar' } }).arguments.timeoutMs, 300_000);
 });
 
+test('build reads a top-level x,y,z position as at {x,y,z} and refuses a partial or conflicting one', () => {
+	const step = target => normalizeMinecraftToolCall('do_step', { verb: 'build', target, why: 'a way into the Nether' });
+	const refuse = (target, message) => assert.throws(() => step(target), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS', message }, JSON.stringify(target));
+	// The shape recorded games sent: refused before, now the same tool as the at form.
+	const atForm = step({ structure: 'nether_portal', at: { x: -18, y: -56, z: 17 }, timeoutMs: 300_000 });
+	assert.deepEqual(atForm, { kind: 'start_action', actionType: 'build', arguments: { timeoutMs: 300_000, structure: 'nether_portal', x: -18, y: -56, z: 17 },
+		step: { verb: 'build', why: 'a way into the Nether' } });
+	assert.deepEqual(step({ structure: 'nether_portal', x: -18, y: -56, z: 17, timeoutMs: 300_000 }), atForm);
+	assert.deepEqual(step({ structure: 'nether_portal', x: -18, y: -56, z: 17, at: { x: -18, y: -56, z: 17 }, timeoutMs: 300_000 }), atForm);
+	assert.deepEqual(step({ structure: 'bridge', x: 40.5, y: 70, z: 2.9, materials: 'cobblestone', size: 12 }),
+		step({ structure: 'bridge', at: { x: 40.5, y: 70, z: 2.9 }, materials: 'cobblestone', size: 12 }));
+	// Partial or non-numeric positions name the at form.
+	for (const partial of [{ x: -18, z: 17 }, { y: -56 }, { x: -18, y: '-56', z: 17 }, { x: -18, y: null, z: 17 }, { x: Infinity, y: 64, z: 0 }]) {
+		refuse({ structure: 'nether_portal', ...partial }, /at: \{x,y,z\}/);
+	}
+	refuse({ structure: 'nether_portal', x: -18, y: -56, z: 17, at: { x: -18, y: -55, z: 17 } }, /different positions/);
+	refuse({ structure: 'nether_portal', x: -18, y: -56, z: 17, at: { x: -18, y: -56 } }, /different positions/);
+	// Everything else is refused as before, with the same legal fields.
+	refuse({ structure: 'nether_portal', x: 1, y: 2, z: 3, method: 'cast' }, /unexpected argument 'method'; legal fields: structure, at, materials, size, timeoutMs$/);
+	refuse({ structure: 'pillar', method: 'cast' }, /unexpected argument 'method'; legal fields: structure, at, materials, size, timeoutMs$/);
+	refuse({ structure: 'nether_portal', x: 1, y: 2, z: 3, materials: 'cobblestone' }, /a nether_portal frame is obsidian/);
+	refuse({ structure: 'shelter', x: 1, y: 2, z: 3, size: 3 }, /size applies to pillar and bridge/);
+	refuse({ structure: 'bridge' }, /a bridge needs at/);
+});
+
 test('dig_to takes a staircase or shaft goal y or a tunnel goal and defaults its timeout to ten minutes, the action maximum', () => {
 	const stairs = normalizeMinecraftToolCall('act', { actionType: 'dig_to', arguments: { y: -55 } });
 	assert.deepEqual(stairs, { kind: 'action', actionType: 'dig_to', arguments: { timeoutMs: 600_000, y: -55 } });
