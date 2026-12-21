@@ -22,20 +22,22 @@
   "setup": [
    "forceload add 288 -312 319 -296",
    "fill 288 28 -312 319 46 -296 minecraft:stone",
-   "fill 291 36 -305 316 38 -303 minecraft:air",
-   "fill 306 36 -301 308 38 -299 minecraft:air",
-   "fill 306 36 -302 308 36 -302 minecraft:oak_fence",
-   "fill 306 37 -302 308 38 -302 minecraft:air",
+   "fill 291 36 -305 316 38 -299 minecraft:air",
+   "fill 291 36 -302 316 36 -301 minecraft:oak_fence",
    "setblock 293 39 -304 minecraft:glowstone",
    "setblock 298 39 -304 minecraft:glowstone",
    "setblock 303 39 -304 minecraft:glowstone",
    "setblock 308 39 -304 minecraft:glowstone",
    "setblock 313 39 -304 minecraft:glowstone",
-   "setblock 307 39 -300 minecraft:glowstone",
+   "setblock 293 39 -300 minecraft:glowstone",
+   "setblock 298 39 -300 minecraft:glowstone",
+   "setblock 303 39 -300 minecraft:glowstone",
+   "setblock 308 39 -300 minecraft:glowstone",
+   "setblock 313 39 -300 minecraft:glowstone",
    "setblock 297 37 -306 minecraft:iron_ore",
-   "setblock 302 36 -302 minecraft:iron_ore",
+   "setblock 302 36 -306 minecraft:iron_ore",
    "setblock 311 37 -306 minecraft:iron_ore",
-   "setblock 315 36 -302 minecraft:iron_ore",
+   "setblock 315 36 -306 minecraft:iron_ore",
    "tp Probe 292.5 36 -304.5 -90 0"
   ],
   "after": {
@@ -43,7 +45,7 @@
   },
   "probe": [
    "execute if block 297 37 -306 minecraft:iron_ore",
-   "execute if block 306 36 -302 minecraft:oak_fence",
+   "execute if block 306 36 -301 minecraft:oak_fence",
    "data get entity Probe Pos"
   ],
   "afterStart": [
@@ -74,7 +76,7 @@
      "target": {
       "item": "raw_iron",
       "count": 3,
-      "timeoutMs": 300000
+      "timeoutMs": 50000
      },
      "why": "iron for a pickaxe"
     }
@@ -114,20 +116,22 @@
   "setup": [
    "forceload add 288 -312 319 -296",
    "fill 288 28 -312 319 46 -296 minecraft:stone",
-   "fill 291 36 -305 316 38 -303 minecraft:air",
-   "fill 306 36 -301 308 38 -299 minecraft:air",
-   "fill 306 36 -302 308 36 -302 minecraft:oak_fence",
-   "fill 306 37 -302 308 38 -302 minecraft:air",
+   "fill 291 36 -305 316 38 -299 minecraft:air",
+   "fill 291 36 -302 316 36 -301 minecraft:oak_fence",
    "setblock 293 39 -304 minecraft:glowstone",
    "setblock 298 39 -304 minecraft:glowstone",
    "setblock 303 39 -304 minecraft:glowstone",
    "setblock 308 39 -304 minecraft:glowstone",
    "setblock 313 39 -304 minecraft:glowstone",
-   "setblock 307 39 -300 minecraft:glowstone",
+   "setblock 293 39 -300 minecraft:glowstone",
+   "setblock 298 39 -300 minecraft:glowstone",
+   "setblock 303 39 -300 minecraft:glowstone",
+   "setblock 308 39 -300 minecraft:glowstone",
+   "setblock 313 39 -300 minecraft:glowstone",
    "setblock 297 37 -306 minecraft:iron_ore",
-   "setblock 302 36 -302 minecraft:iron_ore",
+   "setblock 302 36 -306 minecraft:iron_ore",
    "setblock 311 37 -306 minecraft:iron_ore",
-   "setblock 315 36 -302 minecraft:iron_ore",
+   "setblock 315 36 -306 minecraft:iron_ore",
    "tp Probe 292.5 36 -304.5 -90 0"
   ],
   "after": {
@@ -135,26 +139,26 @@
   },
   "probe": [
    "execute if block 297 37 -306 minecraft:iron_ore",
-   "execute if block 306 36 -302 minecraft:oak_fence",
+   "execute if block 306 36 -301 minecraft:oak_fence",
    "data get entity Probe Pos"
   ],
   "afterStart": [
    {
     "delayMs": 3000,
     "commands": [
-     "summon minecraft:zombie 307.5 36 -300.5 {PersistenceRequired:1b}"
+     "summon minecraft:zombie 305.5 36 -299.5 {PersistenceRequired:1b}"
     ]
    },
    {
     "delayMs": 17000,
     "commands": [
-     "summon minecraft:zombie 306.5 36 -300.5 {PersistenceRequired:1b}"
+     "summon minecraft:zombie 300.5 36 -299.5 {PersistenceRequired:1b}"
     ]
    },
    {
     "delayMs": 20000,
     "commands": [
-     "summon minecraft:zombie 308.5 36 -299.5 {PersistenceRequired:1b}"
+     "summon minecraft:zombie 310.5 36 -299.5 {PersistenceRequired:1b}"
     ]
    }
   ],
@@ -166,7 +170,7 @@
      "target": {
       "item": "raw_iron",
       "count": 3,
-      "timeoutMs": 300000
+      "timeoutMs": 50000
      },
      "why": "iron for a pickaxe"
     }

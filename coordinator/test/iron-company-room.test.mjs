@@ -23,6 +23,14 @@ test('both iron-with-company rooms load, start without the iron and fail on a de
 		const evaluator = new LadderEvaluator(parseSuccessCheck(room.successCheck), { goalStartAt: 0, goalStartTick: 0, budgetMs: room.durationBudgetMs });
 		assert.equal(evaluator.push({ at: 0, gameTime: 0, deathCounter: 0, health: 20, inventoryNbt }), null, room.name);
 		assert.ok(evaluator.push({ at: 40000, gameTime: 800, deathCounter: 0, health: 20, inventoryNbt: '[{id:"minecraft:raw_iron",count:3}]' })?.pass, room.name);
+		// A death before the iron: the run ends there (continueAfterDeath false) and the check never held.
+		const dying = new LadderEvaluator(parseSuccessCheck(room.successCheck), { goalStartAt: 0, goalStartTick: 0, budgetMs: room.durationBudgetMs });
+		dying.push({ at: 0, gameTime: 0, deathCounter: 0, health: 20, inventoryNbt });
+		assert.equal(dying.push({ at: 20000, gameTime: 400, deathCounter: 1, health: 20, inventoryNbt }), null, room.name);
+		// The iron after the window is no pass.
+		const late = new LadderEvaluator(parseSuccessCheck(room.successCheck), { goalStartAt: 0, goalStartTick: 0, budgetMs: room.durationBudgetMs });
+		late.push({ at: 0, gameTime: 0, deathCounter: 0, health: 20, inventoryNbt });
+		assert.ok(!late.push({ at: 51000, gameTime: 1020, deathCounter: 0, health: 20, inventoryNbt: '[{id:"minecraft:raw_iron",count:3}]' })?.pass, room.name);
 	}
 });
 
@@ -39,23 +47,33 @@ test('each stand-in plays the same world, kit and zombie as its AI room', () => 
 		assert.equal(spot.time, room.setup.time);
 		assert.equal(spot.seed, room.seed);
 		assert.equal(spot.budgetMs, room.durationBudgetMs, room.name);
+		// The stand-in asks for exactly what the room's check counts, within the same window.
+		const [call] = spot.calls;
+		assert.deepEqual([call.arguments.verb, call.arguments.target.item, call.arguments.target.count, call.arguments.target.timeoutMs], ['obtain', 'raw_iron', 3, room.durationBudgetMs], room.name);
+		assert.equal(room.successCheck, 'all: inventory raw_iron >=3', room.name);
 		assert.ok(spot.setup.includes(`tp Probe ${room.setup.position.join(' ')} -90 0`), room.name);
 	}
 });
 
-test('the open zombies appear in the tunnel, the fenced ones behind the fence, the first within seconds', () => {
+test('the open zombies walk the tunnel; the fenced ones see the body from a gallery behind two fence rows and cannot reach it', () => {
 	const [open, fenced] = rooms.map(r => summonAt(r.setup.afterStart));
 	assert.equal(open.length, 3);
 	assert.equal(fenced.length, 3);
-	const inTunnel = ([x, y, z]) => x >= 291 && x <= 317 && y === 36 && z >= -305 && z <= -302;
-	const inAlcove = ([x, y, z]) => x >= 306 && x <= 309 && y === 36 && z >= -301 && z <= -298;
-	for (const at of open) assert.ok(inTunnel(at) && !inAlcove(at), String(at));
-	for (const at of fenced) assert.ok(inAlcove(at) && !inTunnel(at), String(at));
+	const inTunnel = ([x, y, z]) => x >= 291 && x <= 317 && y === 36 && z >= -305 && z <= -303;
+	const inGallery = ([x, y, z]) => x >= 291 && x <= 317 && y === 36 && z >= -300 && z <= -298;
+	for (const at of open) assert.ok(inTunnel(at) && !inGallery(at), String(at));
+	for (const at of fenced) assert.ok(inGallery(at) && !inTunnel(at), String(at));
 	// One zombie is on its way within seconds of the start: obtain alone holds 3 raw iron about 15 s after it starts.
 	// Each step's delay counts from the step before (runAfterStart): zombies at 3, 20 and 40 s, inside the 50 s window.
 	for (const room of rooms) assert.deepEqual(room.setup.afterStart.map(step => step.delayMs), [3000, 17000, 20000], room.name);
+	// Both rooms have the same tunnel; only where the zombies appear differs.
+	assert.deepEqual(rooms[0].setup.commands, rooms[1].setup.commands);
 	const commands = rooms[1].setup.commands;
-	assert.ok(commands.includes('fill 306 36 -302 308 36 -302 minecraft:oak_fence'), 'one-high fence across the whole alcove mouth');
-	assert.ok(commands.includes('fill 306 36 -301 308 38 -299 minecraft:air'), 'alcove is three wide, the fence\'s width');
-	assert.ok(commands.indexOf('fill 306 37 -302 308 38 -302 minecraft:air') > commands.indexOf('fill 306 36 -302 308 36 -302 minecraft:oak_fence'), 'open above the fence, so the zombie sees over it');
+	const air = commands.indexOf('fill 291 36 -305 316 38 -299 minecraft:air');
+	const fence = commands.indexOf('fill 291 36 -302 316 36 -301 minecraft:oak_fence');
+	// Two one-high fence rows along the tunnel's whole length (one row leaves the bot inside a zombie's reach), the
+	// space above them open so the zombie sees over, and the gallery as long as the tunnel, so nothing walks around.
+	assert.ok(air >= 0 && fence > air, 'tunnel, fence space and gallery opened first, then the two fence rows at floor level');
+	// No ore in the fence or gallery side: mining one cannot open a way through.
+	for (const c of commands.filter(c => c.endsWith('minecraft:iron_ore'))) assert.match(c, / -306 minecraft:iron_ore$/, c);
 });

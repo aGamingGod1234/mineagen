@@ -40,7 +40,7 @@
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyQualitySetup, activateQualitySetup } from '../../coordinator/src/benchmark/quality-scenarios.mjs';
+import { applyQualitySetup, activateQualitySetup, refusedResponse } from '../../coordinator/src/benchmark/quality-scenarios.mjs';
 import { NativeToolRuntime } from '../../coordinator/src/native-tool-runtime.mjs';
 import { kitHabitEnabled } from '../../coordinator/src/kit-habit.mjs';
 import { normalizeMinecraftToolCall } from '../../coordinator/src/native-minecraft-tools.mjs';
@@ -320,7 +320,10 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			if (!sampling) return;
 			for (const text of step.commands ?? []) {
 				const line = atBody(text.replaceAll('{agent}', AGENT), row.fixtureAt ?? {});
-				row.afterStart.push({ t: now() - t0, command: line, reply: String(await s.command(line).catch(error => `error: ${error?.message ?? error}`)).slice(0, 300) });
+				const reply = String(await s.command(line).catch(error => `error: ${error?.message ?? error}`));
+				row.afterStart.push({ t: now() - t0, command: line, reply: reply.slice(0, 300) });
+				// A staged event that did not happen leaves the spot playing its setup alone: invalid, as in an AI room.
+				if (/^error: /.test(reply) || refusedResponse(line, reply)) { row.afterStartRefused = { command: line, reply: reply.slice(0, 300) }; return; }
 			}
 		} })() : null;
 		const budgetMs = spot.budgetMs ?? 900_000;
@@ -430,6 +433,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		// holdMs: the spot keeps watching (reflexes on, no call) until this long after play starts, or a death.
 		while (!row.ended && Number.isFinite(spot.holdMs) && now() - t0 < spot.holdMs && (await deaths()) === deathsBefore) await s.clock.sleep(500);
 		sampling = false; await sampler; await tracer; await watcher; await staged;
+		if (row.afterStartRefused) throw new Error(`QUALITY_AFTER_START: ${row.afterStartRefused.command}: ${row.afterStartRefused.reply}`);
 		row.handBacks = row.calls.filter((entry) => entry.reasonCode === 'FIND_DANGER').length;
 		row.seconds = Math.round((now() - t0) / 1000);
 		row.wallSeconds = Math.round((Date.now() - wall0) / 1000);
