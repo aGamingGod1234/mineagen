@@ -76,7 +76,7 @@
      "target": {
       "item": "raw_iron",
       "count": 3,
-      "timeoutMs": 50000
+      "timeoutMs": 60000
      },
      "why": "iron for a pickaxe"
     }
@@ -88,7 +88,7 @@
    "HOSTILE_NEAR"
   ],
   "expectCode": "OBTAINED",
-  "budgetMs": 50000,
+  "budgetMs": 120000,
   "finish": [
    "clear Probe minecraft:raw_iron 0"
   ]
@@ -170,7 +170,7 @@
      "target": {
       "item": "raw_iron",
       "count": 3,
-      "timeoutMs": 50000
+      "timeoutMs": 60000
      },
      "why": "iron for a pickaxe"
     }
@@ -182,7 +182,7 @@
    "HOSTILE_NEAR"
   ],
   "expectCode": "OBTAINED",
-  "budgetMs": 50000,
+  "budgetMs": 120000,
   "finish": [
    "clear Probe minecraft:raw_iron 0"
   ]

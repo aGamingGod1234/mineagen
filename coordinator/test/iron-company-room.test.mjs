@@ -46,10 +46,13 @@ test('each stand-in plays the same world, kit and zombie as its AI room', () => 
 		assert.ok(room.setup.commands.includes('difficulty normal') && spot.difficulty === 'normal', room.name);
 		assert.equal(spot.time, room.setup.time);
 		assert.equal(spot.seed, room.seed);
-		assert.equal(spot.budgetMs, room.durationBudgetMs, room.name);
-		// The stand-in asks for exactly what the room's check counts, within the same window.
+		// The stand-in asks for exactly what the room's check counts. obtain refuses a timeoutMs under 60 s and the runner
+		// re-asks after a danger stop only with 60 s of budget left, so the stand-in gets 120 s and its time to 3 iron is
+		// read against the room's 50 s window by hand.
+		assert.equal(spot.budgetMs, 120_000, room.name);
+		assert.ok(room.durationBudgetMs < spot.budgetMs, room.name);
 		const [call] = spot.calls;
-		assert.deepEqual([call.arguments.verb, call.arguments.target.item, call.arguments.target.count, call.arguments.target.timeoutMs], ['obtain', 'raw_iron', 3, room.durationBudgetMs], room.name);
+		assert.deepEqual([call.arguments.verb, call.arguments.target.item, call.arguments.target.count, call.arguments.target.timeoutMs], ['obtain', 'raw_iron', 3, 60_000], room.name);
 		assert.equal(room.successCheck, 'all: inventory raw_iron >=3', room.name);
 		assert.ok(spot.setup.includes(`tp Probe ${room.setup.position.join(' ')} -90 0`), room.name);
 	}
