@@ -20,6 +20,7 @@ test('classifies local, profile, and configuration native errors as terminal', (
 		'SERVICE_TIER_UNAVAILABLE',
 		'NATIVE_TOOLS_UNAVAILABLE',
 		'MINECRAFT_WORKSPACE_MISMATCH',
+		'CODEX_ROUTE_REFUSED',
 	]) {
 		assert.equal(classifyNativeGoalError(Object.assign(new Error(code), { code })), 'terminal');
 	}

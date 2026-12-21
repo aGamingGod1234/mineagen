@@ -57,14 +57,24 @@ test('the route plan: players are never refused, our runners are refused with no
 	assert.equal(plan('direct', none).refusal, null);
 	assert.match(plan('direct', none).line, /^codex route: direct sign-in \(MINEAGEN_CODEX_ROUTE=direct\)/);
 	// A relay setting the config names but this reader cannot carry is never dropped silently: a player gets one warning.
-	const dropped = { kind: 'none', dropped: true, reason: 'the [model_providers.pool] table takes its key from env_key K, which is not set' };
+	const dropped = { kind: 'none', dropped: true, reason: 'the [model_providers.pool] table takes its key from env_key, and that variable is not set' };
 	assert.equal(plan(undefined, dropped).refusal, null);
-	assert.equal(plan(undefined, dropped).line, 'codex route: warning: the relay setting cannot be carried (the [model_providers.pool] table takes its key from env_key K, which is not set); Codex plays on its own sign-in, straight to the provider');
+	assert.equal(plan(undefined, dropped).line, 'codex route: warning: the relay setting cannot be carried (the [model_providers.pool] table takes its key from env_key, and that variable is not set); Codex plays on its own sign-in, straight to the provider');
 	assert.match(plan('direct', dropped).line, /^codex route: direct sign-in \(MINEAGEN_CODEX_ROUTE=direct\): the relay setting cannot be carried \(/);
 	assert.match(plan('required', dropped).refusal, /^Codex launch refused: no relay setting \(the \[model_providers\.pool\] table takes its key/);
 	// What the reader marks as dropped: a named route it cannot carry, never a config that names none.
 	const read = (config) => codexRoute({ env: { CODEX_HOME: '/codex-home' }, readFile: () => config });
 	assert.equal(read('model = "m"\n').dropped, undefined);
+	// A byte-order mark, as some editors write, is no reason to warn, and does not hide a relay.
+	assert.deepEqual(read('\uFEFFmodel = "m"\n'), read('model = "m"\n'));
+	assert.equal(read(`\uFEFF${RELAY_CONFIG}`).kind, 'relay');
+	// The env_key value is never printed: a key pasted there by mistake can look just like a variable name.
+	assert.match(read(ENV_KEY_CONFIG).reason, /env_key, and that variable is not set/);
+	for (const secret of ['sk-pasted-secret', 'sk_live_51Hpasted', 'AKIAPASTEDSECRET0', 'pastedSecret123', 'PASTED_SECRET_KEY']) {
+		const pasted = read(ENV_KEY_CONFIG.replace('"POOL_RELAY_KEY"', JSON.stringify(secret)));
+		assert.equal(pasted.dropped, true, secret);
+		assert.ok(!plan(undefined, pasted).line.includes(secret), secret);
+	}
 	assert.equal(codexRoute({ env: { CODEX_HOME: '/codex-home' }, readFile: () => { throw new Error('ENOENT'); } }).dropped, undefined);
 	for (const config of [ENV_KEY_CONFIG, 'model_provider = "pool"\n', 'model_provider = "pool"\n[model_providers.pool]\nname = "p"\n', 'openai_base_url = "ftp://x"\n', 'model_provider = "pool"\nmodel_providers.pool.base_url = "http://127.0.0.1:9/v1"\n']) {
 		assert.equal(read(config).dropped, true, config);
@@ -83,7 +93,7 @@ test('a relay that names its key through env_key keeps it: the key goes into the
 	// A key that is not set is no relay: Codex would send no key and fail every call.
 	const unset = route(ENV_KEY_CONFIG, {});
 	assert.equal(unset.kind, 'none');
-	assert.match(unset.reason, /env_key POOL_RELAY_KEY, which is not set/);
+	assert.match(unset.reason, /env_key, and that variable is not set/);
 	// A table that already writes its token keeps the token and drops env_key.
 	const both = route(ENV_KEY_CONFIG.replace('wire_api', 'experimental_bearer_token = "written"\nwire_api'), {});
 	assert.equal(both.kind, 'relay');
@@ -117,7 +127,7 @@ test("the game's Minecraft workspace writes the relay into its private Codex con
 	// A runner with no relay: the Codex provider's view refuses every launch, while Claude's view of the same workspace prepares.
 	const refusedLines = [];
 	const refused = createMinecraftAgentWorkspace({ root: path.join(root, 'refused'), templateRoot, environment: { CODEX_HOME: noRelay, MINEAGEN_CODEX_ROUTE: 'required' }, log: (line) => refusedLines.push(line) });
-	await assert.rejects(codexWorkspace(refused).prepare({ sourceCodexHome: emptySignIn }), /Codex launch refused: no relay setting/);
+	await assert.rejects(codexWorkspace(refused).prepare({ sourceCodexHome: emptySignIn }), (error) => /Codex launch refused: no relay setting/.test(error.message) && error.code === 'CODEX_ROUTE_REFUSED');
 	assert.ok((await refused.prepare()).cwd, 'Claude agents still get their workspace');
 	assert.match(refusedLines.join('\n'), /^\[coordinator\] Codex launch refused: no relay setting/);
 	assert.equal(codexWorkspace(relayed), relayed, 'a workspace with a relay is the Codex view itself');
@@ -125,7 +135,7 @@ test("the game's Minecraft workspace writes the relay into its private Codex con
 	const warnedLines = [];
 	createMinecraftAgentWorkspace({ root: path.join(root, 'warned'), templateRoot, environment: { CODEX_HOME: await codexHome(t, ENV_KEY_CONFIG) }, log: (line) => warnedLines.push(line) });
 	assert.equal(warnedLines.length, 1);
-	assert.match(warnedLines[0], /^\[coordinator\] codex route: warning: the relay setting cannot be carried \(.*env_key POOL_RELAY_KEY, which is not set\); Codex plays on its own sign-in/);
+	assert.match(warnedLines[0], /^\[coordinator\] codex route: warning: the relay setting cannot be carried \(.*env_key, and that variable is not set\); Codex plays on its own sign-in/);
 	// A player's game with no relay is unchanged: no line, and the permissions alone, as before.
 	const playerLines = [];
 	const player = createMinecraftAgentWorkspace({ root: path.join(root, 'player'), templateRoot, environment: { CODEX_HOME: noRelay }, log: (line) => playerLines.push(line) });
@@ -155,8 +165,15 @@ test('MINEAGEN_CODEX_ROUTE=required refuses Codex agents only: a Claude-only coo
 	let launches = 0;
 	const transport = { on() {}, setEnvironment() {}, start: async () => { launches += 1; }, stop: async () => {}, request: async () => ({}), notify() {} };
 	const service = new CodexService({ cwd: root, environment: { CODEX_HOME: emptySignIn } }, { transport, minecraftWorkspace: codexWorkspace(workspace) });
-	await assert.rejects(service.start(), /Codex launch refused: no relay setting/);
+	// The code makes the refusal terminal for the goal and stops the startup probe; losing it brings back endless retries.
+	await assert.rejects(service.start(), { code: 'CODEX_ROUTE_REFUSED', message: /Codex launch refused: no relay setting/ });
 	assert.equal(launches, 0);
+	// A transport with no environment to set starts without the workspace; creating the agent is then refused, with the code.
+	const bare = { on() {}, start: async () => {}, stop: async () => {}, request: async (method) => (method === 'model/list' ? { data: [{ id: 'm', model: 'm', supportedReasoningEfforts: ['high'], serviceTiers: [] }] } : {}), notify() {} };
+	const late = new CodexService({ cwd: root, environment: { CODEX_HOME: emptySignIn } }, { transport: bare, minecraftWorkspace: codexWorkspace(workspace) });
+	await late.start();
+	await assert.rejects(late.createAgent({ agentId: 'refused', model: 'm', reasoningEffort: 'high' }, { controlProtocol: 'native_tools' }), { code: 'CODEX_ROUTE_REFUSED', message: /Codex launch refused: no relay setting/ });
+	await late.stop?.();
 });
 
 test('each launcher says what its Codex games accept', async (t) => {
