@@ -376,8 +376,15 @@ export function obsidianOptions({ position, known = null, placed = [], items = [
 	const toFrame = remembered ? Math.max(0, remembered.needed - remembered.obsidian - heldObsidian) : null;
 	const framedAt = remembered ? `${where(position, remembered)} @${remembered.x},${remembered.y},${remembered.z}` : '';
 	if (toFrame === 0) {
+		// A lit portal already in reach stays an option beside the frame that needs only lighting.
+		const ways = [];
+		for (const frame of frames ?? []) if (frame?.lit === true && [frame.x, frame.y, frame.z].every(Number.isFinite)) ways.push({ estimate: reach(position, frame), text: `lit portal in view ${where(position, frame)} ~${round(reach(position, frame))}` });
+		for (const row of known?.sightings ?? []) if (sightingKind(row) === 'portal' && /nether_portal$/.test(row.what)) ways.push({ estimate: reach(position, row), text: `lit portal ${where(position, row)} ~${round(reach(position, row))}` });
 		const fill = remembered.obsidian < remembered.needed ? `, the ${heldObsidian} held complete it` : '';
-		return boundBytes(`obsidian: none more needed: the remembered frame ${framedAt} has ${remembered.obsidian}/${remembered.needed}${fill} (walk ${round(reach(position, remembered))}); fire inside a clear interior lights it`, cap);
+		const walk = reach(position, remembered);
+		ways.push({ estimate: walk, text: `the remembered frame ${framedAt} has ${remembered.obsidian}/${remembered.needed}${fill} ~${round(walk)} (fire inside a clear interior lights it)` });
+		ways.sort((left, right) => left.estimate - right.estimate);
+		return boundBytes(`obsidian: none more needed; est. minutes from here, cheapest first: ${ways.map((way) => way.text).join('; ')}`, cap);
 	}
 	const sightings = (known?.sightings ?? []).map((row) => ({ ...row, kind: sightingKind(row) }));
 	const blocks = known?.blocks ?? [];

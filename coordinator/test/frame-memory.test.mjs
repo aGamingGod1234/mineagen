@@ -171,6 +171,29 @@ test('water seen inside a remembered portal, while the frame is read under anoth
  assert.equal(evaluatePlanCheck('frame:lit', look({}, { at: 3 }), known).ok, false);
 });
 
+test('a lit portal in reach stays an option beside a finished frame that needs only lighting', () => {
+ const known = emptyKnown();
+ rememberPlanFacts(known, look(all()), ON);
+ // Far from the finished frame, a lit portal one block away.
+ const portal = { ...CORNER, x: 510, interior: [2, 3] };
+ const o = { ...look(all('obsidian', frameOf(portal)), { corner: portal, lit: true, at: 2 }), position: { x: 511, y: 64, z: 21 } };
+ rememberPlanFacts(known, o, ON);
+ const line = obsidianOptions({ position: o.position, items: [], frames: framesInView(o, known, ON), remembered: rememberedFrame(o, known, ON), cap: 4000 });
+ assert.match(line, /^obsidian: none more needed; est\. minutes from here, cheapest first: lit portal in view .*; the remembered frame .*@10,64,20 has 10\/10/);
+});
+
+test('a lit frame keeps its light through an unseen inside even when a smaller fit at its corner is remembered first', () => {
+ const known = emptyKnown();
+ // An unfinished 2x3 fit first, then the lit 2x4 at the same corner, then a look at the 2x4 that sees none of its inside.
+ const tall = { ...CORNER, interior: [2, 4] }, tallCells = frameOf(tall);
+ rememberPlanFacts(known, look(all('obsidian', BOTTOM), { at: 1 }), ON);
+ rememberPlanFacts(known, look(all('obsidian', tallCells), { corner: tall, lit: true, at: 2 }), ON);
+ rememberPlanFacts(known, look(all('obsidian', tallCells.slice(0, 4)), { corner: tall, at: 3, unseenInterior: 8 }), ON);
+ const lit = known.frames.find(f => String(f.interior) === '2,4');
+ assert.equal(lit.lit, true);
+ assert.equal(evaluatePlanCheck('frame:lit', look({}, { at: 4 }), known).ok, true);
+});
+
 test('the remembered frame keeps its own option when a frame of another opening size is in view at its corner', () => {
  const known = emptyKnown();
  rememberPlanFacts(known, look(all()), ON);
@@ -271,7 +294,7 @@ test('the obsidian options count what the remembered frame still needs; off, the
  rememberPlanFacts(known, look(all()), ON);
  // Walked away: no frame in view at all.
  const away = { ...look({}, { at: 2 }), position: { x: 40, y: 64, z: 60 }, sighted: { portalFrames: [] } };
- assert.match(options(away, known, ON), /^obsidian: none more needed: the remembered frame .*@10,64,20 has 10\/10/);
+ assert.match(options(away, known, ON), /^obsidian: none more needed; est\. minutes from here, cheapest first: the remembered frame .*@10,64,20 has 10\/10/);
  assert.doesNotMatch(options(away, known, ON), /more frame obsidian|a new frame/);
  // One block seen gone: one more, for that frame, and its row ranks first ahead of any new-frame option.
  rememberPlanFacts(known, look({ ...all(), [TOP[0]]: 'air' }, { at: 3 }), ON);
@@ -280,7 +303,7 @@ test('the obsidian options count what the remembered frame still needs; off, the
  assert.match(short, /cheapest first: remembered frame /);
  // One obsidian held fills it.
  const holding = { ...away, inventory: { items: [{ itemId: 'minecraft:obsidian', count: 1 }] } };
- assert.match(options(holding, known, ON), /^obsidian: none more needed: .* has 9\/10, the 1 held complete it/);
+ assert.match(options(holding, known, ON), /^obsidian: none more needed; .* has 9\/10, the 1 held complete it/);
  // A lit frame is not one the obsidian goes to.
  const lit = emptyKnown();
  rememberPlanFacts(lit, look(all(), { lit: true }), ON);

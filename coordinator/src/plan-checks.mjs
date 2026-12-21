@@ -275,7 +275,11 @@ function rememberStageFacts(known, o, dimension, environment) {
   let row = { dimension, x: f.x, y: f.y, z: f.z, axis: f.axis, obsidian: f.obsidian, needed: f.needed, lit: f.lit === true };
   const corner = v => v.dimension === dimension && v.x === f.x && v.y === f.y && v.z === f.z && v.axis === f.axis;
   let index = known.frames.findIndex(corner);
-  if (index >= 0 && known.frames[index].lit && !row.lit && unseenFromHere(f)) continue;
+  // A lit frame at this corner keeps its light through a look that sees none of its inside; with remembered blocks, only
+  // the frame of this opening size (or a row from before them) is that frame.
+  const litHere = cellsOn ? known.frames.some(v => corner(v) && v.lit && (!Array.isArray(v.cells) || String(v.interior) === String(f.interior)))
+   : index >= 0 && known.frames[index].lit;
+  if (litHere && !row.lit && unseenFromHere(f)) continue;
   const kept = cellsOn ? rememberFrameCells(known, f, dimension, row) : null;
   if (kept) {
    // One remembered row per frame: the same corner with another opening size is another frame, unless that row predates cells.
