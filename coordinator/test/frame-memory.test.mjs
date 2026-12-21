@@ -158,6 +158,33 @@ test('a frame enlarged over its old top: the clear inside the new fit sees the o
  assert.ok(frameRow(again).cells.includes(TOP[1]) && !frameRow(again).cells.includes(TOP[0]));
 });
 
+test('water seen inside a remembered portal, while the frame is read under another fit, puts that portal out', () => {
+ const known = emptyKnown();
+ rememberPlanFacts(known, look(all(), { lit: true }), ON);
+ // A 2x4 fit at the same corner: its frame whole where shared, the old top (inside it) out of view, water at the bottom.
+ const tall = { ...CORNER, interior: [2, 4] }, tallCells = frameOf(tall);
+ const o = look(Object.fromEntries(tallCells.filter(key => FRAME.includes(key)).map(key => [key, 'obsidian'])), { corner: tall, at: 2, unseenInterior: 2 });
+ o.sighted.portalFrames[0].blocked = [[10, 64, 20, 'water source']];
+ rememberPlanFacts(known, o, ON);
+ assert.equal(frameRow(known).obsidian, 10);
+ assert.equal(frameRow(known).lit, false);
+ assert.equal(evaluatePlanCheck('frame:lit', look({}, { at: 3 }), known).ok, false);
+});
+
+test('the remembered frame keeps its own option when a frame of another opening size is in view at its corner', () => {
+ const known = emptyKnown();
+ rememberPlanFacts(known, look(all()), ON);
+ const tall = { ...CORNER, interior: [2, 4] }, tallCells = frameOf(tall);
+ const seen = Object.fromEntries(tallCells.filter(key => FRAME.includes(key)).map(key => [key, 'obsidian']));
+ seen[BOTTOM[1]] = 'air';
+ const o = look(seen, { corner: tall, at: 2, unseenInterior: 8 });
+ rememberPlanFacts(known, o, ON);
+ const remembered = rememberedFrame(o, known, ON);
+ assert.deepEqual([remembered.obsidian, String(remembered.interior)], [9, '2,3']);
+ const line = obsidianOptions({ position: o.position, items: [], frames: framesInView(o, known, ON), remembered, cap: 4000 });
+ assert.match(line, /cheapest first: remembered frame .*frame 9\/10.*frame in view .*frame 7\/12/);
+});
+
 test('a block seen gone while the frame is read under another fit still leaves the remembered frame', () => {
  for (const lit of [false, true]) {
  const known = emptyKnown();

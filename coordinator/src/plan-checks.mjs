@@ -206,7 +206,13 @@ function frameEvidence(f) {
   const key = Array.isArray(c) ? `${c[0]},${c[1]},${c[2]}` : null;
   if (inside.has(key) && typeof c[3] === 'string' && c[3] !== 'unseen') evidence.set(key, c[3] === 'obsidian');
  }
- return { keys, evidence };
+ // Blocks seen holding something a lit portal's inside cannot (obsidian, water, lava, any solid): a remembered portal
+ // whose inside takes one of these is out.
+ const filled = new Set([...evidence].filter(([, obsidian]) => obsidian).map(([key]) => key));
+ for (const c of [...f.missing, ...(Array.isArray(f.blocked) ? f.blocked : [])]) {
+  if (Array.isArray(c) && typeof c[3] === 'string' && !['unseen', 'air', 'fire', 'nether_portal'].includes(c[3])) filled.add(`${c[0]},${c[1]},${c[2]}`);
+ }
+ return { keys, evidence, filled };
 }
 
 function frameInteriorKeys(f) {
@@ -233,6 +239,10 @@ function rememberFrameCells(known, f, dimension, row) {
    if (seen === false && held.delete(key)) { changed = true; if (other.lit) other.lit = false; }
   }
   other.cells = otherKeys.filter(key => held.has(key)); other.obsidian = other.cells.length;
+ }
+ for (const other of known.frames) {
+  if (other.lit !== true || other.dimension !== dimension || !validInterior(other.interior) || same(other) && String(other.interior) === String(interior)) continue;
+  if (frameInteriorKeys(other).some(key => read.filled.has(key))) { other.lit = false; changed = true; }
  }
  const previous = known.frames.find(v => same(v) && Array.isArray(v.cells) && String(v.interior) === String(interior));
  const held = new Set(previous?.cells ?? []);

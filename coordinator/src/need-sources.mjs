@@ -391,7 +391,8 @@ export function obsidianOptions({ position, known = null, placed = [], items = [
 		const site = sites.find((other) => near(other.at, frame, 12, 12));
 		if (site) site.frame = frame; else sites.push({ at: frame, ruined: false, frame });
 	}
-	const same = (row) => row && row.x === remembered.x && row.y === remembered.y && row.z === remembered.z && row.axis === remembered.axis;
+	const same = (row) => row && row.x === remembered.x && row.y === remembered.y && row.z === remembered.z && row.axis === remembered.axis
+		&& (!Array.isArray(remembered.interior) || String(row.interior) === String(remembered.interior));
 	if (remembered && !sites.some((site) => same(site.frame))) sites.push({ at: remembered, ruined: false, frame: remembered, remembered: true });
 	for (const row of sightings) if (row.kind === 'portal' && /nether_portal$/.test(row.what)) add(reach(position, row), `lit portal ${where(position, row)} ~${round(reach(position, row))}`);
 	const pools = sightings.filter((row) => row.kind === 'lava');
