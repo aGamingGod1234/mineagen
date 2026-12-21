@@ -194,6 +194,22 @@ test('a lit frame keeps its light through an unseen inside even when a smaller f
  assert.equal(evaluatePlanCheck('frame:lit', look({}, { at: 4 }), known).ok, true);
 });
 
+test('an unlit look that sees part of a remembered portal\'s inside clear puts it out; one that sees none of it keeps it lit', () => {
+ const tall = { ...CORNER, interior: [2, 4] }, tallCells = frameOf(tall);
+ const lit2x3 = () => known.frames.find(f => String(f.interior) === '2,3');
+ let known = emptyKnown();
+ rememberPlanFacts(known, look(all(), { lit: true }), ON);
+ // A 2x4 fit at the same corner, all 12 blocks in view, 2 of its 8 inside cells unseen: at least 4 of the portal's 6 are seen clear.
+ rememberPlanFacts(known, look(all('obsidian', tallCells), { corner: tall, at: 2, unseenInterior: 2 }), ON);
+ assert.equal(lit2x3().lit, false);
+ assert.equal(evaluatePlanCheck('frame:lit', look({}, { at: 3 }), known).ok, false);
+ // The same fit seeing none of its inside says nothing about the portal.
+ known = emptyKnown();
+ rememberPlanFacts(known, look(all(), { lit: true }), ON);
+ rememberPlanFacts(known, look(all('obsidian', tallCells), { corner: tall, at: 2, unseenInterior: 8 }), ON);
+ assert.equal(lit2x3().lit, true);
+});
+
 test('a far part-built frame ranks by its whole cost, walk included: a near lava pool stays cheapest', () => {
  const known = emptyKnown();
  const far = { ...CORNER, x: 700 }, cells = frameOf(far);

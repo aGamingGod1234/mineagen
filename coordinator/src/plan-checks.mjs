@@ -242,7 +242,11 @@ function rememberFrameCells(known, f, dimension, row) {
  }
  for (const other of known.frames) {
   if (other.lit !== true || other.dimension !== dimension || !validInterior(other.interior) || same(other) && String(other.interior) === String(interior)) continue;
-  if (frameInteriorKeys(other).some(key => read.filled.has(key))) { other.lit = false; changed = true; }
+  if (frameInteriorKeys(other).some(key => read.filled.has(key))) { other.lit = false; changed = true; continue; }
+  // An unlit look saw no portal block in any inside cell it saw. When more of the portal's inside lies in this inside
+  // than this look left unseen, at least one of those cells was seen without a portal block: the portal is out.
+  const inside = new Set(frameInteriorKeys(f));
+  if (f.lit === false && frameInteriorKeys(other).filter(key => inside.has(key)).length > (f.unseenInterior > 0 ? f.unseenInterior : 0)) { other.lit = false; changed = true; }
  }
  const previous = known.frames.find(v => same(v) && Array.isArray(v.cells) && String(v.interior) === String(interior));
  const held = new Set(previous?.cells ?? []);
