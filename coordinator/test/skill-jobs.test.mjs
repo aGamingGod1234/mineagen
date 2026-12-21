@@ -25,7 +25,7 @@ const RECORD = Object.freeze({ agentId: 'agent-a', goalRevision: 1 });
 const OBTAIN = Object.freeze({ kind: 'obtain', arguments: { item: 'oak_log', count: 2, timeoutMs: 900_000 } });
 
 /** A SkillJobs with recording dependencies; the operation's result is released by hand. */
-function harness({ now = () => 0, health = 20 } = {}) {
+function harness({ now = () => 0, health = 20, stopWaitMs } = {}) {
 	const events = [], traces = [], cancels = [], interrupts = [], leases = [], disarmed = [], ended = [], stopping = [];
 	const steps = new Map();
 	let action;
@@ -48,6 +48,7 @@ function harness({ now = () => 0, health = 20 } = {}) {
 		onEvent: (record, event) => { events.push(event); },
 		now,
 		trace: (event, fields) => traces.push({ event, ...fields }),
+		stopWaitMs,
 	};
 	const jobs = new SkillJobs(deps);
 	return { jobs, deps, run, events, traces, cancels, interrupts, leases, disarmed, ended, stopping, steps, runs: () => runs, setAction: (value) => { action = value; } };
@@ -231,6 +232,19 @@ test('a job\'s longer trip extends the job\'s own lease, not the call\'s', async
 		await eventually(() => h.leases[0].released === 1);
 		extendLease(60_000);
 		assert.equal(h.leases[0].extended, 60_000, 'no extension after the end');
+	});
+});
+
+test('a stop that gives up waiting leaves the job\'s end to wake the model, and its stops the model\'s again', async () => {
+	await withSwitches({ jobs: true, owns: true }, async () => {
+		const h = harness({ stopWaitMs: 20 });
+		const op = pending();
+		const receipt = await h.jobs.start({}, RECORD, OBTAIN, op.operation);
+		await assert.rejects(h.jobs.gate({ tool: { kind: 'cancel_action', actionId: receipt.jobId, goalRevision: 1 } }, RECORD), (error) => error.code === 'NATIVE_ACTION_IN_PROGRESS' && /still stopping/.test(error.message));
+		assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', ''), true, 'the job\'s mob stops are the model\'s again');
+		op.release({ state: 'INTERRUPTED', reasonCode: 'JOB_STOPPED' });
+		await eventually(() => h.events.some(({ event }) => event === JOB_ENDED_EVENT));
+		assert.equal(h.events.find(({ event }) => event === JOB_ENDED_EVENT).job.result.reasonCode, 'JOB_STOPPED', 'the result no order collected reaches the model');
 	});
 });
 

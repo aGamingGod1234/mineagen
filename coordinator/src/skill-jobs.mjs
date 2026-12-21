@@ -64,7 +64,7 @@ export class SkillJobs {
 	 * deps: blockingRun(record, operation), epoch(agentId), latest(agentId) (the latest observation entry), steps (the
 	 * runtime's foreground step map), orders (order-ledger.mjs), action(agentId) (the running body action), cancel(record,
 	 * actionId, by), interrupt(agentId, options) (interruptBlockingTool), disarm(agentId), workStarted(record, kind,
-	 * options), onEvent(record, event), now(), trace(event, fields).
+	 * options), onEvent(record, event), now(), trace(event, fields); stopWaitMs (optional, tests) replaces STOP_WAIT_MS.
 	 */
 	constructor(deps) { this.#deps = deps; }
 
@@ -174,8 +174,11 @@ export class SkillJobs {
 			try { await this.#deps.cancel(job.record, leg.actionId, by === 'model' ? 'model' : null); } catch { /* it ended on its own */ }
 		}
 		let timer = null;
-		const settled = await Promise.race([job.done.then(() => true), new Promise((resolve) => { timer = setTimeout(() => resolve(false), STOP_WAIT_MS); timer.unref?.(); })]);
+		const settled = await Promise.race([job.done.then(() => true), new Promise((resolve) => { timer = setTimeout(() => resolve(false), this.#deps.stopWaitMs ?? STOP_WAIT_MS); timer.unref?.(); })]);
 		clearTimeout(timer);
+		// The order gave up on it: no one collects the result, so its end wakes the model as any job's end does, and its
+		// own stops are the model's again meanwhile.
+		if (!settled) job.stoppedBy = null;
 		if (!settled) throw codedError('NATIVE_ACTION_IN_PROGRESS', `Background ${job.verb} job ${job.jobId} is still stopping; call again in a moment`);
 		// A leg the stop left running (the runtime keeps one an interruption caught in flight) is cancelled as well.
 		const kept = job.result?.running?.actionId ?? (job.result?.state === 'RUNNING' ? job.result.actionId : undefined);
@@ -203,7 +206,7 @@ export class SkillJobs {
 		let result = this.#shown(job);
 		deps.trace('skill_job_ended', { agentId, goalRevision: job.goalRevision, jobId: job.jobId, verb: job.verb, state: result?.state ?? null, reasonCode: result?.reasonCode ?? null,
 			...(job.stoppedBy === null ? {} : { stoppedBy: job.stoppedBy }), ...(job.disposed ? { disposed: true } : {}) });
-		// The order that stopped it reports the stop; a dead body or a new goal has no one to report to.
+		// The order that stopped it (still waiting on it) reports the stop; a dead body or a new goal has no one to report to.
 		if (job.disposed || job.stoppedBy !== null || deps.latest(agentId)?.goalRevision !== job.goalRevision) return;
 		// A stalled search's leg still running (step-wake-routing.mjs stops it): ended here, as the blocking call's caller did.
 		if (result?.reasonCode === STALL_STOP_CODE && typeof result.running?.actionId === 'string') {
