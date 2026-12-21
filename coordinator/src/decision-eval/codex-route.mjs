@@ -309,13 +309,13 @@ export function codexExecRoute(route) {
  * Codex's own sign-in on purpose (flag names the option that said so). { kind: 'relay' | 'direct', args, environment, line } or
  * { kind: 'none', refusal }. line is safe to print: the host only, never a token.
  */
-export function judgeCodexRoute({ direct = false, env = process.env, read = codexRoute, flag = '--direct-sign-in' } = {}) {
+export function judgeCodexRoute({ direct = false, env = process.env, read = codexRoute, flag = '--direct-sign-in', otherwise = '' } = {}) {
 	if (direct) return { kind: 'direct', args: [], environment: {}, line: `Codex judge route: direct sign-in (${flag}): judge calls go straight to the provider` };
 	const route = read({ env });
 	const exec = codexExecRoute(route);
 	if (exec.refusal) {
 		const why = route.kind === 'relay' ? exec.refusal : `no relay setting (${route.reason})`;
-		return { kind: 'none', refusal: `Codex judge refused: ${why}. Name a model_provider or openai_base_url in the Codex config, or pass ${flag} to judge on Codex's own sign-in.` };
+		return { kind: 'none', refusal: `Codex judge refused: ${why}. Name a model_provider or openai_base_url in the Codex config, or pass ${flag} to judge on Codex's own sign-in.${otherwise ? ` ${otherwise}` : ''}` };
 	}
 	return { kind: 'relay', args: exec.args, environment: exec.environment, line: `Codex judge route: ${describeCodexRoute(route)}` };
 }

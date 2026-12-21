@@ -91,7 +91,7 @@ if (!Number.isSafeInteger(firstSample) || firstSample < 0) fail('--sample-offset
 const selectedIds = args.ids ? args.ids.split(',').map((id) => id.trim()).filter(Boolean) : null;
 // A Codex judge goes through the relay or is refused here, before either arm asks the play model anything.
 if (args.judge !== 'off' && (args['judge-provider'] ?? (args.provider === 'codex' ? 'claude' : 'codex')) === 'codex') {
-	const judgeRoute = judgeCodexRoute({ direct: args['direct-sign-in'] });
+	const judgeRoute = judgeCodexRoute({ direct: args['direct-sign-in'], otherwise: 'Or pass --judge off to grade only the hard predicates, with no judge.' });
 	if (judgeRoute.refusal) fail(judgeRoute.refusal);
 	process.stderr.write(`${judgeRoute.line}\n`);
 }

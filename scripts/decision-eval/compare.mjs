@@ -73,6 +73,7 @@ async function gradeEvidence(caseById, evidence, options, judges) {
 			if (!judges.has(family)) {
 				judges.set(family, createJudge({ playerProvider: provider, cacheFile: options['judge-cache'],
 				maxSpendUsd: Number(options['judge-max-usd']), directSignIn: options['direct-sign-in'] === true,
+				refusalHint: 'Or pass --judge off to grade only the hard predicates, with no judge.',
 				...(Number.isSafeInteger(judgeConcurrency) && judgeConcurrency > 0 ? { concurrency: judgeConcurrency } : {}),
 				overrides: { ...(options['judge-provider'] ? { provider: options['judge-provider'] } : {}), ...(options['judge-model'] ? { model: options['judge-model'] } : {}),
 					...(options['judge-effort'] ? { effort: options['judge-effort'] } : {}),

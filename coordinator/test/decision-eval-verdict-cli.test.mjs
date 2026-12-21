@@ -197,6 +197,21 @@ test('P2-3: candidate-only comparisons need the same coverage; an outage or ungr
 	});
 });
 
+test('a Codex judge with no relay stops compare before grading, naming --direct-sign-in and --judge off', async () => {
+	await withFiles(async ({ root, write }) => {
+		const casesFile = await write('one.json', [synthCase({ id: 'a0', family: 'fa' })]);
+		const candidate = await write('down.json', native([0, 1, 2].map((s) => ({ ...row('c0', s, { error: true }), caseId: 'a0', family: 'fa' })), ['a0']));
+		const home = path.join(root, 'empty-codex-home');
+		const previous = process.env.CODEX_HOME;
+		process.env.CODEX_HOME = home;
+		try {
+			const refused = await run(['--cases', casesFile, '--candidate', candidate, '--out', path.join(root, 'refused'), '--judge', 'auto', '--spot-check', '0']);
+			assert.equal(refused.code, 2, refused.stdout);
+			assert.match(refused.stderr, /Codex judge refused: .*--direct-sign-in.*--judge off/);
+		} finally { if (previous === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previous; }
+	});
+});
+
 test('Sol r4 P1: rows outside the declared plan never count; mixed native and JSONL input has no known plan', async () => {
 	await withFiles(async ({ root, write }) => {
 		const one = [synthCase({ id: 'a0', family: 'fa' })];

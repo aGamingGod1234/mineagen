@@ -268,10 +268,10 @@ async function appendCache(file, rows) {
 // into a menu): { key(caseDef), prompt({ caseDef, situation, answers }), schema(caseDef), parse(text, ids, caseDef) }; the judge then
 // returns the task's cached rows as they are.
 export function createJudge({ playerProvider, overrides = {}, invoke = invokeJudgeCli, cacheFile = null, timeoutMs = 180_000, concurrency = 12,
-	maxSpendUsd = Infinity, seed = 7, task = null, directSignIn = false, codexRoute = null } = {}) {
+	maxSpendUsd = Infinity, seed = 7, task = null, directSignIn = false, codexRoute = null, refusalHint = '' } = {}) {
 	const config = crossFamilyJudge(playerProvider, overrides);
 	// A real Codex judge goes through the relay or is refused here, before anything runs or spends.
-	const route = config.provider === 'codex' && (codexRoute !== null || invoke === invokeJudgeCli) ? codexRoute ?? judgeCodexRoute({ direct: directSignIn }) : null;
+	const route = config.provider === 'codex' && (codexRoute !== null || invoke === invokeJudgeCli) ? codexRoute ?? judgeCodexRoute({ direct: directSignIn, otherwise: refusalHint }) : null;
 	if (route?.refusal) throw new Error(route.refusal);
 	const ledger = { config, calls: 0, cacheHits: 0, answersJudged: 0, costUsd: 0, unknownCostCalls: 0, unknownCostReservedUsd: 0, failures: 0, wallMs: 0, durationsMs: [] };
 	let cachePromise = null;

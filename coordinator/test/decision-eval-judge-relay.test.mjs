@@ -203,7 +203,7 @@ test('eval.mjs refuses a Codex judge with no relay before either arm plays, and 
 		const result = spawnSync(process.execPath, [evalCli, '--baseline', 'HEAD', '--cases', fileURLToPath(import.meta.url), '--out', out], {
 			cwd: ROOT, encoding: 'utf8', timeout: 60_000, env: { ...process.env, CODEX_HOME: home } });
 		assert.equal(result.status, 2, result.stderr);
-		assert.match(result.stderr, /^eval: Codex judge refused: .*--direct-sign-in/m);
+		assert.match(result.stderr, /^eval: Codex judge refused: .*--direct-sign-in.*--judge off/m);
 		assert.equal(await exists(path.join(out, 'eval.log')), false, 'refused before the run started');
 	} finally { await rm(home, { recursive: true, force: true }); await rm(out, { recursive: true, force: true }); }
 });
