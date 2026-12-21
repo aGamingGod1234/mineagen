@@ -680,7 +680,8 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 	const leg = async (how, actionType, args, sight = null, { until = null } = {}) => {
 		if (nightEnded === null) {
 			const why = nightMoveStop(observation, actionType, args, { openSky: body.openSky?.() ?? null });
-			if (why !== null) night.ended = nightEnded = handBack('FAILED', 'FIND_NIGHT', `Stopped before "${how}": ${why}`);
+			// A background job whose stops the model owns (skill-jobs.mjs) wakes the model for the night and walks on.
+			if (why !== null && body.ownStop?.('night', why) !== true) night.ended = nightEnded = handBack('FAILED', 'FIND_NIGHT', `Stopped before "${how}": ${why}`);
 		}
 		if (nightEnded !== null) return { ended: nightEnded, result: { state: 'FAILED', reasonCode: 'FIND_NIGHT' } };
 		if (sight === null && approaching && netherBiome()) sight = standingIn;
@@ -712,7 +713,8 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		const stop = outcome.result?.reasonCode;
 		if (stop === 'SEARCH_BOUNDARY') return handBack('FAILED', 'FIND_NOT_FOUND', `Searched to ${within} blocks from the start`);
 		const fork = outcome.seen && stop === 'HOSTILE_NEAR' ? searchDanger(observation)?.fork : undefined;
-		if (outcome.seen && (fork !== undefined || stop !== 'HOSTILE_NEAR') && DANGER.has(stop) && !(stop === 'LAVA_AHEAD' && profile.ids.has('minecraft:lava'))) {
+		if (outcome.seen && (fork !== undefined || stop !== 'HOSTILE_NEAR') && DANGER.has(stop) && !(stop === 'LAVA_AHEAD' && profile.ids.has('minecraft:lava'))
+			&& body.ownStop?.('danger', `${stop}: ${String(outcome.result?.message ?? '').slice(0, 160)}`, stop, outcome.result?.message) !== true) {
 			return { state: 'FAILED', reasonCode: 'FIND_DANGER', find: { target: profile.label, seen: outcome.seen, covered: covered() },
 				message: `Stopped for danger: ${fork !== undefined ? `${fork} (${stop})` : stop}${outcome.result?.message ? ` (${String(outcome.result.message).slice(0, 200)})` : ''}; also seen: ${describe(outcome.seen)}` };
 		}
@@ -740,7 +742,8 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		const hit = HIT_STOPS.has(code) && /\bmob\b/.test(String(result?.message ?? ''));
 		const judged = code === 'HOSTILE_NEAR' || hit ? searchDanger(observation) : null;
 		if (hit && judged === null && Array.isArray(observation?.player?.threats) && observation.player.health > SEARCH_LOW_HEALTH) return null;
-		if (judged?.fork !== undefined) {
+		// With the stops the model's (skill-jobs.mjs), a mob the search would hand back for is the model's call: it fights or passes on.
+		if (judged?.fork !== undefined && body.ownStop?.('danger', `${judged.fork} (${code})`, code, result?.message) !== true) {
 			// A creeper close by is the model's to back away from or kill: hand back now, not walled in beside it.
 			if (creeperNear(observation) !== null) return handBack('FAILED', 'FIND_DANGER', `Stopped for danger: ${judged.fork} (${code}${result?.message ? `: ${String(result.message).slice(0, 200)}` : ''})`);
 			const walled = observation?.player?.underWater === true ? false : await cover();
@@ -781,6 +784,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			return null;
 		}
 		if (DANGER.has(code) && !(code === 'LAVA_AHEAD' && profile.ids.has('minecraft:lava'))) {
+			if (body.ownStop?.('danger', `${code}: ${String(result?.message ?? '').slice(0, 160)}`, code, result?.message) === true) return null;
 			// Never walled in on a stop for air, drowning or flooding, or under water: building spends the breath it has left.
 			const walled = BREATH_STOPS.has(code) || /drown/i.test(String(result?.message ?? '')) || observation?.player?.underWater === true ? false : await cover();
 			const back = handBack('FAILED', 'FIND_DANGER', `Stopped for danger: ${code}${result?.message ? ` (${String(result.message).slice(0, 200)})` : ''}${walled ? '; walled in where it stands' : ''}`);

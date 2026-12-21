@@ -9,6 +9,8 @@ export function protectedNativeWake(request) {
 	const trigger = event?.trigger ?? event?.status?.decision?.trigger ?? request?.trigger;
 	return request?.priority === 'urgent' || PROTECTED_TRIGGERS.has(trigger)
 		|| event?.event?.startsWith('program_') && event.event !== 'program_planning_due'
+		// A background obtain or find's end or stop (skill-jobs.mjs) carries its result: it is never dropped for a newer wake.
+		|| event?.event?.startsWith('skill_job_')
 		// A retained failure is protected only until a steer carrying it was accepted by the provider.
 		|| FAILURES.has(event?.observation?.lastResult?.state) && request?.failureSteered !== true;
 }

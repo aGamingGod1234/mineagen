@@ -446,6 +446,7 @@ export class DynamicCoordinator extends EventEmitter {
 				const current = this.#registry.get(record.agentId);
 				if (this.#stopping || this.#closed || !this.#isConnectionEpochCurrent(connectionEpoch)
 					|| current?.goalRevision !== record.goalRevision || ![DynamicAgentState.PLANNING, DynamicAgentState.ACTING].includes(current.state)) return;
+				if (event.event === 'skill_job_ended') this.#taskViews.noteFoodHandback(current, event.tool, event.job?.result);
 				this.#scheduleNativeTurn(current, { agentId: current.agentId, goalRevision: current.goalRevision,
 					observation: event.observation, eventSequence: event.eventSequence, preserveState: true,
 					priority: event.priority ?? event.status?.decision?.priority ?? 'ordinary', trigger: event.status?.decision?.trigger ?? event.event,
@@ -498,9 +499,7 @@ export class DynamicCoordinator extends EventEmitter {
 		// DEAD snapshots are not admitted by the ordinary observation handler.
 		// Rebuild the death request from current facts instead of requesting a sample
 		// that cannot consume recovery. The lease supplies the retry backoff.
-		if (this.#usesNativeTools(record) && record.state === DynamicAgentState.DEAD) {
-			return this.#installDeadStatePlan(record, record.death, key.sessionEpoch);
-		}
+		if (this.#usesNativeTools(record) && record.state === DynamicAgentState.DEAD) return this.#installDeadStatePlan(record, record.death, key.sessionEpoch);
 		const conversationRecovery = this.#nativeConversationRecoveries.get(key.agentId);
 		if (conversationRecovery !== undefined && sameSupervisionKey(conversationRecovery.supervisionKey, key)) {
 			this.#nativeConversationRecoveries.delete(key.agentId);
@@ -2098,6 +2097,7 @@ export class DynamicCoordinator extends EventEmitter {
 			return existing.promise;
 		}
 		const supervisionKey = this.#supervisionKey(record, request.lifecycleGeneration);
+		this.#nativeRuntime.skillJobs?.wakeStarted(record.agentId, request);
 		this.#forgetNativeConversationRecovery(supervisionKey);
 		this.#goalSupervisor.activate(supervisionKey);
 		const work = {
@@ -5023,9 +5023,7 @@ export function logSwitches(environment, traceWriter = null, log = (text) => con
 }
 
 export async function startCoordinatorControl(coordinator, voiceSupervisor) {
-	if (coordinator === null || typeof coordinator?.start !== 'function') {
-		throw new TypeError('coordinator.start is required');
-	}
+	if (coordinator === null || typeof coordinator?.start !== 'function') throw new TypeError('coordinator.start is required');
 	if (voiceSupervisor === null || typeof voiceSupervisor?.start !== 'function'
 			|| typeof voiceSupervisor?.close !== 'function') {
 		throw new TypeError('voiceSupervisor.start and voiceSupervisor.close are required');

@@ -22,6 +22,9 @@ import { Habits } from './system1/habits.mjs';
 import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolAdjustments, toolResultContent, UNSEARCHABLE_BLOCKS, withAdjustments } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
+import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget } from './gather-targets.mjs';
+import { SkillJobs } from './skill-jobs.mjs';
+export { gatherStepTimeout } from './gather-targets.mjs';
 // Slots per menu page obtain's loot step asks for: one chest row.
 const MENU_PAGE = 9;
 import { resolveObtainItem } from './obtain-plan.mjs';
@@ -230,6 +233,12 @@ export class NativeToolRuntime {
 	#blockingToolRuns = new Map();
 	// A do_step that runs to its result (gather, craft, smelt) while it runs; background steps are their running action.
 	#steps = new Map();
+	// Background obtain and find (skill-jobs.mjs): the call returns RUNNING and the job's end wakes the model.
+	#jobs = new SkillJobs({ blockingRun: (record, operation) => this.#withBlockingToolRun(record, operation), epoch: (agentId) => this.#executionEpoch(agentId),
+		latest: (agentId) => this.#observations.get(agentId), steps: this.#steps, orders: this.#orders, action: (agentId) => this.#actions.get(agentId),
+		cancel: (record, actionId, by) => this.#cancelAction(record, { kind: 'cancel_action', actionId, goalRevision: record.goalRevision }, { by }),
+		interrupt: (agentId, options) => this.interruptBlockingTool(agentId, options), disarm: (agentId) => this.disarmBlockingInterrupt(agentId),
+		workStarted: (...args) => this.#onWorkStarted(...args), onEvent: (...args) => this.#onProgramEvent(...args), now: () => this.#stepNow(), trace: (...args) => this.#trace(...args) });
 	// The admitted background do_step per agent: its intent's action id, the leg running now and its until sighting.
 	#stepRuns = new Map();
 	// Per agent, for the ore sighting wake (stepOreLead): the step it follows and the veins in reach seen during it, and
@@ -785,6 +794,8 @@ export class NativeToolRuntime {
 
 	remindProgramDecision(record) { return this.#programExecutor.remindDecision?.(record) === true; }
 
+	get skillJobs() { return this.#jobs; }
+
 	/** True while an action the model itself started (not one a program authored) owns the body. */
 	hasModelAction(record) {
 		const active = this.#actions.get(record.agentId);
@@ -851,6 +862,8 @@ export class NativeToolRuntime {
 			if (action?.actionType === 'cast_obsidian') action.suppressCastResumeAdvice = true;
 		}
 		const run = this.#blockingToolRuns.get(agentId);
+		// A background job whose stops the model owns (skill-jobs.mjs) woke the model instead: the steer does not cut it.
+		if (forkStop === null && run?.ownStop !== undefined) return false;
 		if (run === undefined) {
 			if (armNext && forkStop === null) this.#armedDangerInterrupts.add(agentId);
 			return false;
@@ -1035,10 +1048,16 @@ export class NativeToolRuntime {
 		const arrivedAt = Date.now();
 		try {
 			// No await unless a habit moves the body: an extra tick here let a disposed lifecycle's successor slip past its fence.
+			// A background job (skill-jobs.mjs) owns the body: reads and chat pass, a stop order stops it first, the rest are refused.
+			const gate = this.#jobs.gate(request, record);
+			const gated = typeof gate?.then === 'function' ? await gate : gate;
+			if (gated?.result !== undefined) return gated.result;
 			const before = this.#habits.beforeOrder('order', request, record);
 			const { turned, eyeThrow } = typeof before?.then === 'function' ? await before : before;
-			if (turned !== null) request = turned.request;
+			// A habit's own obtain stays a blocking call: the habit reads its result.
+			if (turned !== null) request = { ...turned.request, habitTurned: true };
 			let result = turned?.result ?? await this.#executeTool(request, record, lifecycleGeneration);
+			if (gated?.stoppedJob !== undefined && result !== null && typeof result === 'object' && !Array.isArray(result)) result = { ...result, stoppedJob: gated.stoppedJob };
 			turned?.onResult?.(result);
 			if (eyeThrow !== null) result = await this.#habits.afterOrder(request, record, result, eyeThrow);
 			if (turned !== null && result !== null && typeof result === 'object' && !Array.isArray(result)) result = { ...result, stockedFirst: turned.note };
@@ -1285,8 +1304,8 @@ export class NativeToolRuntime {
 		if (tool.kind === 'sequence') return this.#withBlockingToolRun(record,
 			(run) => this.#executeSequence({ ...request, tool }, record, this.#executionEpoch(record.agentId), lifecycleGeneration, run));
 		if (tool.kind === 'gather') return this.#withBlockingToolRun(record, (run) => this.#executeGather(request, record, tool, this.#executionEpoch(record.agentId), run));
-		if (tool.kind === 'find') return this.#withBlockingToolRun(record, (run) => this.#executeFind(request, record, tool, this.#executionEpoch(record.agentId), run));
-		if (tool.kind === 'obtain') return this.#withBlockingToolRun(record, (run) => this.#executeObtain(request, record, tool, this.#executionEpoch(record.agentId), run));
+		if (tool.kind === 'find') return this.#jobs.start(request, record, tool, (run) => this.#executeFind(request, record, tool, this.#executionEpoch(record.agentId), run));
+		if (tool.kind === 'obtain') return this.#jobs.start(request, record, tool, (run) => this.#executeObtain(request, record, tool, this.#executionEpoch(record.agentId), run));
 		if (tool.kind === 'repair_inventory') return this.#withBlockingToolRun(record, async run => {
 			const epoch = this.#executionEpoch(record.agentId);
 			const current = () => this.#executionEpoch(record.agentId) === epoch;
@@ -1362,10 +1381,12 @@ export class NativeToolRuntime {
 		let result;
 		try { result = await this.#executeTool({ ...request, tool }, record, lifecycleGeneration); }
 		catch (error) { this.#orders.end(record.agentId, entry.orderId, { error }); throw reflexes === null ? error : Object.assign(error, { reflexes }); }
-		finally { if (this.#steps.get(record.agentId) === entry) this.#steps.delete(record.agentId); }
-		const admitted = this.#orders.called(record.agentId, entry.orderId, result, background && RUNNING_ACTION_STATES.has(result?.state) && typeof result?.actionId === 'string', tool.kind === 'action' ? this.#actions.get(record.agentId) : null);
+		finally { if (this.#steps.get(record.agentId) === entry && !this.#jobs.holds(entry)) this.#steps.delete(record.agentId); }
+		// A background job keeps this entry and ends its order itself (skill-jobs.mjs).
+		const job = this.#jobs.holds(entry);
+		const admitted = this.#orders.called(record.agentId, entry.orderId, result, job || background && RUNNING_ACTION_STATES.has(result?.state) && typeof result?.actionId === 'string', tool.kind === 'action' ? this.#actions.get(record.agentId) : null);
 		if (result === null || typeof result !== 'object') return result;
-		if (admitted) await this.#beginStep(record, entry, result.actionId, step);
+		if (admitted && !job) await this.#beginStep(record, entry, result.actionId, step);
 		const { seen: _seen, ...shown } = step;
 		return { ...result, step: { ...shown, ...(admitted ? { started: true, next: STEP_RUNNING_NOTE } : {}) }, ...(reflexes === null ? {} : { reflexes }), ...(replaced === null ? {} : { replacedAction: replaced }) };
 	}
@@ -2996,7 +3017,7 @@ export class NativeToolRuntime {
 				}
 				return { ...first, entries };
 			},
-			stopped: () => !current(),
+			stopped: () => !current(), ownStop: blockingRun.ownStop,
 			interrupted,
 			// The fork that stopped this run ({reasonCode, message}), or null for danger: obtain ends with its code.
 			forkStop: () => blockingRun.forkStop,
@@ -3239,7 +3260,7 @@ export class NativeToolRuntime {
 		// The look after a leg takes the sample the server publishes with that leg's result, not one more collect.
 		let lastResult = null;
 		return {
-			eyeSearchState,
+			eyeSearchState, ownStop: blockingRun?.ownStop,
 			now: () => this.#stepNow(),
 			progress: (facts) => { blockingRun[label] = { step: steps, ...facts }; },
 			observe: async () => {
@@ -3864,6 +3885,7 @@ export class NativeToolRuntime {
 	}
 
 	async #disposeOnce(agentId, reason) {
+		this.#jobs.dispose(agentId);
 		this.#orders.disposing(agentId, [this.#stepRuns.get(agentId), this.#steps.get(agentId)], reason, FORGET_REASONS.test(String(reason)));
 		this.#obtainPlaced.get(agentId)?.approaches.splice(0);
 		this.#executionEpochs.set(agentId, this.#executionEpoch(agentId) + 1);
@@ -4300,50 +4322,6 @@ const MISSED_PLACES = 64;
 /** What a look-around asks: pitch and survey, and for a part turn its heading; where a full turn starts does not change what it sees. */
 function sweepKey(tool) {
 	return JSON.stringify([Math.round(tool.pitch / 15), tool.steps >= 4 ? 'full' : Math.round(tool.centerYaw / 45), tool.survey ?? null]);
-}
-
-/** The body's feet position in a live or test sample (live samples have no top-level position). */
-/** A gather step's own timeout, ended by gather's deadline (an obtain inside it passes only what is left of its own). */
-export function gatherStepTimeout(wantMs, deadlineAt, now = Date.now()) {
-	return Math.max(1_000, Math.min(wantMs, deadlineAt - now));
-}
-
-function gatherBodyAt(observation) {
-	const value = observation?.position ?? observation?.player?.position ?? observation?.player;
-	return value && [value.x, value.y, value.z].every(Number.isFinite) ? { x: value.x, y: value.y, z: value.z } : null;
-}
-
-/** Within a player's block reach (4.5 from the eye to the block centre). */
-function gatherInReach(body, block) {
-	return Math.hypot(block.x + 0.5 - body.x, block.y + 0.5 - (body.y + 1.62), block.z + 0.5 - body.z) <= 4.4;
-}
-
-/** Seen blocks of the wanted ids within radius; the same tree (within 2.5 of the last broken) first, then the nearest. */
-function gatherTarget(observation, wanted, radius, body, last, failed) {
-	const rows = [...(observation.blocks ?? []), ...(observation.world?.landmarks ?? observation.landmarks ?? []), ...(observation.routeMemory?.seenResources ?? [])];
-	const seen = new Map();
-	for (const row of rows) {
-		if (!wanted.has(row?.blockId) || ![row.x, row.y, row.z].every(Number.isSafeInteger)) continue;
-		const key = `${row.x},${row.y},${row.z}`;
-		if (failed.has(key) || seen.has(key)) continue;
-		if (Math.hypot(row.x + 0.5 - body.x, row.z + 0.5 - body.z) > radius) continue;
-		seen.set(key, { x: row.x, y: row.y, z: row.z, blockId: row.blockId });
-	}
-	const eye = { x: body.x, y: body.y + 1.62, z: body.z };
-	const distance = (block, from) => Math.hypot(block.x + 0.5 - from.x, block.y + 0.5 - from.y, block.z + 0.5 - from.z);
-	const sameTree = last === null ? [] : [...seen.values()].filter((block) => Math.hypot(block.x - last.x, block.z - last.z) <= 2.5 && Math.abs(block.y - last.y) <= 6);
-	const pool = sameTree.length ? sameTree : [...seen.values()];
-	return pool.sort((a, b) => distance(a, eye) - distance(b, eye))[0] ?? null;
-}
-
-/** Where to stand for a block: beside its column on the body's side, at the column's lowest seen wanted block (the trunk foot). */
-function gatherStand(observation, wanted, target, body) {
-	const rows = [...(observation.blocks ?? []), ...(observation.world?.landmarks ?? observation.landmarks ?? []), ...(observation.routeMemory?.seenResources ?? [])];
-	const footY = rows.filter((row) => wanted.has(row?.blockId) && row.x === target.x && row.z === target.z && Number.isSafeInteger(row.y))
-		.reduce((low, row) => Math.min(low, row.y), target.y);
-	const dx = body.x - (target.x + 0.5), dz = body.z - (target.z + 0.5);
-	const step = Math.abs(dx) >= Math.abs(dz) ? { x: Math.sign(dx) || 1, z: 0 } : { x: 0, z: Math.sign(dz) || 1 };
-	return { x: target.x + 0.5 + step.x, y: footY, z: target.z + 0.5 + step.z };
 }
 
 /**

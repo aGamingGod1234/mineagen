@@ -1,0 +1,234 @@
+import { randomUUID } from 'node:crypto';
+import { getSwitch } from './switches.mjs';
+import { actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
+import { nativeSteerInterruption } from './danger-lines.mjs';
+import { STALL_STOP_CODE } from './wake-filter.mjs';
+
+/**
+ * Background obtain and find (switch skills.backgroundJobs). The call starts the skill and returns RUNNING at once, so
+ * the model's turn can end and every later input reaches it: obtain and find used to hold the model's call for up to
+ * 15 minutes, and what happened meanwhile only reached it as a steer into that one call. The job runs on the same
+ * blocking run and body as before; its end wakes the model with the result the call would have returned.
+ *
+ * While it runs the body is the job's: reads, inspection and chat pass; fight, flee and escape stop it first, and
+ * cancelAction with its jobId stops it; any other body order is refused as NATIVE_ACTION_IN_PROGRESS, as a busy body
+ * is. A death or a new goal (the runtime's dispose) ends it with no wake.
+ *
+ * skills.modelOwnsJobStops: obtain's and find's own stops for a mob and for night no longer end the job. The model is
+ * woken once per episode with the fact (danger urgent, night ordinary) and the job goes on; the danger steer does not
+ * cut it either. Lava, air, low health and a reflex that held the body still end it.
+ */
+export const JOB_ENDED_EVENT = 'skill_job_ended';
+export const JOB_DANGER_EVENT = 'skill_job_danger';
+export const JOB_NIGHT_EVENT = 'skill_job_night';
+// The code the job ends with when an order of the model stopped it.
+export const JOB_STOPPED_CODE = 'JOB_STOPPED';
+const JOB_KINDS = new Set(['obtain', 'find']);
+// Calls that never move the body: they pass while a job runs.
+const READ_KINDS = new Set(['observe', 'inspect', 'capabilities', 'action_status', 'program_status', 'task_plan', 'notebook', 'query_memory', 'task_memory', 'reflexes']);
+// Orders that take the body for themselves: the job is stopped first, then they run as asked.
+const STOP_ACTIONS = new Set(['fight_target', 'flee_from', 'escape']);
+const STOP_KINDS = new Set(['action', 'start_action']);
+// A mob's hit ends these (find-search.mjs HIT_STOPS); a fall, lava or fire gives other codes.
+const HIT_STOPS = new Set(['TRAVEL_DAMAGED', 'NAVIGATION_DAMAGED', 'DAMAGE_TAKEN']);
+const MOB_STOPS = new Set(['HOSTILE_NEAR', 'BLAZE_EXPOSURE']);
+// Stops of one kind closer together than this are one episode, one wake. A night runs about 7 minutes of game time.
+export const EPISODE_GAP_MS = Object.freeze({ danger: 30_000, night: 300_000 });
+// Past this many mob stops the job stops for the next one as before: a mob it cannot shake is the model's to handle.
+export const MAX_DANGER_STOPS = 20;
+// How long a stop order waits for the job to hand back before the order is refused as still stopping.
+const STOP_WAIT_MS = 15_000;
+
+const codedError = (code, message) => Object.assign(new Error(message), { code });
+
+/** The mob stops the model owns with skills.modelOwnsJobStops on: a hostile near, a mob's hit, a blaze in sight. */
+export function mobStop(code, message = '') {
+	return MOB_STOPS.has(code) || HIT_STOPS.has(code) && /\bmob\b/.test(String(message ?? ''));
+}
+
+export class SkillJobs {
+	#deps;
+	#jobs = new Map();
+
+	/**
+	 * deps: blockingRun(record, operation), epoch(agentId), latest(agentId) (the latest observation entry), steps (the
+	 * runtime's foreground step map), orders (order-ledger.mjs), action(agentId) (the running body action), cancel(record,
+	 * actionId, by), interrupt(agentId, options) (interruptBlockingTool), disarm(agentId), workStarted(record, kind,
+	 * options), onEvent(record, event), now(), trace(event, fields).
+	 */
+	constructor(deps) { this.#deps = deps; }
+
+	/** The running job of this agent, or null. */
+	running(agentId) { return this.#jobs.get(agentId) ?? null; }
+
+	/** True while a job holds this foreground step entry (the do_step that started it). */
+	holds(entry) {
+		if (entry == null) return false;
+		for (const job of this.#jobs.values()) if (job.entry === entry) return true;
+		return false;
+	}
+
+	/**
+	 * Runs obtain or find (operation(run) on a blocking run). Off, or for a habit's own obtain (it reads the result), this
+	 * is the blocking call as before. On, the job starts and the call returns RUNNING unless the job ended at once.
+	 */
+	async start(request, record, tool, operation) {
+		const deps = this.#deps;
+		if (!getSwitch('skills.backgroundJobs').value || !JOB_KINDS.has(tool.kind) || request.habitTurned === true) return deps.blockingRun(record, operation);
+		const owns = getSwitch('skills.modelOwnsJobStops').value === true;
+		const { agentId } = record;
+		const { timeoutMs: _timeoutMs, within: _within, ...target } = tool.arguments ?? {};
+		const step = deps.steps.get(agentId);
+		const job = { jobId: `job-${randomUUID().slice(0, 8)}`, verb: tool.kind, target, tool, record, goalRevision: record.goalRevision,
+			entry: step?.goalRevision === record.goalRevision ? step : null, owns, settled: false, returned: false, disposed: false,
+			stoppedBy: null, result: undefined, error: undefined, dangerStops: 0, lastStop: {}, released: false, release: null };
+		// The job's own lease: the call's lease ends with the RUNNING receipt.
+		job.release = deps.workStarted(record, 'action', { timeoutMs: actionLeaseTimeoutMs(requestedActionTimeoutMs(tool)) });
+		// A danger steer armed for the next blocking tool was meant to cut it; with the model owning the stops it is woken instead.
+		if (owns) deps.disarm(agentId);
+		this.#jobs.set(agentId, job);
+		job.done = deps.blockingRun(record, (run) => {
+			job.run = run;
+			if (owns) run.ownStop = (kind, fact, code = null, message = '') => this.#ownStop(job, kind, fact, code, message);
+			return operation(run);
+		}).then((result) => { job.result = result; }, (error) => { job.error = error; }).then(() => this.#ended(job))
+			.catch((error) => deps.trace('skill_job_wake_failed', { agentId, jobId: job.jobId, code: error?.code ?? 'SKILL_JOB_WAKE_FAILED' }));
+		// One turn of the event loop: a job that ends at once (refused, nothing to do, danger already armed) returns its result.
+		await new Promise((resolve) => setImmediate(resolve));
+		if (job.settled) {
+			if (job.error !== undefined) throw job.error;
+			return job.result;
+		}
+		job.returned = true;
+		deps.trace('skill_job_started', { agentId, goalRevision: record.goalRevision, jobId: job.jobId, verb: job.verb, ownsStops: owns });
+		return { state: 'RUNNING', reasonCode: 'JOB_STARTED', jobId: job.jobId, verb: job.verb, target,
+			message: `${job.verb} runs on as background job ${job.jobId}: end your turn; its end wakes you with its result`
+				+ (owns ? ', and a mob or nightfall wakes you while it runs on' : '')
+				+ `. cancelAction ${job.jobId} stops it; fight, flee and escape stop it first; other body orders wait for its end.` };
+	}
+
+	/**
+	 * A call while a job runs. Null: it passes. { result }: answered here (a cancel of the job). { stoppedJob }: the job
+	 * was stopped and the call runs on. Throws NATIVE_ACTION_IN_PROGRESS for any other body order. Synchronous unless it stops.
+	 */
+	gate(request, record) {
+		const job = this.#jobs.get(record.agentId);
+		if (job === undefined) return null;
+		const tool = request.tool;
+		const stops = STOP_KINDS.has(tool.kind) && STOP_ACTIONS.has(tool.actionType);
+		if (tool.kind === 'cancel_action') {
+			const leg = this.#deps.action(record.agentId);
+			if (tool.actionId === job.jobId || (leg !== undefined && tool.actionId === leg.actionId && leg.engineActionId === undefined)) {
+				return this.#stop(job, 'model').then((stopped) => ({ result: { state: 'CANCELLED', reasonCode: 'JOB_CANCELLED', jobId: job.jobId, job: stopped } }));
+			}
+		}
+		if (stops) return this.#stop(job, tool.actionType).then((stopped) => ({ stoppedJob: stopped }));
+		if (tool.step === undefined && (READ_KINDS.has(tool.kind) || tool.kind === 'action' && tool.actionType === 'chat')) return null;
+		throw codedError('NATIVE_ACTION_IN_PROGRESS', `Background ${job.verb} job ${job.jobId} owns the body: end your turn and its end wakes you, `
+			+ `or cancelAction ${job.jobId} to stop it; fight, flee and escape stop it themselves`);
+	}
+
+	/** A turn is starting for this wake. With the stops not the model's, danger cuts the job as the danger steer cuts a blocking call. */
+	wakeStarted(agentId, request) {
+		const job = this.#jobs.get(agentId);
+		if (job === undefined || job.owns || job.settled || nativeSteerInterruption(request) !== 'danger') return false;
+		return this.#deps.interrupt(agentId);
+	}
+
+	/** The lifecycle ended (death, a new goal, a disconnect): the job ends with it, with no wake. */
+	dispose(agentId) {
+		const job = this.#jobs.get(agentId);
+		if (job === undefined) return;
+		job.disposed = true;
+		this.#release(job);
+		this.#jobs.delete(agentId);
+	}
+
+	#release(job) {
+		if (job.released) return;
+		job.released = true;
+		try { job.release?.(); } catch { /* the lease is the supervisor's to end */ }
+	}
+
+	async #stop(job, by) {
+		job.stoppedBy ??= by;
+		const { agentId } = job.record;
+		const leg = this.#deps.action(agentId);
+		this.#deps.interrupt(agentId, { forkStop: { reasonCode: JOB_STOPPED_CODE, message: `stopped by ${by}` } });
+		// The leg in flight is ended too: the order replaces it.
+		if (leg !== undefined && leg.engineActionId === undefined && leg.goalRevision === job.goalRevision) {
+			try { await this.#deps.cancel(job.record, leg.actionId, by === 'model' ? 'model' : null); } catch { /* it ended on its own */ }
+		}
+		let timer = null;
+		const settled = await Promise.race([job.done.then(() => true), new Promise((resolve) => { timer = setTimeout(() => resolve(false), STOP_WAIT_MS); timer.unref?.(); })]);
+		clearTimeout(timer);
+		if (!settled) throw codedError('NATIVE_ACTION_IN_PROGRESS', `Background ${job.verb} job ${job.jobId} is still stopping; call again in a moment`);
+		// A leg the stop left running (the runtime keeps one an interruption caught in flight) is cancelled as well.
+		const kept = job.result?.running?.actionId ?? (job.result?.state === 'RUNNING' ? job.result.actionId : undefined);
+		if (typeof kept === 'string' && this.#deps.action(agentId)?.actionId === kept) {
+			try { await this.#deps.cancel(job.record, kept, by === 'model' ? 'model' : null); } catch { /* it ended on its own */ }
+		}
+		return { jobId: job.jobId, verb: job.verb, target: job.target, result: this.#shown(job) };
+	}
+
+	#shown(job) {
+		if (job.error === undefined) return job.result;
+		return { state: 'FAILED', reasonCode: job.error?.code ?? 'JOB_ERROR', message: String(job.error?.message ?? job.error).slice(0, 300) };
+	}
+
+	async #ended(job) {
+		job.settled = true;
+		this.#release(job);
+		const { agentId } = job.record;
+		if (this.#jobs.get(agentId) === job) this.#jobs.delete(agentId);
+		// Ended before the call returned: the call itself hands the result back.
+		if (!job.returned) return;
+		const deps = this.#deps;
+		if (job.entry !== null && deps.steps.get(agentId) === job.entry) deps.steps.delete(agentId);
+		if (job.entry?.orderId != null) deps.orders.end(agentId, job.entry.orderId, job.error === undefined ? { result: job.result } : { error: job.error });
+		let result = this.#shown(job);
+		deps.trace('skill_job_ended', { agentId, goalRevision: job.goalRevision, jobId: job.jobId, verb: job.verb, state: result?.state ?? null, reasonCode: result?.reasonCode ?? null,
+			...(job.stoppedBy === null ? {} : { stoppedBy: job.stoppedBy }), ...(job.disposed ? { disposed: true } : {}) });
+		// The order that stopped it reports the stop; a dead body or a new goal has no one to report to.
+		if (job.disposed || job.stoppedBy !== null || deps.latest(agentId)?.goalRevision !== job.goalRevision) return;
+		// A stalled search's leg still running (step-wake-routing.mjs stops it): ended here, as the blocking call's caller did.
+		if (result?.reasonCode === STALL_STOP_CODE && typeof result.running?.actionId === 'string') {
+			const { running, ...rest } = result;
+			let cancelled;
+			try { cancelled = await deps.cancel(job.record, running.actionId, null); } catch (error) { cancelled = { state: 'FAILED', reasonCode: error?.code ?? 'ACTION_ERROR' }; }
+			result = cancelled?.state === 'CANCELLED' ? { ...rest, stoppedLeg: { actionId: running.actionId, cancel: 'CANCELLED' } }
+				: { ...result, stoppedLeg: { actionId: running.actionId, cancel: cancelled?.state ?? null } };
+		}
+		this.#notify(job, JOB_ENDED_EVENT, 'ordinary', { state: result?.state ?? 'FAILED', result });
+	}
+
+	/** An own stop the model owns: wakes it once per episode and tells the skill to go on (true), or false to stop as before. */
+	#ownStop(job, kind, fact, code, message) {
+		if (job.settled || job.stoppedBy !== null || !['danger', 'night'].includes(kind)) return false;
+		if (kind === 'danger') {
+			if (!mobStop(code, message) || job.dangerStops >= MAX_DANGER_STOPS) return false;
+			job.dangerStops += 1;
+		}
+		const now = this.#deps.now();
+		const last = job.lastStop[kind];
+		job.lastStop[kind] = now;
+		if (last !== undefined && now - last < EPISODE_GAP_MS[kind]) return true;
+		const line = String(fact ?? kind).slice(0, 200);
+		this.#deps.trace('skill_job_own_stop', { agentId: job.record.agentId, goalRevision: job.goalRevision, jobId: job.jobId, kind, code });
+		this.#notify(job, kind === 'danger' ? JOB_DANGER_EVENT : JOB_NIGHT_EVENT, kind === 'danger' ? 'urgent' : 'ordinary', { state: 'RUNNING',
+			stop: `${line}; the ${job.verb} job keeps running: cancelAction ${job.jobId}, fight, flee or escape stop it, or let it run` });
+		return true;
+	}
+
+	#notify(job, event, priority, fields) {
+		const { agentId } = job.record;
+		const latest = this.#deps.latest(agentId);
+		if (latest?.goalRevision !== job.goalRevision) return;
+		const trace = (error) => this.#deps.trace('skill_job_wake_failed', { agentId, jobId: job.jobId, code: error?.code ?? 'SKILL_JOB_WAKE_FAILED' });
+		try {
+			Promise.resolve(this.#deps.onEvent(job.record, { event, trigger: event, priority, goalRevision: job.goalRevision, tool: job.tool,
+				job: { jobId: job.jobId, verb: job.verb, target: job.target, ...fields },
+				observation: structuredClone(latest.observation), eventSequence: latest.eventSequence })).catch(trace);
+		} catch (error) { trace(error); }
+	}
+}
