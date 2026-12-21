@@ -486,6 +486,32 @@ test('provider catalog aggregation settles failures and promotes a restored prov
 	await router.stop();
 });
 
+test('a Codex route refusal at startup schedules no recovery probe: the setting is read once', async () => {
+	const services = Object.fromEntries(['codex', 'claude'].map((provider) => [provider, new FakeService(provider)]));
+	let starts = 0;
+	services.codex.start = async () => { starts += 1; throw Object.assign(new Error('Codex launch refused: no relay setting'), { code: 'CODEX_ROUTE_REFUSED' }); };
+	const router = new ProviderService(services, { now: () => 10_000 });
+	try {
+		await router.start(['codex']);
+		const recovery = router.recoverySnapshot().find(({ provider }) => provider === 'codex');
+		assert.equal(recovery.state, 'degraded');
+		assert.equal(recovery.failureCode, 'CODEX_ROUTE_REFUSED');
+		assert.equal(recovery.nextProbeAtEpochMs, null);
+		assert.equal(starts, 1);
+	} finally {
+		await router.stop();
+	}
+	// Any other startup failure still gets its bounded retry.
+	services.codex.start = async () => { throw Object.assign(new Error('timed out'), { code: 'REQUEST_TIMEOUT' }); };
+	const retrying = new ProviderService(services, { now: () => 10_000 });
+	try {
+		await retrying.start(['codex']);
+		assert.equal(retrying.recoverySnapshot().find(({ provider }) => provider === 'codex').nextProbeAtEpochMs, 11_000);
+	} finally {
+		await retrying.stop();
+	}
+});
+
 test('builtin catalog discovery remains degraded with a bounded retry deadline', async () => {
 	const services = Object.fromEntries(['codex', 'claude'].map((provider) => [provider, new FakeService(provider)]));
 	services.codex.catalog.stale = true;

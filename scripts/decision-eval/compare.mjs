@@ -5,7 +5,7 @@
 //        [--confirm-candidate <run.json> --confirm-baseline <run.json>] [--out <dir>] [--judge auto|off]
 //        [--judge-provider claude|codex] [--judge-model <id>] [--judge-effort <level>] [--judge-cache <file>]
 //        [--judge-max-usd 5] [--spot-check 12] [--no-validate] [--confirm-manifest <file>] [--confirm-samples 3]
-//        [--screen-manifest <file>]
+//        [--screen-manifest <file>] [--direct-sign-in]
 //
 // Exit codes: 0 PASS, 1 FAIL, 3 INCONCLUSIVE (re-ask the listed cases with --confirm-*), 2 usage or input error.
 // Run files may repeat (--candidate a.json --candidate b.json) and merge. Confirm runs must hold FRESH samples only:
@@ -15,6 +15,7 @@
 // confirmation, paired or candidate-only) passes evidence.mjs validateEvidence: rows and declarations must name corpus
 // cases and declared identities, and declared samples without a row are missing. Missing evidence stays INCONCLUSIVE.
 // --judge off is predicate-only mode: only hard predicate decisions are graded, the rest stays ungraded (diagnostic only).
+// A Codex judge goes through the relay named in the Codex config or is refused; --direct-sign-in lets it use Codex's own sign-in.
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -44,12 +45,29 @@ export function parseArgs(argv) {
 		const arg = argv[i];
 		if (!arg.startsWith('--')) throw new Error(`unexpected argument ${arg}`);
 		const key = arg.slice(2);
-		if (key === 'no-validate' || key === 'help' || key === 'allow-same-family-judge') { options[key] = true; continue; }
+		if (key === 'no-validate' || key === 'help' || key === 'allow-same-family-judge' || key === 'direct-sign-in') { options[key] = true; continue; }
 		const value = argv[++i];
 		if (value === undefined) throw new Error(`${arg} needs a value`);
 		if (REPEATABLE.has(key)) (options[key] ??= []).push(value); else options[key] = value;
 	}
 	return options;
+}
+
+// One judge per player family, made on first use. A Codex judge with no relay is refused when it is made.
+function judgeFor(family, options, judges) {
+	if (!judges.has(family)) {
+		const judgeConcurrency = options['judge-concurrency'] !== undefined ? Number(options['judge-concurrency']) : undefined;
+		judges.set(family, createJudge({ playerProvider: family, cacheFile: options['judge-cache'],
+			maxSpendUsd: Number(options['judge-max-usd']), directSignIn: options['direct-sign-in'] === true,
+			refusalHint: 'Or pass --judge off to grade only the hard predicates, with no judge.',
+			...(Number.isSafeInteger(judgeConcurrency) && judgeConcurrency > 0 ? { concurrency: judgeConcurrency } : {}),
+			overrides: { ...(options['judge-provider'] ? { provider: options['judge-provider'] } : {}), ...(options['judge-model'] ? { model: options['judge-model'] } : {}),
+				...(options['judge-effort'] ? { effort: options['judge-effort'] } : {}),
+				...((options['allow-same-family-judge'] || process.env.AA_JUDGE_ALLOW_SAME_FAMILY === '1') ? { allowSameFamily: true } : {}) } }));
+		const route = judges.get(family).route;
+		if (route) process.stderr.write(`${route.line}\n`);
+	}
+	return judges.get(family);
 }
 
 // Grades exactly the validated rows of one stage (evidenceSamples refuses anything validateEvidence did not return).
@@ -66,17 +84,7 @@ async function gradeEvidence(caseById, evidence, options, judges) {
 	}
 	const rows = [];
 	for (const [family, { provider, samples }] of byProvider) {
-		let judge = null;
-		if (options.judge !== 'off') {
-			const judgeConcurrency = options['judge-concurrency'] !== undefined ? Number(options['judge-concurrency']) : undefined;
-			if (!judges.has(family)) judges.set(family, createJudge({ playerProvider: provider, cacheFile: options['judge-cache'],
-				maxSpendUsd: Number(options['judge-max-usd']),
-				...(Number.isSafeInteger(judgeConcurrency) && judgeConcurrency > 0 ? { concurrency: judgeConcurrency } : {}),
-				overrides: { ...(options['judge-provider'] ? { provider: options['judge-provider'] } : {}), ...(options['judge-model'] ? { model: options['judge-model'] } : {}),
-					...(options['judge-effort'] ? { effort: options['judge-effort'] } : {}),
-					...((options['allow-same-family-judge'] || process.env.AA_JUDGE_ALLOW_SAME_FAMILY === '1') ? { allowSameFamily: true } : {}) } }));
-			judge = judges.get(family);
-		}
+		const judge = options.judge === 'off' ? null : judgeFor(provider, options, judges);
 		const { graded } = await gradeSamples(caseById, samples, { judge });
 		rows.push(...graded);
 	}
@@ -132,6 +140,10 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
 		confirmEvidence = confirmCheck.evidence;
 	}
 	const judges = new Map();
+	// Every judge either stage needs is made before any grading, so a refused Codex judge stops the run before another judge spends.
+	if (options.judge !== 'off') for (const evidence of [screen, confirmEvidence].filter(Boolean)) {
+		for (const samples of Object.values(evidenceSamples(evidence))) for (const sample of samples) judgeFor(sample.provider ?? 'claude', options, judges);
+	}
 	const graded = await gradeEvidence(caseById, screen, options, judges);
 	const comparison = compareCases(evidenceCaseRows(screen, graded));
 	// Completeness (errored and ungraded samples) is measured on the graded case rows, both arms together.

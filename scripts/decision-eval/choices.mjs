@@ -4,7 +4,7 @@
 //
 //   node scripts/decision-eval/choices.mjs --cases <file|dir> --run sol=<run.json> --run claude=<run.json> --out <dir>
 //     [--classifier claude:claude-opus-5-5:medium --classifier codex:gpt-6.1-sol:medium] [--max-usd 20] [--min-moments 20]
-//     [--cache-file <judge-cache.jsonl>] [--concurrency 4]
+//     [--cache-file <judge-cache.jsonl>] [--concurrency 4] [--direct-sign-in]
 //
 // Both classifiers label every answer, blind to the model and to which options are acceptable. Writes <out>/choices.json
 // (every answer's labels and verdict, and the summaries) and <out>/choices.md.
@@ -25,7 +25,7 @@ export function parseClassifier(text) {
 	return { provider, model, effort };
 }
 
-export async function scoreChoices({ cases, runs, classifiers, invoke, cacheFile = null, maxUsd = 20, concurrency = 8, minMoments = 20 }) {
+export async function scoreChoices({ cases, runs, classifiers, invoke, cacheFile = null, maxUsd = 20, concurrency = 8, minMoments = 20, directSignIn = false, log = () => {} }) {
 	const choiceCases = cases.filter(c => c.expect?.choices);
 	const caseById = new Map(choiceCases.map(c => [c.id, c]));
 	const models = Object.keys(runs);
@@ -44,9 +44,12 @@ export async function scoreChoices({ cases, runs, classifiers, invoke, cacheFile
 		else byCase.set(a.caseDef.id, [a]);
 	}
 	const groups = [...byCase.values()];
+	// Every classifier is built before any call, so a Codex classifier with no relay is refused before the other spends.
+	const judges = classifiers.map(config => createJudge({ playerProvider: config.provider === 'claude' ? 'codex' : 'claude', overrides: { ...config }, task: choiceTask(),
+		cacheFile, maxSpendUsd: maxUsd, concurrency, directSignIn, ...(invoke ? { invoke } : {}) }));
+	for (const judge of judges) if (judge.route) log(judge.route.line);
 	const ledgers = await Promise.all(classifiers.map(async (config, idx) => {
-		const other = config.provider === 'claude' ? 'codex' : 'claude';
-		const judge = createJudge({ playerProvider: other, overrides: { ...config }, task: choiceTask(), cacheFile, maxSpendUsd: maxUsd, concurrency, ...(invoke ? { invoke } : {}) });
+		const judge = judges[idx];
 		await Promise.all(groups.map(async group => {
 			try {
 				const rows = await judge(group[0].caseDef, group.map(a => a.sample));
@@ -93,6 +96,7 @@ async function main() {
 	const { values: args } = parseArgs({ options: {
 		cases: { type: 'string', multiple: true }, run: { type: 'string', multiple: true }, out: { type: 'string' }, classifier: { type: 'string', multiple: true },
 		'max-usd': { type: 'string', default: '20' }, 'min-moments': { type: 'string', default: '20' }, 'cache-file': { type: 'string' }, concurrency: { type: 'string', default: '8' },
+		'direct-sign-in': { type: 'boolean', default: false },
 	} });
 	if (!args.cases?.length || !args.run?.length || !args.out) { console.error('usage: choices.mjs --cases <file|dir> --run a=<run.json> --run b=<run.json> --out <dir>'); process.exit(2); }
 	const cases = (await Promise.all(args.cases.map(c => loadCases(c)))).flat();
@@ -100,7 +104,8 @@ async function main() {
 	for (const spec of args.run) { const [name, file] = spec.split('='); runs[name] = (await loadRun(file)).samples; }
 	const result = await scoreChoices({ cases, runs, classifiers: (args.classifier ?? DEFAULT_CLASSIFIERS).map(parseClassifier),
 		cacheFile: args['cache-file'] ?? path.join(os.homedir(), '.cache', 'arena-decision-eval', 'choice-cache.jsonl'),
-		maxUsd: Number(args['max-usd']), concurrency: Number(args.concurrency), minMoments: Number(args['min-moments']) });
+		maxUsd: Number(args['max-usd']), concurrency: Number(args.concurrency), minMoments: Number(args['min-moments']),
+		directSignIn: args['direct-sign-in'], log: line => console.error(line) });
 	await mkdir(args.out, { recursive: true });
 	await writeFile(path.join(args.out, 'choices.json'), JSON.stringify(result, null, 1));
 	await writeFile(path.join(args.out, 'choices.md'), choicesMarkdown(result));

@@ -84,6 +84,8 @@ export async function prepareCodex(env = process.env, { exec = execFileSync, pla
 		await copyFile(env.CODEX_AUTH_FILE, path.join(home, 'auth.json'));
 		await chmod(path.join(home, 'auth.json'), 0o600);
 		env.CODEX_HOME = home;
+		// A chosen sign-in, copied on purpose: the game may go without a relay (a relay that is set still passes through).
+		env.MINEAGEN_CODEX_ROUTE ||= 'direct';
 	}
 	for (const key of ['OPENAI_API_KEY', 'CODEX_API_KEY']) delete env[key];
 	const sentHash = env.CODEX_AUTH_FILE ? await sha256(env.CODEX_AUTH_FILE) : null;

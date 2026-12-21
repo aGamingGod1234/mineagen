@@ -5,7 +5,7 @@
 //   node scripts/decision-eval/tier1.mjs [--build <checkout|commit>] [--samples 3] [--sample-offset 0]
 //        [--wording production|fresh-question|fresh|choose] [--out <dir>] [--baseline <file>] [--write-baseline]
 //        [--concurrency 24] [--cache-dir <dir>] [--judge-provider claude|codex] [--judge-model <id>]
-//        [--judge-effort <level>] [--judge-max-usd 20] [--keep-worktrees]
+//        [--judge-effort <level>] [--judge-max-usd 20] [--keep-worktrees] [--direct-sign-in]
 //
 // The cases are the families named in tier1.json, read from the private archive (ARENA_PRIVATE_INPUTS). Each build
 // renders every case with its own production code (run.mjs), the play model answers --samples times per case, and
@@ -34,7 +34,7 @@ const { values: args } = parseArgs({
 	options: {
 		build: { type: 'string', default: harnessRoot }, samples: { type: 'string', default: String(config.samples) }, 'sample-offset': { type: 'string', default: '0' },
 		wording: { type: 'string', default: 'production' }, out: { type: 'string' }, baseline: { type: 'string', default: path.join(here, 'tier1-baseline.json') },
-		'write-baseline': { type: 'boolean', default: false }, concurrency: { type: 'string', default: '24' }, 'cache-dir': { type: 'string' },
+		'write-baseline': { type: 'boolean', default: false }, 'direct-sign-in': { type: 'boolean', default: false }, concurrency: { type: 'string', default: '24' }, 'cache-dir': { type: 'string' },
 		'judge-provider': { type: 'string' }, 'judge-model': { type: 'string' }, 'judge-effort': { type: 'string' }, 'judge-max-usd': { type: 'string', default: '20' },
 		'keep-worktrees': { type: 'boolean', default: false }, help: { type: 'boolean', default: false },
 	},
@@ -70,11 +70,16 @@ try {
 	const started = performance.now();
 	const build = await resolveBuild(args.build, 'tier1', { harnessRoot, temporary });
 	say(`build ${build.commit.slice(0, 12)} (${build.temporary ? 'temporary worktree' : build.root}); ${cases.length} cases x ${samples} samples, ${config.profile.provider} ${config.profile.model} ${config.profile.effort}, wording ${args.wording}`);
+	// The judge is built before any player call, so a Codex judge with no relay is refused before anything spends.
+	const judge = createJudge({ playerProvider: config.profile.provider, cacheFile: path.join(cacheDir, 'judge-cache.jsonl'), maxSpendUsd: Number(args['judge-max-usd']),
+		directSignIn: args['direct-sign-in'],
+		overrides: { ...(args['judge-provider'] ? { provider: args['judge-provider'] } : {}), ...(args['judge-model'] ? { model: args['judge-model'] } : {}), ...(args['judge-effort'] ? { effort: args['judge-effort'] } : {}) } });
+	if (judge.route) say(judge.route.line);
 	const runFile = path.join(out, 'run.json');
 	const runArgs = [path.join(build.root, RUNNER_SCRIPT), ...corpus.flatMap((entry) => ['--cases', entry]), '--split', 'train', '--ids', [...caseById.keys()].join(','),
 		'--samples', String(samples), '--sample-offset', String(sampleOffset), '--concurrency', String(concurrency),
 		'--provider', config.profile.provider, '--model', config.profile.model, '--effort', config.profile.effort, '--wording', args.wording,
-		'--cache-dir', cacheDir, '--out', runFile];
+		'--cache-dir', cacheDir, '--out', runFile, ...(args['direct-sign-in'] ? ['--direct-sign-in'] : [])];
 	const code = await new Promise((resolve) => {
 		const child = spawn(process.execPath, runArgs, { cwd: build.root, stdio: ['ignore', 'ignore', 'pipe'] });
 		let buffered = '';
@@ -91,8 +96,6 @@ try {
 	const run = await loadRun(runFile);
 	const summary = run.runs[0]?.summary ?? {};
 	if (summary.renderErrors?.length) say(`render errors: ${summary.renderErrors.map((e) => `${e.caseId} ${e.code}`).join(', ')}`);
-	const judge = createJudge({ playerProvider: config.profile.provider, cacheFile: path.join(cacheDir, 'judge-cache.jsonl'), maxSpendUsd: Number(args['judge-max-usd']),
-		overrides: { ...(args['judge-provider'] ? { provider: args['judge-provider'] } : {}), ...(args['judge-model'] ? { model: args['judge-model'] } : {}), ...(args['judge-effort'] ? { effort: args['judge-effort'] } : {}) } });
 	const { graded } = await gradeSamples(caseById, run.samples, { judge });
 	await writeFile(path.join(out, 'graded-samples.jsonl'), graded.map(({ sample, grade }) => JSON.stringify({ caseId: sample.caseId, family: sample.family, sample: sample.sample,
 		calls: (sample.calls ?? []).map((call) => ({ tool: call.name, args: call.args, normalizeError: call.normalizeError ?? null })), grade: { verdict: grade.verdict, source: grade.source, reason: grade.reason } })).join('\n') + '\n');

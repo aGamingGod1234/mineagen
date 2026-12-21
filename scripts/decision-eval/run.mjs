@@ -22,6 +22,8 @@ const USAGE = `Usage: node scripts/decision-eval/run.mjs --cases <file|dir> [opt
   --samples <n>                 samples per case (default 3)
   --concurrency <n>             provider calls in flight (default 16)
   --provider claude|codex  play provider (default claude)
+  --direct-sign-in              codex only: allow a run with no relay setting, straight to the provider on the operator's
+                                copied sign-in (refused without it; the run prints and records the route it took)
   --model <id>                  play model (default claude-opus-5-5)
   --effort <level>              reasoning effort (default low, the gameplay profile)
   --out <file.json>             run file; samples also stream to <file>.jsonl
@@ -54,7 +56,7 @@ const { values: args } = parseArgs({
 		out: { type: 'string' }, 'expect-fixture-sha256': { type: 'string' }, 'max-calls': { type: 'string' }, probe: { type: 'boolean', default: false }, 'budget-usd': { type: 'string' }, 'budget-ledger': { type: 'string' }, 'cache-epoch': { type: 'string', default: '1' },
 		root: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, help: { type: 'boolean', default: false },
 		'sample-offset': { type: 'string', default: '0' }, 'cache-dir': { type: 'string' }, 'import-cache': { type: 'string' }, 'import-runtime': { type: 'string' }, 'random-view-id': { type: 'boolean', default: false }, 'cache-report': { type: 'boolean', default: false },
-		wording: { type: 'string', default: 'production' },
+		wording: { type: 'string', default: 'production' }, 'direct-sign-in': { type: 'boolean', default: false },
 	},
 });
 if (args.help || !args.cases?.length) { console.log(USAGE); process.exit(args.help ? 0 : 2); }
@@ -72,6 +74,17 @@ const model = args.model ?? (provider === 'codex' ? null : runner.DEFAULT_PLAY_P
 // The fake provider renders exactly what a Claude session would receive.
 const renderProvider = fakeProvider !== null ? 'claude' : provider;
 if (model === null) { console.error('--model is required for codex'); process.exit(2); }
+// The isolated Codex home drops the operator's own provider setting, so the route is read here and copied in; a run with
+// none is refused unless --direct-sign-in says to go straight to the provider. Printed before anything is spent.
+const { codexRoute, describeCodexRoute } = await source('codex-route.mjs');
+const codexRouteTaken = provider !== 'codex' || fakeProvider !== null ? null : args['direct-sign-in'] ? { kind: 'direct' } : codexRoute();
+if (codexRouteTaken !== null) {
+	if (codexRouteTaken.kind === 'none' && !args['dry-run'] && !args['cache-report']) {
+		console.error(`Codex run refused: no relay setting (${codexRouteTaken.reason}). Name a model_provider or openai_base_url in the Codex config, or pass --direct-sign-in to use the copied sign-in.`);
+		process.exit(2);
+	}
+	console.error(`Codex route: ${describeCodexRoute(codexRouteTaken)}`);
+}
 const effort = args.effort;
 const budgetUsd = args['budget-usd'] === undefined ? Infinity : Number(args['budget-usd']);
 if (!(budgetUsd > 0) || Number.isNaN(budgetUsd)) { console.error('--budget-usd must be a positive number'); process.exit(2); }
@@ -299,6 +312,8 @@ if (!args['dry-run'] && renders.size === 0 && args['cache-report']) {
 	console.log(JSON.stringify({ cached: 0, missing: 0, missingFirst: 0, sampleCounts: Object.fromEntries(sampleCounts), cacheBuildKey, build }));
 	process.exit(0);
 }
+// True when the adapter found the route in the private Codex config Codex started on; null when Codex never started.
+let codexRouteCheck = null;
 if (!args['dry-run'] && renders.size > 0) {
 	// Sample-major order spreads each case's samples across the run, so later samples find the wake in the prompt cache.
 	const tasks = [];
@@ -323,8 +338,15 @@ if (!args['dry-run'] && renders.size > 0) {
 	results.push(...cachedResults);
 	const adapter = fakeProvider !== null ? { provider: 'fake', model, effort, async start() {}, async stop() {} } : provider === 'claude'
 		? runner.createClaudeAdapter({ model, effort, root: runRoot, viewSession })
-		: runner.createCodexAdapter({ model, effort, root: runRoot, viewSession });
+		: runner.createCodexAdapter({ model, effort, root: runRoot, viewSession, route: codexRouteTaken });
 	if (tasks.length > 0) await adapter.start();
+	codexRouteCheck = adapter.routeCheck ?? null;
+	// The adapter's own route is the one Codex runs on: a run that printed one route and started on another stops here.
+	if (tasks.length > 0 && codexRouteTaken !== null && adapter.route?.kind !== codexRouteTaken.kind) {
+		await adapter.stop();
+		console.error(`Codex run refused: the route printed (${codexRouteTaken.kind}) is not the one Codex started on (${adapter.route?.kind ?? 'none'}).`);
+		process.exit(2);
+	}
 	let done = 0;
 	if (cacheDir !== null) await mkdir(path.join(cacheDir, cacheBuildKey.slice(0, 24)), { recursive: true });
 	if (tasks.length > 0) try {
@@ -395,7 +417,8 @@ const summary = {
 const run = {
 	schemaVersion: DECISION_EVAL_SCHEMA_VERSION, kind: 'decision-eval-run', startedAt, finishedAt: new Date().toISOString(), build,
 	config: { provider, model, effort, wording: args.wording, samples, sampleCounts: Object.fromEntries(sampleCounts), concurrency, split: args.split, quick: args.quick, casesPaths: files, casesSha256: setSha256, dryRun: args['dry-run'], budgetUsd: Number.isFinite(budgetUsd) ? budgetUsd : null, budgetLedger, maxCalls, probe: args.probe, runtime, cacheEpoch: args['cache-epoch'],
-		sampleOffset, viewSession: viewSession === null ? 'random' : 'eval-fixed', cacheBuildKey },
+		sampleOffset, viewSession: viewSession === null ? 'random' : 'eval-fixed', cacheBuildKey,
+		...(codexRouteTaken === null ? {} : { codexRoute: { kind: codexRouteTaken.kind, description: describeCodexRoute(codexRouteTaken), checked: codexRouteCheck } }) },
 	renders: Object.fromEntries([...renders].map(([id, value]) => [id, { inputSha256: value.inputSha256, encodedSha256: value.encodedSha256, inputBytes: value.inputBytes, encodedBytes: value.encodedBytes, trigger: value.trigger, replay: value.replay, ...(value.triggerMismatch ? { triggerMismatch: value.triggerMismatch } : {}) }])),
 	results, summary,
 };

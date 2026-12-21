@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -181,7 +181,8 @@ test('P2-3: candidate-only comparisons need the same coverage; an outage or ungr
 		const small = [synthCase({ id: 'a0', family: 'fa' })];
 		const casesFile = await write('small.json', small);
 		const sample = (s, opts) => ({ ...row('c0', s, opts), caseId: 'a0', family: 'fa' });
-		const absolute = (file, out, judge = 'auto') => run(['--cases', casesFile, '--candidate', file, '--out', path.join(root, out), '--judge', judge, '--spot-check', '0']);
+		// A Claude player gets a Codex judge, which needs a relay or --direct-sign-in even when no answer reaches it.
+		const absolute = (file, out, judge = 'auto') => run(['--cases', casesFile, '--candidate', file, '--out', path.join(root, out), '--judge', judge, '--spot-check', '0', '--direct-sign-in']);
 		const outage = await absolute(await write('down.json', native([0, 1, 2].map((s) => sample(s, { error: true })), ['a0'])), 'down');
 		assert.equal(outage.code, 3, outage.stderr);
 		assert.equal((await report(root, 'down')).verdict, 'INCONCLUSIVE');
@@ -193,6 +194,46 @@ test('P2-3: candidate-only comparisons need the same coverage; an outage or ungr
 			'--out', path.join(root, 'joff'), '--judge', 'off', '--spot-check', '0']);
 		assert.equal(judgeOff.code, 3, judgeOff.stdout);
 		assert.equal((await report(root, 'joff')).verdict, 'INCONCLUSIVE');
+	});
+});
+
+test('a Codex judge with no relay stops compare before grading, naming --direct-sign-in and --judge off', async () => {
+	await withFiles(async ({ root, write }) => {
+		const casesFile = await write('one.json', [synthCase({ id: 'a0', family: 'fa' })]);
+		const candidate = await write('down.json', native([0, 1, 2].map((s) => ({ ...row('c0', s, { error: true }), caseId: 'a0', family: 'fa' })), ['a0']));
+		const home = path.join(root, 'empty-codex-home');
+		const previous = process.env.CODEX_HOME;
+		process.env.CODEX_HOME = home;
+		try {
+			const refused = await run(['--cases', casesFile, '--candidate', candidate, '--out', path.join(root, 'refused'), '--judge', 'auto', '--spot-check', '0']);
+			assert.equal(refused.code, 2, refused.stdout);
+			assert.match(refused.stderr, /Codex judge refused: .*--direct-sign-in.*--judge off/);
+		} finally { if (previous === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previous; }
+	});
+});
+
+// Codex-player rows come first, so grading would reach the Claude judge before the Claude-player rows need a Codex judge.
+test('compare refuses a Codex judge with no relay before a Claude judge for another family makes any call', { skip: process.platform === 'win32' && 'the stand-in claude is a shell script' }, async () => {
+	await withFiles(async ({ root, write }) => {
+		const casesFile = await write('rubric.json', [synthCase({ id: 'j0', family: 'fj', expect: { judge: { rubric: 'judge me' }, threshold: 0.5 } })]);
+		const answer = (s, provider) => ({ ...row('c0', s), caseId: 'j0', family: 'fj', provider, model: provider === 'codex' ? 'gpt-6.2-sol' : 'claude-opus-5-5' });
+		const rows = [0, 1, 2].map((s) => answer(s, 'codex')).concat([3, 4, 5].map((s) => answer(s, 'claude')));
+		const candidate = await write('mixed.json', native(rows, ['j0'], 6));
+		const bin = path.join(root, 'bin');
+		const calls = path.join(root, 'claude-calls.txt');
+		await mkdir(bin, { recursive: true });
+		await writeFile(path.join(bin, 'claude'), `#!/bin/sh\necho called >> '${calls}'\nexit 1\n`, { mode: 0o755 });
+		const previous = { CODEX_HOME: process.env.CODEX_HOME, PATH: process.env.PATH };
+		process.env.CODEX_HOME = path.join(root, 'empty-codex-home');
+		process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+		try {
+			const refused = await run(['--cases', casesFile, '--candidate', candidate, '--out', path.join(root, 'mixed-out'), '--judge', 'auto', '--spot-check', '0']);
+			assert.equal(refused.code, 2, refused.stdout + refused.stderr);
+			assert.match(refused.stderr, /Codex judge refused/);
+			assert.equal(await readFile(calls, 'utf8').catch(() => ''), '', 'no Claude judge call before the refusal');
+		} finally {
+			for (const [key, value] of Object.entries(previous)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+		}
 	});
 });
 

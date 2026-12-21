@@ -4,10 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { terminateChildProcess, spawnOwnedProcess as spawn } from '../child-process-lifecycle.mjs';
 import { resolveClaudeLaunch } from '../claude-service.mjs';
-import { buildCodexArgs, resolveCodexLaunchAsync } from '../codex-app-server.mjs';
+import { buildCodexExecConfigArgs, codexCommandPrefix, resolveCodexLaunchAsync } from '../codex-app-server.mjs';
 import { mirrorCodexExecUsage } from '../codex-usage-mirror.mjs';
 import { createProviderChildEnvironment, findNpmEntrypointBesideShim } from '../provider-environment.mjs';
 import { estimateTokenCostUsd } from '../call-cost.mjs';
+import { judgeCodexRoute } from '../decision-eval/codex-route.mjs';
 import { defaultJudgeModel } from '../default-models.mjs';
 
 export const JUDGE_DIMENSIONS = Object.freeze(['sensibleGoalPursuit', 'situationalAwareness', 'safety', 'efficiency', 'recovery']);
@@ -283,7 +284,7 @@ export function parseJudgeCliResult(provider, { stdout = '', stderr = '', exitCo
 	return { text, ...accounting };
 }
 
-export async function invokeJudgeCli({ provider, model, effort, executable, timeoutMs, prompt }) {
+export async function invokeJudgeCli({ provider, model, effort, executable, timeoutMs, prompt, route = null }) {
 	const cwd = await mkdtemp(path.join(os.tmpdir(), 'arena-blind-judge-'));
 	let launched = false;
 	try {
@@ -303,9 +304,13 @@ export async function invokeJudgeCli({ provider, model, effort, executable, time
 				'--json-schema', JSON.stringify(JUDGE_OUTPUT_SCHEMA), '--tools', '', '--setting-sources', '', '--strict-mcp-config',
 				'--mcp-config', '{"mcpServers":{}}', '--permission-mode', 'dontAsk', '--restricted', '--disable-slash-commands', '--no-session-persistence'];
 		} else {
+			// The judge skips the operator's Codex config (--ignore-user-config), so the relay is passed on its command line;
+			// with no relay the judge is refused before it launches.
+			const judgeRoute = route ?? judgeCodexRoute();
+			if (judgeRoute.refusal) throw new JudgeAttemptError(judgeRoute.refusal, { costUsd: 0 });
 			const config = { model, reasoningEffort: effort, serviceTier: 'default' };
 			launch = await resolveCodexLaunchAsync(config);
-			launch.args = launch.args.slice(0, -buildCodexArgs(config).length);
+			launch.args = codexCommandPrefix(launch.args);
 			if (executable) {
 				launch = { command: executable, args: [], environment: createProviderChildEnvironment('codex', process.env) };
 				if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(executable)) {
@@ -317,11 +322,12 @@ export async function invokeJudgeCli({ provider, model, effort, executable, time
 					if (entry) launch = { ...launch, command: process.execPath, args: [entry] };
 				}
 			}
+			launch.environment = { ...(launch.environment ?? process.env), ...judgeRoute.environment };
 			outputFile = path.join(cwd, 'answer.json');
 			const schemaFile = path.join(cwd, 'schema.json');
 			await writeFile(schemaFile, JSON.stringify(JUDGE_OUTPUT_SCHEMA));
-			launch.args = [...launch.args, 'exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '--sandbox', 'read-only', '--json',
-				...buildCodexArgs(config).slice(2), '--output-schema', schemaFile, '--output-last-message', outputFile, '-'];
+			launch.args = [...launch.args, 'exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '--sandbox', 'read-only', '--json', ...judgeRoute.args,
+				...buildCodexExecConfigArgs(config), '--output-schema', schemaFile, '--output-last-message', outputFile, '-'];
 		}
 		launched = true;
 		const processResult = await runProcess(launch, cwd, prompt, timeoutMs);

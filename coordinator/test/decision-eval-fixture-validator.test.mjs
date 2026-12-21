@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ACTION_FIELDS } from '../src/constants.mjs';
+import { STEP_ONLY_ACTIONS } from '../src/native-minecraft-tools.mjs';
 import { matchValue } from '../src/decision-eval/predicates.mjs';
 import { validateClosedGoods, exactGood } from './helpers/closed-progression-good.mjs';
 import { gradeSample } from '../src/decision-eval/grade.mjs';
@@ -456,7 +457,7 @@ test('whole-array and indexed-object valid powder-to-eye chains pass concrete se
 test('concrete universe covers tool actions, material boundaries and maximum sequence length', () => {
  const c = structuredClone(cases.find(c => c.id === 'late-stage-next-step-06'));
  const actions = candidateActions(c, RECIPES);
- assert.deepEqual([...new Set(actions.map(a => a.actionType))].sort(), Object.keys(ACTION_FIELDS).sort());
+ assert.deepEqual([...new Set(actions.map(a => a.actionType))].sort(), Object.keys(ACTION_FIELDS).filter(type => !STEP_ONLY_ACTIONS.has(type)).sort());
  assert.ok(actions.some(a => a.actionType === 'craft_inventory' && a.arguments.recipeId === 'minecraft:flint_and_steel' && a.arguments.count === 2));
  c.expect.good = [exactGood(Array(8).fill(craftStep('minecraft:flint_and_steel')))];
  assert.match(infeasibleGoods(c).join(), /sequence step 1:.*without/);

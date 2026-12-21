@@ -708,6 +708,11 @@ function Invoke-Scenario($Scenario, [string] $Project, [string] $RunDirectory, [
 	try {
 	$setupStarted = $true
 	New-Item -ItemType Directory -Path $scenarioDirectory -Force | Out-Null
+	# A Codex game the coordinator would refuse for having no relay setting is refused here, before the server starts.
+	if ([string] $Scenario.provider -eq 'codex') {
+		$routeRefusal = & $Node (Join-Path $PSScriptRoot 'codex-route-check.mjs') | Out-String
+		if ($LASTEXITCODE -ne 0) { throw $routeRefusal.Trim() }
+	}
 	$serverDirectory = Join-Path $scenarioDirectory 'server'
 	if ($naturalWorld) {
 		if (@(Get-ChildItem -LiteralPath $Template -Recurse -File -Filter 'level.dat').Count -gt 0) { throw 'Natural evaluations require a clean server template without saved worlds' }
@@ -870,6 +875,10 @@ function Invoke-Scenario($Scenario, [string] $Project, [string] $RunDirectory, [
 				ARENA_CAPTURE_SHUTDOWN_PATH = (Join-Path $scenarioDirectory 'capture-shutdown.json')
 				ARENA_QUALITY_CAPTURE = $(if ($null -ne $Scenario.PSObject.Properties['qualitySetup']) { '1' } else { '0' })
 				ARENA_HEADLESS_BRIDGE_PORT = $bridgePort; ARENA_HEADLESS_RCON_PORT = $rconPort; ARENA_HEADLESS_MINECRAFT_PORT = $serverPort
+			}
+			# Our runs refuse a Codex game with no relay setting; a launch that copies a chosen sign-in sets MINEAGEN_CODEX_ROUTE=direct.
+			if ([string] $Scenario.provider -eq 'codex') {
+				$coordinatorEnvironment.MINEAGEN_CODEX_ROUTE = if ([string]::IsNullOrEmpty($env:MINEAGEN_CODEX_ROUTE)) { 'required' } else { $env:MINEAGEN_CODEX_ROUTE }
 			}
 			$coordinatorHandle = Start-RedirectedProcess $Node $coordinatorArgs (Join-Path $CoordinatorProject 'coordinator') $coordinatorStdoutPath $coordinatorStderrPath $coordinatorEnvironment
 			try {
