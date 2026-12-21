@@ -372,20 +372,9 @@ export function obsidianOptions({ position, known = null, placed = [], items = [
 	const casts = Math.max(0, needed - heldObsidian);
 	const build = (n) => n <= 0 ? 0 : diamond ? n * MINE_MIN + FRAME_MIN : n * CAST_MIN;
 	const buildText = (n) => n <= 0 ? 'frame' : diamond ? `mine ${n} ${round(build(n))}` : `${n} casts ${round(build(n))}`;
-	// An unlit frame memory holds (rememberedFrame) is the first thing the obsidian goes to: none more when it is whole.
-	const toFrame = remembered ? Math.max(0, remembered.needed - remembered.obsidian - heldObsidian) : null;
-	const framedAt = remembered ? `${where(position, remembered)} @${remembered.x},${remembered.y},${remembered.z}` : '';
-	if (toFrame === 0) {
-		// A lit portal already in reach stays an option beside the frame that needs only lighting.
-		const ways = [];
-		for (const frame of frames ?? []) if (frame?.lit === true && [frame.x, frame.y, frame.z].every(Number.isFinite)) ways.push({ estimate: reach(position, frame), text: `lit portal in view ${where(position, frame)} ~${round(reach(position, frame))}` });
-		for (const row of known?.sightings ?? []) if (sightingKind(row) === 'portal' && /nether_portal$/.test(row.what)) ways.push({ estimate: reach(position, row), text: `lit portal ${where(position, row)} ~${round(reach(position, row))}` });
-		const fill = remembered.obsidian < remembered.needed ? `, the ${heldObsidian} held complete it` : '';
-		const walk = reach(position, remembered);
-		ways.push({ estimate: walk, text: `the remembered frame ${framedAt} has ${remembered.obsidian}/${remembered.needed}${fill} ~${round(walk)} (fire inside a clear interior lights it)` });
-		ways.sort((left, right) => left.estimate - right.estimate);
-		return boundBytes(`obsidian: none more needed; est. minutes from here, cheapest first: ${ways.map((way) => way.text).join('; ')}`, cap);
-	}
+	// Unlit frames memory holds (rememberedFrames): the one cheapest to finish, its walk included, heads the line and is one
+	// more site ranked like the others by its estimate, so a far frame never outranks a near pool on its count alone.
+	const candidates = (Array.isArray(remembered) ? remembered : remembered ? [remembered] : []).filter((row) => [row?.x, row?.y, row?.z].every(Number.isFinite));
 	const sightings = (known?.sightings ?? []).map((row) => ({ ...row, kind: sightingKind(row) }));
 	const blocks = known?.blocks ?? [];
 	const options = [];
@@ -398,15 +387,13 @@ export function obsidianOptions({ position, known = null, placed = [], items = [
 		const site = sites.find((other) => near(other.at, frame, 12, 12));
 		if (site) site.frame = frame; else sites.push({ at: frame, ruined: false, frame });
 	}
-	const same = (row) => row && row.x === remembered.x && row.y === remembered.y && row.z === remembered.z && row.axis === remembered.axis
-		&& (!Array.isArray(remembered.interior) || String(row.interior) === String(remembered.interior));
-	if (remembered && !sites.some((site) => same(site.frame))) sites.push({ at: remembered, ruined: false, frame: remembered, remembered: true });
+	const same = (row, frame) => row && row.x === frame.x && row.y === frame.y && row.z === frame.z && row.axis === frame.axis
+		&& (!Array.isArray(frame.interior) || String(row.interior) === String(frame.interior));
 	for (const row of sightings) if (row.kind === 'portal' && /nether_portal$/.test(row.what)) add(reach(position, row), `lit portal ${where(position, row)} ~${round(reach(position, row))}`);
 	const pools = sightings.filter((row) => row.kind === 'lava');
 	const used = new Set();
-	for (const site of sites) {
+	const cost = (site) => {
 		const beside = pools.filter((row) => near(row, site.at, FRAME_SITE_M, 16));
-		beside.forEach((row) => used.add(row));
 		const seen = blocks.filter((block) => block.blockId === 'minecraft:lava' && (near(block, site.at, FRAME_SITE_M, 16) || beside.some((row) => near(block, row, 8, 8))));
 		const checked = seen.some((block) => block.blockState !== undefined);
 		const sources = checked ? seen.filter(isSource).length : beside.length ? PORTAL_SOURCES : 0;
@@ -420,13 +407,22 @@ export function obsidianOptions({ position, known = null, placed = [], items = [
 		const finish = walk + toCast * CAST_MIN + crying * (diamond ? CRYING_DIAMOND_MIN : CRYING_MIN) + (short > 0 ? floorFrom(site.at.y, water) + short * tripFrom(site.at.y) : 0);
 		// Lava too far below: a fresh frame cast at the floors under it is the same trip without the carrying.
 		const fresh = walk + floorFrom(site.at.y, water) + build(casts);
-		const estimate = Math.min(finish, fresh);
+		return { beside, checked, sources, frame, missing, crying, inCell, short, walk, fresh, estimate: Math.min(finish, fresh) };
+	};
+	const chosen = candidates.map((frame) => ({ frame, estimate: cost({ at: frame, frame }).estimate }))
+		.sort((left, right) => left.estimate - right.estimate || (left.frame.needed - left.frame.obsidian) - (right.frame.needed - right.frame.obsidian))[0]?.frame ?? null;
+	remembered = chosen;
+	if (remembered && !sites.some((site) => same(site.frame, remembered))) sites.push({ at: remembered, ruined: false, frame: remembered, remembered: true });
+	const toFrame = remembered ? Math.max(0, remembered.needed - remembered.obsidian - heldObsidian) : null;
+	const framedAt = remembered ? `${where(position, remembered)} @${remembered.x},${remembered.y},${remembered.z}` : '';
+	for (const site of sites) {
+		const { beside, checked, sources, frame, crying, inCell, short, walk, fresh, estimate } = cost(site);
+		beside.forEach((row) => used.add(row));
 		const name = site.ruined ? 'ruined portal' : site.remembered ? 'remembered frame' : 'frame in view';
 		const state = frame ? `frame ${frame.obsidian}/${frame.needed}` : `frame unseen (~${PORTAL_MISSING} missing)`;
 		const lava = `${checked || !beside.length ? `${sources + inCell} lava source${sources + inCell === 1 ? '' : 's'} beside` : `lava beside not seen up close (~${PORTAL_SOURCES} source assumed)`}${crying ? `, ${crying} crying obsidian to break` : ''}`;
 		const rest = short > 0 ? (estimate === fresh ? `; new frame at y${FLOOR_Y} cheaper` : `; ${short} carried up from y${FLOOR_Y}`) : '';
 		add(estimate, `${name} ${where(position, site.at)} ~${round(estimate)} (walk ${round(walk)}, ${state}, ${lava}${rest})`);
-		if (remembered && same(frame)) options[options.length - 1].first = true;
 	}
 	// Each remembered lava pool away from frames: its chance of holding enough still sources weighs the fallback dig.
 	const sourcesNeeded = Math.max(0, casts - lavaBuckets);
@@ -471,11 +467,13 @@ export function obsidianOptions({ position, known = null, placed = [], items = [
 	// Deep down the surface is the far option; up here it is the surface walk the cave and floor options already pass.
 	const surface = SURFACE_LAKE_M / WALK_MPS / 60;
 	if (y <= UPPER_Y) add(surface + build(casts), `unseen surface lava lake ~${round(surface + build(casts))} (recorded games: 1 large surface pool per 54 km walked = ${round(surface)} min at ${WALK_MPS} m/s; vanilla lakes 1 per 200 chunks surface, 1 per 9 underground)`);
-	options.sort((left, right) => (right.first === true) - (left.first === true) || left.estimate - right.estimate);
+	options.sort((left, right) => left.estimate - right.estimate);
 
 	const held = [heldObsidian ? `${heldObsidian} obsidian` : '', lavaBuckets ? `${lavaBuckets} lava bucket${lavaBuckets > 1 ? 's' : ''} (1 cast each anywhere)` : ''].filter(Boolean);
-	const goal = remembered ? `${toFrame} more obsidian for the remembered frame ${framedAt} (${remembered.obsidian}/${remembered.needed}; a new frame elsewhere needs ${casts})` : `${casts} more frame obsidian`;
-	const head = `obsidian: est. minutes to ${goal} from here${held.length ? ` (held: ${held.join(', ')})` : ''}${!water && !diamond ? ' (no water bucket held; casting needs one, any water fills a bucket)' : ''}, cheapest first: `;
+	const whole = `the remembered frame ${framedAt} (${remembered?.obsidian}/${remembered?.needed}${toFrame === 0 && remembered.obsidian < remembered.needed ? `, the ${heldObsidian} held complete it` : ''}`;
+	const goal = !remembered ? `est. minutes to ${casts} more frame obsidian` : toFrame === 0 ? `none more needed for ${whole}; fire inside a clear interior lights it; a new frame elsewhere needs ${casts}); est. minutes`
+		: `est. minutes to ${toFrame} more obsidian for ${whole}; a new frame elsewhere needs ${casts})`;
+	const head = `obsidian: ${goal} from here${held.length ? ` (held: ${held.join(', ')})` : ''}${!water && !diamond ? ' (no water bucket held; casting needs one, any water fills a bucket)' : ''}, cheapest first: `;
 	const deep = y <= FLOOR_Y + 15 ? [DEEP_NOTE] : [];
 	const lakes = y > UPPER_Y ? ['vanilla lava lakes: about 1 per 9 chunks underground, 1 per 200 on the surface'] : [];
 	const notes = [...deep, ...unmined, 'water on a lava source casts 1 obsidian in place', ...lakes, 'aquifer water met while digging refills the bucket',
@@ -783,12 +781,11 @@ export function framesInView(observation, known = null, environment = process.en
 	});
 }
 
-/** The unlit frame memory holds nearest completion in this look's dimension (switch memory.frameCells), or null. */
-export function rememberedFrame(observation, known = null, environment = process.env) {
-	if (!getSwitch('memory.frameCells', environment).value || !Array.isArray(known?.frames)) return null;
+/** The unlit frames memory holds in this look's dimension (switch memory.frameCells); obsidianOptions picks the cheapest. */
+export function rememberedFrames(observation, known = null, environment = process.env) {
+	if (!getSwitch('memory.frameCells', environment).value || !Array.isArray(known?.frames)) return [];
 	const dimension = observation?.world?.dimension;
-	const rows = known.frames.filter((row) => row?.dimension === dimension && row.lit !== true && [row.x, row.y, row.z, row.obsidian, row.needed].every(Number.isFinite));
-	return rows.sort((left, right) => (left.needed - left.obsidian) - (right.needed - right.obsidian))[0] ?? null;
+	return known.frames.filter((row) => row?.dimension === dimension && row.lit !== true && [row.x, row.y, row.z, row.obsidian, row.needed].every(Number.isFinite));
 }
 
 /** A Nether portal is at hand: a lit frame in view, or held plus framed obsidian completes one. */

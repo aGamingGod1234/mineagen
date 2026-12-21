@@ -13,7 +13,7 @@ import { composeContinuityHeader, dependentChain, inventoryEffect, rememberResul
 import { boundPlacements, functionalPlacement, placementAt, placementCellsInDimension, placementsForItems, prunePlacements, relevantPlacement, samePlacementBlock } from './plan-placement-memory.mjs';
 import { armorMaterialNeed, chainText, howtoChain, howtoHeldRecipe, howtoHoldings, howtoTopic } from './howto.mjs';
 import { fortressSearchOption } from './nether-regions.mjs';
-import { NETHER_OPTIONS_BYTES, SOURCE_BLOCKS, bedSpawnOption, descentRespawnFact, framesInView, knownLine, needOptions, needResources, netherReadiness, netherRouteOption, pearlHuntLine, pearlOptions, pearlSourceInView, pearlTarget, pearlsWanted, pickaxeTier, portalAtHand, progressionGoal, rememberedFrame, routeGoal, textResources } from './need-sources.mjs';
+import { NETHER_OPTIONS_BYTES, SOURCE_BLOCKS, bedSpawnOption, descentRespawnFact, framesInView, knownLine, needOptions, needResources, netherReadiness, netherRouteOption, pearlHuntLine, pearlOptions, pearlSourceInView, pearlTarget, pearlsWanted, pickaxeTier, portalAtHand, progressionGoal, rememberedFrames, routeGoal, textResources } from './need-sources.mjs';
 import { VILLAGE_POI, headingOf, sightingKind } from './search-coverage.mjs';
 import { FOOD_FLOOR_DESCENT, foodStockHandback, portalDeathMark, portalSearchStock, routeLine, skillFitsLine, woodStockHandback } from './skill-fits.mjs';
 import { KIT_ITEMS } from './end-readiness.mjs';
@@ -830,7 +830,7 @@ export class LiveTaskViews {
   const step = firstUnfinished(state), { position, known, placed } = memory;
   // Held items and a frame in view feed the obsidian estimates.
   const items = Array.isArray(state.observation?.inventory?.items) ? state.observation.inventory.items : [];
-  const frames = framesInView(state.observation, state.known), remembered = rememberedFrame(state.observation, state.known);
+  const frames = framesInView(state.observation, state.known), remembered = rememberedFrames(state.observation, state.known);
   // A checked dimension milestone names access, not a mandatory next pickaxe tier. These are alternative sources
   // for the authored requirement; the model still chooses its route and preparation.
   const nether = (candidate) => {

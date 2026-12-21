@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { privateInputUrl, privateTest } from '../scripts/private-inputs.mjs';
 import { emptyKnown, evaluatePlanCheck, rememberPlanFacts, restoreKnown } from '../src/plan-checks.mjs';
-import { framesInView, needOptions, netherReadiness, obsidianOptions, portalAtHand, rememberedFrame } from '../src/need-sources.mjs';
+import { framesInView, needOptions, netherReadiness, obsidianOptions, portalAtHand, rememberedFrames } from '../src/need-sources.mjs';
 import { frameLine } from '../src/wake-body-facts.mjs';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
 
@@ -178,8 +178,8 @@ test('a lit portal in reach stays an option beside a finished frame that needs o
  const portal = { ...CORNER, x: 510, interior: [2, 3] };
  const o = { ...look(all('obsidian', frameOf(portal)), { corner: portal, lit: true, at: 2 }), position: { x: 511, y: 64, z: 21 } };
  rememberPlanFacts(known, o, ON);
- const line = obsidianOptions({ position: o.position, items: [], frames: framesInView(o, known, ON), remembered: rememberedFrame(o, known, ON), cap: 4000 });
- assert.match(line, /^obsidian: none more needed; est\. minutes from here, cheapest first: lit portal in view .*; the remembered frame .*@10,64,20 has 10\/10/);
+ const line = obsidianOptions({ position: o.position, items: [], frames: framesInView(o, known, ON), remembered: rememberedFrames(o, known, ON), cap: 4000 });
+ assert.match(line, /^obsidian: none more needed for the remembered frame .*@10,64,20 \(10\/10;.*cheapest first: lit portal in view .*; remembered frame /);
 });
 
 test('a lit frame keeps its light through an unseen inside even when a smaller fit at its corner is remembered first', () => {
@@ -194,6 +194,38 @@ test('a lit frame keeps its light through an unseen inside even when a smaller f
  assert.equal(evaluatePlanCheck('frame:lit', look({}, { at: 4 }), known).ok, true);
 });
 
+test('a far part-built frame ranks by its whole cost, walk included: a near lava pool stays cheapest', () => {
+ const known = emptyKnown();
+ const far = { ...CORNER, x: 700 }, cells = frameOf(far);
+ rememberPlanFacts(known, look(all('obsidian', cells.slice(0, 3)), { corner: far }), ON);
+ const o = { ...look({}, { at: 2 }), position: { x: 0, y: 40, z: 0 }, sighted: { portalFrames: [] } };
+ const remembered = rememberedFrames(o, known, ON);
+ assert.deepEqual(remembered.map(row => row.obsidian), [3]);
+ const memory = { sightings: [{ what: 'minecraft:lava', kind: 'lava', x: 8, y: 30, z: 0 }], blocks: [] };
+ const line = obsidianOptions({ position: o.position, known: memory, items: [], frames: framesInView(o, known, ON), remembered, cap: 4000 });
+ assert.match(line, /^obsidian: est\. minutes to 7 more obsidian for the remembered frame 700m E .*\(3\/10; a new frame elsewhere needs 10\) from here/);
+ assert.match(line, /cheapest first: lava 8m E .*; remembered frame 700m E [^~]*~\d+ \(walk 3, frame 3\/10/);
+});
+
+test('the line heads with the remembered frame cheapest to finish, walk included, not the one with the fewest blocks missing', () => {
+ // A 7/10 frame 700 m away with no lava beside it, and a 3/10 frame here beside a pool with enough still sources.
+ const known = emptyKnown();
+ const far = { ...CORNER, x: 700 };
+ rememberPlanFacts(known, look(all('obsidian', frameOf(far).slice(0, 7)), { corner: far }), ON);
+ rememberPlanFacts(known, look(all('obsidian', FRAME.slice(0, 3)), { at: 2 }), ON);
+ const o = { ...look({}, { at: 3 }), sighted: { portalFrames: [] } };
+ const remembered = rememberedFrames(o, known, ON);
+ assert.deepEqual(remembered.map(row => row.obsidian).sort(), [3, 7]);
+ const lava = Array.from({ length: 8 }, (_, i) => ({ blockId: 'minecraft:lava', blockState: '{"level":"0"}', x: 14 + (i % 4), y: 63, z: 20 + Math.floor(i / 4) }));
+ const memory = { sightings: [{ what: 'minecraft:lava', kind: 'lava', x: 15, y: 63, z: 20 }], blocks: lava };
+ const line = obsidianOptions({ position: o.position, known: memory, items: [], frames: [], remembered, cap: 4000 });
+ assert.match(line, /^obsidian: est\. minutes to 7 more obsidian for the remembered frame [^@]*@10,64,20 \(3\/10; a new frame elsewhere needs 10\) from here/);
+ assert.match(line, /cheapest first: remembered frame [^~]*~\d+ \(walk <1, frame 3\/10, 8 lava sources beside\)/);
+ // The far frame alone still heads the line: it is the only frame left to finish.
+ const alone = obsidianOptions({ position: o.position, known: memory, items: [], frames: [], remembered: remembered.filter(row => row.x === 700), cap: 4000 });
+ assert.match(alone, /^obsidian: est\. minutes to 3 more obsidian for the remembered frame 6\d\dm /);
+});
+
 test('the remembered frame keeps its own option when a frame of another opening size is in view at its corner', () => {
  const known = emptyKnown();
  rememberPlanFacts(known, look(all()), ON);
@@ -202,8 +234,8 @@ test('the remembered frame keeps its own option when a frame of another opening 
  seen[BOTTOM[1]] = 'air';
  const o = look(seen, { corner: tall, at: 2, unseenInterior: 8 });
  rememberPlanFacts(known, o, ON);
- const remembered = rememberedFrame(o, known, ON);
- assert.deepEqual([remembered.obsidian, String(remembered.interior)], [9, '2,3']);
+ const remembered = rememberedFrames(o, known, ON);
+ assert.ok(remembered.some(row => row.obsidian === 9 && String(row.interior) === '2,3'));
  const line = obsidianOptions({ position: o.position, items: [], frames: framesInView(o, known, ON), remembered, cap: 4000 });
  assert.match(line, /cheapest first: remembered frame .*frame 9\/10.*frame in view .*frame 7\/12/);
 });
@@ -289,29 +321,29 @@ test('the frames in view keep a block seen gone short, and a remembered lit fram
 
 test('the obsidian options count what the remembered frame still needs; off, the line is the new-frame line it was', () => {
  const options = (o, known, environment) => needOptions({ resources: ['obsidian'], position: o.position, items: o.inventory.items,
-  frames: framesInView(o, known, environment), remembered: rememberedFrame(o, known, environment), cap: 4000 });
+  frames: framesInView(o, known, environment), remembered: rememberedFrames(o, known, environment), cap: 4000 });
  const known = emptyKnown();
  rememberPlanFacts(known, look(all()), ON);
  // Walked away: no frame in view at all.
  const away = { ...look({}, { at: 2 }), position: { x: 40, y: 64, z: 60 }, sighted: { portalFrames: [] } };
- assert.match(options(away, known, ON), /^obsidian: none more needed; est\. minutes from here, cheapest first: the remembered frame .*@10,64,20 has 10\/10/);
- assert.doesNotMatch(options(away, known, ON), /more frame obsidian|a new frame/);
- // One block seen gone: one more, for that frame, and its row ranks first ahead of any new-frame option.
+ assert.match(options(away, known, ON), /^obsidian: none more needed for the remembered frame .*@10,64,20 \(10\/10;.*cheapest first: remembered frame /);
+ assert.doesNotMatch(options(away, known, ON), /more frame obsidian/);
+ // One block seen gone: one more, for that frame, which ranks first here on its estimate.
  rememberPlanFacts(known, look({ ...all(), [TOP[0]]: 'air' }, { at: 3 }), ON);
  const short = options(away, known, ON);
  assert.match(short, /^obsidian: est\. minutes to 1 more obsidian for the remembered frame .*@10,64,20 \(9\/10; a new frame elsewhere needs 10\) from here/);
  assert.match(short, /cheapest first: remembered frame /);
  // One obsidian held fills it.
  const holding = { ...away, inventory: { items: [{ itemId: 'minecraft:obsidian', count: 1 }] } };
- assert.match(options(holding, known, ON), /^obsidian: none more needed; .* has 9\/10, the 1 held complete it/);
+ assert.match(options(holding, known, ON), /^obsidian: none more needed for the remembered frame .*\(9\/10, the 1 held complete it;/);
  // A lit frame is not one the obsidian goes to.
  const lit = emptyKnown();
  rememberPlanFacts(lit, look(all(), { lit: true }), ON);
- assert.equal(rememberedFrame(away, lit, ON), null);
+ assert.deepEqual(rememberedFrames(away, lit, ON), []);
  // Off: no remembered frame, and the line is exactly the line without one.
  const old = emptyKnown();
  rememberPlanFacts(old, look(all()), OFF);
- assert.equal(rememberedFrame(away, old, OFF), null);
+ assert.deepEqual(rememberedFrames(away, old, OFF), []);
  assert.equal(options(away, old, OFF), needOptions({ resources: ['obsidian'], position: away.position, items: [], frames: [], cap: 4000 }));
  assert.match(options(away, old, OFF), /^obsidian: est\. minutes to 10 more frame obsidian from here/);
 });
