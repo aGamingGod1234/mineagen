@@ -871,6 +871,10 @@ function Invoke-Scenario($Scenario, [string] $Project, [string] $RunDirectory, [
 				ARENA_QUALITY_CAPTURE = $(if ($null -ne $Scenario.PSObject.Properties['qualitySetup']) { '1' } else { '0' })
 				ARENA_HEADLESS_BRIDGE_PORT = $bridgePort; ARENA_HEADLESS_RCON_PORT = $rconPort; ARENA_HEADLESS_MINECRAFT_PORT = $serverPort
 			}
+			# Our runs refuse a Codex game with no relay setting; a launch that copies a chosen sign-in sets MINEAGEN_CODEX_ROUTE=direct.
+			if ([string] $Scenario.provider -eq 'codex') {
+				$coordinatorEnvironment.MINEAGEN_CODEX_ROUTE = if ([string]::IsNullOrEmpty($env:MINEAGEN_CODEX_ROUTE)) { 'required' } else { $env:MINEAGEN_CODEX_ROUTE }
+			}
 			$coordinatorHandle = Start-RedirectedProcess $Node $coordinatorArgs (Join-Path $CoordinatorProject 'coordinator') $coordinatorStdoutPath $coordinatorStderrPath $coordinatorEnvironment
 			try {
 				Wait-Condition {

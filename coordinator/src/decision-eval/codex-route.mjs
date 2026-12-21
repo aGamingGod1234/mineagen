@@ -219,3 +219,26 @@ export function describeCodexRoute(route) {
 	if (route?.kind === 'direct') return 'direct sign-in (--direct-sign-in): calls go straight to the provider on the copied sign-in, not through any relay';
 	return `none: ${route?.reason ?? 'unknown'}`;
 }
+
+/**
+ * The route plan of a game coordinator, from MINEAGEN_CODEX_ROUTE: unset (a player: the relay passes through when the
+ * Codex config names one, else Codex's own sign-in, never refused), "required" (our runners: a game with no relay setting
+ * is refused) or "direct" (a launch that copies a chosen sign-in on purpose: allowed to go without
+ * a relay; a relay that is set still passes through). { route, codexConfig, refusal, line }: codexConfig goes into the
+ * private Codex config; refusal, when set, stops the coordinator before any provider starts; line is safe to log.
+ */
+export function codexRoutePlan({ env = process.env, mode = env.MINEAGEN_CODEX_ROUTE, read = codexRoute } = {}) {
+	const asked = typeof mode === 'string' ? mode.trim().toLowerCase() : '';
+	if (!['', 'required', 'direct'].includes(asked)) {
+		const refusal = `Codex launch refused: MINEAGEN_CODEX_ROUTE must be unset, "required" or "direct", not ${JSON.stringify(mode)}`;
+		return { route: null, codexConfig: null, refusal, line: refusal };
+	}
+	const route = read({ env });
+	if (route.kind === 'none' && asked === 'required') {
+		const refusal = `Codex launch refused: no relay setting (${route.reason}). Name a model_provider or openai_base_url in the Codex config; a launch that copies a chosen sign-in sets MINEAGEN_CODEX_ROUTE=direct.`;
+		return { route, codexConfig: null, refusal, line: refusal };
+	}
+	const none = asked === 'direct' ? 'direct sign-in (MINEAGEN_CODEX_ROUTE=direct): no relay setting, calls go straight to the provider' : "Codex's own sign-in (no relay setting)";
+	return { route, codexConfig: route.kind === 'relay' ? route.config : null, refusal: null,
+		line: `codex route: ${route.kind === 'none' ? none : describeCodexRoute(route)}` };
+}
