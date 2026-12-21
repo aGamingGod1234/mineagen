@@ -70,6 +70,11 @@ try {
 	const started = performance.now();
 	const build = await resolveBuild(args.build, 'tier1', { harnessRoot, temporary });
 	say(`build ${build.commit.slice(0, 12)} (${build.temporary ? 'temporary worktree' : build.root}); ${cases.length} cases x ${samples} samples, ${config.profile.provider} ${config.profile.model} ${config.profile.effort}, wording ${args.wording}`);
+	// The judge is built before any player call, so a Codex judge with no relay is refused before anything spends.
+	const judge = createJudge({ playerProvider: config.profile.provider, cacheFile: path.join(cacheDir, 'judge-cache.jsonl'), maxSpendUsd: Number(args['judge-max-usd']),
+		directSignIn: args['direct-sign-in'],
+		overrides: { ...(args['judge-provider'] ? { provider: args['judge-provider'] } : {}), ...(args['judge-model'] ? { model: args['judge-model'] } : {}), ...(args['judge-effort'] ? { effort: args['judge-effort'] } : {}) } });
+	if (judge.route) say(judge.route.line);
 	const runFile = path.join(out, 'run.json');
 	const runArgs = [path.join(build.root, RUNNER_SCRIPT), ...corpus.flatMap((entry) => ['--cases', entry]), '--split', 'train', '--ids', [...caseById.keys()].join(','),
 		'--samples', String(samples), '--sample-offset', String(sampleOffset), '--concurrency', String(concurrency),
@@ -91,8 +96,6 @@ try {
 	const run = await loadRun(runFile);
 	const summary = run.runs[0]?.summary ?? {};
 	if (summary.renderErrors?.length) say(`render errors: ${summary.renderErrors.map((e) => `${e.caseId} ${e.code}`).join(', ')}`);
-	const judge = createJudge({ playerProvider: config.profile.provider, cacheFile: path.join(cacheDir, 'judge-cache.jsonl'), maxSpendUsd: Number(args['judge-max-usd']),
-		overrides: { ...(args['judge-provider'] ? { provider: args['judge-provider'] } : {}), ...(args['judge-model'] ? { model: args['judge-model'] } : {}), ...(args['judge-effort'] ? { effort: args['judge-effort'] } : {}) } });
 	const { graded } = await gradeSamples(caseById, run.samples, { judge });
 	await writeFile(path.join(out, 'graded-samples.jsonl'), graded.map(({ sample, grade }) => JSON.stringify({ caseId: sample.caseId, family: sample.family, sample: sample.sample,
 		calls: (sample.calls ?? []).map((call) => ({ tool: call.name, args: call.args, normalizeError: call.normalizeError ?? null })), grade: { verdict: grade.verdict, source: grade.source, reason: grade.reason } })).join('\n') + '\n');

@@ -350,7 +350,8 @@ process.stdin.on('data', chunk => input += chunk).on('end', () => {
 });
 `);
 		await chmod(executable, 0o755);
-		const result = await invokeJudgeCli({ provider: 'codex', model: 'gpt-6.1-sol', effort: 'medium', executable, timeoutMs: 5_000, prompt: 'grade this recorded answer' });
+		const result = await invokeJudgeCli({ provider: 'codex', model: 'gpt-6.1-sol', effort: 'medium', executable, timeoutMs: 5_000, prompt: 'grade this recorded answer',
+			route: { kind: 'direct', args: [], environment: {} } });
 		assert.equal(parseJudgeVerdicts(result.text, ['A1']).get('A1').verdict, 'good');
 		assert.ok(result.costUsd > 0, 'fake token usage is still accounted for');
 	} finally { await rm(root, { recursive: true, force: true }); }
