@@ -14,8 +14,7 @@ import { AgentRegistry, AgentRegistryError, DynamicAgentState } from './agent-re
 import { ActiveGoalSupervisor } from './active-goal-supervisor.mjs';
 import { MAX_LEASE_TIMEOUT_MS, actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
 import { AgentWorkspaceManager } from './agent-workspace.mjs';
-import { MinecraftAgentWorkspace } from './minecraft-agent-workspace.mjs';
-import { codexRoutePlan } from './decision-eval/codex-route.mjs';
+import { createMinecraftAgentWorkspace } from './minecraft-agent-route.mjs';
 import { ClaudeProviderService } from './claude-service.mjs';
 import { CodexService, failoverCodexHomes } from './codex-service.mjs';
 import { createHealthSampler } from './coordinator-health.mjs';
@@ -4795,19 +4794,6 @@ export function codexLaunchSwitches(codex, coordinatorEnvironment) {
 	return { ...codex, launchProfile: { ...codex.launchProfile, longExecYield } };
 }
 
-/**
- * The Minecraft agent's workspace, whose private Codex config would drop the operator's own provider setting. The route
- * is read here: a relay passes through for every game, and our runners (MINEAGEN_CODEX_ROUTE=required) refuse a Codex game
- * with none. A refusal throws before any provider starts, so no call goes out on the wrong route. log gets one line
- * naming the route (host only, never a token).
- */
-export function createMinecraftAgentWorkspace({ root, templateRoot, codexEnvironment, mode, log = (line) => console.error(line) }) {
-	const plan = codexRoutePlan({ env: codexEnvironment, mode });
-	try { log(`[coordinator] ${plan.line}`); } catch { /* the route line is best effort */ }
-	if (plan.refusal) throw new Error(plan.refusal);
-	return new MinecraftAgentWorkspace({ root, templateRoot, codexConfig: plan.codexConfig });
-}
-
 export function createDynamicCoordinator(configValue, dependencies = {}) {
 	const decisionLog = dependencies.decisionLog ?? null;
 	const originalTurnRecorder = dependencies.providerTurnRecorder ?? null;
@@ -4843,13 +4829,8 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		benchmarkRecorder: dependencies.benchmarkRecorder,
 	});
 	const workspaceManager = dependencies.workspaceManager ?? new AgentWorkspaceManager(config.workspaceRoot);
-	const minecraftWorkspace = dependencies.minecraftWorkspace ?? createMinecraftAgentWorkspace({
-		root: config.minecraftAgentRoot,
-		templateRoot: config.minecraftAgentTemplateRoot,
-		codexEnvironment: providerEnvironments.codex,
-		mode: coordinatorEnvironment.MINEAGEN_CODEX_ROUTE,
-	});
-
+	const minecraftWorkspace = dependencies.minecraftWorkspace
+		?? createMinecraftAgentWorkspace({ root: config.minecraftAgentRoot, templateRoot: config.minecraftAgentTemplateRoot, environment: coordinatorEnvironment });
 	// Tests and simulators get a monitor that never spawns; runCli injects the real one.
 	const providerCliHealth = strictSpendGate ? createDisabledProviderCliHealthMonitor() : (dependencies.providerCliHealth ?? createDisabledProviderCliHealthMonitor());
 	if (typeof providerCliHealth.configure === 'function') {

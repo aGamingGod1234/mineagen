@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +15,12 @@ const coordinatorRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 const fixture = path.join(coordinatorRoot, 'test-support', 'recovery-coordinator-process.mjs');
 const secret = 'recovery-smoke-secret-32-bytes-ok';
 
-test('real coordinator process reconnects to a restored loopback bridge without credentials or Minecraft', { timeout: 120_000 }, async () => {
+test('real coordinator process reconnects to a restored loopback bridge without credentials or Minecraft', { timeout: 120_000 }, async (t) => {
+	// An empty Codex home and no route setting: a player's game with no relay, which prints nothing, whatever this machine's
+	// own Codex config holds.
+	const codexHome = await mkdtemp(path.join(os.tmpdir(), 'recovery-codex-home-'));
+	t.after(() => rm(codexHome, { recursive: true, force: true }));
+	const { MINEAGEN_CODEX_ROUTE: _route, ...inherited } = process.env;
 	const sockets = new Set();
 	let maxOpenSockets = 0;
 	let connections = 0;
@@ -74,7 +81,7 @@ test('real coordinator process reconnects to a restored loopback bridge without 
 	const child = fork(fixture, [], {
 		cwd: coordinatorRoot,
 		execArgv: [],
-		env: { ...process.env, ARENA_RECOVERY_SMOKE_PORT: String(port), ARENA_RECOVERY_SMOKE_SECRET: secret },
+		env: { ...inherited, CODEX_HOME: codexHome, ARENA_RECOVERY_SMOKE_PORT: String(port), ARENA_RECOVERY_SMOKE_SECRET: secret },
 		stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
 	});
 	const stdout = [];

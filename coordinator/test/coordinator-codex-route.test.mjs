@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { codexRoutePlan } from '../src/decision-eval/codex-route.mjs';
-import { createDynamicCoordinator, createMinecraftAgentWorkspace } from '../src/dynamic-main.mjs';
+import { codexRoute, codexRoutePlan } from '../src/decision-eval/codex-route.mjs';
+import { createDynamicCoordinator } from '../src/dynamic-main.mjs';
+import { createMinecraftAgentWorkspace } from '../src/minecraft-agent-route.mjs';
+import { codexRouteEnvironment } from '../../scripts/run-headless-provider-matrix.mjs';
+import { prepareCodex } from '../../scripts/quality/run-ai-room.mjs';
 
 // An invented relay setting in the operator's Codex config, with a stand-in token that must never be printed.
 const RELAY_CONFIG = 'model_provider = "pool"\n\n[model_providers.pool]\nbase_url = "http://127.0.0.1:9/v1"\nexperimental_bearer_token = "stand-in-token"\n';
+// The same relay naming its key through env_key, as a provider table usually does.
+const ENV_KEY_CONFIG = 'model_provider = "pool"\n\n[model_providers.pool]\nbase_url = "http://127.0.0.1:9/v1"\nenv_key = "POOL_RELAY_KEY"\nwire_api = "responses"\n';
 
 async function folder(t, prefix) {
 	const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
@@ -19,6 +25,15 @@ async function codexHome(t, config) {
 	const home = await folder(t, 'coordinator-route-home-');
 	if (config !== null) await writeFile(path.join(home, 'config.toml'), config);
 	return home;
+}
+async function template(root) {
+	const templateRoot = path.join(root, 'templates');
+	await mkdir(path.join(templateRoot, '.codex', 'skills', 'minecraft-control'), { recursive: true });
+	await writeFile(path.join(templateRoot, 'AGENTS.md'), '# agent\n');
+	await writeFile(path.join(templateRoot, '.codex', 'skills', 'minecraft-control', 'SKILL.md'), '# skill\n');
+	const emptySignIn = path.join(root, 'no-sign-in');
+	await mkdir(emptySignIn);
+	return { templateRoot, emptySignIn };
 }
 
 test('the route plan: players are never refused, our runners are refused with no relay, direct is said out loud', () => {
@@ -33,8 +48,9 @@ test('the route plan: players are never refused, our runners are refused with no
 		assert.equal(relayed.codexConfig, relay.config);
 		assert.equal(relayed.line, 'codex route: relay "pool" at 127.0.0.1:9');
 	}
-	// No relay: a player (unset) plays on Codex's own sign-in; a runner (required) is refused; a direct launch is allowed and says so.
-	assert.deepEqual([plan(undefined, none).refusal, plan(undefined, none).codexConfig, plan(undefined, none).line], [null, null, "codex route: Codex's own sign-in (no relay setting)"]);
+	// No relay: a player (unset) plays on Codex's own sign-in and prints nothing, as before; a runner (required) is refused;
+	// a direct launch is allowed and says so.
+	assert.deepEqual([plan(undefined, none).refusal, plan(undefined, none).codexConfig, plan(undefined, none).line], [null, null, null]);
 	assert.match(plan('required', none).refusal, /^Codex launch refused: no relay setting \(no Codex config\)/);
 	assert.equal(plan('direct', none).refusal, null);
 	assert.match(plan('direct', none).line, /^codex route: direct sign-in \(MINEAGEN_CODEX_ROUTE=direct\)/);
@@ -42,28 +58,53 @@ test('the route plan: players are never refused, our runners are refused with no
 	assert.match(plan('requird', relay).refusal, /MINEAGEN_CODEX_ROUTE must be unset, "required" or "direct"/);
 });
 
+test('a relay that names its key through env_key keeps it: the key goes into the private config as the token', () => {
+	const route = (config, env) => codexRoute({ env: { CODEX_HOME: '/codex-home', ...env }, readFile: () => config });
+	const carried = route(ENV_KEY_CONFIG, { POOL_RELAY_KEY: 'stand-in-key' });
+	assert.equal(carried.kind, 'relay');
+	assert.equal(carried.config.tables, '\n[model_providers.pool]\nbase_url = "http://127.0.0.1:9/v1"\nexperimental_bearer_token = "stand-in-key"\nwire_api = "responses"\n');
+	// The key is never in what the route prints.
+	assert.doesNotMatch(JSON.stringify({ ...carried, config: undefined }), /stand-in-key/);
+	// A key that is not set is no relay: Codex would send no key and fail every call.
+	const unset = route(ENV_KEY_CONFIG, {});
+	assert.equal(unset.kind, 'none');
+	assert.match(unset.reason, /env_key POOL_RELAY_KEY, which is not set/);
+	// A table that already writes its token keeps the token and drops env_key.
+	const both = route(ENV_KEY_CONFIG.replace('wire_api', 'experimental_bearer_token = "written"\nwire_api'), {});
+	assert.equal(both.kind, 'relay');
+	assert.doesNotMatch(both.config.tables, /env_key/);
+	assert.match(both.config.tables, /experimental_bearer_token = "written"/);
+	// Header values taken from the environment cannot be carried: refused, with what to write instead.
+	for (const headers of ['env_http_headers = { "X-Pool" = "POOL_HEADER" }\n', '[model_providers.pool.env_http_headers]\n"X-Pool" = "POOL_HEADER"\n']) {
+		const refused = route(`${ENV_KEY_CONFIG}${headers}`, { POOL_RELAY_KEY: 'k', POOL_HEADER: 'h' });
+		assert.equal(refused.kind, 'none', headers);
+		assert.match(refused.reason, /env_http_headers.*write them in http_headers/);
+	}
+});
+
 test("the game's Minecraft workspace writes the relay into its private Codex config, and a runner with no relay is refused", async (t) => {
 	const root = await folder(t, 'coordinator-route-workspace-');
-	const templateRoot = path.join(root, 'templates');
-	await mkdir(path.join(templateRoot, '.codex', 'skills', 'minecraft-control'), { recursive: true });
-	await writeFile(path.join(templateRoot, 'AGENTS.md'), '# agent\n');
-	await writeFile(path.join(templateRoot, '.codex', 'skills', 'minecraft-control', 'SKILL.md'), '# skill\n');
-	const emptySignIn = path.join(root, 'no-sign-in');
-	await mkdir(emptySignIn);
+	const { templateRoot, emptySignIn } = await template(root);
 
 	const lines = [];
-	const relayed = createMinecraftAgentWorkspace({ root: path.join(root, 'relay'), templateRoot, codexEnvironment: { CODEX_HOME: await codexHome(t, RELAY_CONFIG) }, mode: 'required', log: (line) => lines.push(line) });
+	const relayed = createMinecraftAgentWorkspace({ root: path.join(root, 'relay'), templateRoot, environment: { CODEX_HOME: await codexHome(t, RELAY_CONFIG), MINEAGEN_CODEX_ROUTE: 'required' }, log: (line) => lines.push(line) });
 	const prepared = await relayed.prepare({ sourceCodexHome: emptySignIn });
 	const config = await readFile(path.join(prepared.codexHome, 'config.toml'), 'utf8');
 	assert.ok(config.startsWith('model_provider = "pool"\n'), 'the relay line opens the private config');
 	assert.ok(config.endsWith('\n[model_providers.pool]\nbase_url = "http://127.0.0.1:9/v1"\nexperimental_bearer_token = "stand-in-token"\n'), 'the relay table closes it');
 	assert.deepEqual(lines, ['[coordinator] codex route: relay "pool" at 127.0.0.1:9']);
 
+	// The env_key relay reads the key from the coordinator's whole environment, not the allowlisted one Codex starts with.
+	const keyed = createMinecraftAgentWorkspace({ root: path.join(root, 'keyed'), templateRoot, environment: { CODEX_HOME: await codexHome(t, ENV_KEY_CONFIG), POOL_RELAY_KEY: 'stand-in-key', MINEAGEN_CODEX_ROUTE: 'required' }, log: () => {} });
+	assert.match(await readFile(path.join((await keyed.prepare({ sourceCodexHome: emptySignIn })).codexHome, 'config.toml'), 'utf8'), /\nexperimental_bearer_token = "stand-in-key"\n/);
+
 	const noRelay = await codexHome(t, 'model = "m"\n');
-	assert.throws(() => createMinecraftAgentWorkspace({ root: path.join(root, 'refused'), templateRoot, codexEnvironment: { CODEX_HOME: noRelay }, mode: 'required', log: () => {} }), /Codex launch refused: no relay setting/);
-	// A player's game with no relay is unchanged: the permissions alone, as before.
-	const player = createMinecraftAgentWorkspace({ root: path.join(root, 'player'), templateRoot, codexEnvironment: { CODEX_HOME: noRelay }, mode: undefined, log: () => {} });
+	assert.throws(() => createMinecraftAgentWorkspace({ root: path.join(root, 'refused'), templateRoot, environment: { CODEX_HOME: noRelay, MINEAGEN_CODEX_ROUTE: 'required' }, log: () => {} }), /Codex launch refused: no relay setting/);
+	// A player's game with no relay is unchanged: no line, and the permissions alone, as before.
+	const playerLines = [];
+	const player = createMinecraftAgentWorkspace({ root: path.join(root, 'player'), templateRoot, environment: { CODEX_HOME: noRelay }, log: (line) => playerLines.push(line) });
 	assert.match(await readFile(path.join((await player.prepare({ sourceCodexHome: emptySignIn })).codexHome, 'config.toml'), 'utf8'), /^default_permissions = "minecraft"\n/);
+	assert.deepEqual(playerLines, []);
 });
 
 test('the coordinator refuses to start a runner game with no relay, and starts one that has it', async (t) => {
@@ -76,4 +117,43 @@ test('the coordinator refuses to start a runner game with no relay, and starts o
 	await assert.rejects(make('model = "m"\n', 'required'), /Codex launch refused: no relay setting/);
 	assert.ok(await make(RELAY_CONFIG, 'required'));
 	assert.ok(await make('model = "m"\n', 'direct'));
+});
+
+test('each launcher says what its Codex games accept', { skip: process.platform === 'win32' && 'the game script check runs bash' }, async (t) => {
+	// The headless launcher: our Codex games need the relay unless the launch says otherwise; Claude games are untouched.
+	assert.deepEqual(codexRouteEnvironment('codex', {}), { MINEAGEN_CODEX_ROUTE: 'required' });
+	assert.deepEqual(codexRouteEnvironment('codex', { MINEAGEN_CODEX_ROUTE: 'direct' }), { MINEAGEN_CODEX_ROUTE: 'direct' });
+	assert.deepEqual(codexRouteEnvironment('claude', { MINEAGEN_CODEX_ROUTE: 'direct' }), {});
+	const matrix = await readFile(new URL('../../scripts/run-headless-provider-matrix.mjs', import.meta.url), 'utf8');
+	assert.match(matrix, /\.\.\.codexRouteEnvironment\(scenario\.provider\) \};/, 'the coordinator environment takes the route');
+
+	// Its Windows twin sets the same, inside the Codex-only branch.
+	const ps1 = await readFile(new URL('../../scripts/run-headless-provider-matrix.ps1', import.meta.url), 'utf8');
+	assert.match(ps1, /if \(\[string\] \$Scenario\.provider -eq 'codex'\) \{\s*\$coordinatorEnvironment\.MINEAGEN_CODEX_ROUTE = if \(\[string\]::IsNullOrEmpty\(\$env:MINEAGEN_CODEX_ROUTE\)\) \{ 'required' \} else \{ \$env:MINEAGEN_CODEX_ROUTE \}\s*\}/);
+
+	// AI rooms copy a chosen sign-in: direct, unless the launch already said.
+	const dir = await folder(t, 'coordinator-route-room-');
+	const auth = path.join(dir, 'auth.json');
+	await writeFile(auth, '{"t":1}');
+	for (const [given, expected] of [[undefined, 'direct'], ['required', 'required']]) {
+		const env = { CODEX_AUTH_FILE: auth, PATH: '', ...(given ? { MINEAGEN_CODEX_ROUTE: given } : {}) };
+		const codex = await prepareCodex(env, { exec: () => 'codex-cli 0.171.0' });
+		assert.equal(env.MINEAGEN_CODEX_ROUTE, expected);
+		await codex.cleanup();
+	}
+	// With no chosen sign-in the room plays on the operator's own Codex home: nothing is set.
+	const own = { PATH: '' };
+	await prepareCodex(own, { exec: () => 'codex-cli 0.171.0' });
+	assert.equal(own.MINEAGEN_CODEX_ROUTE, undefined);
+
+	// Checkpoint batches copy a chosen sign-in too: their game script runs Codex games direct, and leaves Claude games alone.
+	const batch = await readFile(new URL('../../scripts/quality/checkpoint-batch.mjs', import.meta.url), 'utf8');
+	const branch = batch.match(/\nif \[ "\$provider" = claude \]; then\n[\s\S]*?\nfi\n/)?.[0];
+	assert.ok(branch, 'the game script picks the provider in one if');
+	await mkdir(path.join(dir, 'ck', 'claude-home'), { recursive: true });
+	await writeFile(path.join(dir, 'ck', 'claude-home', 'auth.json'), '');
+	const route = (provider, given) => execFileSync('bash', ['-c', `${branch.replaceAll('\\$', '$')}\nprintf %s "\${MINEAGEN_CODEX_ROUTE-unset}"`], { env: { PATH: process.env.PATH, HOME: dir, provider, model: 'm', effort: 'low', ...(given ? { MINEAGEN_CODEX_ROUTE: given } : {}) }, encoding: 'utf8' });
+	assert.equal(route('codex'), 'direct');
+	assert.equal(route('codex', 'required'), 'required');
+	assert.equal(route('claude'), 'unset');
 });

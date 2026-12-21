@@ -170,15 +170,20 @@ export function codexRoute({ env = process.env, readFile = readFileSync, home = 
 		const prefix = ['model_providers', provider];
 		const lines = [];
 		let inProvider = false, hasTable = false, elsewhere = false, baseUrl = null;
+		let envKey, envKeyLine = -1, hasToken = false, envHeaders = false;
 		table = { path: [], array: false };
 		for (const statement of statements) {
 			if (statement.type === 'header') {
 				table = statement;
 				inProvider = statement.path.length >= 2 && under(statement.path, prefix);
-				if (inProvider) { lines.push(statement.raw); hasTable ||= statement.path.length === 2 && !statement.array; }
+				if (inProvider) { lines.push(statement.raw); hasTable ||= statement.path.length === 2 && !statement.array; envHeaders ||= statement.path[2] === 'env_http_headers'; }
 				continue;
 			}
 			if (inProvider) {
+				const full = [...table.path, ...statement.path];
+				if (full.length === 3 && full[2] === 'env_key') { envKey = statement.value; envKeyLine = lines.length; }
+				hasToken ||= full.length === 3 && full[2] === 'experimental_bearer_token';
+				envHeaders ||= full[2] === 'env_http_headers';
 				lines.push(statement.raw);
 				if (table.path.length === 2 && statement.path.length === 1 && statement.path[0] === 'base_url' && typeof statement.value === 'string') baseUrl = statement.value;
 				continue;
@@ -194,6 +199,18 @@ export function codexRoute({ env = process.env, readFile = readFileSync, home = 
 		// A provider table without a base_url sends calls to the provider's own address: that is no relay.
 		if (!usableUrl(baseUrl)) {
 			return { kind: 'none', reason: `the [model_providers.${provider}] table names no base_url this reader can use, so its calls would go to the provider's own address` };
+		}
+		// Codex starts with an allowlisted environment, so a key the table names through env_key would never reach it. The
+		// key is written into the owner-only private config instead, as the bearer token Codex would have sent.
+		if (envHeaders) {
+			return { kind: 'none', reason: `the [model_providers.${provider}] table takes header values from the environment (env_http_headers), which the private Codex config cannot carry; write them in http_headers` };
+		}
+		if (envKeyLine >= 0) {
+			const key = typeof envKey === 'string' ? env[envKey] : undefined;
+			if (hasToken) lines.splice(envKeyLine, 1);
+			else if (typeof key !== 'string' || key.trim() === '') {
+				return { kind: 'none', reason: `the [model_providers.${provider}] table takes its key from env_key ${typeof envKey === 'string' ? envKey : '(unreadable)'}, which is not set` };
+			} else lines[envKeyLine] = `experimental_bearer_token = ${JSON.stringify(key.trim())}`;
 		}
 		return { kind: 'relay', provider, baseUrl,
 			config: { top: `model_provider = ${JSON.stringify(provider)}\n`, tables: `\n${lines.join('\n')}\n` } };
@@ -238,7 +255,8 @@ export function codexRoutePlan({ env = process.env, mode = env.MINEAGEN_CODEX_RO
 		const refusal = `Codex launch refused: no relay setting (${route.reason}). Name a model_provider or openai_base_url in the Codex config; a launch that copies a chosen sign-in sets MINEAGEN_CODEX_ROUTE=direct.`;
 		return { route, codexConfig: null, refusal, line: refusal };
 	}
-	const none = asked === 'direct' ? 'direct sign-in (MINEAGEN_CODEX_ROUTE=direct): no relay setting, calls go straight to the provider' : "Codex's own sign-in (no relay setting)";
-	return { route, codexConfig: route.kind === 'relay' ? route.config : null, refusal: null,
-		line: `codex route: ${route.kind === 'none' ? none : describeCodexRoute(route)}` };
+	// A player with no relay plays as before and gets no line; every other case says which route it takes.
+	const line = route.kind === 'relay' ? `codex route: ${describeCodexRoute(route)}`
+		: asked === 'direct' ? 'codex route: direct sign-in (MINEAGEN_CODEX_ROUTE=direct): no relay setting, calls go straight to the provider' : null;
+	return { route, codexConfig: route.kind === 'relay' ? route.config : null, refusal: null, line };
 }
