@@ -133,7 +133,8 @@ const under = (pathParts, prefix) => prefix.every((part, index) => pathParts[ind
 
 /**
  * { kind: 'relay', provider, baseUrl, config } when the operator's Codex config routes calls away from the provider's
- * own address, else { kind: 'none', reason }. The two routes Codex honours from its config:
+ * own address, else { kind: 'none', reason, dropped }: dropped is true when the config names a route this reader
+ * cannot carry (as opposed to naming none). The two routes Codex honours from its config:
  * - a model_provider (top level, or from the profile `profile` picks) with its [model_providers.<name>] table, copied
  *   exactly as written with every sub-table ([model_providers.<name>.http_headers] and the like);
  * - a top-level openai_base_url for the built-in provider (provider is then null).
@@ -146,7 +147,7 @@ export function codexRoute({ env = process.env, readFile = readFileSync, home = 
 	let text;
 	try { text = readFile(file, 'utf8'); } catch { return { kind: 'none', reason: `no Codex config at ${file}` }; }
 	let statements;
-	try { statements = tomlStatements(text); } catch (error) { return { kind: 'none', reason: `the Codex config is not TOML this reader can follow (${error.message})` }; }
+	try { statements = tomlStatements(text); } catch (error) { return { kind: 'none', dropped: true, reason: `the Codex config is not TOML this reader can follow (${error.message})` }; }
 
 	const top = new Map();
 	const profileProviders = new Map();
@@ -162,7 +163,7 @@ export function codexRoute({ env = process.env, readFile = readFileSync, home = 
 	const provider = fromProfile ? profileProviders.get(profile) : top.get('model_provider');
 	// A provider this reader cannot decode (a \U escape, a non-string) is refused, not read as absent.
 	if ((fromProfile || top.has('model_provider')) && typeof provider !== 'string') {
-		return { kind: 'none', reason: 'the Codex config sets a model_provider this reader cannot decode' };
+		return { kind: 'none', dropped: true, reason: 'the Codex config sets a model_provider this reader cannot decode' };
 	}
 	const usableUrl = (value) => { try { return typeof value === 'string' && /^https?:$/.test(new URL(value.trim()).protocol); } catch { return false; } };
 
@@ -192,31 +193,31 @@ export function codexRoute({ env = process.env, readFile = readFileSync, home = 
 			if (under([...table.path, ...statement.path], prefix)) elsewhere = true;
 		}
 		if (!hasTable) {
-			return { kind: 'none', reason: elsewhere
+			return { kind: 'none', dropped: true, reason: elsewhere
 				? `the Codex config defines model_provider "${provider}" with dotted keys or an inline table; write it as a [model_providers.${provider}] table`
 				: `the Codex config names model_provider "${provider}" but has no [model_providers.${provider}] table` };
 		}
 		// A provider table without a base_url sends calls to the provider's own address: that is no relay.
 		if (!usableUrl(baseUrl)) {
-			return { kind: 'none', reason: `the [model_providers.${provider}] table names no base_url this reader can use, so its calls would go to the provider's own address` };
+			return { kind: 'none', dropped: true, reason: `the [model_providers.${provider}] table names no base_url this reader can use, so its calls would go to the provider's own address` };
 		}
 		// Codex starts with an allowlisted environment, so a key the table names through env_key would never reach it. The
 		// key is written into the owner-only private config instead, as the bearer token Codex would have sent.
 		if (envHeaders) {
-			return { kind: 'none', reason: `the [model_providers.${provider}] table takes header values from the environment (env_http_headers), which the private Codex config cannot carry; write them in http_headers` };
+			return { kind: 'none', dropped: true, reason: `the [model_providers.${provider}] table takes header values from the environment (env_http_headers), which the private Codex config cannot carry; write them in http_headers` };
 		}
 		if (envKeyLine >= 0) {
 			const key = typeof envKey === 'string' ? env[envKey] : undefined;
 			if (hasToken) lines.splice(envKeyLine, 1);
 			else if (typeof key !== 'string' || key.trim() === '') {
-				return { kind: 'none', reason: `the [model_providers.${provider}] table takes its key from env_key ${typeof envKey === 'string' ? envKey : '(unreadable)'}, which is not set` };
+				return { kind: 'none', dropped: true, reason: `the [model_providers.${provider}] table takes its key from env_key ${typeof envKey === 'string' ? envKey : '(unreadable)'}, which is not set` };
 			} else lines[envKeyLine] = `experimental_bearer_token = ${JSON.stringify(key.trim())}`;
 		}
 		return { kind: 'relay', provider, baseUrl,
 			config: { top: `model_provider = ${JSON.stringify(provider)}\n`, tables: `\n${lines.join('\n')}\n` } };
 	}
 	const openaiBaseUrl = top.get('openai_base_url');
-	if (top.has('openai_base_url') && !usableUrl(openaiBaseUrl)) return { kind: 'none', reason: 'the Codex config sets an openai_base_url this reader cannot use' };
+	if (top.has('openai_base_url') && !usableUrl(openaiBaseUrl)) return { kind: 'none', dropped: true, reason: 'the Codex config sets an openai_base_url this reader cannot use' };
 	if (usableUrl(openaiBaseUrl)) {
 		return { kind: 'relay', provider: null, baseUrl: openaiBaseUrl.trim(), config: { top: `openai_base_url = ${JSON.stringify(openaiBaseUrl.trim())}\n`, tables: '' } };
 	}
@@ -255,8 +256,11 @@ export function codexRoutePlan({ env = process.env, mode = env.MINEAGEN_CODEX_RO
 		const refusal = `Codex launch refused: no relay setting (${route.reason}). Name a model_provider or openai_base_url in the Codex config; a launch that copies a chosen sign-in sets MINEAGEN_CODEX_ROUTE=direct.`;
 		return { route, codexConfig: null, refusal, line: refusal };
 	}
-	// A player with no relay plays as before and gets no line; every other case says which route it takes.
+	// A player whose config names no route plays as before and gets no line. A route the config names but this reader
+	// cannot carry is never dropped silently: one warning line says so. Every other case says which route it takes.
+	const why = route.dropped === true ? `the relay setting cannot be carried (${route.reason})` : 'no relay setting';
 	const line = route.kind === 'relay' ? `codex route: ${describeCodexRoute(route)}`
-		: asked === 'direct' ? 'codex route: direct sign-in (MINEAGEN_CODEX_ROUTE=direct): no relay setting, calls go straight to the provider' : null;
+		: asked === 'direct' ? `codex route: direct sign-in (MINEAGEN_CODEX_ROUTE=direct): ${why}, calls go straight to the provider`
+			: route.dropped === true ? `codex route: warning: ${why}; Codex plays on its own sign-in, straight to the provider` : null;
 	return { route, codexConfig: route.kind === 'relay' ? route.config : null, refusal: null, line };
 }

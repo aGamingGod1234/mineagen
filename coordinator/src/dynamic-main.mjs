@@ -14,7 +14,7 @@ import { AgentRegistry, AgentRegistryError, DynamicAgentState } from './agent-re
 import { ActiveGoalSupervisor } from './active-goal-supervisor.mjs';
 import { MAX_LEASE_TIMEOUT_MS, actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
 import { AgentWorkspaceManager } from './agent-workspace.mjs';
-import { createMinecraftAgentWorkspace } from './minecraft-agent-route.mjs';
+import { codexWorkspace, createMinecraftAgentWorkspace } from './minecraft-agent-route.mjs';
 import { ClaudeProviderService } from './claude-service.mjs';
 import { CodexService, failoverCodexHomes } from './codex-service.mjs';
 import { createHealthSampler } from './coordinator-health.mjs';
@@ -4843,7 +4843,7 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 	const discoveryEnabled = providerCliHealth.enabled === true;
 	const injectedProviders = dependencies.providerService ?? dependencies.codexService ?? null;
 	const codexProvider = injectedProviders !== null ? null
-		: new CodexService({ ...codexLaunchSwitches(config.codex, coordinatorEnvironment), paceEmptyTurns, environment: providerEnvironments.codex, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, { transport: dependencies.codexTransport, transportFactory: dependencies.codexTransportFactory, now: dependencies.now ?? Date.now, workspaceManager, minecraftWorkspace,
+		: new CodexService({ ...codexLaunchSwitches(config.codex, coordinatorEnvironment), paceEmptyTurns, environment: providerEnvironments.codex, bridgeSecretEnvironmentVariable: config.bridge.secretEnvironmentVariable }, { transport: dependencies.codexTransport, transportFactory: dependencies.codexTransportFactory, now: dependencies.now ?? Date.now, workspaceManager, minecraftWorkspace: codexWorkspace(minecraftWorkspace),
 			failoverCodexHomes: failoverCodexHomes(coordinatorEnvironment) });
 	const codexService = injectedProviders ?? new ProviderService({
 		codex: codexProvider,

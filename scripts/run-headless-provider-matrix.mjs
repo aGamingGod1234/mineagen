@@ -21,13 +21,13 @@ export function serverJvmArgs(value = process.env.ARENA_HEADLESS_SERVER_JVM_ARGS
 	return args;
 }
 
-// A server template that carries the ServerReplay mod records every player. The agent is a Carpet fake player, which
-// ServerReplay's automatic recording skips, so the launcher asks for it on the console when a player joins and again on a timer.
 /** Our runs refuse a Codex game with no relay setting; a launch that copies a chosen sign-in sets MINEAGEN_CODEX_ROUTE=direct. */
 export function codexRouteEnvironment(provider, env = process.env) {
 	return provider === 'codex' ? { MINEAGEN_CODEX_ROUTE: env.MINEAGEN_CODEX_ROUTE || 'required' } : {};
 }
 
+// A server template that carries the ServerReplay mod records every player. The agent is a Carpet fake player, which
+// ServerReplay's automatic recording skips, so the launcher asks for it on the console when a player joins and again on a timer.
 export const REPLAY_START_COMMAND = 'replay start players @a';
 export const REPLAY_STOP_COMMAND = 'replay stop players @a';
 export const REPLAY_START_EVERY_MS = 20000;

@@ -7,7 +7,8 @@ import test from 'node:test';
 
 import { codexRoute, codexRoutePlan } from '../src/decision-eval/codex-route.mjs';
 import { createDynamicCoordinator } from '../src/dynamic-main.mjs';
-import { createMinecraftAgentWorkspace } from '../src/minecraft-agent-route.mjs';
+import { CodexService } from '../src/codex-service.mjs';
+import { codexWorkspace, createMinecraftAgentWorkspace } from '../src/minecraft-agent-route.mjs';
 import { codexRouteEnvironment } from '../../scripts/run-headless-provider-matrix.mjs';
 import { prepareCodex } from '../../scripts/quality/run-ai-room.mjs';
 
@@ -54,6 +55,19 @@ test('the route plan: players are never refused, our runners are refused with no
 	assert.match(plan('required', none).refusal, /^Codex launch refused: no relay setting \(no Codex config\)/);
 	assert.equal(plan('direct', none).refusal, null);
 	assert.match(plan('direct', none).line, /^codex route: direct sign-in \(MINEAGEN_CODEX_ROUTE=direct\)/);
+	// A relay setting the config names but this reader cannot carry is never dropped silently: a player gets one warning.
+	const dropped = { kind: 'none', dropped: true, reason: 'the [model_providers.pool] table takes its key from env_key K, which is not set' };
+	assert.equal(plan(undefined, dropped).refusal, null);
+	assert.equal(plan(undefined, dropped).line, 'codex route: warning: the relay setting cannot be carried (the [model_providers.pool] table takes its key from env_key K, which is not set); Codex plays on its own sign-in, straight to the provider');
+	assert.match(plan('direct', dropped).line, /^codex route: direct sign-in \(MINEAGEN_CODEX_ROUTE=direct\): the relay setting cannot be carried \(/);
+	assert.match(plan('required', dropped).refusal, /^Codex launch refused: no relay setting \(the \[model_providers\.pool\] table takes its key/);
+	// What the reader marks as dropped: a named route it cannot carry, never a config that names none.
+	const read = (config) => codexRoute({ env: { CODEX_HOME: '/codex-home' }, readFile: () => config });
+	assert.equal(read('model = "m"\n').dropped, undefined);
+	assert.equal(codexRoute({ env: { CODEX_HOME: '/codex-home' }, readFile: () => { throw new Error('ENOENT'); } }).dropped, undefined);
+	for (const config of [ENV_KEY_CONFIG, 'model_provider = "pool"\n', 'model_provider = "pool"\n[model_providers.pool]\nname = "p"\n', 'openai_base_url = "ftp://x"\n', 'model_provider = "pool"\nmodel_providers.pool.base_url = "http://127.0.0.1:9/v1"\n']) {
+		assert.equal(read(config).dropped, true, config);
+	}
 	// A mistyped mode is refused rather than read as a player.
 	assert.match(plan('requird', relay).refusal, /MINEAGEN_CODEX_ROUTE must be unset, "required" or "direct"/);
 });
@@ -99,7 +113,18 @@ test("the game's Minecraft workspace writes the relay into its private Codex con
 	assert.match(await readFile(path.join((await keyed.prepare({ sourceCodexHome: emptySignIn })).codexHome, 'config.toml'), 'utf8'), /\nexperimental_bearer_token = "stand-in-key"\n/);
 
 	const noRelay = await codexHome(t, 'model = "m"\n');
-	assert.throws(() => createMinecraftAgentWorkspace({ root: path.join(root, 'refused'), templateRoot, environment: { CODEX_HOME: noRelay, MINEAGEN_CODEX_ROUTE: 'required' }, log: () => {} }), /Codex launch refused: no relay setting/);
+	// A runner with no relay: the Codex provider's view refuses every launch, while Claude's view of the same workspace prepares.
+	const refusedLines = [];
+	const refused = createMinecraftAgentWorkspace({ root: path.join(root, 'refused'), templateRoot, environment: { CODEX_HOME: noRelay, MINEAGEN_CODEX_ROUTE: 'required' }, log: (line) => refusedLines.push(line) });
+	await assert.rejects(codexWorkspace(refused).prepare({ sourceCodexHome: emptySignIn }), /Codex launch refused: no relay setting/);
+	assert.ok((await refused.prepare()).cwd, 'Claude agents still get their workspace');
+	assert.match(refusedLines.join('\n'), /^\[coordinator\] Codex launch refused: no relay setting/);
+	assert.equal(codexWorkspace(relayed), relayed, 'a workspace with a relay is the Codex view itself');
+	// A player whose relay cannot be carried is told so, once.
+	const warnedLines = [];
+	createMinecraftAgentWorkspace({ root: path.join(root, 'warned'), templateRoot, environment: { CODEX_HOME: await codexHome(t, ENV_KEY_CONFIG) }, log: (line) => warnedLines.push(line) });
+	assert.equal(warnedLines.length, 1);
+	assert.match(warnedLines[0], /^\[coordinator\] codex route: warning: the relay setting cannot be carried \(.*env_key POOL_RELAY_KEY, which is not set\); Codex plays on its own sign-in/);
 	// A player's game with no relay is unchanged: no line, and the permissions alone, as before.
 	const playerLines = [];
 	const player = createMinecraftAgentWorkspace({ root: path.join(root, 'player'), templateRoot, environment: { CODEX_HOME: noRelay }, log: (line) => playerLines.push(line) });
@@ -107,19 +132,33 @@ test("the game's Minecraft workspace writes the relay into its private Codex con
 	assert.deepEqual(playerLines, []);
 });
 
-test('the coordinator refuses to start a runner game with no relay, and starts one that has it', async (t) => {
+test('MINEAGEN_CODEX_ROUTE=required refuses Codex agents only: a Claude-only coordinator still starts, and Codex never launches', async (t) => {
 	const config = { codex: { launchProfile: { model: 'gpt-5.5', reasoningEffort: 'low', serviceTier: 'default', cwd: process.cwd() } }, bridge: { port: 25570, secret: 's'.repeat(32) }, minecraftAgentRoot: await folder(t, 'coordinator-route-agent-') };
 	const make = async (codexConfig, mode) => createDynamicCoordinator(config, {
 		env: { PATH: process.env.PATH ?? '', CODEX_HOME: await codexHome(t, codexConfig), MINEAGEN_CODEX_ROUTE: mode },
 		memoryDirectory: null,
 		codexTransportFactory: () => ({ on() {}, start: async () => {}, stop: async () => {}, request: async () => ({}), notify() {} }),
 	});
-	await assert.rejects(make('model = "m"\n', 'required'), /Codex launch refused: no relay setting/);
+	// The coordinator starts with no relay and the mode set: a game that only runs Claude is never refused.
+	assert.ok(await make('model = "m"\n', 'required'));
 	assert.ok(await make(RELAY_CONFIG, 'required'));
 	assert.ok(await make('model = "m"\n', 'direct'));
+	// Its Codex provider gets the refusing view of the workspace.
+	const main = await readFile(new URL('../src/dynamic-main.mjs', import.meta.url), 'utf8');
+	assert.match(main.match(/new CodexService\([^\n]*\n[^\n]*/)?.[0] ?? '', /minecraftWorkspace: codexWorkspace\(minecraftWorkspace\)/);
+
+	// A Codex agent on that view is refused before Codex starts: the app-server is never launched.
+	const root = await folder(t, 'coordinator-route-codex-');
+	const { templateRoot, emptySignIn } = await template(root);
+	const workspace = createMinecraftAgentWorkspace({ root: path.join(root, 'w'), templateRoot, environment: { CODEX_HOME: await codexHome(t, 'model = "m"\n'), MINEAGEN_CODEX_ROUTE: 'required' }, log: () => {} });
+	let launches = 0;
+	const transport = { on() {}, setEnvironment() {}, start: async () => { launches += 1; }, stop: async () => {}, request: async () => ({}), notify() {} };
+	const service = new CodexService({ cwd: root, environment: { CODEX_HOME: emptySignIn } }, { transport, minecraftWorkspace: codexWorkspace(workspace) });
+	await assert.rejects(service.start(), /Codex launch refused: no relay setting/);
+	assert.equal(launches, 0);
 });
 
-test('each launcher says what its Codex games accept', { skip: process.platform === 'win32' && 'the game script check runs bash' }, async (t) => {
+test('each launcher says what its Codex games accept', async (t) => {
 	// The headless launcher: our Codex games need the relay unless the launch says otherwise; Claude games are untouched.
 	assert.deepEqual(codexRouteEnvironment('codex', {}), { MINEAGEN_CODEX_ROUTE: 'required' });
 	assert.deepEqual(codexRouteEnvironment('codex', { MINEAGEN_CODEX_ROUTE: 'direct' }), { MINEAGEN_CODEX_ROUTE: 'direct' });
@@ -145,7 +184,10 @@ test('each launcher says what its Codex games accept', { skip: process.platform 
 	const own = { PATH: '' };
 	await prepareCodex(own, { exec: () => 'codex-cli 0.171.0' });
 	assert.equal(own.MINEAGEN_CODEX_ROUTE, undefined);
+});
 
+test('the checkpoint game script runs Codex games direct and leaves Claude games alone', { skip: process.platform === 'win32' && 'the game script runs in bash on Linux machines' }, async (t) => {
+	const dir = await folder(t, 'coordinator-route-batch-');
 	// Checkpoint batches copy a chosen sign-in too: their game script runs Codex games direct, and leaves Claude games alone.
 	const batch = await readFile(new URL('../../scripts/quality/checkpoint-batch.mjs', import.meta.url), 'utf8');
 	const branch = batch.match(/\nif \[ "\$provider" = claude \]; then\n[\s\S]*?\nfi\n/)?.[0];
