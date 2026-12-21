@@ -146,6 +146,8 @@ export function codexRoute({ env = process.env, readFile = readFileSync, home = 
 	const file = path.join(codexHome, 'config.toml');
 	let text;
 	try { text = readFile(file, 'utf8'); } catch { return { kind: 'none', reason: `no Codex config at ${file}` }; }
+	// A byte-order mark is no TOML, but editors write one; it is not a relay setting either way.
+	if (text.startsWith('\uFEFF')) text = text.slice(1);
 	let statements;
 	try { statements = tomlStatements(text); } catch (error) { return { kind: 'none', dropped: true, reason: `the Codex config is not TOML this reader can follow (${error.message})` }; }
 
@@ -210,7 +212,7 @@ export function codexRoute({ env = process.env, readFile = readFileSync, home = 
 			const key = typeof envKey === 'string' ? env[envKey] : undefined;
 			if (hasToken) lines.splice(envKeyLine, 1);
 			else if (typeof key !== 'string' || key.trim() === '') {
-				return { kind: 'none', dropped: true, reason: `the [model_providers.${provider}] table takes its key from env_key ${typeof envKey === 'string' ? envKey : '(unreadable)'}, which is not set` };
+				return { kind: 'none', dropped: true, reason: `the [model_providers.${provider}] table takes its key from env_key ${typeof envKey !== 'string' ? '(unreadable)' : /^[A-Za-z_][A-Za-z0-9_]*$/.test(envKey) ? envKey : '(not a variable name)'}, which is not set` };
 			} else lines[envKeyLine] = `experimental_bearer_token = ${JSON.stringify(key.trim())}`;
 		}
 		return { kind: 'relay', provider, baseUrl,

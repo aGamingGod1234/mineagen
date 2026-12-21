@@ -89,6 +89,18 @@ test('stale callbacks are fenced before they can request observation or action',
 	assert.notEqual(result.states.at(-1), DynamicAgentState.ERROR);
 });
 
+test('a Codex route refusal stops the agent with one error after one attempt, not endless recovery', async () => {
+	const refusal = () => Object.assign(new Error('Codex launch refused: no relay setting'), { code: 'CODEX_ROUTE_REFUSED' });
+	const result = await createNativeGoalHarness({ createAgentError: refusal, turns: [['observe']] }).run({
+		// Without the terminal code the agent stayed in PLANNING; stop after several recovery cycles either way.
+		stopWhen: (current) => current.recoveryDispatches >= 5 || current.createAgentAttempts >= 5,
+	});
+	assert.equal(result.finalState, DynamicAgentState.ERROR);
+	assert.equal(result.createAgentAttempts, 1);
+	assert.equal(result.sent.filter((entry) => entry.type === 'agent_error').length, 1);
+	assert.equal(result.providerTurns, 0, 'no provider turn starts on a refused route');
+});
+
 test('temporarily unsupported profile stays active with one bounded recovery owner', async () => {
 	const result = await createNativeGoalHarness({
 		unsupportedProfile: true,

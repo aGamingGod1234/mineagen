@@ -255,6 +255,7 @@ export class NativeGoalHarness {
 		const replayedActionIds = new Set(this.#bridge.staleActionReplays.map(({ actionId }) => actionId));
 		return {
 			finalState: record?.state ?? null,
+			createAgentAttempts: this.#provider.createAgentAttempts ?? 0,
 			states,
 			sent: [...this.#bridge.sent],
 			actionCount: this.#bridge.actionCount,
@@ -330,6 +331,7 @@ class ScriptedNativeProvider {
 
 	async createAgent(record) {
 		if (this.#scenario.unsupportedProfile) throw codedError('MODEL_UNAVAILABLE', 'fixture profile is unavailable');
+		if (this.#scenario.createAgentError) { this.createAgentAttempts = (this.createAgentAttempts ?? 0) + 1; throw this.#scenario.createAgentError(); }
 		if (this.#session !== null) {
 			if (!sameProfile(this.#sessionProfile, record)) throw codedError('AGENT_PROFILE_CONFLICT');
 			return this.#session;

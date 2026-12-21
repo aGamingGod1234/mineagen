@@ -23,9 +23,10 @@ export function createMinecraftAgentWorkspace({ root, templateRoot, environment 
 
 /**
  * The workspace the Codex provider launches on. When the route plan refused Codex, every Codex launch and agent is
- * refused at its workspace setup, which comes before Codex starts; other providers use the workspace itself.
+ * refused at its workspace setup, which comes before Codex starts; other providers use the workspace itself. The refusal's
+ * code, CODEX_ROUTE_REFUSED, is terminal: the setting is read once at start, so a retry could only fail the same way.
  */
 export function codexWorkspace(workspace) {
 	const refusal = codexRefusals.get(workspace);
-	return refusal === undefined ? workspace : { prepare: async () => { throw new Error(refusal); } };
+	return refusal === undefined ? workspace : { prepare: async () => { throw Object.assign(new Error(refusal), { code: 'CODEX_ROUTE_REFUSED' }); } };
 }

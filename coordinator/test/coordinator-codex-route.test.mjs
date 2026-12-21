@@ -65,6 +65,14 @@ test('the route plan: players are never refused, our runners are refused with no
 	// What the reader marks as dropped: a named route it cannot carry, never a config that names none.
 	const read = (config) => codexRoute({ env: { CODEX_HOME: '/codex-home' }, readFile: () => config });
 	assert.equal(read('model = "m"\n').dropped, undefined);
+	// A byte-order mark, as some editors write, is no reason to warn, and does not hide a relay.
+	assert.deepEqual(read('\uFEFFmodel = "m"\n'), read('model = "m"\n'));
+	assert.equal(read(`\uFEFF${RELAY_CONFIG}`).kind, 'relay');
+	// env_key is printed only when it looks like a variable name: a key pasted there by mistake is never printed.
+	assert.match(read(ENV_KEY_CONFIG).reason, /env_key POOL_RELAY_KEY, which is not set/);
+	const pasted = read(ENV_KEY_CONFIG.replace('"POOL_RELAY_KEY"', '"sk-pasted-secret"'));
+	assert.match(pasted.reason, /env_key \(not a variable name\), which is not set/);
+	assert.doesNotMatch(plan(undefined, pasted).line, /sk-pasted-secret/);
 	assert.equal(codexRoute({ env: { CODEX_HOME: '/codex-home' }, readFile: () => { throw new Error('ENOENT'); } }).dropped, undefined);
 	for (const config of [ENV_KEY_CONFIG, 'model_provider = "pool"\n', 'model_provider = "pool"\n[model_providers.pool]\nname = "p"\n', 'openai_base_url = "ftp://x"\n', 'model_provider = "pool"\nmodel_providers.pool.base_url = "http://127.0.0.1:9/v1"\n']) {
 		assert.equal(read(config).dropped, true, config);
@@ -117,7 +125,7 @@ test("the game's Minecraft workspace writes the relay into its private Codex con
 	// A runner with no relay: the Codex provider's view refuses every launch, while Claude's view of the same workspace prepares.
 	const refusedLines = [];
 	const refused = createMinecraftAgentWorkspace({ root: path.join(root, 'refused'), templateRoot, environment: { CODEX_HOME: noRelay, MINEAGEN_CODEX_ROUTE: 'required' }, log: (line) => refusedLines.push(line) });
-	await assert.rejects(codexWorkspace(refused).prepare({ sourceCodexHome: emptySignIn }), /Codex launch refused: no relay setting/);
+	await assert.rejects(codexWorkspace(refused).prepare({ sourceCodexHome: emptySignIn }), (error) => /Codex launch refused: no relay setting/.test(error.message) && error.code === 'CODEX_ROUTE_REFUSED');
 	assert.ok((await refused.prepare()).cwd, 'Claude agents still get their workspace');
 	assert.match(refusedLines.join('\n'), /^\[coordinator\] Codex launch refused: no relay setting/);
 	assert.equal(codexWorkspace(relayed), relayed, 'a workspace with a relay is the Codex view itself');

@@ -561,6 +561,7 @@ export const FAILURE_CODES = Object.freeze({
 	QUALITY_SETUP_NATURAL_GROUND_SEARCH: ['internal', 'benchmark scenario setup tooling'],
 	QUALITY_SETUP_POSITION: ['internal', 'benchmark scenario setup tooling'],
 	CLI_USAGE: ['internal', 'benchmark CLI tooling'],
+	CODEX_ROUTE_REFUSED: ['internal', 'operator Codex relay configuration'],
 	COLLECTION_LIMIT: ['internal', 'scenario preset or event definition fault'],
 	COMPLETION_CORRECTION_FAILED: ['internal', 'provider failed during completion correction'],
 	COMPLETION_PUBLICATION_EXHAUSTED: ['internal', 'completion publication retries spent'],
