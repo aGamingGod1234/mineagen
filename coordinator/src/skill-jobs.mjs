@@ -3,6 +3,7 @@ import { getSwitch } from './switches.mjs';
 import { actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
 import { nativeSteerInterruption } from './danger-lines.mjs';
 import { STALL_STOP_CODE } from './wake-filter.mjs';
+import { SEARCH_LOW_HEALTH } from './search-danger.mjs';
 
 /**
  * Background obtain and find (switch skills.backgroundJobs). The call starts the skill and returns RUNNING at once, so
@@ -16,7 +17,7 @@ import { STALL_STOP_CODE } from './wake-filter.mjs';
  *
  * skills.modelOwnsJobStops: obtain's and find's own stops for a mob and for night no longer end the job. The model is
  * woken once per episode with the fact (danger urgent, night ordinary) and the job goes on; the danger steer does not
- * cut it either. Lava, air, low health and a reflex that held the body still end it.
+ * cut it either. Lava, air, a reflex that held the body, and any stop at low health (find's SEARCH_LOW_HEALTH) still end it.
  */
 export const JOB_ENDED_EVENT = 'skill_job_ended';
 export const JOB_DANGER_EVENT = 'skill_job_danger';
@@ -27,7 +28,7 @@ const JOB_KINDS = new Set(['obtain', 'find']);
 // Calls that never move the body: they pass while a job runs.
 const READ_KINDS = new Set(['observe', 'inspect', 'capabilities', 'action_status', 'program_status', 'task_plan', 'notebook', 'query_memory', 'task_memory', 'reflexes']);
 // Orders that take the body for themselves: the job is stopped first, then they run as asked.
-const STOP_ACTIONS = new Set(['fight_target', 'flee_from', 'escape']);
+const STOP_ACTIONS = new Set(['fight_target', 'fight_until', 'use_ranged', 'flee_from', 'escape']);
 const STOP_KINDS = new Set(['action', 'start_action']);
 // A mob's hit ends these (find-search.mjs HIT_STOPS); a fall, lava or fire gives other codes.
 const HIT_STOPS = new Set(['TRAVEL_DAMAGED', 'NAVIGATION_DAMAGED', 'DAMAGE_TAKEN']);
@@ -74,7 +75,7 @@ export class SkillJobs {
 	 */
 	async start(request, record, tool, operation) {
 		const deps = this.#deps;
-		if (!getSwitch('skills.backgroundJobs').value || !JOB_KINDS.has(tool.kind) || request.habitTurned === true) return deps.blockingRun(record, operation);
+		if (!getSwitch('skills.backgroundJobs').value || !JOB_KINDS.has(tool.kind) || request.habitTurned === true) return deps.blockingRun(record, (run) => operation(run, request));
 		const owns = getSwitch('skills.modelOwnsJobStops').value === true;
 		const { agentId } = record;
 		const { timeoutMs: _timeoutMs, within: _within, ...target } = tool.arguments ?? {};
@@ -90,7 +91,8 @@ export class SkillJobs {
 		job.done = deps.blockingRun(record, (run) => {
 			job.run = run;
 			if (owns) run.ownStop = (kind, fact, code = null, message = '') => this.#ownStop(job, kind, fact, code, message);
-			return operation(run);
+			// The call's lease ended with the RUNNING receipt: a longer trip (obtain's iron trip, a count skill) extends the job's.
+			return operation(run, { ...request, extendLease: (ms) => { if (!job.released) job.release?.extend?.(ms); } });
 		}).then((result) => { job.result = result; }, (error) => { job.error = error; }).then(() => this.#ended(job))
 			.catch((error) => deps.trace('skill_job_wake_failed', { agentId, jobId: job.jobId, code: error?.code ?? 'SKILL_JOB_WAKE_FAILED' }));
 		// One turn of the event loop: a job that ends at once (refused, nothing to do, danger already armed) returns its result.
@@ -116,6 +118,7 @@ export class SkillJobs {
 		if (job === undefined) return null;
 		const tool = request.tool;
 		const stops = STOP_KINDS.has(tool.kind) && STOP_ACTIONS.has(tool.actionType);
+		if (tool.kind === 'action_status' && tool.actionId === job.jobId) return { result: { state: 'RUNNING', jobId: job.jobId, verb: job.verb, target: job.target } };
 		if (tool.kind === 'cancel_action') {
 			const leg = this.#deps.action(record.agentId);
 			if (tool.actionId === job.jobId || (leg !== undefined && tool.actionId === leg.actionId && leg.engineActionId === undefined)) {
@@ -153,6 +156,8 @@ export class SkillJobs {
 	async #stop(job, by) {
 		job.stoppedBy ??= by;
 		const { agentId } = job.record;
+		// The model's own order ended its step: the order ledger files it as changed, not as stopped by the lifecycle.
+		if (job.entry?.orderId != null) this.#deps.orders.stopping?.(agentId, job.entry.orderId, 'model');
 		const leg = this.#deps.action(agentId);
 		this.#deps.interrupt(agentId, { forkStop: { reasonCode: JOB_STOPPED_CODE, message: `stopped by ${by}` } });
 		// The leg in flight is ended too: the order replaces it.
@@ -204,9 +209,10 @@ export class SkillJobs {
 
 	/** An own stop the model owns: wakes it once per episode and tells the skill to go on (true), or false to stop as before. */
 	#ownStop(job, kind, fact, code, message) {
-		if (job.settled || job.stoppedBy !== null || !['danger', 'night'].includes(kind)) return false;
+		if (job.settled || job.disposed || job.stoppedBy !== null || !['danger', 'night'].includes(kind)) return false;
 		if (kind === 'danger') {
-			if (!mobStop(code, message) || job.dangerStops >= MAX_DANGER_STOPS) return false;
+			const health = this.#deps.latest(job.record.agentId)?.observation?.player?.health;
+			if (!mobStop(code, message) || job.dangerStops >= MAX_DANGER_STOPS || Number.isFinite(health) && health <= SEARCH_LOW_HEALTH) return false;
 			job.dangerStops += 1;
 		}
 		const now = this.#deps.now();
@@ -223,7 +229,8 @@ export class SkillJobs {
 	#notify(job, event, priority, fields) {
 		const { agentId } = job.record;
 		const latest = this.#deps.latest(agentId);
-		if (latest?.goalRevision !== job.goalRevision) return;
+		// A dead body keeps its goal revision: a leg unwinding after the dispose wakes no one.
+		if (job.disposed || latest?.goalRevision !== job.goalRevision) return;
 		const trace = (error) => this.#deps.trace('skill_job_wake_failed', { agentId, jobId: job.jobId, code: error?.code ?? 'SKILL_JOB_WAKE_FAILED' });
 		try {
 			Promise.resolve(this.#deps.onEvent(job.record, { event, trigger: event, priority, goalRevision: job.goalRevision, tool: job.tool,

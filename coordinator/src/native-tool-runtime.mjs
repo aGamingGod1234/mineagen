@@ -1304,8 +1304,8 @@ export class NativeToolRuntime {
 		if (tool.kind === 'sequence') return this.#withBlockingToolRun(record,
 			(run) => this.#executeSequence({ ...request, tool }, record, this.#executionEpoch(record.agentId), lifecycleGeneration, run));
 		if (tool.kind === 'gather') return this.#withBlockingToolRun(record, (run) => this.#executeGather(request, record, tool, this.#executionEpoch(record.agentId), run));
-		if (tool.kind === 'find') return this.#jobs.start(request, record, tool, (run) => this.#executeFind(request, record, tool, this.#executionEpoch(record.agentId), run));
-		if (tool.kind === 'obtain') return this.#jobs.start(request, record, tool, (run) => this.#executeObtain(request, record, tool, this.#executionEpoch(record.agentId), run));
+		if (tool.kind === 'find') return this.#jobs.start(request, record, tool, (run, req) => this.#executeFind(req, record, tool, this.#executionEpoch(record.agentId), run));
+		if (tool.kind === 'obtain') return this.#jobs.start(request, record, tool, (run, req) => this.#executeObtain(req, record, tool, this.#executionEpoch(record.agentId), run));
 		if (tool.kind === 'repair_inventory') return this.#withBlockingToolRun(record, async run => {
 			const epoch = this.#executionEpoch(record.agentId);
 			const current = () => this.#executionEpoch(record.agentId) === epoch;

@@ -25,7 +25,7 @@ const RECORD = Object.freeze({ agentId: 'agent-a', goalRevision: 1 });
 const OBTAIN = Object.freeze({ kind: 'obtain', arguments: { item: 'oak_log', count: 2, timeoutMs: 900_000 } });
 
 /** A SkillJobs with recording dependencies; the operation's result is released by hand. */
-function harness({ now = () => 0 } = {}) {
+function harness({ now = () => 0, health = 20 } = {}) {
 	const events = [], traces = [], cancels = [], interrupts = [], leases = [], disarmed = [], ended = [];
 	const steps = new Map();
 	let action;
@@ -34,14 +34,17 @@ function harness({ now = () => 0 } = {}) {
 	const deps = {
 		blockingRun: async (record, operation) => { runs += 1; return operation(run); },
 		epoch: () => 1,
-		latest: () => ({ goalRevision: 1, observation: { player: { health: 20 } }, eventSequence: 7 }),
+		latest: () => ({ goalRevision: 1, observation: { player: { health } }, eventSequence: 7 }),
 		steps,
 		orders: { end: (agentId, id, ended_) => ended.push({ id, ...ended_ }) },
 		action: () => action,
 		cancel: async (record, actionId, by) => { cancels.push({ actionId, by }); action = undefined; return { state: 'CANCELLED' }; },
 		interrupt: (agentId, options) => { interrupts.push(options ?? null); run.interruptedBy = options?.forkStop ? 'fork' : 'danger'; run.forkStop = options?.forkStop ?? null; return true; },
 		disarm: (agentId) => disarmed.push(agentId),
-		workStarted: (record, kind, options) => { const lease = { kind, ...options, released: 0 }; leases.push(lease); return () => { lease.released += 1; }; },
+		workStarted: (record, kind, options) => {
+			const lease = { kind, ...options, released: 0, extended: 0 }; leases.push(lease);
+			return Object.assign(() => { lease.released += 1; }, { extend: (ms) => { lease.extended += ms; } });
+		},
 		onEvent: (record, event) => { events.push(event); },
 		now,
 		trace: (event, fields) => traces.push({ event, ...fields }),
@@ -165,6 +168,37 @@ test('while a job runs: reads and chat pass, other body orders are refused, canc
 	});
 });
 
+test('while a job runs: every fight or flight order stops it, as a step too; actionStatus answers for the job', async () => {
+	await withSwitches({ jobs: true }, async () => {
+		for (const tool of [{ kind: 'start_action', actionType: 'fight_until', arguments: {} }, { kind: 'start_action', actionType: 'use_ranged', arguments: {} },
+			{ kind: 'action', actionType: 'flee_from', arguments: {} }, { kind: 'start_action', actionType: 'fight_until', arguments: {}, step: { verb: 'fight_until' } },
+			{ kind: 'action', actionType: 'escape', arguments: {}, step: { verb: 'escape' } }]) {
+			const h = harness();
+			const op = pending();
+			const receipt = await h.jobs.start({}, RECORD, OBTAIN, op.operation);
+			assert.deepEqual(h.jobs.gate({ tool: { kind: 'action_status', actionId: receipt.jobId } }, RECORD).result, { state: 'RUNNING', jobId: receipt.jobId, verb: 'obtain', target: receipt.target });
+			const gated = h.jobs.gate({ tool }, RECORD);
+			op.release({ state: 'INTERRUPTED', reasonCode: 'JOB_STOPPED' });
+			assert.equal((await gated).stoppedJob.result.reasonCode, 'JOB_STOPPED', JSON.stringify(tool));
+		}
+	});
+});
+
+test('a job\'s longer trip extends the job\'s own lease, not the call\'s', async () => {
+	await withSwitches({ jobs: true }, async () => {
+		const h = harness();
+		let extendLease;
+		const op = pending();
+		await h.jobs.start({ extendLease: () => assert.fail('the call\'s lease ended with RUNNING') }, RECORD, OBTAIN, (run, request) => { extendLease = request.extendLease; return op.operation(); });
+		extendLease(60_000);
+		assert.equal(h.leases[0].extended, 60_000);
+		op.release({ state: 'SUCCEEDED' });
+		await eventually(() => h.leases[0].released === 1);
+		extendLease(60_000);
+		assert.equal(h.leases[0].extended, 60_000, 'no extension after the end');
+	});
+});
+
 test('a death or a new goal ends the job with no wake and no lease left', async () => {
 	await withSwitches({ jobs: true }, async () => {
 		const h = harness();
@@ -177,6 +211,27 @@ test('a death or a new goal ends the job with no wake and no lease left', async 
 		await new Promise((resolve) => setTimeout(resolve, 5));
 		assert.equal(h.events.length, 0);
 		assert.equal(h.leases[0].released, 1, 'released once');
+	});
+	await withSwitches({ jobs: true, owns: true }, async () => {
+		const h = harness();
+		const op = pending();
+		await h.jobs.start({}, RECORD, OBTAIN, op.operation);
+		h.jobs.dispose('agent-a');
+		assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', ''), false, 'a leg unwinding after a death owns no stop');
+		assert.equal(h.run.ownStop('night', 'night'), false);
+		op.release({ state: 'FAILED' });
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		assert.equal(h.events.length, 0, 'no stale wake');
+	});
+});
+
+test('modelOwnsJobStops on: a mob stop at low health still ends the job', async () => {
+	await withSwitches({ jobs: true, owns: true }, async () => {
+		const h = harness({ health: 6 });
+		const op = pending();
+		await h.jobs.start({}, RECORD, OBTAIN, op.operation);
+		assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', ''), false);
+		assert.equal(h.events.length, 0);
 	});
 });
 
@@ -419,6 +474,35 @@ test('game: background jobs on, stops the model\'s: a hit starts a turn within 1
 			assert.equal(cancelled.state, 'CANCELLED');
 			assert.equal(cancelled.jobId, receipt.jobId);
 			await eventually(() => game.traces.some(({ event, stoppedBy }) => event === 'skill_job_ended' && stoppedBy === 'model'));
+		} finally { await game.stop(); }
+	});
+});
+
+test('game: a job that ends while the model\'s turn is still open reaches that turn with its result', async () => {
+	await withSwitches({ jobs: true }, async () => {
+		const game = await launch();
+		try {
+			const receipt = await game.obtained();
+			assert.equal(receipt.state, 'RUNNING');
+			await eventually(() => game.legs().length === 1);
+			// The turn that called obtain has not ended when the job does.
+			game.hit();
+			await eventually(() => game.traces.some(({ event }) => event === 'skill_job_ended'));
+			let carried = null;
+			const seen = [];
+			for (let tries = 0; carried === null && tries < 500; tries += 1) {
+				for (const request of [...game.planner.steers, ...game.planner.requests.slice(1)]) {
+					let payload;
+					try { payload = await game.payloadOf(request); } catch (error) { seen.push(error.message); continue; }
+					seen.push(payload.event);
+					const entry = payload.event === 'skill_job_ended' ? payload : payload.mergedEvents?.find(({ event }) => event === 'skill_job_ended');
+					if (entry !== undefined) { carried = entry; break; }
+				}
+				if (carried === null) await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			assert.ok(carried !== null, JSON.stringify([...new Set(seen)]));
+			assert.equal(carried.job.jobId, receipt.jobId);
+			assert.equal(carried.job.result.reasonCode, 'DANGER', 'the open turn gets the job\'s own result');
 		} finally { await game.stop(); }
 	});
 });
