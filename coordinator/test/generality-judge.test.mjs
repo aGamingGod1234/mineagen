@@ -378,7 +378,8 @@ test('Windows fake npm CLIs exercise subprocess output and nonzero exit metering
 			const body = provider === 'claude' ? JSON.stringify({ type: 'result', subtype: 'success', structured_output: JSON.parse(response()), usage: { input_tokens: 20, output_tokens: 10 }, total_cost_usd: .01 })
 				: [{ type: 'item.completed', item: { type: 'agent_message', text: response() } }, { type: 'turn.completed', usage: { input_tokens: 20, output_tokens: 10 } }].map(row => JSON.stringify(row)).join('\n');
 			await writeFile(entry, `process.stdin.resume();process.stdin.on('end',()=>{process.stdout.write(${JSON.stringify(body)});});`);
-			const request = { provider, model: provider === 'claude' ? 'claude-opus-5-5' : 'gpt-6.1-sol', effort: 'medium', executable: path.join(root, `${provider}.cmd`), timeoutMs: 5000, prompt: 'Fake transport check' };
+			const request = { provider, model: provider === 'claude' ? 'claude-opus-5-5' : 'gpt-6.1-sol', effort: 'medium', executable: path.join(root, `${provider}.cmd`), timeoutMs: 5000, prompt: 'Fake transport check',
+				route: { kind: 'direct', args: [], environment: {} } };
 			const success = await invokeJudgeCli(request);
 			assert.equal(parseJudgeResponse(success.text, timeline).scores.safety.score, 4);
 			assert.equal(success.usage.input_tokens, 20);
