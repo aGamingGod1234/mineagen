@@ -22,6 +22,10 @@
 // Every spot reports preplay: damage between setup and placement (the moment the body is put where play starts), damage
 // and distance moved between placement and play start, and damageFromPlacement beside damageTaken (from play start).
 // probe: commands whose replies are kept as terrain truth, run after placement, or before it with probeAt "stand".
+// afterStart: [{ delayMs, commands }...] as an AI room's setup.afterStart: each step waits delayMs of game time after the
+// step before it (the first after play start), then runs its operator commands ({agent} is the body; {x}, {y}, {z} as in
+// setup), so a mob can arrive while a call runs. Replies are kept on the row (row.afterStart); a step still waiting when
+// the spot ends never runs.
 // reachBiome (e.g. "minecraft:warped_forest"): the spot passes when the body itself stands in that biome (its own sampled
 // biome, timed in game ticks from the start: row.reachedTicks) within reachTicks (default 12000), not on FIND_SEEN; a
 // FIND_SEEN from afar is followed by travel_to the seen cell and the call again, as a model does with a far sighting.
@@ -309,6 +313,16 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			if (key !== last) { watched.push({ t: now() - t0, replies }); last = key; }
 			await s.clock.sleep(Math.max(spot.watch.ms, 50));
 		} })() : null;
+		row.afterStart = [];
+		const staged = Array.isArray(spot.afterStart) ? (async () => { for (const step of spot.afterStart) {
+			const due = now() + step.delayMs;
+			while (sampling && now() < due) await s.clock.sleep(Math.min(500, due - now()));
+			if (!sampling) return;
+			for (const text of step.commands ?? []) {
+				const line = atBody(text.replaceAll('{agent}', AGENT), row.fixtureAt ?? {});
+				row.afterStart.push({ t: now() - t0, command: line, reply: String(await s.command(line).catch(error => `error: ${error?.message ?? error}`)).slice(0, 300) });
+			}
+		} })() : null;
 		const budgetMs = spot.budgetMs ?? 900_000;
 		for (const [callIndex, call] of (spot.calls ?? []).entries()) {
 			// atMs: the call is sent this long after play starts (game time), as the recorded model sent it; a call already
@@ -415,7 +429,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		}
 		// holdMs: the spot keeps watching (reflexes on, no call) until this long after play starts, or a death.
 		while (!row.ended && Number.isFinite(spot.holdMs) && now() - t0 < spot.holdMs && (await deaths()) === deathsBefore) await s.clock.sleep(500);
-		sampling = false; await sampler; await tracer; await watcher;
+		sampling = false; await sampler; await tracer; await watcher; await staged;
 		row.handBacks = row.calls.filter((entry) => entry.reasonCode === 'FIND_DANGER').length;
 		row.seconds = Math.round((now() - t0) / 1000);
 		row.wallSeconds = Math.round((Date.now() - wall0) / 1000);

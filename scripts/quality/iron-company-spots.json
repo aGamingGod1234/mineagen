@@ -1,0 +1,162 @@
+[
+ {
+  "name": "iron-company-open",
+  "seed": "5596758903284113703",
+  "monsters": false,
+  "time": 1000,
+  "difficulty": "normal",
+  "inventory": [
+   {
+    "item": "minecraft:stone_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "setup": [
+   "forceload add 288 -312 319 -296",
+   "fill 288 28 -312 319 46 -296 minecraft:stone",
+   "fill 291 36 -305 316 38 -303 minecraft:air",
+   "fill 306 36 -301 308 38 -299 minecraft:air",
+   "fill 306 36 -302 308 36 -302 minecraft:oak_fence",
+   "fill 306 37 -302 308 38 -302 minecraft:air",
+   "setblock 293 39 -304 minecraft:glowstone",
+   "setblock 298 39 -304 minecraft:glowstone",
+   "setblock 303 39 -304 minecraft:glowstone",
+   "setblock 308 39 -304 minecraft:glowstone",
+   "setblock 313 39 -304 minecraft:glowstone",
+   "setblock 307 39 -300 minecraft:glowstone",
+   "setblock 297 37 -306 minecraft:iron_ore",
+   "setblock 302 36 -302 minecraft:iron_ore",
+   "setblock 311 37 -306 minecraft:iron_ore",
+   "setblock 315 36 -302 minecraft:iron_ore",
+   "tp Probe 292.5 36 -304.5 -90 0"
+  ],
+  "after": {
+   "ms": 1500
+  },
+  "probe": [
+   "execute if block 297 37 -306 minecraft:iron_ore",
+   "execute if block 306 36 -302 minecraft:oak_fence",
+   "data get entity Probe Pos"
+  ],
+  "afterStart": [
+   {
+    "delayMs": 25000,
+    "commands": [
+     "summon minecraft:zombie 315.5 36 -304.5 {PersistenceRequired:1b}"
+    ]
+   }
+  ],
+  "calls": [
+   {
+    "name": "do_step",
+    "arguments": {
+     "verb": "obtain",
+     "target": {
+      "item": "raw_iron",
+      "count": 3,
+      "timeoutMs": 300000
+     },
+     "why": "iron for a pickaxe"
+    }
+   }
+  ],
+  "repeat": true,
+  "repeatOn": [
+   "DANGER",
+   "HOSTILE_NEAR"
+  ],
+  "expectCode": "OBTAINED",
+  "budgetMs": 300000,
+  "finish": [
+   "clear Probe minecraft:raw_iron 0"
+  ]
+ },
+ {
+  "name": "iron-company-fenced",
+  "seed": "5596758903284113703",
+  "monsters": false,
+  "time": 1000,
+  "difficulty": "normal",
+  "inventory": [
+   {
+    "item": "minecraft:stone_pickaxe",
+    "count": 1
+   },
+   {
+    "item": "minecraft:stone_sword",
+    "count": 1
+   },
+   {
+    "item": "minecraft:bread",
+    "count": 8
+   }
+  ],
+  "setup": [
+   "forceload add 288 -312 319 -296",
+   "fill 288 28 -312 319 46 -296 minecraft:stone",
+   "fill 291 36 -305 316 38 -303 minecraft:air",
+   "fill 306 36 -301 308 38 -299 minecraft:air",
+   "fill 306 36 -302 308 36 -302 minecraft:oak_fence",
+   "fill 306 37 -302 308 38 -302 minecraft:air",
+   "setblock 293 39 -304 minecraft:glowstone",
+   "setblock 298 39 -304 minecraft:glowstone",
+   "setblock 303 39 -304 minecraft:glowstone",
+   "setblock 308 39 -304 minecraft:glowstone",
+   "setblock 313 39 -304 minecraft:glowstone",
+   "setblock 307 39 -300 minecraft:glowstone",
+   "setblock 297 37 -306 minecraft:iron_ore",
+   "setblock 302 36 -302 minecraft:iron_ore",
+   "setblock 311 37 -306 minecraft:iron_ore",
+   "setblock 315 36 -302 minecraft:iron_ore",
+   "tp Probe 292.5 36 -304.5 -90 0"
+  ],
+  "after": {
+   "ms": 1500
+  },
+  "probe": [
+   "execute if block 297 37 -306 minecraft:iron_ore",
+   "execute if block 306 36 -302 minecraft:oak_fence",
+   "data get entity Probe Pos"
+  ],
+  "afterStart": [
+   {
+    "delayMs": 25000,
+    "commands": [
+     "summon minecraft:zombie 307.5 36 -300.5 {PersistenceRequired:1b}"
+    ]
+   }
+  ],
+  "calls": [
+   {
+    "name": "do_step",
+    "arguments": {
+     "verb": "obtain",
+     "target": {
+      "item": "raw_iron",
+      "count": 3,
+      "timeoutMs": 300000
+     },
+     "why": "iron for a pickaxe"
+    }
+   }
+  ],
+  "repeat": true,
+  "repeatOn": [
+   "DANGER",
+   "HOSTILE_NEAR"
+  ],
+  "expectCode": "OBTAINED",
+  "budgetMs": 300000,
+  "finish": [
+   "clear Probe minecraft:raw_iron 0"
+  ]
+ }
+]
