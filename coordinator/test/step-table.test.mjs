@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, readFile, truncate } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
@@ -165,7 +165,7 @@ test('calls of attempts set aside by a stalled start are counted', async () => {
 		assert.deepEqual([game.calls, game.lastAttemptCalls, game.stalledAttempts, game.stalledWithoutCalls], [611, 600, 3, 1]);
 		const table = stepTable([game]);
 		assert.equal(table.calls.total, 611);
-		assert.match(tableText(table), /with 3 stalled-start attempts \(1 without usage records, not counted\)/);
+		assert.match(tableText(table), /with 3 stalled-start attempts \(1 without readable usage records, not counted: the total is a lower bound\)/);
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -212,5 +212,89 @@ test('each stop the scorer can keep valid has its place in the table', async () 
 		// No game lit a portal: the 4 played-out games miss at flint and steel, the 2 won ones are left out there.
 		const flint = table.rows.find(r => r.id === 'flint_and_steel');
 		assert.deepEqual([flint.reached, flint.passed, flint.answeredHere, flint.conversion], [6, 0, 2, 0]);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a last attempt without a stage-score count is read from its journals, else its calls are unknown", async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'step-table-'));
+	try {
+		const unknown = { known: false, why: 'STALLED_START: no progress' };
+		const dir = await batch(root, 'last', [{ score: unknown, stage: { error: 'boom' } }, { score: unknown, stage: { error: 'boom' } }]);
+		for (const id of ['fresh-r1-main', 'fresh-r2-main']) {
+			const stalled = path.join(dir, 'games', `${id}.stalled-1`, 'report');
+			await mkdir(stalled, { recursive: true });
+			await writeFile(path.join(stalled, 'stage-score.json'), JSON.stringify({ game: { modelUse: { calls: 7 } } }));
+		}
+		// The first game's last attempt kept 3 calls in its journal (a plain and a .gz copy of one generation: read once).
+		const raw = path.join(dir, 'games', 'fresh-r1-main', 'raw');
+		await mkdir(raw, { recursive: true });
+		const rows = ['a', 'b', 'c'].map(id => JSON.stringify({ event: 'native_model_call', goalRevision: 1, modelCallId: id })).join('\n') + '\n';
+		await writeFile(path.join(raw, 'quality-usage.jsonl'), rows);
+		await writeFile(path.join(raw, 'quality-usage.jsonl.gz'), gzipSync(rows + JSON.stringify({ event: 'native_model_call' }) + '\n'));
+		const games = readBatch(dir);
+		assert.deepEqual(games.map(g => [g.calls, g.lastAttemptCalls, g.callsMissing]), [[10, 3, false], [null, null, true]]);
+		const table = stepTable(games);
+		assert.deepEqual([table.calls.total, table.calls.games, table.calls.missing], [10, 1, 1]);
+		assert.match(tableText(table), /Calls unknown \(last attempt without readable usage records, left out of the total\): last\/fresh-r2-main\./);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('each file the table reads, cut short in turn, is unknown evidence: never a crash, never a zero', async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'step-table-'));
+	try {
+		const known = { known: true, deaths: 1, stopReason: 'WALL_CLOCK_BUDGET' };
+		const journal = ['x', 'y'].map(id => JSON.stringify({ event: 'native_model_call', goalRevision: 1, modelCallId: id })).join('\n') + '\n';
+		// One batch per input file: a good game whose last attempt scored, a game whose stage score failed (its calls come
+		// from its journals), and a stalled attempt with a stage score and one with a journal.
+		async function make(name) {
+			const dir = await batch(root, name, [{ score: known, stage: stage({ calls: 600 }) }, { score: known, stage: { error: 'boom' } }]);
+			const raw = path.join(dir, 'games', 'fresh-r2-main', 'raw');
+			await mkdir(raw, { recursive: true });
+			await writeFile(path.join(raw, 'quality-usage.jsonl'), journal);
+			await writeFile(path.join(raw, 'quality-usage.jsonl.1.gz'), gzipSync(journal.replaceAll('"x"', '"z"')));
+			const scored = path.join(dir, 'games', 'fresh-r1-main.stalled-1', 'report');
+			await mkdir(scored, { recursive: true });
+			await writeFile(path.join(scored, 'stage-score.json'), JSON.stringify({ game: { modelUse: { calls: 7 } } }));
+			const logged = path.join(dir, 'games', 'fresh-r1-main.stalled-2', 'raw');
+			await mkdir(logged, { recursive: true });
+			await writeFile(path.join(logged, 'quality-usage.jsonl'), journal);
+			return dir;
+		}
+		const whole = readBatch(await make('whole'));
+		assert.deepEqual(whole.map(g => [g.valid, g.calls]), [[true, 609], [false, 3]]);
+		const cases = {
+			'state.json': dir => readBatch(dir),
+			'games/fresh-r1-main/report/stage-score.json': dir => readBatch(dir),
+			'games/fresh-r2-main/raw/quality-usage.jsonl': dir => readBatch(dir),
+			'games/fresh-r2-main/raw/quality-usage.jsonl.1.gz': dir => readBatch(dir),
+			'games/fresh-r1-main.stalled-1/report/stage-score.json': dir => readBatch(dir),
+			'games/fresh-r1-main.stalled-2/raw/quality-usage.jsonl': dir => readBatch(dir),
+		};
+		const seen = {};
+		for (const [i, file] of Object.keys(cases).entries()) {
+			const dir = await make(`cut-${i}`);
+			const full = path.join(dir, file);
+			// Cut off its last bytes, as a copy or a write stopped partway would.
+			await truncate(full, (await readFile(full)).length - 3);
+			const games = cases[file](dir);
+			const table = stepTable(games);
+			seen[file] = { games: games.map(g => g.batch ? ['batch', g.why] : [g.valid, g.why, g.calls]), total: table.calls.total, missing: table.calls.missing, unread: table.unreadBatches.length };
+			seen[file].text = tableText(table);
+		}
+		assert.match(seen['state.json'].text, /Batch not read: cut-0: state\.json unreadable: its games and calls are unknown\./);
+		assert.match(seen['games/fresh-r2-main/raw/quality-usage.jsonl'].text, /Calls unknown .*: cut-2\/fresh-r2-main\./);
+		for (const value of Object.values(seen)) delete value.text;
+		assert.deepEqual(seen, {
+			// The batch is listed apart, with no games and no calls read from it.
+			'state.json': { games: [['batch', 'state.json unreadable: its games and calls are unknown']], total: 0, missing: 0, unread: 1 },
+			// The game is not counted, and with no journal its calls are unknown (its stalled attempts' calls do not stand in).
+			'games/fresh-r1-main/report/stage-score.json': { games: [[false, 'stage score unreadable', null], [false, 'stage score failed: boom', 3]], total: 3, missing: 1, unread: 0 },
+			// A cut journal makes that attempt's calls unknown, not a partial count.
+			'games/fresh-r2-main/raw/quality-usage.jsonl': { games: [[true, null, 609], [false, 'stage score failed: boom', null]], total: 609, missing: 1, unread: 0 },
+			'games/fresh-r2-main/raw/quality-usage.jsonl.1.gz': { games: [[true, null, 609], [false, 'stage score failed: boom', null]], total: 609, missing: 1, unread: 0 },
+			// A stalled attempt's cut stage score falls back to nothing (it has no journal): not counted, said in the note.
+			'games/fresh-r1-main.stalled-1/report/stage-score.json': { games: [[true, null, 602], [false, 'stage score failed: boom', 3]], total: 605, missing: 0, unread: 0 },
+			'games/fresh-r1-main.stalled-2/raw/quality-usage.jsonl': { games: [[true, null, 607], [false, 'stage score failed: boom', 3]], total: 610, missing: 0, unread: 0 },
+		});
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
