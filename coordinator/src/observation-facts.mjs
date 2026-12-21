@@ -328,6 +328,16 @@ export function knockbackHurt(player, before) {
 	return typeof player.hurtBy !== 'string' || !NON_KNOCKBACK_DAMAGE.has(player.hurtBy.split(' ')[0]);
 }
 
+/**
+ * True when the last damage's own source is fire, lava, a fall, air or another place, not an attacker or projectile:
+ * hurtBy, or harm.source where the model's view keeps harm in its place.
+ */
+export function placeHurt(player) {
+	const cause = typeof player?.hurtBy === 'string' ? player.hurtBy.split(' ')[0]
+		: typeof player?.harm?.source === 'string' ? player.harm.source.replace(/^minecraft:/, '') : null;
+	return cause !== null && NON_KNOCKBACK_DAMAGE.has(cause);
+}
+
 // The block the feet are in, as on F3. Rounding would put the cell edge at the block centre, where paths walk.
 export function nativeBlockPositionKey(player) {
 	if (![player?.x, player?.y, player?.z].every((value) => typeof value === 'number' && Number.isFinite(value))) return null;

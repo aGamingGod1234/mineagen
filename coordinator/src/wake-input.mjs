@@ -54,7 +54,8 @@ function newestFirst(entry, eventSequence, observation) {
 // entries; every shortened entry keeps the mobs it listed, and a danger entry also its hits and health. A mob listed again
 // by a later shortened entry is folded into the row of the entry that listed it first.
 export const MAX_OWED_EVENT_BYTES = 16_384;
-const OWED_CORE_KEYS = ['event', 'trigger', 'eventSequence', 'notice', 'danger', 'dangerSinceLastUpdate', 'threatOutlook', 'healing', 'program'];
+// job: a background obtain or find's end or stop, whose result (already capped, skill-jobs.mjs) no later wake repeats.
+const OWED_CORE_KEYS = ['event', 'trigger', 'eventSequence', 'notice', 'danger', 'dangerSinceLastUpdate', 'threatOutlook', 'healing', 'program', 'job'];
 const OWED_CORE_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'lastResult', 'toolBroke', 'death', 'deathScreen', 'recovery', 'failureClass', 'stoppedOrder', 'world'];
 const OWED_DANGER_KEYS = ['combat', 'noRuleFor'];
 const OWED_THREAT_KEYS = ['threats', 'threatsOmitted'];
@@ -154,7 +155,7 @@ function historicalObservation(observation) {
 	return kept;
 }
 
-export function buildNativeEventInput(record, { event, trigger, programId, status, result, mergedEvents, resourceSightings: queuedResourceSightings, planningLeadMs, eventSequence, taskMemory = null, progress = null, goalNow = null, doing = null, skillFits = null, continuity = null, dangerSummary = null, movementLoop = false, observation = {}, conversation = { mode: 'unread', baseSequence: -1, nextSequence: -1, entries: [] }, conversationOnly = false, awaitingConfirmation = false, confirmationFacts = null, dangerWake = false, selfCareWake = false, healing = null, newContext = false, changed = null, strategy = null, contexts = null, uncovered = null, runningActionStart = null, runningAction = null, actionReceipt = observation.lastResult, ownPours = [] } = {}) {
+export function buildNativeEventInput(record, { event, trigger, programId, status, result, job = null, mergedEvents, resourceSightings: queuedResourceSightings, planningLeadMs, eventSequence, taskMemory = null, progress = null, goalNow = null, doing = null, skillFits = null, continuity = null, dangerSummary = null, movementLoop = false, observation = {}, conversation = { mode: 'unread', baseSequence: -1, nextSequence: -1, entries: [] }, conversationOnly = false, awaitingConfirmation = false, confirmationFacts = null, dangerWake = false, selfCareWake = false, healing = null, newContext = false, changed = null, strategy = null, contexts = null, uncovered = null, runningActionStart = null, runningAction = null, actionReceipt = observation.lastResult, ownPours = [] } = {}) {
 	const eventName = typeof event === 'string' && event.length > 0 ? event : event?.event;
 	const normalizedEvent = typeof eventName === 'string' && eventName.length > 0 ? eventName : 'observation';
 	const notice = normalizedEvent === 'program_planning_due' || conversationOnly === true ? [] : workNotices(observation, actionReceipt);
@@ -340,6 +341,8 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 		...(programId === undefined ? {} : { program: { programId,
 			...(status === undefined ? {} : { state: status.state, engineState: status.engineState, programVersion: status.programVersion, deadlineEpochMs: status.deadlineEpochMs, planningLeadMs: status.planningLeadMs ?? eventPlanningLeadMs, planningBasis: status.planningBasis, ...(isPlanningDue ? { next: PLANNING_TAIL_NOTE } : {}), timing: status.timing, decision, pendingSuccessor: status.pendingSuccessor, ...(status.standingOrder == null ? {} : { standingOrder: compactStandingOrder(status.standingOrder) }) }),
 			...(result === undefined ? {} : { result: { state: result.state, reasonCode: result.reasonCode, ...(typeof result.summary === 'string' ? { summary: result.summary } : {}), ...(isFailureResult(result) ? { failure: withFailureSchema(result).failure } : {}), ...(result.standingOrder == null ? {} : { standingOrder: compactStandingOrder(result.standingOrder) }), actions: result.actions, actionsSucceeded: result.actionsSucceeded, actionsFailed: result.actionsFailed, timing: result.timing, freshness: result.freshness, programVersion: result.programVersion, queueId: result.queueId, predecessorProgramId: result.predecessorProgramId, discardedSuccessor: result.discardedSuccessor, receipts: result.receipts?.slice(-8).map(wakeReceipt), omittedReceipts: Math.max(0, (result.receipts?.length ?? 0) - 8) + (result.omittedReceipts ?? 0) } }) } }),
+		// A background obtain or find's end, with its own result, or a stop it went on past (skill-jobs.mjs).
+		...(job === null || typeof job !== 'object' ? {} : { job }),
 		...(header === null ? {} : { now: header }),
 		...(situation === null ? {} : { situation }),
 		...(typeof changed === 'string' && !isPlanningDue ? { [SITUATION_CHANGED_FIELD]: changed } : {}),

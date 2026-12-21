@@ -509,7 +509,9 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	const seen = async (promise) => {
 		const result = await promise;
 		if (result?.state === 'RUNNING' && typeof result.actionId === 'string') running = result;
-		if (danger === null && forkStop() === null && isDanger(result, result?.reasonCode === 'HOSTILE_NEAR' ? withoutQuarry(await rawBody.observe().catch(() => null), quarry) : null)) {
+		// A background job whose stops the model owns (skill-jobs.mjs) wakes the model for a mob and goes on.
+		if (danger === null && forkStop() === null && isDanger(result, result?.reasonCode === 'HOSTILE_NEAR' ? withoutQuarry(await rawBody.observe().catch(() => null), quarry) : null)
+			&& rawBody.ownStop?.('danger', `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}`, result.reasonCode, result.message, result.actionId) !== true) {
 			danger = `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}`;
 			lowLeg = result.reasonCode === 'LOW_HEALTH';
 		}
@@ -558,8 +560,8 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (left() <= 0) return expired;
 		// A walk to water already under way keeps on as its next leg when night falls.
 		const night = type === undefined || walkingOn ? null : nightMoveStop(o, type, args, { openSky: typeof rawBody.openSky === 'function' ? rawBody.openSky() : null });
-		if (night !== null) { nightStop = night; step(`not now: ${night}`); return nightRefused; }
-		if (blazeBlocksErrand(o) === null) return null;
+		if (night !== null && rawBody.ownStop?.('night', night) !== true) { nightStop = night; step(`not now: ${night}`); return nightRefused; }
+		if (blazeBlocksErrand(o) === null || rawBody.ownStop?.('danger', 'a blaze has sight of the body', 'BLAZE_EXPOSURE') === true) return null;
 		danger = 'blaze exposure: stay in cover or choose combat before resource travel';
 		return halted();
 	};

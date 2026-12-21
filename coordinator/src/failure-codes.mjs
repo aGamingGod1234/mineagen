@@ -49,6 +49,12 @@ export const FAILURE_CODES = Object.freeze({
 	FIND_BUDGET: ['body', null],
 	// The coordinator stops an obtain whose search made no progress for 3 min (wake-filter.mjs STALL_STOP_CODE).
 	SEARCH_STALLED: ['body', null],
+	// Background obtain and find (skill-jobs.mjs): started, cancelled by the model, ended by a thrown fault, or its wake lost.
+	JOB_STARTED: ['ok'],
+	JOB_CANCELLED: ['ok'],
+	JOB_STOPPED: ['ok'],
+	JOB_ERROR: ['internal', 'a background job threw instead of returning'],
+	SKILL_JOB_WAKE_FAILED: ['internal', 'job event delivery fault'],
 	FIND_NOT_FOUND: ['body', null],
 	SEARCH_BOUNDARY: ['body', 'body stays inside search circle with braking room', ['searchBoundaryReached(']],
 	FIND_DANGER: ['threat', null],
