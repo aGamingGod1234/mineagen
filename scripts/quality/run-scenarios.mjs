@@ -92,6 +92,21 @@ export function parseArgs(argv) {
 
 // A sampler with no successful 1 Hz sample for this long is recorded as paused (dead player) or stalled, and logged.
 export const SAMPLER_GAP_MS = 10000;
+
+// A missed final sample is covered only when the last good one is at most this old: about two 1 Hz sample periods.
+export const FINAL_SAMPLE_GRACE_MS = 2000;
+
+/**
+ * The observer error a missed final sample leaves, or null. A player gone at the final sample is no lost evidence when
+ * the window simply ran out (the runner's TIMEOUT removes the player, and can do so before the sample lands) and the
+ * last good sample is within FINAL_SAMPLE_GRACE_MS of the end; an older one leaves the run's last seconds unseen (an
+ * item or a hit there), which is unknown. A death ends the run by its lifecycle, not by TIMEOUT.
+ */
+export function finalSampleError(missed, runnerTermination) {
+	if (!missed) return null;
+	const covered = runnerTermination === 'TIMEOUT' && Number.isFinite(missed.lastSampleAt) && Number.isFinite(missed.endedAt) && missed.endedAt - missed.lastSampleAt <= FINAL_SAMPLE_GRACE_MS;
+	return covered ? null : `Final sample: ${missed.error}`;
+}
 // One observer poll still running after this is reported and no longer blocks the scan of the others.
 export const OBSERVER_POLL_STALL_MS = 30000;
 const validBudget = (budget, maximum = 3600000) => Number.isInteger(budget) && budget >= 1000 && budget <= maximum;
@@ -282,7 +297,8 @@ export class Observer {
 		// The run stops the moment the goal ends, so take one last sample: the evaluator must see the state at the stop.
 		if (this.startedAt !== null && this.endedAt !== null && !this.finalSampled && this.rcon && !this.playerInactive) {
 			this.finalSampled = true;
-			try { await this.samplePlayer(true); } catch (error) { this.errors.push(`Final sample: ${error.message}`); }
+			try { await this.samplePlayer(true); }
+			catch (error) { this.noteFinalSampleError(error); }
 		}
 		this.watchSampler();
 		if (this.startedAt === null || this.endedAt !== null || this.playerInactive || Date.now() < this.nextSample) return;
@@ -495,6 +511,12 @@ export class Observer {
 			}
 		}
 	}
+	/** The final sample's failure: a player the runner already removed is kept for finish() to judge; anything else is an error. */
+	noteFinalSampleError(error) {
+		// The runner may remove the player at the end of a timed-out window before this sample lands.
+		if (error?.code === 'QUALITY_PLAYER_UNAVAILABLE') this.finalSampleMissed = { at: Date.now(), endedAt: this.endedAt, lastSampleAt: this.lastSampleAt ?? null, error: error.message };
+		else this.errors.push(`Final sample: ${error.message}`);
+	}
 	async finish({ compressJournals = true } = {}) {
 		await this.collectWatch(true);
 		await Promise.all([this.trace.finish(), this.protocol.finish(), this.provider.finish()]);
@@ -523,11 +545,16 @@ export class Observer {
 		const evaluation = this.definition.successCheck && typeof this.definition.evaluatorEarlyStop === 'boolean'
 			? (() => { try { return evaluateSamples(this.samples, { ...this.definition, goalStartAt: window.startedAt, protocolRows: this.protocol.rows }); } catch (error) { return { status: 'ERROR', pass: false, error: error.message }; } })() : null;
 		const runnerTermination = runner?.classification ?? report?.diagnostics ?? 'NO_REPORT';
+		// A final sample that missed the player is no lost evidence when the window simply ran out and the last good sample
+		// is within FINAL_SAMPLE_GRACE_MS of the end: the run keeps it as a note. Any other miss stays an error.
+		const missed = this.finalSampleMissed;
+		const missedError = finalSampleError(missed, runnerTermination);
+		if (missedError) this.errors.push(missedError);
 		const run = { scenario: this.definition.id, name: this.definition.name, profile: this.profile, goalStartedAtMs: window.startedAt ?? null, goalCompleted: window.goalCompleted, measurementStatus: measurementStatus(metrics, this.samples, this.errors, jsonlDroppedLines, this.profile.provider),
 			diagnostics: runner?.diagnostics ?? null, errorCode: runner?.errorCode ?? null,
 			// A room played to the end of its window (evaluatorEarlyStop false) keeps its runner termination, so a pass stays eligible for pairing.
 			termination: evaluation?.pass && evaluation.source === 'samples' && this.definition.evaluatorEarlyStop !== false ? 'EVALUATOR_PASS' : runnerTermination, runnerStatus: runner?.status ?? report?.status ?? null,
-			metrics, definition: this.definition, setup: this.setup ?? null, artifacts: this.directory, observerErrors: this.errors, terminalObserverErrors: this.terminalObserverErrors,
+			metrics, definition: this.definition, setup: this.setup ?? null, artifacts: this.directory, ...(missed ? { finalSampleMissed: missed } : {}), observerErrors: this.errors, terminalObserverErrors: this.terminalObserverErrors,
 			samplingGaps: this.samplingGaps, providerAttestation: runner?.settings ?? null, stopRequest: this.stopRequest ?? null, liveSpend: this.liveSpend ?? null,
 			...(Number.isFinite(this.definition.spendCapUsd) ? { spendCap: { mode: this.definition.spendCapMode === 'log' ? 'log' : 'stop', capUsd: this.definition.spendCapUsd, crossed: this.spendCapCrossed ?? null } } : {}),
 			...(evaluation ? { evaluation, runnerTermination } : {}),

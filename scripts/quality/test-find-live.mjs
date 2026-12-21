@@ -22,6 +22,10 @@
 // Every spot reports preplay: damage between setup and placement (the moment the body is put where play starts), damage
 // and distance moved between placement and play start, and damageFromPlacement beside damageTaken (from play start).
 // probe: commands whose replies are kept as terrain truth, run after placement, or before it with probeAt "stand".
+// afterStart: [{ delayMs, commands }...] as an AI room's setup.afterStart: each step waits delayMs of game time after the
+// step before it (the first after play start), then runs its operator commands ({agent} is the body; {x}, {y}, {z} as in
+// setup), so a mob can arrive while a call runs. Replies are kept on the row (row.afterStart); a step still waiting when
+// the spot ends never runs.
 // reachBiome (e.g. "minecraft:warped_forest"): the spot passes when the body itself stands in that biome (its own sampled
 // biome, timed in game ticks from the start: row.reachedTicks) within reachTicks (default 12000), not on FIND_SEEN; a
 // FIND_SEEN from afar is followed by travel_to the seen cell and the call again, as a model does with a far sighting.
@@ -30,13 +34,15 @@
 // killMob (e.g. "minecraft:enderman"): the spot passes when the body kills one (the server's entity_killed) and does
 // not die; repeats stop at the kill. row.kills counts kills by type, row.pearlsHeld the ender pearls held at the end.
 // Production steering lives in run-incident.mjs; this body-only fixture cannot accept steer:true.
+// FIND_TRACE=1 (diagnosis): the runtime's own trace rows and the wakes it would send a model are written beside the
+// trail as runtime-trace.jsonl, each with t (ms from play start): a background job's stops, legs and end.
 // FIXTURE_TICK_RATE runs play faster: setup stays at 20 TPS and every deadline and wait during play is game time on the
 // fixture clock (s.clock), as is the runtime it drives, so a raised rate plays the same game. row.seconds is game
 // seconds, row.wallSeconds wall seconds, row.rates the rate asked for and reached.
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyQualitySetup, activateQualitySetup } from '../../coordinator/src/benchmark/quality-scenarios.mjs';
+import { applyQualitySetup, activateQualitySetup, refusedResponse } from '../../coordinator/src/benchmark/quality-scenarios.mjs';
 import { NativeToolRuntime } from '../../coordinator/src/native-tool-runtime.mjs';
 import { kitHabitEnabled } from '../../coordinator/src/kit-habit.mjs';
 import { normalizeMinecraftToolCall } from '../../coordinator/src/native-minecraft-tools.mjs';
@@ -129,7 +135,13 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		const commands = new Set();
 		const inspections = new InspectionClient({ send: (type, agentId, payload) => s.bridge.send(type, agentId, payload) });
 		s.bridge.on('inspection_result', message => { inspections.accept(message); });
+		const runtimeTrace = [];
+		const traceAt = () => (row.t0 === undefined ? null : s.clock.now() - row.t0);
 		const runtime = new NativeToolRuntime({
+			...(process.env.FIND_TRACE === '1' ? {
+				trace: (event, fields) => { runtimeTrace.push({ t: traceAt(), event, ...fields }); },
+				onProgramEvent: (_record, event) => { runtimeTrace.push({ t: traceAt(), event: 'model_wake', wake: event?.event, job: event?.job }); },
+			} : {}),
 			bridge: { send: async (type, agentId, payload) => {
 				if (type === 'reflex_update') row.reflexSends = [...(row.reflexSends ?? []), { revision: payload.revision, rules: payload.rules?.length ?? 0 }];
 				if (type === 'action_command') {
@@ -309,6 +321,19 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			if (key !== last) { watched.push({ t: now() - t0, replies }); last = key; }
 			await s.clock.sleep(Math.max(spot.watch.ms, 50));
 		} })() : null;
+		row.afterStart = [];
+		const staged = Array.isArray(spot.afterStart) ? (async () => { for (const step of spot.afterStart) {
+			const due = now() + step.delayMs;
+			while (sampling && now() < due) await s.clock.sleep(Math.min(500, due - now()));
+			if (!sampling) return;
+			for (const text of step.commands ?? []) {
+				const line = atBody(text.replaceAll('{agent}', AGENT), row.fixtureAt ?? {});
+				const reply = String(await s.command(line).catch(error => `error: ${error?.message ?? error}`));
+				row.afterStart.push({ t: now() - t0, command: line, reply: reply.slice(0, 300) });
+				// A staged event that did not happen leaves the spot playing its setup alone: invalid, as in an AI room.
+				if (/^error: /.test(reply) || refusedResponse(line, reply)) { row.afterStartRefused = { command: line, reply: reply.slice(0, 300) }; return; }
+			}
+		} })() : null;
 		const budgetMs = spot.budgetMs ?? 900_000;
 		for (const [callIndex, call] of (spot.calls ?? []).entries()) {
 			// atMs: the call is sent this long after play starts (game time), as the recorded model sent it; a call already
@@ -415,7 +440,8 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		}
 		// holdMs: the spot keeps watching (reflexes on, no call) until this long after play starts, or a death.
 		while (!row.ended && Number.isFinite(spot.holdMs) && now() - t0 < spot.holdMs && (await deaths()) === deathsBefore) await s.clock.sleep(500);
-		sampling = false; await sampler; await tracer; await watcher;
+		sampling = false; await sampler; await tracer; await watcher; await staged;
+		if (row.afterStartRefused) throw new Error(`QUALITY_AFTER_START: ${row.afterStartRefused.command}: ${row.afterStartRefused.reply}`);
 		row.handBacks = row.calls.filter((entry) => entry.reasonCode === 'FIND_DANGER').length;
 		row.seconds = Math.round((now() - t0) / 1000);
 		row.wallSeconds = Math.round((Date.now() - wall0) / 1000);
@@ -473,6 +499,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		}
 		await writeFile(path.join(dir, 'trail.json'), JSON.stringify(trail));
 		if (trace.length) await writeFile(path.join(dir, 'trace.json'), JSON.stringify(trace));
+		if (runtimeTrace.length) await writeFile(path.join(dir, 'runtime-trace.jsonl'), runtimeTrace.map(r => JSON.stringify(r)).join('\n') + '\n');
 		if (watched.length) row.watch = watched;
 		console.log(`[${spot.name}] ${findSpotLabel(row)} in ${row.foundAtS ?? row.seconds}s walked=${row.path.walked} net=${row.path.net} farthest=${row.path.farthest} descended=${row.path.descended} damageTaken=${row.damageTaken ?? "unknown"} deaths=${row.deaths} handBacks=${row.handBacks} lavaSamples=${row.lavaSamples}`);
 	} catch (error) {

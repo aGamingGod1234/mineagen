@@ -402,12 +402,27 @@ test('modelOwnsJobStops on: a mob stop wakes the model once per episode and the 
 	});
 });
 
-test('modelOwnsJobStops on: past the cap of mob stops the job stops for the next one', async () => {
+test('modelOwnsJobStops on: stops with no leg (a hostile between legs, seen on every retry) count once per episode', async () => {
 	await withSwitches({ jobs: true, owns: true }, async () => {
-		const h = harness();
+		let now = 0;
+		const h = harness({ now: () => now });
 		const op = pending();
 		await h.jobs.start({}, RECORD, OBTAIN, op.operation);
-		for (let index = 0; index < MAX_DANGER_STOPS; index += 1) assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', ''), true);
+		for (let index = 0; index < 3 * MAX_DANGER_STOPS; index += 1) { now += 1000; assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', ''), true, `retry ${index}`); }
+		for (let index = 0; index < MAX_DANGER_STOPS - 1; index += 1) assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', '', `leg-${index}`), true, 'one count used, the legs have the rest');
+		assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', '', 'leg-last'), false, 'the cap still holds');
+		op.release({ state: 'INTERRUPTED', reasonCode: 'DANGER' });
+		await eventually(() => h.events.some(({ event }) => event === JOB_ENDED_EVENT));
+	});
+});
+
+test('modelOwnsJobStops on: past the cap of mob stops the job stops for the next one', async () => {
+	await withSwitches({ jobs: true, owns: true }, async () => {
+		let now = 0;
+		const h = harness({ now: () => now });
+		const op = pending();
+		await h.jobs.start({}, RECORD, OBTAIN, op.operation);
+		for (let index = 0; index < MAX_DANGER_STOPS; index += 1) { assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', ''), true); now += EPISODE_GAP_MS.danger; }
 		assert.equal(h.run.ownStop('danger', 'HOSTILE_NEAR', 'HOSTILE_NEAR', ''), false);
 		op.release({ state: 'INTERRUPTED', reasonCode: 'DANGER' });
 		await eventually(() => h.events.some(({ event }) => event === JOB_ENDED_EVENT));

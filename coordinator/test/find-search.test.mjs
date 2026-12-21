@@ -2226,6 +2226,47 @@ test('a mob stop the model owns: find walks on, never fighting or walling in aga
 	assert.deepEqual(asked.filter(({ code }) => code === 'HOSTILE_NEAR'), [{ kind: 'danger', code: 'HOSTILE_NEAR', leg: 'leg-1' }], 'one leg, one stop asked');
 });
 
+test('a fight that did not end the mob (one behind a fence) is the model\'s call too: find walks on', async () => {
+	const id = '5f0c2a8e-1b7d-4c39-9e21-7a6b3d4c8f10';
+	const healthy = () => sample({ player: { x: 0.5, y: 40, z: 0.5, yaw: 0, health: 20, skyOpen: false, threats: [{ ...zombieClose, uuid: id }] },
+		inventory: { items: [{ itemId: 'minecraft:stone_sword', count: 1 }, { itemId: 'minecraft:cobblestone', count: 20 }] },
+		entities: [{ type: 'minecraft:zombie', hostile: true, uuid: id, stableId: id, x: 3.5, y: 40, z: 0.5 }] });
+	const timedOut = () => [{ result: { state: 'FAILED', reasonCode: 'FIGHT_TIMED_OUT', actionId: 'fight-1', message: 'body idle; hits 0' } }];
+	const off = fakeBody({ start: healthy(), frontier: { candidates: [], coverage: { headings: {} } }, acts: { dig_to: zombieLegs(), fight_target: timedOut() } });
+	const before = await searchFor({ block: 'minecraft:iron_ore' }, off);
+	assert.ok(off.calls.some((call) => call.actionType === 'fight_target'), 'switches off: the zombie is fought');
+	assert.equal(before.reasonCode, 'FIND_DANGER');
+	assert.match(before.message, /fight FIGHT_TIMED_OUT/);
+	const asked = [];
+	const body = fakeBody({ start: healthy(), frontier: { candidates: [], coverage: { headings: {} } }, acts: { dig_to: zombieLegs(), fight_target: timedOut() } });
+	body.ownStop = (kind, fact, code) => { asked.push({ kind, code, fact }); return code === 'HOSTILE_NEAR'; };
+	const result = await searchFor({ block: 'minecraft:iron_ore' }, body);
+	assert.ok(asked.some(({ fact }) => /fight FIGHT_TIMED_OUT/.test(fact)), JSON.stringify(asked));
+	assert.equal(body.calls.filter((call) => call.actionType === 'dig_to').length, 2, 'walked on to a second leg');
+	assert.equal(result.find.stopCode, 'LOW_HEALTH', 'the next stop that is not a mob still ends it');
+});
+
+test('a fight that ended in lava, fire or damage is no mob stop: find stops for danger even with the stops the model\'s', async () => {
+	const id = '5f0c2a8e-1b7d-4c39-9e21-7a6b3d4c8f11';
+	const healthy = () => sample({ player: { x: 0.5, y: 40, z: 0.5, yaw: 0, health: 20, skyOpen: false, threats: [{ ...zombieClose, uuid: id }] },
+		inventory: { items: [{ itemId: 'minecraft:stone_sword', count: 1 }, { itemId: 'minecraft:cobblestone', count: 20 }] },
+		entities: [{ type: 'minecraft:zombie', hostile: true, uuid: id, stableId: id, x: 3.5, y: 40, z: 0.5 }] });
+	for (const code of ['IN_LAVA', 'ON_FIRE', 'DAMAGE_TAKEN']) {
+		const ended = () => [{ result: { state: 'FAILED', reasonCode: code, actionId: 'fight-1', message: 'fight stopped' } }];
+		const asked = [];
+		const body = fakeBody({ start: healthy(), frontier: { candidates: [], coverage: { headings: {} } }, acts: { dig_to: zombieLegs(), fight_target: ended() } });
+		body.ownStop = (kind, fact, stop) => { asked.push(fact); return stop === 'HOSTILE_NEAR'; };
+		const result = await searchFor({ block: 'minecraft:iron_ore' }, body);
+		assert.equal(result.reasonCode, 'FIND_DANGER', code);
+		assert.match(result.message, new RegExp(`fight ${code}`), code);
+		assert.equal(asked.some((fact) => /\(fight /.test(fact)), false, `${code}: the fight's end was not offered as a mob stop`);
+		const off = fakeBody({ start: healthy(), frontier: { candidates: [], coverage: { headings: {} } }, acts: { dig_to: zombieLegs(), fight_target: ended() } });
+		await searchFor({ block: 'minecraft:iron_ore' }, off);
+		const legs = (b) => b.calls.filter((call) => call.actionType === 'dig_to').length;
+		assert.equal(legs(body), legs(off), `${code}: no leg past what the switch-off search walks`);
+	}
+});
+
 test('a mob stop under water is handed back at once, unbuilt, even with the stops the model\'s', async () => {
 	const skeleton = { uuid: 'skeleton-1', type: 'minecraft:skeleton', distance: 8, targeting: true, lineOfSight: true };
 	const asked = [];

@@ -506,16 +506,28 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	let materialsKeep = new Set();
 	// The hostile kind a hunt is walking up to (a spider for string): its own approach stop is the arrival, not danger.
 	let quarry = null;
+	// Leg results whose danger stop the model owned (the run went on): they say nothing about the place they stopped at.
+	const ownedStops = new WeakSet();
+	// The last mine stopped by a mob stop the model owned: that round is not one of the need's tries.
+	let ownedMine = false;
 	const seen = async (promise) => {
 		const result = await promise;
 		if (result?.state === 'RUNNING' && typeof result.actionId === 'string') running = result;
 		// A background job whose stops the model owns (skill-jobs.mjs) wakes the model for a mob and goes on.
-		if (danger === null && forkStop() === null && isDanger(result, result?.reasonCode === 'HOSTILE_NEAR' ? withoutQuarry(await rawBody.observe().catch(() => null), quarry) : null)
-			&& rawBody.ownStop?.('danger', `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}`, result.reasonCode, result.message, result.actionId) !== true) {
-			danger = `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}`;
-			lowLeg = result.reasonCode === 'LOW_HEALTH';
+		if (danger === null && forkStop() === null && isDanger(result, result?.reasonCode === 'HOSTILE_NEAR' ? withoutQuarry(await rawBody.observe().catch(() => null), quarry) : null)) {
+			if (rawBody.ownStop?.('danger', `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}`, result.reasonCode, result.message, result.actionId) === true) ownedStops.add(result);
+			else {
+				danger = `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}`;
+				lowLeg = result.reasonCode === 'LOW_HEALTH';
+			}
 		}
 		return result;
+	};
+	// A hostile seen between legs: a background job whose stops the model owns (skill-jobs.mjs) wakes the model and goes
+	// on, as for a leg's HOSTILE_NEAR; otherwise the hostile ends the run as danger.
+	const hostileStop = (o) => {
+		const why = hostileOn(o);
+		return why !== null && rawBody.ownStop?.('danger', `HOSTILE_NEAR: ${why}`, 'HOSTILE_NEAR', why) === true ? null : why;
 	};
 	// The last cells the body stood in (feet), newest last: where a table or furnace surely fits.
 	const trail = [];
@@ -1069,7 +1081,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	const moveOff = async (need) => {
 		const ore = need.blocks?.some((block) => ORE_BLOCKS.test(block));
 		const o = await body.observe();
-		danger ??= bodyDanger(o) ?? hostileOn(o);
+		danger ??= bodyDanger(o) ?? hostileStop(o);
 		if (body.interrupted() || body.stopped()) return;
 		if (ore && origin && (o.player?.underWater === true || o.player?.inWater === true)) {
 			step('out of the water first: back up the way the body came');
@@ -1194,7 +1206,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				if (body.interrupted() || body.stopped()) return 'stopped';
 				const after = await body.observe();
 				counts = heldCounts(after);
-				danger ??= bodyDanger(after) ?? hostileOn(after);
+				danger ??= bodyDanger(after) ?? hostileStop(after);
 				if (danger !== null) return 'stopped';
 				if (Number.isFinite(after?.player?.health) && after.player.health <= LOW_HEALTH) return why;
 				if (heldOf(need.accept.join('|'), counts, index) >= total) return null;
@@ -1221,12 +1233,12 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (!where && budget.lastSearch?.reasonCode === 'OBTAIN_APPROACH_FLOODED') {
 			// A remembered flood cannot authorize the same approach: require fresh evidence that it changed before selecting the ore again.
 			const before = await body.observe();
-			danger ??= bodyDanger(before) ?? hostileOn(before);
+			danger ??= bodyDanger(before) ?? hostileStop(before);
 			if (body.interrupted() || body.stopped()) return 'relocation stopped';
 			const moved = await moveOff(need);
 			if (body.interrupted() || body.stopped()) return 'relocation stopped';
 			const fresh = await body.observe();
-			danger ??= bodyDanger(fresh) ?? hostileOn(fresh);
+			danger ??= bodyDanger(fresh) ?? hostileStop(fresh);
 			if (body.interrupted() || body.stopped()) return 'relocation stopped';
 			if (moved?.state !== 'SUCCEEDED' || approaches.length > 0) {
 				approachStop = { reasonCode: TOOL_STOPS.has(moved?.reasonCode) ? moved.reasonCode : 'OBTAIN_STUCK',
@@ -1351,7 +1363,8 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				}
 				if (body.interrupted() || body.stopped()) return 'stopped';
 				if (mined?.state !== 'SUCCEEDED') {
-					if (!TOOL_STOPS.has(mined?.reasonCode)) budget.failed.add(`${where.x},${where.y},${where.z}`);
+					// A mob stop the model owned (skill-jobs.mjs) says nothing about the ore: it stays a pick for the next round.
+					if (!TOOL_STOPS.has(mined?.reasonCode) && !ownedStops.has(mined)) budget.failed.add(`${where.x},${where.y},${where.z}`);
 					if (OUT_OF_REACH.has(mined?.reasonCode)) await outOfReach(need, where);
 				}
 				await pickUpNear(where, need.accept, 6);
@@ -1362,6 +1375,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					step(`climb back out of the pocket to y${Math.floor(level)}`);
 					await act('dig_to', { pattern: 'stairs_up', y: Math.floor(level), maxBlocks: 12, throughCaves: 'small', timeoutMs: 30_000 });
 				}
+				ownedMine = ownedStops.has(mined);
 				return mined?.state === 'SUCCEEDED' ? null : `mine ${bare(where.blockId)}: ${mined?.reasonCode ?? 'failed'}`;
 			}
 		} else if (at && !where.dug && flatDistance(at, where) > 8) {
@@ -1584,7 +1598,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		for (let attempt = 0; attempt < 24; attempt++) {
 			if (danger !== null || body.interrupted() || body.stopped()) return 'stopped';
 			const o = await body.observe();
-			danger ??= bodyDanger(o) ?? hostileOn(o);
+			danger ??= bodyDanger(o) ?? hostileStop(o);
 			if (danger !== null) return 'stopped';
 			const health = o?.player?.health;
 			if (Number.isFinite(health) && health <= LOW_HEALTH) return `health ${health}: stopped breaking ${block}`;
@@ -2006,8 +2020,9 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					step(`${n} ${bare(input[0])} smelting while the rest is mined`);
 					// The loaded input left the inventory: the gather counts from what is held now, not from before the load.
 					counts = heldCounts(await body.observe());
+					ownedMine = false;
 					const why = await gatherNeed(rest);
-					if (why !== null && why !== 'stopped') { failures.set(`why:${rest.accept[0]}`, why); step(why); fail(`need:${rest.accept[0]}`); }
+					if (why !== null && why !== 'stopped') { failures.set(`why:${rest.accept[0]}`, why); step(why); if (!ownedMine) fail(`need:${rest.accept[0]}`); }
 				}
 				continue;
 			}
@@ -2045,12 +2060,14 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		const together = plan.needs.filter((other) => other.kind === need.kind && !other.tool && (other.blocks.some((block) => need.blocks.includes(block)) || other.mobs.some((mob) => need.mobs.includes(mob))));
 		const merged = together.length < 2 ? need : { ...need, count: together.reduce((sum, other) => sum + other.count, 0),
 			accept: [...new Set([...need.accept, ...together.flatMap((other) => other.accept)])], blocks: [...new Set([...need.blocks, ...together.flatMap((other) => other.blocks)])] };
+		ownedMine = false;
 		const why = await gatherNeed(merged);
 		if (capacityStop === null && noSurface !== null && danger === null && !rawBody.interrupted()) return end('FAILED', 'NO_SOURCE', noSurface);
 		if (why !== null) {
 			failures.set(`why:${need.accept[0]}`, why);
 			step(why);
-			fail(needKey(need));
+			// A mob the model owned stopped the mine: the ore is still a pick (seen above), and this round is no try at it.
+			if (!ownedMine) fail(needKey(need));
 			if (!triesLeft(need)) for (const source of [...(need.blocks ?? []), ...(need.mobs ?? [])]) spent.add(source);
 		}
 	}

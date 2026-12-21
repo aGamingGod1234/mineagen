@@ -306,6 +306,8 @@ export async function runHeadlessScenario({
 	let cleanupConnectionAttempted = false;
 	let cleanupConnectionError = null;
 	const withinDeadline = onCleanup === null ? withDeadline : settledOperation;
+	// The live evaluator (run-scenarios) writes quality-stop.json once it froze a pass.
+	const evaluatorStopped = () => readFile(path.join(directory, 'quality-stop.json'), 'utf8').then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
 	const command = async (value, { readOnly = false, deadlineMs = deadline, attempt = 0, recordEvidence = true } = {}) => {
 		const commandText = String(value);
 		if (readOnly && !isReadOnlyRcon(commandText)) throw new Error(`RCON assertion command is not read-only: ${commandText}`);
@@ -426,7 +428,8 @@ export async function runHeadlessScenario({
 				classification = 'ERROR';
 				diagnostics = start.text;
 			} else if (qualityReceipt?.definition?.afterStart) {
-				try { await runAfterStart(qualityReceipt, command); }
+				// The evaluator may pass while the schedule still waits: the steps left are dropped and the loop below stops cleanly.
+				try { await runAfterStart(qualityReceipt, command, undefined, { stopped: evaluatorStopped }); }
 				catch (error) { classification = 'ERROR'; diagnostics = error.message; }
 				await writeFile(path.join(directory, 'quality-setup.json'), JSON.stringify(qualityReceipt, null, 2));
 			}
@@ -435,7 +438,7 @@ export async function runHeadlessScenario({
 			let attempts = 0;
 			while (terminalState === null) {
 				// The evaluator has already frozen its pass; finish the runner and drain capture normally.
-				if (scenario.qualitySetup && await readFile(path.join(directory, 'quality-stop.json'), 'utf8').then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; })) {
+				if (scenario.qualitySetup && await evaluatorStopped()) {
 					classification = 'EVALUATOR_STOP'; break;
 				}
 				if (scenario.playWindowMs !== undefined && goalStartedAt === null) {

@@ -45,7 +45,7 @@ export async function qualityCovered(command, dimension, at) {
 	return await anyOf(roof) && await anyOf(wall);
 }
 
-function refusedResponse(text, response) {
+export function refusedResponse(text, response) {
 	return /unknown|incorrect argument|no entity was found|no player was found|not a valid|failed|could not|not loaded|is invulnerable/i.test(response)
 		&& !(/\brun kill\b|^kill\b/.test(text) && /no entity was found/i.test(response));
 }
@@ -327,12 +327,21 @@ export async function applyQualitySetup(value, command, agent, { sleep = default
 }
 
 /** Room commands run a fixed time after the goal starts: a death before the start leaves the body dead and the goal refused. */
-export async function runAfterStart(receipt, command, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+// stopped (optional, async): true once play has ended (the evaluator's stop). The waits are then checked every sliceMs,
+// and the steps not yet run are left out (afterStartStoppedAt), so a room whose check passes early stops at once
+// instead of after its whole schedule.
+export async function runAfterStart(receipt, command, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), { stopped = null, sliceMs = 500 } = {}) {
 	const after = receipt?.definition?.afterStart;
-	if (!after || receipt.afterStartAt) return receipt;
+	if (!after || receipt.afterStartAt || receipt.afterStartStoppedAt) return receipt;
 	// Each step's delay counts from the end of the one before, so a death and the respawn after it are two steps.
 	for (const step of afterStartSteps(after)) {
-		await sleep(step.delayMs);
+		for (let left = step.delayMs; ;) {
+			if (stopped && await stopped()) { receipt.afterStartStoppedAt = Date.now(); return receipt; }
+			if (left <= 0) break;
+			const wait = stopped ? Math.min(sliceMs, left) : left;
+			await sleep(wait);
+			left -= wait;
+		}
 		for (const text of step.commands) {
 			const result = await command(text.replaceAll('{agent}', receipt.agent));
 			const response = String(result?.text ?? result);
