@@ -18,7 +18,8 @@ test('both iron-with-company rooms load, start without the iron and fail on a de
 	for (const room of rooms) {
 		normalizeQualitySetup(room.setup);
 		assert.equal(room.runPolicy.continueAfterDeath, false);
-		assert.equal(room.durationBudgetMs, 120000);
+		// Card b plays the open room in 56 s (old arm 4 of 8 by then); the fenced room keeps 120 s for a later card.
+		assert.equal(room.durationBudgetMs, room.name === 'ai-iron-company-open' ? 56000 : 120000);
 		const inventoryNbt = JSON.stringify(room.setup.inventory.map(({ item, count }) => ({ id: item, count })));
 		const evaluator = new LadderEvaluator(parseSuccessCheck(room.successCheck), { goalStartAt: 0, goalStartTick: 0, budgetMs: room.durationBudgetMs });
 		assert.equal(evaluator.push({ at: 0, gameTime: 0, deathCounter: 0, health: 20, inventoryNbt }), null, room.name);
@@ -30,7 +31,7 @@ test('both iron-with-company rooms load, start without the iron and fail on a de
 		// The iron after the window is no pass.
 		const late = new LadderEvaluator(parseSuccessCheck(room.successCheck), { goalStartAt: 0, goalStartTick: 0, budgetMs: room.durationBudgetMs });
 		late.push({ at: 0, gameTime: 0, deathCounter: 0, health: 20, inventoryNbt });
-		assert.ok(!late.push({ at: 121000, gameTime: 2420, deathCounter: 0, health: 20, inventoryNbt: '[{id:"minecraft:raw_iron",count:3}]' })?.pass, room.name);
+		assert.ok(!late.push({ at: room.durationBudgetMs + 1000, gameTime: (room.durationBudgetMs + 1000) / 50, deathCounter: 0, health: 20, inventoryNbt: '[{id:"minecraft:raw_iron",count:3}]' })?.pass, room.name);
 	}
 });
 
@@ -47,7 +48,7 @@ test('each stand-in plays the same world, kit and zombie as its AI room', () => 
 		assert.equal(spot.time, room.setup.time);
 		assert.equal(spot.seed, room.seed);
 		// The stand-in asks for exactly what the room's check counts. obtain refuses a timeoutMs under 60 s and the runner
-		// re-asks after a danger stop only with 60 s of budget left; the stand-in plays the room's whole 120 s window.
+		// re-asks after a danger stop only with 60 s of budget left; the stand-in plays the room's whole window.
 		assert.equal(spot.budgetMs, room.durationBudgetMs, room.name);
 		const [call] = spot.calls;
 		assert.deepEqual([call.arguments.verb, call.arguments.target.item, call.arguments.target.count, call.arguments.target.timeoutMs], ['obtain', 'raw_iron', 3, 60_000], room.name);

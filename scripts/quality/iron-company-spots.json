@@ -88,7 +88,7 @@
    "HOSTILE_NEAR"
   ],
   "expectCode": "OBTAINED",
-  "budgetMs": 120000,
+  "budgetMs": 56000,
   "watch": {
    "ms": 500,
    "commands": [
