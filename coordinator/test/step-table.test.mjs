@@ -7,7 +7,7 @@ import { readBatch, stepMinutes, stepTable, tableText } from '../../scripts/qual
 
 const at = minute => minute === null ? null : { at: 1_797_000_000_000 + minute * 60_000, minute };
 function stage({ iron = 10, bucket = 20, flint = 30, nether = null, fortress = null, receipt = null, world = null, calls = 600 } = {}) {
-	return { game: { milestones: { iron_pickaxe: at(iron), bucket: at(bucket), flint_and_steel: at(flint), nether: at(nether), fortress: at(fortress), blaze_rod: null },
+	return { measurementStatus: 'OBSERVED', game: { milestones: { iron_pickaxe: at(iron), bucket: at(bucket), flint_and_steel: at(flint), nether: at(nether), fortress: at(fortress), blaze_rod: null },
 		portalLit: { receipt: at(receipt), world: at(world) }, modelUse: { calls } } };
 }
 
@@ -79,4 +79,48 @@ test('a game without a stage score is not counted, and save-point games are left
 		const saved = await batch(root, 'b', [{ score: { known: true, deaths: 0 }, stage: stage() }], { fresh: false });
 		assert.equal(readBatch(saved).length, 0);
 	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a failed or unobserved stage score is not counted as a miss', async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'step-table-'));
+	try {
+		const known = { known: true, deaths: 0, stopReason: 'WALL_CLOCK_BUDGET' };
+		const dir = await batch(root, 'broken', [
+			{ score: known, stage: stage() },
+			{ score: known, stage: { error: 'scorer crashed' } },
+			{ score: known, stage: { ...stage(), measurementStatus: 'INVALID' } },
+			{ score: known, stage: { measurementStatus: 'OBSERVED', game: {} } },
+		]);
+		const games = readBatch(dir);
+		assert.deepEqual(games.map(g => g.valid), [true, false, false, false]);
+		assert.match(games[1].why, /stage score failed: scorer crashed/);
+		assert.equal(games[2].why, 'stage score INVALID');
+		assert.equal(games[3].why, 'stage score without milestones');
+		const table = stepTable(games);
+		assert.deepEqual([table.valid, table.rows[0].reached], [1, 1]);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("run-long's own SPEND_CAP code counts as cut by the cap", async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), 'step-table-'));
+	try {
+		const dir = await batch(root, 'cap', [
+			{ score: { known: true, deaths: 0, stopReason: 'SPEND_CAP' }, stage: stage() },
+			{ score: { known: true, deaths: 0, stopReason: 'ENDED_EARLY:SPEND_CAP' }, stage: stage() },
+			{ score: { known: true, deaths: 0, stopReason: 'WALL_CLOCK_BUDGET' }, stage: stage() },
+		]);
+		assert.equal(stepTable(readBatch(dir)).cutByCap, 2);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('exactly 80% is not weak, and an even count takes the mean of the middle two minutes', () => {
+	const game = minutes => ({ valid: true, night: 'n', id: 'g', calls: 0, deaths: 0, cut: false, minutes });
+	const reach = (iron, bucket) => ({ ...stepMinutes(stage({ iron, bucket, flint: null })) });
+	const games = [reach(10, 20), reach(20, 30), reach(30, 40), reach(40, 50), reach(50, null)].map(game);
+	const table = stepTable(games);
+	const iron = table.rows.find(r => r.id === 'iron_pickaxe');
+	assert.deepEqual([iron.reached, iron.passed, iron.conversion], [5, 4, 0.8]);
+	assert.equal(table.firstWeakStep, 'Bucket');
+	const bucket = table.rows.find(r => r.id === 'bucket');
+	assert.equal(bucket.medianMinute, 35);
 });

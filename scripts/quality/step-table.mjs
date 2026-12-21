@@ -7,7 +7,8 @@
 // OUT_DIR is a checkpoint-batch output folder (state.json, games/ID/report/stage-score.json). Only its fresh-world
 // games count (save point { "fresh": true }): a game from a save point inherits its first steps.
 // - Valid games only: a game the batch scored unknown (slow or failing model, ended early, no report) is listed apart
-//   and never counts as a miss, and so is a game in which the model never answered. A game stopped by the spend cap is valid but cut short; the table says how many.
+//   and never counts as a miss, and so is a game in which the model never answered or whose stage score failed or is
+//   not OBSERVED (sidecars that failed their checks). A game stopped by the spend cap is valid but cut short; the table says how many.
 // - Steps: the stage score's first-observed milestones. "Portal lit" is the earlier of the build skill's PORTAL_LIT
 //   receipt and the first Overworld observation holding a lit portal block (stage-score game.portalLit), else the
 //   Nether entry, since a Nether entry needs a lit portal. The scorer can still miss a portal lit by hand on a cast
@@ -19,6 +20,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { stopKind } from '../../coordinator/src/benchmark/long-run.mjs';
 
 export const STEPS = [
 	{ id: 'iron_pickaxe', label: 'Iron pickaxe' },
@@ -69,13 +71,19 @@ export function readBatch(dir) {
 		const score = game.score ?? null;
 		// The batch's model-health rule reads a game whose every turn failed (no answer at all) as valid; it measured nothing.
 		const silent = score?.known && score.health?.answers?.count === 0;
-		const valid = Boolean(score?.known) && stage !== null && !silent;
+		// The batch's score reads only long-run.json, so a stage score that failed (run-long writes { error }) or whose
+		// sidecars failed their checks (measurementStatus INVALID) still sits under a known game: it measured no steps.
+		const broken = !stage ? 'no stage score' : stage.error ? `stage score failed: ${String(stage.error).slice(0, 120)}`
+			: stage.measurementStatus !== 'OBSERVED' ? `stage score ${stage.measurementStatus ?? 'without a measurement status'}`
+				: !stage.game?.milestones ? 'stage score without milestones' : null;
+		const valid = Boolean(score?.known) && !broken && !silent;
 		const calls = stage?.game?.modelUse?.calls ?? score?.calls ?? null;
 		return { night: nightName(dir), id: game.id, commit: game.commit ?? null, valid,
-			why: valid ? null : silent ? 'the model never answered' : score?.why ?? (stage ? 'not scored' : 'no stage score'),
+			why: valid ? null : !score?.known ? score?.why ?? 'not scored' : silent ? 'the model never answered' : broken,
 			minutes: valid ? stepMinutes(stage) : null, calls: Number.isFinite(calls) ? calls : null,
 			deaths: valid && Number.isFinite(score.deaths) ? score.deaths : null,
-			cut: valid && /spend cap/i.test(String(score.stopReason ?? '')), playedMinutes: score?.playedMinutes ?? null };
+			// run-long's own cap writes SPEND_CAP; a round runner's operator stop writes "spend cap reached: ...".
+			cut: valid && stopKind(score.stopReason) === 'cap', playedMinutes: score?.playedMinutes ?? null };
 	});
 }
 
