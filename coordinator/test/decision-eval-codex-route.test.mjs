@@ -103,7 +103,7 @@ test('the route is read from the operator Codex config: a provider table, openai
 
 	assert.equal((await route('model = "m"\n')).kind, 'none');
 	assert.equal((await route(null)).kind, 'none');
-	assert.match((await route('model_provider = "pool"\n')).reason, /no \[model_providers\.pool\] table/);
+	assert.match((await route('model_provider = "pool"\n')).reason, /no \[model_providers\.<name>\] table/);
 	assert.match((await route('model_provider = "pool"\nmodel_providers.pool.base_url = "http://h/v1"\n')).reason, /dotted keys or an inline table/);
 	assert.match((await route('model_provider = "pool"\n[model_providers]\npool = { base_url = "http://h/v1" }\n')).reason, /dotted keys or an inline table/);
 	// A model_provider inside a profile no `profile` picks is no route, nor is the built-in provider.
