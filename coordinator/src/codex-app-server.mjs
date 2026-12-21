@@ -98,7 +98,14 @@ export function buildCodexArgs(config) {
 /**
  * The app-server's -c settings for a one-shot `codex exec` (the rubric judges). codex exec 0.177 refuses a -c key it
  * does not know, where the app-server only warns, so the session-only model_supports_reasoning_summaries is left out.
+ * codexCommandPrefix keeps only what starts the CLI itself (a Windows npm entrypoint, say) from a resolved app-server
+ * launch: the launch may add app-server-only settings after buildCodexArgs (with OPENAI_API_KEY set, for one).
  */
+export function codexCommandPrefix(args) {
+	const at = args.indexOf('app-server');
+	return at < 0 ? [] : args.slice(0, at);
+}
+
 export function buildCodexExecConfigArgs(config) {
 	const args = buildCodexArgs(config).slice(2);
 	const at = args.indexOf('model_supports_reasoning_summaries=true');

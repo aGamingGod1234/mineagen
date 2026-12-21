@@ -1,6 +1,7 @@
 // A Codex judge (codex exec --ignore-user-config) goes through the relay named in the operator's Codex config, or is
 // refused before anything launches or spends; --direct-sign-in judges on Codex's own sign-in on purpose.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import test from 'node:test';
 import { codexExecRoute, codexRoute, judgeCodexRoute, RELAY_KEY_VARIABLE } from '../src/decision-eval/codex-route.mjs';
 import { createJudge, invokeJudgeCli } from '../src/decision-eval/judge.mjs';
 import { invokeJudgeCli as invokeGeneralityJudgeCli, JudgeAttemptError } from '../src/benchmark/generality-judge.mjs';
-import { gatedSuiteRun, parseSuiteArgs } from '../../scripts/quality/run-generality.mjs';
+import { gatedSuiteRun, parseSuiteArgs, runSuite } from '../../scripts/quality/run-generality.mjs';
 import { parseArgs as parseCompareArgs } from '../../scripts/decision-eval/compare.mjs';
 import { scoreChoices } from '../../scripts/decision-eval/choices.mjs';
 
@@ -168,6 +169,9 @@ test('run-generality refuses a Codex judge with no relay before the game plays',
 		assert.deepEqual([played, gateways], [0, 0]);
 		await assert.rejects(gatedSuiteRun({ ...job, judge: { ...job.judge, directSignIn: true } }, deps), /played/);
 		assert.equal(played, 1, 'direct sign-in on request lets the game play');
+		// The suite checks once at its start, before any fixture loads or worker launches.
+		await assert.rejects(runSuite({ provider: 'claude', codexObserverCap: true }), /^Error: Codex judge refused/);
+		await assert.rejects(runSuite({ provider: 'claude', codexObserverCap: true, judgeDirectSignIn: true }), /--port-base/);
 	});
 });
 
@@ -187,4 +191,31 @@ test('compare and choices take --direct-sign-in, and choices refuses a Codex cla
 		await scoreChoices({ cases: [], runs: { a: [], b: [] }, classifiers, directSignIn: true, log: (line) => lines.push(line) });
 		assert.deepEqual(lines.map((line) => /direct sign-in/.test(line)), [true]);
 	});
+});
+
+test('eval.mjs refuses a Codex judge with no relay before either arm plays, and hands --direct-sign-in to compare', async () => {
+	const source = await readFile(path.join(ROOT, 'scripts/decision-eval/eval.mjs'), 'utf8');
+	assert.match(source, /'--judge', args\.judge, \.\.\.\(args\['direct-sign-in'\] \? \['--direct-sign-in'\] : \[\]\)/);
+	const home = await mkdtemp(path.join(os.tmpdir(), 'judge-relay-home-'));
+	const out = await mkdtemp(path.join(os.tmpdir(), 'judge-relay-eval-'));
+	try {
+		const evalCli = path.join(ROOT, 'scripts/decision-eval/eval.mjs');
+		const result = spawnSync(process.execPath, [evalCli, '--baseline', 'HEAD', '--cases', fileURLToPath(import.meta.url), '--out', out], {
+			cwd: ROOT, encoding: 'utf8', timeout: 60_000, env: { ...process.env, CODEX_HOME: home } });
+		assert.equal(result.status, 2, result.stderr);
+		assert.match(result.stderr, /^eval: Codex judge refused: .*--direct-sign-in/m);
+		assert.equal(await exists(path.join(out, 'eval.log')), false, 'refused before the run started');
+	} finally { await rm(home, { recursive: true, force: true }); await rm(out, { recursive: true, force: true }); }
+});
+
+test('the judges start codex exec from the CLI alone, whatever app-server settings the launch added', async () => {
+	const { buildCodexArgs, buildCodexExecConfigArgs, codexCommandPrefix, resolveCodexLaunch } = await import('../src/codex-app-server.mjs');
+	const config = { model: 'gpt-6.1-sol', reasoningEffort: 'low', serviceTier: 'default' };
+	// With an API key in the environment the launch adds an app-server-only setting after buildCodexArgs.
+	const keyed = resolveCodexLaunch(config, { platform: 'linux', env: { PATH: '', OPENAI_API_KEY: 'stand-in' } });
+	assert.ok(keyed.args.length > buildCodexArgs(config).length);
+	assert.deepEqual(codexCommandPrefix(keyed.args), []);
+	assert.deepEqual(codexCommandPrefix(['codex.js', ...buildCodexArgs(config)]), ['codex.js']);
+	assert.ok(!buildCodexExecConfigArgs(config).includes('model_supports_reasoning_summaries=true'));
+	assert.ok(!buildCodexExecConfigArgs(config).includes('app-server'));
 });

@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { terminateChildProcess } from '../child-process-lifecycle.mjs';
 import { resolveClaudeLaunch } from '../claude-service.mjs';
-import { buildCodexArgs, buildCodexExecConfigArgs, resolveCodexLaunchAsync } from '../codex-app-server.mjs';
+import { buildCodexExecConfigArgs, codexCommandPrefix, resolveCodexLaunchAsync } from '../codex-app-server.mjs';
 import { mirrorCodexExecUsage } from '../codex-usage-mirror.mjs';
 import { createProviderChildEnvironment, findNpmEntrypointBesideShim } from '../provider-environment.mjs';
 import { judgeCodexRoute } from './codex-route.mjs';
@@ -435,7 +435,7 @@ export async function invokeJudgeCli({ provider, model, effort, executable, time
 			if (judgeRoute.refusal) throw new JudgeAttemptError(judgeRoute.refusal, { costUsd: 0 });
 			const config = { model, reasoningEffort: effort, serviceTier: 'default' };
 			launch = await resolveCodexLaunchAsync(config);
-			launch.args = launch.args.slice(0, -buildCodexArgs(config).length);
+			launch.args = codexCommandPrefix(launch.args);
 			if (executable) {
 				launch = { command: executable, args: [], environment: createProviderChildEnvironment('codex', process.env) };
 				if (process.platform === 'win32' && !/[\\/]/.test(executable)) {

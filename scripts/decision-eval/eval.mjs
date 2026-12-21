@@ -5,7 +5,7 @@
 //        [--split train|heldout] [--cases <file|dir>] [--expect-fixture-sha256 <hex|@file>] [--samples 3]
 //        [--confirm-samples 3] [--no-confirm] [--concurrency 32] [--out <dir>] [--cache-dir <dir>] [--cache-candidate]
 //        [--direct-sign-in] (Codex: let each arm run with no relay setting, as run.mjs --direct-sign-in; a build from
-//        before the relay fix is refused without it)
+//        before the relay fix is refused without it. A Codex judge with no relay is refused too, unless this is given)
 //        [--judge auto|off] [--judge-max-usd 5] [--judge-provider claude|codex] [--judge-model <id>] [--judge-effort <level>]
 //        [--judge-waits n] [--judge-wait-minutes 20] [--budget-usd <x>] [--provider claude|codex] [--model <id>] [--effort low]
 //        [--ids a,b] [--sample-offset n] [--random-view-id] [--keep-worktrees] [--probe]
@@ -29,6 +29,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { RUNNER_SCRIPT, resolveBuild as resolveBuildIn, removeWorktrees } from './builds.mjs';
 import { main as compareMain } from './compare.mjs';
+import { judgeCodexRoute } from '../../coordinator/src/decision-eval/codex-route.mjs';
 
 const harnessRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const EXIT = { PASS: 0, FAIL: 1, INCONCLUSIVE: 3 };
@@ -88,6 +89,12 @@ const budgetLedger = path.join(out, 'budget-ledger.tsv');
 const firstSample = Number(args['sample-offset']);
 if (!Number.isSafeInteger(firstSample) || firstSample < 0) fail('--sample-offset must be a nonnegative integer');
 const selectedIds = args.ids ? args.ids.split(',').map((id) => id.trim()).filter(Boolean) : null;
+// A Codex judge goes through the relay or is refused here, before either arm asks the play model anything.
+if (args.judge !== 'off' && (args['judge-provider'] ?? (args.provider === 'codex' ? 'claude' : 'codex')) === 'codex') {
+	const judgeRoute = judgeCodexRoute({ direct: args['direct-sign-in'] });
+	if (judgeRoute.refusal) fail(judgeRoute.refusal);
+	process.stderr.write(`${judgeRoute.line}\n`);
+}
 await mkdir(out, { recursive: true });
 // This invocation's id. Every comparison report must carry it (with the digests of the files it compared) before eval
 // uses it, and the summaries of an earlier invocation in a reused --out are removed first, so nothing stale can decide.
@@ -211,7 +218,7 @@ async function compare({ stage, screen = null, confirm = null, manifest = null }
 		'--candidate', screen.candidate.file, '--baseline', screen.baseline.file,
 		...(confirm === null ? [] : ['--confirm-candidate', confirm.candidate.file, '--confirm-baseline', confirm.baseline.file, '--confirm-samples', String(confirmSamples)]),
 		...(manifest === null ? [] : ['--confirm-manifest', manifest]),
-		'--out', path.join(out, stage), '--judge', args.judge,
+		'--out', path.join(out, stage), '--judge', args.judge, ...(args['direct-sign-in'] ? ['--direct-sign-in'] : []),
 		...(args['allow-same-family-judge'] ? ['--allow-same-family-judge'] : []),
 		...['judge-provider', 'judge-model', 'judge-effort', 'judge-concurrency'].flatMap((option) => args[option] ? [`--${option}`, args[option]] : []), '--judge-cache', path.join(cacheDir, 'judge-cache.jsonl'), '--judge-max-usd', args['judge-max-usd'],
 		// Held-out wake text and answers never leave the evaluator's machine through spot checks.
