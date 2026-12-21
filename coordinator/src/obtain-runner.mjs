@@ -2020,8 +2020,9 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					step(`${n} ${bare(input[0])} smelting while the rest is mined`);
 					// The loaded input left the inventory: the gather counts from what is held now, not from before the load.
 					counts = heldCounts(await body.observe());
+					ownedMine = false;
 					const why = await gatherNeed(rest);
-					if (why !== null && why !== 'stopped') { failures.set(`why:${rest.accept[0]}`, why); step(why); fail(`need:${rest.accept[0]}`); }
+					if (why !== null && why !== 'stopped') { failures.set(`why:${rest.accept[0]}`, why); step(why); if (!ownedMine) fail(`need:${rest.accept[0]}`); }
 				}
 				continue;
 			}
