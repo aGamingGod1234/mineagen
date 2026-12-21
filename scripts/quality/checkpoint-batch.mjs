@@ -288,6 +288,8 @@ if [ "$provider" = claude ]; then
   play=(--provider claude --model "$model" --effort "$effort" --service-tier priority)
 else
   play=(--provider codex --model "$model" --effort "$effort" --service-tier default --codex-observer-cap yes --spend-cap-mode log)
+  # The batch copied this game's chosen sign-in on purpose: it may play without a relay (a relay that is set still passes through).
+  export MINEAGEN_CODEX_ROUTE=\${MINEAGEN_CODEX_ROUTE:-direct}
 fi
 # The batch's other sign-in, when it has one: the coordinator moves to it if this game's account runs dry or logs out.
 [ -f "$HOME/ck/failover-codex-home/auth.json" ] && export MINEAGEN_CODEX_FAILOVER_HOMES="$HOME/ck/failover-codex-home"
