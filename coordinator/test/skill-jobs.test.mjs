@@ -7,7 +7,7 @@ import { EPISODE_GAP_MS, JOB_DANGER_EVENT, JOB_ENDED_EVENT, JOB_NIGHT_EVENT, JOB
 import { LAVA_FLOW_TRIGGER } from '../src/observation-facts.mjs';
 import { protectedNativeWake } from '../src/native-wake-events.mjs';
 import { buildNativeEventInput } from '../src/wake-input.mjs';
-import { FakePlanner, eventually, factToWireObservation, immutableGoalSpec, start } from './fixtures/dynamic-main-fixture.mjs';
+import { DEATH, FakePlanner, eventually, factToWireObservation, immutableGoalSpec, start } from './fixtures/dynamic-main-fixture.mjs';
 
 const JOBS_ENV = 'MINEAGEN_SKILLS_BACKGROUND_JOBS';
 const OWNS_ENV = 'MINEAGEN_SKILLS_MODEL_OWNS_JOB_STOPS';
@@ -247,6 +247,19 @@ test('a stop that gives up waiting leaves the job\'s end to wake the model, and 
 		op.release({ state: 'INTERRUPTED', reasonCode: 'JOB_STOPPED' });
 		await eventually(() => h.events.some(({ event }) => event === JOB_ENDED_EVENT));
 		assert.equal(h.events.find(({ event }) => event === JOB_ENDED_EVENT).job.result.reasonCode, 'JOB_STOPPED', 'the result no order collected reaches the model');
+	});
+});
+
+test('a fight or flight order waiting on a job\'s stop is refused as stale when the body dies meanwhile', async () => {
+	await withSwitches({ jobs: true }, async () => {
+		const h = harness();
+		const op = pending();
+		await h.jobs.start({}, RECORD, OBTAIN, op.operation);
+		const flee = h.jobs.gate({ tool: { kind: 'action', actionType: 'flee_from', arguments: {} } }, RECORD);
+		h.jobs.dispose('agent-a');
+		op.release({ state: 'INTERRUPTED', reasonCode: 'JOB_STOPPED' });
+		await assert.rejects(flee, { code: 'STALE_NATIVE_TOOL' });
+		assert.equal(h.events.length, 0);
 	});
 });
 
@@ -717,6 +730,36 @@ test('game: stops the model\'s, a burn in lava while the job runs still cuts it 
 			const ended = game.traces.find(({ event, jobId }) => event === 'skill_job_ended' && jobId === receipt.jobId);
 			assert.equal(ended.reasonCode, 'DANGER', 'cut for danger, as the blocking call was');
 			assert.equal(game.traces.some(({ event }) => event === 'skill_job_own_stop'), false, 'not taken as a mob stop');
+		} finally { await game.stop(); }
+	});
+});
+
+test('game: a death while escape waits on the job\'s stop refuses the escape, so no escape reaches the next body', async () => {
+	await withSwitches({ jobs: true }, async () => {
+		const game = await launch();
+		try {
+			const receipt = await game.obtained();
+			assert.equal(receipt.state, 'RUNNING');
+			await eventually(() => game.legs().length === 1);
+			// The mod holds its answer to the cancel until after the death.
+			const held = [];
+			const send = game.run.bridge.send;
+			game.run.bridge.send = async (type, agentId, payload, options) => {
+				if (type !== 'action_cancel') return send(type, agentId, payload, options);
+				held.push(() => send(type, agentId, payload, options));
+			};
+			let escaped = null;
+			game.call(normalizeMinecraftToolCall('do_step', { verb: 'escape' }), 'escape-1').then((value) => { escaped = value; }, (error) => { escaped = { error }; });
+			await eventually(() => held.length > 0);
+			const t0 = Date.now();
+			game.run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'dead', goalRevision: 1, updatedAtEpochMs: t0, death: { ...DEATH, cause: 'Probe was slain by Zombie', gameMode: 'survival', diedAtEpochMs: t0 } } });
+			await eventually(() => game.traces.some(({ event, jobId, disposed }) => event === 'skill_job_ended' && jobId === receipt.jobId && disposed === true) || escaped !== null);
+			game.run.bridge.send = send;
+			for (const release of held.splice(0)) await release();
+			await eventually(() => escaped !== null);
+			assert.equal(escaped.error?.code, 'STALE_NATIVE_TOOL', JSON.stringify(escaped).slice(0, 300));
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			assert.equal(game.legs().some(({ payload }) => payload.actionType === 'escape'), false, 'no escape sent to the next body');
 		} finally { await game.stop(); }
 	});
 });

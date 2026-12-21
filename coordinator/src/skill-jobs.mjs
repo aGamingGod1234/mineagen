@@ -80,6 +80,8 @@ export function mobStop(code, message = '') {
 export class SkillJobs {
 	#deps;
 	#jobs = new Map();
+	// Lifecycle ends per agent (dispose): an order that stopped a job checks no death or new goal came while it waited.
+	#disposals = new Map();
 
 	/**
 	 * deps: blockingRun(record, operation), epoch(agentId), latest(agentId) (the latest observation entry), steps (the
@@ -170,6 +172,7 @@ export class SkillJobs {
 
 	/** The lifecycle ended (death, a new goal, a disconnect): the job ends with it, with no wake. */
 	dispose(agentId) {
+		this.#disposals.set(agentId, (this.#disposals.get(agentId) ?? 0) + 1);
 		const job = this.#jobs.get(agentId);
 		if (job === undefined) return;
 		job.disposed = true;
@@ -186,6 +189,7 @@ export class SkillJobs {
 	async #stop(job, by) {
 		job.stoppedBy ??= by;
 		const { agentId } = job.record;
+		const disposals = this.#disposals.get(agentId) ?? 0;
 		// The model's own order ended its step: the order ledger files it as changed, not as stopped by the lifecycle.
 		if (job.entry?.orderId != null) this.#deps.orders.stopping?.(agentId, job.entry.orderId, 'model');
 		const leg = this.#deps.action(agentId);
@@ -201,11 +205,15 @@ export class SkillJobs {
 		// own stops are the model's again meanwhile.
 		if (!settled) job.stoppedBy = null;
 		if (!settled) throw codedError('NATIVE_ACTION_IN_PROGRESS', `Background ${job.verb} job ${job.jobId} is still stopping; call again in a moment`);
+		// A death keeps the goal revision: the order that stopped the job must not go on to the next body (as a step escape).
+		const stale = () => job.disposed || (this.#disposals.get(agentId) ?? 0) !== disposals;
+		if (stale()) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while stopping the background job');
 		// A leg the stop left running (the runtime keeps one an interruption caught in flight) is cancelled as well.
 		const kept = job.result?.running?.actionId ?? (job.result?.state === 'RUNNING' ? job.result.actionId : undefined);
 		if (typeof kept === 'string' && this.#deps.action(agentId)?.actionId === kept) {
 			try { await this.#deps.cancel(job.record, kept, by === 'model' ? 'model' : null); } catch { /* it ended on its own */ }
 		}
+		if (stale()) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while stopping the background job');
 		return { jobId: job.jobId, verb: job.verb, target: job.target, result: this.#shown(job) };
 	}
 
