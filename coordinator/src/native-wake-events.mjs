@@ -44,6 +44,28 @@ function failureOnlyKey(event) {
 	return `failure:${last.actionId}`;
 }
 
+const resultOnly = ({ event, trigger, eventSequence, observation }) => ({ event, trigger, ...(eventSequence === undefined ? {} : { eventSequence }),
+	observation: { ...(observation.observedAtEpochMs === undefined ? {} : { observedAtEpochMs: observation.observedAtEpochMs }), lastResult: observation.lastResult } });
+
+/**
+ * What a wake that waited still owes beside the newest observation: its dangers with their own facts, and the end of an
+ * order the body has since moved on from, as a result alone without its old surroundings.
+ */
+export function waitedWakeEvents(request, newestResult) {
+	// News of nothing dangerous is protected only for the failure it carries; everything else in it is in the newest observation.
+	const failureOnly = ({ event, trigger, dangerSummary, observation }) => event === 'observation' && ['observation', 'attention'].includes(trigger)
+		&& dangerSummary === undefined && FAILURES.has(observation?.lastResult?.state);
+	const movedOn = (last) => typeof last?.actionId === 'string' && last.actionId !== newestResult?.actionId;
+	const events = eventsOf(request).flatMap((event) => !failureOnly(event) ? [event]
+		: movedOn(event.observation.lastResult) ? [resultOnly(event)] : []);
+	const own = request.nativeEvent, last = own.observation?.lastResult;
+	// A success rides only on the wake's observation, which the newest one replaces.
+	if (last?.state === 'SUCCEEDED' && movedOn(last) && !events.some((event) => event.observation?.lastResult?.actionId === last.actionId)) {
+		events.push(resultOnly({ ...own, trigger: own.trigger ?? request.trigger }));
+	}
+	return events;
+}
+
 export function carryNativeWakeEvents(previous, next, merged) {
 	if (previous?.nativeEvent === undefined || next?.nativeEvent === undefined
 		|| previous.goalRevision !== next.goalRevision) return merged;
