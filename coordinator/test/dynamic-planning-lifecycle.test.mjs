@@ -807,6 +807,8 @@ test('a replacement connection discards the old reconciliation completion and it
 		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, registry, planner, codexService: new FakeProvider() },
 	);
+	let reconciled = 0;
+	coordinator.on('reconciled', () => { reconciled += 1; });
 	await coordinator.start();
 	try {
 		bridge.emit('ready', { connectionEpoch: 1, serverInstanceId: 'test', registry: [record()] });
@@ -819,11 +821,14 @@ test('a replacement connection discards the old reconciliation completion and it
 		await eventually(() => reconciliations.length === 2);
 		reconciliations[1].resolve();
 		await eventually(() => bridge.sent.some((message) => message.type === 'agent_ready' && message.connectionEpoch === 2));
+		// Its status follows agent_ready only after a real file read, so wait for the whole reconciliation.
+		await eventually(() => reconciled === 1);
 		const currentPublications = bridge.sent.length;
 
 		reconciliations[0].resolve();
 		for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setImmediate(resolve));
 		assert.equal(bridge.sent.length, currentPublications);
+		assert.equal(reconciled, 1);
 		assert.equal(bridge.sent.some((message) => message.payload?.models?.some(({ id }) => id === 'epoch-1')), false);
 	} finally {
 		for (const reconciliation of reconciliations) reconciliation.resolve();
