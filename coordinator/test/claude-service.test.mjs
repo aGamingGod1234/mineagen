@@ -15,6 +15,7 @@ import { coordinatorWithProviderAgent, emitLavaObservation, returnLavaResult } f
 import { harness, profile, AGENTS_TEXT, SKILL_TEXT } from './fixtures/claude-service-fixture.mjs';
 import { buildNativeEventInput } from '../src/dynamic-main.mjs';
 import { representativeWake, representativeRecord } from '../src/benchmark/token-budget.mjs';
+import { waitUntil as waitFor } from './helpers/wait-until.mjs';
 
 const nativeEvent = (sequence, change = (wake) => wake) => {
 	const wake = representativeWake(sequence);
@@ -592,15 +593,6 @@ test('without the fast-mode opt-in the priority tier stays an unreported label',
 	} finally { await close(); }
 });
 
-// The deadline only bounds a failure; a passing test never waits for it, so it carries no behaviour under load.
-async function waitFor(predicate, timeoutMs = 20_000) {
-	const started = Date.now();
-	while (!predicate()) {
-		if (Date.now() - started > timeoutMs) throw new Error('condition was not reached');
-		await new Promise((resolve) => setTimeout(resolve, 5));
-	}
-}
-
 test('pending Claude steers are superseded and built at the next tool boundary', async () => {
 	let captured = null;
 	let release;
@@ -1013,7 +1005,7 @@ test('Claude rotates at a tool boundary and delivers the executed tool result on
 		assert.equal(toolExecutions, 1, 'the game tool runs once');
 		assert.equal(children.length, 2, 'the standby process becomes the active session at the tool boundary');
 		assert.equal(standbyWarmDuringTool, true, 'standby startup overlaps execution of the current tool');
-		await waitFor(() => children[0].exitCode !== null, 1_000);
+		await waitFor(() => children[0].exitCode !== null);
 		assert.notEqual(children[0].exitCode, null, 'the old process retires after its final result drains in the background');
 		assert.match(resumedInput, /^Mid-turn continuation:/);
 		assert.match(resumedInput, /Current turn input to continue:[\s\S]*"event":"observation"/);

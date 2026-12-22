@@ -351,7 +351,9 @@ test('threat wakes offer supported cover after a blocked escape without choosing
 
 test('the AI is told once rows are no longer left out of its view', () => {
 	const views = new ModelObservationViews();
-	const send = (entities) => decodeModelFacts(payloadOf(encodeNativeEventInput(buildNativeEventInput(record, { observation: { player: { health: 20 }, entities } }), views)));
+	// Unchanging facts, so the second look is sent as a list of changes.
+	const inventory = { items: Array.from({ length: 30 }, (_, slot) => ({ itemId: `minecraft:item_${slot}`, count: slot + 1, slot })) };
+	const send = (entities) => decodeModelFacts(payloadOf(encodeNativeEventInput(buildNativeEventInput(record, { event: 'observation', observation: { player: { health: 20 }, inventory, entities } }), views)));
 	const cows = Array.from({ length: 40 }, (_, x) => ({ type: 'minecraft:cow', uuid: `cow-${x}`, x, y: 64, z: 0 }));
 	assert.ok(send(cows).observation.omittedRows.entities > 0);
 	const { observationView } = send([]);
