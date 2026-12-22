@@ -121,20 +121,21 @@ export class GoalsBeforePlans {
 	}
 
 	/**
-	 * The agent plays `goal` again after a pause, a lost connection or a restart. A plan that was cut off by it is asked for
-	 * once more; that answer is left to finish through a second pause, so it is never asked for a third time.
-	 * Resolves to the plan when the goal could not take it yet, else undefined.
+	 * The agent plays `goal`, seen with each sample of it. A plan that a pause, a lost connection or a restart cut off is
+	 * asked for once more; that answer is left to finish through a second pause, so it is never asked for a third time.
+	 * without() tells whether the goal still has no plan: one the agent wrote itself settles it.
 	 */
-	async again(agentId, goal, requestId) {
-		const request = (await this.#owedBy(agentId)).get(goal);
+	async again(agentId, goal, requestId, without) {
+		const owed = await this.#owedBy(agentId), request = owed.get(goal);
 		if (request === undefined || [...this.#early].some((other) => sameWords(other, { agentId, request }))) return;
-		this.#owe(agentId, goal, null);
+		// Taken before anything else runs, so two samples in a row ask once.
+		owed.delete(goal);
+		this.#keep(agentId, owed);
+		if (!without()) return;
 		const entry = { agentId, requestId, request: { ...request, requestId } };
 		try {
 			const plan = await this.#ask(entry);
-			const adopted = plan !== undefined && await this.#adopt(entry, plan);
-			this.#record('goal_plan_asked_again', entry, { adopted });
-			return adopted ? undefined : plan;
+			this.#record('goal_plan_asked_again', entry, { adopted: plan !== undefined && await this.#adopt(entry, plan) });
 		} catch (error) { this.#record('goal_late_plan_lost', entry, { reason: error?.code ?? null }); }
 	}
 
@@ -156,9 +157,11 @@ export class GoalsBeforePlans {
 			owed.delete(goal);
 			if (request !== null) owed.set(goal, request);
 			while (owed.size > MAX_PLANS_OWED) owed.delete(owed.keys().next().value);
-			return this.#owedStore.write(agentId, [...owed.values()]);
-		}).catch(() => { /* only a second try at an optional plan is lost */ });
+			this.#keep(agentId, owed);
+		});
 	}
+
+	#keep(agentId, owed) { void this.#owedStore.write(agentId, [...owed.values()]).catch(() => { /* only a second try at an optional plan is lost */ }); }
 
 	ended(entry) { this.#coming.delete(entry); this.#early.delete(entry); }
 
@@ -167,7 +170,6 @@ export class GoalsBeforePlans {
 		for (const entry of [...this.#coming]) {
 			if (agentId !== null && entry.agentId !== agentId || wanted.includes(entry.request.originalRequest)) continue;
 			this.ended(entry);
-			entry.translation = null;
 			this.#cancel(entry);
 		}
 	}

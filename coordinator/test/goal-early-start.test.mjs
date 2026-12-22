@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -339,72 +339,126 @@ test('on, a queued goal keeps its plan coming when the goal before it ends', asy
 	} finally { await run.coordinator.stop(); }
 });
 
-const control = (run, operation, goalRevision) => run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation, goalRevision } });
+/** A goal control, then the next sample of the world, as in play; Minecraft sends none for a stopped goal. */
+async function control(run, operation, goalRevision, fields = {}) {
+	run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation, goalRevision, ...fields } });
+	await eventually(() => run.registry.get('agent-a').goalRevision === goalRevision);
+	observe(run, goalRevision);
+	await settle();
+}
 const playing = (goalRevision) => ({ agentId: 'agent-a', provider: 'codex', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'priority', state: 'STARTING', goalRevision, queue: [],
 	currentGoal: REQUEST.originalRequest, currentGoalSpec: immutableGoalSpec(REQUEST.originalRequest, GOAL.predicate) });
-async function started(dependencies) {
+async function started(dependencies, accepted = true) {
 	const run = await held(dependencies);
 	await run.play();
-	run.answer('accepted', 'PROPOSAL_ACTIVATED');
+	if (accepted) run.answer('accepted', 'PROPOSAL_ACTIVATED');
 	observe(run, 1);
 	await settle();
 	return run;
 }
 
 test('on, a plan lost to a pause is asked for again once the goal goes on, and only once', async () => {
+	for (const goesOn of ['resume', 'steer']) {
+		const run = await started();
+		const onward = (goalRevision) => control(run, goesOn, goalRevision, goesOn === 'steer' ? { goal: `${REQUEST.originalRequest}. Stay near home.` } : {});
+		try {
+			await control(run, 'stop', 2);
+			assert.equal(run.calls.length, 1, 'nothing is asked while the bot is paused');
+			await onward(3);
+			assert.equal(run.calls.length, 2, goesOn);
+			assert.equal(run.calls[1].request.request.originalRequest, REQUEST.originalRequest);
+			assert.notEqual(run.calls[1].request.request.requestId, REQUEST.requestId);
+			await control(run, 'stop', 4);
+			await onward(5);
+			assert.equal(run.calls.length, 2, 'a second pause neither stops that answer nor asks a third time');
+			run.calls[1].resolve();
+			await settle();
+			assert.equal(await plan(run, 5), 2);
+			assert.equal(run.proposals().length, 1, 'the goal itself is not sent again');
+			assert.deepEqual(run.errors, []);
+		} finally { await run.coordinator.stop(); }
+	}
+});
+
+test('on, two samples in a row ask once', async () => {
 	const run = await started();
 	try {
-		control(run, 'stop', 2);
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'stop', goalRevision: 2 } });
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'resume', goalRevision: 3 } });
+		await eventually(() => run.registry.get('agent-a').goalRevision === 3);
+		observe(run, 3); observe(run, 3);
 		await settle();
-		assert.equal(run.calls.length, 1, 'nothing is asked while the bot is paused');
-		control(run, 'resume', 3);
-		await eventually(() => run.calls.length === 2);
-		assert.equal(run.calls[1].request.request.originalRequest, REQUEST.originalRequest);
-		assert.notEqual(run.calls[1].request.request.requestId, REQUEST.requestId);
-		control(run, 'stop', 4);
-		await settle();
-		control(run, 'resume', 5);
-		await settle();
-		assert.equal(run.calls.length, 2, 'a second pause neither stops that answer nor asks a third time');
-		run.calls[1].resolve();
-		await settle();
-		observe(run, 5);
-		assert.equal(await plan(run, 5), 2);
-		assert.equal(run.proposals().length, 1, 'the goal itself is not sent again');
-		assert.deepEqual(run.errors, []);
+		assert.equal(run.calls.length, 2);
 	} finally { await run.coordinator.stop(); }
 });
 
-test('on, a plan lost with the connection is asked for again when Minecraft is back', async () => {
-	const run = await started();
-	try {
-		run.bridge.emit('disconnected');
-		await eventually(() => run.registry.get('agent-a').state === 'DISCONNECTED');
-		run.bridge.emit('ready', { serverInstanceId: 'test', registry: [playing(1)] });
-		await eventually(() => run.calls.length === 2);
-		run.calls[1].resolve();
-		await settle();
-		observe(run, 1);
-		assert.equal(await plan(run, 1), 2);
-	} finally { await run.coordinator.stop(); }
+test('on, a plan lost with the connection is asked for again when Minecraft is back, also before it accepted the goal', async () => {
+	for (const accepted of [true, false]) {
+		const run = await started({}, accepted);
+		try {
+			run.bridge.emit('disconnected');
+			await eventually(() => run.registry.get('agent-a').state === 'DISCONNECTED');
+			run.bridge.emit('ready', { serverInstanceId: 'test', registry: [playing(1)] });
+			await eventually(() => run.registry.get('agent-a').state === 'STARTING');
+			await settle();
+			observe(run, 1);
+			await eventually(() => run.calls.length === 2);
+			run.calls[1].resolve();
+			await settle();
+			assert.equal(await plan(run, 1), 2);
+		} finally { await run.coordinator.stop(); }
+	}
 });
+
+async function memory(t) {
+	const directory = await mkdtemp(join(tmpdir(), 'early-goal-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	return directory;
+}
+/** The next coordinator, on what the last one saved, with the goal still being played. */
+async function restarted(memoryDirectory, on = true) {
+	const run = await held({ on, memoryDirectory, ask: false, initialRegistry: [playing(1)] });
+	await settle();
+	observe(run, 1);
+	await settle();
+	return run;
+}
 
 test('on, a plan lost to a restart of the coordinator is asked for again by the next one', async (t) => {
-	const memoryDirectory = await mkdtemp(join(tmpdir(), 'early-goal-'));
-	t.after(() => rm(memoryDirectory, { recursive: true, force: true }));
-	const first = await started({ memoryDirectory });
+	const memoryDirectory = await memory(t), first = await started({ memoryDirectory });
+	// As the real scheduler does: closing it ends every translation still running.
+	const close = first.scheduler.close.bind(first.scheduler);
+	first.scheduler.close = (reason) => { for (const call of first.calls) call.reject(Object.assign(new Error(reason), { code: 'PLAN_CANCELLED' })); return close(reason); };
 	await first.coordinator.stop();
-	const next = await held({ memoryDirectory, ask: false, initialRegistry: [playing(1)] });
+	const next = await restarted(memoryDirectory);
 	try {
-		await eventually(() => next.calls.length === 1);
+		assert.equal(next.calls.length, 1);
 		next.calls[0].resolve();
-		await settle();
-		observe(next, 1);
 		await settle();
 		assert.equal(await plan(next, 1), 2);
 	} finally { await next.coordinator.stop(); }
-	const third = await held({ memoryDirectory, ask: false, initialRegistry: [playing(1)] });
-	try { await settle(); assert.equal(third.calls.length, 0, 'the plan came, so nothing is owed'); } finally { await third.coordinator.stop(); }
+	const third = await restarted(memoryDirectory);
+	try { assert.equal(third.calls.length, 0, 'the plan came, so nothing is owed'); } finally { await third.coordinator.stop(); }
+});
+
+test('after a crash nothing is asked with the switch off, or when the bot had written its own plan', async (t) => {
+	for (const how of ['owed', 'off', 'own plan']) {
+		const memoryDirectory = await memory(t), crashed = await memory(t), first = await started({ memoryDirectory });
+		try {
+			await cp(memoryDirectory, crashed, { recursive: true });
+		} finally { await first.coordinator.stop(); }
+		if (how === 'own plan') {
+			const views = new LiveTaskViews({ directory: join(crashed, 'plans') });
+			await views.observe(playing(1), seen());
+			await views.operate(playing(1), { operation: 'replace', plan: ONE_STEP });
+			await views.flush();
+		}
+		const next = await restarted(crashed, how !== 'off');
+		try {
+			assert.equal(next.calls.length, how === 'owed' ? 1 : 0, how);
+			if (how === 'own plan') assert.equal(await plan(next, 1), 1);
+		} finally { await next.coordinator.stop(); }
+	}
 });
 
 test('on, nothing is asked again when the plan came, failed, or the switch is off', async () => {
@@ -415,10 +469,8 @@ test('on, nothing is asked again when the plan came, failed, or the switch is of
 			if (how === 'failed') run.calls[0].reject(Object.assign(new Error('no'), { code: 'PROVIDER_FAILED' }));
 			await settle();
 			const asked = run.calls.length;
-			control(run, 'stop', 2);
-			await settle();
-			control(run, 'resume', 3);
-			await settle();
+			await control(run, 'stop', 2);
+			await control(run, 'resume', 3);
 			assert.equal(run.calls.length, asked, how);
 		} finally { await run.coordinator.stop(); }
 	}
