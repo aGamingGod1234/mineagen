@@ -5,31 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { start, FakeBridge, FakePlanner, FakeProvider, AgentRegistry, record, DEATH, eventually, withCompletionContract, createDynamicCoordinator } from './fixtures/runtime-coordinator-fixture.mjs';
 import { ActiveGoalSupervisor } from '../src/active-goal-supervisor.mjs';
+import { flush, manualClock } from './fixtures/manual-clock.mjs';
 import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
-// The program deadline and the outer lease run on this clock, so a deadline fires only when the test advances it, after
-// the program's first move; on wall time a slow runner could pass the 200 ms deadline before the program started its wait.
-function manualClock() {
- let now = 0, ids = 0;
- const timers = new Map();
- const clock = {
-  now: () => now,
-  setTimeout: (callback, ms, ...args) => { const handle = { id: ++ids, at: now + Math.max(0, ms || 0), callback, args, unref() { return handle; }, ref() { return handle; } }; timers.set(handle.id, handle); return handle; },
-  clearTimeout: handle => { if (handle != null) timers.delete(handle.id); },
-  sleep: ms => new Promise(resolve => clock.setTimeout(resolve, ms)),
-  async advance(ms) {
-   const until = now + ms;
-   for (;;) {
-    const due = [...timers.values()].filter(timer => timer.at <= until).sort((a, b) => a.at - b.at || a.id - b.id)[0];
-    if (!due) break;
-    timers.delete(due.id); now = due.at; due.callback(...due.args); await flush();
-   }
-   now = until; await flush();
-  },
- };
- return clock;
-}
 async function directory(t) {
  const path = await mkdtemp(join(tmpdir(), 'runtime-lifecycle-'));
  t.after(() => rm(path, {recursive:true, force:true}));
@@ -40,6 +18,8 @@ class ProgramSupervisor extends ActiveGoalSupervisor {
  constructor(options,delayed){super(options);this.delayed=delayed;}
  begin(key,kind,options){const adjusted=kind==='program'&&this.delayed?{...options,timeoutMs:options.timeoutMs+1000}:options;const token=super.begin(key,kind,adjusted);this.leases.push({kind,options:adjusted,token});return token;}
 }
+// The program deadline and the outer lease run on this clock, so a deadline fires only when the test advances it, after
+// the program's first move; on wall time a slow runner could pass the 200 ms deadline before the program started its wait.
 async function deadline(t,delayed,ack){
  const registry=new AgentRegistry(),bridge=new FakeBridge(),planner=new FakePlanner(registry),provider=new FakeProvider(),errors=[],traces=[];
  const clock=manualClock();
