@@ -398,7 +398,7 @@ export function liveRecord(s, extra = {}) {
  * (default on) moves s.record.goalRevision with any newer revision the server sends and answers agent_ready, as the
  * coordinator does; a caller that runs the production coordinator on the bridge (run-incident.mjs) turns it off.
  */
-export async function boot(dir, { jar, template, port, world, seed, goalTicks = 24000, spawnMonsters = false, readyTimeoutMs = 30000, bridgeReadyMs = readyTimeoutMs, extraProperties = '', worldCache = false, onBridge = null, onSpawn = null, handleGoalSpec = true, followRevision = true, tickRate, noHost = false, discardOnStop = process.env.ARENA_FIXTURE_KEEP !== '1', enableRcon = false }) {
+export async function boot(dir, { jar, template, port, world, seed, goalTicks = 24000, spawnMonsters = false, readyTimeoutMs = 30000, bridgeReadyMs = readyTimeoutMs, bridgeHeartbeatTimeoutMs = 0, extraProperties = '', worldCache = false, onBridge = null, onSpawn = null, handleGoalSpec = true, followRevision = true, tickRate, noHost = false, discardOnStop = process.env.ARENA_FIXTURE_KEEP !== '1', enableRcon = false }) {
 	refuseRetiredSwitches();
 	tickRate = bootTickRate(tickRate);
 	const server = path.join(dir, 'server');
@@ -499,7 +499,7 @@ export async function boot(dir, { jar, template, port, world, seed, goalTicks = 
 		s.worldCache = cacheEntry ? (cacheEntry.hit ? 'hit' : 'miss') : 'off';
 		// First boot of these settings: keep the world as generated, before any fixture command touches it.
 		if (cacheEntry && !cacheEntry.hit) await snapshotWorld(cacheEntry, path.join(server, 'world'), s.command).catch(error => console.log(`[world cache] not saved: ${error.message}`));
-		s.bridge = new MultiplexedServerBridge({ port, secret }, {}); s.inbox = new Inbox(s.bridge);
+		s.bridge = new MultiplexedServerBridge({ port, secret, ...(bridgeHeartbeatTimeoutMs ? { heartbeatTimeoutMs: bridgeHeartbeatTimeoutMs } : {}) }, {}); s.inbox = new Inbox(s.bridge);
 		s.bridge.on('observation', e => { s.clock?.observe(e.payload?.world?.gameTime); if (e.agentId === s.record?.agentId && e.payload.ready) s.observation = e.payload; });
 		if (handleGoalSpec) s.bridge.on('goal_spec_request', e => { s.bridge.send('goal_spec_proposal', e.agentId, { requestId: e.payload.requestId, summary: 'Incident replay', predicate: { type: 'survive_duration', ticks: proposedGoalTicks(e.payload.originalRequest, goalTicks) } }).catch(() => {}); });
 		if (followRevision) s.bridge.on('message', event => {
