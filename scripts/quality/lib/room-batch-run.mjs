@@ -20,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatSummary, mergeArms, runQueue, topUp } from './room-batch-core.mjs';
 import { slimRoom } from './room-worlds.mjs';
+import { batchCost, billedShare, costText } from './batch-cost.mjs';
 import { settleText, settleWatch } from './settle.mjs';
 
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -62,7 +63,9 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 	const lostOn = new Set();
 	const bringUp = async () => {
 		if (signal?.aborted) throw new Error('batch stopped');
+		const leasedAt = Date.now();
 		const vm = await pool.create({ signal, avoid: [...lostOn] });
+		vm.leasedAt = leasedAt;
 		machines.push(vm);
 		log(`machine ${vm.id} created`);
 		if (signal?.aborted) { await retire(vm, 'batch stopped'); throw new Error('batch stopped'); }
@@ -93,6 +96,7 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 		if (vm.retired) return;
 		vm.retired = true;
 		vm.usage = await Promise.resolve().then(() => pool.usage(vm)).catch(error => ({ error: error.message }));
+		vm.billed = billedShare(vm.usage, vm.leasedAt);
 		if (pool.release && !vm.unsafe) {
 			try {
 				if (await pool.release(vm)) { vm.returned = true; log(`machine ${vm.id} returned to the pool (${why})`); }
@@ -226,6 +230,8 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 	if (settledRooms) text += `\n${settleText(settledRooms)}`;
 	const mods = serverModsLine(outcomes);
 	if (mods) text += `\n${mods}`;
+	const cost = batchCost({ machines, outcomes, merged });
+	if (cost) text += `\n${costText(cost)}`;
 	let verdict = null;
 	if (card) {
 		// The last room's update may still be reading; the verdict waits for it. Copies the queue left lost at its end
@@ -237,7 +243,7 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 		verdict = card.watch.report({ skipped: outcomes.filter(outcome => outcome?.skipped).length, userStopped: Boolean(signal?.aborted) });
 		text += `\n${card.line(verdict)}`;
 	}
-	return { outcomes, verdict, settled: settledRooms, topUps: topUps?.report() ?? null, merged, wallSeconds, text, machines: machines.map(vm => ({ id: vm.id, reused: !!vm.reused, returned: !!vm.returned, destroyed: !!vm.destroyed, destroyError: vm.destroyError ?? null, usage: vm.usage ?? null })) };
+	return { outcomes, verdict, settled: settledRooms, topUps: topUps?.report() ?? null, cost, merged, wallSeconds, text, machines: machines.map(vm => ({ id: vm.id, reused: !!vm.reused, returned: !!vm.returned, destroyed: !!vm.destroyed, destroyError: vm.destroyError ?? null, usage: vm.usage ?? null, billed: vm.billed ?? null })) };
 }
 
 /** Per added server mod (Lithium), in how many arms' server logs it was listed; arms short of it are named. */

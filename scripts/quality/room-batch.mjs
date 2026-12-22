@@ -35,7 +35,7 @@
 // ROOM_BATCH_WINDOWS names (<sshHost>:<slots>:<slotBase>[@HH:MM[-HH:MM]],...; see lib/windows-pool.mjs), one room per
 // slot; @HH:MM[-HH:MM] is a PC's cutoff (and reopen time) on this machine's clock; --vms defaults to every slot.
 // Output: OUT/rooms/ROOM/{ARM/,ARM.log,done.json}, OUT/ARM/result.json and
-// result-summary.json from finishRun, OUT/batch.json (identity, outcomes, machine usage) and OUT/summary.txt.
+// result-summary.json from finishRun, OUT/batch.json (identity, outcomes, machine usage, the batch's cost) and OUT/summary.txt.
 // A room comes home without the server template copies and Fabric's .fabric cache, and an arm that passed without its
 // saved worlds' region files (PACK_EXCLUDES in lib/room-batch-core.mjs, lib/room-worlds.mjs); --keep-worlds
 // brings every arm's region files home.
@@ -264,7 +264,7 @@ try {
 	const result = await runBatch({ batch, rooms, arms: flags.arms, pool, vms, out, roomTimeoutMs, log, rewrite, signal: controller.signal, valid, keepWorlds: flags.keepWorlds === true, serverMods, card: cardRun, settle, ...(windowsHosts ? { pollMs: 10_000 } : {}) });
 	if (result.verdict) await writeFile(path.join(out, 'verdict.json'), `${JSON.stringify(result.verdict, null, 1)}\n`);
 	await writeFile(path.join(out, 'batch.json'), JSON.stringify({ ...batch, began, ended: new Date().toISOString(), wallSeconds: result.wallSeconds,
-		switches: Object.fromEntries(Object.entries(result.merged ?? {}).map(([arm, entry]) => [arm, entry.summary?.switches ?? null])), outcomes: result.outcomes, verdict: result.verdict, settled: result.settled, topUps: result.topUps, machines: result.machines }, null, 2) + '\n');
+		switches: Object.fromEntries(Object.entries(result.merged ?? {}).map(([arm, entry]) => [arm, entry.summary?.switches ?? null])), outcomes: result.outcomes, verdict: result.verdict, settled: result.settled, topUps: result.topUps, cost: result.cost, machines: result.machines }, null, 2) + '\n');
 	await writeFile(path.join(out, 'summary.txt'), result.text + '\n');
 	console.log(result.text);
 	const leftover = result.machines.filter(vm => !vm.destroyed && !vm.returned);
