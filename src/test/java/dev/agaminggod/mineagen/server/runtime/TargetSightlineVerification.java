@@ -149,7 +149,7 @@ public final class TargetSightlineVerification {
 		} catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
 	}
 
-	/** The coordinator simulator's break_block must judge these cases as the server does; both read the same file. */
+	/** The server must judge the cases in the shared sightline file as written there. */
 	private static void verifySimulatorMiningParity() {
 		com.google.gson.JsonObject fixture;
 		try {
