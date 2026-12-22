@@ -858,8 +858,6 @@ export class DynamicCoordinator extends EventEmitter {
 				};
 				if (!acceptedStillCurrent()) return;
 				this.#publishVerbose(record.agentId, record.goalRevision, 'lifecycle', `Goal lifecycle operation '${message.payload.operation}' accepted.`, connectionEpoch);
-				if (!['queue', 'dequeue'].includes(message.payload.operation)) {
-				}
 				if (message.payload.operation === 'dead') {
 					void this.#installDeadStatePlan(record, message.payload.death, connectionEpoch).catch((error) => this.#reportAgentError(record.agentId, error, connectionEpoch));
 				}

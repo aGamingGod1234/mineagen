@@ -930,12 +930,8 @@ test('new agent readiness does not wait for a stale catalog refresh', async () =
 	const run = await start({ codexService: provider });
 	try {
 		run.bridge.emit('agent_registered', { agentId: 'agent-b', payload: record('agent-b') });
-		await new Promise((resolve) => setImmediate(resolve));
-		assert.equal(
-			run.bridge.sent.some((message) => message.type === 'agent_ready' && message.agentId === 'agent-b'),
-			true,
-			'registration acknowledgement must not share the optional catalog-refresh critical path',
-		);
+		// The refresh stays blocked until this test ends, so an answer here did not wait for it.
+		await eventually(() => run.bridge.sent.some((message) => message.type === 'agent_ready' && message.agentId === 'agent-b'));
 	} finally {
 		releaseRefresh();
 		await run.coordinator.stop();
