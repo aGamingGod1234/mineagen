@@ -105,8 +105,10 @@ export function normalizeDynamicConfig(value, environment = process.env) {
 	if (!Number.isSafeInteger(urgentReserve) || urgentReserve < 0 || urgentReserve > agentCap) throw new TypeError('limits.urgentReserve must be a non-negative safe integer within limits.agentCap');
 	if (urgentReserve >= (planningMode === 'adaptive' ? 4 : planningConcurrency)) throw new TypeError('limits.urgentReserve must leave at least one ordinary planning slot at every target');
 	const voice = normalizeVoiceConfig(value.voice, environment);
-	const codexControlProtocol = value.codex.controlProtocol ?? 'native_tools';
-	if (!['arena_script', 'native_tools'].includes(codexControlProtocol)) throw new TypeError('codex.controlProtocol must be arena_script or native_tools');
+	const { controlProtocol: configuredProtocol, ...codex } = value.codex;
+	const controlProtocol = configuredProtocol ?? 'native_tools';
+	if (controlProtocol === 'arena_script') console.error("[config] codex.controlProtocol 'arena_script' was removed; agents now play with tools. Delete that line from the config to stop this message.");
+	else if (controlProtocol !== 'native_tools') throw new TypeError('codex.controlProtocol must be native_tools');
 	return {
 		schemaVersion: 1,
 		bridge: { ...value.bridge, secret },
@@ -115,9 +117,8 @@ export function normalizeDynamicConfig(value, environment = process.env) {
 		minecraftAgentTemplateRoot: path.join(COORDINATOR_DIRECTORY, 'config', 'minecraft-agent'),
 		voice,
 		codex: {
-			...value.codex,
+			...codex,
 			cwd,
-			controlProtocol: codexControlProtocol,
 			launchProfile: value.codex.launchProfile === undefined ? undefined : { ...value.codex.launchProfile, cwd },
 		},
 		claude: {

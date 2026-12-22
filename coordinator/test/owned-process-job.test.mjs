@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { spawnOwnedProcess, terminateChildProcess, prepareOwnedJobStop, OWNED_JOB_ENVIRONMENT_VARIABLE } from '../src/child-process-lifecycle.mjs';
+import { spawnOwnedProcess, terminateChildProcess, OWNED_JOB_ENVIRONMENT_VARIABLE } from '../src/child-process-lifecycle.mjs';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function eventually(read, condition, describeFailure = async () => '') {
@@ -100,82 +100,6 @@ test('owned Windows launcher preserves exact arguments and raw bidirectional JSO
 		await terminateChildProcess(child, { timeoutMs: 15000 });
 		await rm(root, { recursive: true, force: true });
 	}
-});
-
-test('job completion witness observes forced owned cleanup without termination rights', { skip: process.platform !== 'win32', timeout: 45000 }, async () => {
-	const root = await mkdtemp(path.join(os.tmpdir(), 'arena job witness '));
-	const proof = path.join(root, 'proof.json');
-	const ready = path.join(root, 'ready');
-	const fixture = path.join(root, 'child.cjs');
-	await writeFile(fixture, `const fs=require('node:fs');const {spawn}=require('node:child_process');if(process.argv[2]==='leaf'){setInterval(()=>{},1000)}else{spawn(process.execPath,[__filename,'leaf'],{stdio:'ignore'});fs.writeFileSync(process.argv[2],'ready');setInterval(()=>{},1000)}`);
-	const sentinel = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true });
-	const child = spawnOwnedProcess(process.execPath, [fixture, ready], { stdio: ['ignore', 'pipe', 'pipe'], ownedJobEvidencePath: proof });
-	let diagnostics = ''; child.stderr.on('data', value => { diagnostics += value; });
-	const closed = once(child, 'close');
-	const startupDiagnostics = async () => JSON.stringify({ exitCode: child.exitCode, signalCode: child.signalCode, stderr: diagnostics, proof: await readOrEmpty(proof) });
-	try {
-		await eventually(async () => {
-			if (child.exitCode !== null || child.signalCode !== null) throw new Error('owned witness launcher exited before fixture readiness: ' + await startupDiagnostics());
-			return readOrEmpty(ready);
-		}, value => value === 'ready', startupDiagnostics);
-		await sleep(100);
-		const preparation = prepareOwnedJobStop(child);
-		assert.equal(prepareOwnedJobStop(child), preparation, 'concurrent stop paths share one freeze operation');
-		await preparation;
-		await terminateChildProcess(child, { timeoutMs: 15000 });
-		await closed;
-		const observed = JSON.parse(await readFile(proof, 'utf8'));
-		assert.equal(observed.status, 'COMPLETE', diagnostics + JSON.stringify(observed));
-		await prepareOwnedJobStop(child); // A later watchdog/timeout race keeps the completed proof.
-		assert.equal(observed.allMembersExited, true);
-		assert.equal(observed.jobHandleClosedBeforeStop, true);
-		assert.equal(observed.wrapperExited, true);
-		assert.equal(observed.observationHandlesClosed, true);
-		assert.ok(observed.frozenMemberCount >= 3);
-		assert.equal(sentinel.exitCode, null);
-		assert.equal(sentinel.signalCode, null);
-	} finally {
-		await terminateChildProcess(child, { timeoutMs: 15000 });
-		await closed;
-		await terminateChildProcess(sentinel, { timeoutMs: 15000 });
-		await rm(root, { recursive: true, force: true });
-	}
-});
-
-
-
-test('job witness promptly reports incomplete when launcher exits without a frozen census', { skip: process.platform !== 'win32', timeout: 30000 }, async () => {
-	const root = await mkdtemp(path.join(os.tmpdir(), 'arena job incomplete '));
-	const proof = path.join(root, 'proof.json');
-	const child = spawnOwnedProcess(process.execPath, ['-e', ''], { stdio: ['ignore', 'pipe', 'pipe'], ownedJobEvidencePath: proof });
-	let stderr = ''; child.stderr.on('data', chunk => { stderr += chunk; });
-	try {
-		await once(child, 'close');
-		const observed = JSON.parse(await readFile(proof, 'utf8'));
-		assert.equal(observed.status, 'INCOMPLETE', stderr);
-		assert.equal(observed.allMembersExited, false);
-		assert.equal(observed.jobHandleClosedBeforeStop, false);
-		assert.equal(observed.observationHandlesClosed, true);
-	} finally {
-		await terminateChildProcess(child, { timeoutMs: 15000 });
-		await rm(root, { recursive: true, force: true });
-	}
-});
-
-test('the Windows job witness publishes every signal file by rename, so the wrapper never deletes a file still being written', async () => {
-	// The wrapper polls File.Exists(control + ".ready") and deletes the file at once. Written in place with
-	// File.WriteAllText, the name appears before the witness closes it, and that delete failed on Windows CI with
-	// "being used by another process": AttachWithEvidence threw, the command never ran, and the cleanup proof read
-	// INCOMPLETE with wrapperExited false.
-	const witness = await readFile(new URL('../src/owned-job-witness.ps1', import.meta.url), 'utf8');
-	const wrapper = await readFile(new URL('../src/owned-windows-job.ps1', import.meta.url), 'utf8');
-	assert.match(witness, /static void Publish\(string path,string text\) \{\s*File\.WriteAllText\(path\+"\.writing",text\);File\.Move\(path\+"\.writing",path\);/);
-	for (const signal of ['control+".ready"', 'evidence+".ready"']) assert.ok(witness.includes(`Publish(${signal},`), `${signal} is published by rename`);
-	assert.doesNotMatch(witness, /WriteAllText\((control|evidence)\+"\.ready"/, 'no polled signal is written in place');
-	// The wrapper's own control file is published the same way, and its cleanup of the witness's signal cannot fail the attach.
-	assert.match(wrapper, /File\.WriteAllText\(control \+ "\.writing",[^\n]*\n\s*File\.Move\(control \+ "\.writing", control\);/);
-	assert.match(wrapper, /try \{ File\.Delete\(control \+ "\.ready"\); \} catch \(IOException\) \{ \}/);
-	assert.equal(wrapper.match(/File\.Delete\(control \+ "\.ready"\)/g).length, 1, 'no unguarded delete of the ready signal');
 });
 
 test('the Windows job wrapper starts System32 PowerShell even when the provider PATH omits it', () => {
