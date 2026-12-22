@@ -136,7 +136,7 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 			log(`room ${room.room} -> ${vm.id} (try ${tries})`);
 			// A machine that cannot start a room leaves the batch now, not at its end (deleted, or checked and kept by a warm pool); the room is re-queued.
 			// The pool checks the cutoff again just before it launches, after uploads that may outlast it.
-			try { await pool.start(vm, job, { closed }); }
+			try { await pool.start(vm, job, { closed, signal }); }
 			catch (error) {
 				if (closed()) { await retire(vm, 'cutoff'); return { lost: true, requeue: true, reason: 'its machine reached its cutoff while the room started' }; }
 				await retire(vm, 'start failed'); return { lost: true, reason: `start failed: ${error.message}` };

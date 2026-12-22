@@ -12,6 +12,7 @@
 // and one ssh both waits for the room's end and brings its folder back (poll).
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { PACK_EXCLUDES } from './room-batch-core.mjs';
@@ -79,16 +80,32 @@ export async function execRemote(id, script, { timeoutSeconds = 60, signal = nul
 	if (!result.success) throw new Error(`command failed on ${id} (${result.timedOut ? 'timed out' : result.exitCode ?? result.error ?? '?'}): ${`${result.stderr ?? ''}${result.stdout ?? ''}`.trim().split('\n').slice(-3).join(' ').slice(0, 400)}`);
 	return result.stdout ?? '';
 }
+/**
+ * Runs a call again while boat's own service answers it with a server error (5xx), for about nine minutes. That says
+ * nothing about the machine: on 23 Dec one 502 while a room started cost each of two batches its healthy machine and every copy left; boat was back within five minutes.
+ */
+export async function throughOutage(call, { waits = [5, 10, 20, 40, 60, 60, 60, 60, 60, 60, 60, 60], unitMs = Number(process.env.ROOM_BATCH_OUTAGE_UNIT_MS ?? 1000), stopped = () => false, log = () => {} } = {}) {
+	for (let tries = 0; ; tries++) {
+		try { return await call(); }
+		catch (error) {
+			const code = /request failed \((5\d\d)\)/.exec(`${error?.message ?? ''} ${error?.stdout ?? ''}`)?.[1];
+			if (!code || tries >= waits.length || stopped()) throw error;
+			log(`boat answered ${code}: trying again in ${waits[tries]} s`);
+			await new Promise(done => setTimeout(done, waits[tries] * unitMs));
+			if (stopped()) throw error;
+		}
+	}
+}
 export const quote = text => `'${String(text).replace(/'/g, `'\\''`)}'`;
 
 /**
  * Writes the job file (when job is given) and starts the room helper in the background, returning at once. Only the
  * helper may go in the background: in `a && b && node ... > log &` the whole list is the background job, and its
  * subshell keeps the ssh output open until the room ends, so boat ssh waited out the room and timed out on rooms
- * longer than 10 minutes.
+ * longer than 10 minutes. `once` names this start: the same start asked for again (its first answer was lost) starts nothing.
  */
-export const launchScript = ({ outDir, code, helper, jobFile, log, node = 'node', job = null }) =>
-	`${job ? `mkdir -p ${quote(path.posix.dirname(jobFile))} && echo ${Buffer.from(JSON.stringify(job)).toString('base64')} | base64 -d > ${quote(jobFile)} && ` : ''}rm -rf ${quote(outDir)} && cd ${quote(code)} || exit 1\nsetsid nohup ${node} ${quote(helper)} ${quote(jobFile)} > ${quote(log)} 2>&1 < /dev/null &\necho started`;
+export const launchScript = ({ outDir, code, helper, jobFile, log, node = 'node', job = null, once = null }) =>
+	`${once ? `mkdir -p ${quote(path.posix.dirname(jobFile))} && { mkdir ${quote(`${jobFile}.${once}`)} 2>/dev/null || { echo started; exit 0; }; }\n` : ''}${job ? `mkdir -p ${quote(path.posix.dirname(jobFile))} && echo ${Buffer.from(JSON.stringify(job)).toString('base64')} | base64 -d > ${quote(jobFile)} && ` : ''}rm -rf ${quote(outDir)} && cd ${quote(code)} || exit 1\nsetsid nohup ${node} ${quote(helper)} ${quote(jobFile)} > ${quote(log)} 2>&1 < /dev/null &\necho started`;
 
 /**
  * Waits up to `seconds` for ROOM/done.json under outDir; once it is there, writes ROOM as a tar.gz on stdout, else
@@ -168,7 +185,7 @@ export async function createMachine({ from = null, type = 'default', ttlSeconds 
 	catch (error) {
 		// A create that fails after boat printed the sandbox id still made a machine: delete it.
 		const orphan = jsonLines(error.stdout ?? '').find(event => event.id)?.id;
-		if (orphan) await boat(['delete', orphan, '--yes']).catch(() => {});
+		if (orphan) await throughOutage(() => boat(['delete', orphan, '--yes'])).catch(failed => { error.message += `; machine ${orphan} was created and could not be deleted (${failed.message.slice(0, 80)}): delete it by hand`; });
 		throw error;
 	}
 	const events = jsonLines(text);
@@ -257,10 +274,11 @@ export function boatPool({ snapshot, type = 'default', ttlSeconds = 7200, namePr
 			if (waited) log(`machine ${vm.id} waited ${waited} s for its image to finish downloading`);
 			return vm;
 		},
-		async prepare(vm) {
+		async prepare(vm, { signal = null } = {}) {
 			payload ??= await readFile(bundle.file);
 			const began = Date.now();
-			const text = await remote(vm.id, prepareScript({ unpack: bundle.unpack, imageDir }), { input: payload, timeoutMs: 15 * 60_000 });
+			// The script starts from an empty ~/batch, so a second go is a clean one.
+			const text = await throughOutage(() => remote(vm.id, prepareScript({ unpack: bundle.unpack, imageDir }), { input: payload, timeoutMs: 15 * 60_000 }), { stopped: () => Boolean(signal?.aborted), log: line => log(`machine ${vm.id}: ${line}`) });
 			const home = /^HOME=(.+)$/m.exec(text)?.[1];
 			if (!home) throw new Error(`prepare on ${vm.id} gave no home: ${text.trim().slice(-300)}`);
 			const batch = path.posix.join(home, 'batch');
@@ -270,9 +288,10 @@ export function boatPool({ snapshot, type = 'default', ttlSeconds = 7200, namePr
 				jars: Object.fromEntries(bundle.jars.map(arm => [arm, `${batch}/jars/${arm}.jar`])), inputs: Object.fromEntries(bundle.inputs.map(input => [input.local, `${batch}/inputs/${input.name}`])),
 				javaHome: path.posix.join(home, imageDir, 'jdk'), template: path.posix.join(home, imageDir, 'template-26.3') };
 		},
-		async start(vm, job) {
+		async start(vm, job, { signal = null } = {}) {
 			const jobs = path.posix.dirname(job.outDir).replace(/\/out$/, '/jobs');
-			await execRemote(vm.id, launchScript({ outDir: job.outDir, code: job.code, helper: path.posix.join(path.posix.dirname(jobs), 'room-batch-remote.mjs'), jobFile: `${jobs}/${job.room}.json`, log: `${jobs}/${job.room}.log`, job }));
+			const script = launchScript({ once: randomUUID(), outDir: job.outDir, code: job.code, helper: path.posix.join(path.posix.dirname(jobs), 'room-batch-remote.mjs'), jobFile: `${jobs}/${job.room}.json`, log: `${jobs}/${job.room}.log`, job });
+			await throughOutage(() => execRemote(vm.id, script), { stopped: () => Boolean(signal?.aborted), log: line => log(`machine ${vm.id}, room ${job.room}: ${line}`) });
 			vm.outDir = path.posix.dirname(job.outDir);
 			vm.fetched = null;
 		},
@@ -306,6 +325,6 @@ export function boatPool({ snapshot, type = 'default', ttlSeconds = 7200, namePr
 		},
 		async keepAlive(vm) { await extendMachine(vm.id, ttlSeconds); log(`machine ${vm.id} deadline pushed back ${Math.round(ttlSeconds / 60)} min`); },
 		usage: vm => machineUsage(vm.id),
-		destroy: vm => destroyMachine(vm.id),
+		destroy: vm => throughOutage(() => destroyMachine(vm.id)),
 	};
 }
