@@ -199,7 +199,7 @@ public final class BuildPlanVerification {
 			}
 			checks += 3;
 		}
-		return checks + verifyPourLine();
+		return checks + verifyPourLine() + verifyFinishedFrame() + verifyLeftLava();
 	}
 
 	/**
@@ -216,6 +216,42 @@ public final class BuildPlanVerification {
 		if (ServerBuildController.crosses(front, face, lava)) throw new AssertionError("The water's line from in front of the opening misses the lava's cell");
 		if (ServerBuildController.crosses(east, face, null)) throw new AssertionError("No cell to avoid crosses nothing");
 		return 3;
+	}
+
+	/** With all ten cells cast, an opening that cannot be cleared or reached never starts another frame; one cell short, it does. */
+	private static int verifyFinishedFrame() {
+		int checks = 0;
+		for (String code : List.of("NO_STAND_SPOT", "BUILD_BLOCKED", "BUILD_NO_SITE", "TARGET_NOT_VISIBLE")) {
+			if (ServerBuildController.unfinishedRefusal(code, 10, 10)) throw new AssertionError(code + " dropped a finished frame");
+			if (!ServerBuildController.unfinishedRefusal(code, 9, 10)) throw new AssertionError(code + " with a cell missing casts elsewhere");
+			if (!ServerBuildController.unfinishedRefusal(code, 0, 0)) throw new AssertionError(code + " before any plan casts elsewhere");
+			checks += 3;
+		}
+		if (ServerBuildController.unfinishedRefusal("HOSTILE_NEAR", 3, 10)) throw new AssertionError("Danger is no refusal of the site");
+		if (ServerBuildController.frameStands(0, 0) || ServerBuildController.frameStands(9, 10)) throw new AssertionError("An empty plan or a missing cell is not lit");
+		if (!ServerBuildController.frameStands(10, 10)) throw new AssertionError("Ten cells cast: the light is next");
+		return checks + 3;
+	}
+
+	/** Lava the first cast left running is remembered when the second cast, which knows nothing of it, ends. */
+	private static int verifyLeftLava() {
+		BlockPos lava = new BlockPos(4, 40, -7);
+		BlockState running = Blocks.LAVA.defaultBlockState(), cast = Blocks.OBSIDIAN.defaultBlockState();
+		var left = new ServerBuildController.LeftLava();
+		if (left.ends(null, false, cell -> null)) throw new AssertionError("No lava left: the next spot may be tried");
+		if (left.ends(lava, true, cell -> running)) throw new AssertionError("A frame that grew is taken up again");
+		if (!left.ends(null, false, cell -> running)) throw new AssertionError("The lava of the first cast still runs: no other frame");
+		if (!left.ends(null, false, cell -> null)) throw new AssertionError("Lava out of sight counts as running");
+		if (left.ends(null, false, cell -> cell.equals(lava) ? cast : null)) throw new AssertionError("Cooled lava stops nothing");
+		if (left.ends(null, false, cell -> running)) throw new AssertionError("Cooled lava is forgotten");
+		// Water landed beside it and it went out of sight: cast, though the memory of the cell is gone or still shows lava.
+		if (!ServerBuildController.castAtOnce(lava, lava, false, null)) throw new AssertionError("Watered lava out of sight is cast");
+		if (!ServerBuildController.castAtOnce(lava, lava, false, running)) throw new AssertionError("An old memory of lava does not undo its water");
+		if (!ServerBuildController.castAtOnce(lava, lava, true, cast)) throw new AssertionError("Seen as obsidian it is cast");
+		if (ServerBuildController.castAtOnce(lava, lava, true, running)) throw new AssertionError("Seen running, the water missed it");
+		if (ServerBuildController.castAtOnce(lava, null, false, null)) throw new AssertionError("Lava without water runs");
+		if (ServerBuildController.castAtOnce(lava, lava.above(), false, running)) throw new AssertionError("Water beside another cell cools nothing here");
+		return 12;
 	}
 
 	private static int verifyCarve() {

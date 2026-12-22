@@ -294,6 +294,15 @@ public final class ServerCastObsidianController implements ServerController {
 		return pendingLava != null && knownLava(player, pendingLava);
 	}
 
+	public BlockPos pendingLava() {
+		return pendingLava;
+	}
+
+	/** {@code at} as this call knows it: a cell it cooled out of sight is obsidian, whatever the body remembers. */
+	public BlockState cell(ServerPlayer player, BlockPos at) {
+		return known(player, at);
+	}
+
 	private String lavaLeft(ServerPlayer player) {
 		if (!leavesLava(player)) return "";
 		double reach = BucketUse.lavaReachSeconds(dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player)::known, player.getBoundingBox(), pendingLava,
