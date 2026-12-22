@@ -20,6 +20,8 @@ test('stone a craft takes is named only while two thrown stacks could leave too 
 	assert.deepEqual(orderStone([], craft(stones, 8), held({ cobblestone: 20 }), members), [], 'the body keeps 64 of these by itself');
 	assert.deepEqual(orderStone([], craft(stones, 80), held({ cobblestone: 100, cobbled_deepslate: 64 }), members), ['minecraft:cobblestone', 'minecraft:cobbled_deepslate']);
 	assert.deepEqual(orderStone([], craft(stones, 80), held({ cobblestone: 640 }), members), []);
+	assert.deepEqual(orderStone([], craft('minecraft:cobblestone', 4), held({ cobblestone: 4, cobbled_deepslate: 64 }), members), ['minecraft:cobblestone'], 'a piston takes cobblestone only');
+	assert.deepEqual(orderStone([], craft('minecraft:cobblestone', 4), held({ cobblestone: 640 }), members), []);
 });
 
 test('keep is checked like discard and is not offered by the mine tool', () => {

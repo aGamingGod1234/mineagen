@@ -117,14 +117,15 @@ const COBBLE = new Set(['cobblestone', 'cobbled_deepslate']);
 
 /** The junk kinds (DISCARD) an order may not lose: what it is collecting, and what its crafts take unless two thrown stacks would still leave enough. */
 export function orderStone(targetIds, plan, held, membersOf) {
-	const kinds = DISCARD.map(bare);
 	const collecting = new Set([...targetIds, ...plan.needs.flatMap((need) => need.accept)].map(bare));
 	return DISCARD.filter((kind) => {
 		if (collecting.has(bare(kind))) return true;
-		// The body itself keeps 64 cobblestone and cobbled deepslate together.
-		const same = COBBLE.has(bare(kind)) ? kinds.filter((other) => COBBLE.has(other)) : [bare(kind)];
-		const used = plan.ops.flatMap((op) => op.inputs).filter((input) => membersOf(input.spec).some((member) => bare(member) === bare(kind))).reduce((sum, input) => sum + input.count, 0);
-		if (used === 0 || (COBBLE.has(bare(kind)) && used <= 64)) return false;
+		const members = plan.ops.flatMap((op) => op.inputs).map((input) => ({ count: input.count, ids: membersOf(input.spec).map(bare) })).filter(({ ids }) => ids.includes(bare(kind)));
+		const used = members.reduce((sum, input) => sum + input.count, 0);
+		// The body itself keeps 64 cobblestone and cobbled deepslate together; a recipe that takes only one of them needs that one.
+		const cobble = COBBLE.has(bare(kind)) && members.every(({ ids }) => [...COBBLE].every((other) => ids.includes(other)));
+		if (used === 0 || (cobble && used <= 64)) return false;
+		const same = cobble ? [...COBBLE] : [bare(kind)];
 		return same.reduce((sum, other) => sum + (held.get(other) ?? 0), 0) - ROOM_STACKS * 64 < used;
 	});
 }
