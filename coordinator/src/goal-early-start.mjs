@@ -53,14 +53,22 @@ export class EarlyGoalReader {
 	}
 }
 
+/** The requests of an agent that are played or queued after a goal control; a stopped or ended one is no longer wanted. */
+export function requestsStillWanted(record, operation) {
+	const current = ['stop', 'complete', 'fail', 'disconnect'].includes(operation) ? [] : [{ goal: record.currentGoal, goalSpec: record.currentGoalSpec }];
+	return [...current, ...record.queue].map(({ goal, goalSpec }) => goalSpec?.originalRequest ?? goal).filter((goal) => typeof goal === 'string');
+}
+
 /** goal.startBeforePlan: goals sent ahead of their plan, and the plans still being written for goals already accepted. */
 export class GoalsBeforePlans {
 	#coming = new Set();
-	#send; #adopt; #cancel; #trace;
+	#send; #adopt; #forget; #cancel; #trace;
 
-	/** send(entry) sends entry.proposal; adopt(entry) resolves to whether the suggested plan was taken; cancel(entry) stops the translation. */
-	constructor({ send, adopt, cancel, trace }) {
-		this.#send = send; this.#adopt = adopt; this.#cancel = cancel; this.#trace = trace;
+	/**
+	 * send(entry) sends entry.proposal; adopt(entry) resolves to whether the suggested plan was taken; forget(entry)
+	 * drops a plan suggested earlier for the same words; cancel(entry) stops the translation. */
+	constructor({ send, adopt, forget, cancel, trace }) {
+		this.#send = send; this.#adopt = adopt; this.#forget = forget; this.#cancel = cancel; this.#trace = trace;
 	}
 
 	/** Takes the goal of one translation of an entry, once, while `waiting()` says the entry still waits for it. */
@@ -68,6 +76,9 @@ export class GoalsBeforePlans {
 		const translation = entry.translation;
 		return (goal) => {
 			if (!waiting() || entry.translation !== translation || entry.proposal !== null) return;
+			// The same words asked again: only this request's plan may join it.
+			this.#stop((other) => other.agentId === entry.agentId && other.request.originalRequest === entry.request.originalRequest);
+			this.#forget(entry);
 			entry.proposal = goal;
 			this.#record('goal_sent_before_plan', entry);
 			this.#send(entry);
@@ -86,10 +97,13 @@ export class GoalsBeforePlans {
 
 	ended(entry) { this.#coming.delete(entry); }
 
-	/** Stops the plans of one agent, or of all, except for the request `playing`. */
-	drop(agentId, playing) {
-		for (const entry of this.#coming) {
-			if (agentId !== null && entry.agentId !== agentId || playing !== null && entry.request.originalRequest === playing) continue;
+	/** Stops the plans of one agent, or of all, except for the `wanted` requests. */
+	drop(agentId, wanted) {
+		this.#stop((entry) => (agentId === null || entry.agentId === agentId) && !wanted.includes(entry.request.originalRequest));
+	}
+
+	#stop(unwanted) {
+		for (const entry of [...this.#coming].filter(unwanted)) {
 			this.#coming.delete(entry);
 			entry.translation = null;
 			this.#cancel(entry);

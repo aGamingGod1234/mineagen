@@ -48,7 +48,7 @@ import { ReportingTransitionDeduper } from './reporting-transition-deduper.mjs';
 import { NativeToolRuntime } from './native-tool-runtime.mjs';
 import { classifyNativeGoalError } from './native-goal-error-policy.mjs';
 import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpecContext, localGoalSpecFeedback } from './goal-spec-translator.mjs';
-import { GoalsBeforePlans } from './goal-early-start.mjs';
+import { GoalsBeforePlans, requestsStillWanted } from './goal-early-start.mjs';
 import { ProgramRuntimeManager } from './program-runtime-manager.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
 import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor } from './provider-cli-health.mjs';
@@ -202,6 +202,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#beforePlans = new GoalsBeforePlans({
 		send: (entry) => void this.#sendForEpoch(entry.connectionEpoch, 'goal_spec_proposal', entry.agentId, entry.proposal).catch((error) => this.#emitRuntimeError(error)),
 		adopt: async (entry) => { const record = this.#registry.get(entry.agentId); return record !== null && this.#taskViews.adoptSuggestion(record, entry.request.originalRequest); },
+		forget: (entry) => this.#taskViews.forgetSuggestion(entry.agentId, entry.request.originalRequest),
 		cancel: (entry) => this.#cancelTranslation(entry), trace: (event, fields) => this.#writeTrace(event, fields),
 	});
 	#goalSpecRequestCap;
@@ -954,7 +955,7 @@ export class DynamicCoordinator extends EventEmitter {
 						&& (record.goalRevision > previous.goalRevision
 							|| (record.goalRevision === previous.goalRevision && ['dead', 'respawn'].includes(message.payload.operation)));
 					if (lifecycleChanged) {
-						this.#cancelGoalSpecRequests(message.agentId, { playing: ['stop', 'complete', 'fail', 'disconnect'].includes(message.payload.operation) ? null : record.currentGoalSpec?.originalRequest ?? record.currentGoal ?? null });
+						this.#cancelGoalSpecRequests(message.agentId, { wanted: requestsStillWanted(record, message.payload.operation) });
 						this.#retireGoalSupervision(previous, message.payload.operation);
 						this.#invalidateAcceptedLifecycle(message.agentId);
 						if (['dead', 'respawn'].includes(message.payload.operation)) {
@@ -4404,6 +4405,7 @@ export class DynamicCoordinator extends EventEmitter {
 				// The goal was already sent, so only its optional plan is lost.
 				this.#beforePlans.lost(entry, error);
 				if (this.#goalSpecRequests.get(key) === entry) this.#scheduleGoalSpecRequest(key, entry, GOAL_SPEC_PROPOSAL_RETRY_MS);
+				else this.#cancelTranslation(entry);
 				return;
 			}
 			if (this.#goalSpecRequests.get(key) !== entry) return;
@@ -4471,13 +4473,13 @@ export class DynamicCoordinator extends EventEmitter {
 		try { this.#planner.cancelGoalSpec?.(entry.agentId, entry.requestId); } catch { /* cancellation is best effort */ }
 	}
 
-	/** `playing` is the request now being played: a goal sent before its plan keeps the plan still being written for it. */
-	#cancelGoalSpecRequests(agentId = null, { playing = null } = {}) {
+	/** A goal sent before its plan keeps the plan still being written while its request is `wanted`: played or queued. */
+	#cancelGoalSpecRequests(agentId = null, { wanted = [] } = {}) {
 		for (const [key, entry] of this.#goalSpecRequests) {
 			if (agentId !== null && entry.agentId !== agentId) continue;
-			this.#forgetGoalSpecRequest(key, entry, { planStillComing: entry.proposal !== null && entry.translation !== null && entry.request.originalRequest === playing });
+			this.#forgetGoalSpecRequest(key, entry, { planStillComing: entry.proposal !== null && entry.translation !== null && wanted.includes(entry.request.originalRequest) });
 		}
-		this.#beforePlans.drop(agentId, playing);
+		this.#beforePlans.drop(agentId, wanted);
 	}
 
 	#conversationMemory(agentId) {

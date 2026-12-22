@@ -96,12 +96,13 @@ test('a plan for a goal that is not being played yet waits for it, and another g
 async function held({ on = true } = {}) {
 	const registry = new AgentRegistry(), planner = new FakePlanner(registry), timers = new ManualTimerQueue(), calls = [];
 	planner.requestGoalSpec = (request) => new Promise((resolve, reject) => {
-		calls.push({ request, resolve: () => resolve({ ...GOAL, plan: PLAN }), reject });
-		request.onGoal?.(structuredClone(GOAL));
+		const goal = { ...GOAL, requestId: request.request.requestId };
+		calls.push({ request, resolve: (plan = PLAN) => resolve({ ...goal, plan }), reject });
+		request.onGoal?.(structuredClone(goal));
 	});
 	planner.cancelGoalSpec = (agentId, requestId) => {
 		planner.goalSpecCancellations.push({ agentId, requestId });
-		calls.at(-1)?.reject(Object.assign(new Error('Goal translation was cancelled'), { code: 'PLAN_CANCELLED' }));
+		calls.find((call) => call.request.request.requestId === requestId)?.reject(Object.assign(new Error('Goal translation was cancelled'), { code: 'PLAN_CANCELLED' }));
 		return true;
 	};
 	const traces = [], errors = [];
@@ -218,5 +219,57 @@ test('on, a plan that fails after the goal started costs only the plan', async (
 		assert.equal(run.timers.pendingCount, 0);
 		assert.equal(run.proposals().length, 1);
 		assert.deepEqual(run.errors, []);
+		assert.equal(run.planner.goalSpecCancellations.length, 1, 'the translator is retired');
+	} finally { await run.coordinator.stop(); }
+});
+
+const ONE_STEP = { steps: [step('oak_log')] };
+const observe = (run, goalRevision) => run.bridge.emit('observation', { agentId: 'agent-a', payload: factToWireObservation({ world: { worldId: 'w', dimension: 'minecraft:overworld', gameTime: 1, dayTime: 1, raining: false, thundering: false } }, goalRevision, 1, false, Date.now()) });
+const plan = async (run, goalRevision) => {
+	const before = run.views().length;
+	run.bridge.emit('task_view_request', { agentId: 'agent-a', payload: { goalRevision } });
+	await eventually(() => run.views().length > before);
+	return run.views().at(-1).payload.plan?.steps.length ?? null;
+};
+
+test('on, the same words asked again take only their own plan', async () => {
+	const again = { ...REQUEST, requestId: '00000000-0000-4000-8000-000000000502' };
+	// The first request was started, or only drafted with its plan already stored.
+	for (const started of [true, false]) {
+		const run = await held();
+		try {
+			if (started) await run.play();
+			run.answer('accepted', started ? 'PROPOSAL_ACTIVATED' : 'PROPOSAL_STAGED');
+			if (!started) { run.calls[0].resolve(ONE_STEP); await settle(); }
+			run.bridge.emit('goal_spec_request', { agentId: 'agent-a', payload: again });
+			await eventually(() => run.proposals().length === 2);
+			await run.play(started ? 'replace' : 'start', started ? 2 : 1);
+			if (started) run.calls[0].resolve(ONE_STEP);
+			observe(run, started ? 2 : 1);
+			await settle();
+			assert.equal(await plan(run, started ? 2 : 1), null, 'the older plan stays away');
+			run.calls[1].resolve();
+			await settle();
+			assert.equal(await plan(run, started ? 2 : 1), 2);
+			assert.deepEqual(run.errors, []);
+		} finally { await run.coordinator.stop(); }
+	}
+});
+
+test('on, a queued goal keeps its plan coming when the goal before it ends', async () => {
+	const run = await held();
+	try {
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Get wool', goalSpec: immutableGoalSpec('Get wool') } });
+		await eventually(() => run.registry.get('agent-a').goalRevision === 1);
+		// The start above cancelled the first request, as on main; the queued one follows.
+		run.bridge.emit('goal_spec_request', { agentId: 'agent-a', payload: { ...REQUEST, requestId: '00000000-0000-4000-8000-000000000503' } });
+		await eventually(() => run.proposals().length === 2);
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'queue', goalRevision: 1, goal: REQUEST.originalRequest, goalSpec: immutableGoalSpec(REQUEST.originalRequest, GOAL.predicate) } });
+		run.bridge.emit('goal_spec_result', { agentId: 'agent-a', payload: { requestId: '00000000-0000-4000-8000-000000000503', status: 'accepted', reasonCode: 'PROPOSAL_ACTIVATED' } });
+		await eventually(() => run.registry.get('agent-a').queue.length === 1);
+		const cancelled = run.planner.goalSpecCancellations.length;
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'complete', goalRevision: 1 } });
+		await settle();
+		assert.equal(run.planner.goalSpecCancellations.length, cancelled);
 	} finally { await run.coordinator.stop(); }
 });

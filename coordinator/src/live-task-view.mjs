@@ -103,6 +103,7 @@ export class LiveTaskViews {
   this.#directory = directory; this.#now = now; this.#sources = sources; this.#progressTiming = progressTiming; this.#instincts = instincts === true;
  }
  suggest(agentId, goal, plan) { const checked=validateTaskPlan(plan); for(const step of checked.steps) step.status='pending'; this.#advice.set(`${agentId}:${goal}`, checked); }
+ forgetSuggestion(agentId, goal) { this.#advice.delete(`${agentId}:${goal}`); }
  /** A suggestion that arrives while its goal is already played fills an empty plan; a plan the agent has stays. */
  async adoptSuggestion(record, goal) {
   const state = this.#states.get(record.agentId), key = `${record.agentId}:${goal}`;
