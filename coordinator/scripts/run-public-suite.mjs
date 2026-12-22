@@ -80,6 +80,9 @@ export const WINDOWS_HEAVY_TEST_WEIGHTS = Object.freeze({
 	'test/coordinator-codex-route.test.mjs': 2,
 });
 
+// The longest job takes under 100 s on CI's slowest machine. A stuck one must end well inside CI's 30-minute job limit.
+const JOB_LIMIT_MS = Number(process.env.ARENA_TEST_JOB_LIMIT_MS) || 10 * 60_000;
+
 export function defaultShardWeights(platform = process.platform) {
 	return platform === 'win32' ? WINDOWS_HEAVY_TEST_WEIGHTS : HEAVY_TEST_WEIGHTS;
 }
@@ -160,7 +163,12 @@ function hasFlag(args, name) {
 	return args.some(arg => arg === name || arg.startsWith(`${name}=`));
 }
 
-function runWorker(args, { cwd, env }) {
+/**
+ * One Node test process. A test that leaves a timer or socket behind keeps the process open after its last test, and
+ * `--test-timeout` only limits tests. After `limitMs` the process is killed and its output says so, so the report names
+ * the files instead of the whole CI job running out of time without a word.
+ */
+export function runWorker(args, { cwd, env, limitMs = JOB_LIMIT_MS }) {
 	return new Promise((resolve) => {
 		const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
 		let stdout = '';
@@ -169,8 +177,14 @@ function runWorker(args, { cwd, env }) {
 		child.stderr.setEncoding('utf8');
 		child.stdout.on('data', chunk => { stdout += chunk; });
 		child.stderr.on('data', chunk => { stderr += chunk; });
-		child.on('error', error => resolve({ code: 1, signal: null, stdout, stderr: `${stderr}\n${error.stack ?? error.message}` }));
-		child.on('close', (code, signal) => resolve({ code, signal, stdout, stderr }));
+		const limit = setTimeout(() => {
+			stderr += `\nstill running after ${Math.round(limitMs / 1000)} s, killed: a test hangs, or left something open after it ended\n`;
+			child.kill('SIGKILL');
+			// A process the test started can hold the pipes open, and then 'close' never comes.
+			child.once('exit', (code, signal) => setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); resolve({ code, signal, stdout, stderr }); }, 500));
+		}, limitMs);
+		child.on('error', error => { clearTimeout(limit); resolve({ code: 1, signal: null, stdout, stderr: `${stderr}\n${error.stack ?? error.message}` }); });
+		child.on('close', (code, signal) => { clearTimeout(limit); resolve({ code, signal, stdout, stderr }); });
 	});
 }
 

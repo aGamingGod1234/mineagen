@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { HEAVY_TEST_WEIGHTS, WINDOWS_HEAVY_TEST_WEIGHTS, defaultShardWeights, parseShardFlag, partitionShard, topLevelTestTimes } from '../scripts/run-public-suite.mjs';
+import { HEAVY_TEST_WEIGHTS, WINDOWS_HEAVY_TEST_WEIGHTS, defaultShardWeights, parseShardFlag, partitionShard, runWorker, topLevelTestTimes } from '../scripts/run-public-suite.mjs';
 
 test('parseShardFlag parses both = and space forms and strips --test-shard from remaining args', () => {
 	assert.deepEqual(parseShardFlag(['--test-timeout=120000', '--test-shard=2/3', 'test/a.test.mjs']), {
@@ -54,4 +56,21 @@ test('a shard with nothing to test fails, and every heavy file it balances still
 test('the slow-test report reads each top-level test once, not its subtests', () => {
 	const report = ['TAP version 13', '# Subtest: outer', '    # Subtest: inner', '    ok 1 - inner', '      ---', '      duration_ms: 5', '      ...', '    1..1', 'ok 1 - outer', '  ---', '  duration_ms: 12.5', '  ...', 'not ok 2 - failed', '  ---', '  duration_ms: 7', '  ...', '# duration_ms 20'].join('\r\n');
 	assert.deepEqual(topLevelTestTimes(report), [{ title: 'outer', ms: 12.5 }, { title: 'failed', ms: 7 }]);
+});
+
+test('a test process that stays open after its last test is killed and reported, not waited for', async () => {
+	const dir = mkdtempSync(path.join(os.tmpdir(), 'stuck-suite-'));
+	try {
+		const file = path.join(dir, 'left-open.test.mjs');
+		// It passes, but leaves a timer running, and a child process that holds the output pipe.
+		writeFileSync(file, `import test from 'node:test'; import { spawn } from 'node:child_process';
+			test('passes', () => { setInterval(() => {}, 1000); spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'inherit', cwd: ${JSON.stringify(os.tmpdir())} }); });`);
+		const env = { ...process.env };
+		delete env.NODE_TEST_CONTEXT;
+		const startedAt = Date.now();
+		const result = await runWorker(['--test', '--test-reporter=tap', '--experimental-test-isolation=none', file], { cwd: dir, env, limitMs: 2_500 });
+		assert.ok(Date.now() - startedAt < 15_000);
+		assert.equal(result.signal, 'SIGKILL');
+		assert.match(result.stderr, /still running after 3 s, killed/);
+	} finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
