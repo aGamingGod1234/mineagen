@@ -157,8 +157,8 @@ public final class OfflineAgentPlayers {
 	}
 
 	/**
-	 * Finds either deployed technical username without mistaking an ordinary player for a managed fake. Also accepts the body saved on the agent record (a collision rename changes the handle, so its UUID is the durable
-	 * link), but never a body another registered agent owns ({@code otherAgentUuids}).
+	 * Finds either deployed technical username without mistaking an ordinary player for a managed fake. Also accepts the
+	 * body saved on the agent record (a collision rename changes the handle, so its UUID is the durable link), but never a body another registered agent owns ({@code otherAgentUuids}).
 	 */
 	public static Optional<ServerPlayer> findLegacyPlayer(
 			MinecraftServer server,

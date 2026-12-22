@@ -706,7 +706,7 @@ public final class BrinkGuard {
 		return unsupportedAt(player, player.getBoundingBox().move(dx, 0.0D, dz));
 	}
 
-	/** The body's box shoved a little any way (over open footing) would hang over a lethal column. */
+	/** A small shove any way could drop the body to a lethal or unseen bottom; with {@code keepLevel}, any drop off its deck counts. */
 	private static boolean nearLethal(ServerPlayer player, WalkabilityView world, boolean keepLevel, boolean brace) {
 		AABB box = player.getBoundingBox();
 		Memory memory = MEMORY.get(player);
