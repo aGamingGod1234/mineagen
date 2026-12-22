@@ -910,8 +910,8 @@ function normalizeStep(args) {
 		const { blockId, ...rest } = target; target = { ...rest, block: blockId };
 		dropped = { 'target.blockId': 'read as block' };
 	}
-	// obtain has its own time limits; a time outside them asks for the nearest one.
-	if (args.verb === 'obtain') {
+	// obtain has its own time limits; a time outside them asks for the nearest one. Zero and below mean nothing and stay refused.
+	if (args.verb === 'obtain' && target.timeoutMs > 0) {
 		target = { ...target }; dropped = {};
 		clampField(target, 'timeoutMs', 'target.timeoutMs', OBTAIN_MIN_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS, dropped);
 	}

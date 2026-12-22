@@ -109,12 +109,12 @@ test('a checked body refuses what the real tool refuses, including an act assign
 	const ran = [];
 	const body = checkedSearchBody({ act: async (type) => { ran.push(type); return { state: 'SUCCEEDED' }; } }, { allowRefusals: true });
 	await body.act('travel_to', { x: 1, y: 64, z: 1, tolerance: 1 });
-	await assert.rejects(body.act('travel_to', { x: 1, y: 64, z: 1, tolerance: 0.5 }), /tolerance must be between 1 and 64/);
+	await assert.rejects(body.act('travel_to', { x: 1, y: 64, z: 1, tolerance: 65 }), /tolerance must be between 1 and 64/);
 	body.act = async (type) => { ran.push(`late ${type}`); return { state: 'SUCCEEDED' }; };
-	await assert.rejects(body.act('travel_to', { x: 1, y: 64, z: 1, tolerance: 0.5 }), /tolerance/);
+	await assert.rejects(body.act('travel_to', { x: 1, y: 64, z: 1, tolerance: 65 }), /tolerance/);
 	assert.deepEqual(ran, ['travel_to'], 'a refused move never reaches the fake');
 	const copy = { ...body };
-	await assert.rejects(copy.act('travel_to', { x: 1, y: 64, z: 1, tolerance: 0.5 }), /tolerance/, 'a spread copy keeps the check');
+	await assert.rejects(copy.act('travel_to', { x: 1, y: 64, z: 1, tolerance: 65 }), /tolerance/, 'a spread copy keeps the check');
 });
 
 test('the search body checks escape against the action schema and the obtain body sends it through act, as production does', async () => {

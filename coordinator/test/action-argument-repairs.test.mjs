@@ -48,6 +48,7 @@ test('small slips recorded games repeated run as the order they mean, with a not
 	assert.equal(step('obtain', { item: 'flint_and_steel', timeoutMs: 55_000 }).arguments.timeoutMs, 60_000);
 	assert.match(notes(step('obtain', { item: 'flint_and_steel', timeoutMs: 55_000 }))['target.timeoutMs'], /min, asked 55000/);
 	assert.throws(() => step('obtain', { item: 'flint_and_steel', timeoutMs: 'soon' }), /timeoutMs/);
+	for (const timeoutMs of [0, -5]) assert.throws(() => step('obtain', { item: 'flint_and_steel', timeoutMs }), /timeoutMs/, 'a time of zero or less names no time');
 
 	assert.deepEqual(step('find', { blockId: 'minecraft:lava' }), step('find', { block: 'minecraft:lava' }));
 	assert.throws(() => step('find', { blockId: 'minecraft:lava', mob: 'pig' }), /blockId/, 'two targets are not guessed between');
