@@ -805,7 +805,7 @@ test('a replacement connection discards the old reconciliation completion and it
 	};
 	const coordinator = createDynamicCoordinator(
 		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
-		{ bridge, registry, planner, codexService: new FakeProvider() },
+		{ bridge, registry, planner, codexService: new FakeProvider(), setStatusInterval: () => ({ id: 'status' }), clearStatusInterval: () => {} },
 	);
 	await coordinator.start();
 	try {
@@ -818,7 +818,8 @@ test('a replacement connection discards the old reconciliation completion and it
 		bridge.emit('ready', { connectionEpoch: 2, serverInstanceId: 'test', registry: [record()] });
 		await eventually(() => reconciliations.length === 2);
 		reconciliations[1].resolve();
-		await eventually(() => bridge.sent.some((message) => message.type === 'agent_ready' && message.connectionEpoch === 2));
+		// The new connection's status is the last thing it sends.
+		await eventually(() => bridge.sent.some((message) => message.type === 'coordinator_status' && message.connectionEpoch === 2));
 		const currentPublications = bridge.sent.length;
 
 		reconciliations[0].resolve();
