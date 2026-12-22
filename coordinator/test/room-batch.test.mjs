@@ -244,6 +244,21 @@ test('a comparison stops playing a room once its answer is clear, and a mixed ro
 	} finally { await rm(out, { recursive: true, force: true }); }
 });
 
+test('a copy that comes home while the batch is being stopped still opens its settled room again', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-settle-stop-'));
+	try {
+		const stop = new AbortController(), { pool } = scriptedPool(out, (name, arm) => [{ ...row(name), deaths: name === 'a.c4' && arm === 'new' ? 1 : 0 }]);
+		const lines = [];
+		const late = { ...pool, async fetch(vm, name) {
+			if (name === 'a.c4') { while (!lines.some(line => line.startsWith('room a: same'))) await new Promise(done => setTimeout(done, 1)); stop.abort(); }
+			return pool.fetch(vm, name);
+		} };
+		const rooms = parseCommands(Array.from({ length: 10 }, (_, i) => `@a.c${i + 1} BUILD_ONLY=a ${LINE}`).join('\n'), ['new', 'old']);
+		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool: late, vms: 4, out, pollMs: 1, log: line => lines.push(line), signal: stop.signal, settle: true });
+		assert.deepEqual([result.settled[0].settled, result.settled[0].reopened, result.settled[0].counts.new.deaths], [null, true, 1]);
+	} finally { await rm(out, { recursive: true, force: true }); }
+});
+
 test('--valid N replays INVALID copies with both arms until each arm has N valid runs, and stops at 2N', async () => {
 	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-valid-'));
 	try {

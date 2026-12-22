@@ -188,8 +188,9 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 		outcomes = await runQueue({ rooms, workers: [], arrivals, attempt, replace, release: vm => retire(vm, 'no rooms left'), log,
 			// A stopped batch plays nothing more, so it makes no top-ups either.
 			more: topUps || card || settler ? async (room, outcome) => {
+				// A copy that came home during the stop is played, so the early-stop rule reads it too.
+				if (settler && !(signal?.aborted && outcome.lost)) await settler.update(room, outcome);
 				if (signal?.aborted) return [];
-				if (settler) await settler.update(room, outcome);
 				settled.set(room.room, outcome);
 				if (card) await card.watch.update(planned(), settled);
 				if (!topUps || card?.watch.reached()) return [];
