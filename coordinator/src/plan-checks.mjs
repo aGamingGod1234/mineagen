@@ -263,18 +263,21 @@ function rememberFrameCells(known, f, dimension, row) {
   || same(other) && String(other.interior) === String(interior)
   || !(frameInteriorKeys(other).some(key => read.evidence.get(key) === true) || opening && frameCellKeys(other).some(key => opening.has(key))));
  if (kept.length !== known.frames.length) { known.frames = kept; changed = true; }
- // The other way round, after this look's evidence: a fit that memory contradicts is a misread, not a frame. A frame's
- // opening never holds obsidian, so a fit (lit or not: a fit read across a lit portal reads lit) with remembered obsidian
- // inside its opening is wrong. Then an unlit fit with a block inside the opening of a lit fit still standing is wrong.
- // This covers the fit seen now and every fit remembered before, so a misread stored while the portal was unlit goes
- // when it is lit.
+ // The other way round, after this look's evidence: a fit that memory contradicts is a misread, not a frame. A fit u
+ // rules out a fit v when u's obsidian lies inside v's opening (a frame's opening never holds obsidian), or when u is lit,
+ // v is not, and one of v's blocks lies inside u's opening. Only a fit proven a frame (lit, or remembered whole) drops
+ // another: a part-built fit's block may be a stray since mined out of view. And a fit that rules its accuser out in turn
+ // stays: one look cannot tell a frame enlarged over a top it did not see go from a fit read across a lit portal a block
+ // lower. This covers the fit seen now and every fit remembered before, so a misread stored while the portal was unlit
+ // goes when it is lit.
  const fresh = { ...row, obsidian: cells.length, interior, cells };
  const rows = [...known.frames.filter(v => !(same(v) && Array.isArray(v.cells) && String(v.interior) === String(interior))), fresh]
   .filter(v => v.dimension === dimension && Array.isArray(v.cells) && validInterior(v.interior));
- const obsidian = v => { const opening = new Set(frameInteriorKeys(v)); return rows.some(other => other !== v && other.cells.some(key => opening.has(key))); };
- const wrong = new Set(rows.filter(obsidian));
- const litOpenings = rows.filter(v => v.lit === true && !wrong.has(v)).map(v => new Set(frameInteriorKeys(v)));
- for (const v of rows) if (v.lit !== true && !wrong.has(v) && frameCellKeys(v).some(key => litOpenings.some(opening => opening.has(key)))) wrong.add(v);
+ const openings = new Map(rows.map(v => [v, new Set(frameInteriorKeys(v))]));
+ const rulesOut = (u, v) => u !== v && (u.cells.some(key => openings.get(v).has(key))
+  || u.lit === true && v.lit !== true && frameCellKeys(v).some(key => openings.get(u).has(key)));
+ const certain = u => u.lit === true || u.cells.length === u.needed;
+ const wrong = new Set(rows.filter(v => rows.some(u => certain(u) && rulesOut(u, v) && !rulesOut(v, u))));
  const rest = known.frames.filter(v => !wrong.has(v) && !(wrong.has(fresh) && same(v) && Array.isArray(v.cells) && String(v.interior) === String(interior)));
  if (rest.length !== known.frames.length) { known.frames = rest; changed = true; }
  if (wrong.has(fresh)) return { row: null, changed };
