@@ -298,6 +298,11 @@ public final class ServerCastObsidianController implements ServerController {
 		return pendingLava;
 	}
 
+	/** {@code at} as this call knows it: a cell it cooled out of sight is obsidian, whatever the body remembers. */
+	public BlockState cell(ServerPlayer player, BlockPos at) {
+		return known(player, at);
+	}
+
 	private String lavaLeft(ServerPlayer player) {
 		if (!leavesLava(player)) return "";
 		double reach = BucketUse.lavaReachSeconds(dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player)::known, player.getBoundingBox(), pendingLava,
@@ -653,12 +658,11 @@ public final class ServerCastObsidianController implements ServerController {
 			digs.add(0, digs.remove(i));
 			return TickResult.running(progress(level));
 		}
-		// Any rock seen comes out first, for it is what hides the cells behind it: with frame.clearLine only rock a seen spot
-		// reaches, else the look below goes on. A cell in reach is looked at instead: the swap would only put it first again.
-		if (state == null && lookTicks == 0 && Switches.get("build.castInstead") && !minable(player, level, cell)) for (int i = 1; i < digs.size(); i++) {
+		// Without frame.clearLine: any rock seen comes out first, for it is what hides the cells behind it. A cell in reach is looked at
+		// instead: the swap below would only put it first again.
+		if (state == null && lookTicks == 0 && !ClearLine.enabled() && Switches.get("build.castInstead") && !minable(player, level, cell)) for (int i = 1; i < digs.size(); i++) {
 			BlockState other = known(player, digs.get(i));
 			if (other == null || clearance(player, level, digs.get(i), other) != 1) continue;
-			if (ClearLine.enabled() && (unsettled.contains(digs.get(i)) || standSpot(player, level, digs.get(i)) == null)) continue;
 			java.util.Collections.swap(digs, 0, i);
 			return TickResult.running(progress(level));
 		}

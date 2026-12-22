@@ -228,7 +228,9 @@ public final class BuildPlanVerification {
 			checks += 3;
 		}
 		if (ServerBuildController.unfinishedRefusal("HOSTILE_NEAR", 3, 10)) throw new AssertionError("Danger is no refusal of the site");
-		return checks + 1;
+		if (ServerBuildController.frameStands(0, 0) || ServerBuildController.frameStands(9, 10)) throw new AssertionError("An empty plan or a missing cell is not lit");
+		if (!ServerBuildController.frameStands(10, 10)) throw new AssertionError("Ten cells cast: the light is next");
+		return checks + 3;
 	}
 
 	/** Lava the first cast left running is remembered when the second cast, which knows nothing of it, ends. */
@@ -242,7 +244,14 @@ public final class BuildPlanVerification {
 		if (!left.ends(null, false, cell -> null)) throw new AssertionError("Lava out of sight counts as running");
 		if (left.ends(null, false, cell -> cell.equals(lava) ? cast : null)) throw new AssertionError("Cooled lava stops nothing");
 		if (left.ends(null, false, cell -> running)) throw new AssertionError("Cooled lava is forgotten");
-		return 6;
+		// Water landed beside it and it went out of sight: cast, though the memory of the cell is gone or still shows lava.
+		if (!ServerBuildController.castAtOnce(lava, lava, false, null)) throw new AssertionError("Watered lava out of sight is cast");
+		if (!ServerBuildController.castAtOnce(lava, lava, false, running)) throw new AssertionError("An old memory of lava does not undo its water");
+		if (!ServerBuildController.castAtOnce(lava, lava, true, cast)) throw new AssertionError("Seen as obsidian it is cast");
+		if (ServerBuildController.castAtOnce(lava, lava, true, running)) throw new AssertionError("Seen running, the water missed it");
+		if (ServerBuildController.castAtOnce(lava, null, false, null)) throw new AssertionError("Lava without water runs");
+		if (ServerBuildController.castAtOnce(lava, lava.above(), false, running)) throw new AssertionError("Water beside another cell cools nothing here");
+		return 12;
 	}
 
 	private static int verifyCarve() {
