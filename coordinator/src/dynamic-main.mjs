@@ -34,7 +34,7 @@ import { ExplorationOccupancy } from './explore-frontier.mjs';
 import { ProviderService } from './provider-service.mjs';
 import { ProviderTurnRecorder } from './provider-turn-recorder.mjs';
 import { DangerSteerCoalescer } from './danger-steer-coalescer.mjs';
-import { owedWakeEvents, protectedNativeWake, waitedWakeEvents } from './native-wake-events.mjs';
+import { owedWakeEvents, protectedNativeWake, waitedWakeEvents, withWaitedSightings } from './native-wake-events.mjs';
 import { defaultServiceTier } from './constants.mjs';
 import { PlanningScheduler } from './planning-scheduler.mjs';
 import { MAX_VERBOSE_MESSAGE_LENGTH, MultiplexedServerBridge, ProtocolV2Error, VERBOSE_STAGES } from './protocol-v2.mjs';
@@ -3940,7 +3940,8 @@ export class DynamicCoordinator extends EventEmitter {
 			const owed = waited ? waitedWakeEvents(request, latest.observation.lastResult) : refreshed ? owedWakeEvents(request) : [];
 			// The fresh observation is the current snapshot; a protected trigger's own facts travel as history.
 			let nativeEvent = latest === null ? request.nativeEvent : {
-				...request.nativeEvent, eventSequence: latest.eventSequence, observation: latest.observation,
+				...request.nativeEvent, eventSequence: latest.eventSequence,
+				observation: waited ? withWaitedSightings(latest.observation, request.nativeEvent) : latest.observation,
 				...(owed.length === 0 ? {} : { mergedEvents: owed }),
 			};
 			// Any wake can interrupt a decision. Keep the live handle and choices beside its fresh facts.
