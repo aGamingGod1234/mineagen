@@ -93,6 +93,7 @@ public final class Switches {
 		new Switch("dig.heardLavaOpen", "MINEAGEN_DIG_HEARD_LAVA_OPEN", "mineagen.dig.heardLavaOpen", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
 		new Switch("pool.sharedMemory", "MINEAGEN_POOL_SHARED_MEMORY", "mineagen.pool.sharedMemory", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
 		new Switch("reflex.lavaCutStep", "MINEAGEN_REFLEX_LAVA_CUT_STEP", "mineagen.reflex.lavaCutStep", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
+		new Switch("body.junkRoom", "MINEAGEN_JUNK_ROOM", "mineagen.body.junkRoom", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("travel.digNearBelow", "MINEAGEN_TRAVEL_DIG_NEAR_BELOW", "mineagen.travel.digNearBelow", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("travel.toolBeforeOre", "MINEAGEN_TRAVEL_TOOL_BEFORE_ORE", "mineagen.travel.toolBeforeOre", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
 	);

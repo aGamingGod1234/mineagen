@@ -111,7 +111,24 @@ const FILL_STALL_MS = 60_000, FILL_PROGRESS = 2;
 const DRY_WALK = 32;
 const KEEP_COBBLE = 16;
 const ROOM_STACKS = 2;
+// Legs whose body throws junk for room (body.junkRoom); dig_to is one too, through its own wrapper.
+const ROOM_MAKERS = new Set(['travel_to', 'mine_vein', 'pick_up_item']);
 const COBBLE = new Set(['cobblestone', 'cobbled_deepslate']);
+
+/** The junk kinds (DISCARD) an order may not lose: what it is collecting, and what its crafts take unless two thrown stacks would still leave enough. */
+export function orderStone(targetIds, plan, held, membersOf) {
+	const collecting = new Set([...targetIds, ...plan.needs.flatMap((need) => need.accept)].map(bare));
+	return DISCARD.filter((kind) => {
+		if (collecting.has(bare(kind))) return true;
+		const members = plan.ops.flatMap((op) => op.inputs).map((input) => ({ count: input.count, ids: membersOf(input.spec).map(bare) })).filter(({ ids }) => ids.includes(bare(kind)));
+		const used = members.reduce((sum, input) => sum + input.count, 0);
+		// The body itself keeps 64 cobblestone and cobbled deepslate together; a recipe that takes only one of them needs that one.
+		const cobble = COBBLE.has(bare(kind)) && members.every(({ ids }) => [...COBBLE].every((other) => ids.includes(other)));
+		if (used === 0 || (cobble && used <= 64)) return false;
+		const same = cobble ? [...COBBLE] : [bare(kind)];
+		return same.reduce((sum, other) => sum + (held.get(other) ?? 0), 0) - ROOM_STACKS * 64 < used;
+	});
+}
 
 function bodyAt(o) {
 	const p = o?.position ?? o?.player;
@@ -504,6 +521,16 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	// danger came from a leg's own LOW_HEALTH stop: it halts the run like danger but is handed back as LOW_HEALTH.
 	let lowLeg = false;
 	let materialsKeep = new Set();
+	// With body.junkRoom on, the body makes its own room; it is told which stone and dirt this order still needs.
+	const bodyMakesRoom = getSwitch('body.junkRoom').value === true;
+	let stoneKept = [];
+	const keeping = (args) => stoneKept.length === 0 ? args : { ...args, keep: stoneKept };
+	// The mine tool does not offer keep, so a vein goes as the mine_vein action it becomes anyway.
+	const mineKeeping = (args) => {
+		if (args?.vein !== true || stoneKept.length === 0) return rawBody.mine(cap(args));
+		const { vein: _vein, ...rest } = args;
+		return rawBody.act('mine_vein', cap(keeping(rest)));
+	};
 	// The hostile kind a hunt is walking up to (a spider for string): its own approach stop is the arrival, not danger.
 	let quarry = null;
 	// Leg results whose danger stop the model owned (the run went on): they say nothing about the place they stopped at.
@@ -589,11 +616,11 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		return result;
 	};
 	const body = { ...rawBody, observe, interrupted: () => danger !== null || rawBody.interrupted(), stopped: () => rawBody.stopped() || left() <= 0 || fillToolStop !== null || capacityStop !== null || nightStop !== null || cleanupObservationFailed,
-		act: (type, args) => type === 'dig_to' ? withMiningRoom(() => guard(() => rawBody.act(type, cap(args)), true, type, args)) : guard(() => rawBody.act(type, cap(args)), ['travel_to', 'navigate_to', 'dig_to', 'mine_vein'].includes(type), type, args),
-		mine: (args) => withMiningRoom(() => guard(() => rawBody.mine(cap(args)))),
+		act: (type, args) => type === 'dig_to' ? withMiningRoom(() => guard(() => rawBody.act(type, cap(keeping(args))), true, type, args)) : guard(() => rawBody.act(type, cap(ROOM_MAKERS.has(type) ? keeping(args) : args)), ['travel_to', 'navigate_to', 'dig_to', 'mine_vein'].includes(type), type, args),
+		mine: (args) => withMiningRoom(() => guard(() => mineKeeping(args))),
 		// Night check for these too: gather's own walks can reach the whole gather radius (32 blocks) on open ground.
 		moveTo: (args) => guard(() => rawBody.moveTo(cap(args)), true, 'travel_to', args),
-		gather: (args) => guard(() => rawBody.gather(cap(args)), true, 'travel_to', { distance: Number.isFinite(args?.radius) ? args.radius : GATHER_WALK }),
+		gather: (args) => guard(() => rawBody.gather(cap(keeping(args))), true, 'travel_to', { distance: Number.isFinite(args?.radius) ? args.radius : GATHER_WALK }),
 		// find's search, inside obtain's time; its danger stop is obtain's danger, its leg still running is handed back.
 		search: rawBody.search && (async (target, options) => {
 			if (danger !== null) return halted();
@@ -1985,6 +2012,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		lastPlan = plan;
 		materialsKeep = new Set([...target.ids, ...plan.needs.flatMap((n) => n.accept),
 			...plan.ops.flatMap((op) => op.inputs.flatMap((input) => fuelMembers(input.spec.startsWith('#') ? input.spec : input.spec.split('|'))))].map(bare));
+		if (bodyMakesRoom) stoneKept = orderStone(target.ids, plan, counts, (spec) => fuelMembers(spec.startsWith('#') ? spec : spec.split('|')));
 
 		if (plan.unreachable.length > 0) return end('FAILED', 'NO_WAY', `No way the body can make ${plan.unreachable.join(', ')} from the game data (no recipe at a table or furnace, block in this dimension or supported mob)`);
 		// Surface sources (trees, gravel, animals) before stone, stone before ore: the body is on the surface first.
