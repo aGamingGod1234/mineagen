@@ -68,14 +68,7 @@ final class ProgressWatch {
 	static final double DELIVERED_MATCH = 3.0D;
 
 	enum Kind {
-		IRON("iron"), LAVA("lava"), GRAVEL("gravel"), OBSIDIAN("obsidian"), NETHER_PORTAL("nether_portal"), SPAWNER("blaze_spawner"),
-		PORTAL_FRAME("portal_room"), FORTRESS_BRICK("fortress");
-
-		final String json;
-
-		Kind(String json) {
-			this.json = json;
-		}
+		IRON, LAVA, GRAVEL, OBSIDIAN, NETHER_PORTAL, SPAWNER, PORTAL_FRAME, FORTRESS_BRICK
 	}
 
 	static String deliveredKind(String text) {

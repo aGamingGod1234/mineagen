@@ -429,10 +429,6 @@ public final class ServerFightUntilController implements ServerController {
 	private boolean perchCentred;
 	private long perchNow;
 
-	public ServerFightUntilController(ServerPlayer player, JsonObject arguments, ServerProtectionPolicy protection, long now) {
-		this(player, arguments, protection, now, "fight_until", null, null);
-	}
-
 	public ServerFightUntilController(ServerPlayer player, JsonObject arguments, ServerProtectionPolicy protection, long now,
 			String via, LivingEntity firstTarget, Roofing roofing) {
 		this.via = via;

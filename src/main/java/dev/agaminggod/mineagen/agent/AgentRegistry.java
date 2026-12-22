@@ -697,10 +697,6 @@ public final class AgentRegistry {
 		return maxAgents;
 	}
 
-	public int queueLimit() {
-		return queueLimit;
-	}
-
 	private AgentTransition apply(AgentTransition transition) {
 		if (transition.before() == transition.after()) {
 			return transition;
@@ -858,13 +854,11 @@ public final class AgentRegistry {
 		private final Map<String, AgentId> aliases;
 		private final Set<String> saved;
 		private final Set<String> contested;
-		private final Set<String> retired;
 		private final Set<String> generated = new java.util.LinkedHashSet<>();
 
 		AliasClaims(Map<String, AgentId> aliases, Set<String> saved, Set<String> retired) {
 			this.aliases = aliases;
 			this.saved = saved;
-			this.retired = retired;
 			this.contested = new java.util.HashSet<>(retired);
 		}
 

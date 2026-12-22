@@ -13,7 +13,6 @@ import org.slf4j.LoggerFactory;
 
 final class SimpleVoiceChatSubsystem implements VoiceSubsystem {
 	private static final Logger LOGGER = LoggerFactory.getLogger(SimpleVoiceChatSubsystem.class);
-	private final MinecraftServer server;
 	private final MineagenVoiceChatPlugin.ConfiguredServer configuredServer;
 	private final SyntheticPlayerVoiceTransport transport;
 	private final VoicePlaybackCoordinator playback;
@@ -23,7 +22,7 @@ final class SimpleVoiceChatSubsystem implements VoiceSubsystem {
 			VoiceWorkerClient worker,
 			MineagenVoiceChatPlugin.ConfiguredServer configuredServer
 	) {
-		this.server = Objects.requireNonNull(server, "server must not be null");
+		Objects.requireNonNull(server, "server must not be null");
 		Objects.requireNonNull(worker, "worker must not be null");
 		this.configuredServer = Objects.requireNonNull(configuredServer, "configured server must not be null");
 		this.transport = new SyntheticPlayerVoiceTransport(() ->

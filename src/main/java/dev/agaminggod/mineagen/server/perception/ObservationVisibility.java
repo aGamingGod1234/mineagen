@@ -1,7 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Predicate;

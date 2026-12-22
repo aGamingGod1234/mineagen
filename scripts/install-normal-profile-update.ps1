@@ -87,7 +87,6 @@ function Get-ExpectedCoordinatorFiles([string] $CoordinatorRoot) {
         'config/headless-provider-matrix.json',
         'src/benchmark/',
         'src/headless-matrix.mjs',
-        'src/headless-rcon.mjs',
         'src/headless-world.mjs',
         'src/headless-world-spawn.mjs'
     )

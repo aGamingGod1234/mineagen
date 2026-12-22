@@ -81,10 +81,6 @@ public final class AggressionLedger {
 		return !attackers.isEmpty();
 	}
 
-	public synchronized void forget(UUID victim) {
-		hits.remove(victim);
-	}
-
 	public synchronized void forgetEverywhere(UUID id) {
 		hits.remove(id);
 		hits.values().forEach(attackers -> attackers.remove(id));

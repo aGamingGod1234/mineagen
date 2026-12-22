@@ -293,14 +293,6 @@ public final class GoalVerificationRuntime {
 		return killLedger;
 	}
 
-	public SurvivalProgressLedger survivalProgress() {
-		return survivalProgress;
-	}
-
-	public OperatorConfirmationLedger operatorConfirmations() {
-		return operatorConfirmations;
-	}
-
 	public List<VerificationFault> faults() {
 		return List.copyOf(faults.values());
 	}

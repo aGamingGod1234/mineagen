@@ -896,11 +896,6 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		refusesLavaFlowCells = false;
 	}
 
-	/** Lava an acquired cell exposes the body to (see {@link #lavaExposure}). Reads blocks only: no neighbour is classified. */
-	private boolean lavaBeside(GridPosition position) {
-		return lavaExposure((x, y, z) -> level.isOutsideBuildHeight(y) ? null : stateAt(x, y, z), position.x(), position.y(), position.z());
-	}
-
 	/** One acquired block state, or null when unknown. */
 	@FunctionalInterface
 	interface StateRead {
@@ -1310,8 +1305,6 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		Objects.requireNonNull(position, "position must not be null");
 		return (packedCellAt(position.x(), position.y(), position.z()) & 8L) != 0L;
 	}
-
-	record CacheMetrics(long hits, long misses, int cachedCells) { }
 
 	/** A steering point inside this cell, with the whole player footprint supported and body clear. */
 	Vec3 inwardStandingTarget(GridPosition position, Vec3 requested, AABB playerBox) {

@@ -168,10 +168,6 @@ final class ReflexActions {
 		};
 	}
 
-	static String lacks(ServerPlayer player, ReflexSpec.Action action) {
-		return lacks(player, action, false);
-	}
-
 	/** As above; for the coordinator's default eat rule, also {@link #topUpLacks}. */
 	static String lacks(ServerPlayer player, ReflexSpec.Action action, boolean coordinatorDefault) {
 		String lacks = lacks(action, index -> Held.of(player.getInventory().getItem(index)), player.getInventory().getSelectedSlot(), Held.of(player.getOffhandItem()));

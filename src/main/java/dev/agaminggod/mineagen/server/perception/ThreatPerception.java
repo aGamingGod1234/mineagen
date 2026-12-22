@@ -167,12 +167,6 @@ public final class ThreatPerception {
 		return snapshot;
 	}
 
-	public synchronized void forget(AgentId agentId) {
-		latches.remove(agentId);
-		latest.remove(agentId);
-		announced.remove(agentId);
-	}
-
 	public synchronized void retain(Set<AgentId> agents) {
 		latches.keySet().retainAll(agents);
 		latest.keySet().retainAll(agents);

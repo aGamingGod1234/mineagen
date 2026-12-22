@@ -45,10 +45,6 @@ public final class ObservationSectionCache<K, V> {
 		return before - entries.size();
 	}
 
-	public synchronized void clear() {
-		entries.clear();
-	}
-
 	private V copy(V value) {
 		return Objects.requireNonNull(copier.apply(value), "copier must not return null");
 	}
