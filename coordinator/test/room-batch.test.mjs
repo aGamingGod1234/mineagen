@@ -232,14 +232,14 @@ test('a comparison stops playing a room once its answer is clear, and a mixed ro
 		// steady passes on both arms, split passes on new only, mixed fails its second copy.
 		const passes = { steady: () => true, split: (_, arm) => arm === 'new', mixed: name => !name.endsWith('.c2') };
 		const { pool, jobs } = scriptedPool(out, (name, arm) => [{ ...row(name), pass: passes[name.split('.')[0]](name, arm) }]);
-		const rooms = interleaveCopies(parseCommands(['steady', 'split', 'mixed'].flatMap(name => [1, 2, 3, 4, 5, 6, 7].map(copy => `@${name}.c${copy} BUILD_ONLY=a ${LINE}`)).join('\n'), ['new', 'old']));
+		const rooms = interleaveCopies(parseCommands(['steady', 'split', 'mixed'].flatMap(name => [1, 2, 3, 4, 5, 6, 7, 8, 9].map(copy => `@${name}.c${copy} BUILD_ONLY=a ${LINE}`)).join('\n'), ['new', 'old']));
 		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 1, out, pollMs: 1, log: () => {}, settle: true });
 		const played = name => jobs.filter(job => job.room.startsWith(`${name}.`)).length;
-		assert.deepEqual([played('steady'), played('split'), played('mixed')], [3, 5, 7]);
-		assert.deepEqual(result.settled.map(group => [group.group, group.settled, group.copies, group.planned]), [['steady', 'same', 3, 7], ['split', 'different', 5, 7], ['mixed', null, 7, 7]]);
-		assert.equal(result.merged.new.summary.planned, 15, 'copies not played are no runs at all');
-		assert.match(result.text, /rooms settled early: 1 the same .* 1 different .*; 1 played every copy listed\. 6 copies not played/);
-		assert.match(result.text, /split: new pass, old fail, 5 of 5 copies each/);
+		assert.deepEqual([played('steady'), played('split'), played('mixed')], [3, 7, 9]);
+		assert.deepEqual(result.settled.map(group => [group.group, group.settled, group.copies, group.planned]), [['steady', 'same', 3, 9], ['split', 'different', 7, 9], ['mixed', null, 9, 9]]);
+		assert.equal(result.merged.new.summary.planned, 19, 'copies not played are no runs at all');
+		assert.match(result.text, /rooms that stopped early: 1 the same .* 1 different .* Played on: 1\. 8 copies not played/);
+		assert.match(result.text, /different: split \(new 7\/7 passed; old 0\/7 passed\)/);
 		await assert.rejects(runBatch({ batch: {}, rooms, arms: [], pool, vms: 1, out, valid: 3, settle: true }), /does not settle/);
 	} finally { await rm(out, { recursive: true, force: true }); }
 });

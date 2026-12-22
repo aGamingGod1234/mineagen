@@ -12,7 +12,7 @@
 // playing finish and are reported apart. OUT/verdict.json and the last line of summary.txt hold the verdict. --card does
 // not go with --valid: an INVALID copy is already no pair, and the card's planned copies must cover its most pairs.
 // Without --card or --valid, a comparison plays copy 1 of every room first and stops playing a room once its answer is
-// clear: the same on every arm in its first 3 valid copies, or cleanly different in its first 5 (lib/settle.mjs).
+// clear: the same on every arm in its first 3 valid copies, or cleanly different in its first 7 (lib/settle.mjs).
 // --play-all plays every copy listed.
 // ROOMS.txt, one line per room (see parseCommands in lib/room-batch-core.mjs):
 //   @carve-hidden-lava BUILD_ONLY=carve-hidden-lava node scripts/quality/test-build-live.mjs scripts/quality/carve-hidden-fluid-spots.json $OUT $JAR --descriptive
@@ -62,7 +62,7 @@ import { freezeRoomRules, parseCommands, repeatGroup } from './lib/room-batch-co
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
 import { AI_ARM, SCRIPT_ARM, aiRoomCommands, findRefreshedSignIn, selectAiRooms } from './lib/ai-room-lines.mjs';
 import { runBatch } from './lib/room-batch-run.mjs';
-import { armsDiffer, DIFFERENT_AFTER, SAME_AFTER } from './lib/settle.mjs';
+import { DIFFERENT_AFTER, SAME_AFTER, settlesRooms } from './lib/settle.mjs';
 import { cardLine, cardWatch, interleaveCopies, roomCardProblems } from './lib/room-card.mjs';
 import { loadCard, planText } from './verdict.mjs';
 import { BUNDLE_PATHS, boatPool, buildBundle } from './lib/boat-pool.mjs';
@@ -165,8 +165,7 @@ if (flags.card !== undefined) {
 } else if (flags.new !== undefined || flags.old !== undefined) fail('--new and --old go with --card');
 // Without a card, --valid or --play-all, a comparison stops playing a room's copies once its answer is clear
 // (lib/settle.mjs); its copies then play interleaved, so every room is looked at early.
-const settle = !card && valid === null && flags.playAll !== true && flags.player === undefined
-	&& armsDiffer({ jars: flags.arms.map(arm => createHash('sha256').update(readFileSync(arm.jar)).digest('hex')), rooms: parsedRooms });
+const settle = settlesRooms({ card, valid, playAll: flags.playAll, player: flags.player, jars: flags.arms.map(arm => createHash('sha256').update(readFileSync(arm.jar)).digest('hex')), rooms: parsedRooms });
 const rooms = card || settle ? interleaveCopies(parsedRooms) : parsedRooms;
 
 // Local files a line names by absolute path travel with the batch; repository paths resolve inside the code root.

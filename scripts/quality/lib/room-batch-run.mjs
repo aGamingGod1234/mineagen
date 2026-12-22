@@ -221,8 +221,8 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 	const capped = short.filter(group => group.planned + group.perCopy > 2 * valid), early = short.filter(group => !capped.includes(group));
 	if (topUps) text += `\n--valid ${valid}: ${topUps.added.length} top-up copies; ${short.length ? [capped.length ? `short at the ${2 * valid}-run cap: ${named(capped)}` : null,
 		early.length ? `short with copies left (batch stopped or out of machines): ${named(early)}` : null].filter(Boolean).join('; ') : 'every group reached it'}`;
-	const settledRooms = settler?.report() ?? null;
-	if (settledRooms) text += `\n${settleText(settledRooms, outcomes.filter(outcome => outcome?.skipped).length)}`;
+	const settledRooms = settler?.report(outcomes) ?? null;
+	if (settledRooms) text += `\n${settleText(settledRooms)}`;
 	const mods = serverModsLine(outcomes);
 	if (mods) text += `\n${mods}`;
 	let verdict = null;

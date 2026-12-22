@@ -495,18 +495,20 @@ export async function armValidRuns(dir, run = {}, { linePlanned = 1, script = nu
 }
 
 /**
- * How one arm of a fetched room ended: { result, damage }, or null when any run it planned has no PASS or FAIL. result
- * is 'pass', 'fail', 'pass, died' or 'fail, died', joined for a room with several runs; damage is null when unknown.
+ * How one arm of a fetched room ended: { pass, deaths, damage }, or null when it has no PASS or FAIL or plays several
+ * cases (their rows come in the order they finished). deaths and damage are null when unrecorded.
  */
 export async function armResult(dir, run = {}, { linePlanned = 1, script = null, code = null, bar = null } = {}) {
 	if (run.timedOut || run.signal || run.error) return null;
-	const found = await armRows(dir);
-	const exit = exitOnly(found, { linePlanned, script, code });
-	if (!exit && (found.problem || !Number.isInteger(found.summary?.planned) || found.summary.planned < 1 || found.rows.length !== found.summary.planned)) return null;
-	const runs = exit ? [await judgeExitRun(dir, { run, meta: bar })] : found.rows.map(row => ({ verdict: row && typeof row === 'object' ? roomVerdict(row).verdict : 'INVALID', deaths: row?.deaths, damage: row?.damageTaken }));
-	if (runs.some(item => !['PASS', 'FAIL'].includes(item.verdict))) return null;
-	const damages = runs.map(item => item.damage);
-	return { result: runs.map(item => `${item.verdict.toLowerCase()}${item.deaths > 0 ? ', died' : ''}`).join(' | '), damage: damages.every(Number.isFinite) ? damages.reduce((total, value) => total + value, 0) : null };
+	const found = await armRows(dir), known = value => Number.isFinite(value) ? value : null;
+	if (exitOnly(found, { linePlanned, script, code })) {
+		const { verdict, deaths, damage } = await judgeExitRun(dir, { run, meta: bar });
+		return ['PASS', 'FAIL'].includes(verdict) ? { pass: verdict === 'PASS', deaths: known(deaths), damage: known(damage) } : null;
+	}
+	const row = found.rows[0];
+	if (found.problem || found.summary?.planned !== 1 || found.rows.length !== 1 || !row || typeof row !== 'object') return null;
+	const { verdict } = roomVerdict(row);
+	return ['PASS', 'FAIL'].includes(verdict) ? { pass: verdict === 'PASS', deaths: known(row.deaths), damage: known(row.damageTaken) } : null;
 }
 
 /**
