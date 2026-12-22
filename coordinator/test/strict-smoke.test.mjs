@@ -8,7 +8,7 @@ import test from 'node:test';
 import { spawnOwnedProcess, terminateChildProcess } from '../src/child-process-lifecycle.mjs';
 import { parseLongArgs } from '../../scripts/quality/run-long.mjs';
 import { SAMPLER_GAP_MS } from '../../scripts/quality/run-scenarios.mjs';
-import { runStrictSmoke, evaluateSmoke, providerUsageCost, ranOutOfTime, verifySmokeReport } from '../../scripts/quality/strict-smoke.mjs';
+import { runStrictSmoke, evaluateSmoke, providerUsageCost, verifySmokeReport } from '../../scripts/quality/strict-smoke.mjs';
 
 const fixture = fileURLToPath(new URL('./fixtures/strict-smoke-launcher.cjs', import.meta.url));
 const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -108,13 +108,6 @@ async function mockedRun(fault = 'none') {
     await rm(root, { recursive: true, force: true });
   }
 }
-
-test('the smoke time limit covers play and both probes, not the clean-up after them', () => {
-  const scope = { startedAt: 1000 };
-  assert.equal(ranOutOfTime({ scope, following: { completedAt: 7300 } }, 15000), false, 'both probes were answered in time');
-  assert.equal(ranOutOfTime({ scope, following: { completedAt: 16001 } }, 15000), true, 'the last probe came too late');
-  assert.equal(ranOutOfTime({ scope, following: null }, 15000), true, 'the probes never finished');
-});
 
 test('strict smoke passes with real owned processes, real HTTP transport, local probes and forced watchdog escalation', { skip: process.platform !== 'win32', timeout: 45000 }, async () => {
   const { report, requests } = await mockedRun();

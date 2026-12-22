@@ -72,12 +72,6 @@ function auditCheck(e, billed) {
  return total <= 3 + 1e-9 && same(total, e.gate.chargeUsd) && (audit.billingTotalUsd === undefined || same(audit.billingTotalUsd, total));
 }
 
-/**
- * Whether a run stopped by its time limit ran out before its evidence was in. The limit is for play and the two probes;
- * stopping the launcher and writing the reports come after them, have limits of their own, and can be slow.
- */
-export const ranOutOfTime = (e, timeoutMs) => !(e.following?.completedAt - e.scope.startedAt <= timeoutMs);
-
 export function evaluateSmoke(e) {
  try {
  const billed = e.calls.filter(call => !call.denied);
@@ -192,7 +186,7 @@ export async function runStrictSmoke(options, { spawnLauncher = spawnOwnedProces
   try {
    collect();
    if (performance.now() - start > timeoutMs || evidence.goalStartedAt !== null && Date.now() - evidence.goalStartedAt > 60000) {
-    evidence.timedOut = ranOutOfTime(evidence, timeoutMs); gate?.close('SMOKE_INCOMPLETE'); await stopLauncher(); return;
+    evidence.timedOut = true; gate?.close('SMOKE_INCOMPLETE'); await stopLauncher(); return;
    }
    if (!sequence && evidence.gameplayObservedAt !== null && gateway && evidence.goalStartedAt !== null && evidence.gameplay.length && evidence.outbound.some(call => call.at >= evidence.goalStartedAt)) {
     sequence = (async () => {
@@ -203,7 +197,7 @@ export async function runStrictSmoke(options, { spawnLauncher = spawnOwnedProces
     await sequence;
    }
    if (performance.now() - start > timeoutMs || evidence.goalStartedAt !== null && Date.now() - evidence.goalStartedAt > 60000 && !sequence) {
-    evidence.timedOut = ranOutOfTime(evidence, timeoutMs); gate?.close('SMOKE_INCOMPLETE');
+    evidence.timedOut = true; gate?.close('SMOKE_INCOMPLETE');
     await stopLauncher();
    }
   } catch (error) { evidence.errors.push(error.message); gate?.close('SMOKE_ERROR'); await stopLauncher(); }
