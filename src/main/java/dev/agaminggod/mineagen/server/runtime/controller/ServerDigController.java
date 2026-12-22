@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -168,7 +169,8 @@ public final class ServerDigController implements ServerController {
 	private final String stopWhenSeen;
 	/** The first lava seen within {@link #LAVA_NEAR} blocks, how far and when (ms into the call). */
 	private BlockPos lavaFirst;
-	private BlockPos lavaAtStop;
+	/** The last lava source a stop named, and the last one this dig put a block into: that one is a pool no more. */
+	private BlockPos lavaAtStop, lavaPlugged;
 	private double lavaFirstDistance;
 	private long lavaFirstMs;
 	// The shaft's fall after the floor breaks: from where, a water clutch placed, and the landing.
@@ -553,7 +555,7 @@ public final class ServerDigController implements ServerController {
 		releaseInput();
 		return TickResult.succeeded("TARGET_SEEN", summary(player, stopWhenSeen + " seen at " + cell(at) + ", "
 				+ fmt(Math.sqrt(at.distToCenterSqr(player.getEyePosition()))) + " blocks away (dy" + signed(at.getY() - player.blockPosition().getY()) + ")"
-				+ ("minecraft:lava".equals(stopWhenSeen) ? lavaOptions(player) : "")));
+				+ ("minecraft:lava".equals(stopWhenSeen) ? lavaOptions(player, at) : "")));
 	}
 
 	@Override
@@ -1503,6 +1505,10 @@ public final class ServerDigController implements ServerController {
 			placed = placeRefusal == null;
 		}
 		if (!placed && ++placeAttempts < PLACE_ATTEMPTS) return TickResult.running(progress(player));
+		if (placed && placeAt.equals(lavaAtStop)) {
+			lavaPlugged = lavaAtStop;
+			lavaAtStop = null;
+		}
 		String what = shortId(placeItem) + " at " + cell(placeAt) + (placed || placeRefusal == null ? "" : " (" + placeRefusal + ")");
 		if (sealing) {
 			sealing = false;
@@ -1760,8 +1766,9 @@ public final class ServerDigController implements ServerController {
 
 	/** Lava in the shaft's wall flows into it: plugged with a carried block as a player would, then handed back. */
 	private TickResult lavaInWall(ServerPlayer player, BlockPos lava, BlockPos beside) {
-		lavaAtStop = lava.immutable();
-		String what = "Lava at " + cell(lava) + " in the wall of the shaft at " + cell(beside);
+		boolean source = player.level().getFluidState(lava).isSource();
+		if (source) lavaAtStop = lava.immutable();
+		String what = "Lava at " + cell(lava) + (source ? "" : " (flowing, not a pool)") + " in the wall of the shaft at " + cell(beside);
 		TickResult sealed = sealLava(player, lava, what);
 		if (sealed != null) return sealed;
 		String filler = filler(player);
@@ -2284,17 +2291,41 @@ public final class ServerDigController implements ServerController {
 				+ "; choose discard:[item ids] in the next dig_to call to Q-drop only those stacks when full (default []), or drop_item {slot,count}";
 	}
 
-	private String lavaOptions(ServerPlayer player) {
-		BlockPos pool = ServerTravelController.sees(player, "minecraft:lava");
-		boolean current = pool != null;
-		PoolMemory.saw(player, pool);
-		if (pool == null) pool = lavaAtStop;
+	/** {@code found}: the lava a search stopped for, named before any other when it is a source. */
+	private String lavaOptions(ServerPlayer player, BlockPos found) {
+		BlockPos lava = found != null && player.level().getFluidState(found).isSource() ? found : ServerTravelController.sees(player, "minecraft:lava");
+		boolean source = lava != null && player.level().getFluidState(lava).isSource();
+		if (lava != null && !source) {
+			BlockPos beyond = ServerTravelController.seesLavaSource(player);
+			if (beyond != null) { lava = beyond; source = true; }
+		}
+		PoolMemory.saw(player, lava);
 		boolean held = player.getMainHandItem().is(Items.WATER_BUCKET) || player.getOffhandItem().is(Items.WATER_BUCKET);
 		boolean carried = bucketSlot(player) >= 0;
 		String bucket = held ? "water bucket held" : carried ? "water bucket carried in hotbar/offhand" : "no water bucket in hotbar/offhand";
-		if (pool == null) return "; " + bucket + "; pool coordinates not seen: the lava sound only gives direction/range; expose it safely before cast_obsidian";
-		return "; lava pool " + (current ? "seen at " : "last seen before plugging at ") + cell(pool) + "; " + bucket + "; cast_obsidian {x:" + pool.getX() + ",y:" + pool.getY()
+		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
+		return lavaTip(lava, source, lavaAtStop != null ? lavaAtStop : besidePlug(lavaPlugged, at -> seen.known(at.getX(), at.getY(), at.getZ())), bucket);
+	}
+
+	/** A source known right beside the one this dig plugged: the rest of its pool; null when none was seen. */
+	static BlockPos besidePlug(BlockPos plugged, Function<BlockPos, BlockState> known) {
+		if (plugged != null) for (Direction side : Direction.values()) {
+			BlockState state = known.apply(plugged.relative(side));
+			if (state != null && state.getFluidState().isSource() && state.getFluidState().getType().isSame(Fluids.LAVA)) return plugged.relative(side);
+		}
+		return null;
+	}
+
+	/**
+	 * What a lava stop tells the caller to do next. Only a source is a pool to cast at: {@code inView} is one when
+	 * {@code source}, else running lava a bucket cannot take; {@code sourceBefore} is a source seen earlier in this call.
+	 */
+	static String lavaTip(BlockPos inView, boolean source, BlockPos sourceBefore, String bucket) {
+		BlockPos pool = inView != null && source ? inView : sourceBefore;
+		if (pool != null) return "; lava pool " + (pool == inView ? "seen at " : "last seen before plugging at ") + cell(pool) + "; " + bucket + "; cast_obsidian {x:" + pool.getX() + ",y:" + pool.getY()
 				+ ",z:" + pool.getZ() + ",count:4,timeoutMs:300000} casts at this seen pool (needs water bucket and empty bucket; move into reach if needed)";
+		if (inView != null) return "; running lava seen at " + cell(inView) + ", not a pool: a bucket cannot take it, and no source to cast from is in view; " + bucket;
+		return "; " + bucket + "; pool coordinates not seen: the lava sound only gives direction/range; expose it safely before cast_obsidian";
 	}
 
 	/** Route digging's hotbar slot by {@link MiningTools#routeSlot}, swapped in from the main inventory when needed. */
@@ -2430,7 +2461,7 @@ public final class ServerDigController implements ServerController {
 	}
 
 	private TickResult stop(ServerPlayer player, String code, String why) {
-		if ("LAVA_AHEAD".equals(code) && !why.contains("cast_obsidian")) why += lavaOptions(player);
+		if ("LAVA_AHEAD".equals(code) && !why.contains("cast_obsidian")) why += lavaOptions(player, null);
 		// Let go of a crouch at an edge (leaning out to look or to place) and the body slides off it: step back first.
 		if (pendingCode == null && lease != null && player.onGround() && player.isShiftKeyDown()) {
 			BlockPos at = player.blockPosition();

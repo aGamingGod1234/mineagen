@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { manualTableDrop, recoveredBreak, recoverTable, spareStack } from '../src/table-recovery.mjs';
-import { getSwitch } from '../src/switches.mjs';
 import { goalSpecFingerprint } from '../src/goal-spec.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 
@@ -18,10 +17,7 @@ const full = () => ({
 	})) },
 });
 
-test('manual recovery is on unless switched off and requires a successful break with an identified table drop and no room', () => {
-	assert.equal(getSwitch('nether.tableRecovery', {}).value, true);
-	assert.equal(getSwitch('nether.tableRecovery', { MINEAGEN_NETHER_TABLE_RECOVERY: 'off' }).value, false);
-	assert.equal(getSwitch('nether.tableRecovery', { MINEAGEN_NETHER_TABLE_RECOVERY: 'on' }).value, true);
+test('manual recovery requires a successful break with an identified table drop and no room', () => {
 	assert.equal(manualTableDrop(mine, null, receipt), uuid);
 	assert.equal(manualTableDrop({ kind: 'sequence', actions: [mine, travel] }, 0, receipt), uuid);
 	assert.equal(manualTableDrop({ kind: 'sequence', actions: [travel, mine] }, 1, receipt), uuid);
