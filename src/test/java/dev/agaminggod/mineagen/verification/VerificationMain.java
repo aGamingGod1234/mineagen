@@ -75,7 +75,7 @@ import dev.agaminggod.mineagen.server.perception.ServerObservationRayTargetVerif
 import dev.agaminggod.mineagen.server.perception.ServerObservationTagCacheVerification;
 import dev.agaminggod.mineagen.server.perception.ServerObservationInventorySnapshotVerification;
 import dev.agaminggod.mineagen.server.perception.ServerObservationWireBudgetVerification;
-import dev.agaminggod.mineagen.server.runtime.ActionProgressTrackerVerification;
+import dev.agaminggod.mineagen.server.runtime.ActionProgressEmissionPolicyVerification;
 import dev.agaminggod.mineagen.server.runtime.AdvancedInteractionRollbackVerification;
 import dev.agaminggod.mineagen.server.runtime.BlockPlacementPostconditionVerification;
 import dev.agaminggod.mineagen.server.runtime.BlockPlacementAttemptPolicyVerification;
@@ -294,7 +294,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ObservationWirePipelineVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.ObservationBlockTagsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.goal.PlanProgressFactsVerification.verify();
-		passedAssertions += ActionProgressTrackerVerification.verify();
+		passedAssertions += ActionProgressEmissionPolicyVerification.verify();
 		passedAssertions += AdvancedInteractionRollbackVerification.verify();
 		passedAssertions += BlockPlacementPostconditionVerification.verify();
 		passedAssertions += BlockPlacementAttemptPolicyVerification.verify();

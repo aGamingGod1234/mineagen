@@ -1,3 +1,4 @@
+import { UNREACHED, sameVein as joinedOre } from './find-search.mjs';
 import { getSwitch } from './switches.mjs';
 import { harvestable } from './need-sources.mjs';
 import { sameVein } from './wake-filter.mjs';
@@ -27,12 +28,19 @@ export function keepOre(run, lead, neededNames) {
  * The obtain's result with the useful ore it passed: what is still remembered there (a mined vein is forgotten) and
  * still needed now that the order is over, nearest first, each spot once. Whether a carried tool mines it is judged from
  * the items held now: the pickaxe it was seen with may have broken since. known: seen-resources.mjs rows from the body.
+ * Ore joined to a place this order gave up on is not told: one it could not reach (run.oreMissed, kept by the obtain
+ * body's missPlace) or whose way in flooded (floods: obtain-runner.mjs approaches, which an obtain keeps off for a while). An older
+ * order's plain miss does not count, because the body may stand on another side of the ore now. Memory holds one spot per 6 blocks (seen-resources.mjs
+ * MERGE), so a second vein that close to a missed one goes untold with it.
  */
-export function withOreSeen(result, run, { known = [], needed = () => true, items = [] } = {}) {
+export function withOreSeen(result, run, { known = [], floods = [], needed = () => true, items = [] } = {}) {
+	const missed = [...(run.oreMissed ?? []).filter((place) => place.why === UNREACHED), ...floods.map(({ source }) => source)];
 	const told = new Set();
 	const left = (run.oreSeen ?? []).flatMap(({ row, resource }) => {
-		const there = known.map((entry) => ({ entry, off: Math.hypot(entry.x - row.x, entry.y - row.y, entry.z - row.z) }))
-			.filter(({ entry }) => sameVein({ ...entry, blockId: entry.id }, row)).sort((a, b) => a.off - b.off)[0]?.entry;
+		const near = known.filter((entry) => sameVein({ ...entry, blockId: entry.id }, row));
+		const shut = joinedOre(missed.filter((place) => place.blockId === undefined || sameVein({ ...row, blockId: place.blockId }, row)), near);
+		const there = near.filter((entry) => !shut.has(entry)).map((entry) => ({ entry, off: Math.hypot(entry.x - row.x, entry.y - row.y, entry.z - row.z) }))
+			.sort((a, b) => a.off - b.off)[0]?.entry;
 		if (there === undefined || told.has(there) || !needed(row.blockId)) return [];
 		told.add(there);
 		return [{ row, resource, there, mines: harvestable(row.blockId, items) }];
