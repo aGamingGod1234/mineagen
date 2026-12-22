@@ -1,7 +1,6 @@
 {
   "description": "Private input selections shared by both trees. npm test runs every archive-backed selection when ARENA_PRIVATE_INPUTS names the archive root, so a missing or corrupt recording fails. Without it, the runner omits only unavailable inputs, naming each selection and its missing paths. A selection marked source checkout reads files or Git history that only the private checkout holds; no archive supplies those, so it is omitted wherever they are absent. Asterisk selects a module that loads inputs before discovery; other entries select exact test titles.",
   "tests": [
-    {"file":"test/arena-script-facts.test.mjs","test":"facts chained to the previous sample equal a fresh build for every recorded replay observation","inputs":["coordinator/test/fixtures/decision-eval/"]},
     {"file":"test/continuity-header.test.mjs","test":"recorded full-game route failures keep obstruction and drop evidence in the next wake","inputs":["coordinator/test/fixtures/decision-eval/train/fullgame-route-repair.json"]},
     {"file":"test/death-decisions.test.mjs","test":"*","inputs":["coordinator/test/fixtures/decision-eval/fullgame-deaths.json"]},
     {"file":"test/decision-eval-cli.test.mjs","test":"*","inputs":["coordinator/test/fixtures/decision-eval/g1-replay-sample.json"]},

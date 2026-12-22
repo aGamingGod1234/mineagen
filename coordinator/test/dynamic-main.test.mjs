@@ -642,7 +642,7 @@ test('the latency chain marks event ready and input built, and provider stage ev
 	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		request.onVerbose('provider_event', JSON.stringify({ event: 'native_provider_turn_sent', turnId: '1:1' }));
-		request.onVerbose('provider_event', JSON.stringify({ event: 'native_tool_rejected', toolName: 'runProgram', diagnosticCount: 12, diagnosticCodes: Array(12).fill('UNSAFE_MEMBER_ACCESS'), diagnosticsTruncated: false }));
+		request.onVerbose('provider_event', JSON.stringify({ event: 'native_tool_rejected', toolName: 'moveTo', code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' }));
 		request.onVerbose('provider_event', JSON.stringify({ event: 'not_a_provider_stage', turnId: '1:1' }));
 		request.onVerbose('provider_event', 'not json');
 		return { status: 'completed', toolCalls: 0 };
@@ -670,10 +670,8 @@ test('the latency chain marks event ready and input built, and provider stage ev
 		assert.equal(sent.agentId, 'agent-a');
 		assert.equal(sent.turnId, '1:1');
 		const rejected = traces.find(trace => trace.event === 'native_tool_rejected');
-		assert.equal(rejected?.diagnosticCount, 12);
-		assert.equal(rejected.diagnosticCodes.length, 12);
-		assert.equal(rejected.toolName, 'runProgram');
-		assert.equal(rejected.diagnosticsTruncated, false);
+		assert.equal(rejected?.toolName, 'moveTo');
+		assert.equal(rejected.code, 'INVALID_MINECRAFT_TOOL_ARGUMENTS');
 		assert.equal(traces.some((trace) => trace.event === 'not_a_provider_stage'), false);
 		assert.ok(traces.indexOf(ready) < traces.indexOf(built) && traces.indexOf(built) < traces.indexOf(sent));
 		assert.equal(run.bridge.sent.some(({ type, payload }) => type === 'verbose_event' && payload.stage === 'provider_event'), false);

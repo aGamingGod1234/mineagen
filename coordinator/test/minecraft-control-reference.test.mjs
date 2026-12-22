@@ -57,7 +57,7 @@ test('compact instructions keep decision, danger, recovery and verification rule
 	assert.ok(Buffer.byteLength(skill) < Buffer.byteLength(original) * 0.35, 'always-loaded instructions should remove detailed example inflation');
 	for (const rule of [
 		/You choose every strategy, target, route, reaction and retry/,
-		/postAction\.observation and program observation already contain inventory/,
+		/postAction\.observation already contains inventory/,
 		/Missing or coverage-omitted facts are unknown/,
 		/Batch independent reads while the body works/,
 		/Damage takes priority over gathering/,
@@ -68,12 +68,6 @@ test('compact instructions keep decision, danger, recovery and verification rule
 		/Default minecraft:inventory\/containerId0 exists during ordinary gameplay and does not block it/,
 		/action:<actionType> or tool:<name> for semantics and examples/,
 	]) assert.match(skill, rule);
-	assert.match(skill, /ArenaScript programs, queued successors, standing guards and watchers are in control topic programs/);
-	const programs = minecraftCapabilities({ section: 'control', topic: 'programs' }).reference;
-	for (const rule of [/after:"reconsider"/, /Default unhandled damage\/fire\/lava\/suffocation\/hazardous-fall policy pauses unrelated work/, /Plan as a program/, /tryResult\(player\.action\(args\)/]) {
-		assert.match(programs, rule);
-		assert.doesNotMatch(skill, rule);
-	}
 	// How to reach the reference is stated once, in the always-sent capabilities description.
 	const capabilitiesDescription = MINECRAFT_DYNAMIC_TOOLS.find(({ name }) => name === 'capabilities').description;
 	for (const rule of [/read tool:<name> or action:<actionType> before unfamiliar calls/, /follow nextOffset/, /topic all is complete/]) {
@@ -83,7 +77,7 @@ test('compact instructions keep decision, danger, recovery and verification rule
 
 test('reference fields stay scoped, bounded and explicitly read-only', () => {
 	for (const args of [
-		{ topic: 'all' }, { section: 'all', offset: 0 }, { section: 'program', topic: 'all' },
+		{ topic: 'all' }, { section: 'all', offset: 0 },
 		{ section: 'control', topic: 'private-files' }, { section: 'control', offset: 0 },
 		{ section: 'control', topic: 'all', offset: -1 }, { section: 'control', topic: 'all', offset: 0.5 },
 		{ section: 'control', topic: 'all', path: '../auth.json' },
@@ -112,7 +106,7 @@ test('portal crossings and dragon damage are discoverable topics that state the 
 	assert.equal(portals.title, 'Portals and dimension changes');
 	assert.match(portals.reference, /DIMENSION_TRANSITION/);
 	assert.match(portals.reference, /does not retry the old leg/);
-	assert.match(portals.reference, /world\.state\(\)\.dimension/);
+	assert.match(portals.reference, /fresh observation with the new dimension/);
 	const attack = minecraftCapabilities({ section: 'control', topic: 'action:attack' }).reference;
 	for (const required of [/parentId/, /partName/, /use that part uuid as `targetId`/, /End crystals/, /TARGET_NOT_LIVING/, /leads the dragon's flight/, /no arrow damage/, /not damage/]) assert.match(attack, required);
 	// fight_target fights the dragon through a named part, as a player's swings land on parts.
@@ -161,13 +155,10 @@ test('survival guidance: always-loaded first-call rule and default reflexes, det
 	assert.match(agent, /When danger already acts on you and no reflex handles it, your first call is the escape or the defence itself, not a lookup\./);
 	const survival = minecraftCapabilities({ section: 'control', topic: 'survival' }).reference;
 	assert.match(survival, /While safe, arm reflexes before exposed work/);
-	assert.match(survival, /standing guard for a larger escape program authored from current facts/);
+	assert.match(survival, /for a larger escape start do_step escape/);
 	assert.match(survival, /When danger is visible, close or acting on you, your first call is the immediate survival or setup action/);
 	assert.match(survival, /that same call carries reflexes for what follows/);
-	const programs = minecraftCapabilities({ section: 'control', topic: 'programs' }).reference;
-	assert.match(programs, /thinking gaps and respawn/);
 	assert.match(skill, /Fight in-reach melee mobs when healthy, flee creepers, escape fire\/lava, swim to the reported breathable target at low air, and retreat\/eat at low health/);
-	assert.match(programs, /Author a standing guard with standing:\{id,when,guard:true\} and your own source/);
 	assert.match(skill, /LOW_HEALTH_BAILOUT reports a bounded retreat attempt; pursue:false holds ground/);
 	for (const action of ['use_item', 'use_ranged']) {
 		const { reference } = minecraftCapabilities({ section: 'control', topic: `action:${action}` });
@@ -206,9 +197,6 @@ test('reflex guidance does not limit authoring to rules the defaults miss', asyn
 	assert.match(skill, /Arm live-authored reflexes on the first body call/);
 	assert.match(skill, /Keep working rules, and revise failed rules by the same id/);
 	assert.match(survival, /Keep working definitions unchanged; add missing protection/);
-	assert.match(survival, /A new program keeps the rules already armed/);
-	assert.match(reflexes, /Keep working rules across programs/);
-	assert.match(minecraftCapabilities({ section: 'control', topic: 'programs' }).reference, /standing\.template guards are outside/);
 	assert.match(reflexes, /Author every rule live; no saved or named sets/);
 });
 

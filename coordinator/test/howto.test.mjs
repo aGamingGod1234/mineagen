@@ -133,7 +133,7 @@ test('the howto section takes a topic, option suffix and option paging', () => {
 
 test('the capabilities description is the merged text shared with the knowledge branch', () => {
 	const description = MINECRAFT_DYNAMIC_TOOLS.find(tool => tool.name === 'capabilities').description;
-	assert.equal(description, 'List action fields, query sections, limits and runtime support; no gameplay. Read each topic once. program: read before writing ArenaScript. control: lists topics; read tool:<name> or action:<actionType> before unfamiliar calls, follow nextOffset; topic all is complete. strategy: mechanics incl ores; no topic lists all. howto: topic <item>: sources vs what you have.');
+	assert.equal(description, 'List action fields, query sections, limits and runtime support; no gameplay. Read each topic once. control: lists topics; read tool:<name> or action:<actionType> before unfamiliar calls, follow nextOffset; topic all is complete. strategy: mechanics incl ores; no topic lists all. howto: topic <item>: sources vs what you have.');
 });
 
 const furnace = { observation: { blocks: [{ x: 1, y: 64, z: 0, blockId: 'minecraft:furnace' }] } };

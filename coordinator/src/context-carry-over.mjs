@@ -19,11 +19,8 @@ export class ToolDigests {
 
 	push(name, argsText, result) {
 		this.noteDelivered(result);
-		const decision = result?.decision ?? result?.status?.decision;
-		const ids = [['programId', result?.programId], ['decisionId', result?.decisionId ?? decision?.decisionId], ['queueId', result?.queueId]]
-			.filter(([, value]) => typeof value === 'string').map(([key, value]) => `${key}=${JSON.stringify(truncate(value, 96))}`);
 		const outcome = typeof result?.outcome === 'string' ? result.outcome : [result?.state, result?.reasonCode].filter((value) => typeof value === 'string').join(' ');
-		const entry = { head: `${name} ${argsText} -> ${outcome || 'returned'}`, short: `${name} -> ${outcome || 'returned'}`, ids,
+		const entry = { head: `${name} ${argsText} -> ${outcome || 'returned'}`, short: `${name} -> ${outcome || 'returned'}`,
 			actionId: typeof result?.actionId === 'string' && result?.state !== 'UNKNOWN_ACTION' ? `actionId=${JSON.stringify(result.actionId)}` : null, terminal: TERMINAL_RESULT_STATES.has(result?.state) };
 		this.#entries.push(entry);
 		if (entry.actionId !== null) {
@@ -40,7 +37,7 @@ export class ToolDigests {
 	noteDelivered(value) {
 		if (value === null || typeof value !== 'object') return;
 		// Receipts are JSON data. Do not invoke metadata accessors while recording a call.
-		for (const key of ['lastResult', 'observation', 'postAction', 'replacedAction', 'current', 'action', 'result', 'program', '_actionReceipt']) this.noteDelivered(Object.getOwnPropertyDescriptor(value, key)?.value);
+		for (const key of ['lastResult', 'observation', 'postAction', 'replacedAction', 'current', 'action', 'result', '_actionReceipt']) this.noteDelivered(Object.getOwnPropertyDescriptor(value, key)?.value);
 		for (const receipt of Array.isArray(value.receipts) ? value.receipts : []) this.noteDelivered(receipt);
 		if (typeof value.actionId !== 'string' || !TERMINAL_RESULT_STATES.has(value.state) && value.state !== 'UNKNOWN_ACTION') return;
 		const actionId = `actionId=${JSON.stringify(value.actionId)}`;
@@ -52,7 +49,7 @@ export class ToolDigests {
 			return;
 		}
 		const outcome = [value.state, value.reasonCode].filter(Boolean).join(' ');
-		this.#handles.terminal = { head: `actionResult -> ${outcome}`, short: `actionResult -> ${outcome}`, ids: [], actionId, terminal: true };
+		this.#handles.terminal = { head: `actionResult -> ${outcome}`, short: `actionResult -> ${outcome}`, actionId, terminal: true };
 	}
 
 	invalidateHandles() {
@@ -70,16 +67,14 @@ export class ToolDigests {
 	}
 
 	#render(entry, withAction) {
-		const ids = [...(withAction && entry.actionId !== null ? [entry.actionId] : []), ...entry.ids];
-		return `${entry.head}${ids.length === 0 ? '' : ` (${ids.join(', ')})`}`;
+		return `${entry.head}${withAction && entry.actionId !== null ? ` (${entry.actionId})` : ''}`;
 	}
 }
 
-/** Remembers the little a fresh provider session needs to continue: recent tool calls, delivered chat, last program. */
+/** Remembers the little a fresh provider session needs to continue: recent tool calls, delivered chat. */
 export class ContextCarryOver {
 	#tools = new ToolDigests();
 	#conversation = [];
-	#program = null;
 	#lastNote = null;
 	// Manual topic -> its Fields line, oldest read first.
 	#manual = new Map();
@@ -94,11 +89,10 @@ export class ContextCarryOver {
 		if (error !== null) this.#tools.noteDelivered(error?.replacedAction);
 		const digestResult = error !== null ? { outcome: `error ${typeof error?.code === 'string' ? error.code : 'TOOL_FAILED'}` } : result;
 		this.#tools.push(name, truncate(safeJson(args), 160), digestResult);
-		if (typeof result?.programId === 'string') this.#noteProgram(result);
 		if (kind === 'capabilities' && error === null) this.#noteManual(result);
 	}
 
-	/** Delivered conversation and program state from a native event ("instruction\njson"). */
+	/** Delivered conversation from a native event ("instruction\njson"). */
 	noteEvent(text) {
 		if (typeof text !== 'string') return;
 		const separator = text.indexOf('\n');
@@ -116,7 +110,6 @@ export class ContextCarryOver {
 			this.#conversation.push(`${JSON.stringify(truncate(String(speaker), 48))}: ${JSON.stringify(truncate(entry.text, 200))}`);
 		}
 		if (this.#conversation.length > CARRY_OVER_CONVERSATION) this.#conversation.splice(0, this.#conversation.length - CARRY_OVER_CONVERSATION);
-		if (value?.program !== null && typeof value?.program === 'object') this.#noteProgram(value.program);
 	}
 
 	/** The model's own latest note: what it wrote down is what it chose to keep from earlier observations. */
@@ -133,7 +126,6 @@ export class ContextCarryOver {
 			...(this.#tools.length === 0 ? [] : ['Your most recent tool calls (oldest first):', ...this.#tools.lines().map((entry) => `- ${entry}`)]),
 			...this.#manualLines(),
 			...(this.#conversation.length === 0 ? [] : ['Recent conversation already delivered to you (oldest first):', ...this.#conversation.map((entry) => `- ${entry}`)]),
-			...(this.#program === null ? [] : [`Historical program (current event takes precedence): ${JSON.stringify(this.#program)}`]),
 			...(this.#lastNote === null ? [] : [`Your last note: ${JSON.stringify(this.#lastNote)}`]),
 		].join('\n');
 	}
@@ -161,17 +153,6 @@ export class ContextCarryOver {
 			lines.push(line);
 		}
 		return lines.length === 0 ? [] : [heading, ...lines];
-	}
-
-	#noteProgram(value) {
-		if (typeof value.programId !== 'string') return;
-		const decision = value.decision ?? value.status?.decision;
-		this.#program = {
-			programId: value.programId,
-			...(typeof value.state === 'string' ? { state: value.state } : {}),
-			...(typeof value.engineState === 'string' ? { engineState: value.engineState } : {}),
-			...(typeof decision?.decisionId === 'string' ? { pendingDecisionId: decision.decisionId, trigger: decision.trigger } : {}),
-		};
 	}
 }
 

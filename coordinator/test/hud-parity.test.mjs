@@ -4,7 +4,6 @@ import { DEATH } from './fixtures/dynamic-main-fixture.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
 import { visiblePlayer } from '../src/player-visible-facts.mjs';
 import { buildNativeEventInput, nativeObservationSignature, routinePerceptionChange, classifyObservationTrigger } from '../src/dynamic-main.mjs';
-import { createInterpreterFacts } from '../src/arena-script/facts.mjs';
 import { decodeModelFacts, encodeNativeEventInput, ModelObservationViews } from '../src/model-fact-encoding.mjs';
 import { presentNativeToolResult } from '../src/codex-service.mjs';
 import { normalizeInspectionQuery, validateProtocolV2Payload } from '../src/protocol-v2.mjs';
@@ -23,7 +22,6 @@ const publicWorlds = source => [
 	(() => { const wake = JSON.parse(buildNativeEventInput({ currentGoal: 'Survive', goalRevision: 1 }, { observation: source }).split('\n')[1]); return { ...wake.observation.world, dayPhase: wake.hud?.sky }; })(),
 	delivered(presentNativeToolResult({ observation: source }, { kind: 'observe' })).observation.world,
 	JSON.parse(toolResultContent({ observation: source }).contentItems[0].text).observation.world,
-	createInterpreterFacts(source).world.state,
 ];
 
 test('visible weather and sunset never promise minutes of safety before surface spawning', () => {
@@ -99,12 +97,11 @@ test('visible sky phases survive every public boundary without revealing the clo
 		source.player.skyOpen = true;
 		source.world.dayTime = dayTime;
 		const wake = JSON.parse(buildNativeEventInput({ currentGoal: 'Survive', goalRevision: 1 }, { observation: source }).split('\n')[1]);
-		const facts = createInterpreterFacts(source);
 		// A sunset or night sky leads the wake in hud instead of repeating in its world facts.
 		assert.equal(wake.observation.world.dayPhase ?? wake.hud?.sky, phase);
 		assert.equal(wake.observation.world.dayTime, undefined);
 		for (const world of [delivered(presentNativeToolResult({ observation: source }, { kind: 'observe' })).observation.world,
-			JSON.parse(toolResultContent({ observation: source }).contentItems[0].text).observation.world, facts.world.state]) {
+			JSON.parse(toolResultContent({ observation: source }).contentItems[0].text).observation.world]) {
 			assert.equal(world.dayPhase, phase);
 			assert.equal(world.dayTime, undefined);
 			assert.equal(world.darkIn, phase === 'sunset' ? 'unknown' : undefined);
@@ -116,7 +113,6 @@ test('visible sky phases survive every public boundary without revealing the clo
 		source.player.skyOpen = skyOpen;
 		source.world.dimension = dimension;
 		assert.equal(delivered(presentNativeToolResult({ observation: source }, { kind: 'observe' })).observation.world.dayPhase, undefined);
-		assert.equal(createInterpreterFacts(source).world.state.dayPhase, undefined);
 	}
 });
 
@@ -130,9 +126,6 @@ test('the hidden full-air HUD row adds no wake bytes while diving and refilling 
 		assert.equal(wake.hud.air, expected === undefined ? 'above water' : `${underWater ? 'underwater' : 'above water'} ${expected}/10 bubbles`);
 		assert.equal(wake.hud?.air?.match(/underwater (\d+)\/10 bubbles/)?.[1], underWater ? String(expected) : undefined);
 		assert.equal(delivered(presentNativeToolResult({ observation: source }, { kind: 'observe' })).observation.player.airBubbles, expected);
-		const facts = createInterpreterFacts(source);
-		assert.equal(facts.player.airBubbles, expected);
-		assert.equal(facts.player.air, expected === undefined ? 300 : expected * 30, 'legacy guards keep the computable coarse full-air value');
 	}
 });
 
@@ -144,9 +137,7 @@ test('a carried vanilla clock makes the coarse phase known under cover but never
 	assert.equal(wake.observation.world.dayPhase, undefined);
 	assert.equal(wake.hud.sky, 'night');
 	assert.equal(delivered(presentNativeToolResult({ observation: source }, { kind: 'observe' })).observation.world.dayPhase, 'night');
-	assert.equal(createInterpreterFacts(source).world.state.dayPhase, 'night');
 	source.world.dimension = 'minecraft:the_nether';
-	assert.equal(createInterpreterFacts(source).world.state.dayPhase, undefined, 'a vanilla clock spins outside the overworld');
 });
 
 test('moving sunset to the HUD preserves the routine-safety darkIn fact', () => {
@@ -217,7 +208,7 @@ test('both provider presentation and bounded fallback expose HUD cues without hi
 		}
 		assert.deepEqual(result.healing, { foodLevel: 18, regenFoodReady: true, burn: { remaining: 'not_observed' } });
 	}
-	assert.deepEqual(source, before, 'program samples keep their original facts');
+	assert.deepEqual(source, before, 'the original facts are untouched');
 });
 
 test('HUD facts survive model deltas and reduced debug info hides the debug view', () => {
@@ -266,7 +257,7 @@ test('harm is shared by runtime and all model outputs without duplicate hazard s
 	const model = delivered(presentNativeToolResult({ observation: runtime }, { kind: 'observe' })).observation.player;
 	assert.deepEqual(model.harm, runtime.player.harm);
 	for (const field of ['hazard', 'fireTicks', 'hurtBy', 'exits', 'recentDamage']) assert.equal(model[field], undefined);
-	assert.equal(runtime.player.hazard, 'fire', 'programs keep existing facts for compatibility');
+	assert.equal(runtime.player.hazard, 'fire', 'the runtime keeps its existing facts');
 	runtime.player.recentDamage = { cause: 'minecraft:arrow', direction: 'right', secondsAgo: 0 };
 	const changed = delivered(presentNativeToolResult({ observation: runtime }, { kind: 'observe' })).observation.player;
 	assert.equal(changed.recentDamage.cause, 'minecraft:arrow', 'a distinct recent hit remains known while another source is ongoing');
@@ -315,22 +306,20 @@ test('an open screen ID leads the wake once and tool results retain the menu act
 });
 
 
-test('HUD promotion preserves every danger fact once, including on planning wakes', () => {
-	for (const event of ['observation', 'program_planning_due']) {
-		const source = observation();
-		Object.assign(source.player, { underWater: true, air: 0, health: 3.2, skyOpen: true });
-		source.world.dayTime = 11000;
-		source.world.darkIn = '~2 min';
-		source.interaction = { menu: { type: 'minecraft:furnace', containerId: 4, stateId: 7, slots: [] } };
-		const before = structuredClone(source);
-		const wake = JSON.parse(buildNativeEventInput({ currentGoal: 'Survive', goalRevision: 1 }, { event, observation: source }).split('\n')[1]);
-		assert.deepEqual(wake.hud, { onFire: true, health: '4/20', air: 'underwater 0/10 bubbles', airSecondsLeft: 0, foodLevel: 18, hungerShaking: false, sky: 'sunset', menuId: 'minecraft:furnace' });
-		for (const key of ['airBubbles', 'underWater', 'health', 'maxHealth']) assert.equal(wake.observation.player[key], undefined);
-		assert.deepEqual(wake.observation.interaction.menu, { containerId: 4, stateId: 7, slots: [] });
-		assert.equal(wake.observation.world.darkIn, 'unknown');
-		assert.equal(wake.mode, undefined, 'the active goal already supplies task ownership');
-		assert.deepEqual(source, before, 'runtime observations remain unmodified');
-	}
+test('HUD promotion preserves every danger fact once', () => {
+	const source = observation();
+	Object.assign(source.player, { underWater: true, air: 0, health: 3.2, skyOpen: true });
+	source.world.dayTime = 11000;
+	source.world.darkIn = '~2 min';
+	source.interaction = { menu: { type: 'minecraft:furnace', containerId: 4, stateId: 7, slots: [] } };
+	const before = structuredClone(source);
+	const wake = JSON.parse(buildNativeEventInput({ currentGoal: 'Survive', goalRevision: 1 }, { event: 'observation', observation: source }).split('\n')[1]);
+	assert.deepEqual(wake.hud, { onFire: true, health: '4/20', air: 'underwater 0/10 bubbles', airSecondsLeft: 0, foodLevel: 18, hungerShaking: false, sky: 'sunset', menuId: 'minecraft:furnace' });
+	for (const key of ['airBubbles', 'underWater', 'health', 'maxHealth']) assert.equal(wake.observation.player[key], undefined);
+	assert.deepEqual(wake.observation.interaction.menu, { containerId: 4, stateId: 7, slots: [] });
+	assert.equal(wake.observation.world.darkIn, 'unknown');
+	assert.equal(wake.mode, undefined, 'the active goal already supplies task ownership');
+	assert.deepEqual(source, before, 'runtime observations remain unmodified');
 });
 
 test('HUD deltas retain only unchanged cues and clear them on recovery or a world reset', () => {
@@ -394,32 +383,30 @@ test('changing air while moving and crossing sunset keep stable HUD sections out
 
 test('stationary and closing threats lead menu and work facts without inventing movement or timing', () => {
  for (const type of ['minecraft:zombie', 'minecraft:creeper', 'minecraft:drowned']) {
-  for (const event of ['observation', 'program_planning_due']) {
-   const source = dangerRepro('air-moving');
-   source.player.threats = [{ uuid: 'contact-mob', type, distance: 2.2, bearing: 90, targeting: true, swelling: type === 'minecraft:creeper', lineOfSight: true, signals: ['imminent', 'targeting', ...(type === 'minecraft:creeper' ? ['swelling'] : [])], approaching: false, closingSpeed: 0 }];
-   source.player.lastAttacker = { type, distance: 2.2 };
-   const before = structuredClone(source), views = new ModelObservationViews();
-   const render = () => {
-    const raw = buildNativeEventInput({ currentGoal: 'Survive', goalRevision: 1 }, { event, observation: source });
-    return decodeModelFacts(JSON.parse(encodeNativeEventInput(raw, views).split('\n')[1]));
-   };
-   const fresh = render(), text = JSON.stringify(fresh), threat = fresh.observation.threats[0];
-   assert.equal(threat.type, type);
-   assert.equal(threat.distance, 2.2);
-   assert.equal(threat.approaching, false);
-   assert.equal(threat.etaSeconds, undefined);
-   if (type === 'minecraft:creeper') assert.ok(threat.signals.includes('swelling'));
-   assert.ok(text.indexOf('"threats"') < text.indexOf('"menuId"'));
-   assert.ok(text.indexOf('"threats"') < text.indexOf('"goal"'));
-   assert.equal(fresh.observation.player.threats, undefined);
-   assert.deepEqual(source, before);
-   Object.assign(source.player.threats[0], { distance: 1.8, approaching: true, closingSpeed: 1, etaSeconds: 1.8 });
-   const changed = render(), delta = changed.observationView.replace;
-   assert.equal(delta.threats[0].approaching, true);
-   assert.equal(delta.threats[0].distance, 1.8);
-   assert.equal(delta.menuId, undefined);
-   assert.ok(JSON.stringify(changed).indexOf('"threats"') < JSON.stringify(changed).indexOf('"goal"'));
-  }
+  const source = dangerRepro('air-moving');
+  source.player.threats = [{ uuid: 'contact-mob', type, distance: 2.2, bearing: 90, targeting: true, swelling: type === 'minecraft:creeper', lineOfSight: true, signals: ['imminent', 'targeting', ...(type === 'minecraft:creeper' ? ['swelling'] : [])], approaching: false, closingSpeed: 0 }];
+  source.player.lastAttacker = { type, distance: 2.2 };
+  const before = structuredClone(source), views = new ModelObservationViews();
+  const render = () => {
+   const raw = buildNativeEventInput({ currentGoal: 'Survive', goalRevision: 1 }, { event: 'observation', observation: source });
+   return decodeModelFacts(JSON.parse(encodeNativeEventInput(raw, views).split('\n')[1]));
+  };
+  const fresh = render(), text = JSON.stringify(fresh), threat = fresh.observation.threats[0];
+  assert.equal(threat.type, type);
+  assert.equal(threat.distance, 2.2);
+  assert.equal(threat.approaching, false);
+  assert.equal(threat.etaSeconds, undefined);
+  if (type === 'minecraft:creeper') assert.ok(threat.signals.includes('swelling'));
+  assert.ok(text.indexOf('"threats"') < text.indexOf('"menuId"'));
+  assert.ok(text.indexOf('"threats"') < text.indexOf('"goal"'));
+  assert.equal(fresh.observation.player.threats, undefined);
+  assert.deepEqual(source, before);
+  Object.assign(source.player.threats[0], { distance: 1.8, approaching: true, closingSpeed: 1, etaSeconds: 1.8 });
+  const changed = render(), delta = changed.observationView.replace;
+  assert.equal(delta.threats[0].approaching, true);
+  assert.equal(delta.threats[0].distance, 1.8);
+  assert.equal(delta.menuId, undefined);
+  assert.ok(JSON.stringify(changed).indexOf('"threats"') < JSON.stringify(changed).indexOf('"goal"'));
  }
 });
 
@@ -446,7 +433,6 @@ test('submerged air seconds and breathable targets survive repeated public proje
 	for (const player of [
 		delivered(presentNativeToolResult({ observation: source }, { kind: 'observe' })).observation.player,
 		JSON.parse(toolResultContent({ observation: source }).contentItems[0].text).observation.player,
-		createInterpreterFacts(source).player,
 	]) {
 		assert.equal(player.airSecondsLeft, 9);
 		assert.deepEqual(JSON.parse(JSON.stringify(player.breathable)), breathable);

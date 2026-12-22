@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { adaptObservation } from '../src/observation-adapter.mjs';
-import { createInterpreterFacts } from '../src/arena-script/facts.mjs';
 import { normalizeMinecraftToolCall, toolResultContent } from '../src/native-minecraft-tools.mjs';
-import { NativeProgramExecutor } from '../src/native-program-executor.mjs';
 import { validateAction } from '../src/schema.mjs';
 
 const wire = () => ({ ready: true, position: { x: 0, y: 64, z: 0 }, velocity: { x: 0, y: -0.7, z: 0 }, view: { yaw: 0, pitch: 0 },
@@ -13,14 +11,14 @@ const wire = () => ({ ready: true, position: { x: 0, y: 64, z: 0 }, velocity: { 
 	landmarks: [{ x: 40, y: 70, z: 1, blockId: 'minecraft:obsidian', distance: 41, bearing: 90, elevation: 4 }],
 	world: { dimension: 'minecraft:the_end', gameTime: 10, dayTime: 10, raining: false, thundering: false }, perception: { bossBars: [{ barId: 'dragon', progress: 0.5 }] } });
 
-test('live program facts preserve motion, distant landmarks and multipart identity through both adapters', () => {
+test('the adapter preserves motion, distant landmarks and multipart identity', () => {
 	const input = wire();
-	const facts = createInterpreterFacts(adaptObservation(input));
-	assert.deepEqual({ ...facts.player.velocity }, input.velocity);
-	assert.equal(facts.world.state.landmarks[0].blockId, 'minecraft:obsidian');
-	assert.equal(facts.world.entities[0].partName, 'head');
-	assert.equal(facts.world.entities[0].parentId, input.entities[0].parentId);
-	assert.equal(facts.world.state.perception.bossBars[0].progress, 0.5);
+	const facts = adaptObservation(input);
+	assert.deepEqual({ ...(facts.player.velocity ?? facts.velocity) }, input.velocity);
+	assert.equal(facts.landmarks[0].blockId, 'minecraft:obsidian');
+	assert.equal(facts.entities[0].partName, 'head');
+	assert.equal(facts.entities[0].parentId, input.entities[0].parentId);
+	assert.equal(facts.perception.bossBars[0].progress, 0.5);
 });
 
 test('large observations retain a useful share of each visible fact type within the output budget', () => {
@@ -47,45 +45,4 @@ test('new precision and query options reject ambiguous combinations', () => {
 	assert.equal(normalizeMinecraftToolCall('inspect', { section: 'recipes', outputItemId: 'minecraft:blaze_powder' }).outputItemId, 'minecraft:blaze_powder');
 	assert.throws(() => normalizeMinecraftToolCall('inspect', { section: 'inventory', entityType: 'minecraft:pig' }));
 	assert.throws(() => normalizeMinecraftToolCall('inspect', { section: 'recipes', outputItemId: 'minecraft:stick', recipeId: 'minecraft:stick' }));
-	assert.equal(normalizeMinecraftToolCall('runProgram', { noteKey: 'routine', observationIntervalMs: 100 }).noteKey, 'routine');
-	assert.throws(() => normalizeMinecraftToolCall('runProgram', { source: 'x', noteKey: 'routine' }));
-	assert.throws(() => normalizeMinecraftToolCall('runProgram', { source: 'x', observationIntervalMs: 1 }));
-});
-
-test('requested sampling refreshes facts and stops when the bounded program ends', async () => {
-	const timers = new Map(); let serial = 0, sampled = 0, complete;
-	const executor = new NativeProgramExecutor({ setTimeoutFn: (callback, ms) => { const id = ++serial; timers.set(id, { callback, ms }); return id; }, clearTimeoutFn: (id) => timers.delete(id) });
-	const record = { agentId: 'a', goalRevision: 1, provider: 'codex', model: 'test', reasoningEffort: 'low' };
-	const result = executor.run(record, { source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1000);', observationIntervalMs: 100 }, {
-		observation: wire(), eventSequence: 1,
-		executeAction: () => new Promise((resolve) => { complete = resolve; }), cancelAction: async () => {},
-		refreshObservation: async () => ({ observation: wire(), eventSequence: 2 + sampled++ }),
-	});
-	const [sampleId, timer] = [...timers].find(([, entry]) => entry.ms === 100);
-	timers.delete(sampleId); await timer.callback();
-	assert.equal(sampled, 1);
-	complete({ state: 'SUCCEEDED', reasonCode: 'DONE' });
-	assert.equal((await result).reasonCode, 'PROGRAM_EXHAUSTED');
-	assert.equal(timers.size, 0);
-});
-
-test('an in-flight sample cannot substitute for observing terminal action effects', async () => {
-	const timers = new Map(); let serial = 0, reads = 0, releaseSample, completeAction;
-	const executor = new NativeProgramExecutor({ setTimeoutFn: (callback, ms) => { const id = ++serial; timers.set(id, { callback, ms }); return id; }, clearTimeoutFn: (id) => timers.delete(id) });
-	const record = { agentId: 'a', goalRevision: 1, provider: 'codex', model: 'test', reasoningEffort: 'low' };
-	const pending = executor.run(record, { source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1000);', observationIntervalMs: 100 }, {
-		observation: wire(), eventSequence: 1,
-		executeAction: () => new Promise((resolve) => { completeAction = resolve; }), cancelAction: async () => {},
-		refreshObservation: () => ++reads === 1 ? new Promise((resolve) => { releaseSample = resolve; }) : Promise.resolve({ observation: wire(), eventSequence: 3 }),
-	});
-	const [id, timer] = [...timers].find(([, entry]) => entry.ms === 100);
-	timers.delete(id); const sample = timer.callback();
-	await Promise.resolve();
-	completeAction({ state: 'SUCCEEDED', reasonCode: 'DONE' });
-	await Promise.resolve();
-	releaseSample({ observation: wire(), eventSequence: 2 });
-	await sample;
-	assert.equal((await pending).eventSequence, 3);
-	assert.equal(reads, 2);
-	assert.equal(timers.size, 0);
 });

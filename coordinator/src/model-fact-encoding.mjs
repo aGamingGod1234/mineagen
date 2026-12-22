@@ -13,10 +13,10 @@ const MAX_DELIVERED_VIEWS = 8;
 const MAX_DELIVERED_VIEW_BYTES = 2 * 1024 * 1024;
 const RETAINABLE_METADATA = ['taskMemory', 'goal', 'goalSpec', 'executionSettings'];
 // Event fields that rarely change between wakes; repeating them unchanged in every event only grows the context.
-const EVENT_METADATA = ['notice', 'now', 'situation', 'combat', 'progress', 'goal', 'goalSpec', 'taskMemory', 'program', 'conversation'];
+const EVENT_METADATA = ['notice', 'now', 'situation', 'combat', 'progress', 'goal', 'goalSpec', 'taskMemory', 'conversation'];
 const MIN_RETAINED_EVENT_FIELD_BYTES = 64;
 // What a danger wake states before its observation, in this order (see encodeNativeEventInput).
-const DANGER_LEAD_FIELDS = ['dangerSinceLastUpdate', 'healing', 'threatOutlook', 'noRuleFor', 'contexts', 'program', 'now', 'situation', 'combat', 'arrival'];
+const DANGER_LEAD_FIELDS = ['dangerSinceLastUpdate', 'healing', 'threatOutlook', 'noRuleFor', 'contexts', 'now', 'situation', 'combat', 'arrival'];
 // Default action/sequence changes views in a row before the next one is a full snapshot again.
 const MAX_DEFAULT_CHANGES_CHAIN = 8;
 const MARKERS = new Set(['$ref', '$rows', '$object']);
@@ -51,7 +51,7 @@ function setOwn(target, key, value) {
 	if (key === '__proto__') Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
 	else target[key] = value;
 }
-const REFERENCE_FIELDS = ['reference', 'topics', 'actions', 'controlConditions', 'inspectionSections', 'limits', 'programReference', 'controlReference', 'strategyReference', 'engine', 'detail', 'completeReference', 'title', 'coverage'];
+const REFERENCE_FIELDS = ['reference', 'topics', 'actions', 'controlConditions', 'inspectionSections', 'limits', 'controlReference', 'strategyReference', 'detail', 'completeReference', 'title', 'coverage'];
 const observationIdentity = observation => typeof observation?.world?.worldId === 'string' && typeof observation?.world?.dimension === 'string'
  ? JSON.stringify([observation.world.worldId, observation.world.dimension, observation.player?.dead === true, observation.continuity?.phase ?? null]) : null;
 
@@ -693,7 +693,7 @@ function presentEventReceipts(value) {
   const items = next[key].map(presentEventReceipts);
   if (items.some((item, index) => item !== next[key][index])) next = { ...next, [key]: items };
  }
- for (const key of ['program', 'result', 'lastResult', 'observation', 'postAction', 'status', 'current', 'replacedAction']) {
+ for (const key of ['result', 'lastResult', 'observation', 'postAction', 'status', 'current', 'replacedAction']) {
   const child = presentEventReceipts(next[key]);
   if (child !== next[key]) next = { ...next, [key]: child };
  }

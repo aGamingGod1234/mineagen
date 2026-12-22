@@ -99,7 +99,7 @@ function cap(text, bytes) {
 	return `${result}…`;
 }
 
-/** Current carried pick wear, including healthy picks, for a mining checkpoint across program replacements. */
+/** Current carried pick wear, including healthy picks. */
 export function picksLine(observation) {
 	const o = observation;
 	if (!live(o) || o.continuity?.rememberedSections?.includes('inventory') || !Array.isArray(o.inventory?.items)) return null;

@@ -72,25 +72,6 @@ test('nested receipts retire their own IDs and invalidation retires handles with
   assert.doesNotMatch(digests.lines().join('\n'), /actionId=/);
 });
 
-test('compacted terminal event preserves exact identity internally and strips it before model presentation', () => {
-  const actionId = `terminal:${'z'.repeat(120)}`;
-  const input = buildNativeEventInput({ ...profile(), currentGoal: 'explore', goalRevision: 0 }, { event: 'program_planning_due', observation: { player: { health: 20 }, lastResult: { actionId, state: 'SUCCEEDED', reasonCode: 'DESTINATION_REACHED' } } });
-  const value = JSON.parse(input.slice(input.indexOf('\n') + 1));
-  assert.equal(value._actionReceipt.actionId, actionId);
-  const digests = new ToolDigests(1);
-  digests.push('startAction', '{}', { actionId, state: 'RUNNING' });
-  digests.noteDelivered(value);
-  digests.push('observe', '{}', {});
-  assert.match(digests.lines().join('\n'), /SUCCEEDED/);
-  assert.doesNotMatch(digests.lines().join('\n'), /RUNNING/);
-  assert.ok(digests.lines().join('\n').includes(actionId));
-  const encoded = encodeNativeEventInput(input);
-  assert.ok(!encoded.includes('_actionReceipt'));
-  const presented = decodeModelFacts(JSON.parse(encoded.slice(encoded.indexOf('\n') + 1)));
-  assert.equal(presented.observation.lastResult.state, 'SUCCEEDED');
-});
-
-
 test('unidentified terminal facts never guess a handle; UNKNOWN_ACTION invalidates only the exact ID', () => {
   const digests = new ToolDigests(2);
   for (const actionId of ['left-open', 'invalid']) digests.push('startAction', '{}', { actionId, state: 'RUNNING' });

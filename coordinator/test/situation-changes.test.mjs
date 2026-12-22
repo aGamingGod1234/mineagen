@@ -237,7 +237,7 @@ test('coordinator: the next existing wake carries a dimension change once, then 
 	} finally { await run.coordinator.stop(); }
 });
 
-test('the wake carries the line beside situation, never on a planning advisory', () => {
+test('the wake carries the line beside situation', () => {
 	const record = { agentId: 'a', currentGoal: 'g', goalRevision: 1 };
 	const payload = (options) => JSON.parse(buildNativeEventInput(record, { observation: observation(), ...options }).split('\n')[1]);
 	const wake = payload({ changed: 'biome plains->desert' });
@@ -245,10 +245,8 @@ test('the wake carries the line beside situation, never on a planning advisory',
 	assert.equal(wake.changed, 'biome plains->desert');
 	assert.deepEqual(Object.keys(wake).slice(Object.keys(wake).indexOf('situation'), Object.keys(wake).indexOf('situation') + 2), ['situation', 'changed']);
 	assert.equal(Object.hasOwn(payload({}), 'changed'), false);
-	assert.equal(Object.hasOwn(payload({ event: 'program_planning_due', changed: 'x' }), 'changed'), false);
 	// The pointer is a bare id: at most 22 bytes for the longest current topic id, with no other change needed.
 	const pointed = payload({ strategy: 'survival' });
 	assert.equal(pointed.strategy, 'survival');
 	assert.equal(Buffer.byteLength(JSON.stringify({ a: 1, strategy: 'survival' })) - Buffer.byteLength(JSON.stringify({ a: 1 })), 22);
-	assert.equal(Object.hasOwn(payload({ event: 'program_planning_due', strategy: 'survival' }), 'strategy'), false);
 });

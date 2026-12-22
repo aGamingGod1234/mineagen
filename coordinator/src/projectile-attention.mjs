@@ -1,4 +1,4 @@
-/** The model gets flight facts once; programs retain every observed rendering field. */
+/** The model gets flight facts once. */
 export function compactProjectileObservation(observation) {
 	const incoming = observation?.player?.incomingProjectiles ?? observation?.incomingProjectiles;
 	if (!Array.isArray(incoming) || incoming.length === 0) return observation;

@@ -91,15 +91,13 @@ export function dependentChain(plan, id) {
 }
 
 /**
- * `since` ({ deaths, dimension?, restarted? }) is measured from when the intent was written. `orders` (a standing-orders
- * summary) is shown as-is and `annotate` lets a shared provenance layer word validity; neither may choose a replacement intent.
+ * `since` ({ deaths, dimension?, restarted? }) is measured from when the intent was written. `annotate` lets a shared provenance layer word validity; neither may choose a replacement intent.
  */
-export function composeContinuityHeader({ goal, intent = null, evidence = null, since = null, progress = null, route = null, stepProgress = null, repeats = null, search = null, hunt = null, options = null, craft = null, known = null, mining = null, light = null, up = null, sleep = null, casting = null, frame = null, tools = null, results = [], running = null, effect = null, orders = null, guardInstalled = undefined, guardCoverage = null, guardThreatsNear = 0, guardThreatsTargeting = 0, annotate = null }) {
+export function composeContinuityHeader({ goal, intent = null, evidence = null, since = null, progress = null, route = null, stepProgress = null, repeats = null, search = null, hunt = null, options = null, craft = null, known = null, mining = null, light = null, up = null, sleep = null, casting = null, frame = null, tools = null, results = [], running = null, effect = null, noGuard = false, guardThreatsNear = 0, guardThreatsTargeting = 0, annotate = null }) {
 	// The event's own goal field carries the goal; the header starts at the intent.
 	if (typeof goal !== 'string' || goal.length === 0) return null;
 	const header = {};
-	if (guardInstalled === false) header.guard = 'none installed' + (guardThreatsNear ? `; threats near: ${Number(guardThreatsNear)}${guardThreatsTargeting ? `, ${guardThreatsTargeting} targeting you` : ''}` : '');
-	else if (typeof guardCoverage === 'string' && guardCoverage.length) header.guard = guardCoverage;
+	if (noGuard) header.guard = 'none installed' + (guardThreatsNear ? `; threats near: ${Number(guardThreatsNear)}${guardThreatsTargeting ? `, ${guardThreatsTargeting} targeting you` : ''}` : '');
 	if (intent !== null) {
 		const chain = evidence?.chain ?? [];
 		header.intent = [`${intent.step}${chain.length ? ` for ${chain.join(' for ')}` : ''}: ${intent.why}`,
@@ -121,7 +119,6 @@ export function composeContinuityHeader({ goal, intent = null, evidence = null, 
 		if (since?.restarted) changes.push('coordinator restarted');
 		if (changes.length) header.since = changes.join('; ');
 	}
-	if (orders !== null && Array.isArray(orders.active) && orders.active.length) header.orders = `${orders.active.join(', ')}${orders.lastFired ? `; last fired ${orders.lastFired}` : ''}`;
 	if (effect !== null) header.effect = effect;
 	const failure = unresolvedFailure(results, running);
 	if (failure !== null) header.failure = failure.text;

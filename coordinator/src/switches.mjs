@@ -232,10 +232,6 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'clock.thinkFreeze', env: 'MINEAGEN_THINK_FREEZE', side: 'coordinator', default: false, parser: ON_WORD, status: 'diagnostic',
 		reason: 'Measurement arm: freezes the world (/tick freeze over RCON) while the model thinks and the body stands idle, to see how much play the model\'s thinking costs. In 31 audited games the body waited on the model for 12.5% of play (180 min) and 17.6% (55 min). Kept as a measuring tool. Its test ran on 10 Dec from a lit-portal save: in 4 games and 5 matched pairs the body stood idle for 0.4 to 1.4% of game time with it on, no freeze lasted over 8.5 s and no game ended frozen. The Nether was reached in 1 of 5 with it and 2 of 5 without, too few to show a difference.',
 		readers: ['coordinator/src/think-freeze.mjs thinkFreezeEnabled (once at start)'] }),
-	// coordinator/src/native-minecraft-tools.mjs programToolsOffered(environment): per call.
-	entry({ name: 'tools.program', env: 'MINEAGEN_PROGRAM_TOOLS', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
-		reason: 'Rounds 4-6 called runProgram 21 times in 7,653 calls and the 22 Nov checkpoint round made 27 program-tool calls in 25,038, so the six program tools leave the tool list unless on (#145).',
-		readers: ['coordinator/src/native-minecraft-tools.mjs programToolsOffered (per call)'] }),
 	entry({ name: 'turns.paceEmpty', env: 'MINEAGEN_PACE_EMPTY_TURNS', side: 'coordinator', default: false, parser: ON_EXACT, status: 'default-off',
 		reason: 'Repeated silence near lava used hundreds of idle turns. Check for delayed orders before enabling slower retries.',
 		readers: ['coordinator/src/dynamic-main.mjs createDynamicCoordinator (at startup)'] }),

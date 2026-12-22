@@ -550,7 +550,7 @@ test('native lookAround holds an action lease and acting state across its camera
 	} finally { await run.coordinator.stop(); }
 });
 
-test('native programs and asynchronous action tools acquire body leases while frontier queries stay read-only', async () => {
+test('asynchronous action tools acquire body leases while frontier queries stay read-only', async () => {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
 	const bridge = new FakeBridge();
@@ -580,7 +580,7 @@ test('native programs and asynchronous action tools acquire body leases while fr
 		}
 		if (type === 'inspection_request' && currentTool === 'explore_frontier') {
 			assert.equal(registry.get(agentId).state, DynamicAgentState.PLANNING);
-			assert.equal(leases.filter(({ kind }) => kind === 'action').length, 4);
+			assert.equal(leases.filter(({ kind }) => kind === 'action').length, 3);
 		}
 	};
 	planner.requestNativeTurn = async (request) => {
@@ -596,8 +596,6 @@ test('native programs and asynchronous action tools acquire body leases while fr
 		const handle = await execute({ kind: 'start_action', actionType: 'wait', arguments: { durationMs: 1000 } });
 		assert.equal(handle.state, 'RUNNING');
 		await execute({ kind: 'replace_action', actionId: handle.actionId, goalRevision: 1, actionType: 'wait', arguments: { durationMs: 1 } });
-		const program = await execute({ kind: 'run_program', source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1);' });
-		assert.equal(program.reasonCode, 'PROGRAM_EXHAUSTED');
 		await execute({ kind: 'explore_frontier', arguments: {} });
 		done = true;
 		return { status: 'completed', toolCalls: call };
@@ -612,11 +610,9 @@ test('native programs and asynchronous action tools acquire body leases while fr
 		catch (error) { throw new Error(JSON.stringify({ currentTool, dispatched, messages: bridge.sent.slice(-4) }), { cause: error }); }
 		assert.equal(bridge.sent.some(({ type }) => type === 'agent_error'), false, JSON.stringify(bridge.sent.filter(({ type }) => type === 'agent_error')));
 		assert.deepEqual(errors, []);
-		assert.deepEqual(dispatched, ['start_action', 'replace_action', 'run_program']);
+		assert.deepEqual(dispatched, ['start_action', 'replace_action']);
 		const actionLeases = leases.filter(({ kind }) => kind === 'action');
-		assert.equal(actionLeases.length, 4, 'detached action ownership survives its tool-call lease');
-		assert.equal(leases.filter(({ kind }) => kind === 'program').length, 1);
-		assert.equal(released.includes(leases.find(({ kind }) => kind === 'program')), true);
+		assert.equal(actionLeases.length, 3, 'detached action ownership survives its tool-call lease');
 		for (const lease of actionLeases) assert.equal(released.filter((token) => token === lease).length, 1);
 	} finally { await run.coordinator.stop(); }
 });

@@ -66,7 +66,7 @@
  *       "lastSummary": "..." | null,           // optional recovery summary a post-reset session receives (v1.1)
  *       "goalSpec": { ... } | null,            // optional recorded goal spec (predicate) for the task
  *       "taskPlan": { "steps": [...] } | null, // optional: the model-authored plan (taskPlan replace payload)
- *       "reflexes": [ { "id": "...", "when": {}, "do": {} } ], // optional prior live-authored rules; production runProgram setup
+ *       "reflexes": [ { "id": "...", "when": {}, "do": {} } ], // optional prior live-authored rules; production reflexes setup
  *       "intent": { "step": "...", ... } | null,   // optional: the model-authored working intent (taskPlan intent)
  *       "continuity": { ... } | null,          // optional, informational only: the recorded `now` header. Never
  *                                              // sent; the renderer recomputes it from plan/intent/results.

@@ -1,16 +1,13 @@
 // Wake input: builds the event input the model reads on each wake and compacts it to its byte budget (moved from dynamic-main.mjs).
 import { workNotices } from './work-notices.mjs';
 import { visibleObservation, visibleHealing, visibleEntity, visibleMenu } from './player-visible-facts.mjs';
-import { isFailureResult, withFailureSchema } from './failure-schema.mjs';
-import { compactStandingOrder } from './standing-orders.mjs';
+import { isFailureResult } from './failure-schema.mjs';
 import { presentEventHealing, presentEventObservation } from './event-observation-presentation.mjs';
-import { boundedResourceSightings } from './resource-sightings.mjs';
 import { compactProjectileObservation } from './projectile-attention.mjs';
 import { encodeModelFacts, withoutHeardSoundEvents } from './model-fact-encoding.mjs';
 import { NEW_CONTEXT_EVENT_INSTRUCTION, ROUTINE_NEW_CONTEXT_EVENT_INSTRUCTION } from './native-event-instructions.mjs';
 import { respawnLead } from './respawn-recovery.mjs';
 import { withToolWear } from './resource-facts.mjs';
-import { PLANNING_TAIL_NOTE } from './native-tool-runtime.mjs';
 import { situationFacts } from './situation-facts.mjs';
 import { combatFacts } from './combat-facts.mjs';
 import { leanInputEnabled } from './lean-input.mjs';
@@ -21,21 +18,17 @@ import { nightFor } from './night-cover.mjs';
 import { provenance } from './fact-provenance.mjs';
 import { dangerGlance } from './danger-glance.mjs';
 import { asArray, hudFacts, inHazardContact, LAVA_FLOW_TRIGGER, lavaFlowLine } from './observation-facts.mjs';
-import { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION, compactHealingForEvent, DANGER_DECISION_TRIGGERS, dangerDecisionInstruction, dangerFactLine, FIRE_CONTACT_INSTRUCTION, HAZARD_CONTACT_INSTRUCTION, HEALING_EVENT_TRIGGERS, healingFacts, lowEligibleBody, nativeSteerInterruption, NO_TASK_DANGER_INSTRUCTION, NO_TASK_HEAL_INSTRUCTION, survivalFactLine, TASK_HEAL_INSTRUCTION, threatOutlook } from './danger-lines.mjs';
+import { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION, compactHealingForEvent, DANGER_DECISION_TRIGGERS, dangerFactLine, FIRE_CONTACT_INSTRUCTION, HAZARD_CONTACT_INSTRUCTION, HEALING_EVENT_TRIGGERS, healingFacts, lowEligibleBody, nativeSteerInterruption, NO_TASK_DANGER_INSTRUCTION, NO_TASK_HEAL_INSTRUCTION, survivalFactLine, TASK_HEAL_INSTRUCTION, threatOutlook } from './danger-lines.mjs';
 
-const PLANNING_EVENT_INSTRUCTION = 'Planning due soon; prepare the next intention while the current routine runs. Advisory: no pending decisionId needed. Use current programVersion and timing; do not blindly renew or cancel the program.';
 
 // An owed event the model has not seen yet (mergedEvents) keeps its own facts: what happened to the body and what the
-// action or program reported. Its copy of the world (blocks, mobs, inventory, landmarks) is left out: the wake's own
+// action reported. Its copy of the world (blocks, mobs, inventory, landmarks) is left out: the wake's own
 // observation is always the newest, and in a long step 86 owed copies made one wake 1 MB.
 const HISTORICAL_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'player', 'perception', 'currentAction', 'lastResult', 'toolBroke',
 	'death', 'deathScreen', 'recovery', 'failureClass', 'stoppedOrder'];
-// Older failed receipts an owed program result re-attaches, beside its newest 8 receipts; the rest are counted.
-const MAX_HISTORY_FAILED_RECEIPTS = 8;
 // Wake bytes reserved for the oldest unread message: the longest text the protocol admits (MAX_CONVERSATION_LENGTH code
 // points), JSON-escaped, with its sender fields fits well inside. A chat line is a few hundred bytes.
 const OLDEST_MESSAGE_ALLOWANCE_BYTES = 8_192;
-const FAILED_RECEIPT_STATES = new Set(['FAILED', 'TIMED_OUT', 'REJECTED', 'CANCELLED']);
 // The wake's own sample is the newest on every path but one: a steer that failed after newer wakes were queued is merged
 // back on top of them. An owed event newer than the wake's own sample, or one that cannot be ordered, keeps its world.
 // Each sample's own timestamp decides first (a merge can pair one request's sequence with another's sample); sequences
@@ -55,7 +48,7 @@ function newestFirst(entry, eventSequence, observation) {
 // by a later shortened entry is folded into the row of the entry that listed it first.
 export const MAX_OWED_EVENT_BYTES = 16_384;
 // job: a background obtain or find's end or stop, whose result (already capped, skill-jobs.mjs) no later wake repeats.
-const OWED_CORE_KEYS = ['event', 'trigger', 'eventSequence', 'notice', 'danger', 'dangerSinceLastUpdate', 'threatOutlook', 'healing', 'program', 'job'];
+const OWED_CORE_KEYS = ['event', 'trigger', 'eventSequence', 'notice', 'danger', 'dangerSinceLastUpdate', 'threatOutlook', 'healing', 'job'];
 const OWED_CORE_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'lastResult', 'toolBroke', 'death', 'deathScreen', 'recovery', 'failureClass', 'stoppedOrder', 'world'];
 const OWED_DANGER_KEYS = ['combat', 'noRuleFor'];
 const OWED_THREAT_KEYS = ['threats', 'threatsOmitted'];
@@ -155,13 +148,13 @@ function historicalObservation(observation) {
 	return kept;
 }
 
-export function buildNativeEventInput(record, { event, trigger, programId, status, result, job = null, mergedEvents, resourceSightings: queuedResourceSightings, planningLeadMs, eventSequence, taskMemory = null, progress = null, goalNow = null, doing = null, skillFits = null, continuity = null, dangerSummary = null, movementLoop = false, observation = {}, conversation = { mode: 'unread', baseSequence: -1, nextSequence: -1, entries: [] }, conversationOnly = false, awaitingConfirmation = false, confirmationFacts = null, dangerWake = false, selfCareWake = false, healing = null, newContext = false, changed = null, strategy = null, contexts = null, uncovered = null, runningActionStart = null, runningAction = null, actionReceipt = observation.lastResult, ownPours = [] } = {}) {
+export function buildNativeEventInput(record, { event, trigger, job = null, mergedEvents, eventSequence, taskMemory = null, progress = null, goalNow = null, doing = null, skillFits = null, continuity = null, dangerSummary = null, movementLoop = false, observation = {}, conversation = { mode: 'unread', baseSequence: -1, nextSequence: -1, entries: [] }, conversationOnly = false, awaitingConfirmation = false, confirmationFacts = null, dangerWake = false, selfCareWake = false, healing = null, newContext = false, changed = null, strategy = null, contexts = null, uncovered = null, runningActionStart = null, runningAction = null, actionReceipt = observation.lastResult, ownPours = [] } = {}) {
 	const eventName = typeof event === 'string' && event.length > 0 ? event : event?.event;
 	const normalizedEvent = typeof eventName === 'string' && eventName.length > 0 ? eventName : 'observation';
-	const notice = normalizedEvent === 'program_planning_due' || conversationOnly === true ? [] : workNotices(observation, actionReceipt);
+	const notice = conversationOnly === true ? [] : workNotices(observation, actionReceipt);
 	// Read before presentation copies the observation: the drop clock rides on recovery as a non-enumerable field.
 	const respawnRecovery = trigger === 'respawn' && conversationOnly !== true ? respawnLead(observation.recovery ?? null, observation) : null;
-	observation = presentEventObservation(compactProjectileObservation(observation), { inventoryLimit: normalizedEvent === 'program_planning_due' ? 8 : 32 });
+	observation = presentEventObservation(compactProjectileObservation(observation), { inventoryLimit: 32 });
 	let header = continuity !== null && typeof continuity === 'object' ? continuity : null;
 	// The needed-ore wake (dynamic-main.mjs) leads with its line instead of carrying it in now: ore-lead rooms round 1, the
 	// line last in now under the routine header was let run in 6 of 6 wakes, each turn ending in about 1 s with no call.
@@ -170,8 +163,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	// The header's unresolved failure already states this result; the observation keeps only its replaceable handle.
 	const lastResultInHeader = header?.failure !== undefined && typeof observation.lastResult?.actionId === 'string' && observation.lastResult.state !== 'SUCCEEDED'
 		&& header.failure.startsWith(`${observation.lastResult.actionType} ${observation.lastResult.reasonCode}`);
-	const eventPlanningLeadMs = status?.planningLeadMs ?? planningLeadMs ?? event?.planningLeadMs;
-	// The model reads wear as usesLeft; programs keep the raw damage facts.
+	// The model reads wear as usesLeft.
 	const inventorySource = asArray(withToolWear(observation.inventory)?.items);
 	const itemSource = asArray(observation.items);
 	const entitySource = asArray(observation.entities).filter((entity) => entity?.type !== 'minecraft:item').map(visibleEntity);
@@ -179,17 +171,16 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	const landmarkSource = Array.isArray(observation.landmarks) ? observation.landmarks : null;
 	const nearbyContainerSource = Array.isArray(observation.nearbyContainers) ? observation.nearbyContainers : null;
 	const optionSource = Array.isArray(observation.options) ? observation.options : null;
-	const dangerTrigger = normalizedEvent === 'program_attention' ? status?.decision?.trigger ?? trigger : trigger;
 	// A danger wake is read for one decision (fight, flee, cover, eat): it carries the facts for that decision and leaves
 	// world detail (tag lists, distant landmarks, routine sounds, hit boxes) to observe/inspect (audit 2026-11-01 #9).
-	const leanDanger = normalizedEvent !== 'program_planning_due' && isLeanDangerWake({ trigger: dangerTrigger, status, observation, conversationOnly, dangerWake });
+	const leanDanger = isLeanDangerWake({ trigger, observation, conversationOnly, dangerWake });
 	const inventoryRows = boundedEventArray(leanDanger ? inventorySource.map(leanDangerItemTags) : inventorySource, 32);
 	const itemRows = boundedEventArray(leanDanger ? itemSource.map(leanDangerItemTags) : itemSource, 16);
 	// Hostile or hunting mobs (including ones only heard behind the agent) survive the nearest-16 cut.
 	const entityRows = boundedEventArray(leanDanger ? entitySource.map(leanDangerEntity) : entitySource, 16, isHazardousEventFact);
 	// Pay for landing/burn danger facts with terrain detail. The full observation stays
 	// queryable; coverage below names the omitted rows, and threat/inventory detail keeps its existing budget.
-	const burningOrContact = (DANGER_DECISION_TRIGGERS.has(dangerTrigger) || dangerTrigger === 'low_health')
+	const burningOrContact = (DANGER_DECISION_TRIGGERS.has(trigger) || trigger === 'low_health')
 		&& (inHazardContact(observation.player) || burnFacts(observation.player) !== null);
 	const blockRows = boundedEventArray(leanDanger ? blockSource.map(leanDangerBlockTags) : blockSource, burningOrContact ? 12 : 32,
 		burningOrContact ? row => isHazardousEventFact(row) || row?.blockId === 'minecraft:water' : isHazardousEventFact);
@@ -261,17 +252,14 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 			entries: unreadEntries,
 			omittedEntries: 0,
 		};
-	const isPlanningDue = normalizedEvent === 'program_planning_due';
-	// A program's attention event names the program, so the decision carries the trigger that raised it.
-	const effectiveTrigger = status?.decision?.trigger ?? trigger;
 	// Burning damage (lava contact often classifies as damage) carries the burn and food facts too.
-	const healingTrigger = HEALING_EVENT_TRIGGERS.has(effectiveTrigger) || effectiveTrigger === 'damage' && burnFacts(observation.player) !== null;
-	const hazardContact = !isPlanningDue && inHazardContact(observation.player);
-	const residualBurn = !isPlanningDue && !hazardContact && (observation.player?.onFire === true || burnFacts(observation.player) !== null);
-	const needsFoodFacts = !isPlanningDue && (Number.isFinite(observation.player?.foodLevel) && observation.player.foodLevel <= 6 || lowEligibleBody(observation.player, 8, 0.4));
+	const healingTrigger = HEALING_EVENT_TRIGGERS.has(trigger) || trigger === 'damage' && burnFacts(observation.player) !== null;
+	const hazardContact = inHazardContact(observation.player);
+	const residualBurn = !hazardContact && (observation.player?.onFire === true || burnFacts(observation.player) !== null);
+	const needsFoodFacts = (Number.isFinite(observation.player?.foodLevel) && observation.player.foodLevel <= 6 || lowEligibleBody(observation.player, 8, 0.4));
 	const healingSource = healing ?? ((healingTrigger || needsFoodFacts || residualBurn) && Number.isFinite(observation.player?.health) ? healingFacts(observation) : null);
 	const eventHealing = presentEventHealing(visibleHealing(compactHealingForEvent(healingSource, hazardContact), compactObservation.player));
-	const outlook = isPlanningDue ? null : threatOutlook(observation);
+	const outlook = threatOutlook(observation);
 	const hud = hudFacts(compactObservation.player, compactObservation.world, observation.interaction?.menu);
 	// Move only facts present in the lead sections; runtime observations and tool results retain their full shapes.
 	if (hud !== null) {
@@ -284,70 +272,47 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 		if (hud.menuId !== undefined) delete compactObservation.interaction.menu.menuId;
 		if (hud.sky !== undefined) delete compactObservation.world.dayPhase;
 	}
-	const situation = isPlanningDue ? null : situationFacts(observation);
+	const situation = situationFacts(observation);
 	// The side glance is stated once, in the danger line; the raw rows stay in the stored observation.
-	const glance = isPlanningDue || conversationOnly === true ? null : dangerGlance(visibleObservation(observation).player);
+	const glance = conversationOnly === true ? null : dangerGlance(visibleObservation(observation).player);
 	delete compactObservation.player.edges;
-	const combat = isPlanningDue ? null : combatFacts(observation, { lean: leanInputEnabled(), ownPours });
+	const combat = combatFacts(observation, { lean: leanInputEnabled(), ownPours });
 	// Only the wake that first reports a dimension change: what the arrival spot shows before the first step.
-	const arrival = isPlanningDue || !reportsDimensionChange(changed) ? null : arrivalFacts(observation);
-	const pendingResourceSightings = boundedResourceSightings(record, queuedResourceSightings, status?.decision?.resourceSightings, result?.resourceSightings);
-	const sightingClock = { observedAtEpochMs: compactObservation.observedAtEpochMs };
-	const resourceSightings = historicalResourceSightings(pendingResourceSightings, compactObservation, sightingClock);
-	const decision = status?.decision == null ? undefined : (({ resourceSightings, ...rest }) => rest)(status.decision);
+	const arrival = !reportsDimensionChange(changed) ? null : arrivalFacts(observation);
 	const payload = {
 		event: normalizedEvent,
 		...(mergedEvents === undefined ? {} : { mergedEvents: mergedEvents.map((entry) => {
 			const input = buildNativeEventInput(record, entry);
 			const { goal, goalSpec, goalRevision, mode, conversation, ...facts } = JSON.parse(input.slice(input.indexOf('\n') + 1));
-			if (facts.program?.decision != null) {
-				delete facts.program.decision.request;
-				facts.program.decision.historical = true;
-			}
-			if (facts.program?.result !== undefined && entry.result !== undefined) {
-				// Each owed program failure owns its receipts, including failures older than the usual receipt tail.
-				for (const key of ['failure', 'message']) {
-					if (entry.result[key] !== undefined) facts.program.result[key] = entry.result[key];
-				}
-				if (entry.result.receipts !== undefined) {
-					const rows = entry.result.receipts;
-					const olderFailed = rows.slice(0, Math.max(0, rows.length - 8)).filter((receipt) => FAILED_RECEIPT_STATES.has(receipt.state)).slice(-MAX_HISTORY_FAILED_RECEIPTS);
-					facts.program.result.receipts = [...olderFailed, ...rows.slice(-8)];
-					facts.program.result.omittedReceipts = (entry.result.omittedReceipts ?? 0) + rows.length - facts.program.result.receipts.length;
-				}
-			}
 			if (facts.observation != null && typeof facts.observation === 'object' && newestFirst(entry, eventSequence, observation)) facts.observation = historicalObservation(facts.observation);
 			return facts;
 		}) }),
-		trigger: typeof trigger === 'string' && trigger.length > 0 ? trigger : (isPlanningDue ? normalizedEvent : 'observation'),
+		trigger: typeof trigger === 'string' && trigger.length > 0 ? trigger : 'observation',
 		...(movementLoop && trigger !== 'movement_loop' ? { movementLoop: true } : {}),
 		...(typeof doing === 'string' && doing.length > 0 ? { doing } : {}),
 		// The plan's counted needs (have/need) and the step being worked, then the dangers around the body, lead every wake.
-		...(typeof goalNow === 'string' && goalNow.length > 0 && !isPlanningDue && conversationOnly !== true ? { goalNow } : {}),
+		...(typeof goalNow === 'string' && goalNow.length > 0 && conversationOnly !== true ? { goalNow } : {}),
 		// A goal skill whose preconditions hold now, beside the counts it serves (skill-fits.mjs).
-		...(typeof skillFits === 'string' && skillFits.length > 0 && !isPlanningDue && conversationOnly !== true ? { skillFits } : {}),
+		...(typeof skillFits === 'string' && skillFits.length > 0 && conversationOnly !== true ? { skillFits } : {}),
 		...(notice.length ? { notice } : {}),
 		...(glance === null ? {} : { danger: glance }),
-		// Danger and body/program ownership lead, then the working intent (now), then changed facts.
+		// Danger leads, then the working intent (now), then changed facts.
 		...(hud === null ? {} : { hud }),
 		// Repeated hits folded since the last update, so one steer carries what several used to.
 		...(dangerSummary === null || dangerSummary === undefined ? {} : { dangerSinceLastUpdate: dangerSummary }),
 		...(eventHealing === null || eventHealing === undefined ? {} : { healing: eventHealing }),
 		...(outlook === null ? {} : { threatOutlook: outlook }),
 		// Dangerous contexts just entered: each danger there and the armed rule that senses it, or the reflex vocabulary that could.
-		...(Array.isArray(contexts) && contexts.length > 0 && !isPlanningDue ? { contexts } : {}),
+		...(Array.isArray(contexts) && contexts.length > 0 ? { contexts } : {}),
 		// Danger wakes: current dangers no armed rule senses.
-		...(Array.isArray(uncovered) && uncovered.length > 0 && !isPlanningDue && (DANGER_DECISION_TRIGGERS.has(dangerTrigger) || dangerTrigger === 'low_health') ? { noRuleFor: uncovered } : {}),
-		...(programId === undefined ? {} : { program: { programId,
-			...(status === undefined ? {} : { state: status.state, engineState: status.engineState, programVersion: status.programVersion, deadlineEpochMs: status.deadlineEpochMs, planningLeadMs: status.planningLeadMs ?? eventPlanningLeadMs, planningBasis: status.planningBasis, ...(isPlanningDue ? { next: PLANNING_TAIL_NOTE } : {}), timing: status.timing, decision, pendingSuccessor: status.pendingSuccessor, ...(status.standingOrder == null ? {} : { standingOrder: compactStandingOrder(status.standingOrder) }) }),
-			...(result === undefined ? {} : { result: { state: result.state, reasonCode: result.reasonCode, ...(typeof result.summary === 'string' ? { summary: result.summary } : {}), ...(isFailureResult(result) ? { failure: withFailureSchema(result).failure } : {}), ...(result.standingOrder == null ? {} : { standingOrder: compactStandingOrder(result.standingOrder) }), actions: result.actions, actionsSucceeded: result.actionsSucceeded, actionsFailed: result.actionsFailed, timing: result.timing, freshness: result.freshness, programVersion: result.programVersion, queueId: result.queueId, predecessorProgramId: result.predecessorProgramId, discardedSuccessor: result.discardedSuccessor, receipts: result.receipts?.slice(-8).map(wakeReceipt), omittedReceipts: Math.max(0, (result.receipts?.length ?? 0) - 8) + (result.omittedReceipts ?? 0) } }) } }),
+		...(Array.isArray(uncovered) && uncovered.length > 0 && (DANGER_DECISION_TRIGGERS.has(trigger) || trigger === 'low_health') ? { noRuleFor: uncovered } : {}),
 		// A background obtain or find's end, with its own result, or a stop it went on past (skill-jobs.mjs).
 		...(job === null || typeof job !== 'object' ? {} : { job }),
 		...(header === null ? {} : { now: header }),
 		...(situation === null ? {} : { situation }),
-		...(typeof changed === 'string' && !isPlanningDue ? { [SITUATION_CHANGED_FIELD]: changed } : {}),
+		...(typeof changed === 'string' ? { [SITUATION_CHANGED_FIELD]: changed } : {}),
 		...(arrival === null ? {} : { arrival }),
-		...(typeof strategy === 'string' && !isPlanningDue ? { [STRATEGY_POINTER_FIELD]: strategy } : {}),
+		...(typeof strategy === 'string' ? { [STRATEGY_POINTER_FIELD]: strategy } : {}),
 		...(progress === null || header !== null ? {} : { progress }),
 		...(combat === null ? {} : { combat }),
 		// The goal and event instruction already state task ownership; HUD wakes need no duplicate mode label.
@@ -358,8 +323,7 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 		...(awaitingConfirmation ? { completion: { state: 'AWAITING_OPERATOR_CONFIRMATION', factsAtFinish: confirmationFacts ?? [] } } : {}),
 		...(taskMemory === null ? {} : { taskMemory: presentTaskMemory(taskMemory, record?.agentId) }),
 		...(eventSequence === undefined ? {} : { eventSequence }),
-		...(resourceSightings.length === 0 ? {} : { resourceSightings }),
-		observation: isPlanningDue ? compactPlanningDueObservation(compactObservation) : compactObservation,
+		observation: compactObservation,
 		conversation: unreadConversation,
 	};
 	if (payload.mergedEvents !== undefined) payload.mergedEvents = fitOwedEvents(mergedEvents, payload.mergedEvents);
@@ -383,28 +347,24 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 			if (!Array.isArray(compactObservation[section])) continue;
 			compactObservation[section] = compactObservation[section].map(({ appearance, ...facts }) => facts);
 		}
-		payload.observation = isPlanningDue ? compactPlanningDueObservation(compactObservation) : compactObservation;
+		payload.observation = compactObservation;
 	}
-	let json = fitResourceSightings(payload, eventBudgetBytes);
+	let json = JSON.stringify(payload);
 	if (Buffer.byteLength(json, 'utf8') > eventBudgetBytes) {
 		const overflowObservation = compactEventObservationForBudget(compactObservation);
 		const overflowConversation = { ...unreadConversation, entries: [...unreadConversation.entries] };
 		const overflowPayload = {
 			...payload,
-			observation: isPlanningDue ? compactPlanningDueObservation(overflowObservation) : overflowObservation,
+			observation: overflowObservation,
 			conversation: overflowConversation,
 		};
-		const overflowSightings = historicalResourceSightings(pendingResourceSightings, overflowPayload.observation, sightingClock);
-		overflowPayload.resourceSightings = overflowSightings.length === 0 ? undefined : overflowSightings;
-		json = fitResourceSightings(overflowPayload, eventBudgetBytes);
+		json = JSON.stringify(overflowPayload);
 		// Player messages outrank optional context. If the compacted event still leaves
 		// no room for the oldest unread message, fall back to core facts instead of
 		// failing every later turn with the same oversized context.
 		if (unreadConversation.entries.length > 0 && !fitsWithOldestMessage(overflowPayload, eventBudgetBytes)) {
 			Object.assign(overflowPayload, minimalEventContext(overflowPayload));
-			const minimalSightings = historicalResourceSightings(pendingResourceSightings, overflowPayload.observation, sightingClock);
-			overflowPayload.resourceSightings = minimalSightings.length === 0 ? undefined : minimalSightings;
-			json = fitResourceSightings(overflowPayload, eventBudgetBytes);
+			json = JSON.stringify(overflowPayload);
 		}
 		// Protect the oldest unread instructions. Later messages stay unread and
 		// are delivered by a following turn, never acknowledged via a skipped tail.
@@ -424,14 +384,11 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 		json = JSON.stringify(retainedPayload);
 	}
 	json = withItemDefaults(json);
-	// Urgent program decisions get a factual danger line; fight_target and flee_from can run while the program
-	// pauses or awaits an explicit decision, so the threat line says so instead of ordering a response.
-	const dangerDecision = !isPlanningDue && status?.decision?.priority === 'urgent' && DANGER_DECISION_TRIGGERS.has(status.decision.trigger);
-	const dangerLine = isPlanningDue || conversationOnly === true ? null : effectiveTrigger === DRAGON_PERCHED_TRIGGER
-		? `${dragonPerchLine(observation)}${status?.decision ? ' Answer program decisions.' : ''}`
-		: effectiveTrigger === LAVA_FLOW_TRIGGER ? lavaFlowLine(observation)
-		: dangerFactLine(effectiveTrigger, visibleObservation(observation).player);
-	const survivalLine = isPlanningDue || conversationOnly === true || effectiveTrigger === 'low_health_food' ? null : survivalFactLine(observation, { newContext });
+	const dangerLine = conversationOnly === true ? null : trigger === DRAGON_PERCHED_TRIGGER
+		? dragonPerchLine(observation)
+		: trigger === LAVA_FLOW_TRIGGER ? lavaFlowLine(observation)
+		: dangerFactLine(trigger, visibleObservation(observation).player);
+	const survivalLine = conversationOnly === true || trigger === 'low_health_food' ? null : survivalFactLine(observation, { newContext });
 	const burningInstruction = observation.player?.harm?.waterEvaporates === true || observation.world?.dimension === 'minecraft:the_nether'
 		? BURNING_INSTRUCTION.replace('Water/rain extinguish;', 'Water evaporates here;') : BURNING_INSTRUCTION;
 	let instruction = conversationOnly === true && dangerWake === true
@@ -440,36 +397,32 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 		? NO_TASK_HEAL_INSTRUCTION
 		: conversationOnly === true
 		? 'Player conversation. You have no active task. Only operator:true messages are tasks: if one asks you to do something, call takeTask (it defaults to the sender\'s words; use resume:true to continue a paused task), then end this turn; your task turn starts at once with every tool. Otherwise reply with say.'
-		: isPlanningDue
-		? PLANNING_EVENT_INSTRUCTION
 		: hazardContact
-			? `${observation.player?.hazard === 'fire' && observation.player?.inLava !== true ? FIRE_CONTACT_INSTRUCTION : HAZARD_CONTACT_INSTRUCTION}${dangerDecision ? ' Respond to the program after.' : ''}`
+			? (observation.player?.hazard === 'fire' && observation.player?.inLava !== true ? FIRE_CONTACT_INSTRUCTION : HAZARD_CONTACT_INSTRUCTION)
 		: residualBurn
-			? `${burningInstruction}${dangerDecision ? ' Respond to the program after.' : ''}`
+			? burningInstruction
 		: dangerLine !== null
-			? `${dangerLine}${dangerDecision ? ' Facts below are fresh; the program awaits your reply.' : ''}`
+			? dangerLine
 		: survivalLine !== null
-			? `${survivalLine}${status?.decision ? ' Respond to the pending program decision after the immediate defense.' : ''}`
-		: dangerDecision
-			? dangerDecisionInstruction(status.decision.trigger)
+			? survivalLine
 			: awaitingConfirmation === true
 				? AWAITING_CONFIRMATION_EVENT_INSTRUCTION
-				: effectiveTrigger === 'low_health_food'
+				: trigger === 'low_health_food'
 					? TASK_HEAL_INSTRUCTION
 					// Danger keeps its own wake; the assessment stays pending for the next event (see #pendingAssessment).
-					: newContext === true && !DANGER_DECISION_TRIGGERS.has(effectiveTrigger)
+					: newContext === true && !DANGER_DECISION_TRIGGERS.has(trigger)
 						? NEW_CONTEXT_EVENT_INSTRUCTION
-						: status?.decision ? GENERIC_UPDATE_INSTRUCTION : GENERIC_FACTS_INSTRUCTION;
-	if (oreLead !== null) instruction = instruction === GENERIC_UPDATE_INSTRUCTION || instruction === GENERIC_FACTS_INSTRUCTION
-		? `Needed ore on your way: ${oreLead}${status?.decision ? ' Answer program decisions.' : ''}` : `${instruction} Needed ore on your way: ${oreLead}`;
+						: GENERIC_FACTS_INSTRUCTION;
+	if (oreLead !== null) instruction = instruction === GENERIC_FACTS_INSTRUCTION
+		? `Needed ore on your way: ${oreLead}` : `${instruction} Needed ore on your way: ${oreLead}`;
 	// Danger and hazard lines stay as they are; the contexts field still rides on those wakes.
-	if (Array.isArray(contexts) && contexts.length > 0 && !conversationOnly && !isPlanningDue && !hazardContact && !residualBurn && dangerLine === null && !dangerDecision && !DANGER_DECISION_TRIGGERS.has(effectiveTrigger)) {
+	if (Array.isArray(contexts) && contexts.length > 0 && !conversationOnly && !hazardContact && !residualBurn && dangerLine === null && !DANGER_DECISION_TRIGGERS.has(trigger)) {
 		const entered = contexts.map((row) => row.entered).join(', ');
 		// From-scratch games 22 Nov: 10 of 14 deaths were unarmoured bodies out on the surface at night; the wake listed the
 		// dangers but never the cover a player takes.
 		const cover = contexts.some((row) => row.lasts === 'night') && nightFor(observation) === 'night' ? ` ${NIGHT_COVER_LINE}` : '';
-		instruction = instruction === GENERIC_UPDATE_INSTRUCTION || instruction === GENERIC_FACTS_INSTRUCTION
-			? `Live Minecraft event: entered ${entered}. contexts lists each danger there and which armed reflex senses it.${cover}${status?.decision ? ' Answer program decisions.' : ''}`
+		instruction = instruction === GENERIC_FACTS_INSTRUCTION
+			? `Live Minecraft event: entered ${entered}. contexts lists each danger there and which armed reflex senses it.${cover}`
 			: `${instruction} Entered ${entered}: contexts lists its dangers and armed reflexes.${cover}`;
 	}
 	// Respawn wakes 2026-10-23: after 35 End deaths and the Nether deaths the model rebuilt from nothing beside the
@@ -477,9 +430,9 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 	if (respawnRecovery !== null && instruction.startsWith(NEW_CONTEXT_EVENT_INSTRUCTION)) {
 		instruction = `${NEW_CONTEXT_EVENT_INSTRUCTION} ${respawnRecovery}${instruction.slice(NEW_CONTEXT_EVENT_INSTRUCTION.length)}`;
 	}
-	if (!conversationOnly && !isPlanningDue && !awaitingConfirmation) {
-		const recovery = failureRecoveryInstruction(observation, status, header?.failure);
-		if ((instruction === GENERIC_UPDATE_INSTRUCTION || instruction === GENERIC_FACTS_INSTRUCTION) && recovery !== null) instruction = recovery;
+	if (!conversationOnly && !awaitingConfirmation) {
+		const recovery = failureRecoveryInstruction(observation, header?.failure);
+		if (instruction === GENERIC_FACTS_INSTRUCTION && recovery !== null) instruction = recovery;
 		const menu = observation.interaction?.menu;
 		const player = visibleObservation(observation).player;
 		// An open container can coexist with danger before its next threshold-crossing event.
@@ -487,10 +440,10 @@ export function buildNativeEventInput(record, { event, trigger, programId, statu
 			&& (player?.underWater === true || player?.onFire === true || player?.inLava === true
 				|| player?.suffocating === true || player?.lastAttacker != null || player?.threats?.length > 0)) {
 			const response = player.underWater === true ? 'get air' : inHazardContact(player) ? 'move horizontally out of fire/lava' : 'defend or escape';
-			instruction = `Danger with ${menu.type} open. Use one sequence: menu_close (menuId:"${menu.type}"), then ${response}. Closing alone gives no protection.${status?.decision ? ' Respond to the pending program decision after.' : ''}`;
+			instruction = `Danger with ${menu.type} open. Use one sequence: menu_close (menuId:"${menu.type}"), then ${response}. Closing alone gives no protection.`;
 		}
 	}
-	if (!conversationOnly && !isPlanningDue) {
+	if (!conversationOnly) {
 		const dead = deathInstruction(normalizedEvent, observation, taskMemory, record?.name);
 		if (dead !== null) instruction = dead;
 	}
@@ -546,18 +499,14 @@ function compactRoutineCoverage(observation) {
 }
 
 export function compactEventInstruction(instruction) {
-	if (instruction === GENERIC_UPDATE_INSTRUCTION) return 'Update; answer program decisions.';
 	if (instruction === GENERIC_FACTS_INSTRUCTION) return 'Update; act on fresh facts.';
 	// The encoder recognizes this exact boundary to retain orientation on context changes.
 	if (instruction === NEW_CONTEXT_EVENT_INSTRUCTION) return ROUTINE_NEW_CONTEXT_EVENT_INSTRUCTION;
 	return instruction.replace(/^Live Minecraft event[.:] /, '')
-		.replace('Facts below are fresh; the program awaits your reply.', 'Reply to the program.')
 		.replace('Player conversation. You have no active task.', 'Conversation; no active task.')
 		.replace('Held jump rises ~0.8m/s in lava.', 'Held jump: ~0.8m/s up.')
 		.replace('Burn continues after exit; time unknown.', 'Burn after exit; time unknown.')
 		.replace('burn continues after exit.', 'burn after exit.')
-		.replace('threat, see player.threats. fight_target and flee_from work while the program awaits you.', 'Threat: fight_target/flee_from work while program awaits reply.')
-		.replace('defensive handler finished; result and fresh facts below. The program awaits your reply.', 'Handler finished; result/facts below. Reply to the program.')
 		.replace('Your finished goal awaits operator confirmation: do not redo it or re-run finish. Waiting never blocks new requests: act on player messages now with any tool, as part of your task, then call finish again when done.', 'Goal awaits operator confirmation: do not redo it or re-run finish. New player requests allow every tool as part of your task; act now, then finish again.')
 		.replace('You have no active task; any finished task stays finished, so do not redo it.', 'No active task; do not redo finished work.')
 		.replace('If a message asks you to do something, call takeTask', 'For a task request, call takeTask')
@@ -591,14 +540,11 @@ function runningActionFacts(action, start, authored, player) {
 
 // No preference for keeping running work: currentAction states what runs and what it has cost, and the model weighs it.
 // Restating the cancel contract here changed no decision in the evals and cost ~70 B on every running wake.
-export const GENERIC_UPDATE_INSTRUCTION = 'Update. Use fresh facts for the goal; answer program decisions.';
-// Without a pending decision, naming one sent the model to programStatus before eating or fleeing (decision evals).
 export const GENERIC_FACTS_INSTRUCTION = 'Update. Use fresh facts for the goal.';
 // The trigger of the needed-ore wake (dynamic-main.mjs STEP_ORE_TRIGGER).
 const ORE_LEAD_TRIGGER = 'needed_ore_in_reach';
 
-function failureRecoveryInstruction(observation, status, unresolvedFailure) {
-	if (status?.decision != null) return null;
+function failureRecoveryInstruction(observation, unresolvedFailure) {
 	const failed = observation.lastResult;
 	if (!isFailureResult(failed) && typeof unresolvedFailure !== 'string') return null;
 	const current = observation.currentAction;
@@ -707,29 +653,8 @@ function presentTaskEntry(entry, agentId) {
 	return copy;
 }
 
-function fitResourceSightings(payload, budget) {
-	let json = JSON.stringify(payload);
-	while (Buffer.byteLength(json, 'utf8') > budget && payload.resourceSightings?.length) {
-		payload.resourceSightings = payload.resourceSightings.slice(0, -1);
-		if (payload.resourceSightings.length === 0) delete payload.resourceSightings;
-		json = JSON.stringify(payload);
-	}
-	return json;
-}
-
-// Dated sightings remain facts after they leave view; they must not masquerade as a current block or item.
-// A sighting reaches the model with its fact envelope (src: source and age) instead of a raw wall clock.
-function historicalResourceSightings(sightings, observation, now = observation) {
-	return (sightings ?? []).filter(sighting => {
-		if (sighting.dimension !== undefined && sighting.dimension !== observation.world?.dimension) return true;
-		if (sighting.block) return ![...(observation.blocks ?? []), ...(observation.landmarks ?? [])].some(block =>
-			block.x === sighting.block.x && block.y === sighting.block.y && block.z === sighting.block.z && block.blockId === sighting.block.blockId);
-		return !(observation.items ?? []).some(item => item.stableId === sighting.item?.stableId && item.itemId === sighting.item?.itemId);
-	}).map(({ observedAtEpochMs, ...sighting }) => ({ ...sighting, src: provenance('seen', { observedAtEpochMs }, now) }));
-}
-
 // Clock ticks change every wake, which would re-send the whole world section; situation carries the coarse day phase
-// and biome instead. Programs, memory and watchers keep the raw facts from the runtime observation.
+// and biome instead. Memory and reflexes keep the raw facts from the runtime observation.
 function modelFacingWorld(world) {
 	if (world === null || typeof world !== 'object') return world;
 	const { gameTime, dayTime, biome, ...rest } = world;
@@ -741,7 +666,6 @@ export const CONTEXT_ENTRY_TRIGGER = 'context_entry';
 export const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const DEFAULT_TASK_REQUEST_TIMEOUT_MS = 10_000;
 const MINIMAL_TASK_MEMORY_BYTES = 2_048;
-const MINIMAL_RECEIPTS = 2;
 const MINIMAL_OBSERVATION_FIELDS = new Set(['observedAtEpochMs', 'eventSequence', 'freshness', 'ready', 'status', 'player', 'inventory', 'sighted', 'leftBehind', 'ownStairs', 'descent', 'currentAction', 'lastResult', 'death', 'deathScreen', 'recovery', 'failureClass', 'continuity', 'resultCoverage', 'stoppedOrder']);
 
 function fitsWithOldestMessage(payload, budgetBytes) {
@@ -777,11 +701,6 @@ function minimalEventContext(payload) {
 			sizes.taskMemory = bytes;
 			result.taskMemory = { truncated: true, excerpt: truncateUtf8(encoded, MINIMAL_TASK_MEMORY_BYTES) };
 		}
-	}
-	const programResult = payload.program?.result;
-	if (Array.isArray(programResult?.receipts) && programResult.receipts.length > MINIMAL_RECEIPTS) {
-		sizes['program.result.receipts'] = Buffer.byteLength(JSON.stringify(programResult.receipts), 'utf8');
-		result.program = { ...payload.program, result: { ...programResult, receipts: programResult.receipts.slice(-MINIMAL_RECEIPTS), omittedReceipts: (programResult.omittedReceipts ?? 0) + programResult.receipts.length - MINIMAL_RECEIPTS } };
 	}
 	result.contextTrimmed = Object.fromEntries(Object.entries(sizes).sort(([, left], [, right]) => right - left).slice(0, 12));
 	return result;
@@ -855,53 +774,6 @@ function compactEventObservationForBudget(observation) {
 		...(observation.recovery === undefined ? {} : { recovery: compactRecoveryForEvent(observation.recovery) }),
 		...(observation.coverage === undefined ? {} : { coverage: compactCoverageForEvent(observation.coverage) }),
 		...(observation.perception === undefined ? {} : { perception: compactPerceptionForEvent(observation.perception) }),
-		resultCoverage,
-	};
-}
-
-function compactPlanningDueObservation(observation) {
-	const inventoryRows = boundedEventArray(compactEventRows(observation.inventory?.items), 8, isHazardousEventFact);
-	const itemRows = boundedEventArray(compactEventRows(observation.items), 4, isHazardousEventFact);
-	const entityRows = boundedEventArray(compactEventRows(observation.entities), 4, isHazardousEventFact);
-	const blockRows = boundedEventArray(compactEventRows(observation.blocks), 8, isHazardousEventFact);
-	const resultCoverage = retainedEventCoverage(observation.resultCoverage, {
-		inventory: inventoryRows.values.length,
-		items: itemRows.values.length,
-		entities: entityRows.values.length,
-		blocks: blockRows.values.length,
-		landmarks: 0,
-		nearbyContainers: 0,
-		options: 0,
-	});
-	const metadata = Object.fromEntries(['observedAtEpochMs', 'eventSequence', 'freshness', 'coverage', 'ready', 'status', 'velocity', 'perception']
-		.filter((field) => observation[field] !== undefined)
-		.map((field) => [field, observation[field]]));
-	return {
-		...metadata,
-		player: observation.player ?? {},
-		inventory: { ...observation.inventory, items: inventoryRows.values },
-		items: itemRows.values,
-		entities: entityRows.values,
-		...compactBlockOmissions(blockRows.values),
-		...(observation.blockDefaults === undefined ? {} : { blockDefaults: observation.blockDefaults }), ...(observation.blockTags === undefined ? {} : { blockTags: retainedBlockTags(observation.blockTags, blockRows.values) }),
-		...(observation.sighted === undefined ? {} : { sighted: observation.sighted }),
-		...(observation.furnaces === undefined ? {} : { furnaces: observation.furnaces }),
-		...(observation.toolBroke === undefined ? {} : { toolBroke: observation.toolBroke }),
-		...(observation.leftBehind === undefined ? {} : { leftBehind: observation.leftBehind }),
-		...(observation.ownStairs === undefined ? {} : { ownStairs: observation.ownStairs }),
-		...(observation.descent === undefined ? {} : { descent: observation.descent }),
-		...(observation.recentlySeen === undefined ? {} : { recentlySeen: observation.recentlySeen }),
-		...(observation.world === undefined ? {} : { world: compactWorldForEvent(observation.world) }),
-		...(observation.currentAction === undefined ? {} : { currentAction: observation.currentAction }),
-		...(observation.lastResult === undefined ? {} : { lastResult: compactLastResultForEvent(observation.lastResult) }),
-		...(observation.interaction === undefined ? {} : { interaction: observation.interaction }),
-		...(observation.death === undefined ? {} : { death: observation.death }),
-		...(observation.deathScreen === undefined ? {} : { deathScreen: observation.deathScreen }),
-		...(observation.recovery === undefined ? {} : { recovery: compactRecoveryForEvent(observation.recovery) }),
-		...(observation.failureClass === undefined ? {} : { failureClass: observation.failureClass }),
-		...(observation.continuity === undefined ? {} : { continuity: observation.continuity }),
-		...(observation.stoppedOrder === undefined ? {} : { stoppedOrder: observation.stoppedOrder }),
-		...(observation.lastLiveInventory === undefined ? {} : { lastLiveInventory: observation.lastLiveInventory }),
 		resultCoverage,
 	};
 }
@@ -1042,13 +914,12 @@ function compactEventRows(value) {
 }
 
 /**
- * The wakes read for one survival decision: a danger trigger, low health, hazard contact or burning, a program's urgent
- * danger decision, a fight that bailed out on low health, and the no-task danger wake.
+ * The wakes read for one survival decision: a danger trigger, low health, hazard contact or burning, a
+ * fight that bailed out on low health, and the no-task danger wake.
  */
-export function isLeanDangerWake({ trigger, status, observation = {}, conversationOnly = false, dangerWake = false } = {}) {
+export function isLeanDangerWake({ trigger, observation = {}, conversationOnly = false, dangerWake = false } = {}) {
 	if (conversationOnly === true) return dangerWake === true;
 	if (DANGER_DECISION_TRIGGERS.has(trigger) || trigger === 'low_health') return true;
-	if (status?.decision?.priority === 'urgent' && DANGER_DECISION_TRIGGERS.has(status.decision.trigger)) return true;
 	if (inHazardContact(observation.player) || observation.player?.onFire === true || burnFacts(observation.player) !== null) return true;
 	return observation.currentAction?.active !== true && observation.lastResult?.reasonCode === 'LOW_HEALTH_BAILOUT';
 }
@@ -1119,13 +990,6 @@ function compactRecoveryForEvent(recovery) {
 		...(Array.isArray(recovery.alreadyHave) ? { alreadyHave: recovery.alreadyHave.slice(-32) } : {}),
 		...(typeof recovery.facts === 'string' ? { facts: recovery.facts } : {}),
 	};
-}
-
-/** A program receipt in a wake: a failed step keeps its code; the program result's own failure explains the end. */
-function wakeReceipt(receipt) {
-	if (!isFailureResult(receipt)) return receipt;
-	const { message: _message, failure: _failure, executionStarted: _started, physicalAttempted: _attempted, repeatedFailure: _repeat, ...rest } = receipt;
-	return rest;
 }
 
 function compactLastResultForEvent(lastResult) {

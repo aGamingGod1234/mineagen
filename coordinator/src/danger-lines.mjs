@@ -10,9 +10,7 @@ function steerInterruption(request, countHits) {
 	const event = request?.nativeEvent;
 	// Undelivered danger keeps its original facts even if the newest observation no longer shows it.
 	if (event?.mergedEvents?.some(nativeEvent => steerInterruption({ nativeEvent }, countHits) === 'danger')) return 'danger';
-	const trigger = event?.event === 'program_attention'
-		? event.status?.decision?.trigger ?? event.trigger ?? request?.trigger
-		: event?.trigger ?? request?.trigger;
+	const trigger = event?.trigger ?? request?.trigger;
 	if (countHits && (trigger === 'damage' || request?.dangerSummary?.hitsSinceLastUpdate > 0)) return 'danger';
 	if (['lava', LAVA_FLOW_TRIGGER, 'fire', 'drowning', 'suffocation', 'fall', 'cloud'].includes(trigger)) return 'danger';
 	const observation = event?.observation ?? request?.observation ?? {};
@@ -50,7 +48,7 @@ function steerAttackers(request) {
 	const attackers = [], types = new Set();
 	const add = (event, fallbackTrigger) => {
 		const attacker = event?.observation?.player?.lastAttacker;
-		const trigger = event?.status?.decision?.trigger ?? event?.trigger ?? fallbackTrigger;
+		const trigger = event?.trigger ?? fallbackTrigger;
 		if (attacker != null || trigger === 'damage') {
 			attackers.push(attacker ?? {});
 			types.add(attacker?.type);
@@ -149,7 +147,7 @@ export function survivalFactLine(observation, { newContext = false } = {}) {
 		return `Live Minecraft event: nearby threat (player.threats). Options with current gear and footing, in no order: ${carriedCombatOptions(observation)}. After blocked flight or a failed cover search, build cover or open a different exit before exposed work. Flee creepers; break contact at low health before eating. Use the reported target UUID. That call can carry reflexes for the next shots, burning or low health.${edgeNote(player)}`;
 	}
 	if (player.inWater === true && player.underWater === false && player.onGround === false && player.passenger !== true) {
-		return 'Live Minecraft event: eyes above water, body still afloat without footing. Released input sinks. do_step escape swims to the nearest bank and steps out; or choose a reachable shore/air pocket from observed terrain. Guard deletion cancels its current swim or float input; replace it with your next water action before doing stationary work.';
+		return 'Live Minecraft event: eyes above water, body still afloat without footing. Released input sinks. do_step escape swims to the nearest bank and steps out; or choose a reachable shore/air pocket from observed terrain.';
 	}
 	if (Number.isFinite(player.foodLevel) && player.foodLevel <= 6) return 'Live Minecraft event: low food; sprint is unavailable at 6 or below and regeneration needs 18+. Once clear of immediate danger eat carried food, or obtain visible food if empty. healing.options and player.bestFood give the available calls and slots; choose the food action now.';
 	if (lowEligibleBody(player, 8, 0.4) && Number.isFinite(player.foodLevel) && player.foodLevel < 18) return `Live Minecraft event: low health. Food ${player.foodLevel}/20 cannot regenerate health. Eat carried food or obtain a visible food source before routine work; regeneration needs 18+. Use healing.options and current footing for the first food step.`;
@@ -161,7 +159,7 @@ export function survivalFactLine(observation, { newContext = false } = {}) {
 export function dangerFactLine(trigger, player) {
 	if (player == null || typeof player !== 'object') return null;
 	if (trigger === 'suffocation' && player.suffocating === true) {
-		return 'Live Minecraft event: suffocating inside a solid block. Break the observed block at your head or open a reachable side exit now; sand/gravel can refill the shaft. Stop pillaring. If a program owns the body, cancelProgram with its current handle, then escape; repeated damage can stale a replace decision. Full food does not remove the obstruction.';
+		return 'Live Minecraft event: suffocating inside a solid block. Break the observed block at your head or open a reachable side exit now; sand/gravel can refill the shaft. Stop pillaring. Full food does not remove the obstruction.';
 	}
 	if (trigger === 'fall') {
 		if (player.onGround === false && player.fallDistance > 0 && player.harm?.source === 'minecraft:fell_out_of_world') return `Live Minecraft event: falling into the void, ${player.fallDistance} blocks so far: nothing is below to the world's bottom, so no landing or water bucket stops it. An ender pearl thrown onto ground you saw is the only way back.`;
@@ -226,20 +224,11 @@ export function standNote(player) {
 	}
 	return parts.length ? ` ${parts.join(' ')}` : '';
 }
-export function dangerDecisionInstruction(trigger) {
-	if (trigger === 'threat') {
-		return 'Live Minecraft event: threat, see player.threats. fight_target and flee_from work while the program awaits you.';
-	}
-	if (trigger === 'suffocation') return 'Live Minecraft event: suffocation. Facts below are fresh; the program awaits your reply.';
-	if (trigger === 'fall') return 'Live Minecraft event: fall danger. Facts below are fresh; the program awaits your reply.';
-	if (trigger === 'defensive_handler_completed') return 'Live Minecraft event: defensive handler finished; result and fresh facts below. The program awaits your reply.';
-	return 'Live Minecraft event: danger. Facts below are fresh; the program awaits your reply.';
-}
 // Berries are picked by right-click, as in vanilla.
 export const FOOD_BERRY_BLOCKS = Object.freeze(['minecraft:sweet_berry_bush', 'minecraft:cave_vines', 'minecraft:cave_vines_plant']);
 export function isConfirmationContextTool(tool) {
 	return isSelfPreservationTool(tool)
-		|| ['query_memory', 'program_status'].includes(tool.kind)
+		|| tool.kind === 'query_memory'
 		|| (tool.kind === 'task_plan' && tool.operation === 'read')
 		|| (tool.kind === 'task_memory' && tool.operation === 'query')
 		|| (tool.kind === 'action' && tool.actionType === 'chat');
@@ -433,7 +422,7 @@ export function rejectionTraceFields(error, fallbackCode) {
 }
 
 export const NO_TASK_HEAL_INSTRUCTION = 'Live Minecraft event: low health. You have no active task; any finished task stays finished, so do not redo it. Recovering is your call. healing.regenFoodReady reports hunger eligibility under vanilla rules; damage may outpace recovery. healing.options lists the food in reach as exact calls: eat carried food, pick_up_item a food drop, fight_target a passive animal and pick up its drop, mine fully grown crops or melon, or interact with ripe berries; then eat. Other work is a player request and needs takeTask.';
-export const TASK_HEAL_INSTRUCTION = 'Live Minecraft event: low health with food in reach. Whether to recover before continuing the task is your call. healing.regenFoodReady reports hunger eligibility under vanilla rules; damage may outpace recovery. healing.options lists the food in reach as exact calls (eat carried food; pick_up_item a food drop; fight_target a passive animal and pick up its drop). Respond explicitly to pending program decisions.';
+export const TASK_HEAL_INSTRUCTION = 'Live Minecraft event: low health with food in reach. Whether to recover before continuing the task is your call. healing.regenFoodReady reports hunger eligibility under vanilla rules; damage may outpace recovery. healing.options lists the food in reach as exact calls (eat carried food; pick_up_item a food drop; fight_target a passive animal and pick up its drop).';
 export const NO_TASK_DANGER_INSTRUCTION = 'Live Minecraft event: danger. You have no active task; any finished task stays finished, so do not redo it. Options include: fight_target, flee_from, eat or drink, shield or totem, equip armor and weapons, move away. Other work is a player request and needs takeTask.';
 // Waiting for the operator only means "do not redo the finished work or re-run finish"; it never blocks new requests.
 export const AWAITING_CONFIRMATION_EVENT_INSTRUCTION = 'Live Minecraft event. Your finished goal awaits operator confirmation: do not redo it or re-run finish. You still own your body: defend, flee, escape lava/fire, breathe, eat or equip as needed without operator permission; this leaves confirmation pending. Only operator:true direct/voice requests may change work; other messages supply facts or invite replies. After handling a new operator request, call finish again.';

@@ -50,8 +50,6 @@ test('bailout and attacked-only threats lead with immediate defense, not another
 	const record = { currentGoal: 'Gather pearls', goalRevision: 1 };
 	const wake = () => buildNativeEventInput(record, { event: 'observation', observation: o, trigger: 'observation' });
 	assert.match(wake().split('\n')[0], /combat stopped.*bounded retreat outcome.*Repeating.*digging in/);
-	const pending = buildNativeEventInput(record, { event: 'observation', observation: o, status: { decision: { priority: 'urgent', trigger: 'threat' } } });
-	assert.match(pending.split('\n')[0], /combat stopped.*Respond to the pending/);
 	o.currentAction = { active: true, actionType: 'flee_from', actionId: 'escape' };
 	assert.doesNotMatch(wake().split('\n')[0], /body idle/);
 	delete o.currentAction;

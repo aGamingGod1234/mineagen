@@ -83,11 +83,10 @@ test('lean blocks keep hazards first when rows exceed the cap', () => {
 	assert.equal(lean.blocksOmitted, 17);
 });
 
-test('lean wake trims option and known text by segment and keeps goal lines and receipts tail', () => {
+test('lean wake trims option and known text by segment and keeps goal lines', () => {
 	const wake = presentLeanWake({
 		event: 'observation', goalNow: 'blaze_rod 1/6', skillFits: 'fight_target fits', danger: '1 targeting you',
 		now: { plan: 'p', options: `${'a'.repeat(400)} | route ${'b'.repeat(300)} | now: 0 gold; fortress seen 12m E`, known: `caves: ${Array.from({ length: 9 }, (_, n) => `cave ${n} far away`).join(', ')}; places: nether fortress 12m E; lava: lava 4m N` },
-		program: { result: { receipts: [1, 2, 3, 4, 5].map(n => ({ state: n === 2 ? 'FAILED' : 'COMPLETED', n })) } },
 		taskMemory: { progress: [], places: [{ name: 'portal' }], totals: { entries: 1 } },
 		observation: observation(),
 	});
@@ -97,8 +96,6 @@ test('lean wake trims option and known text by segment and keeps goal lines and 
 	assert.match(wake.now.options, /\(trimmed\) \| now: 0 gold; fortress seen 12m E$/);
 	assert.doesNotMatch(wake.now.options, /route/);
 	assert.match(wake.now.known, /; places: nether fortress 12m E; lava: lava 4m N$/);
-	assert.deepEqual(wake.program.result.receipts.map(row => row.n), [2, 4, 5]);
-	assert.equal(wake.program.result.omittedReceipts, 2);
 	assert.deepEqual(wake.taskMemory, { places: [{ name: 'portal' }], totals: { entries: 1 } });
 });
 

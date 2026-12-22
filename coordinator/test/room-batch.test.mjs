@@ -764,7 +764,7 @@ test('the batch bundle holds every file the live fixtures import and every repos
 			if (!covered(relative) && existsSync(target)) missing.add(`${relative} (imported by ${path.relative(repoRoot, file)})`);
 			else if (/\.m?js$/.test(target) && existsSync(target)) queue.push(target);
 		}
-		// Files a fixture reads by repository path, such as coordinator/test/fixtures/routine-programs.md.
+		// Files a fixture reads by repository path, such as a file under coordinator/test/fixtures.
 		for (const match of text.matchAll(/['"`]((?:coordinator\/(?:test|test-support|fixtures)|src|docs|server-template|voice-addon|gradle)\/[\w./-]+)/g)) {
 			if (!covered(match[1]) && existsSync(path.join(repoRoot, match[1]))) missing.add(`${match[1]} (named by ${path.relative(repoRoot, file)})`);
 		}

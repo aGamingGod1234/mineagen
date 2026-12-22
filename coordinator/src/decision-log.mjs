@@ -225,7 +225,7 @@ export class DecisionLog {
    return link;
   });
  }
- /** ArenaScript providers return a single structured decision rather than native tool items. */
+ /** For a provider that returns a single structured decision rather than native tool items. */
  record(fields) {
   if (fields.capture || fields.agentId == null) return;
   const turn = this.begin({ ...fields, serviceTier: fields.serviceTier ?? fields.executionSettings?.requested?.serviceTier, reasoningEffort: fields.reasoningEffort }, { traceId: fields.traceId });

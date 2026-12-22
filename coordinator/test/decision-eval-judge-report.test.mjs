@@ -36,34 +36,14 @@ test('judge input is blind: entity ids become labels, no model identity, situati
 	assert.equal(projectAnswer({ calls: [] }, labels).note, 'made no accepted tool call');
 });
 
-test('judge sees the whole accepted program: long programs that differ only in their tail stay distinct', async () => {
-	const { parseArenaScript } = await import('../src/arena-script/parser.mjs');
+test('judge sees a whole accepted control sequence: two that differ only in their tail stay distinct', async () => {
 	const { canonicalCall } = await import('../src/decision-eval/predicates.mjs');
 	const { labels } = entityLabels(rubricCase());
-	// Parser-valid programs with the attention policy and supported awaited calls, sharing a long prefix.
-	const prefix = `program.onUnhandledAttention("continue_and_notify");\n${Array.from({ length: 40 }, (_, i) => `await player.wait(${i + 1});`).join('\n')}\n`;
-	const waitTail = 'await player.wait(1000);';
-	const craftTail = 'await player.craftInventory({ recipeId: "minecraft:crafting_table", count: 1, timeoutMs: 5000 });';
-	const program = tail => ({ name: 'runProgram', args: { source: `${prefix}${tail}` } });
-	for (const tail of [waitTail, craftTail]) {
-		parseArenaScript(`${prefix}${tail}`);
-		assert.ok(!canonicalCall(program(tail)).normalizeError, 'production normalization accepts the program');
-	}
-	assert.ok(prefix.length > 600, 'the shared prefix is longer than the old 600-character cut');
-	const [wait, craft] = [waitTail, craftTail].map(tail => projectAnswer({ calls: [program(tail)] }, labels));
-	assert.notDeepEqual(wait, craft);
-	assert.ok(wait.calls[0].args.source.endsWith(waitTail), 'tail and newlines survive the projection');
-	assert.ok(craft.calls[0].args.source.endsWith(craftTail));
 	// A valid control sequence whose only difference is after entry 16 stays distinct.
 	const frame = (forward) => ({ forward, strafe: 0, jump: false, sneak: false, sprint: false, attack: false, use: false, yaw: 0, pitch: 0, selectedSlot: 0, hand: 'main', ticks: 1 });
 	const sequence = last => ({ name: 'act', args: { actionType: 'control_sequence', arguments: { frames: Array.from({ length: 20 }, (_, i) => frame(i === 18 ? last : 1)), maxTicks: 40 } } });
 	for (const last of [0, 1]) assert.ok(!canonicalCall(sequence(last)).normalizeError);
 	assert.notDeepEqual(projectAnswer({ calls: [sequence(1)] }, labels), projectAnswer({ calls: [sequence(0)] }, labels));
-	// Code is projected verbatim apart from provider names; it is not path- or control-character-rewritten.
-	const pathy = projectAnswer({ calls: [{ name: 'runProgram', args: { source: 'let p = "/a/b/c";\nlet who = "claude";' } }] }, labels);
-	assert.equal(pathy.calls[0].args.source, 'let p = "/a/b/c";\nlet who = "[redacted]";');
-	const free = projectAnswer({ calls: [{ name: 'runProgram', args: { source: 'a="deepseek-v4.1"; b="glm-5.3"; c="opencode/x"' } }] }, labels);
-	assert.equal(free.calls[0].args.source, 'a="[redacted]"; b="[redacted]"; c="[redacted]"');
 });
 
 test('verdict parsing rejects missing, unknown and repeated answers', () => {
@@ -324,7 +304,7 @@ privateTest('maintenance judge sees prior authored rule definitions, live state 
  assert.equal(reflexes.authored[0].do.type, 'shield');
  assert.equal(reflexes.status.rules[0].state, 'disabled');
  assert.equal(reflexes.status.events[0].detail, 'no shield equipped');
- const replacement = projectAnswer({ calls: [{ name: 'runProgram', args: { reflexes: [{ ...c.state.agent.reflexes[0], do: { type: 'take_cover', within: 6 } }] } }] }, entityLabels(c).labels);
+ const replacement = projectAnswer({ calls: [{ name: 'reflexes', args: { reflexes: [{ ...c.state.agent.reflexes[0], do: { type: 'take_cover', within: 6 } }] } }] }, entityLabels(c).labels);
  assert.equal(replacement.calls[0].args.reflexes[0].id, reflexes.authored[0].id);
  assert.equal(replacement.calls[0].args.reflexes[0].do.type, 'take_cover');
 });

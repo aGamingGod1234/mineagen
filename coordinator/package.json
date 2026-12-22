@@ -16,8 +16,8 @@
 		"eval:tier1": "node ../scripts/decision-eval/tier1.mjs",
 		"contracts:refresh": "node scripts/contracts-refresh.mjs",
 		"test:stake": "node --test --test-timeout=60000 test/decision-stake.test.mjs",
-		"test:contracts": "node --test --test-timeout=60000 test/tool-contract-coverage.test.mjs test/tool-contract-schema.test.mjs test/program-contract-truth.test.mjs test/tool-contract-runtime.test.mjs test/unicode-text-contracts.test.mjs test/contracts-refresh.test.mjs",
-		"test:portable": "node --test --test-concurrency=4 --test-timeout=60000 test/arena-script-parser.test.mjs test/background-program.test.mjs test/survival-tooling.test.mjs test/local-speech-provider.test.mjs test/planning-scheduler.test.mjs test/protocol-v2.test.mjs test/voice.test.mjs test/voice-bootstrap.test.mjs test/voice-edge-cases.test.mjs test/voice-supervisor.test.mjs test/stage-score.test.mjs test/fixture-run.test.mjs test/decision-stake.test.mjs test/watch-replay-lifecycle.test.mjs test/stake-visibility.test.mjs test/gate-report.test.mjs"
+		"test:contracts": "node --test --test-timeout=60000 test/tool-contract-coverage.test.mjs test/tool-contract-schema.test.mjs test/tool-contract-runtime.test.mjs test/unicode-text-contracts.test.mjs test/contracts-refresh.test.mjs",
+		"test:portable": "node --test --test-concurrency=4 --test-timeout=60000 test/survival-tooling.test.mjs test/local-speech-provider.test.mjs test/planning-scheduler.test.mjs test/protocol-v2.test.mjs test/voice.test.mjs test/voice-bootstrap.test.mjs test/voice-edge-cases.test.mjs test/voice-supervisor.test.mjs test/stage-score.test.mjs test/fixture-run.test.mjs test/decision-stake.test.mjs test/watch-replay-lifecycle.test.mjs test/stake-visibility.test.mjs test/gate-report.test.mjs"
 	},
 	"dependencies": {
 		"acorn": "8.18.0"

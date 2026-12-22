@@ -120,9 +120,8 @@ test('heal nudge with a task: 4 hearts and food in reach is one urgent edge, deb
 	assert.equal(healNudgeVerdict(at(5, { gameMode: 'creative' }), null, 0).nudge, false);
 	assert.equal(healNudgeVerdict(at(5, { operatorControlled: true }), null, 0).nudge, false);
 
-	const input = buildNativeEventInput({ goalRevision: 3, currentGoal: 'Mine iron.' }, { event: 'program_attention', trigger: 'program_attention',
-		status: { state: 'RUNNING', engineState: 'ACTIVE', decision: { trigger: 'low_health_food', priority: 'urgent' } }, programId: 'p-1', observation: at(8) });
-	assert.equal(input.split('\n')[0], compactEventInstruction(TASK_HEAL_INSTRUCTION), 'a program notified of the nudge says what it is');
+	const input = buildNativeEventInput({ goalRevision: 3, currentGoal: 'Mine iron.' }, { event: 'observation', trigger: 'low_health_food', observation: at(8) });
+	assert.equal(input.split('\n')[0], compactEventInstruction(TASK_HEAL_INSTRUCTION), 'the nudge says what it is');
 	const event = JSON.parse(input.slice(input.indexOf('\n') + 1));
 	assert.equal(event.healing.options[0], `hunt minecraft:cow 3 blocks away: fight_target targetId ${COW}, pick_up_item its drop, eat it`);
 	assert.doesNotMatch(TASK_HEAL_INSTRUCTION, /\b(must|now:)\b/, 'informs; the model decides');

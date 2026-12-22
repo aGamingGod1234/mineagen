@@ -4,7 +4,6 @@ import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { MINECRAFT_DYNAMIC_TOOLS, STEP_ONLY_ACTIONS, normalizeMinecraftToolCall, toolAdjustments } from '../src/native-minecraft-tools.mjs';
 import { ESCAPE_FOLDED_TRIGGERS, STEP_ACTIONS, stepFolds } from '../src/wake-filter.mjs';
 import { carriedCombatOptions, dangerFactLine } from '../src/dynamic-main.mjs';
-import { parseArenaScript } from '../src/arena-script/parser.mjs';
 import { canonicalCall, rises } from '../src/decision-eval/predicates.mjs';
 
 test('do_step escape runs the escape body action with a 60 s default and never refuses an emergency for its arguments', () => {
@@ -27,7 +26,7 @@ test('do_step escape runs the escape body action with a 60 s default and never r
 	assert.deepEqual(Object.keys(toolAdjustments(normalizeMinecraftToolCall('do_step', { verb: 'escape', target: { x: 1 }, after: 'h' }))).sort(), ['after', 'target.x'], 'both stages report what they dropped');
 });
 
-test('escape is a do_step verb and a program call, kept out of the raw action enums to save tool bytes', () => {
+test('escape is a do_step verb, kept out of the raw action enums to save tool bytes', () => {
 	const doStep = MINECRAFT_DYNAMIC_TOOLS.find(({ name }) => name === 'do_step').inputSchema.properties.verb.enum;
 	assert.ok(doStep.includes('escape'));
 	for (const name of ['act', 'startAction', 'replaceAction']) {
@@ -35,7 +34,6 @@ test('escape is a do_step verb and a program call, kept out of the raw action en
 	}
 	assert.ok(STEP_ONLY_ACTIONS.has('escape'));
 	assert.throws(() => normalizeMinecraftToolCall('startAction', { actionType: 'escape', arguments: { timeoutMs: 60_000 } }), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
-	assert.doesNotThrow(() => parseArenaScript('program.onUnhandledAttention("pause_and_notify"); await player.escape({ timeoutMs: 60000 });'));
 	assert.ok(STEP_ACTIONS.has('escape'), 'a running escape is a step: ordinary news folds into its end wake');
 });
 
