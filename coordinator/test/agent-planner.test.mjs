@@ -430,7 +430,6 @@ test('native turn keeps scheduler and selected Codex profile while delegating bo
 	const nativeRecord = { ...RECORD, provider: 'codex', model: 'gpt-5.6-sol', reasoningEffort: 'xhigh' };
 	const executionSettings = createExecutionSettings(nativeRecord, { transport: 'app_server', controlProtocol: 'native_tools' });
 	const turns = [];
-	const traceRows = [];
 	const states = [];
 	const registry = {
 		assertCurrentRevision(agentId, goalRevision) {
@@ -455,7 +454,6 @@ test('native turn keeps scheduler and selected Codex profile while delegating bo
 	const planner = new AgentPlanner({
 		registry,
 		turnRecorder: { record(row) { turns.push(row); } },
-		recorder: { record(stage, _context, fields) { traceRows.push({ stage, ...fields }); } },
 		scheduler: {
 			schedule(_agentId, operation, options) { calls.push(['schedule', options]); return operation({ signal: new AbortController().signal }); },
 			cancel() { return false; },
@@ -480,7 +478,7 @@ test('native turn keeps scheduler and selected Codex profile while delegating bo
 	assert.equal(turns.length, 1);
 	assert.equal(turns[0].executionSettings.effective.model, nativeRecord.model);
 	assert.equal(turns[0].executionSettings.effective.reasoningEffort, null);
-	assert.equal(traceRows.findLast((row) => row.stage === 'provider_response_completed').executionSettings.evidence.model, 'provider_reported');
+	assert.equal(turns[0].executionSettings.evidence.model, 'provider_reported');
 	executionSettings.effective.model = null;
 	assert.equal(turns[0].executionSettings.effective.model, nativeRecord.model, 'recorded attestation is a detached snapshot');
 });
@@ -704,11 +702,10 @@ test('native planner records the encoded wire input and scoped usage through rea
 	const scheduler = new PlanningScheduler({ maxConcurrent: 1, maxPending: 1 });
 	t.after(async () => { scheduler.close(); await service.stop(); });
 	const record = { ...RECORD, provider: 'codex', model: 'gpt-5.6-sol' };
-	const turns = [], telemetry = [], traces = [];
+	const turns = [], telemetry = [];
 	const planner = new AgentPlanner({
 		registry: { assertCurrentRevision: () => record, setState() {} }, scheduler, codexService: service,
 		turnRecorder: { record: (row) => turns.push(row) }, telemetrySink: (row) => telemetry.push(row),
-		recorder: { record: (stage, context, fields) => traces.push({ stage, ...fields }) },
 	});
 	const tick = () => new Promise((resolve) => setImmediate(resolve));
 	const usage = (inputTokens, outputTokens) => transport.emit('notification', { method: 'thread/tokenUsage/updated', params: {
@@ -745,9 +742,6 @@ test('native planner records the encoded wire input and scoped usage through rea
 	assert.equal(failureTelemetry.usage.gapBefore.input, 0);
 	assert.equal(failureTelemetry.turnId, 'usage-turn-2');
 	assert.equal(Object.hasOwn(failureTelemetry, 'input'), false);
-	const failureTrace = traces.findLast(({ stage }) => stage === 'provider_response_failed');
-	assert.equal(failureTrace.tokens.input, 50);
-	assert.equal(Object.hasOwn(failureTrace, 'input'), false, 'raw encoded input stays out of public trace paths');
 });
 
 test('native turn forwards per-call capture to the provider recorder only when recording is enabled', async () => {
@@ -761,7 +755,7 @@ test('native turn forwards per-call capture to the provider recorder only when r
 			async act(_input, actOptions) { options.push(actOptions); return { status: 'completed', toolCalls: 0, nativeCapture: capture }; },
 		};
 		const planner = new AgentPlanner({
-			registry, turnRecorder, recorder: { record() {} },
+			registry, turnRecorder,
 			scheduler: { schedule: (_id, operation) => operation({ signal: new AbortController().signal }), cancel() { return false; } },
 			codexService: { async createAgent() { return agent; }, getAgent() { return null; }, async removeAgent() { return false; } },
 		});

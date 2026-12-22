@@ -4250,7 +4250,6 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		maxConcurrency: config.limits.agentCap,
 		urgentReserve: config.limits.urgentReserve,
 		onPressure: (snapshot) => dependencies.onSchedulerPressure?.(snapshot),
-		benchmarkRecorder: dependencies.benchmarkRecorder,
 	});
 	const workspaceManager = dependencies.workspaceManager ?? new AgentWorkspaceManager(config.workspaceRoot);
 	const minecraftWorkspace = dependencies.minecraftWorkspace
@@ -4292,7 +4291,6 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		now: dependencies.plannerNow ?? dependencies.now,
 		telemetrySink: dependencies.telemetrySink,
 		nativeTimingSink: (event, fields) => { bodyPace.note(event, fields); return dependencies.traceWriter?.write(event, fields); },
-		benchmarkRecorder: dependencies.benchmarkRecorder,
 		turnRecorder: providerTurnRecorder,
 		decisionLog,
 	});

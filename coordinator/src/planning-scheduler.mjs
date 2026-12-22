@@ -145,34 +145,22 @@ export class AdaptiveAdmissionController {
 
 	#increment(reason) {
 		if (this.#target >= this.#maxConcurrency) return;
-		const previousTarget = this.#target;
 		this.#target += 1;
 		this.#growthCount += 1;
 		this.#lastChangeReason = reason;
-		this.#notify(previousTarget, reason);
+		this.#notify();
 	}
 
 	#decrement(reason) {
 		if (this.#target <= this.#minConcurrency) return;
-		const previousTarget = this.#target;
 		this.#target -= 1;
 		this.#backoffCount += 1;
 		this.#lastChangeReason = reason;
-		this.#notify(previousTarget, reason);
+		this.#notify();
 	}
 
-	#notify(previousTarget, reason) {
-		try {
-			this.#onTargetChanged({
-				mode: this.#mode,
-				previousTarget,
-				target: this.#target,
-				reason,
-				minConcurrency: this.#minConcurrency,
-				maxConcurrency: this.#maxConcurrency,
-				urgentReserve: this.#urgentReserve,
-			});
-		} catch { /* metrics cannot affect admission */ }
+	#notify() {
+		try { this.#onTargetChanged(); } catch { /* metrics cannot affect admission */ }
 	}
 }
 
@@ -201,7 +189,6 @@ export class PlanningScheduler {
 	#settling = new Map();
 	#runningTasks = new Set();
 	#closed = false;
-	#recorder;
 	#controller;
 	#urgentReserve;
 	#ordinaryReservationRejections = 0;
@@ -224,8 +211,6 @@ export class PlanningScheduler {
 		maxConcurrency = MAX_ADAPTIVE_CONCURRENCY,
 		urgentReserve,
 		onPressure = () => {},
-		recorder = null,
-		benchmarkRecorder = null,
 		settlementGraceMs = DEFAULT_SETTLEMENT_GRACE_MS,
 		scheduleTimeout = defaultScheduleTimeout,
 		cancelTimeout = clearTimeout,
@@ -242,15 +227,12 @@ export class PlanningScheduler {
 		if (typeof scheduleTimeout !== 'function') throw new TypeError('scheduleTimeout must be a function');
 		if (typeof cancelTimeout !== 'function') throw new TypeError('cancelTimeout must be a function');
 		if (typeof now !== 'function') throw new TypeError('now must be a function');
-		const selectedRecorder = recorder ?? benchmarkRecorder;
-		if (selectedRecorder !== null && typeof selectedRecorder.record !== 'function') throw new TypeError('recorder.record must be a function');
 		this.#maxConcurrent = maxConcurrent;
 		this.#maxPending = maxPending;
 		this.#maxAuxiliaryPending = maxAuxiliaryPending;
 		this.#maxUrgentBurst = urgentBurstLimit;
 		this.#settlementGraceMs = settlementGraceMs;
 		this.#onPressure = onPressure;
-		this.#recorder = selectedRecorder;
 		this.#scheduleTimeout = scheduleTimeout;
 		this.#cancelTimeout = cancelTimeout;
 		this.#now = now;
@@ -263,26 +245,7 @@ export class PlanningScheduler {
 			minConcurrency: selectedMinConcurrency,
 			maxConcurrency,
 			urgentReserve: selectedReserve,
-			onTargetChanged: (change) => {
-				const snapshot = this.#snapshot();
-				this.#record('scheduler_target_changed', null, {
-					mode: change.mode,
-					previousTarget: change.previousTarget,
-					target: change.target,
-					reason: change.reason,
-					minConcurrency: change.minConcurrency,
-					maxConcurrency: change.maxConcurrency,
-					urgentReserve: change.urgentReserve,
-					ordinaryActiveLimit: snapshot.ordinaryActiveLimit,
-					active: snapshot.active,
-					activeOrdinary: snapshot.activeOrdinary,
-					activeUrgent: snapshot.activeUrgent,
-					pending: snapshot.pending,
-					pendingOrdinary: snapshot.pendingOrdinary,
-					pendingUrgent: snapshot.pendingUrgent,
-				});
-				this.#drain();
-			},
+			onTargetChanged: () => this.#drain(),
 		});
 		this.#urgentReserve = selectedReserve;
 	}
@@ -336,15 +299,14 @@ export class PlanningScheduler {
 		const agentId = requireAgentId(agentIdValue);
 		if (typeof task !== 'function') throw new TypeError('planning task must be a function');
 		const { lane, priority, capacityClass, leaseTimeoutMs, maxLeaseDurationMs, onLeaseExpired } = normalizeScheduleOptions(options);
-		this.#record('scheduler_admission_requested', agentId, { lane, priority, ...this.#snapshot() });
-		if (this.#closed) return this.#reject('SCHEDULER_CLOSED', 'Planning scheduler is closed', agentId, lane, priority);
-		if (this.#pending.has(agentId)) return this.#reject('PLAN_ALREADY_QUEUED', `Agent '${agentId}' already has a queued planning turn`, agentId, lane, priority);
-		if (this.#active.has(agentId)) return this.#reject('PLAN_ALREADY_ACTIVE', `Agent '${agentId}' already has an active planning turn`, agentId, lane, priority);
-		if (this.#settling.has(agentId)) return this.#reject('PLAN_CANCELLING', `Agent '${agentId}' is still settling a cancelled planning turn`, agentId, lane, priority);
+		if (this.#closed) return this.#reject('SCHEDULER_CLOSED', 'Planning scheduler is closed');
+		if (this.#pending.has(agentId)) return this.#reject('PLAN_ALREADY_QUEUED', `Agent '${agentId}' already has a queued planning turn`);
+		if (this.#active.has(agentId)) return this.#reject('PLAN_ALREADY_ACTIVE', `Agent '${agentId}' already has an active planning turn`);
+		if (this.#settling.has(agentId)) return this.#reject('PLAN_CANCELLING', `Agent '${agentId}' is still settling a cancelled planning turn`);
 		if (this.#wouldExceedCapacity(priority, capacityClass)) {
 			if (priority === ORDINARY_PRIORITY) this.#ordinaryReservationRejections += 1;
 			else this.#urgentReservationRejections += 1;
-			return this.#reject('SCHEDULER_CAPACITY', `Planning scheduler capacity ${this.totalCapacity} is full`, agentId, lane, priority);
+			return this.#reject('SCHEDULER_CAPACITY', `Planning scheduler capacity ${this.totalCapacity} is full`);
 		}
 
 		const promise = new Promise((resolve, reject) => {
@@ -352,7 +314,6 @@ export class PlanningScheduler {
 			this.#pending.set(agentId, entry);
 			this.#lane(lane)[priority].push(entry);
 		});
-		this.#record('scheduler_queued', agentId, { lane, priority, ...this.#snapshot() });
 		this.#drain();
 		this.#notifyPressure();
 		return promise;
@@ -377,7 +338,6 @@ export class PlanningScheduler {
 			this.#active.delete(agentId);
 			this.#settling.set(agentId, active);
 			this.#scheduleSettlementDeadline(active);
-			this.#record('scheduler_cancelled', agentId, { lane: active.lane, priority: active.priority, ...this.#snapshot() });
 		}
 		this.#drain();
 		this.#notifyPressure();
@@ -427,11 +387,6 @@ export class PlanningScheduler {
 			if (entry.leaseTimeoutMs !== null) {
 				this.#armLease(active, entry.leaseTimeoutMs);
 			}
-			this.#record('scheduler_admitted', entry.agentId, {
-				lane: entry.lane,
-				priority: entry.priority,
-				...this.#snapshot(),
-			});
 			const running = Promise.resolve()
 				.then(() => {
 					if (controller.signal.aborted) throw controller.signal.reason;
@@ -498,11 +453,6 @@ export class PlanningScheduler {
 		this.#cancelSettlementTimeout(entry);
 		if (active === entry) this.#active.delete(agentId);
 		if (settling === entry) this.#settling.delete(agentId);
-		this.#record('scheduler_released', agentId, {
-			lane: entry.lane,
-			priority: entry.priority,
-			...this.#snapshot(),
-		});
 		this.#drain();
 		if (!entry.promiseSettled) {
 			entry.promiseSettled = true;
@@ -596,30 +546,23 @@ export class PlanningScheduler {
 			})).catch(() => undefined);
 		} catch { /* recovery cannot retain scheduler capacity */ }
 		this.#scheduleSettlementDeadline(entry);
-		this.#record('scheduler_lease_expired', agentId, { lane: entry.lane, priority: entry.priority, ...this.#snapshot() });
 		this.#drain();
 	}
 
 	#scheduleSettlementDeadline(entry) {
 		if (this.#settling.get(entry.agentId) !== entry || entry.settlementTimeoutHandle !== null) return;
 		entry.settlementTimeoutHandle = this.#scheduleTimeout(
-			() => this.#forceRelease(entry.agentId, entry.controller, 'settlement_grace_expired'),
+			() => this.#forceRelease(entry.agentId, entry.controller),
 			this.#settlementGraceMs,
 		);
 	}
 
-	#forceRelease(agentId, controller, reason) {
+	#forceRelease(agentId, controller) {
 		const entry = this.#settling.get(agentId);
 		if (entry?.controller !== controller) return;
 		this.#cancelLeaseTimeout(entry);
 		this.#cancelSettlementTimeout(entry);
 		this.#settling.delete(agentId);
-		this.#record('scheduler_forced_release', agentId, {
-			lane: entry.lane,
-			priority: entry.priority,
-			reason,
-			...this.#snapshot(),
-		});
 		this.#drain();
 		this.#notifyPressure();
 		if (!entry.promiseSettled) {
@@ -735,19 +678,11 @@ export class PlanningScheduler {
 		const snapshot = this.#snapshot();
 		if (snapshot.warning === this.#warning) return;
 		this.#warning = snapshot.warning;
-		this.#record('scheduler_pressure', null, snapshot);
 		try { this.#onPressure(snapshot); } catch { /* monitoring cannot break scheduling */ }
 	}
 
-	#reject(code, message, agentId, lane, priority) {
-		this.#record('scheduler_rejected', agentId, { lane, priority, errorCode: code, ...this.#snapshot() });
+	#reject(code, message) {
 		return Promise.reject(new PlanningSchedulerError(code, message));
-	}
-
-	#record(stage, agentId, fields = {}) {
-		if (this.#recorder === null) return;
-		try { this.#recorder.record(stage, agentId === null ? {} : { agentId }, fields); }
-		catch { /* benchmark telemetry cannot affect scheduling */ }
 	}
 }
 

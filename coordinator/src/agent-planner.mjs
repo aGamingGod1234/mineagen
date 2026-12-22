@@ -54,7 +54,6 @@ export class AgentPlanner {
 	#latencyRegistry;
 	#telemetrySink;
 	#now;
-	#recorder;
 	#turnRecorder;
 	#decisionLog;
 	#planningLeaseTimeoutMs;
@@ -73,8 +72,6 @@ export class AgentPlanner {
 		latencyRegistry = null,
 		telemetrySink = () => {},
 		now = () => performance.now(),
-		recorder = null,
-		benchmarkRecorder = null,
 		turnRecorder = null,
 		decisionLog = null,
 		planningLeaseTimeoutMs = DEFAULT_PLANNING_LEASE_TIMEOUT_MS,
@@ -89,8 +86,6 @@ export class AgentPlanner {
 		if (latencyRegistry !== null && typeof latencyRegistry.recordTracePhase !== 'function') throw new TypeError('latencyRegistry.recordTracePhase must be a function');
 		if (typeof telemetrySink !== 'function') throw new TypeError('telemetrySink must be a function');
 		if (typeof now !== 'function') throw new TypeError('now must be a function');
-		const selectedRecorder = recorder ?? benchmarkRecorder;
-		if (selectedRecorder !== null && typeof selectedRecorder.record !== 'function') throw new TypeError('recorder.record must be a function');
 		if (turnRecorder !== null && (typeof turnRecorder !== 'object' || typeof turnRecorder.record !== 'function')) throw new TypeError('turnRecorder must provide record or be null');
 		if (!Number.isSafeInteger(planningLeaseTimeoutMs) || planningLeaseTimeoutMs <= 0) throw new TypeError('planningLeaseTimeoutMs must be a positive safe integer');
 		if (!Number.isSafeInteger(nativeTurnBudgetMs) || nativeTurnBudgetMs < planningLeaseTimeoutMs) throw new TypeError('nativeTurnBudgetMs must be a safe integer at least planningLeaseTimeoutMs');
@@ -106,7 +101,6 @@ export class AgentPlanner {
 		this.#latencyRegistry = latencyRegistry;
 		this.#telemetrySink = telemetrySink;
 		this.#now = now;
-		this.#recorder = selectedRecorder;
 		this.#turnRecorder = turnRecorder;
 		this.#decisionLog = decisionLog;
 		this.#planningLeaseTimeoutMs = planningLeaseTimeoutMs;
@@ -230,13 +224,12 @@ export class AgentPlanner {
 		const queuedAt = this.#now();
 		let leaseAgent = null;
 		safeVerbose(onVerbose, 'planner', `Native turn queued with ${priority} priority.`);
-		this.#record('planner_requested', record, { operation: 'native_turn', preserveState, retry: false, lane: record.provider, priority, traceId });
 		return this.#scheduler.schedule(agentId, async ({ signal, renewLease = () => false }) => {
 			const admittedAt = this.#now();
 			const queueWaitMs = elapsed(queuedAt, admittedAt);
 			safeVerbose(onVerbose, 'planner', 'Native turn admitted by the planning scheduler.');
 			this.#traceNativeTiming(record, 'native_turn_admitted', { traceId, queueWaitMs });
-			this.#recordTracePhase(record, traceId, 'queue_wait', queuedAt, admittedAt, 'completed');
+			this.#recordTracePhase(traceId, 'queue_wait', queuedAt, admittedAt, 'completed');
 			this.#registry.assertCurrentRevision(agentId, goalRevision);
 			if (!preserveState) this.#registry.setState(agentId, DynamicAgentState.PLANNING, { goalRevision });
 			leaseAgent = currentProviderAgent(this.#codexService, agentId);
@@ -287,7 +280,7 @@ export class AgentPlanner {
 					providerSegmentOriginAt = null;
 					timingWindow.window.recordProviderSegment({ durationMs, responseGapMs, outcome, sample: outcome === 'completed' && boundary === 'tool_request' });
 					const summary = timingWindow.window.snapshot(timingIdentity);
-					this.#recordNativeTiming(record, 'native_decision_timing', {
+					this.#traceNativeTiming(record, 'native_decision_timing', {
 						traceId, segmentIndex: providerSegmentIndex, segmentDurationMs: Math.max(0, durationMs), outcome, boundary,
 						...timingIdentity,
 						timingCount: summary.count, timingLifetimeCount: summary.lifetimeCount, timingP50Ms: summary.p50Ms, timingP95Ms: summary.p95Ms,
@@ -302,7 +295,7 @@ export class AgentPlanner {
 					firstToolAt = requestedAt;
 					const elapsedMs = elapsed(nativeTurnStartedAt, requestedAt);
 					timingWindow.window.recordFirstToolRequest(elapsedMs);
-					this.#recordNativeTiming(record, 'native_first_tool_requested', {
+					this.#traceNativeTiming(record, 'native_first_tool_requested', {
 						traceId, elapsedMs, providerOnlyMs: elapsedMs, segmentDurationMs,
 						toolKind: request?.tool?.kind ?? request?.toolName ?? 'unknown', ...timingIdentity,
 					});
@@ -334,7 +327,7 @@ export class AgentPlanner {
 									const deliveryMs = elapsed(unpublished.get(metadata.callId), deliveredAt);
 									unpublished.delete(metadata.callId);
 									timingWindow.window.recordToolResultDelivery(deliveryMs);
-									this.#recordNativeTiming(record, 'native_tool_result_delivered', { traceId, callId: metadata.callId, deliveryMs, ...timingIdentity });
+									this.#traceNativeTiming(record, 'native_tool_result_delivered', { traceId, callId: metadata.callId, deliveryMs, ...timingIdentity });
 									if (unpublished.size === 0 && pendingTools.size === 0 && providerSegmentStartedAt !== null) {
 										providerSegmentStartedAt = Math.max(providerSegmentStartedAt, deliveredAt);
 									}
@@ -346,7 +339,7 @@ export class AgentPlanner {
 								const executorEnteredAt = this.#now();
 								const hasArrival = Number.isFinite(request?.requestArrivedAt);
 								recordToolRequest(request, hasArrival ? request.requestArrivedAt : executorEnteredAt);
-								this.#recordNativeTiming(record, 'native_tool_queue_timing', {
+								this.#traceNativeTiming(record, 'native_tool_queue_timing', {
 									traceId, callId: request?.callId ?? null, turnId: request?.turnId ?? null, toolKind: request?.tool?.kind ?? 'unknown',
 									queueWaitMs: Number.isFinite(request?.queueWaitMs) ? request.queueWaitMs : null,
 									arrivalObserved: hasArrival, ...timingIdentity,
@@ -378,13 +371,13 @@ export class AgentPlanner {
 										executeMs: elapsed(executorEnteredAt, this.#now()), state: typeof toolResult?.state === 'string' ? toolResult.state.slice(0, 64) : null,
 									});
 									const reference = nativeToolReferenceTraceFields(request?.tool, toolResult);
-									if (reference !== null) this.#recordNativeTiming(record, 'native_tool_reference', { traceId, callId: request?.callId ?? null, ...reference, ...timingIdentity });
+									if (reference !== null) this.#traceNativeTiming(record, 'native_tool_reference', { traceId, callId: request?.callId ?? null, ...reference, ...timingIdentity });
 									if (!firstUsableToolRecorded && isUsableNativeToolResult(toolResult)) {
 										firstUsableToolRecorded = true;
 										const usableAt = this.#now();
 										const elapsedMs = elapsed(nativeTurnStartedAt, usableAt);
 										timingWindow.window.recordFirstUsableTool(elapsedMs);
-										this.#recordNativeTiming(record, 'native_first_tool_result', {
+										this.#traceNativeTiming(record, 'native_first_tool_result', {
 											traceId, elapsedMs, elapsedIncludesToolExecution: true,
 											toolKind: request?.tool?.kind ?? 'unknown', ...timingIdentity,
 										});
@@ -410,13 +403,11 @@ export class AgentPlanner {
 						throw error;
 					}
 				}, agent, onVerbose);
-				this.#record('planner_decision_completed', record, { operation: 'native_turn', attempt: 1, queueWaitMs, directive: 'native_tools', traceId });
 				this.#recordNativeTurn(record, leaseAgent, admittedAt, queueWaitMs, traceId, result?.nativeTurn, null, result?.nativeCapture);
 				safeVerbose(onVerbose, 'decision', 'Native provider turn completed.');
 				return result;
 			} catch (error) {
 				this.#recordNativeTurn(record, leaseAgent, admittedAt, queueWaitMs, traceId, error?.nativeTurn, error, error?.nativeCapture);
-				this.#record('planner_failed', record, { operation: 'native_turn', errorCode: error?.code ?? 'NATIVE_TURN_FAILED', retry: false, traceId });
 				safeVerbose(onVerbose, 'error', verboseErrorMessage('Native turn failed', error));
 				throw error;
 			} finally {
@@ -465,18 +456,15 @@ export class AgentPlanner {
 			error.code = 'PROVIDER_CIRCUIT_OPEN';
 			const deadline = this.#healthRegistry.snapshot?.(healthIdentity)?.nextProbeAtEpochMs;
 			if (Number.isFinite(deadline)) error.nextProbeAtEpochMs = deadline;
-			this.#record('provider_attempt_rejected', record, { ...fields, operation: fields.operation, errorCode: error.code });
 			safeVerbose(onVerbose, 'error', `Provider circuit rejected ${fields.operation}.`);
 			throw error;
 		}
 		const startedAt = this.#now();
-		this.#record('provider_request_started', record, { ...fields, ...readExecutionSettings(sessionAgent), operation: fields.operation });
 		safeVerbose(onVerbose, 'provider', `Provider ${fields.operation} request started (attempt ${fields.attempt}).`);
 		try {
 			const result = await operation();
 			const sessionFields = { profileFingerprint: healthIdentity.profileFingerprint, ...readSessionFields(sessionAgent ?? result) };
 			const durationMs = elapsed(startedAt, this.#now());
-			this.#record('provider_response_completed', record, { ...fields, ...sessionFields, ...nativeTurnEvidence(result?.nativeTurn), ...readExecutionSettings(sessionAgent ?? result), operation: fields.operation, durationMs, errorCode: null });
 			safeVerbose(onVerbose, 'provider', `Provider ${fields.operation} request completed.`);
 			this.#publishTelemetry(createProviderTurnTelemetry({
 				provider: record.provider,
@@ -486,7 +474,6 @@ export class AgentPlanner {
 				...nativeTurnEvidence(result?.nativeTurn),
 				durationMs,
 				errorCode: null,
-				retryReason: fields.retryReason,
 				timeout: false,
 				restart: false,
 			}));
@@ -494,7 +481,6 @@ export class AgentPlanner {
 		} catch (error) {
 			const sessionFields = { ...readSessionFields(sessionAgent), profileFingerprint: healthIdentity.profileFingerprint };
 			const durationMs = elapsed(startedAt, this.#now());
-			this.#record('provider_response_failed', record, { ...fields, ...sessionFields, ...nativeTurnEvidence(error?.nativeTurn), ...readExecutionSettings(sessionAgent), operation: fields.operation, durationMs, errorCode: error?.code ?? 'ERROR' });
 			safeVerbose(onVerbose, 'provider', verboseErrorMessage(`Provider ${fields.operation} request failed`, error));
 			this.#publishTelemetry(createProviderTurnTelemetry({
 				provider: record.provider,
@@ -550,25 +536,12 @@ export class AgentPlanner {
 		try { this.#telemetrySink(telemetry); } catch { /* telemetry consumers cannot fail planning */ }
 	}
 
-	#recordTracePhase(record, traceId, phase, startMs, endMs, outcome) {
+	#recordTracePhase(traceId, phase, startMs, endMs, outcome) {
 		if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
 			this.#invalidateTrace(traceId);
 			return;
 		}
-		const fields = {
-			traceId,
-			phase,
-			startMonotonicMs: startMs,
-			endMonotonicMs: endMs,
-			durationMs: Math.max(0, endMs - startMs),
-			outcome,
-		};
-		if (this.#latencyRegistry !== null) {
-			try {
-				this.#latencyRegistry.recordTracePhase(traceId, phase, { startMs, endMs, outcome });
-			} catch { return; }
-		}
-		this.#record(phase, record, fields);
+		try { this.#latencyRegistry?.recordTracePhase(traceId, phase, { startMs, endMs, outcome }); } catch { /* telemetry cannot interrupt planning */ }
 	}
 
 	#invalidateTrace(traceId) {
@@ -591,12 +564,7 @@ export class AgentPlanner {
 		return window;
 	}
 
-	#recordNativeTiming(record, event, fields) {
-		this.#record(event, record, fields);
-		this.#traceNativeTiming(record, event, fields);
-	}
-
-	/** Trace-file only: stage timestamps for latency analysis that benchmark recorders do not consume. */
+	/** Trace-file only: stage timestamps for latency analysis. */
 	#traceNativeTiming(record, event, fields) {
 		if (this.#nativeTimingSink === null) return;
 		try {
@@ -611,22 +579,6 @@ export class AgentPlanner {
 			});
 			if (result !== null && result !== undefined && typeof result.then === 'function') Promise.resolve(result).catch(() => {});
 		} catch { /* timing diagnostics cannot affect native control */ }
-	}
-
-	#record(stage, record, fields = {}) {
-		if (this.#recorder === null) return;
-		try {
-			const context = {
-				agentId: record.agentId,
-				provider: record.provider,
-				model: record.model,
-				reasoningEffort: record.reasoningEffort,
-				serviceTier: record.serviceTier ?? defaultServiceTier(record.provider),
-				goalRevision: record.goalRevision,
-				...(fields.traceId === undefined ? {} : { traceId: fields.traceId }),
-			};
-			this.#recorder.record(stage, context, fields);
-		} catch { /* benchmark telemetry cannot affect planning */ }
 	}
 
 	async interrupt(agentId, reason = 'Agent planning interrupted') {
