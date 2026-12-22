@@ -70,6 +70,7 @@ import { heldToolBreak } from './held-tool-break.mjs';
 import { SituationChangeTracker } from './situation-changes.mjs';
 import { ContextEntryTracker, uncoveredDangers } from './danger-contexts.mjs';
 import { STALL_STOP_CODE, WakeFilter, countSkillKinds } from './wake-filter.mjs';
+import { withoutOrderDip } from './order-stops.mjs';
 import { routeStepWake } from './step-wake-routing.mjs';
 import { normalizeMinecraftToolCall } from './native-minecraft-tools.mjs';
 import { searchHoldsSteer } from './search-danger.mjs';
@@ -1102,7 +1103,9 @@ export class DynamicCoordinator extends EventEmitter {
 				// After the world signals, so the plan's stage checks read the same End crystal tally the wake shows.
 				await this.#taskViews.observe(record, observation, wireObservation).catch((error) => this.#writeTrace('task_view_observation_error', { code: error?.code ?? 'PLAN_VIEW_ERROR' }));
 				this.#stepStatus.update(record, connectionEpoch);
-				const classified = classifyObservationTrigger(this.#withoutOwnSightings(record.agentId, this.#withoutSoundOnlyAttention(record.agentId, message.payload, wireObservation), wireObservation), wireObservation, worldSignals);
+				const heard = this.#withoutSoundOnlyAttention(record.agentId, message.payload, wireObservation);
+				const dipped = withoutOrderDip(heard, { record, observation, player: wireObservation?.player, runtime: this.#nativeRuntime, wakeFilter: this.#wakeFilter, trace: (row) => this.#writeTrace('native_wake_filtered', row) });
+				const classified = classifyObservationTrigger(this.#withoutOwnSightings(record.agentId, dipped, wireObservation), wireObservation, worldSignals);
 				let pendingAttention = this.#pendingAttention.get(record.agentId);
 				if (pendingAttention?.goalRevision === record.goalRevision && pendingAttention.trigger === 'movement_loop') {
 					pendingAttention = this.#settleProvisionalLoopAttention(record, pendingAttention, worldSignals, classified);

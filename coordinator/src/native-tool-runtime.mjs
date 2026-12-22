@@ -41,6 +41,7 @@ import { ReflexBook } from './reflexes.mjs';
 import { searchFor } from './find-search.mjs';
 import { ORE_LEAD_STEPS, ORE_LEAD_STOP_CODE, STEP_ACTIONS, oreLeadRows, sameVein, stepOreLead } from './wake-filter.mjs';
 import { MINE_REACH, harvestable, oreNeeded } from './need-sources.mjs';
+import { keepOre, withOreSeen } from './order-stops.mjs';
 import { CONTEXT_TRIGGERS, SURVIVAL_TRIGGERS } from './arena-script/program-engine.mjs';
 import { defaultServiceTier } from './constants.mjs';
 import { actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
@@ -1479,6 +1480,7 @@ export class NativeToolRuntime {
 		state.known = state.known.slice(-64);
 		if (lead === null) return null;
 		const { row, resource } = lead;
+		state.lead = lead;
 		const at = `@${row.x},${row.y},${row.z}`;
 		const target = stepTargetText(active.arguments);
 		const take = `${row.distance > MINE_REACH ? `travel_to ${at} then ` : ''}do_step mine ${at}`;
@@ -1506,6 +1508,12 @@ export class NativeToolRuntime {
 		state.line = null;
 		return line;
 	}
+
+	/** The call blocking the AI now, as order-stops.mjs reads and marks it, or undefined. */
+	orderRun(record) { return this.#blockingToolRuns.get(record.agentId); }
+
+	/** skills.orderKeepsOre: whether the sighting stepOreLead just named waits for the running obtain's result (order-stops.mjs keepOre). */
+	keepOreForOrder(record, neededNames) { return keepOre(this.orderRun(record), this.#oreLeads.get(record.agentId)?.lead, neededNames); }
 
 	/** The request with any earlier keepGoing leg handle mapped to the leg running now (or the chain's last leg). */
 	#withLegChainHandle(record, request) {
@@ -2905,6 +2913,14 @@ export class NativeToolRuntime {
 	 * Danger interrupting the blocking run ends it with what is done so far.
 	 */
 	async #executeObtain(request, record, tool, executionEpoch, blockingRun) {
+		const result = await this.#runObtain(request, record, tool, executionEpoch, blockingRun);
+		if (blockingRun.oreSeen === undefined) return result;
+		const needed = oreNeeded(blockingRun.oreNeeds());
+		return withOreSeen(result, blockingRun, { known: this.resourcesFor(record.agentId, { kinds: ['block'] }), needed: (blockId) => needed(blockId) !== null,
+			items: this.#observations.get(record.agentId)?.observation?.inventory?.items ?? [] });
+	}
+
+	async #runObtain(request, record, tool, executionEpoch, blockingRun) {
 		let steps = 0;
 		const current = () => this.#executionEpoch(record.agentId) === executionEpoch;
 		const interrupted = () => blockingRun.interruptedBy !== null;
@@ -3035,7 +3051,9 @@ export class NativeToolRuntime {
 		const kept = this.#obtainMemory(record.agentId, this.#observations.get(record.agentId)?.observation ?? null);
 		const stations = { now: this.#stepNow, placed: kept.placed, loads: kept.loads, approaches: kept.approaches, looted: kept.looted };
 		const held = inventoryKey(this.#observations.get(record.agentId)?.observation);
-		const result = await runObtain(tool.arguments, body, stations);
+		// Until the item is in hand the order is the AI's own (order-stops.mjs); the kit trip after it is the habit's.
+		blockingRun.ownOrder = request.habitTurned !== true;
+		const result = await runObtain(tool.arguments, body, stations).finally(() => { blockingRun.ownOrder = false; });
 		// COMBAT-2: a failed obtain that still changed what is held (iron mined before the search gave out) keeps the kit
 		// too; a time-out or a stop for danger does not, and a failure that changed nothing has nothing new to keep.
 		const changed = result?.state === 'FAILED' && held !== null && inventoryKey(this.#observations.get(record.agentId)?.observation) !== held;
