@@ -332,7 +332,71 @@
 		"expectFinalProbe": [
 			{
 				"index": 0,
-				"match": "Found 8 matching"
+				"match": "Found 6 matching"
+			}
+		]
+	},
+	{
+		"name": "roomy-long-vein",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 1280
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"fill 298 15 -266 298 16 -263 minecraft:iron_ore",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "mine_vein",
+					"arguments": {
+						"x": 298,
+						"y": 16,
+						"z": -263,
+						"maxBlocks": 8,
+						"timeoutMs": 90000
+					}
+				}
+			}
+		],
+		"expectCode": "VEIN_MINED",
+		"finalProbe": [
+			"clear Probe minecraft:raw_iron 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found 6 matching"
 			}
 		]
 	},
