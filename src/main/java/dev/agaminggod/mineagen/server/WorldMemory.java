@@ -58,6 +58,7 @@ public final class WorldMemory {
 		ServerPlayerEvents.LEAVE.register(WorldMemory::left);
 		ServerTickEvents.END_SERVER_TICK.register(server -> forgetLeft());
 		// The last event of a server: its players are gone and its world is saved. One server runs at a time in a game.
+		// A single-player world sends its bots away after its last tick; a dedicated server leaves them on its list.
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
 			server.getPlayerList().getPlayers().forEach(WorldMemory::endNetworking);
 			forgetAll();
@@ -85,7 +86,7 @@ public final class WorldMemory {
 	}
 
 	static void forgetAll() {
-		LEFT.clear();
+		forgetLeft();
 		AT_STOP.forEach(Runnable::run);
 	}
 }
