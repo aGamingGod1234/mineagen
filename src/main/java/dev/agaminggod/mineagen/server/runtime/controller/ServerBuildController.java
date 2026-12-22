@@ -294,8 +294,10 @@ public final class ServerBuildController implements ServerController {
 	private boolean casting;
 	private Direction back;
 	private BlockPos poolAt;
-	/** One look again at remembered lava a build, and what came of it. */
-	private boolean revisited;
+	/** Looks again at remembered lava this build took, what came of them, and lava seen here too little for the frame. */
+	private static final int MAX_REVISITS = 3;
+	private int revisits;
+	private final Set<BlockPos> pockets = new HashSet<>();
 	private String revisitNote = "";
 	/** Why the last survey found no site, kept for the hand-back after a walk to level ground. */
 	private String siteRejects = "";
@@ -552,22 +554,24 @@ public final class ServerBuildController implements ServerController {
 					lookAim = null;
 					// The pool an earlier build here saw, now out of sight: a player remembers where it was.
 					if (pool.isEmpty() && !PoolMemory.enabled()) pool = rememberedPool(player, center);
-					if (pool.isEmpty() && !revisited) {
+					// The nearest pool that feeds the whole cast, by the rule find stops on (CastLava): a pocket is no cast site.
+					int need = CastLava.needed(player);
+					poolAt = pool.stream().filter(at -> CastLava.sources(player.level()::getBlockState, at, need) >= need).findFirst().orElse(null);
+					if (poolAt == null && revisits < MAX_REVISITS) {
+						pockets.addAll(pool);
 						List<BlockPos> remembered = PoolMemory.near(player, center, CAST_LAVA_RANGE, 16, 8);
+						remembered.removeIf(at -> pockets.stream().anyMatch(pocket -> pocket.closerThan(at, 3.0D)));
 						if (!remembered.isEmpty()) {
-							revisited = true;
+							revisits++;
 							revisitNote = "; lava remembered at " + xyz(remembered.get(0)) + " (seen " + PoolMemory.secondsSince(player, remembered.get(0)) + " s ago)";
 							return startChild(player, Child.REVISIT, new PoolRevisit(remembered, cell -> false, environment::uncover, now, deadline - now));
 						}
 					}
 					if (pool.isEmpty()) return fail(player, "BUILD_NO_SITE", "Casting the frame needs a lava pool seen within " + CAST_LAVA_RANGE + " blocks of "
 							+ xyz(center) + " and none is after a look around" + revisitNote + "; find lava first (find block minecraft:lava), then build here again");
-					// The nearest pool that feeds the whole cast, by the rule find stops on (CastLava): a pocket is no cast site.
-					int need = CastLava.needed(player);
-					poolAt = pool.stream().filter(at -> CastLava.sources(player.level()::getBlockState, at, need) >= need).findFirst().orElse(null);
 					if (poolAt == null) return fail(player, "BUILD_NO_SITE", "The lava seen near " + xyz(center) + " is a pocket of "
 							+ CastLava.sources(player.level()::getBlockState, pool.get(0), need) + " source(s) a bucket takes, and the cast needs " + need
-							+ " (one per frame cell not carried as obsidian); find lava (find block minecraft:lava) for a bigger pool, then build there");
+							+ " (one per frame cell not carried as obsidian)" + revisitNote + "; find lava (find block minecraft:lava) for a bigger pool, then build there");
 					if (requested == null) center = castCenter(player, poolAt);
 					phase = Phase.APPROACH;
 					return running();
@@ -598,7 +602,7 @@ public final class ServerBuildController implements ServerController {
 			case SHELTER -> { return end(player, result); }
 			// Seen again or not, START looks once more: it goes on only with lava in view.
 			case REVISIT -> {
-				if (result.state() != State.SUCCEEDED) { revisitNote += " could not be seen again: " + result.message(); looks = 16; }
+				if (result.state() != State.SUCCEEDED) { revisitNote += " could not be seen again: " + result.message(); looks = 16; revisits = MAX_REVISITS; }
 				return running();
 			}
 			case UNCOVER -> {
@@ -3258,7 +3262,7 @@ public final class ServerBuildController implements ServerController {
 
 	private TickResult end(ServerPlayer player, TickResult result) {
 		OPEN_CELLS.remove(player.getUUID());
-		if (casting && !poolMemory.isEmpty()) LAST_POOL.put(player.getUUID(), new PoolNote(player.level().dimension(), player.level().getGameTime(), Set.copyOf(poolMemory)));
+		if (casting && !PoolMemory.enabled() && !poolMemory.isEmpty()) LAST_POOL.put(player.getUUID(), new PoolNote(player.level().dimension(), player.level().getGameTime(), Set.copyOf(poolMemory)));
 		cancel(player);
 		return result;
 	}
