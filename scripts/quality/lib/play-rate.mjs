@@ -1,7 +1,8 @@
 // The game speed a practice room plays at when its line does not say. A fixture on this list played the same game at 60
 // ticks per second as at 20 (the A/B under "Which fixtures run at 60 TPS" in the README), so room-batch.mjs plays its
 // rooms at 60: before this, rooms whose author left the rate out ran at 20 and took about twice the machine time.
-// FIXTURE_TICK_RATE in the line always wins; FIXTURE_TICK_RATE=20 keeps a room at normal speed.
+// FIXTURE_TICK_RATE in the line always wins; FIXTURE_TICK_RATE=20 keeps a room at normal speed. The A/B covered 96 rooms,
+// so a new spot of a listed fixture is taken to behave like the ones it played.
 import path from 'node:path';
 
 export const PLAY_RATE = '60';
@@ -21,18 +22,22 @@ export function defaultPlayRate({ args }) {
 }
 
 /**
- * Sets FIXTURE_TICK_RATE on every room whose lines leave it out, and returns the names of the rooms it sped up. A room
- * keeps its lines as they are when any arm names a rate (an A/B of the rate itself) or any arm cannot play at 60, so
- * the arms of a room always play at one speed.
+ * Sets FIXTURE_TICK_RATE on every room whose lines leave it out. A room keeps its lines as they are when any arm names a
+ * rate or any arm cannot play at 60. Returns { sped, uneven }: the rooms it sped up, and the rooms whose own lines name
+ * different speeds for their arms (an arm that names none plays at 20), which the batch warns about.
  */
 export function applyPlayRate(rooms) {
-	const sped = [];
+	const sped = [], uneven = [];
 	for (const room of rooms) {
-		if (room.lines.some(line => line.env.FIXTURE_TICK_RATE !== undefined || !defaultPlayRate(line) || slowBuild(line))) continue;
+		if (room.lines.some(line => line.env.FIXTURE_TICK_RATE !== undefined)) {
+			if (new Set(room.lines.map(line => line.env.FIXTURE_TICK_RATE ?? '20')).size > 1) uneven.push(room.room);
+			continue;
+		}
+		if (room.lines.some(line => !defaultPlayRate(line) || slowBuild(line))) continue;
 		for (const line of room.lines) line.env.FIXTURE_TICK_RATE = defaultPlayRate(line);
 		sped.push(room.room);
 	}
-	return sped;
+	return { sped, uneven };
 }
 
 /** A build line that names a spot kept at 20, or names none (it plays every spot of its file). */

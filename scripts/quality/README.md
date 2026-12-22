@@ -89,13 +89,15 @@ Boat machines:
 
 ### Speed: which rooms play at 3x
 
-`FIXTURE_TICK_RATE=60` plays a room at three times the game speed in the same game time. `room-batch.mjs` sets it on its own for the fixtures shown to play the same game at 60 (`lib/play-rate.mjs`), and says how many rooms it did that for; a rate in the line always wins, and if either arm names one the room is left alone. A room run by hand still needs the variable. A fixture plays faster only if it opts in; the rest stay at 20 TPS and warn ([Faster provider-free fixtures](#faster-provider-free-fixtures-test-only) has the rules and measurements).
+`FIXTURE_TICK_RATE=60` plays a room at three times the game speed in the same game time. `room-batch.mjs` sets it on its own for the fixtures shown to play the same game at 60 (`lib/play-rate.mjs`), and says how many rooms it did that for; a rate in the line always wins, and a room with a rate on any arm is left as written (the batch warns when its arms would play at different speeds). `batch.json` lists the sped-up rooms under `playRate`; a `--valid` replay plays like its room. The A/B covered 96 rooms, so a new spot of a listed fixture is taken to behave like those: name 20 if one looks odd. A room run by hand still needs the variable. A fixture plays faster only if it opts in; the rest stay at 20 TPS and warn ([Faster provider-free fixtures](#faster-provider-free-fixtures-test-only) has the rules and measurements).
 
 | Fixture | Speed |
 |---|---|
 | The 35 fixtures under [Which fixtures run at 60 TPS](#which-fixtures-run-at-60-tps), such as `test-find-live.mjs`, `test-build-live.mjs` and `test-travel-resume-live.mjs` | 60 by default in a batch |
-| The build spots `cast-obi-3`, `lava-gate-5` and `lava-gate-8` | 20: they missed the bar at 60 |
+| The build spots `cast-obi-3`, `lava-gate-5` and `lava-gate-8`, and a `test-build-live.mjs` line without `BUILD_ONLY` (it plays every spot of its file) | 20: those spots missed the bar at 60 |
 | Every other fixture, and every model run | 20 only. Provider timeouts are wall time. |
+
+Some reported numbers still read wall time, such as `seconds`, `actionSeconds` and `blocksPerMinute` in `test-dig-live.mjs`: compare them only between arms or batches played at the same speed.
 
 A fixture that relies on the runtime's 60 s repeated-failure window, or on the age of its start sample, body ends or dug stairs, is not yet rate-safe: those still read wall time.
 

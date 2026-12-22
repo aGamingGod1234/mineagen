@@ -149,7 +149,7 @@ const extraStarts = extraStartsWanted(flags.extraStarts);
 commandsText ??= await readFile(flags.commands, 'utf8');
 const parsedRooms = parseCommands(commandsText, flags.arms.map(arm => arm.name));
 // The real model's rooms play at 20: its timeouts are wall time.
-const spedUp = flags.player === undefined ? applyPlayRate(parsedRooms) : [];
+const { sped: spedUp, uneven } = flags.player === undefined ? applyPlayRate(parsedRooms) : { sped: [], uneven: [] };
 const out = path.resolve(flags.out);
 // --card CARD.json --new ARM --old ARM: the batch plays under a test card (verdict.mjs). Copies play interleaved across
 // rooms (A.c1, B.c1, A.c2, ...), the verdict is judged as rooms come home, and once it is reached no room starts.
@@ -179,7 +179,8 @@ const batch = { player: flags.player ?? 'script', name: flags.name ?? `room-batc
 const where = windowsHosts ? `${vms} room slots on ${windowsHosts.length} Windows PCs` : `${vms} ${type} machines from ${snapshot ?? '(no snapshot)'}`;
 console.log(`${batch.name}: ${rooms.length} rooms x ${flags.arms.length} arms, ${where}, code ${code.slice(0, 8)}`);
 for (const pc of windowsHosts ?? []) if (pc.cutoffAt != null) console.log(pc.cutoffAt <= Date.now() ? `${pc.host}: inside its closed window ${pc.cutoff}, so it plays no room in this batch` : `${pc.host}: no room starts after ${new Date(pc.cutoffAt).toString().slice(0, 21)} (cutoff ${pc.cutoff}, in ${Math.round((pc.cutoffAt - Date.now()) / 60_000)} min); a room still playing there then is stopped and re-queued on another PC`);
-if (spedUp.length) console.log(`${spedUp.length} of ${rooms.length} rooms name no speed and play at 60 ticks per second, where their fixture plays the same game (lib/play-rate.mjs); FIXTURE_TICK_RATE=20 in a line keeps it at 20`);
+if (spedUp.length) console.log(`${spedUp.length} of ${rooms.length} rooms name no speed and play at 60 ticks per second: their fixture was shown to play the same game there (lib/play-rate.mjs); FIXTURE_TICK_RATE=20 in a line keeps it at 20`);
+if (uneven.length) console.log(`WARNING: ${uneven.join(', ')}: the arms play at different speeds (one line names FIXTURE_TICK_RATE and another does not, or names another)`);
 if (flags.dryRun) { for (const room of rooms) for (const line of room.lines) console.log(`  ${room.room} [${line.arm}] ${Object.entries(line.env).map(([k, v]) => `${k}=${v}`).join(' ')} node ${line.args.join(' ')}`); process.exit(0); }
 if (!windowsHosts && !snapshot && !machines.length) fail('--snapshot or ROOM_BATCH_SNAPSHOT names the saved image (make it with room-image.mjs)');
 const serverMods = [];
