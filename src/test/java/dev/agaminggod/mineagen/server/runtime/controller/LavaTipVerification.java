@@ -1,6 +1,9 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.state.BlockState;
 
 /** A lava stop names a pool to cast at only where a source was seen; running lava is named as running lava. */
 public final class LavaTipVerification {
@@ -30,6 +33,12 @@ public final class LavaTipVerification {
 		check(ServerDigController.lavaTip(seen, false, before, BUCKET).startsWith(earlier), "running lava in view does not hide a source seen earlier");
 		equal("; " + BUCKET + "; pool coordinates not seen: the lava sound only gives direction/range; expose it safely before cast_obsidian",
 				ServerDigController.lavaTip(null, false, null, BUCKET), "lava only heard has no pool");
+
+		BlockState source = Blocks.LAVA.defaultBlockState(), flow = source.setValue(LiquidBlock.LEVEL, 4), rock = Blocks.STONE.defaultBlockState();
+		check(ServerDigController.besidePlug(before, at -> rock) == null, "a lone source the dig plugged is a pool no more");
+		check(ServerDigController.besidePlug(before, at -> null) == null && ServerDigController.besidePlug(before, at -> flow) == null, "unseen cells and flow beside a plug are no pool");
+		equal(before.north().toString(), String.valueOf(ServerDigController.besidePlug(before, at -> at.equals(before.north()) ? source : rock)), "a source beside the plug is the rest of its pool");
+		check(ServerDigController.besidePlug(null, at -> source) == null, "nothing plugged, nothing beside it");
 		return assertions;
 	}
 
