@@ -964,7 +964,7 @@ public final class ServerCastObsidianController implements ServerController {
 		BlockState state = known(player, at);
 		return state != null && !state.is(Blocks.OBSIDIAN) && !lineRefused.contains(at) && (digs.contains(at) || !frameCells().contains(at))
 				&& toolSlot(player, state) >= 0
-				&& PoolRevisit.refusal(at, player.blockPosition(), knownView(player), Set.of(), c -> false) == null
+				&& PoolRevisit.refusal(at, player.blockPosition(), knownView(player), new HashSet<>(PoolMemory.near(player, at, 1, 1, 1)), c -> false) == null
 				&& TargetSightline.block(level, CollisionContext.of(player), player.getEyePosition(), at, player.blockInteractionRange(), null) != null;
 	}
 

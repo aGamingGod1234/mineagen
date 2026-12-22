@@ -3154,8 +3154,10 @@ public final class ServerBuildController implements ServerController {
 	/** Never a block of the frame, its opening or its mould, nor one that holds back water, lava or gravel. */
 	private boolean opensLine(ServerPlayer player, BlockPos at) {
 		BlockState state = known(player, at);
+		Set<BlockPos> lava = new HashSet<>(poolMemory);
+		lava.addAll(PoolMemory.near(player, at, 1, 1, 1));
 		return state != null && !blocked(at) && !madeSolid.contains(at) && !uncoverDead.contains(at)
-				&& PoolRevisit.refusal(at, player.blockPosition(), c -> known(player, c), poolMemory, c -> false) == null
+				&& PoolRevisit.refusal(at, player.blockPosition(), c -> known(player, c), lava, c -> false) == null
 				&& clearTicks(player, player.level(), at, state) <= MAX_CLEAR_TICKS
 				&& TargetSightline.block(player.level(), CollisionContext.of(player), player.getEyePosition(), at, player.blockInteractionRange(), null) != null;
 	}
