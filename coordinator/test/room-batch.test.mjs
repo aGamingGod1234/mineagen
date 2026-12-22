@@ -1,6 +1,6 @@
 import test, { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1464,6 +1464,22 @@ process.stdout.write(JSON.stringify(await store.take(['m1', 'm2'], { batch: Stri
 		assert.equal(await leaseStore({ dir }).take(['m4']), 'm4');
 		store.stop();
 	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a lease file that cannot be read is in use, never free', { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'needs a file this user cannot read' : false }, async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'lease-unreadable-'));
+	const holder = leaseStore({ dir }), other = leaseStore({ dir });
+	try {
+		assert.equal(await holder.take(['m1']), 'm1');
+		const file = path.join(dir, 'leases', 'm1.json');
+		await chmod(file, 0o000);
+		assert.equal(await other.take(['m1']), null, 'no second batch takes the machine');
+		assert.equal(await other.clear('m1'), false, 'the lease stays');
+		assert.deepEqual((await other.list()).map(item => [item.name, item.stale]), [['m1', null]]);
+		assert.equal(await holder.verify('m1'), false, 'nobody acts on a lease they could not check');
+		await chmod(file, 0o600);
+		assert.equal(await holder.verify('m1'), true, 'the holder still has its machine');
+	} finally { holder.stop(); other.stop(); await rm(dir, { recursive: true, force: true }); }
 });
 
 test('machine starts are paced over every batch on the computer, a full minute is retried and a nearly full hour stops creation', { skip: process.platform === 'win32' }, async () => {
