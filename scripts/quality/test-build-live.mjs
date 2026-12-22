@@ -6,7 +6,7 @@
 // resolved against the start cell. The real NativeToolRuntime runs each call; a background step (do_step build) is waited
 // on until its action ends. No model call is made. Ground truth from operator reads, never shown to the body: expect
 // "portal" checks a nether_portal block in the opening the result names; "pillar"/"bridge" check the feet against the
-// start; expectCode names the result code a refusal or hand-back must end with. Every spot also needs no death, no damage,
+// start; expectCode names the result code (or a list of them) a refusal or hand-back must end with. Every spot also needs no death, no damage,
 // no fire or lava contact and no fall of 3+ blocks (row.pass). Every 0.5 s the sampler reads the body's position, Fire ticks and whether its feet or head are in lava or fire.
 // startAt {x, z} moves the body to the surface there (startAt {x, y, z}: to that cell) before the calls (a cast spot starts within 64 blocks of a surveyed
 // lava pool, survey-spawn-lava.mjs). barSeconds adds row.bar: a lit portal within that many seconds, no death, no burning.
@@ -695,7 +695,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		for (let i = 1; i < trail.length; i++) row.fell = Math.max(row.fell, Math.round((trail[i - 1][1] - trail[i][1]) * 10) / 10);
 		// pass: the spot's expectation held and the body came to no harm (no death, damage, fire or lava, no fall over 3).
 		const safe = row.deaths === 0 && row.damageTaken === 0 && row.lavaContact === 0 && row.fireContact === 0 && row.fell <= 3;
-		const met = spot.expectCode ? row.code === spot.expectCode
+		const met = spot.expectCode ? [spot.expectCode].flat().includes(row.code)
 			: spot.expect === 'portal' ? row.lit === true
 			: spot.expect === 'nether' ? row.inNether === true
 			: spot.expect === 'pillar' ? row.built && row.rose === (spot.calls.at(-1).arguments.target.size ?? 4)

@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime;
 
 import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.server.Switches;
 import dev.agaminggod.mineagen.server.perception.PoolMemory;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import dev.agaminggod.mineagen.server.runtime.controller.ClearLine;
@@ -135,7 +136,7 @@ public final class ServerCastObsidianController implements ServerController {
 	private final Set<BlockPos> waterFirst = new HashSet<>();
 	private final Set<BlockPos> lavaFirst = new HashSet<>();
 	private int waterTicks;
-	private ServerNavigationController walk;
+	private dev.agaminggod.mineagen.server.runtime.controller.ServerController walk;
 	private int walks;
 	private final Set<BlockPos> triedSpots = new HashSet<>();
 	private String lastWalkFailure;
@@ -181,17 +182,34 @@ public final class ServerCastObsidianController implements ServerController {
 		return this;
 	}
 
+	/** Gets the body to a spot no walk reaches, placing steps; {@code keep}: cells it leaves as they are. */
+	interface Climber { dev.agaminggod.mineagen.server.runtime.controller.ServerController climb(ServerPlayer body, BlockPos to, java.util.function.Predicate<BlockPos> keep, long timeoutMs); }
+
+	private static final int MAX_CLIMBS = 10, MAX_UNCOVERS = 12, MAX_BUILT = 8;
+	private final Set<BlockPos> built = new HashSet<>(), laid = new HashSet<>();
+	private Climber climber;
+	private BlockPos walkSpot;
+	private boolean climbing;
+	private int climbs, uncovers;
+
+	ServerCastObsidianController climbsWith(Climber climber) {
+		this.climber = climber;
+		return this;
+	}
+
 	@Override
 	public TickResult tick(ServerPlayer player, long nowEpochMs) {
 		ServerLevel level = (ServerLevel) player.level();
 		tickedAt = nowEpochMs;
 		if (dimension == null) start(player, level);
 		if (!player.level().dimension().equals(dimension)) return stop(player, "ACTION_DIMENSION_CHANGED", "The body changed dimension");
-		if (elapsed.advance(nowEpochMs) >= timeoutMs) {
+		// Under build, lava poured first is cooled before any stop but lava or fire on the body: left there it would flow.
+		boolean finishing = climber != null && lavaPending(player) && !player.isInLava() && !player.isOnFire();
+		if (elapsed.advance(nowEpochMs) >= timeoutMs && !finishing) {
 			release(player);
 			return TickResult.timedOut("CAST_TIMED_OUT", summary(player, "timeoutMs ran out"), progress(level));
 		}
-		TickResult danger = danger(player);
+		TickResult danger = finishing ? null : danger(player);
 		if (danger != null) return danger;
 		if (frame && !siteChosen) return surveySite(player, level);
 		if (resume && siteRejection != null) return stop(player, "FRAME_SITE_INVALID", "Requested resume plane " + xyz(requested) + " axis " + axisName() + " refused: " + siteRejection);
@@ -201,6 +219,14 @@ public final class ServerCastObsidianController implements ServerController {
 			if (moved.state() == State.RUNNING) return TickResult.running(progress(level));
 			walk.cancel(player);
 			walk = null;
+			if (moved.state() != State.SUCCEEDED && !climbing && climber != null && climbs < MAX_CLIMBS && walkSpot != null && pendingLava == null) {
+				// The spot was seen but no walk gets there: go again placing steps, as travel_to does.
+				climbs++;
+				climbing = true;
+				walk = climber.climb(player, walkSpot, this::frameRoom, Math.min(30_000L, timeoutMs - elapsed.elapsedMs()));
+				return TickResult.running(progress(level));
+			}
+			climbing = false;
 			// A failed walk leaves that spot tried; the next plan picks another.
 			if (moved.state() != State.SUCCEEDED) lastWalkFailure = moved.reasonCode() + " " + moved.message();
 		}
@@ -228,6 +254,52 @@ public final class ServerCastObsidianController implements ServerController {
 			if (step == null) return TickResult.running(progress(level));
 		}
 		return perform(player, level);
+	}
+
+	/** The frame's low corner and axis as chosen for this call, for a caller that goes on with the frame. */
+	public BlockPos frameSite() {
+		return site;
+	}
+
+	public Direction.Axis frameAxis() {
+		return axis;
+	}
+
+	/** Frame cells seen as obsidian at the last look. */
+	public int frameCellsDone() {
+		return lastRead == null ? 0 : lastRead.done();
+	}
+
+	/** Ticks lava poured first may hold off a stop while its water click is made. */
+	private static final int LAVA_FINISH_TICKS = 52;
+	private long pendingSince;
+
+	/** Lava this call poured stands uncooled, and the water for it is still due. */
+	public boolean lavaPending(ServerPlayer player) {
+		return pendingLava != null && player.level().getGameTime() - pendingSince <= LAVA_FINISH_TICKS && knownLava(player, pendingLava);
+	}
+
+	/** Where the frame stands and what was left in the world, for the order that runs this one. */
+	public String standing(ServerPlayer player) {
+		if (!siteChosen || axis == null) return "no frame begun";
+		return "frame at " + xyz(site) + " axis " + axisName() + ": " + frameCellsDone() + "/10 cells seen cast" + waterLeft(player) + lavaLeft(player);
+	}
+
+	private String waterLeft(ServerPlayer player) {
+		return placedWater != null && !knownGone(player, placedWater) ? "; water source left at " + xyz(placedWater) : "";
+	}
+
+	/** A lava source it poured still stands with no water beside it, as far as the body knows. */
+	public boolean leavesLava(ServerPlayer player) {
+		return pendingLava != null && knownLava(player, pendingLava);
+	}
+
+	private String lavaLeft(ServerPlayer player) {
+		if (!leavesLava(player)) return "";
+		double reach = BucketUse.lavaReachSeconds(dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player)::known, player.getBoundingBox(), pendingLava,
+				Fluids.LAVA.getTickDelay((ServerLevel) player.level()));
+		return "; LAVA FLOWING: a lava source was poured at " + xyz(pendingLava) + " and stopped before its water"
+				+ (reach < 0.0D ? "" : String.format(Locale.ROOT, "; its flow reaches your body in about %.1f s", reach));
 	}
 
 	@Override
@@ -274,10 +346,17 @@ public final class ServerCastObsidianController implements ServerController {
 		return TickResult.running(progress(level));
 	}
 
+	/** Frame cells this call poured lava into and then water beside, not seen since: that lava is obsidian, whatever memory shows. */
+	private final Set<BlockPos> castUnseen = new HashSet<>();
+
 	/** The cell as the body knows it: seen or touched now, else remembered (frame cells: as seen during this call), else null. */
 	private BlockState known(ServerPlayer player, BlockPos at) {
 		BlockState seen = dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player).known(at.getX(), at.getY(), at.getZ());
 		boolean frameCell = frame && axis != null && frameCells().contains(at);
+		if (frameCell && castUnseen.contains(at)) {
+			if (dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player).seesNow(at.getX(), at.getY(), at.getZ())) castUnseen.remove(at);
+			else return Blocks.OBSIDIAN.defaultBlockState();
+		}
 		if (seen != null) { if (frameCell) frameRecall.put(at.immutable(), seen); return seen; }
 		return frameCell ? frameRecall.get(at) : null;
 	}
@@ -570,6 +649,14 @@ public final class ServerCastObsidianController implements ServerController {
 			digs.add(0, digs.remove(i));
 			return TickResult.running(progress(level));
 		}
+		// Without frame.clearLine: any rock seen comes out first, for it is what hides the cells behind it. A cell in reach is looked at
+		// instead: the swap below would only put it first again.
+		if (state == null && lookTicks == 0 && !ClearLine.enabled() && Switches.get("build.castInstead") && !minable(player, level, cell)) for (int i = 1; i < digs.size(); i++) {
+			BlockState other = known(player, digs.get(i));
+			if (other == null || clearance(player, level, digs.get(i), other) != 1) continue;
+			java.util.Collections.swap(digs, 0, i);
+			return TickResult.running(progress(level));
+		}
 		if (state == null) return observe(player, level, cell, now);
 		int clear = clearance(player, level, cell, state);
 		if (clear < 0 && !(frameCells().contains(cell) && state.is(Blocks.OBSIDIAN)))
@@ -707,7 +794,8 @@ public final class ServerCastObsidianController implements ServerController {
 
 	private List<BlockPos> seenLava(ServerPlayer player, ServerLevel level) {
 		List<BlockPos> lava = seenLavaSources(player, level, LAVA_SEARCH);
-		if (!lava.isEmpty()) {
+		// Lava in the frame itself fills no bucket: counting it would start the look around over for ever.
+		if (lava.stream().anyMatch(at -> !frame || !frameCells().contains(at) && !interior(at))) {
 			lookSteps = 0;
 			if (poolMemory.size() < 64) poolMemory.addAll(lava.subList(0, Math.min(lava.size(), 16)));
 		}
@@ -940,6 +1028,8 @@ public final class ServerCastObsidianController implements ServerController {
 			}
 			return TickResult.running(progress(level));
 		}
+		TickResult next = makeWay(player, level, cell);
+		if (next != null) return next;
 		return stop(player, "FRAME_CELL_UNSEEN", "Frame cell " + xyz(cell) + " is not in view (unknown: looked at it and found no seen spot to see it from); move where you can see it, then call again");
 	}
 
@@ -1271,11 +1361,11 @@ public final class ServerCastObsidianController implements ServerController {
 		if (DEBUG_TRACE) trace.append(now.kind().name().charAt(0)).append(now.kind().name().charAt(5 < now.kind().name().length() ? 5 : 0))
 				.append(xyz(now.cell())).append('@').append(player.tickCount).append(' ');
 		switch (now.kind()) {
-			case POUR_WATER -> { waterPours++; placedWater = now.cell(); waterTicks = 0; if (pendingLava != null && touches(now.cell(), pendingLava)) pendingLava = null; }
+			case POUR_WATER -> { if (frame && waterFor != null && touches(now.cell(), waterFor) && knownLava(player, waterFor)) castUnseen.add(waterFor.immutable()); waterPours++; placedWater = now.cell(); waterTicks = 0; if (pendingLava != null && touches(now.cell(), pendingLava)) pendingLava = null; }
 			case SCOOP_WATER -> { scoops++; if (now.cell().equals(placedWater)) placedWater = null; }
-			case POUR_LAVA -> { lavaPours++; if (lavaFirst.contains(now.cell()) && !BucketUse.cooled(level, now.cell())) pendingLava = now.cell(); }
+			case POUR_LAVA -> { lavaPours++; if (lavaFirst.contains(now.cell()) && !BucketUse.cooled(level, now.cell())) { pendingLava = now.cell(); pendingSince = level.getGameTime(); } }
 			case FILL_LAVA -> { fills++; PoolMemory.forget(player, now.clicked()); }
-			case PLACE_MOULD -> moulds++;
+			case PLACE_MOULD -> { moulds++; laid.add(now.cell().immutable()); }
 		}
 		return TickResult.running(progress(level));
 	}
@@ -1287,17 +1377,70 @@ public final class ServerCastObsidianController implements ServerController {
 			if (scoop != null) { step = scoop; return TickResult.running(progress(level)); }
 			return walkNear(player, level, placedWater, now, "recover the owned cooling water before moving on");
 		}
+		BlockPos best = walks >= MAX_WALKS ? null : standSpot(player, level, target);
+		if (best == null) {
+			TickResult way = makeWay(player, level, target);
+			if (way != null) return way;
+		}
 		if (walks >= MAX_WALKS) return stop(player, "NO_STAND_SPOT", why + "; " + MAX_WALKS + " walks did not bring it into reach");
-		BlockPos best = standSpot(player, level, target);
 		if (best == null) return stop(player, "NO_STAND_SPOT", why + "; no standing spot within reach of " + xyz(target)
 				+ (lastWalkFailure == null ? "" : "; last walk: " + lastWalkFailure));
 		return walkTo(player, level, best, now);
+	}
+
+	/** No seen spot serves {@code target}: take out the rock in the line of sight, else build the way to a spot that should. Null when neither is left. */
+	private TickResult makeWay(ServerPlayer player, ServerLevel level, BlockPos target) {
+		if (climber == null || pendingLava != null) return null;
+		Vec3 eye = player.getEyePosition();
+		if (uncovers < MAX_UNCOVERS && eye.distanceTo(Vec3.atCenterOf(target)) <= player.blockInteractionRange() + 1.0D) {
+			// The rule a look again at a remembered pool opens blocks with; blocks this call laid stay.
+			BlockHitResult hit = level.clip(new ClipContext(eye, Vec3.atCenterOf(target), ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, player));
+			BlockPos block = hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos().immutable() : null;
+			BlockState state = block == null || block.equals(target) || laid.contains(block) ? null : known(player, block);
+			if (state != null && !digs.contains(block) && mayModify.test(player, block) && clearance(player, level, block, state) == 1
+					&& PoolRevisit.refusal(block, player.blockPosition(), knownView(player), new HashSet<>(PoolMemory.near(player, block, 1, 1, 1)), at -> false) == null) {
+				uncovers++;
+				digs.add(0, block);
+				return TickResult.running(progress(level));
+			}
+		}
+		if (built.size() >= MAX_BUILT) return null;
+		for (BlockPos spot : builtSpots(player, target)) {
+			if (!built.add(spot)) continue;
+			walks = 0;
+			triedSpots.clear();
+			lookedFrom.clear();
+			walkSpot = spot;
+			climbing = true;
+			walk = climber.climb(player, spot, this::frameRoom, Math.min(40_000L, timeoutMs - elapsed.elapsedMs()));
+			return TickResult.running(progress(level));
+		}
+		return null;
+	}
+
+	/** Before a frame cell, two out from the plane on the body's side, then on the other; beside lava, two short of it. */
+	private List<BlockPos> builtSpots(ServerPlayer player, BlockPos target) {
+		if (frame && frameRoom(target)) {
+			Direction normal = axis == Direction.Axis.Z ? Direction.EAST : Direction.SOUTH;
+			double side = axis == Direction.Axis.Z ? player.getX() - site.getX() - 0.5D : player.getZ() - site.getZ() - 0.5D;
+			int near = side >= 0.0D ? 2 : -2;
+			BlockPos base = new BlockPos(target.getX(), Math.min(target.getY(), site.getY() + 1), target.getZ());
+			return List.of(base.relative(normal, near), base.relative(normal, -near));
+		}
+		double dx = player.getX() - target.getX() - 0.5D, dz = player.getZ() - target.getZ() - 0.5D, length = Math.max(1.0D, Math.sqrt(dx * dx + dz * dz));
+		return List.of(target.offset((int) Math.round(dx / length * 2.0D), 1, (int) Math.round(dz / length * 2.0D)));
+	}
+
+	/** The frame, its opening and the cells kept open for the water. */
+	private boolean frameRoom(BlockPos at) {
+		return frame && (frameCells().contains(at) || interior(at) || waterRoom.contains(at));
 	}
 
 	private TickResult walkTo(ServerPlayer player, ServerLevel level, BlockPos best, long now) {
 		if (DEBUG_TRACE) trace.append("w").append(xyz(best)).append('@').append(player.tickCount).append(' ');
 		walks++;
 		triedSpots.add(best);
+		walkSpot = best;
 		walk = new ServerNavigationController(new Vec3(best.getX() + 0.5D, best.getY(), best.getZ() + 0.5D), 0.4D, false, now, 20_000L);
 		return TickResult.running(progress(level));
 	}
@@ -1457,13 +1600,9 @@ public final class ServerCastObsidianController implements ServerController {
 		}
 		text.append(String.format(Locale.ROOT, "; clicks: water poured %d, lava poured %d, water scooped %d, lava taken %d, blocks placed %d",
 				waterPours, lavaPours, scoops, fills, moulds));
-		if (placedWater != null && !knownGone(player, placedWater)) text.append("; water source left at ").append(xyz(placedWater));
+		text.append(waterLeft(player));
 		if (lastRefusal != null) text.append("; a lava pour was refused (LAVA_POUR_AT_BODY): ").append(lastRefusal);
-		if (pendingLava != null && knownLava(player, pendingLava)) {
-			double reach = BucketUse.lavaReachSeconds(dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player)::known, player.getBoundingBox(), pendingLava, Fluids.LAVA.getTickDelay(level));
-			text.append("; LAVA FLOWING: a lava source was poured at ").append(xyz(pendingLava)).append(" and stopped before its water")
-					.append(reach < 0.0D ? "" : String.format(Locale.ROOT, "; its flow reaches your body in about %.1f s", reach));
-		}
+		text.append(lavaLeft(player));
 		text.append(String.format(Locale.ROOT, "; lava sources seen within %d: %d; carried water_bucket %d, lava_bucket %d, bucket %d",
 				LAVA_SEARCH, seenLavaSources(player, level, LAVA_SEARCH).size(), carried(player, Items.WATER_BUCKET), carried(player, Items.LAVA_BUCKET), carried(player, Items.BUCKET)));
 		return text.length() > (DEBUG_TRACE ? 6000 : 1900) ? text.substring(0, DEBUG_TRACE ? 6000 : 1900) : text.toString();

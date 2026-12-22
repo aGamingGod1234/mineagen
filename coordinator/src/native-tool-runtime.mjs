@@ -2825,8 +2825,8 @@ export class NativeToolRuntime {
 		const repeatedFailure = active.actionType === 'chat' ? null : this.#repeatedFailures.record(record.agentId, {
 			goalRevision: record.goalRevision, actionType: active.actionType, arguments: active.arguments, state, reasonCode, ...this.#failureStamp(observation) });
 		const rawMessage = payload.message === undefined ? undefined : String(payload.message).slice(0, 2_048);
-		let message = state === 'SUCCEEDED' && reasonCode === 'PORTAL_LIT' && active.actionType === 'build'
-			&& active.arguments?.structure === 'nether_portal' && active.dimension === 'minecraft:overworld'
+		let message = state === 'SUCCEEDED' && reasonCode === 'PORTAL_LIT' && (active.actionType === 'build' && active.arguments?.structure === 'nether_portal'
+			|| active.actionType === 'cast_obsidian' && active.arguments?.frame === true) && active.dimension === 'minecraft:overworld'
 			? `Next stage: ${PORTAL_ENTRY_NEXT}; ${portalEntryPrep()}.${rawMessage ? ` ${rawMessage}` : ''}`.slice(0, 2_048) : rawMessage;
 		const currentBody = this.#observations.get(record.agentId)?.observation;
 		const partialFrame = /; frame at (-?\d+),(-?\d+),(-?\d+) axis ([xz]): [1-9]\/10 cells seen cast\b/.exec(rawMessage ?? '');

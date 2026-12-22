@@ -512,6 +512,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip with a loose arrival band (3 blocks or more) digs a staircase as soon as the target is below that band. Before, 3 to 4 blocks above it the trip had not arrived and did not dig either, so it circled until the stall. In 24 full games on main (18 to 22 Dec) 7 trips in 4 games stalled 3 to 5 blocks above the target, 10 minutes in all; how many had this cause is not known.',
 		readers: ['ServerTravelController.java digNearBelow (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The near-below room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives; then default on and drop the switch.' } }),
+	// ServerBuildController.java castsInstead() and ServerActionExecutor.java CAST_OBSIDIAN: per call.
+	entry({ name: 'build.castInstead', env: 'MINEAGEN_BUILD_CAST_INSTEAD', property: 'mineagen.build.castInstead', side: 'server', default: true, parser: Object.freeze({ ...ON_WORD, unset: true }),
+		propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
+		reason: 'A portal build that finds no site, or nowhere to work from, beside a pool big enough for the frame casts it as cast_obsidian does, at up to four spots round that pool, before it gives up; cast_obsidian lights the frame it finishes. Before, build stopped with the lava in view at 8 pools in 7 of 24 full games on main (18 to 22 Dec). Four of those pools rebuilt: portal lit in 11 of 16 plays with it on, 0 of 16 with it off, 0 damage.',
+		readers: ['ServerBuildController.java castsInstead (per call)', 'ServerActionExecutor.java CAST_OBSIDIAN (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 22 Dec. Keep it if the refused-pool rooms (scripts/quality/refused-pool-spots.json) still light at least half and a paired fresh-game check shows no more lava deaths or burns; then drop this label.' } }),
 	// ServerTravelController.java toolBeforeOre(): per call.
 	entry({ name: 'travel.toolBeforeOre', env: 'MINEAGEN_TRAVEL_TOOL_BEFORE_ORE', property: 'mineagen.travel.toolBeforeOre', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
