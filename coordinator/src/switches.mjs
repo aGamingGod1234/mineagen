@@ -531,6 +531,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'Remembered portal frames keep each frame block: a block out of sight keeps what was last seen there, and only a block seen as air or another block lowers the count. Off, each sighting replaces the remembered frame, and a sighting counts only the obsidian in view. In 24 recorded full games 16 completed a frame, 8 of them unlit at the time; 6 of those 8 later read short (3 to 8 of 10) after a partial look, and in 1 the bot spent its last 40 minutes fetching obsidian for a frame it had finished, and never lit it.',
 		readers: ['coordinator/src/plan-checks.mjs rememberPlanFacts (per observation)', 'coordinator/src/need-sources.mjs framesInView (portalAtHand, netherReadiness, the obsidian options and the wake frame line, per view)', 'coordinator/src/need-sources.mjs rememberedFrames (the obsidian options, per view)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 22 Dec, after the recorded replay card (a finished frame stayed whole on 9 of 9 later looks, 0 of 60 sightings disagreed) and replay of every recorded game with a finished unlit frame. Make permanent once nightly games with it on show no frame read short while the bot held flint and steel by it, and no broken frame read whole.' } }),
+	// coordinator/src/goal-spec-translator.mjs onGoal: read once when the coordinator starts.
+	entry({ name: 'goal.startBeforePlan', env: 'MINEAGEN_GOAL_START_BEFORE_PLAN', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+		reason: 'A new request starts as soon as its goal is written, and the route plan written behind it joins the game when it is done. Off, the bot stands still until the whole answer is there: 47 to 48 seconds in 4 of 4 recorded full games, of which the goal itself is the first twentieth of the text (24 of 24 recorded answers). A plan the bot writes for itself in the meantime stays.',
+		readers: ['coordinator/src/dynamic-main.mjs createDynamicCoordinator (at start)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Paired fresh starts, on against off: seconds from the request to the first order shorter, and minutes to the first log and the stone pickaxe no worse; then default on.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

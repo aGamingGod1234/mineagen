@@ -103,6 +103,20 @@ export class LiveTaskViews {
   this.#directory = directory; this.#now = now; this.#sources = sources; this.#progressTiming = progressTiming; this.#instincts = instincts === true;
  }
  suggest(agentId, goal, plan) { const checked=validateTaskPlan(plan); for(const step of checked.steps) step.status='pending'; this.#advice.set(`${agentId}:${goal}`, checked); }
+ /** A suggestion that arrives while its goal is already played fills an empty plan; a plan the agent has stays. */
+ async adoptSuggestion(record, goal) {
+  const state = this.#states.get(record.agentId), key = `${record.agentId}:${goal}`;
+  // Not started, or not loaded yet: loading takes the suggestion itself.
+  if (!state?.scope || state.goal !== goal || taskIdentity(record) !== state.taskIdentity) return false;
+  await state.loading;
+  const advice = this.#advice.get(key);
+  this.#advice.delete(key);
+  if (!advice || this.#states.get(record.agentId) !== state || state.plan) return false;
+  state.plan = advice; state.revision++; state.planFocus = null; resetProgress(state);
+  prunePlacements(state.known, state.plan);
+  this.#reconcile(state); this.#save(state);
+  return true;
+ }
  #state(record) {
   const identity = taskIdentity(record);
   let state = this.#states.get(record.agentId);
