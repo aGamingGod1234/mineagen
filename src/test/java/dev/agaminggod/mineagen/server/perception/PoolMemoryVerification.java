@@ -48,6 +48,20 @@ public final class PoolMemoryVerification {
 		full.add(Level.OVERWORLD, row, 2L);
 		var kept = full.within(Level.OVERWORLD, body, 5_000, 6, 4, 3L, at -> null);
 		check(kept.size() == 4096 && !kept.contains(near), "a full memory lets the oldest sighting go");
-		return 10;
+
+		// A lake larger than the memory, seen again each scan: the newest cells stay, and a scan costs no search per cell.
+		List<BlockPos> lake = new ArrayList<>();
+		for (int x = 0; x < 6_000; x++) lake.add(new BlockPos(x, 0, 0));
+		PoolMemory crowded = new PoolMemory();
+		crowded.add(Level.OVERWORLD, List.of(near), 1L);
+		crowded.add(Level.OVERWORLD, row.subList(0, 4095), 2L);
+		crowded.add(Level.OVERWORLD, List.of(near), 3L);
+		crowded.add(Level.OVERWORLD, List.of(far), 4L);
+		var again = crowded.within(Level.OVERWORLD, body, 5_000, 6, 4, 5L, at -> null);
+		check(again.size() == 4096 && again.contains(near) && !again.contains(row.get(0)), "a source seen again is no longer the oldest");
+		for (int scan = 0; scan < 200; scan++) crowded.add(Level.OVERWORLD, lake, 10L + scan);
+		var newest = crowded.within(Level.OVERWORLD, body, 10_000, 6, 4, 300L, at -> null);
+		check(newest.size() == 4096 && newest.contains(lake.get(5_999)) && !newest.contains(near), "a lake past the limit keeps the cells seen last");
+		return 12;
 	}
 }
