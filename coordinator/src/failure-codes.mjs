@@ -905,7 +905,6 @@ export const FAILURE_CODES = Object.freeze({
 	MENU_INPUT_NO_CHANGE: ['ok'],
 	MESSAGE_RECEIVED: ['ok'],
 	NATIVE_ACTION_CANCELLED: ['ok'],
-	NOTE_LOOKED_UP: ['ok'],
 	NOTE_WRITTEN: ['ok'],
 	OWNED_PROJECTILE_CONFIRMED: ['ok'],
 	PLAN_ACCEPTED: ['ok'],

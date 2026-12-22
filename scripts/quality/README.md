@@ -600,7 +600,7 @@ In a practice room, `boot()` copies the danger files to `DIR/arena-watch/` when 
 | `firing` | A real reflex firing ended: rule, outcome, detail, server ticks and game time of its start and end. Written every tick, not only during episodes. |
 | `reflex_event` | A scheduler event that is not a firing: `held_back`, `disabled`, `expired` (an idle rule) and so on. |
 
-The issuer of each command comes from `provenance.issuer` (`model` or `skill_leg`; recordings from before the bot's own programs were removed also hold `program`, `standing_order` and `guard`), which the coordinator sets explicitly and sends only to a server that echoed `actionIssuer` in `hello_ack`; it is never inferred from the `native-` programId prefix. The coordinator's `native_tool_command_sent` trace row carries the same `issuer` with `eventSequence` and `programId`. `scripts/quality/watch-files.mjs` returns these rows as `danger`.
+The issuer of each command comes from `provenance.issuer` (`model`, `skill_leg`, or `guard` when the bot moves a bucket to its hotbar by itself; recordings from before the bot's own programs were removed also hold `program` and `standing_order`), which the coordinator sets explicitly and sends only to a server that echoed `actionIssuer` in `hello_ack`; it is never inferred from the `native-` programId prefix. The coordinator's `native_tool_command_sent` trace row carries the same `issuer` with `eventSequence` and `programId`. `scripts/quality/watch-files.mjs` returns these rows as `danger`.
 
 ### Report
 

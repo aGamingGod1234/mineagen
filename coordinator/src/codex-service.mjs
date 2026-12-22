@@ -232,7 +232,6 @@ export class CodexService {
 			selectedCapabilityRoots,
 			approvalPolicy: 'never',
 			...(permissionProfile === null ? { sandbox: 'read-only' } : { permissions: permissionProfile }),
-			// The coordinator's own environment holds the switch; an offline capture names it to stay independent of the shell.
 			dynamicTools: controlProtocol === 'native_tools' ? MINECRAFT_DYNAMIC_TOOLS : [],
 			environments: [],
 			ephemeral: true,
