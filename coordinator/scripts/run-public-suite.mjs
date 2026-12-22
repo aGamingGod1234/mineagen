@@ -50,7 +50,6 @@ export const WINDOWS_HEAVY_TEST_WEIGHTS = Object.freeze({
 	'test/pending-conversation-inbox.test.mjs': 55,
 	'test/public-conversation-recovery.test.mjs': 54,
 	'test/claude-service.test.mjs': 43,
-	'test/strict-smoke.test.mjs': 40,
 	'test/minecraft-auth-cancellation.test.mjs': 34,
 	'test/decision-log.test.mjs': 31,
 	'test/pending-inbox-backlog.test.mjs': 30,
