@@ -717,8 +717,10 @@ const timer = setInterval(() => {
 		});
 		assert.equal(output.trim(), 'started');
 		await writeFile(path.join(dir, 'job.json.go'), '');
+		// The helper answers within 20 s even when it is never told to go; past that it is not running at all.
 		let ran = null;
-		while (ran === null) { ran = await readFile(path.join(dir, 'job.json.ran'), 'utf8').catch(() => null); if (ran === null) await new Promise(done => setTimeout(done, 25)); }
+		const until = Date.now() + 30_000;
+		while (ran === null && Date.now() < until) { ran = await readFile(path.join(dir, 'job.json.ran'), 'utf8').catch(() => null); if (ran === null) await new Promise(done => setTimeout(done, 25)); }
 		assert.equal(ran, 'yes', 'the launch returned while the helper was still running');
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -1479,12 +1481,16 @@ process.stdout.write(JSON.stringify(await store.take(['m1', 'm2'], { batch: Stri
 		const children = Array.from({ length: 6 }, () => spawn(process.execPath, ['--input-type=module', '-e', racer], { stdio: ['pipe', 'pipe', 'inherit'] }));
 		// Every racer lives, holding what it took, until all six have answered: a racer that starts late must find a live
 		// holder's lease, not one its holder left behind.
-		const taken = await Promise.all(children.map(child => new Promise((resolve, reject) => {
-			let text = '';
-			child.stdout.on('data', chunk => { text += chunk; if (text.endsWith('\n')) resolve(JSON.parse(text)); });
-			child.on('close', code => reject(new Error(`a racer exited ${code} before it answered`)));
-		})));
-		await Promise.all(children.map(child => new Promise(resolve => { child.on('close', resolve); child.stdin.end(); })));
+		const closed = children.map(child => new Promise(resolve => child.on('close', resolve)));
+		let taken;
+		try {
+			taken = await Promise.all(children.map((child, index) => new Promise((resolve, reject) => {
+				let text = '';
+				child.stdout.on('data', chunk => { text += chunk; if (text.endsWith('\n')) resolve(JSON.parse(text)); });
+				closed[index].then(code => reject(new Error(`a racer exited ${code} before it answered`)));
+			})));
+		} finally { for (const child of children) child.stdin.end(); }
+		await Promise.all(closed);
 		assert.deepEqual(taken.filter(Boolean).sort(), ['m1', 'm2'], 'each machine went to exactly one of six racing batches');
 		const store = leaseStore({ dir });
 		// Every racer has exited: their leases are stale and the next batch breaks them.
