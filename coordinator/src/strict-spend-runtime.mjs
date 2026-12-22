@@ -1,5 +1,3 @@
-export const STRICT_SPEND_RUNTIME_VERSION = 1;
-
 export function strictSpendRuntime(environment = process.env) {
 	if (environment.ARENA_STRICT_SPEND_GATE !== '1') return false;
 	let url;

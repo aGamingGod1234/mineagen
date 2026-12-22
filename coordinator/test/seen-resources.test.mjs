@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { forgetResourceResult, observedResources, rememberResources, knownResources, knownResourceIds, newResourceMemory, RESOURCE_TTL_MS } from '../src/seen-resources.mjs';
+import { forgetResourceResult, observedResources, rememberResources, knownResources, newResourceMemory, RESOURCE_TTL_MS } from '../src/seen-resources.mjs';
 
 const at = (x, y, z, extra = {}) => ({ player: { x, y, z }, world: { dimension: 'minecraft:overworld' }, ...extra });
 
@@ -31,7 +31,6 @@ test('remembered across observations, nearest first, merged per neighbourhood, d
 	let rows = knownResources(memory, at(320.5, 77, -241.5), { ids: ['cobblestone'] });
 	assert.equal(rows.length, 1);
 	assert.ok(rows[0].distance > 15 && rows[0].distance < 20, String(rows[0].distance));
-	assert.ok(knownResourceIds(memory, at(320.5, 77, -241.5)).has('cobblestone'));
 	// A nearer member of the same well refreshes the row rather than adding one.
 	rememberResources(memory, at(306.5, 77, -237.5, { sighted: { resources: [{ blockId: 'minecraft:cobblestone', x: 306, y: 77, z: -237, count: 10 }] } }), { now: 2000 });
 	assert.equal(knownResources(memory, at(306.5, 77, -237.5), { ids: ['minecraft:cobblestone'] }).length, 1);

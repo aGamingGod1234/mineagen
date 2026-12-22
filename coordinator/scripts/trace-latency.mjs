@@ -8,8 +8,6 @@
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
-const ACTION_KINDS = new Set(['action', 'sequence', 'startAction', 'replaceAction', 'program', 'queueProgram']);
-
 export function parseTrace(text) {
 	const rows = [];
 	for (const line of text.split(/\r?\n/)) {

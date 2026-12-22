@@ -218,17 +218,7 @@ public final class ServerTravelController implements ServerController {
 	private final Set<GridPosition> refusedShores = new HashSet<>();
 	private long nearShoreSince;
 	static final int MAX_CROSSINGS = 2;
-	/**
-	 * With build on, sideways walks round rock (a seen spot 5-8 blocks off the bearing) tried in a row before the body builds
-	 * or tunnels; getting closer than where they began, a build or a dig resets the count.
-	 */
-	static final int MAX_WALK_AROUNDS = 2;
-	/** Off by default: a 5-8 block sidestep does not get round a netherrack hill, and it wore the pickaxe more. */
-	static boolean walkAroundEnabled() {
-		return dev.agaminggod.mineagen.server.Switches.get("travel.walkAround");
-	}
-	static final double WALK_AROUND_MIN_LEFT = 8.0D;
-	/** Off by default: a walk stalled by bamboo breaks the stalks in the way one swing at a time and walks on. */
+	/** On by default: a walk stalled by bamboo breaks the stalks in the way one swing at a time and walks on. */
 	static boolean cutBambooEnabled() {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.cutBamboo");
 	}
@@ -241,9 +231,6 @@ public final class ServerTravelController implements ServerController {
 	static boolean shallowShoreEnabled() {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.shallowShore");
 	}
-	private int walkArounds, walkedAround;
-	/** How far from the target the current run of walks round began: only getting past it resets the count. */
-	private double aroundFromLeft = Double.NaN;
 	static final long WADE_MS = 3_000L;
 	static final long CROSS_TIMEOUT_MS = 60_000L;
 	/** A far bank counts only when it leaves at least this much less of the trip than the bank swum from. */
@@ -307,6 +294,22 @@ public final class ServerTravelController implements ServerController {
 	 */
 	static boolean digsDown(double feetY, double targetY, double heightTolerance) {
 		return Double.isFinite(targetY) && feetY - targetY > heightTolerance + (heightTolerance >= 1.0D && heightTolerance < 3.0D ? 0.0D : 1.0D);
+	}
+
+	/** Per call: a trip aimed at a point digs down as soon as it is past its own arrival band, whatever the band. */
+	static boolean digNearBelow() {
+		return Boolean.TRUE.equals(dev.agaminggod.mineagen.server.Switches.get("travel.digNearBelow"));
+	}
+
+	/** A 3-block band left a gap: 3 to 4 above the target it had not arrived and did not dig either. A route leg keeps its extra block. */
+	static boolean digsDown(double feetY, double targetY, double heightTolerance, boolean nearBelow) {
+		return digsDown(feetY, targetY, heightTolerance)
+				|| nearBelow && heightTolerance >= 3.0D && Double.isFinite(targetY) && feetY - targetY > heightTolerance;
+	}
+
+	/** Per call: the ore stop looks at the pickaxe the trip is about to use, not at what is in the hand. */
+	static boolean toolBeforeOre() {
+		return Boolean.TRUE.equals(dev.agaminggod.mineagen.server.Switches.get("travel.toolBeforeOre"));
 	}
 
 	static boolean digsUp(double feetY, double targetY, double heightTolerance) {
@@ -1048,23 +1051,8 @@ public final class ServerTravelController implements ServerController {
 			nearShoreSince = 0L;
 			return swimTick(player, nowEpochMs);
 		}
-		if (build && walkAroundEnabled() && !buildNow && buildRefusal == null && !onMagma(player) && walkArounds < MAX_WALK_AROUNDS
-				&& Math.hypot(targetX - player.getX(), targetZ - player.getZ()) > WALK_AROUND_MIN_LEFT) {
-			GridPosition around = TravelCheckpoints.detour(legs, player.getX(), player.getY(), player.getZ(), targetX, targetZ, this::isRefused);
-			if (around != null) {
-				if (walkArounds == 0) aroundFromLeft = left(player.position());
-				walkArounds++;
-				walkedAround++;
-				refused.add(around);
-				// Never straight back: from the spot round the side, the cell it left can look closer again.
-				refused.add(feet(player));
-				legFinal = false;
-				startForwardLeg(player, around, nowEpochMs);
-				return leg(player, nowEpochMs);
-			}
-		}
 		if (!build) return fail(player, "NO_ROUTE", "No seen standing spot ahead gets closer, and build is false" + lastFailureText());
-		if (descent != null && digs < MAX_DIGS && (digsDown(player.getY(), targetY, heightTolerance()) || !surfacedHere(player) && digsUp(player.getY(), targetY, heightTolerance())))
+		if (descent != null && digs < MAX_DIGS && (digsDown(player.getY(), targetY, heightTolerance(), digNearBelow()) || !surfacedHere(player) && digsUp(player.getY(), targetY, heightTolerance())))
 			return startDig(player, nowEpochMs);
 		if (buildRefusal != null) return fail(player, buildRefusalCode, "No seen way on toward the target, and building cannot continue: " + buildRefusal + lastFailureText());
 		return startBuild(player, world, nowEpochMs);
@@ -1099,7 +1087,6 @@ public final class ServerTravelController implements ServerController {
 		}
 		if (result.state() != State.SUCCEEDED) return fail(player, result.reasonCode(), "Digging down toward y " + (int) Math.floor(targetY) + ": " + result.message());
 		failedLegs = 0;
-		walkArounds = 0;
 		looks = 0;
 		refused.clear();
 		bestAt = nowEpochMs;
@@ -1166,7 +1153,6 @@ public final class ServerTravelController implements ServerController {
 				leg = null;
 				legs++;
 				failedLegs = 0;
-				if (walkArounds > 0 && left(player.position()) < aroundFromLeft - PROGRESS_STEP) walkArounds = 0;
 				looks = 0;
 				buildRefusal = null;
 				phase = Phase.PLAN;
@@ -1209,7 +1195,6 @@ public final class ServerTravelController implements ServerController {
 		boolean noGain = result.state() == ServerController.State.SUCCEEDED && gained < NO_GAIN;
 		if (!noGain && (result.state() == ServerController.State.SUCCEEDED || gained >= PROGRESS_STEP)) {
 			failedLegs = 0;
-			if (walkArounds > 0 && left(player.position()) < aroundFromLeft - PROGRESS_STEP) walkArounds = 0;
 			looks = 0;
 			buildRefusal = null;
 			if (result.state() != ServerController.State.SUCCEEDED) refused.add(legTarget);
@@ -1440,7 +1425,6 @@ public final class ServerTravelController implements ServerController {
 		buildRun = 0;
 		buildDirection = null;
 		failedLegs = 0;
-		walkArounds = 0;
 		// No looks after a build run (the march itself shows more), and refused legs stay refused.
 		buildRefusal = null;
 		phase = Phase.PLAN;
@@ -1877,12 +1861,12 @@ public final class ServerTravelController implements ServerController {
 		tunnelWatch = 0;
 		tunnelDug.add(diggingCell);
 		BlockState state = player.level().getBlockState(target);
-		if (dev.agaminggod.mineagen.server.runtime.TargetSightline.block(player.level(), net.minecraft.world.phys.shapes.CollisionContext.of(player),
+		int slot = handSlot >= 0 ? handSlot : TravelBuilder.toolSlot(player, state);
+		if ((!toolBeforeOre() || player.getInventory().getSelectedSlot() == slot) && dev.agaminggod.mineagen.server.runtime.TargetSightline.block(player.level(), net.minecraft.world.phys.shapes.CollisionContext.of(player),
 				player.getEyePosition(), target, player.blockInteractionRange(), null) != null) {
 			String harvestStop = dev.agaminggod.mineagen.server.runtime.OreHarvestFacts.stopReason(player, state, target);
 			if (harvestStop != null) return fail(player, "ORE_TOOL_REQUIRED", harvestStop);
 		}
-		int slot = handSlot >= 0 ? handSlot : TravelBuilder.toolSlot(player, state);
 		if (player.getInventory().getSelectedSlot() != slot) {
 			digSlot.switching(player.getInventory());
 			select(player, slot, nowEpochMs);
@@ -2018,12 +2002,12 @@ public final class ServerTravelController implements ServerController {
 		}
 		String why = TravelBuilder.unmineable(state);
 		if (why != null || !mayModify.test(player, over)) return moveFailed(player, "Cannot mine the block over the head at " + cell(over) + (why == null ? ": protected" : ": " + why));
-		if (dev.agaminggod.mineagen.server.runtime.TargetSightline.block(player.level(), net.minecraft.world.phys.shapes.CollisionContext.of(player),
+		int slot = TravelBuilder.toolSlot(player, state);
+		if ((!toolBeforeOre() || player.getInventory().getSelectedSlot() == slot) && dev.agaminggod.mineagen.server.runtime.TargetSightline.block(player.level(), net.minecraft.world.phys.shapes.CollisionContext.of(player),
 				player.getEyePosition(), over, player.blockInteractionRange(), null) != null) {
 			String harvestStop = dev.agaminggod.mineagen.server.runtime.OreHarvestFacts.stopReason(player, state, over);
 			if (harvestStop != null) return fail(player, "ORE_TOOL_REQUIRED", harvestStop);
 		}
-		int slot = TravelBuilder.toolSlot(player, state);
 		if (player.getInventory().getSelectedSlot() != slot) { digSlot.switching(player.getInventory()); select(player, slot, nowEpochMs); return null; }
 		float perTick = state.getDestroyProgress(player, player.level(), over);
 		if (perTick <= 0.0F || 1.0F / perTick > TravelBuilder.MAX_MINE_TICKS || moveTicks > 200) return moveFailed(player, "Could not mine the block over the head at " + cell(over));
@@ -2335,7 +2319,6 @@ public final class ServerTravelController implements ServerController {
 				+ (passedHostiles.isEmpty() ? "" : "; passed " + passedHostiles.size() + " hostile(s) not coming for you")
 				+ (shrugNotes.isEmpty() ? "" : "; shrugged off " + String.join(", ", shrugNotes) + " damage")
 				+ (dugDown == 0 ? "" : "; dug " + dugDown + " dig_to staircase(s) toward the target's level")
-				+ (walkedAround == 0 ? "" : "; walked round " + walkedAround + " time(s) before building")
 				+ (stairsRefused == null ? "" : "; a staircase up met rock it could not mine (" + stairsRefused + "), so it built up instead")
 				+ underTarget(at);
 	}

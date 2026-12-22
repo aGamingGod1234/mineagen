@@ -91,12 +91,6 @@ final class TerminalResultLedger {
 		if (entry != null && entry.queuedSession() == session) entry.queuedSession = null;
 	}
 
-	/** Removes a result only when the caller owns its failed enqueue attempt. */
-	synchronized void discard(ServerActionResult result, Object session) {
-		Entry entry = pending.get(key(result));
-		if (entry != null && entry.queuedSession() == session) pending.remove(key(result));
-	}
-
 	/** Fences all enqueue claims from a closed session without dropping the result. */
 	synchronized void sessionClosed(Object session) {
 		Objects.requireNonNull(session, "session must not be null");

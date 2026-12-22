@@ -3863,14 +3863,6 @@ export class NativeToolRuntime {
 		return true;
 	}
 
-	async reconcileActionReceipt(agentId, payload = {}) {
-		if (typeof payload.actionId !== 'string' || !payload.actionId.startsWith('native:') || !TERMINAL_ACTION_STATES.has(payload.state) || typeof this.#notebook?.findReceipt !== 'function') return false;
-		const existing = await this.#notebook.findReceipt(agentId, { actionId: payload.actionId });
-		if (existing === null || existing.goalRevision !== payload.goalRevision || payload.actionType !== undefined && existing.actionType !== payload.actionType) return false;
-		await this.#notebook.recordReceipt(agentId, terminalReceipt(existing, payload));
-		return true;
-	}
-
 	isActionResultStale(record, payload = {}) {
 		const stale = this.#staleActions.get(record.agentId);
 		return stale?.has(actionResultKey(payload.goalRevision, payload.actionId)) === true;

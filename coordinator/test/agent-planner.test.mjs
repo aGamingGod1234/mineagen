@@ -101,6 +101,30 @@ for (const shape of ['combined', 'codex']) test(`goal translation falls back to 
 	assert.deepEqual([created[0].model, created[0].reasoningEffort, created[0].serviceTier], ['gpt-6-sol', 'low', 'default']);
 });
 
+test('a goal listener gets the goal from the streamed answer before the turn ends, and only visible output reaches it', async () => {
+	const requestId = '00000000-0000-4000-8000-000000000072', order = [];
+	const answer = { requestId, summary: 'Obtain an iron pickaxe', predicate: { type: 'inventory_contains', itemId: 'minecraft:iron_pickaxe', count: 1 }, plan: { steps: [] } };
+	const service = {
+		async createAgent() {
+			return { async setGoalRevision() {}, async decide(_input, { onVerbose }) {
+				onVerbose?.('live_reasoning', '{"plan":');
+				for (const piece of JSON.stringify(answer).match(/.{1,10}/g)) onVerbose?.('output', piece);
+				order.push(onVerbose === undefined ? 'end, nobody listens' : 'end');
+				return answer;
+			} };
+		},
+		getAgent() { return null; },
+		async removeAgent() { return true; },
+	};
+	const planner = createPlannerForService(new FakeRegistry(), service, 1);
+	const request = { requestId, originalRequest: 'Get a good pickaxe', candidateIds: ['minecraft:iron_pickaxe'] };
+	const whole = await planner.requestGoalSpec({ agentId: AGENT_ID, request, onGoal: (goal) => order.push(goal) });
+	const { plan, ...goal } = whole;
+	assert.deepEqual(order, [goal, 'end']);
+	assert.deepEqual(await planner.requestGoalSpec({ agentId: AGENT_ID, request }), whole);
+	assert.equal(order.at(-1), 'end, nobody listens');
+});
+
 test('goal spec translation uses an isolated structured provider session without changing lifecycle state', async () => {
 	const registry = new FakeRegistry();
 	const calls = [];

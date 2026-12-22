@@ -11,6 +11,9 @@
 // HOPELESS, or INCONCLUSIVE at its most pairs) starts no more rooms, so idle machines go back at once. Rooms already
 // playing finish and are reported apart. OUT/verdict.json and the last line of summary.txt hold the verdict. --card does
 // not go with --valid: an INVALID copy is already no pair, and the card's planned copies must cover its most pairs.
+// Without --card or --valid, a comparison plays copy 1 of every room first and stops playing a room once its answer is
+// clear: the same on every arm in its first 3 valid copies, or cleanly different in its first 7 (lib/settle.mjs).
+// --play-all plays every copy listed.
 // ROOMS.txt, one line per room (see parseCommands in lib/room-batch-core.mjs):
 //   @carve-hidden-lava BUILD_ONLY=carve-hidden-lava node scripts/quality/test-build-live.mjs scripts/quality/carve-hidden-fluid-spots.json $OUT $JAR --descriptive
 // A line without FIXTURE_TICK_RATE plays at 60 where its fixture is known to play the same game (lib/play-rate.mjs).
@@ -56,10 +59,11 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { freezeRoomRules, parseCommands } from './lib/room-batch-core.mjs';
+import { freezeRoomRules, parseCommands, repeatGroup } from './lib/room-batch-core.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
 import { AI_ARM, SCRIPT_ARM, aiRoomCommands, findRefreshedSignIn, selectAiRooms } from './lib/ai-room-lines.mjs';
 import { runBatch } from './lib/room-batch-run.mjs';
+import { DIFFERENT_AFTER, SAME_AFTER, settlesRooms } from './lib/settle.mjs';
 import { cardLine, cardWatch, interleaveCopies, roomCardProblems } from './lib/room-card.mjs';
 import { applyPlayRate } from './lib/play-rate.mjs';
 import { loadCard, planText } from './verdict.mjs';
@@ -68,7 +72,7 @@ import { extraStartsWanted, warmBoatPool } from './lib/boat-warm.mjs';
 import { parseWindowsHosts, windowsPool } from './lib/windows-pool.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const USAGE = 'Usage: room-batch.mjs --commands ROOMS.txt --arm NAME=JAR [--arm NAME=JAR] --pool boat|windows --vms N --out FRESH_DIR [--code REF] [--snapshot NAME] [--type TYPE] [--room-timeout MIN] [--name PREFIX] [--idle-ttl MIN] [--extra-starts] [--machines ID,...] [--valid N] [--card CARD.json --new ARM --old ARM] [--keep-worlds] [--delete-started] [--ephemeral] [--no-lithium] [--dry-run]\n       room-batch.mjs --player model --jar JAR --codex-auth AUTH.json | --provider claude --claude-auth TOKEN.env [--ai-rooms ROOMS.json] [--rooms NAME,...] [--repeats N] [--no-script] [--model M] --pool boat --vms N --out FRESH_DIR [...]';
+const USAGE = 'Usage: room-batch.mjs --commands ROOMS.txt --arm NAME=JAR [--arm NAME=JAR] --pool boat|windows --vms N --out FRESH_DIR [--code REF] [--snapshot NAME] [--type TYPE] [--room-timeout MIN] [--name PREFIX] [--idle-ttl MIN] [--extra-starts] [--machines ID,...] [--valid N] [--card CARD.json --new ARM --old ARM] [--play-all] [--keep-worlds] [--delete-started] [--ephemeral] [--no-lithium] [--dry-run]\n       room-batch.mjs --player model --jar JAR --codex-auth AUTH.json | --provider claude --claude-auth TOKEN.env [--ai-rooms ROOMS.json] [--rooms NAME,...] [--repeats N] [--no-script] [--model M] --pool boat --vms N --out FRESH_DIR [...]';
 
 function parseFlags(argv) {
 	const flags = { arms: [] };
@@ -78,6 +82,7 @@ function parseFlags(argv) {
 		else if (flag === '--dry-run') flags.dryRun = true;
 		else if (flag === '--no-script') flags.noScript = true;
 		else if (flag === '--keep-worlds') flags.keepWorlds = true;
+		else if (flag === '--play-all') flags.playAll = true;
 		else if (flag === '--no-lithium') flags.noLithium = true;
 		else if (flag === '--extra-starts') flags.extraStarts = true;
 		else if (flag === '--delete-started') flags.deleteStarted = true;
@@ -162,7 +167,10 @@ if (flags.card !== undefined) {
 	card = { json: cardJson, newArm: flags.new, oldArm: flags.old };
 	console.log(planText(cardJson).text);
 } else if (flags.new !== undefined || flags.old !== undefined) fail('--new and --old go with --card');
-const rooms = card ? interleaveCopies(parsedRooms) : parsedRooms;
+// Without a card, --valid or --play-all, a comparison stops playing a room's copies once its answer is clear
+// (lib/settle.mjs); its copies then play interleaved, so every room is looked at early.
+const settle = settlesRooms({ card, valid, playAll: flags.playAll, player: flags.player, jars: flags.arms.map(arm => createHash('sha256').update(readFileSync(arm.jar)).digest('hex')), rooms: parsedRooms });
+const rooms = card || settle ? interleaveCopies(parsedRooms) : parsedRooms;
 
 // Local files a line names by absolute path travel with the batch; repository paths resolve inside the code root.
 const inputs = [];
@@ -179,6 +187,7 @@ const batch = { player: flags.player ?? 'script', name: flags.name ?? `room-batc
 const where = windowsHosts ? `${vms} room slots on ${windowsHosts.length} Windows PCs` : `${vms} ${type} machines from ${snapshot ?? '(no snapshot)'}`;
 console.log(`${batch.name}: ${rooms.length} rooms x ${flags.arms.length} arms, ${where}, code ${code.slice(0, 8)}`);
 for (const pc of windowsHosts ?? []) if (pc.cutoffAt != null) console.log(pc.cutoffAt <= Date.now() ? `${pc.host}: inside its closed window ${pc.cutoff}, so it plays no room in this batch` : `${pc.host}: no room starts after ${new Date(pc.cutoffAt).toString().slice(0, 21)} (cutoff ${pc.cutoff}, in ${Math.round((pc.cutoffAt - Date.now()) / 60_000)} min); a room still playing there then is stopped and re-queued on another PC`);
+if (settle && rooms.length > new Set(rooms.map(room => repeatGroup(room.room))).size) console.log(`a room stops once its answer is clear: ${SAME_AFTER} valid copies the same on every arm, or ${DIFFERENT_AFTER} cleanly different (--play-all plays every copy)`);
 if (spedUp.length) console.log(`${spedUp.length} of ${rooms.length} rooms name no speed and play at 60 ticks per second: their fixture was shown to play the same game there (lib/play-rate.mjs); FIXTURE_TICK_RATE=20 in a line keeps it at 20`);
 if (uneven.length) console.log(`WARNING: ${uneven.join(', ')}: the arms play at different speeds (one line names FIXTURE_TICK_RATE and another does not, or names another)`);
 if (flags.dryRun) { for (const room of rooms) for (const line of room.lines) console.log(`  ${room.room} [${line.arm}] ${Object.entries(line.env).map(([k, v]) => `${k}=${v}`).join(' ')} node ${line.args.join(' ')}`); process.exit(0); }
@@ -252,10 +261,10 @@ const signInWatch = flags.player === 'model' ? setInterval(async () => {
 try {
 	// The boat poll waits for the room's end itself; a Windows poll answers at once, so it gets a pause between asks.
 	const cardRun = card ? { watch: cardWatch({ card: card.json, newArm: card.newArm, oldArm: card.oldArm, out, log }), line: report => cardLine(report, card.json) } : null;
-	const result = await runBatch({ batch, rooms, arms: flags.arms, pool, vms, out, roomTimeoutMs, log, rewrite, signal: controller.signal, valid, keepWorlds: flags.keepWorlds === true, serverMods, card: cardRun, ...(windowsHosts ? { pollMs: 10_000 } : {}) });
+	const result = await runBatch({ batch, rooms, arms: flags.arms, pool, vms, out, roomTimeoutMs, log, rewrite, signal: controller.signal, valid, keepWorlds: flags.keepWorlds === true, serverMods, card: cardRun, settle, ...(windowsHosts ? { pollMs: 10_000 } : {}) });
 	if (result.verdict) await writeFile(path.join(out, 'verdict.json'), `${JSON.stringify(result.verdict, null, 1)}\n`);
 	await writeFile(path.join(out, 'batch.json'), JSON.stringify({ ...batch, began, ended: new Date().toISOString(), wallSeconds: result.wallSeconds,
-		switches: Object.fromEntries(Object.entries(result.merged ?? {}).map(([arm, entry]) => [arm, entry.summary?.switches ?? null])), outcomes: result.outcomes, verdict: result.verdict, topUps: result.topUps, machines: result.machines }, null, 2) + '\n');
+		switches: Object.fromEntries(Object.entries(result.merged ?? {}).map(([arm, entry]) => [arm, entry.summary?.switches ?? null])), outcomes: result.outcomes, verdict: result.verdict, settled: result.settled, topUps: result.topUps, machines: result.machines }, null, 2) + '\n');
 	await writeFile(path.join(out, 'summary.txt'), result.text + '\n');
 	console.log(result.text);
 	const leftover = result.machines.filter(vm => !vm.destroyed && !vm.returned);

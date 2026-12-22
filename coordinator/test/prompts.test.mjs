@@ -9,7 +9,7 @@ import { ACTION_FIELDS } from '../src/constants.mjs';
 import { parseArenaScript } from '../src/arena-script/parser.mjs';
 import { ArenaScriptInterpreter } from '../src/arena-script/interpreter.mjs';
 import { createInterpreterFacts } from '../src/arena-script/facts.mjs';
-import { SCRIPT_BINDINGS, SCRIPT_PRIMITIVES, PLAYER_MEMBER_PRIMITIVES } from '../src/arena-script/minecraft-api.mjs';
+import { SCRIPT_BINDINGS, PLAYER_MEMBER_PRIMITIVES } from '../src/arena-script/minecraft-api.mjs';
 import { validateAction } from '../src/schema.mjs';
 
 const state = {
@@ -37,7 +37,6 @@ test('native program reference shares the actual language, action contract and e
 });
 
 test('script bindings and the installed tool reference include every shared player action', () => {
-	assert.deepEqual([...SCRIPT_PRIMITIVES].sort(), Object.keys(ACTION_FIELDS).sort());
 	for (const primitive of Object.keys(ACTION_FIELDS)) {
 		const member = primitive.replace(/_([a-z])/g, (_match, letter) => letter.toUpperCase());
 		assert.equal(PLAYER_MEMBER_PRIMITIVES[member], primitive);

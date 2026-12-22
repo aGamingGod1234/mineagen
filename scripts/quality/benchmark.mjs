@@ -101,7 +101,7 @@ await writeFile(path.join(out, 'commands.txt'), plan.commands);
 await writeFile(path.join(out, 'plan.json'), JSON.stringify({ ...plan, commands: undefined, jarSha256, rooms: rooms.map(room => room.room), roomDefinitions: rooms }, null, 2) + '\n');
 console.log(`${rooms.length} rooms x ${plan.repeats} repeats = ${plan.instances.length} batch rooms x ${plan.slots} side by side`);
 
-const batchArgs = [path.join(root, 'scripts/quality/room-batch.mjs'), '--commands', path.join(out, 'commands.txt'), '--out', path.join(out, 'batch'), '--pool', 'boat',
+const batchArgs = [path.join(root, 'scripts/quality/room-batch.mjs'), '--commands', path.join(out, 'commands.txt'), '--out', path.join(out, 'batch'), '--pool', 'boat', '--play-all',
 	...plan.arms.flatMap(arm => ['--arm', `${arm}=${path.resolve(flags.jar)}`])];
 for (const key of PASS_THROUGH) if (flags[key] !== undefined) batchArgs.push(`--${key.replace(/[A-Z]/g, ch => `-${ch.toLowerCase()}`)}`, flags[key]);
 if (flags.dryRun) batchArgs.push('--dry-run');
