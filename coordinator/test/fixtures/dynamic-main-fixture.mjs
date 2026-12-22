@@ -167,8 +167,10 @@ async function resolveNativeSteerInput(request) {
 }
 
 /** A native turn that calls one body tool and stays open until its result, like a model playing. */
+let bodyCalls = 0;
 async function bodyTurn(request, actionType = 'wait', args = { durationMs: 1 }) {
-	await request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision, turnId: 'body-turn', callId: `call-${request.goalRevision}-${actionType}`,
+	const id = ++bodyCalls;
+	await request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision, turnId: `turn-${id}`, callId: `call-${id}`,
 		tool: { kind: 'action', actionType, arguments: args } });
 	return { status: 'completed', toolCalls: 1 };
 }
