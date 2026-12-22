@@ -16,6 +16,9 @@ public final class KillDropRoomVerification {
 		checks += check(1, slot(new String[] { "minecraft:dirt", "minecraft:andesite" }, new int[] { 20, 10 }, bone), "a stack goes when 16 others stay");
 		checks += check(-1, slot(new String[] { "minecraft:dirt" }, new int[] { 64 }, "minecraft:gravel"), "junk is never thrown to take junk");
 		checks += check(-1, slot(new String[] { "minecraft:dirt" }, new int[] { 64 }, "minecraft:dirt"), "never the item being collected");
+		checks += check(0, KillDropCollector.junkSlot(new String[] { "minecraft:granite", "minecraft:cobblestone" }, new int[] { 20, 64 }, "minecraft:cobblestone",
+				KillDropCollector.junkBut("minecraft:cobblestone")) == 0 ? 0 : 1, "junk asked for by name (a cobblestone vein) costs another junk kind, never its own");
+		checks += check(KillDropCollector.JUNK.size(), KillDropCollector.junkBut(bone).size(), "every junk kind may go for a drop that is not junk");
 		String[] ids = new String[41];
 		int[] counts = new int[41];
 		ids[0] = "minecraft:dirt";

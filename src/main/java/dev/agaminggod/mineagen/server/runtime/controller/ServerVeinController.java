@@ -84,6 +84,9 @@ public final class ServerVeinController implements ServerController {
 	private boolean underOnly;
 	/** Who may take a drop; null leaves a vein's drops where they fell. */
 	private java.util.function.BiPredicate<ServerPlayer, net.minecraft.world.entity.Entity> mayTake;
+	private java.util.function.Predicate<ServerPlayer> mayDrop;
+	/** Junk stacks thrown for room this call. */
+	private final java.util.List<String> thrownForRoom = new java.util.ArrayList<>();
 	/** Items near the block before its break, so only what the break let fall counts as its drop. */
 	private Set<java.util.UUID> itemsBefore = Set.of();
 	private final LinkedHashSet<java.util.UUID> drops = new LinkedHashSet<>();
@@ -104,6 +107,12 @@ public final class ServerVeinController implements ServerController {
 	/** Picks up the vein's own drops before reporting; {@code mayTake} is the protection policy's pickup rule. */
 	public ServerVeinController collectsDrops(java.util.function.BiPredicate<ServerPlayer, net.minecraft.world.entity.Entity> mayTake) {
 		this.mayTake = mayTake;
+		return this;
+	}
+
+	/** A full bag throws junk for a block's drop instead of ending the vein; {@code mayDrop} is the protection policy's rule. */
+	public ServerVeinController makingRoom(java.util.function.Predicate<ServerPlayer> mayDrop) {
+		this.mayDrop = mayDrop;
 		return this;
 	}
 
@@ -440,6 +449,10 @@ public final class ServerVeinController implements ServerController {
 	private TickResult inventoryRoom(ServerPlayer player, BlockPos at, BlockState state, long now) {
 		if (player.isCreative() || player.getInventory().getFreeSlot() >= 0) return null;
 		for (ItemStack drop : Block.getDrops(state, player.level(), at, null, player, player.getMainHandItem())) {
+			if (InventoryRoom.canTake(player, drop)) continue;
+			// Thrown right before the break: the drop takes the slot well inside the 2 s before thrown junk can come back.
+			if (mayDrop != null && mayDrop.test(player)) thrownForRoom.addAll(KillDropCollector.throwJunk(player, drop, KillDropCollector.ROOM_STACKS - thrownForRoom.size(),
+					KillDropCollector.junkBut(BuiltInRegistries.ITEM.getKey(drop.getItem()).toString()), dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.DIG));
 			if (!InventoryRoom.canTake(player, drop)) return stop(player, "INVENTORY_FULL", "Inventory is full; "
 					+ BuiltInRegistries.ITEM.getKey(drop.getItem()) + " from " + blockId(state) + " at " + cell(at) + " would stay on the ground", false, now);
 		}
@@ -466,7 +479,7 @@ public final class ServerVeinController implements ServerController {
 		String text = facts(now) + (why == null ? "" : "; " + why) + left(player);
 		if (kind == VeinPlan.Kind.VEIN && mayTake != null && anyAlive(player, drops) && deadline - now > 1_000L) {
 			minedText = text;
-			collector = new KillDropCollector(drops, mayTake, now, Math.min(COLLECT_MS, deadline - now - 500L)).refusingLavaGaps();
+			collector = new KillDropCollector(drops, mayTake, now, Math.min(COLLECT_MS, deadline - now - 500L)).refusingLavaGaps().makingRoom(mayDrop);
 			phase = Phase.COLLECT;
 			return TickResult.running(progress());
 		}
@@ -526,7 +539,8 @@ public final class ServerVeinController implements ServerController {
 
 	private String facts(long now) {
 		return String.format(Locale.ROOT, "%s %d %s in %.1f s%s", kind == VeinPlan.Kind.TREE ? "felled:" : "mined:", broken.size(),
-				blockName, (now - startedAt) / 1000.0D, leaves == 0 ? "" : ", cleared " + leaves + " leaves");
+				blockName, (now - startedAt) / 1000.0D, leaves == 0 ? "" : ", cleared " + leaves + " leaves")
+				+ (thrownForRoom.isEmpty() ? "" : "; made room: dropped " + String.join(", ", thrownForRoom));
 	}
 
 	/** Seen blocks of the tree or vein still standing, and why each was left. */

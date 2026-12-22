@@ -19,7 +19,7 @@ public final class ItemDropLedger {
 	private static final Logger LOGGER = LoggerFactory.getLogger(ItemDropLedger.class);
 
 	public enum Cause {
-		/** dig_to making room for a block's drop with a full inventory. */
+		/** dig_to, mine_vein or pick_up_item making room for a drop with a full inventory. */
 		DIG,
 		/** The kill-drop collector making room for loot. */
 		KILL_DROP,

@@ -41,6 +41,8 @@ public final class ServerItemPickupController implements ServerController {
 	private final double startingY;
 	/** pick_up_item's own walks keep the knockback margin and share these holds; null on a fight's or barter's pickup. */
 	private KnockbackHolds knockbackHolds;
+	private java.util.function.Predicate<ServerPlayer> mayDrop;
+	private int stacksThrown;
 	/** The drop-collecting pickup (mine_vein, {@link KillDropCollector}) refuses to jump a gap floored by lava for a drop. */
 	private boolean refuseLavaGapJumps;
 
@@ -67,6 +69,12 @@ public final class ServerItemPickupController implements ServerController {
 
 	public ServerItemPickupController keepsKnockbackMargin() {
 		this.knockbackHolds = new KnockbackHolds();
+		return this;
+	}
+
+	/** A full bag throws junk at the drop instead of leaving it; {@code mayDrop} is the protection policy's rule. */
+	public ServerItemPickupController makingRoom(java.util.function.Predicate<ServerPlayer> mayDrop) {
+		this.mayDrop = mayDrop;
 		return this;
 	}
 
@@ -196,6 +204,12 @@ public final class ServerItemPickupController implements ServerController {
 	/** In collision range vanilla's pickup owns the inventory; with no slot for the stack the result says so at once. */
 	private TickResult atDrop(ServerPlayer player) {
 		stopNavigation(player);
+		if (!InventoryRoom.canTake(player, item.getItem()) && mayDrop != null && mayDrop.test(player)) {
+			ItemStack wanted = item.getItem();
+			stacksThrown += KillDropCollector.throwJunk(player, wanted, KillDropCollector.ROOM_STACKS - stacksThrown,
+					KillDropCollector.junkBut(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(wanted.getItem()).toString()),
+					dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.DIG).size();
+		}
 		if (!InventoryRoom.canTake(player, item.getItem())) {
 			return fail(player, "INVENTORY_FULL", InventoryRoom.noRoomMessage(item.getItem()));
 		}

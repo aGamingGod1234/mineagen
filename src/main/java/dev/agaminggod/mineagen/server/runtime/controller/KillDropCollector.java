@@ -220,35 +220,67 @@ public final class KillDropCollector {
 		return best;
 	}
 
+	/** Whether dig_to, travel_to, mine_vein and pick_up_item throw junk for room as loot pickup does (switch body.junkRoom). */
+	public static boolean junkRoom() {
+		return dev.agaminggod.mineagen.server.Switches.get("body.junkRoom");
+	}
+
+	/** Whether {@link #throwJunk} would find a stack to throw for {@code wanted}. */
+	public static boolean hasJunkFor(ServerPlayer player, net.minecraft.world.item.ItemStack wanted) {
+		String[] ids = new String[36];
+		int[] counts = new int[36];
+		readSlots(player, ids, counts);
+		String wantedId = BuiltInRegistries.ITEM.getKey(wanted.getItem()).toString();
+		return junkSlot(ids, counts, wantedId, junkBut(wantedId)) >= 0;
+	}
+
+	/** Junk kinds that may go for an asked-for item, which may itself be junk (cobblestone from a named vein). */
+	static java.util.Set<String> junkBut(String wantedId) {
+		if (!JUNK.contains(wantedId)) return JUNK;
+		var others = new java.util.HashSet<>(JUNK);
+		others.remove(wantedId);
+		return others;
+	}
+
+	private static void readSlots(ServerPlayer player, String[] ids, int[] counts) {
+		for (int slot = 0; slot < 36; slot++) {
+			var stack = player.getInventory().getItem(slot);
+			ids[slot] = stack.isEmpty() ? null : BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+			counts[slot] = stack.getCount();
+		}
+	}
+
 	/** Throws junk stacks until the drop fits, at most {@link #ROOM_STACKS} a run; the note says what went, or null. */
 	private String makeRoom(ServerPlayer player, net.minecraft.world.item.ItemStack wanted) {
 		if (mayDrop == null || !mayDrop.test(player)) return null;
+		List<String> dropped = throwJunk(player, wanted, ROOM_STACKS - roomStacks, JUNK, dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.KILL_DROP);
+		roomStacks += dropped.size();
+		return dropped.isEmpty() ? null : "made room: dropped " + String.join(", ", dropped);
+	}
+
+	/** Q-drops the smallest {@code junkKinds} stacks until {@code wanted} fits, at most {@code most}; what went, one entry a stack. */
+	static List<String> throwJunk(ServerPlayer player, net.minecraft.world.item.ItemStack wanted, int most, java.util.Set<String> junkKinds,
+			dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause cause) {
 		List<String> dropped = new ArrayList<>();
 		String wantedId = BuiltInRegistries.ITEM.getKey(wanted.getItem()).toString();
 		var inventory = player.getInventory();
-		while (roomStacks < ROOM_STACKS && !InventoryRoom.canTake(player, wanted)) {
+		while (dropped.size() < most && !InventoryRoom.canTake(player, wanted)) {
 			String[] ids = new String[36];
 			int[] counts = new int[36];
-			for (int slot = 0; slot < 36; slot++) {
-				var stack = inventory.getItem(slot);
-				if (stack.isEmpty()) continue;
-				ids[slot] = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
-				counts[slot] = stack.getCount();
-			}
-			int slot = junkSlot(ids, counts, wantedId);
+			readSlots(player, ids, counts);
+			int slot = junkSlot(ids, counts, wantedId, junkKinds);
 			if (slot < 0) break;
 			var removed = inventory.removeItem(slot, counts[slot]);
 			if (removed.isEmpty()) break;
 			// As a Q drop: thrown ahead, owned by the body (AdvancedInteractionService.drop does the same).
-			if (dev.agaminggod.mineagen.server.runtime.ItemDropLedger.record(player, dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.KILL_DROP,
+			if (dev.agaminggod.mineagen.server.runtime.ItemDropLedger.record(player, cause,
 					dev.agaminggod.mineagen.compat.McCompat.drop(player, removed, true, true)) == null) {
 				inventory.setItem(slot, removed);
 				break;
 			}
-			roomStacks++;
 			dropped.add(counts[slot] + "x " + ids[slot]);
 		}
-		return dropped.isEmpty() ? null : "made room: dropped " + String.join(", ", dropped);
+		return dropped;
 	}
 
 	/** collect:false: the body does not leave to collect while a hostile is within this many blocks. */

@@ -5,6 +5,7 @@ import dev.agaminggod.mineagen.compat.McCompat;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentId;
+import dev.agaminggod.mineagen.server.runtime.controller.KillDropCollector;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerRangedUseController;
 import dev.agaminggod.mineagen.server.runtime.transaction.ServerTransactionAdapter;
 import dev.agaminggod.mineagen.server.runtime.transaction.TransactionPostcondition;
@@ -322,7 +323,8 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 	public Result validatePickUp(ServerPlayer agent, ItemEntity item) {
 		if (!item.isAlive() || item.getItem().isEmpty()) return Result.failed("ITEM_UNAVAILABLE", "Item entity is no longer available");
 		if (!protection.mayTakeEntity(agent, item)) return Result.failed("PROTECTION_DENIED", "Item pickup denied");
-		if (!InventoryRoom.canTake(agent, item.getItem())) return Result.failed("INVENTORY_FULL", InventoryRoom.noRoomMessage(item.getItem()));
+		if (!InventoryRoom.canTake(agent, item.getItem()) && !(KillDropCollector.junkRoom() && protection.mayDropItem(agent)
+				&& KillDropCollector.hasJunkFor(agent, item.getItem()))) return Result.failed("INVENTORY_FULL", InventoryRoom.noRoomMessage(item.getItem()));
 		return Result.succeeded("Item may be approached for normal player collision pickup");
 	}
 

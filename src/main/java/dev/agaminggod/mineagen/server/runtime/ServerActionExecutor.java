@@ -18,6 +18,7 @@ import dev.agaminggod.mineagen.server.conversation.ConversationAudience;
 import dev.agaminggod.mineagen.server.conversation.ServerAgentConversationRouter;
 import dev.agaminggod.mineagen.server.runtime.controller.HazardEntry;
 import dev.agaminggod.mineagen.server.runtime.controller.HazardExits;
+import dev.agaminggod.mineagen.server.runtime.controller.KillDropCollector;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerController;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerFightController;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerFleeController;
@@ -914,7 +915,8 @@ public final class ServerActionExecutor {
 						: dev.agaminggod.mineagen.server.runtime.controller.VeinPlan.DEFAULT_MAX_BLOCKS;
 				yield ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerVeinController(
 						at, maxBlocks, integer(arguments, "timeoutMs"), GameClock.nowMs(), (body, cell, timeoutMs) -> veinBreak(request, body, cell, timeoutMs))
-						.collectsDrops(protection::mayTakeEntity));
+						.collectsDrops(protection::mayTakeEntity)
+						.makingRoom(KillDropCollector.junkRoom() ? protection::mayDropItem : null));
 			}
 			case BUILD_SHELTER -> ActiveAction.controller(request, player, shelterController(request, arguments));
 			case BUILD -> ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController(
@@ -1102,7 +1104,8 @@ public final class ServerActionExecutor {
 				requireResult(advancedInteractions.validatePickUp(player, item));
 				yield ActiveAction.controller(request, player,
 						(arguments.has("timeoutMs") ? new ServerItemPickupController(player, item, GameClock.nowMs(), integer(arguments, "timeoutMs"))
-								: new ServerItemPickupController(player, item, GameClock.nowMs())).keepsKnockbackMargin());
+								: new ServerItemPickupController(player, item, GameClock.nowMs())).keepsKnockbackMargin()
+								.makingRoom(KillDropCollector.junkRoom() ? protection::mayDropItem : null));
 			}
 			case DROP_ITEM -> ActiveAction.immediate(request, player, () -> requireResult(
 					advancedInteractions.drop(player, integer(arguments, "slot"), integer(arguments, "count"))
@@ -2298,7 +2301,8 @@ public final class ServerActionExecutor {
 					nullableString(arguments, "stopWhenSeen"))
 					.continuationOptions(arguments.has("throughCaves") ? arguments.get("throughCaves").getAsString() : "small",
 							ServerDigController.sealFluidsOption(arguments),
-							arguments.has("discard") ? java.util.stream.StreamSupport.stream(arguments.getAsJsonArray("discard").spliterator(), false).map(value -> value.getAsString()).toList() : java.util.List.of())
+							arguments.has("discard") ? java.util.stream.StreamSupport.stream(arguments.getAsJsonArray("discard").spliterator(), false).map(value -> value.getAsString()).toList()
+									: KillDropCollector.junkRoom() ? java.util.List.copyOf(KillDropCollector.JUNK) : java.util.List.of())
 					.acceptUnseenBelow(arguments.has("throughCaves") && arguments.get("throughCaves").getAsJsonPrimitive().isBoolean() && bool(arguments, "throughCaves"))
 					.inferDirection(nullableString(arguments, "pattern") == null);
 		} catch (IllegalArgumentException invalid) {
