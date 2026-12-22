@@ -111,8 +111,9 @@ export class LiveTaskViews {
   if (!state?.scope || state.goal !== goal || taskIdentity(record) !== state.taskIdentity) return false;
   await state.loading;
   const advice = this.#advice.get(key);
-  this.#advice.delete(key);
+  // Not taken: it stays for the same words queued behind this goal.
   if (!advice || this.#states.get(record.agentId) !== state || state.plan) return false;
+  this.#advice.delete(key);
   state.plan = advice; state.revision++; state.planFocus = null; resetProgress(state);
   prunePlacements(state.known, state.plan);
   this.#reconcile(state); this.#save(state);

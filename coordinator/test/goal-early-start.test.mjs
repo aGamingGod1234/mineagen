@@ -79,6 +79,10 @@ test('a plan that arrives during play fills an empty plan with progress read fro
 	own.suggest('agent-a', REQUEST.originalRequest, PLAN);
 	assert.equal(await own.adoptSuggestion(record, REQUEST.originalRequest), false);
 	assert.equal(own.snapshot(record).plan.steps.length, 1);
+	// The same words queued behind this goal still find the plan that was not taken.
+	const next = { ...record, goalRevision: 3, currentGoalSpec: { ...immutableGoalSpec(REQUEST.originalRequest), requestId: '00000000-0000-4000-8000-000000000504' } };
+	await own.observe(next, seen());
+	assert.equal(own.snapshot(next).plan.steps.length, 2);
 });
 
 test('a plan for a goal that is not being played yet waits for it, and another goal does not take it', async () => {
@@ -93,12 +97,12 @@ test('a plan for a goal that is not being played yet waits for it, and another g
 });
 
 /** A coordinator whose translator gives the goal, then holds the plan until `finish` is called. */
-async function held({ on = true } = {}) {
+async function held({ on = true, early = () => true } = {}) {
 	const registry = new AgentRegistry(), planner = new FakePlanner(registry), timers = new ManualTimerQueue(), calls = [];
 	planner.requestGoalSpec = (request) => new Promise((resolve, reject) => {
 		const goal = { ...GOAL, requestId: request.request.requestId };
 		calls.push({ request, resolve: (plan = PLAN) => resolve({ ...goal, plan }), reject });
-		request.onGoal?.(structuredClone(goal));
+		if (early(calls.length)) request.onGoal?.(structuredClone(goal));
 	});
 	planner.cancelGoalSpec = (agentId, requestId) => {
 		planner.goalSpecCancellations.push({ agentId, requestId });
@@ -256,6 +260,24 @@ test('on, the same words asked again take only their own plan', async () => {
 	}
 });
 
+test('on, an answer that gives no early goal also stops the older plan for the same words', async () => {
+	const run = await held({ early: (call) => call === 1 });
+	try {
+		await run.play();
+		run.answer('accepted', 'PROPOSAL_ACTIVATED');
+		run.bridge.emit('goal_spec_request', { agentId: 'agent-a', payload: { ...REQUEST, requestId: '00000000-0000-4000-8000-000000000505' } });
+		await eventually(() => run.calls.length === 2);
+		run.calls[1].resolve();
+		await eventually(() => run.proposals().length === 2);
+		run.calls[0].resolve(ONE_STEP);
+		await run.play('replace', 2);
+		observe(run, 2);
+		await settle();
+		assert.equal(await plan(run, 2), 2);
+		assert.deepEqual(run.errors, []);
+	} finally { await run.coordinator.stop(); }
+});
+
 test('on, a queued goal keeps its plan coming when the goal before it ends', async () => {
 	const run = await held();
 	try {
@@ -268,8 +290,14 @@ test('on, a queued goal keeps its plan coming when the goal before it ends', asy
 		run.bridge.emit('goal_spec_result', { agentId: 'agent-a', payload: { requestId: '00000000-0000-4000-8000-000000000503', status: 'accepted', reasonCode: 'PROPOSAL_ACTIVATED' } });
 		await eventually(() => run.registry.get('agent-a').queue.length === 1);
 		const cancelled = run.planner.goalSpecCancellations.length;
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'complete', goalRevision: 1 } });
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'complete', goalRevision: 2 } });
+		await eventually(() => run.registry.get('agent-a').goalRevision === 2);
 		await settle();
 		assert.equal(run.planner.goalSpecCancellations.length, cancelled);
+		await run.play('start', 3);
+		observe(run, 3);
+		run.calls[1].resolve();
+		await settle();
+		assert.equal(await plan(run, 3), 2);
 	} finally { await run.coordinator.stop(); }
 });

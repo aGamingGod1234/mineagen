@@ -4392,10 +4392,8 @@ export class DynamicCoordinator extends EventEmitter {
 				...(this.#goalStartsBeforePlan ? { onGoal: this.#beforePlans.listener(entry, () => this.#goalSpecRequests.get(key) === entry) } : {}),
 			});
 			if (entry.translation !== translation) return;
-			if (plan !== undefined) {
-				this.#taskViews.suggest(entry.agentId, entry.request.originalRequest, plan);
-				await this.#beforePlans.arrived(entry);
-			}
+			if (plan !== undefined) this.#taskViews.suggest(entry.agentId, entry.request.originalRequest, plan);
+			await this.#beforePlans.arrived(entry, plan !== undefined);
 			// A goal already sent stays the one Minecraft judges.
 			entry.proposal ??= proposal;
 			entry.attempts = 0;

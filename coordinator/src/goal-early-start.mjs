@@ -77,7 +77,7 @@ export class GoalsBeforePlans {
 		return (goal) => {
 			if (!waiting() || entry.translation !== translation || entry.proposal !== null) return;
 			// The same words asked again: only this request's plan may join it.
-			this.#stop((other) => other.agentId === entry.agentId && other.request.originalRequest === entry.request.originalRequest);
+			this.#stopOlder(entry);
 			this.#forget(entry);
 			entry.proposal = goal;
 			this.#record('goal_sent_before_plan', entry);
@@ -88,9 +88,10 @@ export class GoalsBeforePlans {
 	/** The goal is accepted or already played while its plan is still being written. */
 	expect(entry) { this.#coming.add(entry); }
 
-	/** The plan is suggested: a goal being played takes it now, any other takes it when it starts. */
-	async arrived(entry) {
-		if (this.#coming.has(entry)) this.#record('goal_late_plan', entry, { adopted: await this.#adopt(entry) });
+	/** The whole answer is in. A suggested plan: a goal being played takes it now, any other takes it when it starts. */
+	async arrived(entry, planned) {
+		this.#stopOlder(entry);
+		if (planned && this.#coming.has(entry)) this.#record('goal_late_plan', entry, { adopted: await this.#adopt(entry) });
 	}
 
 	lost(entry, error) { this.#record('goal_late_plan_lost', entry, { reason: error?.code ?? null }); }
@@ -100,6 +101,10 @@ export class GoalsBeforePlans {
 	/** Stops the plans of one agent, or of all, except for the `wanted` requests. */
 	drop(agentId, wanted) {
 		this.#stop((entry) => (agentId === null || entry.agentId === agentId) && !wanted.includes(entry.request.originalRequest));
+	}
+
+	#stopOlder(entry) {
+		this.#stop((other) => other !== entry && other.agentId === entry.agentId && other.request.originalRequest === entry.request.originalRequest);
 	}
 
 	#stop(unwanted) {
