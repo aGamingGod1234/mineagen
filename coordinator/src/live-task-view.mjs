@@ -13,7 +13,7 @@ import { composeContinuityHeader, dependentChain, inventoryEffect, rememberResul
 import { boundPlacements, functionalPlacement, placementAt, placementCellsInDimension, placementsForItems, prunePlacements, relevantPlacement, samePlacementBlock } from './plan-placement-memory.mjs';
 import { armorMaterialNeed, chainText, howtoChain, howtoHeldRecipe, howtoHoldings, howtoTopic } from './howto.mjs';
 import { fortressSearchOption } from './nether-regions.mjs';
-import { NETHER_OPTIONS_BYTES, SOURCE_BLOCKS, bedSpawnOption, descentRespawnFact, knownLine, needOptions, needResources, netherReadiness, netherRouteOption, pearlHuntLine, pearlOptions, pearlSourceInView, pearlTarget, pearlsWanted, pickaxeTier, portalAtHand, progressionGoal, routeGoal, textResources } from './need-sources.mjs';
+import { NETHER_OPTIONS_BYTES, SOURCE_BLOCKS, bedSpawnOption, descentRespawnFact, framesInView, knownLine, needOptions, needResources, netherReadiness, netherRouteOption, pearlHuntLine, pearlOptions, pearlSourceInView, pearlTarget, pearlsWanted, pickaxeTier, portalAtHand, progressionGoal, rememberedFrames, routeGoal, textResources } from './need-sources.mjs';
 import { VILLAGE_POI, headingOf, sightingKind } from './search-coverage.mjs';
 import { FOOD_FLOOR_DESCENT, foodStockHandback, portalDeathMark, portalSearchStock, routeLine, skillFitsLine, woodStockHandback } from './skill-fits.mjs';
 import { KIT_ITEMS } from './end-readiness.mjs';
@@ -830,7 +830,7 @@ export class LiveTaskViews {
   const step = firstUnfinished(state), { position, known, placed } = memory;
   // Held items and a frame in view feed the obsidian estimates.
   const items = Array.isArray(state.observation?.inventory?.items) ? state.observation.inventory.items : [];
-  const frames = Array.isArray(state.observation?.sighted?.portalFrames) ? state.observation.sighted.portalFrames : [];
+  const frames = framesInView(state.observation, state.known), remembered = rememberedFrames(state.observation, state.known);
   // A checked dimension milestone names access, not a mandatory next pickaxe tier. These are alternative sources
   // for the authored requirement; the model still chooses its route and preparation.
   const nether = (candidate) => {
@@ -839,8 +839,8 @@ export class LiveTaskViews {
    if (check.any || !check.terms.some(t => t.ok === false && ['in', 'visited'].includes(t.type) && t.id === 'minecraft:the_nether')) return null;
    // A frame also needs a light: without flint and steel or a fire charge, flint is the missing ingredient.
    const lit = (state.observation?.inventory?.items ?? []).some(item => ['minecraft:flint_and_steel', 'minecraft:fire_charge'].includes(item?.itemId) && item.count > 0);
-   const sources = needOptions({ resources: lit ? ['obsidian'] : ['obsidian', 'flint'], basis: `step ${candidate.id}: Nether access; casting needs no diamond pick`, position, known, placed, items, frames, cap: NETHER_OPTIONS_BYTES });
-   const kit = netherReadiness(state.observation) ?? (portalAtHand(state.observation) ? null : descentRespawnFact({ position, placed, items }));
+   const sources = needOptions({ resources: lit ? ['obsidian'] : ['obsidian', 'flint'], basis: `step ${candidate.id}: Nether access; casting needs no diamond pick`, position, known, placed, items, frames, remembered, cap: NETHER_OPTIONS_BYTES });
+   const kit = netherReadiness(state.observation, state.known) ?? (portalAtHand(state.observation, state.known) ? null : descentRespawnFact({ position, placed, items }));
    return kit === null ? sources : `${sources} | ${kit}`;
   };
   // A depth, lava or frame sub-step is part of the plan's Nether access: the access options stay those of that step.
@@ -854,6 +854,7 @@ export class LiveTaskViews {
   if (kitAccess) return kitAccess;
   const ids = step && step.status !== 'complete' ? stepNeeds(step, state).filter(Boolean).map(need => need.id) : [];
   const pearls = { observation: deadSample(state.observation) ? null : state.observation, pearls: pearlTarget(step?.check) };
+  // Obsidian a step asks to carry or craft with needs its sources: only Nether access (above) goes into the remembered frame.
   if (ids.length) return needOptions({ ids, chainKey: requirementChain(step, state, { counted: true })?.key ?? null, position, known, placed, items, frames, ...pearls });
   const access = nether(step) ?? (stage ? openNether() : null);
   if (access) return access;
@@ -904,12 +905,12 @@ export class LiveTaskViews {
    if (!target) continue;
    const check = evaluatePlanCheck(step.check, o, state.known);
    if (check.any || !check.terms.some(t => t.ok === false && ['in', 'visited'].includes(t.type))) continue;
-   const near = target === 'nether' ? portalAtHand(o) : endNear();
+   const near = target === 'nether' ? portalAtHand(o, state.known) : endNear();
    return near ? option(target) : null;
   }
   // Without such a plan step, a portal in front of the player is the same moment.
   if (Array.isArray(o.blocks) && o.blocks.some(row => row?.blockId === 'minecraft:end_portal')) return option('end');
-  if (Array.isArray(o.sighted?.portalFrames) && o.sighted.portalFrames[0]?.lit === true) return option('nether');
+  if (framesInView(o, state.known)[0]?.lit === true) return option('nether');
   if (progressionGoal(state.goal)) return bedSpawnOption(o);
   return null;
  }
@@ -953,7 +954,7 @@ export class LiveTaskViews {
   const activity = intent ? `${intent.step} ${intent.why}` : step ? `${step.label} ${step.detail}` : record.currentGoal;
   const sleep = sleepLine(observation) ?? spawnLine(observation, state.known?.spawn ?? null);
   const casting = castingLine(observation, { goal: `${record.currentGoal} ${activity}` });
-  const light = lightLine(observation), up = upLine(observation, state.openSky ?? null), tools = toolsLine(observation, { activity }), frame = frameLine(observation);
+  const light = lightLine(observation), up = upLine(observation, state.openSky ?? null), tools = toolsLine(observation, { activity }), frame = frameLine(observation, framesInView(observation, state.known));
   return { ...(hunt === null ? {} : { hunt }), ...(craft === null ? {} : { craft }), ...(casting === null ? {} : { casting }), ...(frame === null ? {} : { frame }), ...(known === null ? {} : { known }), ...(options === null ? {} : { options }), ...(mining === null ? {} : { mining }), ...(light === null ? {} : { light }), ...(up === null ? {} : { up }), ...(sleep === null ? {} : { sleep }), ...(tools === null ? {} : { tools }) };
  }
  /**

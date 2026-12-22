@@ -33,6 +33,7 @@
     {"file":"test/decision-eval-runner.test.mjs","test":"*","inputs":["coordinator/test/fixtures/decision-eval/g1-replay-sample.json"]},
     {"file":"test/decision-eval-stall2.test.mjs","test":"*","inputs":["coordinator/test/fixtures/decision-eval/extra/stall2-source.json"]},
     {"file":"test/decision-eval-work-safety.test.mjs","test":"*","inputs":["coordinator/test/fixtures/decision-eval/extra/work-safety.json"]},
+    {"file":"test/frame-memory.test.mjs","test":"recorded frame sightings: from the first full view the finished frame reads met, and every full view agrees","inputs":["coordinator/test/fixtures/frame-memory/r4-sightings.json"]},
     {"file":"test/lean-danger-wake.test.mjs","test":"the recorded 9 HP zombie bail-out wake is about 30% smaller and still carries the whole decision","inputs":["coordinator/test/fixtures/decision-eval/train/melee-threat-low-health.json"]},
     {"file":"test/quality-scenarios.test.mjs","test":"*","source":"checkout","inputs":["coordinator/test/fixtures/quality-owner-nether.json"]},
     {"file":"test/respawn-route-facts.test.mjs","test":"*","inputs":["coordinator/test/fixtures/decision-eval/extra/d31-respawn-recovery.json"]}
