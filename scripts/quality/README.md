@@ -76,7 +76,7 @@ Without a card, comparisons of many rooms at once use the Fisher noise rule and 
 ### A practice-room batch
 
 1. Build one jar per arm, such as your branch and main.
-2. Write a commands file ([Room batches](#room-batches-on-boat-and-windows-pcs) gives the format). A room name may appear only once, so give each repeat its own line and name it `ROOM.c1`, `ROOM.c2`, and so on (`@lava-gate.c1`, `@lava-gate.c2`). A card groups copies only by that `.cN` suffix (or `-rN`); other names play as separate rooms in file order. Put `FIXTURE_TICK_RATE=60` right after the room name (`@lava-gate.c1 FIXTURE_TICK_RATE=60 BUILD_ONLY=... node ...`) to play it at 3x where [Speed](#speed-which-rooms-play-at-3x) allows.
+2. Write a commands file ([Room batches](#room-batches-on-boat-and-windows-pcs) gives the format). A room name may appear only once, so give each repeat its own line and name it `ROOM.c1`, `ROOM.c2`, and so on (`@lava-gate.c1`, `@lava-gate.c2`). A card groups copies only by that `.cN` suffix (or `-rN`); other names play as separate rooms in file order. A line that names no speed plays at 3x where its fixture is known to play the same game ([Speed](#speed-which-rooms-play-at-3x)); put `FIXTURE_TICK_RATE=20` right after the room name (`@lava-gate.c1 FIXTURE_TICK_RATE=20 BUILD_ONLY=... node ...`) to keep it at normal speed.
 3. Check the plan with `--dry-run`, then run it: `node scripts/quality/room-batch.mjs --commands ROOMS.txt --arm new=NEW.jar --arm old=OLD.jar --pool boat --vms N --out FRESH_DIR`. `--snapshot` (or `ROOM_BATCH_SNAPSHOT`) names the room image. `--pool windows` with `ROOM_BATCH_WINDOWS` plays on the Windows PCs instead. Add `--card CARD.json --new new --old old` to play under a card ([How to test a change](#how-to-test-a-change)): the batch then plays copy 1 of every room first, stops starting rooms at the verdict and writes it to `verdict.json` and the end of `summary.txt`. List a few more copies than the card's `maxPairs`, so a lost or invalid copy does not leave the verdict RUNNING; a batch under a card refuses `--valid`, whose replays would land out of order.
 4. Read `OUT/summary.txt`: per arm, pass, fail, invalid and lost rooms, deaths and damage, then one line per room.
 
@@ -89,13 +89,12 @@ Boat machines:
 
 ### Speed: which rooms play at 3x
 
-`FIXTURE_TICK_RATE=60` plays a room at three times the game speed in the same game time. A fixture plays faster only if it opts in; the rest stay at 20 TPS and warn ([Faster provider-free fixtures](#faster-provider-free-fixtures-test-only) has the rules and measurements).
+`FIXTURE_TICK_RATE=60` plays a room at three times the game speed in the same game time. `room-batch.mjs` sets it on its own for the fixtures shown to play the same game at 60 (`lib/play-rate.mjs`), and says how many rooms it did that for; a rate in the line always wins, and if either arm names one the room is left alone. A room run by hand still needs the variable. A fixture plays faster only if it opts in; the rest stay at 20 TPS and warn ([Faster provider-free fixtures](#faster-provider-free-fixtures-test-only) has the rules and measurements).
 
-| Fixture | At `FIXTURE_TICK_RATE=60` |
+| Fixture | Speed |
 |---|---|
-| `test-build-live.mjs` | Measured: 31 of 60 passes at 60 against 32 of 60 at 20, same deaths. Keep `cast-obi-3`, `lava-gate-2`, `lava-gate-4`, `lava-gate-5` and `lava-gate-8` at 20 until more repeats settle them. |
-| `test-cornered-live.mjs`, `test-dig-live.mjs` | Opt in; check a room at both rates before relying on it. |
-| `test-rest-live.mjs` | 20 only: at 80 some nights took damage that no run at 20 did. |
+| The 35 fixtures under [Which fixtures run at 60 TPS](#which-fixtures-run-at-60-tps), such as `test-find-live.mjs`, `test-build-live.mjs` and `test-travel-resume-live.mjs` | 60 by default in a batch |
+| The build spots `cast-obi-3`, `lava-gate-5` and `lava-gate-8` | 20: they missed the bar at 60 |
 | Every other fixture, and every model run | 20 only. Provider timeouts are wall time. |
 
 A fixture that relies on the runtime's 60 s repeated-failure window, or on the age of its start sample, body ends or dug stairs, is not yet rate-safe: those still read wall time.
