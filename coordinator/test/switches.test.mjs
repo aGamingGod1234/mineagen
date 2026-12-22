@@ -516,7 +516,6 @@ public class SwitchesParity {
 	public static void main(String[] args) throws Exception {
 		BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
 		Base64.Decoder decoder = Base64.getDecoder();
-		StringBuilder out = new StringBuilder();
 		for (String line; (line = in.readLine()) != null; ) {
 			Map<String, String> env = new HashMap<>();
 			Map<String, String> properties = new HashMap<>();
@@ -526,9 +525,8 @@ public class SwitchesParity {
 				String value = new String(decoder.decode(parts[2]), StandardCharsets.UTF_8);
 				(parts[0].equals("E") ? env : properties).put(key, value);
 			}
-			out.append(Switches.describe(Switches.resolve(env, properties))).append('\\t').append(old(env, properties)).append('\\n');
+			System.out.print(Switches.describe(Switches.resolve(env, properties)) + '\\t' + old(env, properties) + '\\n');
 		}
-		System.out.print(out);
 	}
 }
 `;
@@ -548,21 +546,18 @@ test('the Java Switches mirror resolves and describes the same values as the coo
 	const java = jdkTool('java');
 	if (!javac || !java) return t.skip('no JDK on this machine');
 	const server = SWITCHES.filter((item) => item.side !== 'coordinator');
-	const typed = VALUES.filter((value) => value !== undefined);
-	const cases = [{ env: {}, properties: {} }];
-	for (const item of server) {
-		for (const value of typed) {
-			if (item.env) cases.push({ env: { [item.env]: value }, properties: {} });
-			if (item.property) cases.push({ env: {}, properties: { [item.property]: value } });
-			if (item.env && item.property) for (const other of typed) cases.push({ env: { [item.env]: value }, properties: { [item.property]: other } });
-		}
-	}
-	for (const value of typed) {
-		cases.push({
-			env: Object.fromEntries(server.filter((item) => item.env).map((item) => [item.env, value])),
-			properties: Object.fromEntries(server.filter((item) => item.property).map((item) => [item.property, value])),
+	// Every switch meets every pair of values, unset included, but all switches share each case: one line then checks
+	// them all, and a new switch adds no cases. Neighbours get different pairs, so reading another switch's source shows.
+	const pairs = VALUES.flatMap((env) => VALUES.map((property) => [env, property]));
+	const cases = [{ env: {}, properties: {} }, ...pairs.map((_, start) => {
+		const env = {}, properties = {};
+		server.forEach((item, index) => {
+			const [envValue, propertyValue] = pairs[(start + index * 31) % pairs.length];
+			if (item.env && envValue !== undefined) env[item.env] = envValue;
+			if (item.property && propertyValue !== undefined) properties[item.property] = propertyValue;
 		});
-	}
+		return { env, properties };
+	})];
 	const b64 = (text) => Buffer.from(text, 'utf8').toString('base64');
 	const input = cases.map(({ env, properties }) => [
 		...Object.entries(env).map(([key, value]) => `E,${b64(key)},${b64(value)}`),
