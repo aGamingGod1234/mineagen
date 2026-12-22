@@ -94,6 +94,7 @@ async function harness(script = {}, overrides = {}, dependencies = {}) {
 		},
 		terminate: dependencies.terminate ?? (async (child) => { if (child.exitCode === null) child.exit(0); }),
 		...(dependencies.preparePrivateArtifact ? { preparePrivateArtifact: dependencies.preparePrivateArtifact } : {}),
+		...(dependencies.clock ? { schedule: dependencies.clock.setTimeout, cancelSchedule: dependencies.clock.clearTimeout } : {}),
 		toolServer,
 		minecraftWorkspace: {
 			root,
