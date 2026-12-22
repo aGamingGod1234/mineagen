@@ -644,8 +644,9 @@ public final class ServerCastObsidianController implements ServerController {
 			digs.add(0, digs.remove(i));
 			return TickResult.running(progress(level));
 		}
-		// Without frame.clearLine: any rock seen comes out first, for it is what hides the cells behind it.
-		if (state == null && lookTicks == 0 && !ClearLine.enabled() && Switches.get("build.castInstead")) for (int i = 1; i < digs.size(); i++) {
+		// Without frame.clearLine: any rock seen comes out first, for it is what hides the cells behind it. A cell in reach is looked at
+		// instead: the swap below would only put it first again.
+		if (state == null && lookTicks == 0 && !ClearLine.enabled() && Switches.get("build.castInstead") && !minable(player, level, cell)) for (int i = 1; i < digs.size(); i++) {
 			BlockState other = known(player, digs.get(i));
 			if (other == null || clearance(player, level, digs.get(i), other) != 1) continue;
 			java.util.Collections.swap(digs, 0, i);
