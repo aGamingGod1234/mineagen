@@ -45,9 +45,19 @@ async function harness(t, { stock = () => STOCK, gate, observation = sample() } 
 		}
 		return result;
 	};
+	const see = next => { observation = next; runtime.updateObservation(record, next, { eventSequence: ++n + 1 }); };
 	const turned = () => traces.filter(row => row.event === 'native_descent_stock_turned');
 	const digsDown = () => commands.filter(row => row.type === 'action_command' && row.payload.actionType === 'dig_to' && row.payload.arguments?.y < 48).length;
-	return { run, commands, traces, turned, digsDown, leases };
+	return { run, see, commands, traces, turned, digsDown, leases };
+}
+
+/** Sets variables for one test and puts the old values back after it; undefined clears one. */
+function setEnv(t, values) {
+	for (const [name, value] of Object.entries(values)) {
+		const before = process.env[name];
+		t.after(() => { if (before === undefined) delete process.env[name]; else process.env[name] = before; });
+		if (value === undefined) delete process.env[name]; else process.env[name] = value;
+	}
 }
 
 test('a dig down from the surface below the minimum runs the food obtain instead, and says so', async t => {
@@ -97,6 +107,38 @@ test('two turns per life, then the bot goes down short; a met minimum, an attack
 	await off.run(step('dig_to', { y: -55 }));
 	assert.equal(off.digsDown(), 1);
 	assert.equal(off.turned().length, 0);
+});
+
+test('with the day-only switch on, at night the bot digs down as asked and keeps its food turns for daylight', async t => {
+	setEnv(t, { MINEAGEN_DESCENT_STOCK_DAY_ONLY: 'on' });
+	const at = (dayTime, armor = 0) => { const o = sample(); return { ...o, world: { ...o.world, dayTime }, player: { ...o.player, armor } }; };
+	const h = await harness(t, { observation: at(14_000) });
+	for (let i = 0; i < 3; i++) await h.run(step('dig_to', { y: -55, heading: 'east' }));
+	assert.equal(h.turned().length, 0);
+	assert.equal(h.digsDown(), 3);
+	// Morning in the same life: both turns are still there.
+	h.see(at(24_100));
+	for (let i = 0; i < 3; i++) await h.run(step('dig_to', { y: -55, heading: 'east' }));
+	assert.equal(h.turned().length, 2);
+	assert.equal(h.digsDown(), 4);
+	// The minute before dusk counts as night; full iron armour may still hunt after dark.
+	const dusk = await harness(t, { observation: at(11_500) });
+	await dusk.run(step('dig_to', { y: -55 }));
+	assert.equal(dusk.turned().length, 0);
+	const armoured = await harness(t, { observation: at(14_000, 15) });
+	await armoured.run(step('dig_to', { y: -55 }));
+	assert.equal(armoured.turned().length, 1);
+});
+
+test('with the day-only switch or night.cover off, a night dig is turned as before', async t => {
+	for (const env of [{ MINEAGEN_DESCENT_STOCK_DAY_ONLY: undefined }, { MINEAGEN_DESCENT_STOCK_DAY_ONLY: 'on', MINEAGEN_NIGHT_COVER: 'off' }]) {
+		setEnv(t, env);
+		const o = sample();
+		const h = await harness(t, { observation: { ...o, world: { ...o.world, dayTime: 14_000 } } });
+		await h.run(step('dig_to', { y: -55 }));
+		assert.equal(h.turned().length, 1, JSON.stringify(env));
+		assert.equal(h.digsDown(), 0, JSON.stringify(env));
+	}
 });
 
 test('the view asks only for the food row on the surface with a stone pickaxe, and lets go below ground or after a short hunt', async () => {
