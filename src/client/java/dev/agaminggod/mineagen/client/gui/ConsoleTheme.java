@@ -53,7 +53,6 @@ public final class ConsoleTheme {
 	public static final int CLAUDE = 0xFFD97757;
 	/** Boat is where agents run, not a model: its pill, machine block and sign-in row share this blue. */
 	public static final int BOAT = 0xFF8EC5FF;
-	// Slightly lighter Claude orange so roster text clears 4.5:1 on the selected surface.
 
 	private ConsoleTheme() {
 	}
