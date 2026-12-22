@@ -1,7 +1,7 @@
-export const CONTROL_PROTOCOLS = new Set(['arena_script', 'native_tools', 'goal_spec']);
+const CONTROL_PROTOCOLS = new Set(['native_tools', 'goal_spec']);
 
 export function validateControlProtocol(value) {
-	if (!CONTROL_PROTOCOLS.has(value)) throw new TypeError("controlProtocol must be 'arena_script', 'native_tools', or 'goal_spec'");
+	if (!CONTROL_PROTOCOLS.has(value)) throw new TypeError("controlProtocol must be 'native_tools' or 'goal_spec'");
 	return value;
 }
 

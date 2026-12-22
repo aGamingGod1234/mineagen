@@ -27,22 +27,11 @@ export const TRACE_OUTCOMES = Object.freeze(['completed', 'failed', 'skipped']);
 const TRACE_PHASE_INDEX = new Map(TRACE_PHASES.map((phase, index) => [phase, index]));
 const TRACE_OUTCOME_SET = new Set(TRACE_OUTCOMES);
 const RETRY_REASON_CODES = new Set([
-	'ERROR', 'MALFORMED_DECISION', 'INVALID_DECISION', 'EMPTY_DECISION',
-	'UNKNOWN_DECISION_FIELD', 'MISSING_DECISION_FIELD', 'DECISION_FIELD_MISMATCH',
-	'DUPLICATE_DECISION_FIELD', 'PLANNING_TIMEOUT', 'PROVIDER_UNAVAILABLE',
+	'ERROR', 'INVALID_DECISION', 'PLANNING_TIMEOUT', 'PROVIDER_UNAVAILABLE',
 	'SPAWN_FAILED', 'MISSING_AGENT_MESSAGE', 'MISSING_FINAL_MESSAGE',
 	'PROVIDER_CIRCUIT_OPEN', 'VERIFIER_NOT_INSTALLED', 'STALE_PLAN', 'PLAN_CANCELLED',
 	'AUTHENTICATION_REQUIRED', 'PROVIDER_DOWN', 'REQUEST_TIMEOUT', 'PROVIDER_EXIT',
 	'TURN_TIMEOUT', 'TURN_CAP', 'RPC_ERROR', 'SYNTAX_ERROR', 'INVALID_SESSION', 'TURN_FAILED',
-]);
-const RETRY_REASON_ALIASES = Object.freeze([
-	['MISSING_DECISION_FIELD', 'MISSING_DECISION_FIELD'],
-	['UNKNOWN_DECISION_FIELD', 'UNKNOWN_DECISION_FIELD'],
-	['DECISION_FIELD_MISMATCH', 'DECISION_FIELD_MISMATCH'],
-	['DUPLICATE_DECISION_FIELD', 'DUPLICATE_DECISION_FIELD'],
-	['MALFORMED_DECISION', 'MALFORMED_DECISION'],
-	['INVALID_DECISION', 'INVALID_DECISION'],
-	['EMPTY_DECISION', 'EMPTY_DECISION'],
 ]);
 
 export class ControlLatencyRegistry {
@@ -203,9 +192,6 @@ export function normalizeRetryReason(value) {
 		.replace(/[^A-Z0-9]+/g, '_')
 		.replace(/^_+|_+$/g, '');
 	if (RETRY_REASON_CODES.has(normalized)) return normalized;
-	for (const [prefix, code] of RETRY_REASON_ALIASES) {
-		if (normalized === prefix || normalized.startsWith(`${prefix}_`)) return code;
-	}
 	if (/(?:^|_)(?:API_KEY|PASSWORD|BEARER|TOKEN|SECRET|CREDENTIAL)(?:_|$)/.test(normalized)
 		|| /(?:^|_)(?:PROMPT|PROVIDER_OUTPUT|EXCEPTION|STACK|TRACEBACK|JAVA_LANG)(?:_|$)/.test(normalized)) {
 		throw new TypeError('retryReason must not contain provider output, exception text, or credential-shaped material');

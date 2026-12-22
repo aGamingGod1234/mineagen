@@ -4304,7 +4304,6 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		registry,
 		scheduler,
 		codexService,
-		invalidDecisionRetries: config.limits.invalidDecisionRetries,
 		healthRegistry,
 		latencyRegistry,
 		now: dependencies.plannerNow ?? dependencies.now,
