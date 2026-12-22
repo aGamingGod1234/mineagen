@@ -203,11 +203,13 @@ public final class ServerCastObsidianController implements ServerController {
 		tickedAt = nowEpochMs;
 		if (dimension == null) start(player, level);
 		if (!player.level().dimension().equals(dimension)) return stop(player, "ACTION_DIMENSION_CHANGED", "The body changed dimension");
-		if (elapsed.advance(nowEpochMs) >= timeoutMs) {
+		// Under build, lava poured first is cooled before any stop but lava or fire on the body: left there it would flow.
+		boolean finishing = climber != null && lavaPending(player) && !player.isInLava() && !player.isOnFire();
+		if (elapsed.advance(nowEpochMs) >= timeoutMs && !finishing) {
 			release(player);
 			return TickResult.timedOut("CAST_TIMED_OUT", summary(player, "timeoutMs ran out"), progress(level));
 		}
-		TickResult danger = danger(player);
+		TickResult danger = finishing ? null : danger(player);
 		if (danger != null) return danger;
 		if (frame && !siteChosen) return surveySite(player, level);
 		if (resume && siteRejection != null) return stop(player, "FRAME_SITE_INVALID", "Requested resume plane " + xyz(requested) + " axis " + axisName() + " refused: " + siteRejection);
@@ -266,6 +268,33 @@ public final class ServerCastObsidianController implements ServerController {
 	/** Frame cells seen as obsidian at the last look. */
 	public int frameCellsDone() {
 		return lastRead == null ? 0 : lastRead.done();
+	}
+
+	/** Ticks lava poured first may hold off a stop while its water click is made. */
+	private static final int LAVA_FINISH_TICKS = 52;
+	private long pendingSince;
+
+	/** Lava this call poured stands uncooled, and the water for it is still due. */
+	public boolean lavaPending(ServerPlayer player) {
+		return pendingLava != null && player.level().getGameTime() - pendingSince <= LAVA_FINISH_TICKS && knownLava(player, pendingLava);
+	}
+
+	/** Where the frame stands and what was left in the world, for the order that runs this one. */
+	public String standing(ServerPlayer player) {
+		if (!siteChosen || axis == null) return "no frame begun";
+		return "frame at " + xyz(site) + " axis " + axisName() + ": " + frameCellsDone() + "/10 cells seen cast" + waterLeft(player) + lavaLeft(player);
+	}
+
+	private String waterLeft(ServerPlayer player) {
+		return placedWater != null && !knownGone(player, placedWater) ? "; water source left at " + xyz(placedWater) : "";
+	}
+
+	private String lavaLeft(ServerPlayer player) {
+		if (pendingLava == null || !knownLava(player, pendingLava)) return "";
+		double reach = BucketUse.lavaReachSeconds(dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player)::known, player.getBoundingBox(), pendingLava,
+				Fluids.LAVA.getTickDelay((ServerLevel) player.level()));
+		return "; LAVA FLOWING: a lava source was poured at " + xyz(pendingLava) + " and stopped before its water"
+				+ (reach < 0.0D ? "" : String.format(Locale.ROOT, "; its flow reaches your body in about %.1f s", reach));
 	}
 
 	@Override
@@ -1328,7 +1357,7 @@ public final class ServerCastObsidianController implements ServerController {
 		switch (now.kind()) {
 			case POUR_WATER -> { if (frame && waterFor != null && touches(now.cell(), waterFor) && knownLava(player, waterFor)) castUnseen.add(waterFor.immutable()); waterPours++; placedWater = now.cell(); waterTicks = 0; if (pendingLava != null && touches(now.cell(), pendingLava)) pendingLava = null; }
 			case SCOOP_WATER -> { scoops++; if (now.cell().equals(placedWater)) placedWater = null; }
-			case POUR_LAVA -> { lavaPours++; if (lavaFirst.contains(now.cell()) && !BucketUse.cooled(level, now.cell())) pendingLava = now.cell(); }
+			case POUR_LAVA -> { lavaPours++; if (lavaFirst.contains(now.cell()) && !BucketUse.cooled(level, now.cell())) { pendingLava = now.cell(); pendingSince = level.getGameTime(); } }
 			case FILL_LAVA -> { fills++; PoolMemory.forget(player, now.clicked()); }
 			case PLACE_MOULD -> { moulds++; laid.add(now.cell().immutable()); }
 		}
@@ -1362,7 +1391,7 @@ public final class ServerCastObsidianController implements ServerController {
 			BlockHitResult hit = level.clip(new ClipContext(eye, Vec3.atCenterOf(target), ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, player));
 			BlockPos block = hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos().immutable() : null;
 			BlockState state = block == null || block.equals(target) || laid.contains(block) ? null : known(player, block);
-			if (state != null && !digs.contains(block) && clearance(player, level, block, state) == 1
+			if (state != null && !digs.contains(block) && mayModify.test(player, block) && clearance(player, level, block, state) == 1
 					&& PoolRevisit.refusal(block, player.blockPosition(), knownView(player), new HashSet<>(PoolMemory.near(player, block, 1, 1, 1)), at -> false) == null) {
 				uncovers++;
 				digs.add(0, block);
@@ -1565,13 +1594,9 @@ public final class ServerCastObsidianController implements ServerController {
 		}
 		text.append(String.format(Locale.ROOT, "; clicks: water poured %d, lava poured %d, water scooped %d, lava taken %d, blocks placed %d",
 				waterPours, lavaPours, scoops, fills, moulds));
-		if (placedWater != null && !knownGone(player, placedWater)) text.append("; water source left at ").append(xyz(placedWater));
+		text.append(waterLeft(player));
 		if (lastRefusal != null) text.append("; a lava pour was refused (LAVA_POUR_AT_BODY): ").append(lastRefusal);
-		if (pendingLava != null && knownLava(player, pendingLava)) {
-			double reach = BucketUse.lavaReachSeconds(dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player)::known, player.getBoundingBox(), pendingLava, Fluids.LAVA.getTickDelay(level));
-			text.append("; LAVA FLOWING: a lava source was poured at ").append(xyz(pendingLava)).append(" and stopped before its water")
-					.append(reach < 0.0D ? "" : String.format(Locale.ROOT, "; its flow reaches your body in about %.1f s", reach));
-		}
+		text.append(lavaLeft(player));
 		text.append(String.format(Locale.ROOT, "; lava sources seen within %d: %d; carried water_bucket %d, lava_bucket %d, bucket %d",
 				LAVA_SEARCH, seenLavaSources(player, level, LAVA_SEARCH).size(), carried(player, Items.WATER_BUCKET), carried(player, Items.LAVA_BUCKET), carried(player, Items.BUCKET)));
 		return text.length() > (DEBUG_TRACE ? 6000 : 1900) ? text.substring(0, DEBUG_TRACE ? 6000 : 1900) : text.toString();

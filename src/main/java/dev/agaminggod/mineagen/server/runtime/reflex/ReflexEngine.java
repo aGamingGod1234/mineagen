@@ -688,7 +688,8 @@ public final class ReflexEngine {
 			// A default rule sleeps while its action lacks its item (no shield, no food), reporting no failure.
 			if (truth && sleepsWithoutItem(rule, ReflexActions.lacks(player, rule.action(), rule.coordinatorDefault()))) truth = false;
 			truth = paceGate(agent.scheduler, rule, truth, Instincts.enabled() && paceHoldsRetreat(rule, player));
-			if (deferFlowDuringCast(rule, activeType)) {
+			if (deferFlowDuringCast(rule, activeType == ActionType.BUILD
+					&& dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.castingInstead(player) ? ActionType.CAST_OBSIDIAN : activeType)) {
 				truth = false;
 				agent.scheduler.discardPendingStart(rule.id());
 			}
