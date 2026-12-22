@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { refuseRetiredSwitches } from '../../scripts/quality/lib/retired-switches.mjs';
+import { acquireFixtureHost } from '../../scripts/quality/fixture-host.mjs';
 import { armFlags } from '../../scripts/quality/run-scenarios.mjs';
 import { runMatrix } from '../../scripts/run-headless-provider-matrix.mjs';
 import { SWITCHES } from '../src/switches.mjs';
@@ -52,6 +53,38 @@ function runRoom(script, env) {
 		return { status: run.status, output: run.stdout + run.stderr, java: existsSync(at('java.txt')) ? readFileSync(at('java.txt'), 'utf8') : null, made: existsSync(at('out')),
 			verdict: existsSync(at('out', 'result-summary.json')) ? JSON.parse(readFileSync(at('out', 'result-summary.json'), 'utf8')).status : null };
 	} finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+}
+
+for (const [room, variable] of [['flee-forest', 'JAVA_TOOL_OPTIONS'], ['progress', '_JAVA_OPTIONS'], ['reflex-failspots', 'JDK_JAVA_OPTIONS']]) {
+	test(`${room} refuses retired JVM options before staging a server`, { skip: notWindows }, () => {
+		const result = runRoom(`test-${room}-live.mjs`, { [variable]: '-Dmineagen.fight.skipUnreachable=false', FLEE_WORLD: 'unused' });
+		assert.match(result.output, /fight\.skipUnreachable switch is retired/);
+		assert.deepEqual([result.status, result.java, result.made], [1, null, false]);
+	});
+}
+
+test('the fixture host checks its supplied environment and arguments before lookup or reuse', async () => {
+	await assert.rejects(acquireFixtureHost({ env: { JAVA_TOOL_OPTIONS: '-Dmineagen.frame.clearLine=true' } }), /frame\.clearLine switch is retired/);
+	await assert.rejects(acquireFixtureHost({ env: {}, jvmArgs: ['-Dmineagen.fight.spawnerHoldOpen=false'] }), /fight\.spawnerHoldOpen switch is retired/);
+});
+
+for (const [command, script, args] of [
+	['python3', 'validate-reflex-rooms.py', ['missing.jar', 'missing-template']],
+	['pwsh', 'validate-ladder.ps1', ['-Java', 'missing-java', '-ServerTemplate', 'missing-template', '-Jar', 'missing.jar', '-Out']],
+]) {
+	test(`${script} checks inherited JVM options before preparing the world`, (t) => {
+		const dir = mkdtempSync(path.join(tmpdir(), 'validate-switch-'));
+		try {
+			const out = path.join(dir, 'out');
+			const run = spawnSync(command, [path.join(quality, script), ...args, out], { cwd: dir, encoding: 'utf8', timeout: 15_000,
+				env: { ...process.env, SLOT_PORT_BASE: '39400', JAVA_TOOL_OPTIONS: '-Dmineagen.frame.clearLine=true' } });
+			if (run.error?.code === 'ENOENT') return t.skip(`${command} unavailable`);
+			assert.ifError(run.error);
+			assert.match(run.stderr + run.stdout, /frame\.clearLine switch is retired/);
+			assert.notEqual(run.status, 0);
+			assert.equal(existsSync(out), false);
+		} finally { rmSync(dir, { recursive: true, force: true }); }
+	});
 }
 
 test('the unreachable-enderman room refuses its old off arm before it starts anything', { skip: notWindows, timeout: 120_000 }, () => {

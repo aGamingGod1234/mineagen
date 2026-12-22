@@ -1,3 +1,5 @@
+import { pathToFileURL } from 'node:url';
+
 // Switches the mod no longer reads. A run that still sets one to what it no longer does would play the ordinary way under
 // the wrong label, so the launchers refuse it before a server starts. A value that names today's behaviour is let through.
 // To play an old build with its switch, run that build's own checkout. Result files from before still name these switches
@@ -22,3 +24,6 @@ export function refuseRetiredSwitches({ env = process.env, jvmArgs = [] } = {}) 
 		if (set && !keeps.includes(set.toLowerCase())) refuse(`${variable}=${set}`);
 	}
 }
+
+// The Python and PowerShell room validators inherit JVM options from their environment.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) refuseRetiredSwitches();

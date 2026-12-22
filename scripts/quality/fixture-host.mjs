@@ -20,6 +20,7 @@ import { mkdir, open, readFile, readdir, rename, rm, stat, utimes, writeFile } f
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { refuseRetiredSwitches } from './lib/retired-switches.mjs';
 import { fixtureCacheRoot, stageServer, templateFingerprint } from './fixture-servers.mjs';
 
 const HOST_CLASS_MARKER = Buffer.from('dev/agaminggod/mineagen/server/fixture/FixtureServerHost.class', 'utf8');
@@ -387,6 +388,7 @@ export async function endStuckHosts({ sharedDir, slot }) {
  */
 export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = process.env, idleMs = 180_000 } = {}) {
 	if (!fixtureHostEnabled(env)) return null;
+	refuseRetiredSwitches({ env, jvmArgs });
 	if (!await jarSupportsFixtureHost(jar, env).catch(() => false)) return null;
 	const sharedDir = env.ARENA_FIXTURE_HOST_DIR ? path.resolve(env.ARENA_FIXTURE_HOST_DIR) : null;
 	const slot = env.ARENA_FIXTURE_HOST_SLOT ?? '';
