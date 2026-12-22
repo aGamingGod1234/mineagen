@@ -210,7 +210,12 @@ async function runSuite() {
 	const { concurrency, rest: extraArgs } = parseConcurrencyFlag(rawExtra);
 	let selected = (files.length ? files : discovered).filter(file => !skippedModules.has(file));
 	if (shard) selected = partitionShard(selected, shard.index, shard.total);
-	if (!selected.length) process.exit(0);
+	if (!selected.length) {
+		// Named files may all need private recordings. A whole-suite or shard run with nothing to test must not pass.
+		if (files.length) process.exit(0);
+		console.error(`FAIL: ${shard ? `shard ${shard.index}/${shard.total}` : 'the full suite'} selected no test files (${discovered.length} found under test/).`);
+		process.exit(1);
+	}
 	// A session's model override (coordinator/src/default-models.mjs) must not change the defaults tests pin.
 	const env = { ...process.env };
 	if (recordings) env.ARENA_PRIVATE_INPUTS = recordings;
